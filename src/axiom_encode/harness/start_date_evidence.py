@@ -72,7 +72,7 @@ sheet name); those never count.
 *The start basis of a new candidate (#2212, strict option A).* A run that
 validates a new candidate (the encoder's resolver attestation is supplied)
 uses one positive rule for every corpus document class: a start is supported
-only when one of five bases holds, computed by code from
+only when one of six bases holds, computed by code from
 :class:`StartDateEvidence`, never written by the model
 (:func:`start_basis`):
 
@@ -82,6 +82,9 @@ only when one of five bases holds, computed by code from
   effective-label shape;
 * ``metadata``: the corpus row metadata states it (:data:`STATED_DATE_FIELDS`),
   or it is the ``expression_date`` and that differs from ``source_as_of``;
+* ``revision``: it is the row's revision date and nothing states it as an
+  effective date. It has no basis when the unit text prints "effective"
+  directly before a full date;
 * ``unchanged_since``: it is the date since which the corpus proves the row's
   text unchanged (:mod:`axiom_encode.harness.text_unchanged_since`), and
   nothing else states a date
@@ -94,14 +97,19 @@ Nothing else is support: not the ``0001-01-01`` scaffold, not a date that
 equals a start of a context or imported module, not a date derived from a
 printed one. Every unproven case is no basis. ``validate`` of an existing
 module (no attestation supplied) keeps the narrow manual-only rule above.
+
+The basis says where a start stands; its *kind* (:func:`start_kind`, #2782)
+says what the date is. A kind never decides whether a start is supported.
 """
 
 from __future__ import annotations
 
 import calendar
 import re
+import unicodedata
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import asdict, dataclass, replace
+from dataclasses import field as dataclass_field
 from datetime import date, datetime, timedelta
 from typing import Any
 from urllib.parse import urlsplit
@@ -109,6 +117,10 @@ from urllib.parse import urlsplit
 import yaml
 
 from axiom_encode.checks import IssueSubject, ValidationIssue, declare_check
+from axiom_encode.harness.amendment_start_evidence import (
+    AmendmentStarts,
+    amendment_start_supported,
+)
 from axiom_encode.harness.proof_validator import (
     proof_source_evidence_texts,
     rule_proof_atoms,
@@ -130,15 +142,37 @@ _ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 START_BASIS_PRINTED = "printed"
 START_BASIS_HEADING = "heading"
 START_BASIS_METADATA = "metadata"
+START_BASIS_REVISION = "revision"
 START_BASIS_UNCHANGED_SINCE = "unchanged_since"
 START_BASIS_SNAPSHOT = "snapshot"
 START_BASES = (
     START_BASIS_PRINTED,
     START_BASIS_HEADING,
     START_BASIS_METADATA,
+    START_BASIS_REVISION,
     START_BASIS_UNCHANGED_SINCE,
     START_BASIS_SNAPSHOT,
 )
+
+# What kind of date a start rests on (#2782). ``effective``: the source states
+# it as an effective date. ``version``: it dates this version of the text (its
+# issue or revision, the day through which the compilation is current, or the
+# first day since which the text stands unchanged); it does not show when the
+# rule began. ``unclear``: nothing shows which one.
+START_KIND_EFFECTIVE = "effective"
+START_KIND_VERSION = "version"
+START_KIND_SNAPSHOT = "snapshot"
+START_KIND_UNCLEAR = "unclear"
+_STATED_DATE_KINDS = (START_KIND_EFFECTIVE, START_KIND_VERSION, START_KIND_UNCLEAR)
+#: The kinds that each basis can have.
+START_KINDS_OF_BASIS: Mapping[str, tuple[str, ...]] = {
+    START_BASIS_PRINTED: _STATED_DATE_KINDS,
+    START_BASIS_HEADING: (START_KIND_EFFECTIVE,),
+    START_BASIS_METADATA: _STATED_DATE_KINDS,
+    START_BASIS_REVISION: (START_KIND_VERSION,),
+    START_BASIS_UNCHANGED_SINCE: (START_KIND_VERSION,),
+    START_BASIS_SNAPSHOT: (START_KIND_SNAPSHOT,),
+}
 
 # Row metadata fields whose value is the date a publisher states for the text
 # itself. ``EFFECTIVE_DATE_FIELDS`` state an effective date;
@@ -146,9 +180,10 @@ START_BASES = (
 # current through. Only a strict ``YYYY-MM-DD`` value is a stated date; any
 # other value still states something, so it bars the snapshot and supports
 # nothing. Every other metadata value that holds an ISO date bars the
-# snapshot too (the exemptions are :data:`MECHANICAL_DATE_FIELDS` and, on a US
-# Code row only, :data:`US_CODE_CAPTURE_DATE_FIELDS`) and supports nothing: its
-# meaning for the start is not known.
+# snapshot too (the exemptions are :data:`MECHANICAL_DATE_FIELDS`, on a US Code
+# row only :data:`US_CODE_CAPTURE_DATE_FIELDS`, a capture note
+# (:data:`CAPTURE_NOTE_FIELDS`) and the row's own section number) and supports
+# nothing: its meaning for the start is not known.
 EFFECTIVE_DATE_FIELDS = (
     "effective_date_printed",
     "source_document_effective_date",
@@ -165,6 +200,23 @@ CURRENCY_DATE_FIELDS = (
     "nmac_current_through",
 )
 STATED_DATE_FIELDS = EFFECTIVE_DATE_FIELDS + CURRENCY_DATE_FIELDS
+#: The one of them that says when the text was last revised.
+REVISION_DATE_FIELD = "manual_revision_date"
+# The effective-date fields that date the rule itself (#2782): two of them, and
+# only on a row that is one instrument, such as a memorandum, a notice or a plan
+# amendment. The corpus copies the metadata of a document to each of its rows. On
+# a statute, regulation or manual row these two hold the date of the current text
+# of a section or a whole chapter. Every other effective-date field holds the
+# date of a page version or a whole book: the current version of a POMS section
+# (``effective_date_printed``) or of a whole Colorado rule
+# (``rule_effective_date``), the active filing of a whole Rhode Island part
+# (``regulation_effective_date``), a manual's edition or its latest change.
+INSTRUMENT_DATE_FIELDS = ("effective_date", "effective_start")
+INSTRUMENT_DOCUMENT_CLASSES = frozenset({"policy", "guidance", "rulemaking"})
+# A row of these kinds of document (its ``document_subtype``) is part of a yearly
+# edition. There the two fields hold the first day of the plan year or of the
+# data year, not the date of a rule.
+YEARLY_EDITION_SUBTYPES = ("state_plan", "qc_technical_documentation")
 # Metadata keys (at any depth) whose date records how the corpus captured the
 # text, not what the text says: they never bar the snapshot. Any other date
 # bars it unless it equals ``source_as_of`` (it then restates the snapshot,
@@ -188,6 +240,25 @@ MECHANICAL_DATE_FIELDS = (
 US_CODE_SOURCE_HOST = "uscode.house.gov"
 US_CODE_CAPTURE_DATE_FIELDS = ("created_date",)
 _ANY_ISO_DATE = re.compile(r"(?<!\d)\d{4}-\d{2}-\d{2}(?!\d)")
+# Top-level notes that the corpus ingest writes about how it found or fetched
+# the document ("program-bundle-gaps-2026-10-06 wave 6 ..."). An ISO date is the
+# date of that work only directly after one of the leads that the ingest writes
+# (:data:`_CAPTURE_DATE`). Any other date or year in the note bars the snapshot:
+# it can come from the document ("FY 2027 SNAP allotments").
+CAPTURE_NOTE_FIELDS = ("discovered_via", "access_note")
+_CAPTURE_DATE = re.compile(
+    r"(?:\bbundle[ -]gaps[ -]|\bgap list |\bneeds-closure-|\bconfirmed by agent "
+    r"|\bread |\bstaleness triage |\bmanual-review |\bdocs/ingest-runs/"
+    r"|\bagent-queue batch \d{1,3} \()"
+    r"(?P<date>\d{4}-\d{2}-\d{2})(?!\d)"
+)
+_ANY_YEAR = re.compile(r"(?<!\d)(?:19|20)\d{2}(?!\d)")
+# The section number of a statute or regulation row, when a metadata field
+# repeats the end of the row's own citation path ("12-6-1110" on
+# ``us-sc/statute/12-6-1110``): numbers joined by hyphens, with at most three
+# digits in the first one, so an ISO date is none.
+_SECTION_NUMBER_CLASSES = ("statute", "regulation")
+_HYPHENATED_SECTION_NUMBER = re.compile(r"[A-Z]?\d{1,3}[A-Z]?(?:-\d{1,5}[A-Z]?)+")
 # Free-text row metadata fields about the text's effective or revision date.
 # A note that prints any date bars the snapshot; a note never supports a start
 # (one note can print several dates, and which one is the start is not shown).
@@ -211,15 +282,19 @@ class MetadataStartDates:
     ``dates`` are the readable stated dates as ``(field, date)``.
     ``unreadable_fields`` name fields that state something date-like that is
     not one readable date (a timestamp, a note that prints a date): they bar
-    the snapshot and support nothing.
+    the snapshot and support nothing. ``yearly_edition`` says that a row is part
+    of one (:data:`YEARLY_EDITION_SUBTYPES`); only the kind of a date reads it.
     ``unchanged_since`` is the date since which the corpus proves the text
-    unchanged. A row with that field states something about its date, so the
-    field is always one of ``unreadable_fields`` too: it bars the snapshot,
-    whether it proves a date or not.
+    unchanged. The field is then one of ``unreadable_fields`` too: the proved
+    date takes the place of the snapshot. So is a field that is no proof, for
+    any reason of form. A proof that gives this unit no date, because of the
+    text above it, says nothing against the snapshot and is not one of them
+    (:func:`candidate_start_date_evidence`).
     """
 
     dates: tuple[tuple[str, date], ...] = ()
     unreadable_fields: tuple[str, ...] = ()
+    yearly_edition: bool = False
     unchanged_since: date | None = None
 
     @property
@@ -260,6 +335,61 @@ def _states_another_date(value: object, source_as_of: date | None) -> bool:
     return False
 
 
+def _is_capture_note(value: object) -> bool:
+    """Whether a capture note states only the dates of the capture work.
+
+    Each real ISO date directly after a lead of :data:`_CAPTURE_DATE` is one.
+    The rest of the note must print no date and no year in any form.
+    """
+
+    if not isinstance(value, str):
+        return False
+    rest = _CAPTURE_DATE.sub(
+        lambda found: found[0] if _strict_iso_date(found["date"]) is None else " ",
+        value,
+    )
+    return not (
+        _ANY_YEAR.search(rest)
+        or _ANY_ISO_DATE.search(rest)
+        or _note_prints_any_date(rest)
+    )
+
+
+def _names_a_year(values: Iterable[object], source_as_of: date | None) -> bool:
+    """Whether a text that names the document prints a year.
+
+    ``source_as_of`` itself is taken out first: a path often holds it.
+    """
+
+    snapshot = "" if source_as_of is None else source_as_of.isoformat()
+    return any(
+        isinstance(value, str)
+        and _ANY_YEAR.search(value.replace(snapshot, " ") if snapshot else value)
+        for value in values
+    )
+
+
+def _is_own_section_number(value: object, citation_path: str | None) -> bool:
+    """Whether ``value`` is the row's own section number, not a date.
+
+    The row must be a statute or a regulation, the value must be exactly the
+    last segment of its citation path, and its form must be a hyphenated
+    section number. A last number from 1900 to 2099 can be a year
+    ("10-01-2025"), so it stays unproven.
+    """
+
+    if not isinstance(value, str) or not isinstance(citation_path, str):
+        return False
+    segments = citation_path.split("/")
+    return (
+        len(segments) > 2
+        and segments[1] in _SECTION_NUMBER_CLASSES
+        and value == segments[-1]
+        and _HYPHENATED_SECTION_NUMBER.fullmatch(value) is not None
+        and re.search(r"-(?:19|20)\d{2}[A-Z]?\Z", value) is None
+    )
+
+
 def is_us_code_source_url(source_url: object) -> bool:
     """Whether ``source_url`` is an http(s) URL on exactly the US Code host."""
 
@@ -283,6 +413,8 @@ def metadata_start_dates(
     *,
     source_as_of: date | None = None,
     source_url: str | None = None,
+    citation_path: str | None = None,
+    row_heading: str | None = None,
 ) -> MetadataStartDates:
     """Read the stated dates of a corpus row's metadata (see the field lists).
 
@@ -297,7 +429,13 @@ def metadata_start_dates(
     On a row whose ``source_url`` is a US Code URL
     (:func:`is_us_code_source_url`), the
     top-level :data:`US_CODE_CAPTURE_DATE_FIELDS` with a strict ISO date are
-    skipped too.
+    skipped too. So are a top-level capture note
+    (:data:`CAPTURE_NOTE_FIELDS`) that states only when the corpus found or
+    fetched the document (:func:`_is_capture_note`), unless the heading, the
+    ``title``, the ``source_url`` or the ``citation_path`` of the row prints a
+    year ("2024 Premium Chart": no other reader sees a bare year there) or no
+    ``citation_path`` is given, and a field that repeats the section number at
+    the end of the row's ``citation_path`` (:func:`_is_own_section_number`).
     """
 
     if not isinstance(metadata, Mapping):
@@ -330,14 +468,25 @@ def metadata_start_dates(
         )
     if source_as_of is None:
         source_as_of = _strict_iso_date(metadata.get("source_as_of"))
+    # Without the row's path its heading and URL are not known here either.
+    named_year = citation_path is None or _names_a_year(
+        (row_heading, metadata.get("title"), source_url, citation_path), source_as_of
+    )
     for name in sorted(str(key) for key in metadata):
         if name in listed or name in capture:
             continue
-        if name == UNCHANGED_SINCE_FIELD or _states_another_date(
-            metadata.get(name), source_as_of
-        ):
+        value = metadata.get(name)
+        if name in CAPTURE_NOTE_FIELDS and not named_year and _is_capture_note(value):
+            continue
+        if _is_own_section_number(value, citation_path):
+            continue
+        if name == UNCHANGED_SINCE_FIELD or _states_another_date(value, source_as_of):
             unreadable.append(name)
-    return MetadataStartDates(tuple(dates), tuple(unreadable))
+    return MetadataStartDates(
+        tuple(dates),
+        tuple(unreadable),
+        metadata.get("document_subtype") in YEARLY_EDITION_SUBTYPES,
+    )
 
 
 @dataclass(frozen=True)
@@ -347,8 +496,9 @@ class StartDateEvidence:
     ``problems`` names every date field that is missing, malformed or
     contradictory. A field with a problem is ``None`` and supports nothing.
     ``amendment_context`` is true when the run binds amendment or commencement
-    documents; their dates are evidence this module does not read, so the
-    check leaves such a unit alone. ``publisher_heading`` is the unit's
+    documents. For a new candidate, ``amendment_starts`` then holds what they
+    offer (``amendment_start_evidence``); ``validate`` of an existing module
+    leaves such a unit alone. ``publisher_heading`` is the unit's
     recorded corpus heading when :func:`recorded_publisher_heading` shows it
     to be the unit's own publisher text, else ``None``.
 
@@ -372,6 +522,10 @@ class StartDateEvidence:
     version is carried, not encoded: the start-basis rule leaves it alone
     (:func:`carried_start_sites`). Every changed, added or moved start is
     checked as a new candidate's.
+
+    ``effective_phrases`` are the places where the unit text prints an
+    effective date (:func:`effective_date_phrases`). The revision date of the
+    row metadata is then no basis (:attr:`overridden_revision_dates`).
     """
 
     source_as_of: date | None
@@ -384,6 +538,54 @@ class StartDateEvidence:
     row_heading: str | None = None
     unit_citation_paths: tuple[str, ...] = ()
     predecessor_rulespec: str | None = None
+    effective_phrases: tuple[str, ...] = ()
+    # Not compared: it holds the reader of the bound release.
+    amendment_starts: AmendmentStarts | None = dataclass_field(
+        default=None, compare=False
+    )
+
+    @property
+    def revision_dates(self) -> frozenset[date]:
+        """The stated revision dates that nothing else states.
+
+        A date that another field of :data:`STATED_DATE_FIELDS`, the heading's
+        effective label or an "effective" phrase of the unit text states too
+        keeps the basis that it has without the revision date. An
+        ``expression_date``, of the unit or of a component row, only repeats
+        the revision date.
+        """
+
+        dates = (self.stated_metadata or MetadataStartDates()).dates
+        others: set[date | None] = {
+            value
+            for name, value in dates
+            if name in STATED_DATE_FIELDS and name != REVISION_DATE_FIELD
+        }
+        others.add(heading_effective_date(self.publisher_heading))
+        return frozenset(
+            value
+            for name, value in dates
+            if name == REVISION_DATE_FIELD
+            and value not in others
+            and not any(_phrase_states(p, value) for p in self.effective_phrases)
+        )
+
+    @property
+    def overridden_revision_dates(self) -> frozenset[date]:
+        """The revision dates that an effective date in the unit text overrides.
+
+        The text then says when its rule starts, and the revision date only
+        says when the page was printed. An ``expression_date`` with the same
+        value is that revision date again.
+        """
+
+        return self.revision_dates if self.effective_phrases else frozenset()
+
+    @property
+    def refused_revision_dates(self) -> tuple[date, ...]:
+        """The revision dates that are no basis, also where the page prints them."""
+
+        return tuple(sorted(self.revision_dates - self.metadata_dates))
 
     @property
     def metadata_basis_fields(self) -> tuple[tuple[str, date], ...]:
@@ -394,7 +596,8 @@ class StartDateEvidence:
         an effective-date field (:data:`EFFECTIVE_DATE_FIELDS`) states a
         date, readable or not, or an effective-date note
         (:data:`EFFECTIVE_DATE_NOTE_FIELDS`) prints one: the effective date
-        then dates the text.
+        then dates the text. So does an effective date in the unit text for a
+        revision date (:attr:`overridden_revision_dates`).
         """
 
         read = self.stated_metadata or MetadataStartDates()
@@ -409,7 +612,25 @@ class StartDateEvidence:
             (name, value)
             for name, value in stated
             if not (effective and name in CURRENCY_DATE_FIELDS)
+            and value not in self.overridden_revision_dates
         )
+
+    @property
+    def dated_expression(self) -> date | None:
+        """The ``expression_date`` when it dates the text, else ``None``.
+
+        It then differs from ``source_as_of``, and it is no revision date that
+        the unit text overrides.
+        """
+
+        if (
+            self.expression_date is None
+            or self.source_as_of is None
+            or self.expression_date == self.source_as_of
+            or self.expression_date in self.overridden_revision_dates
+        ):
+            return None
+        return self.expression_date
 
     @property
     def overridden_currency_dates(self) -> frozenset[date]:
@@ -424,17 +645,14 @@ class StartDateEvidence:
         """The dates the corpus metadata states for this unit's text.
 
         The stated fields that are a basis (:attr:`metadata_basis_fields`),
-        and the ``expression_date`` when it differs from ``source_as_of``:
-        the corpus then dates the text apart from the snapshot.
+        and the ``expression_date`` when it differs from ``source_as_of``
+        (:attr:`dated_expression`): the corpus then dates the text apart from
+        the snapshot.
         """
 
         dates = {value for _name, value in self.metadata_basis_fields}
-        if (
-            self.expression_date is not None
-            and self.source_as_of is not None
-            and self.expression_date != self.source_as_of
-        ):
-            dates.add(self.expression_date)
+        if self.dated_expression is not None:
+            dates.add(self.dated_expression)
         return frozenset(dates)
 
     @property
@@ -542,13 +760,7 @@ class StartDateEvidence:
             return next(iter(values))
         if values:
             return None
-        if (
-            self.expression_date is not None
-            and self.source_as_of is not None
-            and self.expression_date != self.source_as_of
-        ):
-            return self.expression_date
-        return None
+        return self.dated_expression
 
     @property
     def evidence_floor(self) -> date | None:
@@ -778,6 +990,23 @@ _MONTH_NAME = (
     r"|JULY?|AUG(?:UST)?|SEPT?(?:EMBER)?|OCT(?:OBER)?|NOV(?:EMBER)?|DEC(?:EMBER)?)"
 )
 _MONTH_DAY = r"(?:0?[1-9]|[12]\d|3[01])(?:st|nd|rd|th|ST|ND|RD|TH)?"
+# "Effective", then a full date, on text with single spaces: "Effective July 1,
+# 2024", "effective date: 10/1/08", "effective as of October 1, 2025". The day
+# after "through" is an end and "effective May 1" has no year: neither counts.
+# The pattern only takes a basis away, so it also reads "no longer effective
+# June 30, 2024" and a range that starts with a date.
+_EFFECTIVE_FULL_DATE = re.compile(
+    r"\beffective(?: dates?)? ?[:,]?"
+    r"(?: (?:is|on|as of|from|with|beginning|starting))? ?"
+    rf"(?:(?P<mdy_month>{_MONTH_NAME}) (?P<mdy_day>{_MONTH_DAY}),? ?"
+    r"(?P<mdy_year>(?:19|20)\d\d)"
+    rf"|(?P<dmy_day>{_MONTH_DAY}) (?:day )?(?:of )?(?P<dmy_month>{_MONTH_NAME}),? "
+    r"(?P<dmy_year>(?:19|20)\d\d)"
+    r"|(?P<num_month>\d{1,2})[/-](?P<num_day>\d{1,2})[/-]"
+    r"(?P<num_year>(?:19|20)\d\d|\d\d)"
+    r"|(?P<iso_year>(?:19|20)\d\d)-(?P<iso_month>\d\d)-(?P<iso_day>\d\d))(?!\d)",
+    re.IGNORECASE | re.ASCII,
+)
 _DAY_WITHOUT_YEAR = re.compile(
     rf"\b{_MONTH_NAME}\s+{_MONTH_DAY}(?!\w|[-/.]\d)"
     rf"|(?<![\w.$/-]){_MONTH_DAY}\s+(?:day\s+)?(?:of\s+)?{_MONTH_NAME}(?!\w)"
@@ -839,6 +1068,115 @@ _US_CODE_NUMBER_YEAR = re.compile(
 )
 
 
+# The year in the name of an Act that only names a law ("payments under Title I
+# of the Domestic Volunteer Service Act of 1973"), in three forms only. The
+# name stands as the law that something is paid or required under, that defines
+# or describes something, or that something accords with:
+# - a noun of :data:`_UNDER_AN_ACT`, "under", an optional locator ("section
+#   6(d)(2) of the") and the name;
+# - "defined in" or "described in", a locator and the name;
+# - "in accordance with", a locator and the name.
+# The name is capitalized words in one sentence, "Act of" and a year up to 2019:
+# a rule of this decade often starts with the Act that it names. A full stop
+# inside the name follows a single initial only ("Carl D. Perkins"), and a word
+# that opens a sentence ("The", "Under") is no name word. A text with a listed
+# word that can date something (:data:`_CAN_DATE`, anywhere in the unit) keeps
+# every Act year; that list only narrows. Any other year of an Act or of a
+# public law stays a stated date (7 U.S.C. 2016(f)(3): "Effective on the date
+# of enactment of the ... Act of 2008").
+_UNDER_AN_ACT = (
+    r"(?:[Pp]rograms?|[Pp]ayments?|[Bb]enefits?|[Aa]llowances?|[Aa]ssistance"
+    r"|[Rr]equirements?)"
+)
+_ACT_LOCATOR = (
+    rf"(?:[Ss]ection|[Tt]itle){_SPACE}(?:\d{{1,4}}|[IVX]{{1,6}})"
+    rf"(?:\([A-Za-z0-9]{{1,5}}\))*(?:{_SPACE}\([^()\d]{{1,60}}\))?{_SPACE}of{_SPACE}"
+)
+_ACT_NAME_WORD = (
+    r"(?!(?:The|This|That|These|Those|Such|An?|It|If|When|Where|Under|By|In|On|At"
+    r"|For|From|With|As|No|All|Any|Each|Every|Act)\b)"
+    r"(?:[A-Z]\.|[A-Z][\w'\u2019-]*,?)"
+)
+_ACT_NAME = (
+    rf"(?:the{_SPACE})?{_ACT_NAME_WORD}{_SPACE}"
+    rf"(?:(?:and|of|for|{_ACT_NAME_WORD}){_SPACE}){{0,12}}?"
+    rf"Act{_SPACE}of{_SPACE}(?P<year>19\d{{2}}|20[01]\d)"
+    r"(?!\d)"
+)
+_ACT_NAME_YEAR = re.compile(
+    rf"\b(?:{_UNDER_AN_ACT}{_SPACE}under{_SPACE}(?:the{_SPACE})?(?:{_ACT_LOCATOR})?"
+    rf"|(?:(?:defined|described){_SPACE}in|[Ii]n{_SPACE}accordance{_SPACE}with)"
+    rf"{_SPACE}{_ACT_LOCATOR})"
+    rf"{_ACT_NAME}"
+)
+_CAN_DATE_WORDS = (
+    # A stem with every ending, so that no form of the word is missed.
+    r"effect\w*",
+    "eff",
+    r"re-?enact\w*",
+    r"enact\w*",
+    r"pass(?:age|ed|es|ing)",
+    r"becom\w*",
+    "became",
+    r"adopt\w*",
+    r"sign(?:ed|ing|ature)",
+    "since",
+    "after",
+    r"afterwards?",
+    "thereafter",
+    "hereafter",
+    "before",
+    "prior",
+    r"previous(?:ly)?",
+    "earlier",
+    "later",
+    "until",
+    "till",
+    "through",
+    "thru",
+    "upon",
+    r"as\s+of",
+    r"time\s+of",
+    r"wake\s+of",
+    r"first\s+time",
+    r"first\s+appl\w*",
+    r"beg[aiu]n\w*",
+    r"commenc\w*",
+    r"start\w*",
+    r"end(?:s|ed|ing)?",
+    r"ceas\w*",
+    r"no\s+longer",
+    r"expir\w*",
+    r"sunset\w*",
+    r"terminat\w*",
+    r"date[sd]?",
+    r"in\s+force",
+    "operative",
+    r"retroactive(?:ly)?",
+    r"amend\w*",
+    r"repeal\w*",
+    r"revis\w*",
+    r"replac\w*",
+    r"chang\w*",
+    r"rais\w*",
+    r"increas\w*",
+    r"decreas\w*",
+    r"added",
+    "new",
+    "now",
+    r"(?:fiscal|calendar|tax|taxable|plan|program)\s+years?",
+)
+_CAN_DATE = re.compile(r"\b(?:" + "|".join(_CAN_DATE_WORDS) + r")\b", re.IGNORECASE)
+
+
+def _act_name_years(text: str) -> Iterator[tuple[int, int]]:
+    """The years in a form of :data:`_ACT_NAME_YEAR`; none in a text that can date."""
+
+    if _CAN_DATE.search(text) is None:
+        for found in _ACT_NAME_YEAR.finditer(text):
+            yield found.span("year")
+
+
 def _listed_section_years(text: str) -> Iterator[tuple[int, int]]:
     """The year-shaped section numbers of each closed list of sections.
 
@@ -886,17 +1224,47 @@ def _listed_section_years(text: str) -> Iterator[tuple[int, int]]:
                 yield start + member.start("number"), start + member.end("number")
 
 
-def _without_section_numbers(text: str) -> str:
-    """``text`` with each year that is a section number blanked."""
+def _without_name_and_section_years(text: str) -> str:
+    """``text`` with each year blanked that is a section number or only names an Act."""
 
     spans = {
         *(match.span("year") for match in _SECTION_NUMBER_YEAR.finditer(text)),
         *(match.span("year") for match in _US_CODE_NUMBER_YEAR.finditer(text)),
         *_listed_section_years(text),
+        *_act_name_years(text),
     }
     for start, end in sorted(spans, reverse=True):
         text = text[:start] + "#" * (end - start) + text[end:]
     return text
+
+
+def effective_date_phrases(text: str) -> tuple[str, ...]:
+    """The places where ``text`` prints "effective" directly before a full date."""
+
+    text = " ".join(text.split())
+    return tuple(dict.fromkeys(m.group(0) for m in _EFFECTIVE_FULL_DATE.finditer(text)))
+
+
+def _phrase_states(phrase: str, value: date) -> bool:
+    """Whether an :func:`effective_date_phrases` phrase states ``value``.
+
+    Reads every form that the phrase pattern reads. A two-digit year matches
+    the year with the same last two digits.
+    """
+
+    match = _EFFECTIVE_FULL_DATE.fullmatch(phrase)
+    if match is None:
+        return False
+    parts = {
+        name.rpartition("_")[2]: text
+        for name, text in match.groupdict().items()
+        if text is not None
+    }
+    month = parts["month"]
+    number = int(month) if month.isdigit() else _MONTH_NUMBERS[month[:3].lower()]
+    day = int(re.match(r"\d+", parts["day"]).group())
+    year = value.year if len(parts["year"]) == 4 else value.year % 100
+    return (number, day, int(parts["year"])) == (value.month, value.day, year)
 
 
 def text_prints_any_date(text: str) -> bool:
@@ -909,12 +1277,12 @@ def text_prints_any_date(text: str) -> bool:
     the snapshot. So does a day of a month without a year (``(October 1)``,
     ``1 October``). The year of an Act's name or of a public law citation is a
     year like any other, but a year behind a hyphen (``P.L.260-2013``) is not
-    read; nor is a section number in a form of
-    :func:`_without_section_numbers`.
+    read; nor is a section number, or the year of an Act that only names a law,
+    in a form of :func:`_without_name_and_section_years`.
     """
 
     return (
-        _legacy_text_prints_any_date(_without_section_numbers(text))
+        _legacy_text_prints_any_date(_without_name_and_section_years(text))
         or metadata_text_prints_date(text)
         or bool(_DAY_WITHOUT_YEAR.search(text))
     )
@@ -1025,6 +1393,12 @@ def text_prints_date(text: str, value: date) -> bool:
     2026``, ``the end of March 2026``).
     """
 
+    return next(_printed_date_starts(text, value), None) is not None
+
+
+def _printed_date_starts(text: str, value: date) -> Iterator[int]:
+    """Where ``text`` prints ``value``, in the forms of :func:`text_prints_date`."""
+
     year, month, day = value.year, value.month, value.day
     name = _month_alternatives(month)
     ordinal = _ORDINAL
@@ -1040,23 +1414,113 @@ def text_prints_date(text: str, value: date) -> bool:
         # is no 21 February 2012.
         rf"(?<![\d/-])0?{day}{ordinal}{_DAY_OF}\s+{name},?\s+{year:04d}(?!\d)",
     ]
-    if any(re.search(pattern, text) for pattern in patterns):
-        return True
+    for pattern in patterns:
+        for match in re.finditer(pattern, text):
+            yield match.start()
     if day != 1:
-        return False
+        return
     numeric = rf"(?<![\d/-])0?{month}/{year:04d}(?![\d/-])"
     named = rf"\b{name},?\s+{year:04d}(?!\d)"
-    if re.search(
-        rf"\b(?:issue|effective|revision)\s+date\s*:?\s*(?:{numeric}|{named})",
+    for match in re.finditer(
+        rf"\b(?:issue|effective|revision)\s+date\s*:?\s*(?P<date>{numeric}|{named})",
         text,
         re.IGNORECASE,
     ):
-        return True
-    return any(
-        _month_level_lead(text, match.start())
-        for pattern in (numeric, named)
-        for match in re.finditer(pattern, text)
-    )
+        yield match.start("date")
+    for pattern in (numeric, named):
+        for match in re.finditer(pattern, text):
+            if _month_level_lead(text, match.start()):
+                yield match.start()
+
+
+# The label directly in front of a printed date that says what kind of date it
+# is, on folded text: a blank line is a line break, any other white space is one
+# space. The label opens its clause, so "no longer effective July 1, 2024" and
+# "Prior Effective Date" give no kind. Nor does a sentence ("the change is
+# effective July 1, 2024" can be an example) or a bare "Revised", "Rev." or
+# "Issued", which can date a form that the text names. The Minnesota Combined
+# Manual prints its stamp behind its title ("COMBINED MANUAL ISSUE DATE").
+_DATE_KIND_LABEL = re.compile(
+    r"(?:^|\n|\d|(?<!\w)[-\u2010-\u2014]|[.,:;()\[\]\u2022\"\u201c]"
+    r"|\bmanual(?= issue)) ?"
+    r"(?P<label>(?P<effective>(?:effective|eff\.)(?P<stamp> dates?)? ?[:,]?"
+    r"(?: (?:is|on|on (?:and|or) after|as of|in|for|from|with|beginning|starting))?"
+    r"(?: the month of)?)"
+    r"|(?:(?:last )?(?:issue|revision) date|last (?:revised|updated)) ?:?"
+    r"(?: (?:is|on|in))?) ?\Z",
+    re.IGNORECASE,
+)
+# What takes the label from the date: another label without a date ("Issue Date:
+# Effective Date: 8/1/2020 9/1/2020": which date is which?), also any other word
+# with a colon ("Published: Effective: ..."; not "Note:" or "as follows:", which
+# open a rule), a negation ("not (yet) effective"), an older document in the same
+# sentence ("Supersedes Chapter 7 of the Manual, Effective 7/13/2017") or an end ("repealed, effective", "Repealed. Effective"; for a repeal also with
+# its law in between: "Repealed. 1991, No. 186, s. 8(b), eff. May 7, 1992"). The
+# lists name words, so a word that they do not name lets the label through.
+_LABEL_NOT_OF_DATE = re.compile(
+    r"(?:\b(?:dates?|effective|eff\.?|issued?|revised|revision|rev\.?|versions?"
+    r"|updated|not|never|longer)[^\w.;]*(?:\(\w+\)[^\w.;]*)?"
+    r"|\b(?:ends?|ended|ceases?|expired|repealed|rescinded|revoked|terminated"
+    r"|discontinued|deleted|obsolete|withdrawn|suspended|removed)\W*"
+    r"(?:\(\w+\)\W*)?"
+    r"|\b(?:repealed|rescinded|revoked)\b[^;\n]*"
+    r"|\bsupersed(?:es|ed|ing)\b[^;\n]*(?<!\.)(?<!\. )"
+    r"|[^\d\s](?<!\bnote)(?<!\bas follows) ?:\s*)\Z",
+    re.IGNORECASE,
+)
+# A revision stamp in front of an effective-date label: the word, at most two
+# more words, and its number or date. The label then dates the page version:
+# "Revision 25-4; Effective Oct. 1, 2025" (Texas), "Release Date: 04/04/2022
+# Effective Date: 04/04/2022" (Wisconsin).
+_REVISION_STAMP = re.compile(
+    r"\b(?:revision|revised|rev|version|release|updated|transmittal)\b[^\w\s]*"
+    r"(?:\s[^\s\d]+){0,2}\s?[^\s\d]*\d\S*(?:\s[^\s\d]*\d\S*)*\W*\Z",
+    re.IGNORECASE,
+)
+# "Effective Dates: 08/08/2023 - Present", at the date: the header of a POMS
+# section, which dates its current version.
+_DATE_TO_PRESENT = re.compile(
+    r".{4,28}?\d\s*(?:[-\u2010-\u2014]|to|through)\s*present\b",
+    re.IGNORECASE | re.DOTALL,
+)
+
+
+def _printed_date_kinds(
+    text: str, value: date, *, manual: bool, excerpt: bool = False
+) -> set[str]:
+    """The kinds that the labels in ``text`` give the printed date ``value``.
+
+    Where the text in front is cut off, at the start of an ``excerpt`` or of the
+    window, the label needs a whole word in front of it: the cut may have removed
+    "no longer" or "repealed". On a ``manual`` row a label with the word "Date"
+    gives no kind: it is mostly the stamp of the current page version.
+    """
+
+    kinds: set[str] = set()
+    for start in _printed_date_starts(text, value):
+        window = max(0, start - _LABEL_WINDOW)
+        before = text[window:start]
+        if window:
+            # The window can cut a word in two. What is left of it says nothing.
+            before = re.sub(r"\A\w+", "", before)
+        before = re.sub(
+            r"\s+", lambda run: "\n" if run[0].count("\n") > 1 else " ", before
+        )
+        found = _DATE_KIND_LABEL.search(before)
+        if found is None:
+            continue
+        lead = before[: found.start("label")]
+        if (excerpt or window) and not re.search(r"[^\W\d_]", lead):
+            continue
+        if _LABEL_NOT_OF_DATE.search(lead):
+            continue
+        if not found["effective"]:
+            kinds.add(START_KIND_VERSION)
+        elif manual and found["stamp"]:
+            continue
+        elif not (_REVISION_STAMP.search(lead) or _DATE_TO_PRESENT.match(text, start)):
+            kinds.add(START_KIND_EFFECTIVE)
+    return kinds
 
 
 _MONTH_NAMES = (
@@ -1748,8 +2212,12 @@ CHECK_START_WITHOUT_BASIS = declare_check(
         f"implicit versions) has a code-computed basis: {_BASIS_REQUIRES}. "
         "The `0001-01-01` scaffold and a date copied from a context or "
         "imported module have no basis. With amendment or commencement "
-        "context only the scaffold is refused, because an authenticated "
-        "commencement date can date the text. A reviewed repair of a signed "
+        "context a start without a basis passes only when it is the "
+        "`commencement_date` of a bound document that targets the unit, or "
+        "when an `effective_period` proof atom of the same version quotes a "
+        "bound document, or another manual page of the same publisher, and "
+        "the quote and that page both state the date after `effective` at "
+        "the start of a statement. A reviewed repair of a signed "
         "module may keep a start without a basis only at a site where the "
         "signed predecessor writes the same start scalar, at the same rule "
         "index and label, version and start key, in files where no two rules "
@@ -1920,22 +2388,22 @@ def _version_start_field(version: Mapping[str, Any]) -> str:
     return "/".join(fields) or "effective_from"
 
 
-def _version_start(version: Mapping[str, Any]) -> date | str | None:
-    """The start of one version: a date, an unreadable text, or ``None``.
+def version_bound(version: Mapping[str, Any], bound: str) -> date | str | None:
+    """The ``from`` or ``to`` date of one version, as the engine reads it.
 
-    ``from`` is a serde alias of ``effective_from`` at the CI engine pin;
-    supplying both is a duplicate field, not a precedence rule. ``None``
-    means that the version states no start: the compiler refuses a missing
-    start rather than supplying a default. The engine also compiles
-    a start without zero padding (``2025-10-1``), and YAML reads an unquoted
-    timestamp as a ``datetime``; both are read as their calendar day. Any
-    other non-null value is returned as text: the caller cannot show that it
-    is a supported date.
+    Returns a date, an unreadable text, or ``None`` when the version states
+    none. ``from`` and ``to`` are serde aliases of ``effective_from`` and
+    ``effective_to`` at the CI engine pin; supplying both names is a duplicate
+    field, not a precedence rule. The engine also compiles a date without zero
+    padding (``2025-10-1``), and YAML reads an unquoted timestamp as a
+    ``datetime``; both are read as their calendar day. Any other non-null value
+    is returned as text: the caller cannot show that it is a date.
     """
 
-    if "effective_from" in version and "from" in version:
-        return "duplicate effective_from/from fields"
-    raw = version.get("effective_from", version.get("from"))
+    name = f"effective_{bound}"
+    if name in version and bound in version:
+        return f"duplicate {name}/{bound} fields"
+    raw = version.get(name, version.get(bound))
     if raw is None:
         return None
     if isinstance(raw, datetime):
@@ -1950,6 +2418,12 @@ def _version_start(version: Mapping[str, Any]) -> date | str | None:
             except ValueError:
                 pass
     return repr(raw) if not isinstance(raw, str) else raw
+
+
+def _version_start(version: Mapping[str, Any]) -> date | str | None:
+    """The start of one version. ``None``: the compiler refuses a missing start."""
+
+    return version_bound(version, "from")
 
 
 @dataclass(frozen=True)
@@ -2498,6 +2972,7 @@ def _merged_metadata_start_dates(
 
     dates: list[tuple[str, date]] = []
     unreadable: list[str] = []
+    yearly_edition = False
 
     def add_unreadable(name: str) -> None:
         if name not in unreadable:
@@ -2508,7 +2983,10 @@ def _merged_metadata_start_dates(
             dict(record.metadata),
             source_as_of=source_as_of,
             source_url=record.source_url,
+            citation_path=record.row.citation_path,
+            row_heading=record.heading,
         )
+        yearly_edition = yearly_edition or read.yearly_edition
         dates.extend(item for item in read.dates if item not in dates)
         for name in read.unreadable_fields:
             add_unreadable(name)
@@ -2524,7 +3002,68 @@ def _merged_metadata_start_dates(
             item = (COMPONENT_EXPRESSION_DATE_FIELD, expression)
             if item not in dates:
                 dates.append(item)
-    return MetadataStartDates(tuple(dates), tuple(unreadable))
+    return MetadataStartDates(tuple(dates), tuple(unreadable), yearly_edition)
+
+
+_GUIDANCE_DAY = (
+    r"(?:January|February|March|April|May|June|July|August|September|October"
+    r"|November|December) [0-9]{1,2}, [0-9]{4}"
+)
+_GUIDANCE_CITATION = r"[0-9]{1,3} FR [0-9]{1,6}"
+#: The one form of a section footnote that dates nothing: it points to a named
+#: guidance document, and its only date is the day that document was published.
+#: No other wording is read; a new one needs a reviewed change here.
+_GUIDANCE_FOOTNOTE = re.compile(
+    r"\[(?P<number>[1-9][0-9]?)\] For guidance, see "
+    r"(?:Exhibit [A-Z] to Attachment [1-9] of )?the DOJ Interim Guidance published "
+    rf"(?:{_GUIDANCE_DAY} \({_GUIDANCE_CITATION}\)"
+    rf"|at {_GUIDANCE_CITATION} on {_GUIDANCE_DAY})\."
+)
+
+
+def _guidance_footnote_count(piece: str, section_body: str) -> int:
+    """How many guidance footnotes ``piece`` is, or 0 when it is anything else.
+
+    eCFR prints a section's footnotes behind its last paragraph, so they stand
+    in the section's own text although each belongs to the place that prints
+    its number. The piece must end the section, stand there only, hold one footnote per block,
+    numbered from 1 without a gap, each in the form of
+    :data:`_GUIDANCE_FOOTNOTE`, and the section must print every number before
+    them. Any other block or word keeps the whole piece as text of the section.
+    """
+
+    body = section_body.rstrip()
+    if not body.endswith(piece) or body.count(piece) != 1:
+        return 0
+    notes = [
+        _GUIDANCE_FOOTNOTE.fullmatch(block.strip())
+        for block in re.split(r"\n[ \t]*\n", piece)
+    ]
+    if any(
+        note is None or int(note["number"]) != number
+        for number, note in enumerate(notes, 1)
+    ):
+        return 0
+    before = body[: -len(piece)]
+    if not all(f"[{number}]" in before for number in range(1, len(notes) + 1)):
+        return 0
+    return len(notes)
+
+
+def _can_cite_a_footnote(text: str, count: int) -> bool:
+    """Whether ``text`` prints a number that can be that of a footnote 1 to ``count``.
+
+    eCFR prints the same reference as ``[1]`` in one paragraph and as a bare
+    ``1`` in the next one, so every place counts where such a number stands
+    that is no part of a longer number and no paragraph marker ``(1)``. So does
+    the word "footnote".
+    """
+
+    text = unicodedata.normalize("NFKC", text)
+    return "footnote" in text.lower() or any(
+        re.search(rf"(?<![0-9])(?<![0-9]\.)(?!(?<=\(){n}\)){n}(?![0-9])", text)
+        for n in range(1, count + 1)
+    )
 
 
 # Three printed forms in the text above a unit that date nothing below it. Only
@@ -2591,6 +3130,12 @@ def _text_above_is_dateless(corpus_citation_path: str, release: object) -> bool:
     must be a stored row with text: ``ancestor_texts`` reports only the text
     that it reads, not a row that is missing. Three forms that print a year or
     a day and date nothing are read past (:data:`_UNDATING_FORMS`).
+
+    The guidance footnotes at the end of the section
+    (:func:`_guidance_footnote_count`) count only for a unit whose text or
+    heading, or the text above it, can cite one of them
+    (:func:`_can_cite_a_footnote`): their text is not part of what the
+    corpus compared for the unit.
     """
 
     from axiom_encode.corpus_resolver import (
@@ -2620,10 +3165,26 @@ def _text_above_is_dateless(corpus_citation_path: str, release: object) -> bool:
         ):
             return False
         above = ancestor_texts(corpus_citation_path, rows)
+        unit = rows.get(corpus_citation_path)
+        if unit is None:
+            return False
     except Exception:  # noqa: BLE001 - an unread row is never a pass
         return False
     texts = [rows[path].heading or "" for path in parents if path in rows]
-    texts += [piece for item in above.ancestors for piece in item.pieces]
+    notes, count = "", 0
+    for item in above.ancestors:
+        pieces = list(item.pieces)
+        # The section row; a paragraph below it has no footnotes of its own.
+        if item.citation_path.count("/") == 4:
+            count = _guidance_footnote_count(pieces[-1], rows[item.citation_path].body)
+            if count:
+                notes = pieces.pop()
+        texts += pieces
+    if count and any(
+        _can_cite_a_footnote(text, count)
+        for text in (*texts, unit.heading or "", unit.body or "")
+    ):
+        texts.append(notes)
     return not above.unproven and not any(map(_dated_beside_undating_forms, texts))
 
 
@@ -2705,16 +3266,34 @@ def candidate_start_date_evidence(
             source_as_of=evidence.source_as_of,
         )
     )
-    if stated is not None and not components:
-        # A composed text has no proved date: a row that was removed between
-        # its rows shows in none of them.
-        since = read_text_unchanged_since(
-            resolved.selected_record.metadata,
-            citation_path=resolved.selected_record.row.citation_path,
-            source_as_of=evidence.source_as_of,
-        )
-        if since is not None and _text_above_is_dateless(corpus_citation_path, release):
-            stated = replace(stated, unchanged_since=since)
+    if stated is not None and UNCHANGED_SINCE_FIELD in stated.unreadable_fields:
+        proofs = [
+            read_text_unchanged_since(
+                record.metadata,
+                citation_path=record.row.citation_path,
+                source_as_of=evidence.source_as_of,
+            )
+            for record in (resolved.selected_record, *components)
+            if UNCHANGED_SINCE_FIELD in (record.metadata or {})
+        ]
+        if None not in proofs:
+            # A composed text has no proved date: a row that was removed between
+            # its rows shows in none of them.
+            if not components and _text_above_is_dateless(
+                corpus_citation_path, release
+            ):
+                stated = replace(stated, unchanged_since=proofs[0])
+            else:
+                # The proof says that the text stood on the capture day too. A
+                # proof that gives no start takes none away.
+                stated = replace(
+                    stated,
+                    unreadable_fields=tuple(
+                        name
+                        for name in stated.unreadable_fields
+                        if name != UNCHANGED_SINCE_FIELD
+                    ),
+                )
     return replace(
         evidence,
         basis_rule=True,
@@ -2724,6 +3303,9 @@ def candidate_start_date_evidence(
             corpus_citation_path, release, attestation=attestation
         ),
         unit_citation_paths=tuple(unit_paths),
+        effective_phrases=(
+            () if resolved is None else effective_date_phrases(resolved.body)
+        ),
     )
 
 
@@ -2736,7 +3318,10 @@ def start_basis(
 ) -> str | None:
     """The code-computed basis of one start date, or ``None`` when it has none.
 
-    In order: ``printed`` (the unit text prints the date, or a start-date
+    First, a revision date of the row metadata is ``revision``, also when the
+    page prints it, and has no basis when an effective date overrides it: the
+    record then tells a revision date from an effective date. After that, in
+    order: ``printed`` (the unit text prints the date, or a start-date
     proof text of the same rule from outside the unit body, whose atom cites
     this unit's requested path, prints it: :func:`start_date_proof_texts`,
     :func:`excerpt_prints_date`),
@@ -2752,6 +3337,9 @@ def start_basis(
 
     if start == SCAFFOLD_START:
         return None
+    if start in evidence.revision_dates:
+        # Also when the page prints it: that is the page's revision label.
+        return START_BASIS_REVISION if start in evidence.metadata_dates else None
     if text_prints_date(source_text, start) or any(
         excerpt_prints_date(text, start) for text in proof_texts
     ):
@@ -2770,9 +3358,54 @@ def start_basis(
     return None
 
 
+def start_kind(
+    evidence: StartDateEvidence,
+    start: date,
+    basis: str | None,
+    *,
+    source_text: str,
+    proof_texts: Sequence[str] = (),
+) -> str | None:
+    """What kind of date the ``basis`` of ``start`` is, computed by code (#2782).
+
+    ``effective`` and ``version`` need a positive form: a label directly in
+    front of the printed date, the witnessed heading, a field of
+    :data:`CURRENCY_DATE_FIELDS`, or a field of :data:`INSTRUMENT_DATE_FIELDS`
+    on a unit that is one instrument (:data:`INSTRUMENT_DOCUMENT_CLASSES`) and no
+    yearly edition (:data:`YEARLY_EDITION_SUBTYPES`).
+    Every other printed or metadata date is ``unclear``: a metadata field with
+    the effective date of a page version or a whole book, and an
+    ``expression_date`` that nothing else explains (the corpus writes effective,
+    revision, publication and even file dates there).
+    """
+
+    if basis is None:
+        return None
+    if len(START_KINDS_OF_BASIS[basis]) == 1:
+        return START_KINDS_OF_BASIS[basis][0]
+    classes = {citation_document_class(path) for path in evidence.unit_citation_paths}
+    manual = MANUAL_DOCUMENT_CLASS in classes
+    kinds = _printed_date_kinds(source_text, start, manual=manual)
+    for text in proof_texts:
+        kinds |= _printed_date_kinds(text, start, manual=manual, excerpt=True)
+    if heading_effective_date(evidence.publisher_heading) == start:
+        kinds.add(START_KIND_EFFECTIVE)
+    stated = evidence.stated_metadata or MetadataStartDates()
+    instrument = bool(classes) and classes <= INSTRUMENT_DOCUMENT_CLASSES
+    instrument = instrument and not stated.yearly_edition
+    for name, value in stated.dates:
+        if value == start and name in CURRENCY_DATE_FIELDS:
+            kinds.add(START_KIND_VERSION)
+        elif value == start and name in INSTRUMENT_DATE_FIELDS and instrument:
+            kinds.add(START_KIND_EFFECTIVE)
+    return next(
+        (kind for kind in _STATED_DATE_KINDS if kind in kinds), START_KIND_UNCLEAR
+    )
+
+
 @dataclass(frozen=True)
 class StartBasisRecord:
-    """The basis of one stated start: where it stands, its date, its basis."""
+    """One stated start: where it stands, its date, its basis and its kind."""
 
     rule: str
     field: str
@@ -2780,6 +3413,7 @@ class StartBasisRecord:
     basis: str | None
     # The rule's position in ``rules``; not part of a manifest entry.
     rule_index: int = -1
+    kind: str | None = None
 
 
 def module_start_bases(
@@ -2804,30 +3438,29 @@ def module_start_bases(
     for stated in _stated_starts(start_payload):
         start = stated.start
         basis: str | None = None
+        kind: str | None = None
         if isinstance(start, date):
             proof_rule = (
                 proof_rules[stated.rule_index]
                 if stated.rule_index < len(proof_rules)
                 else None
             )
-            basis = start_basis(
-                evidence,
-                start,
-                source_text=source_text,
-                proof_texts=(
-                    start_date_proof_texts(
-                        proof_rule,
-                        citation_paths=evidence.unit_citation_paths,
-                        unit_text=source_text,
-                    )
-                    if isinstance(proof_rule, Mapping)
-                    else ()
-                ),
+            proof_texts = (
+                start_date_proof_texts(
+                    proof_rule,
+                    citation_paths=evidence.unit_citation_paths,
+                    unit_text=source_text,
+                )
+                if isinstance(proof_rule, Mapping)
+                else ()
             )
+            texts = {"source_text": source_text, "proof_texts": proof_texts}
+            basis = start_basis(evidence, start, **texts)
+            kind = start_kind(evidence, start, basis, **texts)
             start = start.isoformat()
         records.append(
             StartBasisRecord(
-                stated.rule_label, stated.field, start, basis, stated.rule_index
+                stated.rule_label, stated.field, start, basis, stated.rule_index, kind
             )
         )
     return tuple(records)
@@ -2837,13 +3470,20 @@ def metadata_date_fields(evidence: StartDateEvidence) -> dict[date, list[str]]:
     fields: dict[date, list[str]] = {}
     for name, value in evidence.metadata_basis_fields:
         fields.setdefault(value, []).append(name)
-    if (
-        evidence.expression_date is not None
-        and evidence.source_as_of is not None
-        and evidence.expression_date != evidence.source_as_of
-    ):
-        fields.setdefault(evidence.expression_date, []).append("expression_date")
+    if evidence.dated_expression is not None:
+        fields.setdefault(evidence.dated_expression, []).append("expression_date")
     return fields
+
+
+def refused_revision_dates_text(dates: Sequence[date]) -> str:
+    """The revision dates that are no basis, as the prompt and the issue say it."""
+
+    return (
+        "not a basis, also where the unit text prints it: "
+        + ", ".join(f"`{value}`" for value in dates)
+        + ", the corpus revision date of the page or its volume, because an "
+        "effective date is stated"
+    )
 
 
 def available_start_bases_text(evidence: StartDateEvidence, source_text: str) -> str:
@@ -2868,6 +3508,8 @@ def available_start_bases_text(evidence: StartDateEvidence, source_text: str) ->
                 for value, names in sorted(metadata.items())
             )
         )
+    if evidence.refused_revision_dates:
+        parts.append(refused_revision_dates_text(evidence.refused_revision_dates))
     unchanged_since = evidence.unchanged_since_start(source_text)
     if unchanged_since is not None:
         parts.append(
@@ -2885,6 +3527,20 @@ def available_start_bases_text(evidence: StartDateEvidence, source_text: str) ->
         )
     else:
         parts.append("`snapshot`: none, because " + "; ".join(barriers))
+    if evidence.amendment_context:
+        starts = evidence.amendment_starts
+        parts.append(
+            "amendment documents: "
+            + "".join(
+                f"the `commencement_date` `{value}`, or "
+                for value in (starts.commencement_dates if starts else ())
+            )
+            + f"a date that an `{START_DATE_PROOF_KIND}` proof atom of the same "
+            "version (`path: versions[N].effective_from`) quotes from a bound "
+            "amendment document, or from another manual page of the same "
+            "publisher, where the text that states the start opens with "
+            '"Effective" and the date (or prints "is effective" and the date)'
+        )
     return "; ".join(parts)
 
 
@@ -2899,9 +3555,9 @@ def start_basis_issues(
     """Refuse every start of a new candidate that has no basis.
 
     Scope: a corpus citation of any document class. With amendment or
-    commencement context, an authenticated commencement date (not one of the
-    bases) can date the text, so only the scaffold is refused there: it
-    never has a basis. One issue per distinct refused value. A snapshot date
+    commencement context, a start without a basis passes only when the bound
+    documents support it (:func:`amendment_start_supported`); the scaffold
+    never passes. One issue per distinct refused value. A snapshot date
     (``source_as_of`` or the evidence floor) that the snapshot barriers
     refuse is :data:`CHECK_SNAPSHOT_START_WITH_STATED_DATE`; every other
     refused start is :data:`CHECK_START_WITHOUT_BASIS`.
@@ -2918,16 +3574,23 @@ def start_basis_issues(
         if raw_content is not None
         else frozenset()
     )
+    rules = payload.get("rules")
+    rules = rules if isinstance(rules, list) else []
     refused: dict[tuple[bool, str], list[StartBasisRecord]] = {}
     for record in records:
         if record.basis is not None or (record.rule_index, record.field) in carried:
             continue
-        if (
-            evidence.amendment_context
-            and record.effective_from != SCAFFOLD_START.isoformat()
+        if evidence.amendment_context and amendment_start_supported(
+            evidence.amendment_starts,
+            rules[record.rule_index] if record.rule_index < len(rules) else None,
+            field=record.field,
+            start=record.effective_from,
+            unit_paths=evidence.unit_citation_paths,
         ):
             continue
-        snapshot = record.effective_from in snapshot_values
+        snapshot = (
+            record.effective_from in snapshot_values and not evidence.amendment_context
+        )
         refused.setdefault((snapshot, record.effective_from), []).append(record)
     if not refused:
         return []
@@ -2958,8 +3621,16 @@ def start_basis_issues(
             overridden = start in {
                 value.isoformat() for value in evidence.overridden_currency_dates
             }
+            printed_effective = start in {
+                value.isoformat() for value in evidence.overridden_revision_dates
+            }
             reason = (
-                f"{where}: a revision or current-through date of the corpus "
+                f"{where}: the revision date of the corpus metadata, which is no "
+                "basis while the unit text prints an effective date ("
+                + ", ".join(f"`{p}`" for p in evidence.effective_phrases[:5])
+                + "): that date dates the rule that it stands with"
+                if printed_effective
+                else f"{where}: a revision or current-through date of the corpus "
                 "metadata, which is no basis while the metadata also states an "
                 "effective date: the effective date dates the text"
                 if overridden
@@ -3005,12 +3676,18 @@ def start_basis_manifest_entries(
                 f"start `{record.effective_from}` of `{record.rule}` "
                 f"({record.field}) has no start basis"
             )
+        if record.kind not in START_KINDS_OF_BASIS[record.basis]:
+            raise ValueError(
+                f"start `{record.effective_from}` of `{record.rule}` "
+                f"({record.field}) has no kind of date"
+            )
         entries.append(
             {
                 "rule": record.rule,
                 "field": record.field,
                 "effective_from": record.effective_from,
                 "basis": str(record.basis),
+                "kind": str(record.kind),
             }
         )
     return entries

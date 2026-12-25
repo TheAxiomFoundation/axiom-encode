@@ -270,14 +270,15 @@ def test_a_call_that_errors_is_recorded_and_is_not_a_pass(tmp_path):
     assert admit(record) != []
 
 
-def test_a_review_that_did_not_show_every_byte_is_not_passed(tmp_path):
-    """Above the chunk caps the reviewer sees the start only: ``partial``."""
+def test_a_review_that_cannot_show_every_byte_is_not_passed(tmp_path):
+    """Above the chunk caps no call is made: ``unavailable``."""
 
     record = make_record(tmp_path, output=reply(), source_text="word\n" * (8 * 24_000))
-    assert record["status"] == "partial"
-    assert record["generalist_review"]["reason"] == "review_saw_truncated_source"
-    (issue,) = admit(record)
-    assert "the review status is partial" in issue
+    assert record["status"] == "unavailable"
+    assert record["generalist_review"]["reason"] == "reviewer_error"
+    assert record["calls"] == []
+    assert record["findings"][0]["text"].startswith("review_incomplete: ")
+    assert any("the review status is unavailable" in issue for issue in admit(record))
 
 
 @pytest.mark.parametrize(

@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import argparse
 import csv
+import hashlib
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -24,6 +27,7 @@ from tests.environment_assertions import hides_environment
 START = datetime(2026, 12, 11, 12, 0, 0, tzinfo=UTC)
 VERSION = "0.2.2435"
 FLOOR = kit.CONTRIBUTOR_RUNTIME_FLOOR
+FLOOR_COMMIT = kit.CONTRIBUTOR_RUNTIME_FLOOR_COMMIT
 
 
 @pytest.fixture(autouse=True)
@@ -492,6 +496,21 @@ def make_cfg(tmp_path: Path, **extra) -> kit.KitConfig:
     return kit.KitConfig(**values)
 
 
+# A build commit that the default probe's ancestry check accepts.
+BUILT_FROM = "b" * 40
+
+
+def attested(version: str = VERSION, commit: str | None = BUILT_FROM) -> dict:
+    """What read_runtime_attestation returns for a runtime of ``version``."""
+
+    return {
+        "path": f"/opt/axiom-verification-{version}/python/runtime-attestation.json",
+        "version": version,
+        "commit": commit,
+        "error": None,
+    }
+
+
 def probe(**extra) -> kit.Probe:
     values = dict(
         environ={"HOME": "/h", "PATH": "/usr/bin"},
@@ -515,8 +534,18 @@ def probe(**extra) -> kit.Probe:
             "origin_url": "https://github.com/TheAxiomFoundation/rulespec-us.git",
         },
         gh_login=None,
+        runtime_attestation=attested(),
+        is_ancestor=lambda older, newer: True,
+        on_main_line=lambda commit: True,
     )
     values.update(extra)
+    if "declared_version" not in values:
+        # The build commit declares the attested version unless a test says not.
+        values["declared_version"] = (
+            lambda commit, found=values["runtime_attestation"]: (found or {}).get(
+                "version"
+            )
+        )
     return kit.Probe(**values)
 
 
@@ -606,8 +635,12 @@ def test_preflight_accepts_a_runtime_between_the_floor_and_main(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(kit, "CONTRIBUTOR_RUNTIME_FLOOR", "0.2.2440")
-    main = probe(checkout_version="0.2.2450", signing_version="0.2.2450")
     for version in ("0.2.2440", "0.2.2445", "0.2.2450"):
+        main = probe(
+            checkout_version="0.2.2450",
+            signing_version="0.2.2450",
+            runtime_attestation=attested(version),
+        )
         cfg = make_cfg(tmp_path, runtime_prefix=install(tmp_path, version))
         problems, report = kit.preflight(cfg, main)
         assert problems == [], (version, problems)
@@ -643,7 +676,12 @@ def test_the_floor_compares_versions_as_numbers(
     monkeypatch.setattr(kit, "CONTRIBUTOR_RUNTIME_FLOOR", "0.2.9999")
     cfg = make_cfg(tmp_path, runtime_prefix=install(tmp_path, "0.2.10000"))
     problems, _ = kit.preflight(
-        cfg, probe(checkout_version="0.2.10000", signing_version="0.2.10000")
+        cfg,
+        probe(
+            checkout_version="0.2.10000",
+            signing_version="0.2.10000",
+            runtime_attestation=attested("0.2.10000"),
+        ),
     )
     assert problems == []
 
@@ -654,6 +692,442 @@ def test_the_declared_floor_is_a_released_version_of_main() -> None:
     floor = kit.version_tuple(FLOOR)
     assert kit.version_tuple(kit.MINIMUM_RUNTIME_VERSION) <= floor
     assert floor <= kit.version_tuple(__version__)
+
+
+def _repo_git(repo: Path, *argv: str) -> str:
+    return subprocess.run(
+        [
+            "git",
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            *argv,
+        ],
+        cwd=repo,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+
+
+def _commit_version(repo: Path, version: str, message: str) -> str:
+    init = repo / "src" / "axiom_encode" / "__init__.py"
+    init.parent.mkdir(parents=True, exist_ok=True)
+    init.write_text(f'__version__ = "{version}"\n')
+    _repo_git(repo, "add", "-A")
+    _repo_git(repo, "commit", "-q", "-m", message)
+    return _repo_git(repo, "rev-parse", "HEAD")
+
+
+@pytest.fixture
+def floor_history(tmp_path: Path) -> dict[str, Path | str]:
+    """Main with a fix that lands between a bump's base and the bump's merge.
+
+    On main's first-parent line: base, fix, merge, later, fix2, merge2. The
+    merge's second parent is bump, the bump's own commit on base: the floor
+    version, no fix. The same again above the floor: bump2 (0.2.2532) on
+    later, merged as merge2 after fix2.
+    """
+
+    repo = tmp_path / "axiom-encode"
+    repo.mkdir()
+    _repo_git(repo, "init", "-q", "-b", "main")
+    base = _commit_version(repo, "0.2.2530", "Bump encoder version to 0.2.2530")
+    _repo_git(repo, "checkout", "-q", "-b", "automation/encoder-version-0.2.2531")
+    bump = _commit_version(repo, "0.2.2531", "Bump encoder version to 0.2.2531")
+    _repo_git(repo, "checkout", "-q", "main")
+    (repo / "fix.py").write_text("FIXED = True\n")
+    _repo_git(repo, "add", "-A")
+    _repo_git(repo, "commit", "-q", "-m", "A validator fix")
+    _repo_git(
+        repo,
+        "merge",
+        "-q",
+        "--no-ff",
+        "-m",
+        "Merge pull request #2 from TheAxiomFoundation/automation/encoder-version-0.2.2531",
+        "automation/encoder-version-0.2.2531",
+    )
+    merge = _repo_git(repo, "rev-parse", "HEAD")
+    (repo / "later.py").write_text("LATER = True\n")
+    _repo_git(repo, "add", "-A")
+    _repo_git(repo, "commit", "-q", "-m", "A later change")
+    later = _repo_git(repo, "rev-parse", "HEAD")
+    _repo_git(repo, "checkout", "-q", "-b", "automation/encoder-version-0.2.2532")
+    bump2 = _commit_version(repo, "0.2.2532", "Bump encoder version to 0.2.2532")
+    _repo_git(repo, "checkout", "-q", "main")
+    (repo / "fix2.py").write_text("FIXED = 2\n")
+    _repo_git(repo, "add", "-A")
+    _repo_git(repo, "commit", "-q", "-m", "Another validator fix")
+    fix2 = _repo_git(repo, "rev-parse", "HEAD")
+    _repo_git(
+        repo,
+        "merge",
+        "-q",
+        "--no-ff",
+        "-m",
+        "Merge pull request #4 from TheAxiomFoundation/automation/encoder-version-0.2.2532",
+        "automation/encoder-version-0.2.2532",
+    )
+    merge2 = _repo_git(repo, "rev-parse", "HEAD")
+    return {
+        "repo": repo,
+        "base": base,
+        "bump": bump,
+        "merge": merge,
+        "later": later,
+        "bump2": bump2,
+        "fix2": fix2,
+        "merge2": merge2,
+    }
+
+
+def _floor_preflight(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    history: dict[str, Path | str],
+    *,
+    commit: str,
+    version: str = "0.2.2531",
+    floor: str = "0.2.2531",
+) -> tuple[list[str], dict]:
+    """Preflight of a runtime of ``version`` built from ``commit``, with the
+    floor at the merge of the 0.2.2531 bump and main at 0.2.2532; ancestry,
+    main's first-parent line and declared versions come from the git repo."""
+
+    monkeypatch.setattr(kit, "CONTRIBUTOR_RUNTIME_FLOOR", floor)
+    monkeypatch.setattr(kit, "CONTRIBUTOR_RUNTIME_FLOOR_COMMIT", history["merge"])
+    repo = history["repo"]
+    cfg = make_cfg(tmp_path, runtime_prefix=install(tmp_path, version))
+    return kit.preflight(
+        cfg,
+        probe(
+            checkout_version="0.2.2532",
+            signing_version="0.2.2532",
+            runtime_attestation=attested(version, commit=commit),
+            is_ancestor=lambda older, newer: kit.commit_is_ancestor(repo, older, newer),
+            on_main_line=lambda built: kit.on_first_parent_line(repo, built, "main"),
+            declared_version=lambda built: kit.declared_version_at(repo, built),
+        ),
+    )
+
+
+def test_preflight_refuses_a_runtime_built_from_the_bump_commit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, floor_history: dict
+) -> None:
+    # The known-bad runtime: the bump's own commit declares the floor version
+    # but lacks the fix that landed before the bump's merge (0.2.2531 built
+    # from 98b2aac instead of its merge 1cbafb9).
+    problems, report = _floor_preflight(
+        tmp_path, monkeypatch, floor_history, commit=floor_history["bump"]
+    )
+    assert report["runtime_version"] == "0.2.2531"
+    assert len(problems) == 1, problems
+    [problem] = problems
+    assert "is not on origin/main's first-parent line" in problem
+    assert "merge commit of main's version bump" in problem
+    assert report["runtime_attested_commit"] == floor_history["bump"]
+    assert report["runtime_floor_commit"] == floor_history["merge"]
+
+
+def test_preflight_refuses_a_later_bumps_own_commit_above_the_floor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, floor_history: dict
+) -> None:
+    # The known-bad runtime above the floor: bump2 declares 0.2.2532 and
+    # contains the floor commit, but lacks fix2, which landed before its merge.
+    assert kit.commit_is_ancestor(
+        floor_history["repo"], floor_history["merge"], floor_history["bump2"]
+    )
+    problems, report = _floor_preflight(
+        tmp_path,
+        monkeypatch,
+        floor_history,
+        commit=floor_history["bump2"],
+        version="0.2.2532",
+    )
+    assert len(problems) == 1, problems
+    assert "is not on origin/main's first-parent line" in problems[0]
+    assert report["runtime_attested_commit"] == floor_history["bump2"]
+
+
+def test_preflight_refuses_a_main_commit_that_declares_another_version(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, floor_history: dict
+) -> None:
+    # fix2 is on main's first-parent line and contains the floor commit, but
+    # its __init__.py declares 0.2.2531, not the attested 0.2.2532.
+    problems, _ = _floor_preflight(
+        tmp_path,
+        monkeypatch,
+        floor_history,
+        commit=floor_history["fix2"],
+        version="0.2.2532",
+    )
+    [problem] = problems
+    assert "src/axiom_encode/__init__.py declares '0.2.2531', not 0.2.2532" in problem
+
+
+def test_preflight_refuses_a_main_commit_without_the_floor_commit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, floor_history: dict
+) -> None:
+    # base is on main's line and declares 0.2.2530, but the floor commit (the
+    # 0.2.2531 merge) is not in it. A floor version below the floor commit's
+    # version is artificial; it isolates the ancestry check.
+    problems, _ = _floor_preflight(
+        tmp_path,
+        monkeypatch,
+        floor_history,
+        commit=floor_history["base"],
+        version="0.2.2530",
+        floor="0.2.2530",
+    )
+    [problem] = problems
+    assert "does not contain the contributor runtime floor commit" in problem
+    assert floor_history["merge"][:12] in problem
+
+
+@pytest.mark.parametrize(
+    ("built_from", "version"),
+    [("merge", "0.2.2531"), ("later", "0.2.2531"), ("merge2", "0.2.2532")],
+)
+def test_preflight_accepts_a_runtime_built_from_a_merge_or_a_main_descendant(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    floor_history: dict,
+    built_from: str,
+    version: str,
+) -> None:
+    problems, report = _floor_preflight(
+        tmp_path,
+        monkeypatch,
+        floor_history,
+        commit=floor_history[built_from],
+        version=version,
+    )
+    assert problems == []
+    assert report["runtime_attested_commit"] == floor_history[built_from]
+
+
+def test_preflight_refuses_a_build_commit_the_checkout_does_not_know(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, floor_history: dict
+) -> None:
+    problems, _ = _floor_preflight(
+        tmp_path, monkeypatch, floor_history, commit="c" * 40
+    )
+    [problem] = problems
+    assert "is not on origin/main's first-parent line" in problem
+
+
+def test_preflight_refuses_when_main_or_the_floor_commit_cannot_be_read(
+    tmp_path: Path,
+) -> None:
+    problems, _ = kit.preflight(
+        make_cfg(tmp_path), probe(on_main_line=lambda commit: None)
+    )
+    [problem] = problems
+    assert "first-parent line cannot be read" in problem
+    problems, _ = kit.preflight(
+        make_cfg(tmp_path), probe(is_ancestor=lambda older, newer: None)
+    )
+    [problem] = problems
+    assert "does not know after a fetch of origin main" in problem
+    assert BUILT_FROM[:12] in problem and BUILT_FROM not in problem
+
+
+def test_a_failed_fetch_advises_a_fetch_not_a_new_install(tmp_path: Path) -> None:
+    # An old origin/main may lack a good build commit: fetch, do not reinstall.
+    cfg = make_cfg(tmp_path)
+    for fetched, advice in (
+        (False, "fetch origin main, then run preflight again"),
+        (True, "install the runtime from the merge commit"),
+        (None, "install the runtime from the merge commit"),
+    ):
+        problems, _ = kit.preflight(
+            cfg, probe(main_fetched=fetched, on_main_line=lambda commit: False)
+        )
+        [problem] = problems
+        assert "is not on origin/main's first-parent line" in problem
+        assert advice in problem, (fetched, problem)
+        problems, _ = kit.preflight(
+            cfg,
+            probe(main_fetched=fetched, is_ancestor=lambda older, newer: None),
+        )
+        [problem] = problems
+        assert advice in problem, (fetched, problem)
+
+
+@pytest.mark.parametrize(
+    "commit", [None, "", "abc123", "B" * 40, "b" * 39, "b" * 41, "-" + "b" * 39]
+)
+def test_preflight_refuses_a_malformed_build_commit(
+    tmp_path: Path, commit: str | None
+) -> None:
+    calls: list[tuple[str, str]] = []
+    problems, _ = kit.preflight(
+        make_cfg(tmp_path),
+        probe(
+            runtime_attestation=attested(commit=commit),
+            is_ancestor=lambda older, newer: calls.append((older, newer)) or True,
+        ),
+    )
+    [problem] = problems
+    assert "not a 40-hex commit" in problem
+    assert calls == []  # a malformed commit never reaches git
+
+
+def test_preflight_refuses_an_attestation_of_another_version(tmp_path: Path) -> None:
+    problems, _ = kit.preflight(
+        make_cfg(tmp_path), probe(runtime_attestation=attested("0.2.2434"))
+    )
+    [problem] = problems
+    assert f"names version '0.2.2434', not the folder version {VERSION}" in problem
+
+
+def test_preflight_refuses_a_missing_or_unreadable_attestation(
+    tmp_path: Path,
+) -> None:
+    cfg = make_cfg(tmp_path)
+    missing = kit.read_runtime_attestation(cfg.runtime_prefix)
+    problems, report = kit.preflight(cfg, probe(runtime_attestation=missing))
+    assert any("runtime-attestation.json is missing" in p for p in problems)
+    assert report["runtime_attested_commit"] is None
+    problems, _ = kit.preflight(cfg, probe(runtime_attestation=None))
+    assert any("was not read" in p for p in problems)
+    path = cfg.runtime_prefix / kit.RUNTIME_ATTESTATION
+    path.parent.mkdir(parents=True)
+    for text, message in (
+        ("{not json", "is unreadable (JSONDecodeError)"),
+        ("[]", "is unreadable (RuntimeError)"),  # not a JSON object
+        ('{"axiom_encode": "x"}', "has no axiom_encode object"),
+    ):
+        path.write_text(text)
+        attestation = kit.read_runtime_attestation(cfg.runtime_prefix)
+        problems, _ = kit.preflight(cfg, probe(runtime_attestation=attestation))
+        assert any(message in p for p in problems), (text, problems)
+        # The shared reader's own text ("Cannot apply generated RuleSpec") is
+        # not shown.
+        assert not any("Cannot apply" in p for p in problems), problems
+    path.write_bytes(b'{"axiom_encode": "\xff"}')
+    attestation = kit.read_runtime_attestation(cfg.runtime_prefix)
+    assert attestation["error"] == "is unreadable (UnicodeDecodeError)"
+
+
+def test_a_deeply_nested_attestation_is_unreadable_not_a_traceback(
+    tmp_path: Path,
+) -> None:
+    cfg = make_cfg(tmp_path)
+    path = cfg.runtime_prefix / kit.RUNTIME_ATTESTATION
+    path.parent.mkdir(parents=True)
+    depth = 30_000  # under the 1 MiB cap, over the parser's recursion limit
+    path.write_text("[" * depth + "]" * depth)
+    attestation = kit.read_runtime_attestation(cfg.runtime_prefix)
+    assert attestation["error"] == "is unreadable (RecursionError)"
+    problems, _ = kit.preflight(cfg, probe(runtime_attestation=attestation))
+    [problem] = problems
+    assert "runtime-attestation.json is unreadable (RecursionError)" in problem
+
+
+def test_an_oversized_fifo_or_symlinked_attestation_is_refused(
+    tmp_path: Path,
+) -> None:
+    # The shared bounded reader: a 1 MiB cap, a regular file, no final
+    # symlink (O_NOFOLLOW) and no blocking open.
+    cfg = make_cfg(tmp_path)
+    path = cfg.runtime_prefix / kit.RUNTIME_ATTESTATION
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps({"axiom_encode": attested()}) + " " * (1 << 20))
+    attestation = kit.read_runtime_attestation(cfg.runtime_prefix)
+    assert attestation["error"].startswith("is unreadable (OSError: exceeds")
+    problems, _ = kit.preflight(cfg, probe(runtime_attestation=attestation))
+    [problem] = problems
+    assert "runtime-attestation.json is unreadable (OSError" in problem
+    assert "Cannot apply" not in problem
+    path.unlink()
+    os.mkfifo(path)  # an open for reading would block without O_NONBLOCK
+    attestation = kit.read_runtime_attestation(cfg.runtime_prefix)
+    assert attestation["error"] == "is unreadable (OSError: not a regular file)"
+    path.unlink()
+    for target in (Path("/dev/zero"), tmp_path / "nowhere"):
+        path.symlink_to(target)
+        attestation = kit.read_runtime_attestation(cfg.runtime_prefix)
+        assert attestation["error"].startswith("is unreadable (OSError"), target
+        assert attestation["commit"] is None
+        path.unlink()
+
+
+def test_the_attestation_is_read_from_the_provisioners_layout(tmp_path: Path) -> None:
+    # The members that provision_verification_supervisor.py writes.
+    cfg = make_cfg(tmp_path)
+    path = cfg.runtime_prefix / "python" / "runtime-attestation.json"
+    path.parent.mkdir(parents=True)
+    path.write_text(
+        json.dumps(
+            {
+                "schema": "axiom-encode/trusted-runtime-attestation/v1",
+                "provisioned_at": "2026-12-24T00:00:00+00:00",
+                "axiom_encode": {
+                    "origin_repository": "github.com/TheAxiomFoundation/axiom-encode",
+                    "commit": BUILT_FROM,
+                    "version": VERSION,
+                    "package_tree_sha256": "0" * 64,
+                },
+            }
+        )
+    )
+    attestation = kit.read_runtime_attestation(cfg.runtime_prefix)
+    assert attestation["version"] == VERSION
+    assert attestation["commit"] == BUILT_FROM
+    assert attestation["error"] is None
+    problems, report = kit.preflight(cfg, probe(runtime_attestation=attestation))
+    assert problems == []
+    assert report["runtime_attested_commit"] == BUILT_FROM
+    provisioner = (
+        kit.REPO_ROOT / "scripts" / "provision_verification_supervisor.py"
+    ).read_text()
+    assert '_RUNTIME_ATTESTATION_FILENAME = "runtime-attestation.json"' in provisioner
+    assert 'runtime = destination / "python"' in provisioner
+    assert '"commit": encoder_commit,' in provisioner
+    assert '"version": declared_version,' in provisioner
+
+
+def _checkout_has(commit: str) -> bool:
+    return (
+        subprocess.run(
+            ["git", "-C", str(kit.REPO_ROOT), "cat-file", "-e", f"{commit}^{{commit}}"],
+            capture_output=True,
+        ).returncode
+        == 0
+    )
+
+
+def test_the_floor_commit_is_the_merge_of_the_floor_bump() -> None:
+    assert kit.COMMIT_RX.fullmatch(FLOOR_COMMIT)
+    shallow = _repo_git(kit.REPO_ROOT, "rev-parse", "--is-shallow-repository")
+    if shallow == "true" or not _checkout_has(FLOOR_COMMIT):
+        pytest.skip("the floor commit or its parents are not in this checkout")
+
+    def at(ref: str) -> str:
+        return _repo_git(kit.REPO_ROOT, "show", f"{ref}:src/axiom_encode/__init__.py")
+
+    assert f'__version__ = "{FLOOR}"' in at(FLOOR_COMMIT)
+    parents = _repo_git(kit.REPO_ROOT, "rev-list", "--parents", "-n", "1", FLOOR_COMMIT)
+    _, first, bump = parents.split()
+    subject = _repo_git(kit.REPO_ROOT, "log", "-1", "--format=%s", FLOOR_COMMIT)
+    assert subject.startswith("Merge pull request #")
+    assert f"/automation/encoder-version-{FLOOR}-" in subject
+    # The bump App's merge: the bump declares the floor, main before it did not.
+    assert f'__version__ = "{FLOOR}"' in at(bump)
+    assert f'__version__ = "{FLOOR}"' not in at(first)
+    # On main's first-parent line, and the bump's own commit lacks it.
+    first_parent = _repo_git(kit.REPO_ROOT, "rev-list", "--first-parent", "HEAD")
+    assert FLOOR_COMMIT in first_parent.split()
+    assert kit.commit_is_ancestor(kit.REPO_ROOT, FLOOR_COMMIT, bump) is False
+    assert kit.on_first_parent_line(kit.REPO_ROOT, bump, "HEAD") is False
+    assert kit.on_first_parent_line(kit.REPO_ROOT, FLOOR_COMMIT, "HEAD") is True
+    assert kit.declared_version_at(kit.REPO_ROOT, FLOOR_COMMIT) == FLOOR
+    assert kit.commit_is_ancestor(kit.REPO_ROOT, FLOOR_COMMIT, "HEAD") is True
 
 
 def test_a_claim_records_the_runtime_version_not_the_checkout(
@@ -1854,4 +2328,473 @@ def test_the_real_encode_parser_names_every_flag_the_runner_passes(
     assert result.returncode == 0, result.stderr[-2000:]
     assert (
         runner.missing_encode_flags(_sample_encode_command(runner), result.stdout) == []
+    )
+
+
+# ------------------------------------------------------------------ holds
+
+
+def hold_by_hand(
+    store_root: Path,
+    clock: Clock,
+    citations: list[str],
+    *,
+    source: str = "by-hand",
+    document: dict | None = None,
+) -> None:
+    """Write the hold list straight into the store, as any writer can.
+
+    No queue code runs: no lease is swept, so only the kit's own checks
+    stand between the hold and the encode.
+    """
+
+    store = LocalFileStore(store_root, clock=clock)
+    snapshot = store.snapshot()
+    checked = {}
+    for path in snapshot.paths():
+        if path.startswith("units/"):
+            units = snapshot.read(path)
+            members = sorted(u["citation"] for u in units["units"])
+            checked[units["package"]] = hashlib.sha256(
+                "\n".join(members).encode()
+            ).hexdigest()
+    stamp = START.strftime("%Y-%m-%dT%H:%M:%SZ")
+    document = document or {
+        "schema": "axiom-encode/central-queue/holds/v1",
+        "published_at": stamp,
+        "published_by": "owner",
+        "sources": {source: {"kind": "queue", "match": "unit"}},
+        "checked": checked,
+        "holds": [
+            {
+                "citation": c,
+                "class": "corpus-text-loss:text-lost",
+                "source": source,
+                "added_at": stamp,
+                "added_by": "owner",
+            }
+            for c in citations
+        ],
+    }
+    store.commit(snapshot.revision, {"lists/holds.json": document}, "hold")
+
+
+def ledger_entry(tmp_path: Path, clock: Clock, package: str, citation: str) -> dict:
+    snapshot = LocalFileStore(tmp_path / "store", clock=clock).snapshot()
+    return snapshot.read(f"ledger/{package}.json")["units"][citation]
+
+
+def test_a_unit_held_after_its_claim_is_not_encoded(
+    queue: EncodeQueue, tmp_path: Path, clock: Clock
+) -> None:
+    """Known-bad case: a hold that arrives between the claim and the encode.
+
+    The screen runs after the claim, so its pull request listing is the
+    moment the hold lands. Before this change the held unit went to the
+    runner and, under one attempt, spent its only attempt.
+    """
+
+    pa = [cite("pa", n) for n in range(1, 5)]
+
+    def hold_after_claim() -> dict:
+        assert ledger_entry(tmp_path, clock, "income_tax-us-pa", pa[0])["state"] == (
+            "reserved"
+        )
+        hold_by_hand(tmp_path / "store", clock, [pa[0]])
+        return {}
+
+    runner = FakeRunner({})
+    lines: list[str] = []
+    record = kit.Kit(
+        make_cfg(tmp_path),
+        queue,
+        runner=runner,
+        stamp="20261224T120000Z",
+        out=lines.append,
+        open_prs=hold_after_claim,
+    ).run(max_batches=1)
+    only = runner.calls[0].argv[runner.calls[0].argv.index("--only") + 1]
+    assert pa[0] not in only.split(",")
+    assert only.split(",") == pa[1:]
+    entry = ledger_entry(tmp_path, clock, "income_tax-us-pa", pa[0])
+    assert (entry["state"], entry["attempts"]) == ("blocked", 0)
+    assert entry["category"] == model.HOLD_CATEGORY
+    assert "by-hand" in entry["unblock"]
+    [batch] = record["batches"]
+    assert [x["citation"] for x in batch["held"]] == [pa[0]]
+    assert batch["outcomes"]["held"] == 1
+    assert any("held, not encoded" in line and pa[0] in line for line in lines)
+    # While the hold stands, no machine claims the unit again.
+    other = {"machine": "contrib-2", "person": "helper"}
+    assert pa[0] not in {u["citation"] for u in claim(queue, other, count=40)}
+
+
+def test_a_hold_published_after_the_claim_frees_the_lease_with_no_attempt(
+    queue: EncodeQueue, tmp_path: Path, clock: Clock
+) -> None:
+    pa = [cite("pa", n) for n in range(1, 5)]
+
+    def publish_after_claim() -> dict:
+        result = queue.publish_holds(
+            {"corpus-holds": {"kind": "queue", "match": "tree"}},
+            [{"citation": pa[1], "class": "text-lost", "source": "corpus-holds"}],
+            person="owner",
+        )
+        assert result["blocked"] == [pa[1]]
+        return {}
+
+    runner = FakeRunner({})
+    record = kit.Kit(
+        make_cfg(tmp_path),
+        queue,
+        runner=runner,
+        stamp="20261224T120001Z",
+        out=lambda _: None,
+        open_prs=publish_after_claim,
+    ).run(max_batches=1)
+    only = runner.calls[0].argv[runner.calls[0].argv.index("--only") + 1]
+    assert pa[1] not in only.split(",")
+    assert record["batches"][0]["outcomes"]["held"] == 1
+    row = state_of(queue, pa[1])
+    assert row["state"] == "blocked" and "corpus-holds" in row["unblock"]
+    assert ledger_entry(tmp_path, clock, "income_tax-us-pa", pa[1])["attempts"] == 0
+    # The hold is removed: the unit is claimable again, its attempt unspent.
+    queue.publish_holds({}, [], person="owner", clear=True)
+    assert pa[1] in {u["citation"] for u in claim(queue, HELPER, count=40)}
+
+
+def test_the_queue_refuses_to_start_a_held_unit_without_the_kit_check(
+    queue: EncodeQueue,
+    tmp_path: Path,
+    clock: Clock,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The heartbeat that marks the units ``encoding`` is the second guard."""
+
+    pa = [cite("pa", n) for n in range(1, 5)]
+    monkeypatch.setattr(kit.Kit, "recheck_holds", lambda self, leases: (leases, [], []))
+
+    def hold_after_claim() -> dict:
+        hold_by_hand(tmp_path / "store", clock, [pa[2]])
+        return {}
+
+    runner = FakeRunner({})
+    record = kit.Kit(
+        make_cfg(tmp_path),
+        queue,
+        runner=runner,
+        stamp="20261224T120002Z",
+        out=lambda _: None,
+        open_prs=hold_after_claim,
+    ).run(max_batches=1)
+    only = runner.calls[0].argv[runner.calls[0].argv.index("--only") + 1]
+    assert pa[2] not in only.split(",")
+    assert record["batches"][0]["outcomes"]["held"] == 1
+    entry = ledger_entry(tmp_path, clock, "income_tax-us-pa", pa[2])
+    assert (entry["state"], entry["attempts"]) == ("blocked", 0)
+
+
+def test_a_hold_list_that_cannot_be_read_releases_the_batch(
+    queue: EncodeQueue, tmp_path: Path, clock: Clock
+) -> None:
+    def damage_after_claim() -> dict:
+        hold_by_hand(tmp_path / "store", clock, [], document={"schema": "other"})
+        return {}
+
+    runner = FakeRunner({})
+    record = kit.Kit(
+        make_cfg(tmp_path),
+        queue,
+        runner=runner,
+        stamp="20261224T120003Z",
+        out=lambda _: None,
+        open_prs=damage_after_claim,
+    ).run(max_batches=3)
+    assert runner.calls == []
+    [batch] = record["batches"]
+    assert "hold list cannot be read" in batch["stop"][0]
+    entry = ledger_entry(tmp_path, clock, "income_tax-us-pa", cite("pa", 1))
+    assert (entry["state"], entry["attempts"]) == ("ready", 0)
+
+
+def test_a_dry_run_names_a_held_unit_and_writes_nothing(
+    queue: EncodeQueue, tmp_path: Path, clock: Clock
+) -> None:
+    queue.publish_holds(
+        {"corpus-holds": {"kind": "queue", "match": "unit"}},
+        [{"citation": cite("pa", 1), "class": "text-lost", "source": "corpus-holds"}],
+        person="owner",
+    )
+    store = LocalFileStore(tmp_path / "store", clock=clock)
+    before = store.snapshot().revision
+    runner = FakeRunner({})
+    lines: list[str] = []
+    record = kit.Kit(
+        make_cfg(tmp_path),
+        queue,
+        runner=runner,
+        stamp="20261224T120004Z",
+        out=lines.append,
+    ).run(dry_run=True)
+    assert store.snapshot().revision == before
+    only = runner.calls[0].argv[runner.calls[0].argv.index("--only") + 1]
+    assert only.split(",") == [cite("pa", n) for n in range(2, 6)]
+    [batch] = record["batches"]
+    assert [x["citation"] for x in batch["held"]] == [cite("pa", 1)]
+    assert any("held, not previewed" in line for line in lines)
+
+
+def test_the_kit_refuses_a_package_whose_holds_were_not_republished(
+    queue: EncodeQueue, tmp_path: Path
+) -> None:
+    queue.publish_holds({}, [], person="owner", clear=True)
+    seeded(queue, "income_tax-us-pa", [cite("pa", n) for n in range(1, 8)])
+    with pytest.raises(kit.KitError, match="queue holds publish"):
+        kit.Kit(make_cfg(tmp_path), queue).packages()
+    queue.publish_holds({}, [], person="owner", clear=True)
+    assert kit.Kit(make_cfg(tmp_path), queue).packages()
+
+
+def test_publish_skips_a_candidate_on_the_hold_list(
+    queue: EncodeQueue,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    pa = [cite("pa", n) for n in range(1, 3)]
+    candidates = [
+        kit.Candidate(
+            citation=c,
+            module=tmp_path / "m.yaml",
+            test=tmp_path / "m.test.yaml",
+            target_path=model.target_path(c),
+        )
+        for c in pa
+    ]
+    monkeypatch.setattr(kit, "reviewed_candidates", lambda run: candidates)
+    published: list[str] = []
+
+    @hides_environment
+    def publish_one(cfg, args, candidate, records, env, stamp) -> None:
+        published.append(candidate.citation)
+
+    monkeypatch.setattr(kit, "_publish_one", publish_one)
+    queue.publish_holds(
+        {"start-dates": {"kind": "signing", "match": "unit"}},
+        [{"citation": pa[0], "class": "no start date", "source": "start-dates"}],
+        person="owner",
+    )
+    run = tmp_path / "results" / "run-20261224T120005Z"
+    run.mkdir(parents=True)
+    args = argparse.Namespace(run=run, citation=None, push=False)
+    assert kit._publish(make_cfg(tmp_path), args) == 0
+    assert published == [pa[1]]
+    assert "on the hold list" in capsys.readouterr().out
+
+
+def test_a_seed_during_a_run_stops_it_and_gives_back_the_batch(
+    queue: EncodeQueue, tmp_path: Path, clock: Clock
+) -> None:
+    """A build that changes a package mid-run: its holds wait for a publish.
+
+    The second batch claims the last two Pennsylvania units, then New York
+    is refused as stale. The kit gives the two back and stops the run.
+    """
+
+    pa = [cite("pa", n) for n in range(1, 7)]
+    ny = [cite("ny", n) for n in range(1, 5)]
+    queue.publish_holds(
+        {"corpus-holds": {"kind": "queue", "match": "tree"}}, [], person="owner"
+    )
+
+    class SeedingRunner(FakeRunner):
+        def __call__(self, call, on_wait, every):
+            if not self.calls:
+                seeded(queue, "income_tax-us-ny", ny)
+            return super().__call__(call, on_wait, every)
+
+    runner = SeedingRunner({})
+    lines: list[str] = []
+    record = kit.Kit(
+        make_cfg(tmp_path),
+        queue,
+        runner=runner,
+        stamp="20261224T120006Z",
+        out=lines.append,
+    ).run(max_batches=3)
+    assert len(runner.calls) == 1
+    first, stopped = record["batches"]
+    assert [x["citation"] for x in first["claimed"]] == pa[:4]
+    assert stopped["claimed"] == []
+    [reason] = stopped["stop"]
+    assert "income_tax-us-ny" in reason
+    assert "after the queue owner's next hold publish" in reason
+    saved = json.loads(
+        (tmp_path / "results" / "run-20261224T120006Z" / "kit-run.json").read_text()
+    )
+    assert saved["batches"][-1]["stop"] == [reason]
+    assert any(line.startswith("kit: stopped:") and reason in line for line in lines)
+    # The units the stopped batch claimed are free again, with no attempt.
+    for citation in pa[4:]:
+        assert state_of(queue, citation)["state"] == "ready"
+    # The next publish lets the run go on.
+    queue.publish_holds(
+        {"corpus-holds": {"kind": "queue", "match": "tree"}}, [], person="owner"
+    )
+    assert {u["citation"] for u in claim(queue, HELPER, count=40)} == set(pa[4:] + ny)
+
+
+def test_a_refused_hold_report_releases_the_lease(
+    queue: EncodeQueue,
+    tmp_path: Path,
+    clock: Clock,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The kit read a hold that was gone when it reported: never encoded."""
+
+    pa = [cite("pa", n) for n in range(1, 5)]
+    stale_index = model.HoldIndex(
+        {
+            "schema": model.HOLDS_SCHEMA,
+            "published_at": "2026-12-24T12:00:00Z",
+            "published_by": "owner",
+            "sources": {"gone": {"kind": "queue", "match": "unit"}},
+            "checked": {},
+            "holds": [
+                {
+                    "citation": pa[0],
+                    "class": "x",
+                    "source": "gone",
+                    "added_at": "2026-12-24T12:00:00Z",
+                    "added_by": "owner",
+                }
+            ],
+        }
+    )
+    monkeypatch.setattr(queue, "hold_index", lambda: stale_index)
+    runner = FakeRunner({})
+    lines: list[str] = []
+    record = kit.Kit(
+        make_cfg(tmp_path),
+        queue,
+        runner=runner,
+        stamp="20261224T120007Z",
+        out=lines.append,
+    ).run(max_batches=1)
+    only = runner.calls[0].argv[runner.calls[0].argv.index("--only") + 1]
+    assert only.split(",") == pa[1:]
+    assert any("hold report on" in line and "released" in line for line in lines)
+    assert state_of(queue, pa[0])["state"] == "ready"
+    [batch] = record["batches"]
+    assert batch["outcomes"].get("held") is None
+    assert batch["outcomes"]["released"] == 1
+    assert batch["held"] == [] and batch["released"] == [pa[0]]
+    saved = json.loads(
+        (tmp_path / "results" / "run-20261224T120007Z" / "kit-run.json").read_text()
+    )
+    assert saved["batches"][0]["released"] == [pa[0]]
+
+
+def test_a_failed_hold_report_stops_the_batch(
+    queue: EncodeQueue,
+    tmp_path: Path,
+    clock: Clock,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    pa = [cite("pa", n) for n in range(1, 5)]
+    hold_by_hand(tmp_path / "store", clock, [])
+    apply = queue.apply
+
+    def failing_apply(ops):
+        if any(op.get("category") == model.HOLD_CATEGORY for op in ops):
+            raise QueueError("the store answered 502")
+        return apply(ops)
+
+    monkeypatch.setattr(queue, "apply", failing_apply)
+
+    def hold_after_claim() -> dict:
+        hold_by_hand(tmp_path / "store", clock, [pa[0]])
+        return {}
+
+    runner = FakeRunner({})
+    record = kit.Kit(
+        make_cfg(tmp_path),
+        queue,
+        runner=runner,
+        stamp="20261224T120008Z",
+        out=lambda _: None,
+        open_prs=hold_after_claim,
+    ).run(max_batches=2)
+    assert runner.calls == []
+    [batch] = record["batches"]
+    assert batch["stop"] == [
+        "the held units cannot be reported: the store answered 502"
+    ]
+    for citation in pa:
+        assert state_of(queue, citation)["state"] in ("ready", "blocked")
+        entry = (
+            LocalFileStore(tmp_path / "store", clock=clock)
+            .snapshot()
+            .read("ledger/income_tax-us-pa.json")["units"]
+            .get(citation)
+        )
+        assert entry is None or entry["state"] == "ready"
+
+
+def damage_hold_list(store_root: Path, clock: Clock) -> None:
+    store = LocalFileStore(store_root, clock=clock)
+    snapshot = store.snapshot()
+    store.commit(snapshot.revision, {"lists/holds.json": {"schema": "x"}}, "damage")
+
+
+def test_a_damaged_hold_list_during_a_run_stops_it(
+    queue: EncodeQueue, tmp_path: Path, clock: Clock
+) -> None:
+    pa = [cite("pa", n) for n in range(1, 7)]
+    queue.publish_holds(
+        {"corpus-holds": {"kind": "queue", "match": "tree"}}, [], person="owner"
+    )
+
+    class DamagingRunner(FakeRunner):
+        def __call__(self, call, on_wait, every):
+            if not self.calls:
+                damage_hold_list(tmp_path / "store", clock)
+            return super().__call__(call, on_wait, every)
+
+    runner = DamagingRunner({})
+    lines: list[str] = []
+    record = kit.Kit(
+        make_cfg(tmp_path),
+        queue,
+        runner=runner,
+        stamp="20261224T120009Z",
+        out=lines.append,
+    ).run(max_batches=3)
+    assert len(runner.calls) == 1
+    first, stopped = record["batches"]
+    assert [x["citation"] for x in first["claimed"]] == pa[:4]
+    assert stopped["claimed"] == []
+    assert stopped["stop"] == [
+        "the hold list is damaged; run the kit again after the queue owner's "
+        "next hold publish"
+    ]
+    saved = json.loads(
+        (tmp_path / "results" / "run-20261224T120009Z" / "kit-run.json").read_text()
+    )
+    assert saved["batches"][-1]["stop"] == stopped["stop"]
+    # A new run refuses at the start and names the damage.
+    with pytest.raises(kit.KitError, match="the hold list is damaged"):
+        kit.Kit(make_cfg(tmp_path), queue).packages()
+
+
+def test_a_refused_release_is_logged_not_raised(
+    queue: EncodeQueue, tmp_path: Path
+) -> None:
+    lines: list[str] = []
+    k = kit.Kit(make_cfg(tmp_path), queue, out=lines.append)
+    k._release(
+        [{"citation": cite("pa", 1), "lease_id": "income_tax-us-pa.nolease0000"}]
+    )
+    assert any(
+        line.startswith(f"kit: release of {cite('pa', 1)} refused") for line in lines
     )

@@ -8,7 +8,7 @@ pinned by tests and guard encoding-benchmark regressions. Restructure freely;
 reword guarded content only with a benchmark run.
 """
 
-__version__ = 10
+__version__ = 11
 
 SOURCE_SCOPE_PROTOCOL = """Source-scope protocol:
 - Match each executable rule's `entity:` to the legal subject stated by the
@@ -1304,8 +1304,10 @@ _FORMULA_PROTOCOL = """- Put formulas under `versions: - effective_from: 'YYYY-M
   This overrides preservation of existing local input names: if a copied
   formula uses a date-valued fact name, rename that fact consistently to a
   semantic date-window predicate in formulas and tests.
-- Do not emit more than one `versions:` entry for `kind: derived`; the runtime
-  does not yet support period-selecting versioned formulas. Use a single
+- Give a `kind: derived` rule one `versions:` entry. The engine's explain mode,
+  which runs the companion tests, picks the version in force on the first day of
+  the case's period, but its dense mode refuses a derived rule with more than
+  one version. Use a single
   source-faithful conditional formula when the provision itself defines a
   temporal branch, or encode only the currently applicable provision after
   resolving the source context.
@@ -1313,6 +1315,10 @@ _FORMULA_PROTOCOL = """- Put formulas under `versions: - effective_from: 'YYYY-M
   additive adjustment changes over time, put the dated changes on named
   `parameter` or helper rules and keep the consuming `kind: derived` rule to
   one formula, such as `base_rate + temporary_adjustment + later_adjustment`.
+  The only exception: when a law replaces the whole computation from a stated
+  date, so that dated parameters cannot express the change, give the derived
+  rule one version for each computation, dated from the source, and write
+  a companion case for each version whose period starts inside it.
 - Formula strings use Axiom formula syntax: `if condition: value else: other`, `==`, `and`, and `or`.
   Do not write `else if` or `elif`; chain branches as
   `if condition: value else: if next_condition: next_value else: fallback`.

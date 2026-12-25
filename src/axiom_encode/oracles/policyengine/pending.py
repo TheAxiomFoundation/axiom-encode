@@ -196,10 +196,11 @@ def load_pending_file(path: Path, *, repo: str | None = None) -> PendingFile:
 def iter_pending_file_paths(root: Path) -> list[Path]:
     """Return the pending declaration in one explicit canonical checkout.
 
-    GitHub Actions places the repository at ``rulespec-us/rulespec-us`` and
-    passes the outer canonical checkout root to oracle coverage. Support that
-    exact nested checkout as well as the direct layout used by local callers.
-    Never scan sibling repositories.
+    GitHub Actions places the repository at ``rulespec-us/rulespec-us``. The
+    shared validate-rulespec workflow passes that inner checkout to oracle
+    coverage, as local callers pass theirs. Its legacy pending-safe variant
+    passes the outer directory. Support exactly these two layouts. Never scan
+    sibling repositories.
     """
 
     raw_root = Path(root).expanduser()

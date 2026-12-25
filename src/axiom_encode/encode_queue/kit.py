@@ -9,13 +9,21 @@ machine with the installed runtime and a subscription login:
 Per batch it
 
 1. checks the preconditions (:func:`preflight`): the installed runtime is
-   from ``CONTRIBUTOR_RUNTIME_FLOOR`` up to the signing version, and this
+   from ``CONTRIBUTOR_RUNTIME_FLOOR`` up to the signing version, its
+   attestation names a build commit on origin/main's first-parent line that
+   declares the runtime's version and contains
+   ``CONTRIBUTOR_RUNTIME_FLOOR_COMMIT``, and this
    checkout is the signing version; no API key, provider, R2 or Supabase variable is
    set; the Codex subscription login file exists (it is never read); no other
    encode, runner or signing supervisor runs; enough disk; the lid is open
    and the battery is not low;
 2. claims units from the packages assigned to the person (a lease, an atomic
-   claim; another machine never gets the same unit);
+   claim; another machine never gets the same unit; a unit on the queue's
+   hold list or attempted on machine 1 is never claimed), screens them, and
+   reads the hold list and the attempt list of machine 1 again right before
+   the encode: a unit held since its claim is reported ``blocked`` (category
+   ``queue-hold``, not an attempt) and never starts; a unit that machine 1
+   attempted since its claim is released (not an attempt) and never starts;
 3. runs them with the local parallel runner
    (``scripts/local_encode_runner/runner_parallel.py``, the runner of the
    live queue, unchanged): one attempt per unit, no feedback, review or
@@ -34,6 +42,7 @@ Per batch it
    refuses most of a batch, and prints a short summary.
 
 Results stay in ``results_root`` outside every git checkout. ``publish``
+skips a candidate on the hold list and
 turns reviewed clean candidates into candidate pull request branches (module
 and test only, on the newest RuleSpec main) with the review record that the
 promotion lane reads. ``bundle`` writes the typed outcomes of a run, with no
@@ -72,6 +81,10 @@ from axiom_encode.encode_queue.store import (
     LocalFileStore,
     QueueStore,
 )
+from axiom_encode.runtime_attestation import (
+    RUNTIME_ATTESTATION_FILENAME,
+    read_bounded_attestation_json,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 RULESPEC_REPO = "TheAxiomFoundation/rulespec-us"
@@ -82,6 +95,10 @@ BUNDLE_SCHEMA = "axiom-encode/contributor-results-bundle/v1"
 # Below this the runtime lacks fixes the first worklists need (PR 2486,
 # numeric-only values).
 MINIMUM_RUNTIME_VERSION = "0.2.2429"
+# After each version bump, the Contributor runtime floor workflow
+# (scripts/contributor_runtime_floor.py) reports when the floor below is behind
+# and the installable version to raise it to, with the merge commit that
+# CONTRIBUTOR_RUNTIME_FLOOR_COMMIT must name.
 # The oldest runtime a contributor run may use. Preflight accepts a runtime R
 # with CONTRIBUTOR_RUNTIME_FLOOR <= R <= the signing version (main's latest
 # bump), so a version bump on main does not force a new install. Landing does
@@ -93,7 +110,26 @@ MINIMUM_RUNTIME_VERSION = "0.2.2429"
 # the runner's encode command or to the runtime output it reads, or a security
 # fix. The version is assigned after merge, so raise it in a follow-up pull
 # request, to the version of the bump that carries the change.
-CONTRIBUTOR_RUNTIME_FLOOR = "0.2.2523"
+CONTRIBUTOR_RUNTIME_FLOOR = "0.2.2531"
+# The commit that a runtime at the floor must be built from: the merge of the
+# floor's version bump on main's first-parent line (the provisioner's
+# counted-from commit). The bump's own commit declares the same version but
+# lacks the pull requests that landed between its base and its merge, so the
+# version alone does not identify a good runtime. Preflight reads the
+# runtime's attestation and refuses a build commit that is not on origin/main's
+# first-parent line, that does not declare the runtime's version, or that does
+# not contain this one. Raise it together with the floor, to the merge that
+# scripts/contributor_runtime_floor.py names.
+CONTRIBUTOR_RUNTIME_FLOOR_COMMIT = "1cbafb93c23502b88b3aeab088d8244b8a81314a"
+# Where the provisioner (scripts/provision_verification_supervisor.py) writes
+# the runtime's identity: ``axiom_encode.version`` and ``axiom_encode.commit``.
+RUNTIME_ATTESTATION = Path("python") / RUNTIME_ATTESTATION_FILENAME
+MAIN_REF = "refs/remotes/origin/main"
+COMMIT_RX = re.compile(r"[0-9a-f]{40}")
+RUNTIME_FIX = (
+    "install the runtime from the merge commit of main's version bump "
+    "(`COMMIT` in docs/contributor-encode-queue.md)"
+)
 RUNTIME_RX = re.compile(r"axiom-verification-(\d+\.\d+\.\d+)")
 VERSION_RX = re.compile(r"\d+(?:\.\d+)+")
 # The names the live runner refuses (values are never read).
@@ -358,6 +394,20 @@ class Probe:
     rulespec: dict[str, Any] | None = None
     # The GitHub login of the local `gh` session (GitHub store only).
     gh_login: str | None = None
+    # The runtime's attestation (:func:`read_runtime_attestation`); None: not
+    # read, which preflight refuses like a missing file.
+    runtime_attestation: dict[str, Any] | None = None
+    # Whether the first commit is an ancestor of (or equal to) the second in
+    # this checkout, after the fetch of origin main; None: a commit is unknown.
+    is_ancestor: Callable[[str, str], bool | None] = lambda older, newer: None
+    # Whether a commit is on origin/main's first-parent line after the fetch:
+    # a bump's merge or another main commit, never a bump's own commit (a
+    # second parent). None: the line cannot be read.
+    on_main_line: Callable[[str], bool | None] = lambda commit: None
+    # The version that a commit's own src/axiom_encode/__init__.py declares.
+    declared_version: Callable[[str], str | None] = lambda commit: None
+    # Whether the fetch of origin main in this checkout succeeded; None: unknown.
+    main_fetched: bool | None = None
 
     @classmethod
     def live(cls, cfg: KitConfig) -> Probe:
@@ -379,6 +429,9 @@ class Probe:
                 text=True,
             ).stdout
             power = parse_power(pmset, ioreg)
+        # Fetch origin main first, so the build-commit checks below know main.
+        main_fetched = _fetch_main(REPO_ROOT)
+        signing_version = _signing_version(REPO_ROOT, fetch=False)
         return cls(
             dict(os.environ),
             __version__,
@@ -386,10 +439,80 @@ class Probe:
             free,
             power,
             os.getpid(),
-            signing_version=_signing_version(REPO_ROOT),
+            signing_version=signing_version,
             rulespec=_rulespec_state(cfg.rulespec_path),
             gh_login=_gh_login() if cfg.repo else None,
+            runtime_attestation=read_runtime_attestation(cfg.runtime_prefix),
+            is_ancestor=lambda older, newer: commit_is_ancestor(
+                REPO_ROOT, older, newer
+            ),
+            on_main_line=lambda commit: on_first_parent_line(
+                REPO_ROOT, commit, MAIN_REF
+            ),
+            declared_version=lambda commit: declared_version_at(REPO_ROOT, commit),
+            main_fetched=main_fetched,
         )
+
+
+def read_runtime_attestation(runtime_prefix: Path) -> dict[str, Any]:
+    """The version and build commit that the runtime's attestation records.
+
+    The file is read as data only, with the shared bounded reader
+    (:func:`axiom_encode.runtime_attestation.read_bounded_attestation_json`:
+    no final symlink, no blocking, a regular file, a size cap); nothing of the
+    runtime runs. ``error`` is None when the file was read and holds an
+    ``axiom_encode`` object.
+    """
+
+    path = runtime_prefix / RUNTIME_ATTESTATION
+    found: dict[str, Any] = {
+        "path": str(path),
+        "version": None,
+        "commit": None,
+        "error": None,
+    }
+    if not path.exists() and not path.is_symlink():
+        found["error"] = "is missing"
+        return found
+    try:
+        raw = read_bounded_attestation_json(path)
+    except (RuntimeError, RecursionError) as error:
+        found["error"] = f"is unreadable ({_unreadable_reason(error)})"
+        return found
+    encoder = raw.get("axiom_encode") if isinstance(raw, dict) else None
+    if not isinstance(encoder, dict):
+        found["error"] = "has no axiom_encode object"
+        return found
+    for key in ("version", "commit"):
+        value = encoder.get(key)
+        found[key] = value if isinstance(value, str) else None
+    return found
+
+
+def _unreadable_reason(error: BaseException) -> str:
+    """A short reason, without the reader's own message text."""
+
+    cause = error.__cause__ or error
+    reason = type(cause).__name__
+    if type(cause) is OSError and (cause.strerror or cause.args):
+        reason += f": {cause.strerror or cause.args[0]}"
+    return reason
+
+
+def commit_is_ancestor(repo: Path, older: str, newer: str) -> bool | None:
+    """``git merge-base --is-ancestor`` in ``repo``; None if a commit is unknown."""
+
+    for commit in (older, newer):
+        if _git_out(repo, "cat-file", "-e", f"{commit}^{{commit}}") is None:
+            return None
+    result = subprocess.run(
+        ["git", "-C", str(repo), "merge-base", "--is-ancestor", older, newer],
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode in (0, 1):
+        return result.returncode == 0
+    return None
 
 
 def _git_out(repo: Path, *argv: str) -> str | None:
@@ -399,11 +522,29 @@ def _git_out(repo: Path, *argv: str) -> str | None:
     return result.stdout.strip() if result.returncode == 0 else None
 
 
-def _signing_version(repo: Path) -> str | None:
-    _git_out(repo, "fetch", "--quiet", "origin", "main")
-    text = _git_out(repo, "show", "origin/main:src/axiom_encode/__init__.py") or ""
+def on_first_parent_line(repo: Path, commit: str, ref: str) -> bool | None:
+    """Whether ``commit`` is on the first-parent line of ``ref`` in ``repo``."""
+
+    line = _git_out(repo, "rev-list", "--first-parent", ref)
+    return None if line is None else commit in line.split()
+
+
+def declared_version_at(repo: Path, ref: str) -> str | None:
+    """The ``__version__`` of src/axiom_encode/__init__.py at ``ref``."""
+
+    text = _git_out(repo, "show", f"{ref}:src/axiom_encode/__init__.py") or ""
     match = re.search(r'__version__\s*=\s*"(\d+(?:\.\d+)+)"', text)
     return match.group(1) if match else None
+
+
+def _fetch_main(repo: Path) -> bool:
+    return _git_out(repo, "fetch", "--quiet", "origin", "main") is not None
+
+
+def _signing_version(repo: Path, *, fetch: bool = True) -> str | None:
+    if fetch:
+        _fetch_main(repo)
+    return declared_version_at(repo, "origin/main")
 
 
 def _rulespec_state(repo: Path) -> dict[str, Any]:
@@ -462,6 +603,9 @@ def preflight(cfg: KitConfig, probe: Probe) -> tuple[list[str], dict[str, Any]]:
                 f"{signing}: no version bump on main covers it; install the "
                 "runtime of main (docs/contributor-encode-queue.md)"
             )
+    report["runtime_floor_commit"] = CONTRIBUTOR_RUNTIME_FLOOR_COMMIT
+    if runtime and cfg.runtime_prefix.is_dir():
+        problems.extend(_build_commit_problems(runtime, probe, report))
     if signing and probe.checkout_version != signing:
         problems.append(
             f"this axiom-encode checkout is {probe.checkout_version}, main is "
@@ -540,6 +684,83 @@ def preflight(cfg: KitConfig, probe: Probe) -> tuple[list[str], dict[str, Any]]:
         if _inside_git(path):
             problems.append(f"{label} {path} is inside a git checkout")
     return problems, report
+
+
+def _build_commit_problems(
+    runtime: str, probe: Probe, report: dict[str, Any]
+) -> list[str]:
+    """Whether the runtime was built from a main commit of its version that
+    holds the floor commit.
+
+    The folder version alone does not tell: a version bump's own commit
+    declares the version but lacks what landed before its merge. That commit
+    is the merge's second parent, so it is never on main's first-parent line;
+    this holds for a version above the floor too.
+    """
+
+    attestation = probe.runtime_attestation or {
+        "path": str(RUNTIME_ATTESTATION),
+        "error": "was not read",
+    }
+    path = attestation.get("path")
+    attested = attestation.get("commit")
+    report["runtime_attested_commit"] = attested
+    if attestation.get("error"):
+        return [f"runtime attestation {path} {attestation['error']}; {RUNTIME_FIX}"]
+    version = attestation.get("version")
+    if version != runtime:
+        return [
+            f"runtime attestation {path} names version {version!r}, not the "
+            f"folder version {runtime}; {RUNTIME_FIX}"
+        ]
+    if not isinstance(attested, str) or not COMMIT_RX.fullmatch(attested):
+        shown = attested[:12] if isinstance(attested, str) else attested
+        return [
+            f"runtime attestation {path} names build commit {shown!r}, not a "
+            f"40-hex commit; {RUNTIME_FIX}"
+        ]
+    # A failed fetch leaves an old origin/main that may lack a good commit.
+    fix = (
+        "the fetch of origin main failed: fetch origin main, then run preflight again"
+        if probe.main_fetched is False
+        else RUNTIME_FIX
+    )
+    on_main = probe.on_main_line(attested)
+    if on_main is None:
+        return [
+            "origin/main's first-parent line cannot be read in this axiom-encode "
+            f"checkout to check the build commit {attested[:12]}: fetch origin "
+            "main, then run preflight again"
+        ]
+    if not on_main:
+        return [
+            f"installed runtime {runtime} was built from {attested[:12]}, which "
+            "is not on origin/main's first-parent line (a version bump's own "
+            f"commit, or a commit outside main); {fix}"
+        ]
+    declared = probe.declared_version(attested)
+    if declared != runtime:
+        return [
+            f"installed runtime {runtime} was built from {attested[:12]}, whose "
+            f"src/axiom_encode/__init__.py declares {declared!r}, not {runtime}; "
+            f"{RUNTIME_FIX}"
+        ]
+    floor_commit = CONTRIBUTOR_RUNTIME_FLOOR_COMMIT
+    holds = probe.is_ancestor(floor_commit, attested)
+    if holds is None:
+        return [
+            f"installed runtime {runtime} was built from {attested[:12]}, which "
+            "this axiom-encode checkout does not know after a fetch of origin "
+            f"main (or the floor commit {floor_commit[:12]} is unknown); {fix}"
+        ]
+    if not holds:
+        return [
+            f"installed runtime {runtime} was built from {attested[:12]}, which "
+            f"does not contain the contributor runtime floor commit "
+            f"{floor_commit[:12]} (the merge of the {CONTRIBUTOR_RUNTIME_FLOOR} "
+            f"version bump); {RUNTIME_FIX}"
+        ]
+    return []
 
 
 def _inside_git(path: Path) -> bool:
@@ -1001,6 +1222,14 @@ class BatchResult:
     stop: list[str]
     hard_stop: bool
     runner_exit: int | None
+    # Units on the hold list: passed over by a dry-run preview, or blocked
+    # by the check right before the encode (no attempt).
+    held: list[dict[str, Any]] = field(default_factory=list)
+    # Units whose hold report the queue refused: released, never encoded.
+    released: list[str] = field(default_factory=list)
+    # Units that machine 1 attempted: passed over by a dry-run preview, or
+    # released by the check right before the encode (no attempt here).
+    attempted: list[dict[str, Any]] = field(default_factory=list)
 
 
 class Kit:
@@ -1026,6 +1255,8 @@ class Kit:
         self.out = out
         self.owner = {"machine": cfg.machine, "person": cfg.person}
         self.run_root = cfg.results_root / f"run-{self.stamp}"
+        self.previewed_held: list[dict[str, Any]] = []
+        self.previewed_attempted: list[dict[str, Any]] = []
 
     # -- queue
     def journal(self, name: str, leases: list[dict[str, Any]]) -> None:
@@ -1114,6 +1345,39 @@ class Kit:
             )
         if not chosen:
             raise KitError(f"no package of the queue is assigned to {self.cfg.person}")
+        damaged = (status.get("holds") or {}).get("damaged")
+        if damaged:
+            raise KitError(
+                f"the hold list is damaged ({damaged}); ask the queue owner to "
+                "publish it again (queue holds publish)"
+            )
+        stale = [
+            p["id"]
+            for p in status["packages"]
+            if p["id"] in chosen and p.get("holds_stale")
+        ]
+        if stale:
+            raise KitError(
+                f"the hold list was not published for the current units of "
+                f"{stale}; ask the queue owner to publish it (queue holds publish)"
+            )
+        damaged = (status.get("attempts") or {}).get("damaged")
+        if damaged:
+            raise KitError(
+                f"the attempt list of machine 1 is damaged ({damaged}); ask the "
+                "queue owner to publish it again (queue attempts publish)"
+            )
+        stale = [
+            p["id"]
+            for p in status["packages"]
+            if p["id"] in chosen and p.get("attempts_stale")
+        ]
+        if stale:
+            raise KitError(
+                f"the attempt list of machine 1 was not published for the "
+                f"current units of {stale}; ask the queue owner to publish it "
+                "(queue attempts publish)"
+            )
         loose = [
             p["id"]
             for p in status["packages"]
@@ -1134,12 +1398,17 @@ class Kit:
         encoder_version = runtime_version(self.cfg)
         if dry_run:
             # Read only: the units a claim would give, with no claim commit.
+            # The held units it passes over are shown, not previewed.
+            self.previewed_held = []
+            self.previewed_attempted = []
             return self.queue.preview_claim(
                 **self.owner,
                 encoder_version=encoder_version,
                 count=self.cfg.batch_size,
                 packages=packages,
                 lease_seconds=self.cfg.lease_seconds,
+                held=self.previewed_held,
+                attempted=self.previewed_attempted,
             )
         claimed: list[dict[str, Any]] = []
         for index, package in enumerate(packages):
@@ -1147,20 +1416,83 @@ class Kit:
             if want <= 0:
                 break
             request = f"{self.cfg.machine}-{self.stamp}-b{batch:03d}-{index:02d}"
-            claimed += self.queue.claim(
-                **self.owner,
-                encoder_version=encoder_version,
-                count=want,
-                package=package,
-                lease_seconds=self.cfg.lease_seconds,
-                request_id=request,
-            )
+            try:
+                claimed += self.queue.claim(
+                    **self.owner,
+                    encoder_version=encoder_version,
+                    count=want,
+                    package=package,
+                    lease_seconds=self.cfg.lease_seconds,
+                    request_id=request,
+                )
+            except model.HoldListError as error:
+                # A seed or build during this run changed the package, or the
+                # list was damaged: the claims wait for the owner's next
+                # publish. Give back what this batch already claimed and stop.
+                self._release(claimed)
+                attempts = getattr(error, "list_name", None) == model.ATTEMPTS_LIST
+                listed = "attempt list of machine 1" if attempts else "hold list"
+                what = (
+                    f"the {listed} is damaged"
+                    if isinstance(error, model.DamagedHoldsError)
+                    else f"package {package} changed after the {listed} was published"
+                )
+                raise KitError(
+                    f"{what}; run the kit again after the queue owner's next "
+                    + ("attempts publish" if attempts else "hold publish")
+                ) from None
         return claimed
 
+    def _release(self, leases: list[dict[str, Any]]) -> None:
+        """Give leases back. A failed release is said, not raised: the leases
+        are still ``reserved`` and expire with no attempt."""
+
+        if not leases:
+            return
+        try:
+            answers = self.queue.apply(
+                [
+                    {
+                        "op": "release",
+                        "citation": x["citation"],
+                        "lease_id": x["lease_id"],
+                        **self.owner,
+                    }
+                    for x in leases
+                ]
+            )
+        except (QueueError, GitHubApiError, GitHubUnknownResult) as error:
+            self.out(
+                f"kit: release not sent ({error}); the {len(leases)} reserved "
+                "leases expire with no attempt"
+            )
+            return
+        for lease, answer in zip(leases, answers, strict=True):
+            if not answer.get("ok"):
+                self.out(
+                    f"kit: release of {lease['citation']} refused "
+                    f"({answer.get('error')}); its lease expires"
+                )
+
     def heartbeat(
-        self, leases: list[dict[str, Any]], started: set[str], flipped: set[str]
+        self,
+        leases: list[dict[str, Any]],
+        started: set[str],
+        flipped: set[str],
+        *,
+        held: set[str] | None = None,
+        attempted: set[str] | None = None,
+        before_start: bool = False,
     ) -> set[str]:
-        """Extend the leases; mark started units ``encoding``. Lost leases."""
+        """Extend the leases; mark started units ``encoding``. Lost leases.
+
+        A lease that the queue ended because its unit is on the hold list
+        is lost and added to ``held``; one that it ended because machine 1
+        attempted the unit is lost and added to ``attempted``. ``before_start``: the call that marks
+        the units ``encoding`` before the runner starts; a refusal of that
+        whole operation (for example a damaged queue document) loses every
+        unit in it, so none starts without being ``encoding``.
+        """
 
         ops = []
         new = {c for c in started if c not in flipped}
@@ -1183,19 +1515,135 @@ class Kit:
         if rest:
             ops.append({"op": "heartbeat", "leases": rest, **self.owner})
         lost: set[str] = set()
-        for answer in self.queue.apply(ops):
+        for op, answer in zip(ops, self.queue.apply(ops), strict=True):
             if not answer.get("ok"):
+                if before_start and op.get("encoding"):
+                    lost.update(op["leases"])
                 continue
             for citation, item in (answer.get("leases") or {}).items():
                 if not item.get("ok") or item.get("superseded"):
                     lost.add(citation)
+                if item.get("held") and held is not None:
+                    held.add(citation)
+                if item.get("attempted") and attempted is not None:
+                    attempted.add(citation)
         flipped.update(new)
         return lost
+
+    def recheck_holds(
+        self, leases: list[dict[str, Any]]
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[str]]:
+        """Right before the encode: read the hold list again from the store.
+
+        A unit that was held after its claim is reported ``blocked`` with
+        the category ``queue-hold`` (not an attempt; its lease ends) and is
+        not given to the runner. Returns (units to run, held units, units
+        whose report was refused and whose lease was released). A list that
+        cannot be read refuses the batch (fail closed).
+        """
+
+        try:
+            holds = self.queue.hold_index()
+        except (QueueError, GitHubApiError, GitHubUnknownResult) as error:
+            raise KitError(f"the hold list cannot be read: {error}") from None
+        keep, held, ops = [], [], []
+        for x in leases:
+            on = holds.holds_for(x["citation"])
+            if not on:
+                keep.append(x)
+                continue
+            held.append(
+                {
+                    "citation": x["citation"],
+                    "package": x["package"],
+                    "holds": model.hold_summary(on),
+                }
+            )
+            ops.append(
+                {
+                    "op": "report",
+                    "state": model.BLOCKED,
+                    "category": model.HOLD_CATEGORY,
+                    "unblock": model.hold_unblock(on),
+                    "citation": x["citation"],
+                    "lease_id": x["lease_id"],
+                    **self.owner,
+                }
+            )
+        if not ops:
+            return keep, held, []
+        try:
+            answers = self.queue.apply(ops)
+        except (QueueError, GitHubApiError, GitHubUnknownResult) as error:
+            raise KitError(f"the held units cannot be reported: {error}") from None
+        refused = []
+        for op, answer in zip(ops, answers, strict=True):
+            if not answer.get("ok"):
+                refused.append(op["citation"])
+                self.out(
+                    f"kit: hold report on {op['citation']} refused "
+                    f"({answer.get('error')}); its lease is released"
+                )
+        # A refused report leaves the lease open: give it back, never run it.
+        self._release([x for x in leases if x["citation"] in refused])
+        held = [x for x in held if x["citation"] not in refused]
+        return keep, held, refused
+
+    def recheck_attempts(
+        self, leases: list[dict[str, Any]]
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        """Right before the encode: read machine 1's attempt list again.
+
+        A unit that machine 1 attempted since its claim is released (the
+        encode never started here, so it is not an attempt; the attempt list
+        keeps it from every later claim) and is not given to the runner. The
+        kit claims only one-attempt packages, so every attempt counts.
+        Returns (units to run, attempted units). A list that cannot be read
+        refuses the batch (fail closed).
+        """
+
+        try:
+            attempts = self.queue.attempt_index()
+        except (QueueError, GitHubApiError, GitHubUnknownResult) as error:
+            raise KitError(
+                f"the attempt list of machine 1 cannot be read: {error}"
+            ) from None
+        keep, attempted = [], []
+        for x in leases:
+            tried = attempts.blocking(x["citation"], None, one_attempt=True)
+            if not tried:
+                keep.append(x)
+                continue
+            attempted.append(
+                {
+                    "citation": x["citation"],
+                    "package": x["package"],
+                    "attempts": model.attempt_summary(tried),
+                }
+            )
+        self._release([x for x in leases if x not in keep])
+        return keep, attempted
 
     # -- one batch
     def batch(self, number: int, packages: list[str], dry_run: bool) -> BatchResult:
         name = f"b{number:03d}"
-        leases = self.claim(number, packages, dry_run=dry_run)
+        try:
+            leases = self.claim(number, packages, dry_run=dry_run)
+        except KitError as error:
+            return BatchResult(name, [], [], [], Counter(), [str(error)], True, None)
+        held: list[dict[str, Any]] = []
+        released: list[str] = []
+        attempted: list[dict[str, Any]] = []
+        if dry_run:
+            held = list(self.previewed_held)
+            for x in held:
+                self.out(f"kit: {name}: held, not previewed: {_held_line(x)}")
+            attempted = list(self.previewed_attempted)
+            for x in attempted:
+                self.out(
+                    f"kit: {name}: attempted on machine 1, not previewed: "
+                    f"{_attempted_line(x)}"
+                )
         if not leases:
             return BatchResult(name, [], [], [], Counter(), [], False, None)
         if not dry_run:
@@ -1203,22 +1651,24 @@ class Kit:
         previewed = leases
         try:
             leases = self.screen(leases, dry_run=dry_run)
+            if not dry_run:
+                # The last look at the hold list before the units are marked
+                # ``encoding``: a unit held since its claim never starts.
+                leases, held, released = self.recheck_holds(leases)
+                for x in held:
+                    self.out(f"kit: {name}: held, not encoded: {_held_line(x)}")
+                leases, attempted = self.recheck_attempts(leases)
+                for x in attempted:
+                    self.out(
+                        f"kit: {name}: attempted on machine 1, not encoded: "
+                        f"{_attempted_line(x)}"
+                    )
         except KitError as error:
             if dry_run:
                 return BatchResult(
                     name, leases, [], [], Counter(), [str(error)], True, None
                 )
-            self.queue.apply(
-                [
-                    {
-                        "op": "release",
-                        "citation": x["citation"],
-                        "lease_id": x["lease_id"],
-                        **self.owner,
-                    }
-                    for x in leases
-                ]
-            )
+            self._release(leases)
             return BatchResult(
                 name, leases, [], [], Counter(), [str(error)], True, None
             )
@@ -1237,8 +1687,20 @@ class Kit:
                     ],
                     True,
                     None,
+                    held,
+                    attempted=attempted,
                 )
-            return self.batch(number, packages, dry_run)
+            later = self.batch(number, packages, dry_run)
+            if held:
+                later.held = held + later.held
+                later.outcomes["held"] += len(held)
+            if released:
+                later.released = released + later.released
+                later.outcomes["released"] += len(released)
+            if attempted:
+                later.attempted = attempted + later.attempted
+                later.outcomes["attempted"] += len(attempted)
+            return later
         root = self.run_root / name
         root.parent.mkdir(parents=True, exist_ok=True)
         worklist = self.run_root / f"{name}-worklist.csv"
@@ -1272,13 +1734,24 @@ class Kit:
         citations = [x["citation"] for x in leases]
         flipped: set[str] = set()
         lost: set[str] = set()
+        held_now: set[str] = set()
+        attempted_now: set[str] = set()
+
+        def lost_as(citation: str) -> str:
+            if citation in held_now:
+                return "held"
+            return "attempted" if citation in attempted_now else "lease_lost"
 
         def on_wait() -> None:
             if dry_run:
                 return
             started = started_units(root, citations)
             try:
-                lost.update(self.heartbeat(leases, started, flipped))
+                lost.update(
+                    self.heartbeat(
+                        leases, started, flipped, held=held_now, attempted=attempted_now
+                    )
+                )
             except (QueueError, GitHubApiError, GitHubUnknownResult) as error:
                 self.out(f"kit: heartbeat not sent ({error}); the next one retries")
 
@@ -1287,22 +1760,38 @@ class Kit:
             # Fail closed: every unit is "encoding" before the runner can
             # start it. If the kit dies, the leases expire as attempts; the
             # units that never started are released below when it does not.
-            lost.update(self.heartbeat(leases, set(citations), flipped))
+            lost.update(
+                self.heartbeat(
+                    leases,
+                    set(citations),
+                    flipped,
+                    held=held_now,
+                    attempted=attempted_now,
+                    before_start=True,
+                )
+            )
             if lost:
                 # A lease lost before the start: never give that unit to the runner.
                 keep = [x for x in leases if x["citation"] not in lost]
                 at = argv.index("--only") + 1
                 argv[at] = ",".join(x["citation"] for x in keep)
                 if not keep:
+                    outcomes = Counter(lost_as(c) for c in lost)
+                    outcomes["held"] += len(held)
+                    outcomes["released"] += len(released)
+                    outcomes["attempted"] += len(attempted)
                     return BatchResult(
                         name,
                         leases,
                         [],
                         [],
-                        Counter(lease_lost=len(lost)),
+                        +outcomes,
                         [],
                         False,
                         None,
+                        held,
+                        released,
+                        attempted,
                     )
         self.out(
             f"kit: {name}: {len(leases)} units "
@@ -1338,8 +1827,9 @@ class Kit:
                 outcomes["previewed"] += 1
                 continue  # nothing was claimed, so nothing is reported
             if lease["citation"] in lost:
-                outcomes["lease_lost"] += 1
-                continue  # "Stop this unit": the result is not reported
+                # "Stop this unit": the result is not reported.
+                outcomes[lost_as(lease["citation"])] += 1
+                continue
             op = queue_operation(unit, lease, self.owner)
             outcomes[(unit or {}).get("result") or "not_started"] += 1
             ops.append(op)
@@ -1363,7 +1853,25 @@ class Kit:
         if code is None:
             hard = True
             stop.append("interrupted")
-        return BatchResult(name, leases, ops, answers, outcomes, stop, hard, code)
+        if held:
+            outcomes["held"] += len(held)
+        if released:
+            outcomes["released"] += len(released)
+        if attempted:
+            outcomes["attempted"] += len(attempted)
+        return BatchResult(
+            name,
+            leases,
+            ops,
+            answers,
+            outcomes,
+            stop,
+            hard,
+            code,
+            held,
+            released,
+            attempted,
+        )
 
     def run(self, *, dry_run: bool = False, max_batches: int | None = None) -> dict:
         packages = self.packages()
@@ -1383,7 +1891,7 @@ class Kit:
                     "started unit counts as attempted)"
                 )
                 break
-            if not result.claimed:
+            if not result.claimed and not result.hard_stop:
                 self.out("kit: nothing left to claim in your packages")
                 break
             batches.append(result)
@@ -1416,6 +1924,9 @@ class Kit:
                     "answers": b.answers,
                     "stop": b.stop,
                     "runner_exit": b.runner_exit,
+                    "held": b.held,
+                    "released": b.released,
+                    "attempted": b.attempted,
                 }
                 for b in batches
             ],
@@ -1436,6 +1947,23 @@ class Kit:
         for line in lines:
             self.out(line)
         return record
+
+
+def _held_line(held: dict[str, Any]) -> str:
+    named = "; ".join(
+        f"{h['kind']} hold {h['class']} from {h['source']}" for h in held["holds"]
+    )
+    return f"{held['citation']} ({named})"
+
+
+def _attempted_line(attempted: dict[str, Any]) -> str:
+    named = "; ".join(
+        f"{a['outcome']} at {a['encoder_version'] or 'an unknown version'} "
+        f"from {model.attempt_sources_text(a)}"
+        + (f" on {a['citation']}" if a.get("match") == model.ATTEMPT_MATCH_TREE else "")
+        for a in attempted["attempts"]
+    )
+    return f"{attempted['citation']} ({named})"
 
 
 def _read_jsonl(path: Path) -> list[dict[str, Any]]:
@@ -1846,6 +2374,38 @@ def _publish(cfg: KitConfig, args: argparse.Namespace) -> int:
     if not candidates:
         print("kit: no clean candidate with a passed generalist review in this run")
         return 0
+    # A candidate on the hold list is not published: the promotion lane
+    # would sign it. Nor is one whose unit (or a unit above or below it)
+    # machine 1 has as a candidate: that would be a second candidate pull
+    # request for the same text. The lists are read now, not at the time of
+    # the run.
+    queue = EncodeQueue(open_store(cfg))
+    holds = queue.hold_index()
+    attempts = queue.attempt_index()
+    free = []
+    for candidate in candidates:
+        on = holds.holds_for(candidate.citation)
+        theirs = [
+            a
+            for a in attempts.attempts_for(candidate.citation)
+            if a["outcome"] == model.ATTEMPT_CANDIDATE
+        ]
+        if on:
+            line = _held_line(
+                {"citation": candidate.citation, "holds": model.hold_summary(on)}
+            )
+            print(f"kit: not published, on the hold list: {line}")
+        elif theirs:
+            line = _attempted_line(
+                {
+                    "citation": candidate.citation,
+                    "attempts": model.attempt_summary(theirs),
+                }
+            )
+            print(f"kit: not published, a candidate on machine 1: {line}")
+        else:
+            free.append(candidate)
+    candidates = free
     records = args.run / "review-records"
     records.mkdir(exist_ok=True)
     env = child_environment(os.environ)

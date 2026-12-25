@@ -17,6 +17,17 @@ merge trains stay with the queue owner.
   are requeued freely; a unit with a gate verdict needs
   `--override-one-attempt`, recorded as an override. A unit on RuleSpec main
   or in an open pull request is never handed out.
+- The queue owner publishes a hold list (`queue holds publish`,
+  `docs/central-encode-queue.md`, "Holds"). A held unit is never handed out.
+  `queue holds show` prints the list. Update the kit before the owner's first
+  publish: the publish marks `packages.json`, and a kit older than the hold
+  list then refuses the whole queue.
+- The queue owner also publishes the attempt list of machine 1, the owner's
+  local chain (`queue attempts publish`, `docs/central-encode-queue.md`,
+  "Attempts of machine 1"). A unit that machine 1 attempted, or a unit above
+  or below it, is never handed out, and `publish` skips a candidate that
+  machine 1 also has as a candidate. The same update rule applies: a kit older than the attempt list
+  refuses the whole queue after the owner's first publish.
 
 ## Install (once)
 
@@ -33,11 +44,45 @@ A version bump on main does not force a new install. Preflight accepts an
 installed runtime from the contributor runtime floor (`runtime_floor`,
 `CONTRIBUTOR_RUNTIME_FLOOR` in `src/axiom_encode/encode_queue/kit.py`) up to
 the signing version, and refuses a runtime outside that range. The floor does
-not move with a version bump. Maintainers raise it only when a merged change
-makes the output of an older runtime invalid or unsafe (for example a
-validator false-positive fix, or a change to the runner's encode command), in
-a follow-up pull request set to the version of the bump that carries the
-change. Both local runners (the parallel runner that the kit starts, and the
+not move with a version bump. It moves up only when a merged change makes the
+output of an older runtime invalid or unsafe (for example a validator
+false-positive fix, or a change to the runner's encode command), to the lowest
+version that carries the change and that the provisioner can install. The
+`Contributor runtime floor` workflow (`scripts/contributor_runtime_floor.py`)
+finds both after each version bump. When the floor is behind, it writes one
+warning on main that names the version and the pull requests, and it
+succeeds, so main does not turn red; a manual run of the workflow fails
+instead. A maintainer then opens the one-line floor pull request. A pull
+request author declares `Contributor floor: raise` (or `none`) in the body
+when the inference from `Validation effect` and the encode input files is
+wrong, for example for a security fix.
+
+The floor names a commit too: `CONTRIBUTOR_RUNTIME_FLOOR_COMMIT`
+(`runtime_floor_commit`), the merge of the floor's version bump on main. The
+bump's own commit declares the same version, but it lacks the pull requests
+that landed between its base and its merge, so the version alone does not
+identify a good runtime. Build the runtime from the merge commit (`COMMIT` in
+step 4), never from the bump's own commit. Preflight reads
+`runtime-attestation.json` in `<runtime_prefix>/python` as data. In your
+`axiom-encode` checkout, after the fetch of `origin/main`, it refuses the
+runtime when:
+
+- the file is missing or unreadable;
+- its version is not the folder version;
+- its `axiom_encode.commit` is not a 40-hex commit;
+- that commit is not on the first-parent line of `origin/main` (a bump's own
+  commit is the second parent of its merge, so it is never on that line; a
+  commit that the checkout does not know is refused too);
+- that commit's own `src/axiom_encode/__init__.py` does not declare the
+  attested version; or
+- that commit does not contain the floor commit.
+
+The provisioner writes the attestation only when it gets the `--encoder-*`
+arguments of step 5. A runtime installed without them has no attestation and
+is refused: install it again with those arguments, from `COMMIT`.
+Preflight reports the commit as `runtime_attested_commit`. A floor raise moves both values: the
+`Contributor runtime floor` workflow names the version and its merge commit.
+Both local runners (the parallel runner that the kit starts, and the
 serial runner) also refuse to start, before any unit runs, when the installed
 runtime's `encode --help` does not name a flag that the runner passes. When preflight refuses your
 runtime as older than the floor, install the runtime of main. Landing does not
@@ -53,7 +98,10 @@ your runtime.
 4. Prepare the runtime in a new folder `<prep>`, without sudo:
    - `VERSION` = the version on main; `COMMIT` =
      `git log -1 --first-parent --format=%H origin/main -- src/axiom_encode/__init__.py`
-     (the merge commit of the version bump).
+     (the merge commit of the version bump). Use this merge commit, not the
+     bump's own commit: preflight refuses a runtime whose attested commit is
+     not on main's first-parent line or does not contain
+     `CONTRIBUTOR_RUNTIME_FLOOR_COMMIT`.
    - `<prep>/axiom-encode`: a clone of `axiom-encode`, detached at `COMMIT`,
      clean, with `uv sync --no-config --locked --python 3.13 --extra api --no-dev`.
    - `<prep>/site-packages`: staged from `<prep>/axiom-encode` with the
@@ -94,7 +142,8 @@ your runtime.
    The three roots are public keys; the queue owner gives them to you. Then
    check the install (no sudo): `runtime-attestation.json` in
    `/opt/axiom-verification-$VERSION/python` names `COMMIT` and `VERSION`, and
-   `contributor preflight` passes.
+   `contributor preflight` passes (it checks the attested commit, and reports
+   it as `runtime_attested_commit`).
 6. Write `~/.config/axiom-encode/contributor.toml` (outside every git folder):
 
    ```toml
@@ -131,7 +180,9 @@ uv run axiom-encode contributor run           # the one command
 
 `run` refuses to start when: the runtime is older than the contributor
 runtime floor or newer than the signing version (the version on
-`origin/main`); your checkout is not the signing version; `rulespec-us` is not clean at
+`origin/main`); its attestation is missing, names another version, or names a
+build commit that is not on main's first-parent line, that declares another
+version, or that does not contain the floor commit; your checkout is not the signing version; `rulespec-us` is not clean at
 `origin/main`; an API key or provider variable is set (names are listed;
 `--allow-env-names` starts anyway and still removes them for the runner); the
 `gh` login is not `person`; the Codex login file is missing; another encode or
@@ -139,6 +190,37 @@ signing supervisor runs; the disk is nearly full; the lid is closed or the
 battery is low. Then each batch (one unit per worker) is claimed, screened
 (open PR or module on main: not encoded), run with `scripts/local_encode_runner/`
 and reported. Results go to `results_root`; a summary prints at the end.
+
+Holds:
+
+- `run` also refuses to start when the owner seeded or built one of your
+  packages after the last publish of the hold list. Ask the owner to publish
+  it again (`queue holds publish`). It refuses too when the hold list is
+  damaged. If that seed or build, or the damage, comes during a run, the
+  next claim is refused: the kit gives back the units that batch
+  already claimed and stops, with the reason in the summary and in
+  `kit-run.json`. Run the kit again after the owner's next hold publish.
+- The kit reads the hold list again after the claim, right before the units
+  are marked `encoding`. A unit that was held since its claim is not encoded:
+  it is reported `blocked` with category `queue-hold`, and the kit prints
+  `held, not encoded: <unit> (<hold>)`. That is not an attempt. The unit is
+  claimable again when the owner removes the hold and publishes the list.
+  The run record (`kit-run.json`) lists such units under `held`, and the
+  batch outcomes count them as `held`.
+- If the hold list cannot be read, or the queue does not take the kit's
+  report of a held unit, the kit releases the batch and stops. If the queue
+  refuses the report of one held unit (the hold was removed in between), the
+  kit releases that lease and does not encode the unit; the run record lists
+  it under `released`, and the outcomes count it as `released`.
+- `run --dry-run` prints `held, not previewed: <unit> (<hold>)` for each held
+  unit that a claim passes over.
+- The attempt list of machine 1 has the same checks. `run` refuses to start
+  when it is damaged or was not published again after a seed or build. The
+  kit reads it again right before the encode: a unit that machine 1
+  attempted since its claim is released, not encoded, and is not an
+  attempt. The kit prints `attempted on machine 1, not encoded: <unit>`; the
+  run record lists it under `attempted`. If the list cannot be read, the kit
+  releases the batch and stops.
 
 ## When a batch stops
 
@@ -162,11 +244,94 @@ and reported. Results go to `results_root`; a summary prints at the end.
 uv run axiom-encode contributor publish --run <results>/run-<stamp>
 ```
 
-Per clean candidate with a passed review: a branch `contrib/<login>/<unit>`
+A candidate that is on the hold list now is not published; the kit prints
+`not published, on the hold list`. Per other clean candidate with a passed
+review: a branch `contrib/<login>/<unit>`
 on the newest main with only the module and test (origin must be
 `TheAxiomFoundation/rulespec-us`), the review record for the PR body (one
 reviewer call), and the push and draft-PR commands (`--push` runs them). For
 an existing candidate branch: `contributor record --branch B --citation C --out F`.
+
+## What happens after publish
+
+The queue owner reads the published branches with
+`scripts/contrib_branch_intake.py` (code:
+`src/axiom_encode/encode_queue/contrib_intake.py`). It reads with git only
+(no GitHub API call) and never writes to a branch or to `rulespec-us`:
+
+```text
+gh pr list --repo TheAxiomFoundation/rulespec-us --state open \
+  --search head:contrib/ --json headRefName,isCrossRepository,body \
+  --limit 200 > bodies.json        # one call; or give --review-record files
+uv run python scripts/contrib_branch_intake.py --rulespec <rulespec-us checkout> \
+  --out <intake inbox> --seen <intake state folder> --pr-bodies bodies.json \
+  --corpus-ref <ref> --corpus <ref>=<path> --login <login> --program <program>
+```
+
+- `--corpus REF=PATH` must give the same path as the intake's own config
+  entry for that ref.
+- `--program` sets `program` for every unit of the run: run once per package
+  (with `--login`). Without it, `program` is a program name that is a whole
+  word of the citation, else `other`.
+- The script fetches `main` and `contrib/*` (into `refs/axiom-contrib-intake/`)
+  and prints one line per branch: `accepted`, `harvested` (the same bytes are
+  already in `--out` or a `--seen` folder; nothing is written) or `refused`
+  with the reason.
+- A git, YAML or encoding error in one branch refuses that branch only. Exit 0:
+  no branch refused; 1: a branch refused; 2: the run stopped (failed fetch,
+  wrong origin, bad arguments, or a failed write to `--out`).
+
+A branch is refused unless all of these hold:
+
+1. Its commits beyond `origin/main` are one line of non-merge commits on a
+   base that is an ancestor of `origin/main`.
+2. Its change set is exactly one added module and its added companion (the
+   admission scope rule of the promotion lane). Any change to
+   `.axiom/index/provisions_to_rules.json` is refused: this is stricter than
+   the lane on purpose, because `publish` never changes the index.
+3. Both files are regular files (mode `100644`): no symlink, gitlink or
+   executable. Neither is on `origin/main`.
+4. The module has `source_verification.corpus_citation_path` and
+   `source_sha256` and at least one rule.
+5. Exactly one passed review record binds these exact bytes. The record's
+   citation is the module's own `corpus_citation_path`, the module is at that
+   citation's RuleSpec path, and the branch name is the one `publish` gives it.
+6. The corpus ref is known: from a `--bundle` that lists the unit as clean,
+   else `--corpus-ref`.
+
+The contributor's review record is not signed. Here it is only a prefilter
+that binds the bytes, not review evidence: the owner's own reviewers still
+review every unit. The script writes no review record to `--out`, so the
+intake never imports the contributor's record as an earlier review.
+`intake.json` keeps only its digest and status (`prefilter_review_status`).
+
+Per accepted branch the script writes:
+
+- `<out>/<key>/unit.json`: the intake's unit fields, key
+  `<short>.<module sha256[:12]>`. `base` is the `origin/main` commit of the
+  run, so the review builds on the current main, as promotion admission
+  requires. `source` is `null`: the reviewer resolves the source text from
+  `corpus` at `corpus_ref`. `unit.json` is written last.
+- The module and companion bytes at `<generated>.yaml` and
+  `<generated>.test.yaml`.
+- `<out>/<key>/intake.json`: branch, login, head, the branch's own base
+  (`branch_base`), main, `source_sha256`, and the review record digest and
+  status.
+
+The local intake does not read `--out` by itself. The owner must change it:
+
+1. Fetch `main` in the intake's own rulespec-us clone before each import, so
+   that it has each unit's `base`.
+2. In the harvest, read `<inbox>/*/unit.json`. Skip a unit whose key is
+   already in the intake state.
+3. Check the SHA-256 of `<generated>.yaml` and `<generated>.test.yaml`
+   against `primary_sha256` and `companion_sha256`.
+4. Skip a unit whose `path` or `companion` is in the tree of `base`, and a
+   module with no rules.
+5. Import earlier records of the same bytes as for the intake's own units,
+   then write `unit.json` into the intake state, last.
+6. Decide what happens when one citation comes both from an own run and from
+   a contributor branch: the keys differ, so both units would exist.
 
 ## Report a refusal that looks wrong
 

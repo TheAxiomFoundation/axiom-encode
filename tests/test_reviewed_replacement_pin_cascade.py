@@ -1,4 +1,4 @@
-"""The proof-pin cascade of a reviewed replacement (switched off on main).
+"""The proof-pin cascade of a reviewed replacement (readers on, writer off).
 
 Synthetic trees only: a primary table module, a pinner at depth 1, a pinner
 of the pinner at depth 2 and a module that holds a pre-existing stale pin.
@@ -195,7 +195,9 @@ def base_tree(old: bytes | None = None, *, whole: bool = True) -> dict[str, byte
 
 @pytest.fixture
 def switch_on(monkeypatch):
+    """The lane on, the owner decision off (the stricter reading)."""
     monkeypatch.setattr(pc, "PIN_CASCADE_ENABLED", True)
+    monkeypatch.setattr(pc, "PIN_REFRESH_MAY_SUPERSEDE_MANUAL_OWNER", False)
     monkeypatch.setattr(admission, "REVIEWED_REPLACEMENT_ENABLED", True)
     monkeypatch.setattr(receipt, "REVIEWED_REPLACEMENT_RECEIPT_ENABLED", True)
     monkeypatch.setattr(universe, "UNIVERSE_VALIDATION_ENABLED", True)
@@ -217,12 +219,15 @@ def changed_lines(before: bytes, after: bytes) -> list[tuple[str, str]]:
 # --- The switch ----------------------------------------------------------------
 
 
-def test_the_switch_is_off_and_pinned():
-    """The one pin of the shipped value. Turning it on changes it here."""
+def test_the_switch_is_on_and_pinned():
+    """The one pin of the shipped value. The readers are on; no writer is:
+    ``enabled`` also needs the admission switch, which stays off."""
     source = Path(pc.__file__).read_text()
-    assert pc.PIN_CASCADE_ENABLED is False
-    assert "\nPIN_CASCADE_ENABLED: Final[bool] = False\n" in source
+    assert pc.PIN_CASCADE_ENABLED is True
+    assert "\nPIN_CASCADE_ENABLED: Final[bool] = True\n" in source
     assert "os.environ" not in source and "getenv" not in source
+    assert pc.readers_enabled() is True
+    assert admission.REVIEWED_REPLACEMENT_ENABLED is False
     assert pc.enabled() is False
 
 
@@ -243,7 +248,8 @@ def test_every_lane_switch_must_be_exactly_true(switch_on, monkeypatch, off, val
         pc.derive_cascade(base_tree(), PRIMARY, metadata_only())
 
 
-def test_switched_off_entry_points_refuse():
+def test_switched_off_entry_points_refuse(monkeypatch):
+    monkeypatch.setattr(pc, "PIN_CASCADE_ENABLED", False)
     tree = base_tree()
     calls = [
         lambda: pc.derive_cascade(tree, PRIMARY, metadata_only()),

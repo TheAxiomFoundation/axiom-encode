@@ -146,6 +146,36 @@ def test_a_date_in_the_text_decides(tmp_path, body):
 
 
 @pytest.mark.parametrize(
+    ("since", "body"),
+    [
+        # An amount of one fiscal year that ended long before the proven day: the
+        # same text says how the amount changes after it.
+        (
+            "2017-05-08",
+            "The deduction for FY 2009 is not less than $90. Beginning in FY 2010, "
+            "it is the amount of the fiscal year before it, adjusted for prices.",
+        ),
+        # A rule that ended before the proven day.
+        ("2017-01-01", "The allowance is $40 through September 30, 2016."),
+        ("2017-01-01", "The allowance was $40 until 1996."),
+        # A year alone can lie after the proven day of the same year.
+        ("2017-05-08", "The allowance for 2017 is $40."),
+        # One earlier and one later date.
+        (
+            "2017-05-08",
+            "The allowance is $40 from October 1, 2008, and $50 from October 1, 2018.",
+        ),
+    ],
+)
+def test_a_date_before_the_proved_date_decides_too(tmp_path, since, body):
+    """An older printed date can belong to a value that has ended."""
+
+    ev = unit(tmp_path, {FIELD: proof(since)}, body=body)
+    assert ev.unchanged_since_start(body) is None
+    assert found(module(since), ev, citation=UNIT, text=body) == [(WITHOUT, since)]
+
+
+@pytest.mark.parametrize(
     "other",
     [
         {"effective_date": "2024-10-01"},
@@ -408,6 +438,186 @@ def test_text_above_that_is_not_proven_decides(tmp_path):
     assert ev.unchanged_since_start(body) is None
 
 
+NOTE_1 = "[1] For guidance, see the DOJ Interim Guidance published November 17, 1997 (62 FR 61344)."
+NOTE_2 = (
+    "[2] For guidance, see Exhibit B to Attachment 5 of the DOJ Interim Guidance "
+    "published at 62 FR 61344 on November 17, 1997."
+)
+
+
+def _with_notes(
+    tmp_path,
+    *notes,
+    unit_text=SILENT,
+    other="A citizen [1] or a spouse [2].",
+    lead_in="",
+    behind="",
+    heading=None,
+):
+    """The unit (d) in a section that ends with ``notes`` behind its paragraphs."""
+
+    blocks = (lead_in, f"(c) {other}", f"(d) {unit_text}", *notes, behind)
+    rows = [
+        _row(SECTION, body="\n\n".join(filter(None, blocks))),
+        _row(SECTION + "/c", body=f"(c) {other}"),
+        _row(UNIT, body=f"(d) {unit_text}", heading=heading, metadata={FIELD: proof()}),
+    ]
+    _release, _attestation, text, ev = _candidate(tmp_path, rows, UNIT)
+    return ev.unchanged_since_start(text)
+
+
+def test_guidance_footnotes_of_other_paragraphs_do_not_decide(tmp_path):
+    assert _with_notes(tmp_path / "a", NOTE_1, NOTE_2) == date(2017, 1, 1)
+    # Paragraph markers, longer numbers and decimals cite no footnote.
+    text = SILENT + " See paragraph (c)(1), 12 or 3.1 times 100."
+    for name, given in {
+        "b": dict(unit_text=text),
+        "c": dict(lead_in="The following rules apply."),
+    }.items():
+        assert _with_notes(tmp_path / name, NOTE_1, NOTE_2, **given) == date(2017, 1, 1)
+
+
+@pytest.mark.parametrize(
+    "mark",
+    ["[1]", "1", "2", "[ 1 ]", "[1,2]", "[1-2]", "[fn1]", "1/", "\u00b9", "\uff11"]
+    + ["<sup>1</sup>", "eligible.1", "(1 )", "(see footnote one)", "Footnote a"],
+)
+def test_a_unit_that_can_cite_a_footnote_is_not_free_of_it(tmp_path, mark):
+    # eCFR prints the same reference as "[1]" and, one paragraph on, as "1".
+    cited = f"{SILENT} {mark}"
+    assert _with_notes(tmp_path, NOTE_1, NOTE_2, unit_text=cited) is None
+
+
+def test_a_footnote_number_in_the_heading_of_the_unit_decides(tmp_path):
+    assert _with_notes(tmp_path, NOTE_1, NOTE_2, heading="Deductions [1]") is None
+
+
+def test_a_slice_under_footnotes_is_refused_and_not_an_error(tmp_path):
+    body = "\n\n".join(("(c) As cited [1].", f"(d) (1) {SILENT}", NOTE_1))
+    rows = [
+        _row(SECTION, body=body),
+        _row(SECTION + "/c", body="(c) As cited [1]."),
+        _row(UNIT, body=f"(d) (1) {SILENT}", metadata={FIELD: proof()}),
+    ]
+    release = _candidate(tmp_path, rows, UNIT)[0]
+    assert sde._text_above_is_dateless(UNIT + "/1", release) is False
+
+
+def test_guidance_footnotes_are_the_last_text_of_the_section_only():
+    count = sde._guidance_footnote_count
+    notes = f"{NOTE_1}\n\n{NOTE_2}"
+    text = "(c) A citizen [1] or a spouse [2]."
+    assert count(notes, f"{text}\n\n{notes}\n") == 2
+    assert count(notes, f"{text}\n\n{notes}\n\n(d) More.") == 0
+    # The same words twice: the piece can stand in the middle.
+    assert count(notes, f"{text}\n\n{notes}\n\n(d) More.\n\n{notes}") == 0
+
+
+def test_footnotes_below_the_section_row_are_text(tmp_path):
+    path = UNIT + "/1"
+    plain = f"(d) The following apply:\n\n(1) {SILENT}\n\n(2) As cited [1].\n\n{NOTE_1}"
+    assert sde._guidance_footnote_count(NOTE_1, plain) == 1
+    rows = [
+        _row(SECTION, body=plain),
+        _row(UNIT, body=plain),
+        _row(path, body=f"(1) {SILENT}", metadata={FIELD: proof()}),
+        _row(UNIT + "/2", body="(2) As cited [1]."),
+    ]
+    _release, _attestation, text, ev = _candidate(tmp_path, rows, path)
+    assert ev.unchanged_since_start(text) is None
+
+
+@pytest.mark.parametrize(
+    "case",
+    {
+        "the unit prints the number": dict(unit_text=SILENT + " [1]"),
+        "a dated last paragraph": dict(
+            behind="This section applies from October 1, 2026."
+        ),
+        "a dated last sentence": dict(
+            notes=(NOTE_1, NOTE_2 + " This section applies from October 1, 2026.")
+        ),
+        "a start in a footnote": dict(
+            notes=(NOTE_1, "[2] Paragraph (d) takes effect on October 1, 2026.")
+        ),
+        "a start without a date in the title": dict(
+            notes=(
+                "[1] For guidance, see paragraph (d) which takes effect on the day "
+                "it is published November 17, 1997 (62 FR 61344).",
+                NOTE_2,
+            )
+        ),
+        "a start in the title": dict(
+            notes=(
+                NOTE_1,
+                NOTE_2.replace("Exhibit B", "the rule effective October 2026"),
+            )
+        ),
+        "a second date": dict(
+            notes=(NOTE_1, NOTE_2.replace("1997.", "1997, effective May 1, 2026."))
+        ),
+        "a date without its citation": dict(
+            notes=("[1] For guidance, see the memo published May 1, 2026.", NOTE_2)
+        ),
+        "a gap in the numbers": dict(notes=(NOTE_1, NOTE_2.replace("[2]", "[3]"))),
+        "a number twice": dict(notes=(NOTE_1, NOTE_1)),
+        "not from one": dict(notes=(NOTE_2,)),
+        "a number that no paragraph prints": dict(other="A citizen [1] only."),
+        "a dated block between": dict(
+            notes=(NOTE_1, "In force from October 1, 2026.", NOTE_2)
+        ),
+    }.items(),
+    ids=lambda case: case[0],
+)
+def test_other_text_at_the_end_of_a_section_decides(tmp_path, case):
+    given = dict(case[1])
+    notes = given.pop("notes", (NOTE_1, NOTE_2))
+    assert _with_notes(tmp_path, *notes, **given) is None
+
+
+def test_a_footnote_number_in_the_text_above_the_unit_decides(tmp_path):
+    def start(name, lead_in):
+        path = UNIT + "/1"
+        paragraph = f"(d) {lead_in}\n\n(1) {SILENT}"
+        rows = [
+            _row(SECTION, body="\n\n".join(("(c) As cited [1].", paragraph, NOTE_1))),
+            _row(SECTION + "/c", body="(c) As cited [1]."),
+            _row(UNIT, body=paragraph),
+            _row(path, body=f"(1) {SILENT}", metadata={FIELD: proof()}),
+        ]
+        _release, _attestation, text, ev = _candidate(tmp_path / name, rows, path)
+        return ev.unchanged_since_start(text)
+
+    assert start("plain", "The following apply:") == date(2017, 1, 1)
+    assert start("cited", "The following [1] apply:") is None
+
+
+CAPTURED = "2026-07-17"
+
+
+def _starts_with_and_without_the_field(tmp_path, rows, citation):
+    """The accepted ones of the proved, the captured and one other day."""
+
+    result = []
+    for name in ("with", "without"):
+        given = copy.deepcopy(rows)
+        if name == "without":
+            for row in given:
+                row["metadata"].pop(FIELD, None)
+        (tmp_path / name).mkdir(parents=True)
+        body, ev = _candidate(tmp_path / name, given, citation)[2:]
+        result.append(
+            [
+                day
+                for day in (SINCE, "2025-01-17", CAPTURED)
+                if not found(
+                    module(day, cite=citation), ev, citation=citation, text=body
+                )
+            ]
+        )
+    return tuple(result)
+
+
 def _deep(tmp_path, *others):
     """The unit (d)(3) with the rows ``others`` above it."""
 
@@ -453,8 +663,12 @@ def test_a_slice_of_a_stored_row_has_no_proved_date(tmp_path):
     value = proof(compared="section_without_its_notes")
     rows = [_row(SECTION, body=PARENT_BODY, metadata={FIELD: value})]
     _release, _attestation, body, ev = _candidate(tmp_path, rows, SECTION + "/a")
-    assert ev.stated_metadata.unreadable_fields == (FIELD,)
     assert ev.unchanged_since_start(body) is None
+    # The proof of the stored row takes the capture day from none of its slices.
+    assert _starts_with_and_without_the_field(tmp_path / "x", rows, SECTION + "/a") == (
+        [CAPTURED],
+        [CAPTURED],
+    )
 
 
 def test_a_composed_text_has_no_proved_date(tmp_path):
@@ -471,9 +685,81 @@ def test_a_composed_text_has_no_proved_date(tmp_path):
     assert sde._text_above_is_dateless(UNIT, release) is True
     assert ev.unchanged_since_start(body) is None
     assert found(module(SINCE), ev, citation=UNIT, text=body) == [(WITHOUT, SINCE)]
-    assert found(module("2026-08-01"), ev, citation=UNIT, text=body) == [
-        (SNAPSHOT_CHECK, "2026-08-01")
-    ]
+    assert found(module("2026-08-01"), ev, citation=UNIT, text=body) == []
+    # A row without the field takes nothing away either.
+    for index in (1, 2, 3):
+        less = copy.deepcopy(rows)
+        del less[index]["metadata"][FIELD]
+        ev = _candidate(tmp_path / f"less-{index}", less, UNIT)[3]
+        assert found(module("2026-08-01"), ev, citation=UNIT, text=body) == []
+    # One bad field in the container or in a component bars the capture day.
+    for index in (1, 2, 3):
+        bad = copy.deepcopy(rows)
+        bad[index]["metadata"][FIELD]["note"] = "x"
+        ev = _candidate(tmp_path / str(index), bad, UNIT)[3]
+        assert found(module("2026-08-01"), ev, citation=UNIT, text=body) == [
+            (SNAPSHOT_CHECK, "2026-08-01")
+        ]
+
+
+@pytest.mark.parametrize(
+    ("change", "with_field", "without_field"),
+    [
+        # A start by proof takes the place of the capture day.
+        ({}, [SINCE], [CAPTURED]),
+        # A dated text above gives no proved start, and the capture day stays.
+        (
+            {"lead_in": "Beginning October 1, 2025, these apply:"},
+            [CAPTURED],
+            [CAPTURED],
+        ),
+        ({"lead_in": "(c) The agency pays it."}, [CAPTURED], [CAPTURED]),
+        # What bars the capture day without the field bars it with the field.
+        ({"unit_text": SILENT + " It ends on May 1, 2027."}, [], []),
+        ({"heading": "Deductions from October 1, 2026"}, [], []),
+        ({"extra": {"commencement_date": "2027-04-01"}}, [], []),
+        (
+            {
+                "extra": {"effective_date_note": "Effective October 1, 2024."},
+                "lead_in": "Beginning October 1, 2025, these apply:",
+            },
+            [],
+            [],
+        ),
+        ({"expression_date": "2025-01-17"}, ["2025-01-17"], ["2025-01-17"]),
+        # A field of another form is no proof and bars it, whatever stands above.
+        ({"field": proof(note="x")}, [], [CAPTURED]),
+        ({"field": SINCE}, [], [CAPTURED]),
+        (
+            {"field": proof(note="x"), "lead_in": "From October 1, 2025:"},
+            [],
+            [CAPTURED],
+        ),
+    ],
+)
+def test_the_field_takes_no_start_without_giving_one(
+    tmp_path, change, with_field, without_field
+):
+    text = f"(d) {change.get('unit_text', SILENT)}"
+    lead_in = change.get("lead_in", "The following rules apply:")
+    unit_row = {
+        **_row(
+            UNIT,
+            body=text,
+            heading=change.get("heading"),
+            metadata={FIELD: change.get("field", proof()), **change.get("extra", {})},
+        ),
+        **(
+            {"expression_date": change["expression_date"]}
+            if "expression_date" in change
+            else {}
+        ),
+    }
+    rows = [_row(SECTION, body=f"{lead_in}\n{text}"), unit_row]
+    assert _starts_with_and_without_the_field(tmp_path, rows, UNIT) == (
+        with_field,
+        without_field,
+    )
 
 
 def test_the_prompt_does_not_offer_the_proved_date(tmp_path):

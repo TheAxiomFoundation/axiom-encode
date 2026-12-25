@@ -47,7 +47,9 @@ from scripts import replay_us_failure_bundles as replay
 GATES = "complete-source-unit:source-explicit-conditions/gates-collapsed"
 # Report-only program check (axiom-encode#2625): no validation path calls it.
 PROGRAM_READS = "program:entity/cross-entity-read"
-ADVISORY_IDS = (GATES, PROGRAM_READS)
+# New Zealand rows whose label marks form no outline (axiom-encode#2904).
+MARKED_LABELS = "complete-source-unit:structure/marked-labels-unread"
+ADVISORY_IDS = (GATES, MARKED_LABELS, PROGRAM_READS)
 OTHER = "complete-source-unit:tests/output-unasserted"
 CITATION = "us-or/manual/odhs/open/page-644"
 SOURCE = "Households are eligible unless a member is disqualified."

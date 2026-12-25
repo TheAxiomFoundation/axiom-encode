@@ -740,8 +740,8 @@ def test_multi_checkout_symlink_layout_matches_ci(tmp_path):
     assert len(ids) == len(set(ids))
     assert _malformed_doubled_ids(report) == []
 
-    # The reported file path keeps the symlink-name prefix (``rulespec-us/...``)
-    # so CI's changed-file matching against ``<consumer-repo>/<path>`` works.
+    # A reported file path is relative to the report's ``root``, here the folder
+    # above the checkouts, and keeps the symlink's name (``rulespec-us/...``).
     files_by_id = {item["legal_id"]: item["file"] for item in report["items"]}
     assert (
         files_by_id["us-al:policies/dhr/poe#brand_new_state_helper_xyz"]
