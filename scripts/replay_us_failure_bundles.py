@@ -156,7 +156,9 @@ def issue_rule(issue: str) -> str:
 
 
 _DATE = r"\d{4}-\d{2}-\d{2}"
-_LATE_OUTPUT = r"(?:derived `.+?` has no formula version|parameter `.+?` has no version)"
+_LATE_OUTPUT = (
+    r"(?:derived `[^`]+` has no formula version|parameter `[^`]+` has no version)"
+)
 _PERIOD_BEFORE_START = re.compile(
     rf"Test case `.+?`: the period `.+?` begins on (?P<day>{_DATE}), "
     rf"before the start (?P<first>{_DATE}): {_LATE_OUTPUT}(?: and {_LATE_OUTPUT})* "

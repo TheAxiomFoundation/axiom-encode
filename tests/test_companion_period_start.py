@@ -484,3 +484,20 @@ def test_unreadable_output_withholds_period():
 def test_repair_covers_both_cases():
     assert "If the issue names a period" in CHECK_PERIOD_BEFORE_START.fix
     assert "Otherwise" in CHECK_PERIOD_BEFORE_START.fix
+
+
+def test_replay_checks_each_output_in_a_fallback():
+    from scripts.replay_us_failure_bundles import recorded_issue_rule
+
+    issue = str(
+        finding(
+            "2026-04",
+            ("2026-04-02", "2026-04-10"),
+            parameters=[("2026-04-11", None), ("2026-04-12", None)],
+        )
+    )
+    assert recorded_issue_rule(issue) == "tests:execution-failed"
+    assert (
+        recorded_issue_rule(issue.replace("has no version", "has no value", 1))
+        == "other"
+    )
