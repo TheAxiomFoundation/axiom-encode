@@ -133,9 +133,9 @@ Rules (``STRUCTURAL_LABEL_RULES``):
     must be that footer as the stored CHIP plan pages print it, with the same
     proof against the other pages (`running_header_witness`). Only the
     counter is released. The dates and every other number of the line keep
-    their demand, and the line keeps its arithmetic reading. A footer without
-    a whole effective date (``Effective Date: 5 Approval Date:``) proves
-    nothing: the number can be a part of the date.
+    their demand, and the line keeps its arithmetic reading. Without a
+    whole effective date, only the Oklahoma CHIP first-line form can qualify.
+    The bare labels alone cannot distinguish a counter from part of a date.
 ``footnote/table-cell-marker`` and ``footnote/definition-label``
     One narrow layout, the one of the stored flattened tables: the rows of a
     table on one physical line, each a capitalized row key and its amounts, a

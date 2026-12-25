@@ -1692,6 +1692,13 @@ does so even where the text of that page or of the other pages says that the num
 else, such as "The number immediately before Approval Date is the maximum household size eligible
 for benefits."
 
+Without an effective date, the only accepted form is the first line of an Oklahoma CMS CHIP
+plan page, for example `Effective Date: 2 Approval Date: Oklahoma Title XXI Revised`.
+The same four-page minimum and constant offset apply. On each page used, the line must occur
+only once. A year, month, day or digit cue on the next nonblank line, or a reference to the
+“Effective Date above” anywhere below, rules that page out. An existing top-edge proof takes
+precedence. Other explanations in prose can still escape these checks.
+
 ## The heading of a tax form
 
 In the marking "Protected B when completed" on a form of the Canada Revenue
