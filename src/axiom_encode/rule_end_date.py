@@ -9,9 +9,11 @@ It is one more plan of the retired source metadata migration
 (``retired_source_metadata``): that module owns the plan and receipt files, the
 hash pins and the replay, and ``cli`` owns the owner records, the guard and the
 installation. Here are only the parts of an end date: the plan section, the
-edit, and the reasons to refuse it. Everything here is a function of the plan
-and the base bytes, so the guard's replay repeats it. The one exception is
-``require_quotes_in_corpus``: a replay has no corpus.
+edit, and the reasons to refuse it. ``build_end_dates`` is a function of the
+plan and the base bytes, so the guard's replay repeats it. Three checks are not
+part of it and the guard doesn't repeat them: ``require_quotes_in_corpus`` reads
+the corpus, ``require_no_dated_series`` and ``programs_that_name_the_module``
+read files of the checkout that a replay doesn't load.
 
 No check here can see whether the quoted day belongs to this rule. A person or
 a second agent has to confirm that.

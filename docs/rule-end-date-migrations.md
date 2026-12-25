@@ -111,9 +111,14 @@ that migration's receipt, owner states and replay. `guard-generated` builds the 
 again from the base file and refuses any other byte, also in a file with a valid
 signature: another amount, formula, start day, source, version, companion or file.
 The change must land alone and whole. Afterwards the file is owned and locked as
-after any plan of that migration. A replay has no corpus, so it checks that the
-receipt binds the cited rows of the release that the base pins, and doesn't read
-the quotes again.
+after any plan of that migration.
+
+The replay repeats the refusals that follow from the plan and the base files: the
+day in the quote, the new amount, readers, earlier versions, tests and shapes. It
+doesn't repeat five others, which only the command checks: that the quotes stand in
+the stored text, the dated series, the programs, the validator findings and the
+waivers. For the quotes it checks that the receipt binds the cited rows of the
+release that the base pins.
 
 The command prepares the change for a reader. The signature comes only from the
 signing run, which would do the same work again from the plan. The signing run
