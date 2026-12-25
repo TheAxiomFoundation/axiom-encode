@@ -210,9 +210,9 @@ def load_key(folder: Path) -> dict[str, Any]:
     key = json.loads((Path(folder) / "key.json").read_text(encoding="utf-8"))
     if key.get("schema") != KEY_SCHEMA:
         raise ContentReadError(f"{folder}: not a content read")
-    if key["brief_sha256"] != sha256(brief()):
+    if (key["brief_sha256"], key.get("packet_form")) != (sha256(brief()), PACKET_FORM):
         raise ContentReadError(
-            "the brief changed since the packets were built; finish this read with "
+            "the brief or the form of a packet changed since the packets were built; finish this read with "
             "the code that built it"
         )
     return key

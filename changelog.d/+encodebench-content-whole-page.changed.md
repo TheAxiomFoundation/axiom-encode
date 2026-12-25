@@ -1,1 +1,1 @@
-`encodebench_cli content-read packets` shows a reader the whole page of a unit (all blocks of the page, the pages beside a page, or the section of a paragraph), not three clipped neighbours. The rates read before are marked as a lower bound for manual units.
+`encodebench_cli content-read packets` shows a reader the text that a unit belongs to (all blocks of its page, the units before and after a page, or the section of a paragraph), not three clipped neighbours. The rates read before are marked as probably too low.
