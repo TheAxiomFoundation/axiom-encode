@@ -12531,9 +12531,9 @@ class _StructureReading:
         default_factory=dict
     )
     marks: PublisherSpans | None = None
-    has_a_habit: bool = False
     # Why a New Zealand row with numbered label marks has no parts here.
     refusal: str = ""
+    has_a_habit: bool = False
 
     def covers(self, branch: SourceStructureBranch) -> bool:
         return _path_covered(
