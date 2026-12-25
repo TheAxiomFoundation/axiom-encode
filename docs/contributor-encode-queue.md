@@ -50,6 +50,32 @@ instead. A maintainer then opens the one-line floor pull request. A pull
 request author declares `Contributor floor: raise` (or `none`) in the body
 when the inference from `Validation effect` and the encode input files is
 wrong, for example for a security fix.
+
+The floor names a commit too: `CONTRIBUTOR_RUNTIME_FLOOR_COMMIT`
+(`runtime_floor_commit`), the merge of the floor's version bump on main. The
+bump's own commit declares the same version, but it lacks the pull requests
+that landed between its base and its merge, so the version alone does not
+identify a good runtime. Build the runtime from the merge commit (`COMMIT` in
+step 4), never from the bump's own commit. Preflight reads
+`runtime-attestation.json` in `<runtime_prefix>/python` as data. In your
+`axiom-encode` checkout, after the fetch of `origin/main`, it refuses the
+runtime when:
+
+- the file is missing or unreadable;
+- its version is not the folder version;
+- its `axiom_encode.commit` is not a 40-hex commit;
+- that commit is not on the first-parent line of `origin/main` (a bump's own
+  commit is the second parent of its merge, so it is never on that line; a
+  commit that the checkout does not know is refused too);
+- that commit's own `src/axiom_encode/__init__.py` does not declare the
+  attested version; or
+- that commit does not contain the floor commit.
+
+The provisioner writes the attestation only when it gets the `--encoder-*`
+arguments of step 5. A runtime installed without them has no attestation and
+is refused: install it again with those arguments, from `COMMIT`.
+Preflight reports the commit as `runtime_attested_commit`. A floor raise moves both values: the
+`Contributor runtime floor` workflow names the version and its merge commit.
 Both local runners (the parallel runner that the kit starts, and the
 serial runner) also refuse to start, before any unit runs, when the installed
 runtime's `encode --help` does not name a flag that the runner passes. When preflight refuses your
@@ -66,7 +92,10 @@ your runtime.
 4. Prepare the runtime in a new folder `<prep>`, without sudo:
    - `VERSION` = the version on main; `COMMIT` =
      `git log -1 --first-parent --format=%H origin/main -- src/axiom_encode/__init__.py`
-     (the merge commit of the version bump).
+     (the merge commit of the version bump). Use this merge commit, not the
+     bump's own commit: preflight refuses a runtime whose attested commit is
+     not on main's first-parent line or does not contain
+     `CONTRIBUTOR_RUNTIME_FLOOR_COMMIT`.
    - `<prep>/axiom-encode`: a clone of `axiom-encode`, detached at `COMMIT`,
      clean, with `uv sync --no-config --locked --python 3.13 --extra api --no-dev`.
    - `<prep>/site-packages`: staged from `<prep>/axiom-encode` with the
@@ -107,7 +136,8 @@ your runtime.
    The three roots are public keys; the queue owner gives them to you. Then
    check the install (no sudo): `runtime-attestation.json` in
    `/opt/axiom-verification-$VERSION/python` names `COMMIT` and `VERSION`, and
-   `contributor preflight` passes.
+   `contributor preflight` passes (it checks the attested commit, and reports
+   it as `runtime_attested_commit`).
 6. Write `~/.config/axiom-encode/contributor.toml` (outside every git folder):
 
    ```toml
@@ -144,7 +174,9 @@ uv run axiom-encode contributor run           # the one command
 
 `run` refuses to start when: the runtime is older than the contributor
 runtime floor or newer than the signing version (the version on
-`origin/main`); your checkout is not the signing version; `rulespec-us` is not clean at
+`origin/main`); its attestation is missing, names another version, or names a
+build commit that is not on main's first-parent line, that declares another
+version, or that does not contain the floor commit; your checkout is not the signing version; `rulespec-us` is not clean at
 `origin/main`; an API key or provider variable is set (names are listed;
 `--allow-env-names` starts anyway and still removes them for the runner); the
 `gh` login is not `person`; the Codex login file is missing; another encode or

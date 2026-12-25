@@ -573,6 +573,10 @@ admission, not from its arguments, and processes them in path order:
 3. Every unit: complete-source validation of its exact bytes, the same call as
    for a single unit, twice: without the files of the other units, then with
    every unit present (below).
+   `--axiom-rules-engine-ref <commit>` names the engine commit that this
+   validation must run. It is not required. With the same engine binary it
+   changes no verdict on the module
+   ([validator checks](validator-checks.md#the-engines-record-of-a-test-case)).
 4. The admission is read live again, once.
 5. Every unit: the signature.
 6. One transaction installs every manifest, then verifies every installed
@@ -965,6 +969,90 @@ then. It signs nothing and changes no file of the checkout. The three public key
 verification-only local encode; without them the reviewer gets the scrubbed
 environment of a protected run, which is not made for a subscription CLI.
 
+**A record from the encode itself.** Step 1 is a second reviewer call for
+bytes that a plain `encode` has already reviewed. To keep that first review
+instead, give the encode a file name:
+
+```bash
+uv run axiom-encode encode <citation> ... --write-candidate-review-record records/<unit>.json
+```
+
+The run then writes the same two files as `create` (the record, and
+`<file>.raw.txt` with the raw reviewer output), with the same builder, and
+prints one line:
+
+```text
+candidate_review_record=written status=<status> advisory_findings=<N> file=<file>
+candidate_review_record=not_written status=<status> advisory_findings=<N> reason=<reason>
+```
+
+**Only `written status=passed` admits a candidate.** Then commit the module
+and its companion test unchanged and go on with step 2. Any other written
+record is at the same path and admits nothing. It exists so that the verdict
+stays known, and no candidate goes into a train with it. The option adds no
+model call, changes no prompt, and never changes the result of the encode.
+
+| `status` | Meaning | File |
+|---|---|---|
+| `passed` | The review passed. | Only for a clean candidate, and only when the check of the signing run admits the record for the exact bytes on disk. |
+| `failed`, `partial` | The review did not pass. | `failed` also for a candidate that is not clean. |
+| `error` | The review did not pass, and its findings are withheld (a local detail, or more than 64 findings). The field `error` says why, without finding text. | Yes. |
+| `unavailable` | The review came to no verdict for the bytes on disk. | No. |
+| `unbound` | A review ran, but the module can have no record (for example zero rules). | No. |
+| `none` | No reviewer ran on the final candidate. | No. |
+
+The line can also say `not_written` with a status that has a verdict. For
+`passed`, the candidate is not clean, or the findings cannot be recorded (a
+local detail, or more than 64 findings). For any verdict, the module or its
+companion test changed after the review, or the write failed. The field
+`reason` says which. Nothing can be handed over then: a runner treats a
+`not_written status=failed` as a review that did not pass.
+
+**A second review of the same bytes.** Only the publisher refuses one: a later
+record for the same bytes is refused by `scripts/publish_candidate_review.py`,
+and only when the first record was given to it. The check of the signing run
+reads no ledger, and `create` reads none either. So for a train that an owner
+dispatches, the rule for the runner is the only guard: a runner that has a
+record that did not pass must not review the same bytes again, and must not
+use a later pass for them.
+
+The publisher searches no directory. Hand a record over with `--record <file>`
+and the ledger of the review machine: one file for each call, in the order in
+which the reviews were made. The review is then in the ledger, also when
+nobody is enrolled and nothing is published. The publisher takes at most three
+versions of one module (`MAX_REVIEWS_PER_MODULE`), and each record it was
+given counts, also one of a failed encode. The recommended rule is therefore:
+hand over the record of each candidate that passed validation, whether its
+review passed or not. Keep the record of a candidate that is not clean with
+its attempt.
+
+Limits and conditions:
+
+- A repair or a retry makes a new review. The record is the last one's, for
+  the last bytes. A failed review of bytes that a repair or a retry replaced
+  leaves no record; only `run.attempt`, which counts the reviews of that run,
+  shows that there was one.
+- `reviewed.commit` is null, because the candidate is in no commit yet. The
+  two file digests bind the review. `encoder.commit` is the commit at the
+  start of the run.
+- The reviewer inside `encode` also reads the advisory validator findings of
+  the run; `create` has none to show. `advisory_findings` in the output line
+  counts all of them; the prompt shows at most 10 and gives the number of the
+  others. The v1 record has no field for them, only the digest of the prompt
+  really sent; a v2 schema should add one. The signing run compares neither.
+  It takes the record in the pull request body, and refuses the unit when the
+  body holds two.
+- No finding text with a machine-local path, an e-mail address, or the login
+  name in a path or before an `@` is written: a passed review with such a
+  finding leaves no record, any other an `error` record. The whole finding is
+  searched, also the part that the record cuts off. A login name alone in
+  a sentence is not found and is written, because it can be an ordinary word.
+  The raw output is not searched: keep it local.
+- The file must not exist, its directory must, and it must be outside the
+  RuleSpec checkout. This is checked before the first model call. The option
+  is refused with `--apply`, with `--skip-reviewers` and for a replacement,
+  which still needs `create --replacement-base`.
+
 `render` writes one block per record. The block starts and ends with a marker
 line, holds a readable part (status, hashes, reviewer, every finding with its
 mark) and ends with one fenced `json` block that carries the record on one
@@ -1130,8 +1218,8 @@ It does **not** guarantee:
 A reviewed replacement puts new bytes at the path of a landed module (see
 `docs/local-reviewed-replacements.md` for the writer and its receipt, and
 `docs/reviewed-replacement-review-record.md` for the review binding). This
-section is the hosted wiring of that writer. It is off: every entry point
-refuses unless both lane constants,
+section is the hosted wiring of that writer. It is off, because the admission
+constant is `False`: every entry point refuses unless both lane constants,
 `reviewed_replacement_admission.REVIEWED_REPLACEMENT_ENABLED` and
 `reviewed_replacement_receipt.REVIEWED_REPLACEMENT_RECEIPT_ENABLED`, are
 exactly `True`. No input, variable or setting turns them.
@@ -1204,10 +1292,8 @@ writes two keys into the runtime attestation:
 - `reviewed_replacement_admission`: exactly the six members the writer
   reads, `workflow_commit`, `selector` (with `actor` and `run_id`), `record`,
   `generator`, `behavior_change_record` and `replacement_review_binding`.
-  The writer treats the binding member as optional (a local
-  `--require-review` run has none). The hosted lane always requires a review
-  record, so it always writes the binding, and the protected reader requires
-  all six;
+  The hosted lane always requires a review record, so it always writes the
+  binding; the writer and the protected reader require all six;
 - `reviewed_replacement_run`: the whole run admission, for the publication
   recheck.
 
@@ -1226,9 +1312,9 @@ candidate admission (live for the pull request and the two refs, see "Read
 budget"), runs the replacement check and whole-tree validation, re-runs the
 candidate admission again, and signs the receipt.
 
-The writer in `cli.py` (#2700 and its follow-up) needs exactly one of
-`--require-review` and `--require-review-record`; the hosted lane passes only
-`--require-review-record`. With the record, the writer needs a passed pull
+The writer in `cli.py` (#2700 and its follow-ups) requires
+`--require-review-record` and refuses `--require-review`: the review is made
+in the local step, never in the writer. The writer needs a passed pull
 request body record for the exact new bytes at the reviewed head. The binding
 must verify against the base bytes, its own replacement-check report, the
 attested generator and behaviour-change record, and the record's review.
@@ -1270,13 +1356,10 @@ code:
   exactly that one trusted status;
 - the writer refuses unless the description is `replacement-sha256:` and
   `candidate_review_status.replacement_review_digest` of the pull request
-  body record it admitted and the attested binding. A run whose admission
-  carries a binding refuses `--require-review` (a review made in the writer,
-  whose digest no status names); the provisioner always writes the binding.
-  Open: a writer member without the binding (never written by the
-  provisioner, refused by the protected reader) still takes the
-  `--require-review` path, which compares no digest. Retire that path for
-  replacements before the writer switch is turned on.
+  body record it admitted and the attested binding. No other review form
+  exists for a replacement: the writer refuses `--require-review` (a review
+  made in the writer, whose digest no status names) and an admission without
+  the binding.
 - A status list longer than `MAX_STATUS_PAGES` pages reads as incomplete and
   refuses: anyone with write access can block a head that way, but not admit
   it.
@@ -1315,10 +1398,10 @@ and head only; any other object refuses. The verifier runs whole on them,
 with every check, and the record it rebuilds must equal the attested record.
 The root provisioner still reads every object from GitHub.
 
-**Not built.** The hosted job does not pass `--require-review`: that runs the
-model reviewer in the job, which is an API send. The passed review record and
-its binding stand in its place (see "Trusted review status" above). An oracle
-comparison of old, new and reference values is not part of this lane.
+**Not built.** No model reviewer runs in the hosted job; the passed review
+record and its binding stand in its place (see "Trusted review status"
+above). An oracle comparison of old, new and reference values is not part of
+this lane.
 
 **Pin cascade publication (inactive).** A receipt with `pin_cascade` is
 published by one check, `reviewed_replacement_pin_cascade.verify_publication`,
