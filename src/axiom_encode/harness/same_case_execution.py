@@ -789,19 +789,33 @@ class SameCaseEvidence:
         return jurisdiction + ":" + path
 
 
-def _snapshot_plan(pipe: Any, rules_file: Path) -> tuple | None:
+def _no_record(why: list[str] | None, reason: str) -> None:
+    """Note in ``why`` the reason that the test cases get no engine record."""
+    if why is not None:
+        why.append(reason)
+
+
+def _snapshot_plan(
+    pipe: Any, rules_file: Path, why: list[str] | None = None
+) -> tuple | None:
     from . import validator_pipeline as v
 
-    if not pipe.require_complete_source_unit or pipe._declared_engine_pin() is None:
-        return None
+    no_reader = "no single check reads an engine record for this form of module"
+
+    if not pipe.require_complete_source_unit:
+        return _no_record(why, "the complete-source checks are off")
+    if pipe._declared_engine_pin() is None:
+        return _no_record(why, "no engine commit was named")
     try:
         root = pipe._rulespec_compile_roots()[0]
         content = rules_file.read_text()
         payload = _payload(content.encode())
         imports = payload.get("imports", [])
         companion = pipe._rulespec_test_path(rules_file)
-        if pipe.rulespec_dependency_roots or not companion.is_file():
-            return None
+        if pipe.rulespec_dependency_roots:
+            return _no_record(why, "a dependency checkout is in use")
+        if not companion.is_file():
+            return _no_record(why, "the module has no test file")
         if imports == []:
             from .actual_floor_evidence import bind_same_page_floors
             from .actual_local_relation_evidence import local_relation_snapshot_eligible
@@ -814,7 +828,7 @@ def _snapshot_plan(pipe: Any, rules_file: Path) -> tuple | None:
 
             owners = eligible_adapters(pipe, content)
             if len(owners) > 1:
-                return None
+                return _no_record(why, no_reader)
             sources = (
                 pipe._proof_source_texts_for_rulespec_content(
                     content,
@@ -829,7 +843,7 @@ def _snapshot_plan(pipe: Any, rules_file: Path) -> tuple | None:
                 sum((bool(owners), child_seed is not None, transfer_seed is not None))
                 > 1
             ):
-                return None
+                return _no_record(why, no_reader)
             if not owners and not (
                 child_seed is not None
                 or transfer_seed is not None
@@ -837,7 +851,7 @@ def _snapshot_plan(pipe: Any, rules_file: Path) -> tuple | None:
                 or bind_same_page_floors(content, sources)
                 or local_relation_snapshot_eligible(payload)
             ):
-                return None
+                return _no_record(why, no_reader)
         else:
             exports = pipe._complete_source_unit_import_bindings(rules_file)
             derived = set()
@@ -851,7 +865,7 @@ def _snapshot_plan(pipe: Any, rules_file: Path) -> tuple | None:
                 ):
                     derived.add(export.export_name)
             if not derived or not _has_consumer(pipe, content, payload, derived):
-                return None
+                return _no_record(why, no_reader)
         pending = [rules_file]
         files: dict[Path, ClosureFile] = {}
         while pending:
@@ -876,7 +890,12 @@ def _snapshot_plan(pipe: Any, rules_file: Path) -> tuple | None:
                 )
                 if target is None:
                     raise ValueError("unresolved import")
-                target.relative_to(pipe.policy_repo_path)
+                if not target.is_relative_to(pipe.policy_repo_path):
+                    return _no_record(
+                        why,
+                        "the module or one of its imports reads a rule of another "
+                        "jurisdiction",
+                    )
                 pending.append(target)
         companion = v.validate_rulespec_context_file(companion, pipe.policy_repo_path)
         files[companion] = ClosureFile(
@@ -889,7 +908,9 @@ def _snapshot_plan(pipe: Any, rules_file: Path) -> tuple | None:
                 or not origin.fresh(root)
                 or pipe.policy_repo_path != origin.overlay_content_root
             ):
-                return None
+                return _no_record(
+                    why, "the staged copy could not be tied to its git checkout"
+                )
             clone_root, head = origin.source_content_root.parent, origin.git_head
         else:
             clone_root, head = root, _checkout_head(root)
@@ -903,8 +924,37 @@ def _snapshot_plan(pipe: Any, rules_file: Path) -> tuple | None:
         yaml.YAMLError,
         subprocess.SubprocessError,
     ):
-        return None
+        return _no_record(why, _UNREADABLE)
     return root, files, head, binary, binary_sha, clone_root, origin
+
+
+_UNREADABLE = "the module, its imports, its git checkout or the engine is not readable"
+_READABLE = (
+    "a check could read one for this module, but this command does not accept it "
+    "yet, so a finding can stay for want of it"
+)
+
+
+def unused_engine_record(pipe: Any, rules_file: Path) -> str:
+    """Say why this validation used no engine record; never raise."""
+    why: list[str] = []
+    try:
+        plan = _snapshot_plan(pipe, rules_file, why)
+    except Exception:  # noqa: BLE001 - a note must not decide a verdict
+        return _UNREADABLE
+    return _READABLE if plan is not None else "; ".join(why)
+
+
+# Set on the validated result, so that its caller can print the reason.
+UNUSED_RECORD_ATTR = "_axiom_engine_record_unused"
+
+
+def unused_record_reason(result: Any) -> str:
+    """The reason that the last overlay validation of ``result`` left."""
+    return (
+        getattr(result, UNUSED_RECORD_ATTR, None)
+        or "the candidate was refused before its test cases ran"
+    )
 
 
 def _materialize_snapshot(

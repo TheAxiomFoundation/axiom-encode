@@ -330,7 +330,7 @@
       "fix": "Encode every rule the unit states, or list each operative branch that cannot be encoded in `module.deferred_outputs` with a reason that names the exact missing dependency. Do not invent a rule the source does not state.",
       "gate": "ci",
       "id": "complete-source-unit:non-computational/unproven",
-      "requires": "A module with no rules and no `module.deferred_outputs` claims that the unit states nothing to compute. The claim is accepted only when the whole unit text is a recognized non-computational form: a blank page, or, under the matching corpus heading, a references block, a document header or a regulation's authority note, or a navigation list whose every item names a sibling unit's corpus heading.",
+      "requires": "A module with no rules and no `module.deferred_outputs` claims that the unit states nothing to compute. The claim is accepted only when the whole unit text is a recognized non-computational form: a blank page, or, under the matching corpus heading, a references block, a document header or a regulation's authority note, or a navigation list whose every item names a sibling unit's corpus heading. A `source_relation` record of type `delegates` is not a rule.",
       "severity": "important",
       "site": "axiom_encode/harness/non_computational.py:non_computational_unit_issues",
       "title": "Empty module for a unit that is not a recognized non-computational form",
@@ -384,6 +384,19 @@
       "site": "axiom_encode/harness/source_completeness.py:analyze_complete_source_unit",
       "title": "Source branch neither encoded nor precisely deferred",
       "why": "A complete-source encoding claims the whole unit. A branch that is neither encoded nor deferred is silently dropped law: the module computes a result the source does not support."
+    },
+    {
+      "category": "complete-source-unit:structure",
+      "cause": "source_corpus",
+      "enforcement": "advisory",
+      "fix": "Compare the module with every numbered subsection of the source and encode or defer each one. The module can't clear this finding.",
+      "gate": "ci",
+      "id": "complete-source-unit:structure/marked-labels-unread",
+      "requires": "The labels that the publisher marks in a New Zealand row are numbered subsections in their legal order, with paragraphs and subparagraphs below them, each label alone on its line.",
+      "severity": "important",
+      "site": "axiom_encode/harness/source_completeness.py:analyze_complete_source_unit",
+      "title": "The publisher's labels don't form one outline",
+      "why": "Without such an outline the check can't ask for each subsection by its number, so a module can leave one out without a finding."
     },
     {
       "category": "complete-source-unit:t1170-evidence",
@@ -2035,7 +2048,7 @@
       "fix": "Promote the module again with the writer that computes the start basis from the unit's corpus evidence; never edit a signed manifest.",
       "gate": "manifest",
       "id": "manifest:start-basis/shape",
-      "requires": "A promotion manifest's `start_basis` is a non-empty list of objects with exactly `rule`, `field` (`versions[N].effective_from`, `versions[N].from` or a rule-level `effective_from`/`from`), `effective_from` (a real `YYYY-MM-DD` calendar date) and `basis` (`printed`, `heading`, `metadata`, `revision` or `snapshot`), one per stated start of the promoted module: no `(rule, field)` pair twice.",
+      "requires": "A promotion manifest's `start_basis` is a non-empty list of objects with exactly `rule`, `field` (`versions[N].effective_from`, `versions[N].from` or a rule-level `effective_from`/`from`), `effective_from` (a real `YYYY-MM-DD` calendar date), `basis` (`printed`, `heading`, `metadata`, `revision` or `snapshot`) and, on every entry or on none, `kind` (`effective` for `heading`, `version` for `revision`, `snapshot` for `snapshot`, else `effective`, `version` or `unclear`), one per stated start of the promoted module: no `(rule, field)` pair twice.",
       "severity": "important",
       "site": "axiom_encode/start_basis_manifest.py:shape_problems",
       "title": "Signed start basis of a promotion manifest is malformed",
@@ -2139,6 +2152,18 @@
       "why": "A floor or a cap changes results at the boundary. When the text does not state it, the bound is invented: a zero floor hides a negative result that the text leaves to another rule, and a clamped table index answers for a household size the table does not cover."
     },
     {
+      "category": "proof:requirement",
+      "cause": "encoder_output",
+      "fix": "Write `required: true` under `module.proof_validation`, once.",
+      "gate": "ci",
+      "id": "proof:requirement/malformed",
+      "requires": "`module.proof_validation`, when written, is a mapping that is empty or holds only the key `required`, once, with a YAML true or false.",
+      "severity": "important",
+      "site": "axiom_encode/harness/proof_validator.py:_proof_requirement_issues",
+      "title": "Proof requirement is not a real true or false",
+      "why": "Only a real true makes a module ask for a proof on each policy rule. Another value, a mistyped key or a repeated key can turn that off without an error."
+    },
+    {
       "category": "proof:source-evidence",
       "cause": "encoder_output",
       "fix": "Add a `source` proof atom at `versions[i].formula` whose `corpus_citation_path` is the module's unit and whose `excerpt` copies, verbatim and contiguous, the sentence that states this rule. For a rule that only renames an imported term, quote the sentence that states the equivalence. If no sentence of the unit states the rule, remove the rule.",
@@ -2221,6 +2246,30 @@
       "site": "axiom_encode/encode_apply_checks.py:review_finding_noop",
       "title": "Replacement leaves the mandatory review finding unaddressed",
       "why": "An unchanged replacement leaves the reviewed problem in the repository."
+    },
+    {
+      "category": "reviewed-unit-rows:change",
+      "cause": "infra",
+      "fix": "Restore the row. To correct a wrong decision set `withdrawn` to the reason in every row of that branch text; for a new text or corpus version add a new row.",
+      "gate": "guard-generated",
+      "id": "reviewed-unit-rows:change",
+      "requires": "A change to `unit-classification/` keeps every reviewed row of the base: it adds rows, or it withdraws the rows of a text. Each file can be read, and a unit has its rows in one file.",
+      "severity": "important",
+      "site": "axiom_encode/reviewed_unit_rows.py:classification_change_issues",
+      "title": "Reviewed unit row deleted, edited or malformed",
+      "why": "A signed module does not name the rows that it was validated against. A deleted or edited row would hide that its deferral lost its proof."
+    },
+    {
+      "category": "reviewed-unit-rows:module",
+      "cause": "encoder_output",
+      "fix": "Land the change of the classification rows first, then the module. For a withdrawn row encode the branch, or defer it for an exact missing dependency, and sign the module again.",
+      "gate": "guard-generated",
+      "id": "reviewed-unit-rows:module",
+      "requires": "A changed module comes after the reviewed rows of its unit. After a withdrawal in the unit, each of its deferrals holds without that row.",
+      "severity": "important",
+      "site": "axiom_encode/reviewed_unit_rows.py:module_row_issues",
+      "title": "Changed module relies on an unlanded or withdrawn reviewed row",
+      "why": "The row is the only proof that a deferred branch states no rule. A change that brings the module and its proof together, or a module that was signed before the withdrawal, has no reviewed proof."
     },
     {
       "category": "rulespec:engine-unread-key",

@@ -716,3 +716,23 @@ def test_a_sets_relation_in_the_module_stops_the_split_end_to_end():
 
 def test_a_triple_quote_in_a_formula_gives_no_row_proof():
     assert not _proof(_rules('not exemption_applies """'))
+
+
+@pytest.mark.parametrize(
+    ("last", "refused"),
+    [
+        ("if exemption_applies: false else: resident", False),
+        ("resident", True),
+        ("if exemption_applies: resident else: false", True),
+    ],
+)
+def test_rows_of_an_ended_version_need_the_effect_in_the_last_one(last, refused):
+    right = "if exemption_applies: false else: resident"
+    payload = _payload()
+    payload["rules"][0]["versions"] = [
+        {"effective_from": "2020-01-01", "formula": right},
+        {"effective_from": "2026-06-01", "formula": last},
+    ]
+    rows = [{EXEMPT: False, RESIDENT: True}, {EXEMPT: True, RESIDENT: True}]
+    case = _table_case(rows, ["holds", "not_holds"])
+    assert bool(_paired_issues([case], payload=payload)) is refused
