@@ -25,8 +25,9 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Mapping, Sequence
 
@@ -34,7 +35,15 @@ import yaml
 
 from axiom_encode import __version__
 from axiom_encode.corpus_resolver import CorpusResolutionError, LocalCorpusRelease
-from axiom_encode.harness import start_date_evidence, text_number_forms
+from axiom_encode.harness import (
+    amendment_start_evidence,
+    start_date_evidence,
+    text_number_forms,
+)
+from axiom_encode.harness.amendment_start_evidence import (
+    amendment_starts,
+    release_page_text,
+)
 from axiom_encode.harness.publisher_history_notes import corpus_publisher_history_notes
 
 if TYPE_CHECKING:
@@ -200,25 +209,38 @@ def bind_release(
 
 def basis_code() -> dict[str, str]:
     """The code that decides the basis: package version and digest of the rule."""
-    code = b"".join(
-        Path(module.__file__).read_bytes()
-        for module in (start_date_evidence, text_number_forms)
-    )
-    return {
-        "folded_with": __version__,
-        "rule_sha256": hashlib.sha256(code).hexdigest(),
-    }
+    digest = hashlib.sha256()
+    for module in (
+        start_date_evidence,
+        amendment_start_evidence,
+        text_number_forms,
+    ):
+        digest.update(Path(module.__file__).read_bytes())
+    return {"folded_with": __version__, "rule_sha256": digest.hexdigest()}
 
 
-def _amendment_context(manifest: Mapping[str, Any]) -> bool:
-    """Whether the validator had amendment documents, as the manifest records it.
+def _amendment_documents(
+    workspace: Path, citation: str, release: LocalCorpusRelease
+) -> tuple[Any, ...]:
+    """The amendment documents that the validator had, bound as it binds them.
 
     Only the documents in the workspace count. The validator does not get the
-    ones that the size limit dropped (``dropped_amendment_documents``).
+    ones that the size limit dropped (``dropped_amendment_documents``). A
+    document that the release or the workspace does not confirm raises
+    ``ValueError``. So does a workspace whose documents all show no text: the
+    encode still had a context there, and a re-check has none.
     """
-    return any(
-        item["kind"] == "corpus_amendment_act" for item in manifest["context_files"]
+    from axiom_encode.harness import evals
+
+    path = workspace / "context-manifest.json"
+    visible = evals._amendment_documents_visible_in_context_manifest(
+        evals.resolve_corpus_source_unit(citation, release).amendment_documents,
+        path,
+        expected_manifest_sha256=hashlib.sha256(path.read_bytes()).hexdigest(),
     )
+    if not visible:
+        raise ValueError("no amendment document shows its text")
+    return visible
 
 
 def _workspace(module_path: Path) -> Path | None:
@@ -253,12 +275,25 @@ def _basis_findings(
     manifest = json.loads(
         (workspace / "context-manifest.json").read_text(encoding="utf-8")
     )
+    documents: tuple[Any, ...] = ()
+    if any(i["kind"] == "corpus_amendment_act" for i in manifest["context_files"]):
+        try:
+            documents = _amendment_documents(workspace, citation, release)
+        except (OSError, KeyError, TypeError, ValueError):
+            return [], "the amendment documents cannot be bound"
     text = (workspace / "source.txt").read_text(encoding="utf-8").strip()
     if text != source.strip():
         return [], "the encode saw another source text"
     evidence = start_date_evidence.candidate_start_date_evidence(
-        citation, metadata, release, amendment_context=_amendment_context(manifest)
+        citation, metadata, release, amendment_context=bool(documents)
     )
+    if documents:
+        evidence = replace(
+            evidence,
+            amendment_starts=amendment_starts(
+                documents, {}, partial(release_page_text, release)
+            ),
+        )
     if evidence.stated_metadata is None:
         # The rule would refuse a start that the unread row metadata supports.
         return [], "the attested row is not in the bound release"
