@@ -10968,7 +10968,7 @@ def _analyze_rulespec_payload(
         reviewed_duty_rows=reviewed_duty_rows,
         deferred_clauses=deferred_clauses,
         imprecise_paths=imprecise_deferral_paths,
-        precise_marked_entries=marked.precise_entries,
+        marked_words=marked.own_words,
     )
     if not (deferred_paths or imprecise_deferrals or deferred_clauses):
         imprecise_deferrals = _no_rule_foreign_deferral_issues(
@@ -12519,7 +12519,8 @@ class _StructureReading:
         default_factory=dict
     )
     marks: PublisherSpans | None = None
-    precise_entries: set[int] = dataclass_field(default_factory=set)
+    # What a deferral of a part can rest on: its label and words, no heading.
+    own_words: dict[tuple[str, ...], str] = dataclass_field(default_factory=dict)
     # Why a New Zealand row with numbered label marks has no parts here.
     refusal: str = ""
 
@@ -12571,7 +12572,7 @@ def _marked_structure(
 ) -> _StructureReading:
     """The subsections that the publisher's labels prove, for the structure check.
 
-    The precision check shares the verdict for each individual deferral.
+    The precision check reads ``own_words`` for a deferral of one of them.
     """
 
     if publisher_spans is None or publisher_spans.numbered_label_count() < 2:
@@ -12624,12 +12625,10 @@ def _marked_structure(
     # The readers of a deferral's reason know a label by its brackets. The heading
     # of the next subsection is no evidence for this one.
     law = _without_headings(source_text, publisher_spans)
-    precise_entries: set[int] = set()
     deferred_paths, _ = _deferred_coverage(
         payload,
         corpus_citation_path=corpus_citation_path,
         source_text=source_text,
-        collect_marked_entries=precise_entries,
         branches=tuple(
             replace(branch, text=_bracketed_part_text(branch, law))
             for branch in branches
@@ -12637,12 +12636,24 @@ def _marked_structure(
         authenticated_same_act_aliases=authenticated_same_act_aliases,
         resolved_dependency_outputs=resolved_dependency_outputs,
     )
+    # The publisher marks some headings only. So the words of a part end here with
+    # its last line that has a stop.
+    own_words = {
+        branch.path: _bracketed_part_text(
+            replace(
+                branch,
+                end=_own_words_end(unlabelled_law, branch.start, branch.end),
+            ),
+            law,
+        )
+        for branch in branches
+    }
     return _StructureReading(
         branches,
         unlabelled_law,
         encoded_paths,
         deferred_paths,
-        precise_entries=precise_entries,
+        own_words=own_words,
         repealed=_repealed_parts(branches, unlabelled_law),
         marks=publisher_spans,
     )
@@ -14295,14 +14306,16 @@ def _deferred_coverage(
     reviewed_duty_rows: UnitDutyRows | None = None,
     deferred_clauses: list[SourceStructureBranch] | None = None,
     imprecise_paths: list[tuple[int, tuple[str, ...]]] | None = None,
-    collect_marked_entries: set[int] | None = None,
-    precise_marked_entries: set[int] | None = None,
+    marked_words: Mapping[tuple[str, ...], str] | None = None,
 ) -> tuple[set[tuple[str, ...]], list[str]]:
     """Return precisely deferred paths and the deferral findings.
 
     ``imprecise_paths`` receives ``(finding index, path)`` for each deferral
     rejected only because its reason is imprecise: the path it would cover
     once the reason names an exact missing dependency.
+
+    ``marked_words`` holds the words of the parts that only the publisher's marks
+    show. A reason that they prove gets no finding, and its path isn't returned.
     """
 
     module = payload.get("module")
@@ -14663,21 +14676,27 @@ def _deferred_coverage(
                 )
             )
         elif precise:
-            if collect_marked_entries is not None and path:
-                if not source_scope_text or path not in _cited_marked_paths(
-                    reason, corpus_citation_path
-                ):
-                    continue
-                collect_marked_entries.add(index)
             covered.add(path)
-        elif precise_marked_entries and index in precise_marked_entries:
-            # The outline proves this reason only. Text-based formula and
-            # condition checks must still see the branch as uncovered.
+        elif (
+            marked_words is not None
+            and path in marked_words
+            and path in _cited_marked_paths(reason, corpus_citation_path)
+            and reason_is_precise_for(marked_words[path], path)
+        ):
+            # The formula and condition checks read the text alone, so they must
+            # still see this part as uncovered.
             continue
         else:
             branch_label = path[0] if path else "source unit"
             rendered_path = "/".join(path) or "<source-unit>"
             unread_branch_note = _unread_deferral_branch_note(path, branches)
+            if unread_branch_note and marked_words and path in marked_words:
+                labels = "".join(f"({part})" for part in display_path or path)
+                unread_branch_note = (
+                    "\nOnly the publisher's label marks show this branch. Its "
+                    f"`reason` must cite it in full, as `{corpus_citation_path}{labels}`, "
+                    "and name a missing provision that the branch's own words cite."
+                )
             if output_anchor == uncredited_anchor:
                 # No reason earns credit at this target, so the required
                 # reason shape would send the retry to

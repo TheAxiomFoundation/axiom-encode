@@ -1475,7 +1475,8 @@ New Zealand rows print a subsection's number alone on its line. The text alone
 doesn't prove that such a number is a label, but the publisher's marks do. With
 them, `complete-source-unit:structure/branch-unencoded` asks for each part as for
 one in brackets: `(2)`, `(3)(a)`, `(3)(a)(i)`. `marked_outline` in
-`harness/publisher_spans.py` reads the parts. Only this check uses them.
+`harness/publisher_spans.py` reads the parts. This check uses them, and
+`complete-source-unit:deferral/reason-imprecise` for a deferral of a part.
 
 **What counts as an outline.** A marked number, with capitals after it for an
 inserted one, is a subsection. Marked small letters below it are its paragraphs,
@@ -1523,10 +1524,15 @@ two parts counts for the shorter one (if the quote holds a label, for none), and
 quote of a heading alone counts for the part above it. If the publisher leaves out the mark of a plain number, letter or
 numeral that ends its list, the text of that label belongs to the part before it.
 
-**A deferral still gets a finding.** This check accepts a precise deferral of a part.
-But `complete-source-unit:deferral/reason-imprecise` reads the text without the marks.
-It finds no subsection (2) there and refuses every deferral of one, a precise one too.
-So a file has to encode or cite each subsection: neither silence nor a deferral passes.
+**A deferral of a part.** `complete-source-unit:deferral/reason-imprecise` accepts it
+if the reason cites the part in full, such as `nz/statute/.../8(2)`, and is precise for
+the part's own words: "`nz/statute/.../8(2)` cannot be encoded until section 9 is
+encoded" needs section 9 in subsection (2). A marked heading at the end of a part is
+none of its words, nor are lines there without a stop, such as an unmarked heading or
+the last lines of a table. Where the text alone shows the part, its deferral is read as
+before, and the reason needs no citation. The formula and condition checks read the
+text alone, so they keep their demands on a deferred part. A reviewed duty row doesn't
+count for a part that only the marks show.
 
 **German sentences.** The reader of the text takes "section 80KW" for a German
 sentence 80. With an outline, the check doesn't ask for such a sentence if two things

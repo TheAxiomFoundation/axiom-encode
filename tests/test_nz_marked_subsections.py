@@ -398,7 +398,10 @@ def test_marked_deferral_uses_its_own_reason_and_keeps_condition_checks():
 def test_marked_deferral_needs_the_whole_designation(citation):
     entry = deferral(DEPENDENCY.replace(f"{NZ}(2)", citation))
     result = analyze(DEPENDENT, [rule(FIRST)], marks_of(DEPENDENT), [entry])
-    assert "neither encoded" in found(result, IMPRECISE)[0]
+    (issue,) = found(result, IMPRECISE)
+    # The reader of the text holds no such branch, so it gives no list of its own.
+    assert f"as `{NZ}(2)`, and name a missing provision" in issue
+    assert "a new wording of `reason` alone" not in issue
 
 
 def test_marked_precision_gives_no_text_coverage():
@@ -407,7 +410,7 @@ def test_marked_precision_gives_no_text_coverage():
         corpus_citation_path=NZ,
         source_text=DEPENDENT,
         branches=(),
-        precise_marked_entries={0},
+        marked_words={("2",): "(2) Subject to section 9 of this Act, file."},
     )
     assert not issues
     assert not paths
@@ -420,6 +423,43 @@ def test_next_heading_cannot_supply_a_deferred_dependency():
     marks = marks_of(body, extra=[[at, at + len(heading), "heading"]])
     result = analyze(body, [rule(FIRST)], marks, [deferral(DEPENDENCY)])
     assert "neither encoded" in found(result, IMPRECISE)[0]
+    # Nor can a marked one below the label of the part itself.
+    inner = FILING.replace("2\n", f"2\n{heading}\n")
+    at = inner.index(heading)
+    marks = marks_of(inner, extra=[[at, at + len(heading), "heading"]])
+    result = analyze(inner, [rule(FIRST)], marks, [deferral(DEPENDENCY)])
+    assert found(result, IMPRECISE)
+    # Nor can a heading of the next subsection without a mark.
+    assert found(
+        analyze(body, [rule(FIRST)], marks_of(body), [deferral(DEPENDENCY)]), IMPRECISE
+    )
+    own = body.replace(FILING, DEPENDENT)
+    result = analyze(own, [rule(FIRST)], marks_of(own), [deferral(DEPENDENCY)])
+    assert not found(result, IMPRECISE)
+
+
+KNOWN = """1
+A pilot must—
+a
+pay the fee under section 9; and
+b
+land by noon.
+2
+The owner must pay the fee under section 19.
+"""
+
+
+@pytest.mark.parametrize("own", ["", "Section 8(2) ", f"{NZ}(2) "])
+def test_a_deferral_that_the_text_alone_proves_stays_accepted(own):
+    # The reader of the text knows this outline, so the marks add no demand.
+    branches = sc.recognize_source_structure(KNOWN.strip(), corpus_citation_path=NZ)
+    assert ["/".join(branch.path) for branch in branches] == ["1", "1/a", "1/b", "2"]
+    waits = [
+        deferral("Cannot be encoded until section 9 is encoded.", "1"),
+        deferral(f"{own}cannot be encoded until section 19 is encoded."),
+    ]
+    for analysis in _before_and_after(KNOWN, [], marks_of(KNOWN), waits):
+        assert not analysis.issues
 
 
 def test_deferrals():

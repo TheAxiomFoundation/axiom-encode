@@ -1,1 +1,1 @@
-A New Zealand deferral can now cite a subsection identified by publisher labels. The reason must name the whole part and justify the deferral from its text. Formula and condition checks still apply.
+A deferral of a New Zealand subsection that only the publisher's labels show is now accepted if its reason cites the whole subsection and the subsection's own words support the reason. Formula and condition checks still apply.
