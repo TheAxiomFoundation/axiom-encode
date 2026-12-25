@@ -165,8 +165,9 @@ from axiom_encode.generalist_review_record import (
 )
 from axiom_encode.harness.amendment_timing import amendment_timing_issues
 from axiom_encode.harness.citation_amounts import (
+    AMOUNT_IN_LIST,
+    DELETED_SECTION,
     JOINED_AMOUNT,
-    MEASURED_AMOUNT,
     further_numbers,
 )
 from axiom_encode.harness.coverage_exemptions import (
@@ -2596,8 +2597,7 @@ _STRUCTURAL_SOURCE_CITATION_PATTERN = re.compile(
 )
 _STRUCTURAL_SOURCE_CITATION_PREFIX_PATTERN = re.compile(
     r"^\s*\d+\s+(?:U\.?\s*S\.?\s*C\.?|USC|C\.?\s*F\.?\s*R\.?|CFR|CCR)\s+"
-    rf"(?:(?={MEASURED_AMOUNT})|\d+(?:(?!-{JOINED_AMOUNT})[A-Za-z0-9./-])*"
-    r"(?:\([^)]+\))*\s*)",
+    rf"\d+(?:(?!-{JOINED_AMOUNT})[A-Za-z0-9./-])*(?:\([^)]+\))*\s*",
     re.IGNORECASE,
 )
 _STRUCTURAL_SOURCE_PREFIX_PATTERN = re.compile(
@@ -2696,20 +2696,28 @@ _STRUCTURAL_SOURCE_PAGE_COUNTER_PATTERN = re.compile(
 _STRUCTURAL_SOURCE_CODE_SECTION = (
     rf"\d+[A-Za-z]*(?:(?:\.|-(?!{JOINED_AMOUNT}))\d+[A-Za-z]*)*(?:\([A-Za-z0-9]+\))*"
 )
-# An amount can stand directly after the marker: numeric recall deletes the
-# section of `7 CFR § 273.2 30 days`, which leaves `7 CFR 30 days`.
+
+
+def _code_sections(plural: bool | None) -> str:
+    return _STRUCTURAL_SOURCE_CODE_SECTION + further_numbers(
+        _STRUCTURAL_SOURCE_CODE_SECTION,
+        conjunction=r"\s*and\s*",
+        others=r"\s*or\s*",
+        plural=plural,
+    )
+
+
+# After the marker stands a section, or the mark of one that numeric recall deleted.
 _STRUCTURAL_SOURCE_CODE_CITATION_PATTERN = re.compile(
     r"\b\d+\s+"
     r"(?:U\.?\s*S\.?\s*C\.?|USC|C\.?\s*F\.?\s*R\.?|CFR|C\.?\s*C\.?\s*R\.?|CCR)"
-    rf"(?:(?=\s+{MEASURED_AMOUNT})|\s+"
-    r"(?:(?:s(?:ec(?:tion)?)?\.?|§{1,2})\s*)?"
-    + _STRUCTURAL_SOURCE_CODE_SECTION
-    + further_numbers(
-        _STRUCTURAL_SOURCE_CODE_SECTION, conjunction=r"\s*and\s*", others=r"\s*or\s*"
-    )
-    + rf"""(?=$|[\s,.;:)\]}}\'"”’–—]|-{JOINED_AMOUNT}))""",
+    rf"(?:\s+{DELETED_SECTION}|\s+"
+    rf"(?:(?:s(?:ec(?:tion)?)?\.?|§(?!§))\s*{_code_sections(False)}"
+    rf"|§§\s*{_code_sections(True)}|{_code_sections(None)})"
+    rf"""(?=$|[\s,.;:)\]}}\'"”’–—]|-{JOINED_AMOUNT}))""",
     re.IGNORECASE,
 )
+_DELETED_SECTION_PATTERN = re.compile(DELETED_SECTION)
 _STRUCTURAL_SOURCE_LEGAL_EDITION_PATTERN = re.compile(
     r"\b(?:"
     r"(?i:(?:federal\s+)?Internal Revenue Code)|"
@@ -2793,8 +2801,12 @@ def _source_reference_sequence(plural: bool | None = None) -> str:
 
 
 def _source_reference_range(plural: bool | None = None) -> str:
-    sequence = _source_reference_sequence(plural)
-    return rf"{sequence}(?:\s+to\s+(?!{JOINED_AMOUNT}){sequence})?"
+    # A range already has the two numbers that a plural needs.
+    end = _source_reference_sequence(False if plural is False else None)
+    return (
+        rf"{_source_reference_sequence(plural)}"
+        rf"(?:\s+to\s+(?!{AMOUNT_IN_LIST}){end})?"
+    )
 
 
 _SOURCE_REFERENCE_SEQUENCE_PATTERN = _source_reference_sequence()
@@ -15143,6 +15155,7 @@ def _clean_source_text_for_numeric_extraction_tracked(
     tracked = tracked.sub(_STRUCTURAL_SOURCE_FORM_LINES_PATTERN, _blank_match)
     tracked = tracked.sub(_STRUCTURAL_SOURCE_PAGE_COUNTER_PATTERN, _blank_match)
     tracked = tracked.sub(_STRUCTURAL_SOURCE_CODE_CITATION_PATTERN, _blank_match)
+    tracked = tracked.sub(_DELETED_SECTION_PATTERN, _blank_match)
     tracked = tracked.sub(_STRUCTURAL_SOURCE_LEGAL_EDITION_PATTERN, _blank_match)
     tracked = tracked.sub(_STRUCTURAL_SOURCE_STATE_CODE_CITATION_PATTERN, _blank_match)
     tracked = tracked.sub(

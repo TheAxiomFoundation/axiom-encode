@@ -1388,6 +1388,32 @@ levy for every company with more than 100 kites"). Any other heading with a
 condition word ("When not fringe benefit"), and a heading above a later
 subsection, still count as conditions.
 
+## Amounts after a citation
+
+A number after a citation (`chapters 51 and 52`, `7 CFR § 273.2`) is read as an amount, not as
+the citation's next number, where
+
+- a unit follows it: `§ 273.2, 30 days`, `§ 273.9-7 days`, `7 CFR § 273.9, 7 persons`;
+- it shares the unit of the next number: `chapter 51 and 100 to 120 hours`; or
+- it opens a series of any length that ends in a unit: `chapter 51, 30, 60, and 90 days` or
+  `chapter 51, 30, 60, 90 days`.
+
+Numeric recall then asks for it, and it is evidence for a rule that names it. Before, both were
+missing. The patterns are in `harness/citation_amounts.py`.
+
+Limits:
+
+- A unit has to be on the list there: units of time, money and rate, and words for people. `30
+  seconds` and `30 miles` after a citation are still missed.
+- Where a number can belong to the citation, it does, and nothing asks for it. In `sections 3, 4, 5,
+  and 90 days`, `sections 3, 4 or 90 days` and `7 CFR 273, 274, and 90 days` only the 90 is an amount,
+  also if the law means another number as one too.
+- A singular has one number, so `chapter 51, 52, and 90 days` asks for the 52.
+- Lists of columns and steps read a unit after a number and a range, but no series.
+- In `chapter 51 and 30,60, and 90 days`, without a blank, only 60 and 90 are read. Without a
+  citation before it, and after some forms such as `section 273.2` and `7 CFR § 273.2`, `30,60` is
+  still read as 30.6, as before.
+
 ## The heading of a tax form
 
 In the marking "Protected B when completed" on a form of the Canada Revenue

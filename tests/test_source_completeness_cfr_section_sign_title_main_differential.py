@@ -729,7 +729,15 @@ ASKED_SINCE = {
     "Under § 273.2, 30 days after the application date the agency acts.": 30,
     "See 7 CFR § 273.9, 7 persons.": 7,
     "See 7 CFR § 273.9-7 days.": 7,
+    # On main typed recall lost the 3,000 with the 60 that it read as the section.
+    "Resource limit $2,000\n7 CFR § 273.8\n60 years or older: $3,000": 3000,
 }
+
+
+def _with_the_amount(recorded: list[float], since: float) -> list[float]:
+    """What `main` recorded, and the amount once if it did not see it."""
+
+    return recorded if since in recorded else [*recorded, since]
 
 
 def _occurrence_view(source: str) -> Counter:
@@ -786,7 +794,8 @@ def test_gates_differ_from_main_by_title_numbers_only(
 
     if (since := ASKED_SINCE.get(source)) is not None:
         assert since in occurrence and since in typed
-        main_occurrence = [*{*main_occurrence, since}]
+        main_occurrence = _with_the_amount(main_occurrence, since)
+        assert occurrence[since] == main_occurrence.count(since)
         main_typed = [*main_typed, since]
     assert not occurrence - Counter(main_occurrence)
     assert typed <= set(main_typed)
@@ -794,6 +803,24 @@ def test_gates_differ_from_main_by_title_numbers_only(
     assert set(main_typed) - typed <= set(titles)
     # Typed recall never loses a value that the occurrence view still holds.
     assert all(occurrence[value] == 0 for value in set(main_typed) - typed)
+
+
+def test_a_recorded_number_keeps_its_multiplicity() -> None:
+    assert _with_the_amount([7, 7], 7) == [7, 7]
+    assert _with_the_amount([1, 7, 7], 3) == [1, 7, 7, 3]
+
+
+@pytest.mark.parametrize(
+    "source", ["See 7 CFR § 273.9, 7 persons.", "See 7 CFR § 273.9-7 days."]
+)
+def test_the_amount_is_the_7_after_the_citation_and_not_its_title(source: str) -> None:
+    places = [
+        occurrence.start
+        for occurrence in EXTRACT(source)
+        if occurrence.value == 7 and occurrence.start != source.index("7 CFR")
+    ]
+    assert places == [source.rindex("7")]
+    assert source.index("7 CFR") not in {o.start for o in EXTRACT(source)}
 
 
 def test_the_recorded_list_reaches_the_rule() -> None:

@@ -50,7 +50,9 @@ def test_the_amounts_of_the_issues_are_asked_for(source, amounts, citation):
     assert _demanded(source, citation) == set(amounts)
     # A module that names the amount is complete, and the source grounds it.
     assert _demanded(source, citation, _naming(*amounts)) == set()
-    assert set(amounts) <= vp.extract_numbers_from_text(source)
+    # Main reads the title of `7 U.S.C. chapter 51` as a number too.
+    title = {7} if "U.S.C. chapter 51" in source else set()
+    assert vp.extract_numbers_from_text(source) == {*amounts, *title}
 
 
 @pytest.mark.parametrize(
@@ -103,11 +105,115 @@ def test_the_other_numbers_of_the_issues_are_not_asked_for(source):
         ("Under sections 1 to 6 and 20% of earnings.", [0.2]),
         ("Under sections 1, 2 and 5 and 20% of earnings.", [0.2]),
         ("Under sections 651, 661, and 60 percent of income.", [0.6]),
+        # The same forms after a plural that has its numbers.
+        ("Under chapters 51 and 52 and 100 hours of work.", [100]),
+        ("Under chapters 51 and 52 and 1,000 dollars are paid.", [1000]),
+        ("Under chapters 51 and 52 and 2.5 hours are needed.", [2.5]),
+        ("Under chapters 51 and 52 and five dollars are paid.", [5]),
+        ("Under chapters 51 and 52, ten (10) days after the notice.", [10]),
+        ("Under chapters 51 and 52 and 3 dependents are allowed.", [3]),
+        ("Under chapters 51 and 52, 30\ndays after the notice.", [30]),
+        ("Under chapters 51 and 52 and 100 and 120 hours are needed.", [100, 120]),
+        ("Under chapters 51 and 52 and 100 to 120 hours are needed.", [100, 120]),
+        ("Under chapters 51 and 52, 30, 60, and 90 days are allowed.", [30, 60, 90]),
+        ("Under chapters 51 and 52 and 30, 60, and 90 days.", [30, 60, 90]),
+        ("Under chapters 51 and 52, 30, 60, 90 days are allowed.", [30, 60, 90]),
+        ("Under sections 1 to 6 and 30 to 90 days.", [30, 90]),
+        # A series without `and`, and one of any length.
+        ("Under chapter 51 and 100 and 120 hours are needed.", [100, 120]),
+        ("Under chapter 51, 30, 60, 90 days are allowed.", [30, 60, 90]),
+        (
+            f"Under chapter 51 and {', '.join(map(str, range(20, 32)))}, and 40 days.",
+            [*range(20, 32), 40],
+        ),
+        # After a section with a point, a whole number is none of the sections.
+        ("Under 7 CFR 273.2, 30, 60, and 90 days.", [30, 60, 90]),
+        ("Under 7 CFR 273.1, 273.2 and 30 or 90 days.", [30, 90]),
+        ("Under 7 CFR 273.2(b), 7 persons are eligible.", [7]),
+        ("Under 7 CFR 273.1 and 273.2, 30, 60, 90 days.", [30, 60, 90]),
+        # Numeric recall deletes the section of these before it reads the amount.
+        ("Under 7 CFR § 273.2 8 persons are eligible.", [8]),
+        ("Under 7 CFR section 273.2 8 persons are eligible.", [8]),
+        ("7 CFR § 273.2 8 persons are eligible.", [8]),
+        ("7 CFR § 273.24\n(a) 80 hours", [80]),
+        # Columns and steps have lists too, and a section can have a dash.
+        ("Use column 3 and 90 days.", [90]),
+        ("Use columns 3 and 4, 90 days.", [90]),
+        ("Use step 2, 90 days.", [90]),
+        ("Use steps 2 and 3 and 90 days.", [90]),
+        ("Under section 1.32-7 days are allowed.", [7]),
+        ("26 CFR 1.32-7 days are allowed.", [7]),
+        ("See 26 CFR 1.32-7 days.", [7]),
     ],
 )
 def test_an_amount_after_a_citation_is_asked_for(source, amounts):
     assert _demanded(source, REGULATION) == set(amounts)
     assert _demanded(source, REGULATION, _naming(*amounts)) == set()
+    # Nothing else of the sentence is evidence for a value, but a rate counts twice.
+    read = vp.extract_numbers_from_text(source)
+    assert read - {100 * amount for amount in amounts if amount < 1} == set(amounts)
+
+
+@pytest.mark.parametrize(
+    ("source", "amounts", "section"),
+    [
+        ("7 CFR 273.4 $500 per month", [500], 273.4),
+        ("Under 7 CFR 273.4 $500 per month", [500], 273.4),
+        ("Under 7 CFR 273.4 or more stringent state law, report changes.", [], 273.4),
+        ("7 CFR 273.4 or more stringent state law", [], 273.4),
+        ("Under parts 3, 4 $500 per month is paid.", [500], 4),
+        ("Under sections 3, 4, 5, and 90 days after the notice.", [90], 5),
+        ("Under sections 3, 4, 5 or 90 days after the notice.", [90], 5),
+        ("Under sections 1 to 6, 8, and 90 days after the notice.", [90], 8),
+        ("Under chapters 51, 52 and 53 or 90 days after the notice.", [90], 53),
+        ("Under 7 CFR 273, 274, 275, and 90 days after the notice.", [90], 275),
+        ("Under 7 CFR 273 and 274 or 90 days after the notice.", [90], 274),
+        ("Under parts 271, 272, 273 households must report.", [], 273),
+        ("Under parts 271, 272, 273 Persons who reside there.", [], 273),
+        ("Under 7 CFR 273.1, 273.4 Days of absence.", [], 273.4),
+        ("Under section 1.32-2 the credit is allowed.", [], 1.32),
+        ("26 CFR 1.32-2 allows the credit.", [], 2),
+    ],
+)
+def test_a_part_of_a_citation_is_never_asked_for_or_evidence(source, amounts, section):
+    assert _demanded(source, REGULATION) == set(amounts)
+    assert vp.extract_numbers_from_text(source) == set(amounts)
+    occurrences = vp.extract_typed_numeric_occurrences_from_text(source)
+    assert not vp.numeric_value_is_grounded(section, occurrences)
+
+
+@pytest.mark.parametrize(
+    ("source", "amounts"),
+    [
+        ("Under 7 U.S.C. § 2014, 30, 60, and 90 days.", [30, 60, 90]),
+        ("Under 7 U.S.C. §§ 2014 and 2015, 30, 60, and 90 days.", [30, 60, 90]),
+        ("Under 7 U.S.C. §§ 2014, 2015, 90 days.", [90]),
+    ],
+)
+def test_the_section_sign_of_a_code_says_singular_or_plural(source, amounts):
+    """Numeric recall asks for these amounts, so they have to be evidence too."""
+
+    # On main it also asks for the title and for a section after `and`.
+    assert _demanded(source, REGULATION) - {7, 2015} == set(amounts)
+    assert vp.extract_numbers_from_text(source) == set(amounts)
+
+
+@pytest.mark.parametrize("chapters", ["chapter 51", "chapters 51 and 52"])
+def test_numbers_joined_without_a_blank_make_no_decimal(chapters):
+    """`30,60, and 90 days`: the 30 stays with the citation, and nothing says 30.6."""
+
+    source = f"Under {chapters} and 30,60, and 90 days."
+    assert _demanded(source, REGULATION) == {60, 90}
+    assert vp.extract_numbers_from_text(source) == {60, 90}
+    occurrences = vp.extract_typed_numeric_occurrences_from_text(source)
+    assert not vp.numeric_value_is_grounded(30.6, occurrences)
+
+
+@pytest.mark.parametrize("unit", ["seconds", "miles"])
+def test_a_unit_that_is_not_listed_is_still_missed(unit):
+    """The limit that `docs/validator-checks.md` names."""
+
+    assert _demanded(f"Under chapter 51 and 30 {unit}.", REGULATION) == set()
 
 
 @pytest.mark.parametrize(
