@@ -1,7 +1,7 @@
 """Two phrases of New Zealand law that the pair check read wrongly (#2970).
 
-The laws and modules are made up around the words that the issue quotes from sections
-ME 3 and MD 13 of the Income Tax Act 2007.
+The modules are made up. The examples include wording from sections ME 3, MD 12
+and MD 13 of the Income Tax Act 2007.
 """
 
 import pytest
@@ -20,6 +20,13 @@ BAR = (
     "The formula in subsection (2) should not be used to calculate an amount of levy "
     "except for the purposes of determining the amount of the levy for the single day."
 )
+MD_13 = (
+    "the formula in subsection (2) should not be used to calculate an amount of parental "
+    "tax credit abatement for the days described in paragraph (a), except for the purposes "
+    "of determining the amount of parental tax credit abatement for the single day "
+    "described in section MD 16(3)(a)(ii)."
+)
+MD_12 = MD_13.replace(" abatement", "")
 FACT = "determining_amount_for_single_day"
 
 
@@ -196,6 +203,33 @@ def test_the_exception_lets_the_formula_be_used(name, start):
     assert judged(name, f"not {FACT}", text=text, citation="us/statute/kites/8")
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param(MD_13, id="md13"),
+        pytest.param(f"4B\nb\n{MD_13}", id="md13-outline"),
+        pytest.param(MD_12, id="md12"),
+        pytest.param(f"4B\nb\n{MD_12}", id="md12-outline"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("name", "formula", "passes"),
+    [
+        ("formula_may_be_used", FACT, True),
+        ("formula_may_be_used", f"not {FACT}", False),
+        ("formula_must_not_be_used", f"not {FACT}", True),
+        ("formula_must_not_be_used", FACT, False),
+    ],
+)
+def test_parental_tax_credit_formula(text, name, formula, passes):
+    assert judged(name, formula, text=text) is passes
+
+
+@pytest.mark.parametrize("reference", ["subsection (2)", "section MD 16(3)(a)(ii)"])
+def test_purpose_can_end_in_one_reference(reference):
+    assert direction(MD_13.replace("paragraph (a)", reference)) == "enable"
+
+
 HEADED = f"Restriction on use\n{BAR}"
 KITE = "The kite must not be used, except for {}."
 
@@ -205,6 +239,8 @@ KITE = "The kite must not be used, except for {}."
     [
         # The output can state the bar, or what applies instead.
         (BAR, "formula_must_not_be_used", FACT, ""),
+        (BAR, "subsection_2_formula_is_available", FACT, ""),
+        (BAR, "calculation_formula_used", FACT, ""),
         (BAR, "formula_use_prohibited", FACT, ""),
         (BAR, "formula_use_ceases", FACT, ""),
         (BAR, "formula_is_excluded", FACT, ""),
@@ -274,6 +310,9 @@ def test_each_verb_of_the_issue_is_read_as_a_bar(verb, cue):
         "The formula must not be used, except as provided in subsection (3).",
         "The formula must not be used, except that a pilot may use it on Sundays.",
         "The levy must be paid, except on Sundays.",
+        "Formula Should Not Be Used\n(1) The formula applies except for holidays.",
+        "The formula should not be used except for a single day or except for a holiday.",
+        MD_13.replace("paragraph (a)", "paragraph (a) or paragraph (b)"),
     ],
 )
 def test_a_doubtful_sentence_keeps_its_reading(text):

@@ -52612,7 +52612,9 @@ _NZ_BAR_ON_USE = re.compile(
     r"(?:should|must|may|shall)\s+not\s+be\s+used"
     r"(?:\s+to(?:\s+(?!(?:and|or|but|nor|that|which|who|whom|whose|where|when|whether|if|"
     r"unless|except|on|by|after|before|during|while|until|within|outside|more|less|than)"
-    r"\b)[^\W\d_][\w'\u2019-]*)+)?"
+    r"\b)[^\W\d_][\w'\u2019-]*)+"
+    r"(?:\s+(?:paragraph|subsection|section)\s+"
+    r"(?:(?:[A-Z]{1,3}\s+)?\d+[A-Z]*|\([a-z0-9]+\))(?:\([a-z0-9]+\))*)?)?"
     r"\s*,?\s+(?P<cue>unless|except(?!\s+(?:that|as)\b))\b"
     r"(?P<exception>(?:(?!\b(?:and|or|but)\b)[^.;:,])+)[.;:]?\s*",
     flags=re.IGNORECASE,
