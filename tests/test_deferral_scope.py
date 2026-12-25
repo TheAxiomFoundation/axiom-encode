@@ -394,6 +394,23 @@ def test_only_external_citations_are_awaited():
     ) == {"999.9", "151"}
 
 
+def test_unbound_reason_releases_entire_scope():
+    assert scope.released_sentences(
+        [(0, 4), (5, 9)],
+        source_text="One. Two.",
+        awaited=set(),
+        path=("b",),
+        needs_dependency=lambda _: False,
+    ) == ((0, 4), (5, 9))
+
+
+def test_note_only_for_owed_text():
+    branch = sc.SourceStructureBranch(
+        ("b",), "subsection", "b", INCREASE, 0, len(INCREASE)
+    )
+    assert sc._owed_sentence_note(branch, scope.DeferredPaths()) == ""
+
+
 def test_new_label_family_ends_a_list():
     pieces = ["Items: ", "(1) The fee. ", "(b) Veterans"]
     source = "".join(pieces)
