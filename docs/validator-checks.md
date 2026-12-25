@@ -1815,6 +1815,64 @@ Limits:
   form T2036 as proof of its formula. Its finding also withholds the evidence for the
   form's worksheet, which can bring back blocking findings.
 
+## "Falls" and a lifted bar in New Zealand conditions
+
+`complete-source-unit:tests/exception-pair-missing` asks for a pair of cases for each
+condition. It reads two phrases of New Zealand law in their own sense. Every other
+country is read as before.
+
+- **"The levy is the rate for the tax year in which the relationship period falls."** The
+  check took "falls" for the German word for "if" and asked for a pair, though the
+  sentence only says which year's rate it takes. Now it asks for none there. The sentence
+  must say that something is, means or equals the rate, amount, income, value, average or
+  total of a time, and hold no word that can limit it. In ME 3(3)(a)(i), "is" belongs
+  to the parent item. A line beginning "the amount of ..." right after such a parent
+  can also date the amount
+  with "for the tax year in which the relationship period falls" when "that is
+  attributable to" follows. The 2007 wording "falls to the extent to which" still
+  needs a pair, as do conditions such as "income falls below $160".
+- **"The formula should not be used to calculate an amount, except for X."** The exception
+  lets the formula be used for X, so it enables. The same holds for "must", "may" and
+  "shall not be used", and for "unless". This reading counts only for a yes-or-no output
+  whose name says that the barred thing is used, such as `formula_may_be_used`, and only
+  for a fact in plain words, such as `determining_amount_for_single_day`. An output such
+  as `formula_must_not_be_used` can stand for the bar, and a fact such as
+  `pilot_is_non_resident` for the opposite, so any other pair is judged as before. The
+  check deliberately leaves `subsection_2_formula_is_available` unchanged because
+  availability alone does not say the formula may be used. In MD 12 and MD 13(4B)(b),
+  the purpose ends with "described in paragraph (a)". The check allows one such
+  reference to a paragraph, subsection or section at the end of the purpose. A bar
+  limited to a day or place and an exception in two parts keep their earlier reading.
+
+An amount passes in both directions, as it does for every other exception. One right output
+answers the clause, so a second output that ignores the exception isn't refused by it.
+
+## A companion period that begins before the start
+
+The engine runs the version in force on the first day of a case's period. A
+rule that starts on 2026-04-02 has no version on 2026-04-01, so a case with
+`period: 2026-04` cannot run. The check `tests:period/before-start`
+([`companion_period_start.py`](../src/axiom_encode/harness/companion_period_start.py),
+issue #2940) finds this before the engine runs the case. When possible, it
+names the first full period of the same kind and length whose first day falls
+within a version of every asserted output, here `2026-05`. The case still fails, and nothing
+rewrites it.
+
+- It reports only a case in which an asserted output has no version yet. Such a
+  case can't pass: the engine refuses a late derived output, and the runner a
+  late parameter. The other outputs of the case are still judged when no derived
+  output is late, and its parameters always. A gap between two versions, a day after
+  the last version, and a rule that the asserted output only reads stay with
+  the engine and its own message.
+- A missing output keeps its own finding unless its late start explains the
+  omission. Replay counts both parameter-only and derived period findings as
+  `tests:execution-failed`.
+- The search follows days, weeks, whole months and years. It preserves custom
+  names as YAML text. If the interval is irregular, a version is unreadable or
+  no common period fits, the finding gives only the earliest known date.
+  Check each output's versions before choosing a period.
+- The runner of `axiom-encode test` still shows the engine's message.
+
 ## The engine's record of a test case
 
 Some checks can read what the engine worked out inside a test case, such as the
