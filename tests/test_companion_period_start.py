@@ -501,3 +501,8 @@ def test_replay_checks_each_output_in_a_fallback():
         recorded_issue_rule(issue.replace("has no version", "has no value", 1))
         == "other"
     )
+
+
+def test_a_name_that_yaml_12_reads_as_a_number_keeps_its_quotes():
+    written = mapping("custom", "2026-04-01", "2026-04-30", name="1e5")
+    assert 'name: "1e5"' in finding(written, ("2026-04-02", None)).expected

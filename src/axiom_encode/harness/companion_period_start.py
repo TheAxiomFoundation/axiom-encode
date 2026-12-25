@@ -22,9 +22,8 @@ from collections.abc import Mapping, Sequence
 from datetime import date, timedelta
 from typing import Any
 
-import yaml
-
 from axiom_encode.checks import IssueSubject, ValidationIssue, declare_check
+from axiom_encode.yaml_serialization import safe_dump_yaml
 
 CHECK_PERIOD_BEFORE_START = declare_check(
     "tests:period/before-start",
@@ -113,7 +112,7 @@ def _written(written: object, period: Mapping[str, Any], start: date, end: date)
 
     if isinstance(written, Mapping):
         fields = {k: period[k] for k in ("period_kind", "name") if k in period}
-        return yaml.safe_dump(
+        return safe_dump_yaml(
             {**fields, "start": start, "end": end},
             default_flow_style=True,
             sort_keys=False,
