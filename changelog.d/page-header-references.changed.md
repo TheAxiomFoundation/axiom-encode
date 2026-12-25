@@ -1,0 +1,1 @@
+Complete-source numeric recall no longer demands page counters that the document proves, chapter and section numbers of a page header, passages of the unit's own manual chapter, and section numbers whose heading another page of the document prints.

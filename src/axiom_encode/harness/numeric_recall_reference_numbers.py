@@ -324,7 +324,8 @@ _SPACED_HEADING = re.compile(
     r"(?= [A-Z](?: [A-Z&/,'’-]){4,}(?![A-Za-z]))"
 )
 _OWN_PAGE = re.compile(
-    r"\A\s*[A-Z](?: [A-Z&]){5,}[ \t]*\r?\n\s*(?P<number>[1-9][0-9]{0,3})(?=[ \t]+[A-Za-z])"
+    r"\A\s*[A-Z](?: [A-Z&]){5,}[ \t]*\r?\n\s*(?P<number>[1-9][0-9]{0,3})"
+    r"(?=[ \t]+(?:[A-Za-z•]|\([A-Z0-9]{1,3}\)))"
 )
 _PATH_PAGE = re.compile(r"/page-(?P<page>[1-9][0-9]{0,3})/?\Z")
 _TELEPHONE = re.compile(
