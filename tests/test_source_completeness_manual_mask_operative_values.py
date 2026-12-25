@@ -496,6 +496,22 @@ def _quantity_tables(draw, *, include_month_column=False):
     return source, expected
 
 
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("Applicable claimant age bands in years:\n\n1800 Young Adults", {1800}),
+        ("Duration IN YEARS:\r\n  2099 Basic Category", {2099}),
+        ("Calendar years:\n1800 Young Adults", set()),
+        ("Duration in years\n1800 Basic Category", {1800}),
+        ("The rule applied in years: 1800.", set()),
+        ("The rule applied in years\n1800 alone.", set()),
+        ("The rule applied in years:\n1800 and 1801.", set()),
+    ],
+)
+def test_year_like_quantity_row(source, expected):
+    assert _recalled_values(source) == expected
+
+
 @settings(max_examples=100, deadline=None)
 @given(table=_quantity_tables())
 def test_generated_quantity_table_recalls_every_row_number(table):
