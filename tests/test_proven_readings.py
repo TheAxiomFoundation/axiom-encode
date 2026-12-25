@@ -302,13 +302,13 @@ def test_an_amount_is_read_only_by_its_name_in_the_formula(formula, read):
         "second": rule(H3, "second", formula),
         "applies": rule(H3, "applies", "first > 0", dtype="Judgment"),
     }
-    results = proven_readings._results(rules, {})
+    results = proven_readings._results(rules, {}, True)
     assert results == ({"second"} if read else {"first", "second"})
 
 
 def test_a_rule_that_names_itself_is_still_a_result():
     rules = {"amount": rule(H3, "amount", "amount + 1")}
-    assert proven_readings._results(rules, {}) == {"amount"}
+    assert proven_readings._results(rules, {}, True) == {"amount"}
 
 
 def test_amounts_without_a_result_keep_the_demand():
@@ -335,13 +335,14 @@ def test_each_amount_for_the_whole_unit_is_asked(change, demanded):
     assert bool(found) is demanded
 
 
-def test_each_amount_that_cites_the_whole_unit_is_a_result():
+def test_the_whole_unit_has_one_result_or_each_amount_that_cites_it():
     rules = {
         name: rule(H3, name, reads)
         for name, reads in (("part", "gain"), ("whole", "part"), ("total", "whole"))
     }
     paths = {"part": {()}, "whole": {()}, "total": {("B",)}}
-    assert proven_readings._results(rules, paths) == {"part", "whole", "total"}
+    assert proven_readings._results(rules, paths, False) == {"whole", "total"}
+    assert proven_readings._results(rules, paths, True) == {"part", "whole", "total"}
 
 
 def test_a_parameter_for_the_whole_unit_is_no_result():
