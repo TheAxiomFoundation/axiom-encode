@@ -432,8 +432,15 @@ def test_a_long_unit_beside_a_page_shows_its_near_end(tmp_path, monkeypatch):
     assert "The next page." in page
     assert "NEAR" in page and "FAR" not in page
     assert f"[cut here: {9_009 - (5_000 - 14)} more characters]\nxxx" in page
+    # The long unit after a page: its beginning.
+    monkeypatch.undo()
+    view = _view(
+        tmp_path / "after",
+        [(names[0], "A."), (names[1], "NEAR " + "x" * 9_000 + " FAR")],
+    )
+    _room(monkeypatch, 5_000)
     _, page, _ = _shown(tmp_path, view, names[0], BESIDE)
-    assert "A page." in page
+    assert "NEAR" in page and "FAR" not in page
 
 
 def test_a_unit_beside_it_without_a_text_shows_the_rows_below_it(tmp_path):
@@ -492,6 +499,28 @@ def test_a_section_over_the_limit_shows_the_stretch_around_the_unit(
     assert cut + 4_000 == len(SECTION_TEXT)
 
 
+def test_a_long_section_is_cut_from_its_nearest_text(tmp_path, monkeypatch):
+    unit = "us-xx/regulation/7/273/9/c/1"
+    near = f"NEAREST {'n' * 6_000}"
+    view = _view(
+        tmp_path,
+        # The unit has no text: the first row below it gives its place.
+        [
+            (unit[:-4], SECTION_TEXT),
+            (unit[:-2], f"{near} {PART}"),
+            (unit, ""),
+            (f"{unit}/i", PART),
+        ],
+    )
+    _room(monkeypatch, 4_000)
+    _, page, _ = _shown(tmp_path, view, unit, SECTION)
+    assert "[us-xx/regulation/7/273/9/c]" in page and PART in page
+    _room(monkeypatch, 0)
+    _, page, _ = _shown(tmp_path, view, unit, SECTION)
+    size = len(f"{near} {PART}")
+    assert f"[not shown, too long: {unit[:-2]} ({size} characters)]" in page
+
+
 def test_a_section_of_a_statute_has_nothing_beside_it(tmp_path, release):
     text, _ = packets.render_case(
         _case(tmp_path, "us-xx/statute/1-5"), packets.CorpusView(release)
@@ -505,6 +534,15 @@ def test_the_page_goes_before_the_unit_is_cut(tmp_path):
     own, page, _ = _shown(tmp_path, view, names[1], BESIDE)
     assert "end of page-2." in own and "cut here" not in own
     assert "[not shown, too long: us-xx/manual/m/page-1 (30015 characters)]" in page
+
+
+def test_the_page_goes_before_the_rows_below_the_unit_are_cut(tmp_path):
+    names = [f"us-xx/manual/m/page-{n}" for n in (1, 2)]
+    rows = [(f"{names[1]}/{n}", f"{'y' * 1_600} row {n}.") for n in range(50)]
+    view = _view(tmp_path, [*_long(names[:1], 30_000), (names[1], "Head."), *rows])
+    own, page, _ = _shown(tmp_path, view, names[1], BESIDE)
+    assert "more rows]" not in own and all(f"row {n}." in own for n in range(50))
+    assert "not shown, too long" in page
 
 
 def test_packets_of_another_form_are_not_read(build, monkeypatch):
