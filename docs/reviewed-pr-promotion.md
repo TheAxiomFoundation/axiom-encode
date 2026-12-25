@@ -738,6 +738,9 @@ an import that the resolver refuses as unsafe each stop the batch.
 
 ### The hosted canary
 
+The operator's design for grouped runs of the owner lane, with the canary
+of the first grouped run, is in `docs/grouped-promotion-runs.md`.
+
 The switch went on with items 3 to 5 below open. This section is the state of
 this document's commit; the canary's result is added here when it has run.
 
@@ -768,8 +771,9 @@ head and a merge.
    batch. With an import, the refusal is the early one and names both files.
    Nothing is signed.
 3. A batch that must be **refused in pass 2**: every unit is valid alone, and
-   one is refused beside another (for example two sibling modules that export
-   the same rule name, or a parent that opens an exception list beside its
+   one is refused beside another (for example two modules that hold the same
+   executable rule, with the same name and the same values or formula, or a
+   parent that opens an exception list beside its
    child exception). The error says `with the other units of the batch
    present`. Nothing is signed.
 
