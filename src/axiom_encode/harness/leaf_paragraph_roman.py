@@ -14,7 +14,8 @@ markers that opens with ``(i)`` directly after the root and continues with
 paragraph (x)(N). Uppercase markers ``(A)``, ``(B)``, ... in sequence after
 an item are that item's own children. Any other marker ends the run. A run
 needs at least ``(i)`` and ``(ii)``: a lone ``(i)`` stays what the other
-readers make of it.
+readers make of it. The ``(i)`` can also stand on the root's own line, after a
+stop, colon or dash, when the next line marker is ``(ii)``.
 
 Paths are relative to the unit, as the flat reader already gives ``(i)``:
 a roman item is ``(label,)`` and its uppercase child is ``(label, letter)``.
@@ -72,7 +73,7 @@ _RULE_SOURCE_OTHER_CITATION = re.compile(
     flags=re.IGNORECASE,
 )
 _LINE_MARKER = re.compile(
-    r"(?m)^(?P<indent>[ \t]*)\((?P<label>[A-Za-z0-9]+)\)(?=[ \t]|$)"
+    r"(?m)^(?P<indent>[ \t]*)\((?P<label>[A-Za-z0-9]+)\)(?=[ \t]|$|\(i\)[ \t])"
 )
 # The stored rows write a dashed section with an en dash, as in 1395w–4.
 # us/statute/<title>/<section>[/<subsection>]/<paragraph>/<subparagraph>[/<clause>]
@@ -154,6 +155,30 @@ def leaf_paragraph_unit_chain(corpus_citation_path: str) -> tuple[str, str] | No
     if match is None:
         return None
     return match.group("alpha"), match.group("paragraph")
+
+
+_OPENER_ON_ROOT_LINE = re.compile(
+    r"(?<=[.:;)\u2014\u2013-])(?P<indent>)[ \t]*\((?P<label>i)\)(?=[ \t])"
+)
+
+
+def _opener_on_root_line(
+    text: str, markers: list[re.Match[str]], stop: int
+) -> list[re.Match[str]]:
+    """Return the ``(i)`` of ``(1) Income includes: (i) Wages.`` before a ``(ii)`` line.
+
+    Two candidates on the line prove nothing.
+    """
+
+    if len(markers) < 2 or markers[1].group("label") != "ii":
+        return []
+    line_end = text.find("\n", markers[0].end(), stop)
+    openers = [
+        opener
+        for opener in _OPENER_ON_ROOT_LINE.finditer(text, markers[0].end(), line_end)
+        if text[opener.start() - 1] != ")" or opener.start() == markers[0].end()
+    ]
+    return openers if len(openers) == 1 else []
 
 
 _RULE_SOURCE_COORDINATES = r"(?:\s*\([A-Za-z0-9]+\))+"
@@ -484,7 +509,13 @@ def leaf_paragraph_roman_items(
     chain = leaf_paragraph_unit_chain(corpus_citation_path)
     if chain is None:
         return ()
-    markers = list(_LINE_MARKER.finditer(text, start, stop))
+    markers = [
+        marker
+        for index, marker in enumerate(_LINE_MARKER.finditer(text, start, stop))
+        # Only the root can introduce (i) without a space.
+        if index == 0 or not text.startswith("(i)", marker.end())
+    ]
+    markers[1:1] = _opener_on_root_line(text, markers, stop)
     if len(markers) < 3:
         return ()
     root = markers[0]

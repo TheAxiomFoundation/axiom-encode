@@ -7164,6 +7164,47 @@ jobs:
                       and all(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 .:\-–]*", part) is not None
                               and part == part.strip() for part in citation[2:]))
 
+          def valid_carry_diagnostic(record):
+              # Shape validation only: the report that guard-generated writes
+              # while the protected base has the attestation carry switch.
+              def texts(value):
+                  return isinstance(value, list) and all(isinstance(item, str) for item in value)
+
+              def text_map(value):
+                  return isinstance(value, dict) and all(isinstance(item, str) for item in value.values())
+
+              def release_map(value):
+                  return isinstance(value, dict) and all(
+                      isinstance(item, dict)
+                      and set(item) == {"release", "content_sha256", "lineage"}
+                      and isinstance(item["release"], str)
+                      and isinstance(item["content_sha256"], str)
+                      and texts(item["lineage"])
+                      for item in value.values()
+                  )
+
+              def text(value):
+                  return isinstance(value, str)
+
+              def flag(value):
+                  return isinstance(value, bool)
+
+              fields = {
+                  "switch": lambda value: value in ("verified-carry", "unreadable"),
+                  "active": flag, "cannot_inspect": flag, "guard_passed": flag,
+                  "reason": text, "ledger_transition": text, "carried_meaning": text,
+                  "attested_release": text, "target_release": text,
+                  "carried": texts, "carried_with_other_issues": texts,
+                  "refused": text_map, "refused_reason": text_map,
+                  "earlier_refused": text_map,
+                  "carried_from_successor_file": text_map,
+                  "carried_from_earlier_release": text_map,
+                  "earlier_releases": release_map,
+              }
+              return (isinstance(record, dict)
+                      and {"switch", "active"} <= set(record) <= set(fields)
+                      and all(fields[key](value) for key, value in record.items()))
+
           guard_inventory = []
           for guard_generated in guard_candidates:
               if not guard_generated.exists() and not guard_generated.is_symlink():
@@ -7186,7 +7227,7 @@ jobs:
               if (
                   not isinstance(parsed_guard, dict)
                   or not {"repo", "passed", "issues"} <= set(parsed_guard)
-                  or set(parsed_guard) - {"repo", "passed", "issues", "producer_review_guidance"}
+                  or set(parsed_guard) - {"repo", "passed", "issues", "producer_review_guidance", "attestation_carry"}
                   or not isinstance(parsed_guard["repo"], str)
                   or not isinstance(parsed_guard["passed"], bool)
                   or not isinstance(parsed_guard["issues"], list)
@@ -7195,6 +7236,12 @@ jobs:
                       "producer_review_guidance" in parsed_guard
                       and (parsed_guard["passed"] is not True or parsed_guard["issues"]
                            or not valid_guidance_diagnostic(parsed_guard["producer_review_guidance"]))
+                  )
+                  or (
+                      "attestation_carry" in parsed_guard
+                      # The guard never opens the carry for a guidance request.
+                      and ("producer_review_guidance" in parsed_guard
+                           or not valid_carry_diagnostic(parsed_guard["attestation_carry"]))
                   )
               ):
                   raise SystemExit(

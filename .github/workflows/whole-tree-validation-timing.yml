@@ -10,9 +10,9 @@ name: Whole-tree validation timing
 # "Validation time").
 #
 # It runs by dispatch only, signs nothing, names no secret and no environment,
-# and writes to no repository. Every repository it reads is public. The lane's
-# switches stay off: scripts/time_whole_tree_validation.py turns the validation
-# on inside its own process.
+# and writes to no repository. Every repository it reads is public. It changes
+# no committed switch: scripts/time_whole_tree_validation.py sets the validation
+# switch inside its own process only.
 
 on:
   workflow_dispatch:
