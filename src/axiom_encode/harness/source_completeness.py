@@ -189,7 +189,7 @@ from .printed_product import row_count_advice
 from .same_case_execution import SameCaseEvidence, formula_witnesses
 from .signed_condition_paths import signed_granting_paths
 from .week_counts import missing_week_count_note, read_week_counts_as_printed
-from .worded_shares import lacks_the_share
+from .worded_shares import why_no_share
 
 if TYPE_CHECKING:
     from axiom_encode.harness.worksheet_composition_evidence import (
@@ -33696,23 +33696,32 @@ def _companion_test_issues(
         local_module=local_module,
     )
     # A share in words names no operation above, so every formula would do.
-    imported_names = set().union(
-        *map(_rule_external_import_output_names, principal_rules.values())
-    )
     shares_without_a_rule = {
-        branch
+        branch: reason
         for branch in generic_formula_branches
         if branch not in missing_formula_branches
-        and lacks_the_share(
-            branch.computation_text,
-            principal_formula_clause_rules[branch],
-            rules=principal_rules,
-            imported=imported_names,
+        and (
+            reason := why_no_share(
+                branch.text,
+                source_text[: branch.start],
+                {
+                    round(number.value, 6)
+                    for number in extract_numeric_occurrences(branch.text)
+                    if number.has_rate_context
+                },
+                quoting=principal_formula_clause_rules[branch],
+                unbound=principal_rules.keys()
+                - set().union(*principal_formula_clause_rules.values()),
+                rules=principal_rules,
+                declared={
+                    **parameter_rules,
+                    **(input_declarations or {}),
+                    **principal_rules,
+                },
+            )
         )
     }
-    missing_formula_branches += tuple(
-        branch for branch in generic_formula_branches if branch in shares_without_a_rule
-    )
+    missing_formula_branches += tuple(shares_without_a_rule)
     if student_loan is not None:
         missing_formula_branches = (
             *missing_formula_branches,
@@ -33831,11 +33840,7 @@ def _companion_test_issues(
                 "rule's net amount."
             )
         if branch in shares_without_a_rule:
-            source_binding_detail += (
-                " The sentence states a share in words, such as the same proportion or "
-                "a percentage of an amount, but no rule that quotes it multiplies, "
-                "divides or compares. Let the rule that works the share out quote it."
-            )
+            source_binding_detail = shares_without_a_rule[branch]
         if (
             branch in formula_output_reported_branches
             and not principal_formula_clause_rules[branch]
