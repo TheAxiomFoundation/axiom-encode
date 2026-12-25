@@ -572,11 +572,16 @@ def _row_count_witnesses(
     if not source.startswith(branch.computation_text, branch.start):
         return set()
     before = source[: branch.start].rstrip()
-    if before.endswith(";"):
-        # Keep labels such as "(a)", "a." and "1." with the item.
-        item = re.split(r"[;!?]|(?<!\b\w)(?<!\d)\.", before[:-1])[-1]
+    if before.endswith(";") and not re.match(r"\(\w+\)", branch.computation_text):
+        # A number on its own line separates a heading from the provision.
+        item = re.split(r"[;!?]|\.(?=\s)|\n[ \t]*\d+[ \t]*\r?\n", before[:-1])[-1]
         item = " ".join(item.split())
-        if re.match(r"(?:if|where|when|in the case of|for a)\b", item, re.I):
+        if re.match(
+            r"(?:\(\w+\) *)*"
+            r"(?:if|where|when|in the case of|for a)\b",
+            item,
+            re.I,
+        ):
             return set()
 
     found = set()

@@ -1456,11 +1456,15 @@ input.
 The product must appear at the clause's position in the source. A recorded
 count cannot show that a condition just before the product holds. If the
 preceding clause ends in a semicolon and starts with “if”, “where”, “when”,
-“in the case of” or “for a”, the check refuses the record. A list label such
-as “(a)” or “1.” keeps the item separate.
+“in the case of” or “for a”, the check refuses the record. A label such as
+“(a)” or “1.” before the condition leaves it in force. A share with its own
+label such as “(b)” starts a separate item. A full stop followed by whitespace
+ends the sentence, even after a number or a single letter. A number on a line
+of its own separates a heading from the text below it.
 
-This check can miss other ways of stating a condition and can mistake an
-unlabelled list item for one. It does not read a sentence after the product.
+The check reads only the last clause before the product. It misses other
+openings and can mistake a list item for a condition. It does not read a
+sentence after the product.
 A formula that takes the number of days as an input is unchanged.
 
 ## Names that hold "family"
