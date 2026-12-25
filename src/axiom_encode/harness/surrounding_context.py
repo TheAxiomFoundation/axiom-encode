@@ -913,17 +913,20 @@ _NEIGHBOUR_PAGE_USE = """\
   here.
 - When this unit prints only a part of a list, a rule over the whole list is wrong
   for the items on the other pages. Write a rule over the whole list only when this
-  unit prints the words that lead into the list. Give it every item that the pages
-  shown here print, each with an input that names it, and one input for the other
-  items when the list goes on after these pages. In every other case name the rule
-  for the items that this unit prints, and never for the result of the whole list.
-  When the lead-in on the page before needs one item only ("any of"), or gives each
-  item its own effect, give these items that effect. When it needs all items ("all
-  of the following"), the rule says only that the items of this unit are met; the
-  other items are then no missing condition. When no page shown here prints the
-  lead-in, do not guess the effect, or whether one item or all items are needed:
-  write one rule for each item with a neutral name, and say in `module.summary`
-  that the lead-in is not shown.
+  unit prints the words that lead into the list. Give it the items of this unit,
+  encoded as the rest of this prompt says, and every item that a neighbour page
+  prints, each with an input that names it, and one input for the other items when
+  the list goes on after these pages. In every other case name the rule for the
+  items that this unit prints, and never for the result of the whole list. When the
+  lead-in on the page before needs one item only ("any of"), or gives each item its
+  own effect, give these items that effect. When it needs all items ("all of the
+  following"), the rule says only that the items of this unit are met; the other
+  items are then no missing condition. When no page shown here prints the lead-in,
+  do not guess the effect, or whether one item or all items are needed. An item that
+  states a test or a computation of its own gets a rule with a neutral name. For
+  items that are one fact each, write one rule whose name says that at least one
+  item of this page is met, not one rule for each item. Say in `module.summary` that
+  the lead-in is not shown.
 - When this unit prints only a part of a table of amounts or other numbers, state
   the rows of this unit only. For the other rows import that page's rule when the
   workspace has it, or else use one input that names their amount. Never return 0
@@ -1029,7 +1032,8 @@ Surrounding context: NOT SHOWN. The source slice is one block of a manual page, 
             "the neighbour pages, or omits their numbers, their own rules or what "
             "they say about another benefit or another rule; or it uses one input for "
             "list items or table rows that this slice does not print; or it gives no "
-            "effect to items whose lead-in no page shown here prints"
+            "effect to items whose lead-in no page shown here prints; or, for a list "
+            "that needs all its items, it says only that the items of this slice are met"
         )
     else:
         what = (

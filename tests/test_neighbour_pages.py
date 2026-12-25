@@ -212,9 +212,10 @@ def test_the_half_of_a_list_is_no_whole_list(tmp_path):
 def test_the_second_half_of_all_the_conditions_is_not_the_result(tmp_path):
     """Known bad, second review: "eligible" from items 3 and 4 of four conditions."""
 
-    prompt, _ = _guidance(tmp_path)
+    prompt, review = _guidance(tmp_path)
     assert "never for the result of the whole list" in prompt
     assert "the rule says only that the items of this unit are met" in prompt
+    assert "it says only that the items of this slice are met" in review
 
 
 def test_a_number_of_a_neighbour_page_is_never_a_value_of_the_unit(tmp_path):
