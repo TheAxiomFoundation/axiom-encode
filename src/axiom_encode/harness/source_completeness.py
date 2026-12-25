@@ -184,6 +184,7 @@ from axiom_encode.taiwan_article_structure import (
 )
 
 from .allocation_sentence import allocation_subject, allocation_witness
+from .cited_section_items import cited_sections, uses_amounts_of
 from .physical_allowance_conditions import read_physical_allowance_condition
 from .printed_product import row_count_advice
 from .same_case_execution import SameCaseEvidence, formula_witnesses
@@ -33646,12 +33647,19 @@ def _companion_test_issues(
     def bracket_inputs(branch):
         return schedule_incomes.get((branch.start, branch.end), ())
 
+    # A list whose item another section works out is met only by the import of it.
+    items_elsewhere = {
+        branch: sections
+        for branch in formula_branches
+        if (sections := cited_sections(branch.computation_text, corpus_citation_path))
+    }
     allocation_gaps = {}
     missing_formula_branches = _unwitnessed_formula_branches(
         tuple(
             branch
             for branch in formula_branches
             if not branch.schedule
+            and branch not in items_elsewhere
             and branch not in student_formula_branches
             and branch not in child_formula_branches
             and branch not in retirement_formula_branches
@@ -33693,6 +33701,19 @@ def _companion_test_issues(
         dependency_cache=formula_dependency_cache,
         execution_cache=formula_execution_cache,
         local_module=local_module,
+    )
+    missing_formula_branches += tuple(
+        branch
+        for branch, sections in items_elsewhere.items()
+        if not uses_amounts_of(
+            sections,
+            exports=floor_imported_exports,
+            rules=principal_rules,
+            asserted_by_rule=asserted_by_rule,
+            formula_environment=formula_environment,
+            evidence=execution_evidence,
+            content=partnership_content or "",
+        )
     )
     if student_loan is not None:
         missing_formula_branches = (
@@ -33810,6 +33831,16 @@ def _companion_test_issues(
                 "the quote off every other numeric rule, such as one that computes "
                 "the allocated amount, or a share that reads an import and another "
                 "rule's net amount."
+            )
+        if branch in items_elsewhere:
+            modules = ", ".join(
+                f"`{_own_unit_targets(section)[-1]}`"
+                for section in items_elsewhere[branch]
+            )
+            source_binding_detail += (
+                f" Another section works out this item, so import its amount from "
+                f"{modules} and use the import in every amount that this module gives. "
+                "An input is not enough; without that module, encode it first."
             )
         if (
             branch in formula_output_reported_branches

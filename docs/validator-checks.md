@@ -1820,6 +1820,31 @@ country is read as before.
 An amount passes in both directions, as it does for every other exception. One right output
 answers the clause, so a second output that ignores the exception isn't refused by it.
 
+## An item of a New Zealand formula that another section works out
+
+Section ME 1(3) of the Income Tax Act 2007 says that an item of its formula is "calculated
+using the formula in section ME 3". `complete-source-unit:tests/formula-branch-unwitnessed`
+took the list for a computation of section ME 1 and asked for a case of it. The arithmetic
+is in section ME 3, and so is its proof
+([`harness/cited_section_items.py`](../src/axiom_encode/harness/cited_section_items.py)).
+Now such a list is met when
+
+- the module imports the amount from the module of that section. It has to be an amount
+  that the section's module gives, not a step on the way to it;
+- in some asserted case of every amount that the module itself gives, the import is a part
+  of the formula, also through a rule that the formula reads. A condition isn't enough,
+  and neither is the import times zero.
+
+An input is not enough. Without a module of the other section the finding stays, and it
+names the module to encode first.
+
+The list says that something "is", "are" or "means" what is "calculated" or "computed"
+"using the formula in" or "under" a whole section of the same Act. A list that says more
+is read as before: arithmetic, a rate, a condition or a limit of its own, a subsection
+("section ME 3(2)"), another Act, a choice of sections or the section itself. The check
+doesn't compare the item's words with the import's name, so where the other module gives
+two amounts, either one counts. Other countries are read as before.
+
 ## The engine's record of a test case
 
 Some checks can read what the engine worked out inside a test case, such as the
