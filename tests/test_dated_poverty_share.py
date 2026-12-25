@@ -463,6 +463,7 @@ def test_the_words_after_the_colon_are_the_sentence_s_own():
     page = f"{text}\n\n● {SECOND}"
     assert quotes_own_words([OPENING, FIRST], text, page)
     assert quotes_own_words([text], text, page)
+    assert quotes_own_words([FIRST.replace(" gross", "\n gross")], text, page)
     assert not quotes_own_words([OPENING], text, page)
     assert not quotes_own_words([SECOND], text, page)
     assert not quotes_own_words(["Effective  03/01/2026"], text, page)
