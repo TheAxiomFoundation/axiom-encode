@@ -14,7 +14,7 @@ depth). The script only reads them and prints JSON:
 * ``printed_dates`` (#2941): rows whose text prints a date with its day, the
   rows in which no such date says at any place that something begins, the rows
   in which none says it at every place (the rule), and how many of these have
-  no heading or metadata basis either.
+  no metadata basis either.
 
 Each row is judged alone, as a unit of its own, with the readers of the start
 check. The witnessed heading is not computed: the recorded one bars the
@@ -126,10 +126,11 @@ def row_findings(row: Mapping[str, Any]) -> set[str]:
     text = row["body"]
     found: set[str] = set()
     ranged = prints_year_range(text)
-    places = _date_places(text)
-    if not ranged and not places and _SHAPE.search(text) is None:
+    if not ranged and not FULL_DATE.search(text):
         return found
     evidence = row_evidence(row)
+    blanked = without_manual_numbers(text, evidence.manual_prefixes)
+    places = _date_places(blanked)
     if places:
         found.add("printed_dates.rows")
         other = bool(evidence.metadata_dates)
@@ -138,7 +139,6 @@ def row_findings(row: Mapping[str, Any]) -> set[str]:
                 found.add(f"printed_dates.no_start_form_{name}")
                 if not other:
                     found.add(f"printed_dates.no_start_form_{name}_and_no_other_basis")
-    blanked = without_manual_numbers(text, evidence.manual_prefixes)
     if blanked != text:
         found.add("manual_numbers.rows")
         if _SHAPE.search(blanked):

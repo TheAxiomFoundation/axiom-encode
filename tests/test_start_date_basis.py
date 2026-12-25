@@ -2786,12 +2786,12 @@ def _versions_module(*starts: str) -> dict:
     ("text", "starts", "derived"),
     [
         (
-            "The State was exempt from the requirement 1/01/2009 through 12/31/2018.",
+            "The State was exempt from the requirement from 1/01/2009 through 12/31/2018.",
             ("2009-01-01", "2019-01-01"),
             "2019-01-01",
         ),
         (
-            "The TANF pilot ran 1/1/2025 through 12/31/2025. SNAP households "
+            "The TANF pilot ran from 1/1/2025 through 12/31/2025. SNAP households "
             "receive the allowance.",
             ("2025-01-01", "2026-01-01"),
             "2026-01-01",

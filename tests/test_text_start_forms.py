@@ -47,7 +47,19 @@ def test_every_form_of_a_date_is_judged(printed):
         "Effective Date\n\n07/01/2024",
         "(eff. 7-1-24)",
         "The rule takes effect on July 1, 2024.",
-        "in effect July 1, 2024",
+        "The rule goes into effect July 1, 2024",
+        "Effective date of July 1, 2024",
+        "Effective Date" + " " * 60 + "7/1/2024",
+        "**Effective Date:** July 1, 2024",
+        "Effective Date \u2013 July 1, 2024",
+        "Effective Date: | 7/1/2024",
+        "If the person is not eligible, effective July 1, 2024 stop.",
+        "It was suspended July 1, 2024 through June 30, 2025",
+        "Heading\nRevised July 1, 2024",
+        "Heading\n\nRev. 7/1/2024",
+        "SNAP manual (Rev. 7/1/2024)",
+        "July 1, 2024 -- June 30, 2025",
+        "The period is July 1, 2024\u2013June 30, 2025",
         "for months beginning July 1, 2024",
         "The rate starts on July 1, 2024.",
         "commencing the 1st day of July, 2024",
@@ -84,7 +96,24 @@ def test_a_text_that_says_start(text):
         "January 1, 2024 through July 1, 2024",
         "The rule is no longer effective July 1, 2024.",
         "The rule is not effective July 1, 2024.",
+        "The rule is no longer in effect on July 1, 2024.",
+        "It may not become effective July 1, 2024.",
+        "It is not yet effective July 1, 2024.",
+        "It will never again become effective July 1, 2024.",
+        "It does not begin July 1, 2024.",
+        "not on or after July 1, 2024",
+        "from July 1, 2023 through July 1, 2024 - June 30, 2025",
+        "(prior to July 1, 2024 or after June 30, 2025)",
+        "entered before 7/1/2024 - 9/30/2025",
+        "On July 1, 2024 and after June 30, 2025",
+        # A known cost: a period directly behind another word.
+        "exempt from the rule July 1, 2024 through June 30, 2025",
+        # A list, and no period.
+        "Born 7/1/2024\n- 8/1/2025 review",
         # Another event.
+        "the standards in effect on July 1, 2024",
+        "our memo, dated July 1, 2024",
+        "the letter (issued July 1, 2024)",
         "Approved July 1, 2024.",
         "The Treasury acted on July 1, 2024.",
         "as revised July 1, 2024",
@@ -100,11 +129,11 @@ def test_a_text_that_does_not(text):
     assert (check, start) == (WITHOUT, "2024-07-01")
 
 
-def test_a_stamp_behind_the_window_does_not_open_a_clause():
-    assert basis("x" * 60 + " revised July 1, 2024") is None
-    text = "word" + " " * 46 + "revised July 1, 2024"
-    assert basis("a" * 40 + "b revised" + " " * 38 + " July 1, 2024") is None
-    assert basis(text) is None
+def test_a_cut_window_opens_no_clause():
+    # Exactly at the cut, the stamp seems to stand at the start of the text.
+    for length in range(30, 60):
+        assert basis("a" * length + " revised July 1, 2024") is None
+    assert basis("as" + " " * 395 + "revised July 1, 2024") is None
 
 
 def test_a_month_with_a_year_keeps_its_own_form():

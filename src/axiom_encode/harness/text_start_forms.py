@@ -31,42 +31,62 @@ FULL_DATE = re.compile(
     rf"|(?<![\d/-]){_DAY}\s+{_MONTH},?\s+\d{{2}}(?!\d)(?!(?:st|nd|rd|th)?,?\s*\d{{4}})",
     re.IGNORECASE,
 )
-# Directly in front of the date. "No longer effective" and "not effective" turn
-# the form around. A stamp of an edition ("Revised", "Issued") must open its
-# clause, as it must in front of a month with a year.
+# Directly in front of the date, on text with single spaces and line breaks. A
+# stamp of an edition ("Revised", "Issued") must open its line or its clause.
 _BEGINS_BEFORE = re.compile(
     r"(?:"
-    r"(?<!\bnot )(?<!\blonger )(?<!\bnever )"
-    r"\b(?:(?:in )?effect|effective|eff)\b\.?(?: dates?)?"
+    r"\b(?:(?:takes?|go(?:es)? into) effect|took effect|effective|eff)\b\.?"
+    r"(?:\sdates?)?"
     r"|\b(?:begin(?:s|ning)?|start(?:s|ing)?|commenc(?:es?|ing))\b"
     r"|\b(?:on (?:or|and)|from and) after"
-    r"|\b(?:issue|revision|start|beginning) date"
-    r"|(?:^|[^\w\s]) ?(?:revised|rev|updated|issued|dated)\b\.?"
-    r") ?[:;,|(-]{0,2} ?(?:(?:is|on|as of|from|with) )?(?:the )?\Z",
+    r"|\b(?:issue|revision|start|beginning)\sdate"
+    r"|(?:^|\n|[.:;|*\u2022\u2010-\u2014-])\s?(?:revised|rev|updated|issued)\b\.?"
+    r"|\((?:revised|rev|updated)\b\.?"
+    r")[\s:;,|*(\u2010-\u2014-]{0,6}(?:(?:is|on|as of|of|from|with)\s)?(?:the )?\Z",
     re.IGNORECASE,
 )
+# A negation up to two words in front of the form turns it around: "no longer
+# effective", "may not become effective", "does not begin".
+_NEGATED = re.compile(r"\b(?:no longer|not|never)(?: \w+){0,2} ?\Z", re.IGNORECASE)
 # Directly behind the date: the end of a period, or "and after".
 _BEGINS_BEHIND = re.compile(
-    r",? ?(?:(?:to|through|thru|until|[-\u2010-\u2014]) ?(?P<end>.+)"
-    r"|(?:(?:and|or) (?:after|later|thereafter)|onwards?|forward)\b)",
+    r",? ?(?:(?:to|through|thru|until|[-\u2010-\u2014]{1,2})\s?(?P<end>.+)"
+    r"|(?:(?:and|or) (?:after|later|thereafter)|onwards?|forward)\b(?P<more>.*))",
+    re.IGNORECASE | re.DOTALL,
+)
+# Where such a period can open: at the start of a line or clause, behind a
+# number, a word in "-ed" ("suspended 1/1/25 through 6/30/25") or one of these
+# words. "Prior to 10/01/22 or after 9/30/24" opens none.
+_OPENS_PERIOD = re.compile(
+    r"(?:^|\n|[\d.:;,|*(\u2022]"
+    r"|\b(?:from|of|on|is|are|was|were|for|period|dates?|[a-z]+ed))\s?\Z",
     re.IGNORECASE,
 )
-_WINDOW = 48
+_RAW, _WINDOW = 400, 64
+
+
+def _one_line(text: str) -> str:
+    """``text`` with each run of white space as one line break or one space."""
+
+    return re.sub(r"\s+", lambda run: "\n" if "\n" in run[0] else " ", text)
 
 
 def says_start(text: str, start: int, end: int) -> bool:
     """Whether the text around the date at ``start`` says that something begins."""
 
-    before = re.sub(r"\s+", " ", text[max(0, start - _WINDOW) : start])
-    if start > _WINDOW:
+    before = _one_line(text[max(0, start - _RAW) : start])
+    if start > _RAW or len(before) > _WINDOW:
         # The window does not begin at the start of the text.
-        before = "x" + before
-    if _BEGINS_BEFORE.search(before):
-        return True
-    behind = _BEGINS_BEHIND.match(re.sub(r"\s+", " ", text[end : end + _WINDOW]))
-    return behind is not None and (
-        behind["end"] is None or FULL_DATE.match(behind["end"]) is not None
-    )
+        before = "x" + before[-_WINDOW:]
+    form = _BEGINS_BEFORE.search(before)
+    if form is not None:
+        return _NEGATED.search(before[: form.start()]) is None
+    behind = _BEGINS_BEHIND.match(_one_line(text[end : end + _RAW])[:_WINDOW])
+    if behind is None or _OPENS_PERIOD.search(before) is None:
+        return False
+    if behind["end"] is None:
+        return FULL_DATE.match(behind["more"].lstrip()) is None
+    return FULL_DATE.match(behind["end"]) is not None
 
 
 def text_prints_start(
