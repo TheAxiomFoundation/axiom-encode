@@ -66,8 +66,10 @@
 # The review record that a promotion dispatch can require, the script that
 # reads it in the signing job, and their tests.
 /src/axiom_encode/candidate_review_record.py @PavelMakarchuk @MaxGhenis
+/src/axiom_encode/encode_review_record.py @PavelMakarchuk @MaxGhenis
 /scripts/read_promotion_review_records.py @PavelMakarchuk @MaxGhenis
 /tests/test_candidate_review_record.py @PavelMakarchuk @MaxGhenis
+/tests/test_encode_review_record.py @PavelMakarchuk @MaxGhenis
 /tests/test_review_record_promotion.py @PavelMakarchuk @MaxGhenis
 /tests/test_review_record_workflow.py @PavelMakarchuk @MaxGhenis
 /tests/test_review_record_calls.py @PavelMakarchuk @MaxGhenis

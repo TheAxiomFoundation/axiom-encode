@@ -1,0 +1,1 @@
+Added `encodebench_cli content-read`: it draws reviewed queue passes, writes blind packets for two isolated readers, settles their votes and reports the weighted fault rate behind a reviewer yes beside the pass rate.

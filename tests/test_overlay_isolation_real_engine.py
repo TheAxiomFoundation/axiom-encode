@@ -18,6 +18,7 @@ import pytest
 
 from axiom_encode import cli
 from axiom_encode.harness.validator_pipeline import ValidatorPipeline
+from tests.environment_assertions import Names, hides_environment
 from tests.process_limits import HANG_TIMEOUT_SECONDS
 
 IMPORTED = Path("us-xx/policies/agency/manual/block-1.yaml")
@@ -74,7 +75,13 @@ def validate_importer(overlay: Path, engine) -> tuple[bool, str]:
     return result.passed, "\n".join(map(str, result.issues))
 
 
-def run_engine(overlay: Path, engine, *, cwd: Path, env=()) -> tuple[bool, str]:
+NO_ENVIRONMENT = Names({})
+
+
+@hides_environment
+def run_engine(
+    overlay: Path, engine, *, cwd: Path, env=NO_ENVIRONMENT
+) -> tuple[bool, str]:
     """The engine alone, with exactly the given environment."""
     result = subprocess.run(
         [
@@ -88,7 +95,7 @@ def run_engine(overlay: Path, engine, *, cwd: Path, env=()) -> tuple[bool, str]:
             str(overlay.parent / "compiled.json"),
         ],
         cwd=cwd,
-        env=dict(env),
+        env=Names(env),
         capture_output=True,
         text=True,
         timeout=HANG_TIMEOUT_SECONDS,
