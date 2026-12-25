@@ -1,0 +1,1 @@
+Added `encodebench_cli engine-cases`: one output of a landed module, computed on the engine and compared with the answer that the text gives, with an index of 15 known faults. No model runs, and no check or module changes.
