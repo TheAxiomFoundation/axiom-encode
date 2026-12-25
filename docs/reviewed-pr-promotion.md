@@ -573,6 +573,10 @@ admission, not from its arguments, and processes them in path order:
 3. Every unit: complete-source validation of its exact bytes, the same call as
    for a single unit, twice: without the files of the other units, then with
    every unit present (below).
+   `--axiom-rules-engine-ref <commit>` names the engine commit that this
+   validation must run. It is not required. With the same engine binary it
+   changes no verdict on the module
+   ([validator checks](validator-checks.md#the-engines-record-of-a-test-case)).
 4. The admission is read live again, once.
 5. Every unit: the signature.
 6. One transaction installs every manifest, then verifies every installed
