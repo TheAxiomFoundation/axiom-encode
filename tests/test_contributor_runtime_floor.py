@@ -148,6 +148,12 @@ def test_a_loosen_after_the_floor_needs_a_raise_to_the_bump_that_carries_it(
     ]
     assert verdict.pending == verdict.skipped == ()
     assert "Raise the floor to 0.2.11" in floor.report(verdict)
+    # The commit to raise with it: the bump's merge, main's first commit at
+    # 0.2.11, not the bump's own commit.
+    merge = _git(repo, "log", "-1", "--first-parent", "--format=%H")
+    assert verdict.raise_to_merge == merge
+    assert _git(repo, "rev-list", "--parents", "-n", "1", merge).count(" ") == 2
+    assert f'CONTRIBUTOR_RUNTIME_FLOOR_COMMIT = "{merge}"' in floor.report(verdict)
 
 
 def test_a_kit_or_runner_only_change_needs_no_raise(repo: Path) -> None:
