@@ -2960,7 +2960,7 @@ _ENGLISH_LEGAL_CITATION = re.compile(
     rf"{_ENGLISH_LEGAL_CITATION_NUMBER}"
     rf"(?:\s*(?:through|to|[-–—]|and|,)\s*{_ENGLISH_LEGAL_CITATION_NUMBER})*"
     # The dash before a refused number would read as its sign: `section 273.9-7 days`.
-    r"(?:[-–—](?=\d))?",
+    r"(?P<dash>[-–—](?=\d))?",
     flags=re.IGNORECASE,
 )
 # A coordinated list of titled references, as UK instruments print them:
