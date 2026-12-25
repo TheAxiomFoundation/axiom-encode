@@ -60,16 +60,16 @@ _OR_MORE = (
 )
 _ENGLISH_UNIT = (
     # `4 $500` prints two numbers, and the sign belongs to the second.
-    r"[$£¥](?!\s?\d)|-?" + _SMALL_LETTER + rf"(?:{_TIME}"
-    r"|percent(?:age)?|per\s{1,8}cent(?:um)?|cents?|dollars?|pounds?|pence"
+    r"[$£¥](?!\s*\d)|-?" + _SMALL_LETTER + rf"(?:{_TIME}"
+    r"|percent(?:age)?|per\s{1,8}cent(?:um)?|(?:cents?|dollars?|pounds?|pence)(?!\s*\d)"
     rf"|hundred|thousand|million|billion|times|{_OR_MORE})\b"
-    r"|-?(?:USD|GBP|CAD|AUD|NZD)\b"
+    r"|-?(?:USD|GBP|CAD|AUD|NZD)\b(?!\s*\d)"
 )
 _OTHER_UNIT = (
-    r"%|€(?!\s?\d)|-?(?:euros?|EUR|DKK"
+    r"%|€(?!\s*\d)|-?(?:(?:euros?|EUR|DKK|kroner)(?!\s*\d)"
     r"|Prozent|vom\s{1,8}Hundert|(?:Arbeits|Kalender|Werk)?tage?n?"
     r"|Stunden?|Wochen?|Monate?n?|Jahre?n?"
-    r"|pct|procent|kroner|dage|uger|måneder|år"
+    r"|pct|procent|dage|uger|måneder|år"
     r"|pour\s{1,8}cent|jours?|semaines?|mois|ans|dagen|weken|maanden|jaar"
     r")\b"
 )

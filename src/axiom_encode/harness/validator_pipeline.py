@@ -13660,11 +13660,25 @@ def _iter_percentage_numeric_phrase_values(raw: str) -> list[float]:
     return values
 
 
+_FOLLOWING_FIGURE = re.compile(r"\s*\d")
+
+
 def _iter_raw_european_money_value_matches(
     text: str,
 ) -> list[tuple[tuple[int, int], float]]:
     values: list[tuple[tuple[int, int], float]] = []
+    citation_ends = None
     for match in _EUROPEAN_MONEY_AMOUNT_PATTERN.finditer(text):
+        # Raw money bypasses citation masking. In "273.4 EUR 500" the
+        # currency belongs to 500, not to the section just before it.
+        if _FOLLOWING_FIGURE.match(text, match.end()):
+            if citation_ends is None:
+                citation_ends = {
+                    citation.end()
+                    for citation in _STRUCTURAL_SOURCE_CODE_CITATION_PATTERN.finditer(text)
+                }
+            if match.end("number") in citation_ends:
+                continue
         value = _parse_belgian_numeric_phrase(match.group("number"))
         if value is not None:
             values.append((match.span("number"), value))
