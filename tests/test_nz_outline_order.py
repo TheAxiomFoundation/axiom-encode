@@ -10,35 +10,47 @@ import time
 
 import pytest
 
+from axiom_encode.harness import source_completeness as sc
 from axiom_encode.harness.publisher_spans import (
     _roman,
     marked_outline,
     parse_publisher_spans,
 )
-from tests.test_nz_marked_subsections import NZ, analyze, asked, marks_of, rule
+from axiom_encode.reviewed_unit_rows import UnitDutyRows, text_sha256
+from tests.test_nz_marked_subsections import (
+    NZ,
+    analyze,
+    asked,
+    deferral,
+    marks_of,
+    rule,
+)
 
 TO_G, K_TO_U = "a b c d e f g", "k l m n o p q r s t u"
 TO_H, TWO = TO_G + " h", "can be read at two levels"
 REPEATED = "is repeated or out of order"
-ENDS = {"-": "—", ";": "; or", ",;": ", or", "": "."}
+OPENS = "stands below words that open another list or a quotation"
+ENDS = {"-": "—", ";": "; or", ";;": "; and", ",;": ", but", "": "."}
 
 
-def read(row):
+def read(row, newline="\n"):
     """The outline of a row such as "1 a- i; ii 2".
 
     Below each label stand words that end with a full stop, or with what stands behind
-    it. A word after ~ is a line without a mark, where _ is a space.
+    it (none after !). A word after ~ is a line without a mark, where _ is a space.
     """
 
     body, spans = "", []
     for word in row.split():
         if word[0] == "~":
-            body += word[1:].replace("_", " ") + "\n"
+            body += word[1:].replace("_", " ") + newline
             continue
-        label = word.rstrip("-–:;,")
+        label = word.rstrip("-–:;,!")
         end = word[len(label) :]
         spans.append([len(body), len(body) + len(label), "label"])
-        body += f"{label}\nThe kite flies{ENDS.get(end, end)}\n"
+        body += label + newline
+        if end != "!":
+            body += f"The kite flies{ENDS.get(end, end)}{newline}"
     outline = marked_outline(parse_publisher_spans(spans, body=body, citation_path=NZ))
     return outline.refusal or " ".join("/".join(part.path) for part in outline.parts)
 
@@ -51,9 +63,9 @@ def read(row):
         ("1 3 3A 4", "1 3 3A 4"),
         ("1 2 2C 2D 4A 5", "1 2 2C 2D 4A 5"),
         ("1 2 2A 2AB 2BC 3", "1 2 2A 2AB 2BC 3"),
-        ("1 a c 2 a ac b", "1 1/a 1/c 2 2/a 2/ac 2/b"),
+        ("1 a c 2 a ah b", "1 1/a 1/c 2 2/a 2/ah 2/b"),
         ("1 a- i iii iv vi b 2", "1 1/a 1/a/i 1/a/iii 1/a/iv 1/a/vi 1/b 2"),
-        ("1 a- i ii iid c 2", "1 1/a 1/a/i 1/a/ii 1/a/iid 1/c 2"),
+        ("1 a- i ii iih c 2", "1 1/a 1/a/i 1/a/ii 1/a/iih 1/c 2"),
         ("1 a- i ii b j 2", "1 1/a 1/a/i 1/a/ii 1/b 1/j 2"),
         # A label inserted ahead of the first one, also of one that is repealed.
         ("1 1AA 1AB 1A 1AC 1B 2", "1 1AA 1AB 1A 1AC 1B 2"),
@@ -64,7 +76,7 @@ def read(row):
     ],
 )
 def test_the_habits(row, parts):
-    assert read(row) == parts
+    assert read(row) == read(row, " \r\n") == parts
 
 
 @pytest.mark.parametrize(
@@ -73,28 +85,41 @@ def test_the_habits(row, parts):
         (f"{TO_H} i j 2", "h i j 2"),
         (f"{TO_H}; i; j 2", "h i j 2"),
         (f"{TO_H}: i: j 2", "h i j 2"),
-        (f"{TO_H} i 2 3", "h i 2 3"),
+        (f"{TO_H} i 1A 2", "h i 1A 2"),
+        (f"{TO_H} ha i j 2", "h ha i j 2"),
+        (f"{TO_H} ha- i; ii 2", "h ha ha/i ha/ii 2"),
         # Each item ends with a colon, so the one above i opens no list.
         (f"{TO_G}: h: i 2", "h i 2"),
         (f"{TO_H}- i; ii 2", "h h/i h/ii 2"),
         (f"{TO_H}, i ii 2", "h h/i h/ii 2"),
         (f"{TO_H}: i: ii 2", "h h/i h/ii 2"),
+        (f"{TO_H}! i; ii 2", "h h/i h/ii 2"),
         (f"{TO_H}- i ii i j 2", "h h/i h/ii i j 2"),
         (f"{TO_H} i j {K_TO_U} v- i ii 2", f"h i j {K_TO_U} v v/i v/ii 2"),
         (f"{TO_H} i j: i 2", "h i j j/i 2"),
         (f"{TO_H} i j- i ii l 2", "h i j j/i j/ii l 2"),
+        (f"{TO_H}; ~and_is_liable— i; j 2", "h i j 2"),
         # The words above i and the label below it don't agree, or one says nothing.
         (f"{TO_H}- i j 2", None),
         (f"{TO_H}– i j 2", None),
+        (f"{TO_H}! i j 2", None),
+        (f"{TO_H} ha- i 2", None),
         (f"{TO_H}- i 2", None),
         (f"{TO_H}: i 2", None),
         (f"{TO_H}; i ii 2", None),
+        (f"{TO_H};; i ii 2", None),
         (f"{TO_H},; i ii 2", None),
         (f"{TO_G}: h: i: ii 2", None),
         (f"{TO_H} i k 2", None),
         (f"{TO_H} i ia 2", None),
         (f"{TO_H}- i- A ii 2", None),
         (f"{TO_H} i", None),
+        # Closing words behind (h) open the list, or (i) itself opens it.
+        (f"{TO_H}; ~and_is_liable— i; ii 2", None),
+        (f"{TO_H}: ~and_is_liable— i; ii 2", None),
+        (f"{TO_H}, ~[Repealed] i ii 2", None),
+        (f"{TO_H}- ~a_×_b i ii 2", None),
+        (f"{TO_H}, i- ii 2", None),
         # A line without a mark can be the label that is missing.
         (f"{TO_H} i ~ii_red_ones. 2", None),
         (f"{TO_H} i ~ia j 2", None),
@@ -105,11 +130,13 @@ def test_the_habits(row, parts):
     ],
 )
 def test_i_after_h_needs_the_words_above_and_the_label_below(row, parts):
-    found = read(f"1 {row}" if "2" in row else f"1 2 {row}")
+    row = f"1 {row}" if "2" in row else f"1 2 {row}"
+    found = read(row)
     if parts is None:
         assert found.startswith("label `i` at character ") and found.endswith(TWO)
+        assert read(row, " \r\n").endswith(TWO)
     else:
-        wanted = [part if part.isdigit() else f"1/{part}" for part in parts.split()]
+        wanted = [part if part[0].isdigit() else f"1/{part}" for part in parts.split()]
         assert found.split()[8:] == wanted
 
 
@@ -119,10 +146,18 @@ def test_i_after_h_needs_the_words_above_and_the_label_below(row, parts):
         # A label with two readings.
         ("1 a- i ii iii v vi 2", "v", TWO),
         ("1 a v b 2", "v", TWO),
+        ("1 a- ia ii 2", "ia", TWO),
         (f"1 {TO_H} i j {K_TO_U}- i ii iii iv- v 2", "v", TWO),
         (f"1 {TO_H} i j {K_TO_U}- i ii iii v 2", "v", TWO),
-        ("1 a- i A B 2", "A", TWO),
+        (f"1 {TO_H} i j {K_TO_U[:-2]}- i ii iii iv v 2", "v", TWO),
+        ("1 a- i A B 2", "A", "nothing opens its list"),
+        ("1 a- i; ii; ~and_is_liable— A; B 2", "A", "nothing opens its list"),
         ("1 a b c- i ii j 2", "j", "skips `i`, which another line of the row holds"),
+        (
+            f"1 {TO_H} i j {K_TO_U[:-2]}- i ii iii iv v w 2",
+            "w",
+            "skips `v`, which another line of the row holds",
+        ),
         # A second list, or a label that comes twice.
         ("1 a b a b 2", "a", REPEATED),
         ("1 a- i ii i ii 2", "i", TWO),
@@ -158,6 +193,7 @@ def test_a_doubtful_label_refuses_the_whole_row(row, label, why):
         "1 a b c d e f: g: i ii 2",
         "1 a; i ii 2",
         f"1 {TO_G}, ~h i ii 2",
+        f"1 {TO_G}; ~and_is_liable— i; ii 2",
     ],
 )
 def test_a_second_reading_counts_only_beside_a_habit(row):
@@ -165,8 +201,9 @@ def test_a_second_reading_counts_only_beside_a_habit(row):
     assert "/i" in read(row)
     found = read(f"{row} 4")
     assert found.startswith("label `i` at character ") and found.endswith(TWO)
-    for clear in (f"1 {TO_G}- i 2 4", f"1 {TO_G}, i ii 2 4", "1: a: i ii 2 4"):
-        assert "/i" in read(clear) and read(clear).endswith("2 4")
+    for clear in ("- i", ", i ii", ": i ii"):
+        assert "/g/i" in read(f"1 {TO_G}{clear} 2 4")
+    assert "/f/i" in read("1 a b c d e: f: i ii 2 4")
 
 
 @pytest.mark.parametrize(
@@ -174,11 +211,15 @@ def test_a_second_reading_counts_only_beside_a_habit(row):
     [
         (
             "1{} 3",
-            "2 2. (2) (2)_Fly. 2_Fly. 2_(a)_Fly. 2_Ōtautahi_flies. 2_“kite”_flies. 2A 1A",
-            "2_kites 2_ūkaipō 2.5 2,000 2_3 3A 5 b and",
+            "2 2. (2) (2)_Fly. 2_Fly. 2:_Fly. 2_kites 2_ 2A 1A_Fly. 2AA",
+            "2.5 2,000 2% 20 3A b",
         ),
-        ("1 a{} c 2", "b (b) b. b_now (b)_now ba (ba)_now", "be b_×_c bees d a"),
-        ("1 a-{} i{} iii 2 4", "ii (ii)_now iia", "is i_× iii iv"),
+        (
+            "1 a{} c 2",
+            "b (b) b. (b)_now b_now b_$10 ba (ba)_now ba_now bb bc bd",
+            "be bad a d 2",
+        ),
+        ("1 a-{} i{} iii 2 4", "ii (ii)_now ii_now iia iid", "is i iii iv v"),
     ],
 )
 def test_an_unmarked_label_of_the_gap_refuses_the_row(gap, held, free):
@@ -186,47 +227,88 @@ def test_an_unmarked_label_of_the_gap_refuses_the_row(gap, held, free):
     for lines, refused in ((held, True), (free, False)):
         for line in lines.split():
             found = read(gap.format(*[""] * fill, f" ~{line}"))
-            name = line.strip("(.").split("_")[0].rstrip(").")
-            assert (
-                found.endswith(f"skips `{name}`, which another line of the row holds")
-                == refused
-            ), line
-            assert refused or found.startswith("1 "), line
+            name = line.strip("(").split("_")[0].rstrip(").:")
+            why = f"skips `{name}`, which another line of the row holds"
+            assert found.endswith(why) if refused else found.startswith("1 "), line
     # Anywhere in the row, but not a marked label of another list.
     assert "skips `2`" in read("~2 1 3") and "skips `2`" in read("1 3 ~2")
     assert read("1 a c 2 a b").endswith("2 2/a 2/b")
 
 
+# A slash stands for a new line.
+OTHER_TEXT = """After section 9(4), insert:
+After section 9(4), insert\u2013
+After section 9(4), add:
+After section 9(4), add the following:
+After subsection (4), insert/the text of the Schedule\u2014
+In section 9, the following is added:
+Replace section 12 with:/Levies
+Subsection (4) is replaced by the following:
+by substituting for that amount:
+Section 9 applies as if it contained the following new subsection:
+Section 9 is amended by this\u2014
+Section 9 is amended as follows:
+Section 9 is amended to say:
+Section 9 is modified to read as follows:
+Section 9 applies as if it read:
+Section 9 reads\u2014
+Section 9 is treated as reading:
+Example
+Example 1\u2014Kites"""
+OWN_TEXT = """The levy is found by adding these amounts:
+In addition to the duties of section 9,\u2014
+The board may amend an assessment if\u2014
+The board may insert a date./It must do this:
+The board may insert a date;/or do this:
+The levy is added to this:/the rate of section 9:
+The levy is added to this\u2014/the rate of section 9:
+The board may insert a date.
+Examples of kites are gliders."""
+
+
 @pytest.mark.parametrize(
-    "words, quotes",
+    "words",
     [
-        ("After section 9(4), insert:", True),
-        ("Replace section 12 with:\nLevies", True),
-        ("After subsection (4), insert\nthe following subsection:", True),
-        ("by substituting the following subsections:", True),
-        ("by adding, after section 9, the following section\u2014", True),
-        ("Section 9 is amended as follows:", True),
-        ("Section 9 is modified to read as follows:", True),
-        ("Section 9 applies as if it read\u2014", True),
-        ("The levy is found by adding these amounts:", False),
-        ("In addition to the duties of section 9,\u2014", False),
-        ("The board may amend an assessment if\u2014", False),
-        ("The board may insert a date.\nIt must do this:", False),
-        ("The board may insert a date.", False),
+        *OTHER_TEXT.splitlines(),
+        *(
+            f"by adding the new {word}:"
+            for word in "section subsections paragraph clause part Schedule definition".split()
+        ),
     ],
 )
-def test_no_label_below_quoted_law_belongs_to_a_row_with_a_habit(words, quotes):
-    line = "~" + words.replace(" ", "_").replace("\n", " ~")
-    for row in ("1 2 {} 5", "1 1AA 1A 2 {} 3", "1 a- i- {} A B 2"):
-        found = read(row.format(line))
-        assert found.endswith("can quote the labels below it") == quotes
-    # A row without a habit reads as before, and quoted law can end the row.
+def test_no_label_below_other_text_belongs_to_a_row_with_a_habit(words):
+    line = "~" + words.replace(" ", "_").replace("/", " ~")
+    for row in (f"1 1AA 1A 2 {line} 3", f"1 1AA 1A 2 {line}_ 3", f"{line} 1 3"):
+        assert read(row).endswith("can be of other text")
+    # A row without a habit reads as before, and other text can end the row.
     assert read(f"1 2 {line} 3") == "1 2 3"
     assert read(f"1 3 {line}") == "1 3"
+
+
+@pytest.mark.parametrize("words", OWN_TEXT.splitlines())
+def test_a_line_of_the_section_itself_opens_no_other_text(words):
+    line = "~" + words.replace(" ", "_").replace("/", " ~")
+    assert read(f"1 1AA 1A 2, {line} a; b 3") == "1 1AA 1A 2 2/a 2/b 3"
+
+
+def test_capitals_and_words_of_two_parts_beside_other_text():
+    assert read("1 a- i, ~by_inserting: A; B 2").endswith("can be of other text")
+    assert read("1 a- i, ~in_any_case: A; B 2") == "1 1/a 1/a/i 1/a/i/A 1/a/i/B 2"
     # The words of (a) and (b) are no sentence.
-    assert read("1 3- a, ~insert_a_date, b- i ii 4").endswith(
-        "3 3/a 3/b 3/b/i 3/b/ii 4"
-    )
+    assert "3 3/a 3/b 3/b/i" in read("1 3- a, ~insert_a_date, b- i; ii 4")
+
+
+def test_only_the_next_level_stands_below_words_that_open_a_list():
+    for row in ("1 2: 4", "1 2- 4", "1 2 ~It_says— ~Levies 4", "1 a- c 2", "1 3- 4"):
+        assert read(row).endswith(OPENS)
+    # Items can end with a colon, and a row without a habit reads as before.
+    assert read("1 a: c 2") == "1 1/a 1/c 2"
+    assert read("1 2- 3") == "1 2 3"
+
+
+def test_an_inserted_label_that_starts_a_line_needs_its_mark_beside_a_habit():
+    assert read("1 3 ~3A_This_is_new. 4") == "`3A` below label `3` has no mark"
+    assert read("1 2 ~2A_This_is_new. 3") == "1 2 3"
 
 
 def test_an_inserted_capital_needs_its_mark():
@@ -245,10 +327,10 @@ PARAGRAPHS = "".join(f"{letter}\nCarry kite {letter}; or\n" for letter in TO_H.s
         (f"1\nPay $5.\n1AA\n{LEAVE_OUT}\n1A\nFly.\n2\nStop.\n", "(1AA)", "(1A)"),
         (f"1\nDo one:\n{PARAGRAPHS}i\n{LEAVE_OUT}\n2\nStop.\n", "(1)(i)", "(1)(h)"),
         (
-            "1\nDo this:\na\nif it is dark,\u2014\ni\neach pilot must:\nA\nPay $5; and\n"
-            f"B\n{LEAVE_OUT}\nii\nland first.\n2\nStop.\n",
-            "(1)(a)(i)(B)",
-            "(1)(a)(i)(A)",
+            "1\nStop.\n2\nDo this:\na\nif it is dark,\u2014\ni\neach pilot must:\nA\n"
+            f"Pay $5; and\nB\n{LEAVE_OUT}\n",
+            "(2)(a)(i)(B)",
+            "(2)(a)(i)(A)",
         ),
     ],
 )
@@ -263,6 +345,25 @@ def test_each_part_is_asked_for(body, cited, beside):
         assert asked(analyze(body, [rule(*quotes, source=source)], marks)) == missing
     # Without the marks nothing shows that these are labels, as before.
     assert asked(analyze(body, [rule(*quotes)])) == []
+
+
+def test_a_part_that_the_text_proves_stays_with_that_reading():
+    duty, card = "The board must keep a list of kites.", "a blue card; and"
+    body = (
+        "1\nA pilot must do this:\na\nat night,\u2014\ni\ncarry one of these:\nA\n"
+        f"a red receipt; or\nB\n{card}\nii\nland first.\n2\n{duty}\n"
+    )
+    # A reviewed row proves the deferral of (2) by the words of (2), as before.
+    parts = sc.recognize_source_structure(body.strip(), corpus_citation_path=NZ)
+    (text,) = [part.text for part in parts if part.path == ("2",)]
+    rows = UnitDutyRows(NZ, {("2",): frozenset({text_sha256(text)})})
+    later = [deferral("The board keeps this list. It states no rule.")]
+    quotes = [line for line in body.splitlines() if len(line) > 3 and line != duty]
+    # The marks ask for the capitals, which the text alone doesn't prove.
+    for left_out, missing in ((duty, []), (card, ["1/a/i/b"])):
+        rules = [rule(*(quote for quote in quotes if quote != left_out))]
+        found = analyze(body, rules, marks_of(body), later, reviewed_duty_rows=rows)
+        assert asked(found) == missing
 
 
 def test_every_part_read_is_a_part_of_the_law():
@@ -300,7 +401,7 @@ def test_long_lists_are_fast_and_do_not_fail():
     start = time.perf_counter()
     assert len(read(f"{gaps} {lines}").split()) == 4000
     assert time.perf_counter() - start < 1
-    numerals = " ".join(_roman(value) for value in range(1, 42))
-    assert read(f"1 a- {numerals} 2 4").endswith(" 1/a/xl 1/a/xli 2 4")
+    numerals = " ".join(_roman(value) for value in range(1, 42) if value != 38)
+    assert read(f"1 a- {numerals} 2").endswith(" 1/a/xxxix 1/a/xl 1/a/xli 2")
     letters = " ".join(f"a{chr(97 + n)}" for n in range(26))
     assert read(f"1 a {letters}- i ii 2 4").endswith("1/az/i 1/az/ii 2 4")

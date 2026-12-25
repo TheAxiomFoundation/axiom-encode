@@ -30,23 +30,24 @@ _APPLICATION_HEADING = re.compile(
 _MARKED_NUMBER = re.compile(r"([1-9][0-9]{0,3})([A-Z]*)")
 _MARKED_LETTERS = re.compile(r"[a-z]+")
 _MARKED_CAPITALS = re.compile(r"[A-Z]+")
-# The label of a line without a mark: "2", "2.", "(2)", "2 Fly.", "b" or "b now.", but
-# not "2 kites", "b × c" or "it". An inserted one ends in a to d, since "of" is a word.
+# The label that a line without a mark starts with: "2", "(2)", "2 Fly.", "ba" or "b: now",
+# but not "2.5", "2,000" or "be". An inserted one ends in a to d, since "of" is a word.
 _LABEL_OF_A_LINE = re.compile(
-    r"\(?(?:([0-9]+[A-Z]*)(?=\)|\.?(?:\Z|\s+[^\da-zāēīōū]))"
-    r"|([a-z]|[ivx]{2,}[a-d]?)(?=\)|\.?(?:\Z|\s+[\w\"'(\[‘“]))"
-    r"|([a-z][a-d])(?=\)|\.?\Z))"
+    r"\(?([0-9]+[A-Z]*|[ivx]{2,}[a-d]?|[a-z][a-d]?)(?=\)|[.:]?(?:\s|\Z))"
 )
-# A lead-in to quoted law, whose labels aren't those of the row: "After section 9(4),
-# insert:" or "applies as if it read:", but not "is found by adding these amounts:".
+# Labels below such a line aren't those of the row: "After section 9(4), insert:" or
+# "applies as if it read:", but not "is found by adding these amounts:".
+_LAW_WORD = r"(?:section|paragraph|clause|part|schedule|definition)s?\b"
 _QUOTES_LAW = re.compile(
-    r"\b(?:insert|substitut)|\bamended (?:by|as|to)\b|\breplac.*\bwith\b"
-    r"|\badd(?:s|ed|ing)?\b.*(?:section|paragraph|clause|part|schedule|definition)s?\b"
-    r"|\b(?:add|read(?:s|ing)?(?: as follows)?)\W*\Z",
+    r"\b(?:insert|substitut|amended (?:by|as|to)\b|replac.*\b(?:with|by)\b"
+    rf"|add(?:s|ed|ing)?\b.*{_LAW_WORD}|following (?:new )?(?:sub)?{_LAW_WORD}"
+    r"|(?:add(?: the following)?|is added|read(?:s|ing)?(?: as follows)?)\W*\Z)",
     re.IGNORECASE,
 )
-_ENDS_AN_ITEM = re.compile(r"(?:[;.]|[;,] (?:and|or|but))\Z")
+_EXAMPLE = re.compile(r"Examples?(?: [0-9]+\b.*)?")
+_ENDS_AN_ITEM = re.compile(r"(?:[;.\]]|[;,] (?:and|or|but))\Z")
 _DASH, _TWO_LEVELS = "\u2014", "can be read at two levels"
+_BELOW_AN_OPENING = "stands below words that open another list or a quotation"
 _ROMAN_DIGITS = (
     (1000, "m"),
     (900, "cm"),
@@ -87,6 +88,8 @@ class MarkedOutline:
 
     parts: tuple[MarkedPart, ...] = ()
     refusal: str = ""
+    # Whether a label needed one of the `_Habits`.
+    has_a_habit: bool = False
 
 
 @dataclass(frozen=True)
@@ -197,7 +200,7 @@ def marked_outline(marks: PublisherSpans) -> MarkedOutline:
     last, seen = habits.last, habits.seen
     numeral: tuple[int, str] | None = None
     placed: list[tuple[tuple[str, ...], int, int, tuple[int, str] | None]] = []
-    needs_a_habit, doubt = False, habits.quoted_law
+    needs_a_habit, doubt = False, habits.other_text
     for index, (start, end) in enumerate(marks.labels):
         token = text[start:end]
         # The refusal is shown to people and to the reviewer: keep it short.
@@ -218,8 +221,8 @@ def marked_outline(marks: PublisherSpans) -> MarkedOutline:
         level: int | str
         if levels in ([0], [1], [2]):
             level = levels[0]
-            if habits.leave_doubt(index, level, numeral):
-                doubt = doubt or f"{shown} {_TWO_LEVELS}"
+            if reason := habits.doubt(index, level, numeral):
+                doubt = doubt or f"{shown} {reason}"
         else:
             needs_a_habit = True
             level = habits.level(index, levels, numeral)
@@ -244,11 +247,11 @@ def marked_outline(marks: PublisherSpans) -> MarkedOutline:
         parts.append(MarkedPart(path, start, marker_end, ends[level], numeral))
         ends[level:] = [start] * (4 - level)
     for part in reversed(parts):
-        if unmarked := _unmarked_insertion(text, part):
+        if unmarked := _unmarked_insertion(text, part, needs_a_habit):
             return MarkedOutline(
                 refusal=f"`{unmarked}` below label `{part.path[-1]}` has no mark"
             )
-    return MarkedOutline(parts=tuple(reversed(parts)))
+    return MarkedOutline(tuple(reversed(parts)), has_a_habit=needs_a_habit)
 
 
 def _alone_on_line(text: str, start: int, end: int) -> bool:
@@ -268,50 +271,64 @@ class _Habits:
 
     A repealed label is missing (1, 3, 3A), one ahead of the first has two letters
     (1, 1AA, 1A), i follows h, and capitals stand below a numeral. A row that needs
-    one of them gets no outline if any of its labels has a second reading, or if
-    labels in it can be those of quoted law. Any other row reads as it did before.
+    one of them gets no outline if any of its labels has a second reading, or can
+    belong to quoted law or an example. Any other row reads as it did before.
     """
 
     def __init__(self, text: str, labels: Sequence[tuple[int, int]]) -> None:
-        self._text = text
         self._starts = [start for start, _end in labels]
         self._tokens = [text[start:end] for start, end in labels]
         # The reader keeps the path of the label above and all paths so far here.
         self.last: list[str] = []
         self.seen: set[tuple[str, ...]] = set()
-        self.quoted_law = ""
-        marked, unmarked, sentence = {*self._starts}, set(), ""
+        self.other_text = ""
+        marked, unmarked = {*self._starts}, set()
+        above = opened = sentence = ""
+        ends: dict[int, tuple[str, str]] = {}
         for line in re.finditer(r"\S[^\r\n]*", text):
-            words = line.group().rstrip()
             if line.start() in marked:
-                sentence = ""
+                # A label without words of its own opens the list below it.
+                ends[line.start()] = above or _DASH, opened
+                above = opened = sentence = ""
                 continue
+            words = line.group().rstrip().replace("\u2013", _DASH)
             if found := _LABEL_OF_A_LINE.match(words):
-                unmarked.add(found[found.lastindex])
-            # A lead-in can run over two lines.
+                unmarked.add(found[1])
+            # A lead-in can run over two lines. Its last 300 characters are enough.
             sentence = f"{sentence} {words}"[-300:]
-            if words.endswith((":", _DASH)) and _QUOTES_LAW.search(sentence):
+            quotes = words[-1] in (":", _DASH) and _QUOTES_LAW.search(sentence)
+            if quotes or _EXAMPLE.fullmatch(words):
                 if line.start() < self._starts[-1]:
-                    self.quoted_law = f"`{words[-40:]}` can quote the labels below it"
-            if words.endswith((".", ";", ":", _DASH)):
-                sentence = ""
+                    self.other_text = (
+                        f"labels below `{words[-40:]}` can be of other text"
+                    )
+            # Words behind the end of an item open no list of that item.
+            ended = above in (";", ":", _DASH) or _ENDS_AN_ITEM.search(words)
+            above = ";" if ended else words[-1]
+            if words[-1] in (".", ";", ":", _DASH):
+                opened, sentence = words[-1], ""
+        # How the words above each label end, and the last stop, colon or dash in them.
+        self._above = [ends.get(start, ("", "")) for start in self._starts]
         # The labels that lines hold without a mark, in the order of each level.
         self._unmarked = [
             sorted((at, label) for label in unmarked if (at := _order(level, label)))
             for level in range(3)
         ]
 
-    def leave_doubt(
-        self, index: int, level: int, numeral: tuple[int, str] | None
-    ) -> bool:
-        """Whether a label that comes next can also be a later one of another list."""
+    def doubt(self, index: int, level: int, numeral: tuple[int, str] | None) -> str:
+        """Why a label that comes next can still have another place, or nothing."""
 
         token = self._tokens[index]
-        if level == 1 and numeral and (place := _order(2, token)):
-            # Below u with numerals up to iii, v is a letter, or iv is missing.
-            return numeral < place
-        # Below g, i is the first numeral, or h is missing.
-        return token == "i" > self.last[1] and self._level_of_i(index) != 2
+        if level < len(self.last) and self._above[index][0] == _DASH:
+            return _BELOW_AN_OPENING
+        if token == "v":
+            # Below t and numerals up to iv, v is the next one, or u is missing.
+            two_levels = numeral is not None and self.last[1] >= "t"
+        else:
+            # Below g, i is the first numeral, or h is missing.
+            is_first = level == 2 and token == "i" > self.last[1]
+            two_levels = is_first and self._level_of_i(index) != 2
+        return _TWO_LEVELS if two_levels else ""
 
     def level(
         self, index: int, levels: Sequence[int], numeral: tuple[int, str] | None
@@ -320,8 +337,9 @@ class _Habits:
 
         token, last, seen = self._tokens[index], self.last, self.seen
         if levels == [3]:
-            # A list of capitals starts below words that open it.
-            return _TWO_LEVELS if token == "A" and self._above(index) == ";" else 3
+            if token == "A" and self._above[index][0] == ";":
+                return "stands below the end of an item, so nothing opens its list"
+            return 3
         if levels:
             return token == "i" and self._level_of_i(index) or _TWO_LEVELS
         if token == "aa" and len(last) == 1:
@@ -343,6 +361,9 @@ class _Habits:
                 continue
             if level == 1 and token[0] in "ivx":
                 return _TWO_LEVELS
+            opened = self._above[index][1]
+            if opened == _DASH or opened == ":" and level == 0:
+                return _BELOW_AN_OPENING
             held = self._held(level, then, now)
             if level == 1:
                 # A numeral below g can itself be the letter i.
@@ -354,19 +375,22 @@ class _Habits:
         return "is repeated or out of order"
 
     def _level_of_i(self, index: int) -> int | None:
-        """2 for the first numeral below a letter, 1 for the letter after h.
+        """2 for the first numeral below a letter, 1 for the letter after h, or None.
 
         The next label and the words above have to agree, and no line may hold a
         label between without its mark.
         """
 
-        letter, above = self.last[1], self._above(index)
+        letter, above = self.last[1], self._above[index][0]
         below = "".join(self._tokens[index + 1 : index + 2])
-        if letter >= "g" and above == ":" == self._above(index - 1):
+        if letter >= "g" and above == ":" == self._above[index - 1][0]:
             # The items above end with a colon too, so it opens no list.
             above = ";"
+        if below == "ii" and self._above[index + 1][0] == _DASH:
+            # The i opens a list, so that ii is a part of it.
+            return None
         if above == _DASH and letter[0] != "h" or below == "ii" and above != ";":
-            if not self._held(1, (ord(letter[0]), ""), (ord("i"), "a")):
+            if letter < "g" or not self._held(1, (ord(letter[0]), ""), (ord("i"), "a")):
                 return 2
         elif below == "j" or below[:1].isdigit() and above != ":":
             if above != _DASH and not self._held(2, (1, ""), (5, "")):
@@ -381,14 +405,6 @@ class _Habits:
         return next(
             (label for place, label in unmarked[at : at + 1] if place < now), ""
         )
-
-    def _above(self, index: int) -> str:
-        """The end of the words above a label: a dash, a colon, or ; for an item's end."""
-
-        start = self._starts[index]
-        words = self._text[max(0, start - 60) : start].rstrip()
-        ends_an_item = _ENDS_AN_ITEM.search(words)
-        return ";" if ends_an_item else words[-1:].replace("\u2013", _DASH)
 
 
 def _comes_next(
@@ -476,22 +492,22 @@ def _next_roman(previous: tuple[int, str] | None, token: str) -> tuple[int, str]
     return None
 
 
-def _unmarked_insertion(text: str, part: MarkedPart) -> str:
+def _unmarked_insertion(text: str, part: MarkedPart, starts_a_line: bool) -> str:
     """An inserted label, such as 2A below 2, alone on its line without a mark.
 
     Below a subsection every inserted label of its number counts, in any order.
     The next plain number, letter or numeral can't count here: the items of a
-    formula are letters without a mark, and a table holds numbers.
+    formula are letters without a mark, and a table holds numbers. In a row with a
+    habit a label that only starts its line counts too.
     """
 
-    return next(
-        (
-            line.strip()
-            for line in re.split(r"[\r\n]", text[part.marker_end : part.end])
-            if _is_insertion_after(part, line.strip())
-        ),
-        "",
-    )
+    for line in re.split(r"[\r\n]", text[part.marker_end : part.end]):
+        label = line.strip()
+        if starts_a_line and (found := _LABEL_OF_A_LINE.match(label)):
+            label = found[1]
+        if _is_insertion_after(part, label):
+            return label
+    return ""
 
 
 def _is_insertion_after(part: MarkedPart, token: str) -> bool:

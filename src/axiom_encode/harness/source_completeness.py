@@ -11144,6 +11144,12 @@ def _analyze_rulespec_payload(
     text_reading = _StructureReading(
         branches, source_text, all_covered_paths, deferred_paths
     )
+    # In a row with a habit, a part that the text alone proves stays with that reading.
+    text_paths = {
+        tuple(token.lower() for token in branch.path)
+        for branch in branches
+        if marked.has_a_habit
+    }
     demanded_branches = [
         (text_reading, branch)
         for branch in branches
@@ -11151,7 +11157,7 @@ def _analyze_rulespec_payload(
     ] + [
         (marked, branch)
         for branch in marked.branches
-        if branch.path not in marked.repealed
+        if branch.path not in marked.repealed and branch.path not in text_paths
     ]
     for reading, branch in demanded_branches:
         if reading.covers(branch):
@@ -12517,6 +12523,7 @@ class _StructureReading:
         default_factory=dict
     )
     marks: PublisherSpans | None = None
+    has_a_habit: bool = False
     # Why a New Zealand row with numbered label marks has no parts here.
     refusal: str = ""
 
@@ -12639,6 +12646,7 @@ def _marked_structure(
         deferred_paths,
         repealed=_repealed_parts(branches, unlabelled_law),
         marks=publisher_spans,
+        has_a_habit=outline.has_a_habit,
     )
 
 
