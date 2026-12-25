@@ -132,19 +132,22 @@ LOCKED_GIT_LINE = (
 STAGING = ("bulk-encode.yml", "golden-regeneration.yml", "targeted-signed-reencode.yml")
 # Non-vacuity: every --target install the discovery must see. Each staging
 # workflow has three (locked set, git requirement, project); targeted also
-# stages the axiom-compose runtime, and the provisioner selftest its pyyaml.
+# stages the axiom-compose runtime, as the whole-tree timing trial does, and
+# the provisioner selftest its pyyaml.
 EXPECTED_TARGET_INSTALLS = {
     "bulk-encode.yml": 3,
     "golden-regeneration.yml": 3,
     "provision-selftest.yml": 1,
     "targeted-signed-reencode.yml": 4,
+    "whole-tree-validation-timing.yml": 1,
 }
 # Non-vacuity: the commands outside staging that name each protected tree. The
 # verification tree's are the provisions of the three staging workflows; the
-# compose runtime's are its install and its provision.
+# compose runtime's are its install and its provision, in the signing workflow
+# and in the whole-tree timing trial.
 EXPECTED_TREE_CONSUMERS = {
     "axiom-verification-site-packages": 3,
-    "axiom-compose-site-packages": 2,
+    "axiom-compose-site-packages": 4,
 }
 # Provisions whose --site-packages is the purelib of a locked project
 # environment, keyed by workflow -> that environment's interpreter.

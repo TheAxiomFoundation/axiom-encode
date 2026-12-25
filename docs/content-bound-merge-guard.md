@@ -113,7 +113,8 @@ reason code and evidence.
      *guarded*: every jurisdiction directory at every depth and root name,
      `programs/`, all of `.axiom/`, all of `.github/`, the root ledgers
      (`known-*.yaml`, `oracle-coverage-pending.yaml`,
-     `household-choices.yaml`), `tools/`, `bulk/`, `tests/`, `.gitattributes`
+     `household-choices.yaml`), `tools/`, `bulk/`, `tests/`,
+     `unit-classification/`, `.gitattributes`
      (it changes checked-out bytes and review diffs, so CI and the guard would
      no longer judge the same bytes), `CLAUDE.md` and `.claude/` (they steer
      the agent sessions that author, dispatch and approve), and any new
@@ -352,7 +353,7 @@ control plane.
 |---|---|---|
 | unguarded | the allowlisted root files without `.gitignore`: `README.md`, `LICENSE`, `LICENSE-CODE`, `NOTICE` | as today: `not_applicable` |
 | content | every path at or under a jurisdiction directory (on the base, or of jurisdiction shape), every path under an atomic root at the repository root, every apply-manifest directory | the v5 lane or the v6 lane must claim the whole delta; the v6 lane needs the content-bound approval |
-| control plane | `.gitignore` (a `rulespec-us` test runs `git check-ignore`; with the lane off it stays on the allowlist, as on `main`); everything under `.github/`, `.claude/`, `programs/`, `tests/`, `tools/`, `bulk/`; every `.axiom/` file that is not an apply manifest; every root file off the allowlist (`known-*.yaml`, `oracle-coverage-pending.yaml`, `household-choices.yaml`, `.gitattributes`, `CLAUDE.md`, and any new root file) | **one content-bound approval** (`pass`, `control_plane_content_bound_approval`), never "stand aside" |
+| control plane | `.gitignore` (a `rulespec-us` test runs `git check-ignore`; with the lane off it stays on the allowlist, as on `main`); everything under `.github/`, `.claude/`, `programs/`, `tests/`, `tools/`, `bulk/`, `unit-classification/`; every `.axiom/` file that is not an apply manifest; every root file off the allowlist (`known-*.yaml`, `oracle-coverage-pending.yaml`, `household-choices.yaml`, `.gitattributes`, `CLAUDE.md`, and any new root file) | **one content-bound approval** (`pass`, `control_plane_content_bound_approval`), never "stand aside" |
 | infrastructure (stand aside) | exactly `INFRASTRUCTURE_PATHS`, which is **empty** | `not_applicable` (`infrastructure_as_today`) |
 | unknown | any other top-level directory, and any path that is not canonical | no lane: `fail` |
 
