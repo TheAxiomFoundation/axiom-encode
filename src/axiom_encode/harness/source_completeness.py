@@ -38813,6 +38813,9 @@ def _condition_rule_trace(
     execution: _FormulaExecution,
     rules: Mapping[str, dict[str, Any]],
     *,
+    branch: SourceStructureBranch,
+    operand_declarations: Mapping[str, dict[str, Any]],
+    extract_numeric_occurrences: NumericOccurrenceExtractor,
     case: dict[str, Any],
     formula_environment: dict[str, Any],
     dependency_environment: dict[str, Any],
@@ -38833,6 +38836,14 @@ def _condition_rule_trace(
     )
     if environment is None:
         return execution.trace
+
+    def quotes_number(rule: dict[str, Any]) -> bool:
+        return any(
+            _formula_source_excerpt_matches(branch, excerpt)
+            and extract_numeric_occurrences(excerpt)
+            for _, excerpt in _rule_formula_source_excerpts(rule)
+        )
+
     trace = list(execution.trace)
     pending = [selector for step in trace for selector in step.selectors]
     seen: set[str] = set()
@@ -38862,7 +38873,17 @@ def _condition_rule_trace(
                 *replay.trace,
                 _FormulaTraceStep("condition-rule", (replay.leaf,), 0),
             )
-            trace.extend(steps)
+            # Follow a word-only condition even when only a deeper rule
+            # supplies the number. Count its own tests only with local proof.
+            if quotes_number(rules[name]) or any(
+                (parameter := operand_declarations.get(identifier))
+                and parameter.get("kind") == "parameter"
+                and quotes_number(parameter)
+                for identifier in _formula_execution_reached_names(
+                    replay, environment=environment
+                )
+            ):
+                trace.extend(steps)
             pending.extend(selector for step in steps for selector in step.selectors)
     return tuple(trace)
 
@@ -39116,13 +39137,14 @@ def _formula_execution_is_source_branch_witness(
             {
                 name: dependency
                 for name, dependency in corroborated_rules.items()
-                # Another clause's number is no evidence for this one: 70 days
-                # there can't stand in for 70 dollars that the result lacks.
                 if any(
                     _formula_source_excerpt_matches(branch, excerpt)
                     for _citation, excerpt in _rule_formula_source_excerpts(dependency)
                 )
             },
+            branch=branch,
+            operand_declarations=operand_declarations or {},
+            extract_numeric_occurrences=extract_numeric_occurrences,
             case=case,
             formula_environment=formula_environment,
             dependency_environment=independent_environment,
