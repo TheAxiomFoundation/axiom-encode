@@ -87,82 +87,46 @@ _DANISH_MONTHS = (
     "januar februar marts april maj juni juli august september oktober "
     "november december"
 ).split()
+_NUMBER = r"[1-9][0-9]*[a-z]?"
+_GERMAN_PROVISION = (
+    rf"(?:(?:Die )?Artikel|§|Absatz) {_NUMBER}(?:, {_NUMBER})*(?: und {_NUMBER})?"
+    rf"(?: (?:Nummer|Nr\.) {_NUMBER})?"
+)
 _GERMAN_REFERENCE = (
-    r"(?:,? ?(?:vorbehaltlich|abweichend von|mit Ausnahme)"
-    r"(?: (?:von|der|des|dem|den|und|bis|sowie|oder|Abs(?:atz(?:es)?|\u00e4tzen?|\.)"
-    r"|Art(?:ikel[ns]?|\.)|Nummern?|Nr\.|Satz(?:es)?|S\u00e4tzen?|Buchstaben?"
-    r"|\u00a7\u00a7?|[a-z]|\d{1,3}[a-z]?)"
-    r",?){1,25} )?"
+    rf"(?:vorbehaltlich des (?:Absatzes|§) {_NUMBER}"
+    rf"|abweichend von Absatz {_NUMBER}(?: Satz {_NUMBER})?"
+    rf"|mit Ausnahme der Nummern {_NUMBER} bis {_NUMBER}(?:, {_NUMBER})*(?: und {_NUMBER})?"
+    rf"|mit Ausnahme von Artikel {_NUMBER} Nummer {_NUMBER} Buchstabe [a-z])"
 )
-_GERMAN_COMMENCEMENT = re.compile(
-    rf"\b(?:tritt|treten)(?: |(?=,)){_GERMAN_REFERENCE}am (?P<day>\d{{1,2}})\. ?"
-    rf"(?P<month>{'|'.join(_GERMAN_MONTHS)}) (?P<year>\d{{4}}) in Kraft\b"
+_DANISH_PROVISION = rf"§ {_NUMBER}(?:, nr\. {_NUMBER},)?"
+_ENGLISH_PROVISION = (
+    rf"(?:Article|Section|Paragraph)s? {_NUMBER}(?:, {_NUMBER})*(?: and {_NUMBER})?"
 )
-_DANISH_COMMENCEMENT = re.compile(
-    r"\btr\u00e6der i kraft den (?P<day>\d{1,2})\. ?"
-    rf"(?P<month>{'|'.join(_DANISH_MONTHS)}) (?P<year>\d{{4}})(?!\d)"
-)
-_ENGLISH_COMMENCEMENT = re.compile(r"\b(?:comes? into force|takes? effect) on ")
-# What takes the date away: before the verb in the same sentence a condition, a
-# negation at the verb or of the subject, or the end of a rule as the subject;
-# directly after the date a condition or another day, or in the same sentence
-# another day from which the rule applies. "Unless otherwise provided"
-# is no condition: the sentence states the day.
-_REFERRED = (
-    r"(?:(?:des|der|den|dem|von|the|provisions|of) )*(?:Abs|Art|Nummer|Nr|Satz"
-    r"|S\u00e4tze|\u00a7|(?:sub)?(?:section|paragraph)|part|schedule|regulation)"
-)
-_NO_COMMENCEMENT_BEFORE = re.compile(
-    r"\b(?:if|unless|whether|when|once|upon|provided that|in the event"
-    r"|wenn|falls|sofern|sobald|solange|es sei denn|hvis|s\u00e5fremt|medmindre|forudsat)\b"
-    r"|\b(?:day on which|until|before|after|kan (?:bestemme|fasts\u00e6tte))\b"
-    r"|\b(?:der|som|which|that)\s*$"
-    r"|\bom (?:loven|\u00a7[^,]*)\s*$"
-    r"|(?:\b(?:not|never|no longer|cannot|would|may|might|could|ikke|aldrig)"
-    r"|n['\u2019]t)(?: \w+)?\s*$"
-    r"|^\W*(?:\w{1,3}\)\W*|\d+[a-z]? )*(?:no(?!\.)|none|neither|nothing|kein\w*|weder|ingen"
-    r"|hverken)\b"
-    r"|(?<!and )(?<!and the )\b(?:repeal|revocation|abolition|expiry|expiration"
-    r"|termination|cessation)s? (?:of|by|made)\b"
-    r"|(?<!und )(?<!und die )\b(?:Aufhebung|Streichung|Wegfall|Au\u00dferkrafttreten)(?:en)? (?:des|der|von)\b"
-    r"|(?<!og )\boph\u00e6velsen? af\b"
-    r"|^\W*(?:the |die )?(?:repeals?|revocations?|Aufhebung(?:en)?"
-    r"|oph\u00e6velser?n?e?)\s*$"
-    rf"|\b(?:vorbehaltlich|subject to) (?!{_REFERRED})",
-    re.IGNORECASE,
-)
-_NO_COMMENCEMENT_AFTER = re.compile(
-    r"[ ,(]*(?:(?:but|and|aber|jedoch|und|men|dog|og|only|nur|kun),? )*"
-    r"(?:(?:if|unless|when|wenn|sofern|soweit|medmindre)\b"
-    r"(?! otherwise\b| andet\b|[^.;]{0,60}\bnichts (?:anderes|Abweichendes)\b)"
-    r"|(?:provided|once|upon|after|pending|nicht (?:aber|jedoch|vor)|as long as|contingent|conditional|or(?!, for)"
-    r"|at the (?:earliest|latest)|no earlier|not (?:before|earlier)"
-    r"|falls|oder|es sei denn|vorausgesetzt|fr\u00fchestens|sp\u00e4testens"
-    r"|hvis|s\u00e5fremt|eller|forudsat|tidligst|senest)\b"
-    rf"|(?:vorbehaltlich|subject to) (?!{_REFERRED}))"
-    r"|.*\b(?:whichever|appl(?:y|ies)|ha(?:s|ve) effect|har (?:\w+ )?virkning"
-    r"|finder (?:\w+ )?anvendelse|anzuwenden|anwendbar)\b",
-    re.IGNORECASE,
-)
-# A sentence ends at a line of its own or before a capital, but not after an
-# abbreviation ("U.S. Secretary", "Nr. 5") and not at a colon or a list mark.
-_SENTENCE_BREAK = re.compile(
-    r"\n|(?:(?<!\b[A-Z])(?<!\b\d)(?<!\b\d\d)(?<!\b(?i:nr|no))(?<!\b(?i:art|abs|stk|pkt))\.|[;!?]) "
-    r"(?=[^\W\d_a-z\u00df-\u00ff]|[\u00a7\u201e])"
-)
-# Words in quotation marks are text that the act changes, not its own start.
-_QUOTED = re.compile(
-    r"\u201e[^\u201e\u201c\u201d]*(?:[\u201c\u201d]|$)"
-    r"|\u201c[^\u201c\u201d]*(?:\u201d|$)|\u00bb[^\u00bb\u00ab]*(?:\u00ab|$)"
-    r"|\"[^\"]*(?:\"|$)"
-)
-_NAMES_SUBJECT = re.compile(r"[^\W\d_]{2,}|\u00a7")
+_ENGLISH_REFERENCE = rf"subject to (?:article|section|paragraph) {_NUMBER}"
 _COMMENCEMENT_VERB = re.compile(
     r"\b(?:comes? into force|takes? effect|in Kraft|i kraft)\b"
 )
-# How much text around a date is read for these words.
-_BEFORE = 2000
-_AFTER = 300
+# Hide entire quotations, including internal sentence boundaries. A marker
+# keeps the words on either side from joining into a new sentence.
+_QUOTE_PAIRS = {
+    "„": "“”",
+    "‚": "‘’",
+    "“": "”",
+    "‘": "’",
+    "«": "»",
+    "»": "«",
+    "❝": "❞",
+    "❛": "❜",
+    "〝": "〞〟",
+    "＂": "＂",
+    "＇": "＇",
+    "‹": "›",
+    "›": "‹",
+    '"': '"',
+    "'": "'",
+    "「": "」",
+    "『": "』",
+}
 
 
 @dataclass(frozen=True)
@@ -306,69 +270,79 @@ def prints_effective_date(text: str, value: date) -> bool:
     return False
 
 
-def prints_commencement(text: str, value: date, *, named: bool = False) -> bool:
-    """Whether ``text`` states that something comes into force on ``value``.
+def _fold(text: str) -> str:
+    return " ".join(unicodedata.normalize("NFC", text).split())
 
-    Reads the English, German and Danish verb with its own full date. A date
-    that only another sentence or paragraph sets is not read, nor is a numeric
-    date (its order differs between countries). With ``named`` the words before the
-    verb must say what starts.
+
+def _outside_quotes(text: str) -> str:
+    parts = []
+    closing: list[str] = []
+    for i, char in enumerate(text):
+        apostrophe = (
+            char in "'’"
+            and i
+            and text[i - 1].isalnum()
+            and text[i + 1 : i + 2].isalnum()
+        )
+        if closing and char in closing[-1] and not apostrophe:
+            closing.pop()
+            continue
+        if char in _QUOTE_PAIRS and not apostrophe:
+            if not closing:
+                parts.append("…")
+            closing.append(_QUOTE_PAIRS[char])
+        if not closing:
+            parts.append(char)
+    return "".join(parts)
+
+
+def prints_commencement(
+    text: str, value: date, *, quotes: Sequence[str] | None = None
+) -> bool:
+    """Match a complete sentence at its unquoted occurrence in the act.
+
+    A proof may omit the paragraph label, but must include the subject and
+    final stop. Multiple starts require a numbered provision as the subject.
     """
-
     from axiom_encode.harness import start_date_evidence as dates
 
-    text = unicodedata.normalize("NFC", text)
-    # A paragraph that goes on in small letters continues its sentence.
-    paragraphs = re.split(r"\n\s*\n(?!\s*[a-z\u00df-\u00ff])", text)
-    folded = "\n".join(" ".join(paragraph.split()) for paragraph in paragraphs)
-    ends: list[tuple[int, int]] = []
-    for pattern, months in (
-        (_GERMAN_COMMENCEMENT, _GERMAN_MONTHS),
-        (_DANISH_COMMENCEMENT, _DANISH_MONTHS),
-    ):
-        for match in pattern.finditer(folded):
-            stated = (
-                int(match["year"]),
-                months.index(match["month"]) + 1,
-                int(match["day"]),
-            )
-            if stated == (value.year, value.month, value.day):
-                ends.append((match.start(), match.end()))
-    for match in _ENGLISH_COMMENCEMENT.finditer(folded):
-        phrase = dates._EFFECTIVE_FULL_DATE.match(
-            "effective " + folded[match.end() : match.end() + 60].removeprefix("the ")
-        )
-        if (
-            phrase is not None
-            and phrase["num_month"] is None
-            and dates._phrase_states(phrase.group(), value)
-        ):
-            end = folded.index(phrase.group()[len("effective ") :], match.end())
-            ends.append((match.start(), end + len(phrase.group()) - len("effective ")))
-    quoted = [match.span() for match in _QUOTED.finditer(folded)] if ends else []
-    for start, end in ends:
-        before = _statement_before(folded, start)
-        after = _SENTENCE_BREAK.split(folded[end : end + _AFTER])[0]
-        if (
-            _NO_COMMENCEMENT_BEFORE.search(before) is None
-            and _NO_COMMENCEMENT_AFTER.match(after) is None
-            and not any(opens < start < closes for opens, closes in quoted)
-            and (not named or _NAMES_SUBJECT.search(before) is not None)
-        ):
-            return True
+    page = _outside_quotes(_fold(text))
+    named = len(_COMMENCEMENT_VERB.findall(page)) > 1
+    german = _GERMAN_PROVISION
+    danish = _DANISH_PROVISION
+    english = _ENGLISH_PROVISION
+    if not named:
+        german += r"|(?:Dieses|Das) Gesetz"
+        danish += r"|Loven"
+        english += r"|This (?:Act|Law|act|law)"
+
+    day = rf"0?{value.day}" if value.day < 10 else str(value.day)
+    year = f"{value.year:04d}"
+    month = dates._month_alternatives(value.month)
+    suffix = (
+        "th"
+        if 11 <= value.day <= 13
+        else {1: "st", 2: "nd", 3: "rd"}.get(value.day % 10, "th")
+    )
+    ordinal = rf"{day}(?:{suffix})?"
+    forms = (
+        rf"(?:{german}) (?:tritt|treten)(?:,? {_GERMAN_REFERENCE},?)? "
+        rf"am {day}\. {_GERMAN_MONTHS[value.month - 1]} {year} in Kraft",
+        rf"(?:{danish}) træder i kraft den {day}\. {_DANISH_MONTHS[value.month - 1]} {year}",
+        rf"(?:{english}) (?:comes? into force|takes? effect)(?:,? {_ENGLISH_REFERENCE},?)? on "
+        rf"(?:{value.isoformat()}|(?:the )?{ordinal} (?:day of )?{month} {year}|{month} {ordinal},? {year})",
+    )
+    excerpts = None if quotes is None else {_fold(quote) for quote in quotes}
+    for form in forms:
+        sentence = rf"(?:^|(?<=\. ))(?:\([1-9][0-9]*\) )?(?P<body>{form}\.)(?= |$)"
+        for match in re.finditer(sentence, page):
+            if (
+                excerpts is None
+                or match.group() in excerpts
+                or match["body"] in excerpts
+            ):
+                return True
     return False
-
-
-def _statement_before(text: str, start: int) -> str:
-    """The words of the sentence before ``start``.
-
-    A clause before a semicolon that has its own commencement verb is another
-    statement ("Section 1 takes effect upon enactment; section 2 ...").
-    """
-
-    sentence = _SENTENCE_BREAK.split(text[max(0, start - _BEFORE) : start])[-1]
-    earlier, _semicolon, last = sentence.rpartition(";")
-    return last if _COMMENCEMENT_VERB.search(earlier) else sentence
 
 
 def _year_window(phrase: str, value: date) -> bool:
@@ -378,19 +352,24 @@ def _year_window(phrase: str, value: date) -> bool:
 
 
 def _opens(text: str, start: int) -> bool:
-    before = text[max(0, start - _BEFORE) : start]
-    if _STATEMENT_STARTS.search(before):
+    # On folded text a list mark is a single token. Check it locally,
+    # but inspect the entire preceding statement for a repeal.
+    end = start - 1 if start and text[start - 1] == " " else start
+    token = max(0, text.rfind(" ", 0, end))
+    if _STATEMENT_STARTS.search(text, max(0, end - 1), start):
         # A lower-case word can be the rest of a sentence ("130% F.P.L. effective").
-        return text[start].isupper() or _REVISED_BEFORE.search(before) is not None
-    mark = _MARK_OPENS.search(before)
+        return (
+            text[start].isupper() or _REVISED_BEFORE.search(text, 0, start) is not None
+        )
+    mark = _MARK_OPENS.search(text, token, start)
     if mark is not None:
         return (
             text[start].isupper()
-            and _ENDS_BEFORE_MARK.search(before[: mark.start()]) is None
+            and _ENDS_BEFORE_MARK.search(text, 0, mark.start()) is None
         )
     return (
-        _CLAUSE_OPENS.search(before) is not None
-        or _REVISED_BEFORE.search(before) is not None
+        _CLAUSE_OPENS.search(text, 0, start) is not None
+        or _REVISED_BEFORE.search(text, 0, start) is not None
     )
 
 
@@ -435,12 +414,8 @@ def amendment_start_supported(
             prints_effective_date(quote, value) for quote in quotes
         ):
             return True
-        # An act with several starts: the quote must show the reader which one.
-        named = len(_COMMENCEMENT_VERB.findall(page)) > 1
-        if (
-            path in starts.required_paths
-            and prints_commencement(page, value)
-            and any(prints_commencement(quote, value, named=named) for quote in quotes)
+        if path in starts.required_paths and prints_commencement(
+            page, value, quotes=quotes
         ):
             return True
     return False
