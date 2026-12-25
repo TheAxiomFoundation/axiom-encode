@@ -32,20 +32,30 @@ def manual_prefixes(metadata: object) -> tuple[str, ...]:
     return tuple(sorted(prefixes))
 
 
+# The hour in front of "PM": "3:00 PM 06-20-00" is a time and a date.
+_CLOCK_TIME = re.compile(r"(?<![\d-])\d{1,2}(?::\d{2}){0,2}\s*\Z")
+
+
 def without_manual_numbers(text: str, prefixes: Sequence[str]) -> str:
     """``text`` with each manual number blanked, at the same length.
 
     The form is a prefix, white space without a blank line and ``NN-NN-NN``. A
-    prefix behind a digit is no prefix: "3:00 PM 06-20-00" is a time and a date.
+    prefix behind a number of one or two digits, or a clock time, is no prefix.
     """
 
     if not prefixes:
         return text
+
+    def blanked(found: re.Match[str]) -> str:
+        if _CLOCK_TIME.search(text, max(0, found.start() - 16), found.start()):
+            return found.group(0)
+        return found["lead"] + "#" * 8
+
     names = "|".join(re.escape(prefix) for prefix in prefixes)
     return re.sub(
-        rf"(?<![\w.-])(?<!\d\s)(?P<lead>(?:{names})(?:(?!\n\s*\n)\s)+)"
+        rf"(?<![\w.-])(?P<lead>(?:{names})(?:(?!\n\s*\n)\s)+)"
         r"\d{2}-\d{2}-\d{2}(?![\d/-])",
-        lambda found: found["lead"] + "#" * 8,
+        blanked,
         text,
     )
 

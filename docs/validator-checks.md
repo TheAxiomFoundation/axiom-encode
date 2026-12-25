@@ -695,14 +695,16 @@ Known limits of the rule:
   `<name>_toc_url` with a value links the contents of a manual, and the prefix is
   the initials of that name (`workers_action_guide_toc_url` gives `WAG`). The
   prefix must stand directly in front of the number. Limits: the second number
-  of a list (`PM 03-02-00, 03-11-00`), `WAG: 03-01-09` and a prefix behind a
-  digit stay dates, and `validate` of an existing module, which reads no row,
+  of a list (`PM 03-02-00, 03-11-00`), `WAG: 03-01-09` and a prefix behind an
+  hour (`3:00 PM 06-20-00`) stay dates, and `validate` of an existing module, which reads no row,
   reads every such number as before.
 - A range of years is a stated date and bars the snapshot (#2790): two full
   years, the later one last (`2006-2008`), or a year and the last two digits of
   the next one (`2026-27`, `2024/25`). It supports no start. `2025-39` and
   `2010-02` are no range, and neither is a range directly behind `U.S.C.` or
-  `sections`. An ID range in another form is read as years.
+  `sections`. Any other number of this shape is read
+  as years and closes the snapshot: an act, memo, ruling or form number
+  (`P.A. 2025-26`), an ID range, or an income bracket (`1901-1903`).
 - A year behind a hyphen (`As added by P.L.260-2013`, the Indiana form) is not
   read, so a statute with no other date is date-silent and gets the snapshot.
 - The unit text also reads these as dates, so they bar the snapshot: an

@@ -57,6 +57,8 @@ def test_a_prefix_comes_from_the_contents_link_of_the_row(metadata, expected):
         "An Illinois resident ( PM 03-02-00 );",
         "See PM/WAG 05-08-09.",
         "See WAG\n06-20-00.",
+        # The number in front is no hour.
+        "WAG 06-20-00\nPM 03-02-00",
     ],
 )
 def test_a_manual_number_is_no_date(text):
@@ -85,6 +87,8 @@ def test_a_manual_number_supports_no_start():
         "WAG June 20, 2000",
         # A time, then a date.
         "Closed at 3:00 PM 06-20-00.",
+        "Closed at 3:00  PM 06-20-00.",
+        "Closed at 11\r\nPM 06-20-00.",
         # A revision date without a prefix, and behind another one.
         "06-20-00",
         "MR 06-20-00",
