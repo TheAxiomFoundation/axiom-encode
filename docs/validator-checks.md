@@ -612,7 +612,18 @@ versions), in this order (`start_basis`):
   `MECHANICAL_DATE_FIELDS`, a value that is exactly the ISO `source_as_of`,
   on a US Code row the top-level `created_date`, a capture note and the row's
   own section number are exempt), and the `expression_date` equals
-  `source_as_of`.
+  `source_as_of`. For a statute or regulation, the headings and own text of the
+  stored rows above the unit print no start word ("beginning", "begins",
+  "commencing", "commences", "starting", "starts", "effective", "operative",
+  "takes effect", "into
+  force", "from", "after", "as of") with a full date, or a month with its year,
+  after `source_as_of`: "Beginning October 1, 2026, the following apply:" starts the
+  paragraphs under it too. Text that cannot be separated from its paragraphs, as
+  for a slice, is read whole, and rows that cannot be read bar the snapshot; a
+  parent that has no stored row says nothing. An end reads as a start here ("does
+  not apply after September 30, 2027"), which only takes the capture day away. An earlier or a
+  yearly date above takes nothing away. A manual block has no stored row above
+  it, so the opening text of its page is not seen (#3015).
 
 A capture note is a top-level `discovered_via` or `access_note` string: how the
 corpus found or fetched the document. An ISO date directly after a lead that the
