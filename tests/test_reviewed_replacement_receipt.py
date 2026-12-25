@@ -20,6 +20,7 @@ import pytest
 import axiom_encode.cli as cli
 from axiom_encode import reviewed_replacement_admission as admission
 from axiom_encode import reviewed_replacement_receipt as receipt
+from axiom_encode import reviewed_replacement_review as replacement_review
 from tests.environment_assertions import Names
 from tests.test_cli import TEST_APPLY_SIGNING_BROKER
 
@@ -281,6 +282,11 @@ class Replacement:
             "source_attestation": {},
             "validation_execution": {},
             receipt.BINDING_FIELD: binding if binding is not None else self.binding(),
+            # The readers check its shape; the writer checked its values.
+            cli.REPLACEMENT_REVIEW_FIELD: dict.fromkeys(
+                replacement_review.BINDING_FIELDS
+            )
+            | {"schema": replacement_review.BINDING_SCHEMA},
         }
         cli._sign_applied_encoding_manifest(payload, TEST_APPLY_SIGNING_BROKER)
         return payload
@@ -312,9 +318,17 @@ class Replacement:
 # --- The switch ---------------------------------------------------------------
 
 
-def test_the_switch_is_off_and_pinned():
-    assert receipt.REVIEWED_REPLACEMENT_RECEIPT_ENABLED is False
-    assert receipt.enabled() is False
+def test_the_switch_is_on_and_pinned():
+    """The one pin of the shipped value."""
+    source = Path(receipt.__file__).read_text(encoding="utf-8")
+    assert receipt.REVIEWED_REPLACEMENT_RECEIPT_ENABLED is True
+    assert "\nREVIEWED_REPLACEMENT_RECEIPT_ENABLED: Final[bool] = True\n" in source
+    assert "os.environ" not in source and "getenv" not in source
+    assert receipt.enabled() is True
+
+
+def test_switched_off_the_readers_refuse(monkeypatch):
+    monkeypatch.setattr(receipt, "REVIEWED_REPLACEMENT_RECEIPT_ENABLED", False)
     with pytest.raises(receipt.ReceiptError, match="switched off"):
         receipt.binding_issues({}, manifest_label="m", manifest_path="m")
 
@@ -343,6 +357,7 @@ def test_tool_and_layouts_equal_the_existing_readers():
 def test_switch_off_schema_refuses_with_the_existing_error(tmp_path, switch_on):
     case = Replacement(tmp_path, "v1-manual")
     payload = case.payload()
+    del payload[cli.REPLACEMENT_REVIEW_FIELD]  # one unknown field is enough
     receipt.REVIEWED_REPLACEMENT_RECEIPT_ENABLED = False  # monkeypatch restores
     off = cli._applied_manifest_exact_schema_issues(payload, manifest_label="m")
     other = dict(payload)
@@ -359,7 +374,7 @@ def test_switch_on_schema_admits_the_field(tmp_path, switch_on):
     payload = case.payload()
     assert cli._applied_manifest_exact_schema_issues(payload, manifest_label="m") == []
     without = dict(payload)
-    del without[receipt.BINDING_FIELD]
+    del without[receipt.BINDING_FIELD], without[cli.REPLACEMENT_REVIEW_FIELD]
     assert cli._applied_manifest_exact_schema_issues(without, manifest_label="m") == []
     # The field is admitted only on the reviewed-candidate contract.
     model = dict(payload, backend="openai", tool=cli.APPLIED_ENCODING_MODEL_TOOL)

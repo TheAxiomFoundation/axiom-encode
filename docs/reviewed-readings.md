@@ -22,7 +22,7 @@ amounts, use a pair that moves the operand alone, or two cases in which the
 operand sets the output. Parameters cannot qualify. A rule covers a numeric
 phrase as it does today. For a condition, a rule covers the lettered or numbered
 clause that holds the phrase; words before the first such clause belong to the
-rules that cite the unit. One covering rule is enough.
+rules that cite the unit. One covering rule is enough, and `fixed_by_law` takes no second one.
 
 * `names_a_class` drops numeric naming, boundary and formula demands inside
   the phrase. It doesn't examine whether the words are a class or whether the
@@ -49,14 +49,80 @@ rules that cite the unit. One covering rule is enough.
   It doesn't examine whether the changed inputs agree with each other, or what
   the output should be without the facts: a module that only adds the fact, and
   never tests it, passes.
+* `fixed_by_law` replaces the condition pair where a law fixes the condition for every
+  year that a module covers, so that no such pair can exist. It settles one form of
+  clause: "If the base amount is zero, the award is $500." The condition may also read
+  "In the case of any taxable year in which the base amount is zero,", below a heading
+  such as "Years when base amount is zero", and the result may be a provision that
+  "shall be applied by substituting" a printed amount for the same words. So the only
+  condition is that one amount is zero, and the only result is a printed dollar amount
+  above zero. Up to three plain words name the amount in the condition. One word names
+  the result: allowance, amount, award, benefit, credit, deduction, exemption, grant,
+  payment, rebate, refund or supplement. An owner ("a nonresident's base amount"),
+  another case ("any foreign trust in which") or a limit ("the minimum is $500") makes
+  another clause, which no entry can settle. The phrase is the whole clause, with its
+  label, its heading and its full stop. A clause with another condition or another
+  result, or with a colon or a dash anywhere above it, keeps the demand for a pair, and
+  an entry for a part of a clause changes nothing. A colon or a dash right before "(I)"
+  is no obstacle to a clause whose label is a number or a small letter, as in the US
+  Code. The check can't see a limit in another sentence, a heading, a lead-in without
+  such a mark or one above "(I)", such as "This subsection applies only to a foreign
+  trust." or "The preceding sentence applies only to a trust." The reviewer must read
+  the whole source for one, and see that the words for the amount hide no condition, as
+  "income during marriage" does. Without an entry such a clause keeps the pair and its
+  demand for a result of zero, which the words "is zero" ask for. Add `fixed_by` with
+  `citation_path`, `excerpt`, `from` and `to` as above, and `result`: the amount as the
+  phrase prints it, such as `$4,150`. The fixing law can't have the path of the source,
+  or one above or below it. One group of `operand_words` holds every word for the amount
+  that is zero, with the word written twice if there is only one: `[["levy","levy"]]`.
+  Other groups can name an amount that the clause sets aside.
 
-The operand must do its work in the clause that names it. In all four readings,
-a rule that cites another clause, and nothing in this one, keeps its value while
-the operand or the facts are put back. A total cites both clauses. A rule that it
-reads and that cites neither keeps its value too. So a total can't pass because the
-rule for a different item reads the operand. A helper of this clause that cites only
-another clause, or that cites neither and is read by the total itself, is held as
-well: quote words of this clause in its proof.
+  In place of the pair, the module has one parameter and one rule for the clause, and no
+  others. A rule is one for the clause if the check reads its citation as the clause or
+  a part of it, or if it quotes any words of the phrase, under the path of the source,
+  of a part of it or of a text that holds it. A parameter counts if it quotes such
+  words.
+  * Each of the two has one version. It starts and ends inside the dates, and needs an
+    end only if `to` has a date.
+  * The formula proof of each quotes the place that prints the amount, and the excerpt
+    of the fixing law with no other words.
+  * The parameter holds the printed amount, as the check for numbers reads it. The rule
+    is a derived rule with the `dtype` `Money`, and its formula is the parameter's name
+    alone.
+  * At least one case asserts the rule. Every assertion on either of the two is the
+    printed amount, names no other module, and falls on a day when both are in force and
+    the law fixes the fact. No case sets either of them as an input.
+
+  Rules of other clauses read this rule. The check doesn't examine what they do with it:
+  whether the rule that pays reads it, under which condition, or what it adds. Nor does
+  it examine whether the law fixes the fact for everyone and every year between the
+  dates, whether the printed amount is still the law, or whom, for which period, in
+  which unit and in which years the rule gives it. A rule that quotes no words of the
+  phrase and cites the clause in a way that the check can't read, such as with a section
+  sign, doesn't count, and neither does a parameter that only cites the clause.
+
+  Some right modules keep the demand for a pair. They have one of these:
+  * a second rule of the clause, a yes-or-no rule included, or a rule for another
+    amount, such as one of its items or another sentence of a unit without numbered
+    clauses;
+  * a rule for an item after the phrase that the check reads as part of the same clause,
+    such as the inflation rule of 26 USC 642(b)(2)(C)(iii)(II) for (iii)(I): it can be a
+    deferred output;
+  * a second version, or one from before the dates;
+  * a rule with a `source_relation` anywhere in the module, since a relation of the type
+    `sets` gives its target another formula than its own;
+  * a rule of the clause that does more than give the amount: it adds, takes a limit or
+    a share, or tests a condition;
+  * a heading with the condition word that ends with a period, or that stands on a line
+    of its own above a numbered item. The check reads it as a clause of its own.
+
+The operand must do its work in the clause that names it. In the other four readings, a
+rule that cites another clause, and nothing in this one, keeps its value while the
+operand or the facts are put back. A total cites both clauses. A rule that it reads and
+that cites neither keeps its value too. So a total can't pass because the rule for a
+different item reads the operand. A helper of this clause that cites only another
+clause, or that cites neither and is read by the total itself, is held as well: quote
+words of this clause in its proof.
 
 The check trusts a name. A rule named for a class that holds another amount
 passes, and so does an output that uses the operand in a wrong way, such as a

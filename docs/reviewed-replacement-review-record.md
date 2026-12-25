@@ -1,7 +1,7 @@
 # Reviewed replacement: review record (slice 4, inactive)
 
-Status: **inactive**. The replacement lane switches (`REVIEWED_REPLACEMENT_ENABLED`,
-`REVIEWED_REPLACEMENT_RECEIPT_ENABLED`) stay `False`. This document fixes the
+Status: **inactive**. The writer's switch (`REVIEWED_REPLACEMENT_ENABLED`) is
+`False`; the receipt readers are on. This document fixes the
 record format that the writer, the PR-body review record and the hosted workflow
 share, so that they can be built separately. Code:
 `src/axiom_encode/reviewed_replacement_review.py`.
@@ -69,9 +69,7 @@ The binding holds no reviewer prose. Where it travels:
 - in the local binding file `<record file>.replacement-binding.json` that
   `review-record create --replacement-base` writes, and from there in the
   dispatch wrapper and the trusted attestation member
-  `replacement_review_binding`;
-- in the promotion review record file (`--review-record-file`, local
-  `--require-review` runs), as the member `replacement_review`.
+  `replacement_review_binding`.
 
 The PR-body candidate review record keeps its v1 schema; it carries no binding.
 
@@ -129,13 +127,12 @@ calls a model; it verifies.
   `--require-review-record` (the document read from the pull request body, as
   for new modules) to the `--replace` call; never `--require-review`. The
   workflow must not compute or edit a binding; the writer verifies it.
-- Writer (`promote-reviewed-candidate --replace`, slice 4, built): needs exactly
-  one of `--require-review-record` (hosted) and `--require-review` (a local run
-  that calls the reviewer itself). Its attestation reader admits five members
-  (local use with `--require-review`) or six; `--require-review-record` refuses
-  without the sixth. With the record: the pull request body must
-  hold a passed record of the unit bound to the exact candidate bytes, read at
-  the reviewed head, and the attested binding must verify (`binding_problems`)
+- Writer (`promote-reviewed-candidate --replace`, slice 4, built): requires
+  `--require-review-record`. It makes no review of its own: it refuses
+  `--require-review`, and `--review-record-file` and `--run-attempt`, which
+  record such a review. Its attestation reader requires all six members. The
+  pull request body must hold a passed record of the unit bound to the exact
+  candidate bytes, read at the reviewed head, and the attested binding must verify (`binding_problems`)
   against the predecessor bytes read from the base, the check report the writer
   computes, the attested generator and behaviour-change record, and the record's
   embedded v2 review. A missing, stale or other-bytes record or binding refuses
@@ -150,8 +147,8 @@ calls a model; it verifies.
   (`rulespec_path`, `base_commit`, old and new digests, `generator_sha256`,
   behaviour-change record digest). The two documents digest the check report
   in different canonical forms, so the report digests are not compared directly.
-- A failed local `--require-review` run writes the promotion review record
-  file with `replacement_review: null`; nothing is signed.
+- A review that does not pass in the local step writes its record and no
+  binding file (exit status 1). Such a record signs nothing.
 
 ### Trust
 
