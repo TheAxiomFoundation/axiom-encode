@@ -125,8 +125,16 @@ def test_a_long_run_with_another_number_stays(tail):
     assert {1, 2} <= _demanded(source, UNIT)
 
 
-@pytest.mark.parametrize("opening", ["Rules.", "The office keeps the file."])
-def test_a_long_run_after_a_sentence_that_announces_nothing_stays(opening):
+@pytest.mark.parametrize(
+    "opening",
+    [
+        "Rules.",
+        "The office keeps the file.",
+        # It announces rules, and the numbers can be the sizes.
+        "The rules below follow the household size.",
+    ],
+)
+def test_a_long_run_after_another_sentence_stays(opening):
     source = f"{opening} 1. Ask. 2. Verify. 3. Record. {LONG}4. Then pay it."
     assert _released(source, WHOLE) == []
     assert 4 in _demanded(source, UNIT)
