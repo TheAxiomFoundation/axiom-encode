@@ -203,12 +203,23 @@ def test_the_half_of_a_list_is_no_whole_list(tmp_path):
     prompt, review = _guidance(tmp_path)
     assert "name the rule for the items that this unit prints" in prompt
     assert "one input for the other items when the list goes on" in prompt
-    assert "named for the items of this slice only is not such a rule" in review
+    assert "or whether one item or all items are needed" in prompt
+    assert "named for the items of this slice only, and does not state" in review
+    assert "no effect to items whose lead-in no page shown here prints" in review
     assert "it uses one input for list items or table rows" in review
+
+
+def test_the_second_half_of_all_the_conditions_is_not_the_result(tmp_path):
+    """Known bad, second review: "eligible" from items 3 and 4 of four conditions."""
+
+    prompt, _ = _guidance(tmp_path)
+    assert "never for the result of the whole list" in prompt
+    assert "the rule says only that the items of this unit are met" in prompt
 
 
 def test_a_number_of_a_neighbour_page_is_never_a_value_of_the_unit(tmp_path):
     prompt, review = _guidance(tmp_path)
+    assert "number that this unit does not print" in prompt
     assert "Never state such a number in this unit's module" in prompt
     assert "state the rows of this unit only" in prompt
     assert "a number that only a neighbour page prints as a value" in review
