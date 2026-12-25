@@ -301,6 +301,11 @@ def _start_findings(
     source = texts["source"]
     _need(resolved.body == source, where, "the release has another source text")
     payload = _yaml(texts["module"], f"{where}: module")
+    _need(
+        isinstance(payload, dict) and payload.get("format") == "rulespec/v1",
+        where,
+        "the module is no rulespec/v1, so the validator does not run this check",
+    )
     evidence = start_date_evidence.candidate_start_date_evidence(
         case.citation, {"source_attestation": resolved.to_attestation()}, release
     )
