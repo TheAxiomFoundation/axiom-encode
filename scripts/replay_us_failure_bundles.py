@@ -155,9 +155,23 @@ def issue_rule(issue: str) -> str:
     return match.group(1) if match else "other"
 
 
+_DATE = r"\d{4}-\d{2}-\d{2}"
+_LATE_OUTPUT = (
+    r"(?:derived `[^`]+` has no formula version|parameter `[^`]+` has no version)"
+)
+_PERIOD_BEFORE_START = re.compile(
+    rf"Test case `.+?`: the period `.+?` begins on (?P<day>{_DATE}), "
+    rf"before the start (?P<first>{_DATE}): {_LATE_OUTPUT}(?: and {_LATE_OUTPUT})* "
+    r"at (?P=day)\. In this case, use (?:`.+?`, the first full period after the start"
+    r"|a period that begins on or after `(?P=first)`, while every asserted output is in force)\."
+)
+
+
 def recorded_issue_rule(issue: str) -> str:
     """Classify a recorded pipeline issue, including untagged CI failures."""
 
+    if _PERIOD_BEFORE_START.fullmatch(issue):
+        return "tests:execution-failed"
     match = RULE_PATTERN.search(issue)
     if match:
         return match.group(1)
