@@ -220,9 +220,9 @@ def unpinned_engine_ref_issue(engine_ref: str, policy_repo_path: Path) -> str | 
 def require_pinned_engine_ref(engine_ref: str | None, policy_repo_path: Path) -> None:
     """Refuse a named engine commit that differs from the law checkout's pin.
 
-    Naming a commit approves nothing. Where the checkout pins an engine, a
-    check that somebody relies on runs on that one. The binding itself checks
-    that the name is a full commit id.
+    Naming a commit approves nothing. Where the checkout pins an engine, the
+    verdict that a signature rests on is that engine's. The binding itself
+    checks that the name is a full commit id.
     """
 
     if engine_ref is None:

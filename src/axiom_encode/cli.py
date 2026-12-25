@@ -2372,9 +2372,9 @@ def main():
         help=(
             "Full 40-hex axiom-rules-engine commit that overrides the "
             "toolchain-declared engine pin. Naming a commit does not approve it: "
-            "where the RuleSpec checkout pins an engine "
+            "a note says when the RuleSpec checkout pins another one "
             "(workflow_toolchain.axiom_rules_engine_ref in "
-            ".axiom/workflow-toolchain.toml), any other commit is refused"
+            ".axiom/workflow-toolchain.toml)"
         ),
     )
     validate_parser.add_argument(
@@ -5352,9 +5352,9 @@ def _cmd_validate_with_resolution_cache(args):
         pipeline = pipelines.get(roots)
         if pipeline is None:
             policy_repo_root, axiom_rules_path = roots
-            require_pinned_engine_ref(
-                getattr(args, "axiom_rules_engine_ref", None), policy_repo_root
-            )
+            engine_ref = getattr(args, "axiom_rules_engine_ref", None)
+            if engine_ref is not None:
+                _note_unpinned_engine("validate", engine_ref, policy_repo_root)
             corpus_release = load_rulespec_local_corpus_release(
                 policy_repo_root,
                 args.corpus_path,
@@ -43776,16 +43776,18 @@ def _resolve_encode_producer_review_guidance(
     )
 
 
-def _note_unpinned_encode_engine(engine_ref: str, args) -> None:
-    """Say on standard error when an encode's engine is not the pinned one.
+def _note_unpinned_engine(
+    command: str, engine_ref: str, policy_repo_path: Path | None
+) -> None:
+    """Say on standard error when a command's engine is not the pinned one.
 
-    A note and never a refusal. A draft may use a newer engine than the law
-    checkout pins: it is not signed, and its pull request is tested on the
-    pinned one. A signing run names the engine of its own workflow input, which
-    may be ahead of the pin too, so ``--apply`` goes on as well.
+    A note and never a refusal. A draft may be made and validated with a newer
+    engine than the law checkout pins: it is not signed, and its pull request is
+    tested on the pinned one. A signing run names the engine of its own workflow
+    input, which may be ahead of the pin too, so ``encode --apply`` goes on as
+    well.
     """
 
-    policy_repo_path = getattr(args, "policy_repo_path", None)
     if policy_repo_path is None:
         return
     try:
@@ -43794,7 +43796,7 @@ def _note_unpinned_encode_engine(engine_ref: str, args) -> None:
         issue = f"cannot tell which engine the RuleSpec checkout pins: {exc}"
     if issue is not None:
         print(
-            f"encode: note: {issue}; this run goes on with the named engine",
+            f"{command}: note: {issue}; this run goes on with the named engine",
             file=sys.stderr,
         )
 
@@ -43805,7 +43807,9 @@ def _cmd_encode_under_current_trust(args):
     engine_ref = getattr(args, "axiom_rules_engine_ref", None)
     if engine_ref is not None:
         require_engine_ref_sha(engine_ref, description="axiom_rules_engine_ref")
-        _note_unpinned_encode_engine(engine_ref, args)
+        _note_unpinned_engine(
+            "encode", engine_ref, getattr(args, "policy_repo_path", None)
+        )
     with _authoritative_rulespec_dependency_scope(
         _rulespec_dependency_roots_from_args(args)
     ):

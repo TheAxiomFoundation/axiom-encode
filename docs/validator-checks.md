@@ -1874,26 +1874,27 @@ named commit is another one:
 
 | Command | What happens |
 | --- | --- |
-| `admission-score`, `promote-reviewed-candidate`, `validate` | refuses and names both commits |
-| `encode`, with and without `--apply` | prints a note with both commits on standard error and goes on |
+| `admission-score`, `promote-reviewed-candidate` | refuses and names both commits |
+| `validate`, `encode` with and without `--apply` | prints a note with both commits on standard error and goes on |
 | `refresh-applied-manifest`, `compile` | the two are not compared |
 
-`admission-score` refuses with status 2 and the category `unresolvable-ref`; the
-other two stop with an error. Without the file, or without the pin in it, nothing
+`admission-score` refuses with status 2 and the category `unresolvable-ref`; a
+promotion stops with an error. Without the file, or without the pin in it, nothing
 is compared. A file that cannot show whether it has a pin (a link, not TOML, a
-value that is not a full commit id) is refused like another commit, and `encode`
-says so in its note. To check a module with another engine on purpose, change the
-pin in the working tree first: the command reads the file as it is there.
+value that is not a full commit id) is refused like another commit, and `validate`
+and `encode` say so in their note. The file is read as it is in the working tree.
 
 Why the others go on:
 
-- A draft (`encode` without `--apply`) may use a newer engine than the pin. It is
-  not signed, and its pull request is tested on the pinned engine first.
+- A draft may be made (`encode` without `--apply`) and checked (`validate`) with a
+  newer engine than the pin. Neither command signs, and the pull request of a draft
+  is tested on the pinned engine.
 - `encode --apply` and `refresh-applied-manifest` get the commit from the input
   `rules_engine_ref` of the signing workflow, and nothing in that workflow
   compares the input with the pin. Signed manifests of 2026 in rulespec-us,
   rulespec-nz and rulespec-uk record another engine than the one that their
-  checkout pinned. A refusal would stop such a run.
+  checkout pinned. A refusal would stop such a run, so it has to wait until the
+  pins have moved.
 - `compile` also serves composed programs, for which a checkout can pin a second
   engine (`axiom_artifact_rules_engine_ref`).
 

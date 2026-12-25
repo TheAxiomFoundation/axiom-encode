@@ -1111,8 +1111,8 @@ def _stand_in_raising(error):
     return stand_in
 
 
-def validate_file(world, engine, ref, monkeypatch):
-    """Run ``validate`` on a module of the checkout until it would load the corpus."""
+def validate_until_the_corpus(world, engine, ref, monkeypatch, capsys):
+    """Run ``validate`` until it would load the corpus; return what it said."""
     monkeypatch.setattr(
         cli, "load_rulespec_local_corpus_release", _stand_in_raising(_Seen)
     )
@@ -1121,6 +1121,7 @@ def validate_file(world, engine, ref, monkeypatch):
         "axiom-encode",
         "validate",
         str(world.checkout / "ca/policies/test/provider.yaml"),
+        "--json",
         "--skip-reviewers",
         "--corpus-path",
         str(world.corpus),
@@ -1129,35 +1130,56 @@ def validate_file(world, engine, ref, monkeypatch):
         *named,
     ]
     monkeypatch.setattr(sys, "argv", arguments)
-    cli.main()
+    with pytest.raises(_Seen):
+        cli.main()
+    printed = capsys.readouterr()
+    # The JSON of the command stays alone on standard output.
+    assert printed.out == ""
+    return printed.err
 
 
-def test_validate_refuses_an_engine_that_the_checkout_does_not_pin(
-    world, engine, monkeypatch
+def test_validate_goes_on_with_another_engine_and_says_so(
+    world, engine, monkeypatch, capsys
 ):
+    """A draft may be checked with a newer engine than the pin; nothing is signed."""
     pin(world, pins(OTHER_COMMIT))
-    with pytest.raises(engine_binding.EngineBindingError) as refused:
-        validate_file(world, engine, engine.commit, monkeypatch)
-    assert names_both(str(refused.value), engine.commit)
-    with pytest.raises(_Seen):
-        validate_file(world, engine, None, monkeypatch)
+    said = validate_until_the_corpus(world, engine, engine.commit, monkeypatch, capsys)
+    assert said.startswith("validate: note: ") and names_both(said, engine.commit)
+    assert said.endswith("this run goes on with the named engine\n")
 
 
-@pytest.mark.parametrize("case", NO_OTHER_PIN)
-def test_validate_goes_on_with_the_pinned_engine_or_without_a_pin(
-    world, engine, monkeypatch, case
+@pytest.mark.parametrize("case", [*NO_OTHER_PIN, "no named engine"])
+def test_validate_says_nothing_with_the_pinned_engine_or_without_a_pin(
+    world, engine, monkeypatch, capsys, case
 ):
-    pin_none_or_the_named_one(world, engine, case)
-    with pytest.raises(_Seen):
-        validate_file(world, engine, engine.commit, monkeypatch)
+    ref = engine.commit
+    if case == "no named engine":
+        ref = None
+        pin(world, pins(OTHER_COMMIT))
+    else:
+        pin_none_or_the_named_one(world, engine, case)
+    assert validate_until_the_corpus(world, engine, ref, monkeypatch, capsys) == ""
 
 
-def test_validate_refuses_a_pins_file_that_is_a_link(world, engine, monkeypatch):
+def test_validate_goes_on_beside_a_pins_file_that_is_a_link(
+    world, engine, monkeypatch, capsys
+):
     elsewhere = world.root / "pins.toml"
     elsewhere.write_text(pins(engine.commit))
     (world.checkout / ".axiom/workflow-toolchain.toml").symlink_to(elsewhere)
+    said = validate_until_the_corpus(world, engine, engine.commit, monkeypatch, capsys)
+    assert "cannot tell which engine the RuleSpec checkout pins" in said
+    assert "must not be a symlink" in said
+
+
+def test_a_promotion_refuses_a_pins_file_that_is_a_link(world, engine, monkeypatch):
+    receipt(engine, engine.commit)
+    elsewhere = world.root / "pins.toml"
+    elsewhere.write_text(pins(engine.commit))
+    (world.checkout / ".axiom/workflow-toolchain.toml").symlink_to(elsewhere)
+    monkeypatch.setattr(cli, "resolve_corpus_source_unit", None)
     with pytest.raises(engine_binding.EngineBindingError, match="not be a symlink"):
-        validate_file(world, engine, engine.commit, monkeypatch)
+        promote(world, engine.root, engine.commit)
 
 
 def encode_until_the_roots(world, ref, monkeypatch, capsys, *, apply):
