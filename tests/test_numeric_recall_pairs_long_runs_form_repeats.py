@@ -140,6 +140,7 @@ def test_a_long_run_with_another_number_stays(tail):
         # It announces rules, and the numbers can be the sizes.
         "The rules below follow the household size.",
         "The rules below apply by the number of children in the home.",
+        "The rules below depend on how many work.",
     ],
 )
 def test_a_long_run_after_another_sentence_stays(opening):
@@ -225,6 +226,26 @@ def test_an_item_that_opens_with_a_quantity_in_words_is_keyed(items):
     assert {1, 2, 3} <= _demanded(source, UNIT)
 
 
+def test_a_sentence_that_opens_with_a_limit_in_words_is_an_item():
+    # Louisiana Administrative Code, title 67, section 7519, subsection E.
+    source = (
+        "E. Bathrooms 1. Individual showers shall be provided for all youth, with a "
+        "ratio of not less than one shower for each six youth in the population. "
+        "2. At least one washbasin shall be provided for each six youth. 3. Urinals "
+        "may be substituted for up to one-half of the toilets in male units. 4. A "
+        "minimum of one toilet for each six youth shall be provided in each living "
+        "unit. 5. Youth in “dry” rooms (without toilets) shall have immediate access "
+        "to toilets (no longer than a five minute delay after a youth request). "
+        "6. Bathroom fixtures shall be sturdy, securely fastened to the floor and/or "
+        "wall. 7. Showers shall be equipped to prevent slipping. 8. Bathroom "
+        "facilities shall be designed so that youth are able to shower and perform "
+        "bodily functions without staff or other youth viewing them naked."
+    )
+    assert _released(source, WHOLE) == list("12345678")
+    # The labels go, the numbers inside the items stay (one-half, five, six).
+    assert _demanded(source, UNIT) == {0.5, 5, 6}
+
+
 def test_a_day_after_a_short_month_is_no_label():
     source = "The worker does this: 1. Read it. 2. Return it on Feb. 3. Enter the sum."
     assert _released(source) == ["1", "2"]
@@ -243,6 +264,19 @@ def test_a_blank_line_inside_a_sentence_ends_nothing():
     )
     assert _released(source, WHOLE) == []
     assert {1, 2} <= _demanded(source, UNIT)
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "Verification Requirements 1. Household size\n\n2. Gross income\n\n3. Shelter "
+        "costs. The office files it.",
+        "Verification Requirements 1. The worker asks for proof. 2. The worker records "
+        "the household size\n\n3. The worker files it.",
+    ],
+)
+def test_a_noun_before_a_blank_line_ends_an_item(source):
+    assert _demanded(source, UNIT) == set()
 
 
 @pytest.mark.parametrize(

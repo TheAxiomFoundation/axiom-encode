@@ -1785,6 +1785,7 @@ _KEYS_TWO_ITEMS = re.compile(
     r"(?<![A-Za-z])(?i:how[ \t]+many|depends?|single|sole|lone|both|double|couples?|"
     r"pair)(?![A-Za-z])"
 )
+_HOW_MANY = re.compile(r"(?<![A-Za-z])(?i:how[ \t]+many)(?![A-Za-z])")
 _MONEY_OR_RATE = re.compile(r"[$¢£€%]|(?i:per[ \t]?cent|dollars?)(?![A-Za-z])")
 #: The most words of an item without a full stop, and of a heading.
 FRAGMENT_ITEM_WORDS = 6
@@ -1846,17 +1847,26 @@ _AUXILIARY = re.compile(
     r"(?<![A-Za-z])(?i:is|are|was|were|be|been|has|have|had|do|does|did|may|might|"
     r"must|shall|should|will|would|can|could|cannot)(?![A-Za-z])"
 )
-# Refusal only: an item that opens with a number word, after up to four small words
-# (`1. First violation`, `2. Two months`, `3. Upon the third violation`), is keyed by
-# the number or states a value.
-_NUMBER_OPENS_ITEM = re.compile(
-    r"[ \t]+[\"“‘'(]?(?:(?i:an?|the|for|on|upon|after|at|in|to|any|each|up|over|under|"
-    r"about|within|by|no|not|more|less|fewer|than|least|most|until|before)[ \t]+){0,4}"
+_OPENING_NUMBER = (
     r"(?:(?i:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|ten|"
     r"eleven(?:th)?|twel(?:ve|fth)|(?:thir|four|fif|six|seven|eigh|nine)teen(?:th)?|"
     r"(?:twen|thir|for|fif|six|seven|eigh|nine)t(?:y|ieth)|hundred)(?![A-Za-z])|"
     + _NUMBER_WORD
     + ")"
+)
+# Refusal only: an item that opens with a number word, after up to three small words
+# (`1. First violation`, `2. Two months`, `3. Upon the third violation`), is keyed by
+# the number or states a value.
+_NUMBER_OPENS_ITEM = re.compile(
+    r"[ \t]+[\"“‘'(]?(?:(?i:an?|the|for|on|upon|after|at|in|to|any|each)[ \t]+){0,3}"
+    + _OPENING_NUMBER
+)
+# Refusal only: so is a short item that opens with a limit in words (`1. Up to thirty
+# days.`). A longer one is a sentence (`2. At least two members sign the form.`).
+_LIMIT_OPENS_ITEM = re.compile(
+    r"[ \t]+[\"“‘'(]?(?:(?i:an?|the|for|on|upon|after|at|in|to|any|each|up|over|under|"
+    r"about|within|by|no|not|more|less|fewer|than|least|most|until|before)[ \t]+){0,4}"
+    + _OPENING_NUMBER
 )
 _PLAIN_WORD = re.compile(r"[^\W\d_]+(?:['’/\-][^\W\d_]+)*")
 _HEADING_SMALL_WORDS = frozenset(
@@ -1865,6 +1875,12 @@ _HEADING_SMALL_WORDS = frozenset(
 _SENTENCE_END = re.compile(r"[.!?][)\]\"”’]?(?=[ \t]|\Z)")
 
 
+# Refusal only: a word that ends no item, so a number continues it after a blank line. A
+# noun that takes a number can end one (`2. Record the household size`).
+_ENDS_NO_ITEM = re.compile(
+    r"(?<![A-Za-z])(?i:an?|and|are|as|at|be|between|by|during|every|for|from|in|is|of|"
+    r"on|or|per|than|the|to|until|was|were|with|within) \Z"
+)
 # The end of the text before a label that opens a line: a blank line, or the end of a
 # sentence or an item separator on the line before.
 _ENDS_BEFORE_LINE = re.compile(
@@ -1996,7 +2012,7 @@ def _line_break_splits_a_sentence(before: str) -> bool:
             _word_takes_a_number(joined["before"])
             or _NUMBER_CONTINUES_ITEM.search(flat) is not None
         )
-    return _word_takes_a_number(re.search(r"[^\W\d_]* \Z", flat)[0].strip())
+    return _ENDS_NO_ITEM.search(flat) is not None
 
 
 @dataclass(frozen=True)
@@ -2012,6 +2028,16 @@ class _RunToken:
     counted: bool
     #: The item starts with a number word.
     numbered: bool
+
+
+def _quantity_opens_item(after: str) -> bool:
+    """Refusal only: `after`, the text after a label, opens with a quantity in words."""
+
+    first_sentence = re.split(r"[.!?;]", after, maxsplit=1)[0]
+    return _NUMBER_OPENS_ITEM.match(after) is not None or (
+        _LIMIT_OPENS_ITEM.match(after) is not None
+        and len(first_sentence.split()) <= FRAGMENT_ITEM_WORDS
+    )
 
 
 def _run_tokens(text: str) -> list[_RunToken]:
@@ -2048,7 +2074,7 @@ def _run_tokens(text: str) -> list[_RunToken]:
                     )
                 ),
                 _MORE_VALUE_AFTER.match(after) is not None,
-                _NUMBER_OPENS_ITEM.match(after) is not None,
+                _quantity_opens_item(after),
             )
         )
     return tokens
@@ -2124,6 +2150,7 @@ def _announced_by_a_sentence(token: _RunToken) -> bool:
         _sentence_opens_run(token)
         and _ANNOUNCES_RULES.search(sentence) is not None
         and not _names_a_quantity_or_key(sentence)
+        and _HOW_MANY.search(sentence) is None
     )
 
 
