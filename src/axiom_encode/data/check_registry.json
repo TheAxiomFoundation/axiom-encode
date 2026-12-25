@@ -2152,6 +2152,18 @@
       "why": "A floor or a cap changes results at the boundary. When the text does not state it, the bound is invented: a zero floor hides a negative result that the text leaves to another rule, and a clamped table index answers for a household size the table does not cover."
     },
     {
+      "category": "proof:requirement",
+      "cause": "encoder_output",
+      "fix": "Write `required: true` under `module.proof_validation`, once.",
+      "gate": "ci",
+      "id": "proof:requirement/malformed",
+      "requires": "`module.proof_validation`, when written, is a mapping that is empty or holds only the key `required`, once, with a YAML true or false.",
+      "severity": "important",
+      "site": "axiom_encode/harness/proof_validator.py:_proof_requirement_issues",
+      "title": "Proof requirement is not a real true or false",
+      "why": "Only a real true makes a module ask for a proof on each policy rule. Another value, a mistyped key or a repeated key can turn that off without an error."
+    },
+    {
       "category": "proof:source-evidence",
       "cause": "encoder_output",
       "fix": "Add a `source` proof atom at `versions[i].formula` whose `corpus_citation_path` is the module's unit and whose `excerpt` copies, verbatim and contiguous, the sentence that states this rule. For a rule that only renames an imported term, quote the sentence that states the equivalence. If no sentence of the unit states the rule, remove the rule.",
@@ -2234,6 +2246,30 @@
       "site": "axiom_encode/encode_apply_checks.py:review_finding_noop",
       "title": "Replacement leaves the mandatory review finding unaddressed",
       "why": "An unchanged replacement leaves the reviewed problem in the repository."
+    },
+    {
+      "category": "reviewed-unit-rows:change",
+      "cause": "infra",
+      "fix": "Restore the row. To correct a wrong decision set `withdrawn` to the reason in every row of that branch text; for a new text or corpus version add a new row.",
+      "gate": "guard-generated",
+      "id": "reviewed-unit-rows:change",
+      "requires": "A change to `unit-classification/` keeps every reviewed row of the base: it adds rows, or it withdraws the rows of a text. Each file can be read, and a unit has its rows in one file.",
+      "severity": "important",
+      "site": "axiom_encode/reviewed_unit_rows.py:classification_change_issues",
+      "title": "Reviewed unit row deleted, edited or malformed",
+      "why": "A signed module does not name the rows that it was validated against. A deleted or edited row would hide that its deferral lost its proof."
+    },
+    {
+      "category": "reviewed-unit-rows:module",
+      "cause": "encoder_output",
+      "fix": "Land the change of the classification rows first, then the module. For a withdrawn row encode the branch, or defer it for an exact missing dependency, and sign the module again.",
+      "gate": "guard-generated",
+      "id": "reviewed-unit-rows:module",
+      "requires": "A changed module comes after the reviewed rows of its unit. After a withdrawal in the unit, each of its deferrals holds without that row.",
+      "severity": "important",
+      "site": "axiom_encode/reviewed_unit_rows.py:module_row_issues",
+      "title": "Changed module relies on an unlanded or withdrawn reviewed row",
+      "why": "The row is the only proof that a deferred branch states no rule. A change that brings the module and its proof together, or a module that was signed before the withdrawal, has no reviewed proof."
     },
     {
       "category": "rulespec:engine-unread-key",
