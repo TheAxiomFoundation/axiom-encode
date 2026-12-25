@@ -835,19 +835,17 @@ Two families of checks have a runner:
   release. Such a case names one start, and only a finding on that start counts.
   The case is judged as a new candidate without amendment context.
 
-**First cases: 38 starts of landed statute and regulation modules**, each read by
-two blind readers who agree. Of 19 right starts, main accepts 18, which are the
-cases, and refuses 1, which is left out (below). Of the 20 wrong starts it refuses 1
-and accepts 19: those are `known_open` under issue #2941. The sample was drawn
-mostly from starts that a proposed rule (#3023) refuses, so these counts are no rate
-of wrong starts. That rule is parked: it refuses 13 of the 19, and also 12 of the 18
-right starts.
+**First cases: 39 starts of landed statute and regulation modules**, each read by
+two blind readers who agree. Of the 19 right starts, main accepts 18 and refuses 1,
+because the text prints only its tax year (`known_open`, issue #3082). Of the 20
+wrong starts it refuses 1 and accepts 19 (`known_open`, issue #2941). The sample was
+drawn mostly from starts that a proposed rule (#3023) refuses, so these counts are
+no rate of wrong starts. That rule is parked: it refuses 13 of the 19, and also 12
+of the 18 right starts.
 
-Left out: 3 Idaho starts on which later readers disagree, and 1 right start that
-main refuses because the text prints only its year. It can enter as `known_open`
-when an issue names that refusal. The 67 manual starts on which
-both readers say "the page does not show when the rule began" are not cases: 66
-of them stand on an edition day, and that does not show that the start is wrong.
+Left out: 3 Idaho starts on which later readers disagree. The 67 manual starts on
+which both readers say "the page does not show when the rule began" are not cases:
+66 of them stand on an edition day, and that does not show that the start is wrong.
 
 Later cases: the count-input check (7 known-good and 2 known-bad modules), and
 the paired-case kit's modules. A case whose kit has not run enters Git only after
