@@ -64,8 +64,9 @@ Rules (``STRUCTURAL_LABEL_RULES``):
     schedule with an unlisted key as its heading (``Priority 1. ...``) reads
     as a list. A run with an item longer than ``INLINE_RUN_WINDOW``, up to
     ``LONG_RUN_WINDOW``, needs more: every later label follows the end of a
-    sentence or an item separator, and no other ``N.`` token stands in that
-    longer reach.
+    sentence or an item separator, no other ``N.`` token stands in that longer
+    reach, and a sentence before label 1 announces rules (``The rules below
+    apply.``; ``Rules.`` alone doesn't).
 ``list-ordinal/headed-pair``
     A flattened list of two items. Two numbers in series prove nothing, so the
     words must (``Special Certification Provisions 1. Special Issuance The
@@ -2062,6 +2063,19 @@ def _sentence_opens_run(token: _RunToken) -> bool:
     )
 
 
+def _last_sentence(line: str) -> str:
+    return re.split(r"[.!?][)\]\"”’]?[ \t]+", _plain_text(line).rstrip())[-1]
+
+
+def _announced_by_a_sentence(token: _RunToken) -> bool:
+    """That sentence also announces rules (`The rules below apply.`)."""
+
+    return (
+        _sentence_opens_run(token)
+        and _ANNOUNCES_RULES.search(_last_sentence(token.line)) is not None
+    )
+
+
 def _long_run_is_proven(run: Sequence[_RunToken]) -> bool:
     """A run with a longer item: every later label is one by its own position."""
 
@@ -2077,7 +2091,7 @@ def _long_run_is_proven(run: Sequence[_RunToken]) -> bool:
         and (
             _lead_opens_run(first.line)
             or _heading_opens_run(first.line)
-            or _sentence_opens_run(first)
+            or _announced_by_a_sentence(first)
         )
     )
 
@@ -2122,13 +2136,13 @@ def _headed_pair_is_proven(text: str, run: Sequence[_RunToken]) -> bool:
     ):
         return False
     first, second = run
-    before = re.split(r"[.!?][)\]\"”’]?[ \t]+", _plain_text(first.line).rstrip())[-1]
+    before = _last_sentence(first.line)
     if not (
         (
             _heading_opens_run(first.line)
             and re.search(rf"[ \t]{_BODY_OF_RULES}\Z", before) is not None
         )
-        or (_sentence_opens_run(first) and _ANNOUNCES_RULES.search(before) is not None)
+        or _announced_by_a_sentence(first)
     ) or _KEYS_TWO_ITEMS.search(before):
         return False
     items = (
