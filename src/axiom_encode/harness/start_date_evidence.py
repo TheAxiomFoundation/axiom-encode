@@ -2183,22 +2183,22 @@ def _version_start_field(version: Mapping[str, Any]) -> str:
     return "/".join(fields) or "effective_from"
 
 
-def _version_start(version: Mapping[str, Any]) -> date | str | None:
-    """The start of one version: a date, an unreadable text, or ``None``.
+def version_bound(version: Mapping[str, Any], bound: str) -> date | str | None:
+    """The ``from`` or ``to`` date of one version, as the engine reads it.
 
-    ``from`` is a serde alias of ``effective_from`` at the CI engine pin;
-    supplying both is a duplicate field, not a precedence rule. ``None``
-    means that the version states no start: the compiler refuses a missing
-    start rather than supplying a default. The engine also compiles
-    a start without zero padding (``2025-10-1``), and YAML reads an unquoted
-    timestamp as a ``datetime``; both are read as their calendar day. Any
-    other non-null value is returned as text: the caller cannot show that it
-    is a supported date.
+    Returns a date, an unreadable text, or ``None`` when the version states
+    none. ``from`` and ``to`` are serde aliases of ``effective_from`` and
+    ``effective_to`` at the CI engine pin; supplying both names is a duplicate
+    field, not a precedence rule. The engine also compiles a date without zero
+    padding (``2025-10-1``), and YAML reads an unquoted timestamp as a
+    ``datetime``; both are read as their calendar day. Any other non-null value
+    is returned as text: the caller cannot show that it is a date.
     """
 
-    if "effective_from" in version and "from" in version:
-        return "duplicate effective_from/from fields"
-    raw = version.get("effective_from", version.get("from"))
+    name = f"effective_{bound}"
+    if name in version and bound in version:
+        return f"duplicate {name}/{bound} fields"
+    raw = version.get(name, version.get(bound))
     if raw is None:
         return None
     if isinstance(raw, datetime):
@@ -2213,6 +2213,12 @@ def _version_start(version: Mapping[str, Any]) -> date | str | None:
             except ValueError:
                 pass
     return repr(raw) if not isinstance(raw, str) else raw
+
+
+def _version_start(version: Mapping[str, Any]) -> date | str | None:
+    """The start of one version. ``None``: the compiler refuses a missing start."""
+
+    return version_bound(version, "from")
 
 
 @dataclass(frozen=True)

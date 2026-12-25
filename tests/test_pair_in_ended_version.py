@@ -126,7 +126,7 @@ def test_a_new_limit_keeps_the_pair_at_the_old_limit(second, refused):
     assert bool(pair_finding(LIMIT, rules, cases)) is refused
 
 
-INCOME = "A household is eligible unless its gross income exceeds the income limit."
+INCOME = "Every household is eligible unless its gross income exceeds the income limit."
 OVER = "gross_income_exceeds_limit"
 YEARS = [("2026-01-01", "1300", INCOME), ("2027-01-01", "1500", INCOME)]
 
