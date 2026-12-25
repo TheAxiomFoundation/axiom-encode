@@ -1388,31 +1388,13 @@ levy for every company with more than 100 kites"). Any other heading with a
 condition word ("When not fringe benefit"), and a heading above a later
 subsection, still count as conditions.
 
-## "Falls" and a lifted bar in New Zealand conditions
-
-`complete-source-unit:tests/exception-pair-missing` asks for a pair of cases for each
-condition. It reads two phrases of New Zealand law in their own sense. Every other
-country is read as before.
-
-- **"The levy is the rate for the tax year in which the relationship period falls."** The
-  check took "falls" for the German word for "if" and asked for a pair, though the
-  sentence only says which year's rate it takes. Now it asks for none there. The sentence
-  must say that something is, means or equals the rate, amount, income, value, average or
-  total of a time, and hold no word that can limit it. Any other "falls" keeps its demand,
-  since it can be the condition: "income falls below $160", "not entitled to a grant for
-  the week in which the holiday period falls".
-- **"The formula should not be used to calculate an amount, except for X."** The exception
-  lets the formula be used for X, so it enables. The same holds for "must", "may" and
-  "shall not be used", and for "unless". This reading counts only for a yes-or-no output
-  whose name says that the barred thing is used, such as `formula_may_be_used`, and only
-  for a fact in plain words, such as `determining_amount_for_single_day`. An output such
-  as `formula_must_not_be_used` can stand for the bar, and a fact such as
-  `pilot_is_non_resident` for the opposite, so any other pair is judged as before. The
-  clause must be one plain sentence: a bar on a day or in a place, or an exception of two
-  parts, is read as before too.
-
-An amount passes in both directions, as it does for every other exception. One right output
-answers the clause, so a second output that ignores the exception isn't refused by it.
+**A pair beside an imported value.** A rule such as `imported and not exception` has
+no value that the check can compute. For `complete-source-unit:tests/exception-pair-missing`
+its pair counts (`harness/pair_imported_value.py`) when the other module provably
+doesn't read the input that differs, so the import is the same in both cases, and only
+one yes or no for the import gives both asserted results. This covers formulas of
+`and`, `or` and `not` with a `Judgment` result. An import that may differ, or that
+either value would fit, stays refused.
 
 ## The heading of a tax form
 
@@ -1463,6 +1445,32 @@ Limits:
   still reads the marking's "when" as a condition if an output quotes this clause of
   form T2036 as proof of its formula. Its finding also withholds the evidence for the
   form's worksheet, which can bring back blocking findings.
+
+## "Falls" and a lifted bar in New Zealand conditions
+
+`complete-source-unit:tests/exception-pair-missing` asks for a pair of cases for each
+condition. It reads two phrases of New Zealand law in their own sense. Every other
+country is read as before.
+
+- **"The levy is the rate for the tax year in which the relationship period falls."** The
+  check took "falls" for the German word for "if" and asked for a pair, though the
+  sentence only says which year's rate it takes. Now it asks for none there. The sentence
+  must say that something is, means or equals the rate, amount, income, value, average or
+  total of a time, and hold no word that can limit it. Any other "falls" keeps its demand,
+  since it can be the condition: "income falls below $160", "not entitled to a grant for
+  the week in which the holiday period falls".
+- **"The formula should not be used to calculate an amount, except for X."** The exception
+  lets the formula be used for X, so it enables. The same holds for "must", "may" and
+  "shall not be used", and for "unless". This reading counts only for a yes-or-no output
+  whose name says that the barred thing is used, such as `formula_may_be_used`, and only
+  for a fact in plain words, such as `determining_amount_for_single_day`. An output such
+  as `formula_must_not_be_used` can stand for the bar, and a fact such as
+  `pilot_is_non_resident` for the opposite, so any other pair is judged as before. The
+  clause must be one plain sentence: a bar on a day or in a place, or an exception of two
+  parts, is read as before too.
+
+An amount passes in both directions, as it does for every other exception. One right output
+answers the clause, so a second output that ignores the exception isn't refused by it.
 
 ## Keys the rules engine does not read
 
