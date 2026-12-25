@@ -11891,10 +11891,20 @@ def _evaluate_artifact_in_scope(
     review_evidence = generalist_review_result.details.get("review_evidence")
     if isinstance(review_evidence, dict):
         setattr(metrics, GENERALIST_REVIEW_EVIDENCE_ATTR, dict(review_evidence))
+    if reviewer_runs:
+        setattr(metrics, GENERALIST_REVIEW_RESULT_ATTR, generalist_review_result)
+        setattr(metrics, GENERALIST_REVIEW_ADVISORY_ATTR, len(ci_advisory_records))
     return metrics
 
 
 GENERALIST_REVIEW_EVIDENCE_ATTR = "_axiom_generalist_review_evidence"
+# In-process only, like the evidence: the result of the reviewer that ran, how
+# many advisory validator findings its context was made from, and how many
+# reviews this try made (a repair can make the try review again).
+# ``encode --write-candidate-review-record`` reads them; nothing else does.
+GENERALIST_REVIEW_RESULT_ATTR = "_axiom_generalist_review_result"
+GENERALIST_REVIEW_ADVISORY_ATTR = "_axiom_generalist_review_advisory_findings"
+GENERALIST_REVIEW_COUNT_ATTR = "_axiom_generalist_review_count"
 
 
 def generalist_review_source(
@@ -12124,6 +12134,7 @@ def _evaluate_generated_artifact_with_repairs(
     bind_source: Callable[[], Exception | None] | None = None,
 ) -> EvalArtifactMetrics | None:
     evaluated_states: set[tuple[bytes | None, bytes | None]] = set()
+    reviews = 0
     for _repair_round in range(_GENERATED_EVAL_REPAIR_LIMIT + 1):
         test_file = _rulespec_test_path(rulespec_file)
         # Bind before every evaluation, so the bytes that validation and the
@@ -12162,6 +12173,10 @@ def _evaluate_generated_artifact_with_repairs(
         )
         if metrics is None:
             return None
+        if hasattr(metrics, GENERALIST_REVIEW_RESULT_ATTR):
+            reviews += 1
+        # Also on a round without a review: an earlier round may have had one.
+        setattr(metrics, GENERALIST_REVIEW_COUNT_ATTR, reviews)
         if source_binding_refusal is not None:
             metrics.ci_pass = False
             metrics.ci_issues.append(_source_binding_issue(source_binding_refusal))
