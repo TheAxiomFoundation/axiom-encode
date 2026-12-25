@@ -19,10 +19,10 @@ Rules (US units; registered in ``numeric_recall_structural_labels``):
     ``§§ <part>.<n>, <part>.<n> and <part>.<n>``: the sections of one part.
 ``citation/state-rule-number``
     The rule numbers of a state code in their full shape: Oregon ``461-110-0530``
-    (also with a space or a line break at a hyphen), Washington ``388-02 WAC`` and ``WAC 388-02-0005``,
-    Michigan ``Mich Admin Code, R 400.3151 - 400.3180`` and the Florida Statutes
-    ``Sections 414.095(16) and 414.39(10), Florida Statutes``. Each is read only
-    in units of its State.
+    (also with a space or a line break at a hyphen), Washington ``388-02 WAC``
+    and ``WAC 388-02-0005``, Michigan ``Mich Admin Code, R 400.3151 - 400.3180``
+    and the Florida Statutes ``Sections 414.095(16) and 414.39(10), Florida
+    Statutes``. Each is read only in units of its State.
 ``reference/example-label``
     ``Example <n>:``: the label only, never a number of the example. In capitals
     also ``EXAMPLE <n> <CAPITALS>:``.
