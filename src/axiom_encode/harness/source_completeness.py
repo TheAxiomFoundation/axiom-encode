@@ -33696,6 +33696,9 @@ def _companion_test_issues(
         local_module=local_module,
     )
     # A share in words names no operation above, so every formula would do.
+    imported_names = set().union(
+        *map(_rule_external_import_output_names, principal_rules.values())
+    )
     shares_without_a_rule = {
         branch
         for branch in generic_formula_branches
@@ -33704,9 +33707,7 @@ def _companion_test_issues(
             branch.computation_text,
             principal_formula_clause_rules[branch],
             rules=principal_rules,
-            imported=set().union(
-                *map(_rule_external_import_output_names, principal_rules.values())
-            ),
+            imported=imported_names,
         )
     }
     missing_formula_branches += tuple(

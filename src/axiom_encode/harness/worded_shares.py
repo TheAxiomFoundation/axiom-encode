@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import ast
 import re
-from collections.abc import Collection, Mapping
+from collections.abc import Callable, Collection, Mapping
 from typing import Any
 
 # "The same proportion of A as B bears to C". "Bears interest" and "the tax that the
@@ -64,10 +64,12 @@ def _stated_shares(clause: str) -> tuple[bool, bool]:
 
     if s._formula_operation_kinds(clause):
         return False, False
-    return plain(_PROPORTION), (
-        plain(s._EXPLICIT_NUMERIC_PERCENTAGE_OF)
-        or plain(s._ENGLISH_WORDED_PERCENTAGE_OF)
+    percentages = (
+        s._EXPLICIT_NUMERIC_PERCENTAGE_OF,
+        s._ENGLISH_WORDED_PERCENTAGE_OF,
+        s._ENGLISH_FRACTIONAL_PERCENTAGE_OF,
     )
+    return plain(_PROPORTION), any(map(plain, percentages))
 
 
 def _adds_only(formula: str, imported: Collection[str]) -> bool:
@@ -107,8 +109,8 @@ def lacks_the_share(
 ) -> bool:
     """Whether a clause plainly states a share that none of its rules can work out.
 
-    ``names`` are the rules that quote the clause. With them count the rules that they
-    read and, for a rule that gives no amount of money, the rules that read it. An
+    ``names`` are the rules that quote the clause. A rule of them that gives no money is
+    for the rules that read it, so these count too, and so does all that they read. An
     import may be a share of an amount, but not for a percentage: a rule that uses the
     printed rate itself has to multiply by it.
     """
@@ -136,15 +138,17 @@ def lacks_the_share(
     def readers(name: str) -> set[str]:
         return {other for other in rules if name in reads[other]}
 
-    waiting, seen = [*names], set()
-    while waiting:
-        name = waiting.pop()
-        if name in seen:
-            continue
-        seen.add(name)
-        waiting += reads[name] & rules.keys()
-        if dtype(name) != "money":
-            waiting += readers(name)
+    def reached(start: Collection[str], step: Callable[[str], set[str]]) -> set[str]:
+        waiting, seen = [*start], set()
+        while waiting:
+            name = waiting.pop()
+            if name not in seen:
+                seen.add(name)
+                waiting += step(name)
+        return seen
+
+    users = reached(names, lambda n: readers(n) if dtype(n) != "money" else set())
+    seen = reached(users, lambda n: reads[n] & rules.keys())
     # The amount that a rate is for can be in another module.
     if any(dtype(name) in _RATES and not readers(name) for name in names):
         return False
