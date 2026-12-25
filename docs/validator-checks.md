@@ -1827,23 +1827,25 @@ using the formula in section ME 3". `complete-source-unit:tests/formula-branch-u
 took the list for a computation of section ME 1 and asked for a case of it. The arithmetic
 is in section ME 3, and so is its proof
 ([`harness/cited_section_items.py`](../src/axiom_encode/harness/cited_section_items.py)).
-Now such a list is met when
+What the module does with the import of that amount decides now:
 
-- the module imports the amount from the module of that section. It has to be an amount
-  that the section's module gives, not a step on the way to it;
-- in some asserted case of every amount that the module itself gives, the import is a part
-  of the formula, also through a rule that the formula reads. A condition isn't enough,
-  and neither is the import times zero.
+- **Met:** every amount that the module gives is the printed formula in all its cases, or
+  zero, and one case shows it. Steps and conditions are written out first. The import
+  stands where the item's name is printed, a printed number may be a named one, and each
+  other name ends with its printed words: `kite_credit_weekly_periods` for "weekly periods".
+  `max(0, ...)` around the whole formula is allowed.
+- **As before:** an amount uses the import in another way, such as in a formula with a
+  limit. The case of a second rule can then still show the list.
+- **Refused:** no amount that a case reaches uses the import. An input is not enough, and
+  neither is a step of the other section's amount. The finding names the module to import
+  from, or to encode first.
 
-An input is not enough. Without a module of the other section the finding stays, and it
-names the module to encode first.
-
-The list says that something "is", "are" or "means" what is "calculated" or "computed"
-"using the formula in" or "under" a whole section of the same Act. A list that says more
-is read as before: arithmetic, a rate, a condition or a limit of its own, a subsection
-("section ME 3(2)"), another Act, a choice of sections or the section itself. The check
-doesn't compare the item's words with the import's name, so where the other module gives
-two amounts, either one counts. Other countries are read as before.
+The list has to say that something "is", "are" or "means" what is "calculated" or
+"computed" "using the formula in" or "under" a whole section of the same Act, and the
+printed formula has to be readable: one line of names that the list defines, numbers and
+signs. Any other text is read as before, such as a list with arithmetic, a condition or a
+limit of its own, or "section ME 3(2)". So is every other country. Where the module of the
+other section gives two amounts, the check can't tell which of them the item is.
 
 ## The engine's record of a test case
 
