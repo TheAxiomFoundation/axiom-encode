@@ -1,0 +1,216 @@
+"""A printed percentage that a formula uses as an amount of money (#2861).
+
+The sentences and the modules are made up, and the amounts are worked out by hand.
+"""
+
+import pytest
+import yaml
+
+from axiom_encode.harness import source_completeness as sc
+from axiom_encode.harness import validator_pipeline as vp
+from axiom_encode.harness.rate_as_amount import _terms, rate_as_amount_issues
+
+ROW = "us/statute/99/9999"
+MODULE = "us:statutes/99/9999"
+# Five percent of an income of 1,000 is 50.
+TEXT = "The credit of a member is 5 percent of the income of the member."
+TYPES = {"income": "Money", "wages": "Money", "is_member": "Judgment", "steps": "Count"}
+RATES = {"credit_rate": 0.05, "other_rate": 0.02, "zero_rate": 0}
+RATES |= {"third_rate": 0.33333333333}
+
+
+def _module(rules, quote=TEXT):
+    """A module with the rules "name: formula", whose type follows from the name."""
+
+    def rule(name, formula, kind="derived"):
+        about = {"entity": "TaxUnit", "period": "Year"} if kind == "derived" else {}
+        dtype = "Rate" if name.endswith("rate") else "Money"
+        source = {"corpus_citation_path": ROW, "excerpt": quote}
+        atom = {"path": "versions[0].formula", "kind": "formula", "source": source}
+        return {
+            **{"name": name, "kind": kind, **about, "source": ROW},
+            "dtype": "Judgment" if name.startswith("is_") else dtype,
+            "metadata": {"proof": {"atoms": [atom]}},
+            "versions": [{"effective_from": "2020-01-01", "formula": formula}],
+        }
+
+    pairs = [text.split(": ", 1) for text in rules.split("; ")]
+    return {
+        "format": "rulespec/v1",
+        "inputs": [{"name": name, "dtype": dtype} for name, dtype in TYPES.items()],
+        "rules": [
+            *(rule(n, str(v), "parameter") for n, v in RATES.items() if n in rules),
+            *(rule(name, formula) for name, formula in pairs),
+        ],
+    }
+
+
+def _asked(rules, text=TEXT, **types):
+    module = _module(rules)
+    for entry in (*module["inputs"], *module["rules"]):
+        entry["dtype"] = types.get(entry["name"], entry["dtype"])
+    return rate_as_amount_issues(
+        module,
+        text,
+        corpus_citation_path=ROW,
+        numbers=vp.extract_typed_numeric_occurrences_from_text,
+    )
+
+
+@pytest.mark.parametrize(
+    ("formula", "result", "refused"),
+    [
+        ("income * credit_rate", 50, False),
+        ("income + credit_rate", 1000.05, True),
+        ("income - credit_rate", 999.95, True),
+        ("max(income, credit_rate)", 1000, True),
+        ("credit_rate", 0.05, True),
+    ],
+)
+def test_the_whole_check_refuses_a_percentage_as_an_amount(formula, result, refused):
+    given = {"income": 1000, "wages": 0, "is_member": "holds", "steps": 0}
+    case = {
+        "period": "2025",
+        "input": {f"{MODULE}#input.{name}": value for name, value in given.items()},
+        "output": {f"{MODULE}#paid": result},
+    }
+    issues = sc.analyze_complete_source_unit(
+        yaml.safe_dump(_module(f"paid: {formula}")),
+        TEXT,
+        corpus_citation_path=ROW,
+        test_cases=[case],
+        extract_numeric_occurrences=vp.extract_typed_numeric_inventory_occurrences_from_text,
+        extract_numeric_grounding_occurrences=vp.extract_typed_numeric_occurrences_from_text,
+        extract_named_scalars=vp.extract_named_scalar_occurrences,
+        numeric_value_is_grounded=vp.numeric_value_is_grounded,
+    ).issues
+    # Without this check no finding is left, whatever the formula.
+    checks = [issue.check for issue in issues]
+    assert checks == ["complete-source-unit:formula/rate-as-amount"] * refused
+
+
+@pytest.mark.parametrize(
+    ("verdict", "rules"),
+    [
+        line.split(None, 1)
+        for line in """
+        right  paid: income * credit_rate + wages * other_rate
+        right  paid: income / credit_rate
+        right  paid: income * (1 - credit_rate)
+        right  paid: if income > wages: income * credit_rate else: 0
+        right  paid: wages + income * (if is_member: credit_rate else: other_rate)
+        right  paid: income  # + credit_rate
+        right  is_poor: wages <= income * credit_rate
+        right  is_poor: wages / income <= credit_rate
+        right  is_poor: wages > 0 and credit_rate > 0
+        right  is_poor: (wages > 0) == (credit_rate > 0)
+        right  low_rate: max(0, credit_rate - other_rate * steps); paid: income * low_rate
+        wrong  paid: income + credit_rate + wages * other_rate
+        wrong  paid: credit_rate + wages * other_rate
+        wrong  paid: (income + credit_rate) * 2
+        wrong  paid: wages * max(0, income - credit_rate)
+        wrong  paid: ceil(credit_rate)
+        wrong  paid: floor(credit_rate)
+        wrong  paid: round(credit_rate)
+        wrong  paid: -credit_rate
+        wrong  paid: undeclared + credit_rate
+        wrong  paid: min(wages, income + credit_rate)
+        wrong  paid: if is_member: credit_rate else: 0
+        wrong  paid: wages + (if is_member: credit_rate else: 0)
+        wrong  paid: (if is_member: credit_rate else: 0) + (if is_member: income else: 0)
+        wrong  paid: if wages > income + credit_rate: wages else: 0
+        wrong  is_poor: wages <= income + credit_rate
+        wrong  is_poor: not (is_member and wages <= credit_rate)
+        # The rate that applies is a rate too.
+        right  now_rate: if is_member: credit_rate else: other_rate; paid: income * now_rate
+        wrong  now_rate: if is_member: credit_rate else: other_rate; paid: income + now_rate
+        wrong  now_rate: credit_rate; low_rate: min(now_rate, 1); paid: income + low_rate
+        # But this one is a sum of money, whatever its type says.
+        right  hourly_rate: wages * credit_rate; is_poor: income < hourly_rate
+        # The other rate isn't printed, and nobody says what `undeclared` is.
+        right  paid: income + other_rate
+        right  low_rate: if credit_rate > 0: other_rate else: 1; paid: income + low_rate
+        right  is_poor: undeclared <= credit_rate
+        """.splitlines()
+        if line.strip() and line.strip()[0] != "#"
+    ],
+)
+def test_where_a_percentage_can_stand(verdict, rules):
+    assert len(_asked(rules)) == (verdict == "wrong")
+
+
+def test_the_finding_names_the_rate_and_the_amount():
+    (issue,) = _asked("paid: income\n+ credit_rate")
+    assert (
+        "`paid` uses the rate `credit_rate` as an amount of money, together with"
+        in issue
+    )
+    assert "with `income`: `income + credit_rate`. It holds a percentage" in issue
+    assert (issue.subject.rule, issue.subject.citation) == ("paid", ROW)
+    (issue,) = _asked("paid: credit_rate")
+    assert "as an amount of money: `credit_rate`." in issue
+
+
+@pytest.mark.parametrize(
+    "words", ["5%", "five per cent", "5 percent", "five percent (5%)"]
+)
+def test_the_percentage_may_be_written_in_any_way(words):
+    text = f"The credit is {words} of the income."
+    assert _asked("paid: income + credit_rate", text)
+    third = text.replace(words, "33 1/3 percent")
+    assert _asked("paid: income + third_rate", third)
+
+
+def test_a_number_that_is_also_an_amount_says_nothing():
+    also = f"{TEXT} The fee is computed at a rate of $0.05."
+    assert not _asked("paid: income + credit_rate", also)
+    # Zero percent of any amount is zero.
+    assert not _asked("paid: zero_rate", "The credit is 0 percent of the income.")
+
+
+def test_only_a_rate_and_money_are_asked_about():
+    # `floor(income + 0.5)` rounds, also where the source prints "50 percent".
+    assert not _asked("paid: income + credit_rate", credit_rate="Decimal")
+    assert not _asked("is_poor: income < credit_rate", income="Decimal")
+    assert not _asked("paid: credit_rate", paid="Decimal")
+    either = "paid: if is_member: credit_rate else: income"
+    assert _asked(either) and not _asked(either, paid="Decimal")
+
+
+def test_every_version_counts():
+    module = _module("paid: income * credit_rate")
+    module["rules"][-1]["versions"].append({"formula": "income + credit_rate"})
+    assert (
+        len(
+            rate_as_amount_issues(
+                module,
+                TEXT,
+                corpus_citation_path=ROW,
+                numbers=vp.extract_typed_numeric_occurrences_from_text,
+            )
+        )
+        == 1
+    )
+
+
+def test_a_sum_in_an_inner_branch_is_read():
+    inner = "if a:\n  if b:\n    income + credit_rate\n  else:\n    0\nelse:\n  wages"
+    assert _terms(inner) == (
+        {"income", "credit_rate", "wages"},
+        ({"income", "credit_rate"},),
+    )
+
+
+@pytest.mark.parametrize("formula", ["a +", "", "a" + " + a" * 5000, "(" * 90 + "a"])
+def test_a_formula_that_cannot_be_read_says_nothing(formula):
+    assert _terms(formula) == (frozenset(), ())
+
+
+@pytest.mark.parametrize(
+    "entries", [{}, {"inputs": None, "rules": None}, {"rules": [5, {}]}]
+)
+def test_a_module_without_rules_says_nothing(entries):
+    numbers = vp.extract_typed_numeric_occurrences_from_text
+    assert not rate_as_amount_issues(
+        entries, TEXT, corpus_citation_path=ROW, numbers=numbers
+    )

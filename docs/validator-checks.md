@@ -415,45 +415,32 @@ later version, a `match` arm or an `else` that skips the deductions. It doesn't
 ask whether another rule reads the net amount. A clause with any other wording
 keeps the usual formula checks.
 
-## A share in words
+## A percentage as an amount of money
 
-`complete-source-unit:tests/formula-branch-unwitnessed` asks a formula for the numbers and
-the operations that a clause names. It reads "5% of", but no operation in "5 percent of",
-"five per cent of" or "the same proportion … as A bears to B". So `income + credit_rate`
-met "5 percent of the income", and a plain amount or a yes or no met a proportion. After
-the usual check, two more things are refused, because they can't be the share
-([`harness/worded_shares.py`](../src/axiom_encode/harness/worded_shares.py)):
+`complete-source-unit:formula/rate-as-amount` refuses a formula that uses a printed
+percentage as an amount of money
+([`harness/rate_as_amount.py`](../src/axiom_encode/harness/rate_as_amount.py)). "The credit
+is 5 percent of the income" means `income * credit_rate`. The check of formula branches
+asks for the number, but it reads no operation in "5 percent of". So the sentence was also
+met by `income + credit_rate`, by `max(income, credit_rate)` and by `credit_rate` alone.
 
-- **A printed percentage as an amount.** One result of a rule holds a `Rate` with that
-  value and a `Money` name in a sum, a difference or a limit. Or a `Money` rule gives out
-  the rate, and no other rule that reads the rate or that rule, directly or through other
-  rules, multiplies, divides, looks up or calls a function.
-- **A proportion in a module that works out none.** The clause says that an amount "shall be
-  treated as consisting of the same proportion of … as … bears to", as in 26 USC 652(b) and
-  661(b). No rule of the module multiplies, divides, looks up or calls a function, not even
-  in a condition.
+A percentage has no unit, so this check reads no words. It asks about each `Rate` that
+holds a percentage of the source, and about each `Rate` rule that passes one on, such as
+the rate that applies. It refuses:
 
-`min`, `max` and roundings don't count as functions here.
+- a sum, a difference, a limit or a comparison with such a rate and a `Money` value,
+  wherever it stands in a formula;
+- a `Money` rule whose result is such a rate, or is made up of one.
 
-The check runs no formula, so it doesn't matter whether a case reaches the right rule or
-an import has a value. It says nothing where it can't be sure:
+It says nothing when it can't be sure:
 
-- The source also prints the percentage's value as a plain number, such as $0.05.
-- A "that", "which", "no" or a similar word stands before the proportion in its sentence.
-  Then the sentence may deny it, or tell what a deed says.
-- For a proportion, some formula reads an import or a parameter, also in a comparison. Or
-  some rule gives a rate, which may be for an amount in another module.
+- The source also prints the value as a plain number, such as $0.05.
+- The rate is a `Decimal`. 0.5 is 50 percent, but also what `floor(amount + 0.5)` adds.
+- The rate comes from an import, or the module doesn't say that the other value is
+  `Money`.
 
-These still pass:
-
-- A wrong product or quotient, and a rate that isn't declared as `Rate` or is written as
-  `1 / 3`.
-- Any other wording of a proportion. "Is an amount which bears the same ratio to … as …
-  bears to" can also be a fact, a test or a duty, so a right module may have no product.
-- Any formula with the right numbers for a sum or a difference in words that the check
-  doesn't read, such as "reduced by" or "the excess of".
-- Every formula for a sentence that isn't read as a computation at all, such as "five
-  percent (5%) of the income".
+A wrong product still passes, such as `income / credit_rate` or 5 percent of the wrong
+amount.
 
 ## Bounded physical allowance alternatives
 

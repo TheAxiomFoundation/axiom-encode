@@ -144,6 +144,7 @@ from axiom_encode.harness.publisher_spans import (
     PublisherSpans,
     marked_outline,
 )
+from axiom_encode.harness.rate_as_amount import rate_as_amount_issues
 from axiom_encode.harness.repayment_alternative_evidence import (
     RepaymentAlternativeCoverage,
     certify_repayment_alternatives,
@@ -190,7 +191,6 @@ from .printed_product import row_count_advice
 from .same_case_execution import SameCaseEvidence, formula_witnesses
 from .signed_condition_paths import signed_granting_paths
 from .week_counts import missing_week_count_note, read_week_counts_as_printed
-from .worded_shares import why_no_share
 
 if TYPE_CHECKING:
     from axiom_encode.harness.worksheet_composition_evidence import (
@@ -10692,6 +10692,14 @@ def analyze_complete_source_unit(
             )
             if list_issues:
                 analysis = replace(analysis, issues=(*analysis.issues, *list_issues))
+            rate_issues = rate_as_amount_issues(
+                payload,
+                source_text,
+                corpus_citation_path=corpus_citation_path,
+                numbers=extract_grounding,
+            )
+            if rate_issues:
+                analysis = replace(analysis, issues=(*analysis.issues, *rate_issues))
             if history_notes is not None:
                 as_at_issues = as_at_start_issues(
                     content,
@@ -33650,7 +33658,7 @@ def _companion_test_issues(
 
     allocation_gaps = {}
     missing_formula_branches = _unwitnessed_formula_branches(
-        generic_formula_branches := tuple(
+        tuple(
             branch
             for branch in formula_branches
             if not branch.schedule
@@ -33696,27 +33704,6 @@ def _companion_test_issues(
         execution_cache=formula_execution_cache,
         local_module=local_module,
     )
-    # The checks above read no operation in a share that is stated in words.
-    shares_without_a_rule = {
-        branch: reason
-        for branch in generic_formula_branches
-        if branch not in missing_formula_branches
-        and (
-            reason := why_no_share(
-                branch,
-                source_text,
-                numbers=extract_numeric_occurrences,
-                imports_nothing=module_imports_nothing,
-                rules=principal_rules,
-                declared={
-                    **parameter_rules,
-                    **(input_declarations or {}),
-                    **principal_rules,
-                },
-            )
-        )
-    }
-    missing_formula_branches += tuple(shares_without_a_rule)
     if student_loan is not None:
         missing_formula_branches = (
             *missing_formula_branches,
@@ -33834,8 +33821,6 @@ def _companion_test_issues(
                 "the allocated amount, or a share that reads an import and another "
                 "rule's net amount."
             )
-        if branch in shares_without_a_rule:
-            source_binding_detail = shares_without_a_rule[branch]
         if (
             branch in formula_output_reported_branches
             and not principal_formula_clause_rules[branch]
@@ -33931,9 +33916,7 @@ def _companion_test_issues(
                 check=CHECK_TESTS_FORMULA_BRANCH_UNWITNESSED,
                 subject=_branch_subject(corpus_citation_path, branch),
                 expected="executed case reaching the branch computation",
-                found="formulas that can't be the share"
-                if branch in shares_without_a_rule
-                else "no executed case reaches it",
+                found="no executed case reaches it",
                 evidence=source_excerpt,
             )
         )
