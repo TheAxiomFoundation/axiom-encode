@@ -71,6 +71,13 @@ def test_two_items_with_titles_are_a_list(opening):
         f"Dependents Claimed 1. {ISSUANCE} 2. {ELIGIBILITY}",
         f"Count the parents in the home. 1. {ISSUANCE} 2. {ELIGIBILITY}",
         f"The rules below depend on how many work. 1. {ISSUANCE} 2. {ELIGIBILITY}",
+        # The quantity stands early in the sentence.
+        "The rules below apply by the number of children in the home. "
+        f"1. {ISSUANCE} 2. {ELIGIBILITY}",
+        "These rules vary with the number of people who work outside the home. "
+        f"1. {ISSUANCE} 2. {ELIGIBILITY}",
+        "The following information is needed by the size of the family in the case. "
+        f"1. {ISSUANCE} 2. {ELIGIBILITY}",
         # Plain sentences, one title, and an article are no titles.
         "Reporting Requirements 1. All applicants report. 2. The office records it.",
         f"Special Certification Provisions 1. {ISSUANCE} 2. The office records it.",
@@ -132,6 +139,7 @@ def test_a_long_run_with_another_number_stays(tail):
         "The office keeps the file.",
         # It announces rules, and the numbers can be the sizes.
         "The rules below follow the household size.",
+        "The rules below apply by the number of children in the home.",
     ],
 )
 def test_a_long_run_after_another_sentence_stays(opening):
@@ -222,10 +230,49 @@ def test_a_day_after_a_short_month_is_no_label():
     assert _released(source) == ["1", "2"]
 
 
+def test_a_label_after_another_short_word_stays_one():
+    source = "The worker does this: 1. Use the mobile app. 2. Call the office."
+    assert _released(source) == ["1", "2"]
+    assert _demanded(source, UNIT) == set()
+
+
 def test_a_blank_line_inside_a_sentence_ends_nothing():
     source = (
         "Office Rules 1. Applicants sign the form. 2. The table is for a unit "
         "of\n\n3. The office acts."
+    )
+    assert _released(source, WHOLE) == []
+    assert {1, 2} <= _demanded(source, UNIT)
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "Reporting Requirements 1. Applicants sign the form;\n\n2. Units report "
+        "income; and\n\n3. The office files it.",
+        "Reporting Requirements 1. Applicants sign the form. 2. Units report "
+        "income.\nand 3. The office files it.",
+        "Any of these is enough: 1. Pay stubs 2. Tax returns;\nor 3. Award letters. "
+        "The office files it.",
+        # A long list.
+        f"Reporting Requirements 1. Applicants sign the form. {LONG}2. Units report "
+        "income; and\n\n3. The office files it.",
+        # No separator before the conjunction.
+        "Reporting Requirements 1. Applicants sign the form,\n\n2. Units report "
+        "income, and\n\n3. The office files it.",
+    ],
+)
+def test_the_conjunction_of_the_list_ends_an_item(source):
+    assert _demanded(source, UNIT) == set()
+
+
+@pytest.mark.parametrize(
+    "end", ["a unit and", "lines 2 and", "ages 1, 2, and", "lines 2 wages and"]
+)
+def test_a_conjunction_that_continues_a_quantity_ends_nothing(end):
+    source = (
+        "Office Rules 1. Applicants sign the form. 2. The table is for "
+        f"{end}\n\n3. The office acts."
     )
     assert _released(source, WHOLE) == []
     assert {1, 2} <= _demanded(source, UNIT)

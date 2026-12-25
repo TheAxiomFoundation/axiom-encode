@@ -64,9 +64,9 @@ Rules (``STRUCTURAL_LABEL_RULES``):
     schedule with an unlisted key as its heading (``Priority 1. ...``) reads
     as a list. A run with an item longer than ``INLINE_RUN_WINDOW``, up to
     ``LONG_RUN_WINDOW``, needs more: every later label follows the end of a
-    sentence or an item separator, no other ``N.`` token stands in that longer
-    reach, and a sentence before label 1 announces rules (``The rules below
-    apply.``; ``Rules.`` alone doesn't).
+    sentence or an item separator, and no other ``N.`` token stands in that longer
+    reach. Beside the colon and the heading, a sentence that announces rules can
+    open it (``The rules below apply.``; ``Rules.`` alone doesn't).
 ``list-ordinal/headed-pair``
     A flattened list of two items. Two numbers in series prove nothing, so the
     words must (``Special Certification Provisions 1. Special Issuance The
@@ -666,7 +666,7 @@ def _inline_labels(text: str) -> list[_InlineLabel]:
         line = text[text.rfind("\n", 0, match.start()) + 1 : match.start()]
         last = line[-12:].rstrip(" \t")
         if _US_MANUAL_ABBREVIATION_BEFORE.search(last) or (
-            _REFERENCE_ABBREVIATION.search(last)
+            _SHORT_MONTH_BEFORE.search(last)
         ):
             continue  # `pp. 4.`, `on Feb. 3.`: a number after an abbreviation
         position = _inline_position(line)
@@ -1810,10 +1810,12 @@ _NUMBER_CONTINUES_ITEM = re.compile(
     r"[0-9][A-Za-z]?[ \t]*[“\"][^“”\"]*[”\"],?[ \t]*\Z|"
     r"(?i:(?<![A-Za-z])between(?![A-Za-z])[^,;.]*[ \t]and[ \t]*\Z)"
 )
+_SHORT_MONTH = r"jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec"
+_SHORT_MONTH_BEFORE = re.compile(rf"(?<![A-Za-z])(?i:{_SHORT_MONTH})\.\Z")
 # Refusal only: an abbreviation that takes a number, more than the shared list holds.
 _REFERENCE_ABBREVIATION = re.compile(
     r"(?<![A-Za-z])(?i:app|art|attach|chap|exh?|fig|pt|pub|reg|sch|sect|stat|"
-    r"subpt|tab|vol|jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec)\.\Z"
+    rf"subpt|tab|vol|{_SHORT_MONTH})\.\Z"
 )
 _ETC_BEFORE = re.compile(r"[,;)\w][ \t]+etc\.[)\]\"”’]?\s+\Z")
 # Refusal only: a word that takes the number after it (`households of 2.`, `Under
@@ -1836,7 +1838,8 @@ _NAMES_A_SCHEDULE_KEY = re.compile(
     r"district|bracket|bedroom|strike|infraction|rank|score|scoring|rating|point|"
     r"code)s?)(?![A-Za-z])"
 )
-# Refusal only, in a heading: `Length of Disqualification 1. Ineligible for a year.`
+# Refusal only, in a heading or a sentence that announces rules: `Length of
+# Disqualification 1. Ineligible for a year.`
 _NAMES_A_DISQUALIFICATION = re.compile(r"(?i:disqualif)")
 # Refusal only: an item with an auxiliary verb is a clause, no fragment.
 _AUXILIARY = re.compile(
@@ -1901,6 +1904,20 @@ def _lead_opens_run(line: str) -> bool:
     )
 
 
+def _names_a_quantity_or_key(phrase: str) -> bool:
+    from axiom_encode.harness.source_completeness import _US_LOCATOR_QUANTITY_WORD
+
+    return any(
+        pattern.search(phrase)
+        for pattern in (
+            _US_LOCATOR_QUANTITY_WORD,
+            _INLINE_LEAD_NAMES_QUANTITY,
+            _NAMES_A_SCHEDULE_KEY,
+            _NAMES_A_DISQUALIFICATION,
+        )
+    )
+
+
 def _heading_opens_run(line: str) -> bool:
     """`line` ends in a heading: a title case phrase after the end of a sentence.
 
@@ -1910,8 +1927,6 @@ def _heading_opens_run(line: str) -> bool:
     or a key (`Number of Children 1.`), and the last word takes no number, which
     every small word does.
     """
-
-    from axiom_encode.harness.source_completeness import _US_LOCATOR_QUANTITY_WORD
 
     line = _plain_text(line)
     ends = [match.end() for match in _SENTENCE_END.finditer(line)]
@@ -1925,15 +1940,7 @@ def _heading_opens_run(line: str) -> bool:
         )
         and words[0][0].isupper()
         and not _word_takes_a_number(words[-1])
-        and not any(
-            pattern.search(" ".join(words))
-            for pattern in (
-                _US_LOCATOR_QUANTITY_WORD,
-                _INLINE_LEAD_NAMES_QUANTITY,
-                _NAMES_A_SCHEDULE_KEY,
-                _NAMES_A_DISQUALIFICATION,
-            )
-        )
+        and not _names_a_quantity_or_key(" ".join(words))
     )
 
 
@@ -1970,6 +1977,26 @@ def _fragment_ends_item(item: str, *, phrase: bool) -> bool:
         and _AUXILIARY.search(item) is None
         and not _word_takes_a_number(words[-1])
     )
+
+
+def _line_break_splits_a_sentence(before: str) -> bool:
+    """Refusal only: the text before a label that opens a line takes its number (`a
+    unit of`, a blank line, `3. The office`).
+
+    The conjunction of the list itself takes none (`report income; and`, a blank
+    line, `3. The office`). With no separator before it, the word before it is read,
+    as between two labels on one line.
+    """
+
+    flat = " ".join(before.split()) + " "
+    if re.search(r"[.!?;][)\]\"”’]? (?i:and|or) \Z", flat):
+        return False
+    if joined := _LIST_CONJUNCTION_BEFORE.search(flat):
+        return (
+            _word_takes_a_number(joined["before"])
+            or _NUMBER_CONTINUES_ITEM.search(flat) is not None
+        )
+    return _word_takes_a_number(re.search(r"[^\W\d_]* \Z", flat)[0].strip())
 
 
 @dataclass(frozen=True)
@@ -2017,10 +2044,7 @@ def _run_tokens(text: str) -> list[_RunToken]:
                     or (
                         position == "line"
                         and _ENDS_BEFORE_LINE.search(before) is not None
-                        # `a unit of`, a blank line, `3. The office`.
-                        and not _word_takes_a_number(
-                            re.search(r"[^\W\d_]*\s*\Z", before)[0].strip()
-                        )
+                        and not _line_break_splits_a_sentence(before)
                     )
                 ),
                 _MORE_VALUE_AFTER.match(after) is not None,
@@ -2092,11 +2116,14 @@ def _last_sentence(line: str) -> str:
 
 
 def _announced_by_a_sentence(token: _RunToken) -> bool:
-    """That sentence also announces rules (`The rules below apply.`)."""
+    """That sentence also announces rules (`The rules below apply.`). As in a heading,
+    no word of it names a quantity or a key (`apply by the number of children here`)."""
 
+    sentence = _last_sentence(token.line)
     return (
         _sentence_opens_run(token)
-        and _ANNOUNCES_RULES.search(_last_sentence(token.line)) is not None
+        and _ANNOUNCES_RULES.search(sentence) is not None
+        and not _names_a_quantity_or_key(sentence)
     )
 
 
