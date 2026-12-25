@@ -1132,8 +1132,8 @@ def formula_witnesses(
 
     No imported value enters the legacy caches, case maps, boundary evaluator or
     expected-output bridge. Trace membership alone is not target reachability.
-    A record doesn't count for a rule that surely does something else than its quoted
-    words print (``printed_operations``).
+    A record doesn't count for a rule that surely gives another amount than its line
+    prints (``printed_operations``).
     """
     from . import source_completeness as s
     from .printed_operations import contradicts_the_print
@@ -1222,7 +1222,7 @@ def formula_witnesses(
                 branch,
                 source_text=kwargs["source_text"],
                 rules=principal,
-                rates=s._formula_environment_for_case(numbers, case),
+                numbers=s._formula_environment_for_case(numbers, case),
             ):
                 if declined is not None:
                     declined.add(branch)

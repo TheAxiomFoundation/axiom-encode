@@ -1,3 +1,8 @@
+## 0.2.2540
+
+- Read "28-percent rate gain" as a class of gain, not a rate (#3031)
+- Count an old pair only while the last version shows its effect (#3013)
+
 ## 0.2.2539
 
 - Accept a derived relation that an asserted rule counts over (#3059)

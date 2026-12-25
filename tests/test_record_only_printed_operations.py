@@ -1,4 +1,4 @@
-"""A record of the engine doesn't count for a rule that surely does something else.
+"""A record of the engine doesn't count for a rule that differs from its printed line.
 
 Every line and module here is made up, and every amount is worked out by hand.
 ``reported`` is an imported amount: only the engine's record gives its value.
@@ -26,135 +26,123 @@ ONE_MORE = "Line 2: reported plus 1."
 TAKEN = "Line 2 minus local_amount."
 
 # The words of line 3, a formula, and its result for line 2 = 20 and local_amount = 7.
-# "yes": the formula is right. "no": it surely does something else. "open": the words or
-# the formula can't be compared for certain, so the record counts as on main.
+# "yes": the formula is right. "no": it gives another amount than the words. "open": a
+# word is left over, so the record counts as on main, whatever the formula does.
 TABLE = """
 Line 2 plus local_amount. | line_2 + local_amount | 27 | yes
+Line 2 plus local_amount. | local_amount + line_2 | 27 | yes
 Line 2 plus local_amount. | line_2 + local_amount + 1 | 28 | no
 Line 2 plus local_amount. | line_2 + local_amount + local_amount | 34 | no
 Line 2 plus local_amount. | line_2 + reported | 40 | no
-Line 2 plus local_amount. | line_2 + local_amount + line_2 - local_amount | 40 | no
 Line 2 plus local_amount. | (line_2 + local_amount) * 2 | 54 | no
-Line 2 plus local_amount. | max(0, line_2 + local_amount) | 27 | no
-Line 2 plus local_amount. | if local_amount: line_2 + local_amount else: 0 | 27 | no
+Line 2 plus local_amount. | max(0, line_2 + local_amount) | 27 | yes
+Line 2 plus local_amount. | max(5, line_2 + local_amount) | 27 | no
+Line 2 plus local_amount. | if local_amount > 0: line_2 + local_amount else: 0 | 27 | no
 Line 2 plus local_amount. | line_2 + 2 | 22 | no
+Line 2 plus local_amount. | line_2 + local_amount * 5 / 5 | 27 | yes
 Add: reported + local_amount. | reported + local_amount | 27 | yes
-Line 2 minus local_amount (if negative, enter "0"). | max(0, line_2 - local_amount) | 13 | yes
-Line 2 minus local_amount (if negative, enter "0"). | line_2 - local_amount | 13 | no
-Line 2 minus local_amount (if negative, enter "0"). | max(1, line_2 - local_amount) | 13 | no
-local_amount minus line 2 (if negative, enter "0"). | min(0, local_amount - line_2) | -13 | no
-Line 2 minus local_amount (if negative, show in brackets). | line_2 - local_amount | 13 | yes
-Line 2 minus local_amount (if negative, enter "0"). | max(0, line_2 - local_amount - 1) | 12 | no
+Add line 2 and local_amount. | line_2 + local_amount | 27 | yes
+The sum of line 2 and local_amount. | line_2 + local_amount | 27 | yes
+The sum of line 2 and local_amount. | line_2 + local_amount + 1 | 28 | no
+The total of line 2 and local_amount. | line_2 + local_amount + 1 | 28 | no
+Line 2 plus line 20. | line_2 + line_2 | 40 | no
+Line 2 plus line 5. | line_2 + local_amount | 27 | yes
+Line 2 plus reported. | line_2 + reported | 40 | yes
+Line 2 minus local_amount. | line_2 - local_amount | 13 | yes
+Line 2 minus local_amount. | local_amount - line_2 | -13 | no
+Line 2 – local_amount. | local_amount - line_2 | -13 | no
+Line 2 minus the local_amount. | local_amount - line_2 | -13 | no
+(Line 2) minus (your local_amount). | line_2 - local_amount | 13 | yes
+(Line 2) minus (your local_amount). | local_amount - line_2 | -13 | no
+Subtract local_amount from line 2. | line_2 - local_amount | 13 | yes
+Subtract the local_amount from a line 2. | local_amount - line_2 | -13 | no
+Line 2 minus local_amount plus reported. | line_2 - (local_amount + reported) | -7 | no
+Line 2 times local_amount. | line_2 * local_amount | 140 | yes
+Line 2 × local_amount ÷ 4. | line_2 * local_amount / 4 | 35 | yes
+Multiply line 2 by local_amount. | line_2 * local_amount | 140 | yes
+The product of line 2 and local_amount. | line_2 * local_amount | 140 | yes
+The product of line 2 and local_amount. | line_2 * local_amount * 2 | 280 | no
+Line 2 divided by 4. | line_2 / 4 | 5 | yes
+Line 2 divided by 4. | line_2 / 4 / 4 | 1.25 | no
+local_amount divided by line 2. | local_amount / line_2 | 0.35 | yes
+Line 2 divided by (local_amount). | local_amount / line_2 | 0.35 | no
+Line 2 ÷ local_amount. | local_amount / line_2 | 0.35 | no
+Divide the line 2 by your local_amount. | local_amount / line_2 | 0.35 | no
 5 percent of line 2. | line_2 * 0.05 | 1 | yes
 5 percent of line 2. | line_2 + 0.05 | 20.05 | no
 5 percent of line 2. | line_2 * 0.05 * 2 | 2 | no
 5 percent of line 2. | line_2 * 0.05 + local_amount | 8 | no
-Line 2 divided by 4. | line_2 / 4 | 5 | yes
-Line 2 divided by 4. | line_2 / 4 / 4 | 1.25 | no
+Line 2 multiplied by 4.95%, encoded as 0.0495. | line_2 * 0.0495 | 0.99 | yes
+Line 2 multiplied by 4.95%, encoded as 0.0495. | line_2 * 0.0495 * 2 | 1.98 | no
+Line 2 plus 40 percent of line 2. | line_2 + line_2 * 0.4 | 28 | yes
+Line 2 plus 40 percent of line 2. | line_2 * (1 + 0.4) | 28 | yes
+Line 2 plus 40 percent of line 2. | line_2 + line_2 * 0.4 + line_2 | 48 | no
+Line 2 plus 40 percent of local_amount. | line_2 + line_2 * 0.4 | 28 | no
+5% of line 2 plus 5% of local_amount. | (line_2 + local_amount) * 0.05 | 1.35 | yes
+5 percent of line 2 plus local_amount. | line_2 * 0.05 + local_amount | 8 | yes
+5 percent of line 2 plus local_amount. | (line_2 + local_amount) * 0.05 | 1.35 | yes
+5 percent of line 2 plus local_amount. | line_2 * 0.05 + local_amount + line_2 | 28 | no
 The lesser of line 2 and local_amount. | min(line_2, local_amount) | 7 | yes
+The lesser of line 2 and local_amount. | if line_2 < local_amount: line_2 else: local_amount | 7 | yes
 The lesser of line 2 and local_amount. | max(line_2, local_amount) | 20 | no
 The lesser of line 2 and local_amount. | line_2 | 20 | no
 The greater of line 2 and local_amount. | max(line_2, local_amount) | 20 | yes
-Add line 2 and local_amount. | line_2 + local_amount | 27 | yes
-The sum of line 2 and local_amount. | line_2 + local_amount | 27 | yes
+The greater of 0 and line 2 minus local_amount. | max(0, line_2 - local_amount) | 13 | yes
+Subtract the lesser of line 2 and local_amount from line 2. | line_2 - min(line_2, local_amount) | 13 | yes
+Subtract the lesser of line 2 and local_amount from line 2. | line_2 - max(line_2, local_amount) | 0 | no
+Line 2 minus local_amount (if negative, enter "0"). | max(0, line_2 - local_amount) | 13 | yes
+Line 2 minus local_amount (if negative, enter "0"). | max(line_2 - local_amount, 0) | 13 | yes
+Line 2 minus local_amount (if negative, enter "0"). | line_2 - local_amount | 13 | no
+Line 2 minus local_amount (if negative, enter "0"). | max(1, line_2 - local_amount) | 13 | no
+Line 2 minus local_amount (if negative, enter "0"). | max(0, line_2 - local_amount - 1) | 12 | no
+Line 2 minus local_amount (if negative, enter "0"). | min(line_2 - local_amount, 0) | 0 | no
+local_amount minus line 2 (if negative, enter "0"). | min(0, local_amount - line_2) | -13 | no
+Line 2 minus local_amount (if negative, show in brackets). | line_2 - local_amount | 13 | yes
+Line 2 minus local_amount (if negative, show in brackets). | line_2 - local_amount - 1 | 12 | no
+Line 2 minus local_amount. If zero or less, enter 0. | max(0, line_2 - local_amount) | 13 | yes
+Line 2 minus local_amount. If the result is less than zero, enter 0. | line_2 - local_amount | 13 | no
+Line 2 minus local_amount, floored at zero. | max(0, line_2 - local_amount) | 13 | yes
+Line 2 minus local_amount, floored at zero. | line_2 - local_amount | 13 | no
+Line 2 minus local_amount, but not less than zero. | max(0, line_2 - local_amount) | 13 | yes
+Line 2 minus local_amount, but not less than zero. | line_2 - local_amount | 13 | no
+Line 2 plus local_amount, but not more than 1,000. | min(1000, line_2 + local_amount) | 27 | yes
+Line 2 plus local_amount, but not more than 1,000. | min(line_2 + local_amount, 1000) | 27 | yes
+Line 2 plus local_amount, but not more than 1,000. | line_2 + local_amount | 27 | no
+Line 2 plus local_amount, but not more than 1,000. | max(1000, line_2 + local_amount) | 1000 | no
+Line 2 plus local_amount, but not more than 1,000. | min(1, line_2 + local_amount) | 1 | no
+Line 2 plus local_amount. Do not enter more than 1,000. | min(1000, line_2 + local_amount) | 27 | yes
+Line 2 plus local_amount. Do not enter more than 1,000. | line_2 + local_amount | 27 | no
+Line 2 minus local_amount, floored at zero, maximum $67,800. | min(67800, max(0, line_2 - local_amount)) | 13 | yes
+Line 2 minus local_amount, floored at zero, maximum $67,800. | max(0, line_2 - local_amount) | 13 | no
+The greater of line 2 minus local_amount and local_amount minus line 2. | max(line_2 - local_amount, local_amount - line_2) | 13 | yes
+The greater of line 2 minus local_amount and local_amount minus line 2. | max(local_amount - line_2, local_amount - line_2) | -13 | no
+The greater of line 2 minus local_amount and the local_amount minus line 2. | max(local_amount - line_2, local_amount - line_2) | -13 | no
+The greater of line 2 minus local_amount and (local_amount) minus line 2. | max(local_amount - line_2, local_amount - line_2) | -13 | no
+The greater of line 2 minus local_amount and local_amount minus line 2. | max(line_2 - local_amount, 0) | 13 | no
+Line 2 plus local_amount times 2. | (line_2 + local_amount) * 2 | 54 | open
+Line 2 plus local_amount times 2. | line_2 + local_amount * 2 | 34 | open
 Add line 2, a levy and local_amount. | line_2 + local_amount | 27 | open
 Add line 2 and a levy and local_amount. | line_2 + local_amount | 27 | open
 Add lines 2 to 5. | line_2 + local_amount | 27 | open
-Subtract local_amount from line 2. | line_2 - local_amount | 13 | yes
-If the result is negative, enter 0: line 2 − local_amount. | max(0, line_2 - local_amount) | 13 | yes
-The difference between line 2 and local_amount. | line_2 - local_amount | 13 | yes
-Multiply line 2 by local_amount. | line_2 * local_amount | 140 | yes
-Line 2 × local_amount ÷ 4. | line_2 * local_amount / 4 | 35 | yes
 Line 2 plus a levy for each month. | line_2 + local_amount | 27 | open
 Reducing line 2 plus local_amount. | line_2 + local_amount | 27 | open
-Line 2 plus local_amount, but not more. | line_2 + local_amount | 27 | no
-If you ask, line 2 plus local_amount. | line_2 + local_amount | 27 | no
-Line 2. | line_2 | 20 | yes
-Line 2 plus 40 percent of line 2. | line_2 + line_2 * 0.4 | 28 | yes
-Line 2 minus 40 percent of line 2. | line_2 - line_2 * 0.4 | 12 | yes
-Line 2 plus 40 percent of line 2. | line_2 + line_2 * 0.4 + line_2 | 48 | no
-Line 2 plus 40 percent of local_amount. | line_2 + line_2 * 0.4 | 28 | no
-Line 2 plus line 20. | line_2 + line_2 | 40 | no
-Line 2 plus reported. | line_2 + reported | 40 | yes
-Line 2 plus reported. | line_2 + line_2 | 40 | no
-Line 2 plus local_amount. Do not include a refund. | line_2 + local_amount | 27 | yes
-Do not include a refund. Line 2 plus local_amount. | line_2 + local_amount | 27 | yes
-Line 2 plus local_amount. Do not enter more than 1,000. | line_2 + local_amount | 27 | no
-Line 2 plus local_amount. Do not enter more than 1,000. | min(1000, line_2 + local_amount) | 27 | yes
-Line 2 plus local_amount. Do not go above the maximum. | line_2 + local_amount | 27 | no
-Line 2 plus local_amount. The result is not over 1,000. | line_2 + local_amount | 27 | no
-Line 2 plus local_amount, not the levy. | line_2 + local_amount | 27 | yes
-Line 2 minus local_amount (if negative, enter "0"). | max(line_2 - local_amount, 0) | 13 | yes
-Line 2 minus local_amount (if negative, enter "0"). | max(line_2 - local_amount, 1) | 13 | no
-Line 2 minus local_amount (if negative, enter "0"). | min(line_2 - local_amount, 0) | 0 | no
-One-half of line 2. | line_2 * 0.5 | 10 | yes
-One-half of line 2. | line_2 * 0.4 | 8 | no
-Line 2 times a half. | line_2 * 0.5 | 10 | yes
-The product of line 2 and local_amount. | line_2 * local_amount | 140 | yes
+The difference between line 2 and local_amount. | line_2 - local_amount | 13 | open
 The product of line 2, a levy and local_amount. | line_2 * local_amount | 140 | open
-Line 2 minus local_amount, but not less than zero. | max(0, line_2 - local_amount) | 13 | yes
-Line 2 minus local_amount, but not less than zero. | line_2 - local_amount | 13 | no
-Line 2 minus local_amount. | local_amount - line_2 | -13 | no
-Line 2 – local_amount. | local_amount - line_2 | -13 | no
-Subtract local_amount from line 2. | local_amount - line_2 | -13 | no
-local_amount divided by line 2. | local_amount / line_2 | 0.35 | yes
-Line 2 divided by local_amount. | local_amount / line_2 | 0.35 | no
-The greater of line 2 minus local_amount and local_amount minus line 2. | max(line_2 - local_amount, local_amount - line_2) | 13 | yes
-Line 2 ÷ local_amount. | local_amount / line_2 | 0.35 | no
-Divide line 2 by local_amount. | local_amount / line_2 | 0.35 | no
-Line 2 plus local_amount. | line_2 + local_amount * 5 / 5 | 27 | no
-Line 2 plus 40 percent of line 2. | line_2 * (1 + 0.4) | 28 | yes
-5% of line 2 plus 5% of local_amount. | (line_2 + local_amount) * 0.05 | 1.35 | yes
-Line 2 minus 40 percent of that amount. | line_2 - line_2 * 0.4 | 12 | yes
-The greater of 0 and line 2 minus local_amount. | max(0, line_2 - local_amount) | 13 | yes
-The lesser of line 2 and local_amount. | if line_2 < local_amount: line_2 else: local_amount | 7 | yes
-If line 2 is more than local_amount, line 2 minus local_amount. | if line_2 > local_amount: line_2 - local_amount else: 0 | 13 | yes
-Do not include a refund. Subtract local_amount from line 2. | line_2 - local_amount | 13 | yes
-Do not include a refund. Subtract local_amount from line 2. | local_amount - line_2 | -13 | no
-Do not include a refund. Multiply line 2 by local_amount. | line_2 * local_amount | 140 | yes
-Line 2 plus local_amount. Do not subtract line 5. | line_2 + local_amount | 27 | yes
-Do not add the levy. Line 2 plus local_amount. | line_2 + local_amount | 27 | yes
-Line 2 plus local_amount. No more information is needed. | line_2 + local_amount | 27 | yes
-Line 2 plus local_amount. Do not attach Form 1040. | line_2 + local_amount | 27 | yes
-Line 2 plus local_amount, but not more than 1,000. | min(1000, line_2 + local_amount) | 27 | yes
-Line 2 plus local_amount, but not more than 1,000. | line_2 + local_amount | 27 | no
-Line 2 minus local_amount. Do not enter a negative amount. | line_2 - local_amount | 13 | no
-Line 2 minus local_amount. If zero or less, enter 0. | max(0, line_2 - local_amount) | 13 | yes
-Line 2 minus local_amount. If zero or less, enter 0. | line_2 - local_amount | 13 | no
-Line 2 plus local_amount, up to 1,000. | min(line_2 + local_amount, 1000) | 27 | yes
-Line 2 plus local_amount, rounded. | line_2 + local_amount | 27 | no
-Line 2 plus local_amount only. | line_2 + local_amount | 27 | yes
-Only line 2 plus local_amount. | line_2 + local_amount | 27 | yes
-Line 2 plus local_amount only if you ask. | line_2 + local_amount | 27 | no
-Line 2 plus local_amount only when you ask. | line_2 + local_amount | 27 | no
-Line 2 plus local_amount, only for residents. | line_2 + local_amount | 27 | no
-Line 2 plus local_amount, only in the case of residents. | line_2 + local_amount | 27 | no
-Line 2 plus local_amount, provided that you ask. | line_2 + local_amount | 27 | no
-Line 2 plus the local_amount provided by the employer. | line_2 + local_amount | 27 | yes
-Line 2 plus local_amount, if any. | line_2 + local_amount | 27 | yes
-Line 2 plus local_amount, even if you are resident. | line_2 + local_amount | 27 | yes
-Line 2 plus local_amount. If you have more than one job, use another sheet. | line_2 + local_amount | 27 | yes
-When you complete line 3, add line 2 and local_amount. | line_2 + local_amount | 27 | yes
-Line 2 minus the local_amount. | line_2 - local_amount | 13 | yes
-Line 2 minus the local_amount. | local_amount - line_2 | -13 | no
-(Line 2) minus (your local_amount). | local_amount - line_2 | -13 | no
-Subtract the local_amount from a line 2. | local_amount - line_2 | -13 | no
-Line 2 divided by the local_amount. | local_amount / line_2 | 0.35 | no
-Line 2 divided by (local_amount). | local_amount / line_2 | 0.35 | no
-Divide the line 2 by your local_amount. | local_amount / line_2 | 0.35 | no
-The greater of line 2 minus local_amount and local_amount minus line 2. | max(local_amount - line_2, local_amount - line_2) | -13 | no
-The greater of line 2 minus local_amount and local_amount minus line 2. | max(line_2 - local_amount, line_2 - local_amount) | 13 | no
-The greater of line 2 minus local_amount and local_amount minus line 2. | max(line_2 - local_amount, 0) | 13 | no
-Line 2 and local_amount. | line_2 + local_amount | 27 | yes
-Line 2 plus local_amount and 5. | line_2 + local_amount + 5 | 32 | yes
-The sum of line 2 and local_amount. | line_2 + local_amount + 1 | 28 | no
-Line 2 times local_amount. | line_2 * local_amount | 140 | yes
-Twice line 2. | line_2 + line_2 | 40 | yes
-Line 2 less local_amount. | line_2 - local_amount | 13 | yes
-Five percent of line 2. | line_2 * 0.05 | 1 | yes
-Line 2 at 40 percent. | line_2 * 0.4 | 8 | yes
-The annual amount of line 2. | line_2 * 12 | 240 | yes
-Line 2 plus and/or local_amount. | line_2 + local_amount | 27 | yes
+Twice line 2. | line_2 + line_2 | 40 | open
+Line 2 less local_amount. | line_2 - local_amount | 13 | open
+The annual amount of line 2. | line_2 * 12 | 240 | open
+Line 2 plus local_amount. Do not include a refund. | line_2 + local_amount | 27 | open
+Line 2 plus local_amount. Do not subtract 1. | line_2 + local_amount - 1 | 26 | open
+Line 2 plus local_amount. Do not exceed the page limit. | line_2 + local_amount | 27 | open
+Line 2 plus local_amount. Do not staple the form below. | line_2 + local_amount | 27 | open
+Line 2 plus local_amount, not the levy. | line_2 + local_amount | 27 | open
+Line 2 plus local_amount, but not more. | line_2 + local_amount | 27 | open
+Line 2 plus local_amount, up to 1,000. | min(line_2 + local_amount, 1000) | 27 | open
+Line 2 plus local_amount, rounded. | line_2 + local_amount | 27 | open
+Line 2 plus local_amount, if any. | line_2 + local_amount | 27 | open
+Line 2 plus local_amount only if you ask. | line_2 + local_amount | 27 | open
+If you ask, line 2 plus local_amount. | line_2 + local_amount | 27 | open
+For a person with children, 5 percent of line 2. | line_2 * 0.05 | 1 | open
 """
 
 
@@ -217,9 +205,7 @@ def _shown(
 
 
 @pytest.mark.parametrize("row", TABLE.strip().splitlines())
-def test_a_record_does_not_count_for_a_rule_that_surely_does_something_else(
-    monkeypatch, row
-):
+def test_a_record_does_not_count_for_a_rule_that_gives_another_amount(monkeypatch, row):
     words, formula, result, mark = row.split(" | ")
     shown = _shown(monkeypatch, f"Line 3: {words}", formula, float(result))
     assert mark in ("yes", "open", "no") and shown == (mark != "no")
@@ -231,308 +217,341 @@ def test_a_record_of_a_unit_counts_only_for_a_right_rule(monkeypatch, row):
     words, formula, result, mark = row.split(" | ")
     clause = (f"Line 3: {words}", formula, float(result))
     shown = _shown(monkeypatch, *clause, entity="TaxUnit")
-    assert mark == "yes" or not shown
-
-
-GATED = "Line 2: for a covered resident person, reported plus 1."
-
-
-@pytest.mark.parametrize(
-    ("first", "formula", "version", "right"),
-    [
-        (LINE_2, "reported", 0, True),
-        # A line that is only passed on needs no words that can be compared.
-        ("Line 2: enter reported, not the levy.", "reported", 0, True),
-        (LINE_2, "reported", 1, True),
-        ("Line 2: enter reported, but not more than 1,000.", "reported", 0, False),
-        (ONE_MORE, "reported + 1", 0, True),
-        (ONE_MORE, "reported + 1", 1, False),
-        (ONE_MORE, "if reported > 1: reported + 1 else: 0", 0, False),
-        (
-            GATED,
-            "if person_is_covered and person_is_resident: reported + 1 else: 0",
-            0,
-            True,
-        ),
-        (
-            GATED,
-            "if person_is_covered or person_is_resident: reported + 1 else: 0",
-            0,
-            False,
-        ),
-        ("Line 2: reported plus 1 and tips.", "reported + 1", 0, False),
-        ("Line 2: reported plus 1 for each month.", "reported + 1", 0, False),
-        ("Line 2: reported plus 1, not the levy.", "reported + 1", 0, False),
-    ],
-)
-def test_each_line_that_a_unit_reads_is_compared(first, formula, version, right):
-    line_2 = _rule("line_2", formula, first, version=version)
-    refused = _contradicts(f"Line 3: {SUM}", OUT, line_2, first=first, entity="TaxUnit")
-    assert refused == (not right)
-
-
-@pytest.mark.parametrize("entity", ["Person", "TaxUnit"])
-@pytest.mark.parametrize(
-    ("first", "line_2", "line", "out"),
-    [
-        # A number or a condition that only another line prints.
-        ("Line 9: enter 5.", "reported + 5", SUM, OUT),
-        (
-            "Line 9: for a covered person, enter 5.",
-            "if person_is_covered: reported + 1 else: 0",
-            SUM,
-            OUT,
-        ),
-        # An operand whose name the line doesn't print: twice, or for a limit.
-        ("", None, "Line 2 plus line 5.", "net + net"),
-        ("", None, "The lesser of line 2 and local_amount.", "net"),
-        ("", None, "Line 2 plus local_amount.", "net - local_amount"),
-        # The label "Line 2:" of the other quoted line is no second mention.
-        ("", None, "Line 2 plus line 20.", "line_2 + line_2"),
-    ],
-)
-def test_what_is_open_for_a_person_is_refused_for_a_unit(
-    first, line_2, line, out, entity
-):
-    rules = [_rule("line_2", line_2, ONE_MORE)] if line_2 else []
-    first = f"{ONE_MORE} {first}".strip()
-    line = f"Line 3: {line}"
-    about = {"first": first, "quoted": f"{first} {line}", "entity": entity}
-    assert _contradicts(line, out, *rules, **about) == (entity == "TaxUnit")
+    two_readings = words.startswith(
+        ("5 percent of line 2 plus", "5% of line 2 plus", "The greater of 0 and line")
+    ) or words.startswith("The greater of line 2 minus")
+    assert shown == (mark == "yes" and not two_readings and "line 5" not in words)
 
 
 # Whether the record of a tax unit counts. A person's counts for each of these.
 UNIT_TABLE = """
-Line 2 plus local_amount. | line_2 + local_amount | 27 | yes
-40 percent of line 2. | line_2 * 0.4 | 8 | yes
 40% of line 2. | 0.4 * line_2 | 8 | yes
-Line 2 divided by 4. | line_2 / 4 | 5 | yes
-Line 2 × local_amount ÷ 4. | line_2 * local_amount / 4 | 35 | yes
 Line 2 plus 40 percent of local_amount. | line_2 + local_amount * 0.4 | 22.8 | yes
-Line 2 plus 40 percent of local_amount. | (line_2 + local_amount) * 0.4 | 10.8 | no
-Line 2 plus 40 percent of local_amount. | local_amount + line_2 * 0.4 | 15 | no
-Line 2 plus 40 percent of line 2. | line_2 + line_2 * 0.4 | 28 | yes
-Line 2 plus 40 percent of line 2. | (line_2 + line_2) * 0.4 | 16 | no
-One-half of line 2 plus local_amount. | line_2 * 0.5 + local_amount | 17 | yes
-One-half of line 2 plus local_amount. | (line_2 + local_amount) * 0.5 | 13.5 | no
-One-half of line 2 plus local_amount. | line_2 + local_amount * 0.5 | 23.5 | no
-local_amount ÷ line 2 plus 40 percent of line 2. | local_amount / line_2 + line_2 * 0.4 | 8.35 | yes
-5 percent of line 2 plus 10 percent of local_amount. | line_2 * 0.05 + local_amount * 0.1 | 1.7 | yes
-5 percent of line 2 plus 10 percent of local_amount. | line_2 * 0.1 + local_amount * 0.05 | 2.35 | no
-40 percent of the lesser of line 2 and local_amount. | min(line_2 * 0.4, local_amount) | 7 | no
-40 percent of the lesser of line 2 and local_amount. | min(line_2, local_amount) * 0.4 | 2.8 | no
-The lesser of 40 percent of line 2 and local_amount. | min(line_2, local_amount * 0.4) | 2.8 | no
-Line 2 plus local_amount ÷ 4. | (line_2 + local_amount) / 4 | 6.75 | no
+40 percent of the lesser of line 2 and local_amount. | min(line_2, local_amount) * 0.4 | 2.8 | yes
+For a covered person, 5 percent of line 2. | if person_is_covered: line_2 * 0.05 else: 0 | 1 | yes
+For a covered resident person, 5 percent of line 2. | if person_is_covered and person_is_resident: line_2 * 0.05 else: 0 | 1 | yes
+For a covered resident person, 5 percent of line 2. | if person_is_covered: line_2 * 0.05 else: 0 | 1 | no
+For a covered person, 5 percent of line 2. | if person_is_covered and person_is_resident: line_2 * 0.05 else: 0 | 1 | no
+For a covered person, 5 percent of line 2. | if person_is_covered or person_is_resident: line_2 * 0.05 else: 0 | 1 | no
+For a covered person, 5 percent of line 2. | if person_is_resident: line_2 * 0.05 else: 0 | 1 | no
+For a covered person, 5 percent of line 2. | line_2 * 0.05 | 1 | no
+For a covered person, 5 percent of line 2. | if person_is_covered: line_2 * 0.05 else: line_2 | 1 | no
+The out of the covered person is 5 percent of line 2. | if person_is_covered: line_2 * 0.05 else: 0 | 1 | yes
+The out of the covered person is 5 percent of line 2. | if person_is_resident: line_2 * 0.05 else: 0 | 1 | no
+The levy of the covered person is 5 percent of line 2. | if person_is_covered: line_2 * 0.05 else: 0 | 1 | no
+Line 2 plus the amount of the local. | line_2 + local_amount | 27 | yes
+Line 2 plus the local of the amount. | line_2 + local_amount | 27 | no
 Line 2 plus local_amount when you are resident. | line_2 + local_amount | 27 | no
-Line 2 plus local_amount, up to 1,000. | line_2 + local_amount | 27 | no
-Line 2 plus local_amount. Do not subtract line 5. | line_2 + local_amount | 27 | no
-Line 2 minus local_amount (if negative, enter "0"). | max(0, line_2 - local_amount) | 13 | yes
-Line 2 minus local_amount (if negative, enter "0"). | max(line_2 - local_amount, 0) | 13 | yes
-The greater of line 2 and local_amount. | max(0, line_2) | 20 | no
 """
 
 
 @pytest.mark.parametrize("entity", ["Person", "TaxUnit", "Household"])
 @pytest.mark.parametrize("row", UNIT_TABLE.strip().splitlines())
-def test_a_unit_takes_the_printed_percentage_of_the_printed_amount(
-    monkeypatch, row, entity
-):
+def test_a_unit_needs_a_condition_that_can_be_read(monkeypatch, row, entity):
     words, formula, result, right = row.split(" | ")
     clause = (f"Line 3: {words}", formula, float(result))
-    shown = _shown(monkeypatch, *clause, entity=entity)
+    facts = {"person_is_covered": True, "person_is_resident": True}
+    shown = _shown(monkeypatch, *clause, entity=entity, **facts)
     assert shown == (entity == "Person" or right == "yes")
+
+
+@pytest.mark.parametrize(
+    ("first", "formula", "right"),
+    [
+        (LINE_2, "reported", True),
+        (ONE_MORE, "reported + 1", True),
+        (ONE_MORE, "if reported > 1: reported + 1 else: 0", False),
+        # Line 2 can't be read, so nothing says that its own rule is right.
+        ("Line 2: enter reported, not the levy.", "reported", False),
+        ("Line 2: reported plus 1 and tips.", "reported + 1", False),
+        ("Line 2: enter reported, up to 1,000.", "reported", False),
+        ("Line 2: enter reported, but not more than 1,000.", "reported", False),
+        ("Line 2: for a covered person, reported.", "reported", False),
+        (
+            "Line 2: for a covered person, reported.",
+            "if person_is_covered: reported else: 0",
+            True,
+        ),
+    ],
+)
+def test_each_line_that_a_unit_reads_is_compared(first, formula, right):
+    about = {"first": first, "line_2": formula, "entity": "TaxUnit"}
+    assert _differs(LINE_3, OUT, **about) == (not right)
 
 
 # Line 3 is the printed sum each time. Only line 2 differs.
 @pytest.mark.parametrize(
-    ("words", "formula", "value", "version", "rounding", "right"),
+    ("words", "formula", "value", "right"),
     [
-        (LINE_2, "reported", 20, 0, None, True),
-        (LINE_2, "reported * 2", 40, 0, None, False),
-        (LINE_2, "max(0, reported)", 20, 0, None, False),
-        (LINE_2, "reported", 20, 0, "half_up", False),
-        ("Line 2: reported, rounded.", "reported", 20, 0, "half_up", True),
-        (ONE_MORE, "reported + 1", 21, 0, None, True),
-        # The quotation belongs to another version, or holds a part of the line.
-        (ONE_MORE, "reported + 1", 21, 1, None, True),
-        (ONE_MORE, "reported * 2", 40, 1, None, False),
-        ("Line 2: reported", "reported + 1", 21, 0, None, True),
-        (f"{ONE_MORE} Do not include a levy.", "reported + 1", 21, 0, None, True),
-        (f"{ONE_MORE} Do not go past 1,000.", "reported + 1", 21, 0, None, False),
-        ("Line 2: reported plus reported.", "reported + reported", 40, 0, None, True),
-        ("Line 2: reported plus a levy.", "reported + reported", 40, 0, None, False),
+        (LINE_2, "reported", 20, True),
+        (LINE_2, "reported * 2", 40, False),
+        (LINE_2, "max(0, reported)", 20, True),
+        (LINE_2, "min(500, reported)", 20, False),
+        (ONE_MORE, "reported + 1", 21, True),
+        (ONE_MORE, "reported * 2", 40, False),
+        ("Line 2: reported plus reported.", "reported + reported", 40, True),
+        # A word is left over.
+        ("Line 2: reported plus a levy.", "reported + reported", 40, True),
+        (f"{ONE_MORE} Do not go past 1,000.", "reported + 1", 21, True),
     ],
 )
 def test_a_line_that_the_rule_reads_adds_nothing_either(
-    monkeypatch, words, formula, value, version, rounding, right
+    monkeypatch, words, formula, value, right
 ):
-    line_2 = _rule("line_2", formula, words, version=version) | {"rounding": rounding}
-    words = ONE_MORE if ONE_MORE.startswith(words) else words
-    module = sc._bind_currency_rounding_rules({"units": [CAD], "rules": [line_2]})
-    clause = (f"Line 3: {SUM}", OUT, value + 7, *module["rules"])
+    line_2 = _rule("line_2", formula, words)
+    clause = (f"Line 3: {SUM}", OUT, value + 7, line_2)
     assert _shown(monkeypatch, *clause, first=words, value=value) == right
 
 
 @pytest.mark.parametrize(
-    ("words", "formula", "value"),
-    [(ONE_MORE, "reported + 1", 21), ("Line 2: 20.", "20", 20)],
-)
-def test_a_computed_line_and_its_amount_are_two_operands(
-    monkeypatch, words, formula, value
-):
-    line_2 = _rule("line_2", formula, words)
-    clause = ("Line 3: Line 2 plus reported.", "line_2 + reported", value + 20, line_2)
-    assert _shown(monkeypatch, *clause, first=words, value=value)
-
-
-@pytest.mark.parametrize(
-    ("gate", "result", "covered", "right"),
+    ("gate", "facts"),
     [
-        ("if person_is_covered: {} else: 0", 1, True, True),
-        ("if person_is_covered and person_is_resident: {} else: 0", 1, True, True),
-        ("if person_is_covered or person_is_resident: {} else: 0", 1, True, True),
-        ("if person_is_covered: {} else: line_2", 1, True, True),
-        ("if person_is_covered: {} + 1 else: 0", 2, True, False),
-        ("1 + (if person_is_covered: {} else: 0)", 2, True, False),
-        ("if person_is_foreign: {} else: 0", 1, True, False),
-        ("if not person_is_covered: {} else: 0", 1, False, False),
-        ("match person_is_covered: false => {} true => 0", 1, False, True),
-        ("if person_is_covered: {} * 2 else: line_2", 2, True, False),
+        ("person_is_covered", (True, False)),
+        ("person_is_covered or person_is_resident", (True, False)),
+        ("person_is_resident", (False, True)),
+        ("not person_is_covered", (False, False)),
     ],
 )
-def test_a_condition_needs_its_printed_words(monkeypatch, gate, result, covered, right):
-    """An "or", a "match" and another amount aren't compared: they pass as on main."""
-    words = "For a covered resident person, 5 percent of line 2."
-    facts = {"person_is_covered": covered, "person_is_resident": True}
-    clause = (words, gate.format("line_2 * 0.05"), result)
-    assert _shown(monkeypatch, *clause, person_is_foreign=True, **facts) == right
+def test_a_printed_condition_is_not_compared(monkeypatch, gate, facts):
+    """Right or wrong, the record counts as it does without the comparison."""
+    words = "Line 3: For a covered person, 5 percent of line 2."
+    facts = dict(zip(("person_is_covered", "person_is_resident"), facts, strict=True))
+    clause = (words, f"if {gate}: line_2 * 0.05 else: 0", 1)
+    assert _shown(monkeypatch, *clause, **facts)
 
 
-@pytest.mark.parametrize("fact", ["person_is_covered", "person_is_foreign"])
-def test_a_rule_that_holds_the_condition_is_read_too(monkeypatch, fact):
-    words = "For a covered person, 5 percent of line 2."
-    line_2 = _rule("line_2", "reported", LINE_2)
-    is_met = _rule("is_met", fact, words, dtype="Judgment")
-    clause = (words, "if is_met: line_2 * 0.05 else: 0", 1, line_2, is_met)
-    assert _shown(monkeypatch, *clause, **{fact: True}) == ("covered" in fact)
-
-
-@pytest.mark.parametrize(
-    ("words", "gate", "value", "right"),
-    [
-        ("For an employed person", "person_is_employed", True, True),
-        ("For an employed person", "person_is_employer", True, False),
-        ("For an employed person", "taxpayer_is_employed", True, True),
-        ("For persons with dependants", "has_dependant", True, True),
-        ("For a person with a dependant", "has_dependants", True, True),
-        ("For a person who is not covered", "not person_is_covered", False, True),
-        ("For a person who is covered", "not person_is_covered", False, False),
-        ("For a person", "not person_is_covered", False, True),
-    ],
-)
-def test_the_words_of_a_condition_are_compared_whole(
-    monkeypatch, words, gate, value, right
+def _differs(
+    line, out, first=LINE_2, numbers=None, quoted=None, entity="Person", **formulas
 ):
-    clause = (f"{words}, 5 percent of line 2.", f"if {gate}: line_2 * 0.05 else: 0", 1)
-    assert _shown(monkeypatch, *clause, **{gate.split()[-1]: value}) == right
-
-
-def _contradicts(line, out, *rules, first=LINE_2, quoted=None, **about):
-    """Whether ``out`` surely does something else than ``line`` or its own lines print."""
+    """Whether ``out`` gives another amount than ``line``. Each rule quotes the line."""
     text = f"{first} {line}"
-    rules = (*rules, _rule("out", out, quoted or line))
-    rules = {rule["name"]: rule | about for rule in rules}
-    clause = sc.SourceStructureBranch(
-        (), "formula-clause", "", line, len(first) + 1, len(text)
-    )
-    return contradicts_the_print(
-        "out", {"period": 2031}, clause, source_text=text, rules=rules, rates={}
-    )
+    formulas = {"line_2": "reported", "out": out, **formulas}
+    rules = {name: _rule(name, f, quoted or line) for name, f in formulas.items()}
+    rules["line_2"] = _rule("line_2", formulas["line_2"], LINE_2)
+    rules = {name: rule | {"entity": entity} for name, rule in rules.items()}
+    start = len(first) + 1
+    clause = sc.SourceStructureBranch((), "formula-clause", "", line, start, len(text))
+    case = {"period": 2031, "input": {f"{HERE}#input.local_amount": 7}}
+    context = {"source_text": text, "rules": rules, "numbers": numbers or {}}
+    return contradicts_the_print("out", case, clause, **context)
 
 
-BOTH = "The greater of line 2 minus local_amount and local_amount minus line 2."
+LINE_3 = f"Line 3: {SUM}"
+CAPPED = "Line 3: Line 2 plus local_amount, but not more than 1,000."
+ELSEWHERE = f"{LINE_2} Line 1: See the guide."
+
+
+@pytest.mark.parametrize(
+    ("line", "out", "alone", "elsewhere"),
+    [
+        (LINE_3, OUT, False, False),
+        # The guide may print these.
+        (LINE_3, f"min(5000, {OUT})", True, False),
+        (LINE_3, f"if is_covered: {OUT} else: 0", True, False),
+        (LINE_3, f"if is_covered and not is_exempt: {OUT} else: 0", True, False),
+        (CAPPED, f"max(5, min(1000, {OUT}))", True, False),
+        # It can't explain these.
+        (LINE_3, f"{OUT} + 1", True, True),
+        (LINE_3, f"{OUT} + local_amount", True, True),
+        (LINE_3, f"if is_covered: {OUT} + 1 else: 0", True, True),
+        (CAPPED, OUT, True, True),
+        (CAPPED, f"max(0, {OUT})", True, True),
+        (CAPPED, f"max(1000, {OUT})", True, True),
+    ],
+)
+def test_other_words_on_the_page_may_print_a_limit_or_a_condition(
+    line, out, alone, elsewhere
+):
+    assert _differs(line, out) == alone
+    assert _differs(line, out, first=ELSEWHERE) == elsewhere
+    assert _differs(line, out, first=f"See the guide. {LINE_2}") == elsewhere
+
+
+LESS = "line_2 - local_amount"
+BOTH = "Line 3: The greater of line 2 minus local_amount and local_amount minus line 2."
 
 
 @pytest.mark.parametrize(
     ("line", "out", "rules", "wrong"),
     [
-        # Two rules hold one order each.
-        (
-            BOTH,
-            "max(a, b)",
-            {"a": "line_2 - local_amount", "b": "local_amount - line_2"},
-            False,
-        ),
-        (
-            BOTH,
-            "max(a, b)",
-            {"a": "line_2 - local_amount", "b": "line_2 - local_amount"},
-            True,
-        ),
-        # The line prints no name of the operand, or the rule holds a printed part.
-        (
-            "Line 2 plus 40 percent of line 2.",
-            "net + net * 0.4",
-            {"net": "reported"},
-            False,
-        ),
-        (
-            "5 percent of line 2 plus local_amount.",
-            "a + local_amount",
-            {"a": "line_2 * 0.05"},
-            False,
-        ),
-        (
-            "5 percent of line 2 plus local_amount.",
-            "a + a + local_amount",
-            {"a": "line_2 * 0.05"},
-            True,
-        ),
-        # An amount that isn't named here may hold what the formula leaves out.
-        ("The lesser of line 2 and local_amount.", "net", {}, False),
-        ("The lesser of line 2 and local_amount.", "line_2", {}, True),
+        # Each rule holds a part of the line.
+        (BOTH, "max(a, b)", ("line_2 - local_amount", "local_amount - line_2"), False),
+        (BOTH, "max(a, b)", ("line_2 - local_amount", "line_2 - local_amount"), True),
+        (LINE_3, "a + b", ("line_2", "local_amount"), False),
+        (LINE_3, "a + b", ("line_2 + 1", "local_amount"), True),
+        (LINE_3, "if a: b else: 0", ("is_covered", OUT), True),
+        (LINE_3, "if a: 0 else: b", ("if is_covered: false else: false", OUT), False),
+        # The formula has a printed amount or number under another name.
+        ("Line 3: Line 2 plus line 5.", "line_2 + wages + 1", ("0", "0"), False),
+        ("Line 3: 5 percent of line 2.", "line_2 * rate", ("0", "0"), False),
+        (LINE_3, "line_2 + local_amount + wages", ("0", "0"), True),
+        # A form of formula that isn't read, in the rule itself or behind it.
+        (LINE_3, "match is_covered: true => line_2 false => 0", ("0", "0"), False),
+        (LINE_3, f"1 + (if is_covered: {OUT} else: 0)", ("0", "0"), False),
+        (LINE_3, f"floor({OUT}) + 1", ("0", "0"), False),
+        (LINE_3, f"({OUT}) ** 2", ("0", "0"), False),
+        (LINE_3, f"{OUT} + a", ("floor(1)", "0"), False),
+        (LINE_3, f"{OUT} + a", ("a", "0"), False),
+        (LINE_3, f"{OUT} + a", ("max(1, min(2, 3 + (4 + b)))", "0 - (a + 1)"), False),
+        (LINE_3, f"{OUT} + a", ("1", "0"), True),
+        (LINE_3, f"if is_covered: {OUT} elif a: 1 else: 2", ("0", "0"), True),
+        (LINE_3, f"if 0 < local_amount < 1: 0 else: {OUT}", ("0", "0"), False),
     ],
 )
-def test_the_rules_of_a_line_are_compared_together(line, out, rules, wrong):
-    rules = [_rule(name, formula, line) for name, formula in rules.items()]
-    assert _contradicts(line, out, *rules) == wrong
+def test_the_rules_of_a_line_are_put_in(line, out, rules, wrong):
+    a, b = rules
+    assert _differs(line, out, a=a, b=b) == wrong
+
+
+def test_a_rule_that_cannot_be_read_stays_an_amount_where_it_is_printed():
+    unread = {"line_2": "floor(reported)", "first": "Line 2: See the guide."}
+    assert not _differs(LINE_3, OUT, **unread)
+    assert _differs(LINE_3, f"{OUT} + 1", **unread)
+    # A rule with a condition is put in on both sides.
+    gated = {"line_2": "if is_met: reported else: 0", "first": unread["first"]}
+    assert not _differs(LINE_3, OUT, **gated)
+    assert _differs(LINE_3, "local_amount", **gated)
+
+
+def test_a_number_of_the_law_stands_for_the_printed_number():
+    line = "Line 3: 5 percent of line 2."
+    assert not _differs(line, "line_2 * rate", numbers={"rate": 0.05})
+    assert _differs(line, "line_2 * rate", numbers={"rate": 0.06})
+    assert not _differs(line, "line_2 * rate", numbers={"rate": "a table"})
 
 
 @pytest.mark.parametrize(
-    ("behind", "out", "wrong"),
+    ("line", "out", "about"),
     [
-        ("If the result is negative, enter 0.", "max(0, line_2 - local_amount)", False),
-        ("The result is not over 1,000.", "min(1000, line_2 - local_amount)", False),
-        ("Round the result.", "line_2 - local_amount", False),
-        ("Enter the result.", "max(0, line_2 - local_amount)", True),
+        (LINE_3, OUT, {"quoted": LINE_2}),
+        ("Line 3: Line 2 plus line 5.", "line_2 + wages", {}),
+        (LINE_3, "match is_covered: true => line_2 false => 0", {}),
+        (LINE_3, f"if 0 < local_amount < 1: 0 else: {OUT}", {}),
+        (LINE_3, f"if a and b and c and d and e: {OUT} else: 0", {}),
+        ("Line 3: Line 2 divided by 0.", "line_2 / 0", {}),
+        ("Line 3: 40 percent of net.", "net * 0.4", {"net": "local_amount * 2"}),
     ],
 )
-def test_the_next_sentence_can_limit_the_result(behind, out, wrong):
-    # The formula check takes one sentence for the clause, and so does the quotation.
-    line = "Line 3: Line 2 minus local_amount."
-    text = f"{LINE_2} {line} {behind}"
-    start = len(LINE_2) + 1
-    clause = sc.SourceStructureBranch(
-        (), "formula-clause", "", line, start, start + len(line)
-    )
-    found = contradicts_the_print(
-        "out",
-        {"period": 2031},
-        clause,
-        source_text=text,
-        rules={"out": _rule("out", out, line)},
-        rates={},
-    )
-    assert found == wrong
+def test_a_doubt_refuses_the_record_of_a_unit(line, out, about):
+    assert not _differs(line, out, **about)
+    assert _differs(line, out, entity="Household", **about)
 
 
-def test_a_line_without_a_quotation_takes_no_limit_of_another_line():
-    line = "Line 3: Line 2 plus local_amount."
-    first = f"{LINE_2} Line 9: Do not enter more than 1,000."
-    line_2 = _rule("line_2", "reported", LINE_2, version=1)
-    assert not _contradicts(line, OUT, line_2, first=first)
-    capped = _rule("line_2", "reported", "Do not enter more than 1,000.")
-    assert _contradicts(line, OUT, capped, first=first)
+def test_each_line_of_a_unit_has_a_condition_of_its_own():
+    line = "Line 3: For a resident person, line 2 plus local_amount."
+    gated = f"if person_is_resident: {OUT} else: 0"
+    first = "Line 2: For a covered person, reported."
+    about = {"first": first, "line_2": "if person_is_covered: reported else: 0"}
+    assert not _differs(line, gated, entity="TaxUnit", **about)
+    about["line_2"] = "if person_is_resident: reported else: 0"
+    assert _differs(line, gated, entity="TaxUnit", **about)
+
+
+def test_a_quotation_from_outside_the_line_ends_the_comparison(monkeypatch):
+    first, wrong = LINE_2, f"{OUT} + 1"
+    assert _differs(LINE_3, OUT, line_2="max(5, reported)")
+    assert _differs(LINE_3, wrong, quoted="line 2  PLUS local_amount")
+    assert not _differs(LINE_3, wrong, quoted=LINE_2)
+    # Line 2 quotes another page as well, which may print the limit.
+    monkeypatch.setitem(globals(), "LINE_2", f"{LINE_2} See page 9.")
+    limit = {"line_2": "max(5, reported)", "first": first}
+    assert not _differs(LINE_3, OUT, **limit)
+
+
+@pytest.mark.parametrize(
+    ("words", "right", "wrong"),
+    [
+        ("Line 2 minus local_amount, floored at zero.", f"max(0, {LESS})", LESS),
+        ("Line 2. Do not enter more than 1,000.", "min(line_2, 1000)", "line_2"),
+        ("Line 2, but not less than 1,000.", "max(line_2, 1000)", "line_2"),
+        ("0.1% of line 2, maximum 9.", "min(line_2 * 0.001, 9)", "line_2 * 0.001"),
+        ("Line 2, maximum $67,800.", "min(line_2, 67800)", "min(line_2, 6780)"),
+        ("The larger of line 2 and 5.", "max(line_2, 5)", "min(line_2, 5)"),
+        ("The higher of line 2 and 5.", "max(line_2, 5)", "min(line_2, 5)"),
+        ("The lower of line 2 and 5.", "min(line_2, 5)", "max(line_2, 5)"),
+        ("The smaller of line 2 and 5.", "min(line_2, 5)", "max(line_2, 5)"),
+        # These don't end as they began.
+        ("(Line 2 plus 5.", "line_2 + 5", None),
+        ("Subtract local_amount and line 2.", LESS, None),
+        ("Line 2 minus local_amount, floored at zero, plus 5.", LESS, None),
+    ],
+)
+def test_the_words_of_a_line_are_read_whole_or_not_at_all(words, right, wrong):
+    assert not _differs(f"Line 3: {words}", right)
+    assert _differs(f"Line 3: {words}", wrong or f"{right} + 1") == bool(wrong)
+
+
+@pytest.mark.parametrize(
+    ("first", "out", "wrong"),
+    [
+        # Two lines have the same number, or a line names itself.
+        (f"{LINE_2} Line 2: 5.", f"{OUT} + 1", True),
+        ("Line 5: 7. Line 5: 8.", "line_2 + 1", False),
+        ("Line 5: Line 5 plus 1.", "line_2 + 1", False),
+        ("Line 5: Line 6 plus 1. Line 6: Line 5 plus 1.", "line_2 + 1", False),
+        # Line 5 has two readings.
+        ("Line 5: 5% of line 2 plus 7.", "line_2 + line_2 * 0.05 + 7", False),
+        ("Line 5: 5% of line 2 plus 7.", "line_2 + (line_2 + 7) * 0.05", False),
+        # Line 5 is a fact of the case here, whatever is printed.
+        ("Line 5: enter reported.", "line_2 + line_5", False),
+        # Line 5 is read, or it has other words, or it isn't on the page.
+        ("Line 5: 7.", "line_2 + 7", False),
+        ("Line 5 is 7.", "line_2 + 7", False),
+        ("Line 5 is 7.", "line_2 + 8", True),
+        ("Line 1: Skip this if line 5 is 3.", "line_2 + 3", True),
+        ("Line 5: See the guide.", "line_2 + 7", False),
+        ("Line 1: 7.", "line_2 + 7", True),
+    ],
+)
+def test_a_line_is_read_where_it_is_printed(first, out, wrong):
+    line = LINE_3 if "local_amount" in out else "Line 3: Line 2 plus line 5."
+    first = first if first.startswith(LINE_2) else f"{LINE_2} {first}"
+    assert _differs(line, out, first=first) == wrong
+
+
+def test_an_amount_that_is_never_below_zero_may_be_guarded():
+    # So do four rules of the 2025 Canadian return.
+    line = "Line 3: Line 2 minus local_amount, floored at zero."
+    guarded = "max(0, line_2 - max(0, local_amount))"
+    assert not _differs(line, guarded)
+    # Few of the amounts are between 1 and 2, or 90 and 91, and so they say nothing.
+    rare = "max(1, min(reported, 2)) + max(90, min(reported, 91))"
+    rare = {"line_2": rare, "first": "Line 2: See the guide."}
+    for least in (10**n for n in range(3, 12)):
+        gated = f"if local_amount > {least}: {OUT} else: 0"
+        assert not _differs(LINE_3, gated, **rare)
+    assert not _differs("Line 3: 5 times reported.", COUNTED)
+    assert _differs("Line 3: 5 times reported.", COUNTED.replace("1:", "2:"))
+
+
+COUNTED = "if reported >= 1: 5 * reported else: 0"
+
+
+def test_a_share_among_nobody_may_be_guarded():
+    line = "Line 3: Line 2 divided by local_amount."
+    guarded = "if local_amount > 0: line_2 / local_amount else: 0"
+    assert not _differs(line, guarded)
+    assert _differs(line, guarded.replace("0: line", "1: line"))
+    line = "Line 3: Line 2 divided by line 5."
+    first = f"{LINE_2} Line 5: reported minus local_amount."
+    guarded = "if line_5 > 0: line_2 / line_5 else: 0"
+    assert not _differs(line, guarded, first, line_5="reported - local_amount")
+
+
+def test_what_is_too_long_is_not_compared():
+    share = "5 percent of line 2"
+    assert _differs(f"Line 3: {' plus '.join([share] * 4)}.", "line_2")
+    assert not _differs(f"Line 3: {' plus '.join([share] * 5)}.", "line_2")
+    many = " plus ".join(["line 2"] * 40)
+    assert not _differs(f"Line 3: {many}.", "line_2")
+    facts = " and ".join(f"fact_{n}" for n in range(5))
+    assert not _differs(LINE_3, f"if {facts}: {OUT} + 1 else: 0")
+    # Each rule reads the one before it twice.
+    chain = {f"a{n + 1}": f"a{n} + a{n}" for n in range(40)}
+    assert not _differs(LINE_3, f"{OUT} + a40", a0="1", **chain)
+    lines = " ".join(f"Line {n + 1}: Line {n} plus line {n}." for n in range(9, 40))
+    first = f"{LINE_2} Line 9: 1. {lines}"
+    assert not _differs("Line 3: Line 2 plus line 40.", "line_2", first=first)
 
 
 def test_an_imported_amount_stands_for_a_printed_number_only_if_the_law_sets_it(
@@ -695,7 +714,7 @@ def rate_findings(root, engine, words, out, result, entity="Person"):
     rules = [_rule("line_2", "reported", LINE_2), _rule("out", out, line)]
     rules = [*([rate] if "rate" in out else []), *(rule | about for rule in rules)]
     case = {
-        "consumer": {"local_amount": 7} if "local_amount" in out else {},
+        "consumer": {"local_amount": 7} if "local_amount" in words else {},
         "provider": {"gross": 50},
         "output": {"line_2": 50, "out": result},
     }

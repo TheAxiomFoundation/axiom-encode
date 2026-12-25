@@ -407,9 +407,9 @@ def test_a_label_value_stated_as_a_quantity_elsewhere_keeps_that_demand():
         assert 1.0 not in view and 3.0 not in view
 
 
-def test_a_member_beyond_the_window_ends_the_run():
-    filler = "The office keeps the record. " * 45
-    assert len(filler) > labels.INLINE_RUN_WINDOW
+def test_a_member_beyond_the_longer_window_ends_the_run():
+    filler = "The office keeps the record. " * 420
+    assert len(filler) > labels.LONG_RUN_WINDOW
     source = (
         "The office checks the following: 1. Identity of the applicant. "
         f"2. Residence. {filler}3. Income of each member."
@@ -947,9 +947,9 @@ def test_whole_run_look_alike_keeps_its_demand(switched_off, monkeypatch, source
     assert not _inline_labels(source, BLOCK)
 
 
-def test_a_whole_run_member_beyond_the_window_voids_the_run():
-    filler = "The office keeps the record. " * 45
-    assert len(filler) > labels.INLINE_RUN_WINDOW
+def test_a_whole_run_member_beyond_the_longer_window_voids_the_run():
+    filler = "The office keeps the record. " * 420
+    assert len(filler) > labels.LONG_RUN_WINDOW
     source = (
         "Reporting Requirements 1. All applicants report. 2. The office records it. "
         f"{filler}3. The unit files it."
