@@ -13,6 +13,7 @@ import pytest
 
 from axiom_encode.harness import source_completeness as sc
 from axiom_encode.harness import validator_pipeline as vp
+from axiom_encode.harness.citation_amounts import DELETED_SECTION
 from tests.scaling import assert_linear_growth, lowest_work
 from tests.test_numeric_recall_closed_forms import _demanded, _module, _parameter
 
@@ -161,6 +162,10 @@ def test_an_amount_after_a_citation_is_asked_for(source, amounts):
         ("Under 7 CFR 273.4 $500 per month", [500], 273.4),
         ("Under 7 CFR 273.4 or more stringent state law, report changes.", [], 273.4),
         ("7 CFR 273.4 or more stringent state law", [], 273.4),
+        ("Under 7 CFR 273.1, 273.4 or more stringent state law.", [], 273.4),
+        ("Under 7 CFR 273.1, 274 Persons who reside there.", [], 274),
+        ("Under 7 CFR 273 and 274, 275, and 90 days after the notice.", [90], 275),
+        ("See 7 CFR 30 Days of absence.", [], 30),
         ("Under parts 3, 4 $500 per month is paid.", [500], 4),
         ("Under sections 3, 4, 5, and 90 days after the notice.", [90], 5),
         ("Under sections 3, 4, 5 or 90 days after the notice.", [90], 5),
@@ -207,6 +212,16 @@ def test_numbers_joined_without_a_blank_make_no_decimal(chapters):
     assert vp.extract_numbers_from_text(source) == {60, 90}
     occurrences = vp.extract_typed_numeric_occurrences_from_text(source)
     assert not vp.numeric_value_is_grounded(30.6, occurrences)
+
+
+def test_only_the_section_of_a_code_leaves_a_mark():
+    def recall(source):
+        return sc.authoritative_numeric_recall_text(source)
+
+    assert DELETED_SECTION in recall("Under 7 CFR § 273.2 30 days")
+    assert DELETED_SECTION in recall("Under 7 CFR section 273.2 30 days")
+    for source in ("§ 273.2 30 days", "7 CFR § 273.2 applies", "7 CFR 273.2 30 days"):
+        assert DELETED_SECTION not in recall(f"Under {source}")
 
 
 @pytest.mark.parametrize("unit", ["seconds", "miles"])

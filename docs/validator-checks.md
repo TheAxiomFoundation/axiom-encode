@@ -1412,7 +1412,7 @@ Limits:
 - Lists of columns and steps read a unit after a number and a range, but no series.
 - In `chapter 51 and 30,60, and 90 days`, without a blank, only 60 and 90 are read. Without a
   citation before it, and after some forms such as `section 273.2` and `7 CFR § 273.2`, `30,60` is
-  still read as 30.6, as before.
+  still read as 30.6, as before. After `7 CFR § 273.2 and` one gate reads 30.6 and the other 60.
 
 ## The heading of a tax form
 

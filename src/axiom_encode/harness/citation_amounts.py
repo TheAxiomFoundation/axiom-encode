@@ -16,9 +16,10 @@ A number of the citation itself must never be asked for. So
   after a singular (`chapter 51`), or after the `and` or `or` that closes the list of
   a plural (`chapters 51 and 52, 30, 60, and 90 days`). In `sections 3, 4, 5, and 90
   days` and in `7 CFR 273, 274, and 90 days` only the 90 is an amount;
-- the second number of a plural belongs to it unless a unit of time, money or rate
-  follows, and so does the one that closes the list: `parts 271 and 273 households
-  must` states no amount;
+- a further number of a list, and the one that closes it, belongs to the citation
+  unless a unit of time, money or rate follows: `parts 271 and 273 households must`
+  states no amount. After a section with a point, though, a whole number is no
+  section: `7 CFR § 273.9, 7 persons`;
 - a number with a decimal point counts no people and shares no unit (`7 CFR 273.1,
   273.4 persons`), and an English unit starts with a small letter (`273.4 Days of
   absence` is a heading);
@@ -39,7 +40,7 @@ _BLANKS = r"[ \t\u00a0\u2007\u2009\u202f]{0,8}"
 # capital letter opens a heading or a table row.
 _GAP = rf"{_BLANKS}(?:\r?\n{_BLANKS}(?-i:(?=[a-zäöü%(])))?"
 # Bounded, so that a page of numbers without spaces stays linear to read.
-_NUMBER = r"\d++(?:,\d{3}(?!\d)|\.\d++|[ \u00a0\u2009\u202f]\d{3}(?!\d)){0,6}+(?!,\d)"
+_NUMBER = r"\d++(?:,\d{3}(?!\d)|\.\d++|[ \u00a0\u2009\u202f]\d{3}(?!\d)){0,6}+"
 _DECIMAL_COMMA = r"\d++(?:\.\d{3}){0,6}+,\d++"
 _WHOLE_NUMBER = r"\d++(?:,\d{3}(?!\d)){0,6}+(?!\.\d)"
 _NUMBER_WORD = r"(?:one|two|four|five|six|nine|ten)"
@@ -163,7 +164,7 @@ def further_numbers(
     if plural is False:
         # `section 5 or 6`, but no `chapter 51 and 6`: a singular has one number.
         return rf"{commas}(?:{others}(?!{AMOUNT_IN_LIST}){item}{after_joiner})?{joined}"
-    closing = conjunction if ranges else rf"(?:{conjunction}|{others})"
+    closing = rf"(?:{conjunction}|{others})"
     closed = rf"{after_joiner}{joined}"
     open_commas = rf"(?:{step(comma, AMOUNT_IN_LIST)})*"
     open_list = open_commas
@@ -171,7 +172,4 @@ def further_numbers(
         more = open_commas if comma_after_joiner else ""
         open_list += rf"(?:{step(others, AMOUNT_IN_LIST)}{more})*"
     open_list += rf"(?:{step(closing, AMOUNT_IN_LIST)}{closed})?"
-    if plural is None:
-        return open_list
-    second = rf"(?!{_MEASURED_AMOUNT}){item}"
-    return rf"(?:{closing}{second}{closed}|(?:{comma}{second})?{open_list})"
+    return open_list

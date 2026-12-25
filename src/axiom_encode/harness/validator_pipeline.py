@@ -2717,7 +2717,6 @@ _STRUCTURAL_SOURCE_CODE_CITATION_PATTERN = re.compile(
     rf"""(?=$|[\s,.;:)\]}}\'"”’–—]|-{JOINED_AMOUNT}))""",
     re.IGNORECASE,
 )
-_DELETED_SECTION_PATTERN = re.compile(DELETED_SECTION)
 _STRUCTURAL_SOURCE_LEGAL_EDITION_PATTERN = re.compile(
     r"\b(?:"
     r"(?i:(?:federal\s+)?Internal Revenue Code)|"
@@ -2801,12 +2800,8 @@ def _source_reference_sequence(plural: bool | None = None) -> str:
 
 
 def _source_reference_range(plural: bool | None = None) -> str:
-    # A range already has the two numbers that a plural needs.
-    end = _source_reference_sequence(False if plural is False else None)
-    return (
-        rf"{_source_reference_sequence(plural)}"
-        rf"(?:\s+to\s+(?!{AMOUNT_IN_LIST}){end})?"
-    )
+    sequence = _source_reference_sequence(plural)
+    return rf"{sequence}(?:\s+to\s+(?!{AMOUNT_IN_LIST}){sequence})?"
 
 
 _SOURCE_REFERENCE_SEQUENCE_PATTERN = _source_reference_sequence()
@@ -15155,7 +15150,6 @@ def _clean_source_text_for_numeric_extraction_tracked(
     tracked = tracked.sub(_STRUCTURAL_SOURCE_FORM_LINES_PATTERN, _blank_match)
     tracked = tracked.sub(_STRUCTURAL_SOURCE_PAGE_COUNTER_PATTERN, _blank_match)
     tracked = tracked.sub(_STRUCTURAL_SOURCE_CODE_CITATION_PATTERN, _blank_match)
-    tracked = tracked.sub(_DELETED_SECTION_PATTERN, _blank_match)
     tracked = tracked.sub(_STRUCTURAL_SOURCE_LEGAL_EDITION_PATTERN, _blank_match)
     tracked = tracked.sub(_STRUCTURAL_SOURCE_STATE_CODE_CITATION_PATTERN, _blank_match)
     tracked = tracked.sub(
