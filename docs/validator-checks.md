@@ -465,8 +465,19 @@ issue #2212, strict option A) check every start date of a new candidate: a
 run that supplies the encoder's resolver attestation (an encode, a
 reviewed-candidate promotion, an EncodeBench case). They cover every corpus
 document class (statute, regulation, manual, policy, guidance). A run with
-amendment or commencement context can date the text by an authenticated
-commencement date, so there only the scaffold is refused. `validate` of an
+amendment or commencement context accepts a start without a basis only when it
+is the `commencement_date` of a bound document that targets the unit by its
+citation, or when an `effective_period` proof atom of the same version quotes a
+bound document, or another manual page of the same publisher, and both the quote
+and that page print "effective" directly before the date (or, for the first of a
+month, `effective 03/2026` or `benefit month of 03/2026 and ongoing`;
+`harness/amendment_start_evidence.py`). The word must open its statement: with a
+capital at the start of a paragraph or after `.`, `;`, `:` or a round or square
+bullet, or after "is", "becomes" or "shall be". So "updated as of 03/23/2026", "no longer effective
+06/30/2024" and also "Income Limits Effective October 1, 2025" are not read, nor
+are "takes effect" and "comes into force". Limit: the code sees that the page
+dates something by that day, not that the day belongs to this rule or is a start.
+`validate` of an
 existing module supplies no attestation and keeps the manual-only check of the
 next section, so landed modules are not affected. A statute or regulation row
 that carries the publisher's amendment notes (`publisher_history_notes`, so far
@@ -719,12 +730,14 @@ rule and this exact text gives, for every printed date, the reason why it is no
 start of the rule. No record lifts a date in the heading, the corpus metadata,
 an amendment document or a proof text.
 
-A unit with amendment or commencement documents is out of the start-basis rule,
-and its manifest has no label. A replacement of such a unit is still refused a
-start without a basis of its own that is `0001-01-01`, `1974-01-01`,
-`1990-01-01` or `2024-01-01`, that is `2008-10-01` without the statement above, or
-that a listed module already had. A real commencement on one of these dates that only the document prints is refused too. Nothing compares the
-old and the new periods of such a unit.
+In a unit with amendment or commencement documents a start without a basis needs
+the support of a bound document, as above, and its manifest has no label. No start
+is carried there: neither the replaced module nor a statement replaces the
+document. A replacement of such a unit is also refused a start without a basis of
+its own that is `0001-01-01`, `1974-01-01`, `1990-01-01` or `2024-01-01`, that is
+`2008-10-01` without the statement above, or that a listed module already had. A
+real commencement on one of these dates that only the document prints is refused
+too. Nothing compares the old and the new periods of such a unit.
 
 The signed manifest labels the start `carried`, and `manifest:start-basis/shape`
 admits that basis only in a manifest with a reviewed-replacement receipt. The
