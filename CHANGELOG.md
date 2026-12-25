@@ -1,3 +1,11 @@
+## 0.2.2541
+
+- Name the test period to use when a case begins before its rule starts (#3086)
+- Read two phrases of 26 USC 1(h)(1)(A) as the law means them (#3037)
+- Read "in which the period falls" and "should not be used … except" in New Zealand law as they are meant (#3047)
+- Read manual numbers as numbers and year ranges as dates in the start checks (#3087)
+- Try a download again in the coverage exemption check (#3097)
+
 ## 0.2.2540
 
 - Read "28-percent rate gain" as a class of gain, not a rate (#3031)
