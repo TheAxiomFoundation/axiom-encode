@@ -54565,14 +54565,10 @@ def _imported_condition_note(
         versions = rule.get("versions")
         for version in versions if isinstance(versions, list) else ():
             text = str(version.get("formula")) if isinstance(version, dict) else ""
-            # Selector names can hold quoted text and function names, so blank the
-            # one and drop the other. A formula without tokens can't be read.
-            for kind, _, start, end in _rulespec_formula_tokens(text) or ():
-                if kind == "STRING":
-                    text = f"{text[:start]}{'0' * (end - start)}{text[end:]}"
-            if _rulespec_formula_tokens(text) is not None:
-                selectors = _formula_exception_selector_names(text)
-                read |= selectors & _formula_read_names(text)
+            # Tokens tell a variable from quoted text and from a called name.
+            read |= _formula_exception_selector_names(
+                _mask_formula_comments(text), condition_names=_formula_read_names
+            )
     names = sorted((read & imported) - own_names)
     if not names:
         return ""
@@ -56264,8 +56260,18 @@ def _version_selector_names(rule: dict[str, Any]) -> set[str]:
     }
 
 
-def _formula_exception_selector_names(formula_text: str) -> set[str]:
-    """Return boolean-control identifiers from one formula text."""
+def _formula_exception_selector_names(
+    formula_text: str,
+    *,
+    condition_names: Callable[[str], set[str]] | None = None,
+) -> set[str]:
+    """Return boolean-control identifiers from one formula text.
+
+    ``condition_names`` reads one condition; the default also returns quoted text
+    and function names.
+    """
+
+    condition_names = condition_names or _exception_condition_names
 
     selector_names: set[str] = set()
 
@@ -56302,11 +56308,11 @@ def _formula_exception_selector_names(formula_text: str) -> set[str]:
             return
         if node.kind == "if":
             for condition in node.selectors:
-                for name in _exception_condition_names(condition):
+                for name in condition_names(condition):
                     record(name)
         elif node.kind == "match":
             for selector in node.selectors:
-                for name in _exception_condition_names(selector):
+                for name in condition_names(selector):
                     record(name)
         for choice in node.choices:
             inspect(choice, depth=depth + 1)

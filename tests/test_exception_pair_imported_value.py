@@ -231,11 +231,12 @@ def test_the_note_never_reads_the_provider(value):
 
 
 def test_two_versions_that_do_not_parse_as_one_text_are_read_alone():
-    rule = _rule(f"{GATE} and not {TERMS}")
+    rule = _rule(f"local_gate and not {TERMS}")
     rule["versions"].append(
         {"effective_from": "2026-01-01", "formula": f"{GATE} or not {TERMS}"}
     )
-    assert f"{NOTE}`{GATE}`." in _finding([rule], _pair()[:1])
+    finding = _finding([rule], _pair()[:1], local=("local_gate",))
+    assert f"{NOTE}`{GATE}`." in finding
 
 
 @pytest.mark.parametrize("imports", [None, 7, [7, None, GATE], {GATE: 1}])
@@ -275,3 +276,23 @@ def test_quoted_text_does_not_stand_in_for_a_condition(result):
 
 def test_a_declared_input_with_spaces_around_its_name_is_not_called_imported():
     assert NOTE not in _finding([_rule()], _pair()[:1], local=(f" {GATE} ",))
+
+
+@pytest.mark.parametrize(
+    ("name", "formula"),
+    [
+        ("max", "if max(balance, 0) > 0: 1 else: max * 2"),
+        ("rate", 'if eligible """rate""": 1 else: rate * 2'),
+        ("rate", "if eligible: 1 # rate\nelse: rate * 2"),
+    ],
+    ids=["function-name", "comment", "line-comment"],
+)
+def test_each_condition_and_result_is_read_on_its_own(name, formula):
+    exports = [_judgment(name, "fact", dtype="Money")]
+    rule = _judgment("tax", formula, dtype="Money")
+    assert NOTE not in _finding([rule], _pair("tax")[:1], exports=exports)
+
+
+def test_a_comment_in_the_formula_does_not_hide_the_import():
+    rule = _rule(f'{GATE} """ section 651 """ and not {TERMS} # see (a)')
+    assert f"{NOTE}`{GATE}`." in _finding([rule], _pair())
