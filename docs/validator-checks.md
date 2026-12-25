@@ -1745,8 +1745,7 @@ check asks a rule to name the 100, and the sentence is evidence for it. The same
 in `Under § 273.2, 30 days after the notice`. Before, the check asked for neither: it read each as
 the next number of the citation.
 
-A number of the citation itself is never asked for because of this rule, and never becomes
-evidence. `citation_end` in `harness/citation_amounts.py` decides where the citation ends:
+A number of the citation itself stays in it, apart from the two forms at the end. `citation_end` in `harness/citation_amounts.py` decides where the citation ends:
 
 - Before a rate or money, a number is always an amount: `sections 651, 661, and 60 percent`.
 - Before a time, it is one if the citation has all its numbers. That is so after a singular
@@ -1764,6 +1763,10 @@ module does not list (seconds, miles), people after `and` (`chapter 51 and 3 dep
 closes a plural list without such a word (`parts 3, 4 and 90 days of leave`), the 30 of `30,60, and 90
 days`, which would read as 30.6, and `1 000 dollars` with a space. In `sections 3, 4 and 90 days of
 leave` the check asks for the 90, as before, but the sentence is still no evidence for it.
+
+Two forms ask for one number too many, because they read like `chapter 51 and 100 to 120 hours` and
+`chapter 51 and 100 and 120 hours`: the 3 in `raise the limit under section 2 and 3 to 40 hours`, and
+the 273 in `under part 271 or 273 and 10 percent is withheld`. A review of the stored law found neither.
 
 ## The heading of a tax form
 

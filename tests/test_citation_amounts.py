@@ -238,6 +238,13 @@ def test_an_amount_after_a_citation_is_asked_for(source, amounts):
         ("Under sections 1 to 6, 8, and 90 days after the notice.", [90], [6, 8]),
         ("Under 7 CFR 273 and 274, 275, and 90 days.", [90], [274, 275]),
         ("Under chapter 51 and 30,60, and 90 days.", [60, 90], [51, 30.6]),
+        # A singular word with two numbers or more.
+        ("Under chapter 7 or 13, 180 days before the date.", [180], [7, 13]),
+        ("Under part 271 or 273, 10 days after the notice.", [10], [271, 273]),
+        ("Under Part 1, 2, or 3, 80 hours per month.", [80], [1, 2, 3]),
+        ("Under article 7 and 8, 14 days beginning with the date", [14], [7, 8]),
+        ("Under section 26-2-108 and 26-2-109, 30 percent is paid.", [0.3], []),
+        ("Under section 1612, 1613 and 1641 individuals are excluded.", [], []),
     ],
 )
 def test_a_part_of_a_citation_is_never_asked_for_or_evidence(source, amounts, numbers):
@@ -252,6 +259,7 @@ def test_a_part_of_a_citation_is_never_asked_for_or_evidence(source, amounts, nu
         ("Nach § 66 und 20 Prozent des Einkommens.", [20]),
         ("Nach § 10, 30 Tage nach dem Antrag.", [30]),
         ("Nach § 10, 30, 60 und 90 Tage.", [30, 60, 90]),
+        ("Nach § 5 und 6, 250 Euro im Monat.", [250]),
         ("Nach §§ 8, 9 und 100 € im Monat.", [100]),
         ("Nach Absatz 2 und 50 Euro im Monat.", [50]),
         ("Nach §§ 8, 9 und 10 gilt dies.", []),

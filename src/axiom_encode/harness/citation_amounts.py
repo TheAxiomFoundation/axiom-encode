@@ -183,8 +183,8 @@ def _further_numbers(text: str, position: int) -> list[_Number]:
             if section is not None and (cut := _amount_after_dash(text, section)):
                 numbers.append(_Number(kind, cut, False, False, cut, unit="dash"))
                 break
-            if section is not None:  # `1396b`, `3(b)`
-                stop = max(stop, section.end())
+            if section is not None and section.end() > stop:  # `1396b`, `26-2-109`
+                stop, value = section.end(), None
             numbers.append(_Number(**joined, end=stop, value=value, unit=unit))
             if unit:
                 break
@@ -220,6 +220,9 @@ def citation_end(match: re.Match[str]) -> int:
         if (
             not _is_whole(number.value)
             or not following.apart
+            # `chapter 7 or 13, 180 days`: the comma stands after a closed list.
+            or (number.joint, following.joint) == ("closing", "comma")
+            and following.unit
             # `lower the tax in section 3101 and 3111 to 5 percent` names no range.
             or (following.joint == "range" and number.value > (following.value or 0))
         ):
@@ -234,7 +237,12 @@ def citation_end(match: re.Match[str]) -> int:
             amount = number.unit == "sure"
         elif singular or plural and closed or point:
             unit = shared[index]
-            amount = unit in _MEASURED or unit == "people" and number.joint == "comma"
+            amount = unit in _MEASURED or (
+                unit == "people"
+                and number.joint == "comma"
+                # `section 1612, 1613, or 1641 individuals` can be three sections.
+                and (point or number.unit == "people")
+            )
         elif closed:
             # Without a plural word a comma after `and` can go on with the list: `7 CFR
             # 273 and 274, 275, and 90 days`.
