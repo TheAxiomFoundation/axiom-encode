@@ -109,6 +109,10 @@ the first one. These findings come first, and the other findings of the try
 stay. No reviewer runs, so the file has no review result (`null`). A run that
 asked for no reviewers keeps its placeholder, a pass without a score.
 
+A draft whose anchors stand for more than about 10 MiB of text, each alias
+written out, never gets this far. Staging refuses it before any step loads it:
+no file is written, and the reason is the error of the run.
+
 When `encode` ranks its tries, such a finding counts like any other one. A try
 that also didn't compile ranks behind the compiled tries. The next try gets the
 findings of the best-ranked try, up to the limit on feedback items, these ones
@@ -156,11 +160,12 @@ Rules (each has a test in `tests/test_check_enforcement.py`):
   blocks.
 - `declare_check` refuses a second declaration of a check id with another
   `enforcement`.
-- Two checks are advisory:
+- Three checks are advisory:
   `complete-source-unit:source-explicit-conditions/gates-collapsed` (issue
-  #2300) and `program:entity/cross-entity-read` (a report-only check of a
-  compiled program, `axiom-encode program-entity-reads`; no validation path
-  calls it). A test pins that list.
+  #2300), `complete-source-unit:structure/marked-labels-unread` (issue #2904)
+  and `program:entity/cross-entity-read` (a report-only check of a compiled
+  program, `axiom-encode program-entity-reads`; no validation path calls it).
+  A test pins that list.
 
 `checks.partition_by_enforcement(issues)` gives `(blocking, advisory)`. The CI
 step of the validator pipeline calls it once, where it builds its result:
@@ -285,7 +290,8 @@ included:
 - **Actions log:** `apply=blocked_validation:` prints the first message of a
   try that the apply checks refused, `compile_issue=` prints up to five
   standalone compile messages, and `generalist_review=error` prints the start
-  of a reviewer's message.
+  of a reviewer's message. `generalist_review=incomplete` prints why the
+  reviewer could not be shown the whole candidate.
 - **Failure bundle:** `issues.json` of the final rejected candidate holds the
   messages of the selected try. The trace of a retry holds its whole prompt,
   with the feedback from the try before it, and a module's `.repair.json` holds
@@ -455,18 +461,401 @@ neither coverage of every legal alternative nor complete semantic equivalence,
 successful protected validation, or oracle parity. No historical failed run is
 reclassified, and generated candidates are not manually rewritten to fit it.
 
+## Start basis of a new candidate
+
+`complete-source-unit:effective-date/start-without-basis` and
+`complete-source-unit:effective-date/snapshot-start-with-stated-date`
+([`harness/start_date_evidence.py`](../src/axiom_encode/harness/start_date_evidence.py),
+issue #2212, strict option A) check every start date of a new candidate: a
+run that supplies the encoder's resolver attestation (an encode, a
+reviewed-candidate promotion, an EncodeBench case). They cover every corpus
+document class (statute, regulation, manual, policy, guidance). A run with
+amendment or commencement context can date the text by an authenticated
+commencement date, so there only the scaffold is refused. `validate` of an
+existing module supplies no attestation and keeps the manual-only check of the
+next section, so landed modules are not affected. A statute or regulation row
+that carries the publisher's amendment notes (`publisher_history_notes`, so far
+New Zealand only; an empty list says that the publisher prints none on this
+row, and counts as notes) is out of this rule: its start comes from the notes, and
+"Start on an as-at date" below checks it. The key is read on New Zealand rows
+only, so no US row can leave the start-basis rule.
+
+The rule is one positive structural test. Code computes a basis for each
+distinct `effective_from` (including the `from` alias and rule-level implicit
+versions), in this order (`start_basis`):
+
+- `printed`: the unit text prints the date (`text_prints_date`), or the
+  evidence text of an `effective_period` proof atom of the same rule whose
+  `source.corpus_citation_path` is the unit's requested path prints it, and
+  that text lies outside the unit text (`start_date_proof_texts`, such as a
+  source history). An evidence text inside the unit text adds nothing: the
+  unit text is read already, and a fragment cut from it can print a date the
+  text does not (`March 2026` cut from `15 March 2026`). An outside text is
+  read alone, without a month with a year or a day-first date at its very
+  start, which may have lost its day number (`excerpt_prints_date`). An atom
+  that cites another unit, the stored parent of a slice, or no unit, is no
+  support. Month names are read with their capital (capitalized or in
+  capitals; May only as `May`, because "may" is a verb), and a day-first
+  date reads with `of` and a four-digit year (`the 15th day of March, 2026`
+  prints the 15th, not the first of March). A month with a year (`March 2026`,
+  `03/2026`) prints the first of that month only directly after an explicit
+  date label (`ISSUE DATE`, `Effective Date`, `Revision Date`, in any case,
+  with or without a colon), or after a text that dates a start or an edition:
+  one of `effective`, `revised`, `rev`, `updated`, `issued`, `dated`,
+  `beginning`, `starting` or `commencing` (`effective March 2026`, `Rev.
+  3/2026`), or `(for the) benefit month of`. The dating text must open its
+  clause: directly in front of it stands the start of the text, a blank line, a
+  character that is no letter, or a form of `be` or `become`. After any other
+  text the month prints nothing (`the end of March 2026`, `mid-March 2026`,
+  `the fifteenth day of March, 2026`, `through March 2026`, `in March 2026`,
+  `no longer effective March 2026`, `from March 2026`, `as of March 2026`, `for
+  the month of March 2026`, `(03/2026)`). A date derived from a printed one
+  (the day after it, also the day after the end of a printed period, or the
+  first day of a printed year or fiscal year) is not printed.
+- `heading`: the unit's witnessed publisher heading states it in the
+  effective-label shape (manual units, as in the next section).
+- `metadata`: the unit's corpus row metadata states it in a date field
+  (`EFFECTIVE_DATE_FIELDS`: `effective_date_printed`,
+  `source_document_effective_date`, `latest_register_effective_date`,
+  `regulation_effective_date`, `rule_effective_date`, `manual_effective_date`,
+  `effective_date`, `effective_start`; `CURRENCY_DATE_FIELDS`:
+  `manual_revision_date`, `compiled_through_date`, `nmac_current_through`; a
+  strict `YYYY-MM-DD` value), or it is the corpus `expression_date` and that
+  differs from `source_as_of`. A `CURRENCY_DATE_FIELDS` date is no basis
+  while an `EFFECTIVE_DATE_FIELDS` field states a date, readable or not, or
+  a note in `EFFECTIVE_DATE_NOTE_FIELDS` prints one: the effective date
+  dates the text (`start-without-basis` names this case).
+- `revision`: it is the row's `manual_revision_date`, and no other field
+  of the lists above, heading label or "effective" text states the same date. This is read
+  first, also when the page prints the date, so the record tells a revision
+  date from an effective date. The date can belong to a whole chapter or volume
+  and be years later than the page's own label. It is no basis, also not
+  through an equal `expression_date`, while the unit text prints "effective"
+  directly before a full date (`effective_date_phrases`): that date dates the
+  rule that it stands with, and a rule outside that part then has no start. The
+  prompt and the issue name the refused date. Limits, all on the strict side or
+  in the label only: a start in other words that falls on the revision date
+  ("applications taken on or after 10/25/2025") is also recorded as `revision`,
+  and is refused beside an "effective" date; an end ("no longer effective June
+  30, 2024") and a date in an example count as an effective date. A slice is
+  read alone: an "effective" date in the parent's lead-in is not seen.
+- `snapshot`: it is `source_as_of` or the evidence floor, and nothing states
+  a date: the unit text prints none (`text_prints_any_date`: every form that
+  a metadata string can print, from one shared pattern set, and also a bare
+  year and a two-digit-year numeric date), no heading
+  recorded on the unit's row dates the unit's text, witnessed or not (it
+  states no start, `heading_effective_date`, and does not look dated,
+  `heading_looks_dated`), the row metadata was read and states none (no
+  stated field, no field that is not a readable date, no note in
+  `STATED_DATE_NOTE_FIELDS` that prints a date, and no other string, at any
+  depth, that holds an ISO date other than `source_as_of` or prints a date in
+  any other form (`metadata_text_prints_date`: a calendar date, a month with
+  a year (also joined by a dash or slash: `03-2026`, `March-2026`), a fiscal
+  year, or a short date after a temporal label such as `Rev. 10-24`; a bare
+  year is not a date there, so a section number or an identifier does not
+  count, and a numeric date needs a four-digit year or is a slash date with
+  a valid month and day (`3/1/26`), so a memo number such as `PM 06-24-07`
+  does not count); only the capture
+  fields in
+  `MECHANICAL_DATE_FIELDS`, a value that is exactly the ISO `source_as_of`,
+  on a US Code row the top-level `created_date`, a capture note and the row's
+  own section number are exempt), and the `expression_date` equals
+  `source_as_of`.
+
+A capture note is a top-level `discovered_via` or `access_note` string: how the
+corpus found or fetched the document. An ISO date directly after a lead that the
+ingest writes (`gap list `, `needs-closure-`, `confirmed by agent `,
+`docs/ingest-runs/`, the list `_CAPTURE_DATE`) is the date of that work. The note
+still bars when it prints any other date or year, and on a row whose heading,
+`title`, `source_url` or citation path prints a year other than the snapshot. The
+row's own section number is a top-level value that equals the last segment of
+the row's citation path on a statute or regulation row and is a hyphenated
+number (`12-6-1110`); a last number from 1900 to 2099 can be a year and bars.
+
+`created_date` is a capture field only when its value is one ISO date and the
+row's `source_url` is an `http` or `https` URL whose network location, parsed
+from the URL, is exactly `uscode.house.gov` (a valid port may follow; a user
+part or a backslash does not count): the US Code ingest writes there the date
+its USLM file was made. On any other row, with any other value, or with no
+`source_url`, it stays a stated date, because another ingest writes an
+enactment date under that name. Another field with the same value stays a
+stated date too. The resolver reads `source_url` beside the
+row identity; it is never part of the row identity or the source attestation.
+
+The unit's row is the attested one. The attestation must name the request
+(`requested_corpus_citation_path`) and the bound release; the row is read at
+the attested resolved path. A sliced unit (a paragraph of a stored section)
+therefore reads the row of its stored parent. A composed unit (a container
+whose text is built from its child rows) also reads every attested component
+row, found by its full row identity: what any of them states counts as the
+unit's metadata, and when one of them cannot be read, the metadata is unread.
+The dates of a component row count as the unit's own row dates do: a
+component `expression_date` that differs from that row's `source_as_of` is a
+stated date (`component_rows.expression_date`), and a component row whose
+`source_as_of` differs from the unit's, or whose dates are not ISO dates,
+states a date that is no basis (`component_rows.source_as_of`). Each bars
+the snapshot.
+The validator, the encoder prompt and the promotion manifest writer build the
+evidence with the same function (`candidate_start_date_evidence`).
+
+Anything else has no basis: the `0001-01-01` scaffold, a date that equals a
+start of a context, precedent or imported module (the match adds nothing),
+and a start that is not a readable date. Every unproven case is no basis:
+row metadata that cannot be read for the attested row bars the snapshot.
+
+A snapshot date refused because something states a date is
+`snapshot-start-with-stated-date`; every other refused start is
+`start-without-basis`. Each issue names the bases the unit offers, with
+their dates, and the reasons the snapshot is barred.
+
+The encoder gets the same rule in its prompt for the same units, with the
+bases computed by the same code. It prefers a printed date, then the
+heading's date, then a stated metadata date, then the floor. Of the stated
+metadata dates it names the effective-date fields first and the revision or
+current-through fields only when no effective-date field states a date; when
+the fields of that group disagree, it names no single date (each stated date
+is still a basis), and without a stated field it names the `expression_date`
+when that differs from `source_as_of`. When no basis gives a start, the
+prompt asks for an unresolved-context blocker. The earlier prompt line
+"Prefer the earliest scaffold date ... copied precedent" is gone: a copied
+date is never offered as a start, in any document class.
+
+The basis is also a signed record. A reviewed-candidate promotion manifest can
+carry `start_basis`, one entry per stated start (`rule`, `field`,
+`effective_from`, `basis`), computed by
+[`start_basis_manifest.py`](../src/axiom_encode/start_basis_manifest.py) from
+the validator's evidence. The module bytes do not carry it. The verifier
+admits the field and checks its shape (`manifest:start-basis/shape`: a real
+calendar date, a start field of the form `versions[N].effective_from`,
+`versions[N].from` or a rule-level `effective_from`/`from`, and no
+`(rule, field)` pair twice); the writer is off until the RuleSpec repositories
+pin an encoder whose verifier admits it.
+
+Migration and re-sign do not reach this rule. The retired-source-metadata
+migration measures each module with `static_ci_findings`, and the waiver audit
+and the cascade fingerprint run `validate`; none of them supplies a source
+attestation or turns on the complete-source analysis that holds the check. An
+existing module of main with a start that has no basis is re-signed as on
+base.
+
+The two reviewed lanes that change a module of main differ (owner decision
+2026-12-21). `apply-reviewed-repair` is not a new encode: it passes the
+verified bytes of the signed predecessor module to the target's validation
+(`repair_predecessor_rulespec`), and a start that is byte-equal to the
+predecessor's start of the same rule and the same version is carried
+(`carried_start_sites`): the same rule index and label, the same field
+(`versions[N].effective_from`, `versions[N].from` or the rule-level field),
+the same date for the engine, and the same scalar text, style and tag in the
+YAML. Every changed, added or moved start is a new candidate's start and gets
+the full rule; a repair with no signed predecessor, or one that cannot be
+read, carries nothing, and so does a file (candidate or predecessor) where
+two rules share a label (a repeated name, or a name such as `rules[2]` that
+is also the label of an unnamed rule). A reviewed-replacement promotion is a new encode and
+stays strict: its validation gets no predecessor, so a start carried over
+from the replaced module needs a basis like any other.
+
+Known limits of the rule:
+
+- A date in the surrounding text (`surrounding-context.txt`: the parent's own
+  text or the other blocks of a manual page) is neither a basis nor a barrier. A
+  page that states "effective 09/02/2025" in another block gives its date-silent
+  blocks no start from that date: they start at the snapshot or at a metadata
+  date, which can be later than the true start. The prompt says the same.
+- `created_date` is a capture field only on US Code rows (an http(s) URL on
+  the host `uscode.house.gov`). On every other row it stays a stated date, because the
+  P.L. 119-21 ingest writes the enactment date of the law under that name; a
+  date-silent unit on such a row has no snapshot basis.
+- The unit text and the metadata strings use different date readers. The unit
+  text bars the snapshot when it prints any date or a bare year
+  (`text_prints_any_date`), so a date-silent paragraph that names a year
+  ("taxable years beginning after 2025") loses the snapshot. In the metadata
+  strings a bare year is no date (`metadata_text_prints_date`), so a section
+  number or an identifier does not bar the snapshot; in a metadata note every
+  year counts.
+- The year of an Act's name (`the Railroad Retirement Act of 1974`) or of a
+  public law citation is a stated year: it bars the snapshot of the unit text.
+  In one text the Act only names a program, in another its enactment is the
+  start ("effective on the date of enactment of the ... Act of 2008", 7 U.S.C.
+  2016(f)(3)). Three forms show that the Act only names a law, and there its year
+  is no date (`_ACT_NAME_YEAR`): programs, payments, benefits, allowances,
+  assistance or requirements `under` the named Act or a section or title of it;
+  `defined in` or `described in` a section of it; and `in accordance with` a
+  section of it. The year must be 2019 or earlier, because a rule of this decade
+  often starts with the Act that it names. A listed word anywhere in the unit
+  that can date something (`effective`, `enacted`, `amended`, `after`, `now`; the
+  list `_CAN_DATE_WORDS` holds stems and only narrows) keeps every Act year a
+  stated year. A date-silent unit with another form of an Act year has no basis
+  from the snapshot; two stored pages are such dead ends
+  (`us-in/manual/dfr/snap-tanf-program-policy-manual/page-240` and `page-271`).
+  Limit: a dating phrase with no listed word beside an accepted form is not seen
+  (`approved`, `implemented`).
+- A year behind a hyphen (`As added by P.L.260-2013`, the Indiana form) is not
+  read, so a statute with no other date is date-silent and gets the snapshot.
+- The unit text also reads these as dates, so they bar the snapshot: an
+  Indiana public law number with a law number from 1 to 12
+  (`P.L.9-2024`), a dotted section number that is a valid date
+  (`2020.10.05 TIME STANDARDS`), a range of section or list numbers after
+  "through" (`2-15 through 2-70`, `3.6.17 through 3.6.20`), a list number
+  after "calendar year" (`calendar year 11.`), and a fraction, an hour range
+  or an age range at a line end or after a temporal word (`1/12`, `6-12`).
+- A day of a month without a year (`(October 1)`, `1 October`, `the 15th day of
+  April of each year`) bars the snapshot, also when it only names a yearly
+  deadline. A list number before a month name reads the same (`Example 3 Jan`).
+- The capitals `MAY 1, 2026` print no date: `MAY` can be the verb.
+- The snapshot basis has two values, `source_as_of` and the evidence floor.
+  When a metadata field restates `source_as_of` exactly, both values stay a
+  basis, as for any unit that states nothing.
+- The repair carry trusts the rule's index and label. A repair that writes
+  new content under the same name at the same index keeps the carried start,
+  and so does a new unnamed rule at the index of an unnamed predecessor rule
+  (owner decision: the same rule is the same index and label).
+- A basis names the place of a date, not its kind. `printed` and `metadata` say
+  where the date was found; they do not say that it is an effective date. A
+  version date (the issue or revision date of this version of the section) gets
+  the same basis as a stated effective date, and the record does not tell them
+  apart ([#2782](https://github.com/TheAxiomFoundation/axiom-encode/issues/2782)).
+  Cases: the issue stamps of the Minnesota Combined Manual (`printed`), and
+  `us-az/manual/des/faa3/arizona-residency/block-3` and
+  `us-md/manual/dhs/snap/210-income/block-3` (`metadata`; the row's own notes
+  name the date a revision date).
+- The issue date on a Minnesota Combined Manual page (`ISSUE DATE 08/2020`) is
+  the date of that version of the section; the rule itself can be older. A
+  reader of 20 sampled pages found no page that states another start for its
+  rules (19 of 20; one is a fragment and unclear), and no page (0 of 20) that
+  shows that its rules began on the issue date. 2,781 corpus rows carry the
+  stamp.
+- A printed date is accepted without a check of its role. The EncodeBench
+  window has two known wrong passes: the date of an example person
+  (`us/manual/ssa/poms/si/00502.108/block-2`), and the end date of a rule used
+  as its start (`us/manual/ssa/poms/si/01130.680/block-3`). The class is
+  larger. In the corpus, at least 15 months after `beginning` date an example
+  person, and 5 of the 11 after `starting` stand in sample letters. A date with
+  a day counts after any text (`no longer effective March 1, 2026`).
+- The month rule sees one word in front of the dating word, not the sentence.
+  `no longer effective March 2026` prints nothing only in that exact form.
+  These still print: `will no longer be effective March 2026`, `shall not be
+  effective`, `shall cease to be effective`, `repealed, effective`, `[Rescinded]
+  Effective`, `The benefit ends, effective`, and `non–effective` with an en
+  dash. A date label has no condition on the text in front, so these print too:
+  `no longer the effective date March 2026`, `Expired issue date 03/2026`,
+  `Proposed effective date: March 2026`, `Non-effective date March 2026`, and
+  the date of the first column under a table header `Expiration Date Effective
+  Date`. In the published corpus none of the 1,045 months after a dating word
+  and none of the 2,885 after a label is negated or ended.
+- A day-first date without `of` also reads a number that belongs to the text in
+  front: `Volume 1 March 2009` prints 1 March 2009, and `Page 1 JULY 2020`
+  prints 1 July 2020. In the corpus, about 40 of the 43 such dates (33 rows)
+  take a page, volume, version or section number as the day. A two-digit year
+  counts, except in front of a four-digit year (`Payment 2 June 15, 2026`
+  prints the 15th only). So table text such as `1st April 15 2nd June 15`
+  prints 1 April 2015 (29 dates), and the Nevada manual, which stamps some
+  pages with the year first (`13 Nov 01` is 1 November 2013), prints 13
+  November 2001 (288 of its 722 stamps, or up to 297 with the 9 unclear stamps
+  `10 Nov 06`). With `of`, a number in front reads the same
+  (`Section 16 of October 2029`); no corpus row has that.
+- The month rule also refuses right dates. Compared with the reader without it,
+  5,113 month dates on 3,369 corpus rows no longer print a first of the month
+  (a date that a row prints more than once counts once). 1,319 of these rows
+  have an Oregon edition stamp (`(07/2026)`) and state the same date in their
+  metadata, which is a basis. A blind reader classed a random 40 of the 5,057
+  dates that an earlier form of the rule refused: 4 are the start of a rule, 11
+  are a version date, and 25 are no start. So about 1 in 10 of the lost dates is
+  a real start, and none of the 4 is the row's `expression_date`. 8 of the 11
+  version dates are, and keep a `metadata` basis; the other 3 are Massachusetts
+  page footers.
+- By the text in front, the lost dates stand after (rows; one row can count
+  twice) a parenthesis 1,431, `in` 687, `for` 218, `through` 192, `after` 125,
+  `prior to` 112, `from` 109, `since` 59 and `on or after` 2, and after a dating
+  word that does not open its clause (`amounts effective January 2026`):
+  `beginning` 79, `effective` 66, `revised` 48, `starting` 18, `issued` 10,
+  `dated` 6, `updated` 2. `as of` (67) and `for the month of` (18) are no
+  dating text, because most of their dates are no start. About 10 of the 55
+  dates lost with these forms are one, such as `As of June 2023`
+  (`us-ny/policy/otda/tanf-state-plan-2024-2026/page-12`) and `$70.00 as of
+  July 2023` (`us-wa/regulation/388/388-478/388-478-0055`).
+- `benefit month of` must open its clause too. That refuses one example month in
+  the corpus (`Earned income is added for the benefit month of April 2009`,
+  `us-ks/manual/dcf/keesm/keesm9371/block-1`). It also refuses right starts:
+  `Effective for the benefit month of March 2026`, `Effective with the benefit
+  month of` and `Beginning with the benefit month of` print nothing. No corpus
+  row has these forms with a date.
+- 254 units have no basis at all because of the month rule (49 of the 3,369
+  rows did not resolve and are not counted). 58 are rows of 42 U.S.C. 61 are
+  Massachusetts pages (106 CMR): 60 have only the footer stamp `3/2018`, and one
+  has `3/2018` and `11/2018`. The fix for them is in the corpus, which should
+  store the stamp as `manual_revision_date`
+  ([axiom-corpus#1106](https://github.com/TheAxiomFoundation/axiom-corpus/issues/1106)).
+  Some of the units are current tables with a start:
+  `us-il/manual/dhs/csmm/134674/block-6` (an allowance table with an `Effective
+  Date` column) and
+  `us-fl/manual/dcf/ess-program-policy-manual/appendix-a-10-federal-benefit-rates/page-1`.
+- At least seven landed modules have a start that only a month form in the unit
+  text states and that the month rule no longer prints:
+  `us/statutes/42/415/b.yaml` (1979-01-01),
+  `us/policies/ssa/cola/2026.yaml` (2026-01-01),
+  `us/policies/ssa/poms/si/02005.001/block-28.yaml` (five example months),
+  `us-il/policies/dhs/csmm/25-06-01.yaml` (1983-08-01 and 2002-01-01, from
+  `us-il/manual/dhs/csmm/19812`), and the modules of
+  `us-de/regulation/title-16/4000-financial-responsibility/4007.2`
+  (2002-10-01), `us-fl/manual/dcf/ess-program-policy-manual/`
+  `appendix-a-12-state-funded-programs-eligibility-standards/page-1`
+  (2025-01-01) and `us-wa/regulation/388/388-478/388-478-0055` (2023-07-01).
+  The number is a minimum, because about 14,700 citations of landed modules did
+  not resolve in the count. `validate` does not change for these modules; a new
+  encode loses the printed basis.
+- The generator prompt does not state the month rule, so a model can offer a
+  start that the check refuses.
+- An Illinois manual memo number in the unit text (`WAG 06-20-00`, `PM
+  03-02-00`) reads as a date, in both directions: it bars the snapshot (on
+  2,909 of 7,700 Illinois manual rows it is the only date form;
+  `us-il/manual/dhs/csmm/33527/block-1` and `61206/block-1` are stored dead
+  ends), and it can support a wrong start (`2000-06-20` from `WAG 06-20-00`).
+  Tracked in
+  [#2781](https://github.com/TheAxiomFoundation/axiom-encode/issues/2781).
+- A range of years joined by a hyphen or a slash (`2026-27`, `2006-2008`,
+  `2024/2025`) is no date for the unit text reader unless a label such as `FY`
+  stands in front, so it does not bar the snapshot. In 59 corpus rows it is the
+  only date form. Tracked in
+  [#2790](https://github.com/TheAxiomFoundation/axiom-encode/issues/2790).
+
+Three forms of a year in the unit text are not read, because the whole citation
+proves a section number. The first (`_SECTION_NUMBER_YEAR`) is a single section
+number, which is `section`, the number, then a letter label without a
+space in front (`section 2015(d)`, `section 2020(aa)`), `of this title`, or
+`of the <Name> Act`, with no blank line between the parts. The second
+(`_SECTION_LIST`) is a list that `of this title` or `of the ... Act` closes
+(`sections 2015, 2025(e)(1), and section 2012(m)(4) of this title`): a number
+with a letter label or its own word `section` is a section, and a bare one only
+after `sections` when every number has four digits and the one `and` or `or`
+stands before the last number (a list of more than 21 numbers is not read); before `the Act` without a name one member needs
+a letter label. The third (`_US_CODE_NUMBER_YEAR`) is a U.S. Code number before
+a letter label or `et seq.` (`7 U.S.C. 2014(d)`). `section
+2015` alone, `section 2015 (as amended)`, `section 2024(FY)`, `this section
+2015(d)`, `sections 2015 and 2016` without a close, `section 5, 2026 and
+section 6 of this title`, `sections 1601 and 1602, 2024, and section 1603 of
+this title`, `(26 U.S.C. 1986)` and `Form 2024` stay
+years, and in a metadata note every year counts. A text that labels a yearly table in the same form (`SNAP section
+2026(a) rates`) is read as a section number.
+
+Run the tests of this rule with
+`uv run --offline --python 3.13 --extra dev python -m pytest -q tests/test_start_date_basis.py`
+(the worktree `.venv` has no pytest; `--extra dev` installs it from the
+local cache).
+
 ## Start date of a date-silent unit
 
 `complete-source-unit:effective-date/start-unsupported`
 ([`harness/start_date_evidence.py`](../src/axiom_encode/harness/start_date_evidence.py),
 issue #2212) checks the start dates of a corpus `manual` unit that prints no
-date, in a run without amendment context. For the same units, the encoder gets
-the rule in its prompt, with dates that code computes from the corpus
-metadata; encodes of other document classes get the earlier prompt text. The
-prompt asks the encoder to prefer a date that the unit text prints, then the
-evidence floor, or the `expression_date` when that date falls after the floor.
+date, in a run without amendment context, when `validate` checks an existing
+module (no resolver attestation). A new candidate is checked by the start-basis
+rule of the previous section instead, and its prompt states that rule.
 
-The maintainer has not decided the six design choices that issue #2212 lists:
+For new candidates, the start-basis rule answers four of the six design
+choices that issue #2212 lists (floor or scaffold: the floor only when nothing
+states a date, never the scaffold; imported starts: no support; manual-only
+scope: every class; unreadable metadata: no snapshot). For existing modules,
+this check keeps the earlier answers to all six:
 
 - the evidence floor or the scaffold as the default start;
 - whether an imported start counts as support;
@@ -494,10 +883,51 @@ dates:
 - the corpus `expression_date` or `source_as_of`;
 - the evidence floor, the first day of the first full calendar month that
   starts on or after `source_as_of` (2026-07-17 gives 2026-08-01; 2026-07-01
-  gives 2026-07-01);
+  gives 2026-07-01), except when the unit's recorded publisher heading dates
+  the text (`heading_looks_dated`: a month with a year, a full numeric date,
+  a year or short date right after a temporal label such as `Effective`,
+  `Prior to`, `Revised` or `Fiscal Year`, or a fiscal-year token such as
+  `FFY25`, also a split year such as `20 20`; after a label a month and two
+  digits read as a month and a year; not an outline, section or memo number
+  such as `1900.3.3` or `06-38-04`, a bare year or year range without a
+  temporal label such as `Act of 1990` or `Income Limits 2025`, or a month or
+  day without a year), or states another start in the effective-label shape,
+  and does not state the floor itself: such a heading dates the unit's own
+  text, and the prompt then does not offer the floor (a `source_as_of` or
+  `expression_date` on the first of a month still supports that date as
+  itself);
 - a date that the evidence text of a proof atom of the same rule with
-  `kind: effective_period` prints; or
+  `kind: effective_period` prints;
+- the start date that the unit's recorded publisher heading states in the
+  effective-label shape (see below); or
 - a version start of an export that the module verifiably imports.
+
+The recorded publisher heading is the corpus row's `heading` when a structural
+witness in the bound release shows that it is the unit's own text cut from
+the publisher document (`recorded_publisher_heading`): the heading is not
+empty; the unit's parent row (same version) records the same `source_path`;
+the heading is not the parent's heading or any text field of the unit's or
+the parent's metadata (a title, a sheet name); it does not print the unit's position (its last citation segment, with
+any separator, or its `page_number`); and no sibling records the same heading.
+The check reads it only for the row that the source attestation resolved for
+this citation in this release.
+
+The heading states a start only in the effective-label shape
+(`heading_effective_date`), a positive structure: an optional short subject,
+then a commencement label (`Effective`, `Effective:`, `Effective Date:`,
+`Effective on`), then the heading's only date, which ends the heading (only
+closing punctuation follows). The subject is an optional outline marker
+(`C.`, `2.`), a short noun phrase that names a table, a rate or a policy and
+ends with its noun (`Policy`, `Income Limits`, `Basis-of-Issuance Tables`;
+not `Maximum Effective Date`), and an optional separator. Any
+other word before the label states no start: a limit (`prior to`, `before`),
+an end, a negation, a condition, a revision or transmittal stamp, an
+identifier, or another date or year. The year has four digits, from 1900 to
+2099. A numeric day and month that can be read either way (`10/01/2025`)
+state no start, and a letter or digit outside ASCII refuses the shape. The
+encoder shows a witnessed heading as `heading` in `provision-metadata.txt`
+(when the unit has manifest metadata), and the prompt's start rule names the
+heading and its date only when the heading has this shape.
 
 The check uses the floor as a proposed calendar convention. Its calculation
 establishes no legal commencement, first corpus custody or text continuity,
@@ -522,7 +952,8 @@ one issue for each distinct value it refuses. It does not examine
 
 Each issue names up to five rules that use the value. Its message and its
 `expected` field list the scaffold and, when the check can read them, the
-corpus `expression_date`, `source_as_of` and the evidence floor. They mention
+corpus `expression_date`, `source_as_of` and the evidence floor (not a floor
+that the unit's dated heading bars). They mention
 dates in the unit text or in an `effective_period` proof atom of the same
 rule only as a kind and name no imported start. The check's `fix` text names no import either. The message gives the
 field as `rules[].versions[].effective_from` at every site; the issue's
@@ -858,6 +1289,76 @@ includes "the family scheme income of the household", since "the scheme income o
 household" doesn't say whom a rule is for either. Rules about a family, a household
 or a tax unit read the excerpt as it stands.
 
+## Numbered subsections from the publisher's marks in New Zealand
+
+New Zealand rows print a subsection's number alone on its line. The text alone
+doesn't prove that such a number is a label, but the publisher's marks do. With
+them, `complete-source-unit:structure/branch-unencoded` asks for each part as for
+one in brackets: `(2)`, `(3)(a)`, `(3)(a)(i)`. `marked_outline` in
+`harness/publisher_spans.py` reads the parts. Only this check uses them.
+
+**What counts as an outline.** A marked number, with capitals after it for an
+inserted one, is a subsection. Marked small letters below it are its paragraphs,
+and marked small roman numerals below a paragraph are its subparagraphs. Text
+above the first label is no part. The first number is 1. An inserted label adds a
+letter to the one before it, A or B first (2, 2A, 2AA, 2B or 2, 2B, 2BA, 2C).
+
+The whole row gives no parts if one label
+
+- is repeated, leaves a gap or goes back (so 1AA before 1 gives none either),
+- shares its line with other text while another label stands alone,
+- lies outside the row's text,
+- fits two levels, such as i after paragraph h,
+- is anything else, such as a capital letter, or
+- has an inserted label below it that stands alone on its line without a mark: any
+  one of its number below a subsection (2A or 2D below 2), the next one below a
+  paragraph or subparagraph.
+
+A row with fewer than two numbered labels has no parts either: one number can be
+the row's own. If a row has two or more and gives no parts, the advisory check
+`complete-source-unit:structure/marked-labels-unread` says which label is the
+reason, and the row keeps the reading of its text.
+
+**What covers a part.** A rule's citation, a verbatim excerpt from inside the part,
+or a precise deferral. A label by itself is no excerpt. An excerpt that runs over
+two subsections counts for both, if its share of each has a whole word; in a row with
+brackets it counts for neither. Lines without a stop at the end of a subsection are
+no share of it, since they can be the headings of the next one. A part that only
+says "[Repealed]" or "[Revoked]" isn't asked for, with or without the heading of the
+next part or a note of the publisher ("Compare: ...", "Section 8(2): repealed, on ...")
+below it, also one that runs over several lines. The paragraphs of a repealed subsection
+are read by themselves. That heading is one line that
+doesn't read like law, or whatever the publisher marks as a heading. A parent
+that prints only its label and a marked heading isn't asked for either.
+
+An excerpt has to hold a whole word of the part. A citation counts whole or not at
+all, and it has to name this unit: "8(2)xyz", "8(2)/a", "x/.../8(2)", the range
+"8(2)–(3)", "§ 8(2)" and "§ 9 Absatz 2" of another law cover nothing.
+
+A marked label without any text below it is still asked for, since the row may have
+lost that text. Only a citation covers it.
+
+**What still goes unseen.** As with brackets, a short quote that the row prints in
+two parts counts for the shorter one (if the quote holds a label, for none), and a
+quote of a heading alone counts for the part above it. If the publisher leaves out the mark of a plain number, letter or
+numeral that ends its list, the text of that label belongs to the part before it.
+
+**A deferral still gets a finding.** This check accepts a precise deferral of a part.
+But `complete-source-unit:deferral/reason-imprecise` reads the text without the marks.
+It finds no subsection (2) there and refuses every deferral of one, a precise one too.
+So a file has to encode or cite each subsection: neither silence nor a deferral passes.
+
+**German sentences.** The reader of the text takes "section 80KW" for a German
+sentence 80. With an outline, the check doesn't ask for such a sentence if two things
+hold. Its number is shown to be a section's: the publisher marks it, as a label or in
+a reference, or two or more capitals end it and "section" or "s" stands before it. And
+the sentence starts at or after the first label, where the parts cover the same words,
+or in a heading right above the first label that names another section, as in
+"Relationship with section 80KW of the Tax Administration Act 1994", with no stop,
+colon, semicolon or dash and no such word as "must", "is" or "applies". In a repealed
+part that isn't asked for, only such a heading counts too. Any other sentence keeps its
+demand, such as "2Carry a receipt" in "1Pay.2Carry a receipt."
+
 ## Publisher marks in New Zealand formula and condition clauses
 
 A New Zealand corpus row can carry the publisher's marks for its labels and
@@ -961,6 +1462,14 @@ limit that a bare purpose hides ("applies for the purposes of calculating the
 levy for every company with more than 100 kites"). Any other heading with a
 condition word ("When not fringe benefit"), and a heading above a later
 subsection, still count as conditions.
+
+**A pair beside an imported value.** A rule such as `imported and not exception` has
+no value that the check can compute. For `complete-source-unit:tests/exception-pair-missing`
+its pair counts (`harness/pair_imported_value.py`) when the other module provably
+doesn't read the input that differs, so the import is the same in both cases, and only
+one yes or no for the import gives both asserted results. This covers formulas of
+`and`, `or` and `not` with a `Judgment` result. An import that may differ, or that
+either value would fit, stays refused.
 
 ## The heading of a tax form
 

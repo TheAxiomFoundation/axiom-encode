@@ -133,8 +133,8 @@ JSON `fetch` as `verify_reviewed_pr`):
   `modified`. Its companion is `modified`, `added` (only when absent on
   `main`) or unchanged, and present at the head. The only other permitted path
   is the derived index `.axiom/index/provisions_to_rules.json` (`added` or
-  `modified`), exactly as the new-module lane permits it. Nothing is removed or
-  renamed. No other `.axiom` path changes (manifests, receipts, registries):
+  `modified`), exactly as the new-module lane permits it; a candidate with a
+  pin cascade may not change it. Nothing is removed or renamed. No other `.axiom` path changes (manifests, receipts, registries):
   the signing run writes those. A segment counts as `.axiom` when it folds to
   it (NFKC, case-fold, trailing dots and spaces stripped), so `.AXIOM` and
   `.axiom.` are refused too; only the exact canonical index path is exempt.
@@ -175,17 +175,34 @@ JSON `fetch` as `verify_reviewed_pr`):
   shrinks silently. Coverage is the set of `applied_files` paths not marked
   `deleted: true`, resolved for the layout as the existing readers resolve
   them (root `.axiom`: repository paths; `<jurisdiction>/.axiom`: relative to
-  the jurisdiction), compared with the pair (primary and companion):
+  the jurisdiction), compared with the pair (primary and companion). A
+  manifest at the historical-root position may be a pre-monorepo owner that
+  lists paths without the jurisdiction (`statutes/7/2014/a.yaml` for
+  `us/statutes/7/2014/a.yaml`): an entry that is not a path of the pair and
+  does not start with a jurisdiction directory is read under the primary's
+  jurisdiction, as the merge guard's old-layout owner check reads it (that
+  check refuses a change of the module while such an owner stays):
   - `exact` (covers a path of the pair and nothing else): listed in `owners`
-    for supersession;
+    for supersession. A pre-monorepo owner is `exact` only when its
+    `citation` is exactly the replacement citation and no other file of the
+    base tree has the same relative path (at the root or under another
+    jurisdiction); the receipt then deletes it. Owner decision D1 (strict
+    direction): the deletion on main is decided at the canary;
+  - `ambiguous` (a historical-root manifest that names the pair only through
+    a relative entry, and whose citation differs, or another file has the
+    same relative path): refused. Superseding it could retire another
+    module's owner; leaving it would leave a second owner. A pinner of a pin
+    cascade has no admitted citation, so such an owner of a pinner refuses;
   - `partial` (covers the pair and other paths): refused, naming the other
     paths. Shrinking such a manifest needs its remainder signed, a later
     slice;
-  - `unrelated` (covers no path of the pair, for example another
-    jurisdiction's module at the historical-root position, or a pre-monorepo
-    manifest whose paths no longer name this module): never touched; listed in
+  - `unrelated` (covers no path of the pair in the reading above, for example
+    another jurisdiction's module named by its full path at the
+    historical-root position): never touched; listed in
     `ignored_at_position` with its digest so the receipt and the guard can
-    require it unchanged;
+    require it unchanged. The receipt's persistent check
+    (`reviewed_replacement_receipt.covers_pair`) reads a historical-root
+    manifest both ways and refuses one that comes to name this module;
   - `unreadable` (not strict JSON, for example a duplicate key or a
     non-finite number, no `applied_files` list, or an entry without a string
     `path`): refused in every layout. A manifest whose coverage cannot be read
@@ -294,10 +311,13 @@ only from the trusted runtime attestation (`reviewed_replacement_admission`),
 refuses a record that is not schema v2, requires the record's predecessor
 (base commit, old digests, and the owner census as an exact set of path,
 layout and digest) to equal what it reads from Git, takes each superseded
-owner's evidence label from the record, and re-verifies the admission live
-before validation and before signing. It uses only Git commands that the
-trusted wrapper admits (`ls-tree` for blob ids, `cat-file blob <id>`,
-`cat-file --batch`): the base tree is materialized as exact raw blobs (not
+owner's evidence label from the record, and re-verifies the admission
+before validation and before signing (`reverify_replacement_candidate`: the
+pull request and the main and branch refs live, the objects named by id from
+its own checkout of the attested base and head; the rebuilt record must
+equal the attested one). It uses only Git commands that the
+trusted wrapper admits (`ls-tree` for blob ids and the recursive trees,
+`cat-file blob <id>`, `cat-file --batch`, `merge-base --is-ancestor`): the base tree is materialized as exact raw blobs (not
 `git archive`, which honours `export-ignore`/`export-subst`), refusing
 symlinks, gitlinks, unsafe paths and over-bound files. It runs
 `replacement_check` as a hard preflight, materializes the full base and
@@ -329,10 +349,14 @@ whole-tree validation, which needs no resolver. The resolver functions
 (`resolved_program_scopes`, `dependent_closure`, `export_readers`,
 `co_scope_names`, `unsupported_program_dependencies`) are removed.
 
-**Not covered yet.** The generalist review (`--require-review` refuses);
-composition files (design below); the workflow slice, which must also turn
-on the program-engine provisioning (no replacement can be admitted without
-the program engine). Cost: whole-tree validation compiles every module and
+**Generalist review.** Made in the local step before the dispatch
+(`review-record create --replacement-base`), never by the writer: the writer
+requires `--require-review-record` and refuses `--require-review`. See
+[reviewed-replacement-review-record.md](reviewed-replacement-review-record.md).
+
+**Not covered yet.** Composition files (design below); the workflow slice,
+which must also turn on the program-engine provisioning (no replacement can
+be admitted without the program engine). Cost: whole-tree validation compiles every module and
 program twice (about 17 minutes on 12 workers for rulespec-us).
 
 **Composition files (#1723), design only.** Select by path, not citation:
@@ -351,7 +375,8 @@ and `_manifest_primary_source_verifications` do not support today.
 module pins by a proof-import hash refuses. Switched on (with the three lane
 switches), the candidate PR may also change the modules that pin the primary,
 but only by the derived refresh of their `hash:` values; the record becomes v3
-and the transaction signs one pin-refresh manifest per pinner. A second switch, `PIN_REFRESH_MAY_SUPERSEDE_MANUAL_OWNER = False`, is the owner decision whether a pin refresh may supersede a pinner owner that is not a generator owner. See
+and the transaction signs one pin-refresh manifest per pinner. The signing
+workflow publishes them only as the receipt names them. A second switch, `PIN_REFRESH_MAY_SUPERSEDE_MANUAL_OWNER = False`, is the owner decision whether a pin refresh may supersede a pinner owner that is not a generator owner. See
 `docs/reviewed-replacement-cross-jurisdiction.md`, section 10.1.
 
 **Rollout order.** (1) Merge the encoder change with both switches off.

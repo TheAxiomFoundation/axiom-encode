@@ -1,8 +1,10 @@
 """Whole-tree before/after validation of a reviewed replacement.
 
 INACTIVE. ``UNIVERSE_VALIDATION_ENABLED`` is ``False``. While it is not
-exactly ``True`` every public function refuses before it reads anything, and
-nothing in ``src/``, ``scripts/`` or the workflows imports this module.
+exactly ``True`` every public function refuses before it reads anything. The
+replacement writer (``cli.py``), the pin cascade and the timing trial
+``scripts/time_whole_tree_validation.py`` import this module, each inside a
+function; the trial turns the switch on in its own process only.
 
 Design: ``docs/reviewed-replacement-cross-jurisdiction.md``. The lane never
 decides which units a replacement can affect. It compiles every module and
@@ -25,18 +27,23 @@ The comparison (section 4.4 of the design) uses only what the engines emit:
 each compiled entry carries ``id = <module target>#<name>``. Entries outside
 the primary must be byte-identical in every artifact; primary entries may
 differ only where the ``replacement_check`` report declares a change
-(``Permission``). Every companion test of every module runs on B and on C,
-case by case: no selection decides which tests can be affected.
+(``Permission``). A companion test runs on B and on C, case by case, unless
+every file it can read is byte-identical on both trees
+(``companion_input_closure``): then its outcome cannot differ. Composition
+modules, tests whose input closure cannot be computed, and every test in
+the full mode (``TESTS_ALL``) always run.
 """
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
 import re
 import stat
 import subprocess
+import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -586,8 +593,14 @@ def _labelled(text: str, tree: Path, work: Path) -> str:
 
 
 def _normalize(text: str, tree: Path, work: Path) -> str:
-    """The first line of the labelled diagnostic, for people (bounded)."""
-    return (_labelled(text, tree, work).splitlines() or [""])[0][:1000]
+    """The first line of the labelled diagnostic, for people (bounded).
+
+    The engine's warnings are passed over when an error follows them.
+    """
+    from .harness.import_load_guard import without_engine_warnings
+
+    error = without_engine_warnings(_labelled(text, tree, work))
+    return (error.splitlines() or [""])[0][:1000]
 
 
 def _failure(prefix: str, text: str, tree: Path, work: Path) -> "UnitResult":
@@ -1868,16 +1881,17 @@ def composition_owners(
     """The owning ProgramSpecs (tree paths) of a composition module, or None.
 
     ``None`` for a module that is not a composition. Through the pipeline's
-    own owner resolver, as the executor resolves owners.
+    own owner resolver, as the executor resolves owners. One lookup walks
+    the import closure of every ProgramSpec again; the lane uses
+    ``composition_owner_index``, which gives the same answer for every
+    composition module of a tree in one walk.
     """
     _require_enabled()
     from . import cli
     from .harness.validator_pipeline import ValidatorPipeline
 
     tree = Path(tree).resolve()
-    payload = cli._safe_load_unique_keys((tree / module).read_text())
-    block = payload.get("module") if isinstance(payload, dict) else None
-    if not (isinstance(block, dict) and block.get("kind") == "composition"):
+    if not is_composition_module(tree, module):
         return None
     pipeline = ValidatorPipeline(
         policy_repo_path=tree / module.split("/", 1)[0],
@@ -1894,15 +1908,448 @@ def composition_owners(
     return sorted(Path(item).resolve().relative_to(tree).as_posix() for item in found)
 
 
+def is_composition_module(tree: Path, module: str) -> bool:
+    """Whether ``module`` declares ``module.kind: composition``.
+
+    Read with the loader the executor and the owner resolver use
+    (``_safe_load_unique_keys``); a file it cannot read raises.
+    """
+    _require_enabled()
+    from . import cli
+
+    payload = cli._safe_load_unique_keys((Path(tree).resolve() / module).read_text())
+    block = payload.get("module") if isinstance(payload, dict) else None
+    return isinstance(block, dict) and block.get("kind") == "composition"
+
+
+def composition_owner_index(
+    validation_engine_checkout: Path,
+    tree: Path,
+    modules: Iterable[str],
+    composer: Path | None,
+) -> dict[str, list[str]]:
+    """{composition module: its owning ProgramSpecs (tree paths)}, in one walk.
+
+    The same answer as ``composition_owners`` for each module, by the same
+    rule as the pipeline's resolver (``_owning_program_specs_snapshot``): a
+    ProgramSpec under the checkout's ``programs/`` owns a module when the
+    module's target is reachable from the spec's scope anchors through
+    top-level ``imports``, each target resolved by the pipeline's own
+    ``_resolve_rulespec_target_file`` and each file read by the pipeline's
+    own loader; a target that does not resolve or a file that cannot be
+    read has no edges, as there. The resolver walks every spec's closure
+    again for each module (minutes per module on a whole tree); here each
+    target is resolved and read once per tree, and each spec's whole closure
+    is kept, so a module is owned exactly when its target is in it.
+
+    Resolution is the same for every module only because every module's
+    jurisdiction root has the tree as its checkout and the pipeline has no
+    dependency roots; anything else refuses. Every file read and every
+    directory the symlink audits walked must keep its first-observed stamp
+    to the end, as in the resolver.
+    """
+    _require_enabled()
+    import yaml
+
+    from . import cli
+    from .harness import validator_pipeline as vp
+
+    tree = Path(tree).resolve()
+    modules = sorted(set(modules))
+    if not modules:
+        return {}
+    pipelines: dict[str, object] = {}
+    targets: dict[str, str] = {}
+    file_stamps: dict[Path, object] = {}
+    directory_stamps: dict[Path, object] = {}
+    try:
+        with cli._rulespec_resolution_cache_scope():
+            cache = vp._RULESPEC_RESOLUTION_CACHE.get()
+            assert cache is not None
+
+            def capture_audits() -> None:
+                for audit in cache.symlink_audits.values():
+                    for directory, stamp in audit.directory_stamps:
+                        if directory_stamps.setdefault(directory, stamp) != stamp:
+                            raise UniverseError(
+                                "the tree changed while composition owners were read"
+                            )
+
+            def stamp_of(path: Path) -> object:
+                stamp = vp._path_mutation_stamp(path)
+                if stamp is None or path.is_symlink():
+                    raise UniverseError(f"{path.name} is unsafe for the owner index")
+                if file_stamps.setdefault(path, stamp) != stamp:
+                    raise UniverseError(
+                        "the tree changed while composition owners were read"
+                    )
+                return stamp
+
+            def read_payload(path: Path) -> object:
+                before = stamp_of(path)
+                text = path.read_text()
+                if vp._path_mutation_stamp(path) != before:
+                    raise UniverseError(
+                        "the tree changed while composition owners were read"
+                    )
+                return vp._safe_load_unique_keys(text)
+
+            for module in modules:
+                jurisdiction = module.split("/", 1)[0]
+                pipeline = pipelines.get(jurisdiction)
+                if pipeline is None:
+                    pipeline = vp.ValidatorPipeline(
+                        policy_repo_path=tree / jurisdiction,
+                        axiom_rules_path=Path(validation_engine_checkout),
+                        local_corpus_release=None,
+                        enable_oracles=False,
+                        axiom_compose_path=composer,
+                    )
+                    checkout = vp._rulespec_checkout_root_for_active_path(
+                        pipeline.policy_repo_path
+                    )
+                    if checkout != tree or pipeline.rulespec_dependency_roots:
+                        raise UniverseError(
+                            f"{jurisdiction}: the owner resolver does not resolve "
+                            "in exactly this tree"
+                        )
+                    pipelines[jurisdiction] = pipeline
+                compile_file = cli._canonical_rulespec_compile_path(
+                    tree / module, tree / jurisdiction
+                )
+                stamp_of(compile_file)
+                relative = compile_file.resolve().relative_to(tree)
+                targets[module] = (
+                    f"{relative.parts[0]}:"
+                    f"{Path(*relative.parts[1:]).with_suffix('').as_posix()}"
+                )
+            capture_audits()
+            # Any pipeline resolves the same way (checked above).
+            resolver = pipelines[min(pipelines)]
+            edges: dict[str, tuple[str, ...]] = {}
+
+            def imports_of(target: str) -> tuple[str, ...]:
+                if target in edges:
+                    return edges[target]
+                found: tuple[str, ...] = ()
+                target_ref = vp._parse_rulespec_target(target)
+                target_file = (
+                    None
+                    if target_ref is None
+                    else vp._resolve_rulespec_target_file(
+                        target_ref,
+                        resolver.policy_repo_path,
+                        rulespec_dependency_roots=resolver.rulespec_dependency_roots,
+                    )
+                )
+                capture_audits()
+                if target_file is not None:
+                    try:
+                        payload = read_payload(target_file)
+                    except (UniverseError, vp.UnsafeRulespecContextPath):
+                        raise
+                    except (OSError, ValueError, yaml.YAMLError):
+                        payload = None
+                    imports = (
+                        payload.get("imports") if isinstance(payload, dict) else None
+                    )
+                    if isinstance(imports, list):
+                        normalized = []
+                        for imported in imports:
+                            if not isinstance(imported, str):
+                                continue
+                            imported_ref = vp._parse_rulespec_target(imported)
+                            if imported_ref is not None:
+                                normalized.append(
+                                    f"{imported_ref.prefix}:"
+                                    f"{imported_ref.relative_path.with_suffix('').as_posix()}"
+                                )
+                        found = tuple(normalized)
+                edges[target] = found
+                return found
+
+            programs_root = tree / vp.RULESPEC_COMPOSITION_SPEC_ROOT
+            candidates = (
+                sorted(programs_root.rglob("*.yaml")) if programs_root.is_dir() else []
+            )
+            closures: dict[str, set[str]] = {}
+            for candidate in candidates:
+                if candidate.is_symlink() or not candidate.is_file():
+                    continue
+                try:
+                    payload = read_payload(candidate)
+                except (UniverseError, vp.UnsafeRulespecContextPath):
+                    raise
+                except (OSError, ValueError, yaml.YAMLError):
+                    continue
+                if not isinstance(payload, dict):
+                    continue
+                program = payload.get("program")
+                scope = payload.get("scope")
+                if not isinstance(program, str) or not isinstance(scope, dict):
+                    continue
+                jurisdiction = program.strip().split("/", 1)[0]
+                country = jurisdiction.split("-", 1)[0]
+                pending: list[str] = []
+                for scope_name, entries in scope.items():
+                    if scope_name in {"exclude", "include", "jurisdictions"}:
+                        continue
+                    if not isinstance(scope_name, str) or not isinstance(entries, list):
+                        continue
+                    prefix = (
+                        country
+                        if scope_name == "federal"
+                        else jurisdiction
+                        if scope_name == "state"
+                        else scope_name
+                    )
+                    for entry in entries:
+                        if not isinstance(entry, str):
+                            continue
+                        raw = entry.strip()
+                        target_ref = vp._parse_rulespec_target(
+                            raw if ":" in raw else f"{prefix}:{raw}"
+                        )
+                        if target_ref is not None:
+                            pending.append(
+                                f"{target_ref.prefix}:"
+                                f"{target_ref.relative_path.with_suffix('').as_posix()}"
+                            )
+                reachable: set[str] = set()
+                while pending:
+                    target = pending.pop()
+                    if target in reachable:
+                        continue
+                    reachable.add(target)
+                    pending.extend(imports_of(target))
+                closures[candidate.resolve().relative_to(tree).as_posix()] = reachable
+            if (
+                vp._rulespec_checkout_root_for_active_path(tree / min(pipelines))
+                != tree
+            ):
+                raise UniverseError("the owner index root changed while it was read")
+            capture_audits()
+            for directory, stamp in directory_stamps.items():
+                if vp._path_mutation_stamp(directory) != stamp:
+                    raise UniverseError(
+                        "the tree changed while composition owners were read"
+                    )
+            for path, stamp in file_stamps.items():
+                if path.is_symlink() or vp._path_mutation_stamp(path) != stamp:
+                    raise UniverseError(
+                        "the tree changed while composition owners were read"
+                    )
+    except vp.UnsafeRulespecContextPath as exc:
+        raise UniverseError(f"the owner index cannot read the tree: {exc}") from exc
+    return {
+        module: sorted(
+            program
+            for program, reachable in closures.items()
+            if targets[module] in reachable
+        )
+        for module in modules
+    }
+
+
+# --- Which companion tests can differ ------------------------------------------------
+
+#: Every companion test runs on both trees (the full mode).
+TESTS_ALL: Final = "all"
+#: A companion test runs only when an input it can read differs (the default).
+TESTS_AFFECTED: Final = "affected"
+_TEST_MODES: Final = frozenset({TESTS_ALL, TESTS_AFFECTED})
+
+
+class _InputClosures:
+    """The input closure of companion tests on one tree, memoized per file.
+
+    A file's references are every string of its parsed YAML (keys included)
+    that is an exact module reference (``_reference_module``) naming a
+    module file of the tree; each of its top-level ``imports`` must be one,
+    and in a test file every string holding ``#`` must be one, or the file's
+    references are unknown. A file that does not parse with unique keys at
+    every depth has unknown references. Every such string counts, not only
+    imports: the closure is a superset of what any tool follows.
+    """
+
+    def __init__(self, tree: Path) -> None:
+        self.tree = Path(tree).resolve()
+        self._references: dict[str, frozenset[str] | None] = {}
+        self._closures: dict[str, frozenset[str] | None] = {}
+        self._digests: dict[str, str] = {}
+
+    def digest(self, relative: str) -> str:
+        """The sha256 of a file of the tree (memoized)."""
+        if relative not in self._digests:
+            self._digests[relative] = hashlib.sha256(
+                (self.tree / relative).read_bytes()
+            ).hexdigest()
+        return self._digests[relative]
+
+    def _module_file(self, relative: str) -> bool:
+        path = self.tree / relative
+        return path.is_file() and not path.is_symlink()
+
+    def references(self, relative: str) -> frozenset[str] | None:
+        if relative in self._references:
+            return self._references[relative]
+        found: frozenset[str] | None = None
+        try:
+            text = (self.tree / relative).read_text(encoding="utf-8")
+            payload, duplicates = _load_yaml_with_duplicates(text)
+        except Exception:  # noqa: BLE001 - unknown references: the test runs
+            payload, duplicates = None, [("?", "?")]
+        if not duplicates:
+            test_file = relative.endswith(".test.yaml")
+            imports = payload.get("imports") if isinstance(payload, dict) else None
+            named: set[str] = set()
+            known = imports is None or (
+                isinstance(imports, list)
+                and all(
+                    (module := _reference_module(item)) is not None
+                    and self._module_file(module)
+                    for item in imports
+                )
+            )
+            for value in _all_strings(payload) if known else ():
+                module = _reference_module(value)
+                if module is None:
+                    if test_file and "#" in value:
+                        known = False
+                        break
+                    continue
+                if self._module_file(module):
+                    named.add(module)
+                elif test_file:
+                    known = False
+                    break
+            if known:
+                found = frozenset(named)
+        self._references[relative] = found
+        return found
+
+    def closure(self, module: str) -> frozenset[str] | None:
+        """Every tree file the companion test of ``module`` can read, or None.
+
+        The companion test file, the module, every module the test file
+        names, and every module any of them names, transitively. ``None``
+        when any of these files has unknown references.
+        """
+        if module in self._closures:
+            return self._closures[module]
+        test = _companion(module)
+        roots = self.references(test)
+        result: frozenset[str] | None = None
+        if roots is not None and self._module_file(module):
+            seen: set[str] = set()
+            pending = [module, *sorted(roots)]
+            known = True
+            while pending:
+                current = pending.pop()
+                if current in seen:
+                    continue
+                seen.add(current)
+                named = self.references(current)
+                if named is None:
+                    known = False
+                    break
+                pending.extend(named - seen)
+            if known:
+                result = frozenset({test, *seen})
+        self._closures[module] = result
+        return result
+
+
+def _statically_runnable(tree: Path, module: str) -> bool:
+    """The companion test passes the executor's static checks.
+
+    Its cases load (``cli._load_rulespec_test_cases``), its case names (as
+    the executor names them) are distinct, and no case expects a scoped
+    refusal (which needs a corpus pipeline the lane does not give). A test
+    that fails one of these errors at the run or setup stage when it runs,
+    and such an error refuses even when identical on both trees; so only a
+    test that passes them may be skipped.
+    """
+    from . import cli
+
+    try:
+        cases = cli._load_rulespec_test_cases(Path(tree) / _companion(module))
+    except Exception:  # noqa: BLE001 - the test runs and reports it
+        return False
+    names = [
+        str(case.get("name") or f"case_{index}") for index, case in enumerate(cases)
+    ]
+    return len(set(names)) == len(names) and not any(
+        "expected_refusal" in case for case in cases
+    )
+
+
+# --- Reads of an executed test -------------------------------------------------------
+
+_READS: list[set[str]] = []
+_READ_HOOK_INSTALLED = False
+
+
+def _record_open(event: str, args: tuple) -> None:
+    if event != "open" or not _READS or not args:
+        return
+    path = args[0]
+    if isinstance(path, int) or path is None:
+        return
+    try:
+        _READS[-1].add(os.fsdecode(os.fspath(path)))
+    except TypeError:
+        return
+
+
+@contextlib.contextmanager
+def _recorded_reads():
+    """Every path this process opens inside the block (an audit hook).
+
+    The hook is installed once per process and records only while a block
+    is open; it sees what Python opens, not what a tool subprocess reads.
+    """
+    global _READ_HOOK_INSTALLED
+    if not _READ_HOOK_INSTALLED:
+        sys.addaudithook(_record_open)
+        _READ_HOOK_INSTALLED = True
+    reads: set[str] = set()
+    _READS.append(reads)
+    try:
+        yield reads
+    finally:
+        _READS.pop()
+
+
+def _tree_files(paths: Iterable[str], tree: Path) -> list[str]:
+    """The regular files of ``tree`` among ``paths``, tree-relative."""
+    tree = Path(tree).resolve()
+    found = set()
+    for raw in paths:
+        try:
+            relative = Path(os.path.realpath(raw)).relative_to(tree)
+        except ValueError:
+            continue
+        if relative.parts and (tree / relative).is_file():
+            found.add(relative.as_posix())
+    return sorted(found)
+
+
 def _run_job(checkout: Path, composer: Path | None, job: tuple) -> object:
     kind, tree, module, owner = job
-    if kind == "owners":
-        return composition_owners(checkout, Path(tree), module, composer)
-    return run_companion_tests(checkout, Path(tree), module, composer, owner)
+    if kind != "test":
+        raise UniverseError(f"unknown lane job {kind!r}")
+    with _recorded_reads() as reads:
+        result = run_companion_tests(checkout, Path(tree), module, composer, owner)
+    result = dict(result)
+    # What the test opened inside the tree, so the parent can check the
+    # input closure that decides which tests run (``check_companion_tests``).
+    result["tree_reads"] = _tree_files(reads, Path(tree))
+    return result
 
 
 def _run_test_batch(payload: dict) -> list:
-    """Run one batch of lane jobs (owner lookups, tests) in a worker process.
+    """Run one batch of companion-test jobs in a worker process.
 
     The worker starts with its parent's switch state: the parent calls this
     only from ``check_companion_tests``, after ``_require_enabled``.
@@ -1930,8 +2377,6 @@ def _run_tests_in_workers(
     threads here only wait on those processes. A worker that fails, exits
     early or exceeds its time limit refuses: it never hangs the lane.
     """
-    import sys
-
     package_root = str(Path(__file__).resolve().parent.parent)
     batches = [jobs[i : i + _TEST_BATCH] for i in range(0, len(jobs), _TEST_BATCH)]
 
@@ -2052,14 +2497,31 @@ def check_companion_tests(
     *,
     composer: Path,
     workers: int = 1,
+    tests: str = TESTS_AFFECTED,
 ) -> dict:
-    """Run every companion test of every module on both trees; add refusals.
+    """Run the companion tests whose outcome can differ; add refusals.
 
-    No selection: the test executor reads source declarations that the
-    compiled artifacts omit (input declarations of any module a case names,
-    and of that module's imports), so no artifact or import closure can say
-    which tests a replacement can reach. Every module with a companion test
-    on either tree runs it on B and on C (on C only for a module that newly
+    Which tests run (``tests``): in the full mode (``TESTS_ALL``) every
+    module with a companion test on either tree runs it. In the default mode
+    (``TESTS_AFFECTED``) a test runs unless it provably cannot differ: the
+    module is not a composition on either tree, its input closure
+    (``_InputClosures.closure``: the test file, the module, every module the
+    test file names, and every module any of them names, transitively) is
+    known on both trees, is the same set of files, and every file of it is
+    byte-identical on B and C. The test executor reads source declarations
+    that the compiled artifacts omit (input declarations of any module a
+    case names, and of that module's imports, review round 2), so the rule
+    is on the files the test can read, never on artifacts. A composition
+    module always runs (the composer reads the whole corpus), and so does a
+    test whose closure is unknown, and so does a test that fails the
+    executor's static checks (``_statically_runnable``). Each skipped test
+    is listed with the digest of its inputs; a skipped module whose compiled
+    artifact differs between the trees refuses (its closure missed an input
+    of the engine), and every non-composition test with a known closure that
+    runs (in both modes) is checked to have opened no file of the tree
+    outside its closure, or the selection refuses.
+
+    A test that runs, runs on B and on C (on C only for a module that newly
     compiles), and the outcomes are compared case by case:
 
     - a companion test present on one tree only refuses;
@@ -2092,6 +2554,8 @@ def check_companion_tests(
     _require_enabled()
     if composer is None:
         raise UniverseError("companion tests need the bound composer")
+    if tests not in _TEST_MODES:
+        raise UniverseError(f"unknown companion-test mode {tests!r}")
     base_tree, candidate_tree = Path(base_tree), Path(candidate_tree)
     work = []
     for unit in report["units"]:
@@ -2120,17 +2584,30 @@ def check_companion_tests(
     # 2026-12-05, D1): a composition's companion runs under each owner. The
     # owners are the programs whose composed program, written by the pinned
     # composer, imports the module (``report["served_by"]``), together with
-    # any further owner the pipeline's resolver names; a module is unowned
-    # only when neither names an owner (review round 5).
+    # any further owner the pipeline's resolver names
+    # (``composition_owner_index``); a module is unowned only when neither
+    # names an owner (review round 5).
     served = report.get("served_by")
-    owner_jobs = [
-        ("owners", tree, unit["path"], None)
-        for unit in work
-        for tree in (base_tree, candidate_tree)
-    ]
-    owners = dict(
-        zip(((tree, path) for _k, tree, path, _o in owner_jobs), run_jobs(owner_jobs))
-    )
+    owners: dict[tuple[Path, str], list[str] | None] = {}
+    for tree in (base_tree, candidate_tree):
+        compositions = []
+        for unit in work:
+            try:
+                composition = is_composition_module(tree, unit["path"])
+            except Exception as exc:  # noqa: BLE001 - an unreadable module refuses
+                raise UniverseError(
+                    f"{unit['path']}: the lane cannot read it to find its "
+                    f"owners: {str(exc)[:300]}"
+                ) from exc
+            if composition:
+                compositions.append(unit["path"])
+            else:
+                owners[(tree, unit["path"])] = None
+        index = composition_owner_index(
+            validation_engine_checkout, tree, compositions, composer
+        )
+        for path in compositions:
+            owners[(tree, path)] = index[path]
     unowned = report.setdefault("unowned_composition_modules", [])
     owner_record = report.setdefault("composition_owners", [])
     runs: list[tuple[dict, str | None]] = []
@@ -2161,6 +2638,11 @@ def check_companion_tests(
                     "lane could not resolve its engine load closure), so the "
                     "owners of composition modules are unknown"
                 )
+    closures = {
+        base_tree: _InputClosures(base_tree),
+        candidate_tree: _InputClosures(candidate_tree),
+    }
+    skipped: list[dict] = []
     for unit in work:
         path = unit["path"]
         on_base, on_candidate = (
@@ -2168,6 +2650,39 @@ def check_companion_tests(
             owners[(candidate_tree, path)],
         )
         if on_base is None and on_candidate is None:
+            if tests == TESTS_AFFECTED:
+                before = closures[base_tree].closure(path)
+                after = closures[candidate_tree].closure(path)
+                if (
+                    before is not None
+                    and before == after
+                    and all(
+                        closures[base_tree].digest(item)
+                        == closures[candidate_tree].digest(item)
+                        for item in sorted(before)
+                    )
+                    and _statically_runnable(base_tree, path)
+                ):
+                    digest = _digest_text(
+                        "\n".join(
+                            f"{item} {closures[base_tree].digest(item)}"
+                            for item in sorted(before)
+                        )
+                    )
+                    unit["tests"] = {
+                        "skipped": "inputs byte-identical",
+                        "inputs": len(before),
+                        "inputs_sha256": digest,
+                    }
+                    skipped.append({"path": path, "inputs_sha256": digest})
+                    if unit["status"] not in {"identical", "pre-existing-failure"}:
+                        report["refusals"].append(
+                            f"{path}: every input of its companion test is "
+                            "byte-identical, but its compile result is "
+                            f"{unit['status']}: the input closure missed a file "
+                            "the engine reads"
+                        )
+                    continue
             runs.append((unit, None))
             continue
         if not owner_inputs_ok:
@@ -2209,11 +2724,42 @@ def check_companion_tests(
     by_job = dict(
         zip(((tree, path, owner) for _k, tree, path, owner in jobs), run_jobs(jobs))
     )
+    # The closure that selects tests must hold for every test that ran: a
+    # test that opened a tree file outside its closure shows a read the
+    # selection cannot see, so the selection refuses.
+    for (tree, path, owner), outcome in by_job.items():
+        reads = outcome.pop("tree_reads", None) if isinstance(outcome, dict) else None
+        if owner is not None or owners[(tree, path)] is not None:
+            continue
+        closure = closures[tree].closure(path)
+        if closure is None:
+            continue
+        outside = sorted(set(reads or ()) - closure)
+        if reads is None or outside:
+            label = "base" if tree == base_tree else "candidate"
+            report["refusals"].append(
+                f"{path}: its companion test on the {label} tree read "
+                f"{', '.join(outside[:10]) or 'files it did not report'} outside "
+                "its input closure, so the closure cannot select tests"
+            )
     accepted = report.setdefault("accepted_composed_compile_failures", [])
     for unit, owner in runs:
         before = by_job.get((base_tree, unit["path"], owner))
         after = by_job[(candidate_tree, unit["path"], owner)]
         _compare_companion(report, accepted, unit, owner, before, after)
+    report["companion_test_selection"] = {
+        "mode": tests,
+        "test_files": len(work),
+        "runs": len(runs),
+        "skipped": len(skipped),
+        "skipped_sha256": _digest_text(
+            json.dumps(
+                sorted(skipped, key=lambda item: item["path"]),
+                sort_keys=True,
+                separators=(",", ":"),
+            )
+        ),
+    }
     report["passed"] = not report["refusals"]
     return report
 
@@ -2607,8 +3153,15 @@ def validate_replacement(
     declared: Mapping[str, Permission],
     workers: int,
     pin_cascade=None,
+    companion_tests: str = TESTS_AFFECTED,
 ) -> dict:
     """Every stage on both trees; the report, refusals included.
+
+    ``companion_tests`` selects which companion tests run
+    (``check_companion_tests``): ``TESTS_AFFECTED`` (default) runs every
+    test whose inputs differ, every composition, every test whose input
+    closure is unknown and every test that fails the executor's static
+    checks; ``TESTS_ALL`` runs every test.
 
     Both trees must have exactly the same units: a replacement changes the
     bytes of one primary and its companion, never which files exist.
@@ -2697,6 +3250,7 @@ def validate_replacement(
         report,
         composer=tools.composer,
         workers=workers,
+        tests=companion_tests,
     )
     report = recheck_determinism(tools, base_tree, candidate_tree, report)
     if pin_cascade is not None:
@@ -2744,6 +3298,14 @@ def binding_field(
     _require_enabled()
     if not report.get("passed"):
         raise UniverseError("a refused report cannot be bound")
+    selection = report.get("companion_test_selection")
+    if not isinstance(selection, dict) or not {
+        "mode",
+        "runs",
+        "skipped",
+        "skipped_sha256",
+    } <= set(selection):
+        raise UniverseError("the report does not record which companion tests ran")
     dependents = [
         {
             "path": unit["path"],
@@ -2804,4 +3366,12 @@ def binding_field(
             ),
             key=lambda item: item["path"],
         ),
+        # Which companion tests ran: the mode, the counts, and the digest of
+        # the skipped tests with their input closures (the report lists them).
+        "companion_tests": {
+            "mode": selection["mode"],
+            "runs": selection["runs"],
+            "skipped": selection["skipped"],
+            "skipped_sha256": selection["skipped_sha256"],
+        },
     }

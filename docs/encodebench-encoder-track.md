@@ -253,7 +253,8 @@ call is a note. An outcome not in this table is refused.
 | Outcome | Producer treatment (queue runner) | Class | In rates |
 |---|---|---|---|
 | `clean_candidate` | `CLEAN`, terminal result | attempt | yes |
-| `deferred_module` | `DEFERRED`, terminal result | attempt | yes |
+| `deferred_module`, `deferred_only` | `DEFERRED`, terminal result (a module with no rules) | attempt | no: counted apart (`deferred_module` column), never a gate pass |
+| `non_computational` | terminal result (a gate-clean module that proves the unit encodes nothing) | attempt | no: counted apart (`non_computational` column), never a gate pass |
 | `refused` | in `MODEL_OUTCOMES` (attempt budget) | attempt | yes, failure |
 | `timeout` | in `MODEL_OUTCOMES` | attempt | yes, failure |
 | `unknown` | in `MODEL_OUTCOMES` | attempt | yes, failure |
@@ -261,6 +262,29 @@ call is a note. An outcome not in this table is refused.
 | `infra_error`, `rate_limited`, `interrupted` | `NO_RESULT_OUTCOMES` (repeated) | infra | no |
 | `already_cited_on_main`, `review_retry_not_run` | `NOTE_OUTCOMES` (attempt 0, no encoder call) | note | not a fact row |
 | `context_incomplete` | final, no attempt budget: the pre-encode gate stopped before a model call | note | not a fact row |
+
+A module with no rules is never a gate pass: it is never progress, and it
+cannot land. Two changes matter when a series crosses them:
+
+- From 2026-12-08 (bfe192cdd) the gate-pass rate, the stage shares and the
+  ops summary leave `deferred_module` and `non_computational` rows out.
+  Reports made before then counted a queue `deferred_module` attempt as a
+  pass. The stored retro fact table (2,697 queue rows in 75 runs) has 132
+  such attempts, in 37 runs. Its final retro report of 2026-12-06 shows
+  49.6% (1325/2670); under the current rule the same rows give 47.0%
+  (1193/2538), and per run the change is between 0 and -20.8 points
+  (largest in small runs with many deferrals). The ops row's
+  `tokens_per_gate_pass` goes from 175,000 to about 194,400 (+11%) on the
+  same rows. (Earlier builds of that report, of 2026-12-05 and the morning
+  of 2026-12-06, show 49.9% and 49.7% for other fact-table changes.)
+- From the merge of the change that made it (2026-12-24 or later; the
+  changelog entry names the release) the fact table's `gate_pass` column is
+  also false for a queue `deferred_module` row. A queue `deferred_only` row
+  and every eval-suite row with no rules (`eval_board.result_gate_pass`)
+  were already false. Rates, the ops summary and the reference-set ledger
+  do not change with it: they already left these rows out. Stored fact
+  tables keep the value they were written with; read
+  `gate_pass and not deferred_module` to compare across the change.
 
 Follow the local A/B process (design file first, three or more reps, paired
 arms started together, an accuracy audit of every pass that only one arm
@@ -379,6 +403,31 @@ invocation order (resuming a run appends to its file). The console summary of `e
 the issue lists, so the runner reads them from the result (for example the
 `--emit-final-rejected-candidate` issues file or the in-process result), not
 from the printed lines.
+
+**Records of a finished kit.** A kit that keeps every attempt in its own
+folder gets its records from one shared command, after its `post.sh`:
+
+```bash
+python -m axiom_encode.harness.encodebench_cli kit-records --kit <kit folder>
+```
+
+It writes `records/<arm>-<run>.jsonl`, one file per run of one arm, and
+`records/index.json` (digest, run id, encoder options and freeze digest per
+file). It needs no change in the kit: it reads `config.json`, the unit list,
+`freeze.json` and the attempt folders, and changes none of them, so the freeze
+stays valid. `--check` builds and validates the records and writes nothing; it
+also works before the run and then shows that every unit has its identity.
+`suite.manifest_sha256` is the digest of the unit list. A unit without an
+attempt has a note. An attempt that the runner stopped or voided, or that
+has no `timing.json` yet, is only counted (`left_out`).
+
+The command stops when the config or the unit list differs from the freeze,
+when an attempt belongs to another freeze, arm, run or encoder or is a replay,
+and when the encoder attested another source text. It reads kits that run
+`encode`. A kit that replays a reviewer or a check on stored modules has no
+encoder attempt and no record here. A unit with its own policy checkout or
+time limit carries it in its `context`, so `encoder-track` refuses such a kit
+(one `context` for all records).
 
 ## Truth sources
 
