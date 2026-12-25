@@ -2753,10 +2753,14 @@ _SYNTHETIC_STATEWIDE_ALLOWANCE_RESTATEMENT_PATTERN = re.compile(
     r"^\s*For\s+[A-Za-z][A-Za-z .'-]*,\s+the\s+allowance\s+is\s+statewide\s+at\s+\$?\d+(?:\.\d+)?\.?\s*$",
     re.IGNORECASE,
 )
+# Keep the historical span of "percent" in "percentage point" while requiring
+# a complete word for both "percentage" and the per cent variants.
+_PERCENT_WORD_PATTERN = r"(?:per\s*cent(?:um)?\b|percent(?=age\b))"
+
 _SOURCE_REFERENCE_TARGET_PATTERN = (
     r"(?:(?:\([A-Za-z0-9ivxlcdmIVXLCDM]+\))+|"
     r"\d+[A-Za-z./-]*(?:\([^)]+\))*(?=$|[\s,.;:])"
-    r"(?!\s*(?:percent|per\s*cent(?:um)?))|"
+    rf"(?!\s*{_PERCENT_WORD_PATTERN})|"
     r"[ivxlcdm]+\b|[A-Z]{1,4}\b|[a-z]\b)"
 )
 _SOURCE_REFERENCE_SEPARATOR_PATTERN = r"(?:,\s*(?:(?:and|or)\s+)?|(?:and|or)\s+)"
@@ -13281,7 +13285,7 @@ def _iter_normalized_special_numeric_matches(
         matches.append((match.span(), ((whole or 0) + numerator / 100) / 100))
 
     for match in re.finditer(
-        rf"(-?[\d,]+)\s*([{fraction_chars}])(?:\s+|-)(?:percent|per\s*cent(?:um)?)",
+        rf"(-?[\d,]+)\s*([{fraction_chars}])(?:\s+|-){_PERCENT_WORD_PATTERN}",
         text,
         re.IGNORECASE,
     ):
@@ -13293,7 +13297,7 @@ def _iter_normalized_special_numeric_matches(
 
     for match in re.finditer(
         r"(-?[\d,]+)\s+(\d+)\s*/\s*(\d+)"
-        r"(?:\s+|-)(?:percent|per\s*cent(?:um)?)",
+        rf"(?:\s+|-){_PERCENT_WORD_PATTERN}",
         text,
         re.IGNORECASE,
     ):
@@ -13307,7 +13311,7 @@ def _iter_normalized_special_numeric_matches(
             )
 
     for match in re.finditer(
-        r"(\d+(?:\.\d+)?)(?:\s+|-)(?:percent|per\s*cent(?:um)?)",
+        rf"(\d+(?:\.\d+)?)(?:\s+|-){_PERCENT_WORD_PATTERN}",
         text,
         re.IGNORECASE,
     ):
@@ -13455,7 +13459,7 @@ def _iter_ascii_mixed_fraction_percentage_component_values(text: str) -> list[fl
     values: list[float] = []
     for match in re.finditer(
         r"(-?[\d,]+)\s+(\d+)\s*/\s*(\d+)"
-        r"(?:\s+|-)(?:percent|per\s*cent(?:um)?)",
+        rf"(?:\s+|-){_PERCENT_WORD_PATTERN}",
         text,
         re.IGNORECASE,
     ):
@@ -18946,7 +18950,7 @@ def _tokenize_numeric_occurrences_from_text(
 
     for match in re.finditer(
         r"(-?[\d,]+)\s+(\d+)\s*/\s*(\d+)"
-        r"(?:\s+|-)(?:percent|per\s*cent(?:um)?)",
+        rf"(?:\s+|-){_PERCENT_WORD_PATTERN}",
         cleaned,
         re.IGNORECASE,
     ):
