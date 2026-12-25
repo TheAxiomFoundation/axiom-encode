@@ -2026,7 +2026,10 @@ CHECK_START_WITHOUT_BASIS = declare_check(
         "when an `effective_period` proof atom of the same version quotes a "
         "bound document, or another manual page of the same publisher, and "
         "the quote and that page both state the date after `effective` at "
-        "the start of a statement. A reviewed repair of a signed "
+        "the start of a statement, or, for a bound document that is required "
+        "for the unit, both state that the text comes into force on it "
+        "(`comes into force on`, `takes effect on`, `tritt am ... in Kraft`, "
+        "`træder i kraft den`). A reviewed repair of a signed "
         "module may keep a start without a basis only at a site where the "
         "signed predecessor writes the same start scalar, at the same rule "
         "index and label, version and start key, in files where no two rules "
@@ -3072,7 +3075,10 @@ def available_start_bases_text(evidence: StartDateEvidence, source_text: str) ->
             "version (`path: versions[N].effective_from`) quotes from a bound "
             "amendment document, or from another manual page of the same "
             "publisher, where the text that states the start opens with "
-            '"Effective" and the date (or prints "is effective" and the date)'
+            '"Effective" and the date (or prints "is effective" and the date); '
+            "in an amendment document that is required for this unit also "
+            '"comes into force on", "takes effect on", "tritt am ... in Kraft" or '
+            '"træder i kraft den" with the date'
         )
     return "; ".join(parts)
 

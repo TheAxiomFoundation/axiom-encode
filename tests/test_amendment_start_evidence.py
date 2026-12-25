@@ -15,6 +15,7 @@ import yaml
 
 from axiom_encode.harness.amendment_start_evidence import (
     amendment_starts,
+    prints_commencement,
     prints_effective_date,
 )
 from axiom_encode.harness.start_date_evidence import (
@@ -54,13 +55,19 @@ WITHOUT = CHECK_START_WITHOUT_BASIS.id
 
 
 def bound(
-    *, required: bool = True, tier: str = "structured", **metadata
+    *,
+    required: bool = True,
+    tier: str = "structured",
+    path: str = NOTICE,
+    body: str = TEXTS[NOTICE],
+    targets: tuple[str, ...] = (UNIT,),
+    **metadata,
 ) -> list[SimpleNamespace]:
     return [
         SimpleNamespace(
-            citation_path=NOTICE,
-            body=TEXTS[NOTICE],
-            metadata=metadata,
+            citation_path=path,
+            body=body,
+            metadata={"amendment_targets": list(targets), **metadata},
             required_for_target=required,
             match_tier=tier,
         )
@@ -73,6 +80,7 @@ def refused(
     page_text=TEXTS.get,
     paths: tuple[str | None, ...] | None = None,
     kind: str = "effective_period",
+    source_text: str = SOURCE,
 ) -> list[str]:
     """The refused starts of a rule with (start, cited page, quote) versions."""
 
@@ -103,7 +111,7 @@ def refused(
     day = date(2026, 7, 17)
     issues = date_silent_start_issues(
         payload,
-        SOURCE,
+        source_text,
         corpus_citation_path=UNIT,
         evidence=StartDateEvidence(
             source_as_of=day,
@@ -217,12 +225,187 @@ def test_the_commencement_date_of_another_provision_does_not_count():
         assert refused(start, documents=documents) == ["2025-07-01"]
 
 
+def test_a_commencement_section_does_not_offer_its_own_date():
+    # Section 5 targets the unit. Its commencement section is required too, but
+    # its own metadata date is the day on which that section came into force.
+    documents = bound(commencement_date="2026-04-06") + bound(
+        path=f"{ACT}/section-9", targets=(), commencement_date="2025-07-17"
+    )
+    assert refused(("2026-04-06", None, None), documents=documents) == []
+    assert refused(("2025-07-17", None, None), documents=documents) == ["2025-07-17"]
+    assert amendment_starts(documents, {}, None).commencement_dates == (
+        date(2026, 4, 6),
+    )
+
+
+def test_a_capture_day_that_no_snapshot_supports_has_no_basis():
+    # The unit prints a date, so the capture day is no snapshot start. With
+    # amendment documents the refusal is the ordinary one.
+    assert refused(
+        ("2026-07-17", None, None), source_text=SOURCE + " Adopted May 2, 2011."
+    ) == ["2026-07-17"]
+
+
+ACT = "de/statute/bgbl-2024-i-449/steuerfortentwicklungsgesetz/document-1"
+GERMAN_FIRST = (
+    "Dieses Gesetz tritt vorbehaltlich des Absatzes 2 am 1. Januar 2025 in Kraft"
+)
+GERMAN_SECOND = "Die Artikel 2, 4 und 6 treten am 1. Januar 2026 in Kraft"
+GERMAN = f"Artikel 10\n\nInkrafttreten\n\n(1) {GERMAN_FIRST}.\n\n(2) {GERMAN_SECOND}."
+DANISH = "Loven tr\u00e6der i kraft den 1. januar 2026."
+
+
+def test_the_german_act_dates_both_starts():
+    act = bound(path=ACT, body=GERMAN)
+    first = ("2025-01-01", ACT, GERMAN_FIRST)
+    second = ("2026-01-01", ACT, GERMAN_SECOND)
+    assert refused(first, second, documents=act) == []
+    # Each start needs its own sentence.
+    assert refused(second, documents=act) == []
+    assert refused(("2025-01-01", ACT, GERMAN_SECOND), documents=act) == ["2025-01-01"]
+
+
+def test_the_danish_commencement_section_dates_the_start():
+    # The section is its own row beside the paragraph that changes the unit.
+    path = "dk/statute/lov-1642-2025/aendring/ikraft-10"
+    for targets in ((UNIT,), ()):
+        section = bound(path=path, body=f"\u00a7 10.\n\n{DANISH}", targets=targets)
+        assert refused(("2026-01-01", path, DANISH), documents=section) == []
+        assert refused(("2026-07-01", path, DANISH), documents=section) == [
+            "2026-07-01"
+        ]
+
+
+def test_only_a_document_that_is_required_for_the_unit_commences_it():
+    start = ("2026-01-01", ACT, GERMAN_SECOND)
+    for document in (
+        bound(path=ACT, body=GERMAN, required=False),
+        bound(path=ACT, body=GERMAN, tier="name"),
+        bound(path=ACT, body="Artikel 10"),
+    ):
+        assert refused(start, documents=document) == ["2026-01-01"]
+    # A manual page that is not bound.
+    page = {OLD_PAGE: "The rule takes effect on January 1, 2026."}
+    quote = page[OLD_PAGE]
+    assert refused(("2026-01-01", OLD_PAGE, quote), page_text=page.get) == [
+        "2026-01-01"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("body", "quote"),
+    [
+        # The quote cuts away what takes the date away.
+        (
+            "\u00a7 5 tritt am 1. Januar 2026 in Kraft, wenn der Bundesrat zustimmt.",
+            "\u00a7 5 tritt am 1. Januar 2026 in Kraft",
+        ),
+        (
+            "Hvis afgiften falder, og loven tr\u00e6der i kraft den 1. januar 2026.",
+            "loven tr\u00e6der i kraft den 1. januar 2026",
+        ),
+        # Only another paragraph sets the day.
+        (
+            "(1) Dieses Gesetz tritt an dem in Absatz 2 bestimmten Tag in Kraft."
+            "\n\n(2) Der Tag nach Absatz 1 ist der 1. Januar 2026.",
+            "Der Tag nach Absatz 1 ist der 1. Januar 2026.",
+        ),
+    ],
+)
+def test_a_conditional_or_moved_date_supports_no_start(body, quote):
+    act = bound(path=ACT, body=body)
+    assert refused(("2026-01-01", ACT, quote), documents=act) == ["2026-01-01"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Dieses Gesetz tritt am 1. M\u00e4rz 2026 in Kraft.",
+        # The umlaut as two characters.
+        "Dieses Gesetz tritt am 1. Ma\u0308rz 2026 in Kraft.",
+        "treten am 1. M\u00e4rz 2026 in Kraft",
+        "Artikel 3 Nr. 2 tritt abweichend von Absatz 1 Satz 2 am 1. M\u00e4rz 2026 in Kraft.",
+        "Artikel 3 tritt mit Ausnahme der Nummern 1 bis 3, 5 und 7a am 1. M\u00e4rz 2026 "
+        "in Kraft.",
+        "Dieses Gesetz tritt am 1. M\u00e4rz 2026 in Kraft und am 31. Dezember 2027 "
+        "au\u00dfer Kraft.",
+        "Artikel 3 tritt abweichend von den Abs\u00e4tzen 1 und 2 am 1. M\u00e4rz 2026 "
+        "in Kraft.",
+        "Dieses Gesetz tritt\nam 1. M\u00e4rz\n2026 in Kraft.",
+        "Vorschriften, die nicht in Absatz 2 stehen, treten am 1. M\u00e4rz 2026 in Kraft.",
+        "Loven tr\u00e6der i kraft den 1. marts 2026, jf. dog stk. 2.",
+        "\u00a7 1, nr. 3, tr\u00e6der i kraft den 1. marts 2026.",
+        "This Act comes into force on 1 March 2026.",
+        "Sections 2 and 3 come into force on the 1st day of March 2026.",
+        "Section 4 takes effect on March 1, 2026, subject to section 9.",
+        "If a claim is late, it fails. This Act comes into force on 1 March 2026.",
+    ],
+)
+def test_the_commencement_forms_that_are_read(text):
+    assert prints_commencement(text, date(2026, 3, 1))
+    assert not prints_commencement(text, date(2026, 1, 3))
+    assert not prints_commencement(text, date(2025, 3, 1))
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # An end, a negation, a limit.
+        "Dieses Gesetz tritt am 1. M\u00e4rz 2026 au\u00dfer Kraft.",
+        "Dieses Gesetz tritt am 1. Mai 2025 in Kraft und am 1. M\u00e4rz 2026 au\u00dfer Kraft.",
+        "Dieses Gesetz tritt nicht am 1. M\u00e4rz 2026 in Kraft.",
+        "Dieses Gesetz tritt fr\u00fchestens am 1. M\u00e4rz 2026 in Kraft.",
+        "Keine Vorschrift tritt am 1. M\u00e4rz 2026 in Kraft.",
+        "Die Aufhebung des \u00a7 3 tritt am 1. M\u00e4rz 2026 in Kraft.",
+        "Loven tr\u00e6der ikke i kraft den 1. marts 2026.",
+        "Det er besluttet, at loven ikke tr\u00e6der i kraft den 1. marts 2026.",
+        "Loven tr\u00e6der tidligst i kraft den 1. marts 2026.",
+        "Ingen del af loven tr\u00e6der i kraft den 1. marts 2026.",
+        "Oph\u00e6velsen af \u00a7 3 tr\u00e6der i kraft den 1. marts 2026.",
+        "No part of this Act comes into force on 1 March 2026.",
+        "Section 4 no longer comes into force on 1 March 2026.",
+        "Section 4 no longer\n\ncomes into force on 1 March 2026.",
+        "The repeal of section 4 takes effect on 1 March 2026.",
+        # A condition.
+        "Dieses Gesetz tritt am 1. M\u00e4rz 2026 in Kraft, sofern der Rat zustimmt.",
+        "Tritt dieses Gesetz am 1. M\u00e4rz 2026 in Kraft, so gilt Absatz 3.",
+        "Hvis \u00a7 3, nr. 2, tr\u00e6der i kraft den 1. marts 2026, bortfalder stk. 4.",
+        "Loven tr\u00e6der i kraft den 1. marts 2026, hvis EU godkender den.",
+        "If section 4 takes effect on 1 March 2026, section 5 lapses.",
+        "The Act comes into force on 1 March 2026 or on assent, whichever is later.",
+        "The Act comes into force on 1 March 2026 and the day of assent, whichever is "
+        "later.",
+        "The Act comes into force on 1 March 2026 unless revoked.",
+        "The Act comes into force on 1 March 2026 or on a later day set by order.",
+        # The date belongs to another verb or to no verb.
+        "Dieses Gesetz tritt am Tag nach der Verk\u00fcndung in Kraft. Am 1. M\u00e4rz 2026 "
+        "endet die Frist.",
+        "Dieses Gesetz tritt vorbehaltlich der am 1. M\u00e4rz 2026 erlassenen Verordnung "
+        "am 1. Mai 2026 in Kraft.",
+        "Das Gesetz vom 1. M\u00e4rz 2026 tritt am Tag nach der Verk\u00fcndung in Kraft.",
+        "Der Verein tritt am 1. M\u00e4rz 2026 in Kraftverhandlungen ein.",
+        "Loven tr\u00e6der i kraft dagen efter den 1. marts 2026.",
+        "Loven af 1. marts 2026 tr\u00e6der i kraft den 1. maj 2026.",
+        "This Act comes into force on the day after 1 March 2026.",
+        "This Act of 1 March 2026 comes into force on assent.",
+        # The order of a numeric date differs between countries.
+        "This Act comes into force on 03/01/2026.",
+        "1. M\u00e4rz 2026",
+    ],
+)
+def test_the_commencement_forms_that_are_not_read(text):
+    assert not prints_commencement(text, date(2026, 3, 1))
+
+
 def test_the_scaffold_never_passes():
     notice = [
         SimpleNamespace(
             citation_path=NOTICE,
             body="Effective 1/1/01, the limit applies.",
-            metadata={"commencement_date": "0001-01-01"},
+            metadata={
+                "amendment_targets": [UNIT],
+                "commencement_date": "0001-01-01",
+            },
             required_for_target=True,
             match_tier="structured",
         )
@@ -277,6 +460,29 @@ def test_known_limit_the_date_of_another_rule_on_the_page_passes():
         ("Income Limits Effective March 1, 2026", False),
         ("The limit is no longer 130% F.P.L. effective 03/01/2026", False),
         ("Part 5 (Updated; Effective 03/01/2026)", True),
+        ("(Effective 03/01/2026)", True),
+        ("Limits (effective 03/01/2026)", False),
+        ("Income Limits (Effective 03/01/2026)", True),
+        ("[Effective 03/01/2026]", True),
+        ("- Effective 03/01/2026", True),
+        ("Limits \u2013 Effective 03/01/2026", True),
+        ("* Effective 03/01/2026", True),
+        ("1) Effective 03/01/2026", True),
+        ("\u25e6 Effective 03/01/2026", True),
+        ("\u25a0 Effective 03/01/2026", True),
+        ("| Limit | Effective 03/01/2026 |", True),
+        ("**Effective 03/01/2026**", True),
+        ("Limits **Effective 03/01/2026**", True),
+        ("Effective on and after March 1, 2026", True),
+        ("For benefit month 03/2026 and ongoing", True),
+        ("until benefit month 03/2026 and ongoing", False),
+        ("last revised 02/17/2026; effective 03/01/2026", True),
+        ("last revised 02/17/2026 effective 03/01/2026", True),
+        ("The rule is repealed; effective 03/01/2026", False),
+        ("Discontinued (Effective 03/01/2026)", False),
+        ("Policy no longer - Effective 03/01/2026", False),
+        ("The limit is not **Effective 03/01/2026**", False),
+        ("Limits-Effective 03/01/2026", False),
         ("The rule takes effect March 1, 2026", False),
         ("until the benefit month of 03/2026 and ongoing", False),
         ("for the benefit month of 03/2026", False),

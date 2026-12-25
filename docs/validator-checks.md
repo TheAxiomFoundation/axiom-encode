@@ -472,11 +472,17 @@ bound document, or another manual page of the same publisher, and both the quote
 and that page print "effective" directly before the date (or, for the first of a
 month, `effective 03/2026` or `benefit month of 03/2026 and ongoing`;
 `harness/amendment_start_evidence.py`). The word must open its statement: with a
-capital at the start of a paragraph or after `.`, `;`, `:` or a round or square
-bullet, or after "is", "becomes" or "shall be". So "updated as of 03/23/2026", "no longer effective
-06/30/2024" and also "Income Limits Effective October 1, 2025" are not read, nor
-are "takes effect" and "comes into force". Limit: the code sees that the page
-dates something by that day, not that the day belongs to this rule or is a start.
+capital at the start of a paragraph or after `.`, `;`, `:`, a bracket, a table
+bar or a list mark, or after "is", "becomes" or "shall be"; after "last revised
+03/23/2026" a small letter counts too. So "updated as of 03/23/2026", "no longer
+effective 06/30/2024" and also "Income Limits Effective October 1, 2025" are not
+read. A bound document that is required for the unit may instead state the date
+at its own verb: "comes into force on 1 January 2026", "takes effect on", "tritt
+(vorbehaltlich des Absatzes 2) am 1. Januar 2025 in Kraft" or "træder i kraft den
+1. januar 2026". A condition ("wenn", "hvis", "if"), a negation, "außer Kraft" and
+a date that only another paragraph sets are not read. Limit: the code sees that
+the page dates something by that day, not that the day belongs to this rule or is
+a start.
 `validate` of an
 existing module supplies no attestation and keeps the manual-only check of the
 next section, so landed modules are not affected. A statute or regulation row

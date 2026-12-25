@@ -10,17 +10,20 @@ but the scaffold. Now a start that has no basis of its own
 - an ``effective_period`` proof atom of the same version that quotes a bound
   document, or another manual page of the same publisher in the bound release,
   where the quote and the page's own text both print the date as an effective
-  date (:func:`prints_effective_date`).
+  date (:func:`prints_effective_date`). In a bound document that is required for
+  this unit, both may instead state that the text comes into force on that date,
+  in English, German or Danish (:func:`prints_commencement`).
 
 Known limits: the code sees that the page dates something by that day, not that
 the day belongs to this rule, or that it is a start ("The waiver ended. Effective
-01/31/2026"). The proof names the text for a reader. "Takes effect" and "comes
-into force" are not read: such a unit needs a ``commencement_date``.
+01/31/2026"). An act that starts its articles on different days supports each of
+these days. The proof names the text for a reader.
 """
 
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
@@ -49,6 +52,68 @@ _CLAUSE_OPENS = re.compile(
     r"\b(?:is|are|was|were|becomes?|became|(?:shall|will) be)\s*$", re.IGNORECASE
 )
 _STATEMENT_STARTS = re.compile(r"(?:^|[.;:\u2022\u25cf\u25aa])\s*$")
+# Also a bracket, a table cell, a list mark or bold type, but not after a word
+# that ends something ("Discontinued (Effective 03/01/2026)").
+_MARK_OPENS = re.compile(
+    r"(?:[(\[|\u25e6\u25a0]|(?:^|\s)(?:[-\u2013\u2014*]|\(?\d{1,2}\))|\*\*)\s*$"
+)
+_ENDS_BEFORE_MARK = re.compile(
+    r"\b(?:not|never|no longer|repealed|discontinued|ended|expired|obsolete"
+    r"|terminated|deleted|removed|suspended|withdrawn|rescinded|revoked"
+    r"|superseded)\W*$",
+    re.IGNORECASE,
+)
+# The date line of a page: "last revised 03/23/2026; effective 03/01/2026".
+_REVISED_BEFORE = re.compile(
+    r"\blast revised \d{1,2}/\d{1,2}/\d{4};?\s*$", re.IGNORECASE
+)
+
+# "tritt ... am 1. Januar 2025 in Kraft", "traeder i kraft den 1. januar 2026" and
+# "comes into force on 1 January 2026". The date stands directly at its verb.
+# Between the German verb and the date only a reference to another provision may
+# stand ("vorbehaltlich des Absatzes 2"): the act states the date itself. Any
+# other word there ("nicht", "fruehestens", a subject) is not read.
+_GERMAN_MONTHS = (
+    "Januar Februar M\u00e4rz April Mai Juni Juli August September Oktober "
+    "November Dezember"
+).split()
+_DANISH_MONTHS = (
+    "januar februar marts april maj juni juli august september oktober "
+    "november december"
+).split()
+_GERMAN_REFERENCE = (
+    r"(?:(?:vorbehaltlich|abweichend von|mit Ausnahme)"
+    r"(?: (?:von|der|des|dem|den|und|bis|sowie|oder|Abs(?:atz(?:es)?|\u00e4tzen?|\.)"
+    r"|Art(?:ikel[ns]?|\.)|Nummern?|Nr\.|Satz(?:es)?|S\u00e4tzen?|\d{1,3}[a-z]?)"
+    r",?){1,25} )?"
+)
+_GERMAN_COMMENCEMENT = re.compile(
+    rf"\b(?:tritt|treten) {_GERMAN_REFERENCE}am (?P<day>\d{{1,2}})\. ?"
+    rf"(?P<month>{'|'.join(_GERMAN_MONTHS)}) (?P<year>\d{{4}}) in Kraft\b"
+)
+_DANISH_COMMENCEMENT = re.compile(
+    r"\btr\u00e6der i kraft den (?P<day>\d{1,2})\. ?"
+    rf"(?P<month>{'|'.join(_DANISH_MONTHS)}) (?P<year>\d{{4}})(?!\d)"
+)
+_ENGLISH_COMMENCEMENT = re.compile(r"\b(?:comes? into force|takes? effect) on ")
+# What takes the date away: before the verb in the same sentence a condition, a
+# negation at the verb or of the subject, or the end of a rule as the subject;
+# after the date a condition or another day.
+_NO_COMMENCEMENT_BEFORE = re.compile(
+    r"\b(?:if|unless|whether|hvis|s\u00e5fremt|medmindre)\b"
+    r"|\b(?:not|never|no longer|cannot|ikke|aldrig)(?: \w+)?\s*$"
+    r"|^\W*(?:no|none|neither|nothing|keine?r?|ingen)\b"
+    r"|\b(?:repeal|revocation|expiry|expiration|termination|cessation"
+    r"|Aufhebung|oph\u00e6velsen?)\b",
+    re.IGNORECASE,
+)
+_NO_COMMENCEMENT_AFTER = re.compile(
+    r",? ?(?:(?:but |aber |men )?only )?(?:if|unless|provided|or|at the earliest"
+    r"|wenn|falls|sofern|soweit|oder|es sei denn|hvis|s\u00e5fremt|medmindre|eller"
+    r"|tidligst|senest)\b|[^.;]*\bwhichever\b",
+    re.IGNORECASE,
+)
+_SENTENCE_BREAK = re.compile(r"\n|[.;:!?] (?=[^\W\d_a-z\u00df-\u00ff]|[\u00a7(\u201e])")
 
 
 @dataclass(frozen=True)
@@ -60,6 +125,9 @@ class AmendmentStarts:
     commencement_dates: tuple[date, ...] = ()
     # The text of a page of the bound release, or None when it has none.
     page_text: Callable[[str], str | None] | None = None
+    # The bound documents that discovery requires for this unit: an act that
+    # targets the unit, and the section that holds its commencement.
+    required_paths: frozenset[str] = frozenset()
 
     def text_of(self, citation_path: str, unit_paths: Sequence[str]) -> str | None:
         """The text that a proof may quote for a start, or ``None``.
@@ -95,22 +163,32 @@ def amendment_starts(
 
     Discovery also binds other provisions of the same act, and documents that
     match by name only. Their ``commencement_date`` can date another provision,
-    so it counts only for a document that targets this unit by its citation.
+    so it counts only for a document that targets this unit by its citation. The
+    commencement section of such a document is required too but names no target:
+    its text can state the date, its own metadata dates that section only.
     """
 
+    from axiom_encode.harness.evals import _amendment_provision_targets
+
     found = dict(texts)
+    required_paths: set[str] = set()
     commencement: list[date] = []
     for document in documents:
         path = str(getattr(document, "citation_path", "") or "").strip(" /")
         body = getattr(document, "body", None)
         if path and isinstance(body, str) and body.strip():
             found.setdefault(path, body)
+        if (
+            not getattr(document, "required_for_target", False)
+            or getattr(document, "match_tier", None) == "name"
+        ):
+            continue
+        required_paths.add(path)
         metadata = getattr(document, "metadata", None)
         value = (
             metadata.get("commencement_date")
             if isinstance(metadata, Mapping)
-            and getattr(document, "required_for_target", False)
-            and getattr(document, "match_tier", None) != "name"
+            and any(_amendment_provision_targets(metadata))
             else None
         )
         if isinstance(value, date):
@@ -124,6 +202,7 @@ def amendment_starts(
         tuple(sorted(found.items())),
         tuple(sorted(set(commencement))),
         page_text,
+        frozenset(required_paths),
     )
 
 
@@ -140,6 +219,7 @@ def prints_effective_date(text: str, value: date) -> bool:
 
     for paragraph in re.split(r"\n\s*\n", text):
         folded = " ".join(paragraph.split())
+        folded = re.sub(r"(?i)\b(effective) on and after\b", r"\1 on", folded)
         for match in dates._EFFECTIVE_FULL_DATE.finditer(folded):
             if (
                 _opens(folded, match.start())
@@ -156,13 +236,59 @@ def prints_effective_date(text: str, value: date) -> bool:
             for match in re.finditer(
                 rf"\b(?:effective(?: dates?)? ?:? ?(?:(?:in|with|for) )?"
                 rf"(?:the month of )?{month}"
-                rf"|(?:for the )?benefit month of {month} and ongoing\b)",
+                rf"|(?:for (?:the )?)?benefit month (?:of )?{month} and ongoing\b)",
                 folded,
                 re.IGNORECASE,
             ):
                 if _opens(folded, match.start()):
                     return True
     return False
+
+
+def prints_commencement(text: str, value: date) -> bool:
+    """Whether ``text`` states that something comes into force on ``value``.
+
+    Reads the English, German and Danish verb with its own full date. A date
+    that only another sentence or paragraph sets is not read, nor is a numeric
+    date (its order differs between countries).
+    """
+
+    from axiom_encode.harness import start_date_evidence as dates
+
+    text = unicodedata.normalize("NFC", text)
+    # A paragraph that goes on in small letters continues its sentence.
+    paragraphs = re.split(r"\n\s*\n(?!\s*[a-z\u00df-\u00ff])", text)
+    folded = "\n".join(" ".join(paragraph.split()) for paragraph in paragraphs)
+    ends: list[tuple[int, int]] = []
+    for pattern, months in (
+        (_GERMAN_COMMENCEMENT, _GERMAN_MONTHS),
+        (_DANISH_COMMENCEMENT, _DANISH_MONTHS),
+    ):
+        for match in pattern.finditer(folded):
+            stated = (
+                int(match["year"]),
+                months.index(match["month"]) + 1,
+                int(match["day"]),
+            )
+            if stated == (value.year, value.month, value.day):
+                ends.append((match.start(), match.end()))
+    for match in _ENGLISH_COMMENCEMENT.finditer(folded):
+        phrase = dates._EFFECTIVE_FULL_DATE.match(
+            "effective " + folded[match.end() : match.end() + 60].removeprefix("the ")
+        )
+        if (
+            phrase is not None
+            and phrase["num_month"] is None
+            and dates._phrase_states(phrase.group(), value)
+        ):
+            end = folded.index(phrase.group()[len("effective ") :], match.end())
+            ends.append((match.start(), end + len(phrase.group()) - len("effective ")))
+    return any(
+        _NO_COMMENCEMENT_BEFORE.search(_SENTENCE_BREAK.split(folded[:start])[-1])
+        is None
+        and _NO_COMMENCEMENT_AFTER.match(folded[end:]) is None
+        for start, end in ends
+    )
 
 
 def _year_window(phrase: str, value: date) -> bool:
@@ -172,10 +298,20 @@ def _year_window(phrase: str, value: date) -> bool:
 
 
 def _opens(text: str, start: int) -> bool:
-    if _STATEMENT_STARTS.search(text[:start]):
+    before = text[:start]
+    if _STATEMENT_STARTS.search(before):
         # A lower-case word can be the rest of a sentence ("130% F.P.L. effective").
-        return text[start].isupper()
-    return _CLAUSE_OPENS.search(text[:start]) is not None
+        return text[start].isupper() or _REVISED_BEFORE.search(before) is not None
+    mark = _MARK_OPENS.search(before)
+    if mark is not None:
+        return (
+            text[start].isupper()
+            and _ENDS_BEFORE_MARK.search(before[: mark.start()]) is None
+        )
+    return (
+        _CLAUSE_OPENS.search(before) is not None
+        or _REVISED_BEFORE.search(before) is not None
+    )
 
 
 def amendment_start_supported(
@@ -209,16 +345,19 @@ def amendment_start_supported(
         )
         if not isinstance(path, str) or not _names_version(atom, rule, field):
             continue
-        quotes = [
-            text
-            for _name, text in proof_source_evidence_texts(source)
-            if prints_effective_date(text, value)
-        ]
-        if not quotes:
+        path = path.strip()
+        page = starts.text_of(path, unit_paths)
+        if page is None:
             continue
-        page = starts.text_of(path.strip(), unit_paths)
-        # The page itself too: a quote can cut "no longer" away.
-        if page is not None and prints_effective_date(page, value):
+        quotes = [text for _name, text in proof_source_evidence_texts(source)]
+        readers = [prints_effective_date]
+        if path in starts.required_paths:
+            readers.append(prints_commencement)
+        # The page itself too: a quote can cut "no longer" or "if" away.
+        if any(
+            reads(page, value) and any(reads(quote, value) for quote in quotes)
+            for reads in readers
+        ):
             return True
     return False
 
