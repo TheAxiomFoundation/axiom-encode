@@ -335,6 +335,8 @@ _TELEPHONE = re.compile(
 def _label_may_stand(text: str, start: int) -> bool:
     """No word of a title and no number stands directly before the label word."""
 
+    if text[max(0, start - 40) : start].rstrip(" \t").endswith(")"):
+        return False  # `Income Limits (Monthly) Table 1 in household`
     before = _BEFORE_LABEL.search(text, max(0, start - 40), start)
     if before is None:
         return True

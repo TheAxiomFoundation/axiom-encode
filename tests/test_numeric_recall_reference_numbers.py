@@ -322,6 +322,8 @@ def test_the_rules_read_only_units_of_the_united_states(rule, source, citation):
         ("A visa gift card counts. Codes C-1 for one adult, C-2.", [1.0, 2.0]),
         ("Rate is 1 . 5 T I M E S T H E W A G E", [1.0, 5.0]),
         ("Table 3 (three) persons", [3.0]),
+        ("Income Limits (Monthly) Table 1 in household 1,580", [1.0]),
+        ("Multiply by 4 . 3 C O N V E R S I O N", [4.0, 3.0]),
         ("1.5 P E R C E N T of income", [1.5]),
     ],
 )
