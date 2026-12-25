@@ -143,6 +143,8 @@ def test_a_proportion_needs_a_product_or_a_quotient(verdict, rules):
     wrong  paid = income - credit_rate -> 999.95
     wrong  paid = max(income, credit_rate) -> 1000
     wrong  paid = credit_rate -> 0.05
+    # The input is declared as money, so a later product doesn't make the sum right.
+    wrong  paid = income + credit_rate -> 1000.05; later = paid * 2 -> 2000.1
     """),
 )
 def test_the_rate_of_a_percentage_is_no_amount(text, verdict, rules):
