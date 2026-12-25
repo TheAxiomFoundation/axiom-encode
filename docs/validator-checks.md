@@ -1556,11 +1556,12 @@ satisfy more clauses than before and none fewer, but each result that a test cas
 asserts still counts for one clause only. So a finding can disappear, and it can
 also move to another clause of the row.
 
-**Numbers in conditions.** A yes-or-no rule that decides a formula branch
-can supply numbers to that branch only if at least one of its quotes matches
-the clause and contains a number. Quoting “long period” here and “70 days”
-elsewhere cannot account for a missing 70 dollars. Once a quote qualifies,
-the check still counts all numbers from the condition it ran.
+**Numbers in conditions.** The check follows an asserted yes-or-no rule that
+decides a formula branch and quotes the clause, even if it quotes only words.
+It counts the numbers from that rule’s own tests when the rule or a parameter
+it reads quotes a number in the clause. A rule it calls can supply its own
+evidence. Quoting “long period” here and “70 days” elsewhere cannot account
+for a missing 70 dollars.
 
 **Formula and rounding clauses.** `complete-source-unit:tests/formula-branch-unwitnessed`
 and `complete-source-unit:tests/rounding-unwitnessed` read a clause as printed

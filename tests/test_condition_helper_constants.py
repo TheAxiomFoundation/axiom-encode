@@ -190,14 +190,62 @@ def test_a_number_of_another_clause_does_not_stand_in(
     assert _unwitnessed(rules, outputs, text=text, **facts)
 
 
+def _parameter(name, value, quote):
+    rule = _rule(name, "Integer", str(value), quote)
+    rule["kind"] = "parameter"
+    rule["metadata"]["proof"]["atoms"][0]["kind"] = "parameter"
+    return rule
+
+
+SERVICE = (
+    "If you meet the following requirements, the credit is the base amount "
+    "multiplied by 0.20: you were a volunteer, and you performed 200 hours "
+    "of eligible service."
+)
+HOURS = "200 hours of eligible service"
+
+
+def test_a_word_only_condition_can_join_rules_that_quote_numbers():
+    rules = [
+        _rule("enough_hours", "Judgment", "eligible_hours == 200", HOURS),
+        _rule(
+            "meets",
+            "Judgment",
+            "volunteer_count > 0 and enough_hours",
+            "you meet the following requirements",
+        ),
+        _rule("credit", "Money", "if meets: 0.20 * base_amount else: 0", SERVICE),
+    ]
+    outputs = {"enough_hours": "holds", "meets": "holds", "credit": 200}
+    assert not _unwitnessed(
+        rules, outputs, text=SERVICE, volunteer_count=1, eligible_hours=200
+    )
+
+
+@pytest.mark.parametrize("quote", ["you performed", "hours of eligible service"])
+def test_a_word_only_condition_can_read_a_quoted_parameter(quote):
+    rules = [
+        _parameter("required_hours", 200, HOURS),
+        _rule("enough_hours", "Judgment", "eligible_hours >= required_hours", quote),
+        _rule(
+            "credit", "Money", "if enough_hours: 0.20 * base_amount else: 0", SERVICE
+        ),
+    ]
+    outputs = {"enough_hours": "holds", "credit": 200}
+    assert not _unwitnessed(rules, outputs, text=SERVICE, eligible_hours=200)
+
+
+@pytest.mark.parametrize("named", [False, True])
 @pytest.mark.parametrize("quote", ["has a long period", "long period"])
-def test_a_quote_without_a_number_cannot_supply_the_missing_amount(quote):
+def test_a_quote_without_a_number_cannot_supply_the_missing_amount(quote, named):
     first = (
         "If the person has a long period, the credit is 20 percent of the "
         "base amount, increased by 70 dollars."
     )
     second = "A long period is a period of 70 days or more."
-    helper = _rule("long_period", "Judgment", "period_days >= 70", quote)
+    parameters = [_parameter("required_days", 70, second)] if named else []
+    threshold = "required_days" if named else "70"
+    helper = _rule("long_period", "Judgment", f"period_days >= {threshold}", quote)
     if quote == "has a long period":
         helper["metadata"]["proof"]["atoms"] += _rule("", "", "", second)["metadata"][
             "proof"
@@ -207,7 +255,7 @@ def test_a_quote_without_a_number_cannot_supply_the_missing_amount(quote):
     )
     outputs = {"long_period": "holds", "credit": 200}
     [finding] = _unwitnessed(
-        [helper, credit], outputs, text=f"(a) {first}\n(b) {second}"
+        [*parameters, helper, credit], outputs, text=f"(a) {first}\n(b) {second}"
     )
     assert "formula branch (a)" in finding
 
