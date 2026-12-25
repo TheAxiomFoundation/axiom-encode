@@ -1046,6 +1046,32 @@ def every_output(key, value=4150):
     return lambda p, c: [case.update(output={key: value}) for case in c]
 
 
+def another_formula_is_set(payload, cases):
+    """The engine runs `max(net_cost, stated_award)` for the award, not its own formula.
+
+    The cases have a low cost, so they still show the stated amount.
+    """
+    add_rule("max(net_cost, stated_award)", name="award_by_cost")(payload, cases)
+    payload["rules"][-1]["source"] = "99 USC 888"
+    del payload["rules"][-1]["metadata"]["proof"]["atoms"][0]
+    payload["rules"].append(
+        dict(
+            name="award_is_by_cost",
+            kind="source_relation",
+            source_relation=dict(
+                type="sets",
+                target="us:statutes/99/777/a#award",
+                value="us:statutes/99/777/a#award_by_cost",
+            ),
+        )
+    )
+
+
+def added_rule_without_the_relation(payload, cases):
+    another_formula_is_set(payload, cases)
+    payload["rules"].pop()
+
+
 def sets(key, award):
     """The second case sets this input. The first case still shows the amount."""
 
@@ -1131,6 +1157,9 @@ def sets(key, award):
         (only_a_relation(), False),
         (only_a_relation(STATED), False),
         (two_rules_of_one_name("net_cost"), False),
+        # A relation between rules can give the award another formula.
+        (another_formula_is_set, False),
+        (added_rule_without_the_relation, True),
         (lambda p, c: p["rules"][AWARD].update(dtype="Decimal"), False),
         # The assertion disagrees with the module.
         (lambda p, c: [case["output"].update(award=1) for case in c], False),

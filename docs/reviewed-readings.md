@@ -109,6 +109,8 @@ rules that cite the unit. One covering rule is enough, and `fixed_by_law` takes 
     such as the inflation rule of 26 USC 642(b)(2)(C)(iii)(II) for (iii)(I): it can be a
     deferred output;
   * a second version, or one from before the dates;
+  * a rule with a `source_relation` anywhere in the module, since a relation of the type
+    `sets` gives its target another formula than its own;
   * a rule of the clause that does more than give the amount: it adds, takes a limit or
     a share, or tests a condition;
   * a heading with the condition word that ends with a period, or that stands on a line

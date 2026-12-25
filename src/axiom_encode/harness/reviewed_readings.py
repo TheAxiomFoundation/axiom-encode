@@ -81,9 +81,7 @@ _RESULT = (
 _LABELS = r"(?:\((?:\d{1,3}[A-Za-z]?|[A-Za-z]{1,2}|[ivx]{3,5}|[IVX]{3,5})\))"
 _SECTION = rf"under section \d+[A-Za-z]*{_LABELS}*"
 # Whole dollars, or dollars and cents. "$0,01" and "$4,,150" can be read two ways.
-_ABOVE_ZERO = (
-    r"\$(?=[\d,.]*[1-9])(?:[1-9]\d{0,2}(?:,\d{3})+|0|[1-9]\d*)(?:\.\d\d)?(?![\d,])"
-)
+_ABOVE_ZERO = r"\$(?=[\d,.]*[1-9])(?:[1-9]\d{0,2}(?:,\d{3})+|0|[1-9]\d*)(?:\.\d\d)?"
 _ZERO_ONLY_IN_CONDITION = re.compile(
     rf"(?:{_LABELS} )*"
     rf"(?:Years when (?:personal )?(?P<same>(?:[a-z-]+ ){{1,3}})is zero (?:{_LABELS} )*)?"
@@ -459,6 +457,8 @@ def settles(row, text, payload, covering, cases, extract):
     both = {name: named[name] for name in (parameter, award)}
     if (
         len(named) != len(payload["rules"])
+        # One of these can give the award another formula than its own.
+        or any(r.get("source_relation") is not None for r in payload["rules"])
         or any(len(rule["versions"]) != 1 for rule in both.values())
         or (named[award]["kind"], named[award]["dtype"]) != ("derived", "Money")
     ):
