@@ -168,6 +168,7 @@ from axiom_encode.toolchain import (
     load_rulespec_toolchain,
     verify_rulespec_validation_waiver_set,
 )
+from axiom_encode.yaml_anchor_expansion import expand_yaml_anchors, same_data
 from axiom_encode.yaml_serialization import safe_dump_yaml
 
 from ..replacement_check import _load_yaml as load_replacement_record_yaml
@@ -22655,6 +22656,7 @@ def _normalize_main_eval_content_steps(
     if target_path.suffix != RULESPEC_FILE_SUFFIX:
         raise ValueError("RuleSpec artifacts must use canonical .yaml paths")
     content = _clean_generated_file_content(content, record_target=target_path)
+    content = _expand_generated_yaml_anchors(content, target=target_path)
     try:
         if find_interpretation_yaml_issues(content):
             return content
@@ -22704,6 +22706,48 @@ def _normalize_main_eval_content_steps(
     # engine parses multi-line and `elif` conditionals itself and refuses a
     # let-binding with a typed compile error that names it.
     return normalized
+
+
+def _expand_generated_yaml_anchors(
+    content: str, *, target: Path, companion: bool = False
+) -> str:
+    """Write out the anchors of a file the model just wrote, and record it.
+
+    Runs after the cleaning of a generated file (code fence, currency suffix,
+    escaped apostrophe, joined excerpt) and before the interpretation check, the
+    later staging steps and the review digest. A file that is not written out
+    goes on unchanged, and the later steps treat it as they treat any other file.
+    """
+    expanded = expand_yaml_anchors(content)
+    if companion and not _comma_step_reads_the_same(content, expanded):
+        return content
+    _record_pipeline_repair(
+        "yaml_anchor_expansion",
+        phase="staging",
+        target=target,
+        before=content,
+        after=expanded,
+    )
+    return expanded
+
+
+def _comma_step_reads_the_same(content: str, expanded: str) -> bool:
+    """Whether the thousands-separator step gives both test texts equal data.
+
+    That step works on the text: it makes a number of an unquoted ``1,234.50``
+    but not of the quoted copy that a flow collection needs. Where the two
+    texts would differ, or one of them no longer loads after the step
+    (``[*n1,100]``), the file keeps its anchors.
+    """
+    if content == expanded:
+        return True
+    try:
+        return same_data(
+            yaml.safe_load(_normalize_comma_numeric_literals(content)),
+            yaml.safe_load(_normalize_comma_numeric_literals(expanded)),
+        )
+    except (yaml.YAMLError, ValueError, RecursionError):
+        return False
 
 
 def _rulespec_rule_names(content: str) -> set[str]:
@@ -23702,6 +23746,7 @@ def _stage_companion_test_content(
             repair, phase="staging", target=test_path, before=before, after=content
         )
 
+    content = _expand_generated_yaml_anchors(content, target=test_path, companion=True)
     if single_amount_table_slice:
         run(
             "single_amount_test_slice",
@@ -24845,6 +24890,8 @@ def _materialize_tests_only_repair_artifact(
     check_written_out_size(test_content, expected_test_path.name)
     if test_content is None:
         return False
+    written_test_content = test_content
+    test_content = expand_yaml_anchors(written_test_content)
     model_test_content = test_content
     if not _preserves_companion_test_cases(
         repair_candidate.tests, test_content, required_test_case_contracts
@@ -24865,6 +24912,13 @@ def _materialize_tests_only_repair_artifact(
         _record_generated_file_cleaning(
             llm_response, expected_test_path.name, expected_test_path
         )
+    _record_pipeline_repair(
+        "yaml_anchor_expansion",
+        phase="staging",
+        target=expected_test_path,
+        before=written_test_content,
+        after=model_test_content,
+    )
     _record_pipeline_repair(
         "contract_test_fragment",
         phase="staging",
