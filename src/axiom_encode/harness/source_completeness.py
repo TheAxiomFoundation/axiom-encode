@@ -33930,7 +33930,7 @@ def _companion_test_issues(
                 check=CHECK_TESTS_FORMULA_BRANCH_UNWITNESSED,
                 subject=_branch_subject(corpus_citation_path, branch),
                 expected="executed case reaching the branch computation",
-                found="no rule works out the share"
+                found="formulas that can't be the share"
                 if branch in shares_without_a_rule
                 else "no executed case reaches it",
                 evidence=source_excerpt,

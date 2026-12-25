@@ -128,7 +128,7 @@ def test_a_proportion_needs_a_product_or_a_quotient(verdict, rules):
     found = _asked(PROPORTION, rules)
     assert bool(found) == (verdict == "wrong")
     assert not found or "states a share of an amount" in found[0]
-    assert {issue.found for issue in found} <= {"no rule works out the share"}
+    assert {issue.found for issue in found} <= {"formulas that can't be the share"}
 
 
 @pytest.mark.parametrize("text", [PERCENTAGE, IN_WORDS, AT_ONCE])
@@ -193,11 +193,14 @@ def test_the_finding_does_not_name_a_rule_that_cannot_help():
     stated  It is treated as consisting of the same proportion of X as A bears to B.
     # The sentence may begin in an earlier clause, before the "|".
     stated  It pays if asked. |It is the amount which bears the same ratio to X as A bears to B.
+    stated  It pays if X is 5. |It is the amount which bears the same ratio to X as A bears to B.
+    stated  It pays if asked under (a). |It is the amount which bears the same ratio to X as A bears to B.
     stated  It pays if asked. (b) (1) |It is the amount which bears the same ratio to X as A bears to B.
     stated  It pays “if asked.” |“It is the amount which bears the same ratio to X as A bears to B.
     silent  If asked—(a) |it is the amount which bears the same ratio to X as A bears to B.
     silent  If 26 U.S.C. 21 applies, |it is the amount which bears the same ratio to X as A bears to B.
     silent  If 26 U.S.C. Section 21 applies, |it is the amount which bears the same ratio to X as A bears to B.
+    silent  If, under Treas. Reg. 1.99, |it is the amount which bears the same ratio to X as A bears to B.
     silent  If Pub. L. 99 applies, |it is the amount which bears the same ratio to X as A bears to B.
     silent  If par. (2) or art. IV applies, |it is the amount which bears the same ratio to X as A bears to B.
     # A fact, a duty, a comparison, an amount that is worked out elsewhere, or no share.
@@ -226,7 +229,8 @@ def test_the_sentence_of_26_usc_661_b_is_read_in_its_section():
     "words",
     "If/Unless/Whether/When/Whenever/Where/Wherever/While/Until/Once/So long as/To the "
     "extent/In the event/On condition/Provided that/Should/In any case in which/A fund that/"
-    "A fund who/A fund whose/A fund whom/No/Not".split("/"),
+    "A fund who/A fund whose/A fund whom/No/Not/Nor/Neither/Never/Nothing in it says/In case/"
+    "Provided/Insofar as/Before 2019/After 2019/Prior to 2019".split("/"),
 )
 def test_a_proportion_after_such_words_can_be_a_condition(words):
     clause = " it is the amount which bears the same ratio to X as A bears to B."
@@ -293,7 +297,6 @@ def _why(text, formulas, **about):
     wrong  share: if is_so: a else: 0
     wrong  share: step; step: a
     wrong  is_it: a > b
-    wrong  is_it: imported
     wrong  is_it: is_so; share: a
     # A product, a quotient, a table or a function anywhere may be it.
     maybe  share: a * b
@@ -303,7 +306,10 @@ def _why(text, formulas, **about):
     maybe  share: shares[a]
     maybe  share: a.share
     maybe  share: share_of(a)
-    # So may an import, a constant of the module, or a number.
+    # So may an import, a constant of the module, or a number, also in a comparison.
+    maybe  is_it: imported
+    maybe  is_it: a > imported
+    maybe  share: if a > five_cents: b else: 0
     maybe  share: if is_so: a else: imported
     maybe  share: five_cents
     maybe  share: if is_so: a else: 1030
@@ -320,7 +326,6 @@ def test_which_modules_may_work_out_a_proportion(verdict, formulas):
 @pytest.mark.parametrize("dtype", ["Decimal", "Number", "Float"])
 def test_a_rule_that_may_give_a_rate_says_nothing(dtype):
     assert not _why(PROPORTION, "share: a", dtype=dtype)
-    assert _why(PROPORTION, "is_it: imported", dtype="Boolean")
 
 
 @pytest.mark.parametrize(
@@ -351,10 +356,18 @@ def test_a_rule_that_may_give_a_rate_says_nothing(dtype):
     maybe  paid: a + five_cents
     maybe  paid: a * credit_rate
     maybe  paid: if credit_rate > a: b else: 0
+    # The usual check asks for the number, so this one says nothing.
+    maybe  paid: a
     """),
 )
 def test_which_rules_may_work_out_a_percentage(verdict, formulas):
     assert bool(_why(PERCENTAGE, formulas)) == (verdict == "wrong")
+
+
+@pytest.mark.parametrize("dtype", ["Judgment", "Boolean", "Bool"])
+def test_a_yes_or_no_uses_no_rate_as_an_amount(dtype):
+    formula = "a <= (if is_so: b else: c) and a >= (if is_so: credit_rate else: 1)"
+    assert not _why(PERCENTAGE, f"may_ask: {formula}", dtype=dtype)
 
 
 def test_which_percentages_are_surely_no_amounts():

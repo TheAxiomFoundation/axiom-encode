@@ -437,14 +437,17 @@ The check runs no formula, so it doesn't matter whether a case reaches the right
 an import has a value. It says nothing where it can't be sure:
 
 - The source also prints the percentage's value as a plain number, such as $0.05.
-- An "if", "which", "not" or a similar word stands before the proportion in its sentence.
-- An amount comes from a parameter, a number or a name that the module doesn't declare.
-- A rule of the module gives a rate, which may be for an amount in another module.
+- An "if", "which", "not", "before" or a similar word stands before the proportion in its
+  sentence.
+- For a proportion, some formula reads an import or a constant, also in a comparison, or
+  some rule gives a rate, which may be for an amount in another module.
 
-These still pass: a wrong product or quotient, a rate that isn't declared as `Rate`, any
-other wording of a proportion, such as "in the same proportion as", "in proportion to" or
-one whose amounts stand in a list, and any formula with the right numbers for a sum or a
-difference in words ("reduced by", "the excess of").
+These still pass: a wrong product or quotient, a rate that isn't declared as `Rate` or is
+written as `1 / 3`, any other wording of a proportion, such as "in the same proportion as"
+or one whose amounts stand in a list, and any formula with the right numbers for a sum or
+a difference in words ("reduced by", "the excess of"). So does every formula for a sentence
+that isn't read as a computation at all. "The credit is an amount which bears the same
+ratio to …" needs a word such as "computed" for that.
 
 ## Bounded physical allowance alternatives
 

@@ -32,13 +32,16 @@ _SAME_SHARE = re.compile(
 # With one of these words before it, the form can be part of a condition or a fact.
 _ASIDE = re.compile(
     r"\b(?:if|unless|whether|when(?:ever)?|where(?:ver)?|while|until|once|long|extent"
-    r"|event|condition|should|which|that|who(?:se|m)?|not?)\b",
+    r"|event|condition|in\s+case|provided|insofar|should|which|that|who(?:se|m)?|not?"
+    r"|nor|neither|never|nothing|before|after|prior)\b",
     re.IGNORECASE,
 )
-# A label may follow: "the trust. (b) The amount". But "26 U.S.C. 21", "Pub. L. 99",
-# "par. (2) applies" and "art. IV" end no sentence.
+# A sentence ends after a word, a number or a bracket, and a label may follow it: "the
+# trust. (b) The amount". "26 U.S.C. Section 21", "Treas. Reg." and "par. (2) applies"
+# end none.
 _SENTENCE_END = re.compile(
-    r"(?<=[a-z0-9()]{3})\.[\"”’)]*\s+(?=(?:\(\w{1,4}\)\s+)*[\"“]?[A-Z][a-z\s])"
+    r"(?:\b[a-z][a-z-]{2,}|[\d)])\.[\"”’)]*\s+"
+    r"(?=(?:\(\w{1,4}\)\s+)*[\"“]?[A-Z][a-z\s])"
 )
 _LEAD = 10_000
 _LIMITS = frozenset(("min", "max", "ceil", "floor", "round"))
@@ -185,15 +188,18 @@ def why_no_share(
 
     rates = _reached((n for p in percentages for n in rates_with(p)), rates_with)
 
-    def is_multiplied(name: str) -> bool:
-        """Whether another rule may multiply a rate, or what this rule gives out."""
-        return may_do_more(_reached(readers(*rates), readers) - {name})
+    # The rules that may multiply a rate, or an amount that another rule makes of it.
+    multiply = {
+        name for name in _reached(readers(*rates), readers) if may_do_more((name,))
+    }
 
     for name in sorted(rules):
+        if dtype(name) in ("judgment", "boolean", "bool"):
+            continue
         for parts in filter(None, given[name]):
             if parts & rates and (
                 any(dtype(part) == "money" for part in parts)
-                or (dtype(name) == "money" and not is_multiplied(name))
+                or (dtype(name) == "money" and not multiply - {name})
             ):
                 return (
                     f" The sentence states a percentage, but `{name}` uses the rate "
@@ -201,20 +207,19 @@ def why_no_share(
                     "amount by it or gives it out. Multiply an amount by the rate."
                 )
 
-    def is_known(part: str | float) -> bool:
-        """Whether a part is a fact or a rule, not a constant or perhaps an import."""
-        about = declared.get(part, {"kind": "parameter"})
-        return part in (0, 1) or about.get("kind") != "parameter"
-
-    if not proportion or may_do_more(rules):
+    # Only a module of facts and rules surely has the share nowhere. An import or a
+    # constant can be the share, also where a rule compares an amount with it.
+    facts = {
+        name for name, about in declared.items() if about.get("kind") != "parameter"
+    }
+    if (
+        not proportion
+        or may_do_more(rules)
+        or any(dtype(name) in ("rate", "decimal", "number", "float") for name in rules)
+        or any(not given[name] or None in given[name] for name in rules)
+        or not all(reads[name].union(*given[name]) <= {0, 1, *facts} for name in rules)
+    ):
         return ""
-    for name in rules:
-        if dtype(name) in ("rate", "decimal", "number", "float") or not given[name]:
-            return ""
-        if dtype(name) not in ("judgment", "boolean", "bool") and not all(
-            parts is not None and all(map(is_known, parts)) for parts in given[name]
-        ):
-            return ""
     return (
         " The sentence states a share of an amount, as large as the part that one amount "
         "is of another, but no rule of this module multiplies or divides. Write a rule "
