@@ -286,3 +286,45 @@ def test_owed_sentences(body, deferred, owed):
     found = [source[start:end].strip() for start, end in scope.owed_spans(covered)]
     assert len(found) == len(owed), found
     assert all(text.endswith(end) for text, end in zip(found, owed, strict=True))
+
+
+def _coverage(body, reason, **fields):
+    source = f"(a) Credit {CREDIT}\n\n(b) Veterans {body}"
+    record = {"output": DEFER_B[0], "reason": reason, **fields}
+    covered, issues = sc._deferred_coverage(
+        {"module": {"deferred_outputs": [record]}},
+        corpus_citation_path=UNIT,
+        source_text=source,
+        branches=sc.recognize_source_structure(source, corpus_citation_path=UNIT),
+    )
+    return source, covered, issues
+
+
+def _owed(body, reason=REASON, **fields):
+    source, covered, issues = _coverage(body, reason, **fields)
+    assert not issues
+    return [source[a:b].strip() for a, b in scope.owed_spans(covered)]
+
+
+@pytest.mark.parametrize("lead", ["", "\n", "The amount is determined as follows: "])
+def test_paragraph_after_heading_or_list_lead(lead):
+    body = f"{lead}(1) In general {SUPPLEMENT} (2) Reduction The amount determined under paragraph (1) shall be reduced by $90."
+    assert _owed(body) == []
+
+
+@pytest.mark.parametrize("label", ["2", "c"])
+def test_reference_does_not_label_the_sentence(label):
+    body = f"(1) Under paragraph (2), {SUPPLEMENT} The bonus under paragraph ({label}) is $500."
+    assert _owed(body) == [f"The bonus under paragraph ({label}) is $500."]
+
+
+def test_unlabelled_sentence_inherits_paragraph():
+    body = f"Rules follow. (1) General rules apply. {SUPPLEMENT} (2) A payment under paragraph (1) is exempt."
+    assert _owed(body) == ["(b) Veterans Rules follow. (1) General rules apply."]
+
+
+def test_branch_label_applies_to_a_later_paragraph():
+    body = (
+        f"Rules follow. (1) {SUPPLEMENT} (2) A payment under subsection (b) is exempt."
+    )
+    assert _owed(body) == ["(b) Veterans Rules follow."]

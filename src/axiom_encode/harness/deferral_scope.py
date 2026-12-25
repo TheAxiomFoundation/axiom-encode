@@ -51,6 +51,7 @@ def remaining_spans(
 _LABEL = r"\(\s*[A-Za-z0-9]{1,5}\s*\)"
 _LEADING_LABELS = re.compile(rf"\s*(?:{_LABEL}\s*)+")
 _LABEL_NAME = re.compile(r"\(\s*(\w+)\s*\)")
+_OPENING_LABEL = re.compile(rf"(?<![\w.]){_LABEL}")
 _LIST_LEAD = re.compile(r"[:\u2014\u2013-]\s*(?=\(\s*([1aAiI])\s*\))")
 _LIST_ITEMS = {
     "1": r"\d+",
@@ -219,12 +220,15 @@ def released_sentences(
     # The labels that a reference to a sentence can use.
     labels: list[set[str]] = []
     for text in texts:
-        leading = _LEADING_LABELS.match(text)
-        own = (
-            {name.lower() for name in _LABEL_NAME.findall(leading.group())}
-            if leading
-            else (labels[-1] if labels else set())
-        )
+        # A heading or a list lead can precede the first paragraph. Skip
+        # labels in references, including chains like paragraph (2)(A).
+        unreferenced = _UNIT_REFERENCE.sub(" ", text)
+        unreferenced = re.sub(rf"\b\d\w*(?:\s*{_LABEL})+", " ", unreferenced)
+        own = {
+            label.strip("() ").lower() for label in _OPENING_LABEL.findall(unreferenced)
+        }
+        if not own and labels:
+            own = labels[-1]
         labels.append(own | set(path[-1:]))
     pending = sorted(released)
     while pending:
