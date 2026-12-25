@@ -1513,24 +1513,41 @@ It finds no subsection (2) there and refuses every deferral of one, a precise on
 So a file has to encode or cite each subsection: neither silence nor a deferral passes.
 
 **German sentences.** The reader of German sentence numbers ("1Die Regel gilt.2Die
-Ausnahme ...") took the 80 of "section 80KW" for sentence 80. In a row with the
-publisher's marks, with or without an outline, a number directly before two or more
-capitals that end the word is no sentence number if it belongs to a cited section: it
-stands behind "section", "sections" or "s", or later in such a list or range ("sections
-80KA(1) to 80KW"). So every check reads "section 80KW" like "section 80 KW", and no
-clause is cut there. The text behind it isn't asked for by itself: the parts of the
-outline are. As with "80 KW", nothing asks for law above the first label, or in a
-repealed part, only because it cites such a section. In a row without marks, and in
-other countries, the number is still read as a sentence.
+Ausnahme ...") takes the 80 of "section 80KW" for sentence 80. In a New Zealand row with
+the publisher's marks it doesn't, with or without an outline: a number that two or more
+capitals end is no sentence number if it belongs to a cited section. Then "section",
+"sections", "s" or "ss" stands before it, or before the list or range that it is in, as
+in "sections 80KA(1) to 80KW". The "s" of "the pilot's 25KW motor" is no such word, and
+neither is "subsection": those numbers keep their sentence. White space of any length
+counts, a line break and a no-break space too, and a list ends at its last reference. A
+label that the publisher marks is neither such a word nor such a number.
 
-A number that only the publisher's mark shows to be a label or a reference, as in
-"clause 80KW", is still a sentence for the other checks. With an outline, this check
-doesn't ask for that sentence if it starts at or after the first label, where the parts
-cover the same words, or in a heading right above the first label that names another
-section, as in "Relationship with section YA 1 or 80KW", with no stop, colon, semicolon
-or dash and no such word as "must", "is" or "applies". In a repealed part that isn't
-asked for, only such a heading counts too. Any other sentence keeps its demand, such as
-"2Carry a receipt" in "1Pay.2Carry a receipt."
+These checks then read "section 80KW" like "section 80 KW" and cut no clause there:
+`complete-source-unit:structure/branch-unencoded`,
+`complete-source-unit:formula-output/branch-without-output`,
+`complete-source-unit:formula-output/control-without-output` and, for the companion
+tests, `complete-source-unit:tests/formula-branch-unwitnessed`,
+`complete-source-unit:tests/exception-pair-missing` (for a pair of rows in a table too),
+`complete-source-unit:tests/rounding-formula-absent` and
+`complete-source-unit:tests/rounding-unwitnessed`. Numeric recall can still differ: it
+takes the 80 of "s 80 KW" for an amount, but not the 80 of "s 80KW". The coverage index
+and the encoding prompts read the text without the marks, so they can still show "Satz
+80".
+
+The text behind such a number isn't asked for by itself: the parts of the outline are.
+As with "80 KW", nothing asks for law above the first label, in a repealed part, or in a
+row whose marks form no outline, only because it cites such a section. In a row without
+marks, and in other countries, the number is still read as a sentence.
+
+With an outline, the structure check doesn't ask for a sentence that is left if two
+things hold. Its number is shown to be a section's: the publisher marks it, as a label
+or in a reference, as in "clause 80KW", or two or more capitals end it and "subsection"
+or an "s" stands before it. And the sentence starts at or after the first label, where
+the parts cover the same words, or in a heading right above the first label that names
+another section, as in "Relationship with section YA 1 or 80KW", with no stop, colon,
+semicolon or dash and no such word as "must", "is" or "applies". In a repealed part that
+isn't asked for, only such a heading counts too. Any other sentence keeps its demand,
+such as "2Carry a receipt" in "1Pay.2Carry a receipt."
 
 ## Publisher marks in New Zealand formula and condition clauses
 

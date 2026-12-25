@@ -5272,7 +5272,7 @@ def recognize_source_structure(
     lists below them. No other jurisdiction reaches that reader.
 
     With ``publisher_spans``, the marks of a New Zealand row, the 80 of "section
-    80KW" is no sentence marker (`_is_cited_section_number`).
+    80KW" is no sentence marker (`_cited_section_numbers`).
     """
 
     if _is_taiwan_citation_path(corpus_citation_path):
@@ -5366,7 +5366,12 @@ def recognize_source_structure(
                 leaf_roman_items=leaf_paragraph_roman_items(
                     source_text, corpus_citation_path
                 ),
-                cited_sections=publisher_spans is not None,
+                cited_sections=(
+                    _cited_section_numbers(source_text, publisher_spans)
+                    if publisher_spans is not None
+                    and corpus_citation_path.startswith("nz/")
+                    else frozenset()
+                ),
             )
         )
     # The view has the offsets of `source_text`, so each excerpt is taken from
@@ -5385,7 +5390,7 @@ def _recognize_source_structure(
     sentence_markers: bool,
     qualified_markers: Sequence[_OutlineMarker] | None = None,
     leaf_roman_items: Sequence[LeafRomanItem] = (),
-    cited_sections: bool = False,
+    cited_sections: frozenset[int] = frozenset(),
 ) -> tuple[SourceStructureBranch, ...]:
     printed = recognize_printed_rows(source_text, allow_multipage=True)
     note_markers = () if printed is None else printed.note_marker_spans
@@ -5658,12 +5663,7 @@ def _recognize_source_structure(
                     key=lambda item: item.start(),
                 )
                 if owner_paths.get(paragraph_start + match.start()) == paragraph_path
-                and not (
-                    cited_sections
-                    and _is_cited_section_number(
-                        source_text, paragraph_start + match.start()
-                    )
-                )
+                and paragraph_start + match.start() not in cited_sections
             ]
             if sentence_markers
             else []
@@ -12562,9 +12562,16 @@ _HEADING_ON_ANOTHER_SECTION = re.compile(
 # What makes 80 in "sections 80KA to 80KW" the number of a section.
 _SECTION_NUMBER = re.compile(r"[0-9]+[A-Z]{2,}(?![^\W_])")
 _SECTION_NUMBERS_BEFORE = re.compile(
-    r"\b(?:[Ss]ections?|[Ss]ubsections?|ss?)[ \u00a0]\(?"
-    r"(?:[0-9]+[A-Z]*\)?(?:\([0-9A-Za-z]+\))*"
-    r"(?:, (?:and |or )?| (?:and|or|to) |[-\u2013])\(?){0,20}\Z"
+    r"\b(?:[Ss]ections?|[Ss]ubsections?|ss?) \(?"
+    r"(?:[0-9]+[A-Z]*\)?(?:, (?:and |or )?| (?:and|or|to) |[-\u2013])\(?){0,20}\Z"
+)
+# A cited section with the list or range behind it, in which each white space can be
+# a line break or a no-break space. The "s" of "pilot's" and of "5s" is no word.
+_SECTION_REFERENCE = r"(?:[0-9]+[A-Z]*(?![^\W_])|\([0-9A-Za-z]+\))(?:\([0-9A-Za-z]+\))*"
+_CITED_SECTIONS = re.compile(
+    r"(?<!['\u2019\u0300-\u036f])(?:(?<![^\W\d_])[Ss]ections?|(?<!\w)ss?)\s+"
+    rf"{_SECTION_REFERENCE}(?:(?:,\s+(?:(?:and|or)\s+)?|\s+(?:and|or|to)\s+|[-\u2013])"
+    rf"{_SECTION_REFERENCE})*"
 )
 # A line with one of these can state law. A heading has none of them.
 _NOT_A_HEADING_LINE = re.compile(
@@ -12835,13 +12842,38 @@ def _own_words_end(unlabelled: str, start: int, end: int) -> int:
     return start
 
 
-def _is_cited_section_number(source_text: str, start: int) -> bool:
-    """Whether the number at ``start`` belongs to a cited section, as in 80KW.
+def _cited_section_numbers(source_text: str, marks: PublisherSpans) -> frozenset[int]:
+    """Where numbers like 80KW stand that belong to a cited section.
 
-    Two or more capitals end it, and "section" stands before it or before the list
-    or range that it is in. "1Pay.2ACC must pay." has no such word.
+    Two or more capitals end such a number, and "section" stands before it or before
+    the list or range that it is in. "1Pay.2ACC must pay." has no such word. A label
+    is none either: paragraph (s) prints an "s" alone on its line.
     """
 
+    labels = {start for start, _ in marks.labels}
+    return frozenset(
+        number.start()
+        for cited in _CITED_SECTIONS.finditer(source_text)
+        if cited.start() not in labels
+        for number in _SECTION_NUMBER.finditer(source_text, *cited.span())
+        if number.start() not in labels
+    )
+
+
+def _is_section_number(
+    source_text: str, start: int, marks: PublisherSpans | None
+) -> bool:
+    """Whether the number at ``start`` is shown to begin no German sentence.
+
+    Either the publisher marks it, as a label or in a reference, or capitals end
+    it and "section" stands before it. "1Pay.2Carry a receipt." has neither.
+    """
+
+    number = re.compile(r"[0-9]+").match(source_text, start)
+    if number is None:
+        return False
+    if marks is not None and marks.covers(*number.span()):
+        return True
     return (
         _SECTION_NUMBER.match(source_text, start) is not None
         and _SECTION_NUMBERS_BEFORE.search(source_text[max(0, start - 200) : start])
@@ -12854,20 +12886,15 @@ def _is_false_sentence(
 ) -> bool:
     """Whether a "German sentence" is shown to be none and leaves no gap.
 
-    The publisher has to mark its number, as a label or in a reference. (The text's
-    own reading already leaves out a number behind "section".) From the first label on, the parts cover
+    Its number has to be a section's. From the first label on, the parts cover
     every character of the row, and each part is asked for by itself. Above it,
     and in a part that isn't asked for since it is repealed, only a sentence
     goes that starts in the last line, if that is a heading on another section:
     other words there can state law that nothing else asks for.
     """
 
-    number = re.compile(r"[0-9]+").match(source_text, branch.start)
-    if (
-        branch.kind != "sentence"
-        or number is None
-        or marked.marks is None
-        or not marked.marks.covers(*number.span())
+    if branch.kind != "sentence" or not _is_section_number(
+        source_text, branch.start, marked.marks
     ):
         return False
     limit = marked.branches[0].start
@@ -49918,6 +49945,7 @@ def _unwitnessed_exception_branches(
                 asserted_by_rule=row_allocation.assertions,
                 toggled_exception_selectors=row_allocation.witnesses,
                 extract_numeric_occurrences=extract_numeric_occurrences,
+                publisher_spans=publisher_spans,
             )
             witnesses = well_named(witnesses, branch, row_allocation.assertions)
             resources.update(
