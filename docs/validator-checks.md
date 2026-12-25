@@ -1388,26 +1388,13 @@ levy for every company with more than 100 kites"). Any other heading with a
 condition word ("When not fringe benefit"), and a heading above a later
 subsection, still count as conditions.
 
-## One paragraph of a New Zealand list of cases
-
-New Zealand ends the paragraphs of a list with a colon, and
-`complete-source-unit:tests/formula-branch-unwitnessed` ends a clause at a semicolon or a
-full stop. So it joins the computation of paragraph (b) with paragraph (c), and asks the
-formula of (b) for an age or a count that (c) prints. No rule can meet that. When no run
-meets the joined clause,
-[`nz_case_formula.py`](../src/axiom_encode/harness/nz_case_formula.py) reads the paragraph
-by itself, if it can read all of it: a list opens with words such as "The base rate is as
-follows:", each paragraph opens with a case ("for a ...", "if ..."), and this one says
-"(i) one amount; plus (ii) another (divided by 52):", with "plus" or "and".
-
-A run then counts only if its formula is exactly (i) plus (ii) divided by 52, with names
-that hold the words of each item. The rule must give it because of the case. For "a single
-beneficiary with 1 or more dependent children" it needs a fact with "single" and one with
-"children" in its name, and without either fact it must give another formula. A rule with
-a second version doesn't count. Anything else keeps the joined clause.
-
-Where (c) prints no number, a formula can meet the joined clause, and `(rate + credit) /
-52` does, as before. This check doesn't test what (c) says.
+**A pair beside an imported value.** A rule such as `imported and not exception` has
+no value that the check can compute. For `complete-source-unit:tests/exception-pair-missing`
+its pair counts (`harness/pair_imported_value.py`) when the other module provably
+doesn't read the input that differs, so the import is the same in both cases, and only
+one yes or no for the import gives both asserted results. This covers formulas of
+`and`, `or` and `not` with a `Judgment` result. An import that may differ, or that
+either value would fit, stays refused.
 
 ## The heading of a tax form
 
@@ -1525,6 +1512,27 @@ with the refused shape compiles to the same artifact as the module without it.
   ```bash
   uv run python -c 'from axiom_encode.checks import committed_registry_text; print(committed_registry_text(), end="")' > src/axiom_encode/data/check_registry.json
   ```
+
+## One paragraph of a New Zealand list of cases
+
+New Zealand ends the paragraphs of a list with a colon, and
+`complete-source-unit:tests/formula-branch-unwitnessed` ends a clause at a semicolon or a
+full stop. So it joins the computation of paragraph (b) with paragraph (c), and asks the
+formula of (b) for an age or a count that (c) prints. No rule can meet that. When no run
+meets the joined clause,
+[`nz_case_formula.py`](../src/axiom_encode/harness/nz_case_formula.py) reads the paragraph
+by itself, if it can read all of it: a list opens with words such as "The base rate is as
+follows:", each paragraph opens with a case ("for a ...", "if ..."), and this one says
+"(i) one amount; plus (ii) another (divided by 52):", with "plus" or "and".
+
+A run then counts only if its formula is exactly (i) plus (ii) divided by 52, with names
+that hold the words of each item. The rule must give it because of the case. For "a single
+beneficiary with 1 or more dependent children" it needs a fact with "single" and one with
+"children" in its name, and without either fact it must give another formula. A rule with
+a second version doesn't count. Anything else keeps the joined clause.
+
+Where (c) prints no number, a formula can meet the joined clause, and `(rate + credit) /
+52` does, as before. This check doesn't test what (c) says.
 
 ## Ratchet
 
