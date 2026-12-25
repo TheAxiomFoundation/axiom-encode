@@ -109,6 +109,10 @@ the first one. These findings come first, and the other findings of the try
 stay. No reviewer runs, so the file has no review result (`null`). A run that
 asked for no reviewers keeps its placeholder, a pass without a score.
 
+A draft whose anchors stand for more than about 10 MiB of text, each alias
+written out, never gets this far. Staging refuses it before any step loads it:
+no file is written, and the reason is the error of the run.
+
 When `encode` ranks its tries, such a finding counts like any other one. A try
 that also didn't compile ranks behind the compiled tries. The next try gets the
 findings of the best-ranked try, up to the limit on feedback items, these ones
