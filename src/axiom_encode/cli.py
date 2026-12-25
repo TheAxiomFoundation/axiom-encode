@@ -627,6 +627,9 @@ from .repo_routing import (
 )
 from .retired_apply import retired_apply_operation
 from .retired_source_metadata import (
+    CORPUS_BOUND_PLAN_SCHEMAS as RETIRED_SOURCE_METADATA_CORPUS_BOUND_PLAN_SCHEMAS,
+)
+from .retired_source_metadata import (
     MIGRATION_TOOL as RETIRED_SOURCE_METADATA_TOOL,
 )
 from .retired_source_metadata import (
@@ -642,7 +645,7 @@ from .retired_source_metadata import (
     OWNER_KIND_OLD_LAYOUT as RETIRED_SOURCE_METADATA_OWNER_OLD_LAYOUT,
 )
 from .retired_source_metadata import (
-    PLAN_SCHEMA_V3 as RETIRED_SOURCE_METADATA_PLAN_SCHEMA_V3,
+    PLAN_SCHEMA_END_DATE as RULE_END_DATE_PLAN_SCHEMA,
 )
 from .retired_source_metadata import (
     RECEIPT_DIR as RETIRED_SOURCE_METADATA_RECEIPT_DIR,
@@ -684,6 +687,18 @@ from .retry_feedback import (
     VALIDATION_RETRY_FEEDBACK_MAX_ITEMS,
     VALIDATION_RETRY_FEEDBACK_MAX_TOTAL_CHARS,
     bounded_validation_retry_feedback_item,
+)
+from .rule_end_date import (
+    READER_CONFIRMATION as RULE_END_DATE_READER_CONFIRMATION,
+)
+from .rule_end_date import (
+    programs_that_name_the_module as rule_end_date_programs,
+)
+from .rule_end_date import (
+    require_no_dated_series as require_rule_end_date_no_dated_series,
+)
+from .rule_end_date import (
+    require_quotes_in_corpus as require_rule_end_date_quotes_in_corpus,
 )
 from .rules_engine_compat import run_rulespec_compile
 from .rulespec_path_migration import (
@@ -4101,6 +4116,46 @@ def main():
     )
     _add_rulespec_dependency_root_argument(retired_metadata_parser)
 
+    rule_end_date_parser = subparsers.add_parser(
+        "migrate-rule-end-date",
+        help=(
+            "Prepare an end date for named rules of one signed file, without a "
+            "model and without a signature"
+        ),
+    )
+    rule_end_date_parser.add_argument(
+        "--plan",
+        type=Path,
+        required=True,
+        help=(
+            "JSON plan with the file, the rules, the last valid day and the quoted "
+            "sources (docs/rule-end-date-migrations.md)"
+        ),
+    )
+    rule_end_date_parser.add_argument(
+        "--policy-repo-path",
+        type=Path,
+        required=True,
+        help="Exact canonical rulespec-<country> checkout at the plan's base commit",
+    )
+    _add_required_corpus_path_argument(rule_end_date_parser)
+    rule_end_date_parser.add_argument(
+        "--axiom-rules-engine-path",
+        dest="axiom_rules_path",
+        type=Path,
+        default=None,
+        help=(
+            "Pinned axiom-rules-engine checkout. Required when a changed file or "
+            "one of its importers has a waiver: each must fail as before"
+        ),
+    )
+    rule_end_date_parser.add_argument(
+        "--axiom-compose-path",
+        type=Path,
+        help="Exact axiom-compose executable for composition modules (no discovery)",
+    )
+    _add_rulespec_dependency_root_argument(rule_end_date_parser)
+
     # test command
     test_parser = subparsers.add_parser(
         "test", help="Execute RuleSpec companion .test.yaml cases"
@@ -5237,6 +5292,8 @@ def main():
         raise SystemExit(merge_guard_command(args))
     elif args.command == "migrate-retired-source-metadata":
         cmd_migrate_retired_source_metadata(args)
+    elif args.command == "migrate-rule-end-date":
+        cmd_migrate_rule_end_date(args)
     elif args.command == "guard-generated":
         cmd_guard_generated(args)
     elif args.command == "verifier-identity":
@@ -28371,7 +28428,7 @@ def _retired_source_metadata_prior_owners(
     expected = _retired_source_metadata_manifest_entries(migration, base_files)
     non_generator_admitted = (
         migration.plan.payload.get("schema_version")
-        == RETIRED_SOURCE_METADATA_PLAN_SCHEMA_V3
+        in RETIRED_SOURCE_METADATA_CORPUS_BOUND_PLAN_SCHEMAS
     )
     # The v5 verifier loads these through the toolchain module. This class
     # never changes either file, so require its live verification context to
@@ -29674,6 +29731,37 @@ def cmd_migrate_retired_source_metadata(args) -> None:
         _cmd_migrate_retired_source_metadata(args)
 
 
+def cmd_migrate_rule_end_date(args) -> None:
+    """Prepare the files of an end date plan; sign nothing."""
+
+    with _rulespec_migration_clean_ambient_git():
+        _cmd_migrate_retired_source_metadata(args, prepare=True)
+
+
+def _rule_end_date_waived_files(repo_path: Path, migration, base_files) -> list[str]:
+    """Changed files and their importers that have an active waiver."""
+
+    waivers = _validation_waivers.load_validation_waivers_bytes(
+        _rulespec_migration_base_blob(
+            repo_path,
+            migration.plan.base_commit,
+            Path(_validation_waivers.DEFAULT_WAIVER_PATH),
+        ),
+        allow_expired=True,
+        require_paths=False,
+    )
+    changed = [item.path.as_posix() for item in migration.files]
+    return sorted(
+        path
+        for path in changed
+        if path in waivers.entries and waivers.entries[path].active is not None
+    ) + list(
+        _waiver_migration.waived_importers(
+            waivers, base_files=base_files, changed_paths=changed
+        )
+    )
+
+
 @contextlib.contextmanager
 def _retired_source_metadata_finding_trees(
     repo_path: Path,
@@ -29732,7 +29820,9 @@ def _retired_source_metadata_finding_trees(
         yield findings
 
 
-def _cmd_migrate_retired_source_metadata(args) -> None:
+def _cmd_migrate_retired_source_metadata(args, *, prepare: bool = False) -> None:
+    """Install one plan. ``prepare`` checks an end date plan and signs nothing."""
+
     repo_path = _resolve_canonical_rulespec_checkout(
         args.policy_repo_path, label="RuleSpec checkout"
     )
@@ -29754,10 +29844,18 @@ def _cmd_migrate_retired_source_metadata(args) -> None:
             raise RetiredSourceMetadataError(
                 "migration plan base_commit does not match RuleSpec HEAD"
             )
+        end_date = plan.payload["schema_version"] == RULE_END_DATE_PLAN_SCHEMA
+        if prepare and not end_date:
+            raise RetiredSourceMetadataError(
+                "migrate-rule-end-date takes only an end date plan"
+            )
+        if end_date:
+            require_rule_end_date_no_dated_series(repo_path, plan.modules[0])
         base_files = _retired_source_metadata_base_files(repo_path, commit)
         migration = build_retired_source_metadata_migration(
             plan, base_tree=tree, base_files=base_files
         )
+        programs = rule_end_date_programs(repo_path, migration) if end_date else []
     except (OSError, ValueError, RuntimeError, UnsafeCorpusPathError) as exc:
         raise SystemExit(
             f"Cannot plan retired source metadata migration: {exc}"
@@ -29775,6 +29873,17 @@ def _cmd_migrate_retired_source_metadata(args) -> None:
             f"Cannot preserve migration manifest ownership: {exc}"
         ) from exc
     dry_run = bool(getattr(args, "dry_run", False))
+    signed = not dry_run and not prepare
+    waived_files = (
+        _rule_end_date_waived_files(repo_path, migration, base_files)
+        if end_date and not dry_run
+        else []
+    )
+    if waived_files and getattr(args, "axiom_rules_path", None) is None:
+        raise SystemExit(
+            "An end date that touches a waived file needs --axiom-rules-engine-path: "
+            f"each must fail as before: {', '.join(waived_files)}"
+        )
     planned = {item.path: item.after for item in migration.files}
     planned[migration.receipt_relative] = migration.receipt_bytes
     try:
@@ -29792,8 +29901,9 @@ def _cmd_migrate_retired_source_metadata(args) -> None:
     manifest_waiver_sha256 = None
     release_identity = None
     signer = None
-    if not dry_run:
+    if signed:
         signer = _require_applied_encoding_manifest_signer()
+    if not dry_run:
         local_release = load_rulespec_local_corpus_release(
             repo_path, Path(args.corpus_path)
         )
@@ -29836,11 +29946,16 @@ def _cmd_migrate_retired_source_metadata(args) -> None:
                     except CorpusResolutionError:
                         return None
 
-                # One primary citation must not make a number ungrounded that
-                # the listed units ground together.
-                require_retired_source_metadata_numeric_grounding(
-                    migration, base_files=base_files, source_text=release_text
-                )
+                if end_date:
+                    # The day and the new amount stand in the bound rows, word
+                    # for word. The binding above was exact, so this reads them.
+                    require_rule_end_date_quotes_in_corpus(migration, release_text)
+                else:
+                    # One primary citation must not make a number ungrounded
+                    # that the listed units ground together.
+                    require_retired_source_metadata_numeric_grounding(
+                        migration, base_files=base_files, source_text=release_text
+                    )
                 # No changed module may gain a finding of any check: the whole
                 # engine-free CI stage runs on the base tree and on the tree
                 # with every planned file.
@@ -29872,6 +29987,7 @@ def _cmd_migrate_retired_source_metadata(args) -> None:
                 "--axiom-rules-engine-path: the lane measures every migrated "
                 "file before it keeps the transaction"
             )
+    if signed:
         expected_identity = _current_guard_encoder_execution_identity()
         provenance = _require_clean_axiom_encode_git_provenance()
         generated_at = datetime.now(timezone.utc).isoformat()
@@ -29964,7 +30080,7 @@ def _cmd_migrate_retired_source_metadata(args) -> None:
                 raise RuntimeError(
                     f"migration postimage differs from replay: {item.path}"
                 )
-        if not dry_run:
+        if signed:
             for relative, planned_raw in planned.items():
                 if (
                     planned_raw is None
@@ -29986,25 +30102,25 @@ def _cmd_migrate_retired_source_metadata(args) -> None:
                         "migration manifest failed verification: " + "; ".join(issues)
                     )
             retired_source_metadata_change_set(repo_path, migration.receipt_relative)
-            if waiver_postimages:
-                issues = _retired_source_metadata_waiver_measurement_issues(
-                    repo_path,
-                    migration,
-                    corpus_path=Path(args.corpus_path),
-                    axiom_rules_path=Path(args.axiom_rules_path),
-                    axiom_compose_path=_resolve_optional_axiom_compose_path(
-                        getattr(args, "axiom_compose_path", None)
-                    ),
-                    rulespec_dependency_roots=_rulespec_dependency_roots_from_args(
-                        args
-                    ),
-                    workers=getattr(args, "waiver_measurement_workers", 1),
+        # An end date changes no waiver. A waived file that it touches must fail
+        # with the fingerprint that the unchanged ledger holds.
+        if (signed and waiver_postimages) or waived_files:
+            issues = _retired_source_metadata_waiver_measurement_issues(
+                repo_path,
+                migration,
+                corpus_path=Path(args.corpus_path),
+                axiom_rules_path=Path(args.axiom_rules_path),
+                axiom_compose_path=_resolve_optional_axiom_compose_path(
+                    getattr(args, "axiom_compose_path", None)
+                ),
+                rulespec_dependency_roots=_rulespec_dependency_roots_from_args(args),
+                workers=getattr(args, "waiver_measurement_workers", 1),
+            )
+            if issues:
+                raise RuntimeError(
+                    "migration waiver transition does not match the measured "
+                    "tree: " + "; ".join(issues)
                 )
-                if issues:
-                    raise RuntimeError(
-                        "migration waiver transition does not match the measured "
-                        "tree: " + "; ".join(issues)
-                    )
 
     _install_apply_transaction(
         [
@@ -30025,6 +30141,16 @@ def _cmd_migrate_retired_source_metadata(args) -> None:
         json.dumps(
             {
                 "dry_run": dry_run,
+                **(
+                    {
+                        "signed": signed,
+                        "programs_that_name_the_module": programs,
+                        "waived_files_measured": waived_files,
+                        "to_confirm": RULE_END_DATE_READER_CONFIRMATION,
+                    }
+                    if end_date
+                    else {}
+                ),
                 "base_commit": commit,
                 "base_tree": tree,
                 "receipt_path": migration.receipt_relative.as_posix(),
