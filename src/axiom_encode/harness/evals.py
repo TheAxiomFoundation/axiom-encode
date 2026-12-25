@@ -1369,8 +1369,8 @@ class EvalWorkspace:
     # targets (`_context_import_exclusions`); None when none was left out.
     excluded_import_text: str | None = None
     # `surrounding-context.txt`: the own text of the units above this unit, the
-    # other blocks of its manual page, or a neighbour page that its sentence or
-    # list runs on to (`surrounding_context.py`).
+    # other blocks of its manual page, or the pages before and after it
+    # (`surrounding_context.py`).
     surrounding_context: _surrounding_context.SurroundingContext | None = None
 
 

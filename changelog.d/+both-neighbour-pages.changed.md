@@ -1,0 +1,1 @@
+A manual unit that is one PDF page now gets the pages directly before and after it as labelled context, for the encoder and for every review. Before, it got a page only on a side where the page break was proven to cut a sentence or a list.

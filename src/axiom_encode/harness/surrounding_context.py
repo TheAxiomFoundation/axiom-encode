@@ -39,13 +39,13 @@ gets every other block of its page in page order. When their text is longer
 than ``PAGE_BLOCK_TEXT_LIMIT`` it gets none, and the context is *incomplete*:
 the pre-encode gate then stops the encode before any model call.
 
-**The next or the previous PDF page of a manual.** A unit that is one page
-(``<document>/page-<n>``) can start or end in the middle of a sentence or a
-list. It gets the neighbour page, whole and as stored, on a side whose break is
-proven open (``page_breaks.py``), and nothing on the other side. A side where
-that is not proven is reported with a reason. A closed break gives nothing and
-reports nothing: an exception that the next page states in a new sentence is
-not shown.
+**The next and the previous PDF page of a manual.** A unit that is one page
+(``<document>/page-<n>``) ends where the paper ends. The rest of a sentence or a
+list, the lead-in of a section, or an exception in a sentence of its own can
+stand on the page before or after it. Which text limits the unit is a question of
+meaning, so no break is judged: the unit gets both pages, whole and as stored.
+When they are longer than ``PAGE_BLOCK_TEXT_LIMIT`` it gets neither, and both are
+reported with a reason.
 
 The result is context. It is not part of the unit: it never enters
 ``source.txt``, the unit body, the source attestation or the reviewed source
@@ -53,7 +53,7 @@ excerpt. A proof atom may quote it only under the citation path that prints
 it; under the unit's path the excerpt check refuses it.
 
 A unit whose ancestors have no own text, and a unit with no other block on its
-page, get nothing at all; so does a page whose breaks are both closed. A heading is a label of text that is given; a heading
+page, get nothing at all. A heading is a label of text that is given; a heading
 alone is not given.
 """
 
@@ -75,8 +75,6 @@ from axiom_encode.corpus_resolver import (
     parent_citation_paths,
 )
 
-from .page_breaks import CLOSED, OPEN, break_state, page_body
-
 SURROUNDING_CONTEXT_FILE_NAME = "surrounding-context.txt"
 
 #: Reasons for text that is not given (``UnprovenText.reason``).
@@ -90,7 +88,6 @@ MARKER_WITHOUT_ROW = "paragraph-marker-without-row"
 SPANS_DO_NOT_FIT = "publisher-spans-do-not-fit"
 SECTION_NOT_READ = "section-layout-not-read"
 UNIT_HAS_NO_ROW = "unit-is-a-slice-of-this-row"
-PAGE_BREAK_NOT_PROVEN = "page-break-not-proven-open"
 PAGES_TOO_LONG = "neighbour-pages-too-long"
 
 #: The most text of other page blocks that a unit gets, in characters. It
@@ -177,7 +174,7 @@ class IncompleteContext:
 @dataclass(frozen=True)
 class SurroundingContext:
     """The text around one unit: ancestors outermost first, or page blocks, or
-    the neighbour pages that the unit's sentence or list runs on to."""
+    the pages before and after a page unit."""
 
     ancestors: tuple[AncestorText, ...] = ()
     unproven: tuple[UnprovenText, ...] = ()
@@ -685,45 +682,34 @@ def page_blocks(
 def neighbour_pages(
     citation_path: str, rows: Mapping[str, ActiveCorpusBodyRow]
 ) -> SurroundingContext:
-    """The page before and the page after a page unit, each only when the
-    sentence or list at that break is proven to run on."""
+    """The page before and the page after a page unit, of the same document and
+    the same source file."""
 
     unit = _PAGE_PATH.fullmatch(citation_path)
     if unit is None or citation_path not in rows:
         return SurroundingContext()
     number, source = int(unit["number"]), rows[citation_path].row.source_path
-    stored = {
-        int(page["number"]): row
-        for path, row in rows.items()
-        if (page := _PAGE_PATH.fullmatch(path))
-        and page["document"] == unit["document"]
-        and row.row.source_path == source
-    }
-    texts = {at: row.body for at, row in stored.items()}
-    own = page_body(texts, number)
-    given: list[PageBlock] = []
-    unproven: list[UnprovenText] = []
+    pages: list[PageBlock] = []
     for at in (number - 1, number + 1):
-        if not texts.get(at, "").strip():
+        row = rows.get(f"{unit['document']}/page-{at}")
+        if row is None or row.row.source_path != source or not row.body.strip():
             continue
-        other, row = page_body(texts, at), stored[at]
-        state = break_state(other, own) if at < number else break_state(own, other)
-        if state == OPEN:
-            given.append(
-                PageBlock(
-                    citation_path=row.row.citation_path,
-                    heading=_one_line(row.heading),
-                    body=row.body.strip(),
-                    after_unit=at > number,
-                    body_sha256=row.row.body_sha256,
-                )
+        pages.append(
+            PageBlock(
+                citation_path=row.row.citation_path,
+                heading=_one_line(row.heading),
+                body=row.body.strip(),
+                after_unit=at > number,
+                body_sha256=row.row.body_sha256,
             )
-        elif state != CLOSED:
-            unproven.append(UnprovenText(row.row.citation_path, PAGE_BREAK_NOT_PROVEN))
-    if sum(len(page.body) for page in given) > PAGE_BLOCK_TEXT_LIMIT:
-        unproven += [UnprovenText(page.citation_path, PAGES_TOO_LONG) for page in given]
-        given = []
-    return SurroundingContext(unproven=tuple(unproven), neighbour_pages=tuple(given))
+        )
+    if sum(len(page.body) for page in pages) > PAGE_BLOCK_TEXT_LIMIT:
+        return SurroundingContext(
+            unproven=tuple(
+                UnprovenText(page.citation_path, PAGES_TOO_LONG) for page in pages
+            )
+        )
+    return SurroundingContext(neighbour_pages=tuple(pages))
 
 
 def surrounding_context(
@@ -779,18 +765,25 @@ _PAGE_BLOCK_USE = """\
   that states it. A limit that a block states for its own item only does not
   apply to this unit."""
 _NEIGHBOUR_PAGE_USE = """\
-- Read only the sentence or list that the page break cuts. When its other part
-  limits a rule of this unit, that rule must carry the limit: a condition, an
-  exception, a direction, or an item of the cut list that the rule needs ("all of
-  the following", "any of", "unless"). Use an input that names the real fact.
-- All else on the neighbour page belongs to that page: an item of the cut list
-  that is a rule of its own, every other sentence, and every amount. Never state
-  such an amount in this unit's module, also when the cut sentence leads to it:
-  import that page's rule when the workspace has it, or else use an input that
-  names the amount."""
+- A page ends where the paper ends, not where the text ends. For each rule of this
+  unit, look on the neighbour pages for text about that same rule: the other part
+  of a cut sentence or list, the lead-in of a section that goes on here, or a
+  sentence of its own that states a condition, an exception, a direction or an
+  end of that rule ("all of the following", "any of", "unless", "except"). The
+  rule must carry it. Use an input that names the real fact.
+- The text must be about the same rule. What a neighbour page says about another
+  benefit, group or step, or in another section, limits nothing here.
+- When this unit prints only a part of a list or a table, a rule that decides over
+  the whole list is wrong for the items on the other page. Give such a rule every
+  item that the pages shown here print, each with an input that names it. When the
+  list goes on past these pages, add one input for the rest of the list.
+- All else on a neighbour page belongs to that page: each rule of its own, and
+  every amount. Never state such an amount in this unit's module, also when a cut
+  sentence leads to it: import that page's rule when the workspace has it, or else
+  use an input that names the amount."""
 _NEIGHBOUR_PAGE_SCOPE = """\
 - The unit to encode is still `./source.txt` alone. Encode no rule, amount or
-  result of the neighbour page; the next line says which limits count."""
+  result that only a neighbour page states; the next lines say what counts."""
 
 
 def encoder_guidance(context: SurroundingContext | None) -> str:
@@ -811,9 +804,7 @@ that the page was not shown, and do not state that no such limit exists.
         what = "the other blocks of this unit's manual page, in page order"
         use, owner = _PAGE_BLOCK_USE, "block"
     elif context.neighbour_pages:
-        what = (
-            "the PDF page before or after this page, where a sentence or list runs on"
-        )
+        what = "the PDF pages directly before and after this page"
         scope, use, owner = _NEIGHBOUR_PAGE_SCOPE, _NEIGHBOUR_PAGE_USE, "page"
     else:
         what = "the own text of the units that contain this unit, outermost first"
@@ -866,20 +857,19 @@ Surrounding context: NOT SHOWN. The source slice is one block of a manual page, 
         )
         whole = "the other blocks, or omits their items, conditions or amounts"
     elif context.neighbour_pages:
-        what = (
-            "the PDF page before or after this source slice, where the page break "
-            "cuts a sentence or a list"
-        )
+        what = "the PDF pages directly before and after this source slice"
         blocking = (
-            "the RuleSpec contradicts or drops a condition, exception or direction "
-            "that the other part of the cut sentence or list states for a rule of "
-            "this slice, also when it is an item of the cut list that this rule needs "
-            '("all of the following", "any of", "unless"); or it states an amount '
-            "that only the neighbour page prints as a value of this slice."
+            "the RuleSpec contradicts or drops a condition, exception, direction or "
+            "end that a neighbour page states for the same rule of this slice, in the "
+            "other part of a cut sentence or list or in a sentence of its own "
+            '("all of the following", "any of", "unless", "except"); or a rule '
+            "decides over a whole list of which this slice prints a part, and it is "
+            "wrong for the items that a neighbour page prints; or the RuleSpec states "
+            "an amount that only a neighbour page prints as a value of this slice."
         )
         whole = (
-            "the neighbour page, or omits its amounts, its other sentences or an "
-            "item of the cut list that is a rule of its own"
+            "the neighbour pages, or omits their amounts, their own rules or what "
+            "they say about another benefit, group, step or section"
         )
     else:
         what = (
