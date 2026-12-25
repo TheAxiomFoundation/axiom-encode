@@ -76,11 +76,7 @@ from axiom_encode.harness.bound_form_operands import (
 )
 from axiom_encode.harness.bound_schedule_execution import observe_schedule
 from axiom_encode.harness.bound_schedule_operands import ScheduleBinding, bind_schedule
-from axiom_encode.harness.citation_amounts import (
-    DASH_BEFORE_AMOUNT,
-    deleted_section,
-    further_numbers,
-)
+from axiom_encode.harness.citation_amounts import delete_citation
 from axiom_encode.harness.dated_heading_sequence import dated_heading_sequence_spans
 from axiom_encode.harness.imported_export_evidence import ResolvedImportedExport
 from axiom_encode.harness.imported_judgment_resolution import (
@@ -2911,20 +2907,10 @@ _BUCHSTABE_REFERENCE = re.compile(
     r"\b(?:Buchstabe|Buchst\.)\s*(?P<label>[a-z])\b",
     flags=re.IGNORECASE,
 )
-_GERMAN_SECTION = r"\d+(?:\.\d+)*[a-z]?"
-_FURTHER_GERMAN_SECTIONS = functools.partial(
-    further_numbers,
-    _GERMAN_SECTION,
-    sections=True,
-    conjunction=r"\s*und\s*",
-    others=r"\s*(?:bis|[-–—])\s*",
-    ranges=True,
-    comma_after_joiner=False,
-)
 _GERMAN_LEGAL_CITATION = re.compile(
-    rf"§(?:§\s*{_FURTHER_GERMAN_SECTIONS(plural=True)}"
-    rf"|\s*{_FURTHER_GERMAN_SECTIONS(plural=False)})"
-    rf"{DASH_BEFORE_AMOUNT}",
+    r"§{1,2}\s*\d+(?:\.\d+)*[a-z]?"
+    r"(?:\s*,\s*\d+(?:\.\d+)*[a-z]?)*"
+    r"(?:\s*(?:und|bis|[-–—])\s*\d+(?:\.\d+)*[a-z]?)*",
     flags=re.IGNORECASE,
 )
 _EU_REGULATION_NUMERIC_RECALL_CITATION = re.compile(
@@ -2968,20 +2954,12 @@ _ENGLISH_LEGAL_CITATION_NUMBER = (
 # `section 290.9725 , 25 percent of`, `this article 3% of the amount` and
 # `under section 8 and 50 percent of` keep their rate: neither the number
 # after the keyword nor a list continuation is taken when it states a quantity.
-_FURTHER_ENGLISH_NUMBERS = functools.partial(
-    further_numbers,
-    _ENGLISH_LEGAL_CITATION_NUMBER,
-    sections=True,
-    conjunction=r"\s*and\s*",
-    others=r"\s*(?:through|to|[-–—])\s*",
-    ranges=True,
-)
 _ENGLISH_LEGAL_CITATION = re.compile(
-    r"\b(?:(?:articles|sections|secs\.?|regulations|paragraphs)\s+"
-    rf"{_FURTHER_ENGLISH_NUMBERS(plural=True)}"
-    r"|(?:article|section|sec\.?|regulation|paragraph)\s+"
-    rf"{_FURTHER_ENGLISH_NUMBERS(plural=False)})"
-    rf"{DASH_BEFORE_AMOUNT}",
+    r"\b(?:articles?|sections?|secs?\.?|regulations?|paragraphs?)\s+"
+    rf"{_ENGLISH_LEGAL_CITATION_NUMBER}"
+    rf"(?:\s*(?:through|to|[-–—]|and|,)\s*{_ENGLISH_LEGAL_CITATION_NUMBER})*"
+    # The dash before a refused number would read as its sign: `section 273.9-7 days`.
+    r"(?:[-–—](?=\d))?",
     flags=re.IGNORECASE,
 )
 # A coordinated list of titled references, as UK instruments print them:
@@ -4924,13 +4902,7 @@ _STRUCTURAL_REFERENCE = re.compile(
     r"Satz(?:es)?|Sätze(?:n)?|"
     r"Nummer(?:n)?|Nr\.|Buchstabe(?:n)?|Buchst\."
     r")\s*\d*[a-z]?"
-    + further_numbers(
-        r"\d+[a-z]?",
-        conjunction=r"\s*und\s*",
-        others=r"\s*(?:bis|[-–—])\s*",
-        ranges=True,
-    )
-    + rf"\b{DASH_BEFORE_AMOUNT}",
+    r"(?:\s*(?:,|und|bis|[-–—])\s*\d+[a-z]?)*\b",
     flags=re.IGNORECASE,
 )
 # Session-law history is a finite bibliographic grammar, not a blanket year or
@@ -27087,13 +27059,13 @@ def authoritative_numeric_recall_text(
     cleaned = sub(_EU_REGULATION_NUMERIC_RECALL_CITATION, "", cleaned)
     cleaned = sub(_GERMAN_GAZETTE_NUMERIC_RECALL_CITATION, "", cleaned)
     cleaned = sub(_BFH_DECISION_NUMERIC_RECALL_CITATION, "", cleaned)
-    cleaned = sub(_GERMAN_LEGAL_CITATION, deleted_section, cleaned)
+    cleaned = sub(_GERMAN_LEGAL_CITATION, delete_citation, cleaned)
     cleaned = sub(_TITLE_SUFFIX_LEGAL_CITATION, "", cleaned)
     # Before _ENGLISH_LEGAL_CITATION removes "regulation 15", the keyword that
     # anchors the rest of a titled list.
     cleaned = sub(_ENGLISH_TITLED_REFERENCE_LIST, _blank_titled_reference_list, cleaned)
-    cleaned = sub(_ENGLISH_LEGAL_CITATION, deleted_section, cleaned)
-    cleaned = sub(_STRUCTURAL_REFERENCE, "", cleaned)
+    cleaned = sub(_ENGLISH_LEGAL_CITATION, delete_citation, cleaned)
+    cleaned = sub(_STRUCTURAL_REFERENCE, delete_citation, cleaned)
     cleaned = sub(
         r"(?m)^[ \t]*\((?:\d+[a-z]?|[a-z])\)(?:[ \t]+bis[ \t]+\(\d+[a-z]?\))?",
         "",

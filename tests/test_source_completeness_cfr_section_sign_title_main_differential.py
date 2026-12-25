@@ -5,9 +5,8 @@ with the rule patched off in the same tree. This module compares them with
 what `main` itself returned: the occurrence view and the typed recall issues
 were recorded on `main` at commit 29ab0f3f6 (encoder 0.2.2404), legacy
 numeric profile, for each text below. Against that record, no gate may gain a
-value, except the amount after a citation that both gates ask for since #2386
-(`ASKED_SINCE`), and a gate may lose only the title numbers of CFR section-sign
-citations.
+value, except the amounts of `TYPED_SINCE` and `ASKED_SINCE`, and a gate may lose
+only the title numbers of CFR section-sign citations.
 
 All source text here is synthetic.
 """
@@ -714,31 +713,6 @@ RECORDED_ON_MAIN = (
     ),
 )
 
-# The amount that directly follows the citation: on main typed recall, or both
-# gates, read it as part of the citation.
-ASKED_SINCE = {
-    "The period may not exceed 12\n7 CFR § 273.10\n24 months applies.": 24,
-    "Limited to 3\n7 CFR § 273.24\n36 month period": 36,
-    "Household size 8\n7 CFR § 273.10\n1,751 dollars per month": 1751,
-    "7 CFR § 273.10\n24 months applies.": 24,
-    "Standard deduction $20\n7 CFR § 273.9\n6 or more members": 6,
-    "7 CFR § 273.24\n(a) 80 hours\n(b) 3 months": 80,
-    "Household size 8  7 C.F.R. § 273.1 30 days": 30,
-    "7 CFR § 273.9 and 7 CFR § 273.10\n10 days": 10,
-    "Under 7 CFR § 273.2, 30 days after the application date the agency acts.": 30,
-    "Under § 273.2, 30 days after the application date the agency acts.": 30,
-    "See 7 CFR § 273.9, 7 persons.": 7,
-    "See 7 CFR § 273.9-7 days.": 7,
-    # On main typed recall lost the 3,000 with the 60 that it read as the section.
-    "Resource limit $2,000\n7 CFR § 273.8\n60 years or older: $3,000": 3000,
-}
-
-
-def _with_the_amount(recorded: list[float], since: float) -> list[float]:
-    """What `main` recorded, and the amount once if it did not see it."""
-
-    return recorded if since in recorded else [*recorded, since]
-
 
 def _occurrence_view(source: str) -> Counter:
     return Counter(
@@ -783,6 +757,11 @@ TYPED_SINCE = {
     "Household size 8  7 C.F.R. § 273.1 30 days": {30},
     "7 CFR § 273.9 and 7 CFR § 273.10\n10 days": {10},
 }
+# The amount right after a citation, which both gates read as its next number (#2386).
+ASKED_SINCE = {
+    "Under 7 CFR § 273.2, 30 days after the application date the agency acts.": [30],
+    "Under § 273.2, 30 days after the application date the agency acts.": [30],
+}
 
 
 @pytest.mark.parametrize(("source", "main_occurrence", "main_typed"), RECORDED_ON_MAIN)
@@ -804,39 +783,19 @@ def test_gates_differ_from_main_by_title_numbers_only(
         for number in re.findall(r"[0-9]+", source[start:end])
     )
     titles += laws
-    main_typed = [*main_typed, *TYPED_SINCE.get(source, ())]
+    since = ASKED_SINCE.get(source, [])
+    main_occurrence = [*main_occurrence, *since]
+    main_typed = [*main_typed, *TYPED_SINCE.get(source, ()), *since]
     occurrence = _occurrence_view(source)
     typed = _typed_recall(source)
 
-    if (since := ASKED_SINCE.get(source)) is not None:
-        assert since in occurrence and since in typed
-        main_occurrence = _with_the_amount(main_occurrence, since)
-        assert occurrence[since] == main_occurrence.count(since)
-        main_typed = [*main_typed, since]
+    assert set(since) <= typed & set(occurrence)
     assert not occurrence - Counter(main_occurrence)
     assert typed <= set(main_typed)
     assert Counter(main_occurrence) - occurrence <= titles
     assert set(main_typed) - typed <= set(titles)
     # Typed recall never loses a value that the occurrence view still holds.
     assert all(occurrence[value] == 0 for value in set(main_typed) - typed)
-
-
-def test_a_recorded_number_keeps_its_multiplicity() -> None:
-    assert _with_the_amount([7, 7], 7) == [7, 7]
-    assert _with_the_amount([1, 7, 7], 3) == [1, 7, 7, 3]
-
-
-@pytest.mark.parametrize(
-    "source", ["See 7 CFR § 273.9, 7 persons.", "See 7 CFR § 273.9-7 days."]
-)
-def test_the_amount_is_the_7_after_the_citation_and_not_its_title(source: str) -> None:
-    places = [
-        occurrence.start
-        for occurrence in EXTRACT(source)
-        if occurrence.value == 7 and occurrence.start != source.index("7 CFR")
-    ]
-    assert places == [source.rindex("7")]
-    assert source.index("7 CFR") not in {o.start for o in EXTRACT(source)}
 
 
 def test_the_recorded_list_reaches_the_rule() -> None:

@@ -2,200 +2,261 @@
 
 `Under chapter 51 and 100 hours of work` cites one chapter and states an amount.
 The citation patterns of the tokenizer and of numeric recall also read lists
-(`chapters 51 and 100`), so a further number belongs to the citation only when
-nothing says that it is an amount. It is an amount when
+(`chapters 51 and 100`), so they take the 100 along. `citation_end` finds the first
+number of such a match that is an amount. A number of a citation must never be asked
+for or be evidence: where the text leaves it open, the number stays in the citation.
 
-- a unit follows it: `§ 273.2, 30 days`, `§ 273.9-7 days`, `§ 8 und 100 Euro`;
-- it shares the unit of the next number: `chapter 51 and 100 to 120 hours`; or
-- it opens a series of any length that ends in a unit: `chapter 51, 30, 60, and 90
-  days`, `chapter 51, 30, 60, 90 days`.
+A citation needs the second number of a plural (`sections 3101 and 3111`), the number
+that `and` or `or` closes a list with, and the end of a range (`parts 2 to 4`). Such a
+number is an amount only
 
-A number of the citation itself must never be asked for. So
+- before a rate or money: `sections 651, 661, and 60 percent`, `§§ 8, 9 und 100 €`;
+- before a time with a word that orders time: `sections 3, 4, and 90 days after the
+  notice`, but not `sections 206 and 207 hours worked are paid`;
+- in `5 or more members`.
 
-- a series and `100 and 120 hours` count only where the citation has all its numbers:
-  after a singular (`chapter 51`), or after the `and` or `or` that closes the list of
-  a plural (`chapters 51 and 52, 30, 60, and 90 days`). In `sections 3, 4, 5, and 90
-  days` and in `7 CFR 273, 274, and 90 days` only the 90 is an amount;
-- a further number of a list, and the one that closes it, belongs to the citation
-  unless a unit of time, money or rate follows: `parts 271 and 273 households must`
-  states no amount. After a section with a point, though, a whole number is no
-  section: `7 CFR § 273.9, 7 persons`;
-- a number with a decimal point counts no people and shares no unit (`7 CFR 273.1,
-  273.4 persons`), and an English unit starts with a small letter (`273.4 Days of
-  absence` is a heading);
-- `$500` and `or more stringent law` after a number are no unit of it.
+A singular has one number (`chapter 51`), and a list is complete once `and` or `or`
+closed it. After a section with a point no whole number is a section (`§ 273.2, 30
+days`). There a number is an amount before any unit of time too, and so are the
+numbers that share its unit: `100 to 120 hours`, `30, 60, and 90 days`.
 
-`30,60 days` and `30,60, and 90 days` print no blank after the comma. The tokenizer
-would read 30.6 there, so the 30 stays with the citation: only 60 and 90 are read.
-
-The patterns that use these fragments ignore case.
+People are the subject of a sentence as often as they are counted: `part 271 and 273
+households must report`. So a count of people is an amount only where the citation
+needs no number and a comma stands before it: `7 CFR § 273.9, 7 persons`.
 """
 
 from __future__ import annotations
 
 import re
+from typing import NamedTuple
 
 _BLANKS = r"[ \t\u00a0\u2007\u2009\u202f]{0,8}"
-# After a line break only a word in lower case goes on with the sentence; a
-# capital letter opens a heading or a table row.
-_GAP = rf"{_BLANKS}(?:\r?\n{_BLANKS}(?-i:(?=[a-zäöü%(])))?"
-# Bounded, so that a page of numbers without spaces stays linear to read.
-_NUMBER = r"\d++(?:,\d{3}(?!\d)|\.\d++){0,6}+"
-# Only the euro reader combines these groups. Otherwise "1 000 dollars"
-# would introduce a demand for 1.
-_GROUPED_EUROS = (
-    rf"\d{{1,3}}(?:[ \u00a0\u202f]\d{{3}}){{1,6}}+{_GAP}(?:€|euros?\b|EUR\b)(?!\s*\d)"
-)
-_DECIMAL_COMMA = r"\d++(?:\.\d{3}){0,6}+,\d++"
-_WHOLE_NUMBER = r"\d++(?:,\d{3}(?!\d)){0,6}+"
-_NUMBER_WORD = r"(?:one|two|four|five|six|nine|ten)"
-_SMALL_LETTER = r"(?-i:(?![A-Z]))"
-_TIME = (
-    r"(?:(?:business|calendar|consecutive|full|school|working)\s{1,8})?"
-    r"(?:minutes?|hours?|days?|weeks?|months?|quarters?|years?)"
-)
+_GAP = rf"{_BLANKS}(?:\r?\n{_BLANKS})?"
+# An English unit starts with a small letter: `273.4 Days of absence` is a heading.
+_SMALL = r"(?-i:(?![A-Z]))"
+_PERIOD = r"(?:minute|hour|day|week|month|quarter|year)"
 _PEOPLE = (
-    rf"(?:{_SMALL_LETTER}(?:persons?|people|members?|children|adults?|households?"
-    r"|dependents?|individuals?|families)|Personen|Kindern?)\b"
+    rf"{_SMALL}(?:persons|people|members|children|adults|households|dependents"
+    r"|individuals|families)\b"
 )
-# `6 or more members`, but not `273.4 or more stringent law`.
-_OR_MORE = (
-    r"or\s{1,8}(?:more|less|fewer)"
-    rf"(?=\s{{0,8}}(?:\Z|[.,;:)]|{_PEOPLE}|{_TIME}\b|dollars?\b))"
+_FOREIGN_RATE_OR_MONEY = (
+    r"(?:€|(?:euros?|EUR|DKK|kroner)\b(?!-))(?!\s*\d)"
+    r"|(?:Prozent|vom\s{1,8}Hundert|(?-i:pct)|procent|pour\s{1,8}cent)\b"
 )
-_ENGLISH_UNIT = (
-    # `4 $500` prints two numbers, and the sign belongs to the second.
-    r"[$£¥](?!\s*\d)|-?" + _SMALL_LETTER + rf"(?:{_TIME}"
-    r"|percent(?:age)?|per\s{1,8}cent(?:um)?|(?:cents?|dollars?|pounds?|pence)(?!\s*\d)"
-    rf"|hundred|thousand|million|billion|times|{_OR_MORE})\b"
-    r"|-?(?:USD|GBP|CAD|AUD|NZD)\b(?!\s*\d)"
+_FOREIGN_TIME = (
+    r"(?:(?:Arbeits|Kalender|Werk)?tage?n?|Stunden?|Wochen?|Monate?n?|Jahre?n?"
+    r"|dage|uger|måneder|år|jours?|semaines?|mois|ans|dagen|weken|maanden|jaar)\b"
 )
-_OTHER_UNIT = (
-    r"%|€(?!\s*\d)|-?(?:(?:euros?|EUR|DKK|kroner)(?!\s*\d)"
-    r"|Prozent|vom\s{1,8}Hundert|(?:Arbeits|Kalender|Werk)?tage?n?"
-    r"|Stunden?|Wochen?|Monate?n?|Jahre?n?"
-    r"|pct|procent|dage|uger|måneder|år"
-    r"|pour\s{1,8}cent|jours?|semaines?|mois|ans|dagen|weken|maanden|jaar"
-    r")\b"
-)
-# What repeats the number in parentheses: `30 (thirty) days`.
-_SMALL = "one two three four five six seven eight nine ten eleven twelve".split()
-_TENS = "twenty thirty forty fifty sixty seventy eighty ninety".split()
-# Keep the two readings paired. A qualifier or a different number in
-# parentheses does not connect the preceding number to the unit.
-_REPEATED = "|".join(
-    rf"{number}{_BLANKS}\((?:{number}|{word})\)"
-    for number, word in [
-        *enumerate(_SMALL, 1),
-        *((10 * i, word) for i, word in enumerate(_TENS, 2)),
-        (100, "one hundred"),
-    ]
-)
-_REPEATED += "|" + "|".join(
-    rf"{word}{_BLANKS}\({number}\)" for number, word in enumerate(_SMALL, 1)
-)
-#: A number and its unit of time, money or rate.
-_MEASURED_AMOUNT = (
-    rf"(?:(?:{_NUMBER}|{_NUMBER_WORD}|{_REPEATED}){_GAP}(?:{_ENGLISH_UNIT}|{_OTHER_UNIT})"
-    rf"|{_DECIMAL_COMMA}{_GAP}(?:{_OTHER_UNIT})|{_GROUPED_EUROS})"
-)
-_COUNTED_PEOPLE = rf"(?:{_WHOLE_NUMBER}|{_NUMBER_WORD}){_GAP}{_PEOPLE}"
-_AMOUNT = rf"(?:{_MEASURED_AMOUNT}|{_COUNTED_PEOPLE})"
-_TO = r"(?:to|through|bis)\s{1,8}|[-–—]\s{0,8}"
-_AND = r"\s{1,8}(?:and|und)\s{1,8}"
-#: At a number that a citation's list can still reach: `sections 3, 4 or 90 days`.
-AMOUNT_IN_LIST = rf"(?:{_MEASURED_AMOUNT}|{_WHOLE_NUMBER}\s{{0,8}}(?:{_TO}){_AMOUNT})"
-#: At a number after a citation that has all its numbers, or after its dash.
-JOINED_AMOUNT = (
-    rf"(?:{_AMOUNT}|{_WHOLE_NUMBER}\s{{0,8}}(?:{_TO}|(?:or|oder)\s{{1,8}}){_AMOUNT})"
-)
-#: The dash of `§ 273.9-7 days`, which a deleted citation takes along: left
-#: behind, it would read as the sign of the 7.
-DASH_BEFORE_AMOUNT = rf"(?:[-–—](?={JOINED_AMOUNT}))?"
-#: As `JOINED_AMOUNT`, and at the first number of a series. The series is read once,
-#: there, so its length has no limit.
-_SERIES_AMOUNT = (
-    rf"(?:{JOINED_AMOUNT}|{_WHOLE_NUMBER}{_AND}{_AMOUNT}"
-    rf"|(?:{_WHOLE_NUMBER}\s{{0,8}},\s{{1,8}})++(?:{_WHOLE_NUMBER}"
-    rf"(?:\s{{0,8}}(?:{_TO})|\s{{1,8}}(?:and|or|und|oder)\s{{1,8}})"
-    rf"|(?:and|or|und|oder)\s{{1,8}})?{_AMOUNT})"
-)
-#: What stands for the section that numeric recall deletes from `7 CFR § 273.2 30
-#: days`. Without it, the tokenizer would take the 30 for the section.
-DELETED_SECTION = "\ue000"
-_CODE_BEFORE = re.compile(
-    r"\b(?:U\.?\s?S\.?\s?C\.?|C\.?\s?F\.?\s?R\.?|C\.?\s?C\.?\s?R\.?)\s{1,8}\Z",
+#: The unit after a number. `sure` says so in every place, `time` and `people` do
+#: only where the citation does not need the number.
+_UNIT = re.compile(
+    rf"{_GAP}(?:(?P<sure>%|{_FOREIGN_RATE_OR_MONEY}"
+    # In `4 $500` and `273.4 USD 500` the currency belongs to the next number.
+    rf"|(?:[$£¥]|-?(?:USD|GBP|CAD|AUD|NZD|{_SMALL}(?:dollars?|cents?|pounds?|pence))\b)"
+    rf"(?!\s*\d)|-?{_SMALL}(?:percent|per\s{{1,8}}cent(?:um)?|hundred|thousand|million"
+    # `6 or more members`, but not `273.4 or more stringent law`.
+    r"|billion)\b|or\s{1,8}(?:more|less|fewer)\s{1,8}"
+    rf"(?:{_PEOPLE}|{_SMALL}(?:{_PERIOD}s|dollars|percent)\b))"
+    # `30 days`, `10 day notice` and `100-hour weeks`, but no `226 day care homes`.
+    rf"|(?P<time>{_FOREIGN_TIME}|-{_PERIOD}s?\b|{_SMALL}"
+    r"(?:(?:business|calendar|consecutive|full|school|working)\s{1,8})?"
+    rf"{_PERIOD}(?:s\b|(?=\s{{1,8}}(?:period|limit|notice|week|workweek)s?\b)))"
+    r"(?P<order>\s{1,8}(?:after|before|from|following|prior|later|earlier|nach|vor|ab"
+    rf"|seit)\b)?|(?P<people>{_PEOPLE}))",
     re.IGNORECASE,
 )
-# A list marker can stand between them: `7 CFR § 273.24 (a) 80 hours`.
-_AMOUNT_AHEAD = re.compile(
-    rf"(?:\s{{0,8}}\([a-z\d]{{1,4}}\))?\s{{0,8}}{_SERIES_AMOUNT}", re.IGNORECASE
+_ONE_PERIOD = re.compile(rf"{_GAP}{_PERIOD}\b", re.IGNORECASE)
+_WORDS = {"one": 1, "two": 2, "four": 4, "five": 5, "six": 6, "nine": 9, "ten": 10}
+_NUMBER = re.compile(
+    # Only the euro reader combines the groups of `1 000 Euro`.
+    rf"(?P<grouped>\d{{1,3}}(?:[ \u00a0\u202f]\d{{3}})+)(?={_GAP}(?:€|euros?\b|EUR\b))"
+    r"|(?P<decimal>\d+(?:\.\d{3})*,\d+)"
+    rf"(?={_GAP}(?:{_FOREIGN_RATE_OR_MONEY}|{_FOREIGN_TIME}))"
+    r"|(?P<figure>\d+(?:,\d{3}(?!\d))*(?:\.\d+)*)"
+    # The number words that the reference patterns read as a label (`Part IV`).
+    r"|(?P<word>" + "|".join(_WORDS) + r")\b",
+    re.IGNORECASE,
 )
+_HEAD = re.compile(
+    r"\s*(?:\d+\s+(?:U\.?\s*S\.?\s*C\.?|USC|C\.?\s*F\.?\s*R\.?|CFR|C\.?\s*C\.?\s*R\.?"
+    r"|CCR)\s+)?(?P<name>§{1,2}|(?:sub-)?[^\W\d_]+)?\.?\s*",
+    re.IGNORECASE,
+)
+_SINGULAR = frozenset(
+    "§ s sec section article regulation paragraph part chapter schedule subparagraph "
+    "sub-paragraph subsection column step".split()
+)
+_PLURAL = frozenset({"§§"} | {f"{name}s" for name in _SINGULAR - {"§", "s"}})
+_SECTION = re.compile(r"(\d+[a-z]*(?:[.-]\d+[a-z]*)*)(?:\([a-z0-9]+\))*", re.IGNORECASE)
+_THOUSANDS = re.compile(r"\d{1,3}(?:,\d{3}(?!\d))+")
+_LABEL = re.compile(r"(?:\([a-z0-9]+\))+|[a-z]{1,4}\b", re.IGNORECASE)
+_JOINT = re.compile(
+    r"\s*(?:(?P<comma>,)(?P<blank>\s*)(?:(?P<last>and|or|und|oder)\s+)?"
+    r"|(?P<closing>and|or|und|oder)\s*|(?P<range>to|through|bis)\s+|(?P<dash>[-–—])\s*)",
+    re.IGNORECASE,
+)
+_MEASURED = frozenset({"sure", "time"})
 
 
-def deleted_section(citation: re.Match[str]) -> str:
-    """What numeric recall leaves of a citation: nothing, or `DELETED_SECTION`."""
+class _Number(NamedTuple):
+    """A further number of a citation's list, or a label (`IV`), which has no value."""
 
-    text, start = citation.string, citation.start()
-    if _CODE_BEFORE.search(text[max(0, start - 40) : start]) and _AMOUNT_AHEAD.match(
-        text, citation.end()
-    ):
-        return DELETED_SECTION
-    return ""
+    #: What joins it to the one before: `comma`, `closing` (`and`, `or`) or `range`.
+    joint: str
+    #: Where the citation ends if this number is an amount.
+    cut: int
+    #: Whether the number before can share its unit: `30, 60 days`, but not `30,60
+    #: days`, which would read as 30.6.
+    apart: bool
+    #: Joined by `or` or a range.
+    alternative: bool
+    end: int
+    value: float | None = None
+    #: The unit that follows it, `dash` for the 7 of `273.9-7 days`, or nothing.
+    unit: str = ""
 
 
-def further_numbers(
-    item: str,
-    *,
-    conjunction: str,
-    others: str,
-    sections: bool = False,
-    ranges: bool = False,
-    comma: str = r"\s*,\s*",
-    plural: bool | None = None,
-    comma_after_joiner: bool = True,
-) -> str:
-    """The rest of a citation's list, up to an amount.
+def _is_whole(value: float | None) -> bool:
+    return value is not None and value == int(value)
 
-    `conjunction`, `others` and `comma` are what may stand between two numbers:
-    `and`, the other joining words with the dash, and the comma. `ranges` says that
-    the others mean a range, which closes no list. `plural` says whether the
-    citation's own word is a plural (`sections`), a singular (`chapter`) or shows
-    neither (`7 CFR`). Without `comma_after_joiner` the commas come first and end at
-    the first joining word.
-    """
 
-    # For section lists consume "item, " at each step, leaving the final
-    # item to the end. The guard can then inspect the current section,
-    # even after another item or with a long final component (1.1441).
-    before, after = (item, "") if sections else ("", item)
-    series = JOINED_AMOUNT if plural is None else _SERIES_AMOUNT
+def _number_and_unit(text: str, start: int) -> tuple[int, float, str] | None:
+    """The end, the value and the unit of the number at `start`."""
 
-    def step(joiner: str, amount: str) -> str:
-        """A further number of the list, unless an amount or a series begins there."""
-        guard = ""
-        if amount != _SERIES_AMOUNT:
-            if sections:
-                guard = rf"(?!(?=\d+[a-z]*\.\d){item}{joiner}{_SERIES_AMOUNT})"
-        return rf"{guard}{before}{joiner}(?!{amount}){after}"
+    number = _NUMBER.match(text, start)
+    if number is None:
+        return None
+    raw, end = number.group().lower(), number.end()
+    if number["word"]:
+        value = float(_WORDS[raw])
+    elif number["decimal"]:
+        value = float(raw.replace(".", "").replace(",", "."))
+    else:
+        whole, *decimals = re.sub(r"[ ,\u00a0\u202f]", "", raw).split(".")
+        value = float(f"{whole}.{''.join(decimals)}")
+    unit = _UNIT.match(text, end)
+    if unit is None:
+        one_period = value == 1 and _ONE_PERIOD.match(text, end) is not None
+        return end, value, "time" if one_period else ""
+    if unit["people"]:
+        return end, value, "people"
+    # `Nummern 1 und 2 100 Euro` states 100, not 2100, if the list needs its 2.
+    sure = (unit["sure"] or unit["order"]) and not number["grouped"]
+    return end, value, "sure" if sure else "time"
 
-    # Within a run, only a completed section starts another series check.
-    commas = rf"(?:{step(comma, series)}(?:{step(comma, JOINED_AMOUNT)})*)?"
-    after_joiner = commas if comma_after_joiner else ""
-    joined = (
-        rf"(?:(?:{step(conjunction, series)}|{step(others, JOINED_AMOUNT)})"
-        rf"{after_joiner})*"
+
+def _amount_after_dash(text: str, section: re.Match[str]) -> int | None:
+    """Where the 7 of `273.9-7 days` starts. `10 CCR 2506-1` has no point."""
+
+    front, dash, _tail = section[1].rpartition("-")
+    if not dash or "." not in front:
+        return None
+    start = section.start() + len(front) + 1
+    number = _number_and_unit(text, start)
+    return start if number is not None and number[2] in _MEASURED else None
+
+
+def _further_numbers(text: str, position: int) -> list[_Number]:
+    """The list from `position` to the first number with a unit, which can stand after
+    the end of the pattern's match."""
+
+    numbers: list[_Number] = []
+    while (joint := _JOINT.match(text, position)) is not None:
+        start = joint.end()
+        closing = joint["last"] or joint["closing"]
+        kind = "closing" if closing else "comma" if joint["comma"] else "range"
+        joined = {
+            "joint": kind,
+            "cut": start if joint["dash"] else position,
+            "apart": kind != "comma" or bool(joint["blank"]),
+            "alternative": kind == "range" or (closing or "").lower() in {"or", "oder"},
+        }
+        read = _number_and_unit(text, start)
+        if read is None:
+            label = _LABEL.match(text, start)
+            if label is None:
+                break
+            numbers.append(_Number(**joined, end=label.end()))
+        else:
+            stop, value, unit = read
+            section = _SECTION.match(text, start)
+            if section is not None and (cut := _amount_after_dash(text, section)):
+                numbers.append(_Number(kind, cut, False, False, cut, unit="dash"))
+                break
+            if section is not None:  # `1396b`, `3(b)`
+                stop = max(stop, section.end())
+            numbers.append(_Number(**joined, end=stop, value=value, unit=unit))
+            if unit:
+                break
+        position = numbers[-1].end
+    return numbers
+
+
+def citation_end(match: re.Match[str]) -> int:
+    """Where the citation that a pattern matched ends: at its end, or before the first
+    number that is an amount."""
+
+    text, end = match.string, match.end()
+    head = _HEAD.match(text, match.start())
+    assert head is not None  # every part of it is optional
+    name = (head["name"] or "").lower()
+    singular, plural = name in _SINGULAR, name in _PLURAL
+    first = _SECTION.match(text, head.end())
+    point = first is not None and "." in first[1]
+    if first is not None and (cut := _amount_after_dash(text, first)) is not None:
+        return min(cut, end)
+    # Numeric recall deletes the section of `7 CFR § 273.10`, new line, `1,751 dollars`.
+    # What then stands in its place is one number.
+    opening = (
+        _THOUSANDS.match(text, head.end()) or first or _LABEL.match(text, head.end())
     )
-    if plural is False:
-        # `section 5 or 6`, but no `chapter 51 and 6`: a singular has one number.
-        alternate = step(others, AMOUNT_IN_LIST)
-        return rf"{commas}(?:{alternate}{after_joiner})?{joined}{before}"
-    closing = rf"(?:{conjunction}|{others})"
-    closed = rf"{after_joiner}{joined}"
-    open_commas = rf"(?:{step(comma, AMOUNT_IN_LIST)})*"
-    open_list = open_commas
-    if ranges:
-        more = open_commas if comma_after_joiner else ""
-        open_list += rf"(?:{step(others, AMOUNT_IN_LIST)}{more})*"
-    open_list += rf"(?:{step(closing, AMOUNT_IN_LIST)}{closed})?"
-    return open_list + before
+    numbers = _further_numbers(text, opening.end() if opening else head.end())
+
+    # The unit that each number has or shares, and shares with the next one directly.
+    shared = [number.unit for number in numbers]
+    near = list(shared)
+    for index in range(len(numbers) - 2, -1, -1):
+        number, following = numbers[index], numbers[index + 1]
+        if (
+            not _is_whole(number.value)
+            or not following.apart
+            # `lower the tax in section 3101 and 3111 to 5 percent` names no range.
+            or (following.joint == "range" and number.value > (following.value or 0))
+        ):
+            continue
+        shared[index] = shared[index + 1]
+        if following.alternative:
+            near[index] = following.unit
+
+    closed = False
+    for index, number in enumerate(numbers):
+        if point and not _is_whole(number.value):
+            amount = number.unit == "sure"
+        elif singular or plural and closed or point:
+            unit = shared[index]
+            amount = unit in _MEASURED or unit == "people" and number.joint == "comma"
+        elif closed:
+            # Without a plural word a comma after `and` can go on with the list: `7 CFR
+            # 273 and 274, 275, and 90 days`.
+            amount = near[index] in _MEASURED
+        elif number.joint != "comma" or (plural and index == 0):
+            amount = number.unit == "sure"
+        else:
+            amount = number.unit in _MEASURED
+        if amount or number.unit == "dash":
+            return min(number.cut, end)
+        closed = closed or number.joint == "closing"
+    return end
+
+
+def blank_citation(match: re.Match[str]) -> str:
+    """The citation as blanks. An amount at the end of its list stays."""
+
+    kept = citation_end(match) - match.start()
+    return " " * kept + match.group()[kept:]
+
+
+def delete_citation(match: re.Match[str]) -> str:
+    """Nothing, or the amount at the end of the list in its place."""
+
+    return "" if citation_end(match) == match.end() else blank_citation(match)

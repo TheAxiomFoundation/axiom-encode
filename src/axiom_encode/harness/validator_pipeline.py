@@ -168,12 +168,7 @@ from axiom_encode.harness.amendment_start_evidence import (
     release_page_text,
 )
 from axiom_encode.harness.amendment_timing import amendment_timing_issues
-from axiom_encode.harness.citation_amounts import (
-    AMOUNT_IN_LIST,
-    DELETED_SECTION,
-    JOINED_AMOUNT,
-    further_numbers,
-)
+from axiom_encode.harness.citation_amounts import blank_citation, citation_end
 from axiom_encode.harness.coverage_exemptions import (
     CoverageDemand,
     filter_coverage_demands,
@@ -2592,10 +2587,7 @@ _STRUCTURAL_SOURCE_CITATION_PATTERN = re.compile(
 )
 _STRUCTURAL_SOURCE_CITATION_PREFIX_PATTERN = re.compile(
     r"^\s*\d+\s+(?:U\.?\s*S\.?\s*C\.?|USC|C\.?\s*F\.?\s*R\.?|CFR|CCR)\s+"
-    # Leave a leading list intact for the code citation pattern. Do not
-    # backtrack to a shorter prefix when the next section follows.
-    rf"(?>\d+(?:(?!-{JOINED_AMOUNT})[A-Za-z0-9./-])*(?:\([^)]+\))*\s*)"
-    r"(?!(?:,|and|or)\s*\d)",
+    r"\d+[A-Za-z0-9./-]*(?:\([^)]+\))*\s*",
     re.IGNORECASE,
 )
 _STRUCTURAL_SOURCE_PREFIX_PATTERN = re.compile(
@@ -2689,31 +2681,13 @@ _STRUCTURAL_SOURCE_PAGE_COUNTER_PATTERN = re.compile(
     r"\bpage[ \t]+\d+[ \t]+of[ \t]+\d+[ \t]*(?=\r?$)",
     re.IGNORECASE | re.MULTILINE,
 )
-# A section with its hyphenated tail (`1.32-2`), not a dash before an amount
-# (`273.9-7 days`).
-_STRUCTURAL_SOURCE_CODE_SECTION = (
-    rf"\d+[A-Za-z]*(?:(?:\.|-(?!{JOINED_AMOUNT}))\d+[A-Za-z]*)*(?:\([A-Za-z0-9]+\))*"
-)
-
-
-def _code_sections(plural: bool | None) -> str:
-    return further_numbers(
-        _STRUCTURAL_SOURCE_CODE_SECTION,
-        sections=True,
-        conjunction=r"\s*and\s*",
-        others=r"\s*or\s*",
-        plural=plural,
-    )
-
-
-# After the marker stands a section, or the mark of one that numeric recall deleted.
 _STRUCTURAL_SOURCE_CODE_CITATION_PATTERN = re.compile(
     r"\b\d+\s+"
-    r"(?:U\.?\s*S\.?\s*C\.?|USC|C\.?\s*F\.?\s*R\.?|CFR|C\.?\s*C\.?\s*R\.?|CCR)"
-    rf"(?:\s+{DELETED_SECTION}|\s+"
-    rf"(?:(?:s(?:ec(?:tion)?)?\.?|§(?!§))\s*{_code_sections(False)}"
-    rf"|§§\s*{_code_sections(True)}|{_code_sections(None)})"
-    rf"""(?=$|[\s,.;:)\]}}\'"”’–—]|-{JOINED_AMOUNT}))""",
+    r"(?:U\.?\s*S\.?\s*C\.?|USC|C\.?\s*F\.?\s*R\.?|CFR|C\.?\s*C\.?\s*R\.?|CCR)\s+"
+    r"(?:(?:s(?:ec(?:tion)?)?\.?|§{1,2})\s*)?"
+    r"\d+[A-Za-z]*(?:[.-]\d+[A-Za-z]*)*(?:\([A-Za-z0-9]+\))*"
+    r"(?:\s*(?:,|and|or)\s*\d+[A-Za-z]*(?:[.-]\d+[A-Za-z]*)*(?:\([A-Za-z0-9]+\))*)*"
+    r"""(?=$|[\s,.;:)\]}\'"”’–—])""",
     re.IGNORECASE,
 )
 _STRUCTURAL_SOURCE_LEGAL_EDITION_PATTERN = re.compile(
@@ -2765,11 +2739,11 @@ _STRUCTURAL_SOURCE_DOTTED_SECTION_REFERENCE_PATTERN = re.compile(
     r"§{1,2}[ \t]*\d+(?:\.\d+){2,}(?![\d.])"
 )
 _STRUCTURAL_SOURCE_SECTION_PATTERN = re.compile(
-    rf"(?:\b(?:section|sec\.?)|§{{1,2}})\s+\d+(?:(?:\.|-(?!{JOINED_AMOUNT}))\d+)*"
+    r"(?:\b(?:section|sec\.?)|§{1,2})\s+\d+(?:[.-]\d+)*"
     r"(?:"
     r"(?:\([A-Za-z0-9]+\))+"
     r"(?:-(?:\([A-Za-z0-9]+\))+)*)?"
-    rf"(?=$|[\s,.;:]|-{JOINED_AMOUNT})",
+    r"(?=$|[\s,.;:])",
     re.IGNORECASE,
 )
 _SYNTHETIC_MODELING_INSTRUCTION_PATTERN = re.compile(
@@ -2786,33 +2760,19 @@ _SOURCE_REFERENCE_TARGET_PATTERN = (
     r"(?!\s*(?:percent|per\s*cent(?:um)?))|"
     r"[ivxlcdm]+\b|[A-Z]{1,4}\b|[a-z]\b)"
 )
-
-
-def _source_reference_sequence(plural: bool | None = None) -> str:
-    return _SOURCE_REFERENCE_TARGET_PATTERN + further_numbers(
-        _SOURCE_REFERENCE_TARGET_PATTERN,
-        conjunction=r"\s*(?:,\s*)?and\s+",
-        others=r"\s*(?:,\s*)?or\s+",
-        comma=r"\s*,\s*(?!(?:and|or)\s)",
-        plural=plural,
-    )
-
-
-def _source_reference_range(plural: bool | None = None) -> str:
-    sequence = _source_reference_sequence(plural)
-    return rf"{sequence}(?:\s+to\s+(?!{AMOUNT_IN_LIST}){sequence})?"
-
-
-_SOURCE_REFERENCE_SEQUENCE_PATTERN = _source_reference_sequence()
+_SOURCE_REFERENCE_SEPARATOR_PATTERN = r"(?:,\s*(?:(?:and|or)\s+)?|(?:and|or)\s+)"
+_SOURCE_REFERENCE_SEQUENCE_PATTERN = (
+    rf"{_SOURCE_REFERENCE_TARGET_PATTERN}"
+    rf"(?:\s*{_SOURCE_REFERENCE_SEPARATOR_PATTERN}{_SOURCE_REFERENCE_TARGET_PATTERN})*"
+)
 _SOURCE_REFERENCE_PATTERNS = (
     re.compile(
-        r"\b(?:section|paragraph|regulation|part|chapter|schedule|article|"
-        r"subparagraph|sub-paragraph|subsection)"
-        rf"(?:s\s+{_source_reference_range(True)}|\s+{_source_reference_range(False)})",
+        r"\b(?:section|sections|paragraph|paragraphs|regulation|regulations|part|parts|chapter|chapters|schedule|schedules|article|articles|subparagraph|subparagraphs|sub-paragraph|sub-paragraphs|subsection|subsections)\s+"
+        rf"{_SOURCE_REFERENCE_SEQUENCE_PATTERN}(?:\s+to\s+{_SOURCE_REFERENCE_SEQUENCE_PATTERN})?",
         re.IGNORECASE,
     ),
     re.compile(
-        rf"\b(?:column|columns)\s+{_source_reference_range()}",
+        rf"\b(?:column|columns)\s+{_SOURCE_REFERENCE_SEQUENCE_PATTERN}(?:\s+to\s+{_SOURCE_REFERENCE_SEQUENCE_PATTERN})?",
         re.IGNORECASE,
     ),
     re.compile(
@@ -13664,27 +13624,11 @@ def _iter_percentage_numeric_phrase_values(raw: str) -> list[float]:
     return values
 
 
-_FOLLOWING_FIGURE = re.compile(r"\s*\d")
-
-
 def _iter_raw_european_money_value_matches(
     text: str,
 ) -> list[tuple[tuple[int, int], float]]:
     values: list[tuple[tuple[int, int], float]] = []
-    citation_ends = None
     for match in _EUROPEAN_MONEY_AMOUNT_PATTERN.finditer(text):
-        # Raw money bypasses citation masking. In "273.4 EUR 500" the
-        # currency belongs to 500, not to the section just before it.
-        if _FOLLOWING_FIGURE.match(text, match.end()):
-            if citation_ends is None:
-                citation_ends = {
-                    citation.end()
-                    for citation in _STRUCTURAL_SOURCE_CODE_CITATION_PATTERN.finditer(
-                        text
-                    )
-                }
-            if match.end("number") in citation_ends:
-                continue
         value = _parse_belgian_numeric_phrase(match.group("number"))
         if value is not None:
             values.append((match.span("number"), value))
@@ -15159,7 +15103,7 @@ def _clean_source_text_for_numeric_extraction_tracked(
                 _TABLE_HEADING_PREFIX_PATTERN, _blank_match, count=1
             )
         normalized = normalized.sub(
-            _STRUCTURAL_SOURCE_CITATION_PREFIX_PATTERN, _blank_match, count=1
+            _STRUCTURAL_SOURCE_CITATION_PREFIX_PATTERN, blank_citation, count=1
         )
         value_row_match = _VALUE_BEARING_TABLE_ROW_PATTERN.match(normalized.text)
         schedule_row_match = (
@@ -15196,13 +15140,13 @@ def _clean_source_text_for_numeric_extraction_tracked(
     tracked = tracked.sub(_STRUCTURAL_SOURCE_FORM_LINE_PATTERN, _blank_match)
     tracked = tracked.sub(_STRUCTURAL_SOURCE_FORM_LINES_PATTERN, _blank_match)
     tracked = tracked.sub(_STRUCTURAL_SOURCE_PAGE_COUNTER_PATTERN, _blank_match)
-    tracked = tracked.sub(_STRUCTURAL_SOURCE_CODE_CITATION_PATTERN, _blank_match)
+    tracked = tracked.sub(_STRUCTURAL_SOURCE_CODE_CITATION_PATTERN, blank_citation)
     tracked = tracked.sub(_STRUCTURAL_SOURCE_LEGAL_EDITION_PATTERN, _blank_match)
     tracked = tracked.sub(_STRUCTURAL_SOURCE_STATE_CODE_CITATION_PATTERN, _blank_match)
     tracked = tracked.sub(
         _STRUCTURAL_SOURCE_BARE_DOTTED_REFERENCE_PATTERN, _blank_match
     )
-    tracked = tracked.sub(_STRUCTURAL_SOURCE_SECTION_PATTERN, _blank_match)
+    tracked = tracked.sub(_STRUCTURAL_SOURCE_SECTION_PATTERN, blank_citation)
     tracked = tracked.sub(GROUNDING_DATE_PATTERN, _blank_match)
     tracked = tracked.sub(GROUNDING_MONTH_PERIOD_PATTERN, _blank_match)
     tracked = tracked.sub(_DOTTED_DATE_PATTERN, _blank_match)
@@ -15217,7 +15161,7 @@ def _clean_source_text_for_numeric_extraction_tracked(
     )
     tracked = tracked.sub(_TABLE_KEY_ASSIGNMENT_PATTERN, _blank_match)
     for pattern in _SOURCE_REFERENCE_PATTERNS:
-        tracked = tracked.sub(pattern, _blank_match)
+        tracked = tracked.sub(pattern, blank_citation)
     return _blank_orphaned_digit_joiners(tracked, text)
 
 
@@ -17800,10 +17744,12 @@ def _structural_numeric_component_spans(
     profile: str = "legacy",
 ) -> tuple[tuple[int, int], ...]:
     """Classify source spans whose numbers are only legal structural labels."""
-    patterns = [
-        _GERMAN_STRUCTURAL_LABEL_PATTERN,
+    citations = [
         _GERMAN_STRUCTURAL_REFERENCE_PATTERN,
         _ENGLISH_STRUCTURAL_REFERENCE_PATTERN,
+    ]
+    patterns = [
+        _GERMAN_STRUCTURAL_LABEL_PATTERN,
         _ENGLISH_STRUCTURAL_DIGIT_LABEL_PATTERN,
         _HEBREW_STRUCTURAL_REFERENCE_PATTERN,
         _HEBREW_WEEKDAY_PATTERN,
@@ -17821,6 +17767,11 @@ def _structural_numeric_component_spans(
             ),
         )
     spans = {match.span() for pattern in patterns for match in pattern.finditer(text)}
+    spans.update(
+        (match.start(), citation_end(match))
+        for pattern in citations
+        for match in pattern.finditer(text)
+    )
     spans.update(_hebrew_structural_word_reference_spans(text))
     # A spelled reference the fraction reader reads as a fraction, in its
     # own clause context ("תוספת חמישית מהתקבולים תשולם", "הקצבה כוללת

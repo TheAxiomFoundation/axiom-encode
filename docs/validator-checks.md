@@ -1740,46 +1740,30 @@ for benefits."
 
 ## Amounts after a citation
 
-Both numeric recall checks ask a rule to name the 30 in `§ 273.2, 30 days` and the
-100 in `chapter 51 and 100 hours`. A rule that names either amount can use the
-sentence as evidence. Before this change neither amount was required. The 30
-already counted as evidence, while the 100 was lost with the chapter number.
+`Under chapter 51 and 100 hours of work` cites one chapter and states an amount. The number
+check asks a rule to name the 100, and the sentence is evidence for it. The same holds for the 30
+in `Under § 273.2, 30 days after the notice`. Before, the check asked for neither: it read each as
+the next number of the citation.
 
-The checks recognize units of time, money and rate and words for people listed
-in `harness/citation_amounts.py`. A range or series can share its final unit.
-For example, both checks require 100 and 120 in `chapter 51 and 100 to 120 hours`
-and all three amounts in `7 CFR 273.1234, 30, 60, and 90 days`. The same applies
-to `7 CFR § 273.2 30, 60, 90 days` and both counts in `7 CFR § 273.2 8 and 10 persons`.
-These values also count as evidence.
+A number of the citation itself is never asked for because of this rule, and never becomes
+evidence. `citation_end` in `harness/citation_amounts.py` decides where the citation ends:
 
-**Citation numbers and ambiguous lists**
+- Before a rate or money, a number is always an amount: `sections 651, 661, and 60 percent`.
+- Before a time, it is one if the citation has all its numbers. That is so after a singular
+  (`chapter 51 and 100 hours`), after the `and` or `or` that closes a list (`chapters 51 and 52, 30
+  days`) and after a section with a point (`7 CFR 273.2, 30 days`). Elsewhere a word such as `after`
+  has to follow: `parts 3, 4, and 90 days after the notice`.
+- Before people, it is one only right after a comma, under the same condition: `7 CFR § 273.9, 7
+  persons`. `Part 271 and 273 households must report` states no amount.
+- The numbers that share the unit go with it: `100 to 120 hours`, `30, 60, and 90 days`.
+- The currency in `7 CFR 273.4 USD 500` belongs to the 500. A bracket that does not repeat the
+  number, as in `52 (as amended) dollars`, parts it from the unit.
 
-- In `7 CFR 273.1, 273.4 USD 500` the currency belongs to 500, even with extra
-  spaces. Only 500 is required and only 500 counts as evidence. A currency
-  sign, code or word followed by a figure cannot supply a unit to the section.
-- In `chapters 51 and 52 (as amended) dollars` neither chapter is required or
-  evidence. A recognized repetition such as `30 (thirty) days` can connect a
-  number to a unit. A qualifier or a different figure breaks that connection.
-  The supported pairs cover 1 through 12, multiples of ten through 90 and 100
-  in figures followed by figures or words, plus 1 through 12 in words followed
-  by figures.
-- In `sections 3, 4, 5, and 90 days`, `sections 3, 4 or 90 days` and
-  `7 CFR 273, 274, and 90 days` the list can still take another number.
-  Both checks require only 90, even if the writer intended a series.
-  In the two `sections` examples main required 90 but did not admit it as
-  evidence. The rule can now use it.
-- As on main, units outside the list, including seconds and miles, can still be
-  missed. Space grouping in `1 000 Euro` gives 1000. In `1 000 dollars`, the
-  checks still miss 1000.
-
-**Other limits**
-
-- A singular citation takes one number, so `Under chapter 51, 52, and 90 days` asks
-  for 52 as well as 90. Columns and steps support a single amount or a range.
-- In `chapter 51 and 30,60, and 90 days` only 60 and 90 count. Without a space
-  after the comma, other contexts can still give a decimal reading. In
-  `7 CFR § 273.2 and 30,60, and 90 days` recall includes 30.6 while the
-  grounding evidence includes 60 instead.
+Where the text leaves it open, everything stays as it was. So these are still missed: a unit that the
+module does not list (seconds, miles), people after `and` (`chapter 51 and 3 dependents`), a time that
+closes a plural list without such a word (`parts 3, 4 and 90 days of leave`), the 30 of `30,60, and 90
+days`, which would read as 30.6, and `1 000 dollars` with a space. In `sections 3, 4 and 90 days of
+leave` the check asks for the 90, as before, but the sentence is still no evidence for it.
 
 ## The heading of a tax form
 
