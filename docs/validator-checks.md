@@ -1378,6 +1378,40 @@ When a rule reads imported values in a condition or as a plain result, the findi
 names them as a possible reason, since a test case can't set such a value directly. It doesn't work out
 whether an import is the reason.
 
+## Printed columns by household size
+
+On a page that holds only complete income tables by household size, the
+whole-source check works out what each output gives for every printed size and for
+two sizes above the last row. It uses the module's own formulas, as they stand on
+the date from which the module's table has the printed amounts. An output whose
+amounts are those of one printed column reads that column. There are three
+`complete-source-unit:structure/branch-unencoded` findings:
+
+- **Quotation:** the proof excerpts that a rule takes from this page, all its
+  versions together, name other columns only. The rule is the output, or the table
+  with the column's amounts. An excerpt that names several columns, such as the
+  whole heading line, is no evidence against any of them. A wrong excerpt beside a
+  right one of the same rule isn't found.
+- **Names:** two outputs each say the column that the other one reads, such as a
+  `net_income_limit` with the gross amounts and a `gross_income_limit` with the
+  net amounts. One odd name alone is left alone, and so are the names of tables.
+- **Further members:** for one or two members above the last row, the output gives
+  more than the last printed amount, but not that amount plus the printed step for
+  each of them. With $1,871 at size four and a step of $349, size six is $2,569.
+  Only an output that no other formula of the module names is asked for this. What
+  another rule goes on with may be a part of the calculation.
+
+"Gross" may also mean a column of which only the percentage is printed. A dollar
+amount is no percentage: `$2,130` doesn't name the 130% column.
+
+The check says nothing about an output that it can't work out from the household
+size and one table alone: one that needs another input or an import, or that
+combines two tables. It doesn't look at a formula version that starts after the
+table's. An output that stays at the last printed amount above the last row, or
+gives nothing there, gets no finding about further members. The other two findings
+still apply to it. The check doesn't read the companion cases, and it adds nothing
+where the checks before it already refuse the module.
+
 ## Counts of weeks
 
 The number reader turns a printed "26 weeks" into 182 days, and it also reads
@@ -1530,7 +1564,8 @@ New Zealand rows print a subsection's number alone on its line. The text alone
 doesn't prove that such a number is a label, but the publisher's marks do. With
 them, `complete-source-unit:structure/branch-unencoded` asks for each part as for
 one in brackets: `(2)`, `(3)(a)`, `(3)(a)(i)`. `marked_outline` in
-`harness/publisher_spans.py` reads the parts. Only this check uses them.
+`harness/publisher_spans.py` reads the parts. This check uses them, and
+`complete-source-unit:deferral/reason-imprecise` for a deferral of a part.
 
 **What counts as an outline.** A marked number, with capitals after it for an
 inserted one, is a subsection. Marked small letters below it are its paragraphs,
@@ -1578,10 +1613,15 @@ two parts counts for the shorter one (if the quote holds a label, for none), and
 quote of a heading alone counts for the part above it. If the publisher leaves out the mark of a plain number, letter or
 numeral that ends its list, the text of that label belongs to the part before it.
 
-**A deferral still gets a finding.** This check accepts a precise deferral of a part.
-But `complete-source-unit:deferral/reason-imprecise` reads the text without the marks.
-It finds no subsection (2) there and refuses every deferral of one, a precise one too.
-So a file has to encode or cite each subsection: neither silence nor a deferral passes.
+**A deferral of a part.** `complete-source-unit:deferral/reason-imprecise` accepts it
+if the reason cites the part in full, such as `nz/statute/.../8(2)`, and is precise for
+the part's own words: "`nz/statute/.../8(2)` cannot be encoded until section 9 is
+encoded" needs section 9 in subsection (2). A marked heading at the end of a part is
+none of its words, nor are lines there without a stop, such as an unmarked heading or
+the last lines of a table. Where the text alone shows the part, its deferral is read as
+before, and the reason needs no citation. The formula and condition checks read the
+text alone, so they keep their demands on a deferred part. A reviewed duty row doesn't
+count for a part that only the marks show.
 
 **German sentences.** The reader of the text takes "section 80KW" for a German
 sentence 80. With an outline, the check doesn't ask for such a sentence if two things
