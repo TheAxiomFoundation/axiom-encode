@@ -46149,16 +46149,34 @@ def _formula_node_boundary_value(
     )
 
 
+# Manuals print the base of a percentage by its acronym too, with or without "of"
+# ("133% FPG", "133% of FPL"). Only these two are read, each as its words.
+_POVERTY_ACRONYM_WORDS = {
+    "fpg": ("federal", "poverty", "guideline"),
+    "fpl": ("federal", "poverty", "level"),
+}
+
+
 def _source_percentage_base_matches(
     source_text: str,
     *,
     boundary: NumericOccurrenceLike,
     base_name: str,
 ) -> bool:
-    """Require an explicit ``percent of`` base when the source provides one."""
+    """Require an explicit ``percent of`` base when the source provides one.
+
+    ``FPG`` or ``FPL`` directly behind the percentage is such a base without the
+    ``of``. Only "for ... size" still belongs to it: an amount printed further on
+    is another base.
+    """
 
     trailing_text = source_text[boundary.end :]
     explicit_base = re.match(
+        r"\s*(?:%|percent)?\s*"
+        r"(?P<base>FP[GL]\b(?:\s+for\s+(?:[\w'’-]+\s+){0,4}size\b)?)",
+        trailing_text,
+        flags=re.IGNORECASE,
+    ) or re.match(
         r"\s*(?:%|percent)?\s+of\b(?P<base>[^,.;:]{1,160}?)"
         r"(?=\s+\b(?:after|before|less|minus|plus|subtract\w*|add\w*|"
         r"reduc\w*|increas\w*)\b|[,.;:]|$)",
@@ -46168,8 +46186,16 @@ def _source_percentage_base_matches(
     if explicit_base is None:
         return False
     searchable_text = explicit_base.group("base")
-    collapsed = _collapse_text(searchable_text).lower()
-    selector_tokens = tuple(_normalized_selector_name(base_name).split("_"))
+    collapsed = re.sub(
+        r"\bfp[gl]\b",
+        lambda acronym: " ".join(_POVERTY_ACRONYM_WORDS[acronym.group()]),
+        _collapse_text(searchable_text).lower(),
+    )
+    selector_tokens = tuple(
+        word
+        for token in _normalized_selector_name(base_name).split("_")
+        for word in _POVERTY_ACRONYM_WORDS.get(token, (token,))
+    )
     concept_tokens = tuple(
         token
         for token in selector_tokens
