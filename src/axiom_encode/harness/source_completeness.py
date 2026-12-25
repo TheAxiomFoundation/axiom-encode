@@ -24,7 +24,7 @@ import re
 import textwrap
 import unicodedata
 from collections import Counter
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
 from dataclasses import dataclass, replace
 from dataclasses import field as dataclass_field
 from datetime import date
@@ -37,6 +37,7 @@ from decimal import (
     InvalidOperation,
     localcontext,
 )
+from fractions import Fraction
 from typing import TYPE_CHECKING, Any, Mapping, Protocol
 
 import yaml
@@ -40417,16 +40418,16 @@ def _formula_execution_matches_source_branch(
             operation_text,
         ):
             return False
-    source_topology = _explicit_source_arithmetic_topology(
-        _without_manual_typography_operators(
+    if not _formula_has_printed_arithmetic_shape(
+        operative_leaf,
+        binding_environment,
+        printed_text=_without_manual_typography_operators(
             authoritative_numeric_recall_text(
                 _without_proven_running_header_line(operation_text)
             )
-        )
-    )
-    if source_topology is not None and source_topology != _formula_arithmetic_topology(
-        operative_leaf,
-        environment=binding_environment,
+        ),
+        raw_text=operation_text,
+        source_text=source_text or operation_text,
     ):
         return False
     artifact_operations = _formula_ast_operation_kinds(
@@ -40743,8 +40744,20 @@ def _explicit_source_arithmetic_topology(text: str) -> Any | None:
     result is a nested tuple of immutable scalars that callers only compare.
     """
 
+    largest = _largest_source_arithmetic_expression(text)
+    if largest is None:
+        return None
+    return _formula_arithmetic_topology(largest[3], environment={})
+
+
+@functools.lru_cache(maxsize=4096)
+def _largest_source_arithmetic_expression(
+    text: str,
+) -> tuple[int, int, int, str] | None:
+    """The operation count, start, end and normalized text of that expression."""
+
     tokens = tuple(_SYMBOLIC_ARITHMETIC_TOKEN.finditer(text))
-    candidates: list[tuple[int, int, str]] = []
+    candidates: list[tuple[int, int, int, str]] = []
     for start_index, start_token in enumerate(tokens):
         for end_token in tokens[start_index:]:
             expression_text = _normalized_source_arithmetic_expression(
@@ -40761,17 +40774,17 @@ def _explicit_source_arithmetic_topology(text: str) -> Any | None:
                     candidates.append(
                         (
                             operation_count,
-                            end_token.end() - start_token.start(),
+                            start_token.start(),
+                            end_token.end(),
                             expression_text,
                         )
                     )
     if not candidates:
         return None
-    _operation_count, _length, expression_text = max(
+    return max(
         candidates,
-        key=lambda candidate: (candidate[0], candidate[1]),
+        key=lambda candidate: (candidate[0], candidate[2] - candidate[1]),
     )
-    return _formula_arithmetic_topology(expression_text, environment={})
 
 
 # The mapping is constant, but ``str.maketrans`` was rebuilding it on every
@@ -40829,6 +40842,486 @@ def _is_supported_arithmetic_expression(expression: ast.expr) -> bool:
         )
         for node in ast.walk(expression)
     )
+
+
+# The reader of a printed formula whose names have several words, or that
+# divides with "÷". It reads only a text that it recognizes from end to end: one
+# sentence that leads to the formula, the formula on one line (more lines only
+# inside brackets), and definitions of its names. A line or a phrase that it
+# doesn't recognize may hold a step ("rounded up", the denominator of a printed
+# fraction), and then the older reader decides.
+_PRINTED_FORMULA_LEAD = re.compile(
+    r"""
+    \s*(?:\(?\d+[A-Z]*\)?\s+)?(?:\((?:[a-z]|[ivx]+)\)\s+)?
+    (?:
+        (?:(?:Despite|Under|For\s+the\s+purposes\s+of)\s[^,.;:=—\n]*,?\s)?
+        [^,.;:=—\n]*?\b(?:
+            (?:(?:calculated|worked\s+out|determined|found)\s+)?
+            (?:using|by|under|with)\s+(?:the|this)\s+(?:following\s+)?
+            formula\s*[—:]?\s*
+            | (?:is|are|equals|equal\s+to)\s+
+              (?!(?:equal|calculated|worked|determined|found)\b)(?:the\s+)?
+        )
+    )?
+    """,
+    re.VERBOSE,
+)
+_PRINTED_FORMULA_TOKEN = re.compile(
+    r"""
+    (?P<end>(?<!\s)[.,;](?=\s|$) | \bwhere\b)
+    | (?P<line>\s*\n\s*)
+    | (?P<space>\s+)
+    | (?P<number>(?!\$?[1-9]\d{0,2}\.\d{3}(?!\d))\$?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(?![\w%‰¢]|[.,]\d)
+    | (?P<sign>\b(?:plus|minus|mal)\b|(?<!\S)[-–](?!\S)|[+*/×÷·•∗∙−])
+    | (?P<bracket>[()])
+    | (?P<word>[A-Za-zÀ-ÖØ-öø-ɏ]+(?:['’][A-Za-z]+)?)(?![\w'’])
+    | (?P<unread>.)
+    """,
+    re.VERBOSE,
+)
+_PRINTED_DEFINITIONS_LEAD = re.compile(
+    r"[.,;]?\s*(?:\(?\d+[A-Z]*\)?\s+)?(?:where|[Ii]n\s+(?:the|this)\s+formula)"
+    r"\s*[,:]?\s*—?\s*"
+)
+_PRINTED_DEFINITION = re.compile(
+    r"(?:\([a-z0-9]{1,4}\)\s*|[a-z]{1,4}\s*\n\s*)?"
+    r"(?P<name>[^,.;:=—\n]+?)\s+(?:is|means)\s+"
+    r"(?:(?![1-9]\d{0,2}\.\d{3}(?!\d))\$?(?P<value>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)"
+    r"|(?P<meaning>[^\d$%,.;:=—\n]+))"
+    r"\s*(?:[;.]\s*(?:and\s+)?|\Z)"
+)
+# A name with one of these words may be no name, or hold a step of its own.
+_NOT_IN_PRINTED_NAME = frozenset(
+    "is are be was were equals equal to as follows formula using the of in by for "
+    "on at with within and or that which where if when then than not no nor but "
+    "until unless from times less over plus minus mal plus moins per cent percent "
+    "half twice double triple third quarter squared square cubed root power sum "
+    "total product difference average mean maximum minimum lesser greater lower "
+    "higher excess above below exceeding beyond under after before without net "
+    "excluding including one two three four five six seven eight nine ten eleven "
+    "twelve twenty dozen hundred thousand million billion x round rounded "
+    "rounding truncated whole nearest cents ignoring disregarding absolute "
+    "negative nil zero ln log sqrt max min pct percentage index indexed beyond "
+    "more fewer extra reciprocal logarithm inclusive exclusive who".split()
+)
+# Of those, the words that the text around a formula may use.
+_AROUND_PRINTED_FORMULA = frozenset(
+    "is are be was were equals equal to as follows formula using the of in by for "
+    "on at with within and or that which where from total".split()
+)
+_PRINTED_NAME_WORDS = 4
+
+
+def _printed_operand_name(words: Sequence[str]) -> str | None:
+    """Join the words of one printed name ("weekly periods")."""
+
+    text = " ".join(words)
+    lowered = [word.casefold() for word in words]
+    if lowered[:2] == ["number", "of"]:
+        lowered = lowered[2:]
+    if (
+        not 0 < len(lowered) <= _PRINTED_NAME_WORDS
+        or not _NOT_IN_PRINTED_NAME.isdisjoint(lowered)
+        # A last small letter can be an exponent that lost its place.
+        or (len(words) > 1 and any(len(w) == 1 and w.islower() for w in words))
+        or _UNREAD_OPERATION.search(text)
+        or _formula_operation_kinds(text)
+    ):
+        return None
+    return re.sub(r"['’]", "", text.replace(" ", "_"))
+
+
+@dataclass(frozen=True)
+class _PrintedFormula:
+    """A formula that was read whole, and the values given to its names."""
+
+    expression: str
+    printed: str
+    values: tuple[tuple[str, float], ...]
+
+
+def _printed_definitions(text: str, names: Collection[str]) -> dict[str, float] | None:
+    """The values that a text of definitions gives, or ``None`` if it says more."""
+
+    if not text.strip(" \t\n.;"):
+        return {}
+    lead = _PRINTED_DEFINITIONS_LEAD.match(text)
+    if lead is None:
+        return None
+    values: dict[str, float] = {}
+    undefined = set(names)
+    position = lead.end()
+    while position < len(text):
+        definition = _PRINTED_DEFINITION.match(text, position)
+        if definition is None:
+            return None
+        name = _printed_operand_name(definition["name"].split())
+        if name not in undefined:
+            return None
+        undefined.remove(name)
+        if definition["value"]:
+            values[name] = float(definition["value"].replace(",", ""))
+        # "Amount B is amount A" is a rule of its own.
+        elif any(
+            re.search(rf"\b{other.replace('_', ' ')}\b", definition["meaning"])
+            for other in names
+            if other != name
+        ):
+            return None
+        position = definition.end()
+    return values
+
+
+@functools.lru_cache(maxsize=4096)
+def _whole_printed_formula(text: str) -> _PrintedFormula | None:
+    """The formula that is all a text prints, as an expression with joined names.
+
+    ``None`` when any part of the text can't be read for certain, or when the
+    older reader reads as much.
+    """
+
+    lead = _PRINTED_FORMULA_LEAD.match(text)
+    start = lead.end() if lead else 0
+    tokens: list[re.Match[str]] = []
+    end = len(text)
+    depth = 0
+    line_open = False
+    lone_sign = False
+    for token in _PRINTED_FORMULA_TOKEN.finditer(text, start):
+        kind = token.lastgroup
+        if kind == "unread":
+            return None
+        if kind == "end" or (kind == "line" and depth <= 0):
+            end = token.start()
+            break
+        if kind in {"line", "space"}:
+            line_open |= kind == "line"
+            continue
+        # Two lines of words inside brackets can be a printed fraction.
+        if line_open and (
+            lone_sign or {kind, tokens[-1].lastgroup} <= {"word", "number"}
+        ):
+            return None
+        # So can a sign alone on its line: the bar of the fraction.
+        lone_sign = kind == "sign" and line_open
+        line_open = False
+        depth += {"(": 1, ")": -1}.get(token[0], 0)
+        tokens.append(token)
+
+    parts: list[str] = []
+    spellings: dict[str, str] = {}
+    signs = 0
+    for is_word, group in itertools.groupby(
+        tokens, key=lambda token: token.lastgroup == "word"
+    ):
+        if is_word:
+            name = _printed_operand_name([token[0] for token in group])
+            # "A" and "a" can be two names; a formula with both isn't read.
+            if name is None or spellings.setdefault(name.casefold(), name) != name:
+                return None
+            parts.append(name)
+            continue
+        for token in group:
+            signs += token.lastgroup == "sign"
+            part = token[0].lstrip("$")
+            if token.lastgroup == "number":
+                part = part.replace(",", "")
+            elif token.lastgroup == "sign":
+                part = _normalized_source_arithmetic_expression(part)
+                part = part.replace("÷", "/")
+            parts.append(part)
+    # A word of the sentence that reached the first name would hide that the
+    # formula prints the same name twice.
+    if signs < (1 if "÷" in text[start:end] else 2) or any(
+        parts[0].casefold().endswith(f"_{n}") for n in spellings
+    ):
+        return None
+    around = text[:start] + " " + text[end:]
+    if (
+        "÷" in around
+        or not (_NOT_IN_PRINTED_NAME - _AROUND_PRINTED_FORMULA).isdisjoint(
+            re.findall(
+                r"[^\W\d_]+", re.sub(r"\A[^A-Za-z]*Under\b", "", around).casefold()
+            )
+        )
+        or _UNREAD_OPERATION.search(around)
+        or _formula_operation_kinds(around)
+    ):
+        return None
+    values = _printed_definitions(text[end:], spellings.values())
+    if values is None:
+        return None
+    expression_text = " ".join(parts)
+    with contextlib.suppress(SyntaxError):
+        expression = ast.parse(expression_text, mode="eval").body
+        if _is_supported_arithmetic_expression(expression) and signs == sum(
+            isinstance(node, ast.BinOp) for node in ast.walk(expression)
+        ):
+            # What the older reader reads as fully, or takes from elsewhere,
+            # keeps its demand.
+            largest = _largest_source_arithmetic_expression(text)
+            if largest is None or (
+                largest[0] < signs and start <= largest[1] and largest[2] <= end
+            ):
+                return _PrintedFormula(
+                    expression_text,
+                    text[start:end],
+                    tuple(sorted(values.items())),
+                )
+    return None
+
+
+def _linked_printed_names(
+    printed: Iterable[str], used: Iterable[str]
+) -> dict[str, str]:
+    """The printed name that each name of a rule states.
+
+    Both have the same words in the same order, and only a leading "number of" may
+    differ. The same name comes before one that differs so.
+    """
+
+    links = {name.casefold(): name for name in printed}
+    same = {name: links[name.casefold()] for name in used if name.casefold() in links}
+    open_names = {
+        name.casefold().removeprefix("number_of_"): name
+        for name in links.values()
+        if name not in same.values()
+    }
+    near = {
+        name: open_names[key]
+        for name in used
+        if name not in same
+        and (key := name.casefold().removeprefix("number_of_")) in open_names
+    }
+    return same | near
+
+
+def _arithmetic_symbol(kind: str, key: object) -> int:
+    """A large whole number that stands for one operand in an identity test."""
+
+    digest = hashlib.sha256(f"{kind}:{key}".encode()).hexdigest()
+    return int(digest[:40], 16)
+
+
+def _number_symbol(value: Any) -> int:
+    # Each number is its own symbol, so 2 + 2 is not 2 × 2.
+    number = float(value)
+    if number in {0.0, 1.0}:
+        return int(number)
+    symbol = _arithmetic_symbol("number", abs(number))
+    return symbol if number > 0 else -symbol
+
+
+def _arithmetic_value(node: ast.expr, symbols: Mapping[str, int]) -> Fraction | None:
+    """The exact value of an expression, or ``None`` if it isn't plain arithmetic."""
+
+    if isinstance(node, ast.Name):
+        return Fraction(symbols[node.id]) if node.id in symbols else None
+    if isinstance(node, ast.Constant):
+        if isinstance(node.value, bool) or not isinstance(node.value, (int, float)):
+            return None
+        return Fraction(_number_symbol(node.value))
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.UAdd, ast.USub)):
+        value = _arithmetic_value(node.operand, symbols)
+        return -value if value and isinstance(node.op, ast.USub) else value
+    if not isinstance(node, ast.BinOp):
+        return None
+    left = _arithmetic_value(node.left, symbols)
+    right = _arithmetic_value(node.right, symbols)
+    if left is None or right is None:
+        return None
+    if isinstance(node.op, ast.Add):
+        return left + right
+    if isinstance(node.op, ast.Sub):
+        return left - right
+    if isinstance(node.op, ast.Mult):
+        return left * right
+    if isinstance(node.op, ast.Div) and right:
+        return left / right
+    return None
+
+
+def _divisors(
+    node: ast.expr, symbols: Mapping[str, int], environment: dict[str, Any]
+) -> list[int]:
+    """What an expression that has a value divides by, without known numbers."""
+
+    return [
+        _arithmetic_value(part.right, symbols).numerator
+        for part in ast.walk(node)
+        if isinstance(part, ast.BinOp)
+        and isinstance(part.op, ast.Div)
+        and not _known_numeric_formula_value(part.right, environment)
+    ]
+
+
+def _adds_no_divisor(rule: Iterable[int], printed: Iterable[int]) -> bool:
+    """Whether each divisor of a rule is a product of printed ones and numbers.
+
+    A new one could be zero where the printed formula has a value. The symbols
+    are large, so one that shares no factor with the printed divisors doesn't
+    divide a power of their product.
+    """
+
+    allowed = math.prod(printed)
+    return all(pow(allowed, 64, abs(divisor)) == 0 for divisor in rule)
+
+
+class _LookupOperands(ast.NodeTransformer):
+    """Replace a table lookup (``salary[grade]``) by the name of its table."""
+
+    def visit_Subscript(self, node: ast.Subscript) -> ast.expr:
+        return node.value if isinstance(node.value, ast.Name) else node
+
+
+# After this many ways to bind the names of a rule, the older check decides.
+_PRINTED_BINDING_LIMIT = 720
+
+
+def _printed_bindings(
+    options: Sequence[Sequence[tuple[str | None, int]]],
+) -> Iterator[tuple[tuple[str | None, int], ...]]:
+    """Each way to give every name an option, with no printed place used twice."""
+
+    def extend(
+        chosen: tuple[tuple[str | None, int], ...],
+    ) -> Iterator[tuple[tuple[str | None, int], ...]]:
+        if len(chosen) == len(options):
+            yield chosen
+            return
+        taken = {place for place, _symbol in chosen if place is not None}
+        for option in options[len(chosen)]:
+            if option[0] not in taken:
+                yield from extend((*chosen, option))
+
+    places = {place for names in options for place, _symbol in names if place}
+    needed = sum(all(place for place, _symbol in names) for names in options)
+    # More names than places: no binding exists, and none needs a search.
+    return extend(()) if needed <= len(places) else iter(())
+
+
+def _formula_has_printed_arithmetic_shape(
+    formula: str,
+    environment: dict[str, Any],
+    *,
+    printed_text: str,
+    raw_text: str,
+    source_text: str,
+) -> bool:
+    """Compare a formula with the arithmetic that the source prints.
+
+    A formula that only ``_whole_printed_formula`` reads whole must equal the
+    printed one as an algebraic identity, so the order of factors is free. In any
+    other text the older reader's piece decides, even when it is a fragment: the
+    other checks compare the kinds of operation and not the steps, so without a
+    shape they would pass an extra "* 2".
+
+    Where the older reader demanded a fragment, no right formula passed, so the
+    new demand is strict: each name of the rule must state its printed name, a
+    named constant needs its value in the source, and a rounded formula stays
+    refused. Where it demanded nothing, a name that states no
+    printed name may stand for any that is left, as before, and a table lookup
+    counts as its operand.
+    """
+
+    printed = _whole_printed_formula(printed_text)
+    topology = _explicit_source_arithmetic_topology(printed_text)
+    # A reference that the cleaning took out of the formula may be part of a name.
+    if printed is None or printed.printed not in raw_text:
+        return topology is None or topology == _formula_arithmetic_topology(
+            formula, environment=environment
+        )
+    strict = topology is not None
+    try:
+        rule = ast.parse(formula.strip(), mode="eval").body
+    except SyntaxError:
+        return False
+    # The older check never passed a formula here, with or without rounding.
+    if not strict:
+        rule = _unwrap_formula_result_wrapper(rule)
+        # The text prints no index, so a lookup counts as its operand. Which row of
+        # a table is which operand isn't certain: then nothing is asked, as before.
+        tables = [
+            node.value.id
+            for node in ast.walk(rule)
+            if isinstance(node, ast.Subscript) and isinstance(node.value, ast.Name)
+        ]
+        rule = _LookupOperands().visit(rule)
+        names = Counter(n.id for n in ast.walk(rule) if isinstance(n, ast.Name))
+        if any(names[table] > 1 for table in tables):
+            return True
+
+    expression = ast.parse(printed.expression, mode="eval").body
+    # Values count only when the whole source is this formula and definitions:
+    # other text can give a second value for some cases.
+    whole = _whole_printed_formula(source_text)
+    stated = dict(whole.values) if whole else {}
+    printed_names = {n.id for n in ast.walk(expression) if isinstance(n, ast.Name)}
+    numbers = {
+        float(n.value) for n in ast.walk(expression) if isinstance(n, ast.Constant)
+    }
+    used = sorted({n.id for n in ast.walk(rule) if isinstance(n, ast.Name)})
+    constants = {
+        name: float(environment[name])
+        for name in used
+        if _rulespec_runtime_decimal(environment.get(name)) is not None
+    }
+    links = _linked_printed_names(printed_names, used)
+
+    places = {name: _arithmetic_symbol("name", name) for name in printed_names}
+    bound: dict[str, int] = {}
+    for name, target in links.items():
+        if name in constants and (
+            strict if target not in stated else constants[name] != stated[target]
+        ):
+            return False
+        bound[name] = places[target]
+    open_places = printed_names - set(links.values())
+    known = numbers | {stated[name] for name in open_places & stated.keys()}
+    free = [name for name in used if name not in bound]
+    choices: list[list[tuple[str | None, int]]] = []
+    for name in free:
+        options: list[tuple[str | None, int]] = []
+        if name in constants and (strict or constants[name] in known):
+            options.append((None, _number_symbol(constants[name])))
+        if not strict:
+            options.extend(
+                (place, places[place])
+                for place in sorted(open_places)
+                if name not in constants or place not in stated
+            )
+        choices.append(options)
+    for tried, choice in enumerate(_printed_bindings(choices)):
+        if tried == _PRINTED_BINDING_LIMIT:
+            return True
+        taken = {place for place, _symbol in choice if place is not None}
+        # A place that no name of the rule takes can hold its stated value.
+        values = places | {
+            place: _number_symbol(stated[place])
+            for place in (open_places & stated.keys()) - taken
+        }
+        symbols = bound | {
+            name: symbol for name, (_place, symbol) in zip(free, choice, strict=True)
+        }
+        expected = _arithmetic_value(expression, values)
+        if (
+            expected is not None
+            and expected == _arithmetic_value(rule, symbols)
+            and _adds_no_divisor(
+                _divisors(rule, symbols, environment),
+                [
+                    *_divisors(expression, values, {}),
+                    *(
+                        _number_symbol(node.value)
+                        for node in ast.walk(rule)
+                        if isinstance(node, ast.Constant) and node.value
+                    ),
+                    *(symbols[name] for name, value in constants.items() if value),
+                ],
+            )
+        ):
+            return True
+    return False
 
 
 def _formula_arithmetic_topology(
@@ -47379,6 +47872,10 @@ def _source_exception_branches(
             deferred_paths=deferred_paths,
         ):
             continue
+        if corpus_citation_path.startswith("nz/") and _nz_falls_dates_an_amount(
+            source_text, match
+        ):
+            continue
         clause = next(
             (
                 (start, end, text)
@@ -47544,6 +48041,62 @@ def _condition_cues_read_uk_text() -> bool:
 
     namespace = _CONDITION_CUE_CITATION_PATH.get().split("/", 1)[0]
     return namespace == "uk" or namespace.startswith("uk-")
+
+
+# "The levy is the rate for the tax year in which the relationship period falls." says
+# what an amount is, and "falls" only which year's amount it takes. In "not entitled to a
+# grant for the week in which the holiday period falls" the same words are the condition.
+# So the sentence must be this one, without a word that can limit it.
+_NZ_PLAIN_WORD = (
+    r"(?!(?:not|no|never|only|if|unless|when|where|except|other|than|entitled|eligible|"
+    r"payable|paid|due|charged|granted|liable|must|may|shall|can|cannot|who|whose|which|"
+    r"that|and|or|but|per|within|until|before|after)\b)[\w()$'\u2019-]+\s+"
+)
+_NZ_TIME = (
+    r"(?:(?!(?:for|of|in|on|to|by|from|with)\b)[^\W\d_]+\s+){0,2}"
+    r"(?:time|day|date|week|fortnight|month|quarter|year|period)\s+"
+)
+_NZ_AMOUNT_OF_A_TIME = re.compile(
+    rf"\s*(?:{_NZ_PLAIN_WORD})+(?:is|means|equals)\s+the\s+(?:{_NZ_PLAIN_WORD}){{0,6}}"
+    rf"(?:rate|amount|income|value|average|total)\s+(?:of\s+(?:{_NZ_PLAIN_WORD}){{1,4}})?"
+    rf"(?:\([^()]*\)\s+)?(?:for|of|in)\s+the\s+{_NZ_TIME}(?:in|on|during)\s+which\s+"
+    rf"the\s+{_NZ_TIME}",
+    flags=re.IGNORECASE,
+)
+# ME 3(3)(a)(i) puts "is" in the parent item and continues after "falls".
+_NZ_AMOUNT_ITEM = re.compile(
+    rf"\s*(?:\([ivx]+\)\s*)?the\s+amount\s+of\s+(?:{_NZ_PLAIN_WORD})+"
+    rf"for\s+the\s+{_NZ_TIME}in\s+which\s+the\s+{_NZ_TIME}",
+    flags=re.IGNORECASE,
+)
+# The parent says that the item is an amount. "Is not entitled to" says something else.
+_NZ_AMOUNT_PARENT = re.compile(
+    r"(?:\A|\b(?:is|means|equals)\s*\u2014?)(?:\s*\([a-z\d]+\))*\s*\Z",
+    re.IGNORECASE,
+)
+_NZ_LABEL_LINE = re.compile(r"^[^\S\n]*(?:\d+[A-Z]*|[a-z]{1,4})[^\S\n]*$", re.MULTILINE)
+
+
+def _nz_falls_dates_an_amount(source_text: str, match: re.Match[str]) -> bool:
+    """Whether "falls" only says which time's amount a definition takes."""
+
+    if match.group(0).lower() != "falls":
+        return False
+    if re.compile(r"\s+that\s+is\s+attributable\s+to\b", re.IGNORECASE).match(
+        source_text, match.end()
+    ):
+        start = source_text.rfind("\n", 0, match.start()) + 1
+        parent = _NZ_LABEL_LINE.sub(" ", source_text[:start])
+        return (
+            _NZ_AMOUNT_ITEM.fullmatch(source_text[start : match.start()]) is not None
+            and _NZ_AMOUNT_PARENT.search(parent) is not None
+        )
+    if re.compile(r"\s*[.;]").match(source_text, match.end()) is None:
+        return False
+    sentence = re.split(r"[.;:]\s", source_text[: match.start()])[-1]
+    # A dash and a label open the list of times: "is the rate for—", "i".
+    sentence = _NZ_LABEL_LINE.sub(" ", sentence).replace("\u2014", " ")
+    return _NZ_AMOUNT_OF_A_TIME.fullmatch(sentence) is not None
 
 
 def _is_english_verb_falls(match: re.Match[str]) -> bool:
@@ -53659,6 +54212,103 @@ _BARE_REFERENCE_LEAD = re.compile(
 )
 
 
+class _LiftedBar(str):
+    """ "enable", where the exception lifts a bar on using something.
+
+    An output can state the use ("formula_may_be_used"), the bar itself or what applies
+    instead, and a fact can state the exception or its opposite. Only an output whose
+    name says that the barred thing is used is read as enabled, and only by a fact in
+    plain words. For any other the exception goes on excluding, as before.
+    """
+
+    subject: tuple[str, ...] = ()
+
+    def __format__(self, spec: str) -> str:
+        return "enable, where the output's name says that it is used"
+
+    def is_stated_by(
+        self, witness: _ExceptionWitness, rule: Mapping[str, Any] | None
+    ) -> bool:
+        from .exception_fact_orientation import _UNSURE
+
+        said = _bar_words(witness.rule_name)
+        described = str((rule or {}).get("description") or "")
+        return (
+            witness.active_value is True
+            and _UNSURE.search(witness.selector_name.replace("_", " ")) is None
+            # "The daily formula in subsection (2)": a formula, and maybe which.
+            and self.subject[0] in said
+            and not _WORDS_FOR_USE.isdisjoint(said)
+            and _WORDS_FOR_USE.union(self.subject, _WORDS_AROUND_USE).issuperset(said)
+            and _SAYS_NOT_USED.search(described) is None
+        )
+
+
+_WORDS_FOR_USE = frozenset("use used using apply applie applied allowed".split())
+_WORDS_AROUND_USE = frozenset("may can is are be to for in of the a an".split())
+_SAYS_NOT_USED = re.compile(
+    r"\b(?:no|not|nor|never|neither|none|non|without|cannot|false|unused|unavailable|"
+    r"dis(?:allow|appl|regard)\w*|inapplicable|invalid|void|prohibit\w*|barr?(?:ed|s)?|"
+    r"bann?(?:ed|s)?|forbid\w*|restrict\w*|limit\w*|exclu\w*|except\w*|unless|"
+    r"den(?:y|ied|ies|ial)|reject\w*|refus\w*|stop\w*|ceas\w*|other\w*|instead)\b",
+    flags=re.IGNORECASE,
+)
+# "The formula in subsection (2) should not be used to calculate an amount, except ...":
+# one plain subject, at most a purpose, and one plain exception. A day, a person or a
+# number would limit the bar itself, and a second verb could own the exception.
+_NZ_BAR_ON_USE = re.compile(
+    r"(?:\A|[.;:,\u2014\n])\s*(?:(?:and|but|or)\s+)?"
+    r"(?P<subject>(?:(?!(?:that|which|who|whom|whose|where|when|if|unless|except|and|or)\b)"
+    r"[\w()'\u2019-]+[^\S\n]+)+?)"
+    r"(?:should|must|may|shall)\s+not\s+be\s+used"
+    r"(?:\s+to(?:\s+(?!(?:and|or|but|nor|that|which|who|whom|whose|where|when|whether|if|"
+    r"unless|except|on|by|after|before|during|while|until|within|outside|more|less|than)"
+    r"\b)[^\W\d_][\w'\u2019-]*)+"
+    r"(?:\s+(?:paragraph|subsection|section)\s+"
+    r"(?:(?:[A-Z]{1,3}\s+)?\d+[A-Z]*|\([a-z0-9]+\))(?:\([a-z0-9]+\))*)?)?"
+    r"\s*,?\s+(?P<cue>unless|except(?!\s+(?:that|as)\b))\b"
+    r"(?P<exception>(?:(?!\b(?:and|or|but)\b)[^.;:,])+)[.;:]?\s*",
+    flags=re.IGNORECASE,
+)
+
+
+def _bar_words(text: str) -> list[str]:
+    return [
+        word.removesuffix("s") if len(word) > 3 else word
+        for word in re.findall(r"[a-z]+|\d+", text.casefold())
+    ]
+
+
+def _nz_lifted_bar(text: str) -> _LiftedBar | None:
+    """Read "the formula should not be used ..., except ..." in New Zealand law.
+
+    The exception must be the clause's only condition ("except if" is one), in words
+    that don't leave open whether a fact or its opposite brings it about.
+    """
+
+    from .exception_fact_orientation import _UNSURE
+
+    if not _CONDITION_CUE_CITATION_PATH.get().startswith("nz/"):
+        return None
+    bar = _NZ_BAR_ON_USE.search(text)
+    if bar is None or bar.end() != len(text) or _UNSURE.search(bar["exception"]):
+        return None
+    cue, *others = _source_exception_or_applicability_matches(text) or (None,)
+    if (
+        cue is None
+        or cue.start() != bar.start("cue")
+        or any(text[cue.end() : other.start()].strip() for other in others)
+        or _source_positive_effect_matches(text[: cue.start()])
+    ):
+        return None
+    lifted = _LiftedBar("enable")
+    # The noun first: the last word before "in", "of" and the like.
+    noun, *rest = re.split(r"\b(?:in|of|for|to|under|on)\b", bar["subject"], maxsplit=1)
+    words = _bar_words(noun)
+    lifted.subject = (*words[::-1], *_bar_words(" ".join(rest)))
+    return lifted if words else None
+
+
 def _source_exception_effect_requirement(text: str) -> str:
     """Classify the minimum isolated effect expressly required by one clause."""
 
@@ -53668,7 +54318,7 @@ def _source_exception_effect_requirement(text: str) -> str:
         return requirement
     lead = _BARE_REFERENCE_LEAD.match(collapsed)
     if lead is None:
-        return requirement
+        return _nz_lifted_bar(text) or requirement
     remainder = collapsed[lead.end() :]
     if _EXCEPTION_LANGUAGE.search(remainder) or re.search(
         r"\b(?:other than|do not apply)\b", remainder, flags=re.IGNORECASE
@@ -54895,6 +55545,9 @@ def _relational_exception_witness_has_source_effect(
         requirement = "exclude"
     else:
         requirement = _source_exception_effect_requirement(effect_text)
+        if isinstance(requirement, _LiftedBar):
+            # The relation brings the bar about. The exception is another condition.
+            requirement = "exclude"
     if requirement == "zero":
         return witness.zeroes
     if requirement == "exclude":
@@ -55179,6 +55832,10 @@ def _exception_witness_satisfies_requirement(
     *,
     rule: Mapping[str, Any] | None = None,
 ) -> bool:
+    if isinstance(requirement, _LiftedBar):
+        if requirement.is_stated_by(witness, rule):
+            return not (witness.boolean_effect and witness.blocks)
+        requirement = "exclude"
     negative_output = _rule_has_negative_output_semantics(
         rule,
         fallback_name=witness.rule_name,

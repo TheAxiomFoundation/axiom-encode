@@ -833,9 +833,15 @@ def explain(issues, failures):
             if "reviewer" not in row:
                 hint += (
                     " Each amount that no other amount reads must read such a rule in both"
-                    " cases and change with it. So must each amount that cites the whole"
-                    " unit."
+                    " cases and change with it."
                 )
+                if row["each_for_unit"]:
+                    hint += " So must each amount that cites the whole unit."
+                else:
+                    hint += (
+                        " So must an amount that cites the whole unit, unless another"
+                        " such amount reads it."
+                    )
         checks = (
             (
                 sc.CHECK_TESTS_FORMULA_BRANCH_UNWITNESSED.id,
