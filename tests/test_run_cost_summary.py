@@ -173,6 +173,51 @@ class TestPricingParity:
         )
 
 
+@pytest.mark.parametrize("source_eval", [False, True])
+def test_prices_every_try_by_one_runner(tmp_path, monkeypatch, source_eval):
+    from axiom_encode.harness import evals
+    from tests.test_evals import (
+        _canonical_rulespec_content_root,
+        _write_test_source_unit,
+    )
+
+    release, unit = _write_test_source_unit(tmp_path, "Synthetic source.")
+    options = dict(
+        runner_specs=[f"openai:{DEFAULT_OPENAI_MODEL}"],
+        output_root=tmp_path / "out",
+        policy_path=_canonical_rulespec_content_root(tmp_path, "us"),
+        runtime_axiom_rules_path=tmp_path / "engine",
+        mode="cold",
+    )
+    counts = iter([100, 200])
+
+    def generate(**kwargs):
+        trace = {"model": DEFAULT_OPENAI_MODEL, "usage": {"input_tokens": next(counts)}}
+        response = evals.EvalPromptResponse(text="", duration_ms=1, trace=trace)
+        return response, False, 0, frozenset()
+
+    monkeypatch.setattr(evals, "_run_prompt_eval_with_empty_artifact_retry", generate)
+    paths = []
+    for _ in range(2):
+        if source_eval:
+            [result] = evals.run_source_eval(
+                source_unit=unit, local_corpus_release=release, **options
+            )
+        else:
+            [result] = evals.run_model_eval(
+                citations=[unit.requested], corpus_release=release, **options
+            )
+        paths.append(Path(result.trace_file))
+
+    attempts = collect_attempts([tmp_path])
+    assert [parse_trace(path).input_tokens for path in paths] == [100, 200]
+    assert len(attempts) == 2
+    models, meta = load_rates(DEFAULT_PRICING_PATH)
+    _, total = render_markdown(attempts, models, meta)
+    rate = rates_for_model(models, DEFAULT_OPENAI_MODEL)
+    assert total == pytest.approx(300 * rate.input_per_million / 1e6)
+
+
 class TestTraceParsing:
     def test_parse_openai_responses_trace(self, tmp_path: Path) -> None:
         path = _write_trace(
