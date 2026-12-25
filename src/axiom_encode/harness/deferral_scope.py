@@ -117,7 +117,7 @@ _SECTION_NUMBER = re.compile(
 )
 _UNIT_REFERENCE = re.compile(
     r"\b(?P<this>this\s+)?"
-    r"(?:sub)?(?:section|paragraph|clause|division|part|item|sentence)s?"
+    r"(?P<unit>(?:sub)?(?:section|paragraph|clause|division|part|item|sentence))s?\b"
     rf"(?P<labels>\s*{_LABEL}(?:\s*(?:(?:,|and|or|through|to)\s*)?{_LABEL})*)?",
     re.IGNORECASE,
 )
@@ -127,12 +127,17 @@ _FREE_REFERENCE = re.compile(
     r"notwithstanding)\s*$",
     re.IGNORECASE,
 )
+_OWN_RULE = re.compile(
+    r"\b(?:if|unless|when|whenever|provided\s+that|only\s+where)\b|"
+    r"[$£€]|\b\d[\d,.]*\s*(?:%|percent\b|dollars?\b)",
+    re.IGNORECASE,
+)
 _POINTS_BACK = re.compile(
     r"\bso\s+(?:determined|computed|calculated|obtained|adjusted)\b|"
     r"\bthe\s+(?:foregoing|preceding|previous|above|aforementioned|resulting|result|"
     r"remaining|remainder|latter|former|same)\b|"
     r"\b(?:thereof|therefrom|thereto|thereby|thereunder|therein)\b|"
-    rf"^\s*(?:{_LABEL}\s*)*(?:it|they|this|that|these|those)\b",
+    rf"^\s*(?:{_LABEL}\s*)*(?:it|they|this(?!\s+(?:sub)?section\b)|that|these|those)\b",
     re.IGNORECASE,
 )
 _SUCH = re.compile(r"\b(?:such|said)\s+(?:an?\s+)?(?!as\b)([\w-]+)", re.IGNORECASE)
@@ -172,7 +177,14 @@ def _reads(text: str) -> tuple[bool, set[str], bool, list[str], list[str]]:
         if not _FREE_REFERENCE.search(text, 0, reference.start()):
             names = _LABEL_NAME.findall(reference.group("labels") or "")
             labels.update(name.lower() for name in names)
-            this_unit |= reference.group("this") is not None and not names
+            this_unit |= bool(
+                reference["this"]
+                and not names
+                and not (
+                    reference["unit"].lower() in {"section", "subsection"}
+                    and _OWN_RULE.search(text)
+                )
+            )
     points_back = _POINTS_BACK.search(text) is not None or any(
         such.group(1).lower().rstrip("s") not in text[: such.start()].lower()
         for such in _SUCH.finditer(text)

@@ -348,6 +348,34 @@ def test_incidental_number_is_not_a_section(detail):
     ) == [increase]
 
 
+@pytest.mark.parametrize("unit", ["section", "subsection"])
+@pytest.mark.parametrize(
+    "rule",
+    [
+        "If the worker is a veteran, the credit under this {} is increased by $500.",
+        "The bonus under this {} is $500.",
+        "This {} provides a $500 bonus.",
+        "(2) This {} provides a $500 bonus.",
+        "The bonus under this {} applies if the worker served.",
+    ],
+)
+def test_self_reference_does_not_excuse_independent_rule(unit, rule):
+    sentence = rule.format(unit)
+    assert _owed(f"{SUPPLEMENT} {sentence}") == [sentence]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        f"{SUPPLEMENT} Payments under this subsection are final.",
+        f"{SUPPLEMENT} Payments under this section are final.",
+        f"{SUPPLEMENT} The training supplement under this section is capped at $500.",
+    ],
+)
+def test_local_references(body):
+    assert _owed(body) == []
+
+
 def test_only_external_citations_are_awaited():
     assert scope.awaited_sections(
         "26 U.S.C. 9999 depends on § 999.9 and section 151 in 2026 at age 65.",
