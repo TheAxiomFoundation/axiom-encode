@@ -1782,22 +1782,38 @@ for benefits."
 
 The formula check (`complete-source-unit:tests/formula-branch-unwitnessed`) reads the
 operations that a clause names. It takes the slashes of a date such as `03/01/2026` for
-a division. A clause that prints such a date and takes a percentage of the poverty level
-is the exception, as in "200% of the current Federal Poverty Level (FPL) is used for all
-of the following: Effective 03/01/2026, the maximum gross monthly income of ...". There
-the date asks for nothing, and the check asks for the whole product instead:
+a division, so it asks a formula to divide. One kind of clause is read more closely: it
+prints a slash date and one percentage, and the percentage is taken of the poverty level,
+as in "200% of the current Federal Poverty Level (FPL) is used for all of the following:
+Effective 03/01/2026, the maximum gross monthly income of ...". There, one form of
+formula is read for certain: plain numbers and rates times one amount whose name says
+that it is the monthly poverty level.
 
-- The reached formula is the printed rate times an amount whose name holds `poverty`
-  or, as a word of its own, `fpl`, `fpg`, `fpil` or `fpig`. It may compare that product
-  or round it with `ceil`, `floor` or `round`, and it may divide a level whose name
-  doesn't say `month` by 12. It adds, subtracts and multiplies nothing else. A level
-  made of a first amount and an addition for each person is fine if both names say so.
-- If the clause has a colon and rules quote the words after it, only those rules count.
+- If the numbers come to the printed percentage, the date asks for no division. The rest
+  of the check goes on as if the date weren't printed. The rule must quote words of this
+  clause that the page prints only once. If the clause has a colon, only the words after
+  it count, since the words before it can open a list with other entries.
+- If the numbers come to a twelfth of the percentage, the formula is refused.
 
-Limits: names are trusted. A right rule stays refused if it limits the product with
-`min` or `max`, or uses the percentage only in a condition for another amount. So does a
-right rule for a dated clause on any other amount, since the date still asks for a
-division there.
+| Formula of the reached rule, for 200% | Result |
+|---|---|
+| `rate * monthly_poverty_level`, in any order or brackets | passes, was refused |
+| `rate * monthly_poverty_level / 12` | refused, passed before |
+| `rate * yearly_poverty_level / 12`, also as `* (1 / 12)` | passes as before |
+| a sum, a difference, `min`, `max`, rounding or a comparison without a division | refused as before |
+| a second amount, a wrong rate, a yearly level without `/ 12`, a level that doesn't say `monthly` | refused as before |
+
+The name says so if it holds `monthly` directly before or after `poverty_level`,
+`poverty_guideline`, `poverty_line`, `fpl`, `fpg`, `fpil` or `fpig`. Between them can stand
+`current`, `federal` or `income`; after them `amount` and a tail with `for` or `by`. It can
+also be the name of a table that the formula looks up.
+
+Limits: names are trusted. A right rule stays refused if it compares, limits or rounds the
+product in place, or builds the level from a first amount and an addition for each person;
+put the product, or the level, in a rule of its own. A clause with another percentage or a
+yearly amount, a clause on any other amount, and the caption of a table of incomes are read
+as before, so their date still asks for a division. That demand also lets some wrong
+formulas pass, such as the rate times another amount divided by 12.
 
 ## The heading of a tax form
 

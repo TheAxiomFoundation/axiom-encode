@@ -1,4 +1,4 @@
-"""A slash date asks for no division in a sentence on a share of the poverty level.
+"""One product that a sentence with a slash date and a share of the poverty level asks for.
 
 A page of Arizona's SNAP manual opens with "200% of the current Federal Poverty Level
 (FPL) is used for all of the following: Effective 03/01/2026, the maximum gross
@@ -7,11 +7,13 @@ that a draft has to do. It refused a right draft in every try, and the same draf
 a wrong "/ 12" passed.
 
 The page and the drafts here are made up in that form. They are not policy text and
-not encoder outputs.
+not encoder outputs. The refused Arizona draft itself is the replay fixture
+`local-us-az-snap-200-percent-fpl-slash-date-20261225`.
 """
 
 from __future__ import annotations
 
+import copy
 import functools
 
 import pytest
@@ -20,9 +22,9 @@ import yaml
 from axiom_encode.harness import source_completeness as sc
 from axiom_encode.harness.dated_poverty_share import (
     ADVICE,
-    dated_poverty_shares,
-    rules_with_own_words,
-    takes_poverty_shares,
+    dated_poverty_share,
+    is_monthly_share,
+    quotes_own_words,
     without_slash_dates,
 )
 from axiom_encode.harness.validator_pipeline import (
@@ -93,6 +95,7 @@ def _draft(
             for name in (
                 "monthly_poverty_level",
                 "yearly_poverty_level",
+                "federal_poverty_level",
                 "gross_income",
             )
         ],
@@ -103,6 +106,7 @@ def _case(unit: float, report: float | None = 1500, period: str = "2026-03", **i
     values = {
         "monthly_poverty_level": 1000,
         "yearly_poverty_level": 12000,
+        "federal_poverty_level": 1000,
         "gross_income": 700,
         **inputs,
     }
@@ -154,6 +158,11 @@ def _requoted(draft: dict, old: str, new: str) -> dict:
     return yaml.safe_load(text.replace(old, new))
 
 
+def _verdict(draft: dict, cases: list[dict], source: str = SOURCE) -> str:
+    checks = [issue.check for issue in _issues(draft, cases, source)]
+    return "refused" if UNWITNESSED in checks else "passes"
+
+
 # --- The right draft ----------------------------------------------------------
 
 
@@ -175,107 +184,225 @@ def test_a_right_draft_passes_whatever_date_the_sentence_prints(printed: str):
     assert _issues(draft, _cases(1500), source) == ()
 
 
-@pytest.mark.parametrize(
-    ("formula", "value"),
-    (
-        ("monthly_poverty_level * 1.50", 1500),
-        ("unit_fpl_rate * yearly_poverty_level / 12", 1500),
-        ("unit_fpl_rate * (yearly_poverty_level / 12)", 1500),
-        ("ceil(unit_fpl_rate * monthly_poverty_level)", 1500),
-    ),
+# --- Each formula beside a right rule for the other use -----------------------
+
+NEW = (
+    ("unit_fpl_rate * monthly_poverty_level", 1500),
+    ("monthly_poverty_level * 1.50", 1500),
+    ("((unit_fpl_rate) * (monthly_poverty_level))", 1500),
 )
-def test_other_forms_of_the_right_product_pass(formula: str, value: float):
-    assert _issues(_draft(formula), _cases(value)) == ()
+# Right formulas, and wrong ones that this check has always let through: it only
+# compares kinds of operation and numbers.
+AS_BEFORE_PASSES = (
+    ("unit_fpl_rate * yearly_poverty_level / 12", 1500),
+    ("unit_fpl_rate * (yearly_poverty_level / 12)", 1500),
+    ("unit_fpl_rate * yearly_poverty_level * (1 / 12)", 1500),
+    ("1 / 12 * unit_fpl_rate * yearly_poverty_level", 1500),
+    ("unit_fpl_rate / 12 * yearly_poverty_level", 1500),
+    ("ceil(unit_fpl_rate * yearly_poverty_level / 12)", 1500),
+    ("min(unit_fpl_rate * yearly_poverty_level / 12, 5000)", 1500),
+    ("unit_fpl_rate * monthly_poverty_level * 12 / 12", 1500),
+    ("unit_fpl_rate * gross_income / 12", 87.5),
+)
+REFUSED = (
+    # No rate, a wrong rate, the rate on another amount.
+    ("monthly_poverty_level", 1000),
+    ("1.85 * monthly_poverty_level", 1850),
+    ("150 * monthly_poverty_level", 150000),
+    ("monthly_poverty_level / unit_fpl_rate", 1000 / 1.5),
+    ("unit_fpl_rate * gross_income", 1050),
+    # More than one amount, or more than the product.
+    ("unit_fpl_rate * (monthly_poverty_level + monthly_poverty_level)", 3000),
+    ("unit_fpl_rate * min(monthly_poverty_level, gross_income)", 1050),
+    ("unit_fpl_rate * max(monthly_poverty_level, gross_income)", 1500),
+    ("unit_fpl_rate * (yearly_poverty_level - monthly_poverty_level)", 16500),
+    ("unit_fpl_rate * ceil(monthly_poverty_level + gross_income)", 2550),
+    ("unit_fpl_rate * monthly_poverty_level * gross_income", 1050000),
+    ("unit_fpl_rate * monthly_poverty_level * 2", 3000),
+    ("unit_fpl_rate * monthly_poverty_level + 1", 1501),
+    ("min(unit_fpl_rate * monthly_poverty_level, gross_income)", 700),
+    # Twelve times too much, and a level that doesn't say its period.
+    ("unit_fpl_rate * yearly_poverty_level", 18000),
+    ("unit_fpl_rate * federal_poverty_level", 1500),
+    # The only change to what passed: a twelfth of the monthly amount.
+    ("unit_fpl_rate * monthly_poverty_level / 12", 125),
+    ("unit_fpl_rate * (1 / 12) * monthly_poverty_level", 125),
+)
 
 
-# --- Wrong drafts stay out ----------------------------------------------------
+@pytest.mark.parametrize(("formula", "value"), (*NEW, *AS_BEFORE_PASSES))
+def test_a_formula_that_passes(formula: str, value: float):
+    assert _verdict(_draft(formula), _cases(value)) == "passes"
+
+
+@pytest.mark.parametrize(("formula", "value"), REFUSED)
+def test_a_formula_that_is_refused(formula: str, value: float):
+    # The rule for the second use is right and quotes the same opening.
+    (issue,) = [
+        issue
+        for issue in _issues(_draft(formula), _cases(value))
+        if issue.check == UNWITNESSED
+    ]
+    assert "150% of the current Federal Poverty Level" in issue
+    assert ADVICE in issue
+    in_both = _draft(formula, formula.replace("unit_fpl_rate", "report_fpl_rate"))
+    assert _verdict(in_both, _cases(value, value)) == "refused"
+
+
+# --- Which rule shows the product ---------------------------------------------
+
+
+def _quoting(draft: dict, name: str, *quotes: str) -> dict:
+    """A copy of the draft whose rule quotes these words for its formula."""
+
+    draft = copy.deepcopy(draft)
+    (rule,) = [r for r in draft["rules"] if r["name"] == name]
+    rule["metadata"]["proof"]["atoms"][:-1] = [
+        _atom("versions[0].formula", "formula", quote) for quote in quotes
+    ]
+    return draft
 
 
 @pytest.mark.parametrize(
     ("draft", "value"),
     (
-        # No rate.
-        (_draft("monthly_poverty_level"), 1000),
-        # A wrong rate.
         (_draft(unit_rate="1.85"), 1850),
-        (_draft(unit_rate="150"), 150000),
-        # The rate on another amount.
         (_draft("unit_fpl_rate * gross_income"), 1050),
-        # One step too many. The first one passed before.
-        (_draft("unit_fpl_rate * monthly_poverty_level / 12"), 125),
         (_draft("unit_fpl_rate * monthly_poverty_level + 1"), 1501),
-        (_draft("unit_fpl_rate * (monthly_poverty_level - gross_income)"), 450),
-        (_draft("monthly_poverty_level / unit_fpl_rate"), 1000 / 1.5),
     ),
 )
-def test_a_wrong_rule_is_refused_beside_a_right_one(draft: dict, value: float):
-    # The rule for the second use is right and quotes the same opening.
-    (issue,) = [i for i in _issues(draft, _cases(value)) if i.check == UNWITNESSED]
-    assert "150% of the current Federal Poverty Level" in issue
-    assert ADVICE in issue
+@pytest.mark.parametrize(
+    "quotes", ((OPENING, SECOND), (OPENING, "Effective 03/01/2026"), (OPENING,))
+)
+def test_a_rule_for_another_use_does_not_stand_in(draft, value, quotes):
+    # Its two cases would be enough for both uses.
+    draft = _quoting(draft, "report_income_limit", *quotes)
+    assert _verdict(draft, _cases(value)) == "refused"
 
 
 @pytest.mark.parametrize(
-    ("formula", "value"),
+    ("quote", "verdict"),
     (
-        ("{}_fpl_rate * gross_income", 1050),
-        ("monthly_poverty_level", 1000),
-        ("{}_fpl_rate * 1000", 1500),
+        (FIRST, "passes"),
+        ("gross monthly income of sample units", "passes"),
+        (f"{OPENING}\n\n● {FIRST}\n\n● {SECOND}", "passes"),
+        # Both uses print these words, or the opening does.
+        ("Effective 03/01/2026, the maximum gross monthly income", "refused"),
+        (OPENING, "refused"),
+        (SECOND, "refused"),
     ),
 )
-def test_a_wrong_formula_in_every_use_is_refused(formula: str, value: float):
-    draft = _draft(formula.format("unit"), formula.format("report"))
-    assert UNWITNESSED in [i.check for i in _issues(draft, _cases(value, value))]
+def test_the_rule_quotes_words_that_only_its_own_use_prints(quote, verdict):
+    draft = _quoting(_draft(), "unit_income_limit", OPENING, quote)
+    assert _verdict(draft, _cases(1500)) == verdict
 
 
-def test_the_caption_of_a_table_gets_no_advice_to_multiply():
+def test_a_sentence_without_a_colon():
+    sentence = (
+        "Effective 03/01/2026, the maximum gross monthly income of sample units "
+        "is 150% of the federal poverty level."
+    )
+    for formula, value, verdict in (
+        ("{}_fpl_rate * monthly_poverty_level", 1500, "passes"),
+        ("{}_fpl_rate * (monthly_poverty_level + gross_income)", 2550, "refused"),
+    ):
+        draft = _draft(formula.format("unit"), formula.format("report"))
+        draft = _requoted(_requoted(draft, OPENING, sentence), FIRST, sentence)
+        assert _verdict(draft, _cases(value, value), sentence) == verdict
+
+
+def test_a_quotation_of_another_page_does_not_count():
+    draft = _quoting(_draft(), "unit_income_limit", OPENING, FIRST)
+    (rule,) = [r for r in draft["rules"] if r["name"] == "unit_income_limit"]
+    source = rule["metadata"]["proof"]["atoms"][1]["source"]
+    source["corpus_citation_path"] = CITATION.replace("block-1", "block-2")
+    assert _verdict(draft, _cases(1500)) == "refused"
+
+
+def test_a_draft_whose_cases_never_reach_the_product_is_refused():
+    assert _verdict(_draft(), [_case(1500, 1500, "2025-01")]) == "refused"
+    only_the_other_use = _cases(1500)
+    for case in only_the_other_use:
+        del case["output"][f"{PREFIX}unit_income_limit"]
+    assert _verdict(_draft(), only_the_other_use) == "refused"
+
+
+# --- Sentences that are read as before ----------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "divided"),
+    (
+        # A percentage of another amount.
+        (OPENING, OPENING.replace("the current", "income below the"), "passes"),
+        # A yearly amount.
+        ("gross monthly income of", "gross annual income of", "passes"),
+        # Another percentage beside it, which this formula lacks.
+        ("sample units.", "sample units, or 20% of their income.", "refused"),
+    ),
+)
+def test_another_dated_sentence_still_asks_for_a_division(old, new, divided):
+    source = SOURCE.replace(old, new)
+    draft = _requoted(_draft(), old, new)
+    issues = _issues(draft, _cases(1500), source)
+    refused = [issue for issue in issues if issue.check == UNWITNESSED]
+    assert refused and not any(ADVICE in issue for issue in refused)
+    twelfth = "{}_fpl_rate * gross_income / 12"
+    draft = _draft(twelfth.format("unit"), twelfth.format("report"))
+    draft = _requoted(draft, old, new)
+    assert _verdict(draft, _cases(87.5, 87.5), source) == divided
+
+
+def test_the_caption_of_a_table_asks_for_no_product():
     # There the printed amounts are the rule.
     caption = "Sample Income Standard (150% of the Federal Poverty Level)"
     source = (
         f"{caption}\n\nEffective 03/01/2026\n\nUnit Size Maximum Monthly Income "
         "1 $1100 2 $1500 Each Additional Participant, add $400"
     )
-    draft = _draft("monthly_poverty_level", "monthly_poverty_level")
-    draft = _requoted(_requoted(draft, FIRST, caption), SECOND, caption)
-    issues = _issues(draft, _cases(1000, 1000), source)
+    draft = _requoted(_requoted(_draft(), FIRST, caption), SECOND, caption)
+    issues = _issues(draft, _cases(1500), source)
     (issue,) = [i for i in issues if i.check == UNWITNESSED]
     assert ADVICE not in issue
-
-
-def test_a_draft_whose_cases_never_reach_the_product_is_refused():
-    before_the_start = [_case(1500, 1500, "2025-01")]
-    assert UNWITNESSED in [i.check for i in _issues(_draft(), before_the_start)]
-    only_the_other_use = _cases(1500)
-    for case in only_the_other_use:
-        del case["output"][f"{PREFIX}unit_income_limit"]
-    assert UNWITNESSED in [i.check for i in _issues(_draft(), only_the_other_use)]
 
 
 def test_a_sentence_without_a_date_is_judged_as_before():
     # There the check doesn't ask what the percentage is taken of.
     source = SOURCE.replace("Effective 03/01/2026, t", "T")
     draft = _requoted(_draft(), "Effective 03/01/2026, t", "T")
-    assert UNWITNESSED not in [i.check for i in _issues(draft, _cases(1500), source)]
-    draft["rules"][2]["versions"][0]["formula"] = "unit_fpl_rate * gross_income"
-    assert UNWITNESSED not in [i.check for i in _issues(draft, _cases(1050), source)]
+    assert _verdict(draft, _cases(1500), source) == "passes"
+    for formula, value in (
+        ("unit_fpl_rate * gross_income", 1050),
+        ("unit_fpl_rate * monthly_poverty_level / 12", 125),
+    ):
+        draft["rules"][2]["versions"][0]["formula"] = formula
+        assert _verdict(draft, _cases(value), source) == "passes"
 
 
 # --- The parts ----------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
-    ("text", "shares"),
+    ("text", "share"),
     (
-        ("Effective 1/1/2026, 133% of FPL", {1.33}),
-        ("133 percent of the federal income poverty guidelines (1/1/2026)", {1.33}),
-        ("100% or 120.5 per cent of the FPL from 1/1/2026", {1.205}),
-        ("133% of FPL from January 1, 2026", set()),
-        ("Effective 1/1/2026, 20% of earned income", set()),
-        ("Effective 1/1/2026, the Federal Poverty Level", set()),
+        ("Effective 1/1/2026, 133% of FPL", 1.33),
+        ("120.5 per cent of the federal income poverty guidelines (1/1/2026)", 1.205),
+        ("From 1/1/2026 133 percent of the current federal poverty line", 1.33),
+        ("130% of FPG, that is 130% of FPG, from 1/1/2026", 1.3),
+        ("133% of FPL from January 1, 2026", None),
+        ("Effective 1/1/2026, the Federal Poverty Level", None),
+        ("Effective 1/1/2026, 20% of earned income", None),
+        ("Effective 1/1/2026, 20% of income below the federal poverty level", None),
+        ("Effective 1/1/2026, 20% of the poverty reduction fund", None),
+        ("Effective 1/1/2026, from 130% to 200% of FPL", None),
+        ("Effective 1/1/2026, 200% of FPL or 20% of income", None),
+        ("Effective 1/1/2026, 1,150% of FPL", None),
+        ("Effective 1/1/2026, 138% of FPL for the annual income", None),
+        ("Effective 1/1/2026, 138% of FPL for the income of a year", None),
     ),
 )
-def test_shares_of_the_poverty_level_beside_a_date(text: str, shares: set[float]):
-    assert dated_poverty_shares(text) == shares
+def test_the_one_share_of_the_poverty_level_beside_a_date(text, share):
+    assert dated_poverty_share(text) == (share and pytest.approx(share))
 
 
 @pytest.mark.parametrize(
@@ -291,6 +418,7 @@ def test_shares_of_the_poverty_level_beside_a_date(text: str, shares: set[float]
         ("0.5/12/2026", "0.5/12/2026"),
         ("$5/10/25", "$5/10/25"),
         ("40/10/50", "40/10/50"),
+        ("1/1/3026", "1/1/3026"),
     ),
 )
 def test_only_whole_dates_are_blanked(text: str, blanked: str):
@@ -300,30 +428,45 @@ def test_only_whole_dates_are_blanked(text: str, blanked: str):
 @pytest.mark.parametrize(
     ("leaf", "expected"),
     (
-        ("rate * fpl_by_size[size]", True),
-        ("rate * (fpl_first + (size - 1) * fpl_more)", True),
-        ("income <= rate * fpl", True),
-        ("elderly or income <= rate * fpl", True),
-        ("rate * income_by_band[fpl_band]", False),
-        ("rate * (fpl_first + income)", False),
-        ("fpl_rate * income", False),
-        ("fpl / rate", False),
-        ("rate * fpl * 3", False),
-        ("rate / fpl", False),
-        ("rate", False),
-        ("rate *", False),
+        ("rate * az_current_monthly_federal_poverty_level", True),
+        ("rate * federal_poverty_level_monthly_for_family_size", True),
+        ("rate * monthly_fpl_by_size[size]", True),
+        ("monthly_poverty_guideline_amount * 300 / 200", True),
+        ("rate * monthly_fpg / 12", False),
+        ("monthly_fpg * (rate / 12)", False),
+        # Unread, so the check goes on as before.
+        ("rate * monthly_fpg / 2", None),
+        ("rate / monthly_fpg", None),
+        ("rate * monthly_fpg / size", None),
+        ("rate * monthly_fpg / 0", None),
+        ("rate * -monthly_fpg", None),
+        ("rate * federal_poverty_level", None),
+        ("rate * monthly_antipoverty_credit", None),
+        ("rate * monthly_fpl_ratio", None),
+        ("rate * monthly_income_over_poverty_level", None),
+        ("rate * poverty_level_for_the_monthly_test", None),
+        ("rate * monthly_income_by_band[monthly_fpl]", None),
+        ("income <= rate * monthly_fpl", None),
+        ("ceil(rate * monthly_fpl)", None),
+        ("rate * (monthly_fpl + size * monthly_fpl)", None),
+        ("rate", None),
+        ("rate *", None),
     ),
 )
-def test_the_formula_takes_the_share_of_the_poverty_level(leaf: str, expected: bool):
-    environment = {"rate": 1.5, "fpl_rate": 1.5}
-    assert takes_poverty_shares(leaf, {1.5}, environment) is expected
+def test_the_product_that_is_read(leaf: str, expected: bool | None):
+    assert is_monthly_share(leaf, 1.5, {"rate": 1.5}) is expected
 
 
-def test_rules_that_quote_the_words_after_the_colon_come_first():
+def test_the_words_after_the_colon_are_the_sentence_s_own():
     text = f"{OPENING}\n\n● {FIRST}"
-    names = {"opening", "first", "both"}
-    quotes = {"opening": [OPENING], "first": [FIRST], "both": [text]}
-    assert rules_with_own_words(text, names, quotes) == {"first", "both"}
-    assert rules_with_own_words(text, {"opening"}, quotes) == {"opening"}
-    undated = text.replace("Effective 03/01/2026, t", "T")
-    assert rules_with_own_words(undated, names, quotes) == names
+    page = f"{text}\n\n● {SECOND}"
+    assert quotes_own_words([OPENING, FIRST.upper()], text, page)
+    assert quotes_own_words([text], text, page)
+    assert not quotes_own_words([OPENING], text, page)
+    assert not quotes_own_words([SECOND], text, page)
+    assert not quotes_own_words(["Effective  03/01/2026"], text, page)
+    assert not quotes_own_words(["", "● "], text, page)
+    assert not quotes_own_words([], text, page)
+    # Without a colon the whole sentence is its own.
+    sentence = "From 1/1/2026 the limit is 133% of FPL."
+    assert quotes_own_words(["133% of FPL"], sentence, f"{page} {sentence}")

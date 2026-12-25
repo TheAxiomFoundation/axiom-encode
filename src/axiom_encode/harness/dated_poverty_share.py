@@ -1,22 +1,16 @@
-"""A sentence that takes a percentage of the poverty level and prints a slash date.
+"""One product that a sentence with a slash date can ask for.
 
 A page of Arizona's SNAP manual opens with "200% of the current Federal Poverty Level
 (FPL) is used for all of the following: Effective 03/01/2026, the maximum gross
 monthly income of ...". The check for a witnessed computation reads the slashes of the
-date as a division, so it refused every right draft, and one that divides could pass.
+date as a division, so it refused every draft that multiplies the rate by the monthly
+level.
 
-In a sentence of this kind the date asks for nothing now. Otherwise that check only
-compares kinds of operation and numbers. It doesn't ask what a percentage is taken of.
-A wrong draft that the date kept out must not come in with the right one, so here the
-check asks for more:
-
-- The reached formula is the printed rate times an amount whose name says that it is
-  the poverty level, with nothing added. It can compare or round that product, and
-  divide a yearly level by 12.
-- Where a list follows a colon and rules quote the words after the colon, only those
-  rules count. A rule for another entry of the list quotes the shared opening too.
-
-Every other sentence with a slash date is read as before.
+This module reads one form for certain: plain numbers times one amount whose name says
+that it is the monthly poverty level. If the numbers come to the printed percentage,
+the date asks for nothing. If they come to a twelfth of it, the formula is wrong. That
+check decides about every other formula and every other sentence as if this module
+didn't exist.
 """
 
 from __future__ import annotations
@@ -24,7 +18,7 @@ from __future__ import annotations
 import ast
 import math
 import re
-from collections.abc import Collection, Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator
 from typing import Any
 
 # A whole date: "03/01/2026", "1/1/14", "31/03/2026". A longer chain of slashes, a
@@ -34,29 +28,43 @@ _SLASH_DATE = re.compile(
     r"|(?:0?[1-9]|[12]\d|3[01])/(?:0?[1-9]|1[0-2]))/(?:(?:19|20)\d{2}|\d{2})"
     r"(?![\w/%]|\.\d)"
 )
-# "200% of the current Federal Poverty Level", "133 percent of FPL".
-_POVERTY_SHARE = re.compile(
-    r"(?<![\w.,])(\d{1,3}(?:\.\d+)?)\s*(?:%|per\s*cent(?:um)?\b)\s*of\s+"
-    r"(?:[a-z]+\s+){0,4}?(?:poverty\b|fpi?[lg]\b)",
+# A percentage, with the words that take it of the poverty level if they follow.
+_PERCENTAGE = re.compile(
+    r"(?<![\d.,])(\d+(?:\.\d+)?)\s*(?:%|per\s?cent\b)"
+    r"(\s*of\s+(?:(?:the|current|federal|income)\s+)*"
+    r"(?:poverty\s+(?:level|guideline|line)s?|fpi?[lg])\b)?",
     re.IGNORECASE,
 )
-_NAMES_POVERTY = re.compile(r"poverty|(?:^|_)fpi?[lg](?:_|$)", re.IGNORECASE)
+_YEARLY = re.compile(r"annual|yearly|\b(?:a|per|each)\s+year\b", re.IGNORECASE)
+_LEVEL = r"(?:poverty_(?:level|guideline|line)s?|fpi?[lg])"
+_MONTHLY_LEVEL = re.compile(
+    rf"(?:\w+_)?(?:monthly_(?:(?:current|federal|income)_)*{_LEVEL}|{_LEVEL}_monthly)"
+    r"(?:_amount)?(?:_(?:for|by)_\w+)?"
+)
 ADVICE = (
-    " This sentence takes a percentage of the poverty level. In a rule that quotes "
-    "the sentence's own words, after its colon if it has one, multiply that rate by "
-    "an amount whose name says that it is the poverty level, such as "
-    "`monthly_federal_poverty_level`, and add nothing else."
+    " This sentence takes a percentage of the poverty level. Compute that product in a "
+    "rule of its own: the rate times one amount named as the monthly poverty level, "
+    "such as `monthly_federal_poverty_level`, or times a yearly level divided by 12, "
+    "and nothing else. For its formula, quote words of this sentence that the page "
+    "prints only once, after its colon if it has one."
 )
 
 
-def dated_poverty_shares(text: str) -> frozenset[float]:
-    """The rates of the poverty level in a text that also prints a slash date."""
+def dated_poverty_share(text: str) -> float | None:
+    """The rate, if a slash date and one percentage of the poverty level are printed.
 
-    if _SLASH_DATE.search(text) is None:
-        return frozenset()
-    return frozenset(
-        float(match.group(1)) / 100 for match in _POVERTY_SHARE.finditer(text)
-    )
+    Another percentage beside it, or a yearly amount, leaves the sentence unread.
+    """
+
+    percentages = _PERCENTAGE.findall(text)
+    if (
+        len(set(percentages)) != 1
+        or not percentages[0][1]
+        or _YEARLY.search(text)
+        or not _SLASH_DATE.search(text)
+    ):
+        return None
+    return float(percentages[0][0]) / 100
 
 
 def without_slash_dates(text: str) -> str:
@@ -68,123 +76,65 @@ def without_slash_dates(text: str) -> str:
     return _SLASH_DATE.sub(lambda match: "\0" * len(match.group()), text)
 
 
-def takes_poverty_shares(
-    leaf: str, shares: Collection[float], environment: dict[str, Any]
-) -> bool:
-    """Whether the reached formula is, compares or rounds each share."""
+def is_monthly_share(
+    leaf: str, share: float, environment: dict[str, Any]
+) -> bool | None:
+    """Whether a formula is the share of the monthly level, or None if unread."""
 
     from . import source_completeness as sc
 
     expression = sc._parse_formula_expression(leaf)
     if expression is None:
-        return False
-    amounts = list(_amounts(expression))
-    return all(
-        any(_is_share(amount, share, environment) for amount in amounts)
-        for share in shares
+        return None
+    number = 1.0
+    amounts = []
+    for factor, divides in _factors(expression):
+        value = sc._known_numeric_formula_value(factor, environment)
+        if value is None:
+            amounts.append((factor, divides))
+        elif divides:
+            number = number / float(value) if value else math.nan
+        else:
+            number *= float(value)
+    if len(amounts) != 1 or amounts[0][1] or not _is_monthly_level(amounts[0][0]):
+        return None
+    if math.isclose(number, share):
+        return True
+    return False if math.isclose(number, share / 12) else None
+
+
+def quotes_own_words(quotes: Iterable[str], text: str, page: str) -> bool:
+    """Whether a rule quotes words that the page prints in this sentence only.
+
+    The words before a colon can open a list, so only those after it count.
+    """
+
+    own = _plain(re.split(r":(?=\s)", text)[-1])
+    whole = _plain(page)
+    return any(
+        (quote in own or own in quote) and whole.count(quote) == 1
+        for quote in map(_plain, quotes)
+        if quote
     )
-
-
-def rules_with_own_words(
-    text: str,
-    names: set[str],
-    excerpts: Mapping[str, Sequence[str]],
-) -> set[str]:
-    """The rules that quote words after the colon, or all when none does."""
-
-    parts = re.split(r":(?=\s)", text)
-    own = _plain(parts[-1])
-    if len(parts) == 1 or not own or not dated_poverty_shares(text):
-        return names
-    quoting = {
-        name
-        for name in names
-        if any(
-            quoted and (quoted in own or own in quoted)
-            for quoted in map(_plain, excerpts.get(name, ()))
-        )
-    }
-    return quoting or names
 
 
 def _plain(text: str) -> str:
     return " ".join(re.sub(r"[●•▪◦]", " ", text).split()).casefold()
 
 
-def _amounts(node: ast.expr) -> Iterator[ast.expr]:
-    """The amounts that a formula consists of, compares or rounds."""
-
-    if isinstance(node, ast.BoolOp):
-        for value in node.values:
-            yield from _amounts(value)
-    elif isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
-        yield from _amounts(node.operand)
-    elif isinstance(node, ast.Compare):
-        for side in (node.left, *node.comparators):
-            yield from _amounts(side)
-    elif (
-        isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Name)
-        and node.func.id in {"ceil", "floor", "round"}
-        and node.args
-    ):
-        yield from _amounts(node.args[0])
-    else:
-        yield node
-
-
-def _factors(node: ast.expr, divides: bool = False) -> list[tuple[ast.expr, bool]]:
+def _factors(node: ast.expr, divides: bool = False) -> Iterator[tuple[ast.expr, bool]]:
     """The factors of a product, each with whether the product divides by it."""
 
     if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Mult, ast.Div)):
-        right = divides != isinstance(node.op, ast.Div)
-        return [*_factors(node.left, divides), *_factors(node.right, right)]
-    return [(node, divides)]
+        yield from _factors(node.left, divides)
+        yield from _factors(node.right, divides != isinstance(node.op, ast.Div))
+    else:
+        yield node, divides
 
 
-def _terms(node: ast.expr) -> list[ast.expr]:
-    if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Add, ast.Sub)):
-        return [*_terms(node.left), *_terms(node.right)]
-    return [node]
-
-
-def _is_share(node: ast.expr, share: float, environment: dict[str, Any]) -> bool:
-    """Whether an amount is the share times the poverty level.
-
-    A yearly level can be divided by 12.
-    """
-
-    from . import source_completeness as sc
-
-    def is_number(factor: tuple[ast.expr, bool], number: float, divides: bool) -> bool:
-        value = sc._known_numeric_formula_value(factor[0], environment)
-        return (
-            factor[1] is divides
-            and value is not None
-            and math.isclose(float(value), number)
-        )
-
-    factors = _factors(node)
-    for level in factors:
-        if level[1] or not all(map(_names_poverty, _terms(level[0]))):
-            continue
-        rest = [factor for factor in factors if factor is not level]
-        if len(rest) == 2 and "month" not in ast.unparse(level[0]).lower():
-            rest = [factor for factor in rest if not is_number(factor, 12, True)]
-        if len(rest) == 1 and is_number(rest[0], share, False):
-            return True
-    return False
-
-
-def _names_poverty(node: ast.expr) -> bool:
-    """Whether a name says so; the index of a table doesn't count."""
+def _is_monthly_level(node: ast.expr) -> bool:
+    """Whether a name, or the name of a table that is looked up, says so."""
 
     if isinstance(node, ast.Subscript):
-        return _names_poverty(node.value)
-    if isinstance(node, ast.Name):
-        return _NAMES_POVERTY.search(node.id) is not None
-    return any(
-        _names_poverty(child)
-        for child in ast.iter_child_nodes(node)
-        if isinstance(child, ast.expr)
-    )
+        node = node.value
+    return isinstance(node, ast.Name) and bool(_MONTHLY_LEVEL.fullmatch(node.id))
