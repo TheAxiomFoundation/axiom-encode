@@ -292,3 +292,37 @@ def test_both_cases_can_have_the_birthday_before_the_last_version(
     rules = {"old": {"name": "old", "versions": versions}}
     ended = pair_version._ended_since(witness, pair, "", rules, {})
     assert ended == (None if kept else (SECOND, []))
+
+
+@pytest.mark.parametrize("later_pair", [False, True])
+def test_penalty_amount_falls_to_zero(later_pair):
+    law = (
+        "A penalty of $695 is imposed for the year. No penalty is imposed if "
+        "the person is a member of a recognized religious sect."
+    )
+    member = "is_member_of_recognized_religious_sect"
+    formula = f"if {member}: 0 else: penalty_amount"
+    rules = {"penalty_amount": _versions("695", "0", law), "penalty": formula}
+    cases = [
+        ("2021", {member: False}, {"penalty": 695}),
+        ("2021", {member: True}, {"penalty": 0}),
+    ]
+    if later_pair:
+        cases.extend(("2027", {member: flag}, {"penalty": 0}) for flag in (False, True))
+    assert pair_finding(law, rules, cases) is None
+    for wrong in ("penalty_amount", f"if {member}: penalty_amount else: 0"):
+        rules["penalty"] = _versions(formula, wrong, law)
+        assert pair_finding(law, rules, cases)
+
+
+@pytest.mark.parametrize("judgment", [False, True])
+def test_programme_closes(judgment):
+    condition = f"programme_open and not {CONFINED}"
+    formula = condition if judgment else f"if {condition}: 50 else: 0"
+    rules = {"programme_open": _versions("true", "false"), "entitled": formula}
+    cases = _pair("2021", values=(True, False) if judgment else (50, 0))
+    assert pair_finding(LAW, rules, cases) is None
+    for wrong in ("programme_open", f"programme_open and {CONFINED}"):
+        second = wrong if judgment else f"if {wrong}: 50 else: 0"
+        rules["entitled"] = _versions(formula, second)
+        assert pair_finding(LAW, rules, cases)

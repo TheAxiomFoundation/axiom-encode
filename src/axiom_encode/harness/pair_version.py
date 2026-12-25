@@ -162,6 +162,11 @@ def _ended_since(
     if effect is None:
         # An import has no value here; then only the same words are the same.
         return None if texts[0] == texts[1] else refused
+    if effect == "zero":
+        # A closed programme can hide an exception. Replay the later formulas
+        # with the pair's parameters, keeping the later period.
+        old_parameters = {n: known[n] for n in environment.keys() & known.keys()}
+        effect = _effect(name, later, changed, old_parameters, asserted)
     before = _effect(name, pair, principal_rules, environment, asserted)
     return None if effect == before else refused
 
@@ -239,5 +244,10 @@ def _effect(
             return None
         values.append(value)
     if not sc._exception_effect_changes(*values):
+        if all(
+            sc._boolean_value(v) is False or sc._exception_effect_is_zero(v)
+            for v in values
+        ):
+            return "zero"
         return "none"
     return "falls" if sc._exception_effect_is_blocking(*values) else "rises"
