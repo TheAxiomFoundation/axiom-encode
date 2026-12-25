@@ -280,7 +280,9 @@ HEADED = SPACED + "1 2 . 6 D E P E N D E N T C A R E D E D U C T I O N Costs cou
         # The contents print another title, another number, or a short title.
         (HEADED, PAGE, {6: "Contents 12.6 Medical Expense Deduction .... 40"}),
         (HEADED, PAGE, {6: "Contents 12.7 Dependent Care Deduction .... 40"}),
-        (HEADED, PAGE, {6: "Contents 12.6 Dependent"}),
+        (HEADED, PAGE, {6: "Contents 12.6 Dependent .... 40"}),
+        # The number and the title stand there, but in no table of contents.
+        (HEADED, PAGE, {6: "Deduct 12.6 Dependent Care Deduction. Costs count."}),
         # The page number is not the page of the unit.
         (HEADED, f"{DOCUMENT}/page-41", CONTENTS),
         # The chapter is not the chapter of the heading.
@@ -313,6 +315,20 @@ def test_a_letter_spaced_value_behind_the_header_keeps_its_demand(value):
     assert len(_demanded(SPACED + value, pages=CONTENTS)) >= 2
 
 
+@pytest.mark.parametrize(
+    ("value", "print_of_it"),
+    [
+        ("7 . 5 P E R C E N T F L O O R It applies.", "The 7.5 Percent Floor"),
+        ("1 . 5 T I M E S T H E S T A N D A R D It applies.", "1.5 Times The Standard"),
+        ("1 2 . 5 M A X I M U M A M O U N T It applies.", "$ 12.5 Maximum Amount"),
+    ],
+)
+@pytest.mark.parametrize("behind", [" applies to costs.", " .... 40"])
+def test_a_second_print_of_a_value_is_no_proof(value, print_of_it, behind):
+    pages = {6: f"The manual reads: {print_of_it}{behind}"}
+    assert len(_demanded(SPACED + value, pages=pages)) >= 2
+
+
 @pytest.mark.parametrize("behind", ["(B) A person", "• The worker", "(12) A person"])
 def test_the_own_page_number_stands_before_a_list_mark(behind):
     assert 40.0 not in _demanded(SPACED + behind + " gives proof.")
@@ -340,7 +356,9 @@ HEADINGS = {
         "The benefit counts. See 11.5 Unearned Income (AA) for the steps.",
         "Persons described in 2.2 Special Homes: a student.",
         "The worker applies one rule (2.2 Special Homes) here.",
-        "The worker reads this.\n2.2 Special Homes",
+        "The worker reads this. 2.2 Special Homes",
+        "The rules of 2.2 Special Homes apply with 11.5 Unearned Income.",
+        "Section 2.2 Special Homes applies.",
     ],
 )
 def test_a_titled_section_whose_heading_another_page_prints_is_no_value(source):
@@ -357,7 +375,6 @@ def test_a_titled_section_whose_heading_another_page_prints_is_no_value(source):
         ("The benefit counts. See 11.6 Unearned Income for the steps.", HEADINGS),
         ("Persons described in 2.2 Special.", HEADINGS),
         # No word or mark opens a reference: a row of a table.
-        ("Household Size One Percent 11.5 Unearned Income", HEADINGS),
         ("See 11.5 Unearned Income for the steps.", {52: None}),
         # Bound to an amount or a percent sign.
         ("The limit is one of $ 11.5 Unearned Income of a month.", HEADINGS),
@@ -369,6 +386,23 @@ def test_a_titled_section_whose_heading_another_page_prints_is_no_value(source):
 )
 def test_a_titled_number_without_the_heading_keeps_its_demand(source, pages):
     assert _demanded(source, pages=pages)
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "Household Percent 11.5 Unearned Income",
+        "Household, 11.5 Unearned Income",
+        "Household: 11.5 Unearned Income",
+        "Household\n11.5 Unearned Income",
+        "The rates and 11.5 Unearned Income",
+        "The margin 11.5 Unearned Income",
+        "Deduct (20 % 11.5 Unearned Income",
+        "Multiply (X 11.5 Unearned Income",
+    ],
+)
+def test_a_titled_number_that_nothing_opens_keeps_its_demand(source):
+    assert 11.5 in _demanded(source, pages=HEADINGS)
 
 
 # -- named acts --------------------------------------------------------------------------
@@ -396,8 +430,8 @@ def test_a_section_of_a_named_act_is_no_value(source):
         ("The limit is $1619 status pending under 1619(b).", 1619.0),
         ("The agency processed 1619 status changes.", 1619.0),
         ("Section 101(a) 115 of the INA report.", 115.0),
-        ("The limit is 1619 a month.", 1619.0),
-        ("There are 1620 status codes.", 1620.0),
+        ("Section 1619(a) applies. The limit is 1619 a month.", 1619.0),
+        ("Section 1619(a) applies. There are 1620 status codes.", 1620.0),
     ],
 )
 def test_a_number_outside_the_citation_keeps_its_demand(source, kept):

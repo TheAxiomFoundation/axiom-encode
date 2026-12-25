@@ -28,12 +28,13 @@ Rules (US units; registered in ``numeric_recall_structural_labels``):
 ``heading/letter-spaced-behind-header``
     The page number of the unit's own header and the section number of the
     letter-spaced heading directly behind it (``310 1 2 . 6 D E P E N D E N T``), also
-    with the ``Chapter <n>`` title of the same chapter between them. Proof: another
-    page of the document (its table of contents) prints that number with the same
-    title (``12.6 Dependent Care Deduction``).
+    with the ``Chapter <n>`` title of the same chapter between them. Proof: a
+    table of contents on another page of the document prints that number with the
+    same title and a dot leader (``12.6 Dependent Care Deduction ..... 165``), and no
+    amount, operator, percent sign or unit stands beside that print.
 ``reference/titled-section-of-document``
-    ``See 11.5 Unearned Income``: a section number with its title, where a word such
-    as ``See`` or ``in``, a bracket, a comma, a line or a sentence opens the form.
+    ``See 11.5 Unearned Income``: a section number with its title behind ``see``,
+    ``section``, ``in``, ``with`` or ``of``, an opening bracket, or a sentence end.
     Proof: another page of the document prints that number and the same title as a
     letter-spaced heading.
 ``citation/named-act-section``
@@ -48,6 +49,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterator
 
+from axiom_encode.harness.numeric_recall_reference_numbers import _VALUE_AFTER
 from axiom_encode.harness.running_header_witness import (
     MIN_SUPPORTING_PAGES,
     bound_document_pages,
@@ -97,13 +99,17 @@ _BEHIND_PAGE = re.compile(
 _SPACED_HEADING = re.compile(rf"(?<!\S){_SPACED_LABEL} {_SPACED_WORDS}")
 # What opens a reference to a section; `Percent 7.5 Medical Deduction` is a row.
 _REFERENCE_OPENS = re.compile(
-    r"(?:\A|[\n(,.;]|(?<![A-Za-z])(?:[Ss]ee|[Ss]ections?|in|with|of|and|or))[ \t]*\Z"
+    r"(?:\A|[(.]|(?<![A-Za-z])(?:[Ss]ee|[Ss]ections?|in|with|of))[ \t]*\Z"
 )
 # Operators that `_us_locator_is_bound` does not read: `x 11.5`, `20 % 11.5`.
 _OPERATOR_BEFORE = re.compile(r"(?:(?<![A-Za-z])[xX]|%)\s*\Z")
 _TITLED_SECTION = re.compile(
     r"(?<![\w.,/$-])(?P<number>[1-9][0-9]?\.[1-9][0-9]?)[ \t]+"
     r"(?P<title>[A-Z][A-Za-z’'/-]*(?:[ \t]+[A-Za-z&][A-Za-z’'/-]*){0,9})"
+)
+_CONTENTS_ENTRY = re.compile(
+    r"(?<![\w.,/$-])(?P<number>[1-9][0-9]?\.[1-9][0-9]?)[ \t]+"
+    r"(?P<title>[A-Z][^\n.]{3,160}?)[ \t]*\.{4}"
 )
 #: The fewest letters of a title that the two prints must share.
 _MIN_TITLE_LETTERS = 10
@@ -193,6 +199,10 @@ def _spaced_behind_header(
 ) -> Iterator[re.Match[str]]:
     """The spaced section number that follows the unit's own page header."""
 
+    from axiom_encode.harness.source_completeness import (
+        _us_locator_is_bound as is_bound,
+    )
+
     match = _BEHIND_PAGE.match(text)
     place = page_document(corpus_citation_path)
     if match is None or place is None or int(match["page"]) != place[1]:
@@ -203,8 +213,11 @@ def _spaced_behind_header(
     number, title = _spaced_number(match), _letters(match["title"])
     for page, body in (bound_document_pages(corpus_citation_path) or {}).items():
         if page != place[1] and any(
-            entry["number"] == number and _same_title(_letters(entry["title"]), title)
-            for entry in _TITLED_SECTION.finditer(body or "")
+            entry["number"] == number
+            and _same_title(_letters(entry["title"]), title)
+            and not is_bound(body, entry.start(), entry.end("number"))
+            and not _VALUE_AFTER.match(body, entry.end("number"))
+            for entry in _CONTENTS_ENTRY.finditer(body or "")
         ):
             yield match
             return
@@ -271,6 +284,6 @@ def page_reference_spans(
         if rule == RULE_RUN_IN_PAGE_COUNTER:
             start = match.start()
         if not _us_locator_is_bound(text, start, end) and not _OPERATOR_BEFORE.search(
-            text, max(0, start - 12), start
+            text, max(0, start - 80), start
         ):
             yield rule, match.span(group), match.span()
