@@ -302,11 +302,13 @@ def _cases(columns=COLUMNS, *, further: bool = True) -> list[dict]:
             "period": "2025-11",
             "input": {f"{PREFIX}#input.household_size": size},
             "output": {
-                f"{PREFIX}#{name}": amounts[size - 1] if size < 5 else amounts[3] + more
+                f"{PREFIX}#{name}": amounts[size - 1]
+                if size < 5
+                else amounts[3] + (size - 4) * more
                 for name, (amounts, more) in columns.items()
             },
         }
-        for size in range(1, 6 if further else 5)
+        for size in range(1, 7 if further else 5)
     ]
 
 
@@ -371,18 +373,13 @@ def test_the_amounts_for_each_further_member_are_asked_for():
 ONCE = "(household_size - largest_tabulated_household_size) * "
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="These checks ask for each printed number, not for its place or its "
-    "use, also in a table without a star.",
-)
 @pytest.mark.parametrize("source", [TABLE, TABLE.replace("*", "")])
 @pytest.mark.parametrize(
     ("module", "cases"),
     [
         (_module(SWAPPED), _cases(SWAPPED)),
         # The amount for a further member is added once, whatever the size.
-        (_module().replace(ONCE, ""), _cases()),
+        (_module().replace(ONCE, ""), _cases()[:-1]),
     ],
     ids=["swapped columns", "further amount added once"],
 )

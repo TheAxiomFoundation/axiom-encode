@@ -1310,6 +1310,25 @@ ground may also start with "excluded_by" or "excluded_under", or end with "appli
 The finding names the items that still lack a pair, or says that no rule is the list
 yet.
 
+## Printed columns by household size
+
+On a page of complete household-size income tables, the whole-source check
+matches each direct lookup to a column by its full sequence of dollar amounts.
+A proof excerpt for another column gives a
+`complete-source-unit:structure/branch-unencoded` finding naming both columns.
+The quote takes precedence over the output name. When lookups use different
+columns of the same table, name or quote each column. A percentage can
+distinguish adjacent income limits.
+
+For a printed step per additional member, assert the output two sizes past
+the final row. If the last amount is $1,871 at size four and the step is $349,
+size six must give $2,569. A missing or incorrect assertion gives
+`complete-source-unit:tests/formula-branch-unwitnessed`.
+
+This reading uses the same table proof with or without a heading star. It
+leaves merged headings, shared amounts, multi-version lookups and formulas
+combining columns to the existing checks.
+
 ## Counts of weeks
 
 The number reader turns a printed "26 weeks" into 182 days, and it also reads
