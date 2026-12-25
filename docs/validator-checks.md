@@ -1820,6 +1820,32 @@ country is read as before.
 An amount passes in both directions, as it does for every other exception. One right output
 answers the clause, so a second output that ignores the exception isn't refused by it.
 
+## A companion period that begins before the start
+
+The engine runs the version in force on the first day of a case's period. A
+rule that starts on 2026-04-02 has no version on 2026-04-01, so a case with
+`period: 2026-04` cannot run. The check `tests:period/before-start`
+([`companion_period_start.py`](../src/axiom_encode/harness/companion_period_start.py),
+issue #2940) finds this before the engine runs the case. When possible, it
+names the first full period of the same kind and length whose first day falls
+within a version of every asserted output, here `2026-05`. The case still fails, and nothing
+rewrites it.
+
+- It reports only a case in which an asserted output has no version yet. Such a
+  case can't pass: the engine refuses a late derived output, and the runner a
+  late parameter. The other outputs of the case are still judged when no derived
+  output is late, and its parameters always. A gap between two versions, a day after
+  the last version, and a rule that the asserted output only reads stay with
+  the engine and its own message.
+- A missing output keeps its own finding unless its late start explains the
+  omission. Replay counts both parameter-only and derived period findings as
+  `tests:execution-failed`.
+- The search follows days, weeks, whole months and years. It preserves custom
+  names as YAML text. If the interval is irregular, a version is unreadable or
+  no common period fits, the finding gives only the earliest known date.
+  Check each output's versions before choosing a period.
+- The runner of `axiom-encode test` still shows the engine's message.
+
 ## The engine's record of a test case
 
 Some checks can read what the engine worked out inside a test case, such as the
