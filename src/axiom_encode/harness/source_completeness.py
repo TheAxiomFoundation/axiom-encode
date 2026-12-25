@@ -3736,6 +3736,145 @@ def _publisher_recall_view(
     return tuple(demanded)
 
 
+def _source_occurrences_left_by_the_masks(
+    source_occurrences: Iterable[NumericOccurrenceLike],
+    source_text: str,
+    recall_text: str,
+    source_map: _NumericRecallSourceMap,
+    *,
+    dropped: Iterable[NumericOccurrenceLike],
+    exempt: Iterable[int] = (),
+) -> tuple[NumericOccurrenceLike, ...]:
+    """The source occurrences whose own characters numeric recall keeps.
+
+    `source_map` is the map of `recall_text`; `dropped` are the occurrences of
+    that text which a filter, not a mask, took out; `exempt` are positions of
+    the source. An occurrence goes only when all its letters and digits go.
+    """
+
+    surviving = {
+        origin
+        for index, origin in enumerate(source_map.offsets)
+        if origin is not None and recall_text[index] == source_text[origin]
+    }
+    removed = set(exempt)
+    for occurrence in dropped:
+        span = source_map.source_span(occurrence.start, occurrence.end)
+        if span is not None:
+            removed.update(range(*span))
+
+    def is_kept(start: int, end: int) -> bool:
+        characters = [
+            position
+            for position in range(start, end)
+            if source_text[position].isalnum()
+        ]
+        return not characters or any(
+            position in surviving and position not in removed for position in characters
+        )
+
+    return tuple(
+        occurrence
+        for occurrence in source_occurrences
+        if is_kept(occurrence.start, occurrence.end)
+    )
+
+
+_CURRENCY_BEFORE = re.compile(
+    r"(?:[$€£¥₪]|(?<![A-Za-z])(?:USD|EUR|GBP|CAD|AUD|NZD|CHF|DKK|FRW|kr\.?))\s*\Z"
+)
+_GROUPED_NUMBER = re.compile(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?")
+# The numbers after one that share its unit (`1 and 2 person households`).
+_JOINED_NUMBERS = re.compile(
+    r"(?:\s*+(?:,(?:\s*+(?i:and|or)\b)?|[-–]|\b(?i:and|or|to|through)\b)\s*+"
+    r"\d++(?:[.,]\d++)*+){1,12}+"
+)
+
+
+def _states_a_quantity(text: str, occurrence: NumericOccurrenceLike) -> bool:
+    """Whether the words at a number say that it is an amount, not a label: a
+    rate, a currency, a unit or a counted noun, also the unit that it shares with
+    the next numbers, or grouped thousands."""
+
+    start, end = occurrence.start, occurrence.end
+
+    def has_a_unit(end: int) -> bool:
+        after = end
+        while (
+            after < min(len(text), end + _US_LOCATOR_WINDOW) and text[after].isspace()
+        ):
+            after += 1
+        return bool(
+            _US_LOCATOR_UNIT_AFTER.match(text, after)
+            or _MORE_VALUE_AFTER.match(text, end)
+        )
+
+    joined = _JOINED_NUMBERS.match(text, end)
+    return bool(
+        getattr(occurrence, "has_rate_context", False)
+        or _US_LOCATOR_QUANTITY_WORD.search(text, start, end)
+        or has_a_unit(end)
+        or (joined is not None and has_a_unit(joined.end()))
+        or _CURRENCY_BEFORE.search(text, max(0, start - 8), start)
+        or _GROUPED_NUMBER.fullmatch(text, start, end)
+    )
+
+
+def _quantities_that_the_recall_text_hides(
+    source_occurrences: Iterable[NumericOccurrenceLike],
+    source_text: str,
+    recall_text: str,
+    source_map: _NumericRecallSourceMap,
+    *,
+    asked: Sequence[NumericOccurrenceLike],
+    dropped: Iterable[NumericOccurrenceLike],
+    exempt: Iterable[int],
+) -> tuple[NumericOccurrenceLike, ...]:
+    """Quantities of the source that a reading of the recall text misses (#2338).
+
+    A mask changes how the rest of a line reads. Without its `(b)`, `Part B
+    income is taxed at the rate of 5.3 per cent` opens its line, so the
+    tokenizer drops the line as a heading. The number itself is still there:
+    it is judged by its own characters, as the occurrence count judges it.
+
+    Only a number that its own words call a quantity comes back. Other
+    numbers keep the reading of the recall text, which rightly knows some of
+    them as labels only after a mask (`Page 2 of 2 Table 3: Income Limit`).
+    The occurrences returned carry positions of `recall_text`.
+    """
+
+    if recall_text == source_text or len(source_map.offsets) != len(recall_text):
+        return ()  # nothing masked, or positions that cannot be followed
+    places: dict[float, list[tuple[int, int]]] = {}
+    for occurrence in asked:
+        span = source_map.source_span(occurrence.start, occurrence.end)
+        if span is not None:
+            places.setdefault(occurrence.value, []).append(span)
+    index_of = {
+        origin: index
+        for index, origin in enumerate(source_map.offsets)
+        if origin is not None
+    }
+    hidden = []
+    for occurrence in _source_occurrences_left_by_the_masks(
+        source_occurrences,
+        source_text,
+        recall_text,
+        source_map,
+        dropped=dropped,
+        exempt=exempt,
+    ):
+        start, end = occurrence.start, occurrence.end
+        if not _states_a_quantity(source_text, occurrence) or any(
+            low < end and start < high for low, high in places.get(occurrence.value, ())
+        ):
+            continue
+        indexes = [index_of[i] for i in range(start, end) if i in index_of]
+        if indexes:
+            hidden.append(replace(occurrence, start=min(indexes), end=max(indexes) + 1))
+    return tuple(hidden)
+
+
 def complete_source_numeric_recall_occurrences(
     authoritative_source_text: str,
     *,
@@ -3857,36 +3996,17 @@ def complete_source_numeric_recall_occurrences(
         # Positions cannot be followed: remove nothing, demand everything.
         return source_occurrences + demanded
 
-    surviving = {
-        origin
-        for index, origin in enumerate(source_map.offsets)
-        if origin is not None and recall_text[index] == source_text[origin]
-    }
-    # Characters of recall occurrences that a filter, not a mask, dropped.
     demanded_ids = {id(occurrence) for occurrence in demanded}
-    filtered: set[int] = set()
-    for occurrence in inventory.occurrences:
-        if id(occurrence) in demanded_ids:
-            continue
-        span = source_map.source_span(occurrence.start, occurrence.end)
-        if span is not None:
-            filtered.update(range(*span))
-
-    def removed(start: int, end: int) -> bool:
-        characters = [
-            position
-            for position in range(start, end)
-            if source_text[position].isalnum()
-        ]
-        return bool(characters) and all(
-            position not in surviving or position in filtered or position in exempt
-            for position in characters
-        )
-
-    kept = tuple(
-        occurrence
-        for occurrence in source_occurrences
-        if not removed(occurrence.start, occurrence.end)
+    kept = _source_occurrences_left_by_the_masks(
+        source_occurrences,
+        source_text,
+        recall_text,
+        source_map,
+        # The occurrences of the recall text that a filter dropped.
+        dropped=(
+            item for item in inventory.occurrences if id(item) not in demanded_ids
+        ),
+        exempt=exempt,
     )
     added = []
     applied: list[StructuralLabelDischarge] = []
@@ -5256,8 +5376,23 @@ def recognize_source_structure(
         )
     # A listed record reads its outline with the U.S. Code levels below a
     # clause (_US_CODE_OUTLINE_RECORDS). This is the only place they open.
+    # A listed Colorado record reads upper-case roman items under a letter.
     sentence_markers = _US_CORPUS_CITATION_PATH.match(corpus_citation_path) is None
     view = _us_code_outline_listed_view(source_text, corpus_citation_path)
+    colorado_view = _us_code_outline_listed_view(
+        source_text, corpus_citation_path, _COLORADO_OUTLINE_RECORDS
+    )
+    if colorado_view is not None:
+        return _with_display_paths(
+            replace(branch, text=source_text[branch.start : branch.end].strip())
+            for branch in _recognize_source_structure(
+                colorado_view,
+                sentence_markers=sentence_markers,
+                qualified_markers=_qualified_parenthesized_legal_outline_markers(
+                    colorado_view, upper_roman_items=True
+                ),
+            )
+        )
     if view is None:
         return _with_display_paths(
             _recognize_source_structure(
@@ -5858,6 +5993,35 @@ _US_CODE_OUTLINE_RECORDS: tuple[tuple[str, str, int], ...] = (
 )
 
 
+# Colorado sections whose outline runs (1), (a), (I), (A), so that (I) and (II) are
+# roman items under a letter, not the letters after (H). Matched as
+# _US_CODE_OUTLINE_RECORDS is. A record joins only when somebody has compared its
+# reading with the printed law, because a wrong reading can hide a provision from
+# the completeness check (axiom-encode#2921).
+_COLORADO_OUTLINE_RECORDS: tuple[tuple[str, str, int], ...] = (
+    (
+        "us-co/statute/39/39-22-2001",
+        "88cd5a2ba276bf1e708a4497d6eda3252c8492ab7d4a17f70d8dde00629c24f5",
+        4015,
+    ),
+    (
+        "us-co/statute/39/39-22-5404",
+        "6633a5ac9ace64171a0ab2e84d241a09b14e855ae7fff3383883117306147e06",
+        1351,
+    ),
+    (
+        "us-co/statute/39/39-31-104.5",
+        "4b6650b9738760126a2da70ff3f73a1084527487de0e3b5e82da9e3fedaafbfb",
+        6876,
+    ),
+    (
+        "us-co/statute/39/39-5-204",
+        "5eb6564fbfa6b40e5fb2c1c1d045154cbc57a5001668751ff6c30102647145ca",
+        1062,
+    ),
+)
+
+
 def _us_code_outline_record_is_listed(
     source_text: str, corpus_citation_path: str
 ) -> bool:
@@ -5872,7 +6036,9 @@ _US_CODE_OUTLINE_BLANK_EDGE = frozenset(" \t\n\r")
 
 
 def _us_code_outline_listed_view(
-    source_text: str, corpus_citation_path: str
+    source_text: str,
+    corpus_citation_path: str,
+    records: tuple[tuple[str, str, int], ...] | None = None,
 ) -> str | None:
     """The text a listed record's outline is read from, or None if none is listed.
 
@@ -5898,14 +6064,16 @@ def _us_code_outline_listed_view(
     what the method does with it can change the reading of an outer call
     that is not listed.
     """
+    if records is None:
+        records = _US_CODE_OUTLINE_RECORDS
     if type(source_text) is not str or type(corpus_citation_path) is not str:
         return None
-    if all(path != corpus_citation_path for path, *_ in _US_CODE_OUTLINE_RECORDS):
+    if all(path != corpus_citation_path for path, *_ in records):
         return None
     text = source_text.replace("\r\n", "\n").replace("\r", "\n").strip()
     # surrogatepass keeps the hash from raising on text main accepts.
     digest = hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()
-    if (corpus_citation_path, digest, len(text)) not in _US_CODE_OUTLINE_RECORDS:
+    if (corpus_citation_path, digest, len(text)) not in records:
         return None
     view = re.sub(r"\r(?!\n)", "\n", source_text)
     first = len(view) - len(view.lstrip())
@@ -5922,6 +6090,8 @@ def _us_code_outline_listed_view(
 
 def _qualified_parenthesized_legal_outline_markers(
     source_text: str,
+    *,
+    upper_roman_items: bool = False,
 ) -> tuple[_OutlineMarker, ...]:
     """Resolve a proven all-parenthesized U.S. legal outline.
 
@@ -5929,6 +6099,10 @@ def _qualified_parenthesized_legal_outline_markers(
     ``(a)(3)``, ``(a)(6)(ii)(G)(3)``, and ``(c)(3)``.  Use the conventional
     U.S. legal hierarchy only when sequential root subsections prove that the
     source is an outline; otherwise retain the legacy flat recognizer.
+
+    ``upper_roman_items`` reads ``(I)``, ``(II)`` as roman items and never a
+    lower-case label. It is for listed records only. Their outline needs no
+    proof from a second root when its first marker is the root ``(1)``.
     """
 
     line_matches = tuple(_PARENTHESIZED_OUTLINE_MARKER.finditer(source_text))
@@ -6029,6 +6203,7 @@ def _qualified_parenthesized_legal_outline_markers(
                 attached_parent_level=attached_parent_level,
                 outline_levels=outline_levels,
                 following_label=following_label,
+                upper_roman_items=upper_roman_items,
             )
             if (
                 marker_start in inline_marker_starts
@@ -6069,6 +6244,8 @@ def _qualified_parenthesized_legal_outline_markers(
         and _parenthesized_outline_label_follows(first, second, root_category)
         for first, second in itertools.pairwise(root_labels)
     )
+    if upper_roman_items and markers and markers[0].path == ("1",):
+        return tuple(markers)
     return tuple(markers) if has_sequential_roots else ()
 
 
@@ -7257,8 +7434,14 @@ def _parenthesized_legal_outline_level(
     attached_parent_level: int | None,
     outline_levels: Sequence[str],
     following_label: str | None = None,
+    upper_roman_items: bool = False,
 ) -> tuple[int, str]:
     categories = _parenthesized_legal_outline_categories(raw_label)
+    if upper_roman_items and raw_label.islower():
+        # Only upper-case labels are roman items here: (d) is never 500.
+        categories = ("lower-alpha",)
+    elif upper_roman_items and _is_roman_outline_label(raw_label):
+        categories = (*categories, "roman")
     candidate_levels = tuple(
         level for level, category in enumerate(outline_levels) if category in categories
     )
@@ -11577,6 +11760,10 @@ def _analyze_rulespec_payload(
         )
         unrepresented_recall_text = recall_text(unrepresented_source_text, recall_map)
 
+    @functools.cache
+    def read_source_occurrences() -> tuple[NumericOccurrenceLike, ...]:
+        return tuple(extract_numeric_occurrences(source_text))
+
     recall_views = [(source_text, numeric_recall_text)]
     if unrepresented_recall_text is not numeric_recall_text:
         recall_views.append((unrepresented_source_text, unrepresented_recall_text))
@@ -11625,9 +11812,7 @@ def _analyze_rulespec_payload(
         for text, recall in recall_views
     ]
     if any(all_title_spans):
-        source_values = {
-            occurrence.value for occurrence in extract_numeric_occurrences(source_text)
-        }
+        source_values = {occurrence.value for occurrence in read_source_occurrences()}
         dropped_title_spans = [
             tuple(
                 (start, end)
@@ -11684,19 +11869,37 @@ def _analyze_rulespec_payload(
                 extract_numeric_occurrences,
                 read_text=text,
             )
-        return tuple(
+        illustrations = (*example_spans, *reviewed_readings.numeric(readings))
+        asked = tuple(
             occurrence
             for occurrence in (
                 inventory.kept if drop_us_locators else inventory.occurrences
             )
             if not _temporal_occurrence_is_recall_exempt_preface(occurrence, text)
             and not (
-                (example_spans or readings)
+                illustrations
                 and _in_example_span(
                     mapping.source_span(occurrence.start, occurrence.end),
-                    (*example_spans, *reviewed_readings.numeric(readings)),
+                    illustrations,
                 )
             )
+        )
+        asked_ids = {id(occurrence) for occurrence in asked}
+        hidden = _quantities_that_the_recall_text_hides(
+            read_source_occurrences(),
+            source_text,
+            text,
+            mapping,
+            asked=asked,
+            dropped=(
+                item for item in inventory.occurrences if id(item) not in asked_ids
+            ),
+            exempt={i for span in illustrations for i in range(*span)},
+        )
+        return asked + tuple(
+            occurrence
+            for occurrence in hidden
+            if not _temporal_occurrence_is_recall_exempt_preface(occurrence, text)
         )
 
     source_occurrences = _structural_source_view(
@@ -34561,6 +34764,16 @@ def _companion_test_issues(
                     f"{row_output_feedback}"
                     + "".join(
                         list_feedback.get(b, "") for b in missing_exception_branches
+                    )
+                    + _imported_condition_note(
+                        principal_rules,
+                        (module_payload or {}).get("imports"),
+                        # The module's own names, and constants with a known value.
+                        {
+                            *(local_rules or {}),
+                            *declared_input_names,
+                            *formula_environment,
+                        },
                     ),
                     check=CHECK_TESTS_EXCEPTION_PAIR_MISSING,
                     subject=exception_subject,
@@ -55513,6 +55726,38 @@ def _boolean_selector_pair_witnesses(
     return toggled
 
 
+def _imported_condition_note(
+    principal_rules: Mapping[str, dict[str, Any]], imports: Any, own_names: set[str]
+) -> str:
+    """Name imported values that a condition or a plain result reads, as a possible reason."""
+
+    imported = {
+        item.rsplit("#", 1)[1].strip()
+        for item in (imports if isinstance(imports, list) else ())
+        if isinstance(item, str) and "#" in item
+    }
+    read: set[str] = set()
+    for rule in principal_rules.values():
+        versions = rule.get("versions")
+        for version in versions if isinstance(versions, list) else ():
+            text = str(version.get("formula")) if isinstance(version, dict) else ""
+            if _rulespec_formula_tokens(text) is None:
+                continue
+            # Tokens tell a variable from quoted text and from a called name.
+            read |= _formula_exception_selector_names(
+                _mask_formula_comments(text), condition_names=_formula_read_names
+            )
+    names = sorted((read & imported) - own_names)
+    if not names:
+        return ""
+    return (
+        " Rules here read values imported from another module: "
+        + ", ".join(f"`{name}`" for name in names)
+        + ". A test case can't set such a value directly, so a pair of cases that "
+        "depends on one may not be counted, which may be the reason here."
+    )
+
+
 def _calendar_age_witness_matches_source(text: str, witness: _ExceptionWitness) -> bool:
     """Bind a typed calendar transition to the complete attained-age condition."""
 
@@ -57193,8 +57438,18 @@ def _version_selector_names(rule: dict[str, Any]) -> set[str]:
     }
 
 
-def _formula_exception_selector_names(formula_text: str) -> set[str]:
-    """Return boolean-control identifiers from one formula text."""
+def _formula_exception_selector_names(
+    formula_text: str,
+    *,
+    condition_names: Callable[[str], set[str]] | None = None,
+) -> set[str]:
+    """Return boolean-control identifiers from one formula text.
+
+    ``condition_names`` reads one condition; the default also returns quoted text
+    and function names.
+    """
+
+    condition_names = condition_names or _exception_condition_names
 
     selector_names: set[str] = set()
 
@@ -57231,11 +57486,11 @@ def _formula_exception_selector_names(formula_text: str) -> set[str]:
             return
         if node.kind == "if":
             for condition in node.selectors:
-                for name in _exception_condition_names(condition):
+                for name in condition_names(condition):
                     record(name)
         elif node.kind == "match":
             for selector in node.selectors:
-                for name in _exception_condition_names(selector):
+                for name in condition_names(selector):
                     record(name)
         for choice in node.choices:
             inspect(choice, depth=depth + 1)

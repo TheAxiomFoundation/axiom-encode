@@ -470,8 +470,19 @@ issue #2212, strict option A) check every start date of a new candidate: a
 run that supplies the encoder's resolver attestation (an encode, a
 reviewed-candidate promotion, an EncodeBench case). They cover every corpus
 document class (statute, regulation, manual, policy, guidance). A run with
-amendment or commencement context can date the text by an authenticated
-commencement date, so there only the scaffold is refused. `validate` of an
+amendment or commencement context accepts a start without a basis only when it
+is the `commencement_date` of a bound document that targets the unit by its
+citation, or when an `effective_period` proof atom of the same version quotes a
+bound document, or another manual page of the same publisher, and both the quote
+and that page print "effective" directly before the date (or, for the first of a
+month, `effective 03/2026` or `benefit month of 03/2026 and ongoing`;
+`harness/amendment_start_evidence.py`). The word must open its statement: with a
+capital at the start of a paragraph or after `.`, `;`, `:` or a round or square
+bullet, or after "is", "becomes" or "shall be". So "updated as of 03/23/2026", "no longer effective
+06/30/2024" and also "Income Limits Effective October 1, 2025" are not read, nor
+are "takes effect" and "comes into force". Limit: the code sees that the page
+dates something by that day, not that the day belongs to this rule or is a start.
+`validate` of an
 existing module supplies no attestation and keeps the manual-only check of the
 next section, so landed modules are not affected. A statute or regulation row
 that carries the publisher's amendment notes (`publisher_history_notes`, so far
@@ -1309,6 +1320,10 @@ inputs. The last item can introduce grounds that must not apply. The name of suc
 ground may also start with "excluded_by" or "excluded_under", or end with "applies".
 The finding names the items that still lack a pair, or says that no rule is the list
 yet.
+
+When a rule reads imported values in a condition or as a plain result, the finding also
+names them as a possible reason, since a test case can't set such a value directly. It doesn't work out
+whether an import is the reason.
 
 ## Printed columns by household size
 
