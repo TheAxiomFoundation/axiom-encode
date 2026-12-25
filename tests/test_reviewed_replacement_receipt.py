@@ -20,6 +20,7 @@ import pytest
 import axiom_encode.cli as cli
 from axiom_encode import reviewed_replacement_admission as admission
 from axiom_encode import reviewed_replacement_receipt as receipt
+from axiom_encode import reviewed_replacement_review as replacement_review
 from tests.environment_assertions import Names
 from tests.test_cli import TEST_APPLY_SIGNING_BROKER
 
@@ -55,7 +56,18 @@ DETERMINISTIC_REPAIR = {
     "schema_version": "axiom-encode/applied-rulespec/v1",
     "runner": "deterministic-repair",
 }
+# A pre-monorepo owner at the historical-root position: its applied_files
+# name the module without the jurisdiction (gap D1). Admission supersedes it.
+PRE_MONOREPO = {
+    **V1_GENERATED,
+    "citation": "us-az/manual/des/faa5/block-4",
+    "applied_files": [
+        {"path": PRIMARY.split("/", 1)[1]},
+        {"path": COMPANION.split("/", 1)[1]},
+    ],
+}
 SITUATIONS = {
+    "pre-monorepo-v1": {HISTORICAL: PRE_MONOREPO},
     "verified-v5": {CANONICAL: V5_OWNER},
     "v1-manual": {JURISDICTION: V1_MANUAL},
     "v1-generated": {CANONICAL: V1_GENERATED},
@@ -235,6 +247,12 @@ class Replacement:
             "accepted_composed_compile_failures": [],
             "unowned_composition_modules": [],
             "composition_owners": [],
+            "companion_tests": {
+                "mode": "affected",
+                "runs": 2,
+                "skipped": 1,
+                "skipped_sha256": "b" * 64,
+            },
         }
         value.update(overrides)
         return value
@@ -264,6 +282,11 @@ class Replacement:
             "source_attestation": {},
             "validation_execution": {},
             receipt.BINDING_FIELD: binding if binding is not None else self.binding(),
+            # The readers check its shape; the writer checked its values.
+            cli.REPLACEMENT_REVIEW_FIELD: dict.fromkeys(
+                replacement_review.BINDING_FIELDS
+            )
+            | {"schema": replacement_review.BINDING_SCHEMA},
         }
         cli._sign_applied_encoding_manifest(payload, TEST_APPLY_SIGNING_BROKER)
         return payload
@@ -295,9 +318,17 @@ class Replacement:
 # --- The switch ---------------------------------------------------------------
 
 
-def test_the_switch_is_off_and_pinned():
-    assert receipt.REVIEWED_REPLACEMENT_RECEIPT_ENABLED is False
-    assert receipt.enabled() is False
+def test_the_switch_is_on_and_pinned():
+    """The one pin of the shipped value."""
+    source = Path(receipt.__file__).read_text(encoding="utf-8")
+    assert receipt.REVIEWED_REPLACEMENT_RECEIPT_ENABLED is True
+    assert "\nREVIEWED_REPLACEMENT_RECEIPT_ENABLED: Final[bool] = True\n" in source
+    assert "os.environ" not in source and "getenv" not in source
+    assert receipt.enabled() is True
+
+
+def test_switched_off_the_readers_refuse(monkeypatch):
+    monkeypatch.setattr(receipt, "REVIEWED_REPLACEMENT_RECEIPT_ENABLED", False)
     with pytest.raises(receipt.ReceiptError, match="switched off"):
         receipt.binding_issues({}, manifest_label="m", manifest_path="m")
 
@@ -326,6 +357,7 @@ def test_tool_and_layouts_equal_the_existing_readers():
 def test_switch_off_schema_refuses_with_the_existing_error(tmp_path, switch_on):
     case = Replacement(tmp_path, "v1-manual")
     payload = case.payload()
+    del payload[cli.REPLACEMENT_REVIEW_FIELD]  # one unknown field is enough
     receipt.REVIEWED_REPLACEMENT_RECEIPT_ENABLED = False  # monkeypatch restores
     off = cli._applied_manifest_exact_schema_issues(payload, manifest_label="m")
     other = dict(payload)
@@ -342,7 +374,7 @@ def test_switch_on_schema_admits_the_field(tmp_path, switch_on):
     payload = case.payload()
     assert cli._applied_manifest_exact_schema_issues(payload, manifest_label="m") == []
     without = dict(payload)
-    del without[receipt.BINDING_FIELD]
+    del without[receipt.BINDING_FIELD], without[cli.REPLACEMENT_REVIEW_FIELD]
     assert cli._applied_manifest_exact_schema_issues(without, manifest_label="m") == []
     # The field is admitted only on the reviewed-candidate contract.
     model = dict(payload, backend="openai", tool=cli.APPLIED_ENCODING_MODEL_TOOL)
@@ -684,6 +716,28 @@ def test_validator_identity_must_be_the_signer(tmp_path, switch_on):
 
 
 @pytest.mark.parametrize(
+    "digest",
+    [
+        "0" * 64,
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    ],
+)
+def test_a_placeholder_generator_evidence_is_never_signed_or_read(
+    tmp_path, switch_on, digest
+):
+    case = Replacement(tmp_path, "v1-manual")
+    with pytest.raises(receipt.ReceiptError, match="placeholder digest"):
+        case.binding(generator={"identity": "codex:gpt-5", "evidence_sha256": digest})
+    # A signed manifest that carries one is refused by the reader too.
+    binding = case.binding()
+    binding["generator"]["evidence_sha256"] = digest
+    assert any(
+        "generator evidence is a placeholder digest" in str(issue)
+        for issue in receipt._shape_issues(binding)
+    )
+
+
+@pytest.mark.parametrize(
     "mutate",
     [
         lambda b: b.update(schema="other"),
@@ -733,6 +787,16 @@ def test_validator_identity_must_be_the_signer(tmp_path, switch_on):
         lambda b: b["cross_jurisdiction"].pop("accepted_composed_compile_failures"),
         lambda b: b["cross_jurisdiction"].pop("unowned_composition_modules"),
         lambda b: b["cross_jurisdiction"].pop("composition_owners"),
+        lambda b: b["cross_jurisdiction"].pop("companion_tests"),
+        lambda b: b["cross_jurisdiction"]["companion_tests"].update(mode="some"),
+        lambda b: b["cross_jurisdiction"]["companion_tests"].update(mode=["all"]),
+        lambda b: b["cross_jurisdiction"]["companion_tests"].update(
+            mode="all", skipped=1
+        ),
+        lambda b: b["cross_jurisdiction"]["companion_tests"].update(runs=-1),
+        lambda b: b["cross_jurisdiction"]["companion_tests"].update(skipped=True),
+        lambda b: b["cross_jurisdiction"]["companion_tests"].update(skipped_sha256="x"),
+        lambda b: b["cross_jurisdiction"]["companion_tests"].update(extra=1),
         lambda b: b["cross_jurisdiction"].update(
             unowned_composition_modules=["us/b.yaml", "us/a.yaml"]
         ),
@@ -1313,4 +1377,74 @@ def test_r2_5_shape_refusals_keep_their_check_id(binding, check):
     issues = receipt._whole_tree_issues({"schema": "x"})
     assert issues and all(
         issue.check == receipt.CHECK_RECEIPT_SHAPE.id for issue in issues
+    )
+
+
+# --- A pre-monorepo owner (gap D1) ---------------------------------------------
+
+
+def old_layout_guard(case: Replacement) -> list[str]:
+    return [
+        str(issue)
+        for issue in cli._guard_old_layout_owner_issues(
+            case.repo,
+            changed=case.changed(),
+            roots=ROOTS,
+            base_ref=case.base,
+            base_tree_cache={},
+        )
+    ]
+
+
+def test_pre_monorepo_owner_superseded_passes_both_guards(tmp_path, switch_on):
+    case = Replacement(tmp_path, "pre-monorepo-v1")
+    case.install(case.payload())
+    assert not (case.repo / HISTORICAL).exists()
+    assert case.guard() == []
+    assert old_layout_guard(case) == []
+
+
+def test_pre_monorepo_owner_left_in_place_refuses_in_both_guards(tmp_path, switch_on):
+    """Keeping it is not an option: the merge guard's old-layout owner check
+    counts it as a second owner of the module, so a receipt that recorded it
+    as ignored could never land."""
+    case = Replacement(tmp_path, "pre-monorepo-v1")
+    case.install(case.payload(), keep=(HISTORICAL,))
+    assert any(f"leaves superseded owner {HISTORICAL}" in i for i in case.guard())
+    assert any(
+        f"second owner manifest {HISTORICAL}" in i for i in old_layout_guard(case)
+    )
+    # Recorded as ignored instead of superseded: the persistent check reads
+    # the relative paths too and refuses.
+    (tmp_path / "ignored").mkdir()
+    case = Replacement(
+        tmp_path / "ignored", "no-owner", {HISTORICAL: owner_bytes(PRE_MONOREPO)}
+    )
+    raw = case.read(HISTORICAL)
+    binding = case.binding(
+        ignored_at_position=[{"path": HISTORICAL, "sha256": sha(raw)}]
+    )
+    case.install(case.payload(binding))
+    assert any("now names this module" in i for i in case.guard())
+    assert any(
+        f"second owner manifest {HISTORICAL}" in i for i in old_layout_guard(case)
+    )
+
+
+@pytest.mark.parametrize(
+    "entries,names",
+    [
+        (["policies/des/faa5/expanded.yaml"], True),
+        (["policies/des/faa5/expanded.test.yaml"], True),
+        ([PRIMARY], True),
+        (["us-tn/policies/des/faa5/expanded.yaml"], False),
+        (["policies/des/faa5/other.yaml"], False),
+    ],
+)
+def test_covers_pair_reads_a_historical_root_manifest_both_ways(entries, names):
+    raw = json.dumps({"applied_files": [{"path": p} for p in entries]}).encode()
+    assert receipt.covers_pair(raw, path=HISTORICAL, primary=PRIMARY) is names
+    # The canonical position lists repository paths only.
+    assert receipt.covers_pair(raw, path=CANONICAL, primary=PRIMARY) is (
+        entries == [PRIMARY]
     )

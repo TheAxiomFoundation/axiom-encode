@@ -1,4 +1,4 @@
-"""The pin cascade through the replacement writer, end to end (switched off).
+"""The pin cascade through the replacement writer, end to end (writer off).
 
 A synthetic tree: the primary ``f``, a pinner ``g`` (depth 1, a v1 owner in
 the jurisdiction layout), a pinner of the pinner ``h`` (depth 2, no owner)
@@ -458,12 +458,12 @@ def test_the_receipt_must_list_each_installed_pin_refresh(tmp_path, monkeypatch,
 # --- Owner decision (PIN_REFRESH_MAY_SUPERSEDE_MANUAL_OWNER) -----------------------
 
 
-def test_the_owner_decision_is_off_and_pinned():
+def test_the_owner_decision_is_on_and_pinned():
     from pathlib import Path
 
     source = Path(pc.__file__).read_text(encoding="utf-8")
-    assert pc.PIN_REFRESH_MAY_SUPERSEDE_MANUAL_OWNER is False
-    assert "\nPIN_REFRESH_MAY_SUPERSEDE_MANUAL_OWNER: Final[bool] = False\n" in source
+    assert pc.PIN_REFRESH_MAY_SUPERSEDE_MANUAL_OWNER is True
+    assert "\nPIN_REFRESH_MAY_SUPERSEDE_MANUAL_OWNER: Final[bool] = True\n" in source
 
 
 @pytest.mark.parametrize("owner", ["manual", "generated"])
@@ -1084,3 +1084,30 @@ def test_the_receipt_engine_commit_must_equal_the_tools_commit(
 
     issues = _tamper_receipt(run, gate_only)
     assert any("names another validation engine" in i for i in issues), issues
+
+
+def test_a_pre_monorepo_owner_of_a_pinner_refuses(tmp_path, monkeypatch):
+    """Gap D1: a pinner's owner at the historical-root position that names it
+    only without the jurisdiction. No citation of a pinner is admitted, so
+    the admission can neither supersede it nor leave it."""
+    module_globals = globals()
+    monkeypatch.setitem(module_globals, "P_JURISDICTION", _P_HISTORICAL)
+    with pytest.raises(admission.AdmissionError) as caught:
+        cascade_writer(
+            tmp_path,
+            None,
+            monkeypatch,
+            engine_pin="",
+            # Even with the replacement's own citation: it is not the pinner's.
+            pinner_owner=(
+                json.dumps(
+                    json.loads(V1_GENERATED_PINNER) | {"citation": promotion.CITATION},
+                    sort_keys=True,
+                )
+                + "\n"
+            ).encode(),
+        )
+    assert str(caught.value).startswith(
+        f"pinner {PINNER}: owner manifest {_P_HISTORICAL} names this module only "
+        "through paths without the jurisdiction"
+    )
