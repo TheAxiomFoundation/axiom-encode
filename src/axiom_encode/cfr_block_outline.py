@@ -696,18 +696,13 @@ def _inline_siblings(
     skip: frozenset[int],
 ) -> tuple[tuple[int, int], ...]:
     found: list[tuple[int, int]] = []
-    # A single newline alone does not establish a paragraph. But the
-    # next Roman numeral heading its own ordered child rows can also
-    # read as a sibling. Neither reading proves the Roman item's end.
-    if len(stack) == 3:
-        offset = text.find("\n", start, end) + 1
-        if (
-            offset
-            and (marker := _MARKER.match(text, offset, end))
-            and _ordinal(marker["token"], "roman") == stack[-1][0] + 1
-            and _ordered_upper_rows(text[offset:end])
-        ):
-            found.append((offset, 2))
+    # A single newline alone does not establish a paragraph, but a line that
+    # opens with the next Roman numeral can also read as the open item's
+    # sibling. Neither reading proves the Roman item's end.
+    if len(stack) > 2:
+        for line in re.finditer(r"\n" + _MARKER.pattern, text[start:end]):
+            if _ordinal(line["token"], "roman") == stack[2][0] + 1:
+                found.append((start + line.start() + 1, 2))
     for match in _INLINE_SIBLING.finditer(text, start, end):
         offset = match.start("marker")
         if offset in skip:

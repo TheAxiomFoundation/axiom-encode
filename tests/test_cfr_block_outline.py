@@ -228,15 +228,71 @@ def test_unproven_table_still_shadows_the_outer_span(last):
         _slice(body, "a")
 
 
-def test_part_273_table_may_end_the_roman_item():
-    body = _skeleton()[f"{PART}/18"]["skeleton_body"]
+@pytest.mark.parametrize(
+    "rest",
+    [
+        # The unlabeled text prints a run-in designation of its own.
+        "Winter.\n\nStock. (1) Kinds.\n(A) Apples.\n(B) Pears.\n\n(b) Sales.",
+        # The unlabeled text starts inside a quotation.
+        "“Winter.\n\nStock.\n(A) Apples.”\n(B) Pears.\n\n(b) Sales.",
+        # The next letter follows a row that does not end a sentence.
+        "Winter.\n\nStock.\n(A) Apples\n(B) Pears\n\n(b) Sales.\n\n(c) End.",
+        # The next block is a Roman item, not the next letter.
+        "Winter.\n\nStock.\n(A) Apples.\n(B) Pears.\n\n(iii) Spring.\n\n(b) Sales.",
+        # The next block has no designation, or there is none.
+        "Winter.\n\nStock.\n(A) Apples.\n(B) Pears.\n\nEnd.\n\n(b) Sales.",
+        "Winter.\n\nStock.\n(A) Apples.\n(B) Pears.",
+        # One row shows no order.
+        "Winter.\n\nStock.\n(A) Apples.\n\n(b) Sales.",
+        # A row opens with two designations.
+        "Winter.\n\nStock.\n(A)(1) Apples.\n(B) Pears.\n\n(b) Sales.",
+        # The table does not follow a Roman item.
+        "Winter.\n\n(2) Nuts.\n\nStock.\n(A) Apples.\n(B) Pears.\n\n(b) Sales.",
+    ],
+)
+def test_ordered_table_without_a_certain_next_letter_proves_nothing(rest):
+    body = f"(a) Counts.\n\n(1) Items.\n\n(i) Summer.\n\n(ii) {rest}"
+    with pytest.raises(CorpusSourceSliceError):
+        _slice(body, "a")
+
+
+@pytest.mark.parametrize("parent", ["c/1", "e/2"])
+def test_part_273_table_may_end_the_roman_item(parent):
+    section = f"{PART}/18"
+    body = _skeleton()[section]["skeleton_body"]
 
     # The next Roman label may open a sibling or just label a row.
+    assert "\n(ii) Row" in _slice(body, parent, parent=section)
     with pytest.raises(CorpusSourceSliceError, match="end is not proven"):
-        _slice(body, "c/1/i", parent=f"{PART}/18")
-    for path in ("c/1/ii", "c/1/ii/A", "c/1/ii/B", "c/1/i/A"):
+        _slice(body, f"{parent}/i", parent=section)
+    for path in ("ii", "ii/A", "ii/B", "i/A"):
         with pytest.raises(CorpusSourceSliceError, match="missing structural marker"):
-            _slice(body, path, parent=f"{PART}/18")
+            _slice(body, f"{parent}/{path}", parent=section)
+
+
+@pytest.mark.parametrize(
+    "second",
+    [
+        "(ii) Dried.\nname | price\n(A) Apples.\n(B) Pears.",
+        "(ii) Dried.\nname | price\nPears | low",
+        "(ii) Dried.",
+    ],
+)
+def test_next_roman_line_below_table_rows_can_end_the_item(second):
+    item = f"(i) Fresh.\nname | price\nApples | high\n{second}"
+    body = f"(a) Fruit.\n\n(1) Types.\n\n{item}\n\n(2) Nuts.\n\n(b) Prices."
+    with pytest.raises(CorpusSourceSliceError, match="end is not proven"):
+        _slice(body, "a/1/i")
+    assert _slice(body, "a/1") == f"(1) Types.\n\n{item}"
+
+
+def test_next_roman_line_below_a_child_can_end_the_item():
+    items = "(1) Types.\n\n(i) Ripe.\n\n(ii)(A) Fresh.\n(iii) Dried."
+    body = f"(a) Fruit.\n\n{items}\n\n(b) Prices."
+    for path in ("a/1/ii", "a/1/ii/A"):
+        with pytest.raises(CorpusSourceSliceError, match="end is not proven"):
+            _slice(body, path)
+    assert _slice(body, "a/1") == items
 
 
 def test_single_newline_roman_successor_with_children_can_end_item():
