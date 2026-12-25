@@ -121,7 +121,38 @@ waivers. For the quotes it checks that the receipt binds the cited rows of the
 release that the base pins.
 
 The command prepares the change for a reader. The signature comes only from the
-signing run, which would do the same work again from the plan. The signing run
-lists the plans that it takes by name, in `resolve_request` of
-`retired_source_metadata_workflow.py`, and an end date plan isn't among them. Until
-somebody adds it there, no end date can be signed.
+signing run, which does the same work again from the plan.
+
+## The signing run
+
+`targeted-signed-reencode.yml` takes an end date plan as it takes the other
+migrations: the plan is the `source_bundle_json` input, one plan for each run.
+There is no other input, secret, permission or switch for it, and the run waits for
+the same approval.
+
+```bash
+gh workflow run targeted-signed-reencode.yml --ref main \
+  -f country=us -f open_pr=true \
+  -f rulespec_ref=<base_commit of the plan, the head of main> \
+  -f corpus_ref=<axiom-corpus commit that holds the pinned release> \
+  -f rules_engine_ref=<engine commit that the RuleSpec base pins> \
+  -f citation=<first_new_day.corpus_citation_path of the plan> \
+  -f source_bundle_json="$(cat plan.json)"
+```
+
+Before the key is used, the run refuses a plan for another base, with an unknown or
+missing key, with a quote that doesn't state the day, or beside any other
+transaction input. A plan of an unknown kind goes to the ordinary source inputs,
+which refuse it before any model call. The key-bearing step runs `migrate-retired-source-metadata`
+with the plan. That is the signing form of `migrate-rule-end-date`: the same function
+makes the same checks, stored quotes and waivers included, and then signs. The guard
+runs next. The package holds exactly the files that the receipt names; one file more
+or less, or one other byte, stops the run.
+
+The draft pull request lists the rules, the day, the quotes and the new amounts,
+because a person has to confirm them before it is marked ready. The rules repository
+checks the pull request with the encoder that its `.axiom/workflow-toolchain.toml`
+names, the held verifier included. That commit must know this plan first.
+
+The compressed form of `source_bundle_json` isn't open to an end date plan. It is for
+plans over GitHub's input limit, and the end dates of one file are short.

@@ -1296,6 +1296,7 @@ jobs:
 
       # Deterministic metadata migrations carry an exact base-bound plan in
       # source_bundle_json; GitHub's 25-input limit leaves no separate input.
+      # An end date plan (docs/rule-end-date-migrations.md) takes the same way.
       - name: Resolve retired source metadata migration request
         id: retired_source_metadata_request
         env:
@@ -6637,11 +6638,14 @@ jobs:
           git -C "$RULESPEC_CHECKOUT" switch -c "$branch"
           "${workflow_python[@]}" "$helper" stage \
             --repo "$RULESPEC_CHECKOUT" --request "$request" --inventory "$inventory"
+          message="$(jq -r 'if has("end_date")
+            then "Add an end date to named rules"
+            else "Migrate retired source verification metadata" end' "$inventory")"
           git -C "$RULESPEC_CHECKOUT" \
             -c core.hooksPath=/dev/null \
             -c user.name=axiom-encode-bot \
             -c user.email=axiom-encode-bot@users.noreply.github.com \
-            commit -m "Migrate retired source verification metadata"
+            commit -m "$message"
           "${workflow_python[@]}" "$helper" verify-committed \
             --repo "$RULESPEC_CHECKOUT" --request "$request" --inventory "$inventory"
 
@@ -6753,10 +6757,38 @@ jobs:
           branch="$PREPARED_BRANCH"
           # The PR describes the concrete transaction and preserves its
           # history outside the migrated modules; no source fidelity is claimed.
+          # An end date plan gets a text of its own. Its quotes come from the
+          # plan: each is one indented line of JSON, cut at 300 characters, so
+          # no quote can add a mention, a link or a heading.
+          title="$(jq -r 'if has("end_date")
+            then "Add an end date to named rules"
+            else "Migrate retired source verification metadata" end' "$inventory")"
           jq -r \
             --arg base "$RULESPEC_REF" \
             --arg url "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" \
-            '"Migrate retired source_verification metadata through the model-free protected signing lane. "
+            'def quoted: "    " + ((if length > 300 then .[:300] + " ..." else . end) | tojson) + "\n";
+             if has("end_date") then
+             ("Add an end date to named rules of one file through the model-free protected signing lane. "
+             + "Every other byte of the file stays the same; proof-import pins are cascaded to a fixed point.\n\n"
+             + "**To confirm before this draft is marked ready:** the quoted day and amount belong to these rules. No check can see that.\n\n"
+             + "Rules: " + (.end_date.rules | map("`" + . + "`") | join(", ")) + "\n"
+             + "Last valid day: " + .end_date.last_day + "\n\n"
+             + "First day of the new law, from `" + .end_date.first_new_day.corpus_citation_path + "`:\n\n"
+             + (.end_date.first_new_day.quote | quoted) + "\n"
+             + (if .end_date.new_state.kind == "amounts" then
+                 (.end_date.new_state.amounts | map(
+                   "New amount of `" + .rule + "`: " + .amount + ", from `" + .corpus_citation_path + "`:\n\n"
+                   + (.quote | quoted)) | join("\n"))
+               else "The program changed:\n\n" + (.end_date.new_state.statement | quoted) end)
+             + "\nBase commit: `" + $base + "`\n"
+             + "Receipt with the whole plan: `" + .receipt_path + "`\n"
+             + "Receipt SHA-256: `" + .receipt_sha256 + "`\n"
+             + "File: " + (.modules | join(", ")) + "\n"
+             + "Workflow: " + $url + "\n\n"
+             + "guard-generated replay and exact receipt change-set checks passed. "
+             + "The manifests attest the deterministic transaction and do not assert source fidelity.")[:60000]
+             else
+             "Migrate retired source_verification metadata through the model-free protected signing lane. "
              + "The receipt preserves removed values and plural citations; proof-import pins are cascaded to a fixed point.\n\n"
              + "Base commit: `" + $base + "`\n"
              + "Receipt: `" + .receipt_path + "`\n"
@@ -6765,12 +6797,13 @@ jobs:
              + "Workflow: " + $url + "\n\n"
              + "guard-generated replay and exact receipt change-set checks passed. "
              + "Review the migration and waiver protocol before marking this draft ready. "
-             + "The manifests attest the deterministic transaction and do not assert source fidelity."' \
+             + "The manifests attest the deterministic transaction and do not assert source fidelity." end' \
             "$inventory" > "$RUNNER_TEMP/retired-source-metadata-pr-body.md"
           jq -n \
             --arg head "TheAxiomFoundation:${branch}" --arg base "$PR_BASE_BRANCH" \
             --rawfile body "$RUNNER_TEMP/retired-source-metadata-pr-body.md" \
-            '{title: "Migrate retired source verification metadata", head: $head, base: $base, body: $body, draft: true}' \
+            --arg title "$title" \
+            '{title: $title, head: $head, base: $base, body: $body, draft: true}' \
             > "$RUNNER_TEMP/retired-source-metadata-pr-request.json"
           gh auth setup-git
           git -C "$RULESPEC_CHECKOUT" -c core.hooksPath=/dev/null push \

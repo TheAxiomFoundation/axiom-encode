@@ -14,7 +14,6 @@ import pytest
 import yaml
 
 import axiom_encode.cli as cli
-import axiom_encode.retired_source_metadata_workflow as signing_run
 from axiom_encode import rule_end_date, validation_waiver_migration
 from axiom_encode.dated_rule_join import SERIES_FORMAT, SERIES_PATH
 from axiom_encode.retired_source_metadata import (
@@ -921,16 +920,8 @@ def test_a_program_is_listed_and_may_not_put_out_an_ended_rule(
     assert report["programs_that_name_the_module"] == [program]
 
 
-def test_each_command_takes_its_own_plan_and_the_signing_run_takes_no_end_date(
-    tmp_path, monkeypatch
-):
+def test_the_command_takes_only_an_end_date_plan(tmp_path, monkeypatch):
     checkout = make_checkout(tmp_path, monkeypatch)
-    plan = checkout.args.plan.read_text()
-    assert (
-        signing_run.resolve_request(plan, base_ref=checkout.base, environment={})
-        is None
-    )
-
     checkout.args.plan.write_text(
         json.dumps(
             {

@@ -1,0 +1,1 @@
+The targeted signing run takes an end date plan of `migrate-rule-end-date` as one more kind of `source_bundle_json`, with the same approval and the same package check as the retired source metadata migrations. The pull request that it opens shows the quoted day and the new amounts, which a person has to confirm. (#3138)

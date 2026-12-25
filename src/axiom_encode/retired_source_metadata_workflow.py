@@ -3,6 +3,9 @@
 These helpers do not sign or invoke an encoder. The protected workflow runs
 the migration through the apply signer, verifies it with guard-generated,
 then uses this inventory to package and commit exactly the guarded change set.
+
+An end date plan (``rule_end_date``) takes the same way. The signer runs the
+same command for it, which makes every check of ``migrate-rule-end-date``.
 """
 
 from __future__ import annotations
@@ -19,6 +22,7 @@ from typing import Mapping
 PLAN_SCHEMA = "axiom-encode/retired-source-metadata-migration-plan/v1"
 PLAN_SCHEMA_V2 = "axiom-encode/retired-source-metadata-migration-plan/v2"
 PLAN_SCHEMA_V3 = "axiom-encode/retired-source-metadata-migration-plan/v3"
+PLAN_SCHEMA_END_DATE = "axiom-encode/rule-end-date-migration-plan/v1"
 CHANGES_SCHEMA = "axiom-encode/retired-source-metadata-migration-changes/v1"
 RECEIPT_ROOT = Path(".axiom/retired-source-metadata-migrations")
 MAX_JSON_BYTES = 16 * 1024 * 1024
@@ -71,6 +75,7 @@ def resolve_request(
         PLAN_SCHEMA,
         PLAN_SCHEMA_V2,
         PLAN_SCHEMA_V3,
+        PLAN_SCHEMA_END_DATE,
     ):
         return None
     plan = load_plan_bytes(source_bundle_json.encode("utf-8"))
@@ -163,7 +168,7 @@ def migration_changes(repo: Path, base_ref: str, *, request: Path) -> dict[str, 
     """Replay the receipt and bind every diff path and postimage to one request."""
 
     from axiom_encode.cli import retired_source_metadata_change_set
-    from axiom_encode.retired_source_metadata import load_plan_bytes
+    from axiom_encode.retired_source_metadata import END_DATE_KEY, load_plan_bytes
 
     dispatched_raw = request.read_bytes()
     dispatched = _json(dispatched_raw)
@@ -238,6 +243,13 @@ def migration_changes(repo: Path, base_ref: str, *, request: Path) -> dict[str, 
         "receipt_path": receipt_path,
         "receipt_sha256": evidence["receipt_sha256"],
         "changes": changes,
+        # The pull request of an end date names the rules, the day and the
+        # quotes: a reader has to confirm that they belong together.
+        **(
+            {END_DATE_KEY: dispatched[END_DATE_KEY]}
+            if dispatched["schema_version"] == PLAN_SCHEMA_END_DATE
+            else {}
+        ),
     }
 
 
