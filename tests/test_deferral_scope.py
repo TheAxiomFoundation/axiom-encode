@@ -365,6 +365,17 @@ def test_self_reference_does_not_excuse_independent_rule(unit, rule):
 
 
 @pytest.mark.parametrize(
+    "item",
+    [
+        "(2) Each veteran receives an increase of $500 if the worker served.",
+        "(2) A minor receives $50.",
+    ],
+)
+def test_receives_starts_independent_list_sentence(item):
+    assert _owed(f"The following apply: (1) The {CITED}. {item}") == [item]
+
+
+@pytest.mark.parametrize(
     "body",
     [
         f"{SUPPLEMENT} Payments under this subsection are final.",
@@ -381,6 +392,16 @@ def test_only_external_citations_are_awaited():
         "26 U.S.C. 9999 depends on § 999.9 and section 151 in 2026 at age 65.",
         corpus_citation_path=UNIT,
     ) == {"999.9", "151"}
+
+
+def test_new_label_family_ends_a_list():
+    pieces = ["Items: ", "(1) The fee. ", "(b) Veterans"]
+    source = "".join(pieces)
+    end = source.index("(b)")
+    assert scope.sentence_spans(
+        [(0, 7, pieces[0]), (7, end, pieces[1]), (end, len(source), pieces[2])],
+        source_text=source,
+    ) == ((0, end), (end, len(source)))
 
 
 # Abridged from the review, retaining the operative labels and references.
@@ -454,6 +475,15 @@ def test_branch_label_applies_to_a_later_paragraph():
         f"Rules follow. (1) {SUPPLEMENT} (2) A payment under subsection (b) is exempt."
     )
     assert _owed(body) == ["(b) Veterans Rules follow."]
+
+
+def test_receives_with_a_dependency_still_defers():
+    assert (
+        _owed(
+            f"The following apply: (1) The {CITED}. (2) Each veteran receives the amount under paragraph (1)."
+        )
+        == []
+    )
 
 
 @pytest.mark.parametrize("missing", ["source", "reason"])

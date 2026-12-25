@@ -62,7 +62,7 @@ _LIST_ITEMS = {
 }
 _FINITE_VERB = re.compile(
     r"\b(?:is|are|was|were|be|has|have|does|do|shall|must|may|will|can|cannot|"
-    r"means?|equals?|appl(?:y|ies)|includes?)\b",
+    r"means?|equals?|appl(?:y|ies)|includes?|receives?)\b",
     re.IGNORECASE,
 )
 _SENTENCE_END = re.compile("[.!?][\"'\u201d\u2019)\\]]*$")
