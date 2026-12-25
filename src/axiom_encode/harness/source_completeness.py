@@ -46771,6 +46771,51 @@ def _formula_has_direct_connectorless_upper_bound(
     )
 
 
+# A comparison worded in two halves, one of them equality: "equal to or less
+# than $133", "equals or exceeds $133", "at or above $133", "less than, or equal
+# to, $133". Both halves state one limit, and the limit holds at the amount
+# itself. This is the one closed list of such wordings; every reader of a source
+# boundary goes through it. A half that isn't listed here is read alone.
+_EQUAL_HALF = (
+    r"(?:equal(?:s|l?ed|l?ing)?(?:\s+to)?|equivalent\s+to|(?:the\s+)?same\s+as|"
+    r"meet(?:s|ing)?|at)"
+)
+_UPPER_HALF = r"(?:(?:less|lower|smaller|fewer)\s+than|below|under)"
+_LOWER_HALF = (
+    r"(?:(?:more|greater|higher|larger)\s+than|above|over|in\s+excess\s+of|"
+    r"exceed(?:s|ed|ing)?)"
+)
+_HALVES_JOINED = r"\s+or\s+(?:(?:is|are|be)\s+)?"
+_INCLUSIVE_COMPARISON = re.compile(
+    # "no more than or equal to" is left alone: "no" belongs to the first half.
+    r"(?P<no>\bno\s+)?\b(?:"
+    rf"{_EQUAL_HALF}(?P<comma>\s*,)?{_HALVES_JOINED}"
+    rf"(?:(?P<upper>{_UPPER_HALF})|{_LOWER_HALF})\b(?(comma)(?:\s*,)?)|"
+    # "less or equal to" leaves out the "than" of its first half.
+    rf"(?:(?P<first_upper>{_UPPER_HALF}|less)|{_LOWER_HALF}|more|greater)"
+    r"(?P<first_comma>\s*,)?"
+    rf"{_HALVES_JOINED}equal(?:s|l?ed|l?ing)?(?:\s+to)?\b"
+    r"(?(first_comma)(?:\s*,)?))",
+    flags=re.IGNORECASE,
+)
+
+
+def _with_inclusive_comparisons_joined(text: str) -> str:
+    """Write each two-half comparison as `at most` or `at least`.
+
+    The replacement is filled up with spaces to the wording's length, so every
+    offset in the text stays valid.
+    """
+
+    def joined(match: re.Match[str]) -> str:
+        if match["no"]:
+            return match.group()
+        is_upper = match["upper"] or match["first_upper"]
+        return ("at most" if is_upper else "at least").ljust(len(match.group()))
+
+    return _INCLUSIVE_COMPARISON.sub(joined, text)
+
+
 def _formula_bound_from_comparison(
     comparison: str,
     occurrence: NumericOccurrenceLike,
@@ -47345,6 +47390,7 @@ def _formula_interval_from_text(
     text = _mask_quoted_integer_delimiters(text)
     if _formula_has_unequal_english_parenthetical_amount(text):
         return None
+    text = _with_inclusive_comparisons_joined(text)
     lowered = text.lower()
     clause = _strip_source_clause_marker(text).lower()
     if re.match(
@@ -59483,7 +59529,7 @@ def _source_boundary_obligations(
                 r"through|less\s+than|more\s+than|at\s+least|up\s+to|"
                 r"at\s+most|above|below|höchstens|mindestens|"
                 r"nicht\s+mehr\s+als)\b",
-                range_fragment,
+                _with_inclusive_comparisons_joined(range_fragment),
                 flags=re.IGNORECASE,
             ):
                 continue
@@ -59603,11 +59649,13 @@ def _source_conjoined_threshold_pieces(
 
     Only a coordinating conjunction separates two clauses. A comparator's own
     `or` (`less than or equal to`, `at or below`, `$500 or more`) and the
-    `and` of a `between ... and ...` range stay inside one piece.
+    `and` of a `between ... and ...` range stay inside one piece. A comparison
+    in two halves (`equal to or less than`) comes back joined.
     """
 
     pieces: list[tuple[int, str]] = []
     cursor = 0
+    fragment = _with_inclusive_comparisons_joined(fragment)
     for separator in _CONJOINED_THRESHOLD_SEPARATOR.finditer(fragment):
         conjunction = (separator.group("conjunction") or "").lower()
         before = fragment[cursor : separator.start()]
