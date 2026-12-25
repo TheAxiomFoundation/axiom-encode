@@ -168,9 +168,11 @@ from axiom_encode.toolchain import (
     load_rulespec_toolchain,
     verify_rulespec_validation_waiver_set,
 )
+from axiom_encode.yaml_anchor_expansion import expand_yaml_anchors, same_data
 from axiom_encode.yaml_serialization import safe_dump_yaml
 
 from ..replacement_check import _load_yaml as load_replacement_record_yaml
+from ..yaml_anchor_limit import OversizedDraftError, check_written_out_size
 from . import import_load_guard as _import_load_guard
 from . import surrounding_context as _surrounding_context
 from .amendment_timing import amendment_timing_issues
@@ -3551,12 +3553,22 @@ def _prompt_response_timeout_evidence(
     )
 
 
+# The stored error starts with this line. Other errors of the run may follow it.
+_DISALLOWED_SKILLS_ERROR = (
+    "Codex eval attempted to use PolicyEngine skills, "
+    "which are disallowed for Axiom encoding"
+)
+
+
 def _response_allows_empty_artifact_retry(response: EvalPromptResponse) -> bool:
     """Return true when a missing artifact should get one forced retry."""
     if response.codex_login_refused:
         return False
     if response.error is None:
         return True
+    # A second try replaces the error, so it would clear the disallowed command.
+    if response.error.startswith(_DISALLOWED_SKILLS_ERROR):
+        return False
     return not response.text.strip() and "timed out" in response.error.lower()
 
 
@@ -11880,10 +11892,20 @@ def _evaluate_artifact_in_scope(
     review_evidence = generalist_review_result.details.get("review_evidence")
     if isinstance(review_evidence, dict):
         setattr(metrics, GENERALIST_REVIEW_EVIDENCE_ATTR, dict(review_evidence))
+    if reviewer_runs:
+        setattr(metrics, GENERALIST_REVIEW_RESULT_ATTR, generalist_review_result)
+        setattr(metrics, GENERALIST_REVIEW_ADVISORY_ATTR, len(ci_advisory_records))
     return metrics
 
 
 GENERALIST_REVIEW_EVIDENCE_ATTR = "_axiom_generalist_review_evidence"
+# In-process only, like the evidence: the result of the reviewer that ran, how
+# many advisory validator findings its context was made from, and how many
+# reviews this try made (a repair can make the try review again).
+# ``encode --write-candidate-review-record`` reads them; nothing else does.
+GENERALIST_REVIEW_RESULT_ATTR = "_axiom_generalist_review_result"
+GENERALIST_REVIEW_ADVISORY_ATTR = "_axiom_generalist_review_advisory_findings"
+GENERALIST_REVIEW_COUNT_ATTR = "_axiom_generalist_review_count"
 
 
 def generalist_review_source(
@@ -12113,6 +12135,7 @@ def _evaluate_generated_artifact_with_repairs(
     bind_source: Callable[[], Exception | None] | None = None,
 ) -> EvalArtifactMetrics | None:
     evaluated_states: set[tuple[bytes | None, bytes | None]] = set()
+    reviews = 0
     for _repair_round in range(_GENERATED_EVAL_REPAIR_LIMIT + 1):
         test_file = _rulespec_test_path(rulespec_file)
         # Bind before every evaluation, so the bytes that validation and the
@@ -12151,6 +12174,10 @@ def _evaluate_generated_artifact_with_repairs(
         )
         if metrics is None:
             return None
+        if hasattr(metrics, GENERALIST_REVIEW_RESULT_ATTR):
+            reviews += 1
+        # Also on a round without a review: an earlier round may have had one.
+        setattr(metrics, GENERALIST_REVIEW_COUNT_ATTR, reviews)
         if source_binding_refusal is not None:
             metrics.ci_pass = False
             metrics.ci_issues.append(_source_binding_issue(source_binding_refusal))
@@ -12174,6 +12201,11 @@ def _evaluate_generated_artifact_with_repairs(
             return metrics
         if repair_log is not None:
             repair_log.extend(repairs)
+        # Staging could not measure a module that did not parse before.
+        if rulespec_file.exists():
+            check_written_out_size(
+                rulespec_file.read_text(encoding="utf-8"), rulespec_file.name
+            )
 
 
 def _quoted_source_scalar_repairs(repairs: Sequence[str]) -> list[str]:
@@ -12972,6 +13004,7 @@ def _run_prompt_eval_with_empty_artifact_retry(
 ) -> tuple[EvalPromptResponse, bool, int, frozenset[Path]]:
     """Run an eval within the execution-identity-bound artifact attempt limit."""
 
+    retry_count = 0
     _resume_eval_case_budget()
     try:
         if (
@@ -13023,7 +13056,6 @@ def _run_prompt_eval_with_empty_artifact_retry(
             include_tests=include_tests,
             repair_candidate_tests_only=repair_candidate is not None,
         )
-        retry_count = 0
         for _attempt in range(1, _EMPTY_ARTIFACT_MAX_ATTEMPTS):
             if response.workspace_artifacts is not None:
                 # The retry may exit naturally and read live workspace files.
@@ -13074,6 +13106,13 @@ def _run_prompt_eval_with_empty_artifact_retry(
             ):
                 break
         return response, wrote_artifact, retry_count, frozenset(materialized_paths)
+    except OversizedDraftError as exc:
+        # Nothing stays on disk, so no later step loads the draft.
+        _clear_eval_target_artifacts(output_file, artifact_root)
+        response.error = (
+            f"{exc} Last error: {response.error}" if response.error else str(exc)
+        )
+        return response, False, retry_count, frozenset()
     finally:
         _pause_eval_case_budget()
 
@@ -20998,6 +21037,7 @@ def _run_codex_prompt_eval(
     unexpected_accesses: list[str] = []
     error = None
     stream_error = None
+    last_stream_error = None
     runtime_initialization_error = None
 
     for line in (stdout_text + stderr_text).splitlines():
@@ -21028,10 +21068,7 @@ def _run_codex_prompt_eval(
                 if _command_uses_policyengine_skill(command):
                     unexpected_accesses.append(command)
                     if not error:
-                        error = (
-                            "Codex eval attempted to use PolicyEngine skills, "
-                            "which are disallowed for Axiom encoding"
-                        )
+                        error = _DISALLOWED_SKILLS_ERROR
                 if _command_looks_out_of_bounds(command, workspace.root):
                     unexpected_accesses.append(command)
         elif payload.get("type") == "turn.completed":
@@ -21040,8 +21077,10 @@ def _run_codex_prompt_eval(
             # reconnects. The turn completed, so that error did not end it.
             stream_error = None
         elif payload.get("type") == "error":
-            stream_error = payload.get("message") or "Codex eval error"
-    error = error or stream_error
+            stream_error = str(payload.get("message") or "Codex eval error")
+            last_stream_error = stream_error
+    # Keep both: a usage limit must stay readable beside a disallowed command.
+    error = "\n".join(filter(None, (error, stream_error))) or None
 
     tokens = None
     if usage_payload is not None:
@@ -21096,7 +21135,13 @@ def _run_codex_prompt_eval(
         and not error
         and not ((wait_result.terminated_after_output or timed_out) and final_text)
     ):
-        error = (stdout_text + stderr_text).strip() or "Codex eval failed"
+        # An error that the turn recovered from says more than the whole stream,
+        # but it may not be why the process failed, so keep stderr beside it.
+        error = (
+            "\n".join(filter(None, (last_stream_error, stderr_text.strip())))
+            if last_stream_error
+            else (stdout_text + stderr_text).strip()
+        ) or "Codex eval failed"
     error = with_codex_model_availability_hint(error)
 
     return EvalPromptResponse(
@@ -22591,6 +22636,7 @@ def _normalize_main_eval_content(
     source_text: str | None = None,
 ) -> str:
     """Normalize generated main artifacts according to their format."""
+    check_written_out_size(_clean_generated_file_content(content), target_path.name)
     with _pipeline_repair_scope():
         return _normalize_main_eval_content_steps(
             content,
@@ -22610,6 +22656,7 @@ def _normalize_main_eval_content_steps(
     if target_path.suffix != RULESPEC_FILE_SUFFIX:
         raise ValueError("RuleSpec artifacts must use canonical .yaml paths")
     content = _clean_generated_file_content(content, record_target=target_path)
+    content = _expand_generated_yaml_anchors(content, target=target_path)
     try:
         if find_interpretation_yaml_issues(content):
             return content
@@ -22659,6 +22706,48 @@ def _normalize_main_eval_content_steps(
     # engine parses multi-line and `elif` conditionals itself and refuses a
     # let-binding with a typed compile error that names it.
     return normalized
+
+
+def _expand_generated_yaml_anchors(
+    content: str, *, target: Path, companion: bool = False
+) -> str:
+    """Write out the anchors of a file the model just wrote, and record it.
+
+    Runs after the cleaning of a generated file (code fence, currency suffix,
+    escaped apostrophe, joined excerpt) and before the interpretation check, the
+    later staging steps and the review digest. A file that is not written out
+    goes on unchanged, and the later steps treat it as they treat any other file.
+    """
+    expanded = expand_yaml_anchors(content)
+    if companion and not _comma_step_reads_the_same(content, expanded):
+        return content
+    _record_pipeline_repair(
+        "yaml_anchor_expansion",
+        phase="staging",
+        target=target,
+        before=content,
+        after=expanded,
+    )
+    return expanded
+
+
+def _comma_step_reads_the_same(content: str, expanded: str) -> bool:
+    """Whether the thousands-separator step gives both test texts equal data.
+
+    That step works on the text: it makes a number of an unquoted ``1,234.50``
+    but not of the quoted copy that a flow collection needs. Where the two
+    texts would differ, or one of them no longer loads after the step
+    (``[*n1,100]``), the file keeps its anchors.
+    """
+    if content == expanded:
+        return True
+    try:
+        return same_data(
+            yaml.safe_load(_normalize_comma_numeric_literals(content)),
+            yaml.safe_load(_normalize_comma_numeric_literals(expanded)),
+        )
+    except (yaml.YAMLError, ValueError, RecursionError):
+        return False
 
 
 def _rulespec_rule_names(content: str) -> set[str]:
@@ -23646,6 +23735,9 @@ def _stage_companion_test_content(
 ) -> str:
     """Run the staging steps on a companion test file and record each change."""
 
+    # The steps read the text after the comma step, which can make it parse.
+    check_written_out_size(_normalize_comma_numeric_literals(content), test_path.name)
+
     def run(repair: str, step: Callable[[str], str]) -> None:
         nonlocal content
         before = content
@@ -23654,6 +23746,7 @@ def _stage_companion_test_content(
             repair, phase="staging", target=test_path, before=before, after=content
         )
 
+    content = _expand_generated_yaml_anchors(content, target=test_path, companion=True)
     if single_amount_table_slice:
         run(
             "single_amount_test_slice",
@@ -24794,8 +24887,11 @@ def _materialize_tests_only_repair_artifact(
         bundled_test = candidate_files.get(expected_test_path.name)
         if bundled_test is not None:
             test_content = bundled_test
+    check_written_out_size(test_content, expected_test_path.name)
     if test_content is None:
         return False
+    written_test_content = test_content
+    test_content = expand_yaml_anchors(written_test_content)
     model_test_content = test_content
     if not _preserves_companion_test_cases(
         repair_candidate.tests, test_content, required_test_case_contracts
@@ -24816,6 +24912,13 @@ def _materialize_tests_only_repair_artifact(
         _record_generated_file_cleaning(
             llm_response, expected_test_path.name, expected_test_path
         )
+    _record_pipeline_repair(
+        "yaml_anchor_expansion",
+        phase="staging",
+        target=expected_test_path,
+        before=written_test_content,
+        after=model_test_content,
+    )
     _record_pipeline_repair(
         "contract_test_fragment",
         phase="staging",
