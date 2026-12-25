@@ -1335,6 +1335,18 @@ An excerpt has to hold a whole word of the part. A citation counts whole or not 
 all, and it has to name this unit: "8(2)xyz", "8(2)/a", "x/.../8(2)", the range
 "8(2)–(3)", "§ 8(2)" and "§ 9 Absatz 2" of another law cover nothing.
 
+**How the check reads a designation and a quote.** In a numbered New Zealand
+row, `8(1) [Absatz 1, Buchstabe a]` covers only (1)(a). The two paths must
+agree at every shared level. An unfinished designation, `8(2) [Absatz 3]`
+and the spaced range `8(2) – (3)` cover nothing. A qualifier cannot extend
+a citation past a fragment such as `#receipt`.
+
+A quote found only in a publisher's note gives no credit. The same words in
+the law still count. A history note ends at its full stop, even when law
+follows on the same line. The stops in “No. 5” and “2.3” do not end it.
+An unfinished note stops at the next label. Combining marks belong to the
+word, so a quote ending just before a mark can cut a word short.
+
 A marked label without any text below it is still asked for, since the row may have
 lost that text. Only a citation covers it.
 

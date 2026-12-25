@@ -1,0 +1,87 @@
+"""Whole-source checks on invented numbered New Zealand rows (issue #3073)."""
+
+import pytest
+
+from axiom_encode.harness import source_completeness as sc
+from tests.test_nz_marked_subsections import NZ, analyze, asked, marks_of, rule
+
+
+def missing(body, *quotes, suffix=""):
+    rules = [rule(*quotes, source=NZ + suffix)]
+    return asked(analyze(body, rules, marks_of(body)))
+
+
+@pytest.mark.parametrize(
+    "suffix, expected",
+    [
+        ("(1) [Absatz 1, Buchstabe a]", ["1"]),
+        ("/1 Absatz 1, Nummer a", ["1"]),
+        ("(1)(a) [Absatz 1]", ["1"]),
+        ("(1)(a) [Absatz 1, Buchstabe b]", ["1", "1/a"]),
+    ],
+)
+def test_deepest_agreeing_part(suffix, expected):
+    assert missing("1\nPay.\na\nFly.\n2\nStop.", "Stop.", suffix=suffix) == expected
+
+
+@pytest.mark.parametrize(
+    "suffix",
+    [
+        " [Absatz 2",
+        " Absatz 2]",
+        "(2) [Absatz 2",
+        "(2) [Absatz 3]",
+        "(2) Absatz 2, Buchstabe",
+        "(2) – (3)",
+        "(2)–(3)",
+        "(2) - (3)",
+        "#receipt [Absatz 2]",
+        "(2)#receipt [Absatz 2, Buchstabe a]",
+    ],
+)
+def test_no_partial_credit(suffix):
+    assert missing("1\nPay.\n2\nFly.", "Pay.", suffix=suffix) == ["2"]
+
+
+@pytest.mark.parametrize("suffix", ["(2) [as amended]", "(2)#receipt [Absatz 2]"])
+def test_explicit_part_survives_annotation(suffix):
+    assert missing("1\nPay.\n2\nFly.", "Pay.", suffix=suffix) == []
+
+
+def test_german_row_keeps_its_designation():
+    unit = "de/statute/kites/section/8"
+    assert sc._paths_from_source_reference(
+        f"{unit} [Absatz 1, Buchstabe a]", corpus_citation_path=unit
+    ) == {("1", "a")}
+
+
+def test_quote_needs_an_occurrence_in_law():
+    body = "1\nPay.\n2\nFly.\nSection 8(2): amended, on Monday, by the Kites Act."
+    assert missing(body, "Pay.", "Kites Act.") == ["2"]
+    assert (
+        missing(body.replace("Fly.", "See the Kites Act."), "Pay.", "Kites Act.") == []
+    )
+
+
+@pytest.mark.parametrize(
+    "act", ["Kites Act", "Kites Act No. 5 s. 2.3", "N.Z. Kites Act"]
+)
+def test_law_after_repeal(act):
+    body = f"1\nPay.\n2\n[Repealed]\nSection 8(2): repealed, on Monday, by the {act}."
+    assert missing(body, "Pay.") == []
+    live = body + " A pilot must pay."
+    assert missing(live, "Pay.") == ["2"]
+    assert missing(live, "Pay.", "A pilot must pay.") == []
+
+
+def test_unfinished_history_stops_at_label():
+    body = "1\nPay.\nSection 8(1): amended, on Monday, by\n2\n[Repealed]"
+    assert missing(body, "Pay.") == []
+
+
+@pytest.mark.parametrize("mark", ["\u05b0", "\u093e", "\ua670"])
+def test_mark_is_part_of_word(mark):
+    word = f"אב{mark}ג"
+    body = f"1\nPay.\n2\n{word}."
+    assert missing(body, "Pay.", "אב") == ["2"]
+    assert missing(body, "Pay.", word) == []

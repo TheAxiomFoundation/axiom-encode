@@ -12418,8 +12418,9 @@ def _marked_structure(
         pieces.append("\0" * (part.marker_end - part.start))
         position = part.marker_end
     unlabelled = "".join((*pieces, source_text[position:]))
+    without_notes = _without_notes(unlabelled)
     unlabelled_branches = tuple(
-        replace(branch, text=unlabelled[branch.start : branch.end])
+        replace(branch, text=without_notes[branch.start : branch.end])
         for branch in branches
     )
     # Without the marked headings too: what is left can state law.
@@ -12478,9 +12479,14 @@ _CITED_PART = re.compile(
 )
 _QUOTATION_MARKS = "\"'`[]\u2018\u2019\u201c\u201d"
 # Main's messages name a part as "[Absatz 2, Nummer a]".
+_MARKED_RANGE = re.compile(r"\s+[-–—]\s*(?=[(/0-9]|$)")
+_MARKED_QUALIFIER_START = re.compile(
+    r"\s+(?:\[\s*)?(?:Absatz|Nummer|Buchstabe)\b", re.IGNORECASE
+)
 _GERMAN_QUALIFIER = re.compile(
-    r"\s+\[?(?P<part>Absatz\s+\d+[a-z]*(?:,?\s+(?:Nummer|Buchstabe)\s+[0-9a-z]+)*)"
-    r"\]?\s*(?=$|[;.\r\n])",
+    r"\s+(?P<bracket>\[)?(?P<part>Absatz\s+\d+[a-z]*"
+    r"(?:,?\s+(?:Nummer|Buchstabe)\s+[0-9a-z]+)*)"
+    r"(?(bracket)\])\s*(?=$|[;.\r\n])",
     re.IGNORECASE | re.MULTILINE,
 )
 
@@ -12506,19 +12512,27 @@ def _cited_marked_paths(source: str, corpus_citation_path: str) -> set[tuple[str
             cited = _CITED_PART.fullmatch(core, len(unit))
             if not core.startswith(unit) or cited is None:
                 continue
-            if cited["part"]:
-                paths.add(tuple(re.findall(r"[a-z0-9-]+", cited["part"])))
-            elif "#" not in core and (
-                qualifier := _GERMAN_QUALIFIER.match(source, chunk.end())
-            ):
-                paths.add(
-                    tuple(
-                        re.findall(
-                            r"(?:absatz|nummer|buchstabe)\s+([0-9a-z]+)",
-                            qualifier["part"].lower(),
-                        )
+            path = tuple(re.findall(r"[a-z0-9-]+", cited["part"] or ""))
+            if _MARKED_RANGE.match(source, chunk.end()):
+                continue
+            if _MARKED_QUALIFIER_START.match(source, chunk.end()):
+                qualifier = _GERMAN_QUALIFIER.match(source, chunk.end())
+                if qualifier is None:
+                    continue
+                named = tuple(
+                    re.findall(
+                        r"(?:absatz|nummer|buchstabe)\s+([0-9a-z]+)",
+                        qualifier["part"].lower(),
                     )
                 )
+                shared = min(len(path), len(named))
+                if path[:shared] != named[:shared]:
+                    continue
+                if "#" in core and len(named) > len(path):
+                    continue
+                path = max(path, named, key=len)
+            if path:
+                paths.add(path)
     return paths
 
 
@@ -12535,17 +12549,23 @@ def _unwrapped_citation(chunk: str) -> str:
 
 
 # A macron can be a character of its own ("Ma\u0304ori"), and `\w` leaves it out.
-_WORD = re.compile(
-    r"(?:\w|[\u0300-\u036f\u1ab0-\u1aff\u1dc0-\u1dff\u20d0-\u20ff\ufe20-\ufe2f])+"
-)
+@functools.lru_cache(maxsize=1024)
+def _marked_word_character(ch: str) -> bool:
+    return ch.isalnum() or ch == "_" or unicodedata.category(ch) in {"Mn", "Mc", "Me"}
 
 
 def _holds_a_whole_word(text: str, start: int, end: int) -> bool:
-    return any(
-        not (word.start() == start and _WORD.match(text[start - 1 : start]))
-        and not (word.end() == end and _WORD.match(text[end : end + 1]))
-        for word in _WORD.finditer(text, start, end)
-    )
+    at = start
+    while at < end:
+        if not _marked_word_character(text[at]):
+            at += 1
+            continue
+        whole_start = at == 0 or not _marked_word_character(text[at - 1])
+        while at < end and _marked_word_character(text[at]):
+            at += 1
+        if whole_start and (at == len(text) or not _marked_word_character(text[at])):
+            return True
+    return False
 
 
 def _quotes_a_whole_word(quoted: str, text: str) -> bool:
@@ -12560,6 +12580,14 @@ def _quotes_a_whole_word(quoted: str, text: str) -> bool:
 def _bracketed_part_text(branch: SourceStructureBranch, law: str) -> str:
     own = law[branch.start + len(branch.label) - 2 : branch.end].strip()
     return f"{branch.label} {own}"
+
+
+# A number may have a decimal point, and a citation can run through
+# "No. 5", "s. 2" or the initials in "N.Z. Kites Act".
+_HISTORY_STOP = re.compile(
+    r"(?<!\bNo)(?<!\bNos)(?<!\b[A-Za-z])(?<!\bss)(?<!\bcl)(?<!\breg)"
+    r"(?<!\bDr)(?<!\bMr)(?<!\bMrs)(?<!\bLtd)\.(?=\s|$)"
+)
 
 
 def _without_notes(text: str) -> str:
@@ -12582,8 +12610,12 @@ def _without_notes(text: str) -> str:
             or compare
             and (not words or _COMPARE_NOTE_GOES_ON.match(words) is not None)
         )
-        lines.append(re.sub(r"[^\r\n]", " ", line) if history or compare else line)
-        history = history and not words.endswith(".")
+        if history or compare:
+            stop = _HISTORY_STOP.search(line) if history else None
+            end = stop.end() if stop else len(line)
+            line = re.sub(r"[^\r\n]", " ", line[:end]) + line[end:]
+            history = history and stop is None
+        lines.append(line)
     return "".join(lines)
 
 
