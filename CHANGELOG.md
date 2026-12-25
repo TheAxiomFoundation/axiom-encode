@@ -1,3 +1,23 @@
+## 0.2.2534
+
+- Refuse a deferred module that has rules and no list of what it leaves out (#2949)
+- Make the slowest tests share their repeated parsing and analysis (#3001)
+- Publish the pin cascade of a reviewed replacement (switches off) (#2964)
+- Raise the contributor runtime floor to 0.2.2531 (start basis) (#3009)
+- Add a central hold list that every contributor machine obeys (#2993)
+- Accept a Codex answer whose connection dropped and came back (#2999)
+
+## 0.2.2533
+
+- Refuse a rule that makes a source exception a requirement (#3003)
+- Refuse an unknown referee effort before an EncodeBench verifier run starts (#2997)
+- Design EncodeBench reference v2 (#2995)
+- Check the contributor runtime floor after each version bump (#2992)
+- Record a revision-date start as revision, and refuse it beside a printed effective date (#2984)
+- EncodeBench: one shared record step for A/B kits, ledger keyed on commit and run (#2990)
+- Read contributor candidate branches into review-intake unit records (#2991)
+- Install uv in at most three tries in every workflow job (#2989)
+
 ## 0.2.2532
 
 - Report module issues beside manifest issues in guard-generated --all (#2922)

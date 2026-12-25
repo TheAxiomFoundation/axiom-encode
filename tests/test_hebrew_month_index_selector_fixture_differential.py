@@ -26,10 +26,14 @@ unchanged, and every changed verdict removes issues rather than adding any.
 
 from __future__ import annotations
 
+import copy
+import functools
 import json
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
+import yaml
 
 from axiom_encode.harness import validator_pipeline as vp
 from tests.test_hebrew_month_and_index_selector_grounding import (
@@ -130,8 +134,32 @@ def _control_verdicts() -> dict[str, dict[str, object]]:
     }
 
 
+@contextmanager
+def _each_yaml_text_parsed_once():
+    """Parse each YAML text once and give every caller its own copy.
+
+    The validators parse a module many times over, on both sides alike; no
+    recognizer runs while YAML is parsed.
+    """
+    parse = functools.cache(yaml.safe_load)
+
+    def safe_load(stream):
+        if not isinstance(stream, str):
+            return yaml.load(stream, Loader=yaml.SafeLoader)
+        return copy.deepcopy(parse(stream))
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(yaml, "safe_load", safe_load)
+        yield
+
+
 def _on_and_off(compute):
     """``compute()`` with both recognizers off, then on, each on a cold cache."""
+    with _each_yaml_text_parsed_once():
+        return _off_then_on(compute)
+
+
+def _off_then_on(compute):
     vp._tokenize_numeric_occurrences_from_text.cache_clear()
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(vp, "_iter_hebrew_gregorian_month_matches", lambda *_a, **_k: [])
