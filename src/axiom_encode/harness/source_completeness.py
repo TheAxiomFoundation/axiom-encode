@@ -39381,8 +39381,8 @@ def _used_evidence_feedback(
     for name, (_, leaves) in sorted(without.items()):
         if leaves:
             detail += (
-                f" {excerpts(leaves)} in `{name}` is reached and fits no clause: check it "
-                "against the text."
+                f" Cases reach {excerpts(leaves)} in `{name}`, but that fits no clause: "
+                "check it against the text."
             )
     if once:
         return detail + (

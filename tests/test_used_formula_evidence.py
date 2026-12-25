@@ -177,7 +177,7 @@ def test_a_branch_that_no_case_reaches_comes_first():
     (finding,) = _missing(
         GRANTS, {"grant": GRANT.format("+")}, *homes, _home("lodger", 2000, 2300)
     )
-    assert "`board + deductible` in `grant` is reached and fits no clause" in finding
+    assert "Cases reach `board + deductible` in `grant`, but that fits no" in finding
     assert "Compare this clause with the rule first." in finding
     homes.append(_home("lodger", 2000, 1700))
     assert not _missing(GRANTS, {"grant": GRANT.format("-")}, *homes)
