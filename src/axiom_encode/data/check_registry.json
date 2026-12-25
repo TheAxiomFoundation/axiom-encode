@@ -591,6 +591,18 @@
       "why": "A refused or failed Git read leaves the carry undecided; running the guard as if the carry were off would hide that refusal."
     },
     {
+      "category": "guard:attestation-carry",
+      "cause": "source_corpus",
+      "fix": "Move the corpus pin in a change of its own, so that the two pins can be compared. When a text differs, pin a release that holds it unchanged.",
+      "gate": "ci",
+      "id": "guard:attestation-carry/pins-differ",
+      "requires": "When the corpus pin moves under the carry switch, a manifest that names neither pin carries to the new pin, or everything it rests on reads the same at both pins: its unit, the instruments that amend the unit, and every text that its files and their imports cite.",
+      "severity": "important",
+      "site": "axiom_encode/corpus_attestation_carry.py:guard_pin_move_issues",
+      "title": "What a signed manifest rests on differs between two corpus pins",
+      "why": "A signed module speaks for the texts it was encoded from. A text that differs at the new pin, or that cannot be compared, leaves the module without that evidence."
+    },
+    {
       "category": "guard:migration",
       "cause": "encoder_output",
       "fix": "Do not edit the receipt, the manifest or a migrated file by hand. Discard the change, and run migrate-retired-source-metadata again on the current base commit with a plan of the same modules.",
