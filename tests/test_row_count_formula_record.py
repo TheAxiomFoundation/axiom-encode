@@ -1003,8 +1003,12 @@ def test_a_new_zealand_clause_with_publisher_marks_passes(ci):
         return yaml.safe_load(text)
 
     def run(payload, test_cases, named=True):
+        payload = translate(payload)
+        # The marks make (2) and its paragraph (a) parts, so the file cites both.
+        the(payload, "counted_days")["source"] = f"{citation}(2)"
+        the(payload, "yearly_share")["source"] = f"{citation}(2)(a)"
         return ci(
-            translate(payload),
+            payload,
             translate(test_cases),
             body,
             citation=citation,
