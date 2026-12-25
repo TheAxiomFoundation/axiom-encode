@@ -1474,22 +1474,34 @@ or a tax unit read the excerpt as it stands.
 New Zealand rows print a subsection's number alone on its line. The text alone
 doesn't prove that such a number is a label, but the publisher's marks do. With
 them, `complete-source-unit:structure/branch-unencoded` asks for each part as for
-one in brackets: `(2)`, `(3)(a)`, `(3)(a)(i)`. `marked_outline` in
+one in brackets: `(2)`, `(3)(a)`, `(3)(a)(i)`, `(3)(a)(i)(A)`. `marked_outline` in
 `harness/publisher_spans.py` reads the parts. Only this check uses them.
 
 **What counts as an outline.** A marked number, with capitals after it for an
 inserted one, is a subsection. Marked small letters below it are its paragraphs,
-and marked small roman numerals below a paragraph are its subparagraphs. Text
-above the first label is no part. The first number is 1. An inserted label adds a
-letter to the one before it, A or B first (2, 2A, 2AA, 2B or 2, 2B, 2BA, 2C).
+marked small roman numerals below a paragraph are its subparagraphs, and marked
+capitals below a numeral are a fourth level. Text above the first label is no part. A
+list starts with 1, a, i or A. An inserted label adds a letter to the one before it, A
+or B first (2, 2A, 2AA, 2B or 2, 2B, 2BA, 2C). Three more habits are read:
+
+- **Gaps.** A repeal takes a part out of the text, so labels run 1, 3, 3A, 4 or a, c. A
+  number, letter or numeral may skip others if no other line of the row holds one of
+  them ("2", "(2)" or "2 Fly.").
+- **1AA before 1A.** A label that is inserted ahead of the first one gets two letters:
+  1, 1AA, 1AB, 1A and aa, ab, a.
+- **i after h.** Before j or the next subsection it is paragraph (i). Before ii it is
+  subparagraph (i) of (h).
 
 The whole row gives no parts if one label
 
-- is repeated, leaves a gap or goes back (so 1AA before 1 gives none either),
+- is repeated or goes back (so 1AA before 1 gives none either),
+- skips a label that another line holds, or skips any label at the start of a list, among
+  capitals, or below a line such as "After section 8(2), insert:", where it can belong to
+  the quoted law,
 - shares its line with other text while another label stands alone,
 - lies outside the row's text,
-- fits two levels, such as i after paragraph h,
-- is anything else, such as a capital letter, or
+- fits two levels, such as i between h and k, or v after h, i, ii, iii,
+- is anything else, such as a capital letter below a paragraph, or
 - has an inserted label below it that stands alone on its line without a mark: any
   one of its number below a subsection (2A or 2D below 2), the next one below a
   paragraph or subparagraph.

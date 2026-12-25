@@ -590,26 +590,16 @@ def test_an_outline_needs_two_numbers():
         ("1 2 2 3", "2", "repeated or out of order"),
         ("1 a a 2", "a", "repeated or out of order"),
         ("1 a i i 2", "i", "repeated or out of order"),
-        ("1 2 4", "4", "repeated or out of order"),
         ("2 3", "2", "repeated or out of order"),
-        ("1 a c 2", "c", "repeated or out of order"),
-        ("1 a i iii 2", "iii", "repeated or out of order"),
         ("1 b 2", "b", "repeated or out of order"),
-        ("1 3 2", "3", "repeated or out of order"),
-        ("1 2 2C 3", "2C", "repeated or out of order"),
-        ("1 2 2BA 3", "2BA", "repeated or out of order"),
-        ("1 2 3B 4", "3B", "repeated or out of order"),
-        ("1 2B 2 3", "2B", "repeated or out of order"),
+        ("1 3 2", "2", "repeated or out of order"),
+        ("1 2B 2 3", "2", "repeated or out of order"),
         ("1 2 2B 2A 3", "2A", "repeated or out of order"),
         ("1 2 2A 2A 3", "2A", "repeated or out of order"),
         ("1AA 1 2", "1AA", "repeated or out of order"),
-        ("1 a ac b 2", "ac", "repeated or out of order"),
-        ("1 a i iic 2", "iic", "repeated or out of order"),
-        ("1 a i ii xia 2", "xia", "repeated or out of order"),
-        ("1 2 2A 2AB 2BC 3", "2BC", "repeated or out of order"),
         ("a 1 2", "a", "repeated or out of order"),
         ("1 i ii 2", "i", "repeated or out of order"),
-        ("1 a b c d e f g h i 2", "i", "can be read at two levels"),
+        ("1 2 a b c d e f g h i", "i", "can be read at two levels"),
         ("1 a A B 2", "A", "is no number, small letter or small roman numeral"),
         ("1 02 2", "02", "is no number, small letter or small roman numeral"),
     ],
@@ -683,7 +673,7 @@ def test_an_unmarked_plain_label_does_not_refuse_the_row():
 
 
 def test_the_advisory_finding_does_not_block():
-    body = "1\nPay.\n2\nStop.\n4\nGo.\n"
+    body = "1\nPay.\n2\nStop.\n2\nGo.\n"
     analysis = analyze(body, [rule("Pay.")], marks_of(body))
     blocking, advisory = checks.partition_by_enforcement(analysis.issues)
     assert [issue.check for issue in advisory] == [UNREAD]
