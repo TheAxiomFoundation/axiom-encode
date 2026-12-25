@@ -216,6 +216,11 @@ from axiom_encode.harness.numeric_recall_closed_forms import (
     english_article_spans,
     paragraph_run_labels,
 )
+from axiom_encode.harness.numeric_recall_document_runs import (
+    DOCUMENT_RUN_RULES,
+    RULE_DOCUMENT_RUN,
+    document_run_labels,
+)
 from axiom_encode.harness.numeric_recall_reference_numbers import (
     REFERENCE_NUMBER_RULES,
     reference_number_spans,
@@ -288,6 +293,7 @@ STRUCTURAL_LABEL_RULES: Mapping[str, str] = {
     RULE_CAPTION_LABEL: "the number of a caption paragraph above a pipe table",
     RULE_FORM_SPLIT_TOKEN: "the number of a form code split after its dash",
     **CLOSED_FORM_RULES,
+    **DOCUMENT_RUN_RULES,
     **REFERENCE_NUMBER_RULES,
 }
 
@@ -1915,8 +1921,10 @@ class _RunToken:
     numbered: bool
 
 
-def _run_tokens(text: str) -> list[_RunToken]:
-    """Every `N.` token of the unit, in a list position or not."""
+def _run_tokens(
+    text: str, form: re.Pattern[str] = _LIST_FORMS["dot"]
+) -> list[_RunToken]:
+    """Every `N.` token of the text, in a list position or not."""
 
     from axiom_encode.harness.source_completeness import (
         _MORE_VALUE_AFTER,
@@ -1924,7 +1932,7 @@ def _run_tokens(text: str) -> list[_RunToken]:
     )
 
     tokens = []
-    for match in _LIST_FORMS["dot"].finditer(text):
+    for match in form.finditer(text):
         line = text[text.rfind("\n", 0, match.start()) + 1 : match.start()]
         position = _inline_position(line)
         # The text before the label, also on the lines before.
@@ -2195,6 +2203,12 @@ def structural_label_discharges(
         if digits not in covered:
             covered.add(digits)
             ordinals.append(StructuralLabelDischarge(RULE_PARAGRAPH_RUN, digits, label))
+    for digits, label in document_run_labels(
+        source_text, corpus_citation_path=corpus_citation_path
+    ):
+        if digits not in covered:
+            covered.add(digits)
+            ordinals.append(StructuralLabelDischarge(RULE_DOCUMENT_RUN, digits, label))
     found = [
         *ordinals,
         *(

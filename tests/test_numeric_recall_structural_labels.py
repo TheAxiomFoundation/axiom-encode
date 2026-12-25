@@ -189,6 +189,7 @@ def test_every_rule_is_registered():
         labels.RULE_FORM_SPLIT_TOKEN,
         *closed_forms.CLOSED_FORM_RULES,
         *reference_numbers.REFERENCE_NUMBER_RULES,
+        "list-ordinal/document-run",
     }
     assert set(closed_forms.CLOSED_FORM_RULES) == {
         "unit-reading/english-article-an",
