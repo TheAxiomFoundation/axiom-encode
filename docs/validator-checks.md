@@ -1388,25 +1388,13 @@ levy for every company with more than 100 kites"). Any other heading with a
 condition word ("When not fringe benefit"), and a heading above a later
 subsection, still count as conditions.
 
-## Section labels such as 80KW in New Zealand law
-
-The reader of German sentence numbers ("1Die Regel gilt. 2Die Ausnahme ...") took the 80
-of "section 80KW" for sentence 80, since a capital letter follows. New Zealand numbers
-inserted sections this way. There, a number directly before two or more capitals that end
-the word is a label now
-([`nz_cited_labels.py`](../src/axiom_encode/harness/nz_cited_labels.py)).
-
-`complete-source-unit:structure/branch-unencoded` still asks for the text from the label
-on, up to the next such label, because it can hold a subsection that nothing else asks
-for. The finding calls it "text from `80KW` on" (only `subject.branch`, for programs, keeps
-`satz-80`). A quote from inside that text meets the
-demand, as before. A quote that runs over the label meets it too, if it holds a whole word
-of what follows the sentence with the label. If nothing follows, it must hold the label.
-So "This section is overridden by section 80KW of the Tax Administration Act 1994." can be
-quoted as it stands. A quote that the law prints twice has no place and doesn't count
-here. The other checks still cut a clause at the label, as before.
-
-Other countries are read as before.
+**A pair beside an imported value.** A rule such as `imported and not exception` has
+no value that the check can compute. For `complete-source-unit:tests/exception-pair-missing`
+its pair counts (`harness/pair_imported_value.py`) when the other module provably
+doesn't read the input that differs, so the import is the same in both cases, and only
+one yes or no for the import gives both asserted results. This covers formulas of
+`and`, `or` and `not` with a `Judgment` result. An import that may differ, or that
+either value would fit, stays refused.
 
 ## The heading of a tax form
 
@@ -1507,6 +1495,26 @@ with the refused shape compiles to the same artifact as the module without it.
   module on its base branch that holds such a key is not edited by hand: it
   gets a pending validation fingerprint until its re-encode, or a generated
   migration.
+
+## Section labels such as 80KW in New Zealand law
+
+The reader of German sentence numbers ("1Die Regel gilt. 2Die Ausnahme ...") took the 80
+of "section 80KW" for sentence 80, since a capital letter follows. New Zealand numbers
+inserted sections this way. There, a number directly before two or more capitals that end
+the word is a label now
+([`nz_cited_labels.py`](../src/axiom_encode/harness/nz_cited_labels.py)).
+
+`complete-source-unit:structure/branch-unencoded` still asks for the text from the label
+on, up to the next such label, because it can hold a subsection that nothing else asks
+for. The finding calls it "text from `80KW` on" (only `subject.branch`, for programs, keeps
+`satz-80`). A quote from inside that text meets the
+demand, as before. A quote that runs over the label meets it too, if it holds a whole word
+of what follows the sentence with the label. If nothing follows, it must hold the label.
+So "This section is overridden by section 80KW of the Tax Administration Act 1994." can be
+quoted as it stands. A quote that the law prints twice has no place and doesn't count
+here. The other checks still cut a clause at the label, as before.
+
+Other countries are read as before.
 
 ## Publish the registry
 

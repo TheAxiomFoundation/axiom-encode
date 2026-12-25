@@ -2404,6 +2404,18 @@ def test_labels_cover_the_path_mangled_into_file_names():
     )
 
 
+def test_the_line_for_people_is_the_error_and_not_an_engine_warning():
+    tree, work = Path("/x/b/rulespec-us"), Path("/w/unit-1")
+    error = "failed to load `/x/b/rulespec-us/us/a.yaml`"
+    text = f"warning[unknown_key]: `/x/b/rulespec-us/us/a.yaml`\n{error}\nmore"
+    failure = universe._failure("compile: ", text, tree, work)
+    assert failure.error == "compile: failed to load `<tree>/us/a.yaml`"
+    # The comparison still covers the whole diagnostic.
+    without = universe._failure("compile: ", f"{error}\nmore", tree, work)
+    assert without.error == failure.error
+    assert without.error_sha256 != failure.error_sha256
+
+
 # --- Review round 3 of #2424 ------------------------------------------------------
 #
 # General lesson: decide on the decoded structure, never on raw text; a setup
