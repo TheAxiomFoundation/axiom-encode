@@ -467,15 +467,23 @@ def _kind(start: str, ev: StartDateEvidence, text: str = SILENT, **kwargs):
 UNLABELLED = "Applications of October 1, 2024 get the allowance."
 _LABELLED = """
 effective | Effective October 1, 2024, the limit is $50.
-effective | EFFECTIVE DATE: 10/01/2024 PAGE 3
-effective | Issue Date: 9/1/2024 Effective Date: 10/1/2024
+stamp | EFFECTIVE DATE: 10/01/2024 PAGE 3
+stamp | Issue Date: 9/1/2024 Effective Date: 10/1/2024
+stamp | The rule ends here.~~Effective Date: October 1, 2024
+stamp | Source # 17 Effective Date: 10/01/2024
+stamp | Effective Date October 1, 2024 1 of 4
+stamp | Eff. Date: 10/1/2024
 effective | The limit (effective October 2024) is $50.
 effective | (a) Effective on and after October 1, 2024, the limit is $50.
 effective | Section 5, eff. 10-1-24.
 effective | Page 5 Effective~10/1/2024
-effective | ISSUE DATE 10/2024. Effective Date: 10/2024
+both | ISSUE DATE 10/2024. Effective Date: 10/2024
 effective | The form was revised. Effective October 1, 2024, the limit is $50.
-effective | Effective Dates: 10/1/2024 - 9/30/2025
+stamp | Effective Dates: 10/1/2024 - 9/30/2025
+effective | Effective Date: 9/1/2024 The limit is $5. Effective October 1, 2024, it is $6.
+effective | Note: Effective October 1, 2024, groups that receive aid get the allowance.
+effective | E. The resource limits are as follows: Effective October 1, 2024, the limit is $5.
+effective | This memo supersedes Memo 7. Effective October 1, 2024, the limit is $50.
 effective | Section 4 was repealed in 2019.~~Effective October 1, 2024, the limit is $5.
 effective | Repealed, 10 SDR 82, effective 1/1/1984; 11 SDR 5, effective 10/1/2024
 version | COMBINED MANUAL ISSUE DATE 10/2024 The household receives it.
@@ -500,6 +508,10 @@ unclear | Issue Date~Effective Date~10/1/2024~11/1/2024
 unclear | Published: Effective: 10/1/2024 11/1/2024
 unclear | Supersedes: Effective Date: 10/1/2024
 unclear | Published:~~Effective 10/1/2024
+unclear | Footnote: Effective 10/1/2024
+unclear | Published as noted: Effective 10/1/2024
+unclear | Supersedes Chapter 7 of the SNAP Manual, Effective 10/1/2024
+unclear | Superseded by Chapter 8 of the Manual (effective 10/1/2024)
 unclear | [Removed (2024)] Effective October 1, 2024
 unclear | Repealed. 2024, No. 186 (Adj. Sess.), s. 8(b), eff. October 1, 2024.
 unclear | Revision 24-4; Effective Oct. 1, 2024 The household gets a notice.
@@ -515,6 +527,12 @@ unclear | Last updated: 9/1/2024. Effective 10/1/2024
 unclear | Prior version (effective 10/1/2024, superseded 1/1/2025)
 unclear | Effective Dates: 10/01/2024 - Present
 unclear | Effective October 1, 2024 to present
+unclear | Effective 10/01/2024 through Present
+unclear | Effective 10/01/2024 \u2013 Present
+unclear | Effective 10/01/2024 \u2014 Present
+unclear | Effective 10/01/2024 -~Present
+unclear | Revision of manual 24-4; Effective 10/1/2024
+effective | Revision of the manual 24-4; Effective 10/1/2024
 """
 _OTHER_LABELS = (
     "date dates effective eff eff. issue issued revised revision rev rev. version"
@@ -531,7 +549,17 @@ _STAMPS = "revision revised rev rev. version release updated transmittal".split(
 def test_the_label_in_front_of_a_printed_date_gives_its_kind(line):
     kind, _, text = line.partition(" | ")
     text = text.replace("~", "\n").replace("!", "|")
-    assert _kind("2024-10-01", evidence(), text) == ("printed", kind)
+    # A bare "Effective Date" on a manual page can be the stamp of the page.
+    manual = {"stamp": "unclear", "both": "version"}.get(kind, kind)
+    other = {"stamp": "effective", "both": "effective"}.get(kind, kind)
+    for paths, expected in (
+        ((MANUAL,), manual),
+        ((POLICY, MANUAL), manual),
+        ((POLICY,), other),
+        ((REGULATION,), other),
+    ):
+        ev = evidence(unit_citation_paths=paths)
+        assert _kind("2024-10-01", ev, text) == ("printed", expected)
 
 
 @pytest.mark.parametrize(
@@ -602,6 +630,67 @@ def test_the_metadata_field_gives_the_kind(field, kind):
         assert _kind("2024-10-01", ev, UNLABELLED) == ("printed", expected)
 
 
+def test_a_rulemaking_row_is_an_instrument_and_a_mixed_unit_is_not():
+    stated = metadata_start_dates({"effective_date": "2024-10-01"})
+    rulemaking = POLICY.replace("/policy/", "/rulemaking/")
+    for paths, kind in (
+        ((rulemaking,), "effective"),
+        ((POLICY, rulemaking), "effective"),
+        ((POLICY, REGULATION), "unclear"),
+    ):
+        ev = evidence(stated_metadata=stated, unit_citation_paths=paths)
+        assert _kind("2024-10-01", ev) == ("metadata", kind)
+
+
+@pytest.mark.parametrize("field", ["effective_date", "effective_start"])
+@pytest.mark.parametrize(
+    ("subtype", "kind"),
+    [
+        ("state_plan", "unclear"),
+        ("qc_technical_documentation", "unclear"),
+        ("state_plan_amendment", "effective"),
+        ("memorandum", "effective"),
+        (["state_plan"], "effective"),
+        (None, "effective"),
+    ],
+)
+def test_the_first_day_of_a_plan_year_or_a_data_year_is_unclear(field, subtype, kind):
+    row = {field: "2024-10-01", "document_subtype": subtype}
+    ev = evidence(
+        stated_metadata=metadata_start_dates(row), unit_citation_paths=(POLICY,)
+    )
+    assert _kind("2024-10-01", ev) == ("metadata", kind)
+    # The words of the plan itself still show the start of a rule.
+    text = "Effective October 1, 2024, the limit is $50."
+    assert _kind("2024-10-01", ev, text) == ("printed", "effective")
+
+
+def test_a_component_row_of_a_yearly_edition_makes_the_unit_one():
+    def record(subtype):
+        return SimpleNamespace(
+            metadata={"effective_date": "2024-10-01", "document_subtype": subtype},
+            source_url=None,
+            heading=None,
+            row=SimpleNamespace(
+                citation_path=POLICY,
+                source_as_of=SNAPSHOT.isoformat(),
+                expression_date=SNAPSHOT.isoformat(),
+            ),
+        )
+
+    for subtypes, kind in (
+        (("memorandum", "memorandum"), "effective"),
+        (("state_plan", "memorandum"), "unclear"),
+        (("memorandum", "state_plan"), "unclear"),
+    ):
+        unit, component = map(record, subtypes)
+        stated = sde._merged_metadata_start_dates(
+            unit, [component], source_as_of=SNAPSHOT
+        )
+        ev = evidence(stated_metadata=stated, unit_citation_paths=(POLICY,))
+        assert _kind("2024-10-01", ev) == ("metadata", kind)
+
+
 def test_a_label_in_the_text_decides_beside_a_version_field():
     ev = evidence(
         stated_metadata=metadata_start_dates({"effective_date_printed": "2024-10-01"})
@@ -624,6 +713,14 @@ def test_an_excerpt_shows_the_label_only_with_the_text_in_front():
     # Punctuation or a number in front does not show what was cut off.
     for text in (cut, f", {cut}", f"({cut}", f"-{cut}", f"2/1/2026 {cut}"):
         assert _kind("2026-03-01", evidence(), excerpt=text) == ("printed", "unclear")
+
+
+def test_a_page_stamp_in_a_proof_text_is_unclear_on_a_manual_row():
+    stamp = "The rule ends here. Effective Date: March 1, 2026"
+    for path, kind in ((MANUAL, "unclear"), (POLICY, "effective")):
+        ev = evidence(unit_citation_paths=(path,))
+        found = _kind("2026-03-01", ev, excerpt=stamp, cite=path)
+        assert found == ("printed", kind)
 
 
 def test_the_writer_never_leaves_out_the_kind():

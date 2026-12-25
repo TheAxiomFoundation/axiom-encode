@@ -192,6 +192,10 @@ REVISION_DATE_FIELD = "manual_revision_date"
 # (``regulation_effective_date``), a manual's edition or its latest change.
 INSTRUMENT_DATE_FIELDS = ("effective_date", "effective_start")
 INSTRUMENT_DOCUMENT_CLASSES = frozenset({"policy", "guidance", "rulemaking"})
+# A row of these kinds of document (its ``document_subtype``) is part of a yearly
+# edition. There the two fields hold the first day of the plan year or of the
+# data year, not the date of a rule.
+YEARLY_EDITION_SUBTYPES = ("state_plan", "qc_technical_documentation")
 # Metadata keys (at any depth) whose date records how the corpus captured the
 # text, not what the text says: they never bar the snapshot. Any other date
 # bars it unless it equals ``source_as_of`` (it then restates the snapshot,
@@ -257,11 +261,13 @@ class MetadataStartDates:
     ``dates`` are the readable stated dates as ``(field, date)``.
     ``unreadable_fields`` name fields that state something date-like that is
     not one readable date (a timestamp, a note that prints a date): they bar
-    the snapshot and support nothing.
+    the snapshot and support nothing. ``yearly_edition`` says that a row is part
+    of one (:data:`YEARLY_EDITION_SUBTYPES`); only the kind of a date reads it.
     """
 
     dates: tuple[tuple[str, date], ...] = ()
     unreadable_fields: tuple[str, ...] = ()
+    yearly_edition: bool = False
 
     @property
     def states_a_date(self) -> bool:
@@ -445,7 +451,11 @@ def metadata_start_dates(
             continue
         if _states_another_date(value, source_as_of):
             unreadable.append(name)
-    return MetadataStartDates(tuple(dates), tuple(unreadable))
+    return MetadataStartDates(
+        tuple(dates),
+        tuple(unreadable),
+        metadata.get("document_subtype") in YEARLY_EDITION_SUBTYPES,
+    )
 
 
 @dataclass(frozen=True)
@@ -1370,7 +1380,7 @@ def _printed_date_starts(text: str, value: date) -> Iterator[int]:
 _DATE_KIND_LABEL = re.compile(
     r"(?:^|\n|\d|(?<!\w)[-\u2010-\u2014]|[.,:;()\[\]\u2022\"\u201c]"
     r"|\bmanual(?= issue)) ?"
-    r"(?P<label>(?P<effective>(?:effective|eff\.)(?: dates?)? ?[:,]?"
+    r"(?P<label>(?P<effective>(?:effective|eff\.)(?P<stamp> dates?)? ?[:,]?"
     r"(?: (?:is|on|on (?:and|or) after|as of|in|for|from|with|beginning|starting))?"
     r"(?: the month of)?)"
     r"|(?:(?:last )?(?:issue|revision) date|last (?:revised|updated)) ?:?"
@@ -1379,8 +1389,9 @@ _DATE_KIND_LABEL = re.compile(
 )
 # What takes the label from the date: another label without a date ("Issue Date:
 # Effective Date: 8/1/2020 9/1/2020": which date is which?), also any other word
-# with a colon ("Published: Effective: ..."), a negation ("not (yet) effective")
-# or an end ("repealed, effective", "Repealed. Effective"; for a repeal also with
+# with a colon ("Published: Effective: ..."; not "Note:" or "as follows:", which
+# open a rule), a negation ("not (yet) effective"), an older document in the same
+# sentence ("Supersedes Chapter 7 of the Manual, Effective 7/13/2017") or an end ("repealed, effective", "Repealed. Effective"; for a repeal also with
 # its law in between: "Repealed. 1991, No. 186, s. 8(b), eff. May 7, 1992"). The
 # lists name words, so a word that they do not name lets the label through.
 _LABEL_NOT_OF_DATE = re.compile(
@@ -1390,7 +1401,8 @@ _LABEL_NOT_OF_DATE = re.compile(
     r"|discontinued|deleted|obsolete|withdrawn|suspended|removed)\W*"
     r"(?:\(\w+\)\W*)?"
     r"|\b(?:repealed|rescinded|revoked)\b[^;\n]*"
-    r"|[^\d\s] ?:\s*)\Z",
+    r"|\bsupersed(?:es|ed|ing)\b[^;\n]*(?<!\.)(?<!\. )"
+    r"|[^\d\s](?<!\bnote)(?<!\bas follows) ?:\s*)\Z",
     re.IGNORECASE,
 )
 # A revision stamp in front of an effective-date label: the word, at most two
@@ -1410,12 +1422,15 @@ _DATE_TO_PRESENT = re.compile(
 )
 
 
-def _printed_date_kinds(text: str, value: date, *, excerpt: bool = False) -> set[str]:
+def _printed_date_kinds(
+    text: str, value: date, *, manual: bool, excerpt: bool = False
+) -> set[str]:
     """The kinds that the labels in ``text`` give the printed date ``value``.
 
     Where the text in front is cut off, at the start of an ``excerpt`` or of the
     window, the label needs a whole word in front of it: the cut may have removed
-    "no longer" or "repealed".
+    "no longer" or "repealed". On a ``manual`` row a label with the word "Date"
+    gives no kind: it is mostly the stamp of the current page version.
     """
 
     kinds: set[str] = set()
@@ -1438,6 +1453,8 @@ def _printed_date_kinds(text: str, value: date, *, excerpt: bool = False) -> set
             continue
         if not found["effective"]:
             kinds.add(START_KIND_VERSION)
+        elif manual and found["stamp"]:
+            continue
         elif not (_REVISION_STAMP.search(lead) or _DATE_TO_PRESENT.match(text, start)):
             kinds.add(START_KIND_EFFECTIVE)
     return kinds
@@ -2882,6 +2899,7 @@ def _merged_metadata_start_dates(
 
     dates: list[tuple[str, date]] = []
     unreadable: list[str] = []
+    yearly_edition = False
 
     def add_unreadable(name: str) -> None:
         if name not in unreadable:
@@ -2895,6 +2913,7 @@ def _merged_metadata_start_dates(
             citation_path=record.row.citation_path,
             row_heading=record.heading,
         )
+        yearly_edition = yearly_edition or read.yearly_edition
         dates.extend(item for item in read.dates if item not in dates)
         for name in read.unreadable_fields:
             add_unreadable(name)
@@ -2910,7 +2929,7 @@ def _merged_metadata_start_dates(
             item = (COMPONENT_EXPRESSION_DATE_FIELD, expression)
             if item not in dates:
                 dates.append(item)
-    return MetadataStartDates(tuple(dates), tuple(unreadable))
+    return MetadataStartDates(tuple(dates), tuple(unreadable), yearly_edition)
 
 
 def corpus_unit_metadata(
@@ -3063,7 +3082,8 @@ def start_kind(
     ``effective`` and ``version`` need a positive form: a label directly in
     front of the printed date, the witnessed heading, a field of
     :data:`CURRENCY_DATE_FIELDS`, or a field of :data:`INSTRUMENT_DATE_FIELDS`
-    on a unit that is one instrument (:data:`INSTRUMENT_DOCUMENT_CLASSES`).
+    on a unit that is one instrument (:data:`INSTRUMENT_DOCUMENT_CLASSES`) and no
+    yearly edition (:data:`YEARLY_EDITION_SUBTYPES`).
     Every other printed or metadata date is ``unclear``: a metadata field with
     the effective date of a page version or a whole book, and an
     ``expression_date`` that nothing else explains (the corpus writes effective,
@@ -3074,14 +3094,17 @@ def start_kind(
         return None
     if len(START_KINDS_OF_BASIS[basis]) == 1:
         return START_KINDS_OF_BASIS[basis][0]
-    kinds = _printed_date_kinds(source_text, start)
+    classes = {citation_document_class(path) for path in evidence.unit_citation_paths}
+    manual = MANUAL_DOCUMENT_CLASS in classes
+    kinds = _printed_date_kinds(source_text, start, manual=manual)
     for text in proof_texts:
-        kinds |= _printed_date_kinds(text, start, excerpt=True)
+        kinds |= _printed_date_kinds(text, start, manual=manual, excerpt=True)
     if heading_effective_date(evidence.publisher_heading) == start:
         kinds.add(START_KIND_EFFECTIVE)
-    classes = {citation_document_class(path) for path in evidence.unit_citation_paths}
+    stated = evidence.stated_metadata or MetadataStartDates()
     instrument = bool(classes) and classes <= INSTRUMENT_DOCUMENT_CLASSES
-    for name, value in (evidence.stated_metadata or MetadataStartDates()).dates:
+    instrument = instrument and not stated.yearly_edition
+    for name, value in stated.dates:
         if value == start and name in CURRENCY_DATE_FIELDS:
             kinds.add(START_KIND_VERSION)
         elif value == start and name in INSTRUMENT_DATE_FIELDS and instrument:

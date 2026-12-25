@@ -634,7 +634,12 @@ The basis says where the date stands. The `kind` says what the date is
   stands directly in front of the printed date, or the witnessed heading states
   it, or the metadata field `effective_date` or `effective_start` does on a row
   that is one instrument: a `policy`, `guidance` or `rulemaking` row, such as a
-  memorandum, a notice or a plan amendment.
+  memorandum, a notice or a plan amendment. On a manual row the label
+  `Effective Date` doesn't count, because it is mostly the stamp of the current
+  page version (Montana, Connecticut, Georgia, Louisiana). `Effective October 1,
+  2025` counts there too. A row with the `document_subtype` `state_plan` or
+  `qc_technical_documentation` isn't an instrument: there the field holds the
+  first day of the plan year or of the data year.
 - `version`: the date of this version of the text, which does not show when the
   rule began. `Issue Date`, `Revision Date`, `Last revised` or `Last updated`
   stands directly in front of it, a field in `CURRENCY_DATE_FIELDS` states it
@@ -660,7 +665,11 @@ A label counts only when it opens its clause. It does not count:
 
 - in a sentence: `the change is effective July 1, 2024` can be an example;
 - behind another label without a date (`Issue Date: Effective Date: 8/1/2020
-  9/1/2020`), or behind any other word with a colon (`Published: Effective:`);
+  9/1/2020`), or behind any other word with a colon (`Published: Effective:`),
+  except `Note:` and `as follows:`, which open a rule;
+- behind `supersedes` or `superseded` in the same sentence, because the date can be
+  that of the older document (`Supersedes Chapter 7 of the SNAP Manual, Effective
+  7/13/2017`);
 - behind a negation (`not (yet) effective`) or an end, also over a full stop
   (`repealed, effective`, `Repealed. Effective`), and behind a repeal also with
   its law in between (`Repealed. 1991, No. 186, s. 8(b), eff. May 7, 1992`);
@@ -672,10 +681,11 @@ A label counts only when it opens its clause. It does not count:
   current version: `Effective Dates: 08/08/2023 - Present` (the header of a POMS
   section);
 - where the text in front is cut off, at the start of an outside proof text or of
-  the 64 characters that are read, unless a whole word stands in front of the
-  label: the cut may have removed `no longer`.
+  the 64 characters that are read, unless a word stands in front of the label: the
+  cut may have removed `no longer`.
 
-A date with both labels is `effective`. The label does not show that the date
+A date with both labels is `effective`, except on a manual row, where `Effective
+Date` doesn't count. The label does not show that the date
 belongs to this rule: a labelled date of another document that the page names
 counts too.
 
@@ -684,8 +694,11 @@ from lists (`_LABEL_NOT_OF_DATE`, `_REVISION_STAMP`), so these still give
 `effective`:
 
 - a page header or section stamp that is labelled `Effective Date` and names no
-  revision (`EFFECTIVE DATE: 10/01/2024 PAGE 3`): the date can be that of the
-  page version;
+  revision (`EFFECTIVE DATE: 10/01/2024 PAGE 3`), on a row that isn't a manual row:
+  the date can be that of the page version;
+- a proof text that is cut inside a word or behind the end that matters (`ed,
+  effective October 1, 2024` out of `Repealed`, or `by Laws 2024, c. 5, eff. October
+  1, 2024` behind `Repealed`): any letter in front of the label counts as a word;
 - a stamp in other words, without a number, or behind the date (`TN 74,
   effective`, `Change 5, effective`, `Revision A, effective`, `Effective
   10/1/2024 (Rev. 24-4)`);
@@ -698,7 +711,9 @@ from lists (`_LABEL_NOT_OF_DATE`, `_REVISION_STAMP`), so these still give
   Date`): each date gets the label of the date before it.
 
 The other way round, a true effective date can read `unclear`, for example behind
-a colon (`Income limits: Effective October 1, 2024`), behind a sentence that
+a colon (`Income limits: Effective October 1, 2024`), behind `Effective Date` on a
+manual row that states the policy's own date (`Effective Date: 10/01/2016 Revised:
+10/06/2025` in Georgia's child care manual), behind a sentence that
 closes with an end, or in the metadata of a session law, which is a statute row.
 
 Migration and re-sign do not reach this rule. The retired-source-metadata
