@@ -9615,6 +9615,220 @@ def _worksheet_referral_typography_spans(
     return tuple(spans)
 
 
+# A flattened lookup table by household size with percentages in its column
+# headings: `Household Size Maximum Net Monthly Income (100% FPIG) 130% FPIG
+# Maximum Gross Monthly Income* 160% FPIG Maximum Thrifty Food Plan 1 $973 ...`.
+# The labels are a closed list, so that a heading that states how a column is
+# worked out, or names one that is not printed, is never read as a label. A
+# label takes the percentage behind it for good, so labels without rows are given
+# up at once. At most 20 labels and sizes up to 99 are read.
+_PRINTED_SIZE_TABLE_PERCENTAGE = r"\d{1,3}(?:\.\d+)?%\s+FPIG"
+_PRINTED_SIZE_TABLE_LABEL = (
+    r"(?:Maximum\s+(?:Net|Gross)\s+Monthly\s+Income\*?"
+    rf"(?:\s+(?:{_PRINTED_SIZE_TABLE_PERCENTAGE}|\({_PRINTED_SIZE_TABLE_PERCENTAGE}\)))?"
+    rf"|{_PRINTED_SIZE_TABLE_PERCENTAGE}"
+    r"|Maximum\s+Thrifty\s+Food\s+Plan)"
+)
+_PRINTED_SIZE_TABLE_AMOUNT = r"\$\d{1,3}(?:,\d{3})*(?:\.\d{2})?(?![\d.,])"
+_PRINTED_SIZE_TABLE = re.compile(
+    rf"(?<!\S)Household\s+Size(?P<headings>(?>\s+{_PRINTED_SIZE_TABLE_LABEL}(?=\s)){{1,20}}+)"
+    rf"(?P<rows>(?>\s+[1-9]\d?(?:\s+{_PRINTED_SIZE_TABLE_AMOUNT})++)++)"
+    r"(?:\s+Each\s+[Aa]dditional\s+(?:[Mm]ember|[Pp]erson)"
+    rf"(?P<further>(?:\s+\+?{_PRINTED_SIZE_TABLE_AMOUNT})+))?"
+    r"(?=\s|$)"
+)
+# A percentage between two labels may belong to either: `130% FPIG Maximum Gross
+# Monthly Income* 160% FPIG` names a column `Income* 160% FPIG` when labels take
+# the percentage behind them, and `130% FPIG Maximum Gross Monthly Income*` when
+# they take the one before them.
+_PRINTED_SIZE_TABLE_LABEL_READINGS = (
+    _PRINTED_SIZE_TABLE_LABEL,
+    rf"(?:(?:{_PRINTED_SIZE_TABLE_PERCENTAGE}\s+)?"
+    r"Maximum\s+(?:Net|Gross)\s+Monthly\s+Income\*?"
+    rf"(?:\s+\({_PRINTED_SIZE_TABLE_PERCENTAGE}\))?"
+    rf"|{_PRINTED_SIZE_TABLE_PERCENTAGE}"
+    r"|Maximum\s+Thrifty\s+Food\s+Plan)",
+)
+# The star of `Monthly Income* 160% FPIG`: it touches the word before it and
+# stands apart from the percentage of the label.
+_PRINTED_SIZE_TABLE_HEADING_STAR = re.compile(
+    rf"(?<=Income)\*(?=\s+{_PRINTED_SIZE_TABLE_PERCENTAGE})"
+)
+# The other text of a page that prints only such tables: these title forms and
+# nothing else. Single words and numbers could state a product (`Income X 2`).
+_PRINTED_SIZE_TABLE_PAGE_TITLE = re.compile(
+    r"(?:\s|(?<!\S)(?:"
+    r"(?:Appendix|Chapter|Page|Section|Table)\s+(?:[A-Z]|\d{1,4})"
+    r"|(?:SNAP\s+)?Income\s+Limits"
+    r"|Effective\s+(?:January|February|March|April|May|June|July|August|September|"
+    r"October|November|December)\s+\d{1,2},\s+20\d{2}"
+    r")[.,:]?(?!\S))*"
+)
+# Unit tables by household size whose heading stars are proven footnote marks.
+_PROVEN_PRINTED_SIZE_TABLES: contextvars.ContextVar[frozenset[str]] = (
+    contextvars.ContextVar("proven_printed_size_tables", default=frozenset())
+)
+
+
+def _is_complete_printed_size_table(table: re.Match[str]) -> bool:
+    """Whether the table prints every cell, so no column has to be worked out.
+
+    The sizes run from 1 without a gap, and each row, also the row for each
+    further member, has exactly one dollar amount for each column label, whether
+    a label takes the percentage before it or behind it.
+    """
+
+    rows = re.split(r"\s+(?=\d)", table["rows"])[1:]
+    widths = {row.count("$") for row in rows}
+    if table["further"]:
+        widths.add(table["further"].count("$"))
+    names = {
+        len(re.findall(label, table["headings"]))
+        for label in _PRINTED_SIZE_TABLE_LABEL_READINGS
+    }
+    return (
+        len(rows) > 1
+        and [int(row.split()[0]) for row in rows] == list(range(1, len(rows) + 1))
+        and len(widths) == 1
+        and widths == names
+    )
+
+
+# A page with more dollar amounts is not proven: each is compared with the rest.
+_PRINTED_SIZE_TABLE_MAX_AMOUNTS = 400
+
+
+def _no_number_stands_for_a_printed_amount(
+    corpus_citation_path: str, unit_source_text: str
+) -> bool:
+    """Whether no other number of the unit would do for a dollar amount.
+
+    Numeric recall asks for a number that the validator reads, and is content
+    with any scalar of the module that `numeric_value_is_grounded` matches to
+    it. So of two numbers that count as one, such as an amount in two columns,
+    `$3` and the size 3, or `$1.30` and `130.00001%`, a module could leave one
+    out. The same reader and the same match decide here.
+    """
+    from .validator_pipeline import (
+        NUMERIC_GROUNDING_ABS_TOLERANCE,
+        _numeric_profile_for_citation_path,
+        extract_typed_numeric_inventory_occurrences_from_text,
+        numeric_value_is_grounded,
+    )
+
+    printed = list(
+        re.finditer(
+            r"(?P<dollar>\$)?(?P<value>\d+(?:,\d{3})*(?:\.\d+)?)", unit_source_text
+        )
+    )
+    if sum(bool(number["dollar"]) for number in printed) > (
+        _PRINTED_SIZE_TABLE_MAX_AMOUNTS
+    ):
+        return False
+    read = extract_typed_numeric_inventory_occurrences_from_text(
+        unit_source_text,
+        profile=_numeric_profile_for_citation_path(corpus_citation_path),
+    )
+    # The values that a module may hold for the number at each place. One number
+    # in the middle can match two that are up to two tolerances apart.
+    held: list[tuple[tuple[int, int], set[float]]] = []
+    for number in printed:
+        start, end = number.span("value")
+        values = {float(number["value"].replace(",", ""))}
+        for occurrence in read:
+            if occurrence.start < end and start < occurrence.end:
+                values |= {occurrence.value, *occurrence.alternative_values}
+                if occurrence.source_value is not None:
+                    values.add(occurrence.source_value)
+        held.append(
+            (
+                (start, end),
+                {
+                    value + step
+                    for value in values
+                    for step in (
+                        -NUMERIC_GROUNDING_ABS_TOLERANCE,
+                        0.0,
+                        NUMERIC_GROUNDING_ABS_TOLERANCE,
+                    )
+                },
+            )
+        )
+    for number in printed:
+        if not number["dollar"]:
+            continue
+        place = number.span("value")
+        asked = [
+            occurrence
+            for occurrence in read
+            if occurrence.start < place[1] and place[0] < occurrence.end
+        ]
+        if not asked or any(
+            numeric_value_is_grounded(value, asked)
+            for other, values in held
+            if other != place
+            for value in values
+        ):
+            return False
+    return True
+
+
+def _proven_printed_size_tables(
+    corpus_citation_path: str, unit_source_text: str
+) -> frozenset[str]:
+    """The tables of a unit that holds only printed tables and their titles.
+
+    Next to any other text nothing is proven. The other checks read some stated
+    calculations as plain text (`Halve the amounts for a couple`), and there the
+    star is what keeps the demand for a formula.
+    """
+
+    tables = list(_PRINTED_SIZE_TABLE.finditer(unit_source_text))
+    if not tables or not all(map(_is_complete_printed_size_table, tables)):
+        return frozenset()
+    rest = list(unit_source_text)
+    for table in tables:
+        rest[table.start() : table.end()] = " " * len(table[0])
+    if not _PRINTED_SIZE_TABLE_PAGE_TITLE.fullmatch(
+        "".join(rest)
+    ) or not _no_number_stands_for_a_printed_amount(
+        corpus_citation_path, unit_source_text
+    ):
+        return frozenset()
+    return frozenset(table[0] for table in tables)
+
+
+def _printed_size_table_heading_star_spans(source_text: str) -> list[tuple[int, int]]:
+    """Spans of the footnote stars before a percentage in proven headings."""
+
+    proven = _PROVEN_PRINTED_SIZE_TABLES.get()
+    if not proven:
+        return []
+    return [
+        star.span()
+        for table in _PRINTED_SIZE_TABLE.finditer(source_text)
+        if table[0] in proven
+        for star in _PRINTED_SIZE_TABLE_HEADING_STAR.finditer(
+            source_text, *table.span("headings")
+        )
+    ]
+
+
+@contextlib.contextmanager
+def _proven_printed_size_table_scope(
+    corpus_citation_path: str, unit_source_text: str
+) -> Iterator[None]:
+    """Read the heading stars of the unit's proven tables as footnote marks."""
+
+    token = _PROVEN_PRINTED_SIZE_TABLES.set(
+        _proven_printed_size_tables(corpus_citation_path, unit_source_text)
+    )
+    try:
+        yield
+    finally:
+        _PROVEN_PRINTED_SIZE_TABLES.reset(token)
+
+
 def _without_manual_typography_operators(source_text: str) -> str:
     """Blank manual typography that only looks like arithmetic, keeping offsets."""
 
@@ -9629,6 +9843,7 @@ def _without_manual_typography_operators(source_text: str) -> str:
     for start, end in (
         *_worksheet_referral_typography_spans(source_text),
         *_proven_household_size_row_dash_spans(source_text),
+        *_printed_size_table_heading_star_spans(source_text),
     ):
         masked[start:end] = _TYPOGRAPHY_MASK * (end - start)
     other_bullets: list[tuple[int, int]] = []
@@ -10189,6 +10404,9 @@ def analyze_complete_source_unit(
         ),
         _proven_running_header_scope(corpus_citation_path, authoritative_source_text),
         _proven_household_size_row_scope(authoritative_source_text),
+        _proven_printed_size_table_scope(
+            corpus_citation_path, authoritative_source_text
+        ),
         _condition_cue_scope(corpus_citation_path),
     ):
         source_text = authoritative_source_text.strip()
