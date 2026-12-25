@@ -244,7 +244,7 @@ def _flat(text: str) -> str:
     return " ".join(text.split())
 
 
-def test_the_prompts_and_the_coverage_error_agree():
+def test_the_prompts_and_the_coverage_feedback_agree():
     fixture = Path(__file__).parent / "fixtures" / "openai-prompt-b314efc8.txt"
     # The fixture is the text of the eval prompt, byte for byte.
     for text in (encoder._FORMULA_PROTOCOL, fixture.read_text()):
@@ -262,7 +262,21 @@ def test_the_prompts_and_the_coverage_error_agree():
         "  - {name: fee, kind: derived, versions: [{effective_from: '2025-01-01',"
         " formula: rate}]}\n"
     )
-    assert "replaces the whole computation from a stated date" in issue
+    # The text of the finding is part of a waiver's fingerprint, so it stays letter
+    # for letter. The better words go to the next try beside it.
+    assert issue == (
+        "[temporal-dependency-coverage] Derived rule `fee` version 1 covers "
+        "2025-01-01 through unbounded but directly references local rule `rate`, "
+        "whose version intervals (2025-01-01 through 2025-12-31) do not cover that "
+        "entire period. Align the derived interval, extend the dependency with "
+        "authoritative coverage, or add a later derived version."
+    )
+    feedback = evals._format_validation_retry_feedback([issue])
+    assert issue in feedback
+    assert (
+        "Add another version to the derived rule only when a law replaces the whole "
+        "computation from a stated date"
+    ) in feedback
 
 
 def test_the_engine_runs_the_version_that_the_check_names(tmp_path, real_engine):
