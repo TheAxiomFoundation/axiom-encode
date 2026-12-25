@@ -33649,6 +33649,7 @@ def _companion_test_issues(
 
     allocation_gaps = {}
     shown_by: dict[SourceStructureBranch, set[tuple[str, str]]] = {}
+    holders: dict[tuple[str, str], SourceStructureBranch] = {}
     missing_formula_branches = _unwitnessed_formula_branches(
         tuple(
             branch
@@ -33671,6 +33672,7 @@ def _companion_test_issues(
         ),
         allocation_gaps=allocation_gaps,
         shown_by=shown_by,
+        holders=holders,
         execution_evidence=execution_evidence,
         local_relation_context=local_relation_context,
         execution_content=partnership_content,
@@ -33698,7 +33700,19 @@ def _companion_test_issues(
         local_module=local_module,
     )
     used_evidence_details = {
-        branch: _used_evidence_feedback(branch, shown_by, missing_formula_branches)
+        branch: _used_evidence_feedback(
+            {piece: holders[piece] for piece in shown_by[branch]},
+            {
+                name: _formulas_without_evidence(
+                    name,
+                    principal_rules[name],
+                    asserted_by_rule[name],
+                    formula_execution_cache,
+                    set().union(*shown_by.values()),
+                )
+                for name, _ in shown_by[branch]
+            },
+        )
         for branch in missing_formula_branches
         if shown_by[branch]
     }
@@ -33907,15 +33921,15 @@ def _companion_test_issues(
                 f"{_branch_citation(corpus_citation_path, branch)}. Exact source "
                 f"computation ({source_location}): `{source_excerpt}`. "
                 f"{witness_requirement}{observed_period_detail}"
-                f"{used_evidence_details.get(branch, '')}"
-                f"{source_binding_detail}{dependency_detail}{row_count_detail} "
+                f"{source_binding_detail}{used_evidence_details.get(branch, '')}"
+                f"{dependency_detail}{row_count_detail} "
                 "Each formula branch needs distinct executed "
                 "test evidence; an internal formula-clause ordinal is not a legal "
                 "paragraph number.",
                 check=CHECK_TESTS_FORMULA_BRANCH_UNWITNESSED,
                 subject=_branch_subject(corpus_citation_path, branch),
                 expected="executed case reaching the branch computation",
-                found="the cases that reach it are needed for other clauses"
+                found="its evidence is needed for other clauses"
                 if branch in used_evidence_details
                 else "no executed case reaches it",
                 evidence=source_excerpt,
@@ -36472,6 +36486,7 @@ def _unwitnessed_formula_branches(
     *,
     allocation_gaps: dict[SourceStructureBranch, set[str]] | None = None,
     shown_by: dict[SourceStructureBranch, set[tuple[str, str]]] | None = None,
+    holders: dict[tuple[str, str], SourceStructureBranch] | None = None,
     source_text: str = "",
     represented_annual_spans: set[tuple[int, int]] | None = None,
     measurement_roles: BoundMeasurementRoles | None = None,
@@ -36609,17 +36624,18 @@ def _unwitnessed_formula_branches(
                 allocation_gaps[branch] = missing
     if shown_by is not None:
         shown_by.update(candidate_witnesses)
-    return _unmatched_evidence_obligations(candidate_witnesses)
+    return _unmatched_evidence_obligations(candidate_witnesses, holders=holders)
 
 
 def _unmatched_evidence_obligations(
     candidate_witnesses: dict[Any, set[Any]],
     *,
     previously_missing: Sequence[Any] = (),
+    holders: dict[Any, Any] | None = None,
 ) -> tuple[Any, ...]:
     """Return obligations excluded by a maximum one-witness-per-item match."""
 
-    assigned_obligation_by_witness: dict[Any, Any] = {}
+    assigned_obligation_by_witness = {} if holders is None else holders
 
     def assign(obligation: Any, visited: set[Any]) -> bool:
         for witness in sorted(candidate_witnesses[obligation]):
@@ -39285,37 +39301,102 @@ def _unbound_formula_binding_feedback(
     return detail
 
 
-def _used_evidence_feedback(
-    branch: SourceStructureBranch,
-    shown_by: Mapping[SourceStructureBranch, set[tuple[str, str]]],
-    missing: Sequence[SourceStructureBranch],
-) -> str:
-    """Name the clauses that need the evidence which would show a missing one too."""
+def _formulas_without_evidence(
+    name: str,
+    rule: Mapping[str, Any],
+    cases: Sequence[dict[str, Any]],
+    executions: Mapping[tuple[str, int], _FormulaExecution | None],
+    evidence: Collection[tuple[str, str]],
+) -> tuple[list[str], list[str]]:
+    """The branches of a rule that no case reaches, and those that show no clause.
 
-    own = shown_by[branch]
-    others = [
-        f"characters {other.start}:{other.end} "
-        f"(`{_bounded_source_feedback_excerpt(other.text, limit=80)}`)"
-        for other in sorted(shown_by, key=lambda clause: clause.start)
-        if other not in missing and shown_by[other] & own
-    ]
-    if len(others) > 3:
-        others[3:] = [f"{len(others) - 3} more"]
-    rules = _bounded_identifier_feedback(tuple(rule for rule, _ in own))
-    one_more = tuple(rule for rule, key in own if key.startswith("case:"))
-    if one_more:
-        return (
-            f" {rules} would show this clause, but a case shows only one clause for each "
-            f"rule, and these cases are needed for {', '.join(others)}. Assert "
-            f"{_bounded_identifier_feedback(one_more)} in one more case that reaches "
-            "this clause."
+    Nothing if some case can't be worked out. A branch that is plainly zero is left out.
+    """
+
+    reached: dict[str, bool] = {}
+    for case in cases:
+        execution = executions.get((name, id(case)))
+        if execution is None:
+            return [], []
+        keys = (
+            f"case:{id(case)}",
+            "leaf:"
+            + _formula_leaf_semantic_key(
+                execution.leaf, formula_environment=execution.constant_environment
+            ),
         )
+        leaf = _collapse_text(execution.leaf)
+        reached[leaf] = reached.get(leaf, False) or any(
+            rule_name == name and key.partition("|temporal:")[0] in keys
+            for rule_name, key in evidence
+        )
+    leaves = {
+        _collapse_text(leaf)
+        for version in _rule_version_mappings(rule)
+        for leaf in _formula_structural_leaves(str(version.get("formula"))) or ()
+        if _known_numeric_formula_value(_parse_formula_expression(leaf), {}) != 0
+    }
     return (
-        f" {rules} would show this clause, but a branch of a rule with `if` or `match` "
-        "shows only one clause, however many cases reach it, and this one is needed for "
-        f"{', '.join(others)}. Put the computation in a rule of its own without `if` or "
-        f"`match`, let {rules} read it, and assert that rule in one case for each of "
-        "these clauses."
+        sorted(leaves - reached.keys()),
+        sorted(leaf for leaf in leaves & reached.keys() if not reached[leaf]),
+    )
+
+
+def _used_evidence_feedback(
+    needed_for: Mapping[tuple[str, str], SourceStructureBranch],
+    without: Mapping[str, tuple[Sequence[str], Sequence[str]]],
+) -> str:
+    """Name the clauses that need the evidence of a missing one, and the next step.
+
+    ``needed_for`` maps the evidence that fits the missing clause to the clause that
+    holds it. To fit isn't to be right, so the words never say that a rule works the
+    clause out. ``without`` has the ``_formulas_without_evidence`` of its rules.
+    """
+
+    def excerpts(texts: Iterable[str]) -> str:
+        shown = [f"`{_bounded_source_feedback_excerpt(x, limit=80)}`" for x in texts]
+        return ", ".join(shown[:3] + [f"{len(shown) - 3} more"] * (len(shown) > 3))
+
+    holders = sorted(set(needed_for.values()), key=lambda clause: clause.start)
+    once = [name for name, key in needed_for if key.startswith("case:")]
+    counts = (
+        "each case counts for one clause only, and its cases are"
+        if once
+        else "a branch counts for one clause only, however many cases reach it, and this "
+        "one is"
+    )
+    detail = (
+        f" A formula of {_bounded_identifier_feedback([name for name, _ in needed_for])} "
+        f"fits this clause, but {counts} needed for "
+        f"{excerpts(clause.text for clause in holders)}."
+    )
+    unreached = [
+        f" No case reaches {excerpts(leaves)} in `{name}`. Check it against this clause, "
+        "and add a case that reaches it."
+        for name, (leaves, _) in sorted(without.items())
+        if leaves
+    ]
+    if unreached:
+        return detail + "".join(unreached)
+    for name, (_, leaves) in sorted(without.items()):
+        if leaves:
+            detail += (
+                f" {excerpts(leaves)} in `{name}` is reached and fits no clause: check it "
+                "against the text."
+            )
+    if once:
+        return detail + (
+            f" If {_bounded_identifier_feedback(once)} works out what this clause says, "
+            "assert it in one more case for each clause without evidence, with a result "
+            "other than zero. Otherwise the clause needs a rule of its own."
+        )
+    return detail + (
+        " Compare this clause with the rule first. If it states another computation or "
+        "number, the rule needs a branch or a version for it, and a case that reaches "
+        "it. Only if it repeats the same computation or has none of its own, put that "
+        "computation in a rule without `if` or `match` that quotes each of these clauses, "
+        "let the rule with the branch read it, and assert it in one case for each clause, "
+        "with a result other than zero."
     )
 
 

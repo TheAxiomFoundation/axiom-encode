@@ -1403,16 +1403,26 @@ Limits:
 ## Evidence that another clause needs
 
 `complete-source-unit:tests/formula-branch-unwitnessed` wants evidence of its own for each
-computation clause. A rule without `if` or `match` gives one piece in each case that
-asserts it. A rule with branches gives one for each branch that a case reaches, however
-many cases do. So a right module can run out of evidence. The finding then names the rule
-that would show the clause, the clauses that need its evidence, and what helps: one more
-case, or the computation in a rule of its own that the rule with the branches reads.
+computation clause. A rule without `if` or `match` gives it in each case with a result
+other than zero. A rule with branches mostly gives it once for each branch, however many
+cases reach that branch. So a right module can run out of evidence. The finding then
+doesn't say that no case reaches the clause. It names the clauses that need the evidence
+and the next step:
 
-An example is a New Zealand section that prints a formula and then lists its items, one of
-them "calculated using the formula in section ME 3". The check reads two clauses, although
-section ME 3 works out that item. Import its amount, write the printed formula in a rule
-without branches, and assert that rule in two cases.
+1. If no case reaches some branch, check that branch against the clause and add a case.
+2. Otherwise compare the clause with the rule. If it states another computation or number,
+   the rule needs a branch or a version for it.
+3. If the clause repeats the same computation or has none of its own, put that computation
+   in a rule without branches that quotes each of these clauses, let the rule with the
+   branch read it, and assert it in one case for each clause.
+
+Evidence that fits a clause isn't proof that the rule is right, so the finding never says
+that a rule works the clause out.
+
+An example of step 3 is a New Zealand section that prints a formula and then lists its
+items, one of them "calculated using the formula in section ME 3". The check reads two
+clauses, although section ME 3 works out that item. Import its amount, and write the
+printed formula in a rule without branches.
 
 ## Counts of rows
 
