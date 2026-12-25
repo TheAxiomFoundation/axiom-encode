@@ -1222,6 +1222,7 @@ def test_the_reviewer_gets_the_heading_that_the_encoder_input_shows(
         "When you can read the heading both ways, treat it as a subject",
         "A case about another fact, item or document is no concrete case",
         "Do not ask that a name, a label or the summary repeats a word",
+        "no other shown text gives the same effect",
     ):
         assert protection in review.context_after
     assert SCOPE_BLOCK in review.context_after
