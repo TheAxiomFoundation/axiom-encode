@@ -314,10 +314,21 @@ def _zone(value: Any) -> Any:
     return re.sub(r"([+-]\d{2})(\d{2})$", r"\1:\2", value)
 
 
-def _planned(unit: Mapping[str, Any], arm: str) -> int:
-    """The calls that the kit planned; a kit that does not say it planned one."""
-    reps = unit.get("reps", 1)
-    return reps.get(arm, 0) if isinstance(reps, Mapping) else reps
+def _units(kit: Path) -> dict[str, dict[str, Any]]:
+    """The kit's units, each with the calls that it planned: one number or by arm."""
+    units: dict[str, dict[str, Any]] = {}
+    for unit in _lines(kit / "units.jsonl"):
+        name = unit["unit"]
+        _need(name not in units, "units.jsonl", f"{name} stands twice")
+        reps = unit.get("reps")
+        counts = list(reps.values()) if isinstance(reps, Mapping) else [reps]
+        _need(
+            all(n == 0 or _count(n) for n in counts),
+            "units.jsonl",
+            f"{name}: reps is the number of calls, or that number for each arm",
+        )
+        units[name] = unit
+    return units
 
 
 _ROW = {
@@ -375,9 +386,13 @@ def read_kit(
     kit = Path(kit)
     by_files = {tuple(sorted(c.digests.items())): c for c in cases}
     rows = _results(kit, backend)
-    units = {unit["unit"]: unit for unit in _lines(kit / "units.jsonl")}
+    units = _units(kit)
     known: dict[str, tuple[ReviewerCase, bool]] = {}
-    run = KitRun([], {arm: {} for arm in sorted({row["arm"] for row in rows})})
+    arms = {row["arm"] for row in rows}
+    for unit in units.values():
+        # An arm that has no call yet is planned all the same.
+        arms |= set(unit["reps"]) if isinstance(unit["reps"], Mapping) else set()
+    run = KitRun([], {arm: {} for arm in sorted(arms)})
     for name, unit in units.items():
         digests = {key: unit["sha256"].get(file) for key, file in _FILES.items()}
         case = by_files.get(tuple(sorted(digests.items())))
@@ -392,7 +407,9 @@ def read_kit(
         )
         known[name] = (case, _incomplete(kit, unit))
         for arm, plan in run.planned.items():
-            plan[case.case_id] = _planned(unit, arm)
+            reps = unit["reps"]
+            planned = reps.get(arm, 0) if isinstance(reps, Mapping) else reps
+            plan[case.case_id] = planned
     reasons = _reasons(kit, backend, reason_column) if reason_column else {}
     code = _code_digest(kit)
     for row in rows:
@@ -464,7 +481,7 @@ def _arm_summary(
     records: Sequence[Mapping[str, Any]], planned: Mapping[str, int]
 ) -> tuple[dict[str, Any], dict[str, bool]]:
     last: dict[tuple, Mapping[str, Any]] = {}
-    for record in sorted(records, key=lambda r: r["attempt"]):
+    for record in records:  # in the order of their attempts
         last[(record["case"]["id"], record["rep"])] = record
     by_case: dict[str, list[Mapping[str, Any]]] = {
         case_id: [] for case_id, calls in planned.items() if calls

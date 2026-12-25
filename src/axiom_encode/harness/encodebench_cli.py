@@ -332,8 +332,8 @@ def cmd_encoder_track(args: argparse.Namespace) -> int:
 
 def _reviewer_kit_records(args: argparse.Namespace) -> int:
     """The records of a kit that replays the reviewer on known cases."""
-    if args.arm or args.run:
-        raise ValueError("--arm and --run are for a kit of the encoder")
+    if args.arm or args.run or args.runner_name:
+        raise ValueError("--arm, --run and --runner-name are for a kit of the encoder")
     if not (args.check or args.out_dir):
         raise ValueError("--reviewer-cases needs --out-dir (or --check)")
     cases = load_cases(args.reviewer_cases)
@@ -375,7 +375,9 @@ def cmd_kit_records(args: argparse.Namespace) -> int:
     if not runs:
         raise ValueError("the kit has no attempt folder for that arm and run")
     for arm, run in runs:
-        built = build_kit_run(kit, arm, run, texts, runner_name=args.runner_name)
+        built = build_kit_run(
+            kit, arm, run, texts, runner_name=args.runner_name or "sol"
+        )
         if args.check:
             built.check()
         else:
@@ -791,7 +793,7 @@ def build_parser() -> argparse.ArgumentParser:
     kit.add_argument("--kit", type=Path, required=True, help="folder with config.json")
     kit.add_argument("--arm", help="only this arm (default: every arm)")
     kit.add_argument("--run", help="only this run, r1, r2, ... (default: every run)")
-    kit.add_argument("--runner-name", default="sol", help="runner.name of the records")
+    kit.add_argument("--runner-name", help="runner.name of the records (default: sol)")
     kit.add_argument(
         "--out-dir",
         type=Path,

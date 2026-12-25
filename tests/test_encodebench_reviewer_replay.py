@@ -90,6 +90,7 @@ def _kit(folder: Path, calls, *, scores=None, units=None, plan=None) -> Path:
             "citation": f"us-xx/statute/{name}",
             "sha256": _digests(name),
             "incomplete": False,
+            "reps": 1,
             **(plan or {}).get(name, {}),
         }
         for name in names
@@ -175,11 +176,12 @@ def test_a_record_states_the_case_the_view_and_the_reviewer(tmp_path):
     guidance = {"A": _sha("no heading"), "B": _sha("heading")}
     run = _read(
         tmp_path,
-        [_call("bad", "A", "no"), _call("other", "A", "yes")],
+        [_call(*call) for call in (("bad", "A", "no"), ("bad", "B", "yes"))],
         scores={("bad", "A", 1): "true"},
         plan={"bad": {"guidance_sha256": guidance}},
     )
-    (record,) = run.records
+    record, other = run.records
+    assert other["inputs"]["guidance_sha256"] == guidance["B"]
     assert record["case"]["id"] == "case-bad"
     assert record["inputs"] == {
         **BAD["inputs"],
@@ -388,6 +390,13 @@ def test_the_right_reason_needs_more_than_half_of_the_answers(tmp_path):
     assert arm["noes_with_an_unclear_reason"] == 1
 
 
+def test_one_right_no_of_two_answers_refuses_nothing(tmp_path):
+    calls = _calls("bad", "A", "no", "yes")
+    arm = _arm(tmp_path, calls, scores={("bad", "A", 1): "true"})
+    assert arm["known_bad_refused"]["n"] == 0
+    assert arm["known_bad_refused_for_the_right_reason"]["n"] == 0
+
+
 def test_no_rate_of_right_reasons_while_a_no_is_unread(tmp_path):
     calls = _calls("bad", "A", "no", "no")
     arm = _arm(tmp_path, calls, scores={("bad", "A", 1): "true"})
@@ -397,31 +406,47 @@ def test_no_rate_of_right_reasons_while_a_no_is_unread(tmp_path):
 
 def test_a_case_without_a_call_is_unanswered_unless_it_was_not_planned(tmp_path):
     calls = [_call("bad", "A", "no"), _call("bad", "B", "no")]
+    bad = {"reps": {"A": 1, "B": 1, "C": 1}}
     run = _read(
         tmp_path,
         calls,
         units=["bad", "good"],
-        plan={"good": {"reps": {"A": 0, "B": 3}}},
+        plan={"bad": bad, "good": {"reps": {"A": 0, "B": 3}}},
     )
     arms = rr.summarize(run)["arms"]
     assert arms["A"]["unanswered"] == []
     assert arms["B"]["unanswered"] == ["case-good"]
     assert (arms["B"]["calls_planned"], arms["B"]["calls_answered"]) == (4, 1)
+    # An arm that the kit planned and did not reach.
+    assert (arms["C"]["calls_planned"], arms["C"]["unanswered"]) == (1, ["case-bad"])
+
+
+@pytest.mark.parametrize("reps", ["3", None, {"A": -1}, True])
+def test_the_plan_of_a_unit_is_a_number(tmp_path, reps):
+    with pytest.raises(rr.ReplayError, match="number of calls"):
+        _read(tmp_path, [_call("bad", "A", "no")], plan={"bad": {"reps": reps}})
+
+
+def test_a_unit_stands_once_in_the_kit(tmp_path):
+    with pytest.raises(rr.ReplayError, match="bad stands twice"):
+        _read(tmp_path, [_call("bad", "A", "no")], units=["bad", "bad"])
 
 
 NAMES = ("one", "two", "three", "four", "five", "six", "seven")
+BOTH = _case("both", rr.KNOWN_BAD)
 
 
 def test_two_arms_are_compared_case_by_case(tmp_path):
-    """Arm B alone refuses six cases, arm A alone one; one case has no pair."""
+    """Arm B alone refuses six cases, arm A alone one, both one; one has no pair."""
     cases = [_case(name, rr.KNOWN_BAD) for name in NAMES]
     calls = [_call("one", "A", "no"), _call("one", "B", "yes")]
     for name in NAMES[1:]:
         calls += [_call(name, "A", "yes"), _call(name, "B", "no")]
+    calls += [_call("both", "A", "no"), _call("both", "B", "no")]
     calls += [_call("good", "A", "yes"), _call("good", "B", "error")]
-    paired = rr.summarize(_read(tmp_path, calls, (*cases, GOOD)))["paired"]
+    paired = rr.summarize(_read(tmp_path, calls, (*cases, BOTH, GOOD)))["paired"]
     assert paired[rr.KNOWN_BAD] == {
-        "cases": 7,
+        "cases": 8,
         "refused_only_by_A": ["case-one"],
         "refused_only_by_B": sorted(f"case-{name}" for name in NAMES[1:]),
         "exact_p": 0.125,
@@ -487,6 +512,13 @@ def test_the_command_writes_the_records_of_each_backend(tmp_path, capsys):
         rr.validate_record(record)
         assert record["reviewer"]["cli_version"] == "2.1.0"
     assert not (kit / "records").exists()
+
+
+def test_the_command_reads_the_reasons(tmp_path, capsys):
+    kit = _kit(tmp_path, [_call("bad", "A", "no")], scores={("bad", "A", 1): "true"})
+    assert _command(tmp_path, kit, "--check", "--reason-column", "names_it") == 0
+    arm = json.loads(capsys.readouterr().out)["arms"]["A"]
+    assert arm["known_bad_refused_for_the_right_reason"]["n"] == 1
 
 
 def test_the_command_writes_nothing_when_one_backend_fails(tmp_path, capsys):
