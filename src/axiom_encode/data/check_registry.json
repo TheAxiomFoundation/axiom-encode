@@ -386,6 +386,19 @@
       "why": "A complete-source encoding claims the whole unit. A branch that is neither encoded nor deferred is silently dropped law: the module computes a result the source does not support."
     },
     {
+      "category": "complete-source-unit:structure",
+      "cause": "source_corpus",
+      "enforcement": "advisory",
+      "fix": "Compare the module with every numbered subsection of the source and encode or defer each one. The module can't clear this finding.",
+      "gate": "ci",
+      "id": "complete-source-unit:structure/marked-labels-unread",
+      "requires": "The labels that the publisher marks in a New Zealand row are numbered subsections in their legal order, with paragraphs and subparagraphs below them, each label alone on its line.",
+      "severity": "important",
+      "site": "axiom_encode/harness/source_completeness.py:analyze_complete_source_unit",
+      "title": "The publisher's labels don't form one outline",
+      "why": "Without such an outline the check can't ask for each subsection by its number, so a module can leave one out without a finding."
+    },
+    {
       "category": "complete-source-unit:t1170-evidence",
       "cause": "encoder_output",
       "fix": "Correct the complete source-bound module and companion, then rerun ordinary validation with the authenticated release and pinned engine. Keep source roles, exact provider lineage, and failed evidence intact.",

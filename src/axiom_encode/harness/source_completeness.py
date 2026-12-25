@@ -137,7 +137,11 @@ from axiom_encode.harness.publisher_history_notes import (
     PublisherHistoryNotes,
     as_at_start_issues,
 )
-from axiom_encode.harness.publisher_spans import PublisherSpans
+from axiom_encode.harness.publisher_spans import (
+    MarkedPart,
+    PublisherSpans,
+    marked_outline,
+)
 from axiom_encode.harness.repayment_alternative_evidence import (
     RepaymentAlternativeCoverage,
     certify_repayment_alternatives,
@@ -10243,6 +10247,29 @@ CHECK_SCHEDULE_N_EXECUTION_EVIDENCE = declare_check(
     site=_SITE_ANALYZE,
 )
 
+CHECK_STRUCTURE_MARKED_LABELS_UNREAD = declare_check(
+    "complete-source-unit:structure/marked-labels-unread",
+    title="The publisher's labels don't form one outline",
+    requires=(
+        "The labels that the publisher marks in a New Zealand row are numbered "
+        "subsections in their legal order, with paragraphs and subparagraphs "
+        "below them, each label alone on its line."
+    ),
+    why=(
+        "Without such an outline the check can't ask for each subsection by "
+        "its number, so a module can leave one out without a finding."
+    ),
+    fix=(
+        "Compare the module with every numbered subsection of the source and "
+        "encode or defer each one. The module can't clear this finding."
+    ),
+    cause="source_corpus",
+    gate="ci",
+    site=_SITE_ANALYZE,
+    # The module may be right: only the reader can't tell.
+    enforcement="advisory",
+)
+
 CHECK_STRUCTURE_BRANCH_UNENCODED = declare_check(
     "complete-source-unit:structure/branch-unencoded",
     title="Source branch neither encoded nor precisely deferred",
@@ -10779,6 +10806,14 @@ def _analyze_rulespec_payload(
         imprecise_deferrals = _no_rule_foreign_deferral_issues(
             payload, corpus_citation_path=corpus_citation_path
         )
+    marked = _marked_structure(
+        payload,
+        source_text=source_text,
+        corpus_citation_path=corpus_citation_path,
+        publisher_spans=publisher_spans,
+        authenticated_same_act_aliases=authenticated_same_act_aliases,
+        resolved_dependency_outputs=resolved_dependency_outputs,
+    )
     # Like a source-bound proof excerpt, a precise clause accounts for its
     # structural owner. It does not defer that owner's other obligations.
     all_covered_paths.update(clause.path for clause in deferred_clauses)
@@ -10948,40 +10983,32 @@ def _analyze_rulespec_payload(
     # is reported on its own again as soon as the deferral is removed, and
     # it is covered once the deferral is precise.
     branches_behind_imprecise_deferral: dict[int, dict[str, SourceStructureBranch]] = {}
-    for branch in branches:
-        if _path_covered(
-            branch.path,
-            all_covered_paths,
-            deferred_paths,
-        ) or _is_marker_only_container(
-            branch,
-            branches=branches,
-            source_text=source_text,
-        ):
+    text_reading = _StructureReading(
+        branches, source_text, all_covered_paths, deferred_paths
+    )
+    demanded_branches = [
+        (text_reading, branch)
+        for branch in branches
+        if not (marked.branches and _is_false_sentence(branch, marked, source_text))
+    ] + [
+        (marked, branch)
+        for branch in marked.branches
+        if branch.path not in marked.repealed
+    ]
+    for reading, branch in demanded_branches:
+        if reading.covers(branch):
             continue
         descendants = tuple(
             candidate
-            for candidate in branches
+            for candidate in reading.branches
             if len(candidate.path) > len(branch.path)
             and candidate.path[: len(branch.path)] == branch.path
         )
         covered_descendant_detail = ""
-        if descendants and all(
-            _path_covered(
-                candidate.path,
-                all_covered_paths,
-                deferred_paths,
-            )
-            or _is_marker_only_container(
-                candidate,
-                branches=branches,
-                source_text=source_text,
-            )
-            for candidate in descendants
-        ):
+        if descendants and all(reading.covers(candidate) for candidate in descendants):
             direct_source_text = _source_branch_direct_text(
                 branch,
-                branches=branches,
+                branches=reading.branches,
             )
             direct_text, direct_text_truncated = _bounded_source_feedback_preview(
                 direct_source_text
@@ -11006,7 +11033,9 @@ def _analyze_rulespec_payload(
                     "atom on the affected principal formula when applicable), or "
                     "precisely defer the parent; do not invent a dummy output."
                 )
-        structure_reported_paths.add(branch.path)
+        if reading is text_reading:
+            # Only these branches own boundaries that a finding here can absorb.
+            structure_reported_paths.add(branch.path)
         structure_message = (
             "[complete-source-unit:structure] "
             f"Source branch {branch.label} at "
@@ -11029,11 +11058,13 @@ def _analyze_rulespec_payload(
             branches_behind_imprecise_deferral.setdefault(pending_deferral[1], {})[
                 structure_message
             ] = branch
-            structure_issue_index.setdefault(
-                branch.path, imprecise_deferral_issue_offset + pending_deferral[1]
-            )
+            if reading is text_reading:
+                structure_issue_index.setdefault(
+                    branch.path, imprecise_deferral_issue_offset + pending_deferral[1]
+                )
             continue
-        structure_issue_index.setdefault(branch.path, len(issues))
+        if reading is text_reading:
+            structure_issue_index.setdefault(branch.path, len(issues))
         issues.append(
             ValidationIssue(
                 structure_message,
@@ -11052,6 +11083,19 @@ def _analyze_rulespec_payload(
         issue_index = imprecise_deferral_issue_offset + finding_index
         issues[issue_index] = _with_branches_behind_imprecise_deferral(
             issues[issue_index], tuple(pending_branches.values())
+        )
+    if marked.refusal:
+        issues.append(
+            ValidationIssue(
+                "[complete-source-unit:structure] The publisher marks numbered "
+                f"labels in {corpus_citation_path}, but they don't form one "
+                f"outline: {marked.refusal}. So this check may not ask for each "
+                "numbered subsection. Compare the module with every one of them.",
+                check=CHECK_STRUCTURE_MARKED_LABELS_UNREAD,
+                subject=IssueSubject(citation=corpus_citation_path),
+                expected="one ordered outline of the marked labels",
+                found=marked.refusal,
+            )
         )
 
     active_branches = tuple(
@@ -12276,6 +12320,463 @@ def _numeric_recall_repair_context(
             rendered += ", ..."
         tail = f" Not located above ({len(remaining)}): {rendered}."
     return "".join(parts) + header + "".join(body) + tail
+
+
+@dataclass(frozen=True)
+class _StructureReading:
+    """The parts of a unit in one reading, and what the module says of them.
+
+    ``text`` is the source as this reading prints it, for the test whether a
+    part has words of its own.
+    """
+
+    branches: tuple[SourceStructureBranch, ...] = ()
+    text: str = ""
+    encoded_paths: set[tuple[str, ...]] = dataclass_field(default_factory=set)
+    deferred_paths: set[tuple[str, ...]] = dataclass_field(default_factory=set)
+    # The text of each part that is repealed, without the parts below it.
+    repealed: dict[tuple[str, ...], tuple[int, int]] = dataclass_field(
+        default_factory=dict
+    )
+    marks: PublisherSpans | None = None
+    # Why a New Zealand row with numbered label marks has no parts here.
+    refusal: str = ""
+
+    def covers(self, branch: SourceStructureBranch) -> bool:
+        return _path_covered(
+            branch.path, self.encoded_paths, self.deferred_paths
+        ) or _is_marker_only_container(
+            branch, branches=self.branches, source_text=self.text
+        )
+
+
+_HISTORY_NOTE = re.compile(
+    r"[^:\r\n]{1,80}: (?:amended|inserted|repealed|replaced|revoked|substituted), on "
+)
+_COMPARE_NOTE = re.compile(r"Compare: ")
+_COMPARE_NOTE_GOES_ON = re.compile(r"(?:\d{4} )?(?:No|rr?|ss?|cls?) \d")
+# How a line of law ends. "etc." can end a heading.
+_ENDS_A_SENTENCE = re.compile(
+    r"(?:(?<!\betc)[.]|[;:,\u2012-\u2015]|\b(?:and|but|or))[)\]\u2019\u201d]*\s*\Z"
+)
+# The one form of heading above the first label that takes a false sentence away.
+# A list of verbs can't tell a heading from "Every pilot under section 80KW pays".
+_HEADING_ON_ANOTHER_SECTION = re.compile(
+    r"(?:Application|Effect|Exclusion|Meaning|Modification|Operation|Relationship) "
+    r"(?:from|of|to|with) sections? "
+)
+# What makes 80 in "sections 80KA to 80KW" the number of a section.
+_SECTION_NUMBER = re.compile(r"[0-9]+[A-Z]{2,}(?![^\W_])")
+_SECTION_NUMBERS_BEFORE = re.compile(
+    r"\b(?:[Ss]ections?|[Ss]ubsections?|ss?) \(?"
+    r"(?:[0-9]+[A-Z]*\)?(?:, (?:and |or )?| (?:and|or|to) |[-\u2013])\(?){0,20}\Z"
+)
+# A line with one of these can state law. A heading has none of them.
+_NOT_A_HEADING_LINE = re.compile(
+    r"[.;:?!\u2012-\u2015]|[,-]\s*$|"
+    r"\b(?:must|shall|may|might|can|cannot|could|will|would|should|is|are|was|"
+    r"were|be|has|have|had|do|does|did|applies|apply|means|includes|include)\b"
+)
+
+
+def _marked_structure(
+    payload: dict[str, Any],
+    *,
+    source_text: str,
+    corpus_citation_path: str,
+    publisher_spans: PublisherSpans | None,
+    authenticated_same_act_aliases: Sequence[str],
+    resolved_dependency_outputs: Sequence[str],
+) -> _StructureReading:
+    """The subsections that the publisher's labels prove, for the structure check.
+
+    Only that check reads them. ``publisher_spans`` belong to this very text.
+    """
+
+    if publisher_spans is None or publisher_spans.numbered_label_count() < 2:
+        return _StructureReading()
+    outline = marked_outline(publisher_spans)
+    if not outline.parts:
+        return _StructureReading(refusal=outline.refusal)
+    branches = tuple(
+        SourceStructureBranch(
+            tuple(token.lower() for token in part.path),
+            "paragraph" if len(part.path) == 1 else "letter",
+            f"({part.path[-1]})",
+            source_text[part.start : part.end].strip(),
+            part.start,
+            part.end,
+        )
+        for part in outline.parts
+    )
+    # A label is no word of its part. NUL keeps the lines around it apart, so
+    # a quote that leaves the label out isn't taken for a verbatim one.
+    pieces: list[str] = []
+    position = 0
+    for part in outline.parts:
+        pieces.append(source_text[position : part.start])
+        pieces.append("\0" * (part.marker_end - part.start))
+        position = part.marker_end
+    unlabelled = "".join((*pieces, source_text[position:]))
+    unlabelled_branches = tuple(
+        replace(branch, text=unlabelled[branch.start : branch.end])
+        for branch in branches
+    )
+    # Without the marked headings too: what is left can state law.
+    unlabelled_law = _without_headings(unlabelled, publisher_spans)
+    encoded_paths = {
+        path
+        for rule in payload.get("rules") or ()
+        if isinstance(rule, dict)
+        for path in _cited_marked_paths(
+            str(rule.get("source") or ""), corpus_citation_path
+        )
+    }
+    encoded_paths |= _marked_parts_of_excerpts(
+        payload,
+        parts=outline.parts,
+        law=_without_notes(unlabelled_law),
+        unlabelled_branches=unlabelled_branches,
+        source_text=source_text,
+        corpus_citation_path=corpus_citation_path,
+    )
+    # The readers of a deferral's reason know a label by its brackets. The heading
+    # of the next subsection is no evidence for this one.
+    law = _without_headings(source_text, publisher_spans)
+    deferred_paths, _ = _deferred_coverage(
+        payload,
+        corpus_citation_path=corpus_citation_path,
+        source_text=source_text,
+        branches=tuple(
+            replace(branch, text=_bracketed_part_text(branch, law))
+            for branch in branches
+        ),
+        authenticated_same_act_aliases=authenticated_same_act_aliases,
+        resolved_dependency_outputs=resolved_dependency_outputs,
+    )
+    return _StructureReading(
+        branches,
+        unlabelled_law,
+        encoded_paths,
+        deferred_paths,
+        repealed=_repealed_parts(branches, unlabelled_law),
+        marks=publisher_spans,
+    )
+
+
+def _without_headings(text: str, marks: PublisherSpans) -> str:
+    characters = list(text)
+    for start, end in marks.headings:
+        start = max(start, 0)
+        characters[start:end] = " " * len(characters[start:end])
+    return "".join(characters)
+
+
+_CITATION_CHUNK = re.compile(r"[^\s,;]+")
+_CITED_PART = re.compile(
+    r"(?P<part>(?:/[A-Za-z0-9-]+)+|(?:\([A-Za-z0-9-]+\))+)?(?:#\w+)?", re.ASCII
+)
+_QUOTATION_MARKS = "\"'`[]\u2018\u2019\u201c\u201d"
+# Main's messages name a part as "[Absatz 2, Nummer a]".
+_GERMAN_QUALIFIER = re.compile(
+    r"\s+\[?(?P<part>Absatz\s+\d+[a-z]*(?:,?\s+(?:Nummer|Buchstabe)\s+[0-9a-z]+)*)"
+    r"\]?\s*(?=$|[;.\r\n])",
+    re.IGNORECASE | re.MULTILINE,
+)
+
+
+def _cited_marked_paths(source: str, corpus_citation_path: str) -> set[tuple[str, ...]]:
+    """The parts of this unit that a rule's `source:` names.
+
+    The shared reader stops at the last part that it knows and credits a
+    qualifier anywhere in the text, so it takes `8(2)xyz`, `x/<unit>(2)` and
+    "§ 9 Absatz 2" of another law for subsection (2). Here a citation starts with
+    this unit's name and counts whole or not at all, and a qualifier counts only
+    right behind it, with nothing after.
+    """
+
+    units = [
+        unit.lower()
+        for unit in _authoritative_source_unit_aliases(corpus_citation_path)
+    ]
+    paths: set[tuple[str, ...]] = set()
+    for chunk in _CITATION_CHUNK.finditer(source):
+        core = _unwrapped_citation(chunk.group()).lower()
+        for unit in units:
+            cited = _CITED_PART.fullmatch(core, len(unit))
+            if not core.startswith(unit) or cited is None:
+                continue
+            if cited["part"]:
+                paths.add(tuple(re.findall(r"[a-z0-9-]+", cited["part"])))
+            elif "#" not in core and (
+                qualifier := _GERMAN_QUALIFIER.match(source, chunk.end())
+            ):
+                paths.add(
+                    tuple(
+                        re.findall(
+                            r"(?:absatz|nummer|buchstabe)\s+([0-9a-z]+)",
+                            qualifier["part"].lower(),
+                        )
+                    )
+                )
+    return paths
+
+
+def _unwrapped_citation(chunk: str) -> str:
+    core = chunk.rstrip(".:?!").strip(_QUOTATION_MARKS).rstrip(".:?!")
+    opened, closed = core.count("("), core.count(")")
+    if opened > closed and core.startswith("("):
+        return core[1:]
+    if closed > opened and core.endswith(")"):
+        return core[:-1]
+    if core.startswith("(") and core.endswith(")"):
+        return core[1:-1]
+    return core
+
+
+# A macron can be a character of its own ("Ma\u0304ori"), and `\w` leaves it out.
+_WORD = re.compile(
+    r"(?:\w|[\u0300-\u036f\u1ab0-\u1aff\u1dc0-\u1dff\u20d0-\u20ff\ufe20-\ufe2f])+"
+)
+
+
+def _holds_a_whole_word(text: str, start: int, end: int) -> bool:
+    return any(
+        not (word.start() == start and _WORD.match(text[start - 1 : start]))
+        and not (word.end() == end and _WORD.match(text[end : end + 1]))
+        for word in _WORD.finditer(text, start, end)
+    )
+
+
+def _quotes_a_whole_word(quoted: str, text: str) -> bool:
+    at = text.find(quoted)
+    while at >= 0:
+        if _holds_a_whole_word(text, at, at + len(quoted)):
+            return True
+        at = text.find(quoted, at + 1)
+    return False
+
+
+def _bracketed_part_text(branch: SourceStructureBranch, law: str) -> str:
+    own = law[branch.start + len(branch.label) - 2 : branch.end].strip()
+    return f"{branch.label} {own}"
+
+
+def _without_notes(text: str) -> str:
+    """``text`` with the publisher's notes left blank, at the same positions.
+
+    "Compare: 1969 No 20 s 4" is one, and "Section 8(2): repealed, on ...". The
+    second kind ends with a stop, so it runs on over lines without one. Labels
+    are NUL here, and no note runs past one.
+    """
+
+    lines: list[str] = []
+    history = compare = False
+    for line in text.splitlines(keepends=True):
+        words = line.strip()
+        history = "\0" not in words and (
+            history or _HISTORY_NOTE.match(words) is not None
+        )
+        compare = (
+            _COMPARE_NOTE.match(words) is not None
+            or compare
+            and (not words or _COMPARE_NOTE_GOES_ON.match(words) is not None)
+        )
+        lines.append(re.sub(r"[^\r\n]", " ", line) if history or compare else line)
+        history = history and not words.endswith(".")
+    return "".join(lines)
+
+
+def _repealed_parts(
+    branches: Sequence[SourceStructureBranch], unlabelled_law: str
+) -> dict[tuple[str, ...], tuple[int, int]]:
+    """The parts that only say "[Repealed]", which nobody can encode or defer.
+
+    The parts below a repealed one are read by themselves. One line may follow
+    that reads like the heading of the next part. ``unlabelled_law`` has no
+    heading that the publisher marks.
+    """
+
+    text = _without_notes(unlabelled_law)
+    repealed: dict[tuple[str, ...], tuple[int, int]] = {}
+    for branch, following in zip(branches, (*branches[1:], None), strict=True):
+        end = branch.end if following is None else following.start
+        lines = [
+            line.strip()
+            for line in text[branch.start : end].replace("\0", " ").splitlines()
+            if line.strip()
+        ]
+        if (
+            lines
+            and lines[0] in ("[Repealed]", "[Revoked]")
+            and (
+                len(lines) == 1
+                or len(lines) == 2
+                and following is not None
+                and _NOT_A_HEADING_LINE.search(lines[1]) is None
+            )
+        ):
+            repealed[branch.path] = branch.start, end
+    return repealed
+
+
+def _last_line_start(text: str) -> int:
+    return max(text.rfind("\n"), text.rfind("\r")) + 1
+
+
+def _own_words_end(unlabelled: str, start: int, end: int) -> int:
+    """Where a subsection's own words end, before the headings at its end.
+
+    The headings of the next subsection stand above its label, so in the text
+    before it. A line there counts as one if it has no stop, whatever it says.
+    The first line below a label never does. Labels are NUL here.
+    """
+
+    while (body := unlabelled[start:end].rstrip()) and "\0" not in body[-1]:
+        line = _last_line_start(body)
+        if body[:line].rstrip().endswith("\0") or _ENDS_A_SENTENCE.search(body, line):
+            return start + len(body)
+        end = start + line
+    return start
+
+
+def _is_section_number(
+    source_text: str, start: int, marks: PublisherSpans | None
+) -> bool:
+    """Whether the number at ``start`` is shown to begin no German sentence.
+
+    Either the publisher marks it, as a label or in a reference, or capitals end
+    it and "section" stands before it. "1Pay.2Carry a receipt." has neither.
+    """
+
+    number = re.compile(r"[0-9]+").match(source_text, start)
+    if number is None:
+        return False
+    if marks is not None and marks.covers(*number.span()):
+        return True
+    return (
+        _SECTION_NUMBER.match(source_text, start) is not None
+        and _SECTION_NUMBERS_BEFORE.search(source_text[max(0, start - 200) : start])
+        is not None
+    )
+
+
+def _is_false_sentence(
+    branch: SourceStructureBranch, marked: _StructureReading, source_text: str
+) -> bool:
+    """Whether a "German sentence" is shown to be none and leaves no gap.
+
+    Its number has to be a section's. From the first label on, the parts cover
+    every character of the row, and each part is asked for by itself. Above it,
+    and in a part that isn't asked for since it is repealed, only a sentence
+    goes that starts in the last line, if that is a heading on another section:
+    other words there can state law that nothing else asks for.
+    """
+
+    if branch.kind != "sentence" or not _is_section_number(
+        source_text, branch.start, marked.marks
+    ):
+        return False
+    limit = marked.branches[0].start
+    if branch.start >= limit:
+        limit = max(
+            (
+                end
+                for start, end in marked.repealed.values()
+                if start <= branch.start < end
+            ),
+            default=0,
+        )
+        if not limit:
+            return True
+    above = source_text[:limit].rstrip()
+    line = _last_line_start(above)
+    return (
+        branch.start >= line
+        and _HEADING_ON_ANOTHER_SECTION.match(above, line) is not None
+        and _NOT_A_HEADING_LINE.search(above, line) is None
+    )
+
+
+def _marked_parts_of_excerpts(
+    payload: dict[str, Any],
+    *,
+    parts: Sequence[MarkedPart],
+    law: str,
+    unlabelled_branches: Sequence[SourceStructureBranch],
+    source_text: str,
+    corpus_citation_path: str,
+) -> set[tuple[str, ...]]:
+    """The parts that the excerpts of this unit cover.
+
+    An excerpt inside a part counts for the part that a bracketed one would
+    count for, if it holds a whole word there. One that quotes a label or more
+    than one subsection counts by its place in the row: each subsection's share of the excerpt counts like an excerpt of its own:
+    for the deepest part that holds all of it, if it has a whole word beside labels
+    and beside the headings of the next subsection.
+    An excerpt that the row prints twice names no place and counts for none.
+    """
+
+    # Each subsection comes first in its group, deeper parts later.
+    subsections: list[list[MarkedPart]] = []
+    for part in parts:
+        if len(part.path) == 1:
+            subsections.append([])
+        subsections[-1].append(part)
+    excerpts = {
+        excerpt
+        for rule in payload.get("rules") or ()
+        if isinstance(rule, dict)
+        for citation, excerpt in _rule_source_excerpts(rule)
+        if citation.strip("/").lower() == corpus_citation_path.strip("/").lower()
+    }
+    paths: set[tuple[str, ...]] = set()
+    collapsed_parts = [_collapse_text(branch.text) for branch in unlabelled_branches]
+    wider: list[str] = []
+    for excerpt in excerpts:
+        quoted = _collapse_text(excerpt)
+        holder = _most_specific_excerpt_branch(
+            excerpt,
+            [
+                branch
+                for branch, text in zip(
+                    unlabelled_branches, collapsed_parts, strict=True
+                )
+                if _quotes_a_whole_word(quoted, text)
+            ],
+        )
+        if holder is None:
+            wider.append(quoted)
+        else:
+            paths.add(holder.path)
+    if not wider:
+        return paths
+    characters: list[str] = []
+    offsets: list[int] = []
+    for match in re.finditer(r"\s+|\S", source_text):
+        characters.append(" " if match.group().isspace() else match.group())
+        offsets.append(match.start())
+    collapsed = "".join(characters)
+    for wanted in wider:
+        at = collapsed.find(wanted)
+        if at < 0 or collapsed.find(wanted, at + 1) >= 0:
+            continue
+        start, end = offsets[at], offsets[at + len(wanted) - 1] + 1
+        for group in subsections:
+            share = max(start, group[0].start), min(end, group[0].end)
+            own_end = min(share[1], _own_words_end(law, group[0].start, group[0].end))
+            if share[0] >= own_end or not _holds_a_whole_word(law, share[0], own_end):
+                continue
+            holder = max(
+                (
+                    part
+                    for part in group
+                    if part.start <= share[0] and share[1] <= part.end
+                ),
+                key=lambda part: len(part.path),
+            )
+            paths.add(tuple(token.lower() for token in holder.path))
+    return paths
 
 
 def _rule_coverage(

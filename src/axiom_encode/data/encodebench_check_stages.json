@@ -60,6 +60,7 @@
     "complete-source-unit:schedule-n-evidence/missing": "tests",
     "complete-source-unit:source-explicit-conditions/gates-collapsed": "structure",
     "complete-source-unit:structure/branch-unencoded": "structure",
+    "complete-source-unit:structure/marked-labels-unread": "structure",
     "complete-source-unit:t1170-evidence/missing": "tests",
     "complete-source-unit:tests/boundary-unexercised": "tests",
     "complete-source-unit:tests/exception-pair-missing": "tests",
