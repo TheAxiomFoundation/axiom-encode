@@ -1,3 +1,16 @@
+## 0.2.2539
+
+- Accept a derived relation that an asserted rule counts over (#3059)
+- Connect more true input names with the exception they state (#3010)
+- Refuse a proof requirement that is not a real true or false (#2917)
+- Keep units apart by their count of demanded numbers in the content read (#3083)
+- Accept a duty deferral only through a reviewed unit-classification row (#2961)
+- Add EncodeBench check cases: stored modules with the answer a check must give (#3080)
+- Release a page counter between the two date labels of a state plan page (#2924)
+- Read a count of rows from the engine's record in the formula check (#2891)
+- Bind a Schedule form only on a real true proof requirement (#3025)
+- Keep failure diagnostics when the guard reports the attestation carry (#3071)
+
 ## 0.2.2538
 
 - Keep the rates that a mask hides from typed recall (#3058)
