@@ -53,13 +53,11 @@ def _listed_paths(text: str) -> list[str]:
         return _paths(text)
 
 
-def test_the_list_holds_the_six_compared_sections():
+def test_the_list_holds_the_four_compared_sections():
     assert [
         (path, digest[:8], length)
         for path, digest, length in completeness._COLORADO_OUTLINE_RECORDS
     ] == [
-        ("us-co/statute/10/10-16-104.9", "7d0c010a", 2368),
-        ("us-co/statute/10/10-16-1204", "b775ed3a", 3798),
         ("us-co/statute/39/39-22-2001", "88cd5a2b", 4015),
         ("us-co/statute/39/39-22-5404", "6633a5ac", 1351),
         ("us-co/statute/39/39-31-104.5", "4b6650b9", 6876),

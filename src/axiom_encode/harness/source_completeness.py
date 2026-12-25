@@ -5854,16 +5854,6 @@ _US_CODE_OUTLINE_RECORDS: tuple[tuple[str, str, int], ...] = (
 # the completeness check (axiom-encode#2921).
 _COLORADO_OUTLINE_RECORDS: tuple[tuple[str, str, int], ...] = (
     (
-        "us-co/statute/10/10-16-104.9",
-        "7d0c010a901f407fd3a5b2cc530168abe9d08305b064d72624cea2774ef56e67",
-        2368,
-    ),
-    (
-        "us-co/statute/10/10-16-1204",
-        "b775ed3abadf1031393ecc93a021ab4e5857215da46ffd0f20e51a61f41f6188",
-        3798,
-    ),
-    (
         "us-co/statute/39/39-22-2001",
         "88cd5a2ba276bf1e708a4497d6eda3252c8492ab7d4a17f70d8dde00629c24f5",
         4015,
