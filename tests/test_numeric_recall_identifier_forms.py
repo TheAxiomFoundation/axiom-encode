@@ -267,7 +267,6 @@ def test_a_number_without_the_whole_date_stays(without_forms, source):
             "ALLOWABLE RESOURCES",
         ),
         (OWN, "Section 106 Page 1 106.1 Standards and Limits"),
-        (OWN, "The rule ends here. 106.4 Work Registration The office"),
         (WHOLE, "707.05 Penalties for the Card\n\nThe office"),
     ],
 )
@@ -286,7 +285,9 @@ def test_the_own_section_number_before_its_title_is_no_value(citation, source):
         (OWN, "Section 106 Page 1 $106.10 Purpose", 106.1),
         (OWN, "Section 106 Page 1 106.1 Dollars for one", 106.1),
         (OWN, "Section 106 Page 1 106.1 Conversion Factor", 106.1),
+        # On a line of its own the path proves the section, not the subsection.
         (OWN, "The rule ends here. 106.50 Basic Grant", 106.5),
+        (OWN, "The rule ends here.\n106.41 Work Registration\nPay it.", 106.41),
         (OWN, "The grant is 106.50 Work Registration", 106.5),
         (NC, "Maximum allowance 360.01 Household Size 1", 360.01),
         (NC, "The rule ends here. 360.01 Household Size 1", 360.01),
@@ -307,6 +308,20 @@ def test_the_own_section_number_before_its_title_is_no_value(citation, source):
         ),
         (WHOLE, "707.06 Penalties for the Card", 707.06),
         (WHOLE, "The office pays 707.05 Penalties for the Card", 707.05),
+        # Capitals that are no title: an acronym, or running text behind one word.
+        (OWN, "Count it. 106.50 FPL applies.", 106.5),
+        (OWN, "Count it.\n106.50 TANF", 106.5),
+        (OWN, "Count it. 106.50 SNAP TANF cases count.", 106.5),
+        (WHOLE, "707.05 SSI", 707.05),
+        # A row of a quantity table, also for a title that is a heading elsewhere.
+        (OWN, "Benefit amounts, in dollars:\n106.4 Work Registration", 106.4),
+        (WHOLE, "Pay one of these:\n707.05 Penalties for the Card", 707.05),
+        (
+            WHOLE,
+            "Benefit amounts, in dollars:\n700.01 Other Fees\n707.05 Penalties",
+            707.05,
+        ),
+        (WHOLE, "Applicable rates, in percent:\n707.05 Penalties", 707.05),
         # The number in the title of this document is an amount.
         (
             "us-zz/manual/agency/faa/na-200-percent-standard/block-1",
@@ -329,8 +344,8 @@ def test_a_value_in_the_place_of_a_section_number_stays(
 @pytest.mark.parametrize(
     ("citation", "source"),
     [
-        (OWN, "The time limit applies (see 106.4 below)."),
-        (OWN, "For the exceptions refer to 106.4C for more."),
+        (OWN, "The time limit applies (see 106.14 below)."),
+        (OWN, "For the exceptions refer to 106.14C for more."),
         (NC, "The conditions referenced in 360.04 Loss of eligibility apply."),
     ],
 )
@@ -342,13 +357,16 @@ def test_the_own_section_number_in_a_reference_is_no_value(citation, source):
 @pytest.mark.parametrize(
     ("citation", "source", "kept"),
     [
-        (OWN, "See 106.4 and pay 106.4 to each.", 106.4),
-        (OWN, "See 106.4 dollars for one.", 106.4),
-        (OWN, "See 106.4 3 persons.", 106.4),
-        (OWN, "The formula results in 106.4 for one.", 106.4),
-        (OWN, "The unit pays in 106.4 parts.", 106.4),
-        (OWN, "The sum described in $106.40 is paid.", 106.4),
-        (OWN, "The conditions described in 107.4 apply.", 107.4),
+        (OWN, "See 106.14 and pay 106.14 to each.", 106.14),
+        (OWN, "See 106.14 dollars for one.", 106.14),
+        (OWN, "See 106.14 3 persons.", 106.14),
+        (OWN, "The formula results in 106.14 for one.", 106.14),
+        (OWN, "The unit pays in 106.14 parts.", 106.14),
+        (OWN, "The sum described in $106.14 is paid.", 106.14),
+        (OWN, "The conditions described in 107.14 apply.", 107.14),
+        # One digit behind the point: a decimal is printed so, a section isn't.
+        (OWN, "Count it; see 106.5; then stop.", 106.5),
+        (OWN, "The conditions described in 106.4 apply.", 106.4),
     ],
 )
 def test_a_value_behind_other_words_stays(without_forms, citation, source, kept):
@@ -412,6 +430,13 @@ def test_a_row_of_rates_is_no_run(without_forms, source):
     _assert_kept(without_forms, source, RUN, {1.1, 1.2})
 
 
+def test_a_run_under_a_quantity_caption_is_a_table(without_forms):
+    rows = "1.1 Shelter\n1.2 Phone\n1.3 Water"
+    _assert_kept(
+        without_forms, f"Benefit amounts, in dollars:\n{rows}", RUN, {1.1, 1.2, 1.3}
+    )
+
+
 def test_two_headings_behind_the_header_are_a_run():
     source = (
         "Section 600 Page 1 1.1 Standards for All The office reads them. "
@@ -420,6 +445,169 @@ def test_two_headings_behind_the_header_are_a_run():
     assert _demanded(source, RUN) == {25.0}
     # Without the header two of them prove nothing.
     assert {1.1, 1.2} <= _demanded(source.replace(" Page 1", "\n"), RUN)
+
+
+# -- a footnote ---------------------------------------------------------------------
+
+MEMO = "us/guidance/usda/fns/energy-memo/page-1"
+
+
+@pytest.mark.parametrize(
+    ("source", "kept"),
+    [
+        (
+            "It contains an elderly1 or disabled member. The payment was $20. "
+            "1 For SNAP purposes, an elderly member is 60 years of age or older.",
+            {20.0, 60.0},
+        ),
+        ("It counts every vehicle.2 It pays $50.\n2 See the rule on cars.", {50.0}),
+        # The same number as an amount or a count, also inside the note.
+        ("An elderly1 member lives there. 1 The limit is 1 car.", {1.0}),
+    ],
+)
+def test_the_mark_of_a_footnote_is_no_value(source, kept):
+    assert _demanded(source, MEMO) == kept
+    assert _rules(source, MEMO) == {forms.RULE_MARKED_NOTE}
+
+
+@pytest.mark.parametrize(
+    ("source", "kept"),
+    [
+        # No mark, another mark, or a mark that comes later.
+        ("An elderly member lives there. 1 For SNAP purposes, ask.", {1.0}),
+        ("An elderly2 member lives there. 1 For SNAP purposes, ask.", {1.0}),
+        ("It ends here. 1 For SNAP purposes, ask an elderly1 member.", {1.0}),
+        # The number counts what follows, or stands inside a sentence.
+        ("An elderly1 member lives there. 1 Vehicle is excluded.", {1.0}),
+        ("An elderly1 member lives there. 1 Member pays $5.", {1.0, 5.0}),
+        ("An elderly1 member lives there.\n1 For each child in school", {1.0}),
+        # Two notes of one number: the page doesn't say which one the mark means.
+        ("An elderly1 member lives there.\n1 For SNAP, ask.\n1 For TANF, ask.", {1.0}),
+        ("An elderly1 member lives there.\n1 In 5 units pays.", {1.0, 5.0}),
+        ("An elderly1 member lives there. The limit is 1 For all.", {1.0}),
+        ("An elderly1 member lives there. It pays $1 For all.", {1.0}),
+        # Two such numbers: the page doesn't say which one the mark means.
+        ("An elderly1 member. 1 For all it holds. 1 For none it holds.", {1.0}),
+    ],
+)
+def test_a_count_in_the_place_of_a_footnote_stays(without_forms, source, kept):
+    _assert_kept(without_forms, source, MEMO, kept)
+    assert _rules(source, MEMO) == set()
+
+
+# -- the count of a list ---------------------------------------------------------------
+
+ITEMS = (
+    " 1. The unit is not barred; and 2. The unit has income; and 3. The unit is here; "
+    "and 4. The unit has a notice."
+)
+
+
+@pytest.mark.parametrize(
+    ("source", "kept"),
+    [
+        ("The unit must meet four (4) criteria:" + ITEMS, set()),
+        (
+            "Units must meet four (4) criteria to be eligible. The unit must meet all "
+            "of the following criteria:" + ITEMS,
+            set(),
+        ),
+        ("The unit must meet four (4) criteria:" + ITEMS + " It has 4 cars.", {4.0}),
+    ],
+)
+def test_the_count_of_the_list_behind_it_is_no_value(source, kept):
+    assert _demanded(source, NC) == kept
+    assert forms.RULE_LIST_COUNT in _rules(source, NC)
+
+
+@pytest.mark.parametrize(
+    ("source", "kept"),
+    [
+        # A period, a number of people, a limit.
+        ("The unit must wait four (4) months:" + ITEMS, 4.0),
+        ("The unit must wait ten (10) days.", 10.0),
+        ("The unit has four (4) members:" + ITEMS, 4.0),
+        ("The unit has four (4) or more conditions:" + ITEMS, 4.0),
+        ("The unit must meet at least four (4) criteria:" + ITEMS, 4.0),
+        ("The unit must meet any four (4) criteria:" + ITEMS, 4.0),
+        ("The unit must meet four (4) of the following criteria:" + ITEMS, 4.0),
+        # A limit, whose list has another lead-in; a list of something else.
+        (
+            "Four (4) visits are allowed per year. These are the only allowed visits:"
+            + ITEMS,
+            4.0,
+        ),
+        ("The unit must make four (4) contacts. The steps are:" + ITEMS, 4.0),
+        ("The unit must meet four (4) criteria. All of these apply:" + ITEMS, 4.0),
+        # No list, or a list with another number of items.
+        ("The unit must meet four (4) criteria.", 4.0),
+        ("The unit must meet five (5) criteria:" + ITEMS, 5.0),
+        ("The unit must meet four (4) criteria:" + ITEMS + " 5. It pays.", 4.0),
+        ("The unit must meet four (4) criteria:" + ITEMS.replace("3. ", ""), 4.0),
+        # Word and number differ.
+        ("The unit must meet four (5) criteria:" + ITEMS, 4.0),
+        ("The unit must meet five (4) criteria:" + ITEMS, 5.0),
+    ],
+)
+def test_a_count_that_is_a_rule_stays(without_forms, source, kept):
+    _assert_kept(without_forms, source, NC, {kept})
+
+
+# -- the time of a digital signature ---------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "zone", ["-04'00'", "+05'30'", "-04" + chr(0x2019) + "00" + chr(0x2019)]
+)
+def test_the_time_zone_of_a_signature_is_no_value(zone):
+    source = f"Signed by A. Date: 2026.08.21 PERSON 10:39:52 {zone} It pays $217."
+    assert _demanded(source, MEMO) == {217.0}
+    assert _rules(source, MEMO) == {forms.RULE_SIGNATURE_ZONE}
+
+
+@pytest.mark.parametrize(
+    ("source", "kept"),
+    [
+        ("Date: 2026.08.21 10:39:52 -04'00' It pays $4 for 4 days.", {4.0}),
+        # No clock time, or no whole offset behind it.
+        ("The board is 14'06' long.", {14.0}),
+        ("At 10:39:52 -04 pay 14 dollars.", {14.0}),
+        ("At 10:39 the board is 14'06' long.", {14.0}),
+    ],
+)
+def test_a_value_beside_a_time_zone_stays(without_forms, source, kept):
+    _assert_kept(without_forms, source, MEMO, kept)
+
+
+# -- the title of a U.S. Code citation -----------------------------------------------------
+
+
+CA = (
+    "the federal Low-Income Home Energy Assistance Program (LIHEAP) (42 U.S.C. Sec. 8621 "
+    "et seq.). A household that received the benefit in the previous 12 months is entitled "
+    "to use the full standard utility allowance."
+)
+
+
+def test_the_california_page_loses_the_title_of_its_citation():
+    assert _demanded(CA, "us-ca/statute/wic/18901.2") == {12.0}
+
+
+def test_the_title_before_sec_is_no_value():
+    source = "the program (42 U.S.C. Sec. 8621 et seq.) pays for 42 days"
+    assert closed_forms.RULE_US_CODE_TITLE in {
+        item.rule
+        for item in labels.structural_label_discharges(
+            source, corpus_citation_path=RULE
+        )
+    }
+    assert [
+        source[item.start - 10 : item.start]
+        for item in sc.complete_source_numeric_recall_occurrences(
+            source, corpus_citation_path=RULE, extract_numeric_occurrences=INVENTORY
+        )
+    ] == [" pays for "]
+    assert 42.0 in _demanded("It pays $42 U.S.C. Sec. 8621", RULE)
 
 
 # -- pieces of public State pages ---------------------------------------------------------
@@ -458,6 +646,31 @@ T3 = (
     "Shelter Deduction $769* Homeless Household Shelter Allowance $205.66 Standard Utility "
     "Allowance (SUA) $592 Telephone Standard $42 REVISED AUGUST 2026 1"
 )
+T2_LIST = (
+    "E. Expanded (200%) Categorical Eligibility: FNS units must meet four (4) criteria "
+    "to be considered expanded categorically eligible. The FNS unit must meet all of the "
+    "following criteria: 1. The FNS unit does not meet the criteria for A, B, C or D "
+    "above; and 2. The income of the household is at or below the 200% maximum allowable "
+    "gross income limit; and 3. The FNS unit is not ineligible per FNS 220.03; and 4. The "
+    "FNS unit has been notified of TANF funded services. The notification for TANF funded "
+    "services is included on all state approved applications."
+)
+USDA = (
+    "Section 10103 of the OBBB amends how State agencies treat receipt of a payment, "
+    "depending on whether the household contains an elderly1 or disabled member. Prior to "
+    "the OBBB, State agencies were required to make the HCSUA available to any household "
+    "that received a payment in the current month or in the immediately preceding 12 "
+    "months, that was greater than $20 annually under LIHEAA. This provision made no other "
+    "changes related to how they are treated. 1 For SNAP purposes, an elderly member means "
+    "a member of a household who is 60 years of age or older. Guidance documents lack the "
+    "force and effect of law, unless expressly authorized by statute."
+)
+COLA = (
+    "The standard deduction for household sizes 1 through 3 is $217. The homeless shelter "
+    "deduction is $205.66. The resource limit is $3,000 and it is $4,750 for households "
+    "where at least one person is age 60 or older. Sincerely, SAMPLE NAME Digitally signed "
+    "by SAMPLE Date: 2026.08.21 NAME 10:39:52 -04'00' for the Associate Administrator"
+)
 T4 = (
     "Women who are pregnant or post-partum, with household income at or below a standard "
     "established by the state. CMS-10434 OMB 0938-1188 Package Header Package ID "
@@ -476,6 +689,35 @@ CO = "us-co/regulation/10-ccr-2506-1/4.407.31"
 PAGES = [
     pytest.param(NC, T1, {360.01}, {217.0, 308.0, 659.0, 584.0}, id="nc-360"),
     pytest.param(NC_220, T2, {220.04}, {2.0}, id="nc-220"),
+    pytest.param(NC_220, T2_LIST, {4.0}, {2.0}, id="nc-220-list"),
+    pytest.param(MEMO, USDA, {1.0}, {12.0, 20.0, 60.0}, id="usda-energy-aid"),
+    pytest.param(
+        "us/guidance/usda/fns/snap-fy2027-cola/page-2",
+        COLA,
+        {4.0},
+        {1.0, 3.0, 60.0, 205.66, 217.0, 3000.0, 4750.0},
+        id="usda-amounts",
+    ),
+    pytest.param(
+        "us-ma/regulation/106-cmr/364/400",
+        "Shelter costs in excess of 50 percent count. The household may claim the "
+        "deduction provided at 364.400 (G) or the Standard Utility Allowance provided at "
+        "364.400 (G)(2), and expenses above $35 a month for a household size of six.",
+        {364.4},
+        {0.5, 6.0, 35.0},
+        id="ma-364",
+    ),
+    # The PDF prints the fi of `Definition` as one letter.
+    pytest.param(
+        "us-md/manual/dhs/snap/115-categorical-eligibility--edition-2026-12/page-1",
+        "CATEGORICAL ELIGIBILITY Section 115 Page 1 1.1 De" + chr(0xFB01) + "nition "
+        "Categorical eligibility means that the household has income below 200 percent of "
+        "the level. 1.2 Categorically Eligible Individuals and Households It pays less "
+        "than $10.",
+        {1.1, 1.2},
+        {2.0, 10.0},
+        id="md-115",
+    ),
     # The 1.3 of `130% of poverty` stays, so 1.3 is no released value here.
     pytest.param(
         MD_600, T3, {1.1, 1.2}, {0.3, 1.3, 10.0, 25.0, 205.66, 592.0}, id="md-600"

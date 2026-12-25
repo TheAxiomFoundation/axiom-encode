@@ -1805,8 +1805,8 @@ for benefits."
 
 ## Numbers that only name something
 
-A section number, the number of an act or a form, and the year of a date are no rule,
-so numeric recall doesn't ask a module for them in these printed forms
+A section number, the number of an act or a form, the year of a date, the mark of a
+footnote and the count of a printed list are no rule, so numeric recall doesn't ask a module for them in these printed forms
 ([`numeric_recall_identifier_forms.py`](../src/axiom_encode/harness/numeric_recall_identifier_forms.py)):
 
 | Text | Not asked for | What proves it |
@@ -1814,14 +1814,17 @@ so numeric recall doesn't ask a module for them in these printed forms
 | `OMB Control Number: 0938-1148` | both halves | the label, and four digits on each side; without a word for "number" one half needs a leading zero |
 | `Public Act 24-81`, `P.A. 24-81` in a Connecticut or Illinois unit | both halves | the label, in a State that numbers its acts so |
 | `Effective October 1, 2026 $616` | the 2026 | month, day, comma and year directly before the dollar sign |
-| `Section 106 Page 1 106.1 Purpose` in a manual | the 106.1 | the citation path names section 106, and the number stands behind the page's own header; or the path names the whole number; or the number opens a line or a sentence and its title names no amount |
-| `referenced in 220.04`, `see 220.04` in manual section 220 | the 220.04 | the citation path names section 220, and the words before the number point to a section |
+| `Section 106 Page 1 106.1 Purpose` in a manual | the 106.1 | the citation path names section 106, and the number stands directly behind the page's own header; or the path names the whole number |
+| `referenced in 220.04`, `see 220.04` in a manual or regulation of section 220 | the 220.04 | the citation path names section 220, the words before the number point to a section, and at least two digits stand behind the point (`see 130.5` can be a decimal) |
 | `1.1 Standards ... 1.2 Formula ... 1.3 Deduction ...` in a manual | all three | a run from 1 with no gap, titles that open differently, sentences between them, and no other `1.<n>` on the page; two are enough behind the page's own header, else three |
+| `1 For SNAP purposes, ...` at the start of a sentence | the 1 | the mark stands earlier, glued to a word (`an elderly1 member`), and the note opens with a function word, which no number can count |
+| `four (4) criteria ... all of the following criteria: 1. ... 4. ...` | the four | a list with exactly four numbered items follows, and its colon stands directly behind the counted noun or behind "following" and the same noun |
+| `10:39:52 -04'00'` | the 04 and 00 | a clock time with seconds stands directly before |
 
 The number is left out only in that place. The same value elsewhere in the unit is still
 asked for, and so is a number with a dollar sign, a percent sign or a unit beside it.
 When the form isn't complete, the check goes on asking: `October 1 2026 $616` can be a
-row of a table, and `106.50 Basic Grant` can be an amount.
+row of a table, `106.50 Basic Grant` can be an amount, and `four (4) months` is a period.
 
 An amending text prints the old amount in brackets: `[$1,062] $1,100`. The number reader
 drops a bracket that holds one dollar amount when a new dollar amount follows directly.

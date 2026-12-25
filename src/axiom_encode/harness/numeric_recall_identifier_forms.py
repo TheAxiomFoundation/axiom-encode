@@ -1,11 +1,12 @@
 """Numbers that only name something, which numeric recall discharges in US units.
 
-A section number, the number of an act or of a form, and the year of a date are no
-rule. No module can state one, so a right module was refused for it. Each form
-here is one whole printed form, and the form proves what the number is. The number
-is released only there: the same value elsewhere in the unit keeps its demand, and
-so does a number with an amount, an operator, a percent sign or a unit directly
-beside it. ``numeric_recall_closed_forms`` registers and applies these rules.
+A section number, the number of an act or of a form, the year of a date, the mark of
+a footnote and the count of a printed list are no rule. No module can state one, so a
+right module was refused for it. Each form here is one whole printed form, and the
+form proves what the number is. The number is released only there: the same value
+elsewhere in the unit keeps its demand, and so does a number with an amount, an
+operator, a percent sign or a unit directly beside it.
+``numeric_recall_closed_forms`` registers and applies these rules.
 
 ``form-code/omb-control-number``
     ``<4 digits>-<4 digits>`` behind ``OMB`` or ``Office of Management and
@@ -28,12 +29,14 @@ beside it. ``numeric_recall_closed_forms`` registers and applies these rules.
     penalties-...`` prints ``707.05 Penalties``), or the path gives the part before
     the point and the number stands behind the page's own header (``Section 106
     Page 1 106.1 Purpose``, ``CHANGE #04-2026 OCTOBER 01, 2026 360.01
-    DEDUCTIONS``), or it opens a line or a sentence and no word of its title names
-    an amount.
+    DEDUCTIONS``). On a line of its own such a number keeps its demand, and so does
+    a row under a quantity caption and a number before bare capitals (``130.50 FPL
+    applies``).
 ``reference/own-section-number``
-    The same section number behind words that point to it: ``see 106.4``,
-    ``referenced in 220.04 Loss of ...``. ``in`` alone proves nothing (``results in
-    220.04``).
+    The same section number behind words that point to it, also in a regulation:
+    ``referenced in 220.04 Loss of ...``, ``provided at 364.400 (G)``. ``in`` alone
+    proves nothing (``results in 220.04``), and neither does a number with one digit
+    behind the point (``see 130.5``).
 ``heading/section-run``
     The headings ``<a>.1 <Title>``, ``<a>.2 <Title>``, ``<a>.3 <Title>`` ... of one
     manual page, with no gap: three or more when the first opens a line, two or more
@@ -41,6 +44,24 @@ beside it. ``numeric_recall_closed_forms`` registers and applies these rules.
     sentence or stands behind a dollar amount, a finished sentence stands between
     two of them, no two titles open with the same word, and the page prints no other
     number ``<a>.<n>``. A page of factors does not have this form.
+``footnote/marked-note``
+    The number that opens a note, ``1 For SNAP purposes, ...``, behind a finished
+    sentence or at the start of a line. Its mark stands earlier in the unit, glued to
+    a word (``an elderly1 or disabled member``). The note opens with a function word
+    (``For``, ``The``, ``If``), which no number can count; with any other opening
+    (``1 Vehicle ...``) the number keeps its demand, and so does each number inside
+    the note.
+``list-count/written-twice``
+    ``four (4) criteria``: the number as a word, the same number in brackets, and a
+    noun, when a list with exactly that many numbered items follows. The colon of the
+    list stands directly behind the noun, or behind ``following`` and the same noun
+    (``all of the following criteria: 1. ...``). ``Ten (10) holidays are allowed`` is
+    a limit, also where the ten are listed later. ``four (4) months`` counts time,
+    ``two (2) or more persons`` is a limit, and ``at least two (2) conditions`` asks
+    for some of the items: all of them keep their demand, and so does a count whose
+    list is longer, shorter or not there.
+``date/signature-time-zone``
+    The offset behind the clock time of a digital signature, ``10:39:52 -04'00'``.
 """
 
 from __future__ import annotations
@@ -54,6 +75,9 @@ RULE_DATE_YEAR = "date/year-before-amount"
 RULE_OWN_SECTION_HEADING = "heading/own-section-number"
 RULE_OWN_SECTION_REFERENCE = "reference/own-section-number"
 RULE_SECTION_RUN = "heading/section-run"
+RULE_MARKED_NOTE = "footnote/marked-note"
+RULE_LIST_COUNT = "list-count/written-twice"
+RULE_SIGNATURE_ZONE = "date/signature-time-zone"
 
 #: The registered rules and what each proves.
 IDENTIFIER_FORM_RULES = {
@@ -63,6 +87,9 @@ IDENTIFIER_FORM_RULES = {
     RULE_OWN_SECTION_HEADING: "a section number that the unit's own path proves",
     RULE_OWN_SECTION_REFERENCE: "a section of the unit's own document in a reference",
     RULE_SECTION_RUN: "a member of a run of numbered section headings",
+    RULE_MARKED_NOTE: "the number of a footnote whose mark stands in the text",
+    RULE_SIGNATURE_ZONE: "the time zone behind the clock time of a signature",
+    RULE_LIST_COUNT: "the count of a list that follows with exactly that many items",
 }
 
 _Span = tuple[int, int]
@@ -105,6 +132,46 @@ _DATE_BEFORE_AMOUNT = re.compile(
     r"(?P<number>(?:19|20)[0-9]{2})(?=\s*\$\s?[0-9])"
 )
 
+# -- footnotes and list counts -------------------------------------------------
+
+_NOTE_MARK = re.compile(
+    r"(?<![\w'’-])[A-Za-z]*[a-z]{4}[.,;)\"”]?(?P<mark>[1-9][0-9]?)(?=[\s.,;)])"
+)
+# A note that opens with an article, a pronoun, a preposition, a conjunction or `See`:
+# after a number none of them can be what it counts. Another opening proves nothing.
+_NOTE = re.compile(
+    r"(?<![\w.,/$¢£€+=×÷*#&‐-―−-])(?P<number>[1-9][0-9]?)[ \t]+"
+    r"(?:An?|The|This|These|That|Those|It|They|For|In|Under|By|To|As|If|When|Where"
+    r"|While|Unless|Although|Because|See)\s+[A-Za-z(]"
+)
+_COUNT_WORDS = {
+    word: value
+    for value, word in enumerate(
+        ("two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"), 2
+    )
+}
+_LIST_COUNT = re.compile(
+    rf"(?<![\w-])(?P<number>(?P<word>(?i:{'|'.join(_COUNT_WORDS)}))\s+"
+    r"\((?P<digits>[0-9]{1,2})\))\s+(?P<noun>[a-z]{4,})\b"
+)
+_SOME_OF_THEM = re.compile(
+    r"(?i:\b(?:least|most|any|than|to|minimum|maximum|of|first|last|other|additional))"
+    r"\s+\Z"
+)
+_ITEM_LABELS = (
+    re.compile(r"(?<![\w.,$/#&‐-―−(-])(?P<n>[1-9][0-9]?)\.(?=\s+[A-Z(“\"])"),
+    re.compile(r"(?<![\w.,$/#&‐-―−(-])(?P<n>[1-9][0-9]?)\)(?=\s+\S)"),
+    re.compile(r"(?<![\w)])\((?P<n>[1-9][0-9]?)\)(?=\s+\S)"),
+)
+_LEAD_IN_WINDOW = 400
+_ITEM_WINDOW = 1500
+
+# The clock time and the offset that a digital signature prints: `10:39:52 -04'00'`.
+_SIGNATURE_TIME = re.compile(
+    r"(?<![\w:.])(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9][ \t]*[+−–-]"
+    r"(?P<number>(?:0[0-9]|1[0-4])['’][0-5][0-9])['’](?!\w)"
+)
+
 # -- section headings ----------------------------------------------------------
 
 # A segment of the path that opens with a section number: `fns-360-determining`,
@@ -121,7 +188,7 @@ _PATH_PAGE = re.compile(r"/page-(?P<page>[1-9][0-9]{0,3})\Z")
 _DOTTED = re.compile(
     r"(?<![\w.,/$¢£€+=×÷*#&‐-―−-])(?P<whole>[1-9][0-9]{0,4})\.(?P<part>[0-9]{1,3})"
     r"(?![\w%]|[.,/‐-―−-][0-9])"
-    r"(?=(?P<title>\s+(?:[A-Z]{3}|[A-Z][a-z]{2}|[A-Z][a-z]\s)[^\n]{0,80}))"
+    r"(?=(?P<title>\s+(?:[A-Z]{3}|[A-Z][a-zﬀ-ﬆ]{2}|[A-Z][a-z]\s)[^\n]{0,80}))"
 )
 _CHANGE_NOTICE = re.compile(
     rf"(?i:change)[ \t]*#[ \t]*[0-9]{{1,2}}[ \t]*-[ \t]*(?:19|20)[0-9]{{2}}[ \t]+{_MONTH}"
@@ -142,8 +209,9 @@ _REFERENCE_CUE = re.compile(
     r"|(?:referenced|described|listed|outlined|found|defined|specified|explained"
     r"|provided|set\s+forth)\s+(?:in|at|under))\s+(?:(?:FNS|FSM|FAM|MAM|AAM)\s+)?\Z"
 )
+# One digit behind the point proves nothing: `see 130.5` can be a decimal.
 _REFERRED = re.compile(
-    r"(?<![\w.,/$¢£€+=×÷*#&‐-―−-])(?P<whole>[1-9][0-9]{2,4})\.(?P<part>[0-9]{1,3})"
+    r"(?<![\w.,/$¢£€+=×÷*#&‐-―−-])(?P<whole>[1-9][0-9]{2,4})\.(?P<part>[0-9]{2,3})"
     r"(?:[A-Z](?![A-Za-z]))?(?![\w%]|[.,/‐-―−-][0-9])"
 )
 
@@ -174,6 +242,69 @@ def _labelled_number(text: str, match: re.Match[str]) -> _Span | None:
     if match["more"] and _PLURAL_LABEL.search(text, match.start(), start):
         end = match.end("more")
     return None if _value_follows(text, end) else (start, end)
+
+
+def _note_spans(text: str) -> Iterator[tuple[str, _Span, _Span]]:
+    from axiom_encode.harness.source_completeness import (
+        _us_locator_opens_line_or_sentence,
+    )
+
+    notes: dict[str, list[re.Match[str]]] = {}
+    for match in _NOTE.finditer(text):
+        # `1 For each child` counts.
+        if _us_locator_opens_line_or_sentence(text, match.start()) and not (
+            _value_follows(text, match.end("number"))
+        ):
+            notes.setdefault(match["number"], []).append(match)
+    marks = {}
+    for mark in _NOTE_MARK.finditer(text) if notes else ():
+        marks.setdefault(mark["mark"], mark.start())
+    for number, found in notes.items():
+        # Two notes of one number: the page doesn't say which one the mark means.
+        if len(found) == 1 and marks.get(number, len(text)) < found[0].start():
+            yield RULE_MARKED_NOTE, found[0].span("number"), found[0].span("number")
+
+
+def _list_follows(text: str, noun: _Span, count: int) -> bool:
+    """Whether a list with exactly `count` numbered items follows the noun.
+
+    The colon that opens the list stands directly behind the counted noun (``three (3)
+    factors: 1. ...``) or behind ``following`` and the same noun (``four (4) criteria
+    ... all of the following criteria: 1. ...``).
+    """
+
+    end = noun[1]
+    lead_in = re.compile(
+        rf"\s*:\s*|.*\bfollowing\s+{re.escape(text[slice(*noun)])}\s*:\s*", re.DOTALL
+    )
+    for form in _ITEM_LABELS:
+        labels = list(form.finditer(text, end, end + _LEAD_IN_WINDOW))
+        if not labels:
+            continue
+        first = labels[0]
+        if first["n"] != "1" or not lead_in.fullmatch(text, end, first.start()):
+            continue
+        values, last = [1], first.end()
+        for label in form.finditer(text, first.end()):
+            if label.start() - last > _ITEM_WINDOW or int(label["n"]) == 1:
+                break
+            values.append(int(label["n"]))
+            last = label.end()
+        return values[: count + 1] == list(range(1, count + 1))
+    return False
+
+
+def _list_count_spans(text: str) -> Iterator[tuple[str, _Span, _Span]]:
+    for match in _LIST_COUNT.finditer(text):
+        if (
+            _COUNT_WORDS[match["word"].lower()] == int(match["digits"])
+            and not _SOME_OF_THEM.search(
+                text, max(0, match.start() - 24), match.start()
+            )
+            and not _value_follows(text, match.end("number"))
+            and _list_follows(text, match.span("noun"), int(match["digits"]))
+        ):
+            yield RULE_LIST_COUNT, match.span("number"), match.span()
 
 
 def _own_sections(corpus_citation_path: str) -> tuple[frozenset[str], frozenset[str]]:
@@ -211,24 +342,10 @@ def _behind_own_header(text: str, start: int, corpus_citation_path: str) -> bool
     )
 
 
-def _heading_spans(
+def _reference_spans(
     text: str, *, corpus_citation_path: str
 ) -> Iterator[tuple[str, _Span, _Span]]:
-    from axiom_encode.harness.source_completeness import (
-        _STRUCTURAL_POLICY_TITLE_WORD,
-        _US_LOCATOR_QUANTITY_WORD,
-        _us_locator_is_bound,
-        _us_locator_opens_line,
-        _us_locator_opens_line_or_sentence,
-    )
-
-    tokens = [
-        match
-        for match in _DOTTED.finditer(text)
-        if not _us_locator_is_bound(text, match.start(), match.end("part"))
-        and not _value_follows(text, match.end("part"))
-    ]
-    parents, whole = _own_sections(corpus_citation_path)
+    parents, _whole = _own_sections(corpus_citation_path)
     for match in _REFERRED.finditer(text) if parents else ():
         cue = _REFERENCE_CUE.search(text, max(0, match.start() - 48), match.start())
         if (
@@ -243,6 +360,29 @@ def _heading_spans(
                 (match.start(), match.end("part")),
                 (cue.start(), match.end()),
             )
+
+
+def _heading_spans(
+    text: str, *, corpus_citation_path: str
+) -> Iterator[tuple[str, _Span, _Span]]:
+    from axiom_encode.harness.source_completeness import (
+        _manual_quantity_line_starts,
+        _us_locator_is_bound,
+        _us_locator_opens_line,
+        _us_locator_opens_line_or_sentence,
+        _us_manual_title_follows,
+    )
+
+    quantity_lines = _manual_quantity_line_starts(text)
+    tokens = [
+        match
+        for match in _DOTTED.finditer(text)
+        if not _us_locator_is_bound(text, match.start(), match.end("part"))
+        and not _value_follows(text, match.end("part"))
+        # A row of a quantity table is no heading, whatever its number is.
+        and text.rfind("\n", 0, match.start()) + 1 not in quantity_lines
+    ]
+    parents, whole = _own_sections(corpus_citation_path)
     runs: dict[str, list[re.Match[str]]] = {}
     for match in tokens:
         number = (match.start(), match.end("part"))
@@ -251,18 +391,16 @@ def _heading_spans(
         runs.setdefault(match["whole"], []).append(match)
         opens = _us_locator_opens_line_or_sentence(text, match.start())
         named = " ".join(title.split()[:8])
+        # `130.50 FPL applies`, `130.50 GROSS income`: capitals alone are no title.
+        if title.split()[0].isupper() and not _us_manual_title_follows(
+            text, match.end("part")
+        ):
+            continue
         if (printed in whole and opens) or (
             match["whole"] in parents
             and int(match["part"]) > 0
             and _ROW_TITLE.search(named) is None
-            and (
-                _behind_own_header(text, match.start(), corpus_citation_path)
-                or (
-                    opens
-                    and _US_LOCATOR_QUANTITY_WORD.search(named) is None
-                    and _STRUCTURAL_POLICY_TITLE_WORD.search(named) is None
-                )
-            )
+            and _behind_own_header(text, match.start(), corpus_citation_path)
         ):
             yield RULE_OWN_SECTION_HEADING, number, number
     for major, run in runs.items():
@@ -321,5 +459,12 @@ def identifier_form_spans(
                 yield RULE_PUBLIC_ACT, span, (match.start(), span[1])
     for match in _DATE_BEFORE_AMOUNT.finditer(text):
         yield RULE_DATE_YEAR, match.span("number"), match.span()
-    if corpus_citation_path.split("/")[1:2] == ["manual"]:
+    for match in _SIGNATURE_TIME.finditer(text):
+        yield RULE_SIGNATURE_ZONE, match.span("number"), match.span()
+    yield from _note_spans(text)
+    yield from _list_count_spans(text)
+    kind = corpus_citation_path.split("/")[1:2]
+    if kind in (["manual"], ["regulation"]):
+        yield from _reference_spans(text, corpus_citation_path=corpus_citation_path)
+    if kind == ["manual"]:
         yield from _heading_spans(text, corpus_citation_path=corpus_citation_path)

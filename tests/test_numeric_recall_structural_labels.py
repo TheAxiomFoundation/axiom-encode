@@ -210,6 +210,9 @@ def test_every_rule_is_registered():
         "heading/own-section-number",
         "reference/own-section-number",
         "heading/section-run",
+        "footnote/marked-note",
+        "list-count/written-twice",
+        "date/signature-time-zone",
     }
 
 

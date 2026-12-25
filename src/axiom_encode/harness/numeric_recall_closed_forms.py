@@ -35,8 +35,8 @@ Rules (registered in ``numeric_recall_structural_labels``):
     ``Section <n><letters>-<n> et seq. of [the] [U.S. Code] Title <n>``: the
     section number (``300x-21``).
 ``citation/us-code-title``
-    ``<title> U.S.C. chapter <n>`` (also ``part``, ``section`` and their
-    plurals) or ``<title> United States Code section <n>`` (also ``U.S.
+    ``<title> U.S.C. chapter <n>`` (also ``part``, ``section``, their plurals and
+    ``Sec.``) or ``<title> United States Code section <n>`` (also ``U.S.
     Code``; singular words only, because ``3 United States Code sections`` counts
     sections): the title, a number from 1 to 54, one space before the name. The
     number behind the word is not touched.
@@ -77,8 +77,8 @@ Rules (registered in ``numeric_recall_structural_labels``):
     starts with a spelled number keeps the number before it.
 
 The numbers that only name something (an OMB control number, a Public Act, the year
-of a date before an amount, a section heading) are in
-``numeric_recall_identifier_forms``.
+of a date before an amount, a section heading, a footnote, the count of a list, the
+time zone of a signature) are in ``numeric_recall_identifier_forms``.
 """
 
 from __future__ import annotations
@@ -249,7 +249,7 @@ _US_CODE_SECTION = re.compile(
 _ONE_GAP = r"(?: | ?\n ?)"
 _US_CODE_TITLE = re.compile(
     r"(?<!\w)(?P<title>[1-9]|[1-4][0-9]|5[0-4]) "
-    rf"(?:U\. ?S\. ?C\.,?{_ONE_GAP}(?:chapter|part|section)s?"
+    rf"(?:U\. ?S\. ?C\.,?{_ONE_GAP}(?:(?:chapter|part|section)s?|[Ss]ecs?\.)"
     rf"|(?:U\.S\.|United{_ONE_GAP}States){_ONE_GAP}Code,?{_ONE_GAP}"
     rf"(?:chapter|part|section)){_ONE_GAP}[1-9]"
     r"[0-9]{0,4}(?![0-9])"
