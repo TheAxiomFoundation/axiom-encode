@@ -376,6 +376,10 @@ def test_a_rule_that_uses_no_supported_rule_stays_refused():
     assert refused(unsupported, payment) == ["`kite_rate`, `payment`"]
     assert refused(RATE, _using("77", "payment", VERSION)) == ["`payment`"]
     assert refused(RATE, _using("'kite_rate'", "payment", VERSION)) == ["`payment`"]
+    noted = _using("77 # kite_rate", "payment", VERSION)
+    assert refused(RATE, noted) == ["`payment`"]
+    noted["versions"][0]["from"] = noted["versions"][0].pop("effective_from")
+    assert refused(RATE, noted) == ["`payment`"]
     # Only what is in force on the day counts.
     before = _using("kite_rate", "payment", "2020-01-01", VERSION)
     before["versions"][1]["formula"] = "77"

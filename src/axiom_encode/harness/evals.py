@@ -11064,6 +11064,7 @@ def _eval_validator_pipeline(
         rulespec_dependency_roots=validation_dependency_roots,
         validation_staging_root=_RULESPEC_VALIDATION_STAGING_ROOT.get(),
         require_complete_source_unit=require_complete_source_unit,
+        require_version_coverage=True,
         amendment_documents=amendment_documents,
         amendment_source_texts={
             document.citation_path: document.body for document in amendment_documents
@@ -16478,7 +16479,8 @@ RuleSpec requirements:
   This overrides preservation of existing local input names: if a copied
   formula uses a date-valued fact name, rename that fact consistently to a
   semantic date-window predicate in formulas and tests.
-- Do not emit more than one `versions:` entry for `kind: derived`; the runtime does not yet support period-selecting versioned formulas. Use a single source-faithful conditional formula when the provision itself defines a temporal branch, or encode only the currently applicable provision after resolving the source context. When a derived result changes only because a base rate, threshold, cap, or additive adjustment changes over time, put the dated changes on named `parameter` or helper rules and keep the consuming `kind: derived` rule to one formula, such as `base_rate + temporary_adjustment + later_adjustment`.
+- Give a `kind: derived` rule one `versions:` entry. The engine's explain mode, which runs the companion tests, picks the version in force on the first day of the case's period, but its dense mode refuses a derived rule with more than one version. Use a single source-faithful conditional formula when the provision itself defines a temporal branch, or encode only the currently applicable provision after resolving the source context. When a derived result changes only because a base rate, threshold, cap, or additive adjustment changes over time, put the dated changes on named `parameter` or helper rules and keep the consuming `kind: derived` rule to one formula, such as `base_rate + temporary_adjustment + later_adjustment`.
+  The only exception: when a law replaces the whole computation from a stated date, so that dated parameters cannot express the change, give the derived rule one version for each computation, dated from the source, and write a companion case for each version whose period starts inside it.
 - Formula strings use Axiom formula syntax: `if condition: value else: other`, `==` for equality, `and`/`or` for booleans, decimal ratios for percentages, and no Python inline ternary syntax.
   Do not write `else if` or `elif`; chain branches as `if condition: value else: if next_condition: next_value else: fallback`.
 - Function calls in formulas are expression syntax, not Python syntax. Do not
