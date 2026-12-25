@@ -71,7 +71,8 @@ def read_number_files(paths) -> tuple[dict[str, list | None] | None, list[str]]:
             isinstance(listed, list | None) for listed in table.values()
         ):
             raise ContentReadError(f"{path}: expected a list or null for each citation")
-        numbers = table | numbers
+        counted = {unit: n for unit, n in numbers.items() if n is not None}
+        numbers = numbers | table | counted
     return numbers, files
 
 
@@ -199,8 +200,8 @@ def add_content_read(sub: argparse._SubParsersAction) -> None:
         nargs="+",
         type=Path,
         help="JSON objects: citation to the list of its demanded numbers, or null; "
-        "together they name every unit that ran in the window; the first file "
-        "that names a unit counts",
+        "together they name every unit that ran in the window; the first list "
+        "of a unit counts",
     )
     sample.add_argument("--out", type=Path, required=True)
 

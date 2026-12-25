@@ -313,7 +313,8 @@ line.
   number, 1 or 2, 3 or more, and not counted. The report shows a pass rate and a fault
   rate for each group. Two reads compare inside one of the three counted groups only; the first row
   and the program rows are the mix that the queue ran. The row names the digest of each
-  file, because another way to count moves units between the groups.
+  file, so that the groups can be made again. It does not say how the file counted:
+  another way to count moves units between the groups.
 - Core passes are the reviewer-yes passes of run 1 of the weekly point. A pair
   counts only when the unit passes in both weeks. The report says how many
   units dropped out, because the rest are the easier ones.

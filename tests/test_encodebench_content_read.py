@@ -124,10 +124,14 @@ def test_two_demanded_numbers_are_the_middle_group():
 def test_the_sample_command_reads_the_number_files(tmp_path, capsys):
     results = tmp_path / "results.jsonl"
     units = ["us/statute/7/1", "us/statute/7/2", "us/statute/7/3"]
-    results.write_text("".join(json.dumps(_attempt(u)) + "\n" for u in units))
+    refused = _attempt("us/statute/7/4", outcome="refused", review="absent")
+    records = [*map(_attempt, units), refused]
+    results.write_text("".join(json.dumps(r) + "\n" for r in records))
     first, second = tmp_path / "first.json", tmp_path / "second.json"
-    first.write_text(json.dumps({units[0]: [], units[2]: None}))
-    second.write_text(json.dumps({units[0]: [1], units[1]: [1]}))
+    # The first list counts; a null does not hide the list of a later file.
+    first.write_text(json.dumps({units[0]: [], units[1]: None, units[2]: None}))
+    counted = {units[0]: [1], units[1]: [1], refused["citation"]: [1]}
+    second.write_text(json.dumps(counted))
     out = tmp_path / "sample.json"
     command = ["content-read", "sample", "--queue-results", str(results)]
     command += ["--first-day", "2026-12-17", "--end-day", "2026-12-24", "--seed", "1"]
@@ -145,9 +149,10 @@ def test_the_sample_command_reads_the_number_files(tmp_path, capsys):
         assert encodebench_cli.main(command) == 2
         assert "expected a list or null" in capsys.readouterr().err
     # A file of some units only: the others would look like a group.
+    # Here it is the refused unit, which can never be drawn.
     second.write_text(json.dumps({units[0]: [1]}))
     assert encodebench_cli.main(command) == 2
-    assert "1 of 3 units that ran have no entry" in capsys.readouterr().err
+    assert "1 of 4 units that ran have no entry" in capsys.readouterr().err
 
 
 def test_the_population_is_the_newest_reviewed_pass_of_the_window():
@@ -220,7 +225,14 @@ def build(tmp_path, release):
         return path
 
     def make(
-        cases=4, *, folder="read", controls=6, read_id="r1", days=(17, 24), note=""
+        cases=4,
+        *,
+        folder="read",
+        controls=6,
+        read_id="r1",
+        days=(17, 24),
+        note="",
+        numbers=None,
     ):
         records = []
         for n in range(1, cases + 1):
@@ -233,7 +245,7 @@ def build(tmp_path, release):
                     candidate_sha256=sha256(path.read_bytes()),
                 )
             )
-        stream = draw(records, **WINDOW, cases=80, seed=1)
+        stream = draw(records, **WINDOW, cases=80, seed=1, numbers=numbers)
         stream["window"] = {
             "first_day": f"2026-12-{days[0]}",
             "end_day": f"2026-12-{days[1]}",
@@ -1011,17 +1023,28 @@ def test_the_report_keeps_the_groups_apart(build):
     alone = report([new]).split("no demanded number | ")[1].split("\n")[0]
     both = report([new, twice]).split("no demanded number | ")[1].split("\n")[0]
     assert "5% (" in alone and "11 of 40" in both and "28% (" not in both
+    # The weights also hold for the reads without groups: 40 of 40 and 0 of 40.
+    light, heavy = (json.loads(json.dumps(old)) for _ in range(2))
+    for row, read, fault, weight in ((light, 40, 40, 1), (heavy, 40, 0, 99)):
+        row["read_id"] = f"weight-{weight}"
+        block = row["streams"]["production"]
+        block["case_weight"] = weight
+        (cell,) = block["cells"].values()
+        cell.update(read=read, fault=fault)
+    text = report([light, heavy, new]).split("read without groups | ")[1]
+    assert "40 of 80" in text.split("\n")[0] and "| 1% (" in text.split("\n")[0]
+    # A unit without a count stays in the report.
+    uncounted = _grouped(new, ("1 or 2", 20, 1, 40), ("not counted", 20, 1, 40))
+    assert "| Demanded numbers: not counted |" in report([uncounted])
 
 
 def test_a_read_counts_the_faults_of_each_group(build, capsys):
-    folder, key = build(24, folder="groups")
+    listed = {f"us-xx/statute/1-{n}": [1, 2, 3] * (n % 2) for n in range(1, 25)}
+    folder, key = build(24, folder="groups", numbers=listed)
     names = ["no demanded number", "3 or more"]
-    cases = [i for i, c in key["cases"].items() if c["stream"] == "production"]
-    for place, case in enumerate(cases):
-        key["cases"][case]["number_group"] = names[place % 2]
+    cases = [i for i, c in key["cases"].items() if c.get("number_group") == names[0]]
+    assert len(cases) == 12
     (about,) = key["streams"]
-    zero = {"passed": [], "not_passed": [], "no_rules": []}
-    about["number_groups"] = {n: {"population": 12, "queue": zero} for n in names}
     about["number_files"] = ["f" * 64]
     (folder / "key.json").write_text(json.dumps(key))
     _answer(folder, lambda case, reader: F if case == cases[0] else None)
@@ -1033,7 +1056,12 @@ def test_a_read_counts_the_faults_of_each_group(build, capsys):
     } == {names[0]: (12, 1, 12), names[1]: (12, 0, 12)}
     assert block["number_files"] == ["f" * 64]
     prompts = "".join(p.read_text() for p in folder.glob("readers/*/prompt.txt"))
-    assert not any(name in prompts for name in names)
+    assert prompts and not any(name in prompts for name in names)
+    capsys.readouterr()
+    fold = ["content-read", "fold", str(folder), "--read-on", "2026-12-24"]
+    assert encodebench_cli.main(fold) == 0
+    printed = json.loads(capsys.readouterr().out)["streams"]["production"]
+    assert "number_groups" not in printed and printed["number_files"] == ["f" * 64]
 
 
 def test_a_stream_from_before_the_groups_is_folded(build):
