@@ -330,7 +330,7 @@
       "fix": "Encode every rule the unit states, or list each operative branch that cannot be encoded in `module.deferred_outputs` with a reason that names the exact missing dependency. Do not invent a rule the source does not state.",
       "gate": "ci",
       "id": "complete-source-unit:non-computational/unproven",
-      "requires": "A module with no rules and no `module.deferred_outputs` claims that the unit states nothing to compute. The claim is accepted only when the whole unit text is a recognized non-computational form: a blank page, or, under the matching corpus heading, a references block, a document header or a regulation's authority note, or a navigation list whose every item names a sibling unit's corpus heading.",
+      "requires": "A module with no rules and no `module.deferred_outputs` claims that the unit states nothing to compute. The claim is accepted only when the whole unit text is a recognized non-computational form: a blank page, or, under the matching corpus heading, a references block, a document header or a regulation's authority note, or a navigation list whose every item names a sibling unit's corpus heading. A `source_relation` record of type `delegates` is not a rule.",
       "severity": "important",
       "site": "axiom_encode/harness/non_computational.py:non_computational_unit_issues",
       "title": "Empty module for a unit that is not a recognized non-computational form",
@@ -384,6 +384,19 @@
       "site": "axiom_encode/harness/source_completeness.py:analyze_complete_source_unit",
       "title": "Source branch neither encoded nor precisely deferred",
       "why": "A complete-source encoding claims the whole unit. A branch that is neither encoded nor deferred is silently dropped law: the module computes a result the source does not support."
+    },
+    {
+      "category": "complete-source-unit:structure",
+      "cause": "source_corpus",
+      "enforcement": "advisory",
+      "fix": "Compare the module with every numbered subsection of the source and encode or defer each one. The module can't clear this finding.",
+      "gate": "ci",
+      "id": "complete-source-unit:structure/marked-labels-unread",
+      "requires": "The labels that the publisher marks in a New Zealand row are numbered subsections in their legal order, with paragraphs and subparagraphs below them, each label alone on its line.",
+      "severity": "important",
+      "site": "axiom_encode/harness/source_completeness.py:analyze_complete_source_unit",
+      "title": "The publisher's labels don't form one outline",
+      "why": "Without such an outline the check can't ask for each subsection by its number, so a module can leave one out without a finding."
     },
     {
       "category": "complete-source-unit:t1170-evidence",
@@ -2035,7 +2048,7 @@
       "fix": "Promote the module again with the writer that computes the start basis from the unit's corpus evidence; never edit a signed manifest.",
       "gate": "manifest",
       "id": "manifest:start-basis/shape",
-      "requires": "A promotion manifest's `start_basis` is a non-empty list of objects with exactly `rule`, `field` (`versions[N].effective_from`, `versions[N].from` or a rule-level `effective_from`/`from`), `effective_from` (a real `YYYY-MM-DD` calendar date) and `basis` (`printed`, `heading`, `metadata`, `revision` or `snapshot`), one per stated start of the promoted module: no `(rule, field)` pair twice.",
+      "requires": "A promotion manifest's `start_basis` is a non-empty list of objects with exactly `rule`, `field` (`versions[N].effective_from`, `versions[N].from` or a rule-level `effective_from`/`from`), `effective_from` (a real `YYYY-MM-DD` calendar date), `basis` (`printed`, `heading`, `metadata`, `revision` or `snapshot`) and, on every entry or on none, `kind` (`effective` for `heading`, `version` for `revision`, `snapshot` for `snapshot`, else `effective`, `version` or `unclear`), one per stated start of the promoted module: no `(rule, field)` pair twice.",
       "severity": "important",
       "site": "axiom_encode/start_basis_manifest.py:shape_problems",
       "title": "Signed start basis of a promotion manifest is malformed",
@@ -2377,6 +2390,18 @@
       "site": "axiom_encode/harness/validator_pipeline.py:_compare_rulespec_output",
       "title": "A companion case expects something other than one value",
       "why": "The runner compares one value per output (or one per row for a row-ordered list); a mapping such as a whole table, or a null, cannot be compared and used to stop the run with an untyped error."
+    },
+    {
+      "category": "tests:version-coverage",
+      "cause": "encoder_output",
+      "fix": "Add a companion case whose period starts on a date inside the named version and whose `output` asserts the rule.",
+      "gate": "tests",
+      "id": "tests:version-coverage/untested",
+      "requires": "In newly generated output, each version of a derived rule with several versions is asserted by a companion case whose period starts while that version is in force.",
+      "severity": "important",
+      "site": "axiom_encode/harness/validator_pipeline.py:find_untested_derived_version_issues",
+      "title": "A dated version of a derived rule has no companion case",
+      "why": "The engine runs one version per case, the one in force on the first day of the case's period. A version that no case selects is never executed."
     },
     {
       "category": "validation-waivers:corpus-release-repin",
