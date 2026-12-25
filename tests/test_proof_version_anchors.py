@@ -28,7 +28,7 @@ def candidate(path, *, kind="effective_period", owned=False, start="0001-01-01")
 
 @pytest.mark.parametrize("generated", [True, False])
 @pytest.mark.parametrize("field", ["effective_from", "effective_to", "unknown"])
-def test_ci_anchor_scope(tmp_path, monkeypatch, generated, field):
+def test_ci_anchor_scope(tmp_path, monkeypatch, caplog, generated, field):
     path = f"versions[0].{field}"
     monkeypatch.setattr(ci, "CONTENT", candidate(path))
     # This synthetic module has no companion suite.
@@ -44,13 +44,19 @@ def test_ci_anchor_scope(tmp_path, monkeypatch, generated, field):
     assert len(result.issues) + len(notes) == 1
     assert any(path in issue for issue in result.issues) is generated
     assert any(path in note for note in notes) is not generated
+    assert (path in caplog.text) is not generated
 
 
 @pytest.mark.parametrize("owned", [True, False])
 @pytest.mark.parametrize(
     ("path", "kind", "reason"),
     [
-        ("versions.effective_from", "effective_period", "0001-01-01"),
+        (
+            "versions.effective_from",
+            "effective_period",
+            "write that date into the version and anchor this atom on it; "
+            "otherwise remove the atom",
+        ),
         ("versions[0].absent.cell", "amount", "absent"),
     ],
 )
@@ -75,6 +81,26 @@ def test_supported_anchors(path, kind, start):
     result = validate_rulespec_proofs(candidate(path, kind=kind, start=start))
     assert result.passed
     assert not result.anchor_notes
+
+
+@pytest.mark.parametrize(
+    ("dates", "field", "reason"),
+    [
+        ({"from": "2024-01-01"}, "effective_from", None),
+        ({"effective_from": "2024-01-01"}, "from", None),
+        ({"from": "0001-01-01", "to": "2022-12-31"}, "effective_to", None),
+        ({"from": "0001-01-01"}, "from", "0001-01-01"),
+        ({"from": "0001-01-01"}, "effective_from", "0001-01-01"),
+        ({"from": "2024-01-01"}, "to", "declares no `effective_to`"),
+    ],
+)
+def test_engine_date_aliases(dates, field, reason):
+    payload = yaml.safe_load(candidate(f"versions[0].{field}"))
+    payload["rules"][0]["versions"] = [{"formula": "true", **dates}]
+    result = validate_rulespec_proofs(yaml.safe_dump(payload))
+    assert result.passed
+    assert len(result.anchor_notes) == (reason is not None)
+    assert reason is None or reason in result.anchor_notes[0]
 
 
 def test_metadata_uses_the_indexed_version_only():

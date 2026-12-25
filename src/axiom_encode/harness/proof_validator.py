@@ -1085,8 +1085,13 @@ def _version_field_note(
     match = re.match(r"^versions\[(\d+)\]\.([^.\[]+)", path)
     if not match:
         return None
-    version = rule["versions"][int(match[1])]
-    field = match[2]
+    # The engine reads `from` and `to` as `effective_from` and `effective_to`.
+    alias = {"from": "effective_from", "to": "effective_to"}
+    version = {
+        alias.get(key, key): value
+        for key, value in rule["versions"][int(match[1])].items()
+    }
+    field = alias.get(match[2], match[2])
     prefix = f"Proof atom anchor mismatch: {label} anchors `{path}`, but"
     if field not in version:
         return f"{prefix} that version declares no `{field}`."
@@ -1095,7 +1100,11 @@ def _version_field_note(
         and str(atom.get("kind") or "").strip() == "effective_period"
         and str(version[field]) == "0001-01-01"
     ):
-        return f"{prefix} 0001-01-01 is a fallback start. Remove this date atom."
+        return (
+            f"{prefix} 0001-01-01 is a fallback start, which no excerpt supports. "
+            "If the excerpt states when this version starts or ends, write that date "
+            "into the version and anchor this atom on it; otherwise remove the atom."
+        )
     return None
 
 
