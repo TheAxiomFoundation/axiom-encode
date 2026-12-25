@@ -126,7 +126,7 @@ _CODE_BEFORE = re.compile(
 )
 # A list marker can stand between them: `7 CFR § 273.24 (a) 80 hours`.
 _AMOUNT_AHEAD = re.compile(
-    rf"(?:\s{{0,8}}\([a-z\d]{{1,4}}\))?\s{{0,8}}{JOINED_AMOUNT}", re.IGNORECASE
+    rf"(?:\s{{0,8}}\([a-z\d]{{1,4}}\))?\s{{0,8}}{_SERIES_AMOUNT}", re.IGNORECASE
 )
 
 
