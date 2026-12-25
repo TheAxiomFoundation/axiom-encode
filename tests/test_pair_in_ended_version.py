@@ -326,3 +326,32 @@ def test_programme_closes(judgment):
         second = wrong if judgment else f"if {wrong}: 50 else: 0"
         rules["entitled"] = _versions(formula, second)
         assert pair_finding(LAW, rules, cases)
+
+
+@pytest.mark.parametrize(
+    "limit",
+    [
+        "max(base_amount, regional_amount)",
+        "max(regional_amount, base_amount)",
+        "min(base_amount + 400, regional_amount)",
+    ],
+)
+def test_both_arguments_of_a_limit_keep_their_old_amounts(limit):
+    choice = "greater" if limit.startswith("max") else "smaller"
+    law = INCOME.replace(
+        "income limit", f"{choice} of the base amount and the regional amount"
+    )
+    rules = {
+        "base_amount": _versions("1000", "1100", law),
+        "regional_amount": _versions("1300", "1500", law),
+        OVER: f"gross_income > {limit}",
+        "eligible": f"not {OVER}",
+    }
+    cases = [
+        ("2021", {"gross_income": n}, {OVER: n > 1300, "eligible": n <= 1300})
+        for n in (1300, 1301)
+    ]
+    assert pair_finding(law, rules, cases) is None
+    for wrong in ("true", OVER):
+        rules["eligible"] = _versions(f"not {OVER}", wrong, law)
+        assert pair_finding(law, rules, cases)

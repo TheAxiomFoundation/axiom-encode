@@ -181,7 +181,7 @@ def _asserted(case: dict[str, Any], name: str, rules: dict[str, Any]) -> Any:
 
 def _compared_names(text: str) -> set[str]:
     """The names on either side of a comparison."""
-    parts = re.split(r"\b(?:and|or|not|if|elif|else|match)\b|[:,\n?]|=>", text)
+    parts = re.split(r"\b(?:and|or|not|if|elif|else|match)\b|[:\n?]|=>", text)
     return {
         name
         for part in parts
