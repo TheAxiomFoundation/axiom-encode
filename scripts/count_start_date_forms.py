@@ -11,10 +11,9 @@ depth). The script only reads them and prints JSON:
   rows where another number of the same shape stays a date;
 * ``year_ranges`` (#2790): rows whose text prints a range of years, and the
   rows for which only that range closes the snapshot;
-* ``printed_dates`` (#2941): rows of a manual whose text prints a date with its day, the
-  rows in which no such date says at any place that something begins, the rows
-  in which none says it at every place (the rule), and how many of these have
-  no metadata basis either.
+* ``printed_dates`` (#2941): rows of a manual whose text prints a date with its
+  day, the rows that print such a date without any basis for a start, and the
+  rows in which no such date has one.
 
 Each row is judged alone, as a unit of its own, with the readers of the start
 check. The witnessed heading is not computed: the recorded one bars the
@@ -44,7 +43,7 @@ from axiom_encode.harness.text_number_forms import (
     prints_year_range,
     without_manual_numbers,
 )
-from axiom_encode.harness.text_start_forms import FULL_DATE, says_start
+from axiom_encode.harness.text_start_forms import FULL_DATE
 
 _MONTHS = {
     name: index
@@ -92,18 +91,11 @@ def row_evidence(row: Mapping[str, Any]) -> sde.StartDateEvidence:
     )
 
 
-def _date_places(text: str) -> dict[date, list[bool]]:
-    """Per printed date with its day: whether each place says that it is a start.
+def _printed_days(text: str) -> set[date]:
+    """The dates with their day that the check itself finds printed in ``text``."""
 
-    The check's own reader decides whether a place prints the date.
-    """
-
-    places: dict[date, list[bool]] = {}
-    for found in FULL_DATE.finditer(text):
-        value = _printed_day(found.group(0))
-        if value is not None and sde.text_prints_date(found.group(0), value):
-            places.setdefault(value, []).append(says_start(text, *found.span()))
-    return places
+    days = {_printed_day(found.group(0)) for found in FULL_DATE.finditer(text)}
+    return {day for day in days if day and sde.text_prints_date(text, day)}
 
 
 def _printed_day(printed: str) -> date | None:
@@ -134,15 +126,14 @@ def row_findings(row: Mapping[str, Any]) -> set[str]:
         return found
     evidence = row_evidence(row)
     blanked = without_manual_numbers(text, evidence.manual_prefixes)
-    places = _date_places(blanked)
-    if places and sde.is_manual_citation(evidence.unit_citation_paths[0]):
+    days = _printed_days(blanked)
+    if days and sde.is_manual_citation(evidence.unit_citation_paths[0]):
         found.add("printed_dates.rows")
-        other = bool(evidence.metadata_dates)
-        for name, says in (("at_any_place", any), ("at_every_place", all)):
-            if not any(says(forms) for forms in places.values()):
-                found.add(f"printed_dates.no_start_form_{name}")
-                if not other:
-                    found.add(f"printed_dates.no_start_form_{name}_and_no_other_basis")
+        bases = [sde.start_basis(evidence, day, source_text=text) for day in days]
+        if None in bases:
+            found.add("printed_dates.a_date_without_a_basis")
+        if not any(bases):
+            found.add("printed_dates.no_date_with_a_basis")
     if blanked != text:
         found.add("manual_numbers.rows")
         if _SHAPE.search(blanked):

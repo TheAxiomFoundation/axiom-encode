@@ -12,7 +12,7 @@ import pytest
 
 from axiom_encode.harness import start_date_evidence as sde
 from axiom_encode.harness.text_start_forms import FULL_DATE, text_prints_start
-from scripts.count_start_date_forms import _date_places
+from scripts.count_start_date_forms import _printed_days, row_findings
 from tests.test_start_date_basis import (
     MANUAL,
     POLICY,
@@ -61,6 +61,9 @@ def test_every_form_of_a_date_is_judged(printed):
         "The rule takes effect on July 1, 2024.",
         "The rule goes into effect July 1, 2024",
         "Effective date of July 1, 2024",
+        "The effective date is July 1, 2024.",
+        "effective from July 1, 2024",
+        "for quarters beginning with July 1, 2024",
         "Effective Date" + " " * 60 + "7/1/2024",
         "**Effective Date:** July 1, 2024",
         "Effective Date \u2013 July 1, 2024",
@@ -115,7 +118,24 @@ def test_every_form_of_a_date_is_judged(printed):
         "(A) July 1, 2024, through June 30, 2025, shall be 3.25 percent",
         "The pilot ran 7/1/2024 thru 6/30/2025.",
         "applies to July 1, 2024 through June 30, 2025",
+        # A prohibition or an exception begins on its day: the negation is not one of
+        # the beginning. Words of POMS RS 00204.010 and 42 U.S.C. 1397kk are among them.
+        "The limit does not apply on or after July 1, 2024 but before July 1, 2025.",
+        "Do not count income beginning July 1, 2024.",
+        "Do not count income effective July 1, 2024.",
+        "Therefore, they are not lawfully present beginning 7/1/2024.",
+        "The person is not eligible effective July 1, 2024.",
+        "the Secretary shall not on or after July 1, 2024, approve a waiver",
+        "The credit is not\navailable from and after July 1, 2024.",
+        "The fee is never due starting July 1, 2024.",
+        "The form is no longer used commencing July 1, 2024.",
         # Plain words of commencement.
+        "The period commences July 1, 2024.",
+        "The payments commence on July 1, 2024.",
+        "on the Order coming into force on July 1, 2024",
+        "SNAP manual (updated 7/1/2024)",
+        "SNAP manual (Revised 7/1/2024)",
+        "July 1, 2024   through \n  June 30, 2025",
         "This section shall become operative on July 1, 2024.",
         "Operative date: July 1, 2024",
         "These Regulations come into force on 1 July 2024.",
@@ -174,7 +194,10 @@ def test_a_text_that_says_start(text):
         "The rules cease to have effect from July 1, 2024.",
         "These Regulations do not come into force on July 1, 2024.",
         "The section becomes inoperative on July 1, 2024.",
-        "not on or after July 1, 2024",
+        "The paragraph will no longer be effective on July 1, 2024 unless it is kept.",
+        "The clause shall cease to be effective on July 1, 2024.",
+        "The benefit does not start July 1, 2024.",
+        "The limit no longer applies from July 1, 2024.",
         "from July 1, 2023 through July 1, 2024 - June 30, 2025",
         "(prior to July 1, 2024 or after June 30, 2025)",
         "entered before 7/1/2024 - 9/30/2025",
@@ -191,6 +214,10 @@ def test_a_text_that_says_start(text):
         "The rule is no\nlonger effective July 1, 2024.",
         "It may not\nbecome\neffective July 1, 2024.",
         "The rule ceases\nto be effective July 1, 2024.",
+        # A stamp opens its line. These lines go on with a sentence.
+        "The notice was issued July 1, 2024.",
+        "The notice was\nissued July 1, 2024.",
+        "the letter that the agency\nlast revised July 1, 2024",
         # A list, and no period.
         "Born 7/1/2024\n- 8/1/2025 review",
         # Another event.
@@ -276,29 +303,58 @@ def test_a_cut_window_opens_no_clause():
     # Exactly at the cut, the stamp seems to stand at the start of the text.
     for length in range(30, 60):
         assert basis("a" * length + " revised July 1, 2024") is None
-    assert basis("as" + " " * 395 + "revised July 1, 2024") is None
-    assert basis("\n" + " " * 395 + "revised July 1, 2024") is None
-    assert basis("\n" + " " * 380 + "revised July 1, 2024") == "printed"
+    assert basis("as" + " " * 395 + "Revised July 1, 2024") is None
+    assert basis("\n" + " " * 395 + "Revised July 1, 2024") is None
+    assert basis("\n" + " " * 380 + "Revised July 1, 2024") == "printed"
+    # Behind the date, too, no more is read than the window.
+    assert basis("July 1, 2024 through" + " " * 370 + "June 30, 2025") == "printed"
+    assert basis("July 1, 2024 through" + " " * 400 + "June 30, 2025") is None
 
 
 def test_the_count_reads_the_dates_of_the_check():
     for printed in PRINTS:
-        assert _date_places(f"Effective {printed}.") == {DAY: [True]}
-    assert _date_places("Beginning 5/16/80.") == {date(1980, 5, 16): [True]}
-    # Neither of them reads a month in small letters.
-    mixed = "Effective July 1, 2024. Paid july 1, 2024."
-    assert basis(mixed) == "printed"
-    assert _date_places(mixed) == {DAY: [True]}
-    assert basis("Effective july 1, 2024.") is None
-    assert _date_places("Effective july 1, 2024.") == {}
-    judged = 0
-    for file in sorted(REPLAY.glob("*/source.txt")):
-        text = file.read_text(encoding="utf-8")
-        for value, places in _date_places(text).items():
-            judged += 1
-            says = text_prints_start(text, value, sde.text_prints_date)
-            assert says == all(places), (file.parent.name, value)
-    assert judged > 50
+        assert _printed_days(f"Paid {printed}.") == {DAY}
+    assert _printed_days("5/16/49 and 5/16/50") == {
+        date(2049, 5, 16),
+        date(1950, 5, 16),
+    }
+    # The check reads no month in small letters, and nobody reads an impossible day.
+    assert _printed_days("Effective july 1, 2024, or 2/30/2024.") == set()
+
+
+@pytest.mark.parametrize(
+    ("text", "stated", "expected"),
+    [
+        ("Effective July 1, 2024.", None, set()),
+        ("Paid July 1, 2024.", None, {"a_date_without", "no_date_with"}),
+        ("Effective July 1, 2024. Paid July 5, 2024.", None, {"a_date_without"}),
+        # The check reads 7/1/24 as a day of 1924 too, so it is no start in 1924.
+        (
+            "Effective July 1, 1924. Born 7/1/24.",
+            None,
+            {"a_date_without", "no_date_with"},
+        ),
+        # Only the day that the metadata states has a basis there.
+        ("Paid July 1, 2024.", "2024-07-01", set()),
+        ("Paid July 1, 2024.", "2023-01-01", {"a_date_without", "no_date_with"}),
+    ],
+)
+def test_the_count_asks_the_check_for_each_date(text, stated, expected):
+    row = {
+        "citation_path": "us/manual/b/1",
+        "body": text,
+        "source_as_of": "2026-01-01",
+        "expression_date": "2026-01-01",
+        "metadata": {"effective_date": stated} if stated else {},
+    }
+    names = {f"printed_dates.{name}_a_basis" for name in expected}
+    assert row_findings(row) == {"printed_dates.rows"} | names
+
+
+def test_a_number_in_front_of_a_month_is_no_day():
+    # "2 July 15" is no day of 2015.
+    text = "Table 2 July 15, 2024 through June 30, 2025"
+    assert basis(text, date(2024, 7, 15)) == "printed"
 
 
 def test_a_month_with_a_year_keeps_its_own_form():

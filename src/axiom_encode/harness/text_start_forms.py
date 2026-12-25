@@ -39,7 +39,8 @@ FULL_DATE = re.compile(
 # line break (`_one_line`). Stored text wraps, so a line break can stand between
 # any two words of a form.
 # Directly in front of the date. A stamp of an edition ("Revised", "Issued") must
-# open its line or its clause.
+# open its line or its clause. A small letter behind a line break goes on with the
+# sentence of the line before ("The notice was\nissued July 1, 2024").
 _BEGINS_BEFORE = re.compile(
     r"(?:"
     r"(?<!\w[-\u00ad\u2010-\u2014])"
@@ -47,19 +48,22 @@ _BEGINS_BEFORE = re.compile(
     r"(?:\sdates?)?"
     r"|\b(?:com(?:es?|ing)|came)\sinto\s(?:force|effect|operation)\b"
     r"|\b(?:(?:with|has|have|in)\seffect|in\sforce)\sfrom\b"
-    r"|\b(?:begin(?:s|ning)?|start(?:s|ing)?|commenc(?:es?|ing))\b"
-    r"|\b(?:on\s(?:or|and)|from\sand)\safter"
+    r"|\b(?:begins?|starts?|commences?)\b"
+    r"|(?P<time>\b(?:beginning\b|starting\b|commencing\b|(?:on\s(?:or|and)|from\sand)\safter))"
     r"|\b(?:issue|revision|release|start|beginning)\sdate"
-    r"|(?:^|\n|[.:;|*\u2022\u2010-\u2014-])\s?(?:last\s)?(?:revised|rev|updated|issued)\b\.?"
+    r"|(?:^|\n(?-i:(?![a-z]))|[.:;|*\u2022\u2010-\u2014-])\s?(?:last\s)?(?:revised|rev|updated|issued)\b\.?"
     r"|\((?:revised|rev|updated)\b\.?"
     r")[\s:;,|*(\u2010-\u2014-]{0,6}(?:(?:is|on|as\sof|of|from|with)\s)?(?:the\s)?\Z",
     re.IGNORECASE,
 )
-# A negation up to two words in front of the form turns it around: "no longer
-# effective", "may not become effective", "does not begin", "ceases to be
-# effective".
+# A negation of the beginning itself turns the form around: "no longer effective",
+# "may not become effective", "does not begin", "ceases to be effective". A negation
+# of anything else does not, and never one in front of a point in time (`time`): from
+# that day on, "the limit does not apply on or after July 1, 2023", "they are not
+# lawfully present beginning 10/15/2001".
 _NEGATED = re.compile(
-    r"\b(?:no\slonger|not|never|cannot|ceases?\sto)(?:\s\w+){0,2}\s?\Z", re.IGNORECASE
+    r"\b(?:no\slonger|not|never|cannot|ceases?\sto)(?:\s(?:yet|again|be|become))*\s\Z",
+    re.IGNORECASE,
 )
 # The end of a period directly in front of the date, and what opens that period
 # in the same sentence. "At the beginning of the interview" opens none. A small
@@ -105,7 +109,8 @@ def says_start(text: str, start: int, end: int) -> bool:
         before = "x" + before
     form = _BEGINS_BEFORE.search(before)
     if form is not None:
-        return _NEGATED.search(before[: form.start()]) is None
+        negated = _NEGATED.search(before[: form.start()]) is not None
+        return form["time"] is not None or not negated
     behind = _BEGINS_BEHIND.match(_one_line(text[end : end + _WINDOW]))
     if behind is None or _ENDS_THERE.search(before) is not None:
         return False

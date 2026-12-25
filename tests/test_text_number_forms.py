@@ -206,8 +206,6 @@ def test_the_count_reads_a_folder_of_rows(tmp_path):
         "year_ranges.rows": 3,
         "year_ranges.snapshot_closes": 1,
         "printed_dates.rows": 3,
-        "printed_dates.no_start_form_at_any_place": 2,
-        "printed_dates.no_start_form_at_any_place_and_no_other_basis": 1,
-        "printed_dates.no_start_form_at_every_place": 3,
-        "printed_dates.no_start_form_at_every_place_and_no_other_basis": 2,
+        "printed_dates.a_date_without_a_basis": 2,
+        "printed_dates.no_date_with_a_basis": 2,
     }

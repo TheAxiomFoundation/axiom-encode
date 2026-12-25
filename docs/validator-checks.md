@@ -800,9 +800,14 @@ Known limits of the rule:
   "comes into force" (or "effect", "operation"), "with effect from", "has effect
   from", "in force from", "beginning", "starting", "commencing", "on or after",
   "from and after" or a date label ("Effective Date", "Issue Date", "Revision
-  Date", "Release Date", "Start Date"), with no "not", "never", "no longer",
-  "cannot" or "ceases to" up to two words before; or a stamp ("Revised", "Rev.",
-  "Updated", "Issued") that opens its line or clause. Or directly behind it stands
+  Date", "Release Date", "Start Date"); or a stamp ("Revised", "Rev.", "Updated",
+  "Issued") that opens its line or clause. A small letter behind a line break goes on
+  with a sentence, so "The notice was / issued July 1, 2024" has no stamp. A negation
+  of the beginning itself takes the form away: "not effective", "no longer be
+  effective", "does not begin", "ceases to be effective". A negation of anything else
+  doesn't, because a prohibition or an exception begins on its day, too: "does not
+  apply on or after July 1, 2023", "do not count income beginning July 1, 2024", "not
+  lawfully present beginning 10/15/2001". Or directly behind the date stands
   the end of a period ("October 1, 2025 through September 30, 2026") or "and
   after", unless a word in front of the date makes it an end itself ("before",
   "prior to", "through", "until", "after"). Or the date is the end of a period
@@ -813,15 +818,17 @@ Known limits of the rule:
   form. So "entered on 5/16/80 ... beginning 5/16/80" and "prior to July 1, 2004 ...
   on or after July 1, 2004" give no start. The cost: a right start in another form
   (`(08/01/2024, 23-28)`, "increased to $50 on July 1, 2024", the end of a period
-  behind "and before" or "but prior to", or "Effective upon enactment, July 4,
-  2025"), or one that the text also prints another way, needs another basis.
-  Limits on the other side, where the date still counts as before: "repealed
-  effective July 1, 2024"; the benefit period of an example person ("from 3/1/2021
-  through 2/28/2022", also with "but before"); a range of birth dates in a table
-  ("1/2/57 thru 1/1/58"); a period whose end is no date or lies before its start; a
-  "beginning" elsewhere in a sentence with "but before"; and another beginning than
-  that of the rule. A date in an `effective_period` proof text from outside the unit
-  text needs no form.
+  behind "and before" or "but prior to", "no longer applies from July 1, 2024", or
+  "Effective upon enactment, July 4, 2025"), or one that the text also prints another
+  way, needs another basis.
+  Limits on the other side, where the date still counts as before: "repealed effective
+  July 1, 2024" and "not effective on or after July 1, 2024"; a wrapped sentence with a
+  capital stamp ("The notice was / Issued"); the benefit period of an example person
+  ("from 3/1/2021 through 2/28/2022", also with "but before"); a range of birth dates in
+  a table ("1/2/57 thru 1/1/58"); a period whose end is no date or lies before its
+  start; a "beginning" elsewhere in a sentence with "but before"; and another beginning
+  than that of the rule. A date in an `effective_period` proof text from outside the
+  unit text needs no form.
 - A manual number has the shape of a date (`WAG 06-20-00`, `PM 03-02-00`). It
   is read as a number, so it bars no snapshot and supports no start, only where
   the unit's row names the prefix (`text_number_forms.py`, #2781): a metadata key
