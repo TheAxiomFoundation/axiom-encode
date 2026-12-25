@@ -46845,8 +46845,10 @@ def _formula_has_direct_connectorless_upper_bound(
 # A comparison worded in two halves, one of them equality: "equal to or less
 # than $133", "equals or exceeds $133", "at/below $133", "less than, or equal
 # to, $133". Both halves state one limit, and the limit holds at the amount
-# itself. This is the one closed list of such wordings; every reader of a source
-# boundary goes through it. A half that isn't listed here is read alone.
+# itself. This closed list serves the reader of a sentence's limits, its split
+# into clauses and the filter before it; `_STATED_BOUND_ALTERNATIVE` and
+# `_source_relation_tokens` keep their own wordings. A half that isn't listed here
+# is read alone.
 _EQUAL_HALF = (
     r"(?:equal(?:s|l?ed|l?ing)?(?:\s+to)?|equivalent\s+to|(?:the\s+)?same\s+as|"
     r"meet(?:s|ing)?)"
@@ -46866,7 +46868,9 @@ _INCLUSIVE_COMPARISON = re.compile(
     rf"(?:(?P<first_upper>{_UPPER_HALF}|less)|{_LOWER_HALF}|more|greater)"
     r"(?P<first_comma>\s*,)?"
     rf"{_HALVES_JOINED}equal(?:s|l?ed|l?ing)?(?:\s+to)?\b"
-    r"(?(first_comma)(?:\s*,)?))",
+    r"(?(first_comma)(?:\s*,)?))"
+    # The numbers reader takes "2/3" for 2, so no wording before a slash fraction.
+    r"(?!(?:\s*,)?\s*(?:to(?:\s*,)?\s*)?\d+\s*/\s*\d)",
     flags=re.IGNORECASE,
 )
 

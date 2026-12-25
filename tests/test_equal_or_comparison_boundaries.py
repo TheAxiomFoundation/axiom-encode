@@ -361,6 +361,23 @@ def test_the_second_limit_needs_no_conjunction_before_it(text, expected):
     assert _second(text) == expected
 
 
+def _asked(text: str) -> set[float]:
+    """The amounts asked for before the split into clauses."""
+
+    branches = recognize_source_structure(
+        text, corpus_citation_path="us/statute/7/9999"
+    )
+    roots = completeness_module._active_or_root_source_branches(
+        text, branches=branches, active_branches=branches, deferred_paths=set()
+    )
+    return {
+        float(occurrence.value)
+        for _branch, occurrence in completeness_module._source_boundary_obligations(
+            roots, extract_numeric_occurrences=EXTRACT
+        )
+    }
+
+
 @pytest.mark.parametrize(
     "text",
     (
@@ -369,21 +386,36 @@ def test_the_second_limit_needs_no_conjunction_before_it(text, expected):
     ),
 )
 def test_a_wording_with_no_amount_behind_it_adds_no_demand(text):
-    branches = recognize_source_structure(
-        text, corpus_citation_path="us/statute/7/9999"
-    )
-    roots = completeness_module._active_or_root_source_branches(
-        text, branches=branches, active_branches=branches, deferred_paths=set()
-    )
-    asked = {
-        float(occurrence.value)
-        for _branch, occurrence in completeness_module._source_boundary_obligations(
-            roots, extract_numeric_occurrences=EXTRACT
-        )
-    }
-
-    assert 7 not in asked
+    assert 7 not in _asked(text)
     assert _second(text) == []
+
+
+def test_a_slash_fraction_behind_a_wording_asks_for_no_whole_number():
+    # New Hampshire, FSM 211.09. The numbers reader takes "2/3" for 2.
+    text = (
+        "Boarders receiving 1 or 2 meals each day must pay an amount equal to or "
+        "exceeding 2/3 of the maximum monthly coupon allotment for the size of the "
+        "boarder household."
+    )
+
+    assert _asked(text) == set()
+    assert _second(text) == []
+
+
+@pytest.mark.parametrize(
+    "wording",
+    (
+        "equal to or exceeding",
+        "equal to, or exceeding,",
+        "less than or equal to",
+        "less than, or equal to,",
+    ),
+)
+def test_only_a_slash_fraction_keeps_a_wording_as_it_is(wording):
+    joined = completeness_module._with_inclusive_comparisons_joined
+
+    assert joined(f"an amount {wording} 2/3 of") == f"an amount {wording} 2/3 of"
+    assert wording not in joined(f"an amount {wording} 1 1/2 percent of")
 
 
 def test_an_equality_with_its_own_number_is_a_separate_clause():
