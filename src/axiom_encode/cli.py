@@ -288,6 +288,7 @@ from .harness.evals import (
     _DEFAULT_SUITE_RETRY_ATTEMPTS,
     _EVAL_RESULT_ARTIFACT_SPECS,
     GENERALIST_REVIEW_EVIDENCE_ATTR,
+    REPAIR_ANSWER_REFUSED,
     VALIDATION_RETRY_CANDIDATE_MAX_FILE_BYTES,
     CodexLoginLinkError,
     ValidationRetryCandidate,
@@ -4339,7 +4340,9 @@ def main():
         default=[],
         help=(
             "Independent-review findings that the generated encoding must address "
-            "without narrowing unaffected source-backed behavior (repeatable)"
+            "without narrowing unaffected source-backed behavior (repeatable). "
+            "They have no effect on a repair candidate that passes the checks, "
+            "unless --generate-from-repair-candidate is given"
         ),
     )
     encode_parser.add_argument(
@@ -4365,8 +4368,9 @@ def main():
         "--repair-candidate-root",
         type=Path,
         help=(
-            "Root containing one preserved validator-rejected generated candidate; "
-            "requires --repair-candidate-path"
+            "Root containing one preserved generated candidate: one that the "
+            "validator rejected or, with --generate-from-repair-candidate, one "
+            "that passes the checks; requires --repair-candidate-path"
         ),
     )
     encode_parser.add_argument(
@@ -4392,6 +4396,18 @@ def main():
             "Keep the hash-bound repair candidate RuleSpec immutable and permit "
             "only a non-weakening companion-test expansion required by a v2 "
             "review contract"
+        ),
+    )
+    encode_parser.add_argument(
+        "--generate-from-repair-candidate",
+        action="store_true",
+        help=(
+            "Have the model work the --review-findings into a repair candidate "
+            "that already passes the checks; without this switch such a "
+            "candidate is returned as it is and the findings have no effect. "
+            "Requires the four --repair-candidate-* options and "
+            "--review-findings; not available with --apply, "
+            "--repair-candidate-tests-only or --replace-rulespec-path"
         ),
     )
     encode_parser.add_argument(
@@ -44425,6 +44441,36 @@ def _load_initial_validation_retry_feedback(args: Any) -> tuple[str, ...]:
     )
 
 
+def _candidate_to_generate_from(
+    args: Any,
+    candidate: ValidationRetryCandidate | None,
+) -> ValidationRetryCandidate | None:
+    """Check ``--generate-from-repair-candidate`` and mark its candidate."""
+
+    if getattr(args, "generate_from_repair_candidate", False) is not True:
+        return candidate
+    if candidate is None or not getattr(args, "review_findings", None):
+        raise ValueError(
+            "encode --generate-from-repair-candidate requires "
+            "--repair-candidate-root, --repair-candidate-path, "
+            "--repair-candidate-rulespec-sha256, --repair-candidate-tests-sha256 "
+            "and --review-findings"
+        )
+    for option, used in (
+        ("--apply", getattr(args, "apply", False)),
+        (
+            "--repair-candidate-tests-only",
+            getattr(args, "repair_candidate_tests_only", False),
+        ),
+        ("--replace-rulespec-path", getattr(args, "replace_rulespec_path", None)),
+    ):
+        if used:
+            raise ValueError(
+                f"encode --generate-from-repair-candidate cannot be used with {option}"
+            )
+    return dataclass_replace(candidate, context_role="passing")
+
+
 def _validate_tests_only_repair_contract(
     args: Any,
     candidate: ValidationRetryCandidate | None,
@@ -44487,6 +44533,17 @@ def _validate_tests_only_repair_contract(
         )
 
 
+def _repair_answer_refusals(attempt: _FailedEncodeAttempt) -> list[str]:
+    """The attempt's refusals under ``--generate-from-repair-candidate``."""
+
+    # Only the materialized list: the other one may be long and lazy.
+    return [
+        issue
+        for issue in getattr(attempt, "full_validation_issues", None) or ()
+        if isinstance(issue, str) and issue.startswith(REPAIR_ANSWER_REFUSED)
+    ]
+
+
 def _best_validation_retry_attempt(
     prior_attempts: Sequence[_FailedEncodeAttempt],
 ) -> _FailedEncodeAttempt | None:
@@ -44494,6 +44551,11 @@ def _best_validation_retry_attempt(
 
     if not prior_attempts:
         return None
+    # A refused answer left the original candidate in its place. That one has
+    # no findings of its own, so it would outrank every draft that has some.
+    prior_attempts = [
+        attempt for attempt in prior_attempts if not _repair_answer_refusals(attempt)
+    ] or prior_attempts
     if any(attempt.validation_issue_count is None for attempt in prior_attempts):
         # Historical and unit-test callers without comparable full counts retain
         # the original immediately-preceding-candidate behavior.
@@ -44871,6 +44933,22 @@ def _encode_validation_retry_context(
         return _encode_validation_retry_feedback(
             prior_attempts
         ), initial_retry_candidate
+    if initial_retry_candidate is not None and (
+        refusals := _repair_answer_refusals(prior_attempts[-1])
+    ):
+        # Start from the original again, never from what the model wrote. When
+        # the checks refused the original itself, it isn't called passing.
+        last = prior_attempts[-1]
+        issues = [
+            issue
+            for issue in last.full_validation_issues
+            if not str(issue).startswith("[non-blocking] ")
+        ]
+        return _encode_validation_retry_feedback((last,)), (
+            initial_retry_candidate
+            if len(refusals) == len(issues)
+            else dataclass_replace(initial_retry_candidate, context_role="rejected")
+        )
     selected_attempt = _best_validation_retry_attempt(prior_attempts)
     candidate = selected_attempt.candidate if selected_attempt is not None else None
     if candidate is None:
@@ -48237,8 +48315,14 @@ def _run_encode_attempts_with_retries(
         if raw_emit_destination is not None
         else None
     )
-    initial_retry_candidate = _load_initial_validation_retry_candidate(args)
+    initial_retry_candidate = _candidate_to_generate_from(
+        args, _load_initial_validation_retry_candidate(args)
+    )
     initial_retry_feedback = _load_initial_validation_retry_feedback(args)
+    if getattr(args, "generate_from_repair_candidate", False) is True:
+        # The caller states that the candidate passes. An older refusal of it
+        # would say the opposite in the same prompt.
+        initial_retry_feedback = ()
     _validate_tests_only_repair_contract(args, initial_retry_candidate)
     _validate_preserved_repair_companion(args, initial_retry_candidate)
     failed_attempts: tuple[_FailedEncodeAttempt, ...] = ()
@@ -49173,6 +49257,9 @@ def _run_encode_attempt(
         # never activate the accept-valid-retry-candidate generation shortcut.
         validation_retry_candidate = getattr(replacement_target, "baseline", None)
     write_replacement_trial_marker(args)
+    generate_from_repair_candidate = (
+        getattr(args, "generate_from_repair_candidate", False) is True
+    )
     results = run_model_eval(
         citations=[args.citation],
         runner_specs=[runner],
@@ -49215,6 +49302,12 @@ def _run_encode_attempt(
             initial_retry_candidate is not None
             and not prior_attempts
             and getattr(args, "repair_candidate_tests_only", False) is not True
+            and not generate_from_repair_candidate
+        ),
+        **(
+            {"generate_from_candidate": initial_retry_candidate}
+            if generate_from_repair_candidate
+            else {}
         ),
         required_deferred_output_contracts=(
             deferred_output_review_contract.required_deferred_outputs
