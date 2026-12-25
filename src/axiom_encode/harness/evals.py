@@ -246,7 +246,7 @@ from .policyengine_runtime import (
     PolicyEngineRuntimeError,
 )
 from .pricing import estimate_anthropic_refusal_cost_usd, estimate_usage_cost_usd
-from .proof_validator import find_interpretation_yaml_issues
+from .proof_validator import _rule_proof, find_interpretation_yaml_issues
 from .publisher_history_notes import (
     HISTORY_METADATA_KEYS,
     HISTORY_NOTES_KEY,
@@ -11988,8 +11988,10 @@ def generalist_review_source(
 #: number of items the step changed (1 when it reports no items). The entry of
 #: a retry overlay also lists, as `interpretation_repairs`, the readings that
 #: it restored, removed or replaced, and those that the model sent again with
-#: other content, with their old and new status. Recorded only: no step and no
-#: gate reads it. Trimming leading or trailing whitespace
+#: other content, with their old and new status. As `repair_starts` it lists the
+#: rules whose start alone a short answer moved, in this try or in the one that it
+#: builds on: old and new day, cited document and quote. Recorded only: no gate
+#: reads it. Trimming leading or trailing whitespace
 #: and binding `module.source_verification` are not repairs and are not
 #: recorded. `None` outside a recording invocation.
 _PIPELINE_REPAIRS: ContextVar[list[dict[str, object]] | None] = ContextVar(
@@ -13422,6 +13424,7 @@ def _run_single_eval_once(
         validation_retry_candidate=validation_retry_candidate,
         repair_candidate_tests_only=repair_candidate_tests_only,
         required_import_targets=required_import_targets,
+        **({"repair_starts": True} if generate_from_candidate is not None else {}),
     )
     generation_prompt_sha256 = _sha256_text(prompt)
     output_file = _contained_eval_output_file(output_root, runner.name, relative_output)
@@ -15086,11 +15089,31 @@ Structured companion-test apply-admission contract:
 """
 
 
+#: The short answer for a rule whose start alone changes, which only a run with
+#: ``--generate-from-repair-candidate`` takes (:func:`_whole_repair_start_rules`).
+_REPAIR_START_INSTRUCTION = """\
+- When only the start of a rule changes, you may answer it in the short form below.
+  The encoder keeps every other word of the rule, sets the start of its one version
+  and adds the quote as an `effective_period` proof. Quote the words that date this
+  rule's own paragraph. Write the whole rule when it has more than one version or
+  when anything else in it changes, such as an old proof of the start that must go.
+  A rule that you do not name keeps its start.
+
+  rules:
+  - name: first_rate
+    repair_start: '2025-04-01'
+    repair_start_proof:
+      corpus_citation_path: <bound amendment document>
+      excerpt: <the words that date this paragraph>
+"""
+
+
 def _format_validation_retry_candidate(
     candidate: ValidationRetryCandidate | None,
     *,
     target_file_name: str,
     tests_only: bool = False,
+    repair_starts: bool = False,
 ) -> str:
     """Render one rejected candidate as untrusted, editable retry context."""
 
@@ -15201,6 +15224,8 @@ companion test file required by the task and deterministic validation.
             "prose or patch syntax.\n"
         )
     )
+    if repair_starts:
+        repair_instruction += _REPAIR_START_INSTRUCTION
     if passing:
         repair_instruction = repair_instruction.replace(
             "this rejected candidate", "this candidate"
@@ -15264,6 +15289,7 @@ def _build_rulespec_eval_prompt(
     validation_retry_candidate: ValidationRetryCandidate | None = None,
     repair_candidate_tests_only: bool = False,
     required_import_targets: Sequence[str] = (),
+    repair_starts: bool = False,
 ) -> str:
     """Build the RuleSpec authoring prompt used by current evals."""
     if validation_retry_feedback and validation_retry_candidate is None:
@@ -16116,6 +16142,7 @@ Preferred principal output:
         validation_retry_candidate,
         target_file_name=target_file_name,
         tests_only=repair_candidate_tests_only,
+        repair_starts=repair_starts,
     )
     required_import_section = ""
     if required_import_targets:
@@ -17246,6 +17273,7 @@ def _build_eval_prompt(
     validation_retry_candidate: ValidationRetryCandidate | None = None,
     repair_candidate_tests_only: bool = False,
     required_import_targets: Sequence[str] = (),
+    repair_starts: bool = False,
 ) -> str:
     """Build a prompt-only eval request with explicit provenance rules."""
     return _build_rulespec_eval_prompt(
@@ -17266,6 +17294,7 @@ def _build_eval_prompt(
         validation_retry_candidate=validation_retry_candidate,
         repair_candidate_tests_only=repair_candidate_tests_only,
         required_import_targets=required_import_targets,
+        repair_starts=repair_starts,
     )
 
 
@@ -22760,6 +22789,12 @@ def _repair_misplaced_module_inputs(content: str) -> tuple[str, tuple[str, ...]]
     return safe_dump_yaml(payload, sort_keys=False).strip() + "\n", names
 
 
+_BARE_REPAIR_START = re.compile(
+    r"(\brepair_start:[ \t]+)([0-9]{4}-[0-9]{2}-[0-9]{2})(?=[ \t]*(?:[,}#]|$))",
+    re.MULTILINE,
+)
+
+
 def _normalize_main_eval_content(
     content: str,
     *,
@@ -22788,6 +22823,17 @@ def _normalize_main_eval_content_steps(
     if target_path.suffix != RULESPEC_FILE_SUFFIX:
         raise ValueError("RuleSpec artifacts must use canonical .yaml paths")
     content = _clean_generated_file_content(content, record_target=target_path)
+    # YAML can't load 2025-02-30, and its error names no rule. As text the day gets
+    # to the step that reads short answers, which refuses it with the rule's name.
+    before = content
+    content = _BARE_REPAIR_START.sub(r"\1'\2'", content)
+    _record_pipeline_repair(
+        "repair_start_as_text",
+        phase="staging",
+        target=target_path,
+        before=before,
+        after=content,
+    )
     content = _expand_generated_yaml_anchors(content, target=target_path)
     try:
         if find_interpretation_yaml_issues(content):
@@ -24571,6 +24617,151 @@ def _keep_omitted_keys(generated: dict, preserved: dict, path: str = "") -> list
     return labels
 
 
+_REPAIR_START_PROOF_PATH = "versions[0].effective_from"
+_REPAIR_START_PROOF_KIND = "effective_period"
+
+
+def _repair_start_day(item: Mapping[str, object]) -> str:
+    """The day of a short answer as text, or a refusal that names its rule."""
+
+    value = item.get("repair_start")
+    if isinstance(value, date) and not isinstance(value, datetime):
+        return value.isoformat()
+    if isinstance(value, str) and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
+        with contextlib.suppress(ValueError):
+            return date.fromisoformat(value).isoformat()
+    raise ValueError(
+        f"rule `{item.get('name')}`: `repair_start` must be a day in the form "
+        f"YYYY-MM-DD, not `{value}`"
+    )
+
+
+def _repair_start_items(rules: object) -> list[dict]:
+    """The short answers among ``rules``: named items with a ``repair_start`` key."""
+
+    return [
+        item
+        for item in (rules if isinstance(rules, list) else ())
+        if isinstance(item, dict)
+        and isinstance(item.get("name"), str)
+        and not {"repair_start", "repair_start_proof"}.isdisjoint(item)
+    ]
+
+
+def _whole_repair_start_rules(
+    generated: object,
+    preserved: object,
+    earlier: Mapping[str, Mapping[str, str]],
+) -> list[dict[str, str]]:
+    """Write out each short answer in ``generated`` as the whole rule.
+
+    A short answer is for a rule whose start alone changes. The rule keeps every
+    word of the candidate; its one version gets the new start, and its proof the
+    quote. Returns the moves for the run's record. ``earlier`` has those of the
+    try that wrote the candidate: a new answer replaces that quote, and the old
+    day stays the one from before it.
+
+    No code sees whether the quote dates this rule's paragraph. The proof check
+    reads the quote in the cited document, and the start check its day.
+    """
+
+    moves: list[dict[str, str]] = []
+    for item in _repair_start_items(generated):
+        name = item["name"]
+        where = f"rule `{name}`: "
+        if extra := sorted(
+            str(key)
+            for key in item.keys() - {"name", "repair_start", "repair_start_proof"}
+        ):
+            raise ValueError(
+                where
+                + "an answer with `repair_start` holds only `name`, `repair_start` and "
+                f"`repair_start_proof`, not `{'`, `'.join(extra)}`; write the whole "
+                "rule when more than its start changes"
+            )
+        day = _repair_start_day(item)
+        source = item.get("repair_start_proof")
+        if (
+            not isinstance(source, dict)
+            or source.keys() != {"corpus_citation_path", "excerpt"}
+            or not all(isinstance(v, str) and v.strip() for v in source.values())
+        ):
+            raise ValueError(
+                where
+                + "`repair_start_proof` must hold `corpus_citation_path` and `excerpt`, "
+                "both with text, and nothing else"
+            )
+        rule = next(
+            (
+                rule
+                for rule in (preserved if isinstance(preserved, list) else ())
+                if isinstance(rule, dict) and rule.get("name") == name
+            ),
+            None,
+        )
+        if rule is None:
+            raise ValueError(
+                where + "`repair_start` names no rule of the repair candidate"
+            )
+        versions = rule.get("versions")
+        if (
+            not isinstance(versions, list)
+            or len(versions) != 1
+            or not isinstance(versions[0], dict)
+            or "effective_from" not in versions[0]
+        ):
+            raise ValueError(
+                where
+                + "`repair_start` moves the `effective_from` of a rule with exactly one "
+                "version, and this rule is not one; write the whole rule"
+            )
+        proof = _rule_proof(rule)
+        if proof is None:
+            rule["metadata"] = metadata = rule.get("metadata") or {}
+            if isinstance(metadata, dict) and not metadata.get("proof"):
+                proof = metadata["proof"] = {}
+        atoms = proof.setdefault("atoms", []) if proof is not None else None
+        if not isinstance(atoms, list):
+            raise ValueError(
+                where
+                + "its proof in the repair candidate takes no further atom; write the "
+                "whole rule"
+            )
+        old = versions[0]["effective_from"]
+        moved = earlier.get(name)
+        if moved is not None:
+            for index in reversed(range(len(atoms))):
+                atom = atoms[index]
+                if (
+                    isinstance(atom, dict)
+                    and atom.get("path") == _REPAIR_START_PROOF_PATH
+                    and atom.get("kind") == _REPAIR_START_PROOF_KIND
+                ):
+                    del atoms[index]
+                    break
+        versions[0]["effective_from"] = (
+            date.fromisoformat(day) if isinstance(old, date) else day
+        )
+        atoms.append(
+            {
+                "path": _REPAIR_START_PROOF_PATH,
+                "kind": _REPAIR_START_PROOF_KIND,
+                "source": dict(source),
+            }
+        )
+        item.clear()
+        item.update(rule)
+        moves.append(
+            {
+                "rule": name,
+                "old": moved["old"] if moved is not None else str(old),
+                "new": day,
+                **source,
+            }
+        )
+    return moves
+
+
 def _recorded_retry_candidate_overlay(
     rulespec_file: Path,
     *,
@@ -24584,12 +24775,14 @@ def _recorded_retry_candidate_overlay(
     changes = _PipelineFileChanges(
         "staging", rulespec_file, _rulespec_test_path(rulespec_file)
     )
+    repair_starts: list[dict[str, str]] = []
     overlay_repairs = _overlay_validation_retry_candidate(
         rulespec_file,
         artifact_root=artifact_root,
         candidate=candidate,
         target_ref_prefix=target_ref_prefix,
         keep_omitted=keep_omitted,
+        repair_starts=repair_starts,
     )
     records = _PIPELINE_REPAIRS.get()
     start = len(records) if records is not None else 0
@@ -24605,6 +24798,8 @@ def _recorded_retry_candidate_overlay(
         for record in records[start:]:
             if labels and record["file"] == rulespec_file.name:
                 record["interpretation_repairs"] = labels
+            if repair_starts and record["file"] == rulespec_file.name:
+                record["repair_starts"] = repair_starts
     return overlay_repairs
 
 
@@ -24616,11 +24811,14 @@ def _overlay_validation_retry_candidate(
     candidate: ValidationRetryCandidate,
     target_ref_prefix: str | None = None,
     keep_omitted: bool = False,
+    repair_starts: list[dict[str, str]] | None = None,
 ) -> tuple[str, ...]:
     """Overlay partial repair output onto its integrity-bound prior candidate.
 
     With ``keep_omitted`` whatever the output leaves out stays, also a deferral
-    that is named like a rule, and only a stated removal takes something away.
+    that is named like a rule, and only a stated removal takes something away. A
+    rule whose start alone changes can then come as a short answer; the list
+    ``repair_starts`` gets each start that such an answer moved, now or before.
     """
 
     try:
@@ -24713,6 +24911,22 @@ def _overlay_validation_retry_candidate(
     repairs.extend(f"removed_input:{name}" for name in removed_inputs)
 
     generated_rules = generated.get("rules")
+    earlier_starts = {
+        str(move["rule"]): move
+        for record in candidate.pipeline_repairs or ()
+        for move in record.get("repair_starts") or ()
+    }
+    if keep_omitted:
+        moves = _whole_repair_start_rules(
+            generated_rules, preserved.get("rules"), earlier_starts
+        )
+    elif short := _repair_start_items(generated_rules):
+        raise ValueError(
+            f"rule `{short[0]['name']}`: `repair_start` is read only in a run with "
+            "--generate-from-repair-candidate; write the whole rule"
+        )
+    else:
+        moves = []
     rules, restored_rules, removed_rules = _merge_named_yaml_items(
         generated_rules,
         preserved.get("rules"),
@@ -24720,6 +24934,17 @@ def _overlay_validation_retry_candidate(
         allowed_missing_removals=candidate.allowed_missing_rule_removals,
     )
     generated["rules"] = rules
+    repairs.extend(
+        f"repair_start:{move['rule']}:{move['old']}->{move['new']}" for move in moves
+    )
+    if repair_starts is not None:
+        # A start that an earlier try moved is still there in a restored rule.
+        repair_starts.extend(moves)
+        repair_starts.extend(
+            dict(earlier_starts[name])
+            for name in restored_rules
+            if name in earlier_starts
+        )
     generated_rule_names = {
         item["name"]
         for item in rules

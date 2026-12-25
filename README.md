@@ -327,6 +327,29 @@ from the candidate again. The encoder can write both files anew, so their
 comments can be lost. The switch is not available with `--apply`,
 `--repair-candidate-tests-only` or `--replace-rulespec-path`.
 
+In such a run, a rule whose start alone changes can come as a short answer:
+
+```yaml
+rules:
+- name: first_rate
+  repair_start: '2025-04-01'
+  repair_start_proof:
+    corpus_citation_path: <bound amendment document>
+    excerpt: <the words that date this paragraph>
+```
+
+The encoder keeps every other word of the rule, an old proof of its start
+included. It sets the start of the rule's one version and adds the quote as an
+`effective_period` proof, which the proof check then reads in the cited
+document. A rule that the answer does not name keeps its start. The encoder
+refuses the answer, and names the rule, when the rule has more than one version
+or is not in the candidate, when the proof or a real day is missing, when
+the answer says anything else about the rule, and when `repair_start` comes in
+any other run. The log (`repair_start:first_rate:2024-01-01->2025-04-01`) and
+`repair_starts` in the run's `pipeline_repairs` record name each moved rule. No
+check proves that the quote dates the rule's own paragraph: read that for each
+moved rule.
+
 ## Run telemetry and repair manifests
 
 `axiom-encode encode` records each completed eval-backed run in the local
