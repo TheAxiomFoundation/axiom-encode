@@ -10,6 +10,7 @@ import sys
 import pytest
 
 from axiom_encode.harness import encodebench_cli
+from axiom_encode.harness import encodebench_content_cli as cli
 from axiom_encode.harness import encodebench_content_read as reads
 from axiom_encode.harness import encodebench_engine_check as check
 from axiom_encode.harness.encodebench_content_packets import ContentReadError, sha256
@@ -145,11 +146,11 @@ def test_the_author_sees_the_text_and_the_claim_only(tmp_path, claims):
     folder, key = _build(tmp_path, claims)
     prompts = [(folder / p["folder"] / "prompt.txt").read_text() for p in key["author"]]
     # Two claims of one unit never stand in one packet.
-    packs = [p["claims"] for p in key["author"]]
+    packs = [p["cases"] for p in key["author"]]
     assert [len({c[:6] for c in pack}) for pack in packs] == [3, 3]
-    assert sorted(c for pack in packs for c in pack) == sorted(key["claims"])
-    assert list(key["claims"]) == [c["id"] for c in check.in_packet_order(claims)]
-    assert list(key["claims"]) != [c["id"] for c in claims]
+    assert sorted(c for pack in packs for c in pack) == sorted(key["cases"])
+    assert list(key["cases"]) == [c["id"] for c in check.in_packet_order(claims)]
+    assert list(key["cases"]) != [c["id"] for c in claims]
     for prompt in prompts:
         packet = prompt.split("# Packet: ")[1]
         assert "at most 100 dollars" in packet and "Scope" in packet
@@ -194,7 +195,7 @@ def test_the_limits_are_stated_before_the_first_call(tmp_path, claims):
         with pytest.raises(ContentReadError, match="limit <= expected <= 2"):
             _build(tmp_path, claims, expected, limit)
     folder, key = _build(tmp_path, claims)
-    assert key["planted"] == {"claims": 2, "expected": 2, "limit": 2}
+    assert key["planted"] == {"cases": 2, "expected": 2, "limit": 2}
     with pytest.raises(ContentReadError, match="is not empty"):
         _build(tmp_path, claims)
 
@@ -442,7 +443,7 @@ def _write(folder, lines):
 
 def test_from_the_claims_to_the_result(ran):
     key = check.load_key(ran)
-    mapped = [c for p in key["mapper"] for c in p["claims"]]
+    mapped = [c for p in key["mapper"] for c in p["cases"]]
     assert "page-4-T" not in mapped and len(mapped) == 6
     lines = _run(ran)
     planted = [line for line in lines if line["group"] == check.PLANTED]
@@ -450,7 +451,7 @@ def test_from_the_claims_to_the_result(ran):
     assert planted[0]["artifact_engine"]["outcome"] == check.CONFIRMS
     result = check.summary(ran)
     assert result["planted"] == {
-        "claims": 2,
+        "cases": 2,
         "expected": 2,
         "limit": 2,
         "confirmed": 2,
@@ -463,7 +464,7 @@ def test_from_the_claims_to_the_result(ran):
     right = result["groups"][check.RIGHT_MODULES]
     assert right["faults"] == {check.NOT_TESTABLE: 1}
     assert "two readings" in right["not_testable"]["page-4-T"]
-    assert result["right_modules"] == {"claims": 1, "expected_alarms": 0, "alarms": 0}
+    assert result["right_modules"] == {"cases": 1, "expected_alarms": 0, "alarms": 0}
     assert encodebench_cli.main(["engine-check", "report", str(ran)]) == 0
 
 
@@ -725,3 +726,18 @@ def test_a_module_stands_alone_in_a_clean_tree(tmp_path, claims):
     module.write_text("imports: ['us-xx:policies/m/page-9#a']\n")
     with pytest.raises(ContentReadError, match="no policy commit"):
         tree.place(claims[0], module)
+
+
+def test_the_commands_collect_claims_and_build_the_packets(
+    tmp_path, claims, monkeypatch, capsys
+):
+    monkeypatch.setattr(cli, "claims_from_read", lambda *_args: claims)
+    out, folder = tmp_path / "claims.jsonl", tmp_path / "check"
+    collect = ["engine-check", "collect", str(tmp_path), "--name", "w"]
+    assert encodebench_cli.main([*collect, "--out", str(out)]) == 0
+    assert json.loads(capsys.readouterr().out) == {"cases": 6}
+    numbers = ["--expected-planted", "2", "--limit-planted", "2"]
+    build = ["engine-check", "build", str(folder), "--claims", str(out), *numbers]
+    assert encodebench_cli.main(build) == 0
+    assert json.loads(capsys.readouterr().out) == {"cases": 6, "authors": 2}
+    assert len(json.loads((folder / "key.json").read_text())["cases"]) == 6

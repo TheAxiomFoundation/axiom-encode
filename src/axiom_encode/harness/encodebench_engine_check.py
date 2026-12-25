@@ -58,6 +58,7 @@ from axiom_encode.harness.encodebench_content_read import (
     run_reader,
 )
 from axiom_encode.rulespec_citation_paths import citation_rulespec_path
+from axiom_encode.yaml_serialization import safe_dump_yaml
 
 KEY_SCHEMA = "axiom-encode/encodebench-engine-check/v1"
 PLANTED = "planted"
@@ -328,7 +329,7 @@ def _example(claim: Mapping[str, Any]) -> str:
     key = f"#{claim['output']}"
     fitting = [t for t in tests if any(str(o).endswith(key) for o in t["output"])]
     test = {k: (fitting or tests)[0].get(k) for k in ("period", "input")}
-    return yaml.safe_dump(test, sort_keys=False).rstrip()
+    return safe_dump_yaml(test, sort_keys=False).rstrip()
 
 
 def mapper_case(claim: Mapping[str, Any], answer: Mapping[str, Any]) -> str:
@@ -379,7 +380,7 @@ def _write_prompts(
         (folder / name).mkdir()
         (folder / name / "prompt.txt").write_text(prompt, encoding="utf-8")
         made.append(
-            {"folder": name, "claims": list(ids), "prompt_sha256": sha256(prompt)}
+            {"folder": name, "cases": list(ids), "prompt_sha256": sha256(prompt)}
         )
     return made
 
@@ -407,14 +408,14 @@ def build(
     ids = [c["id"] for c in claims]
     key = {
         "schema": KEY_SCHEMA,
-        "claims": {c["id"]: dict(c) for c in claims},
+        "cases": {c["id"]: dict(c) for c in claims},
         "planted": {
-            "claims": planted,
+            "cases": planted,
             "expected": expected_planted,
             "limit": limit_planted,
         },
         "right_modules": {
-            "claims": sum(c["group"] == RIGHT_MODULES for c in claims),
+            "cases": sum(c["group"] == RIGHT_MODULES for c in claims),
             "expected_alarms": expected_alarms,
         },
         "files": {k: v for c in claims for k, v in _files(c).items()},
@@ -560,17 +561,17 @@ def run_party(
     if party == AUTHOR:
         against = {
             i: author_case(c).rpartition(_CLAIM_PART)[0]
-            for i, c in key["claims"].items()
+            for i, c in key["cases"].items()
         }
     else:
         answers = read_answers(folder, key, AUTHOR)
         against = {
-            i: (a["month"], _period_of(key["claims"][i])) for i, a in answers.items()
+            i: (a["month"], _period_of(key["cases"][i])) for i, a in answers.items()
         }
     if party == MAPPER and MAPPER not in key:
-        ready = [i for i in key["claims"] if answers[i]["decided"]]
-        cases = {i: mapper_case(key["claims"][i], answers[i]) for i in ready}
-        packets = [[i for i in p["claims"] if i in cases] for p in key[AUTHOR]]
+        ready = [i for i in key["cases"] if answers[i]["decided"]]
+        cases = {i: mapper_case(key["cases"][i], answers[i]) for i in ready}
+        packets = [[i for i in p["cases"] if i in cases] for p in key[AUTHOR]]
         key[MAPPER] = _write_prompts(folder, MAPPER, cases, [p for p in packets if p])
         write_json(folder / "key.json", key)
 
@@ -582,7 +583,7 @@ def run_party(
         return run_reader(
             target,
             lambda text: parse_answers(
-                party, text, [against[i] for i in packet["claims"]]
+                party, text, [against[i] for i in packet["cases"]]
             ),
             model=model,
             command=command or launch(party),
@@ -617,7 +618,7 @@ def read_answers(folder: Path, key: Mapping[str, Any], party: str) -> dict[str, 
         if about["protocol_sha256"] != protocol_sha256(party):
             raise ContentReadError(f"{packet['folder']}: answered under another brief")
         lines = (target / "verdicts.jsonl").read_text(encoding="utf-8").splitlines()
-        answers.update(zip(packet["claims"], map(json.loads, lines), strict=True))
+        answers.update(zip(packet["cases"], map(json.loads, lines), strict=True))
     return answers
 
 
@@ -837,7 +838,7 @@ def run_engine(
     if artifact_engine:
         engines["artifact"] = runner(artifact_engine)
     lines = []
-    for number, claim in key["claims"].items():
+    for number, claim in key["cases"].items():
         author, mapped = authors[number], mappers.get(number)
 
         def outcome(module: str, which: str) -> dict[str, Any]:

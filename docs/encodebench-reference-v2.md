@@ -363,7 +363,7 @@ landing.
 
 | Step | What it does |
 |---|---|
-| `claims` | one claim per reader whose vote made the fault: the output, and the persons or values in question. With `--right-modules`, one claim on each drawn module that two readers called right |
+| `collect` | one claim per reader whose vote made the fault: the output, and the persons or values in question. With `--right-modules`, one claim on each drawn module that two readers called right |
 | `build` | the packets of the blind authors; the key takes the numbers that are stated before the run |
 | `author` | a blind author per packet writes the test case. **Calls a model** |
 | `map` | a blind mapper per packet enters the facts in the inputs of the module. **Calls a model** |
@@ -379,7 +379,7 @@ Who sees what:
 
 - The two claims of one fault go to different authors and different mappers.
 - The claim has the words of the reader. It can hold names of inputs, so the author is
-  told that a name or a value in it proves nothing. `claims` names each claim that has a
+  told that a name or a value in it proves nothing. `collect` names each claim that has a
   number of the reader's result (three digits or more), so that a person can look at it.
 - A quote has three words or more, and each part of it must stand in the text of its own
   case. Only spaces, case, dashes and the form of quote marks may differ.

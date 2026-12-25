@@ -9,7 +9,7 @@
     content-read next      write packets for reader C or D; print what is open
     content-read fold      one ledger row of a finished read
     content-read report    the headline table over the last reads
-    engine-check claims    the claims of the settled faults of a read
+    engine-check collect   the claims of the settled faults of a read
     engine-check build     the packets of the blind test authors, and the key
     engine-check author    start a blind author per packet (model calls)
     engine-check map       start a blind mapper per packet (model calls)
@@ -240,7 +240,7 @@ def cmd_claims(args: argparse.Namespace) -> int:
         claims = claims_from_read(args.read, args.name, args.parents)
     with args.out.open("a", encoding="utf-8") as out:
         out.writelines(json.dumps(claim, sort_keys=True) + "\n" for claim in claims)
-    print(json.dumps({"claims": len(claims)}))
+    print(json.dumps({"cases": len(claims)}))
     return 0
 
 
@@ -252,7 +252,7 @@ def cmd_build(args: argparse.Namespace) -> int:
         limit_planted=args.limit_planted,
         expected_alarms=args.expected_alarms,
     )
-    print(json.dumps({"claims": len(key["claims"]), "authors": len(key[AUTHOR])}))
+    print(json.dumps({"cases": len(key["cases"]), "authors": len(key[AUTHOR])}))
     return 0
 
 
@@ -281,7 +281,7 @@ def add_engine_check(sub: argparse._SubParsersAction) -> None:
     root = sub.add_parser("engine-check", help="the faults of a read in the engine")
     steps = root.add_subparsers(dest="step", required=True)
 
-    claims = steps.add_parser("claims", help="the claims of the faults of a read")
+    claims = steps.add_parser("collect", help="the claims of the faults of a read")
     claims.add_argument("read", type=Path, help="folder of a finished content read")
     claims.add_argument("--name", required=True, help="start of the claim ids")
     claims.add_argument("--parents", type=Path, help="modules before the planted edit")
