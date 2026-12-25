@@ -513,6 +513,9 @@ class StartDateEvidence:
     unit_citation_paths: tuple[str, ...] = ()
     predecessor_rulespec: str | None = None
     effective_phrases: tuple[str, ...] = ()
+    # Where the text above the unit prints a start after the capture day
+    # (:func:`_starts_above_after`); ``None`` when that text was not readable.
+    starts_above: tuple[str, ...] | None = ()
     # Not compared: it holds the reader of the bound release.
     amendment_starts: AmendmentStarts | None = dataclass_field(
         default=None, compare=False
@@ -680,6 +683,14 @@ class StartDateEvidence:
             and self.expression_date != self.source_as_of
         ):
             barriers.append("the corpus `expression_date` differs from `source_as_of`")
+        if self.starts_above is None:
+            barriers.append("the text above the unit was not read")
+        elif self.starts_above:
+            barriers.append(
+                "the text above the unit prints a start word with a date after the capture ("
+                + ", ".join(f"`{phrase}`" for phrase in self.starts_above[:3])
+                + ")"
+            )
         return tuple(barriers)
 
     def snapshot_permitted(self, source_text: str) -> bool:
@@ -2191,7 +2202,9 @@ CHECK_SNAPSHOT_START_WITH_STATED_DATE = declare_check(
         f"In a new candidate of any corpus document class without amendment "
         f"context, a `{_START_FIELD}` "
         "that equals `source_as_of` or the evidence floor and has no other "
-        "basis is used only when the unit text prints no date, no heading "
+        "basis is used only when the unit text prints no date, for a statute "
+        "or regulation the stored rows above the unit could be read and print "
+        "no start word with a date after the capture, no heading "
         "recorded on the unit's row (witnessed or not) dates the text, the "
         "corpus row metadata of the unit and of every component row of a "
         "composed unit states none (a value of any field that holds an ISO "
@@ -2952,6 +2965,99 @@ def _merged_metadata_start_dates(
     return MetadataStartDates(tuple(dates), tuple(unreadable), yearly_edition)
 
 
+# A word that starts a rule, then at most 30 characters of the same clause, then
+# a day or a month with its year. It only takes the capture day away.
+_START_WORD_DATE = re.compile(
+    r"\b(?:beginning|commencing|starting|effective|operative|from|after|as\s+of"
+    r"|begins?|commences?|starts?|tak(?:es?|ing)\s+effect|into\s+force)\b"
+    r"[^.;]{0,30}?"
+    rf"(?<![\w/-])(?:(?P<mdy_month>{_MONTH_NAME})\s+(?P<mdy_day>{_MONTH_DAY}),?\s+"
+    r"(?P<mdy_year>(?:19|20)\d\d)"
+    rf"|(?P<dmy_day>{_MONTH_DAY})\s+(?:day\s+)?(?:of\s+)?(?P<dmy_month>{_MONTH_NAME})"
+    r",?\s+(?P<dmy_year>(?:19|20)\d\d)"
+    rf"|(?P<my_month>{_MONTH_NAME}),?\s+(?P<my_year>(?:19|20)\d\d)"
+    r"|(?P<num_month>\d{1,2})[/-](?P<num_day>\d{1,2})[/-]"
+    r"(?P<num_year>(?:19|20)\d\d|\d\d)"
+    r"|(?P<nmy_month>\d{1,2})/(?P<nmy_year>(?:19|20)\d\d)"
+    r"|(?P<iso_year>(?:19|20)\d\d)-(?P<iso_month>\d\d)-(?P<iso_day>\d\d))(?![\d/-])",
+    re.IGNORECASE | re.ASCII,
+)
+
+
+def start_phrases_after(text: str, day: date) -> tuple[str, ...]:
+    """The places where ``text`` prints a start word with a date after ``day``.
+
+    A month with its year counts as its last day, so "beginning April 2026" is
+    after 17 April 2026.
+    """
+
+    text = " ".join(text.split())
+    found: list[str] = []
+    for match in _START_WORD_DATE.finditer(text):
+        parts = {
+            name.rpartition("_")[2]: value
+            for name, value in match.groupdict().items()
+            if value is not None
+        }
+        month = parts["month"]
+        number = int(month) if month.isdigit() else _MONTH_NUMBERS[month[:3].lower()]
+        year = int(parts["year"]) + (2000 if len(parts["year"]) == 2 else 0)
+        printed = int(re.match(r"\d+", parts["day"]).group()) if "day" in parts else 31
+        if (year, number, printed) > (day.year, day.month, day.day):
+            found.append(match.group())
+    return tuple(dict.fromkeys(found))
+
+
+def _starts_above_after(
+    corpus_citation_path: str, release: object, day: date
+) -> tuple[str, ...] | None:
+    """The start phrases above a unit with a date after ``day``.
+
+    "Beginning October 1, 2026, the following apply:" in the parent of a
+    paragraph starts the paragraph too, so the capture day in April is no
+    start. The headings and own texts of the stored rows above are read. Text
+    that cannot be separated from its paragraphs, as for a slice, is read
+    whole. ``None`` when the rows cannot be read.
+    """
+
+    from axiom_encode.corpus_resolver import (
+        iter_active_local_corpus_rows,
+        parent_citation_paths,
+    )
+    from axiom_encode.harness.surrounding_context import ancestor_texts
+
+    parents = parent_citation_paths(corpus_citation_path)
+    if not parents:
+        return ()
+    jurisdiction, document_class = corpus_citation_path.split("/")[:2]
+    try:
+        rows = {
+            row.row.citation_path: row
+            for row in iter_active_local_corpus_rows(
+                release,
+                jurisdiction=jurisdiction,
+                document_class=document_class,
+                include_bodyless=True,
+            )
+            if (row.row.citation_path + "/").startswith(parents[-1] + "/")
+        }
+        above = ancestor_texts(corpus_citation_path, rows)
+        # A flat list names an ancestor by its printed number, not by its path.
+        numbered = [item.citation_path for item in (*above.ancestors, *above.unproven)]
+        texts = [
+            rows[path].heading or ""
+            for path in dict.fromkeys((*parents, *numbered))
+            if path in rows
+        ]
+        texts += [piece for item in above.ancestors for piece in item.pieces]
+        texts += [rows[item.citation_path].body or "" for item in above.unproven]
+    except Exception:  # noqa: BLE001 - an unread row is never a pass
+        return None
+    return tuple(
+        dict.fromkeys(p for text in texts for p in start_phrases_after(text, day))
+    )
+
+
 def corpus_unit_metadata(
     corpus_citation_path: str,
     release: object,
@@ -3021,7 +3127,7 @@ def candidate_start_date_evidence(
         if is_manual_citation(corpus_citation_path)
         else None
     )
-    return replace(
+    evidence = replace(
         evidence,
         basis_rule=True,
         stated_metadata=(
@@ -3040,6 +3146,19 @@ def candidate_start_date_evidence(
         unit_citation_paths=tuple(unit_paths),
         effective_phrases=(
             () if resolved is None else effective_date_phrases(resolved.body)
+        ),
+    )
+    if (
+        resolved is None
+        or evidence.source_as_of is None
+        or not evidence.snapshot_permitted(resolved.body)
+    ):
+        return evidence
+    # Only the capture day is at stake here, so the text above is read last.
+    return replace(
+        evidence,
+        starts_above=_starts_above_after(
+            corpus_citation_path, release, evidence.source_as_of
         ),
     )
 
