@@ -1,4 +1,4 @@
-"""A share that a sentence states in words: "5 percent of", "the same ratio as A bears to B".
+"""A share that a sentence states in words: "5 percent of", "the same proportion as".
 
 The formula check asks a formula for the numbers and the operations that a clause names.
 In these words it reads no operation, so `income + credit_rate` met "5 percent of the
@@ -18,22 +18,15 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from .source_completeness import NumericOccurrenceExtractor, SourceStructureBranch
 
-# Two closed forms that say what an amount is. "In the same proportion as" can also be a
-# fact, a duty or a choice, so it isn't one of them.
+# As in 26 USC 652(b) and 661(b). "Is an amount which bears the same ratio to" isn't read:
+# it can also be a fact, a test or a duty.
 _SAME_SHARE = re.compile(
-    r"\b(?:(?:treated|regarded|considered)\s+as\s+consisting"
-    r"|(?:treated|considered|deemed)\s+to\s+consist)\s+of\s+the\s+same\s+"
-    r"(?:proportion|ratio)\b(?P<first>(?:[^.]|\.\S){0,900}?)\bbears?\s+to\b"
-    r"|\b(?:is|are|be|equals?)\s+(?:(?:an\s+amount\s+)?equal\s+to\s+)?(?:an|the|that)\s+"
-    r"(?:amount|part|portion|share)\s+(?:which|that)\s+bears\s+the\s+same\s+"
-    r"(?:proportion|ratio)\s+to\b(?P<second>(?:[^.]|\.\S){0,900}?)\bbears?\s+to\b",
-    re.IGNORECASE,
+    r"\bshall\s+be\s+(?:treated\s+as\s+consisting|deemed\s+to\s+consist)\s+of\s+the\s+same"
+    r"\s+(?:proportion|ratio)\b(?P<words>(?:[^.]|\.\S){0,900}?)\bbears?\s+to\b"
 )
-# With one of these words before it, the form can be part of a condition or a fact.
+# After one of these words the form can be denied, or be part of what a deed says.
 _ASIDE = re.compile(
-    r"\b(?:if|unless|whether|when(?:ever)?|where(?:ver)?|while|until|once|long|extent"
-    r"|event|conditions?|in\s+case|provided|insofar|should|which|that|who(?:se|m)?|not?"
-    r"|nor|neither|never|nothing|before|after|prior|must|requir\w*|qualif\w*)\b",
+    r"\b(?:that|which|who(?:se|m)?|whether|no|none|nor|neither|nothing)\b",
     re.IGNORECASE,
 )
 # A sentence ends after a word in small letters, and a label may follow: "the trust. (b)
@@ -42,12 +35,7 @@ _ASIDE = re.compile(
 _SENTENCE_END = re.compile(
     r"\b[a-z][a-z-]{2,}\.[\"”’)]*\s+(?=(?:\(\w{1,4}\)\s+)*[\"“]?[A-Z][a-z])"
 )
-_LABEL = re.compile(r"\((\w{1,4})\)\s")
-_LEAD = 10_000
-# A fact with such a name may be the share itself: `partner_share_of_partnership_tax`.
-_NAMES_A_SHARE = re.compile(
-    r"(?:\A|_)(?:(?:pro)?portion|alloca|apportion|attribut|prorat|(?:shares?|rata)(?:_|\Z))"
-)
+_LEAD = 10_000  # The sentence may begin so far before the form.
 _LIMITS = frozenset(("min", "max", "ceil", "floor", "round"))
 # A product, a quotient, a table, an attribute or a function that is no limit.
 _MAY_DO_MORE = re.compile(
@@ -56,36 +44,18 @@ _MAY_DO_MORE = re.compile(
 )
 
 
-def _in_a_condition(text: str) -> bool:
-    """Whether the sentence that a text ends in can be part of a condition or a fact.
-
-    The words that open its list count too: "A fund for which: (1) The fee is due. (2)
-    The tax" is one condition.
-    """
-    for _ in range(20):
-        sentence = _SENTENCE_END.split(text[-_LEAD:])[-1]
-        if len(sentence) >= _LEAD or _ASIDE.search(sentence):
-            return True
-        text, label = text[: len(text) - len(sentence)], _LABEL.match(sentence)
-        if not label or not text.strip():
-            return False
-        first = "i" if label[1][0] in "ivxIVX" else "1" if label[1].isdigit() else "a"
-        first = first.upper() if label[1].isupper() else first
-        # Its list opens with "(a) The fee", and not with the "(a)" of "paragraph (a) is".
-        opens = [*re.finditer(rf"\({first}\)\s+(?:\(\w+\)\s+)*[\"“]?[A-Z]", text)]
-        if not opens:
-            return True
-        text = text[: opens[-1].start()]
-    return True
-
-
 def _states_a_proportion(clause: str, before: str) -> bool:
     """Whether a clause surely says that an amount is as large a part as A is of B."""
-    return any(
-        re.search(r"\bas\b", words["first"] or words["second"] or "")
-        and not _in_a_condition(before + clause[: words.start()])
-        for words in _SAME_SHARE.finditer(clause)
-    )
+    for form in _SAME_SHARE.finditer(clause):
+        text = (before + clause[: form.start()])[-_LEAD:]
+        lead = _SENTENCE_END.split(text)[-1]
+        if (
+            re.search(r"\bas\b", form["words"])
+            and len(lead) < _LEAD
+            and not _ASIDE.search(lead)
+        ):
+            return True
+    return False
 
 
 @functools.lru_cache(maxsize=4096)
@@ -231,9 +201,8 @@ def why_no_share(
                 )
 
     # Only a module of facts and rules surely has the share nowhere. An import or a
-    # constant can be the share, also where a rule compares an amount with it, and so can
-    # a fact that is named so. Without imports, a name that the module doesn't declare is
-    # a fact that the cases give.
+    # constant can be the share, also where a rule compares an amount with it. Without
+    # imports, a name that the module doesn't declare is a fact that the cases give.
     used = set().union(
         *reads.values(), *(x or () for name in rules for x in given[name])
     )
@@ -243,7 +212,6 @@ def why_no_share(
     if (
         not proportion
         or others
-        or any(_NAMES_A_SHARE.search(str(part)) for part in used - rules.keys())
         or any(
             declared[part].get("kind") == "parameter" for part in used & declared.keys()
         )

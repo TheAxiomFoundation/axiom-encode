@@ -419,19 +419,19 @@ keeps the usual formula checks.
 
 `complete-source-unit:tests/formula-branch-unwitnessed` asks a formula for the numbers and
 the operations that a clause names. It reads "5% of", but no operation in "5 percent of",
-"five per cent of" or "the same ratio … as A bears to B". So `income + credit_rate` met
-"5 percent of the income", and a plain amount or a yes or no met a proportion. After the
-usual check, two more things are refused, because they can't be the share
+"five per cent of" or "the same proportion … as A bears to B". So `income + credit_rate`
+met "5 percent of the income", and a plain amount or a yes or no met a proportion. After
+the usual check, two more things are refused, because they can't be the share
 ([`harness/worded_shares.py`](../src/axiom_encode/harness/worded_shares.py)):
 
 - **A printed percentage as an amount.** One result of a rule holds a `Rate` with that
   value and a `Money` name in a sum, a difference or a limit. Or a `Money` rule gives out
   the rate, and no other rule that reads the rate or that rule, directly or through other
   rules, multiplies, divides, looks up or calls a function.
-- **A proportion in a module that works out none.** The clause says that an amount is
-  "treated as consisting of the same proportion of … as … bears to", or "is an amount
-  which bears the same ratio to … as … bears to". No rule of the module multiplies,
-  divides, looks up or calls a function, not even in a condition.
+- **A proportion in a module that works out none.** The clause says that an amount "shall be
+  treated as consisting of the same proportion of … as … bears to", as in 26 USC 652(b) and
+  661(b). No rule of the module multiplies, divides, looks up or calls a function, not even
+  in a condition.
 
 `min`, `max` and roundings don't count as functions here.
 
@@ -439,19 +439,21 @@ The check runs no formula, so it doesn't matter whether a case reaches the right
 an import has a value. It says nothing where it can't be sure:
 
 - The source also prints the percentage's value as a plain number, such as $0.05.
-- An "if", "which", "not", "before", "must" or a similar word stands before the proportion
-  in its sentence, or in the words that open its list.
-- For a proportion, some formula reads an import or a parameter, also in a comparison, or
-  a fact whose name says that it is a share, such as `partner_share_of_partnership_tax`.
-  Or some rule gives a rate, which may be for an amount in another module.
+- A "that", "which", "no" or a similar word stands before the proportion in its sentence.
+  Then the sentence may deny it, or tell what a deed says.
+- For a proportion, some formula reads an import or a parameter, also in a comparison. Or
+  some rule gives a rate, which may be for an amount in another module.
 
-These still pass: a wrong product or quotient, a rate that isn't declared as `Rate` or is
-written as `1 / 3`, any other wording of a proportion, such as "in the same proportion as"
-or one with list items on lines of their own, and any formula with the right numbers for a
-sum or a difference in words that the check doesn't read, such as "reduced by" or "the
-excess of". So does every formula for a sentence that isn't read as a computation at all.
-"The credit is an amount which bears the same ratio to …" needs a word such as "computed"
-for that.
+These still pass:
+
+- A wrong product or quotient, and a rate that isn't declared as `Rate` or is written as
+  `1 / 3`.
+- Any other wording of a proportion. "Is an amount which bears the same ratio to … as …
+  bears to" can also be a fact, a test or a duty, so a right module may have no product.
+- Any formula with the right numbers for a sum or a difference in words that the check
+  doesn't read, such as "reduced by" or "the excess of".
+- Every formula for a sentence that isn't read as a computation at all, such as "five
+  percent (5%) of the income".
 
 ## Bounded physical allowance alternatives
 

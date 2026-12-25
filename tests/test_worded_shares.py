@@ -19,7 +19,7 @@ from axiom_encode.harness.worded_shares import (
 
 ROW = "us/statute/99/9999"
 MODULE = "us:statutes/99/9999"
-IMPORT = "us:statutes/99/9998#imported_part"
+IMPORT = "us:statutes/99/9998#imported_share"
 # The credit of the member is 300. The class has 40 of the 120 that the fund earned, so
 # its share of the credit is 300 × 40 ÷ 120 = 100.
 PROPORTION = (
@@ -32,10 +32,10 @@ PERCENTAGE = "The credit of a member is 5 percent of the income of the member."
 IN_WORDS = PERCENTAGE.replace("5 percent", "five per cent")
 AT_ONCE = "If the member asks, then 5 percent of the income is the credit."
 FLAT = "The credit of a member is computed as the income and a flat rate of $20."
-# The check reads two clauses here, and the condition is in the first.
-IF_ASKED = (
-    "If the fund asks, it files a return; the credit computed there is the amount which "
-    "bears the same ratio to the tax as the income of a class bears to that of the fund."
+# The check reads two clauses here, and the "that" is in the first.
+IN_A_DEED = (
+    "The deed of the fund says that it files a return; the credit computed there shall be "
+    "treated as consisting of the same proportion of each class as it bears to the income."
 )
 FACTS = {"credit": 300, "class_income": 40, "fund_income": 120, "income": 1000}
 FACTS |= {"given_share": 0.25, "classes_are_equal": "not_holds"}
@@ -52,9 +52,9 @@ def _dtype(name):
 def _rule(name, formula, quote="", kind="derived"):
     about = {"entity": "TaxUnit", "period": "Year"} if kind == "derived" else {}
     source = {"source": {"corpus_citation_path": ROW, "excerpt": quote}}
-    link = {"target": IMPORT, "output": "imported_part", "hash": "sha256:" + "0" * 64}
+    link = {"target": IMPORT, "output": "imported_share", "hash": "sha256:" + "0" * 64}
     atoms = [{"kind": "formula", **source}] if quote else []
-    if formula == "imported_part":
+    if formula == "imported_share":
         atoms.append({"kind": "import", "import": link})
     proof = {"atoms": [{"path": "versions[0].formula", **atom} for atom in atoms]}
     return {
@@ -116,7 +116,7 @@ def _rows(table):
     right  part = class_income / fund_income -> 0.3333333333333333; share = credit * part -> 100
     right  is_so = not classes_are_equal -> holds; share = if is_so: credit * given_share else: 0 -> 75
     # The import may be the share, and no case can show that it is.
-    right  is_so = not classes_are_equal -> holds; share = imported_part -> 100
+    right  is_so = not classes_are_equal -> holds; share = imported_share -> 100
     # The whole credit, a sum, a difference, a limit, and yes or no.
     wrong  share = credit -> 300
     wrong  share = credit + class_income -> 340
@@ -160,8 +160,8 @@ def test_a_clause_that_no_case_shows_has_only_the_finding_it_had(formula):
     assert found.found == "no executed case reaches it"
 
 
-def test_a_condition_before_the_clause_and_a_plain_number_state_no_share():
-    assert not _asked(IF_ASKED, "is_so = not classes_are_equal -> holds")
+def test_what_a_deed_says_and_a_plain_number_state_no_share():
+    assert not _asked(IN_A_DEED, "is_so = not classes_are_equal -> holds")
     assert not _asked(FLAT, "paid = income + flat_rate -> 1020")
 
 
@@ -201,67 +201,33 @@ def test_the_finding_does_not_name_a_rule_that_cannot_help():
 @pytest.mark.parametrize(
     ("verdict", "text"),
     _rows("""
-    stated  It is the amount which bears the same ratio to X as A bears to B.
-    stated  It equals the share that bears the same proportion to the part as A bears to B.
-    stated  It is equal to the part that bears the same proportion to 2.5 as A bears to B.
-    stated  It is an amount equal to the portion which bears the same ratio to X as A and B bear to C.
-    stated  It is deemed to consist of the same ratio of 2.5 as A bears to B.
-    stated  It is treated as consisting of the same proportion of X as A bears to B.
+    stated  It shall be treated as consisting of the same proportion of X as A bears to B.
+    stated  It shall be deemed to consist of the same ratio of 2.5 as A and B bear to C.
+    # Where a condition holds, the share is due.
+    stated  If asked, it shall be treated as consisting of the same proportion of X as A bears to B.
     # The sentence may begin in an earlier clause, before the "|".
-    stated  It pays if asked. |It is the amount which bears the same ratio to X as A bears to B.
-    silent  If X is 5. |It is the amount which bears the same ratio to X as A bears to B.
-    stated  |(b) It is the amount which bears the same ratio to X as A bears to B.
-    silent  A fund for which: 1. The fee is due; and 2. |The tax is the amount which bears the same ratio to X as A bears to B.
-    stated  It pays “if asked.” |“It is the amount which bears the same ratio to X as A bears to B.
-    silent  If asked—(a) |it is the amount which bears the same ratio to X as A bears to B.
-    silent  If 26 U.S.C. 21 applies, |it is the amount which bears the same ratio to X as A bears to B.
-    silent  If 26 U.S.C. Section 21 applies, |it is the amount which bears the same ratio to X as A bears to B.
-    silent  If, under Treas. Reg. 1.99, |it is the amount which bears the same ratio to X as A bears to B.
-    silent  If Pub. L. 99 applies, |it is the amount which bears the same ratio to X as A bears to B.
-    silent  If par. B applies, |it is the amount which bears the same ratio to X as A bears to B.
-    silent  If par. (2) or art. IV applies, |it is the amount which bears the same ratio to X as A bears to B.
-    # A fact, a duty, a comparison, an amount that is worked out elsewhere, or no share.
-    silent  Units are held in the same proportion as A bears to B.
-    silent  It is less the costs allocated in the same proportion as A bears to B.
-    silent  The return states the amount which bears the same ratio to X as A bears to B.
-    silent  It is the amount, published yearly, which bears the same ratio to X as A bears to B.
-    silent  The ratio that A bears to B is more than two.
-    silent  It is the amount which bears the same ratio to X that A bears to B.
-    silent  It is the amount which bears the same ratio to X. It grows as A bears to B.
+    stated  It pays what that costs. |It shall be treated as consisting of the same proportion of X as A bears to B.
+    stated  No fee is due. (b) |It shall be treated as consisting of the same proportion of X as A bears to B.
+    stated  It pays “what that costs.” |“It shall be treated as consisting of the same proportion of X as A bears to B.
+    silent  No tax: |it shall be treated as consisting of the same proportion of X as A bears to B.
+    silent  No tax under 26 U.S.C. Section 21 |shall be treated as consisting of the same proportion of X as A bears to B.
+    silent  No tax under Treas. Reg. 1.99 |shall be treated as consisting of the same proportion of X as A bears to B.
+    silent  No tax under Smith vs. State |shall be treated as consisting of the same proportion of X as A bears to B.
+    silent  No tax under Pub. L. 99 |shall be treated as consisting of the same proportion of X as A bears to B.
+    silent  No tax under par. B |shall be treated as consisting of the same proportion of X as A bears to B.
+    silent  No tax under par. (2) or art. IV |shall be treated as consisting of the same proportion of X as A bears to B.
+    silent  A fund for which: 1. The fee is due; and 2. |The tax shall be treated as consisting of the same proportion of X as A bears to B.
+    # A fact, a denial, no share, two sentences, and a form that can also be a test or a duty.
+    silent  It is treated as consisting of the same proportion of X as A bears to B.
+    silent  It shall not be treated as consisting of the same proportion of X as A bears to B.
+    silent  It shall be treated as consisting of the same proportion of X that A bears to B.
+    silent  It shall be treated as consisting of the same proportion of X. It grows as A bears to B.
+    silent  It shall be an amount which bears the same ratio to X as A bears to B.
     """),
 )
 def test_which_sentences_surely_state_a_proportion(verdict, text):
     before, _, clause = text.rpartition("|")
     assert _states_a_proportion(clause, before) == (verdict == "stated")
-
-
-@pytest.mark.parametrize(
-    ("verdict", "before"),
-    _rows("""
-    stated  (a) It pays if asked. (b)
-    stated  The fund pays both: (1) The fee is due. (2)
-    silent  A fund for which: (1) The fee is due. (2)
-    silent  (a) It pays. A fund for which: (a) “The fee is due.” (c)
-    silent  (a) It pays. A fund for which: (A) The fee is due. (B)
-    silent  Under these conditions: (a) The fee is due. (b)
-    # Its first item is "(i)" and not "(a)", and "paragraph (a) is" opens no list.
-    silent  (a) It pays. A fund for which: (i) The fee is due. (ii)
-    silent  (A) It pays. A fund for which: (I) The fee is due. (IV)
-    silent  A fund for which: (a) The fee is due. The cost in paragraph (a) is paid. (b)
-    # A list in the list, and a list whose opening isn't found.
-    silent  A fund for which: (a) (1) The fee is due. (b) The cost covers: (1) The rent. (2)
-    silent  (a) It pays. A fund for which: (a) (1) The fee is due. (b)
-    silent  It pays if asked. (b)
-    """),
-)
-def test_the_words_that_open_a_list_belong_to_its_items(verdict, before):
-    clause = " The tax is the amount which bears the same ratio to X as A bears to B."
-    assert _states_a_proportion(clause, before) == (verdict == "stated")
-
-
-def test_a_very_long_list_says_nothing():
-    clause = " The tax is the amount which bears the same ratio to X as A bears to B."
-    assert not _states_a_proportion(clause, "(a) It pays. " * 3000 + "(b)")
 
 
 def test_the_sentence_of_26_usc_661_b_is_read_in_its_section():
@@ -273,17 +239,16 @@ def test_the_sentence_of_26_usc_661_b_is_read_in_its_section():
 
 @pytest.mark.parametrize(
     "words",
-    "If/Unless/Whether/When/Whenever/Where/Wherever/While/Until/Once/So long as/To the "
-    "extent/In the event/On condition/Provided that/Should/In any case in which/A fund that/"
-    "A fund who/A fund whose/A fund whom/No/Not/Nor/Neither/Never/Nothing in it says/In case/"
-    "Provided/Insofar as/Before 2019/After 2019/Prior to 2019/As it must/"
-    "Qualified means/As required".split("/"),
+    "The deed says that/The deed by which/A fund who/A fund whose tax/A fund for whom/Whether/"
+    "No tax/None/Nor/Neither tax/Nothing".split("/"),
 )
-def test_a_proportion_after_such_words_can_be_a_condition(words):
-    clause = " it is the amount which bears the same ratio to X as A bears to B."
-    assert not _states_a_proportion(clause, words)
-    # So can one so far into its sentence that its beginning is out of reach.
-    assert not _states_a_proportion(clause, words + " a tax is due and" * 700)
+def test_after_such_words_the_sentence_may_not_state_a_proportion(words):
+    form = (
+        " shall be treated as consisting of the same proportion of X as A bears to B."
+    )
+    assert not _states_a_proportion(form, words)
+    # Nor may one so far into its sentence that its beginning is out of reach.
+    assert not _states_a_proportion(form, words + " a tax is due and" * 700)
 
 
 @pytest.mark.parametrize(
@@ -344,7 +309,6 @@ def _why(text, formulas, *, imports_nothing=False, **about):
     wrong  share: max(0, a - b) + 1
     wrong  share: if is_so: a else: 0
     wrong  share: step; step: a
-    wrong  paid: share; share: a
     wrong  is_it: a > b
     wrong  is_it: is_so; share: a
     # A product, a quotient, a table or a function anywhere may be it.
@@ -370,20 +334,6 @@ def _why(text, formulas, *, imports_nothing=False, **about):
 def test_which_modules_may_work_out_a_proportion(verdict, formulas):
     assert bool(_why(PROPORTION, formulas)) == (verdict == "wrong")
     assert not _why("The share is the credit.", formulas)
-
-
-@pytest.mark.parametrize(
-    "fact",
-    "partner_share_of_tax/tax_shares/share/pro_rata_tax/prorated_tax/portion_of_tax/"
-    "proportionate_tax/allocated_tax/allocable_tax/apportioned_tax/attributable_tax".split(
-        "/"
-    ),
-)
-def test_a_fact_that_is_named_as_a_share_may_be_it(fact):
-    for name in (fact, f"the_{fact}_due"):
-        assert not _why(PROPORTION, f"paid: {name}", imports_nothing=True)
-    for name in ("shareholder_tax", "timeshare_tax"):
-        assert _why(PROPORTION, f"paid: {name}", imports_nothing=True)
 
 
 @pytest.mark.parametrize("dtype", ["Decimal", "Number", "Float"])
