@@ -75,16 +75,12 @@ behind the same switches. `tests/test_reviewed_replacement_receipt.py`
     `review_status` of `reviewed_replacement_run`) and in
     `revalidate_replacement_run` (the writer's recheck right before it signs,
     and the publication recheck), and the digest comparison in
-    `cli._reviewed_replacement_bound_review` (a provisioned run, which always
-    carries the binding, refuses `--require-review`). Open limit: the
-    writer's `--require-review` path (a review made inside the writer, with
-    no binding in the attestation) checks that the one trusted status exists
-    and is unchanged, but compares no digest. The provisioner never writes
-    such an attestation and the protected reader refuses one, so only a
-    hand-written root attestation reaches it; retire that path before
-    switch 5. A head with more than 300 statuses reads as incomplete and
-    refuses (fails closed; anyone with write access can block a head that
-    way). Tests:
+    `cli._reviewed_replacement_bound_review`. The writer has no other review
+    form: it requires `--require-review-record`, refuses `--require-review`,
+    and refuses an attestation without the binding, so no replacement is
+    signed without the digest comparison. A head with more than 300 statuses
+    reads as incomplete and refuses (fails closed; anyone with write access
+    can block a head that way). Tests:
     `tests/test_reviewed_replacement_hosted.py` ("The trusted review status")
     and `tests/test_reviewed_replacement_promotion.py`.
     The status reader, the publisher (#2543) and the gate (#2539) are on main.
@@ -118,6 +114,10 @@ behind the same switches. `tests/test_reviewed_replacement_receipt.py`
   switches 1, 3 and 5 as well, a replacement may also change the modules that
   pin the replaced module, but only by the derived `hash:` refresh.
 - Preconditions: switch 1.
+- Publication: the signing workflow stages and packages a cascade only through
+  `verify_publication`, which needs switches 1, 2, 3 and 5
+  (`docs/reviewed-pr-promotion.md`, "Pin cascade publication"). Known-bad
+  proof: `tests/test_reviewed_replacement_pin_cascade_publication.py`.
 - Known-bad proof: a cascade that edits an unrelated module, adds a module,
   changes a pinner beyond its `hash:` values, or misses a pinner; a pinned name
   whose rule name, entity, period or dtype changes; a pinned value that changes.
@@ -183,7 +183,8 @@ behind the same switches. `tests/test_reviewed_replacement_receipt.py`
   EncodeBench by rule kind before its merge); the hosted workflow slice that
   carries the admission record into the runtime attestation (slice 5) and one
   dry hosted run; rulespec-us pins a version with switch 1 on (and switch 2
-  when a cascade is to land).
+  when a cascade is to land, and switch 4 when a pinner of it has an owner that
+  is not generated, because its guard reads the same constants).
   - **Reviewer trust is still live and required** (checked again at turn-on):
     the writer enforces the `axiom/candidate-review` status of switch 1 (it
     rechecks the status list right before it signs and compares the digest

@@ -733,6 +733,18 @@ def _shape_issues(binding: object) -> list[str]:
                 record, "reviewed_replacement"
             )
         )
+        if not issues:
+            # Every field read here has its shape: any earlier issue refuses.
+            issues.extend(
+                ValidationIssue(str(item), check=CHECK_RECEIPT_SHAPE)
+                for item in pin_cascade.rewrite_target_issues(
+                    record,
+                    "reviewed_replacement",
+                    primary=primary,
+                    old_sha256=predecessor["primary_sha256"],
+                    new_sha256=candidate["primary_sha256"],
+                )
+            )
         engine = record.get("engine_gate") if isinstance(record, dict) else None
         whole_tools = (
             binding["cross_jurisdiction"].get("tools")
