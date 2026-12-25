@@ -13676,7 +13676,9 @@ def _iter_raw_european_money_value_matches(
             if citation_ends is None:
                 citation_ends = {
                     citation.end()
-                    for citation in _STRUCTURAL_SOURCE_CODE_CITATION_PATTERN.finditer(text)
+                    for citation in _STRUCTURAL_SOURCE_CODE_CITATION_PATTERN.finditer(
+                        text
+                    )
                 }
             if match.end("number") in citation_ends:
                 continue
@@ -15205,7 +15207,6 @@ def _clean_source_text_for_numeric_extraction_tracked(
     tracked = tracked.sub(_SLASH_DATE_PATTERN, _blank_match)
     tracked = tracked.sub(_MONTH_NAME_DAY_PATTERN, _blank_match)
     tracked = tracked.sub(_MONTH_DAY_OF_MONTH_PATTERN, _blank_match)
-    tracked = tracked.sub(_STRUCTURAL_SOURCE_SUBDIVISION_MARKER_PATTERN, _blank_match)
     tracked = tracked.sub(
         _SCHEDULE_SIZE_CAP_RESTATEMENT_PATTERN,
         _restate_schedule_size_cap_in_place,
@@ -15213,6 +15214,8 @@ def _clean_source_text_for_numeric_extraction_tracked(
     tracked = tracked.sub(_TABLE_KEY_ASSIGNMENT_PATTERN, _blank_match)
     for pattern in _SOURCE_REFERENCE_PATTERNS:
         tracked = tracked.sub(pattern, _blank_match)
+    # Keep (a) and (53) visible while reading "chapters 51 and 52 (a) days".
+    tracked = tracked.sub(_STRUCTURAL_SOURCE_SUBDIVISION_MARKER_PATTERN, _blank_match)
     return _blank_orphaned_digit_joiners(tracked, text)
 
 
