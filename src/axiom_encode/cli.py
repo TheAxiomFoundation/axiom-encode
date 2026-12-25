@@ -31864,13 +31864,14 @@ def _ordered_guard_change_issues(
         if manifest_issues and base_ref is not None
         else None
     )
-    found: list[tuple[str, str]] = []
+    by_file: dict[str, list[str]] = {}
     unverified_owners = (
         _unverified_manifest_claims(repo_path, surviving_manifest_paths)
         if manifest_issues
         else {}
     )
     for path in protected:
+        issues = by_file.setdefault(path, [])
         expected_hashes = manifest_entries.get(path)
         if expected_hashes is None:
             missing = f"{path} is missing a matching {APPLIED_ENCODING_MANIFEST_DIR.as_posix()} manifest"
@@ -31879,75 +31880,63 @@ def _ordered_guard_change_issues(
                 # the same at the base and at the head. It starts with the
                 # manifest, as each issue that a re-pin allowance can name.
                 for owner in unverified_owners[path]:
-                    found.append(
-                        (
-                            path,
-                            ValidationIssue(
-                                f"{owner} could not be verified, so {path} has no "
-                                "verified manifest",
-                                check=UNVERIFIED_OWNER_CHECK,
-                            ),
+                    issues.append(
+                        ValidationIssue(
+                            f"{owner} could not be verified, so {path} has no "
+                            "verified manifest",
+                            check=UNVERIFIED_OWNER_CHECK,
                         )
                     )
             elif all_files:
-                found.append((path, missing))
+                issues.append(missing)
             else:
-                found.append(
-                    (
-                        path,
-                        f"{path} changed but is not listed in a changed encoder apply manifest",
-                    )
+                issues.append(
+                    f"{path} changed but is not listed in a changed encoder apply manifest"
                 )
             continue
         current_path = repo_path / path
         if APPLIED_ENCODING_DELETED_MARKER in expected_hashes:
             if not _is_unambiguously_absent_repo_path(repo_path, Path(path)):
-                found.append(
-                    (
-                        path,
-                        f"{path} is listed as deleted in an encoder apply manifest "
-                        "but still exists in the working tree",
-                    )
+                issues.append(
+                    f"{path} is listed as deleted in an encoder apply manifest "
+                    "but still exists in the working tree"
                 )
             continue
         if not current_path.exists():
-            found.append(
-                (path, f"{path} changed but does not exist in the working tree")
-            )
+            issues.append(f"{path} changed but does not exist in the working tree")
             continue
         current_hash = _sha256_file(current_path)
         if current_hash not in expected_hashes:
-            found.append(
-                (
-                    path,
-                    f"{path} content does not match the encoder apply manifest sha256",
-                )
+            issues.append(
+                f"{path} content does not match the encoder apply manifest sha256"
             )
 
-    found.extend(
-        _generated_provenance_gate_issues_by_file(
-            repo_path,
-            historical_verification=all_files or retrospective,
-            historical_head_ref=head_ref,
-            retrospective=retrospective,
-            protected=protected,
-            surviving_manifest_paths=surviving_manifest_paths,
-            roots=roots,
-            local_corpus_release=local_corpus_release,
-            expected_encoder_identity=expected_encoder_identity,
-            expected_waiver_set_sha256=expected_manifest_waiver_set_sha256,
-            expected_legacy_replacement_waiver_set_sha256=(current_waiver_set_sha256),
-            post_waiver_dependent_manifests=post_waiver_dependent_manifests,
-            path_migration_receipt_proof_cache=(path_migration_receipt_proof_cache),
-            admitted_metadata_migration_manifests=(
-                admitted_metadata_migration_manifests
-            ),
-        ).items()
+    provenance_by_file = _generated_provenance_gate_issues_by_file(
+        repo_path,
+        historical_verification=all_files or retrospective,
+        historical_head_ref=head_ref,
+        retrospective=retrospective,
+        protected=protected,
+        surviving_manifest_paths=surviving_manifest_paths,
+        roots=roots,
+        local_corpus_release=local_corpus_release,
+        expected_encoder_identity=expected_encoder_identity,
+        expected_waiver_set_sha256=expected_manifest_waiver_set_sha256,
+        expected_legacy_replacement_waiver_set_sha256=(current_waiver_set_sha256),
+        post_waiver_dependent_manifests=post_waiver_dependent_manifests,
+        path_migration_receipt_proof_cache=(path_migration_receipt_proof_cache),
+        admitted_metadata_migration_manifests=(admitted_metadata_migration_manifests),
     )
 
     # The checks above can state one issue twice, or name a module already.
     manifest_issues = list(dict.fromkeys(manifest_issues))
-    found = [(path, issue) for path, issue in found if issue not in manifest_issues]
+    found = [
+        (path, issue)
+        for issues_by_file in (by_file, provenance_by_file)
+        for path, file_issues in issues_by_file.items()
+        for issue in file_issues
+        if issue not in manifest_issues
+    ]
     if touched is not None:
         if unlisted_files is not None:
             unlisted_files.extend(sorted({path for path, _ in found} - touched))
@@ -36227,7 +36216,7 @@ def _generated_provenance_gate_issues_by_file(
     path_migration_receipt_proof_cache: dict[tuple[str, str], tuple[str, ...]],
     post_waiver_dependent_manifests: frozenset[str] = frozenset(),
     admitted_metadata_migration_manifests: frozenset[str] = frozenset(),
-) -> dict[str, str]:
+) -> dict[str, list[str]]:
     """Reject protected files authorized only by manual attestations.
 
     One exception, for the change that lands it only: a file whose owner is a
@@ -36255,8 +36244,9 @@ def _generated_provenance_gate_issues_by_file(
         post_waiver_dependent_manifests=post_waiver_dependent_manifests,
         path_migration_receipt_proof_cache=path_migration_receipt_proof_cache,
     )
-    issues: dict[str, str] = {}
+    by_file: dict[str, list[str]] = {}
     for path in protected:
+        issues = by_file.setdefault(path, [])
         records = coverage.get(path)
         if not records:
             # No covering manifest at all: the content/coverage gate above
@@ -36264,7 +36254,7 @@ def _generated_provenance_gate_issues_by_file(
             continue
         if len(records) != 1:
             manifests = ", ".join(sorted(str(record["manifest"]) for record in records))
-            issues[path] = (
+            issues.append(
                 f"{path} has overlapping apply-manifest ownership: {manifests}. "
                 "Each protected RuleSpec file must have exactly one current "
                 "model-generated manifest owner."
@@ -36285,19 +36275,20 @@ def _generated_provenance_gate_issues_by_file(
             continue
         backends = sorted({str(record["backend"]) or "<absent>" for record in records})
         manifests = ", ".join(sorted({str(record["manifest"]) for record in records}))
-        issues[path] = (
+        issues.append(
             f"{path} is covered only by non-generator apply manifest(s) "
             f"({manifests}; found backends {backends}). Protected RuleSpec must "
             f"be produced by one of {sorted(APPLIED_ENCODING_GENERATED_BACKENDS)}; "
             "manual sign-only attestation is not accepted."
         )
-    return issues
+    return by_file
 
 
 def _generated_provenance_gate_issues(repo_path: Path, **kwargs: Any) -> list[str]:
     """The issues of ``_generated_provenance_gate_issues_by_file``, in its order."""
 
-    return list(_generated_provenance_gate_issues_by_file(repo_path, **kwargs).values())
+    by_file = _generated_provenance_gate_issues_by_file(repo_path, **kwargs)
+    return [issue for issues in by_file.values() for issue in issues]
 
 
 def _all_protected_rulespec_yaml_paths(

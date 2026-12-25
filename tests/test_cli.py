@@ -48641,7 +48641,7 @@ class TestGuardGenerated:
         unlisted: list[str] = []
         with patch(
             "axiom_encode.cli._generated_provenance_gate_issues_by_file",
-            return_value={path: found},
+            return_value={path: [found]},
         ):
             issues = standing.guard(unlisted, base_ref=base, all_files=True)
         if change == "companion":
