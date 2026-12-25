@@ -1765,7 +1765,7 @@ These values also count as evidence.
   by figures.
 - In `sections 3, 4, 5, and 90 days`, `sections 3, 4 or 90 days` and
   `7 CFR 273, 274, and 90 days` the list can still take another number.
-  Both checks still require only 90, even if the writer intended a series.
+  Both checks require only 90, even if the writer intended a series.
   In the two `sections` examples main required 90 but did not admit it as
   evidence. The rule can now use it.
 - As on main, units outside the list, including seconds and miles, can still be
@@ -1774,7 +1774,7 @@ These values also count as evidence.
 
 **Other limits**
 
-- A singular citation takes one number, so `chapter 51, 52, and 90 days` asks
+- A singular citation takes one number, so `Under chapter 51, 52, and 90 days` asks
   for 52 as well as 90. Columns and steps support a single amount or a range.
 - In `chapter 51 and 30,60, and 90 days` only 60 and 90 count. Without a space
   after the comma, other contexts can still give a decimal reading. In

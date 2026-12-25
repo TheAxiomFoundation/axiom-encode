@@ -2592,7 +2592,10 @@ _STRUCTURAL_SOURCE_CITATION_PATTERN = re.compile(
 )
 _STRUCTURAL_SOURCE_CITATION_PREFIX_PATTERN = re.compile(
     r"^\s*\d+\s+(?:U\.?\s*S\.?\s*C\.?|USC|C\.?\s*F\.?\s*R\.?|CFR|CCR)\s+"
-    rf"\d+(?:(?!-{JOINED_AMOUNT})[A-Za-z0-9./-])*(?:\([^)]+\))*\s*",
+    # Leave a leading list intact for the code citation pattern. Do not
+    # backtrack to a shorter prefix when the next section follows.
+    rf"(?>\d+(?:(?!-{JOINED_AMOUNT})[A-Za-z0-9./-])*(?:\([^)]+\))*\s*)"
+    r"(?!(?:,|and|or)\s*\d)",
     re.IGNORECASE,
 )
 _STRUCTURAL_SOURCE_PREFIX_PATTERN = re.compile(
