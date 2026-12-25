@@ -1321,6 +1321,10 @@ ground may also start with "excluded_by" or "excluded_under", or end with "appli
 The finding names the items that still lack a pair, or says that no rule is the list
 yet.
 
+When a rule reads imported values in a condition or as a plain result, the finding also
+names them as a possible reason, since a test case can't set such a value directly. It doesn't work out
+whether an import is the reason.
+
 ## Counts of weeks
 
 The number reader turns a printed "26 weeks" into 182 days, and it also reads
