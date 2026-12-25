@@ -1456,9 +1456,11 @@ country is read as before.
   check took "falls" for the German word for "if" and asked for a pair, though the
   sentence only says which year's rate it takes. Now it asks for none there. The sentence
   must say that something is, means or equals the rate, amount, income, value, average or
-  total of a time, and hold no word that can limit it. Any other "falls" keeps its demand,
-  since it can be the condition: "income falls below $160", "not entitled to a grant for
-  the week in which the holiday period falls".
+  total of a time, and hold no word that can limit it. In ME 3(3)(a)(i), "is" belongs
+  to the parent item. A line beginning "the amount of ..." can also date the amount
+  with "for the tax year in which the relationship period falls" when "that is
+  attributable to" follows. The 2007 wording "falls to the extent to which" still
+  needs a pair, as do conditions such as "income falls below $160".
 - **"The formula should not be used to calculate an amount, except for X."** The exception
   lets the formula be used for X, so it enables. The same holds for "must", "may" and
   "shall not be used", and for "unless". This reading counts only for a yes-or-no output
@@ -1466,8 +1468,11 @@ country is read as before.
   for a fact in plain words, such as `determining_amount_for_single_day`. An output such
   as `formula_must_not_be_used` can stand for the bar, and a fact such as
   `pilot_is_non_resident` for the opposite, so any other pair is judged as before. The
-  clause must be one plain sentence: a bar on a day or in a place, or an exception of two
-  parts, is read as before too.
+  check deliberately leaves `subsection_2_formula_is_available` unchanged because
+  availability alone does not say the formula may be used. In MD 12 and MD 13(4B)(b),
+  the purpose ends with "described in paragraph (a)". The check allows one such
+  reference to a paragraph, subsection or section at the end of the purpose. A bar
+  limited to a day or place and an exception in two parts keep their earlier reading.
 
 An amount passes in both directions, as it does for every other exception. One right output
 answers the clause, so a second output that ignores the exception isn't refused by it.
