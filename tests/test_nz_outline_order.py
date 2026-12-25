@@ -95,7 +95,10 @@ def test_the_habits(row, parts):
         (f"{TO_H}: i: ii 2", "h h/i h/ii 2"),
         (f"{TO_H}! i; ii 2", "h h/i h/ii 2"),
         (f"{TO_H}- i ii i j 2", "h h/i h/ii i j 2"),
-        (f"{TO_H} i j {K_TO_U} v- i ii 2", f"h i j {K_TO_U} v v/i v/ii 2"),
+        (
+            f"{TO_H} i j {K_TO_U} v- i ii iii iv v 2",
+            f"h i j {K_TO_U} v v/i v/ii v/iii v/iv v/v 2",
+        ),
         (f"{TO_H} i j: i 2", "h i j j/i 2"),
         (f"{TO_H} i j- i ii l 2", "h i j j/i j/ii l 2"),
         (f"{TO_H}; ~and_is_liable— i; j 2", "h i j 2"),
@@ -116,9 +119,8 @@ def test_the_habits(row, parts):
         (f"{TO_H} i", None),
         # Closing words behind (h) open the list, or (i) itself opens it.
         (f"{TO_H}; ~and_is_liable— i; ii 2", None),
-        (f"{TO_H}: ~and_is_liable— i; ii 2", None),
-        (f"{TO_H}, ~[Repealed] i ii 2", None),
-        (f"{TO_H}- ~a_×_b i ii 2", None),
+        (f"{TO_H}, ~and_is_liable— i; ii 2", None),
+        (f"{TO_H}! ~[Repealed] i ii 2", None),
         (f"{TO_H}, i- ii 2", None),
         # A line without a mark can be the label that is missing.
         (f"{TO_H} i ~ii_red_ones. 2", None),
@@ -212,7 +214,7 @@ def test_a_second_reading_counts_only_beside_a_habit(row):
         (
             "1{} 3",
             "2 2. (2) (2)_Fly. 2_Fly. 2:_Fly. 2_kites 2_ 2A 1A_Fly. 2AA",
-            "2.5 2,000 2% 20 3A b",
+            "2.5 2,000 2% 20 4 b",
         ),
         (
             "1 a{} c 2",
@@ -253,7 +255,10 @@ Section 9 is modified to read as follows:
 Section 9 applies as if it read:
 Section 9 reads\u2014
 Section 9 is treated as reading:
+by inserting, after section 9 of the Fees Act 1990 and above section 10, the words:
 Example
+Worked example
+Examples: two kites
 Example 1\u2014Kites"""
 OWN_TEXT = """The levy is found by adding these amounts:
 In addition to the duties of section 9,\u2014
@@ -292,22 +297,29 @@ def test_a_line_of_the_section_itself_opens_no_other_text(words):
 
 
 def test_capitals_and_words_of_two_parts_beside_other_text():
-    assert read("1 a- i, ~by_inserting: A; B 2").endswith("can be of other text")
-    assert read("1 a- i, ~in_any_case: A; B 2") == "1 1/a 1/a/i 1/a/i/A 1/a/i/B 2"
+    assert read("1 a- i! ~by_inserting: A; B 2").endswith("can be of other text")
+    assert read("1 a- i! ~in_any_case: A; B 2") == "1 1/a 1/a/i 1/a/i/A 1/a/i/B 2"
     # The words of (a) and (b) are no sentence.
     assert "3 3/a 3/b 3/b/i" in read("1 3- a, ~insert_a_date, b- i; ii 4")
 
 
 def test_only_the_next_level_stands_below_words_that_open_a_list():
-    for row in ("1 2: 4", "1 2- 4", "1 2 ~It_says— ~Levies 4", "1 a- c 2", "1 3- 4"):
+    for row in ("1 2: 4", "1 2 ~It_says— ~Levies 4", "1 a- c 2", "1 1AA- 1A 2"):
+        assert read(row).endswith(OPENS)
+    for row in ("1 3- 4", "1 3 ~It_says— 4", "1 a- i- A- B 2"):
         assert read(row).endswith(OPENS)
     # Items can end with a colon, and a row without a habit reads as before.
     assert read("1 a: c 2") == "1 1/a 1/c 2"
     assert read("1 2- 3") == "1 2 3"
+    # The letters go on below closing words.
+    assert read("1 a; b; ~and_is_liable— c; d 2 4") == "1 1/a 1/b 1/c 1/d 2 4"
+    # A label without words says nothing about the next one.
+    assert read("1 a- i! ii b 3! 4") == "1 1/a 1/a/i 1/a/ii 1/b 3 4"
 
 
-def test_an_inserted_label_that_starts_a_line_needs_its_mark_beside_a_habit():
-    assert read("1 3 ~3A_This_is_new. 4") == "`3A` below label `3` has no mark"
+def test_each_inserted_label_needs_its_mark_beside_a_habit():
+    for row, label in (("1 3 ~3A_This_is_new. 4", "3A"), ("1 a b ~bc c 2 4", "bc")):
+        assert read(row).endswith(f"comes before `{label}`, which has no mark")
     assert read("1 2 ~2A_This_is_new. 3") == "1 2 3"
 
 
@@ -347,23 +359,43 @@ def test_each_part_is_asked_for(body, cited, beside):
     assert asked(analyze(body, [rule(*quotes)])) == []
 
 
-def test_a_part_that_the_text_proves_stays_with_that_reading():
-    duty, card = "The board must keep a list of kites.", "a blue card; and"
-    body = (
-        "1\nA pilot must do this:\na\nat night,\u2014\ni\ncarry one of these:\nA\n"
-        f"a red receipt; or\nB\n{card}\nii\nland first.\n2\n{duty}\n"
-    )
-    # A reviewed row proves the deferral of (2) by the words of (2), as before.
+def deferred(body, path, rules):
+    """What is asked for if a reviewed row proves the deferral of a part of the text."""
+
     parts = sc.recognize_source_structure(body.strip(), corpus_citation_path=NZ)
-    (text,) = [part.text for part in parts if part.path == ("2",)]
-    rows = UnitDutyRows(NZ, {("2",): frozenset({text_sha256(text)})})
-    later = [deferral("The board keeps this list. It states no rule.")]
-    quotes = [line for line in body.splitlines() if len(line) > 3 and line != duty]
-    # The marks ask for the capitals, which the text alone doesn't prove.
-    for left_out, missing in ((duty, []), (card, ["1/a/i/b"])):
+    (text,) = [part.text for part in parts if part.path == (path,)]
+    rows = UnitDutyRows(NZ, {(path,): frozenset({text_sha256(text)})})
+    later = [deferral("The board keeps this list. It states no rule.", path)]
+    return asked(analyze(body, rules, marks_of(body), later, reviewed_duty_rows=rows))
+
+
+def test_a_deferral_that_the_text_alone_proves_counts_for_that_part():
+    capitals = "A\na red receipt; or\nB\na blue card; and\n"
+    body = (
+        "1\nA pilot must do this:\na\nat night,\u2014\ni\ncarry one of these:\n"
+        f"{capitals}ii\nland first.\n2\nThe board must keep a list of kites.\n"
+    )
+    quotes = [x for x in body.splitlines() if len(x) > 3 and "board" not in x]
+    # The marks ask for each other part. The text alone takes (i) and (A) for one.
+    for left_out, missing in (
+        ("", []),
+        ("a blue card; and", ["1/a/i/b"]),
+        ("carry one of these:", ["1/a/i"]),
+    ):
         rules = [rule(*(quote for quote in quotes if quote != left_out))]
-        found = analyze(body, rules, marks_of(body), later, reviewed_duty_rows=rows)
-        assert asked(found) == missing
+        assert deferred(body, "2", rules) == missing
+    # A row without a habit reads as before.
+    plain = body.replace(capitals, "")
+    rules = [rule(*(quote for quote in quotes if quote not in capitals))]
+    assert deferred(plain, "2", rules) == ["2"]
+
+
+def test_a_line_that_looks_like_a_part_stands_in_for_none():
+    body = "1\nPay for one of these:\n(1) a red kite.\n(2) a blue kite.\n"
+    rules = [rule(*body.splitlines()[1:], "Stop.")]
+    body += "2\nThe board must refund a late fee.\n4\nStop.\n"
+    assert asked(analyze(body, rules, marks_of(body))) == ["2"]
+    assert deferred(body, "2", rules) == ["2"]
 
 
 def test_every_part_read_is_a_part_of_the_law():

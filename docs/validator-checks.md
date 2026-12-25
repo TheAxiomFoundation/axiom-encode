@@ -1488,22 +1488,31 @@ Four more habits of New Zealand's labels are read:
 - **Gaps.** A repealed part is taken out of the text, so labels run 1, 3, 3A, 4 or a, c.
   A number, letter or numeral may skip others, unless a line without a mark starts with
   one of them ("2", "(2)" or "2 Fly."), a marked numeral can be one (i below g), or the
-  words above it open a list or a quotation ("It says—").
+  words above it open a list or a quotation ("It says—", above a number also "It says:").
 - **1AA before 1A.** A label inserted ahead of the first one gets two letters: 1, 1AA,
   1AB, 1A and aa, ab, a.
 - **i after h.** Before ii it is subparagraph (i) of (h). Before j or the next subsection
   it is paragraph (i). The words above it must not say the opposite: that (h) has ended
   ("; or"), or that a list begins ("—", and before a subsection also ":").
-- **Capitals** below a small roman numeral are a fourth level. They may skip none, and no
-  item may end above the first one.
+- **Capitals** below a small roman numeral are a fourth level. They may skip none.
 
-A row that needs one of them gives no parts if nothing settles the place of another
-label. So i below g is a subparagraph only below a dash or above ii, since it can be
-paragraph (i) with (h) repealed. And right below a dash only a label of the next level has
-its place. The row gives no parts either if labels stand below an example or below a line
-that quotes other law ("After section 8(2), insert:"). A row that needs none of the habits
-is read without these questions. In a row that needs one, a part that the text alone
-proves stays with that reading.
+A row that needs one of them gives no parts either if something speaks against the place
+of any label in it:
+
+- It is i below g, without a dash above it or ii below it. It can be paragraph (i) with
+  (h) repealed.
+- It starts a list of numerals or capitals, but not right below the first line of the part
+  above. Closing words such as "and is liable on conviction—" open no list of the last
+  item.
+- It stands right below a dash and isn't of the next level. Only the letters or numerals
+  of a list may go on below closing words that end with a dash.
+- It stands below the heading of an example ("Example", "Example 1—Kites"), or below a
+  line that quotes other law ("After section 8(2), insert:").
+- A line without a mark starts with an inserted label that comes after it ("3A This is
+  new.").
+
+A row that needs none of the habits is read without these questions. In a row that needs
+one, a deferral that the text alone proves counts for that part too.
 
 The whole row gives no parts if one label
 
@@ -1514,8 +1523,7 @@ The whole row gives no parts if one label
 - is anything else, such as a capital letter below a paragraph, or
 - has an inserted label below it that stands alone on its line without a mark: any
   one of its number below a subsection (2A or 2D below 2), the next one below a
-  paragraph, subparagraph or capital. In a row with one of the four habits a label that
-  only starts its line counts too ("3A This is new.").
+  paragraph, subparagraph or capital.
 
 A row with fewer than two numbered labels has no parts either: one number can be
 the row's own. If a row has two or more and gives no parts, the advisory check
@@ -1547,9 +1555,9 @@ holds a label, for none), and a
 quote of a heading alone counts for the part above it. If the publisher leaves out the mark of a plain number, letter or
 numeral that ends its list, the text of that label belongs to the part before it. So
 does the text of a capital that ends its list, and of aa ahead of a. The closing words of
-a subsection belong to its last paragraph, also where that one is repealed. If all of the
-list below (h) but (i) is repealed, that (i) can read as paragraph (i). And no list of
-the lines that quote other law is complete.
+a subsection, and a definition below its paragraphs, belong to its last paragraph, also
+where that one is repealed. If all of the list below (h) but (i) is repealed, that (i)
+can read as paragraph (i). And no list of the lines that quote other law is complete.
 
 **A deferral still gets a finding.** This check accepts a precise deferral of a part.
 But `complete-source-unit:deferral/reason-imprecise` reads the text without the marks.

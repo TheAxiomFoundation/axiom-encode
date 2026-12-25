@@ -11144,11 +11144,17 @@ def _analyze_rulespec_payload(
     text_reading = _StructureReading(
         branches, source_text, all_covered_paths, deferred_paths
     )
-    # In a row with a habit, a part that the text alone proves stays with that reading.
-    text_paths = {
-        tuple(token.lower() for token in branch.path)
+    # In a row with a habit, the text alone can prove a part too, and its deferral.
+    # The marks don't ask for that very part again.
+    deferred_in_the_text = {
+        (branch.start, *branch.path)
         for branch in branches
-        if marked.has_a_habit
+        if marked.has_a_habit and _path_is_deferred(branch.path, deferred_paths)
+    }
+    deferred_marks = {
+        branch.path
+        for branch in marked.branches
+        if (branch.start, *branch.path) in deferred_in_the_text
     }
     demanded_branches = [
         (text_reading, branch)
@@ -11157,7 +11163,8 @@ def _analyze_rulespec_payload(
     ] + [
         (marked, branch)
         for branch in marked.branches
-        if branch.path not in marked.repealed and branch.path not in text_paths
+        if branch.path not in marked.repealed
+        and not _path_is_deferred(branch.path, deferred_marks)
     ]
     for reading, branch in demanded_branches:
         if reading.covers(branch):
