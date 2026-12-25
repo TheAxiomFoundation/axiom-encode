@@ -33661,7 +33661,7 @@ def _companion_test_issues(
         branch: uses_the_import(
             items,
             exports=floor_imported_exports,
-            rules=local_rules or principal_rules,
+            rules=principal_rules,
             asserted_by_rule=asserted_by_rule,
             formula_environment=formula_environment,
             evidence=execution_evidence,
