@@ -291,6 +291,18 @@ def test_the_switch_is_refused_before_the_model(tmp_path, changes, message):
             "module:\n  deferred_outputs:\n"
             "  - {output: 'us:statutes/26/1/j/2#x', reason: r, note: n}\n",
         ),
+        # Two parts that names cannot tell apart.
+        ("inputs:\n", "inputs:\n- {name: income, entity: TaxUnit}\n"),
+        (
+            "module:\n",
+            "module:\n  deferred_outputs:\n"
+            + "  - {output: 'us:a#x', reason: r}\n" * 2,
+        ),
+        ("inputs:\n", "imports: ['us:a#b', 'us:a#b']\ninputs:\n"),
+        # The encoder binds no source block that holds more than single lines, and
+        # no candidate that names another source.
+        ("inputs:\n", "    upstream_source_check:\n      status: checked\ninputs:\n"),
+        ("us/statute/26/1/j/2", "us/statute/26/1/j/3"),
     ],
 )
 def test_a_candidate_that_takes_no_overlay_is_refused_before_the_model(
@@ -337,6 +349,7 @@ def test_the_first_prompt_holds_the_candidate_and_says_that_it_passes(tmp_path):
         "The two files below pass the deterministic checks.",
         "The mandatory review findings in this prompt name what is wrong with them.",
         "Everything the findings do not name stays word for word",
+        "Leaving something out never removes it.",
         "An answer that equals these files is refused.",
         FINDING,
         " ".join(MODULE.split()),
@@ -542,6 +555,156 @@ def test_a_candidate_that_the_checks_refuse_is_not_called_passing_again(tmp_path
     assert "the candidate itself fails" in prompts[1]
     assert "pass the deterministic checks" not in prompts[1]
     assert "REJECTED CANDIDATE RULESPEC" in prompts[1]
+
+
+# What an answer leaves out
+
+DEFERRAL = "us:statutes/26/1/j/2/g#second_rule"
+DEFERRED = f"""\
+  status: pending
+  deferred_outputs:
+  - output: {DEFERRAL}
+    reason: The paragraph has a rate of its own.
+  - output: us:statutes/26/1/j/2/g#third_rule
+    reason: No source names it.
+"""
+# One deferral has the name of a rule, as in some modules of rulespec-us.
+SAME_NAME = MODULE.replace("inputs:\n", DEFERRED + "inputs:\n", 1)
+ONLY_RULES = "format: rulespec/v1\nrules:\n" + CHANGED.split("rules:\n")[1]
+NEW_RULE = ONLY_RULES.replace("second_rule", "third_rule")
+REMOVED = f"  deferred_outputs:\n  - {{output: '{DEFERRAL}', repair_remove: true}}\n"
+
+
+def _without_pin(module: str) -> dict:
+    """The staged module; the encoder writes the source hash a step later."""
+
+    loaded = yaml.safe_load(module)
+    loaded["module"]["source_verification"].pop("source_sha256", None)
+    return loaded
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [MODULE_HEAD + "rules: []\n", "format: rulespec/v1\nrules: []\n"],
+)
+def test_an_answer_that_leaves_everything_out_changes_nothing(tmp_path, capsys, answer):
+    args = _args(tmp_path, module=SAME_NAME, escalation_enabled=False)
+    code, _prompts, staged = _encode(args, [_answer(answer)])
+    assert code == 1
+    assert _without_pin(staged[0][0]) == _without_pin(SAME_NAME)
+    assert yaml.safe_load(staged[0][1]) == yaml.safe_load(TESTS)
+    assert "repair_candidate_changes:none\n" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("answer", "changes"),
+    [
+        (ONLY_RULES, "changed_rule:second_rule"),
+        (CHANGED, "changed_rule:second_rule"),
+        # A new rule of its name does not remove a deferral either.
+        (NEW_RULE, "added_rule:third_rule"),
+        (MODULE_HEAD + REMOVED + "rules: []\n", f"removed_deferred_output:{DEFERRAL}"),
+        (MODULE_HEAD + "  status: null\nrules: []\n", "removed_module.status"),
+    ],
+)
+def test_only_what_an_answer_names_changes(tmp_path, capsys, answer, changes):
+    args = _args(tmp_path, module=SAME_NAME)
+    code, _prompts, staged = _encode(args, [_answer(answer)])
+    assert code == 0
+    assert f"repair_candidate_changes:{changes}\n" in capsys.readouterr().out
+    expected, after = _without_pin(SAME_NAME), _without_pin(staged[0][0])
+    if changes.startswith("removed_deferred_output:"):
+        del expected["module"]["deferred_outputs"][0]
+    elif changes == "removed_module.status":
+        del expected["module"]["status"]
+    else:
+        after["rules"] = expected["rules"]
+    assert after == expected
+
+
+def test_a_later_try_keeps_what_it_leaves_out_too(tmp_path):
+    draft = ONLY_RULES.replace("formula: 7", "formula: 6")
+    code, prompts, staged = _encode(
+        _args(tmp_path, module=SAME_NAME),
+        [_answer(draft), _answer(ONLY_RULES)],
+        [("the rate is not 6",)],
+    )
+    assert code == 0
+    assert "REJECTED CANDIDATE RULESPEC" in prompts[1]
+    assert _without_pin(staged[1][0])["module"] == _without_pin(SAME_NAME)["module"]
+    assert _formulas(staged[1][0]) == {"first_rule": 3, "second_rule": 7}
+
+
+def test_a_module_that_is_no_mapping_is_not_laid_over(tmp_path):
+    _code, prompts, staged = _encode(
+        _args(tmp_path, module=SAME_NAME),
+        [_answer(ONLY_RULES + "module: null\n"), _answer(ONLY_RULES)],
+    )
+    assert staged[0] == (SAME_NAME, TESTS)
+    assert "module must be a mapping" in prompts[1]
+
+
+# A test case that the encoder splits
+
+PERSON, HOUSEHOLD = (
+    f"us:statutes/26/1/j/2#{who}_due" for who in ("person", "household")
+)
+TWO_ENTITIES = MODULE + "".join(
+    f"""\
+- name: {who}_due
+  kind: derived
+  entity: {who.title()}
+  dtype: Money
+  versions:
+  - effective_from: '2026-01-01'
+    formula: {formula}
+"""
+    for who, formula in (("person", "income"), ("household", 12))
+)
+PERSON_CASE = (
+    f"- name: a case\n  period: 2026-01\n  input: {{}}\n  output:\n    {PERSON}: 4\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("answered", "code"),
+    [(PERSON_CASE + f"    {HOUSEHOLD}: 12\n", 0), (PERSON_CASE, 1)],
+)
+def test_a_change_that_moves_to_a_split_case_is_an_answer(
+    tmp_path, capsys, answered, code
+):
+    """Only the checks are a stand-in here; the encoder's own repair runs."""
+
+    def check(*, rulespec_file, **_kwargs):
+        cases = yaml.safe_load(rulespec_file.with_suffix(".test.yaml").read_text())
+        return _metrics(
+            *(
+                f"Test case `{case['name']}` mixes derived output entities"
+                for case in cases
+                if {PERSON, HOUSEHOLD} <= case["output"].keys()
+            )
+        )
+
+    args = _args(
+        tmp_path, module=TWO_ENTITIES, tests=PERSON_CASE, escalation_enabled=False
+    )
+    answer = EvalPromptResponse(
+        text=_answer(MODULE_HEAD + "rules: []\n", answered), duration_ms=1
+    )
+    with (
+        patch.object(evals, "_run_prompt_eval", return_value=answer),
+        patch.object(evals, "evaluate_artifact", side_effect=check),
+        patch.dict(
+            os.environ,
+            {"AXIOM_CORPUS_RELEASE_PUBLIC_KEY": TEST_RELEASE_PUBLIC_KEY},
+            clear=True,
+        ),
+        pytest.raises(SystemExit) as stopped,
+    ):
+        cli.cmd_encode(args)
+    assert stopped.value.code == code
+    changes = "none" if code else "added_test:a case_household_outputs"
+    assert f"repair_candidate_changes:{changes}\n" in capsys.readouterr().out
 
 
 # The comparison

@@ -313,7 +313,12 @@ The first try then calls the model with both files and the findings. The prompt
 says that the files pass the checks; the run does not check that first, so use
 the switch for such a candidate only. The encoder lays the answer over the
 candidate, validates the result in full, and prints `repair_candidate_changes:`
-with each rule, input, test case or other part that differs. It refuses an
+with each rule, input, test case or other part that differs. What the answer
+leaves out stays as it was, also a deferred output that is named like a rule;
+only a stated removal takes something away: `repair_remove: true` for a named
+item, null for another key. A candidate that the encoder could not give back
+whole, because names do not tell its parts apart, or whose source block it
+cannot bind, is refused before the model runs. The encoder also refuses an
 answer that equals the candidate. Quotes around a number or a date, white space,
 comments, the order of named items, the source hash, the import hashes and what
 the encoder itself edits in every answer are no difference. After such an
