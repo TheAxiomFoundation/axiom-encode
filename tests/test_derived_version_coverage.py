@@ -390,6 +390,34 @@ def test_a_date_under_both_names_is_not_read():
     assert [index for index, *_dates in _intervals(both)] == [0]
 
 
+@pytest.mark.parametrize(
+    ("end", "reason"),
+    [
+        ("'2025-02-29'", "2025-02-29"),
+        ("false", "False"),
+        ("'2025-12-31'\n        to: '2025-12-31'", "duplicate effective_to/to fields"),
+    ],
+)
+def test_an_unreadable_end_does_not_make_a_version_open(tmp_path, end, reason):
+    module = TWO_VERSIONS.replace("'2025-12-31'", end)
+    assert _intervals(module) == [(1, date(2026, 1, 1), None)]
+    [issue] = _issues(tmp_path, module, [_case("2025-03-01"), _case("2026-03-01")])
+    assert f"version 1 (2025-01-01 through {reason})" in issue
+
+
+def test_a_timestamp_end_uses_its_calendar_day():
+    module = TWO_VERSIONS.replace("'2025-12-31'", "2025-12-30T23:30:00-05:00")
+    assert _intervals(module)[0] == (0, date(2025, 1, 1), date(2025, 12, 30))
+
+
+def test_the_last_calendar_day_is_a_bounded_end():
+    module = OPEN_THEN_BOUNDED.replace("2026-12-31", "9999-12-31")
+    assert _intervals(module) == [
+        (0, date(2025, 1, 1), date(2025, 12, 31)),
+        (1, date(2026, 1, 1), date.max),
+    ]
+
+
 def test_the_engine_resumes_an_open_version(tmp_path, real_engine):
     values = [("2025-06-01", 1), ("2026-12-31", 2), ("2027-01-01", 1)]
     assert _engine_failures(tmp_path, real_engine, OPEN_THEN_BOUNDED, values) == []
