@@ -724,7 +724,8 @@ class SameCaseEvidence:
         request = json.loads(matches[0].request_json)
         query = request["queries"][0]
         # The query has the id of the case's person, tax unit or household. Which of
-        # them it is, the rules declare whose outputs the case asserts.
+        # them it is, the rules declare whose outputs the case asserts. A rule about a
+        # unit's members has no value here.
         about = {by_id[ref].get("entity") for ref in query["outputs"] if ref in by_id}
         if len(about) != 1 or None in about:
             return None
@@ -1163,19 +1164,21 @@ def formula_witnesses(
                         pending.append(child)
             if not reached_imports:
                 continue
+            law = _numbers_of_the_law(evidence, content)
+            numbers = {**constants, **{n: v for n, v in imported.items() if n in law}}
             if not does_only_what_is_printed(
                 name,
                 case,
                 branch,
                 source_text=kwargs["source_text"],
                 rules=principal,
+                rates=s._formula_environment_for_case(numbers, case),
             ):
                 if declined is not None:
                     declined.add(branch)
                 continue
             # An amount that the case sets is an input here, so it can't stand for a
             # printed number. An imported number of the law can.
-            law = _numbers_of_the_law(evidence, content)
             facts = {n: value for n, value in imported.items() if n not in law}
             given = {**case, "input": {**case["input"], **facts}}
             environment = {n: v for n, v in environment.items() if n not in facts}

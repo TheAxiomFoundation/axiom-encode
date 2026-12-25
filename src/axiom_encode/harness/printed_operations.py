@@ -9,6 +9,10 @@ An operand is used once, or as often as the clause prints its name. A difference
 quotient of two operands is refused where the clause prints the two the other way round.
 Words and formulas that can't be counted here are refused. The operands aren't compared
 with the printed ones in any other way: a wrong one passes, as it does without a record.
+Without a record, that holds for a person only. So for a tax unit or a household more is
+asked: where the clause prints a percentage of an amount, a product takes the printed
+percentage of the printed amount, and no product or quotient is made of a sum, a
+difference or a limit.
 """
 
 from __future__ import annotations
@@ -16,6 +20,7 @@ from __future__ import annotations
 import ast
 import re
 from collections.abc import Mapping
+from decimal import Decimal
 from typing import Any, NamedTuple
 
 # Exactly two amounts: a range of lines or a longer list has an unknown count.
@@ -53,6 +58,12 @@ _LIMIT = re.compile(
     re.I,
 )
 _IF = re.compile(r"\b(?:if|when|only|provided)\b", re.I)
+# A printed percentage and the words of its base, up to the next amount or operation.
+_SHARE = re.compile(
+    r"(?:(?P<percent>\d+(?:\.\d+)?)\s*(?:%|per\s?cent)|(?P<half>\bone-half))\s+of\b"
+    r"(?P<base>(?:(?!\b(?:and|or|plus|minus)\b)[^.,;:()+×÷*/@−–])*)",
+    re.I,
+)
 _SIGNS = {ast.Add: "add", ast.Sub: "subtract", ast.Mult: "multiply", ast.Div: "divide"}
 _SMALL_WORDS = frozenset("a an and are by for has have is of or the to was".split())
 
@@ -69,12 +80,13 @@ class _Formula(NamedTuple):
     numbers: list[float]
     facts: list[str]
     pairs: list[tuple[str, str, str]]
+    products: list[tuple[str, ast.expr, ast.expr]]
 
 
 def _read(text: str, *, judgment: bool) -> _Formula:
     from . import source_completeness as s
 
-    formula, parts = _Formula([], [], [], [], []), []
+    formula, parts = _Formula([], [], [], [], [], []), []
     while branch := s._parse_first_formula_branch_node(text):
         # An amount under a condition, else 0: a second amount has no printed words.
         around = text[: branch.start] + text[branch.end :]
@@ -94,6 +106,8 @@ def _read(text: str, *, judgment: bool) -> _Formula:
                 formula.numbers.append(value)
             case ast.BinOp(left, sign, right) if type(sign) in _SIGNS:
                 formula.done.append(_SIGNS[type(sign)])
+                if formula.done[-1] in ("multiply", "divide"):
+                    formula.products.append((formula.done[-1], left, right))
                 if isinstance(left, ast.Name) and isinstance(right, ast.Name):
                     formula.pairs.append((formula.done[-1], left.id, right.id))
                 parts += [(left, False), (right, False)]
@@ -160,6 +174,42 @@ def _turned_round(words: str, kind: str, left: str, right: str) -> bool:
     )
 
 
+def _takes_the_printed_share(
+    words: str, formula: _Formula, rates: Mapping[str, Any]
+) -> bool:
+    """Whether the products take the percentages of the amounts that the words print."""
+    shares = [
+        (Decimal(m["percent"]) / 100 if m["percent"] else Decimal("0.5"), m["base"])
+        for m in _SHARE.finditer(words)
+        if not _PRINTED.search(m["base"])
+    ]
+
+    def is_a_share(factor: ast.expr, base: ast.expr) -> bool:
+        match factor:
+            case ast.Constant(value):
+                rate = value
+            case ast.Name(name) if type(rates.get(name)) in (int, float, Decimal):
+                rate = rates[name]
+            case _:
+                return False
+        return isinstance(base, ast.Name) and any(
+            Decimal(str(rate)) == share and _says(of, base.id) for share, of in shares
+        )
+
+    for kind, left, right in formula.products:
+        for factor in (left, right):
+            chained = isinstance(factor, ast.BinOp) and type(factor.op) in (
+                ast.Mult,
+                ast.Div,
+            )
+            if not chained and not isinstance(factor, ast.Name | ast.Constant):
+                return False
+        if kind == "multiply" and _SHARE.search(words):
+            if not (is_a_share(left, right) or is_a_share(right, left)):
+                return False
+    return True
+
+
 def does_only_what_is_printed(
     name: str,
     case: dict[str, Any],
@@ -167,8 +217,12 @@ def does_only_what_is_printed(
     *,
     source_text: str,
     rules: Mapping[str, dict[str, Any]],
+    rates: Mapping[str, Any],
 ) -> bool:
-    """Compare a rule, and every rule that it reads, with the words that they quote."""
+    """Compare a rule, and every rule that it reads, with the words that they quote.
+
+    ``rates`` are the numbers of the law by name.
+    """
     from . import source_completeness as s
 
     formulas: dict[str, _Formula] = {}
@@ -241,6 +295,11 @@ def does_only_what_is_printed(
             }
             if len(names) > max(1, len(places)):
                 return False
+        if rules[rule_name].get("entity") != "Person" and not all(
+            _takes_the_printed_share(source_text[start:end], formula, rates)
+            for start, end in clauses[rule_name]
+        ):
+            return False
         return not any(
             _turned_round(source_text[start:end], *pair)
             for pair in formula.pairs
