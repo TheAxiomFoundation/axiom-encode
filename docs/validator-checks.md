@@ -1463,6 +1463,17 @@ levy for every company with more than 100 kites"). Any other heading with a
 condition word ("When not fringe benefit"), and a heading above a later
 subsection, still count as conditions.
 
+**A better named fact beside the switched one.** A fact with a one- or two-word name
+counts for a condition when one of its words occurs there. For
+`complete-source-unit:tests/exception-pair-missing` that isn't enough when the same
+rule, or a helper that it reads, has another yes-or-no fact (`harness/pair_named_fact.py`)
+whose every word stands in the condition, the switched fact's words there among them and
+more, which by itself gives the same exception, and which no pair of the module switches.
+What follows "other than", "except" or "excluding" in the condition names no such fact.
+For "sold or let to a tenant" beside `dwelling_let_to_tenant`, a pair on the sale alone
+is refused until a pair on the letting is added. A wrong fact that shares a word still
+passes where the rule reads no better named one.
+
 **A pair beside an imported value.** A rule such as `imported and not exception` has
 no value that the check can compute. For `complete-source-unit:tests/exception-pair-missing`
 its pair counts (`harness/pair_imported_value.py`) when the other module provably
@@ -1520,6 +1531,50 @@ Limits:
   still reads the marking's "when" as a condition if an output quotes this clause of
   form T2036 as proof of its formula. Its finding also withholds the evidence for the
   form's worksheet, which can bring back blocking findings.
+
+## The engine's record of a test case
+
+Some checks can read what the engine worked out inside a test case, such as the
+amount that an imported rule gave: the engine's explain trace of that case, its
+*engine record*
+([`harness/same_case_execution.py`](../src/axiom_encode/harness/same_case_execution.py)).
+For example, line 2 holds an amount that another module works out from an input,
+and line 3 is printed as "Line 2 plus line 1". A test case shows the printed sum
+only if the check knows what line 2 held.
+
+A record exists only when the engine commit is named with
+`--axiom-rules-engine-ref`. What the option does depends on the command:
+
+| Command | The engine | Its record |
+| --- | --- | --- |
+| `encode` and `validate`, with `--require-complete-source-unit` | bound to the commit; may be built | the checks read it |
+| `admission-score`, `promote-reviewed-candidate` | bound to the commit; never built | no check reads it |
+
+The last two do not accept the record, because the formula check asks whether the
+printed operation occurs, not whether something was added. With a record, a formula
+such as `line_2 + line_1 + 1` would pass for "Line 2 plus line 1", where without
+one it is refused. So with the option these commands give the same verdict on a
+module as without it, if both use the same engine binary; without the option, that
+is the first binary found, whatever its commit. A right module that needs a record
+stays refused (#2974).
+
+`admission-score` and `promote-reviewed-candidate` accept the option once, and only
+the engine that it names:
+
+- the option is a full commit id: 40 lowercase hex digits;
+- the engine checkout is at that commit;
+- the binary has a receipt that names that commit and matches its bytes.
+
+Otherwise no check of the module runs. `admission-score` ends with status 2 and
+the category `unresolvable-ref`, or with status 1 if the candidate is not even a
+regular file; a promotion stops with an error. Neither passes a candidate when the
+engine is another one after the validation than before it.
+
+When such a validation has judged the module, the command prints one line on
+standard error: that no record was used, and why. The reason is either that a check
+could read one for this module, so a finding can stay for want of it, or why no
+check could. `admission-score` has it as `engine_record` in the JSON too. A result
+with status 2 has no such line.
 
 ## Keys the rules engine does not read
 
