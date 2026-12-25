@@ -33701,17 +33701,7 @@ def _companion_test_issues(
     )
     used_evidence_details = {
         branch: _used_evidence_feedback(
-            {piece: holders[piece] for piece in shown_by[branch]},
-            {
-                name: _formulas_without_evidence(
-                    name,
-                    principal_rules[name],
-                    asserted_by_rule[name],
-                    formula_execution_cache,
-                    set().union(*shown_by.values()),
-                )
-                for name, _ in shown_by[branch]
-            },
+            branch, {piece: holders[piece] for piece in shown_by[branch]}
         )
         for branch in missing_formula_branches
         if shown_by[branch]
@@ -39301,102 +39291,63 @@ def _unbound_formula_binding_feedback(
     return detail
 
 
-def _formulas_without_evidence(
-    name: str,
-    rule: Mapping[str, Any],
-    cases: Sequence[dict[str, Any]],
-    executions: Mapping[tuple[str, int], _FormulaExecution | None],
-    evidence: Collection[tuple[str, str]],
-) -> tuple[list[str], list[str]]:
-    """The branches of a rule that no case reaches, and those that show no clause.
+# "In the formula,— … net income is …, calculated using the formula in section KE 3",
+# below the heading and the number of its subsection.
+_ITEM_OF_ANOTHER_SECTION = re.compile(
+    r"\A(?:[^\n]*\n)?(?:\d+\s+)?In\s+(?:the|this)\s+formula\b[\s\S]*"
+    r"\b(?:calculated|computed)\s+(?:using\s+the\s+formula\s+in|under)\s+section\s"
+)
 
-    Nothing if some case can't be worked out. A branch that is plainly zero is left out.
-    """
 
-    reached: dict[str, bool] = {}
-    for case in cases:
-        execution = executions.get((name, id(case)))
-        if execution is None:
-            return [], []
-        keys = (
-            f"case:{id(case)}",
-            "leaf:"
-            + _formula_leaf_semantic_key(
-                execution.leaf, formula_environment=execution.constant_environment
-            ),
-        )
-        leaf = _collapse_text(execution.leaf)
-        reached[leaf] = reached.get(leaf, False) or any(
-            rule_name == name and key.partition("|temporal:")[0] in keys
-            for rule_name, key in evidence
-        )
-    leaves = {
-        _collapse_text(leaf)
-        for version in _rule_version_mappings(rule)
-        for leaf in _formula_structural_leaves(str(version.get("formula"))) or ()
-        if _known_numeric_formula_value(_parse_formula_expression(leaf), {}) != 0
-    }
-    return (
-        sorted(leaves - reached.keys()),
-        sorted(leaf for leaf in leaves & reached.keys() if not reached[leaf]),
+def _only_lists_items(text: str) -> bool:
+    """Whether a clause only lists the items of a formula, one from another section."""
+
+    operations = (_UNREAD_OPERATION, *_MARKED_CLAUSE_OPERATIONS.values())
+    return bool(
+        _ITEM_OF_ANOTHER_SECTION.match(text)
+        and not _formula_operation_kinds(text)
+        and not any(words.search(text) for words in operations)
     )
 
 
 def _used_evidence_feedback(
+    branch: SourceStructureBranch,
     needed_for: Mapping[tuple[str, str], SourceStructureBranch],
-    without: Mapping[str, tuple[Sequence[str], Sequence[str]]],
 ) -> str:
-    """Name the clauses that need the evidence of a missing one, and the next step.
+    """Name the clauses that need the evidence which fits a missing clause too.
 
-    ``needed_for`` maps the evidence that fits the missing clause to the clause that
-    holds it. To fit isn't to be right, so the words never say that a rule works the
-    clause out. ``without`` has the ``_formulas_without_evidence`` of its rules.
+    ``needed_for`` maps that evidence to the clause that holds it. To fit isn't to be
+    right. So the words ask for a case, and they say how to give one formula twice only
+    for a list of items that has no computation of its own.
     """
 
-    def excerpts(texts: Iterable[str]) -> str:
-        shown = [f"`{_bounded_source_feedback_excerpt(x, limit=80)}`" for x in texts]
-        return ", ".join(shown[:3] + [f"{len(shown) - 3} more"] * (len(shown) > 3))
-
-    holders = sorted(set(needed_for.values()), key=lambda clause: clause.start)
-    once = [name for name, key in needed_for if key.startswith("case:")]
-    counts = (
-        "each case counts for one clause only, and its cases are"
-        if once
-        else "a branch counts for one clause only, however many cases reach it, and this "
-        "one is"
-    )
-    detail = (
-        f" A formula of {_bounded_identifier_feedback([name for name, _ in needed_for])} "
-        f"fits this clause, but {counts} needed for "
-        f"{excerpts(clause.text for clause in holders)}."
-    )
-    unreached = [
-        f" No case reaches {excerpts(leaves)} in `{name}`. Check it against this clause, "
-        "and add a case that reaches it."
-        for name, (leaves, _) in sorted(without.items())
-        if leaves
+    rules = _bounded_identifier_feedback([name for name, _ in needed_for])
+    holders = [
+        f"`{_bounded_source_feedback_excerpt(clause.text, limit=80)}`"
+        for clause in sorted(set(needed_for.values()), key=lambda clause: clause.start)
     ]
-    if unreached:
-        return detail + "".join(unreached)
-    for name, (_, leaves) in sorted(without.items()):
-        if leaves:
-            detail += (
-                f" Cases reach {excerpts(leaves)} in `{name}`, but that fits no clause: "
-                "check it against the text."
-            )
-    if once:
-        return detail + (
-            f" If {_bounded_identifier_feedback(once)} works out what this clause says, "
-            "assert it in one more case for each clause without evidence, with a result "
-            "other than zero. Otherwise the clause needs a rule of its own."
+    if len(holders) > 3:
+        holders[3:] = [f"{len(holders) - 3} more"]
+    counts = "a case counts for one clause only, and these cases are"
+    step = (
+        "Add a case in which this clause applies and gives a result other than zero, and "
+        "check what the module gives there."
+    )
+    if not any(key.startswith("case:") for _, key in needed_for):
+        counts = (
+            "a branch counts for one clause only, however many cases reach it, and this "
+            "one is"
         )
-    return detail + (
-        " Compare this clause with the rule first. If it states another computation or "
-        "number, the rule needs a branch or a version for it, and a case that reaches "
-        "it. Only if it repeats the same computation or has none of its own, put that "
-        "computation in a rule without `if` or `match` that quotes each of these clauses, "
-        "let the rule with the branch read it, and assert it in one case for each clause, "
-        "with a result other than zero."
+        if _only_lists_items(branch.text):
+            step = (
+                "Another section works out an item of this list. Import its amount. If "
+                "the formula is exactly the printed one, put it in a rule without `if` "
+                f"or `match` that quotes the printed formula and this list, let {rules} "
+                "read it, and assert that rule in two cases with a result other than zero."
+            )
+    return (
+        f" A formula of {rules} fits this clause, but {counts} needed for "
+        f"{', '.join(holders)}. {step}"
     )
 
 

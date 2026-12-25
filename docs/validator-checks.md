@@ -1405,24 +1405,17 @@ Limits:
 `complete-source-unit:tests/formula-branch-unwitnessed` wants evidence of its own for each
 computation clause. A rule without `if` or `match` gives it in each case with a result
 other than zero. A rule with branches mostly gives it once for each branch, however many
-cases reach that branch. So a right module can run out of evidence. The finding then
-doesn't say that no case reaches the clause. It names the clauses that need the evidence
-and the next step:
+cases reach that branch. So a formula can fit a clause and still be needed for another
+one. The finding then doesn't say that no case reaches the clause. It names the rule and
+the clauses that need its evidence, and it asks for a case in which this clause applies.
+A formula that fits isn't proof: the clause may be meant for a branch that is missing,
+wrong or untested.
 
-1. If no case reaches some branch, check that branch against the clause and add a case.
-2. Otherwise compare the clause with the rule. If it states another computation or number,
-   the rule needs a branch or a version for it.
-3. If the clause repeats the same computation or has none of its own, put that computation
-   in a rule without branches that quotes each of these clauses, let the rule with the
-   branch read it, and assert it in one case for each clause.
-
-Evidence that fits a clause isn't proof that the rule is right, so the finding never says
-that a rule works the clause out.
-
-An example of step 3 is a New Zealand section that prints a formula and then lists its
-items, one of them "calculated using the formula in section ME 3". The check reads two
-clauses, although section ME 3 works out that item. Import its amount, and write the
-printed formula in a rule without branches.
+One kind of clause has no computation of its own: a list that begins with "In the formula"
+and has an item "calculated using the formula in section ME 3". A right module with its
+condition in the same rule always lacks evidence for it. For such a list the finding says
+how the module can give the evidence: with the imported item, in a rule without branches
+that quotes the printed formula and the list.
 
 ## Counts of rows
 
