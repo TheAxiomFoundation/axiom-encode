@@ -99,6 +99,14 @@ def mapping(kind, start, end, **more):
             "2026-04-02",
             None,
         ),
+        (
+            mapping("custom", "2026-04-06", "2026-05-05", name="spell"),
+            "2026-04-07",
+            None,
+        ),
+        (mapping("month", "2026-04-01", "2026-03-31"), "2026-04-02", None),
+        ("9999-11", "9999-11-02", "9999-12"),
+        (date(1960, 1, 1), "2026-04-08", "2026-04-08"),
         # The end of the calendar has no later period.
         ("9999-12", "9999-12-09", None),
     ],
@@ -461,3 +469,7 @@ def test_replay_requires_the_whole_finding(tmp_path):
     assert recorded_issue_rule(message) == "tests:execution-failed"
     assert recorded_issue_rule("prefix " + message) == "other"
     assert recorded_issue_rule(message + " suffix") == "other"
+
+
+def test_version_end_is_inclusive():
+    assert finding("2026-04", ("2026-04-02", "2026-05-01")).expected == "2026-05"

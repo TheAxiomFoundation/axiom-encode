@@ -17,9 +17,9 @@ output only reads stays with the engine. Nothing is rewritten here.
 from __future__ import annotations
 
 import contextlib
-from collections.abc import Iterator, Mapping, Sequence
+from calendar import monthrange
+from collections.abc import Mapping, Sequence
 from datetime import date, timedelta
-from itertools import islice
 from typing import Any
 
 import yaml
@@ -46,9 +46,6 @@ CHECK_PERIOD_BEFORE_START = declare_check(
     gate="tests",
     site=("axiom_encode/harness/companion_period_start.py:period_before_start_issue"),
 )
-
-#: How many later periods are tried before none is named: 54 years of days.
-_PERIODS_TRIED = 20_000
 
 
 def _version_days(item: Mapping[str, Any]) -> list[tuple[date, date]] | None:
@@ -86,31 +83,28 @@ def _add_months(day: date, months: int) -> date:
     return date(index // 12, index % 12 + 1, 1)
 
 
-def _next_start(start: date, after: date) -> date | None:
-    """The first day of the period that follows ``start`` to the day before ``after``.
-
-    ``None`` when the length has no rhythm to follow. Whole calendar months
-    step by their own number of months, a day and a week by their days, and a
-    year with another first day by a year.
-    """
-
+def _period_at_or_after(
+    start: date, end: date, target: date
+) -> tuple[date, date] | None:
+    """Round a version start up to a boundary of the original period."""
+    after = end + timedelta(days=1)
     months = (after.year - start.year) * 12 + after.month - start.month
     if start.day == after.day == 1:
-        return _add_months(after, months)
-    if (after - start).days in (1, 7):
-        return after + (after - start)
+        offset = (target.year - start.year) * 12 + target.month - start.month
+        steps = (offset + (target.day > 1) + months - 1) // months
+        begin = _add_months(start, steps * months)
+        last = _add_months(begin, months - 1)
+        return begin, last.replace(day=monthrange(last.year, last.month)[1])
+    length = (after - start).days
+    if length in (1, 7):
+        begin = target + timedelta(days=(start - target).days % length)
+        return begin, begin + timedelta(days=length - 1)
     if months == 12 and start.day == after.day:
-        return after.replace(year=after.year + 1)
+        begin = start.replace(year=target.year)
+        if begin < target:
+            begin = begin.replace(year=begin.year + 1)
+        return begin, begin.replace(year=begin.year + 1) - timedelta(days=1)
     return None
-
-
-def _later_periods(start: date, end: date) -> Iterator[tuple[date, date]]:
-    """The periods of the same length and rhythm that follow this one."""
-
-    after = end + timedelta(days=1)
-    while (following := _next_start(start, after)) is not None:
-        start, after = after, following
-        yield start, after - timedelta(days=1)
 
 
 def _written(written: object, period: Mapping[str, Any], start: date, end: date) -> str:
@@ -126,7 +120,6 @@ def _written(written: object, period: Mapping[str, Any], start: date, end: date)
             default_style='"' if "\n" in str(fields.get("name")) else None,
         ).strip()
     return start.isoformat() if start == end else start.isoformat()[:7]
-
 
 
 def period_before_start_issue(
@@ -171,7 +164,14 @@ def period_before_start_issue(
     if start <= end:
         # A date near the end of the calendar has no later period to name.
         with contextlib.suppress(ValueError, OverflowError):
-            for begin, last in islice(_later_periods(start, end), _PERIODS_TRIED):
+            # A new common window can only open when a version starts.
+            for target in sorted(
+                {a for days in versions for a, _ in days if a >= first}
+            ):
+                candidate = _period_at_or_after(start, end, target)
+                if candidate is None:
+                    break
+                begin, last = candidate
                 if all(any(a <= begin <= b for a, b in days) for days in versions):
                     named = _written(written, period, begin, last)
                     break
