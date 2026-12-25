@@ -87,6 +87,7 @@ from axiom_encode.harness.imported_judgment_resolution import (
 from axiom_encode.harness.leaf_paragraph_roman import (
     LeafRomanItem,
     leaf_paragraph_roman_items,
+    us_code_unit_chain,
 )
 from axiom_encode.harness.list_lead_in_join import list_lead_in_join_issues
 from axiom_encode.harness.manual_locator_metadata import (
@@ -453,6 +454,8 @@ class _UnboundFormulaDiagnostic:
 
     rule_names: tuple[str, ...]
     scan_capped: bool
+    # A rule was left out: the run that matches already proves its own clause.
+    shares_numbers: bool = False
 
 
 @dataclass(frozen=True)
@@ -683,7 +686,7 @@ _EXPLICIT_SENTENCE_MARKER = re.compile(
 )
 _EDITORIAL_OMISSION_ONLY = re.compile(
     r"^\s*"
-    r"(?:(?:\((?:\d+[a-z]?|[a-z])\)|\d+[a-z]?\.|[a-z]\))\s*)?"
+    r"(?:(?:\((?:\d+[a-z]?|[a-z]{1,2}|[ivxl]+)\)|\d+[a-z]?\.|[a-z]\))\s*)?"
     r"(?:bis\s+\(\d+[a-z]?\)\s*)?"
     r"(?:\(\s*)?"
     r"(?:weggefallen|aufgehoben|omitted|\.{3,})"
@@ -5098,10 +5101,16 @@ def _irs_revenue_procedure_structure(
 def _with_display_paths(
     branches: Iterable[SourceStructureBranch],
 ) -> tuple[SourceStructureBranch, ...]:
-    """Attach printed-case designations (`(A)`, `(I)`) to lowercased paths."""
+    """Attach printed-case designations (`(A)`, `(I)`) to lowercased paths.
+
+    The paths are read into a tree of their components, where `None` holds the
+    printed designation of the path that ends there. So each path is walked
+    once. Building every prefix of every path instead costs the cube of the
+    depth of a nested outline.
+    """
 
     branches = tuple(branches)
-    printed: dict[tuple[str, ...], str] = {}
+    tree: dict = {}
     for branch in branches:
         if not branch.path:
             continue
@@ -5109,15 +5118,21 @@ def _with_display_paths(
             r"\s*\(?(?P<designation>[A-Za-z0-9]+)[.)]?\s*", branch.label
         )
         if label is not None and label.group("designation").lower() == branch.path[-1]:
-            printed.setdefault(branch.path, label.group("designation"))
+            node = tree
+            for component in branch.path:
+                node = node.setdefault(component, {})
+            node.setdefault(None, label.group("designation"))
+
+    def display_path(path: tuple[str, ...]) -> tuple[str, ...]:
+        node: dict = tree
+        printed = []
+        for component in path:
+            node = node.get(component, {})
+            printed.append(node.get(None, component))
+        return tuple(printed)
+
     return tuple(
-        replace(
-            branch,
-            display_path=tuple(
-                printed.get(branch.path[: index + 1], component)
-                for index, component in enumerate(branch.path)
-            ),
-        )
+        replace(branch, display_path=display_path(branch.path))
         if branch.path
         else branch
         for branch in branches
@@ -5386,6 +5401,8 @@ def _recognize_source_structure(
             # (leaf_paragraph_roman). The flat marker misses (ii) and longer
             # labels and cannot nest (A); each item takes its run path, which
             # keeps the unit-relative path that (i) and (v) already get here.
+            # The address of a U.S. Code unit proves its clauses or subclauses
+            # the same way. An outline that the text proves (above) goes first.
             leaf_item_paths = {
                 item.marker_start: item.path for item in leaf_roman_items
             }
@@ -12968,6 +12985,19 @@ def _authoritative_source_unit_aliases(
         statute_section = section + "".join(f"({part})" for part in scope)
         aliases.extend(
             (f"{title} USC {statute_section}", f"{title} U.S.C. {statute_section}")
+        )
+    if us_code_unit_chain(canonical) is not None:
+        # A finding names an item of this unit's list as in `42 U.S.C.
+        # 1437c-1(b)(3)(A)(ii)`; the House prints that section with an en dash.
+        title, section, *scope = parts[2:]
+        levels = "".join(f"({part})" for part in scope)
+        aliases.extend(
+            f"{title} {code} {spelled}{levels}"
+            for spelled in (
+                section.replace("\u2013", "-"),
+                section.replace("-", "\u2013"),
+            )
+            for code in ("USC", "U.S.C.")
         )
     return tuple(dict.fromkeys(alias for alias in aliases if alias))
 
@@ -32658,6 +32688,7 @@ def _companion_test_issues(
         )
         if not any(row.lower is None or x > row.lower for x in bracket_inputs(branch)):
             missing_formula_branches = (*missing_formula_branches, branch)
+    own_clause_runs: dict[tuple[str, int], bool] = {}
     for branch in missing_formula_branches:
         unbound_diagnostic = _unbound_matching_formula_rules(
             branch,
@@ -32665,6 +32696,8 @@ def _companion_test_issues(
             corpus_citation_path=corpus_citation_path,
             principal_rules=principal_rules,
             bound_rule_names=principal_formula_clause_rules[branch],
+            clause_rules=principal_formula_clause_rules,
+            own_clause_runs=own_clause_runs,
             asserted_by_rule=asserted_by_rule,
             extract_numeric_occurrences=extract_numeric_occurrences,
             numeric_value_is_grounded=numeric_value_is_grounded,
@@ -37691,6 +37724,64 @@ def _rules_without_stray_numbers(
     return frozenset(rules) - refused
 
 
+def _condition_rule_trace(
+    execution: _FormulaExecution,
+    rules: Mapping[str, dict[str, Any]],
+    *,
+    case: dict[str, Any],
+    formula_environment: dict[str, Any],
+    dependency_environment: dict[str, Any],
+) -> tuple[_FormulaTraceStep, ...]:
+    """Add the tests of each yes-or-no rule that decides a reached condition.
+
+    ``rules`` are those that may give evidence: asserted, and quoting the clause.
+
+    A rule decides a condition when the opposite value of the rule alone would
+    turn the condition. One that is only named beside another true test, or is
+    never evaluated, says nothing about how the case got its result.
+    """
+
+    environment = _case_formula_identifier_environment(
+        case,
+        formula_environment=formula_environment,
+        dependency_environment=dependency_environment,
+    )
+    if environment is None:
+        return execution.trace
+    trace = list(execution.trace)
+    pending = [selector for step in trace for selector in step.selectors]
+    seen: set[str] = set()
+    while pending:
+        condition = pending.pop()
+        value = _evaluate_formula_selector(condition, environment)
+        names = set(_FORMULA_IDENTIFIER.findall(condition)) & rules.keys() - seen
+        for name in sorted(names):
+            held = environment.get(name)
+            if not isinstance(value, bool) or not isinstance(held, bool):
+                continue
+            turned = _evaluate_formula_selector(
+                condition, {**environment, name: not held}
+            )
+            if turned is not (not value):
+                continue
+            replay = _case_formula_execution(
+                rules[name],
+                case,
+                formula_environment=formula_environment,
+                dependency_environment=dependency_environment,
+            )
+            if replay is None:
+                continue
+            seen.add(name)
+            steps = (
+                *replay.trace,
+                _FormulaTraceStep("condition-rule", (replay.leaf,), 0),
+            )
+            trace.extend(steps)
+            pending.extend(selector for step in steps for selector in step.selectors)
+    return tuple(trace)
+
+
 def _formula_execution_is_source_branch_witness(
     execution: _FormulaExecution | None,
     branch: SourceStructureBranch,
@@ -37917,8 +38008,6 @@ def _formula_execution_is_source_branch_witness(
             formula_environment=formula_environment,
             dependency_environment=independent_environment,
         )
-        if expanded == execution.leaf:
-            return False
         reached = _asserted_reached_rule_executions(
             rule,
             execution,
@@ -37927,12 +38016,30 @@ def _formula_execution_is_source_branch_witness(
             formula_environment=formula_environment,
             dependency_environment=independent_environment,
         )
-        binding_execution = replace(
+        traces = []
+        if expanded != execution.leaf:
+            traces.append(tuple(step for _, replay in reached for step in replay.trace))
+        condition_trace = _condition_rule_trace(
             execution,
-            leaf=expanded,
-            trace=tuple(step for _, replay in reached for step in replay.trace),
+            {
+                name: dependency
+                for name, dependency in corroborated_rules.items()
+                # Another clause's number is no evidence for this one: 70 days
+                # there can't stand in for 70 dollars that the result lacks.
+                if any(
+                    _formula_source_excerpt_matches(branch, excerpt)
+                    for _citation, excerpt in _rule_formula_source_excerpts(dependency)
+                )
+            },
+            case=case,
+            formula_environment=formula_environment,
+            dependency_environment=independent_environment,
         )
-        if not matches(binding_execution):
+        if condition_trace != execution.trace:
+            traces.append(condition_trace)
+        if not any(
+            matches(replace(execution, leaf=expanded, trace=trace)) for trace in traces
+        ):
             return False
     if interval is None:
         return True
@@ -37969,8 +38076,14 @@ def _unbound_matching_formula_rules(
     dependency_cache: dict[int, dict[str, Any]],
     execution_cache: dict[tuple[str, int], _FormulaExecution | None],
     printed_operations: _PrintedOperationContext | None = None,
+    clause_rules: Mapping[SourceStructureBranch, set[str]] | None = None,
+    own_clause_runs: dict[tuple[str, int], bool] | None = None,
 ) -> _UnboundFormulaDiagnostic:
-    """Find asserted formulas that match a clause but lack its source binding."""
+    """Find asserted formulas that match a clause but lack its source binding.
+
+    A run that already proves the rule's own clause matches here only because
+    the two clauses share their numbers, so it is no reason to name the rule.
+    """
 
     eligible_rule_names = [
         rule_name
@@ -37982,24 +38095,49 @@ def _unbound_matching_formula_rules(
         len(asserted_by_rule[rule_name]) > _UNBOUND_FORMULA_DIAGNOSTIC_CASE_LIMIT
         for rule_name in scanned_rule_names
     )
-    witnesses = _formula_branch_test_witnesses(
-        branch,
-        printed_operations=printed_operations,
-        source_text=printed_operations.source_text if printed_operations else "",
-        corpus_citation_path=corpus_citation_path,
-        principal_rules=principal_rules,
-        rule_names=set(scanned_rule_names),
-        asserted_by_rule=asserted_by_rule,
-        extract_numeric_occurrences=extract_numeric_occurrences,
-        numeric_value_is_grounded=numeric_value_is_grounded,
-        formula_environment=formula_environment,
-        dependency_cache=dependency_cache,
-        execution_cache=execution_cache,
-        max_cases_per_rule=_UNBOUND_FORMULA_DIAGNOSTIC_CASE_LIMIT,
-    )
+    own_clause_runs = {} if own_clause_runs is None else own_clause_runs
+
+    def witnesses(
+        clause: SourceStructureBranch,
+        names: Sequence[str],
+        cases_by_rule: dict[str, list[dict[str, Any]]] = asserted_by_rule,
+    ) -> set[str]:
+        found = _formula_branch_test_witnesses(
+            clause,
+            printed_operations=printed_operations,
+            source_text=printed_operations.source_text if printed_operations else "",
+            corpus_citation_path=corpus_citation_path,
+            principal_rules=principal_rules,
+            rule_names=set(names),
+            asserted_by_rule=cases_by_rule,
+            extract_numeric_occurrences=extract_numeric_occurrences,
+            numeric_value_is_grounded=numeric_value_is_grounded,
+            formula_environment=formula_environment,
+            dependency_cache=dependency_cache,
+            execution_cache=execution_cache,
+            max_cases_per_rule=_UNBOUND_FORMULA_DIAGNOSTIC_CASE_LIMIT,
+        )
+        return {rule_name for rule_name, _witness in found}
+
+    def only_shares_numbers(name: str) -> bool:
+        own = [c for c, names in (clause_rules or {}).items() if name in names]
+        for case in asserted_by_rule[name][:_UNBOUND_FORMULA_DIAGNOSTIC_CASE_LIMIT]:
+            run = {name: [case]}
+            if not own or not witnesses(branch, [name], run):
+                continue
+            key = (name, id(case))
+            if key not in own_clause_runs:
+                own_clause_runs[key] = any(witnesses(c, [name], run) for c in own)
+            if not own_clause_runs[key]:
+                return False
+        return bool(own)
+
+    matched = witnesses(branch, scanned_rule_names)
+    left_out = {name for name in matched if only_shares_numbers(name)}
     return _UnboundFormulaDiagnostic(
-        rule_names=tuple(sorted({rule_name for rule_name, _witness in witnesses})),
+        rule_names=tuple(sorted(matched - left_out)),
         scan_capped=scan_capped,
+        shares_numbers=bool(left_out),
     )
 
 
@@ -38023,6 +38161,13 @@ def _unbound_formula_binding_feedback(
             "this computation. A citation-only proof atom, human-readable "
             "rule-level `source:`, or self-import does not distinguish one "
             "internal formula clause from another."
+        )
+    elif diagnostic.shares_numbers:
+        detail = (
+            " A rule that already proves another clause has the same numbers or "
+            "the same kind of sum. If "
+            "that rule computes this clause too, quote this clause on it as well; "
+            "otherwise this clause needs an output of its own."
         )
     if diagnostic.scan_capped:
         detail += (
