@@ -15,7 +15,7 @@ files, ``eval-suite`` outputs and/or local A/B attempt record files. ``report`` 
 and one ``/ops`` summary row. ``encoder-track`` pairs two encoder arms of one
 suite, from ``eval-suite`` outputs or (``--input local``) from local A/B
 attempt records. ``kit-records`` writes those records from a finished A/B kit
-folder. ``reference`` folds one run of the reference set (or the stored queue
+folder, or the replay records of a kit that runs the reviewer on known cases. ``reference`` folds one run of the reference set (or the stored queue
 attempts of a runtime that match its pins, or one run of a kit arm) into one
 ledger row with a paired comparison to an earlier row. ``content-read`` samples
 reviewed passes for blind readers and folds their votes. ``check-cases`` runs a
@@ -94,6 +94,11 @@ from axiom_encode.harness.encodebench_report import (
     slice_rates,
     stage_fail_rates,
     stage_shares,
+)
+from axiom_encode.harness.encodebench_reviewer_replay import (
+    kit_records,
+    load_cases,
+    summarize,
 )
 from axiom_encode.harness.encodebench_starts import (
     NO_RELEASE,
@@ -325,7 +330,46 @@ def cmd_encoder_track(args: argparse.Namespace) -> int:
     return 0
 
 
+def _reviewer_kit_records(args: argparse.Namespace) -> int:
+    """The records of a kit that replays the reviewer on known cases."""
+    cases = load_cases(args.reviewer_cases)
+    files = sorted((args.kit / "results").glob("*.jsonl"))
+    if not files:
+        raise ValueError("the kit has no results")
+    out_dir = args.out_dir or args.kit / "records"
+    for path in files:
+        records, left_out = kit_records(
+            args.kit,
+            path.stem,
+            cases,
+            reason_column=args.reason_column,
+            cli_version=args.cli_version,
+            cli_sha256=args.cli_sha256,
+        )
+        name = f"reviewer-{path.stem}.jsonl"
+        if not args.check:
+            out_dir.mkdir(parents=True, exist_ok=True)
+            (out_dir / name).write_text(
+                "".join(json.dumps(r, sort_keys=True) + "\n" for r in records),
+                encoding="utf-8",
+            )
+        print(
+            json.dumps(
+                {
+                    "file": name,
+                    "written": not args.check,
+                    "units_without_a_case": left_out,
+                    **summarize(records),
+                },
+                sort_keys=True,
+            )
+        )
+    return 0
+
+
 def cmd_kit_records(args: argparse.Namespace) -> int:
+    if args.reviewer_cases:
+        return _reviewer_kit_records(args)
     kit = load_kit(args.kit)
     texts = corpus_texts(kit, load_corpus_texts)
     runs = [
@@ -762,6 +806,17 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="build and validate the records, write nothing; also before the run",
     )
+    kit.add_argument(
+        "--reviewer-cases",
+        type=Path,
+        help="the kit replays the reviewer: the index of its known cases",
+    )
+    kit.add_argument(
+        "--reason-column",
+        help="(--reviewer-cases) SCORES.tsv column: does the no name the known fault?",
+    )
+    kit.add_argument("--cli-version", help="(--reviewer-cases) of the model CLI")
+    kit.add_argument("--cli-sha256", help="(--reviewer-cases) of the model CLI")
     kit.set_defaults(func=cmd_kit_records)
 
     ref = sub.add_parser(

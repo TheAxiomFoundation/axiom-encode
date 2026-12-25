@@ -855,35 +855,56 @@ that kit's result is posted.
 ## Reviewer cases and their record
 
 A replay of the reviewer on a stored module makes no encoder attempt, so the
-local-attempt record does not fit it. The second record form is
-`axiom-encode/encodebench-reviewer-replay/v1`, one line per call:
+local-attempt record does not fit it. The known cases stand by digest in
+`benchmarks/encodebench_reviewer_cases.yaml`
+(`axiom-encode/encodebench-reviewer-cases/v1`). A unit of a kit is a case when its
+module, tests and source have the digests of that case. The text around the unit is
+no part of the case, because two reviewers can see different text.
+
+The record form is `axiom-encode/encodebench-reviewer-replay/v1`, one line per call:
 
 | Field | Content |
 |---|---|
-| `case` | id, citation, `known_bad` or `known_good`, label source |
-| `inputs` | digests of the module, tests, source and surrounding text |
-| `reviewer` | digest of the prompt template, model, CLI version and digest |
-| `run_id`, `arm`, `rep` | as in the local-attempt record |
+| `case` | id, citation, `known_bad` or `known_good`, how it was found, its readers |
+| `inputs` | digests of the module, tests, source and surrounding text; was the view cut off? |
+| `reviewer` | backend, model, digest of the kit's source list, digest of the prompt that was sent, CLI version and digest |
+| `run_id`, `arm`, `rep`, `attempt` | the kit and backend, and the call |
 | `verdict` | `yes`, `no`, `error` or `void` (a cut-off view), and the score |
 | `reason_match` | for a `no` on a known-bad case: does it name the known fault? |
-| `tokens`, `timing` | as in the local-attempt record |
+| `tokens`, `timing` | tokens can be null: the first kits did not keep them |
 
-`kit-records` (#2990) then reads reviewer kits too, with this form as output.
-The rates are the known-bad cases found, with and without the right reason, and
-the known-good cases refused.
+The prompt template is code, so the digest of the kit's source list
+(`src.sha256`) stands for it.
 
-First cases: the 17 modules with a formula fault behind a reviewer yes (9, 7 and
-1, the core unit's stored module included) and the 14 modules of the first read with two
-votes for `RIGHT` that the start-date check accepts.
+```bash
+python -m axiom_encode.harness.encodebench_cli kit-records --kit <folder> \
+  --reviewer-cases benchmarks/encodebench_reviewer_cases.yaml \
+  --reason-column <column of SCORES.tsv> --out-dir <folder>
+```
 
-Four landed modules with a formula fault join them. In three, two readers name
-the same fault; in the fourth, two of three do. They are reviewer cases only: a
-unit whose module is on main is not a new unit for the encoder. Their test
-cases have not run in the engine either.
+It reads the form of the heading kits and prints, for each arm, the known-bad cases
+refused, those refused for the right reason, and the known-good cases refused, with
+their intervals. A case counts once: it is refused when more than half of its answers
+say `no`. A repeated call counts with its last attempt. An error or a void view is no
+answer. While one `no` on a known-bad case has no read reason, the rate of right
+reasons stays empty. With two arms it also lists the cases that only one arm refuses.
 
-**The modules of the first read were chosen because the reviewer said yes, and
-the landed ones passed the gates of their day.** They can compare two
-reviewers on the same cases. They give neither the catch rate nor the rate of
+**First cases: 98 modules, 28 known-bad and 70 known-good.**
+
+| Source | Known-bad | Known-good |
+|---|---:|---:|
+| First weekly read: a random draw of reviewer-yes passes, and the core | 15 | 54 |
+| Stored faults behind a reviewer yes, two readers or more say `FAULT` | 13 | 0 |
+| First heading kit | 0 (its one case is among the stored faults) | 16 |
+
+Left out: 17 modules of the weekly read with a right rule and a wrong start, 6 modules
+that are units of a kit without a posted result, and one stored fault with an open
+question. The cases of the second heading kit follow when its result is posted, and the landed
+modules with a formula fault follow too.
+
+**All of them were found behind a reviewer yes** (`found_by: reviewer_answer`). They
+can compare two reviewers on the same cases, and the summary says so
+(`rates_describe_the_reviewer: false`). They give neither the catch rate nor the rate of
 false refusals. The catch rate needs known-bad cases that nobody chose by the
 reviewer's answer: the recorded real defects of the verifier track. The rate
 of false refusals needs a random sample of gate passes with a reviewer `no`,
@@ -945,7 +966,7 @@ for reviewer yes**, is noise.
    the new panels are frozen. **Built**, without control cases.
 4. Check cases: index, bundle command and the first cases. **Built**, with the start
    cases first.
-5. Reviewer replay record and its reader in `kit-records`.
+5. Reviewer replay record and its reader in `kit-records`. **Built**, with 98 cases.
 6. Input mapping and the engine scorer for stored test cases. The engine check of the
    faults of a content read is **built**; the scorer for the check cases of step 4 is not.
 7. The program table, the exclusion lists, the draw with its tests and its

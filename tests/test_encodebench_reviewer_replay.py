@@ -1,0 +1,382 @@
+"""Reviewer replays: the case index, the kit reader, the record and the rates.
+
+Kits, modules and citations are invented.
+"""
+
+from __future__ import annotations
+
+import copy
+import hashlib
+import json
+from pathlib import Path
+
+import pytest
+
+from axiom_encode.harness import encodebench_cli
+from axiom_encode.harness import encodebench_reviewer_replay as rr
+from axiom_encode.yaml_serialization import safe_dump_yaml
+
+INDEX = (
+    Path(__file__).resolve().parents[1] / "benchmarks/encodebench_reviewer_cases.yaml"
+)
+LABELS = {"from": "readers", "readers": 2, "read_on": "2026-12-24"}
+FILES = ("module.yaml", "module.test.yaml", "source.txt", "surrounding.json")
+
+
+def _sha(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def _digests(unit: str) -> dict[str, str]:
+    return {name: _sha(f"{unit} {name}") for name in FILES}
+
+
+def _case(unit: str, label: str, **over) -> dict:
+    files = _digests(unit)
+    return {
+        "id": f"case-{unit}",
+        "citation": f"us-xx/statute/{unit}",
+        "label": label,
+        "found_by": rr.REVIEWER_ANSWER,
+        "inputs": {
+            "module_sha256": files["module.yaml"],
+            "tests_sha256": files["module.test.yaml"],
+            "source_sha256": files["source.txt"],
+        },
+        "labels": LABELS,
+        **over,
+    }
+
+
+def _index(folder: Path, *cases, **over) -> Path:
+    path = folder / "cases.yaml"
+    data = {"schema": rr.CASES_SCHEMA, "cases": copy.deepcopy(list(cases)), **over}
+    path.write_text(safe_dump_yaml(data))
+    return path
+
+
+def _call(unit, arm, verdict, rep=1, attempt=1, **over) -> dict:
+    return {
+        "unit": unit,
+        "group": "any",
+        "arm": arm,
+        "rep": rep,
+        "attempt": attempt,
+        "score": None if verdict == "error" else 8.0,
+        "verdict": verdict,
+        "error": None,
+        "issues": [],
+        "raw_output": "{}",
+        "prompt_sha256": _sha("prompt"),
+        "backend": "claude",
+        "model": "opus",
+        "seconds": 9.5,
+        "ended": "2026-12-25T01:47:30+0100",
+        **over,
+    }
+
+
+def _kit(folder: Path, calls, *, scores=None, incomplete=(), units=None) -> Path:
+    kit = folder / "2026-01-01-kit"
+    (kit / "results").mkdir(parents=True)
+    names = units or sorted({call["unit"] for call in calls})
+    (kit / "units.jsonl").write_text(
+        "".join(
+            json.dumps(
+                {
+                    "unit": name,
+                    "citation": f"us-xx/statute/{name}",
+                    "sha256": _digests(name),
+                    "incomplete": name in incomplete,
+                }
+            )
+            + "\n"
+            for name in names
+        )
+    )
+    (kit / "src.sha256").write_text("code\n")
+    (kit / "results" / "claude.jsonl").write_text(
+        "".join(json.dumps(call) + "\n" for call in calls)
+    )
+    if scores is not None:
+        reader = kit / "reader" / "claude"
+        reader.mkdir(parents=True)
+        key = {f"c{n}": list(cell) for n, cell in enumerate(scores)}
+        (kit / "reader" / "KEY-claude.json").write_text(json.dumps(key))
+        lines = [f"c{n}\t{value}\twhy" for n, value in enumerate(scores.values())]
+        (reader / "SCORES.tsv").write_text(
+            "\n".join(["id\tnames_it\treason", *lines]) + "\n"
+        )
+    return kit
+
+
+BAD = _case("bad", rr.KNOWN_BAD)
+GOOD = _case("good", rr.KNOWN_GOOD)
+
+
+def _records(tmp_path, calls, cases=(BAD, GOOD), **kit):
+    scored = kit.get("scores") is not None
+    return rr.kit_records(
+        _kit(tmp_path, calls, **kit),
+        "claude",
+        rr.load_cases(_index(tmp_path, *cases)),
+        reason_column="names_it" if scored else None,
+    )
+
+
+# --- The index -------------------------------------------------------------
+
+
+def test_the_committed_index_loads_and_names_no_local_path():
+    cases = rr.load_cases(INDEX)
+    assert {case.label for case in cases} == {rr.KNOWN_BAD, rr.KNOWN_GOOD}
+    text = INDEX.read_text(encoding="utf-8")
+    assert "/Users/" not in text and "~" not in text
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ({"label": "bad"}, "label"),
+        ({"found_by": "chance"}, "found_by"),
+        ({"citation": ""}, "id and citation"),
+        ({"labels": {**LABELS, "readers": 1}}, "two readers"),
+        ({"labels": {**LABELS, "from": "author"}}, "from: readers"),
+        ({"labels": {**LABELS, "read_on": "today"}}, "read_on"),
+        ({"inputs": {**BAD["inputs"], "module_sha256": "abc"}}, "three sha256"),
+        ({"inputs": {}}, "exactly the keys"),
+        ({"note": 1}, "exactly the keys"),
+    ],
+)
+def test_a_malformed_case_is_refused(tmp_path, change, message):
+    with pytest.raises(rr.ReplayError, match=message):
+        rr.load_cases(_index(tmp_path, {**BAD, **change}))
+
+
+def test_an_index_holds_each_case_once(tmp_path):
+    with pytest.raises(rr.ReplayError, match="repeated id"):
+        rr.load_cases(_index(tmp_path, BAD, {**GOOD, "id": BAD["id"]}))
+    twin = {**BAD, "id": "twin", "label": rr.KNOWN_GOOD}
+    with pytest.raises(rr.ReplayError, match="same files"):
+        rr.load_cases(_index(tmp_path, BAD, twin))
+    with pytest.raises(rr.ReplayError, match="no cases"):
+        rr.load_cases(_index(tmp_path))
+    with pytest.raises(rr.ReplayError, match="schema"):
+        rr.load_cases(_index(tmp_path, BAD, schema="other/v1"))
+
+
+# --- The kit reader --------------------------------------------------------
+
+
+def test_a_record_states_the_case_the_view_and_the_reviewer(tmp_path):
+    records, left_out = _records(
+        tmp_path,
+        [_call("bad", "A", "no"), _call("other", "A", "yes")],
+        scores={("bad", "A", 1): "true"},
+    )
+    assert left_out == ["other"]
+    (record,) = records
+    assert record["case"]["id"] == "case-bad"
+    assert record["inputs"] == {
+        **BAD["inputs"],
+        "surrounding_sha256": _digests("bad")["surrounding.json"],
+        "context_incomplete": False,
+    }
+    assert record["reviewer"]["code_sha256"] == _sha("code\n")
+    assert record["reviewer"]["prompt_sha256"] == _sha("prompt")
+    assert record["run_id"] == "2026-01-01-kit/claude"
+    assert (record["verdict"], record["reason_match"]) == ("no", True)
+    assert record["timing"] == {
+        "ended_at": "2026-12-25T01:47:30+01:00",
+        "wall_seconds": 9.5,
+    }
+
+
+def test_a_unit_with_another_file_is_no_case(tmp_path):
+    case = copy.deepcopy(BAD)
+    case["inputs"]["tests_sha256"] = _sha("newer tests")
+    records, left_out = _records(
+        tmp_path, [_call("bad", "A", "yes"), _call("good", "A", "yes")], (case, GOOD)
+    )
+    assert left_out == ["bad"]
+    assert [r["case"]["id"] for r in records] == ["case-good"]
+
+
+def test_an_incomplete_view_is_void_and_an_error_stays_an_error(tmp_path):
+    records, _ = _records(
+        tmp_path,
+        [_call("bad", "A", "no"), _call("bad", "B", "error")],
+        incomplete=("bad",),
+    )
+    assert [r["verdict"] for r in records] == ["void", "error"]
+    arms = rr.summarize(records)["arms"]
+    assert arms["A"]["unanswered"] == arms["B"]["unanswered"] == ["case-bad"]
+    assert arms["A"]["known_bad_refused"]["of"] == 0
+
+
+@pytest.mark.parametrize(
+    ("calls", "message"),
+    [
+        ([_call("bad", "A", "yes")] * 2, "stands twice"),
+        ([_call("bad", "A", "maybe")], "verdict 'maybe'"),
+        ([_call("bad", "A", "yes", score=None)], "needs its score"),
+        ([_call("bad", "A", "yes", model=None)], "backend and the model"),
+        ([_call("bad", "A", "yes", ended="2026-12-25T01:47:30")], "with its zone"),
+        ([_call("bad", "A", "yes", seconds=-1)], "wall_seconds"),
+        ([_call("other", "A", "yes")], "no call of the kit"),
+    ],
+)
+def test_a_kit_with_a_wrong_line_is_refused(tmp_path, calls, message):
+    with pytest.raises(rr.ReplayError, match=message):
+        _records(tmp_path, calls)
+
+
+def test_a_result_of_an_unlisted_unit_is_refused(tmp_path):
+    with pytest.raises(rr.ReplayError, match="unknown unit"):
+        _records(tmp_path, [_call("bad", "A", "yes")], units=["good"])
+
+
+def test_a_reader_sheet_must_fit_the_key(tmp_path):
+    kit = _kit(tmp_path, [_call("bad", "A", "no")], scores={("bad", "A", 1): "maybe"})
+    cases = rr.load_cases(_index(tmp_path, BAD))
+    with pytest.raises(rr.ReplayError, match="true or false"):
+        rr.kit_records(kit, "claude", cases, reason_column="names_it")
+    with pytest.raises(rr.ReplayError, match="no column other"):
+        rr.kit_records(kit, "claude", cases, reason_column="other")
+
+
+# --- The record ------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("path", "value", "message"),
+    [
+        (("reason_match",), True, "only for a no on a known-bad"),
+        (("inputs", "context_incomplete"), True, "cut-off view"),
+        (("inputs", "surrounding_sha256"), "abc", "surrounding"),
+        (("reviewer", "cli_sha256"), "abc", "cli_sha256"),
+        (("reviewer", "cli_version"), "", "cli_version"),
+        (("tokens",), {"input": 1}, "exactly the keys"),
+        (("rep",), 0, "rep, attempt"),
+        (("schema",), "other/v1", "schema"),
+    ],
+)
+def test_a_wrong_record_is_refused(tmp_path, path, value, message):
+    records, _ = _records(tmp_path, [_call("good", "A", "no")])
+    record = records[0]
+    rr.validate_record(record)
+    target = record
+    for name in path[:-1]:
+        target = target[name]
+    target[path[-1]] = value
+    with pytest.raises(rr.ReplayError, match=message):
+        rr.validate_record(record)
+
+
+# --- The rates -------------------------------------------------------------
+
+
+def _arm(tmp_path, calls, **kit):
+    records, _ = _records(tmp_path, calls, **kit)
+    return rr.summarize(records)["arms"]["A"]
+
+
+def test_a_case_is_refused_by_more_than_half_of_its_answers(tmp_path):
+    calls = [_call("bad", "A", v, rep) for rep, v in enumerate(("no", "yes"), 1)]
+    calls += [
+        _call("good", "A", v, rep) for rep, v in enumerate(("no", "no", "yes"), 1)
+    ]
+    arm = _arm(tmp_path, calls)
+    assert (arm["known_bad_refused"]["n"], arm["known_bad_refused"]["of"]) == (0, 1)
+    assert (arm["known_good_refused"]["n"], arm["known_good_refused"]["of"]) == (1, 1)
+
+
+def test_the_last_attempt_of_a_call_counts_and_an_error_is_no_answer(tmp_path):
+    calls = [
+        _call("bad", "A", "error", 1, 1),
+        _call("bad", "A", "no", 1, 2),
+        _call("bad", "A", "error", 2, 1),
+        _call("bad", "A", "error", 2, 2),
+    ]
+    arm = _arm(tmp_path, calls)
+    assert arm["calls"] == {"no": 1, "error": 1}
+    assert arm["known_bad_refused"]["n"] == 1
+
+
+def test_the_right_reason_is_a_rate_of_its_own(tmp_path):
+    calls = [_call("bad", "A", "no", rep) for rep in (1, 2, 3)]
+    cells = {
+        ("bad", "A", 1): "true",
+        ("bad", "A", 2): "false",
+        ("bad", "A", 3): "false",
+    }
+    arm = _arm(tmp_path, calls, scores=cells)
+    assert arm["known_bad_refused"]["n"] == 1
+    assert arm["known_bad_refused_for_the_right_reason"]["n"] == 0
+
+
+def test_no_rate_of_right_reasons_while_a_no_is_unread(tmp_path):
+    calls = [_call("bad", "A", "no", rep) for rep in (1, 2)]
+    arm = _arm(tmp_path, calls, scores={("bad", "A", 1): "true"})
+    assert arm["known_bad_refused_for_the_right_reason"] is None
+    assert arm["noes_without_a_read_reason"] == 1
+
+
+def test_two_arms_are_compared_case_by_case(tmp_path):
+    calls = [
+        _call("bad", "A", "yes"),
+        _call("bad", "B", "no"),
+        _call("good", "A", "yes"),
+        _call("good", "B", "error"),
+    ]
+    summary = rr.summarize(_records(tmp_path, calls)[0])
+    assert summary["paired"][rr.KNOWN_BAD] == {
+        "cases": 1,
+        "refused_only_by_A": [],
+        "refused_only_by_B": ["case-bad"],
+        "exact_p": 1.0,
+    }
+    assert summary["paired"][rr.KNOWN_GOOD]["cases"] == 0
+
+
+@pytest.mark.parametrize(
+    ("found_by", "describes"),
+    [
+        ((rr.INDEPENDENT, rr.INDEPENDENT), True),
+        ((rr.INDEPENDENT, rr.REVIEWER_ANSWER), False),
+    ],
+)
+def test_only_independent_cases_describe_the_reviewer(tmp_path, found_by, describes):
+    cases = [
+        {**case, "found_by": f} for case, f in zip((BAD, GOOD), found_by, strict=True)
+    ]
+    calls = [_call("bad", "A", "no"), _call("good", "A", "yes")]
+    records, _ = _records(tmp_path, calls, cases)
+    assert rr.summarize(records)["rates_describe_the_reviewer"] is describes
+
+
+# --- The command -----------------------------------------------------------
+
+
+def test_the_command_writes_the_records_of_a_reviewer_kit(tmp_path, capsys):
+    kit = _kit(
+        tmp_path,
+        [_call("bad", "A", "no"), _call("good", "A", "yes")],
+        scores={("bad", "A", 1): "true"},
+    )
+    options = ["kit-records", "--kit", str(kit)]
+    options += ["--reviewer-cases", str(_index(tmp_path, BAD, GOOD))]
+    options += ["--reason-column", "names_it", "--cli-version", "2.1.0"]
+    options += ["--out-dir", str(tmp_path / "out")]
+    assert encodebench_cli.main([*options, "--check"]) == 0
+    assert json.loads(capsys.readouterr().out)["written"] is False
+    assert not (tmp_path / "out").exists()
+    assert encodebench_cli.main(options) == 0
+    printed = json.loads(capsys.readouterr().out)
+    assert printed["arms"]["A"]["known_bad_refused_for_the_right_reason"]["n"] == 1
+    lines = (tmp_path / "out" / "reviewer-claude.jsonl").read_text().splitlines()
+    assert len(lines) == 2
+    for line in map(json.loads, lines):
+        rr.validate_record(line)
+        assert line["reviewer"]["cli_version"] == "2.1.0"
+    assert not (kit / "records").exists()
