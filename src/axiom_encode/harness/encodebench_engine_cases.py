@@ -13,8 +13,12 @@ A case is ``active`` or ``known_open``, as a check case: a known open case shows
 fault that is not fixed. Its wrong answer is counted, and the right answer fails with
 "set the case to active".
 
-A new encode can use other input names. Then the case cannot run, and that is not a
-wrong answer of the module: the result is ``rewrite`` and the command fails.
+A new encode can use other input names or another kind of output. Then the case cannot
+judge it, and that is not a wrong answer of the module: the result is ``rewrite`` and
+the command fails.
+
+A case enters only when the module has an input for every fact that decides the answer.
+Without that input, the module is right for what is entered, and no run shows the fault.
 """
 
 from __future__ import annotations
@@ -48,8 +52,9 @@ from axiom_encode.harness.encodebench_starts import is_calendar_date
 INDEX_SCHEMA = "axiom-encode/encodebench-engine-cases/v1"
 REWRITE = "rewrite: the case does not fit the module"
 DIFFER = "the engines differ"
+CHANGED = "changed: the module of the index gives another value than the case says"
 #: Results that make the command fail.
-BAD = (FAIL, FIXED, REWRITE, DIFFER)
+BAD = (FAIL, FIXED, REWRITE, DIFFER, CHANGED)
 
 _ID = re.compile(r"[a-z0-9][a-z0-9.-]*")
 _HEX64 = re.compile(r"[0-9a-f]{64}")
@@ -160,7 +165,16 @@ def _case_of(case: EngineCase, bundle: Path) -> dict[str, Any]:
         json.loads(raw),
         where,
         {"period", "inputs", "answers", "module_answer", "quote", "place"},
-        set(),
+        {"module_problem"},
+    )
+    # The fault of a table without the row is one message of the engine, not any error.
+    _need(
+        (body["module_answer"] is None)
+        == (
+            isinstance(body.get("module_problem"), str) and body["module_problem"] != ""
+        ),
+        where,
+        "module_problem: the message of the engine, only when it gives no value",
     )
     _need(isinstance(body["inputs"], dict), where, "inputs: expected a mapping")
     # Two answers stand here only when the text leaves both open.
@@ -174,19 +188,23 @@ def _case_of(case: EngineCase, bundle: Path) -> dict[str, Any]:
     return body
 
 
+def full_commit(policy_repo: Path, name: str) -> str:
+    """The commit of a name, once: the scratch clone can read a branch name otherwise."""
+    done = subprocess.run(
+        ["git", "-C", str(policy_repo), "rev-parse", "--verify", "-q"]
+        + ["--end-of-options", f"{name}^{{commit}}"],
+        capture_output=True,
+        text=True,
+    )
+    _need(done.returncode == 0, str(policy_repo), f"no commit {name}")
+    return done.stdout.strip()
+
+
 def _module_at(policy_repo: Path, commit: str, file: str) -> bytes | None:
     done = subprocess.run(
         ["git", "-C", str(policy_repo), "show", f"{commit}:{file}"], capture_output=True
     )
-    if done.returncode == 0:
-        return done.stdout
-    # A missing file is an answer; a missing commit is an error of the call.
-    known = subprocess.run(
-        ["git", "-C", str(policy_repo), "cat-file", "-e", f"{commit}^{{commit}}"],
-        capture_output=True,
-    )
-    _need(known.returncode == 0, str(policy_repo), f"no commit {commit}")
-    return None
+    return done.stdout if done.returncode == 0 else None
 
 
 def result_of(case: EngineCase, right: bool) -> str:
@@ -205,7 +223,7 @@ def run_case(
 ) -> dict[str, Any]:
     """One case on the module of ``commit`` (or of the commit of the index)."""
     body = _case_of(case, bundle)
-    commit = commit or case.policy_commit
+    commit = full_commit(policy_repo, commit or case.policy_commit)
     line: dict[str, Any] = {
         "id": case.case_id,
         "file": case.file,
@@ -221,7 +239,8 @@ def run_case(
         f"case {case.case_id}",
         "the commit of the index has another module than the index names",
     )
-    line["module"] = "as in the index" if same_module else "changed"
+    # The file alone: a module that it imports can have changed.
+    line["module_file"] = "as in the index" if same_module else "changed"
     stored = tree.root.parent / "module.yaml"
     stored.write_bytes(module)
     claim = {"id": case.case_id, "policy_commit": commit, "target": case.file}
@@ -235,13 +254,21 @@ def run_case(
         line.setdefault("answers", []).append(value)
         if problem:
             line["why"] = problem
-            # No value can be the fault itself: a table without the row. In every
-            # other case the inputs do not fit the module, or a module it imports.
-            known = same_module and body["module_answer"] is None
+            wanted = body.get("module_problem")
+            known = same_module and wanted is not None and wanted in problem
             results.append(result_of(case, False) if known else REWRITE)
             continue
-        right = any(same_value(wanted, value) for wanted in body["answers"])
-        results.append(result_of(case, right))
+        same = [same_value(wanted, value) for wanted in body["answers"]]
+        if None in same or value == "undetermined":
+            line["why"] = "the answer and the value are not of one kind"
+            results.append(REWRITE)
+        elif commit == case.policy_commit and not (
+            body["module_answer"] is not None
+            and same_value(body["module_answer"], value)
+        ):
+            results.append(CHANGED)
+        else:
+            results.append(result_of(case, True in same))
     # Two wrong values can also differ, and then one engine computes the module wrong.
     first = line["answers"][0]
     agree = all(
@@ -268,6 +295,7 @@ __all__ = [
     "CheckCaseError",
     "EngineCase",
     "EngineIndex",
+    "full_commit",
     "load_index",
     "result_of",
     "run_case",

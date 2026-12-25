@@ -1,17 +1,5 @@
 schema: axiom-encode/encodebench-engine-cases/v1
 cases:
-- id: us-ak-2026-adult-included-gross-income-limit
-  file: us-ak/policies/dpa/atap/standards/2026/adult-included-gross-income-limit.yaml
-  output: ak_atap_gross_income_limit
-  status: known_open
-  inputs:
-    case_sha256: be593d6f6623920ea8c59b92898d54d0ef58d6391a9a267e50ccebae41de83cc
-    module_sha256: bc07b425fed921da470cce795e8bda9b4c552ed5922db6d6ad2cca230ba15385
-    policy_commit: e8b8bd48d5a851ce8dccb4f3d3dc41d4af3ddaae
-  labels:
-    from: readers
-    people: 2
-    read_on: '2026-12-24'
 - id: us-ak-2026-adult-included-maximum-payment
   file: us-ak/policies/dpa/atap/standards/2026/adult-included-maximum-payment.yaml
   output: ak_atap_maximum_payment
@@ -19,18 +7,6 @@ cases:
   inputs:
     case_sha256: cd9f9a64f5622b6e9205778b7dce084395ab9421efacc354d177f8cc7d09fb09
     module_sha256: 1ab9115c9262ce5ff722815e3df9dc9dbeef9e34159da73a0b2c48a44e088f07
-    policy_commit: e8b8bd48d5a851ce8dccb4f3d3dc41d4af3ddaae
-  labels:
-    from: readers
-    people: 2
-    read_on: '2026-12-24'
-- id: us-ak-2026-adult-included
-  file: us-ak/policies/dpa/atap/standards/2026/adult-included.yaml
-  output: ak_atap_need_standard
-  status: known_open
-  inputs:
-    case_sha256: d5429d5d9d1b03969a0112e2dd0074c46778d6a2ce8021879407f9fb43288a86
-    module_sha256: de93ce34dc325ae8bb4e7799a0f82ca10a1507db9641cb638ecd221604de2213
     policy_commit: e8b8bd48d5a851ce8dccb4f3d3dc41d4af3ddaae
   labels:
     from: readers
@@ -48,30 +24,6 @@ cases:
     from: readers
     people: 2
     read_on: '2026-12-24'
-- id: us-ar-2024-reduced-payment-gross-income-trigger
-  file: us-ar/policies/dhs/tea/manual/2024/reduced-payment-gross-income-trigger.yaml
-  output: ar_tea
-  status: known_open
-  inputs:
-    case_sha256: a329be3c169ae29b2b5b660012fa3cb02d87c5ae708ea11855ded50e8e73f215
-    module_sha256: fcf8a8a900869abcbf95885d26d02e8c50995896b481db1ffd8e557c84585c60
-    policy_commit: e8b8bd48d5a851ce8dccb4f3d3dc41d4af3ddaae
-  labels:
-    from: readers
-    people: 2
-    read_on: '2026-12-24'
-- id: us-az-ca-benefit-determination-payment-standard-test
-  file: us-az/policies/des/faa5/ca-benefit-determination/payment-standard-test.yaml
-  output: ca_prospective_eligibility_requirements_met
-  status: known_open
-  inputs:
-    case_sha256: 5e59a040f7ddb06373e77e7d48926adee4acc9d581c0e7cb6d0a0d9d26c92ca9
-    module_sha256: df9424da3a11fec4139558ba112f41110295e6d68482ba17a94616d8e32d43fe
-    policy_commit: e8b8bd48d5a851ce8dccb4f3d3dc41d4af3ddaae
-  labels:
-    from: readers
-    people: 2
-    read_on: '2026-12-24'
 - id: us-az-ca-benefit-determination-payments-under-10-dollars
   file: us-az/policies/des/faa5/ca-benefit-determination/payments-under-10-dollars.yaml
   output: ca_eligible_no_pay_case
@@ -79,18 +31,6 @@ cases:
   inputs:
     case_sha256: 220d5fd89361dda999cd8e44c9ca41689237a851e87d9877e310042344b3265e
     module_sha256: 1b08b87a0c00b8fbfc395892b76578e43225adbec5430f1cec13a5154bd5f533
-    policy_commit: e8b8bd48d5a851ce8dccb4f3d3dc41d4af3ddaae
-  labels:
-    from: readers
-    people: 2
-    read_on: '2026-12-24'
-- id: us-az-dependent-care-expense-na-dependent-care
-  file: us-az/policies/des/faa5/dependent-care-expense/na-dependent-care.yaml
-  output: snap_allowable_monthly_dependent_care_expenses
-  status: known_open
-  inputs:
-    case_sha256: f28afc8b23874de85b48bb97827ac1f88c4db0c4d6b6d3ff17dd41018899e566
-    module_sha256: 6bfea7e5b565810022d14e09ee351555e17774f90aa2a06c69e3c4d1c7f987cc
     policy_commit: e8b8bd48d5a851ce8dccb4f3d3dc41d4af3ddaae
   labels:
     from: readers
@@ -197,7 +137,7 @@ cases:
   output: financially_eligible_under_gross_income_ceiling
   status: known_open
   inputs:
-    case_sha256: 7ee66e4500463c27c27248e3ca7dc8f0876234bd3fb9f8f0bea3445fced7d07c
+    case_sha256: 95a659be6dffaaa2b27667cc333e05d1e5d4b15831fd0240585686443297e8cd
     module_sha256: 5052a0b7450cdb5478a35085a6394b89fc48ecaf1eaa9ae1d43dd4c3fd20f482
     policy_commit: e8b8bd48d5a851ce8dccb4f3d3dc41d4af3ddaae
   labels:
@@ -221,7 +161,7 @@ cases:
   output: cash_assistance_maximum_monthly_benefit_for_recipient_parent_or_caretaker_ag
   status: known_open
   inputs:
-    case_sha256: 32420d855636a838a77867457c277d896d412811a75860997a32f8f7a968d1fa
+    case_sha256: 584cc48bcbf70884d2c8e85b2601d206f795ebe3d531da7347380129f8f11ae5
     module_sha256: e9a1b7a0b2f067e0b8cf338644ae4da6636af195d2784e63406811efa153aa38
     policy_commit: e8b8bd48d5a851ce8dccb4f3d3dc41d4af3ddaae
   labels:

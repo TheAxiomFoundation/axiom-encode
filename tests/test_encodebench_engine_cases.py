@@ -108,11 +108,15 @@ def _engine(name):
     """Answers with the amount of the module that stands in the tree."""
 
     def run(tree, path, output, period, inputs):
-        assert path == tree / FILE
+        assert path.is_relative_to(tree / "us-xx")
         assert (output, period) == ("countable_income", "2026-01")
         amount = yaml.safe_load(path.read_text())["amount"]
-        if amount is None:
-            return None, "does not run: no row"
+        if imports := yaml.safe_load(path.read_text()).get("imports"):
+            amount = yaml.safe_load((tree / imports[0]).read_text())["amount"]
+        if amount in ("no row", "broken"):
+            return None, f"does not run: {amount}"
+        if isinstance(amount, (bool, str)):
+            return amount, None
         return str(amount + (1 if str(name) == "other" else 0)), None
 
     return run
@@ -122,7 +126,7 @@ def test_a_known_open_fault_is_counted_and_does_not_fail(world, monkeypatch, cap
     code, (line, total), _ = world.run(monkeypatch, capsys)
     assert code == 0
     assert (line["result"], line["answers"]) == (ec.OPEN, ["155"])
-    assert line["module"] == "as in the index"
+    assert line["module_file"] == "as in the index"
     assert total["results"] == {ec.OPEN: 1} and total["failed"] == []
 
 
@@ -133,7 +137,7 @@ def test_a_new_encode_that_cures_the_fault_must_change_the_index(
     cured = world.land(_module(200))
     code, (line, total), _ = world.run(monkeypatch, capsys, "--policy-commit", cured)
     assert code == 1 and line["result"] == ec.FIXED
-    assert (line["module"], line["policy_commit"]) == ("changed", cured)
+    assert (line["module_file"], line["policy_commit"]) == ("changed", cured)
     assert total["failed"] == ["case-1"]
     world.save({**world.entry, "status": "active"})
     code, (line, _), _ = world.run(monkeypatch, capsys, "--policy-commit", cured)
@@ -158,23 +162,115 @@ def test_two_engines_must_agree(world, monkeypatch, capsys):
     assert (code, line["result"]) == (1, ec.DIFFER)
 
 
+def _on(world, amount, body, *, known=True):
+    """The case on a new module; ``known``: the index names that module."""
+    commit = world.land(_module(amount))
+    world.write(body)
+    if known:
+        digest = _sha(_module(amount).encode())
+        inputs = {"module_sha256": digest, "policy_commit": commit}
+        world.save({**world.entry, "inputs": {**world.entry["inputs"], **inputs}})
+    return commit
+
+
+NO_ROW = {"module_answer": None, "module_problem": "no row"}
+
+
+@pytest.mark.parametrize(
+    "amount, known, code, result",
+    [
+        ("no row", True, 0, ec.OPEN),
+        ("no row", False, 1, ec.REWRITE),
+        # Another error of the engine is not the known fault.
+        ("broken", True, 1, ec.REWRITE),
+        (156, True, 1, ec.CHANGED),
+    ],
+)
 def test_no_value_is_a_wrong_answer_only_where_the_case_says_so(
-    world, monkeypatch, capsys
+    world, monkeypatch, capsys, amount, known, code, result
 ):
-    empty = world.land(_module(None))
-    digest = _sha(_module(None).encode())
-    inputs = {"module_sha256": digest, "policy_commit": empty}
-    for known, module_answer, code, result in (
-        (True, None, 0, ec.OPEN),
-        (True, "155", 1, ec.REWRITE),
-        (False, None, 1, ec.REWRITE),
-    ):
-        world.write({"module_answer": module_answer})
-        if known:
-            world.save({**world.entry, "inputs": {**world.entry["inputs"], **inputs}})
-        got, (line, _), _ = world.run(monkeypatch, capsys, "--policy-commit", empty)
-        assert (got, line["result"]) == (code, result)
-        assert "no row" in line["why"]
+    commit = _on(world, amount, NO_ROW, known=known)
+    got, (line, _), _ = world.run(monkeypatch, capsys, "--policy-commit", commit)
+    assert (got, line["result"]) == (code, result)
+
+
+@pytest.mark.parametrize("amount", [True, "undetermined"])
+def test_a_value_of_another_kind_needs_a_new_case(world, monkeypatch, capsys, amount):
+    commit = _on(world, amount, {}, known=False)
+    code, (line, _), _ = world.run(monkeypatch, capsys, "--policy-commit", commit)
+    assert (code, line["result"]) == (1, ec.REWRITE)
+
+
+def test_an_undetermined_answer_is_no_wrong_yes(world, monkeypatch, capsys):
+    commit = _on(world, "undetermined", {"answers": ["text"]}, known=False)
+    code, (line, _), _ = world.run(monkeypatch, capsys, "--policy-commit", commit)
+    assert (code, line["result"]) == (1, ec.REWRITE)
+
+
+def test_the_module_of_the_index_must_give_the_known_value(world, monkeypatch, capsys):
+    world.write({"module_answer": "154"})
+    code, (line, _), _ = world.run(monkeypatch, capsys)
+    assert (code, line["result"]) == (1, ec.CHANGED)
+
+
+TABLE = "us-xx/policies/m/table.yaml"
+
+
+def test_an_import_comes_from_the_asked_commit(world, monkeypatch, capsys):
+    """Also with a branch name that the scratch clone would read otherwise."""
+    importing = safe_dump_yaml({"imports": [TABLE], "amount": 0})
+    (world.repo / TABLE).write_text(_module(155))
+    wrong = world.land(importing)
+    inputs = {"module_sha256": _sha(importing.encode()), "policy_commit": wrong}
+    world.write()
+    world.save({**world.entry, "inputs": {**world.entry["inputs"], **inputs}})
+    (world.repo / TABLE).write_text(_module(200))
+    cured = world.land(importing)
+    world.git("update-ref", "refs/remotes/origin/main", cured)
+    world.git("reset", "-q", "--hard", wrong)
+    assert world.run(monkeypatch, capsys)[1][0]["result"] == ec.OPEN
+    for name in (cured, "origin/main"):
+        code, (line, _), _ = world.run(monkeypatch, capsys, "--policy-commit", name)
+        assert (code, line["result"]) == (1, ec.FIXED)
+        assert (line["policy_commit"], line["module_file"]) == (
+            cured,
+            "as in the index",
+        )
+
+
+def test_nothing_of_the_case_before_stays(world, monkeypatch, capsys):
+    """The second module imports a table that only the first commit has."""
+    first = dict(world.entry)
+    importing = safe_dump_yaml({"imports": [FILE], "amount": 0})
+    other = "us-xx/policies/m/page-2.yaml"
+    (world.repo / other).write_text(importing)
+    commit = world.land(_module(170))
+    inputs = {"module_sha256": _sha(importing.encode()), "policy_commit": commit}
+    world.write({"module_answer": "170"})
+    raw = (world.bundle / "case-1.json").read_bytes()
+    (world.bundle / "case-2.json").write_bytes(raw)
+    inputs["case_sha256"] = _sha(raw)
+    second = {**world.entry, "id": "case-2", "file": other, "inputs": inputs}
+    world.write()
+    world.save(first, second)
+    code, (one, two, _), _ = world.run(monkeypatch, capsys)
+    assert (code, one["answers"], two["answers"]) == (0, ["155"], ["170"])
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"answers": []},
+        {"answers": 200},
+        {"answers": [None]},
+        {"inputs": []},
+        {"module_answer": None},
+        {"module_problem": "no row"},
+    ],
+)
+def test_a_wrong_case_body_stops_the_run(world, monkeypatch, capsys, body):
+    world.write(body)
+    assert world.run(monkeypatch, capsys)[0] == 2
 
 
 def test_a_module_that_is_gone_needs_a_new_case(world, monkeypatch, capsys):
@@ -236,7 +332,7 @@ def test_one_case_stands_once(world):
 
 def test_the_stored_index_is_valid_and_holds_no_answer():
     index = ec.load_index(INDEX)
-    assert len(index.cases) == 22
+    assert len(index.cases) == 17
     assert {case.status for case in index.cases} == {ec.KNOWN_OPEN}
     stored = yaml.safe_load(INDEX.read_text())["cases"]
     names = {"id", "file", "output", "status", "inputs", "labels"}

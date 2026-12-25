@@ -875,34 +875,42 @@ file `<case id>.json` for each case, so that no answer enters a prompt.
 | `active` | wrong | fail |
 | `known_open` | wrong | open: counted, not a failure |
 | `known_open` | right | fail with "fixed: set the case to active" |
-| any | the inputs do not fit, or the module is gone | fail with "rewrite" |
-| any | two engines give different results | fail |
+| any | the inputs or the kind of output do not fit, or the module is gone | fail with "rewrite" |
+| any | the module of the index gives another value than the case says | fail with "changed" |
+| any | two engines give different values | fail |
 
 "Rewrite" is not a wrong answer: a new encode can use other input names or other
 files. Then a person writes the case again for the new module. No value at all counts
-as a wrong answer only for the module of the index, and only when the case says that
-this is the fault (a table without the row).
+as a wrong answer only for the module of the index, and only with the message of the
+engine that the case names (a table without the row).
 
-**First cases: 22 faults of landed manual modules** that a program output reads, all
+A case enters only when the module has an input for every fact that decides the answer.
+A module that leaves out a condition often has no input for it. Then its answer is
+right for what is entered, and no run can show the fault.
+
+**First cases: 17 faults of landed manual modules** that a program output reads, all
 `known_open`. They come from the whole-page read of 2026-12-24, so they are a selected
-set and no rate. In 21 cases two blind readers named the fault; one case was found and
-confirmed by two reviewers of the rows. A run on two engines gives equal values in all
-22: 20 wrong answers, and 2 tables without the row.
+set and no rate. In 16 cases two blind readers named the fault; one case was found and
+confirmed by two reviewers of the rows. Two engines give equal values in all 17: 15
+wrong answers, and 2 tables without the row.
 
 The answer of the text also comes from a blind author who saw no module and no reader:
 
-- 12 cases: the author gave it from the packet alone.
-- 9 cases: a second author gave it from the whole pages. The intake owner wrote these
-  questions after the first run, so they are weaker proof. In 2 of the 9 modules the
-  first author had agreed with the module on one case. The second author was sure of 5
-  and called 3 likely; in 1 the text leaves two answers open, and both count as right.
-- 2 of the 3 likely ones (Georgia) were in doubt only for the date of a table. Their
-  cases now use the date of that table, and one uses another household size than the
-  question. No author has answered these two in their final form.
+- 10 cases: the author gave it from the packet alone.
+- 6 cases: a second author gave it from the whole pages. The intake owner wrote these
+  questions after the first run, so they are weaker proof. The second author was sure
+  of 2 and called 3 likely; in 1 the text leaves two answers open, and both count as
+  right.
+- 2 of the 3 likely ones (Georgia) were in doubt only for the date of a table, and
+  their cases now use that date. For one of them (1605 block-4) the first author had
+  agreed with the module on both of its cases: that packet did not show the rounding
+  rule, which stands in another block of the section. A reviewer with the whole section
+  found the answer of the case right.
 - The case found by the reviewers has no blind author.
 
-Left out: two Arizona modules where the text does not settle the answer, and one
-federal module that builds only inside a composed program.
+Left out: 5 modules without an input for the deciding fact, two Arizona modules where
+the text does not settle the answer, and one federal module that builds only inside a
+composed program.
 
 ## Reviewer cases and their record
 

@@ -661,13 +661,16 @@ def cmd_engine_cases(args: argparse.Namespace) -> int:
     cases = [c for c in index.cases if args.only is None or args.only in c.case_id]
     if not cases:
         raise ValueError("no case has that text in its id")
+    commit = args.policy_commit and engine_cases.full_commit(
+        args.policy_repo, args.policy_commit
+    )
     engines = [engine_runner(path) for path in args.engine]
     lines = []
     with tempfile.TemporaryDirectory() as work:
-        tree = PolicyTree(Path(work), args.policy_repo, args.policy_commit or "")
+        tree = PolicyTree(Path(work), args.policy_repo, commit or "")
         for case in cases:
             line = engine_cases.run_case(
-                case, args.bundle, args.policy_repo, tree, engines, args.policy_commit
+                case, args.bundle, args.policy_repo, tree, engines, commit
             )
             lines.append(line)
             print(json.dumps(line, sort_keys=True), flush=True)
