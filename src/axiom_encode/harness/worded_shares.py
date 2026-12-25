@@ -1,104 +1,116 @@
-"""A share that a sentence states in words: "5 percent of", "the ratio that A bears to B".
+"""A share that a sentence states in words: "5 percent of", "the same ratio as A bears to B".
 
-The formula check asks a formula for the operations that a clause names. In these words it
-reads none, and then every formula met the clause: the whole amount, the income plus 0.05,
-or a rule that only says yes or no. ``why_no_share`` names what can't be the share. It runs
-nothing, and it says nothing wherever it can't be sure.
+The formula check asks a formula for the numbers and the operations that a clause names.
+In these words it reads no operation, so `income + credit_rate` met "5 percent of the
+income". ``why_no_share`` names what can't be the share. It runs nothing, and it says
+nothing wherever it can't be sure.
 """
 
 from __future__ import annotations
 
 import ast
 import functools
-import itertools
 import re
 import textwrap
 from collections.abc import Callable, Collection, Iterable, Mapping
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-# "The same proportion of A as B bears to C". A member also bears a tax or a relationship.
-_BEARS = re.compile(
-    r"\b(?:proportion|ratio)s?\b((?:[^.]|\.\S){0,400}?)\bbears?\s+to\b"
-    r"(?!(?:[^.]|\.\S){0,100}?\brelation)",
+if TYPE_CHECKING:
+    from .source_completeness import NumericOccurrenceExtractor, SourceStructureBranch
+
+# Two closed forms that say what an amount is. "In the same proportion as" can also be a
+# fact, a duty or a choice, so it isn't one of them.
+_SAME_SHARE = re.compile(
+    r"\b(?:(?:treated|regarded|considered)\s+as\s+consisting"
+    r"|(?:treated|considered|deemed)\s+to\s+consist)\s+of\s+the\s+same\s+"
+    r"(?:proportion|ratio)\b(?P<first>(?:[^.]|\.\S){0,900}?)\bbears?\s+to\b"
+    r"|\b(?:is|are|be|equals?)\s+(?:(?:an\s+amount\s+)?equal\s+to\s+)?(?:an|the|that)\s+"
+    r"(?:amount|part|portion|share)\s+(?:which|that)\s+bears\s+the\s+same\s+"
+    r"(?:proportion|ratio)\s+to\b(?P<second>(?:[^.]|\.\S){0,900}?)\bbears?\s+to\b",
     re.IGNORECASE,
 )
-_AS_LARGE_AS = re.compile(r"\s*,?\s*(?:which|that)\b|[\s\S]*\bas\b", re.IGNORECASE)
-# After these words, the rest of the sentence can state a fact instead of a computation.
+# With one of these words before it, the form can be part of a condition or a fact.
 _ASIDE = re.compile(
-    r"\b(?:if(?!\s+(?:any|less)\b)|unless|whether|when(?:ever)?|where(?:ver)?|until|once"
-    r"|extent|provided\s+that|who(?:se|m)?|not?|without|regardless|irrespective)\b",
+    r"\b(?:if|unless|whether|when(?:ever)?|where(?:ver)?|while|until|once|long|extent"
+    r"|event|condition|should|which|that|who(?:se|m)?|not?)\b",
     re.IGNORECASE,
 )
-# "26 U.S.C. 21", "Pub. L." and "section 5. (a)" end no sentence.
-_SENTENCE_END = re.compile(r"(?<=[a-z0-9()]{3})\.[\"”’)]*\s+(?=[A-Z(\"“])")
+# A label may follow: "the trust. (b) The amount". But "26 U.S.C. 21", "Pub. L. 99",
+# "par. (2) applies" and "art. IV" end no sentence.
+_SENTENCE_END = re.compile(
+    r"(?<=[a-z0-9()]{3})\.[\"”’)]*\s+(?=(?:\(\w{1,4}\)\s+)*[\"“]?[A-Z][a-z\s])"
+)
+_LEAD = 10_000
 _LIMITS = frozenset(("min", "max", "ceil", "floor", "round"))
-_YES_OR_NO = frozenset(("judgment", "boolean", "bool"))
-_RATES = frozenset(("rate", "decimal", "number", "float"))
+# A product, a quotient, a table, an attribute or a function that is no limit.
+_MAY_DO_MORE = re.compile(
+    r"[*/%\[]|\.(?=[^\W\d])"
+    r"|\b(?!(?:if|elif|else|and|or|not|in|match|min|max|ceil|floor|round)\b)\w+\s*\("
+)
 
 
 def _states_a_proportion(clause: str, before: str) -> bool:
-    """Whether a clause says that an amount is as large a part as A is of B."""
-    from . import source_completeness as s
+    """Whether a clause surely says that an amount is as large a part as A is of B."""
 
     def lead(end: int) -> str:
-        """The sentence up to the share, which can begin in an earlier clause."""
-        # No sentence of a law is longer than 10,000 characters.
-        text = (before[-10_000:] + clause[:end])[-10_000:]
-        return _SENTENCE_END.split(text)[-1]
+        """The sentence up to there. It can begin in an earlier clause."""
+        text = (before[-_LEAD:] + clause[:end])[-_LEAD:]
+        sentence = _SENTENCE_END.split(text)[-1]
+        return sentence if len(sentence) < _LEAD else "if"
 
-    return not s._formula_operation_kinds(clause) and any(
-        _AS_LARGE_AS.match(words[1]) and not _ASIDE.search(lead(words.start()))
-        for words in _BEARS.finditer(clause)
+    return any(
+        re.search(r"\bas\b", words["first"] or words["second"] or "")
+        and not _ASIDE.search(lead(words.start()))
+        for words in _SAME_SHARE.finditer(clause)
     )
 
 
 @functools.lru_cache(maxsize=4096)
-def _added(formula: str) -> tuple[frozenset[str | float], ...]:
-    """The names and numbers that each result of a formula adds, takes off or limits.
+def _results(formula: str) -> tuple[frozenset[str | float] | None, ...]:
+    """What each result of a formula adds, takes off, limits or passes on.
 
-    Nothing when it may do more: multiply, divide, look up, call another function. What a
-    condition or a comparison reads is no part of a result.
+    ``None`` for a result that may do more, such as multiply. What a condition or a
+    comparison reads is no part of a result.
     """
     from . import source_completeness as s
 
-    results: list[set[str | float]] = []
-    waiting: list[tuple[str, set[str | float] | None]] = [(formula, None)]
-    while waiting:
-        text, parts = waiting.pop()
+    def parts(node: ast.AST | None) -> set[str | float] | None:
+        match node:
+            case ast.Name():
+                return {node.id}
+            case ast.Constant(value=int() | float()):
+                return {round(float(node.value), 6)}
+            case ast.Compare() | ast.BoolOp() | ast.UnaryOp(op=ast.Not()):
+                return set()
+            case ast.UnaryOp():
+                return parts(node.operand)
+            case ast.BinOp(op=ast.Add() | ast.Sub()):
+                found = [parts(node.left), parts(node.right)]
+            case ast.Call(func=ast.Name(id=name), keywords=[]) if name in _LIMITS:
+                found = [parts(value) for value in node.args]
+            case _:
+                return None
+        return None if None in found else set().union(*found)
+
+    def results(text: str) -> list[set[str | float] | None]:
         text = textwrap.dedent(text).strip()
         branch = s._first_formula_branch_node(text)
-        if parts is None:
-            if branch and s._formula_branch_spans_expression(text, branch):
-                waiting += [(choice, None) for choice in branch.choices]
-                continue
-            results.append(parts := set())
+        if branch and s._formula_branch_spans_expression(text, branch):
+            return [result for choice in branch.choices for result in results(choice)]
+        inside: list[set[str | float] | None] = []
         while branch:
-            waiting += [(choice, parts) for choice in branch.choices]
+            inside += [
+                result for choice in branch.choices for result in results(choice)
+            ]
             text = f"{text[: branch.start]}0{text[branch.end :]}"
             branch = s._first_formula_branch_node(text)
-        nodes = [(s._parse_formula_expression(text), parts)]
-        while nodes:
-            node, found = nodes.pop()
-            match node:
-                case ast.Name():
-                    found.add(node.id)
-                case ast.Constant(value=int() | float()):
-                    found.add(round(float(node.value), 6))
-                case ast.BinOp(op=ast.Add() | ast.Sub()):
-                    nodes += [(node.left, found), (node.right, found)]
-                case ast.UnaryOp():
-                    nodes.append((node.operand, found))
-                case ast.Call(func=ast.Name(id=name), keywords=[]) if name in _LIMITS:
-                    nodes += [(value, found) for value in node.args]
-                case ast.Compare() | ast.BoolOp():
-                    nodes += [
-                        (value, set())
-                        for value in ast.iter_child_nodes(node)
-                        if isinstance(value, ast.expr)
-                    ]
-                case _:
-                    return ()
-    return tuple(map(frozenset, results))
+        found = [parts(s._parse_formula_expression(text)), *inside]
+        return [None if None in found else set().union(*found)]
+
+    try:
+        return tuple(None if x is None else frozenset(x) for x in results(formula))
+    except (OverflowError, RecursionError):
+        return (None,)
 
 
 def _reached(start: Iterable[str], step: Callable[[str], Collection[str]]) -> set[str]:
@@ -111,27 +123,31 @@ def _reached(start: Iterable[str], step: Callable[[str], Collection[str]]) -> se
 
 
 def why_no_share(
-    clause: str,
-    before: str,
-    percentages: Collection[float],
+    clause: SourceStructureBranch,
+    source: str,
     *,
-    quoting: Collection[str],
-    unbound: Collection[str],
+    numbers: NumericOccurrenceExtractor,
     rules: Mapping[str, Mapping[str, Any]],
     declared: Mapping[str, Mapping[str, Any]],
 ) -> str:
     """Why no rule works out the share that a clause states in words, or ``""``.
 
-    ``before`` is the source up to the clause, ``percentages`` those that it prints, and
-    ``declared`` the rules, parameters and inputs of the module. The rules that count are
-    those ``quoting`` the clause, their readers, the ``unbound`` ones that quote no
-    computation, and those whose amounts these take over.
+    ``declared`` has the rules, parameters and inputs of the module.
     """
     from . import source_completeness as s
 
-    percentages = {rate for rate in percentages if rate}
-    proportion = _states_a_proportion(clause, before)
-    if not quoting or not percentages and not proportion:
+    def printed(text: str, *, percent: bool) -> set[float]:
+        found = [
+            number for number in numbers(text) if number.has_rate_context == percent
+        ]
+        return {round(number.value, 6) for number in found}
+
+    percentages = printed(clause.text, percent=True)
+    if percentages:
+        # The rate of "a rate of $0.05" is an amount, and it equals 5 percent.
+        percentages -= printed(source, percent=False)
+    proportion = _states_a_proportion(clause.text, source[: clause.start])
+    if not percentages and not proportion:
         return ""
     formulas = {
         name: [
@@ -140,55 +156,63 @@ def why_no_share(
         ]
         for name, about in declared.items()
     }
-    added = {name: [*map(_added, texts)] for name, texts in formulas.items()}
-    results = {name: [*itertools.chain(*found)] for name, found in added.items()}
-    reads = {
-        name: set().union(*map(s._formula_read_names, formulas[name])) for name in rules
+    given = {
+        name: [result for text in texts for result in _results(text)]
+        for name, texts in formulas.items()
     }
 
     def dtype(name: str | float) -> str:
         return str(declared[name].get("dtype")).lower() if name in declared else ""
 
     def readers(name: str) -> list[str]:
-        return [other for other in rules if name in reads[other]]
+        return [
+            other
+            for other in rules
+            if any(name in s._formula_read_names(text) for text in formulas[other])
+        ]
 
     def rates_with(part: str | float) -> list[str]:
         return [
             name
             for name in declared
-            if dtype(name) == "rate" and any(part in parts for parts in results[name])
+            if dtype(name) == "rate" and any(part in (x or ()) for x in given[name])
         ]
 
-    users = _reached(quoting, readers)
-    seen = _reached(
-        {*users, *unbound}, lambda name: rules.keys() & set().union(*results[name])
-    )
-    may_work = not all(added[name] and all(added[name]) for name in seen)
-    rates = _reached((n for p in percentages for n in rates_with(p)), rates_with)
-    for name in sorted(seen):
-        for parts in results[name]:
-            money = any(dtype(part) == "money" for part in parts)
-            if parts & rates and (money or dtype(name) == "money" and not may_work):
-                return (
-                    f" The sentence states a percentage of an amount, but `{name}` adds "
-                    "the rate itself, takes it off, limits an amount by it or gives it "
-                    "as the amount. Multiply the amount by the rate."
-                )
-    if (
-        may_work
-        or not proportion
-        or any(dtype(name) in _RATES and not readers(name) for name in users)
-        or any(
-            isinstance(part, str) and part not in declared
-            for name in seen
-            if dtype(name) not in _YES_OR_NO
-            for parts in results[name]
-            for part in parts
+    def may_do_more(names: Iterable[str]) -> bool:
+        return any(
+            map(_MAY_DO_MORE.search, (x for name in names for x in formulas[name]))
         )
-    ):
+
+    rates = _reached((n for p in percentages for n in rates_with(p)), rates_with)
+    for name in sorted(rules):
+        for parts in filter(None, given[name]):
+            if parts & rates and (
+                any(dtype(part) == "money" for part in parts)
+                or dtype(name) == "money"
+                and not may_do_more(_reached(readers(name), readers))
+            ):
+                return (
+                    f" The sentence states a percentage, but `{name}` uses the rate "
+                    "itself as an amount: it adds the rate, takes it off, limits an "
+                    "amount by it or gives it out. Multiply an amount by the rate."
+                )
+
+    def is_known(part: str | float) -> bool:
+        """Whether a part is a fact or a rule, not a constant or perhaps an import."""
+        about = declared.get(part, {"kind": "parameter"})
+        return part in (0, 1) or about.get("kind") != "parameter"
+
+    if not proportion or may_do_more(rules):
         return ""
+    for name in rules:
+        if dtype(name) in ("rate", "decimal", "number", "float") or not given[name]:
+            return ""
+        if dtype(name) not in ("judgment", "boolean", "bool") and not all(
+            parts is not None and all(map(is_known, parts)) for parts in given[name]
+        ):
+            return ""
     return (
-        " The sentence states a share in words, as large a part as one amount is of "
-        "another, but no rule that quotes it, reads such a rule or is read by one "
-        "multiplies or divides. Let the rule that works the share out quote it."
+        " The sentence states a share of an amount, as large as the part that one amount "
+        "is of another, but no rule of this module multiplies or divides. Write a rule "
+        "that works the share out."
     )

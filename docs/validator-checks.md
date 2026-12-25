@@ -417,30 +417,33 @@ keeps the usual formula checks.
 
 ## A share in words
 
-`complete-source-unit:tests/formula-branch-unwitnessed` asks a formula for the operations
-that a clause names. It reads "5% of", but no operation in "5 percent of", "five per cent
-of" or "the ratio that A bears to B", and a clause without one accepted every formula. The
-check now also refuses two things that can't be the share
+`complete-source-unit:tests/formula-branch-unwitnessed` asks a formula for the numbers and
+the operations that a clause names. It reads "5% of", but no operation in "5 percent of",
+"five per cent of" or "the same ratio … as A bears to B". So `income + credit_rate` met
+"5 percent of the income", and a plain amount or a yes or no met a proportion. After the
+usual check, two more things are refused, because they can't be the share
 ([`harness/worded_shares.py`](../src/axiom_encode/harness/worded_shares.py)):
 
-- **A printed percentage as an amount.** A formula adds the rate itself to an amount,
-  takes it off or limits one by the other, as in `income + credit_rate`. A money rule
-  that only gives the rate is refused too, unless a rule near it multiplies.
-- **A proportion that no rule works out.** The clause says "the proportion/ratio that A
-  bears to B" or "the same proportion … as A bears to B", and no rule near it multiplies,
-  divides, looks up a table or calls another function. A yes or no, a comparison and a
-  product inside a condition give no share.
+- **A printed percentage as an amount.** One result of a rule holds a `Rate` with that
+  value and a `Money` name in a sum, a difference or a limit. Or a `Money` rule gives out
+  the rate, and no rule that reads it multiplies, divides, looks up or calls a function.
+- **A proportion in a module that works out none.** The clause says that an amount is
+  "treated as consisting of the same proportion of … as … bears to", or "is an amount
+  which bears the same ratio to … as … bears to". No rule of the module multiplies,
+  divides, looks up or calls a function, not even in a condition.
 
-"Near" are the rules that quote the clause, the rules that read them, the rules that
-quote no computation, and those whose amounts these take over. The check runs no formula,
-so a right rule that waits for an imported value or that no case reaches keeps its credit.
+The check runs no formula, so it doesn't matter whether a case reaches the right rule or
+an import has a value. It says nothing where it can't be sure:
 
-It says nothing where it can't be sure: a condition, a "not" or a "who" stands before the
-proportion in its sentence, the amount has a name that the module doesn't declare and so
-may import, or a rate rule has no reader here and may be for another module. A wrong
-product passes, and so does a rate that isn't declared as `Rate`. Sums and differences in
-words ("reduced by", "the excess of"), "in proportion to" and "the ratio of A to B" still
-accept every formula.
+- The source also prints the percentage's value as a plain number, such as $0.05.
+- An "if", "which", "not" or a similar word stands before the proportion in its sentence.
+- An amount comes from a parameter, a number or a name that the module doesn't declare.
+- A rule of the module gives a rate, which may be for an amount in another module.
+
+These still pass: a wrong product or quotient, a rate that isn't declared as `Rate`, any
+other wording of a proportion, such as "in the same proportion as", "in proportion to" or
+one whose amounts stand in a list, and any formula with the right numbers for a sum or a
+difference in words ("reduced by", "the excess of").
 
 ## Bounded physical allowance alternatives
 

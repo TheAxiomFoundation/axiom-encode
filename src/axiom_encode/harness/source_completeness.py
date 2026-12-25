@@ -33696,23 +33696,16 @@ def _companion_test_issues(
         execution_cache=formula_execution_cache,
         local_module=local_module,
     )
-    # A share in words names no operation above, so every formula would do.
+    # The checks above read no operation in a share that is stated in words.
     shares_without_a_rule = {
         branch: reason
         for branch in generic_formula_branches
         if branch not in missing_formula_branches
         and (
             reason := why_no_share(
-                branch.text,
-                source_text[: branch.start],
-                {
-                    round(number.value, 6)
-                    for number in extract_numeric_occurrences(branch.text)
-                    if number.has_rate_context
-                },
-                quoting=principal_formula_clause_rules[branch],
-                unbound=principal_rules.keys()
-                - set().union(*principal_formula_clause_rules.values()),
+                branch,
+                source_text,
+                numbers=extract_numeric_occurrences,
                 rules=principal_rules,
                 declared={
                     **parameter_rules,
@@ -33937,7 +33930,9 @@ def _companion_test_issues(
                 check=CHECK_TESTS_FORMULA_BRANCH_UNWITNESSED,
                 subject=_branch_subject(corpus_citation_path, branch),
                 expected="executed case reaching the branch computation",
-                found="no executed case reaches it",
+                found="no rule works out the share"
+                if branch in shares_without_a_rule
+                else "no executed case reaches it",
                 evidence=source_excerpt,
             )
         )
