@@ -897,13 +897,13 @@ Known limits of the rule:
 - The month rule also refuses right dates. Compared with the reader without it,
   5,113 month dates on 3,369 corpus rows no longer print a first of the month
   (a date that a row prints more than once counts once). 1,319 of these rows
-  have an Oregon edition stamp (`(07/2026)`) and state the same date in their
-  metadata, which is a basis. A blind reader classed a random 40 of the 5,057
+  have an Oregon edition stamp (`(07/2026)`) and state the same date only as
+  their `expression_date`, which alone is no basis. A blind reader classed a random 40 of the 5,057
   dates that an earlier form of the rule refused: 4 are the start of a rule, 11
   are a version date, and 25 are no start. So about 1 in 10 of the lost dates is
   a real start, and none of the 4 is the row's `expression_date`. 8 of the 11
-  version dates are, and keep a `metadata` basis; the other 3 are Massachusetts
-  page footers.
+  version dates are, and have a `metadata` basis only where a named field states
+  them too; the other 3 are Massachusetts page footers.
 - By the text in front, the lost dates stand after (rows; one row can count
   twice) a parenthesis 1,431, `in` 687, `for` 218, `through` 192, `after` 125,
   `prior to` 112, `from` 109, `since` 59 and `on or after` 2, and after a dating
