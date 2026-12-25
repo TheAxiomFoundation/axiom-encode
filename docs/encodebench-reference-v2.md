@@ -851,6 +851,59 @@ Later cases: the count-input check (7 known-good and 2 known-bad modules), and
 the paired-case kit's modules. A case whose kit has not run enters Git only after
 that kit's result is posted.
 
+## Engine cases: one computed answer of a landed module
+
+An engine case names one output of a landed module, and holds one set of inputs and
+the answer that the text gives. The command computes the output on the engine. It
+shows the fault of today's module by a number, and later that a new encode has cured
+it: the same case runs on the module of any commit.
+
+```bash
+python -m axiom_encode.harness.encodebench_cli engine-cases \
+  --index benchmarks/encodebench_engine_cases.yaml --bundle <folder> \
+  --policy-repo <rulespec-us clone> --engine <binary> [--engine <second binary>] \
+  [--policy-commit <commit>]        # the default is the commit of each case
+```
+
+The index is `benchmarks/encodebench_engine_cases.yaml`. Git holds digests only. The
+period, the inputs, the answers and the quoted words stay in the local bundle, one
+file `<case id>.json` for each case, so that no answer enters a prompt.
+
+| Status | Module | Result |
+|---|---|---|
+| `active` | right | pass |
+| `active` | wrong | fail |
+| `known_open` | wrong | open: counted, not a failure |
+| `known_open` | right | fail with "fixed: set the case to active" |
+| any | the inputs do not fit, or the module is gone | fail with "rewrite" |
+| any | two engines give different results | fail |
+
+"Rewrite" is not a wrong answer: a new encode can use other input names or other
+files. Then a person writes the case again for the new module. No value at all counts
+as a wrong answer only for the module of the index, and only when the case says that
+this is the fault (a table without the row).
+
+**First cases: 22 faults of landed manual modules** that a program output reads, all
+`known_open`. They come from the whole-page read of 2026-12-24, so they are a selected
+set and no rate. In 21 cases two blind readers named the fault; one case was found and
+confirmed by two reviewers of the rows. A run on two engines gives equal values in all
+22: 20 wrong answers, and 2 tables without the row.
+
+The answer of the text also comes from a blind author who saw no module and no reader:
+
+- 12 cases: the author gave it from the packet alone.
+- 9 cases: a second author gave it from the whole pages. The intake owner wrote these
+  questions after the first run, so they are weaker proof. In 2 of the 9 modules the
+  first author had agreed with the module on one case. The second author was sure of 5
+  and called 3 likely; in 1 the text leaves two answers open, and both count as right.
+- 2 of the 3 likely ones (Georgia) were in doubt only for the date of a table. Their
+  cases now use the date of that table, and one uses another household size than the
+  question. No author has answered these two in their final form.
+- The case found by the reviewers has no blind author.
+
+Left out: two Arizona modules where the text does not settle the answer, and one
+federal module that builds only inside a composed program.
+
 ## Reviewer cases and their record
 
 A replay of the reviewer on a stored module makes no encoder attempt, so the

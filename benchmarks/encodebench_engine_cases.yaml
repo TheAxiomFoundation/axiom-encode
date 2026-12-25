@@ -1,0 +1,266 @@
+schema: axiom-encode/encodebench-engine-cases/v1
+cases:
+- id: us-ak-2026-adult-included-gross-income-limit
+  file: us-ak/policies/dpa/atap/standards/2026/adult-included-gross-income-limit.yaml
+  output: ak_atap_gross_income_limit
+  status: known_open
+  inputs:
+    case_sha256: be593d6f6623920ea8c59b92898d54d0ef58d6391a9a267e50ccebae41de83cc
+    module_sha256: bc07b425fed921da470cce795e8bda9b4c552ed5922db6d6ad2cca230ba15385
+    policy_commit: e8b8bd48d5a851ce8dccb4f3d3dc41d4af3ddaae
+  labels:
+    from: readers
+    people: 2
+    read_on: '2026-12-24'
+- id: us-ak-2026-adult-included-maximum-payment
+  file: us-ak/policies/dpa/atap/standards/2026/adult-included-maximum-payment.yaml
+  output: ak_atap_maximum_payment
+  status: known_open
+  inputs:
+    case_sha256: cd9f9a64f5622b6e9205778b7dce084395ab9421efacc354d177f8cc7d09fb09
+    module_sha256: 1ab9115c9262ce5ff722815e3df9dc9dbeef9e34159da73a0b2c48a44e088f07
+    policy_commit: e8b8bd48d5a851ce8dccb4f3d3dc41d4af3ddaae
+  labels:
+    from: readers
+    people: 2
+    read_on: '2026-12-24'
+- id: us-ak-2026-adult-included
+  file: us-ak/policies/dpa/atap/standards/2026/adult-included.yaml
+  output: ak_atap_need_standard
+  status: known_open
+  inputs:
+    case_sha256: d5429d5d9d1b03969a0112e2dd0074c46778d6a2ce8021879407f9fb43288a86
+    module_sha256: de93ce34dc325ae8bb4e7799a0f82ca10a1507db9641cb638ecd221604de2213
+    policy_commit: e8b8bd48d5a851ce8dccb4f3d3dc41d4af3ddaae
+  labels:
+    from: readers
+    people: 2
+    read_on: '2026-12-24'
+- id: us-ar-2024-payment-levels
+  file: us-ar/policies/dhs/tea/manual/2024/payment-levels.yaml
+  output: ar_tea_maximum_benefit
+  status: known_open
+  inputs:
+    case_sha256: 6532b5eb12128ab80f40f6ba1ce7cc2e748c0b7499f86f60637f176e43636851
+    module_sha256: c73337a43af976d35f0bda6e1b8f06757330a8c0966edebd45ab9da57c8390c4
+    policy_commit: e8b8bd48d5a851ce8dccb4f3d3dc41d4af3ddaae
+  labels:
+    from: readers
+    people: 2
+    read_on: '2026-12-24'
+- id: us-ar-2024-reduced-payment-gross-income-trigger
+  file: us-ar/policies/dhs/tea/manual/2024/reduced-payment-gross-income-trigger.yaml
+  output: ar_tea
+  status: known_open
+  inputs:
+    case_sha256: a329be3c169ae29b2b5b660012fa3cb02d87c5ae708ea11855ded50e8e73f215
+    module_sha256: fcf8a8a900869abcbf95885d26d02e8c50995896b481db1ffd8e557c84585c60
+    policy_commit: e8b8bd48d5a851ce8dccb4f3d3dc41d4af3ddaae
+  labels:
+    from: readers
+    people: 2
+    read_on: '2026-12-24'
+- id: us-az-ca-benefit-determination-payment-standard-test
+  file: us-az/policies/des/faa5/ca-benefit-determination/payment-standard-test.yaml
+  output: ca_prospective_eligibility_requirements_met
+  status: known_open
+  inputs:
+    case_sha256: 5e59a040f7ddb06373e77e7d48926adee4acc9d581c0e7cb6d0a0d9d26c92ca9
+    module_sha256: df9424da3a11fec4139558ba112f41110295e6d68482ba17a94616d8e32d43fe
+    policy_commit: e8b8bd48d5a851ce8dccb4f3d3dc41d4af3ddaae
+  labels:
+    from: readers
+    people: 2
+    read_on: '2026-12-24'
+- id: us-az-ca-benefit-determination-payments-under-10-dollars
+  file: us-az/policies/des/faa5/ca-benefit-determination/payments-under-10-dollars.yaml
+  output: ca_eligible_no_pay_case
+  status: known_open
+  inputs:
+    case_sha256: 220d5fd89361dda999cd8e44c9ca41689237a851e87d9877e310042344b3265e
+    module_sha256: 1b08b87a0c00b8fbfc395892b76578e43225adbec5430f1cec13a5154bd5f533
+    policy_commit: e8b8bd48d5a851ce8dccb4f3d3dc41d4af3ddaae
+  labels:
+    from: readers
+    people: 2
+    read_on: '2026-12-24'
+- id: us-az-dependent-care-expense-na-dependent-care
+  file: us-az/policies/des/faa5/dependent-care-expense/na-dependent-care.yaml
+  output: snap_allowable_monthly_dependent_care_expenses
+  status: known_open
+  inputs:
+    case_sha256: f28afc8b23874de85b48bb97827ac1f88c4db0c4d6b6d3ff17dd41018899e566
+    module_sha256: 6bfea7e5b565810022d14e09ee351555e17774f90aa2a06c69e3c4d1c7f987cc
+    policy_commit: e8b8bd48d5a851ce8dccb4f3d3dc41d4af3ddaae
+  labels:
+    from: readers
+    people: 2
+    read_on: '2026-12-24'
+- id: us-az-na-categorical-eligibility-categorical-eligibility-benefit-calculation
+  file: us-az/policies/des/faa5/na-categorical-eligibility/categorical-eligibility-benefit-calculation.yaml
+  output: expanded_categorical_eligibility_blocked_by_gross_income_limit
+  status: known_open
+  inputs:
+    case_sha256: dc05e9e09341d746f9275f2a0520207a1ac9b18b0f00c8a142d2b232ac60d339
+    module_sha256: d019e4358b824e53b75588f8e650f5738056e65368cba7f229c5b4e1102793d8
+    policy_commit: e8b8bd48d5a851ce8dccb4f3d3dc41d4af3ddaae
+  labels:
+    from: readers
+    people: 2
+    read_on: '2026-12-24'
+- id: us-az-na-categorical-eligibility-expanded-categorical-eligibility
+  file: us-az/policies/des/faa5/na-categorical-eligibility/expanded-categorical-eligibility.yaml
+  output: na_expanded_categorical_eligibility
+  status: known_open
+  inputs:
+    case_sha256: d91da6dbdb3e9cb34791d5b25fe6a9b695acc7275f5144d78f245c1d21d65884
+    module_sha256: c422e733ca353c9a207bfad53e8e3683e8f1fddf325faa5a82d8336d82022dd0
+    policy_commit: e8b8bd48d5a851ce8dccb4f3d3dc41d4af3ddaae
+  labels:
+    from: readers
+    people: 2
+    read_on: '2026-12-24'
+- id: us-az-na-medical-expenses-and-deduction-medical-deduction
+  file: us-az/policies/des/faa5/na-medical-expenses-and-deduction/medical-deduction.yaml
+  output: medical_deduction
+  status: known_open
+  inputs:
+    case_sha256: 395f0cf14fba0262eb52ef6344d99fba82c6d925ac0682edab7368e0ac1f4bf3
+    module_sha256: 2d081aefc4bfdc112d0fde7ac415212ddbee04f56e606422fe82f5b470ab760a
+    policy_commit: e8b8bd48d5a851ce8dccb4f3d3dc41d4af3ddaae
+  labels:
+    from: readers
+    people: 2
+    read_on: '2026-12-24'
+- id: us-az-na-utility-expenses-and-allowances-utility-allowance-eligibility
+  file: us-az/policies/des/faa5/na-utility-expenses-and-allowances/utility-allowance-eligibility.yaml
+  output: snap_standard_utility_allowance
+  status: known_open
+  inputs:
+    case_sha256: d3594fcea539bc78d087c7e4789c9a30c8a8ddc93cab92f9a18966d6bfa7e966
+    module_sha256: 26aee41fb081c7eb7c51d897df0199ffa0eb50428137e4007acf0ca4ad956e26
+    policy_commit: e8b8bd48d5a851ce8dccb4f3d3dc41d4af3ddaae
+  labels:
+    from: readers
+    people: 2
+    read_on: '2026-12-24'
+- id: us-fl-2600-calculation-of-benefits-page-21
+  file: us-fl/policies/dcf/ess-program-policy-manual/2600-calculation-of-benefits/page-21.yaml
+  output: tca_countable_earned_income_after_disregards
+  status: known_open
+  inputs:
+    case_sha256: 99b714d5ed41e0b6c2bf19b6004accf7419ff5f8466c9e198a2bf11bdf7189ae
+    module_sha256: 4979f99041fb0e09e89f8cbb97e4eb232284340ffb2fc0d32eca3812267d8b65
+    policy_commit: e8b8bd48d5a851ce8dccb4f3d3dc41d4af3ddaae
+  labels:
+    from: reviewers
+    people: 2
+    read_on: '2026-12-24'
+- id: us-ga-snap-3615
+  file: us-ga/policies/dfcs/snap/3615.yaml
+  output: dependent_care_expense_type_is_allowable
+  status: known_open
+  inputs:
+    case_sha256: 08410bfd8e5069f9239349fece3fe619814a8011296b2798ebddec549268243b
+    module_sha256: 45f9b020f213f49b159aabebe9d6d2475b8c3c5f1a6e56d74f5d4ba5e8cc2422
+    policy_commit: e8b8bd48d5a851ce8dccb4f3d3dc41d4af3ddaae
+  labels:
+    from: readers
+    people: 2
+    read_on: '2026-12-24'
+- id: us-ga-snap-3618
+  file: us-ga/policies/dfcs/snap/3618.yaml
+  output: allowable_homeless_shelter_expense_reported
+  status: known_open
+  inputs:
+    case_sha256: fce5ca71f94ec735805d60fbfb9bbccbbd5619685e669363ebf6dda79ea34da8
+    module_sha256: be85d94ebe6bc74c2b512b1e445726025918a906c8a9775d593ac117cd23e9f7
+    policy_commit: e8b8bd48d5a851ce8dccb4f3d3dc41d4af3ddaae
+  labels:
+    from: readers
+    people: 2
+    read_on: '2026-12-24'
+- id: us-ga-1605-block-14
+  file: us-ga/policies/dfcs/tanf/1605/block-14.yaml
+  output: cash_assistance_benefit_amount_after_financial_eligibility
+  status: known_open
+  inputs:
+    case_sha256: 7cfb967ab007fddfecea375712d0f396ef70864748b6af68678a6a59d6c24e53
+    module_sha256: edab07f01c1566e4c49f1cb68b3e5a1e0df7c0b17cfb0c222e6f9390576d00d3
+    policy_commit: e8b8bd48d5a851ce8dccb4f3d3dc41d4af3ddaae
+  labels:
+    from: readers
+    people: 2
+    read_on: '2026-12-24'
+- id: us-ga-1605-block-3
+  file: us-ga/policies/dfcs/tanf/1605/block-3.yaml
+  output: financially_eligible_under_gross_income_ceiling
+  status: known_open
+  inputs:
+    case_sha256: 7ee66e4500463c27c27248e3ca7dc8f0876234bd3fb9f8f0bea3445fced7d07c
+    module_sha256: 5052a0b7450cdb5478a35085a6394b89fc48ecaf1eaa9ae1d43dd4c3fd20f482
+    policy_commit: e8b8bd48d5a851ce8dccb4f3d3dc41d4af3ddaae
+  labels:
+    from: readers
+    people: 2
+    read_on: '2026-12-24'
+- id: us-ga-1605-block-4
+  file: us-ga/policies/dfcs/tanf/1605/block-4.yaml
+  output: financially_eligible_under_standard_of_need
+  status: known_open
+  inputs:
+    case_sha256: 04df3c4acc1876022dee646b4cdad8d04321f6ceae45da0ad0abb1a78ae232e7
+    module_sha256: e2b1d8a6e8c85cee64c552c1539db054b31dcfe015aa8be5326216f099fb1419
+    policy_commit: e8b8bd48d5a851ce8dccb4f3d3dc41d4af3ddaae
+  labels:
+    from: readers
+    people: 2
+    read_on: '2026-12-24'
+- id: us-in-snap-tanf-program-policy-manual-3050-10-cash-assistance-maximum-benefits
+  file: us-in/policies/dfr/snap-tanf-program-policy-manual/3050-10-cash-assistance-maximum-benefits.yaml
+  output: cash_assistance_maximum_monthly_benefit_for_recipient_parent_or_caretaker_ag
+  status: known_open
+  inputs:
+    case_sha256: 32420d855636a838a77867457c277d896d412811a75860997a32f8f7a968d1fa
+    module_sha256: e9a1b7a0b2f067e0b8cf338644ae4da6636af195d2784e63406811efa153aa38
+    policy_commit: e8b8bd48d5a851ce8dccb4f3d3dc41d4af3ddaae
+  labels:
+    from: readers
+    people: 2
+    read_on: '2026-12-24'
+- id: us-in-snap-tanf-program-policy-manual-3450-35-05-benefit-calculation-continuation
+  file: us-in/policies/dfr/snap-tanf-program-policy-manual/3450-35-05-benefit-calculation-continuation.yaml
+  output: tanf_ongoing_monthly_benefit_entitlement
+  status: known_open
+  inputs:
+    case_sha256: 3ff22b5a597dd8a26399b00df70e34702a5f818d45243e74e2faad2d455efae0
+    module_sha256: ca4ed7c83b4a055a4023491866a52aac06825f3ab8357a3442f5f97020c95d96
+    policy_commit: e8b8bd48d5a851ce8dccb4f3d3dc41d4af3ddaae
+  labels:
+    from: readers
+    people: 2
+    read_on: '2026-12-24'
+- id: us-in-snap-tanf-program-policy-manual-3450-35-05-benefit-calculation
+  file: us-in/policies/dfr/snap-tanf-program-policy-manual/3450-35-05-benefit-calculation.yaml
+  output: tanf_thirty_and_one_third_earned_income_disregard
+  status: known_open
+  inputs:
+    case_sha256: c10a3462060696e15a228bf8efa85c2b094ef735536d7a4a2373818a713832cb
+    module_sha256: ecfcf6f27f93c99538f553054b2d630879c447d2c89f6635f11295687bde6c99
+    policy_commit: e8b8bd48d5a851ce8dccb4f3d3dc41d4af3ddaae
+  labels:
+    from: readers
+    people: 2
+    read_on: '2026-12-24'
+- id: us-ks-keesm-keesm7410
+  file: us-ks/policies/dcf/keesm/keesm7410.yaml
+  output: ks_tanf_maximum_benefit
+  status: known_open
+  inputs:
+    case_sha256: b8a7bcb822f6277fbd895d874c9cbcd8a9f6477a89c7ff06e74037339a62186d
+    module_sha256: b22e10b5ac5627af9e609b4296afecce97c50ba335e5f8c421f8862646e50acf
+    policy_commit: e8b8bd48d5a851ce8dccb4f3d3dc41d4af3ddaae
+  labels:
+    from: readers
+    people: 2
+    read_on: '2026-12-24'
