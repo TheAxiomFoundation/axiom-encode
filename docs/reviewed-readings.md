@@ -154,10 +154,10 @@ entry for the same place takes precedence.
 
 * `names_a_class`: "28-percent rate gain" in a unit of title 26 of the U.S. Code.
   26 U.S.C. 1(h)(4) defines it as a class of gain. The operand's name holds `28` or
-  `twenty_eight`, `percent`, and `gain` or `gains`. In the definition itself the
-  class is the result: the rule that has this name must give two results.
-  In 911(f)(2)(A)(iii) this gain is a result too, "determined after increasing"
-  another amount. That isn't read as a definition, so the demand stays there.
+  `twenty_eight`, `percent`, and `gain` or `gains`. The definition itself isn't read:
+  there the class is the result, and its helpers can have a name like it, so the demand
+  stays. It stays in 911(f)(2)(A)(iii) too, where this gain is a result "determined
+  after increasing" another amount.
 * `names_a_class`: "taxed at a rate below 25 percent" (or another number) in "the
   amount of taxable income taxed at a rate below 25 percent", in title 26. It is the
   income in some brackets. The operand's name holds the number and `percent`, with
@@ -177,23 +177,20 @@ entry for the same place takes precedence.
 
 Here one covering rule isn't enough for `names_a_class`. Each rule whose formula
 proof quotes the words, other than a yes-or-no rule, must show the pair. So a rule for
-the tax in 1(h)(1)(A) quotes only the words up to "enacted", and not the brackets. In
-the definition itself only the rule with the class's name must show it, because its
-helpers quote the words too. For `hypothetical` one quoting rule is enough: the amount
-that is taxed is named in the same sentence, and it can't move with the tax.
+the tax in 1(h)(1)(A) quotes only the words up to "enacted", and not the brackets.
+For `hypothetical` one quoting rule is enough: the amount that is taxed is named in
+the same sentence, and it can't move with the tax.
 
 The module's results must use what these rules show. A result is an amount that no other
 amount reads, whatever it cites. A name in a string or a comment isn't a read. Each
 amount that cites the whole unit, or whose proof quotes all of it, is a result too,
-whether or not another amount reads it. In the definition itself, where a helper can
-quote all of it, and for the two readings of 1(h)(1), that is so only when no other such
-amount reads it: a right rule for the tax or for the taxed amount can cite all of
-1(h)(1), and it doesn't move with the other one. Each result must read a rule that shows
-the pair, directly or through other rules. Giving the result the other case's operand
-must change it too, here with nothing held. In the definition itself, a result other
-than the class is given the other case's class. So a right rule that no result uses
-proves nothing. A module with another result, which has nothing to do with these words,
-keeps the demand as well.
+whether or not another amount reads it. For the two readings of 1(h)(1) that is so only
+when no other such amount reads it: a right rule for the tax or for the taxed amount can
+cite all of 1(h)(1), and it doesn't move with the other one. Each result must read a
+rule that shows the pair, directly or through other rules. Giving the result the other
+case's operand must change it too, here with nothing held. So a right rule that no
+result uses proves nothing. A module with another result, which has nothing to do with
+these words, keeps the demand as well.
 
 Some wrong modules still pass. An amount that cites only an item and leaves the gain out
 isn't asked when another amount reads it, and a total that adds the gain back moves with

@@ -609,16 +609,6 @@ def witness(
             same = sc._formula_runtime_values_equal
             if a["period"] != b["period"] or same(x, y) or left.keys() != right.keys():
                 continue
-            if row.get("defines"):
-                # Here the class is this rule's own result, and an operand of that
-                # name shows nothing. Another result must move when it is given the
-                # other case's class.
-                swaps = (a, va, {name: vb[name]}), (b, vb, {name: va[name]})
-                if fits(name, row["operand_words"]) and (
-                    result == name or follows(result, rules, swaps, env, set())
-                ):
-                    return True
-                continue
             changed = {n for n in left if not same(left[n], right[n])}
             sides = (a, va), (b, vb)
             for n in ra & rb:
@@ -840,13 +830,6 @@ def explain(issues, failures):
                 f" cases changing a read operand matching {words}, through rules that"
                 f" cite these words{quote}."
             )
-            if row.get("defines"):
-                # An operand with this name would be a wrong input here.
-                hint = (
-                    f" For `{row['text']}`, name the rule for the result with {words},"
-                    " quote these words in its formula proof, and show different results"
-                    " for it in two same-period cases."
-                )
             if "reviewer" not in row:
                 hint += (
                     " Each amount that no other amount reads must read such a rule in both"

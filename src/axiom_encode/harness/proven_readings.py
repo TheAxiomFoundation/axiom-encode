@@ -120,9 +120,9 @@ def groups(row, text, rules, paths):
     names = _quoting(row, text, rules)
     results = sorted(_results(rules, paths, row["each_for_unit"]))
     sets = [(names, result) for result in results]
-    if sets and row["reading"] == "names_a_class" and not row["defines"]:
-        # The definition has one result, and the amount that is taxed is named in
-        # the same sentence as the tax. Elsewhere each amount must use the class.
+    if sets and row["reading"] == "names_a_class":
+        # Each amount must use the class. The amount that is taxed is named in the
+        # same sentence as the tax, so there one amount is enough.
         sets += [({name}, None) for name in sorted(names)]
     return sets
 
@@ -134,7 +134,6 @@ def _row(cite, match, words, reading, names):
         "text": match[words],
         "reading": reading,
         "operand_words": names,
-        "defines": False,
         "each_for_unit": False,
     }
 
@@ -142,14 +141,14 @@ def _row(cite, match, words, reading, names):
 def _found(cite, text):
     """Each such place, in the form of a reviewed entry."""
     for match in _RATE_GAIN.finditer(text):
-        # In its definition the class is the result, not an operand.
-        defines = bool(_DEFINES.match(text, match.end()))
+        # In its definition the class is the result, not an operand. The demand stays.
+        if _DEFINES.match(text, match.end()):
+            continue
         yield _row(cite, match, 0, "names_a_class", _RATE_GAIN_NAMES) | {
-            "defines": defines,
-            # A helper can quote all of the definition. In 1(h)(1) the income in
-            # some brackets and the tax are apart, and a right rule for one of them
-            # can cite the unit. So only here is each amount for the unit asked.
-            "each_for_unit": not defines,
+            # In 1(h)(1) the income in some brackets and the tax are apart, and a
+            # right rule for one of them can cite the unit. So only here is each
+            # amount for the unit asked.
+            "each_for_unit": True,
         }
     for match in _BRACKETS.finditer(text):
         rate = [*match["rate"].split("."), "percent"]
