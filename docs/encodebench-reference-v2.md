@@ -903,8 +903,8 @@ so nothing drops out unseen.
 Every label comes from two or three readers, and two of them agree. For a fault they
 name the same error; whether two errors are the same was decided by the intake owner,
 not by a reader. The readers saw the whole page or section, with one exception: for the
-13 Nebraska regulation cases (8 known-good, 5 known-bad) the corpus has no row for the
-section, so they saw the paragraph and the units near it. Eight of the stored faults
+13 Nebraska regulation cases (8 known-good, 5 known-bad) the packet does not show the
+whole section, only the paragraph and the units near it. Eight of the stored faults
 were read under the brief of the encoding queue, the others under the brief of the
 content read.
 
@@ -927,7 +927,7 @@ Left out:
   sample and the 3 above;
 - 9 modules that the readers did not settle, one stored fault with an open question and
   one on which the readers disagree;
-- 13 stored faults without two votes in the form of these reads: 8 faults of content and
+- 12 stored faults without two votes in the form of these reads: 7 faults of content and
   5 of the start alone;
 - 4 units of a kit without a posted result.
 
