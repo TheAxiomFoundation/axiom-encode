@@ -133,6 +133,12 @@ def test_a_page_of_header_and_footer_only_has_no_body():
     assert page_body(pages, 2) == ""
 
 
+def test_a_page_that_says_only_what_its_neighbours_say_has_no_body():
+    pages = dict.fromkeys(range(1, 6), "This page is left blank.")
+    assert page_body(pages, 3) == ""
+    assert page_body({3: " "}, 3) == ""
+
+
 def test_pages_without_text_are_no_witness():
     pages = _paper(*FILL[:2]) | {3: " ", 4: ""}
     assert page_body(pages, 2) == pages[2]
@@ -225,6 +231,17 @@ def test_a_break_that_is_not_proven_is_reported(tmp_path):
             }
         ]
     }
+
+
+def test_a_blank_neighbour_page_is_not_reported(tmp_path):
+    rows = _manual(*CLOSED_PAGES, CUT, REST)
+    rows[-1]["body"] = " "
+    path = f"{DOCUMENT}/page-3"
+    assert not _context(tmp_path, rows, path=path, scope=MANUAL)
+
+
+def test_a_page_that_the_release_does_not_hold_gets_nothing(tmp_path):
+    assert not _pages(tmp_path, *CLOSED_PAGES, CUT, number=9)
 
 
 def test_only_the_page_that_follows_counts(tmp_path):

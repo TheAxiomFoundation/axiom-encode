@@ -72,13 +72,7 @@ def page_body(pages: Mapping[int, str], number: int) -> str:
     text = pages[number]
     spans = [match.span() for match in re.finditer(r"\S+", text)]
     tokens = [text[start:end] for start, end in spans]
-    near = [
-        pages[number + step].split()
-        for step in (-2, -1, 1, 2)
-        if pages.get(number + step, "").strip()
-    ]
-    if len(near) < SHARED_BY:
-        return text.strip()
+    near = [pages.get(number + step, "").split() for step in (-2, -1, 1, 2)]
     head, foot = (
         sorted(_shared_edge(tokens[::way], other[::way]) for other in near)[-SHARED_BY]
         for way in (1, -1)
@@ -93,7 +87,7 @@ def _next_steps(step: str) -> set[str]:
     found = set()
     if step.isdigit():
         found.add(str(int(step) + 1))
-    elif len(step) == 1 and step not in "zZ":
+    elif len(step) == 1:
         found.add(chr(ord(step) + 1))
     if step in _ROMAN[:-1]:
         found.add(_ROMAN[_ROMAN.index(step) + 1])
