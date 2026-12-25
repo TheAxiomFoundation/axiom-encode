@@ -1155,6 +1155,38 @@ def test_month_operand_allowlist_structure_reports_the_literal(
     assert literal in _reported(formula, source)
 
 
+@pytest.mark.parametrize(
+    "name",
+    (
+        "insured_birth_month",
+        "insured_person_birth_month",
+        "insured_start_month",
+        "required_payment_month",
+        "required_filing_month",
+    ),
+)
+def test_calendar_month_with_insured_or_required(name):
+    assert not _reported(f"if {name} >= 6: 1 else: 0", HALF_YEAR_TEXT)
+    assert not _reported(f"if 6 <= person.{name}: 1 else: 0", HALF_YEAR_TEXT)
+    assert "6" in _reported(f"if {name} >= 6: 6 else: 0", HALF_YEAR_TEXT)
+    assert "6" in _reported(f"if 2 * {name} >= 6: 1 else: 0", HALF_YEAR_TEXT)
+    assert "6" in _reported(f"if 6 <= {name} + 1: 1 else: 0", HALF_YEAR_TEXT)
+
+
+@pytest.mark.parametrize(
+    "name",
+    (
+        "months_insured",
+        "min_insured_birth_month",
+        "required_contribution_payment_month",
+        "insured_waiting_start_month",
+        "required_month",
+    ),
+)
+def test_quantity_with_insured_or_required(name):
+    assert "6" in _reported(f"if {name} >= 6: 1 else: 0", HALF_YEAR_TEXT)
+
+
 EXPECTED_DISQUALIFYING_TOKENS = frozenset(
     {
         "age", "amount", "cap", "ceiling", "count", "duration", "elapsed",

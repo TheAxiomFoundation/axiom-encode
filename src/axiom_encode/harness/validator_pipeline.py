@@ -11853,7 +11853,7 @@ _MONTH_OPERAND_DISQUALIFYING_TOKENS = frozenset(
 )
 
 
-def _is_month_operand_name(name: str) -> bool:
+def _is_month_operand_name(name: str, *, whole: bool = True) -> bool:
     """Whether a comparison operand names a calendar month.
 
     An allowlist: the last token is ``month`` and no token before it is a
@@ -11863,7 +11863,18 @@ def _is_month_operand_name(name: str) -> bool:
     ``month_cap``, ``month_index``, ``qualifying_month_threshold`` and
     ``months_employed`` are not months.
     """
-    tokens = name.rsplit(".", 1)[-1].lower().split("_")
+    # Only these full event names override the quantity tokens. In particular,
+    # neither insured_month nor required_contribution_month is a date.
+    leaf = name.rsplit(".", 1)[-1].lower()
+    if whole and leaf in {
+        "insured_birth_month",
+        "insured_person_birth_month",
+        "insured_start_month",
+        "required_payment_month",
+        "required_filing_month",
+    }:
+        return True
+    tokens = leaf.split("_")
     if tokens[-1] == "month":
         return not (set(tokens[:-1]) & _MONTH_OPERAND_DISQUALIFYING_TOKENS)
     return (
@@ -11877,19 +11888,25 @@ def _is_month_comparison_operand(text: str, start: int, end: int) -> bool:
     """Whether the literal at ``text[start:end]`` is compared with a month."""
     # The literal must be the whole operand: ``birth_month >= 12 * 1`` compares
     # the month with a product, not with 12.
-    arithmetic = "+-*/%"
+    arithmetic = tuple("+-*/%")
     before = _MONTH_OPERAND_BEFORE_PATTERN.search(text, 0, start)
     if (
         before is not None
-        and _is_month_operand_name(before.group("name"))
-        and not text[end:].lstrip(" \t").startswith(tuple(arithmetic))
+        and _is_month_operand_name(
+            before.group("name"),
+            whole=not text[: before.start()].rstrip(" \t").endswith(arithmetic),
+        )
+        and not text[end:].lstrip(" \t").startswith(arithmetic)
     ):
         return True
     after = _MONTH_OPERAND_AFTER_PATTERN.match(text[end:])
     return (
         after is not None
-        and _is_month_operand_name(after.group("name"))
-        and not text[:start].rstrip(" \t").endswith(tuple(arithmetic))
+        and _is_month_operand_name(
+            after.group("name"),
+            whole=not text[end + after.end() :].lstrip(" \t").startswith(arithmetic),
+        )
+        and not text[:start].rstrip(" \t").endswith(arithmetic)
     )
 
 
