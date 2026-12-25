@@ -472,16 +472,53 @@ reviewed-candidate promotion, an EncodeBench case). They cover every corpus
 document class (statute, regulation, manual, policy, guidance). A run with
 amendment or commencement context accepts a start without a basis only when it
 is the `commencement_date` of a bound document that targets the unit by its
-citation, or when an `effective_period` proof atom of the same version quotes a
+citation (or of the commencement section that this document names), or when an
+`effective_period` proof atom of the same version quotes a
 bound document, or another manual page of the same publisher, and both the quote
 and that page print "effective" directly before the date (or, for the first of a
-month, `effective 03/2026` or `benefit month of 03/2026 and ongoing`;
+month, `effective 03/2026` or `benefit month 03/2026 and ongoing`;
 `harness/amendment_start_evidence.py`). The word must open its statement: with a
 capital at the start of a paragraph or after `.`, `;`, `:` or a round or square
-bullet, or after "is", "becomes" or "shall be". So "updated as of 03/23/2026", "no longer effective
+bullet, or after "is", "becomes" or "shall be", or in small letters after "last
+revised 03/23/2026". So "updated as of 03/23/2026", "no longer effective
 06/30/2024" and also "Income Limits Effective October 1, 2025" are not read, nor
-are "takes effect" and "comes into force". Limit: the code sees that the page
+is "effective on and after". Limit: the code sees that the page
 dates something by that day, not that the day belongs to this rule or is a start.
+
+Such a proof may instead quote a whole commencement sentence, in English, German
+or Danish, of a bound document that is required for the unit: one that targets it
+by its citation, or the commencement section that such a document names. The
+sentence states one date and nothing else, and its subject is a numbered
+provision: “Section 9 comes into force on 1 January 2026.”, “Die Artikel 2, 4
+und 6 treten am 1. Januar 2026 in Kraft.”, “§ 3 træder i kraft den 1. januar
+2026.” The proof quotes it alone, with its paragraph number, or with its whole
+heading. It must begin where a sentence certainly begins: at the start of the
+document, under a numbered commencement heading, or after a sentence that ends in
+a year or in “in Kraft”. Any other full stop can belong to an abbreviation (“The
+repeal of 42 U.S.C. Section 9 takes effect on …”).
+
+“This Act takes effect on 1 January 2026.”, “Dieses Gesetz tritt …” and “Loven
+træder …” count only when the document holds nothing but that sentence and its
+heading. Any further text can start a provision on another day.
+
+A document is not read for such sentences if a `commencement_date` speaks for it:
+one in its own metadata or in that of a row below it, or one of a document that
+names it as its commencement section. There the date in the metadata counts.
+
+Quotations are skipped if their marks open one way and close another (“…”,
+„…“, «…», »…«) and all of them close. A document is not read for commencement
+sentences if a quotation stays open, or if it holds any other character that
+Unicode names a quotation mark, an apostrophe outside a word, or `,,`, a
+backtick, an acute accent, a prime or a corner bracket.
+
+Limits: a sentence with an exception (“vorbehaltlich des Absatzes 2”, “subject
+to section 9”) or a further clause (“and applies to all claims”) is not read, and
+“Loven træder …” is not read beside a “Stk. 2.”. Such a start still needs a
+`commencement_date`. The check cannot see which rule a named provision governs,
+whether a later sentence sets a condition, whether another section of the act
+sets another day, or that words of another act stand there without quotation
+marks. The proof shows the sentence to a reviewer.
+
 `validate` of an
 existing module supplies no attestation and keeps the manual-only check of the
 next section, so landed modules are not affected. A statute or regulation row
