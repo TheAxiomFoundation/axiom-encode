@@ -1665,14 +1665,6 @@ For "sold or let to a tenant" beside `dwelling_let_to_tenant`, a pair on the sal
 is refused until a pair on the letting is added. A wrong fact that shares a word still
 passes where the rule reads no better named one.
 
-**A pair beside an imported value.** A rule such as `imported and not exception` has
-no value that the check can compute. For `complete-source-unit:tests/exception-pair-missing`
-its pair counts (`harness/pair_imported_value.py`) when the other module provably
-doesn't read the input that differs, so the import is the same in both cases, and only
-one yes or no for the import gives both asserted results. This covers formulas of
-`and`, `or` and `not` with a `Judgment` result. An import that may differ, or that
-either value would fit, stays refused.
-
 **A pair of cases in an ended version** counts only while the last version of its rule
 that quotes the clause gives the two cases the same kind of effect
 (`harness/pair_version.py`), with helpers and parameters. If both later results are zero
@@ -1702,6 +1694,14 @@ clause after the pair and up to the change, or the year before the change, can
 excuse a drop even in a citation such as "Public Law 117-169, 2022". Numbers
 immediately after "section", "Act" or "Act," do not count. A correct last version
 that quotes both the old sentence and the one that repeals it is refused.
+
+**A pair beside an imported value.** A rule such as `imported and not exception` has
+no value that the check can compute. For `complete-source-unit:tests/exception-pair-missing`
+its pair counts (`harness/pair_imported_value.py`) when the other module provably
+doesn't read the input that differs, so the import is the same in both cases, and only
+one yes or no for the import gives both asserted results. This covers formulas of
+`and`, `or` and `not` with a `Judgment` result. An import that may differ, or that
+either value would fit, stays refused.
 
 ## The page counter in a state plan footer
 
