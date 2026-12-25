@@ -849,7 +849,8 @@ The prompt then lists the starts that may be carried (`offered_carried_starts`:
 rule name, field, date and any end date; all starts of a rule, or none when one
 is refused), and asks for the carried start only where no printed or heading
 date states one. With amendment documents the trial, like the promotion,
-refuses the default dates and the old starts of a listed module. An `--apply` encode, a move to another path and
+refuses the default dates, `2008-10-01` without a reviewed statement, and the
+old starts of a listed module. An `--apply` encode, a move to another path and
 every new module get neither the text nor the module.
 
 Known limits of the rule:
