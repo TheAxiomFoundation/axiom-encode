@@ -10642,7 +10642,11 @@ def _preserve_dotted_leaf_filename_for_normalization(tail: list[str]) -> bool:
     if len(tail) < 2:
         return False
     return bool(
-        re.fullmatch(r"\d+-ccr-\d+-\d+", tail[0], flags=re.IGNORECASE)
+        re.fullmatch(
+            r"\d+-ccr-\d+-\d+(?:--edition-\d{4}-\d{2})?",
+            tail[0],
+            flags=re.IGNORECASE,
+        )
         and re.fullmatch(r"\d+(?:\.\d+)+", tail[-1])
     )
 
