@@ -192,7 +192,7 @@ def program(start):
     }
 
 
-def run_cases(tmp_path, cases, payload):
+def run_cases(tmp_path, cases, payload, **kwargs):
     root = tmp_path / "repos" / "rulespec-us" / "us"
     root.mkdir(parents=True)
     pipeline = ValidatorPipeline(
@@ -208,6 +208,7 @@ def run_cases(tmp_path, cases, payload):
         compiled_path=tmp_path / "compiled.json",
         compiled_payload=payload,
         cases=cases,
+        **kwargs,
     )
 
 
@@ -378,3 +379,33 @@ def test_the_readers_of_the_old_failure_know_the_finding():
     assert issue.check in DEFAULT_FEEDBACK_ALLOW
     assert recorded_issue_rule(issue) == "tests:execution-failed"
     assert issue_category(issue) == "ci_temporal_formula_missing"
+
+
+def test_independent_missing_output(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        ValidatorPipeline,
+        "_run_rulespec_derived_test_case",
+        lambda self, **kwargs: ({}, []),
+    )
+    payload = program("2026-04-02")
+    payload["program"]["derived"][0]["versions"] = versions(("2020-01-01", None))
+    outputs = {f"{MODULE}#eligible": "holds", f"{MODULE}#limit": 5}
+    case = {"name": "early", "period": "2026-04", "input": {}, "output": outputs}
+    issue, missing = run_cases(tmp_path, [case], payload)
+    assert issue.check == CHECK_PERIOD_BEFORE_START.id
+    assert f"output `{MODULE}#eligible` missing from execution response" in missing
+
+
+def test_expected_refusal_reaches_execution(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+
+    from axiom_encode.harness import scoped_execution
+
+    monkeypatch.setattr(
+        scoped_execution, "refusal_target", lambda *_: f"{MODULE}#eligible"
+    )
+    case = {"name": "early", "period": "2026-04", "input": {}, "expected_refusal": {}}
+    [issue] = run_cases(
+        tmp_path, [case], program("2026-04-02"), execution_capture=Mock()
+    )
+    assert "execution failed" in issue

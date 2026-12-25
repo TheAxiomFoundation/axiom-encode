@@ -42621,9 +42621,16 @@ class ValidatorPipeline:
                     runtime_key
                 )
                 if actual_output is None:
-                    if before_start is None and (
-                        runtime_key in derived_outputs
-                        or runtime_key in parameter_outputs
+                    if runtime_key in derived_outputs:
+                        if before_start is not None and response_outputs is None:
+                            continue
+                        item = derived_by_key[runtime_key]
+                    elif runtime_key in parameter_outputs:
+                        item = parameter_by_key[runtime_key]
+                    else:
+                        continue
+                    if before_start is None or not starts_after(
+                        item, date.fromisoformat(str(period["start"]))
                     ):
                         issues.append(
                             f"Test case `{case_name}` output `{output_key}` missing "
