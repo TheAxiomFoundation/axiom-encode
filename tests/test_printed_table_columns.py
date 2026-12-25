@@ -1,10 +1,13 @@
 """Synthetic outputs by household size, compared with the printed columns."""
 
+import contextvars
 import re
 
 import pytest
+import yaml
 
-from axiom_encode.harness.printed_table_columns import _said
+from axiom_encode.harness import source_completeness as sc
+from axiom_encode.harness.printed_table_columns import _said, printed_table_issues
 from tests.test_printed_table_heading_star import (
     CITATION,
     COLUMNS,
@@ -16,6 +19,7 @@ from tests.test_printed_table_heading_star import (
     _further,
     _issues,
     _module,
+    _moved_table,
     _parameter,
     _rows,
 )
@@ -217,6 +221,14 @@ def test_a_column_with_only_a_percentage_may_be_called_gross(names, excerpt):
     if excerpt:
         module = _quote(module, names[1], excerpt)
     assert not _issues(module, cases, page)
+
+
+@pytest.mark.parametrize("label", [NET, "Maximum Thrifty Food Plan"])
+@pytest.mark.parametrize("ratio", ["elderly", "categorical"])
+def test_only_gross_may_mean_a_column_with_only_a_percentage(ratio, label):
+    module, cases, page = _six()
+    issues = _issues(_quote(module, f"{ratio}_gross_income_limit", label), cases, page)
+    assert [f"quotes {label}" in issue for issue in issues] == [True]
 
 
 @pytest.mark.parametrize(
@@ -449,6 +461,47 @@ def test_two_rules_in_place_of_one(part, step, wrong):
     assert ["net_income_limit gives 2220" in i for i in issues] == [True] * wrong
 
 
+def _in_two_parts(rest):
+    """The step for a fifth member in one rule. `rest` goes on with that amount."""
+    module = _written(_module(), rest, only="net_income_limit") + _derived(
+        "net_limit_through_five",
+        FORMS["plain"]
+        .replace("TABLE", "net_income_limit_table")
+        .replace("STEP", "net_income_limit_each_further_member"),
+    )
+    module = module.replace(
+        "inputs:\n",
+        "inputs:\n  - name: household_is_elderly\n    entity: Household\n"
+        "    dtype: Judgment\n    period: Month\n",
+    )
+    cases = _asserted(
+        _cases(), "net_limit_through_five", (*COLUMNS["net_income_limit"][0], 2220)
+    )
+    cases[-1]["output"][f"{PREFIX}#net_limit_through_five"] = 2220
+    for case in cases:
+        case["input"][f"{PREFIX}#input.household_is_elderly"] = "not_holds"
+    return module, cases
+
+
+REST = f"net_limit_through_five + max(0, {SIZE} - {LARGEST} - 1) * MORE"
+
+
+@pytest.mark.parametrize(
+    "rest", [REST, f"if household_is_elderly: 0 else: {REST}"], ids=["read", "not"]
+)
+def test_a_part_that_another_rule_goes_on_with(rest):
+    module, cases = _in_two_parts(rest)
+    assert not _issues(module, cases)
+    # Its quotation is compared all the same.
+    issues = _issues(_quote(module, "net_limit_through_five", GROSS), cases)
+    assert ["net_limit_through_five quotes" in issue for issue in issues] == [True]
+
+
+def test_only_the_last_of_two_rules_is_asked_for_the_step():
+    issues = _issues(*_in_two_parts("net_limit_through_five"))
+    assert ["net_income_limit gives 2220" in issue for issue in issues] == [True]
+
+
 def test_a_table_with_an_earlier_edition():
     start = "    versions:\n      - effective_from: '2025-10-01'\n        "
     earlier = start.replace("2025", "2024")
@@ -483,6 +536,7 @@ def test_a_contradicted_column_gets_no_advice_about_its_step():
         # Nothing for a further member: the amount stays, or there is none.
         f"TABLE[{SIZE}]",
         f"TABLE[min({SIZE}, {LARGEST})]",
+        f"if {SIZE} <= {LARGEST}: TABLE[{SIZE}] else: 0",
         # A calculation that also needs another input.
         f"if household_is_elderly: 0 else: TABLE[min({SIZE}, {LARGEST})] + MORE",
     ],
@@ -500,6 +554,34 @@ def test_what_cannot_be_read_for_certain_passes_as_before(form):
 
 
 # --- the module is read, and not its cases ------------------------------------
+
+
+def test_a_module_that_is_refused_anyway_gets_no_further_finding():
+    module = _module(SWAPPED, skip=("food_plan_amount", 2))
+    issues = _issues(module, _cases(SWAPPED))
+    assert ["numeric value 353 has no" in issue for issue in issues] == [True]
+
+
+@pytest.mark.parametrize("name", ["", "name:\n    ", "name: 2026\n    "])
+def test_a_rule_without_a_name_is_left_alone(name):
+    nameless = _parameter("nameless", "Rate", "        formula: |-\n          1.30")
+    nameless = nameless.replace("name: nameless\n    ", name)
+    assert not _issues(_module() + nameless, _cases())
+
+
+def test_the_findings_of_two_tables_keep_one_order(monkeypatch):
+    second = {
+        f"other_{name}": (tuple(amount + 5000 for amount in amounts), more + 5000)
+        for name, (amounts, more) in SWAPPED.items()
+    }
+    payload = yaml.safe_load(_module({**SWAPPED, **second}))
+    found = []
+    for tables in ((TABLE, _moved_table()), (_moved_table(), TABLE)):
+        proven = contextvars.ContextVar("tables", default=tables)
+        monkeypatch.setattr(sc, "_PROVEN_PRINTED_SIZE_TABLES", proven)
+        found.append([str(issue) for issue in printed_table_issues(payload, CITATION)])
+    assert len(found[0]) == 4
+    assert found[0] == found[1]
 
 
 @pytest.mark.parametrize("size", ["NaN", "Infinity", 2.5, None])

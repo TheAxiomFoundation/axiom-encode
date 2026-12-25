@@ -1,8 +1,8 @@
 """Compare outputs by household size with the columns of a proven printed table.
 
 The module's own formulas are worked out for each printed size and for two sizes
-above the last row. A formula that can't be worked out from the household size
-and one table alone is left alone.
+above the last row, at the start date of the table. An output that can't be
+worked out from the household size and one table alone is left alone.
 """
 
 from __future__ import annotations
@@ -53,7 +53,6 @@ def _readings(payload, columns):
     members above the last printed row.
     """
     rules = [rule for rule in payload["rules"] if isinstance(rule.get("name"), str)]
-    constants = sc._constant_rule_environment(payload)
     for table in rules:
         size = table.get("indexed_by")
         if not isinstance(size, str):
@@ -67,7 +66,7 @@ def _readings(payload, columns):
             column = columns.index(values)
             yield table, column, ()
             # No other table is given, so what also reads another one has no value.
-            environment = {**constants, table["name"]: dict(enumerate(values, 1))}
+            environment = {table["name"]: dict(enumerate(values, 1))}
             period = sc._rule_version_start(version)
             given = [
                 sc._case_dependency_environment(
@@ -95,6 +94,13 @@ def _problems(payload, citation, labels, columns, steps):
         # The name of a table shows nothing about what an output gives.
         other = says if above and column not in says else set()
         readings.append((rule, column, above, other))
+    # What another rule goes on with may be a part of the calculation.
+    used = set().union(
+        *(
+            sc._formula_read_names(sc._rule_formula_text(rule))
+            for rule in payload["rules"]
+        )
+    )
     for rule, column, above, other in readings:
         name, label = rule["name"], labels[column]
         quoted = set().union(
@@ -119,10 +125,10 @@ def _problems(payload, citation, labels, columns, steps):
                 f"{name} reads {label} and {swapped[0]}, and each names the column "
                 "of the other."
             )
-        elif steps:
+        elif steps and name not in used:
             last, step, size = columns[column][-1], steps[column], len(columns[column])
             for more, amount in enumerate(above, 1):
-                # Up to the last amount it may be a part that another rule adds to.
+                # At the last amount or below, the output leaves the step out.
                 if amount is not None and last < amount != last + more * step:
                     yield (
                         f"{name} gives {amount:f} for a household of {size + more}. "
