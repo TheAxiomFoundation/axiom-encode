@@ -3560,7 +3560,7 @@ def verify_publication(
     receipt's base. Both must equal, path for path and status for status, the
     set the receipt names (``publication_set``). Only without a cascade may the
     candidate also add or modify the derived index, as its admission permits
-    (``reviewed_replacement_admission.replacement_scope_issue``); the receipt
+    (``replacement_scope_issue``); the receipt
     binds its bytes in the candidate's read set. ``rulespec_path`` is the
     requested primary, or None when the caller has no request to compare. The
     digests, the replay of each pinner from its base bytes, each owner census
@@ -3571,7 +3571,7 @@ def verify_publication(
     """
     _require_enabled()
     from . import reviewed_replacement_receipt as receipt
-    from .reviewed_replacement_admission import INDEX_PATH
+    from .reviewed_pr_admission import INDEX_PATH
 
     payload = _published_payload(manifest_path, read_head)
     issues = receipt.binding_issues(
