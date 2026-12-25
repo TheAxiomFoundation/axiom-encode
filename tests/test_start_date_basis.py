@@ -18,6 +18,7 @@ import yaml
 
 from axiom_encode import start_basis_manifest as sbm
 from axiom_encode.harness import start_date_evidence as sde
+from axiom_encode.harness.amendment_start_evidence import AmendmentStarts
 from axiom_encode.harness.start_date_evidence import (
     CHECK_SNAPSHOT_START_WITH_STATED_DATE,
     CHECK_START_WITHOUT_BASIS,
@@ -305,12 +306,18 @@ def test_basis_order_prefers_printed_over_metadata_and_snapshot():
     assert _basis(FLOOR, evidence()) == "snapshot"
 
 
-def test_amendment_context_refuses_only_the_scaffold():
-    in_context = evidence(amendment_context=True)
+def test_amendment_context_refuses_a_start_that_nothing_supports():
+    in_context = evidence(
+        amendment_context=True,
+        amendment_starts=AmendmentStarts(commencement_dates=(date(2019, 7, 1),)),
+    )
     # A commencement date of the amendment can date the text...
     assert found(module("2019-07-01"), in_context, citation=STATUTE) == []
     assert found(module("2026-08-01"), in_context, citation=MANUAL) == []
-    # ...but the scaffold never has a basis.
+    # ...but another day, or the scaffold, has no basis.
+    assert found(module("2019-07-02"), in_context, citation=STATUTE) == [
+        (WITHOUT, "2019-07-02")
+    ]
     assert found(module("0001-01-01"), in_context, citation=STATUTE) == [
         (WITHOUT, "0001-01-01")
     ]
