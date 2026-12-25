@@ -69,7 +69,7 @@ _SENTENCE_END = re.compile("[.!?][\"'\u201d\u2019)\\]]*$")
 _ABBREVIATION_END = re.compile(
     r"\b(?:[A-Z]|[Ss]ecs?|[Nn]os?|[Aa]rts?|[Pp]ars?|[Pp]ub|[Ss]tat|[Rr]egs?|[Rr]ev|"
     r"[Pp]roc|[Ss]upp|[Aa]pp|[Vv]s?|[Dd]ept|Inc|Corp|Co|St|Jan|Feb|Aug|Sept?|Oct|Nov|"
-    r"Dec)\.$"
+    r"Dec|[Ee]tc)\.$"
 )
 
 
@@ -180,6 +180,7 @@ def _reads(text: str) -> tuple[bool, set[str], bool, list[str], list[str]]:
         for match in _USED_QUANTITY.finditer(text)
         if " " in match.group(1) or not _OWN_MEANING.match(text, match.end())
     ]
+    used.extend(match[1] for match in _SUCH.finditer(text))
     set_ = [quantity or term for quantity, term in _SET_QUANTITY.findall(text)]
     return this_unit, labels, points_back, used, [name for name in set_ if " " in name]
 

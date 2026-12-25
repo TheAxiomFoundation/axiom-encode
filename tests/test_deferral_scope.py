@@ -318,6 +318,79 @@ def test_reference_does_not_label_the_sentence(label):
     assert _owed(body) == [f"The bonus under paragraph ({label}) is $500."]
 
 
+@pytest.mark.parametrize(
+    "ending",
+    [
+        "Such supplement is rounded to the nearest $10.",
+        "Such supplement shall not be paid if the worker is a minor.",
+        "The supplement is rounded to the nearest $10.",
+    ],
+)
+def test_later_use_leaves_intervening_rule_owed(ending):
+    assert _owed(f"{SUPPLEMENT} {INCREASE} {ending}") == [INCREASE]
+
+
+# Abridged from the review, retaining the operative labels and references.
+@pytest.mark.parametrize(
+    ("source", "section", "unit"),
+    [
+        (
+            "(b) Resources of sponsor (1)(A) The resources of a sponsor … section 1382b of this title. "
+            "(B) The amount determined under subparagraph (A) shall be reduced by …",
+            "1382b",
+            "us/statute/42/1382j",
+        ),
+        (
+            "(f) Definitions (1)(A) The term “qualified tuition and related expenses” means … section 151. "
+            "(B) Exception for education involving sports, etc. Such term does not include expenses …",
+            "151",
+            "us/statute/26/25A",
+        ),
+    ],
+)
+def test_statutory_dependencies(source, section, unit):
+    clauses = sc._source_clause_spans(
+        source,
+        branches=sc.recognize_source_structure(source, corpus_citation_path=unit),
+        corpus_citation_path=unit,
+    )
+    spans = scope.sentence_spans(clauses, source_text=source)
+    assert (
+        scope.released_sentences(
+            spans,
+            source_text=source,
+            awaited={section},
+            path=(source[1],),
+            needs_dependency=lambda text: section in text,
+        )
+        == spans
+    )
+    assert len(spans) == 2
+
+
+@pytest.mark.parametrize(
+    "ending",
+    [
+        "Such supplement is rounded to the nearest $10.",
+        "Such supplement shall not be paid if the worker is a minor.",
+    ],
+)
+def test_encoded_increase_and_deferred_supplement(ending):
+    source = f"(a) Credit {CREDIT}\n\n(b) Veterans {SUPPLEMENT} {INCREASE} {ending}"
+    rules = RULES + (
+        [_rule("rounding", "10", ending, "(b)", kind="parameter")]
+        if "$10" in ending
+        else []
+    )
+    assert _analyze(rules, DEFER_B, source=source) == ()
+
+
+@pytest.mark.parametrize("noun", ["credit", "bonus"])
+def test_unrelated_such_does_not_link_to_supplement(noun):
+    sentence = f"Such {noun} is capped at $20."
+    assert _owed(f"{SUPPLEMENT} {INCREASE} {sentence}") == [f"{INCREASE} {sentence}"]
+
+
 def test_unlabelled_sentence_inherits_paragraph():
     body = f"Rules follow. (1) General rules apply. {SUPPLEMENT} (2) A payment under paragraph (1) is exempt."
     assert _owed(body) == ["(b) Veterans Rules follow. (1) General rules apply."]
