@@ -33815,11 +33815,13 @@ def _companion_test_issues(
             )
         if branch in declined_records:
             source_binding_detail += (
-                " The engine's record of a case is not enough here. It counts only when "
-                "the rule, and each rule that it reads, does every operation, limit and "
-                "condition that its quoted words print, once, and no other. Quote the "
-                "whole printed line, take off what it doesn't print, and write a printed "
-                "condition as `if <fact>: <amount> else: 0`."
+                " The engine's record of a case is not enough here. It doesn't count when "
+                "the rule, or a rule that it reads, does an operation, limit or condition "
+                "that its quoted words don't print, leaves out a printed one, uses an "
+                "operand more often than the words name it, or turns a printed difference "
+                "or quotient round. An imported amount that the case sets is an input, so "
+                "it can't stand for a printed number. Quote the whole printed line, and "
+                "write a printed condition as `if <fact>: <amount> else: 0`."
             )
         if (
             branch in formula_output_reported_branches
