@@ -90,7 +90,7 @@ def test_the_heading_above_and_a_text_two_rows_above_count(tmp_path):
     assert not refused(tmp_path / "silent", silent, unit=deep, between=between)
 
 
-@pytest.mark.parametrize("place", ["heading", "body"])
+@pytest.mark.parametrize("place", ["heading", "heading without text", "body"])
 def test_a_flat_list_states_its_ancestor_by_the_printed_number(tmp_path, place):
     chapter = "us-xx/regulation/469-3/006.02.g"
     later = "Effective October 1, 2026"
@@ -99,8 +99,8 @@ def test_a_flat_list_states_its_ancestor_by_the_printed_number(tmp_path, place):
         rows = [
             _row(
                 chapter,
-                body=later if place == "body" else "The following apply:",
-                heading=later if place == "heading" else None,
+                body={"heading": "The following apply:", "body": later}.get(place),
+                heading=None if place == "body" else later,
                 metadata={"section_label": label},
             ),
             _row(
