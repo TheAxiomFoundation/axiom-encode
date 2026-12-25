@@ -449,6 +449,12 @@ def test_a_constant_without_a_text_is_no_input():
     assert not formula_states_shape(shape_of(ONE), formula, {"income"}, {}.get)
 
 
+def test_a_constant_with_an_expression_has_no_exact_value():
+    formula, texts = "max(0, income - 160) * rate", {"rate": "35 / 100"}
+    assert formula_states_shape(shape_of(ONE), formula, set(), texts.get)
+    assert not formula_states_shape(shape_of(ONE), formula, {"rate"}, texts.get)
+
+
 def test_a_formula_that_cannot_be_read_is_refused_quickly():
     shape = shape_of(ONE)
 

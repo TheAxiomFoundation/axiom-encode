@@ -140,11 +140,11 @@ class _Reader:
                 return Fraction(Decimal(written.replace("_", "")))
             case ast.Name(id=name):
                 text = self.rule_text(name)
-                if text is not None:
-                    return self.text(text)
-                # The value of a constant is a float, which has lost digits.
-                if name not in self.constants:
-                    return "amount", (name,)
+                tree = ("amount", (name,)) if text is None else self.text(text)
+                # A constant needs the text of a number: its value is a float, which
+                # has lost digits.
+                if name not in self.constants or isinstance(tree, Fraction):
+                    return tree
             case ast.BinOp(left=left, op=ast.Add(), right=right):
                 # Only two amounts are ever added.
                 match self.tree(left), self.tree(right):

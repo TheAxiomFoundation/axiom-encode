@@ -920,9 +920,10 @@ four ways:
   and one comparison of the quarter with Y. The quarter is a product with 0.25
   or a division by 4. A constant or another rule of the module may stand for any
   part. A constant counts with every digit of the formula that applies to the
-  case, so 0.34999999999999999 isn't 0.35. Where that text isn't at hand, the
-  formula is refused: an import, two versions that could both apply, or a
-  number without quotes that YAML reads as a float. Any other number or
+  case, so 0.34999999999999999 isn't 0.35. Where that text gives no exact
+  number, the formula is refused: an import, two versions that could both
+  apply, an expression such as `35 / 100` in a parameter, or a number without
+  quotes that YAML reads as a float. Any other number or
   operation refuses the formula, also in an arm that no case reaches. The
   unknown amount has "income" or "contributions" in its name, and only an
   income may be the sum of two, one of them the spouse's or partner's. A rule
