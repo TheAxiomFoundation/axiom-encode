@@ -14,7 +14,7 @@ same words, and the end of the last sentence decides the state.
 **Open** (:data:`OPEN`) needs a positive sign:
 
 1. the page ends without a full stop, question mark or exclamation mark, and the
-   next page starts with a small letter; or
+   next page starts with a small letter that is no roman page number; or
 2. the page ends with a comma, a semicolon or a colon; or
 3. the next page starts with a list marker that follows a marker of the same
    style on the page ("(3)" after "(2)", "c." after "b."); or
@@ -51,6 +51,8 @@ _MARKER = re.compile(
 )
 
 
+# A page number of front matter ("xii Chapter 18"); a list marker has a point.
+_ROMAN_PAGE_NUMBER = re.compile(r"(?=[ivx])x{0,3}(?:ix|iv|v?i{0,3})(?=\s)")
 # A word in small letters with an end mark: it closes a sentence.
 _ENDED_WORD = re.compile(r"[a-z]{2,}[.!?][\"”’')\]]*\Z")
 
@@ -125,7 +127,7 @@ def break_state(before: str, after: str) -> str:
     ended = end[-1] in ".!?"
     if (
         end[-1] in ",;:"
-        or (not ended and start[0].islower())
+        or (not ended and start[0].islower() and not _ROMAN_PAGE_NUMBER.match(start))
         or _continues_a_list(before, start)
     ):
         return OPEN

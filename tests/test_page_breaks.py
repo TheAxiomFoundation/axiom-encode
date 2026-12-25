@@ -49,6 +49,11 @@ REST = "the student lives with a parent. A loan of 75 dollars is not counted."
         ("Do not count it!", "The student works.", CLOSED),
         ('The worker says "no."', "the student works.", CLOSED),
         ("The worker counts (all income.)", "the student works.", CLOSED),
+        ("Payment made", "xii Chapter 18 Table", NOT_PROVEN),
+        ("Payment made", "i Chapter 11 Table", NOT_PROVEN),
+        ("Payment made", "x-rays are a cost.", OPEN),
+        ("Payment made", "ix. Loans.", OPEN),
+        ("Payment made", "ill persons get it.", OPEN),
         # An open mark.
         ("These are excluded:", "Loans", OPEN),
         ("Loans, grants,", "Gifts", OPEN),
