@@ -481,8 +481,8 @@ def test_the_switch_is_on_only_inside_the_block(monkeypatch, tmp_path, fails):
 
 def test_importing_the_script_changes_no_switch():
     source = Path(universe.__file__).read_text(encoding="utf-8")
-    assert "UNIVERSE_VALIDATION_ENABLED: Final[bool] = False\n" in source
-    assert not universe.enabled()
+    assert "UNIVERSE_VALIDATION_ENABLED: Final[bool] = True\n" in source
+    assert universe.enabled()
     # The one switch the script names, in the one block that restores it.
     script = Path(trial.__file__).read_text(encoding="utf-8")
     assert re.findall(r"[A-Z_]+_ENABLED", script) == ["UNIVERSE_VALIDATION_ENABLED"]

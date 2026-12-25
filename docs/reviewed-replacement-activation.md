@@ -1,32 +1,64 @@
 # Reviewed replacement lane: activation
 
-Status: **every switch is off.** This document turns nothing on. It lists the
-switches of the reviewed replacement lane, in the order they are turned on,
-with what each one enables, what must be true first, and the exact question
-for the owner.
+Status: **the readers are on, the writer is off.** Switches 1 to 4 are `True`,
+switches 5 and 6 are `False`. The table is checked by
+`tests/test_reviewed_replacement_activation.py`.
+
+| Switch | Shipped |
+| --- | --- |
+| `REVIEWED_REPLACEMENT_RECEIPT_ENABLED` | `True` |
+| `PIN_CASCADE_ENABLED` | `True` |
+| `UNIVERSE_VALIDATION_ENABLED` | `True` |
+| `PIN_REFRESH_MAY_SUPERSEDE_MANUAL_OWNER` | `True` |
+| `REVIEWED_REPLACEMENT_ENABLED` | `False` |
+| `REPLACEMENT_SPLIT_ENABLED` | `False` |
+
+This document lists the switches of the reviewed replacement lane, in the
+order they are turned on, with what each one enables, what must be true first,
+and the exact question for the owner.
+
+## Two pull requests
+
+The switches go on in two groups (decided 2026-12-23), with one move of the
+rulespec-us pins between them:
+
+1. **Readers:** switches 1 to 4 in one pull request. From then on the guard and
+   the manifest readers accept a signed receipt and a signed pin refresh. No
+   writer can make either: the admission, the writer, the derivation of a
+   cascade and its publication all need switch 5. The group is safe before the
+   pins move, because an older verifier still refuses both fields. In the same
+   pull request the receipt readers, the admission and the run binding became
+   signing-lane files (`version_provenance.SIGNING_LANE_FILES`).
+2. **Pin move:** rulespec-us pins that version, for its guard and for its
+   verifier. Without it the guard refuses a signed replacement.
+3. **Writer:** switch 5 in a second pull request, after the pin move, after a
+   whole-tree run of a real case finished on the hosted runner, and with a
+   review publisher enrolled.
 
 ## How one switch is turned on
 
 Each switch is a `Final[bool]` constant in one module, declared once, read at
 call time, and never set by an environment variable, flag, dispatch input or
-repository setting. Turning one on is one pull request:
+repository setting. The steps of a turn-on pull request:
 
 1. Change the one line `NAME: Final[bool] = False` to `True`. Change the
-   lines that pin the shipped value, and only those: the `SHIPPED` entry in
-   `tests/test_reviewed_replacement_activation.py` and the tests and status
-   lines listed for that switch below ("Test lines to change"). No other
-   line changes.
+   lines that state or pin the shipped value: the `SHIPPED` entry in
+   `tests/test_reviewed_replacement_activation.py`, the table above, and the
+   tests and status lines listed for that switch below ("Test lines to
+   change"). No other behavior changes.
    The lists come from a scan for tests that pin a shipped value
    (2026-12-19). In the readiness file, a flip of any one switch fails exactly
-   the two tests that read `SHIPPED`, and they pass after the `SHIPPED`
+   the tests that read `SHIPPED`, and they pass after the `SHIPPED`
    change (measured for each switch). The full test run of the turn-on PR is
    the final check: a test it shows that depends on the shipped value is a
    finding of that PR.
 2. Run the full review cycle (PR discipline in `CLAUDE.md`).
 3. Merge, then the automatic version bump.
 4. Where the switch changes what the rulespec-us guard reads (switches 1, 2
-   and 4), move the encoder pin of rulespec-us (`.axiom/workflow-toolchain.toml`)
-   to that version. A pin move invalidates signed manifests that are not yet
+   and 4), move both encoder pins of rulespec-us
+   (`.axiom/workflow-toolchain.toml`: `axiom_encode_ref` for the guard, and the
+   held verifier, `encoder_verifier_hold`) to that version. A pin that stays
+   behind keeps a reader on the old encoder, which refuses the new fields. A pin move invalidates signed manifests that are not yet
    landed, so it goes in its own window.
 
 `tests/test_reviewed_replacement_activation.py` is the readiness proof. Each
@@ -104,7 +136,7 @@ behind the same switches. `tests/test_reviewed_replacement_receipt.py`
   reviewer-trust status is live and required. No replacement can be written
   yet."
 - Test lines to change: `tests/test_reviewed_replacement_receipt.py`
-  `test_the_switch_is_off_and_pinned`; the "= False" status line in
+  `test_the_switch_is_on_and_pinned`; the status line in
   `docs/local-reviewed-replacements.md`, "Slices 3-4".
 
 ### 2. `PIN_CASCADE_ENABLED`
@@ -124,7 +156,7 @@ behind the same switches. `tests/test_reviewed_replacement_receipt.py`
 - Owner ask: "Turn on the pin cascade (`PIN_CASCADE_ENABLED`) in one encoder PR,
   in the same rulespec-us pin move as the receipt readers?"
 - Test lines to change: `tests/test_reviewed_replacement_pin_cascade.py`
-  `test_the_switch_is_off_and_pinned`; the "= False" status lines in
+  `test_the_switch_is_on_and_pinned`; the status lines in
   `docs/local-reviewed-replacements.md` and
   `docs/reviewed-replacement-cross-jurisdiction.md` (section 10).
 
@@ -135,8 +167,9 @@ behind the same switches. `tests/test_reviewed_replacement_receipt.py`
   base and the candidate tree, artifacts compared, every companion test run on
   both trees.
 - Preconditions: the signing runtime has the program engine and the composer
-  (on since 0.2.2424). One whole-tree run of a real case finished on the hosted
-  runner (a loaded workstation did not finish one in 101 minutes).
+  (on since 0.2.2424). The whole-tree run of a real case on the hosted runner
+  (a loaded workstation did not finish one in 101 minutes) is a precondition of
+  switch 5: until then nothing calls this validation.
 - Known-bad proof: in `tests/test_reviewed_replacement_universe.py` (real
   engines); an importer that reads a changed rule name, entity, period or dtype
   is also refused by `replacement_check`, which the writer runs first.
@@ -166,7 +199,7 @@ behind the same switches. `tests/test_reviewed_replacement_receipt.py`
   the owner of a pinner that has no owner manifest. Values the pinner reads
   must still be unchanged."
 - Test lines to change: `tests/test_reviewed_replacement_pin_cascade_promotion.py`
-  `test_the_owner_decision_is_off_and_pinned`; the "= False" status lines in
+  `test_the_owner_decision_is_on_and_pinned`; the status lines in
   `docs/local-reviewed-replacements.md` and
   `docs/reviewed-replacement-cross-jurisdiction.md` (section 10.1).
 
@@ -185,6 +218,13 @@ behind the same switches. `tests/test_reviewed_replacement_receipt.py`
   dry hosted run; rulespec-us pins a version with switch 1 on (and switch 2
   when a cascade is to land, and switch 4 when a pinner of it has an owner that
   is not generated, because its guard reads the same constants).
+  - **Signing-lane files.** Decide in the same pull request whether the other
+    modules that decide a replacement run also become
+    `version_provenance.SIGNING_LANE_FILES`: `auto_promotion_gate.py` (it holds
+    the enrolled review publishers), `candidate_review_status.py`,
+    `reviewed_replacement_review.py`, `reviewed_replacement_universe.py` and
+    `runtime_attestation.py`. Without that, the older versioned commit can sign
+    a replacement for up to 5 merges or 4 hours after a publisher was removed.
   - **Reviewer trust is still live and required** (checked again at turn-on):
     the writer enforces the `axiom/candidate-review` status of switch 1 (it
     rechecks the status list right before it signs and compares the digest
@@ -205,7 +245,10 @@ behind the same switches. `tests/test_reviewed_replacement_receipt.py`
   `test_shipped_switches_refuse_a_valid_split`;
   `tests/test_reviewed_replacement_split_value.py`
   `test_shipped_switches_refuse_a_valid_plan` (these two stay true while the
-  split switch is off; change only their admission line).
+  split switch is off; change only their admission line);
+  `tests/test_reviewed_replacement_hosted.py` `test_the_shipped_lane_is_off`;
+  `tests/test_reviewed_replacement_pin_cascade.py`
+  `test_the_switch_is_on_and_pinned` (its admission line).
 
 ### 6. `REPLACEMENT_SPLIT_ENABLED`
 

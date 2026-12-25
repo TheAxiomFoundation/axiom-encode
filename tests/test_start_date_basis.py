@@ -18,6 +18,7 @@ import yaml
 
 from axiom_encode import start_basis_manifest as sbm
 from axiom_encode.harness import start_date_evidence as sde
+from axiom_encode.harness.amendment_start_evidence import AmendmentStarts
 from axiom_encode.harness.start_date_evidence import (
     CHECK_SNAPSHOT_START_WITH_STATED_DATE,
     CHECK_START_WITHOUT_BASIS,
@@ -308,12 +309,18 @@ def test_basis_order_prefers_printed_over_metadata_and_snapshot():
     assert _basis(FLOOR, evidence()) == "snapshot"
 
 
-def test_amendment_context_refuses_only_the_scaffold():
-    in_context = evidence(amendment_context=True)
+def test_amendment_context_refuses_a_start_that_nothing_supports():
+    in_context = evidence(
+        amendment_context=True,
+        amendment_starts=AmendmentStarts(commencement_dates=(date(2019, 7, 1),)),
+    )
     # A commencement date of the amendment can date the text...
     assert found(module("2019-07-01"), in_context, citation=STATUTE) == []
     assert found(module("2026-08-01"), in_context, citation=MANUAL) == []
-    # ...but the scaffold never has a basis.
+    # ...but another day, or the scaffold, has no basis.
+    assert found(module("2019-07-02"), in_context, citation=STATUTE) == [
+        (WITHOUT, "2019-07-02")
+    ]
     assert found(module("0001-01-01"), in_context, citation=STATUTE) == [
         (WITHOUT, "0001-01-01")
     ]
@@ -413,12 +420,14 @@ def test_manifest_entries_carry_rule_field_date_and_basis():
             "field": "versions[0].effective_from",
             "effective_from": "2026-08-01",
             "basis": "snapshot",
+            "kind": "snapshot",
         },
         {
             "rule": "allowance_applies_1",
             "field": "versions[0].effective_from",
             "effective_from": "2026-07-17",
             "basis": "snapshot",
+            "kind": "snapshot",
         },
     ]
 
@@ -451,6 +460,301 @@ def test_manifest_shape_refuses_a_malformed_start_basis(value):
 def test_manifest_shape_admits_each_basis():
     for basis in sde.START_BASES:
         assert sbm.shape_problems([dict(GOOD_ENTRY, basis=basis)]) == []
+
+
+# --------------------------------------------------------------------------
+# What kind of date a start rests on (#2782)
+# --------------------------------------------------------------------------
+
+
+def _kind(start: str, ev: StartDateEvidence, text: str = SILENT, **kwargs):
+    records = module_start_bases(module(start, **kwargs), text, evidence=ev)
+    entry = sde.start_basis_manifest_entries(records)[0]
+    assert sbm.shape_problems([entry]) == []
+    return entry["basis"], entry["kind"]
+
+
+UNLABELLED = "Applications of October 1, 2024 get the allowance."
+_LABELLED = """
+effective | Effective October 1, 2024, the limit is $50.
+stamp | EFFECTIVE DATE: 10/01/2024 PAGE 3
+stamp | Issue Date: 9/1/2024 Effective Date: 10/1/2024
+stamp | The rule ends here.~~Effective Date: October 1, 2024
+stamp | Source # 17 Effective Date: 10/01/2024
+stamp | Effective Date October 1, 2024 1 of 4
+stamp | Eff. Date: 10/1/2024
+effective | The limit (effective October 2024) is $50.
+effective | (a) Effective on and after October 1, 2024, the limit is $50.
+effective | Section 5, eff. 10-1-24.
+effective | Page 5 Effective~10/1/2024
+both | ISSUE DATE 10/2024. Effective Date: 10/2024
+effective | The form was revised. Effective October 1, 2024, the limit is $50.
+stamp | Effective Dates: 10/1/2024 - 9/30/2025
+effective | Effective Date: 9/1/2024 The limit is $5. Effective October 1, 2024, it is $6.
+effective | Note: Effective October 1, 2024, groups that receive aid get the allowance.
+effective | E. The resource limits are as follows: Effective October 1, 2024, the limit is $5.
+effective | This memo supersedes Memo 7. Effective October 1, 2024, the limit is $50.
+effective | Section 4 was repealed in 2019.~~Effective October 1, 2024, the limit is $5.
+effective | Repealed, 10 SDR 82, effective 1/1/1984; 11 SDR 5, effective 10/1/2024
+version | COMBINED MANUAL ISSUE DATE 10/2024 The household receives it.
+version | COMBINED MANUAL~~ISSUE DATE 10/2024
+version | Revision Date: October 1, 2024
+version | Last revised 10/1/2024
+version | Rev. 5, Issue Date 10/2024
+unclear | Beginning October 1, 2024, the limit is $50.
+unclear | Use Form 9 (Rev. 10/2024).
+unclear | The change is effective October 1, 2024.
+unclear | This is no longer effective October 1, 2024.
+unclear | This is not (yet) effective October 1, 2024.
+unclear | Prior Effective Date: 10/1/2024
+unclear | [Repealed] Effective October 1, 2024
+unclear | in-~effective 10/1/2024
+unclear | Effective through October 1, 2024
+unclear | Effective 7/1/2024 to 10/1/2024
+unclear | Effective Date~~10/1/2024
+unclear | Issue Date: Effective Date: 10/1/2024 11/1/2024
+unclear | Issue Date ! Effective Date~10/1/2024 ! 11/1/2024
+unclear | Issue Date~Effective Date~10/1/2024~11/1/2024
+unclear | Published: Effective: 10/1/2024 11/1/2024
+unclear | Supersedes: Effective Date: 10/1/2024
+unclear | Published:~~Effective 10/1/2024
+unclear | Footnote: Effective 10/1/2024
+unclear | Published as noted: Effective 10/1/2024
+unclear | Supersedes Chapter 7 of the SNAP Manual, Effective 10/1/2024
+unclear | Superseded by Chapter 8 of the Manual (effective 10/1/2024)
+unclear | [Removed (2024)] Effective October 1, 2024
+unclear | Repealed. 2024, No. 186 (Adj. Sess.), s. 8(b), eff. October 1, 2024.
+unclear | Revision 24-4; Effective Oct. 1, 2024 The household gets a notice.
+unclear | Revision 24-4~~Effective October 1, 2024
+unclear | Revision Notice No. 24-4 (Effective 10/1/2024)
+unclear | Rev. 5, Effective 10/1/2024
+unclear | Version 3.2 Effective 10/1/2024
+unclear | Manual Transmittal 24-3, effective 10/1/2024
+unclear | Supersedes Transmittal 23-1, effective 10/1/2024
+unclear | Release Number: 24-3 Release Date: 10/01/2024 Effective Date: 10/01/2024
+unclear | Page revised September 1, 2024, effective October 1, 2024
+unclear | Last updated: 9/1/2024. Effective 10/1/2024
+unclear | Prior version (effective 10/1/2024, superseded 1/1/2025)
+unclear | Effective Dates: 10/01/2024 - Present
+unclear | Effective October 1, 2024 to present
+unclear | Effective 10/01/2024 through Present
+unclear | Effective 10/01/2024 \u2013 Present
+unclear | Effective 10/01/2024 \u2014 Present
+unclear | Effective 10/01/2024 -~Present
+unclear | Revision of manual 24-4; Effective 10/1/2024
+effective | Revision of the manual 24-4; Effective 10/1/2024
+"""
+_OTHER_LABELS = (
+    "date dates effective eff eff. issue issued revised revision rev rev. version"
+    " versions updated not never longer"
+).split()
+_ENDS = (
+    "end ends ended cease ceases expired repealed rescinded revoked terminated"
+    " discontinued deleted obsolete withdrawn suspended removed"
+).split()
+_STAMPS = "revision revised rev rev. version release updated transmittal".split()
+
+
+@pytest.mark.parametrize("line", _LABELLED.strip().splitlines())
+def test_the_label_in_front_of_a_printed_date_gives_its_kind(line):
+    kind, _, text = line.partition(" | ")
+    text = text.replace("~", "\n").replace("!", "|")
+    # A bare "Effective Date" on a manual page can be the stamp of the page.
+    manual = {"stamp": "unclear", "both": "version"}.get(kind, kind)
+    other = {"stamp": "effective", "both": "effective"}.get(kind, kind)
+    for paths, expected in (
+        ((MANUAL,), manual),
+        ((POLICY, MANUAL), manual),
+        ((POLICY,), other),
+        ((REGULATION,), other),
+    ):
+        ev = evidence(unit_citation_paths=paths)
+        assert _kind("2024-10-01", ev, text) == ("printed", expected)
+
+
+@pytest.mark.parametrize(
+    "front",
+    [f"{word}, " for word in _OTHER_LABELS + _ENDS]
+    + [f"{word}{mark} " for word in _ENDS for mark in ".;"]
+    + [f"{word} by Laws 2024, c. 5, " for word in ("repealed", "rescinded", "revoked")]
+    + [f"{word} 24-3; " for word in _STAMPS]
+    + ["not (yet) ", "Published: "],
+)
+def test_a_word_in_front_takes_the_label_from_the_date(front):
+    text = f"{front}effective October 1, 2024"
+    # Also as the first word of the unit text or of a proof text (#2782).
+    for body in (text, f"The rule: {text}", text[0].upper() + text[1:]):
+        assert _kind("2024-10-01", evidence(), body) == ("printed", "unclear")
+        assert _kind("2024-10-01", evidence(), excerpt=body) == ("printed", "unclear")
+
+
+def test_the_window_in_front_of_the_date_can_cut_the_word():
+    # The label is seen in the last 64 characters: every place of the cut.
+    for front in ("This is no longer effective", "Repealed, effective"):
+        for gap in range(70):
+            text = f"{front}{' ' * gap} 10/1/2024"
+            assert _kind("2024-10-01", evidence(), text) == ("printed", "unclear")
+
+
+def test_a_joined_word_or_a_long_gap_gives_no_kind():
+    long_gap = "Effective:" + " " * 99_999 + "10/1/2024"
+    for text in (
+        "in\u00adeffective 10/1/2024",
+        "non\u2013effective 10/1/2024",
+        long_gap,
+    ):
+        assert _kind("2024-10-01", evidence(), text) == ("printed", "unclear")
+
+
+@pytest.mark.parametrize(
+    ("field", "kind"),
+    [
+        ("effective_date", "effective"),
+        ("effective_start", "effective"),
+        # The date of a page version or of a whole book, on every row.
+        ("effective_date_printed", "unclear"),
+        ("source_document_effective_date", "unclear"),
+        ("latest_register_effective_date", "unclear"),
+        ("regulation_effective_date", "unclear"),
+        ("rule_effective_date", "unclear"),
+        ("manual_effective_date", "unclear"),
+        ("compiled_through_date", "version"),
+        ("nmac_current_through", "version"),
+        # A "last revised" date, a printed effective date or a file date.
+        ("expression_date", "unclear"),
+    ],
+)
+def test_the_metadata_field_gives_the_kind(field, kind):
+    stated = {} if field == "expression_date" else {field: "2024-10-01"}
+    guidance = POLICY.replace("/policy/", "/guidance/")
+    for path in (POLICY, guidance, MANUAL, REGULATION, STATUTE, None):
+        ev = evidence(
+            stated_metadata=metadata_start_dates(stated),
+            expression_date=date(2024, 10, 1),
+            unit_citation_paths=(path,) if path else (),
+        )
+        # Only a row that is one instrument has the date of the rule itself.
+        instrument = path in (POLICY, guidance)
+        expected = "unclear" if kind == "effective" and not instrument else kind
+        assert _kind("2024-10-01", ev) == ("metadata", expected)
+        assert _kind("2024-10-01", ev, UNLABELLED) == ("printed", expected)
+
+
+def test_a_rulemaking_row_is_an_instrument_and_a_mixed_unit_is_not():
+    stated = metadata_start_dates({"effective_date": "2024-10-01"})
+    rulemaking = POLICY.replace("/policy/", "/rulemaking/")
+    for paths, kind in (
+        ((rulemaking,), "effective"),
+        ((POLICY, rulemaking), "effective"),
+        ((POLICY, REGULATION), "unclear"),
+    ):
+        ev = evidence(stated_metadata=stated, unit_citation_paths=paths)
+        assert _kind("2024-10-01", ev) == ("metadata", kind)
+
+
+@pytest.mark.parametrize("field", ["effective_date", "effective_start"])
+@pytest.mark.parametrize(
+    ("subtype", "kind"),
+    [
+        ("state_plan", "unclear"),
+        ("qc_technical_documentation", "unclear"),
+        ("state_plan_amendment", "effective"),
+        ("memorandum", "effective"),
+        (["state_plan"], "effective"),
+        (None, "effective"),
+    ],
+)
+def test_the_first_day_of_a_plan_year_or_a_data_year_is_unclear(field, subtype, kind):
+    row = {field: "2024-10-01", "document_subtype": subtype}
+    ev = evidence(
+        stated_metadata=metadata_start_dates(row), unit_citation_paths=(POLICY,)
+    )
+    assert _kind("2024-10-01", ev) == ("metadata", kind)
+    # The words of the plan itself still show the start of a rule.
+    text = "Effective October 1, 2024, the limit is $50."
+    assert _kind("2024-10-01", ev, text) == ("printed", "effective")
+
+
+def test_a_component_row_of_a_yearly_edition_makes_the_unit_one():
+    def record(subtype):
+        return SimpleNamespace(
+            metadata={"effective_date": "2024-10-01", "document_subtype": subtype},
+            source_url=None,
+            heading=None,
+            row=SimpleNamespace(
+                citation_path=POLICY,
+                source_as_of=SNAPSHOT.isoformat(),
+                expression_date=SNAPSHOT.isoformat(),
+            ),
+        )
+
+    for subtypes, kind in (
+        (("memorandum", "memorandum"), "effective"),
+        (("state_plan", "memorandum"), "unclear"),
+        (("memorandum", "state_plan"), "unclear"),
+    ):
+        unit, component = map(record, subtypes)
+        stated = sde._merged_metadata_start_dates(
+            unit, [component], source_as_of=SNAPSHOT
+        )
+        ev = evidence(stated_metadata=stated, unit_citation_paths=(POLICY,))
+        assert _kind("2024-10-01", ev) == ("metadata", kind)
+
+
+def test_a_label_in_the_text_decides_beside_a_version_field():
+    ev = evidence(
+        stated_metadata=metadata_start_dates({"effective_date_printed": "2024-10-01"})
+    )
+    text = "Effective October 1, 2024, the limit is $50."
+    assert _kind("2024-10-01", ev, text) == ("printed", "effective")
+
+
+def test_the_other_bases_have_one_kind():
+    headed = evidence(publisher_heading="Effective: October 1, 2024")
+    assert _kind("2024-10-01", headed) == ("heading", "effective")
+    assert _kind("2024-10-01", headed, UNLABELLED) == ("printed", "effective")
+    assert _kind("2026-07-01", revision_evidence()) == ("revision", "version")
+    assert _kind("2026-08-01", evidence()) == ("snapshot", "snapshot")
+
+
+def test_an_excerpt_shows_the_label_only_with_the_text_in_front():
+    whole, cut = "Amended, effective March 1, 2026.", "effective March 1, 2026."
+    assert _kind("2026-03-01", evidence(), excerpt=whole) == ("printed", "effective")
+    # Punctuation or a number in front does not show what was cut off.
+    for text in (cut, f", {cut}", f"({cut}", f"-{cut}", f"2/1/2026 {cut}"):
+        assert _kind("2026-03-01", evidence(), excerpt=text) == ("printed", "unclear")
+
+
+def test_a_page_stamp_in_a_proof_text_is_unclear_on_a_manual_row():
+    stamp = "The rule ends here. Effective Date: March 1, 2026"
+    for path, kind in ((MANUAL, "unclear"), (POLICY, "effective")):
+        ev = evidence(unit_citation_paths=(path,))
+        found = _kind("2026-03-01", ev, excerpt=stamp, cite=path)
+        assert found == ("printed", kind)
+
+
+def test_the_writer_never_leaves_out_the_kind():
+    (record,) = module_start_bases(module("2026-08-01"), SILENT, evidence=evidence())
+    for kind in (None, "effective"):
+        with pytest.raises(ValueError, match="has no kind of date"):
+            sde.start_basis_manifest_entries([dataclasses.replace(record, kind=kind)])
+
+
+def test_the_reader_still_reads_a_record_without_kinds():
+    second = dict(GOOD_ENTRY, rule="other", basis="printed")
+    assert sbm.shape_problems([GOOD_ENTRY, second]) == []
+    # One writer computes every entry: a kind on some of them is malformed.
+    (problem,) = sbm.shape_problems([GOOD_ENTRY, dict(second, kind="version")])
+    assert problem.startswith("start_basis[0] must have exactly the fields")
+
+
+def test_the_reader_ties_the_kind_to_the_basis():
+    for basis in sde.START_BASES:
+        for kind in ("effective", "version", "snapshot", "unclear", None, ["version"]):
+            problems = sbm.shape_problems([dict(GOOD_ENTRY, basis=basis, kind=kind)])
+            assert (problems == []) is (kind in sde.START_KINDS_OF_BASIS[basis])
+    # The date of a version is never read as a stated effective date.
+    assert "effective" not in sde.START_KINDS_OF_BASIS["revision"]
 
 
 def test_writer_is_off_by_default():
@@ -520,6 +824,10 @@ def test_verifier_refuses_a_malformed_start_basis(signed_promotion):
     verified, _root, _digest, issues = _verify(repo, promotion, expected)
     assert verified is None
     assert any("start_basis[0].basis" in str(issue) for issue in issues)
+    promotion[sbm.FIELD] = [dict(GOOD_ENTRY, kind="effective")]
+    verified, _root, _digest, issues = _verify(repo, promotion, expected)
+    assert verified is None
+    assert any("start_basis[0].kind" in str(issue) for issue in issues)
 
 
 def test_verifier_refuses_a_start_basis_on_a_model_manifest(signed_promotion):
@@ -1876,6 +2184,8 @@ def test_writer_computes_the_basis_of_each_start(tmp_path, monkeypatch):
             "field": "versions[0].effective_from",
             "effective_from": "2024-12-16",
             "basis": "metadata",
+            # The row's field is ``effective_date_printed``.
+            "kind": "unclear",
         }
     ]
     assert sbm.shape_problems(payload[sbm.FIELD]) == []

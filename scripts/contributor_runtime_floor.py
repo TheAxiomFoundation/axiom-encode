@@ -154,6 +154,8 @@ class Verdict:
     carried: Mapping[str, str]  # change commit -> lowest version that holds it
     pending: tuple[Change, ...]
     skipped: tuple[Release, ...]  # versions above the floor that cannot be installed
+    # The merge of the raise_to bump: CONTRIBUTOR_RUNTIME_FLOOR_COMMIT moves to it.
+    raise_to_merge: str | None = None
 
 
 def _git(repo: Path, *args: str) -> str:
@@ -428,10 +430,12 @@ def check(
         if usable
         else []
     )
-    raise_to = None
+    raise_to = raise_to_merge = None
     if covered:
         last = max(order[c.commit] for c in covered)
-        raise_to = next(r.version for r in usable if order[r.merge] >= last)
+        raise_to, raise_to_merge = next(
+            (r.version, r.merge) for r in usable if order[r.merge] >= last
+        )
     pending = tuple(c for c in changes if c not in covered)
     skipped = tuple(
         r
@@ -440,7 +444,15 @@ def check(
         and (raise_to is None or _numeric(r.version) < _numeric(raise_to))
     )
     return Verdict(
-        floor, head, head_version, raise_to, tuple(changes), carried, pending, skipped
+        floor,
+        head,
+        head_version,
+        raise_to,
+        tuple(changes),
+        carried,
+        pending,
+        skipped,
+        raise_to_merge,
     )
 
 
@@ -454,8 +466,10 @@ def report(verdict: Verdict) -> str:
         lines += [
             f"**Raise the floor to {verdict.raise_to}**: the lowest version that "
             "carries every change below and that the provisioner can install. "
-            f'Set `CONTRIBUTOR_RUNTIME_FLOOR = "{verdict.raise_to}"` in '
-            f"`{FLOOR_FILE}` in a pull request.",
+            f'Set `CONTRIBUTOR_RUNTIME_FLOOR = "{verdict.raise_to}"` and '
+            f'`CONTRIBUTOR_RUNTIME_FLOOR_COMMIT = "{verdict.raise_to_merge}"` '
+            f"(the bump's merge, which contributors install and preflight "
+            f"checks) in `{FLOOR_FILE}` in a pull request.",
             "",
         ]
     else:
