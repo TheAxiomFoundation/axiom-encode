@@ -108,6 +108,11 @@ from urllib.parse import urlsplit
 import yaml
 
 from axiom_encode.checks import IssueSubject, ValidationIssue, declare_check
+from axiom_encode.harness.number_forms import (
+    manual_prefixes,
+    prints_year_range,
+    without_manual_numbers,
+)
 from axiom_encode.harness.proof_validator import (
     proof_source_evidence_texts,
     rule_proof_atoms,
@@ -452,6 +457,9 @@ class StartDateEvidence:
     ``effective_phrases`` are the places where the unit text prints an
     effective date (:func:`effective_date_phrases`). The revision date of the
     row metadata is then no basis (:attr:`overridden_revision_dates`).
+
+    ``manual_prefixes`` are the prefixes of the manual numbers that the unit's
+    row names (:func:`manual_prefixes`): such a number prints no date.
     """
 
     source_as_of: date | None
@@ -465,6 +473,7 @@ class StartDateEvidence:
     unit_citation_paths: tuple[str, ...] = ()
     predecessor_rulespec: str | None = None
     effective_phrases: tuple[str, ...] = ()
+    manual_prefixes: tuple[str, ...] = ()
 
     @property
     def revision_dates(self) -> frozenset[date]:
@@ -605,7 +614,9 @@ class StartDateEvidence:
                 + "; ".join(self.problems or ("source_as_of is missing",))
                 + ")"
             )
-        if text_prints_any_date(source_text):
+        if text_prints_any_date(
+            without_manual_numbers(source_text, self.manual_prefixes)
+        ):
             barriers.append("the unit text prints a date")
         if any(
             heading is not None
@@ -1170,7 +1181,8 @@ def text_prints_any_date(text: str) -> bool:
     bare year and a numeric date with a two-digit year (``07-17-26``), which
     in metadata are identifiers. Such a unit text is not date-silent: it bars
     the snapshot. So does a day of a month without a year (``(October 1)``,
-    ``1 October``). The year of an Act's name or of a public law citation is a
+    ``1 October``), and a range of years (``2026-27``,
+    :func:`prints_year_range`). The year of an Act's name or of a public law citation is a
     year like any other, but a year behind a hyphen (``P.L.260-2013``) is not
     read; nor is a section number, or the year of an Act that only names a law,
     in a form of :func:`_without_name_and_section_years`.
@@ -1178,6 +1190,7 @@ def text_prints_any_date(text: str) -> bool:
 
     return (
         _legacy_text_prints_any_date(_without_name_and_section_years(text))
+        or prints_year_range(text)
         or metadata_text_prints_date(text)
         or bool(_DAY_WITHOUT_YEAR.search(text))
     )
@@ -2887,6 +2900,11 @@ def candidate_start_date_evidence(
         effective_phrases=(
             () if resolved is None else effective_date_phrases(resolved.body)
         ),
+        manual_prefixes=(
+            ()
+            if resolved is None
+            else manual_prefixes(resolved.selected_record.metadata)
+        ),
     )
 
 
@@ -2919,8 +2937,10 @@ def start_basis(
     if start in evidence.revision_dates:
         # Also when the page prints it: that is the page's revision label.
         return START_BASIS_REVISION if start in evidence.metadata_dates else None
-    if text_prints_date(source_text, start) or any(
-        excerpt_prints_date(text, start) for text in proof_texts
+    prefixes = evidence.manual_prefixes
+    if text_prints_date(without_manual_numbers(source_text, prefixes), start) or any(
+        excerpt_prints_date(without_manual_numbers(text, prefixes), start)
+        for text in proof_texts
     ):
         return START_BASIS_PRINTED
     if (
