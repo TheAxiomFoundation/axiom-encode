@@ -6,6 +6,7 @@ the outline read before.
 """
 
 import random
+import time
 
 import pytest
 
@@ -217,3 +218,10 @@ def test_the_subsections_are_the_marked_numbers():
             numbers = [path[0] for path in parts if len(path) == 1]
             assert numbers == [label for label in labels if label[0].isdigit()]
     assert read > 500
+
+
+def test_many_gaps_and_unmarked_numbers_are_fast():
+    lines = [f"*{n}\nFly." for n in range(1, 8000, 2)] + [*map(str, range(8000, 9999))]
+    start = time.perf_counter()
+    assert len(outline("\n".join(lines)).parts) == 4000
+    assert time.perf_counter() - start < 1

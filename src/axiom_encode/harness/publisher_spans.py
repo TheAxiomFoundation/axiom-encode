@@ -8,6 +8,7 @@ from bisect import bisect_right
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from itertools import takewhile
+from operator import itemgetter
 
 from axiom_encode.corpus_resolver import (
     PROOF_EVIDENCE_SEGMENT_SEPARATOR,
@@ -56,6 +57,10 @@ _ROMAN_DIGITS = (
     (4, "iv"),
     (1, "i"),
 )
+
+
+# For subsections, paragraphs and subparagraphs: each label with its place in the order.
+_LabelsInOrder = list[list[tuple[tuple[int, str], str]]]
 
 
 @dataclass(frozen=True)
@@ -248,7 +253,7 @@ def _level_of(
     tokens: Sequence[str],
     lists: Sequence[Mapping[str, None]],
     numeral: tuple[int, str] | None,
-    unmarked: Sequence[str],
+    unmarked: _LabelsInOrder,
     below_quoted_law: bool,
 ) -> int | str:
     """The level of a label, 0 for a subsection, or why the row has no outline.
@@ -287,8 +292,8 @@ def _level_of(
         ]
         if len(levels) == 1:
             (level,) = levels
-            below = [label for labels in lists[level + 1 :] for label in labels]
-            if held := _label_between(level, last[level], token, [*unmarked, *below]):
+            deeper = [label for labels in lists[level + 1 :] for label in labels]
+            if held := _held_label(level, last[level], token, unmarked, deeper):
                 return f"skips `{held}`, which a line of the row holds"
             if below_quoted_law:
                 return "skips a label and can belong to quoted law"
@@ -342,12 +347,20 @@ def _skips_labels(
     return then is not None and now is not None and then < now
 
 
-def _label_between(
-    level: int, previous: str, token: str, labels: Sequence[str]
+def _held_label(
+    level: int,
+    previous: str,
+    token: str,
+    unmarked: _LabelsInOrder,
+    deeper: Sequence[str],
 ) -> str | None:
+    """A label between two of its level that another line of the row holds."""
+
     then, now = _order(level, previous), _order(level, token)
-    places = ((label, _order(level, label)) for label in labels)
-    return next((label for label, at in places if at and then < at < now), None)
+    at = bisect_right(unmarked[level], then, key=itemgetter(0))
+    lines = [*unmarked[level][at : at + 1]]
+    lines += [(_order(level, label), label) for label in deeper]
+    return next((label for place, label in lines if place and then < place < now), None)
 
 
 def _order(level: int, token: str) -> tuple[int, str] | None:
@@ -372,19 +385,23 @@ def _order(level: int, token: str) -> tuple[int, str] | None:
 
 def _unmarked_lines(
     text: str, labels: Sequence[tuple[int, int]]
-) -> tuple[list[str], int]:
+) -> tuple[_LabelsInOrder, int]:
     """The labels that lines hold without a mark, and where the row quotes law."""
 
     marked = {start for start, _end in labels}
-    unmarked: dict[str, None] = {}
+    unmarked: set[str] = set()
     quoted_from = len(text)
     for line in re.finditer(r"\S[^\r\n]*", text):
         words = line.group().rstrip()
         if line.start() not in marked and (found := _LABEL_OF_A_LINE.match(words)):
-            unmarked[found[found.lastindex]] = None
+            unmarked.add(found[found.lastindex])
         if words.endswith((":", "\u2014")) and _AMENDS.search(words):
             quoted_from = min(quoted_from, line.start())
-    return [*unmarked], quoted_from
+    places = [
+        sorted((place, label) for label in unmarked if (place := _order(level, label)))
+        for level in range(3)
+    ]
+    return places, quoted_from
 
 
 def _suffix_follows(previous: str, token: str, first: str) -> bool:
