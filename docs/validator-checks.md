@@ -919,15 +919,19 @@ four ways:
   the quarter, they are `min` of the quarter and Y, also inside `max(0, ...)`,
   and one comparison of the quarter with Y. The quarter is a product with 0.25
   or a division by 4. A constant or another rule of the module may stand for any
-  part. Any other number or operation refuses the formula, also in an arm that
-  no case reaches. The unknown amount has "income" or "contributions" in its
-  name, and only an income may be the sum of two, one of them the spouse's or
-  partner's. A rule that takes the reduction off a rate isn't read, and neither
-  is a sentence with a limit for each kind of benefit. A later rule isn't
-  compared with the sentence, so one that adds the reduction to a rate passes,
-  as it does for other clauses. The check doesn't know whether the input is the
-  right income, it sees a dated parameter only at the dates of the test cases,
-  and it doesn't read another subsection that changes the quarter.
+  part. A constant counts with every digit of the formula that applies to the
+  case, so 0.34999999999999999 isn't 0.35. Where that text isn't at hand, the
+  formula is refused: an import, two versions that could both apply, or a
+  number without quotes that YAML reads as a float. Any other number or
+  operation refuses the formula, also in an arm that no case reaches. The
+  unknown amount has "income" or "contributions" in its name, and only an
+  income may be the sum of two, one of them the spouse's or partner's. A rule
+  that takes the reduction off a rate isn't read, and neither is a sentence
+  with a limit for each kind of benefit. A later rule isn't compared with the
+  sentence, so one that adds the reduction to a rate passes, as it does for
+  other clauses. The check doesn't know whether the input is the right income,
+  it sees a dated parameter only at the dates of the test cases, and it
+  doesn't read another subsection that changes the quarter.
 - A clause that divides by a number the check can't place or read whole has no
   second reading either. The number must directly follow the first "by" after
   "dividing" (not so in "dividing the levy by the weeks and reducing the result

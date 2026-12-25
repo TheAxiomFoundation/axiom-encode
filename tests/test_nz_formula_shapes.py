@@ -372,15 +372,92 @@ def test_an_addition_inside_the_clause_closes_the_shape():
     assert not shape_of(TWO)
 
 
+def parameter(name, value):
+    """A parameter with exactly this formula, or with one from each given day."""
+    dated = value if isinstance(value, list) else [("2020-01-01", value)]
+    versions = [dict(effective_from=day, formula=text) for day, text in dated]
+    return dict(
+        name=name,
+        kind="parameter",
+        dtype="Count",
+        source="Kites Act, section 8",
+        versions=versions,
+    )
+
+
+@pytest.mark.parametrize(
+    "text, right",
+    [
+        ("0.35", True),
+        ("0.350", True),
+        # An expression has no value of its own here.
+        ("35 / 100", False),
+        ("same_rate", True),
+        ("0.34999999999999999", False),
+        ("0.35000000000000001", False),
+        ("inexact_rate", False),
+    ],
+)
+def test_a_named_rate_keeps_every_digit(monkeypatch, text, right):
+    # As floats, all the wrong ones are 0.35 too.
+    helpers = {
+        "same_rate": "0.35",
+        "inexact_rate": "0.34999999999999999",
+        "rate": text,
+    }
+    cases = [({"income": income}, one(income)) for income in (100, 260)]
+    formula = "max(0, income - 160) * rate"
+    monkeypatch.setattr(labels, "helper_rule", parameter)
+    assert refused(ONE, formula, cases, None, helpers) is not right
+
+
+@pytest.mark.parametrize(
+    "cap, right", [("260.72", True), ("260.72000000000001", False)]
+)
+def test_a_named_cap_keeps_every_digit(monkeypatch, cap, right):
+    monkeypatch.setattr(labels, "helper_rule", parameter)
+    cases = [({"contributions": 400}, 100), ({"contributions": 2000}, 260.72)]
+    body = "2\n" + QUARTER
+    formula = "min(contributions / 4, cap)"
+    assert refused(body, formula, cases, marks_of(body), {"cap": cap}) is not right
+
+
+@pytest.mark.parametrize(
+    "versions, right",
+    [
+        ([("2020-01-01", "35"), ("2025-01-01", "160")], True),
+        ([("2020-01-01", "160"), ("2025-01-01", "35")], False),
+        ([("2020-01-01", "35"), ("2025-01-01", "160.00000000000000001")], False),
+        # Two versions start on one day, and either could apply.
+        ([("2020-01-01", "160"), ("2020-01-01", "160.00000000000000001")], False),
+        # YAML reads a number without quotes as a float.
+        ([("2020-01-01", 160.0)], False),
+        ([("2020-01-01", 160)], True),
+    ],
+)
+def test_a_named_limit_has_the_text_that_applies(monkeypatch, versions, right):
+    monkeypatch.setattr(labels, "helper_rule", parameter)
+    cases = [({"income": income}, one(income)) for income in (100, 260)]
+    formula = "max(0, income - limit) * 0.35"
+    assert refused(ONE, formula, cases, None, {"limit": versions}) is not right
+
+
+def test_a_constant_without_a_text_is_no_input():
+    """An imported number is a constant whose text isn't at hand."""
+    formula = "max(0, income - 160) * 0.35"
+    assert formula_states_shape(shape_of(ONE), formula, set(), {}.get)
+    assert not formula_states_shape(shape_of(ONE), formula, {"income"}, {}.get)
+
+
 def test_a_formula_that_cannot_be_read_is_refused_quickly():
     shape = shape_of(ONE)
 
-    def proved(formula, constants=None, rules=None):
-        return formula_states_shape(shape, formula, constants or {}, (rules or {}).get)
+    def proved(formula, rules=None):
+        return formula_states_shape(shape, formula, (), (rules or {}).get)
 
     assert proved("max(0, income - 160) * 0.35")
     assert not proved("max(0, income - 1e999) * 0.35")
-    assert not proved("max(0, income - limit) * 0.35", {"limit": "1/0"})
+    assert not proved("max(0, income - limit) * 0.35", rules={"limit": "1/0"})
     assert not proved("max(0, a0 - 160) * 0.35", rules={"a0": "a0"})
     # Each rule reads the next one twice, so this would read 2 ** 40 texts.
     rules = {f"a{n}": f"max(a{n + 1}, a{n + 1})" for n in range(40)}
@@ -508,7 +585,7 @@ def test_only_a_marked_label_opens_the_next_subsection():
 
 
 def test_an_amount_of_any_length_leaves_the_printed_reading():
-    # Python converts no text of over 4,300 digits to a number.
+    # `int` refuses a text of over 4,300 digits, and `Fraction` uses it. `Decimal` doesn't.
     assert not shape_of("2\n" + QUARTER.replace("$260.72", "$" + "0" * 4301 + "260.72"))
     assert not shape_of(ONE.replace("$160", "$" + "0" * 4301 + "160"))
 
@@ -592,8 +669,8 @@ def test_the_conditional_quarters(formula):
     assert refused_quarter(formula, body=body, farm_contributions=80) is expected
 
 
-def stated(row, formula, **constants):
-    return formula_states_shape(shape_of(row), formula, constants, {}.get)
+def stated(row, formula):
+    return formula_states_shape(shape_of(row), formula, (), {}.get)
 
 
 @pytest.mark.parametrize(
@@ -604,6 +681,7 @@ def stated(row, formula, **constants):
         ("if income <= 35: 0 else: (income - 160) * 0.35", False),
         ("if income <= 160: 1 else: (income - 160) * 0.35", False),
         ("if farm_income <= 160: 0 else: (income - 160) * 0.35", False),
+        ("match income > 160: false => (income - 160) * 0.35 true => 0", False),
         ("1 + (if income > 160: (income - 160) * 0.35 else: 0)", False),
         ("(if income > 160: (income - 160) * 0.35 else: 0) + 1", False),
         ("if income > 160: (income - 160) * 0.35 elif 1 > 0: 0 else: 0", False),

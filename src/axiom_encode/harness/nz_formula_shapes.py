@@ -10,7 +10,7 @@ stays refused.
 
 import ast
 import re
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from decimal import Decimal
 from fractions import Fraction
@@ -107,7 +107,7 @@ _OPERATIONS = {ast.Sub: "-", ast.Mult: "*", ast.Div: "/"}
 class _Reader:
     """Reads a whole formula, with each arm that a case may never reach."""
 
-    constants: Mapping[str, object]
+    constants: Collection[str]
     rule_text: Callable[[str], str | None]
     texts_read: int = 0
 
@@ -132,23 +132,19 @@ class _Reader:
         return self.tree(expression)
 
     def tree(self, node: ast.expr) -> _Tree:
-        from .source_completeness import (
-            _formula_expression_source,
-            _rulespec_runtime_decimal,
-        )
+        from .source_completeness import _formula_expression_source
 
         match node:
             case ast.Constant(value=value) if type(value) in (int, float):
                 written = _formula_expression_source(node)
                 return Fraction(Decimal(written.replace("_", "")))
-            case ast.Name(id=name) if name in self.constants:
-                number = _rulespec_runtime_decimal(self.constants[name])
-                if number is None:
-                    raise _Unread
-                return Fraction(number)
             case ast.Name(id=name):
                 text = self.rule_text(name)
-                return ("amount", (name,)) if text is None else self.text(text)
+                if text is not None:
+                    return self.text(text)
+                # The value of a constant is a float, which has lost digits.
+                if name not in self.constants:
+                    return "amount", (name,)
             case ast.BinOp(left=left, op=ast.Add(), right=right):
                 # Only two amounts are ever added.
                 match self.tree(left), self.tree(right):
@@ -277,13 +273,14 @@ def _amount_of_quarter(tree: _Tree, shape: FormulaShape) -> _Tree | None:
 def formula_states_shape(
     shape: FormulaShape,
     text: str,
-    constants: Mapping[str, object],
+    constants: Collection[str],
     rule_text: Callable[[str], str | None],
 ) -> bool:
     """Whether the rule's whole formula is written in one of the sentence's forms.
 
     ``text`` is the rule's formula and ``rule_text`` the formula of another rule that
-    it reads.
+    it reads, also of a constant, whose digits only that text holds. A name in
+    ``constants`` without a text, such as an import, closes the reading.
     """
 
     try:

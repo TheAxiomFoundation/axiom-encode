@@ -220,6 +220,16 @@ def test_encoder_output_passes():
     assert not analysis.issues
 
 
+def test_encoder_output_with_an_inexact_rate_stays_refused():
+    # As a float, this rate is 0.35 too.
+    candidate = MODULE.replace('"0.35"', '"0.34999999999999999"')
+    assert candidate != MODULE
+    analysis = encoder_analysis(candidate, yaml.safe_load(CASES))
+    assert sc.CHECK_TESTS_FORMULA_BRANCH_UNWITNESSED.id in {
+        issue.check for issue in analysis.issues
+    }
+
+
 def test_encoder_clause_requires_a_floor():
     module = yaml.safe_load(MODULE)["module"]
     path = module["source_verification"]["corpus_citation_path"]

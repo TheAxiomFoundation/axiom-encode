@@ -287,10 +287,10 @@ class SourceStructureBranch:
     rules_without_stray_numbers: frozenset[str] = dataclass_field(
         default=frozenset(), compare=False, repr=False
     )
-    # The names of all rules of the module, and the rules that no other rule with a
-    # stray number reads.
-    module_rules: frozenset[str] = dataclass_field(
-        default=frozenset(), compare=False, repr=False
+    # All rules of the module by name, and the names of those that no other rule with
+    # a stray number reads.
+    module_rules: Mapping[str, dict[str, Any]] = dataclass_field(
+        default_factory=dict, compare=False, repr=False
     )
     rules_without_stray_readers: frozenset[str] = dataclass_field(
         default=frozenset(), compare=False, repr=False
@@ -10880,7 +10880,7 @@ def _analyze_rulespec_payload(
                 branch,
                 publisher_spans=publisher_spans,
                 rules_without_stray_numbers=rules_without_stray_numbers,
-                module_rules=frozenset(named_rules),
+                module_rules=named_rules,
                 rules_without_stray_readers=rules_without_stray_readers,
             )
             for branch in formula_branches
@@ -37490,12 +37490,18 @@ def _nz_shape_reading(branch: SourceStructureBranch) -> SourceStructureBranch:
 
 
 def _nz_shape_rule_text(
-    rules: Mapping[str, dict[str, Any]], name: str, case: dict[str, Any]
+    rules: Mapping[str, dict[str, Any]],
+    name: str,
+    case: dict[str, Any],
+    *,
+    constant: bool = False,
 ) -> str | None:
     """A rule's formula, or ``None`` when the name is no rule of the module.
 
     It is empty, which no proof reads, when the rule rounds or when its versions
-    have different formulas, because a case reaches only one of them.
+    have different formulas, because a case reaches only one of them. A constant
+    has the text of the version that applies to the case. A formula that the YAML
+    holds as a float is empty too: digits of what was written can be lost.
     """
 
     if name not in rules:
@@ -37510,7 +37516,11 @@ def _nz_shape_rule_text(
         isinstance(part, dict) and part.get("rounding") is not None
         for part in (rules[name], *(versions if isinstance(versions, list) else ()))
     )
-    if rounded or len(texts) != 1:
+    inexact = any(
+        isinstance(version, dict) and isinstance(version.get("formula"), float)
+        for version in (versions if isinstance(versions, list) else ())
+    )
+    if rounded or inexact or (len(texts) != 1 and not constant):
         return ""
     return _rule_formula_text_for_case(rules[name], case) or ""
 
@@ -37899,6 +37909,12 @@ def _formula_execution_is_source_branch_witness(
             and printed_kinds != replacement_kinds
         ):
             return False
+
+        def nz_shape_rule_text(name: str) -> str | None:
+            constant = name in binding_execution.constant_environment
+            rules = branch.module_rules if constant else principal_rules
+            return _nz_shape_rule_text(rules, name, case, constant=constant)
+
         return _statutory_credit_execution_binds_operands(
             binding_execution,
             branch,
@@ -37933,7 +37949,7 @@ def _formula_execution_is_source_branch_witness(
                 environment=binding_execution.constant_environment,
                 path=corpus_citation_path or "",
                 source_text=source_text,
-                rule_text=lambda name: _nz_shape_rule_text(principal_rules, name, case),
+                rule_text=nz_shape_rule_text,
             )
         )
 
