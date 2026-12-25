@@ -40,9 +40,14 @@ _BLANKS = r"[ \t\u00a0\u2007\u2009\u202f]{0,8}"
 # capital letter opens a heading or a table row.
 _GAP = rf"{_BLANKS}(?:\r?\n{_BLANKS}(?-i:(?=[a-zäöü%(])))?"
 # Bounded, so that a page of numbers without spaces stays linear to read.
-_NUMBER = r"\d++(?:,\d{3}(?!\d)|\.\d++|[ \u00a0\u2009\u202f]\d{3}(?!\d)){0,6}+"
+_NUMBER = r"\d++(?:,\d{3}(?!\d)|\.\d++){0,6}+"
+# Only the euro reader combines these groups. Otherwise "1 000 dollars"
+# would introduce a demand for 1.
+_GROUPED_EUROS = (
+    rf"\d{{1,3}}(?:[ \u00a0\u202f]\d{{3}}){{1,6}}+{_GAP}(?:€|euros?\b|EUR\b)(?!\s*\d)"
+)
 _DECIMAL_COMMA = r"\d++(?:\.\d{3}){0,6}+,\d++"
-_WHOLE_NUMBER = r"\d++(?:,\d{3}(?!\d)){0,6}+(?!\.\d)"
+_WHOLE_NUMBER = r"\d++(?:,\d{3}(?!\d)){0,6}+"
 _NUMBER_WORD = r"(?:one|two|four|five|six|nine|ten)"
 _SMALL_LETTER = r"(?-i:(?![A-Z]))"
 _TIME = (
@@ -92,7 +97,7 @@ _REPEATED += "|" + "|".join(
 #: A number and its unit of time, money or rate.
 _MEASURED_AMOUNT = (
     rf"(?:(?:{_NUMBER}|{_NUMBER_WORD}|{_REPEATED}){_GAP}(?:{_ENGLISH_UNIT}|{_OTHER_UNIT})"
-    rf"|{_DECIMAL_COMMA}{_GAP}(?:{_OTHER_UNIT}))"
+    rf"|{_DECIMAL_COMMA}{_GAP}(?:{_OTHER_UNIT})|{_GROUPED_EUROS})"
 )
 _COUNTED_PEOPLE = rf"(?:{_WHOLE_NUMBER}|{_NUMBER_WORD}){_GAP}{_PEOPLE}"
 _AMOUNT = rf"(?:{_MEASURED_AMOUNT}|{_COUNTED_PEOPLE})"
