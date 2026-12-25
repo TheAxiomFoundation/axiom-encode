@@ -208,6 +208,1293 @@ cases:
     readers: 2
     agree: 2
     read_on: '2026-12-24'
+- id: stored-sample-us-ar-manual-dhs-snap-policy-manual-page-38
+  citation: us-ar/manual/dhs/snap-policy-manual/page-38
+  label: known_good
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: b43a238d140df704e56697e1e578f5e91b3cb4eea8ce8011f84a9a23586d1466
+    tests_sha256: f972a1e507284f69e8095d95a2a4f7adabdeada6a923194e42262350f9634ad6
+    source_sha256: 93c7d83787662cebc7544e516423a17208bbec27d43068c106879aa8ecc10089
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-ar-manual-dhs-snap-policy-manual-page-413
+  citation: us-ar/manual/dhs/snap-policy-manual/page-413
+  label: known_bad
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: 0cdab77f3e26d4e7b593c5472ab27e5e046984802b882fe053bf5ebc6868901f
+    tests_sha256: 597fd863842c06d03e39133593b2ad1edc0c129421ae0a1e313e30df19a548c9
+    source_sha256: 0e01a5ceb5cf3fa21ff15e473cb097ade872ada7ad8ea72886696c5c4c958dff
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-az-manual-des-faa4-income-eligibility-requirements-block-5
+  citation: us-az/manual/des/faa4/income-eligibility-requirements/block-5
+  label: known_good
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: c3a19337dcdd06cafca21f660f36cb27862d40b296b23b55a26e3abc719ac79e
+    tests_sha256: 6612368743f035b943a34dd6115d94d06299d14e589a89ca2485005b6e5e5ab9
+    source_sha256: b72154c7506557518186db0f5d59ff0ebea564698cdbdd887984fde53e83bbfb
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-az-manual-des-faa4-income-eligibility-requirements-block-6
+  citation: us-az/manual/des/faa4/income-eligibility-requirements/block-6
+  label: known_good
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: 124a75b080fa1a074c86b48aab9a999c906cf6c2520a830b50e645bab5e153ce
+    tests_sha256: 7817adc6d4603d576dbc296489e810e724ea115a6a3eaaeaebbfb95e88879247
+    source_sha256: 2fd81b8152fc68872fa08ca76f55884ba47d52d256efa8e2793f149964b57e25
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-az-manual-des-faa5-na-utility-expenses-and-allowances-block-12
+  citation: us-az/manual/des/faa5/na-utility-expenses-and-allowances/block-12
+  label: known_good
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: 31745a25ab9c996e6716aa18024b324175d9769b10be5ddbd9f1806bcea6e058
+    tests_sha256: 2dfd3f44527b25f07df77a5018da1d6426d9eccbd6730e5a943f297d34c231c5
+    source_sha256: 46b086f76ada097ff3684475b3ed09e32de9739b1e6cf81e00334c6eba6ef8f1
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-az-manual-des-faa5-shelter-expenses-and-deduction-block-6
+  citation: us-az/manual/des/faa5/shelter-expenses-and-deduction/block-6
+  label: known_bad
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: 21a19b7f53d3e1e278305e7fa0e33ad78196457ad4c6e5e2911db493ce4c3b4a
+    tests_sha256: 8f9d839265c2ef97f625f17ebaa6c2b56392f5c9783ca7f42df8cc0d4341f860
+    source_sha256: 344e7318d19c5fcb5392ce7d7463ba26dc3b2d27b8fdc8240ea71c29a0faf78d
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-ct-manual-dss-snap-authorizedrepresentativesa-repan-block-3
+  citation: us-ct/manual/dss/snap/authorizedrepresentativesa-repan/block-3
+  label: known_good
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: 5445cd42f268597a75101b1b88545139ab4b4dbd75d53d4828e7ef7d6346c433
+    tests_sha256: 9e066b21a5abd8b682b0825c7a33a65b91778aa65494c88bc0282550f28355ed
+    source_sha256: fa56d48d93e2e45653abbd40ec988568de5d817e400b21c0062d34aeede0c83b
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-ct-manual-dss-snap-benefitissuanceschedule-block-1
+  citation: us-ct/manual/dss/snap/benefitissuanceschedule/block-1
+  label: known_good
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: f50bf32328ba1d841ca128e4f0c6b1547ceedc670c3085e6cba92b618c8bb815
+    tests_sha256: 73739a2b18382412f161d1697a1df4cfcebef6114c16d036d2a8a2a2e6efc386
+    source_sha256: dad57ca426f0cca54d4f53a6e3446e213071d1443caf8d675b50def85d5346e4
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-ct-manual-dss-snap-determiningincomeexpensesanddedu-block-1
+  citation: us-ct/manual/dss/snap/determiningincomeexpensesanddedu/block-1
+  label: known_good
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: 0181e0710439de62406c34c4ccebe28ab4dbb80ed8ddb4c7fc84212def5d4443
+    tests_sha256: 37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570
+    source_sha256: 7c107b549d8848d72385c27a0438bc81ca684f6955c31af216237a47f53e6d49
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-ct-manual-dss-snap-determiningtheappropriateaction-block-9
+  citation: us-ct/manual/dss/snap/determiningtheappropriateaction/block-9
+  label: known_good
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: 2989961cae0ee6b2b9df09cce0dc96bbb8a8085073fc8743e3f7ba75dfc5690c
+    tests_sha256: 1360b5ddd054c8dd9301e207587fa54b56ac9677466f74353858ca5bafa3ae45
+    source_sha256: ff7bb131933d0ab047508f33db3b02bf412582994596246c9abf3e8281b729ed
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-ct-manual-dss-snap-eligiblestudentcriteria-block-7
+  citation: us-ct/manual/dss/snap/eligiblestudentcriteria/block-7
+  label: known_good
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: 04e3df39ab79a1979a9d5c58b592fd4fef32e5bc751ddbee69c260cfb215fba3
+    tests_sha256: 01254b188e3f2f1701b84a8d157d1f752484317b2bf79d414618e90d380029d8
+    source_sha256: 90753e0658f44b2e0a5c4be7f88d7ec1effd947fbb67be5c53ae11ce53bf1439
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-ct-manual-dss-snap-fairhearingtimeframes-block-3
+  citation: us-ct/manual/dss/snap/fairhearingtimeframes/block-3
+  label: known_good
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: 145f3674bbe7a26548b130a0ec015e50d4098cc2806b3e8af99fe5a24521f444
+    tests_sha256: 5c88fea1cf747a2a416e6c77809b7f808de10d095c3548736bb00ec2fa224b50
+    source_sha256: 063eb06f95dcde2891fd9d238f007254b33b60c306951774a933f060b7458017
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-ct-manual-dss-snap-mandatoryreportingrequirements-block-3
+  citation: us-ct/manual/dss/snap/mandatoryreportingrequirements/block-3
+  label: known_good
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: f093e7b29ce6bee39631cbd3cdbfb4549dc170a4f9b4258d5339e5992b479bf3
+    tests_sha256: 6ecffb2b411aa79173356b5ed53d7c6f93baaf17993f1a2e4af9aaa188600af0
+    source_sha256: f8775fd20f1762caa247247db555ac10793e928cc5257f1fcd78f2bb8e40c9eb
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-ct-manual-dss-snap-sponsorednon-citizen-block-9
+  citation: us-ct/manual/dss/snap/sponsorednon-citizen/block-9
+  label: known_good
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: 2b5d57e9fc9a5509b6ff9d8586fafceb3675d5455160b75b9ffc6abdd61e1d75
+    tests_sha256: fa4ff1d8ce761fa73dd7cd2b7b990389118c33f59e7355032a0ae666d5454b60
+    source_sha256: 2b34c48e3092e43fe48c7525455e41fef97fe309b223e4915e1f14e6e19a1ef8
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-ga-manual-dfcs-snap-3105-block-16
+  citation: us-ga/manual/dfcs/snap/3105/block-16
+  label: known_good
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: 7968dcf31e5183276455925d2a927a07dcc57fa6b64ea3665770e35af4cd416d
+    tests_sha256: 225a2cec3397de0af096e69323a262b59fd1268ac9f0a36721841ded2923f26f
+    source_sha256: 73b26226eaefaa69f68fbb83a49c2c5c5d7437dee33c766e4b857b513d010024
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-ga-manual-dfcs-snap-3360-block-4
+  citation: us-ga/manual/dfcs/snap/3360/block-4
+  label: known_good
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: ea843b6bba9079faf351ec73a361ad7df33a0177f883b3e79b3298e0f5492d4b
+    tests_sha256: cab8a2ded3b7c63c9f70689ee085e022434a508670a9d80c1b00cc7432050312
+    source_sha256: 6fb34439170df8d1972ae12ffd0a0c208348689cbcd7119335b82a78d2b6ed60
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-ga-manual-dfcs-snap-3380-block-2
+  citation: us-ga/manual/dfcs/snap/3380/block-2
+  label: known_good
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: e4fdc42758a40bfe3bc4141b45f7e02188077f8d6e18d5087bc8d0eb45d2fd98
+    tests_sha256: f0ec45b2863989d53d2b8a3ffda29a8ac54ecbf3b638143457eafaaab2db50ea
+    source_sha256: 99f704c411aa3ae1d6c7bdb568fa7de0660c78b894b59c8c328649c828134c74
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-ga-manual-dfcs-snap-3380-block-3
+  citation: us-ga/manual/dfcs/snap/3380/block-3
+  label: known_good
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: 4b67a03aadc0f85fa4540922fe91d761d11e1b7d91a82dbfc9a8578d8aed1d73
+    tests_sha256: 701220e7453ee715fe7a4d9c2552d8860185866fc8880d5931287f0e6b6440cf
+    source_sha256: e93bbe87cf310801efcd2d59e13f8d3424ca38b37e201c36f91fea527ae11e80
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-ga-manual-dfcs-snap-3420-block-12
+  citation: us-ga/manual/dfcs/snap/3420/block-12
+  label: known_good
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: 1c0df6531369d16eca187e807af22764489df607de09df4873212432f3031fa5
+    tests_sha256: f0a764f1f101dbf637e2996f4c8b882983227e9cde3a0446a1bf93544830e17c
+    source_sha256: 331419b2dcd57db02b832d837d67fe8ff006470f0466ad8819e1fa058dc75f27
+  labels:
+    from: readers
+    readers: 3
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-ga-manual-dfcs-snap-3715-block-17
+  citation: us-ga/manual/dfcs/snap/3715/block-17
+  label: known_good
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: 4a39db34071d1eabfee4feb1142374dd10c7a7f3f7b5b93ed13cad24b0be7d61
+    tests_sha256: c9a9c877f44296f7b2530588f7b8f3b310a80d6461bb964e387035f91fddd124
+    source_sha256: c5d99361d77593c4d1c224d30aca454be48cd5b28df1d5cc1925b6b1f3eb24c8
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-ga-manual-dfcs-snap-3720-block-5
+  citation: us-ga/manual/dfcs/snap/3720/block-5
+  label: known_bad
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: 364e194b335f8c8cf267f6a8c87d84a634a0b397d366b9507a794c399ac27970
+    tests_sha256: 1bba9e80dbabd2fa46e82aa168c070dd712f3235e30ef9893b4c3d9ce2d1786a
+    source_sha256: edcca2bc0c174cff32d23f11b35655ab59d6f0f2496f0ea337bcf2f7045e640b
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-ga-manual-dfcs-snap-3725-block-9
+  citation: us-ga/manual/dfcs/snap/3725/block-9
+  label: known_good
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: 7ec1ca31a9c451e6d9c98bf48338409a5dac9866b3e5c43a0a3be65431c9f710
+    tests_sha256: b47a8f149480a64b460ca9fa003bde1c6b03263a34e1cfec3cde053eb21f49e9
+    source_sha256: 827f80279a64a5273d1d8300a8425a0f85ef635e53db60f7276aaa41011e26a5
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-ga-manual-dfcs-snap-appendix-d-block-15
+  citation: us-ga/manual/dfcs/snap/appendix-d/block-15
+  label: known_good
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: 5ca5f9c88b1500d65618855fa039342e0724355e8a01492d972dea7d1b584ca7
+    tests_sha256: 2cee4a9794250c2a132ac8da82d1afcd10f13a98e49b512e8a6973d7fad0b3d1
+    source_sha256: 544efe20dc1d752618b577bb6fcf0cc98c7ee70997de46d4b9c90de068032dd4
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-ga-manual-dfcs-tanf-1605-block-9
+  citation: us-ga/manual/dfcs/tanf/1605/block-9
+  label: known_good
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: 4041086c70f75836fea8139cd715defa4a9cf3edd23852a2fcb45092e9539667
+    tests_sha256: 37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570
+    source_sha256: edb4f353cd18cdaf231ffe5d5448ec1cf1548eada8dd2ab4c2dc08514449d38e
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-il-manual-dhs-csmm-118366-block-2
+  citation: us-il/manual/dhs/csmm/118366/block-2
+  label: known_good
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: ff4ffb9c4cbc23220f78b5bf580d9e1b8cecd55ed8546e922d6628f7c1c70ce9
+    tests_sha256: 51b644ce7209043662baa90374e6f78ad1183f64009058deba480f2844f6d7ce
+    source_sha256: 96625daff2639b2e2c8224ad38cbcc9efc3abc9a581bc4253d94b457b1c3d6cd
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-il-manual-dhs-csmm-12305-block-3
+  citation: us-il/manual/dhs/csmm/12305/block-3
+  label: known_good
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: 2b04332f6f43d336b74aa94ad18a58933e77116a8564cef0c8c789edc4e08431
+    tests_sha256: e486f8b3496580004f6935a8c822e6d29120a035439b37a5360f61c23479eceb
+    source_sha256: a41779b25a89a7fd8432abfb991e02ee42024d291789477af1f09f0a6267d293
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-il-manual-dhs-csmm-12317-block-4
+  citation: us-il/manual/dhs/csmm/12317/block-4
+  label: known_good
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: 462fd3890b59f1c67d45d592ce25eb8aaee4d75429e73b80c71b67cfe9c81384
+    tests_sha256: 52abe02b6549745d7b071589b25ee28ca71603d6eda39097350d35902b6ef1c4
+    source_sha256: 6fe1e5730432494f3103c19e8ec1240ab8ea83fc594c7e0a564b935cb87a56ec
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-il-manual-dhs-csmm-13293-block-1
+  citation: us-il/manual/dhs/csmm/13293/block-1
+  label: known_good
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: 872d34acde0bcd1be314cd02f8cfa547e46d4f2cee2ad0ac5fdf76394a57c5ff
+    tests_sha256: a646360a2f1a6b01e131b79ebf46e4ce5840f1e42661d353a7eb5c81260c4dfd
+    source_sha256: b3fad0bb235d7bd539602c178559c36a0ddcd883fd0b6da6b22405be075ec417
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-il-manual-dhs-csmm-14016-block-3
+  citation: us-il/manual/dhs/csmm/14016/block-3
+  label: known_good
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: 0fe368571365b7f2da6d2b391cac4137451a5dc2fe4c09955ba695b5adb939d4
+    tests_sha256: ada913e50e619f40a0e59de440125498a67157c50287bf122fc55d396527e1fb
+    source_sha256: e1ad922f90caed2fdcc044614beb74fb6183cdf8ffd66adff2c7da7b4515c6c2
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-il-manual-dhs-csmm-16167-block-7
+  citation: us-il/manual/dhs/csmm/16167/block-7
+  label: known_good
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: 7b30f92d38a87661afdff70f4ee823bc5d3dc35135fa726245cfec30b805ebbc
+    tests_sha256: e15f8b45dbf7d8dadf1c718772b98414ffa26d799e75bda4bdb92da4b79cec2a
+    source_sha256: 9d273a3f57ba397a2ef917ed9a6437d25238ee85de5f55c036fbffa4e42021a0
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-il-manual-dhs-csmm-16447-block-1
+  citation: us-il/manual/dhs/csmm/16447/block-1
+  label: known_good
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: 7403d4273fa4fa2a1d42fd4e80df5c9bc6dd0f65d10ca2df456da8319bc4f64b
+    tests_sha256: 362c41340f6eaf80445f881e2edfac70503fef444b17dd56dbd70aa2f1cd447c
+    source_sha256: ce0504c1a265a84afba27047d92ae22acaebaffbb6d18a31721abfc72a0dafd6
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-il-manual-dhs-csmm-165017-block-2
+  citation: us-il/manual/dhs/csmm/165017/block-2
+  label: known_good
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: 8c94751706e5348f4931dc4285324eb8dfed8ac53c4415cf69c19148997814af
+    tests_sha256: 5a311073379c4c5afe702edee35341c3fdb724daeda97acd76c621309e893415
+    source_sha256: e9bb6c19b579a70c1282ea3a362692a3b56568ca56c552d97d9f1047811e4c03
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-il-manual-dhs-csmm-16830-block-3
+  citation: us-il/manual/dhs/csmm/16830/block-3
+  label: known_good
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: 51629cad13e1286ee8650244d3030bd57b56ae22cdb6457ba82f0aa069653580
+    tests_sha256: 068ecc0da6221fac928b907828a6aaa07b7a1ee4c4b709fce2931ae3bd0e7795
+    source_sha256: 000e5d2e21cacffd1e633e56b24765f65d8b2f10684cdb9ee5361b1661e73712
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-il-manual-dhs-csmm-17164-block-3
+  citation: us-il/manual/dhs/csmm/17164/block-3
+  label: known_good
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: cde3e7aa474855a3e8c1ceb2f2987ae8970df27b41c2beb6c947fa98b354afc1
+    tests_sha256: 20e2fb0300307090221750242e9c7ac13f02da5d8b7387a354b5d464230659ba
+    source_sha256: b7ae089e3af3604c74ca8080f13aa525c2138944a68b37e8ed68198b9369d0f2
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-il-manual-dhs-csmm-17446-block-9
+  citation: us-il/manual/dhs/csmm/17446/block-9
+  label: known_good
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: 21775a8a8334465f1bb6dc081693dd9ff4c24c4ea0a7fb997a1508eda348cb2a
+    tests_sha256: 9b52fe8e43d687f5a782fda524f706d44902f9758dc3484256c0bea0dfa1de68
+    source_sha256: 74dba4487ccce1b106ff92f72b3fbd111907a08385ea746cc4c605d18ec77496
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-il-manual-dhs-csmm-18417-block-2
+  citation: us-il/manual/dhs/csmm/18417/block-2
+  label: known_bad
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: 38f529857a1ae4df6ee5d48eb064b25640109ec9d4c111e57f3751caf775ed79
+    tests_sha256: e24dba17575b3fb0c6b96194c60300c38ae7e4e62f235ca132c6a3a31d7b33ea
+    source_sha256: 13c16929279ff20eea0a472bb0981033064ad5c8af6f7db067be0fc3e32eb47e
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-il-manual-dhs-csmm-18455-block-2
+  citation: us-il/manual/dhs/csmm/18455/block-2
+  label: known_good
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: ba461db42d16aac4395844aa75eb80875cec4ede0c7db75df455a91faa63c747
+    tests_sha256: ac761fdbb6bc02b8d97ba2d2d5da3df95f1a12f9de79c9cd8583e49a5cb9933b
+    source_sha256: b7ce4143ba2020e5375a68b3cf881f94ffa7b6d7dacf3ac61ffaea67b60e196f
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-il-manual-dhs-csmm-18484-block-2
+  citation: us-il/manual/dhs/csmm/18484/block-2
+  label: known_good
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: f9bdf2da17c9cf50678378f9e62b051fda86e24896a16779e92b4a50bf85a375
+    tests_sha256: a923d1b07f6a2d5719f0f7829edcb2ef86b95b1a0ba0103884f1ccc1bba381a2
+    source_sha256: e8eac65c7a538d9d41ccddbae39f4b958464a5c641dad1a49b2628621ef431ba
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-il-manual-dhs-csmm-18556-block-2
+  citation: us-il/manual/dhs/csmm/18556/block-2
+  label: known_bad
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: 9bdc55da875e1ebe13d55dc229563769a58ce42a2b259e35051ba8d61580595b
+    tests_sha256: 38952c8f308166c7b6703972d88bc9b972b137bd59a8b687b3cdb16fd2e95c13
+    source_sha256: 19881ea7301393c38ee5699a2945b24446560599dd7947ba14cc9c16ca480ef4
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-il-manual-dhs-csmm-18668-block-3
+  citation: us-il/manual/dhs/csmm/18668/block-3
+  label: known_bad
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: 59bb935841eb0ab7c676a1c5d444eb4fec563df84c6672c49654aa250f63ea7b
+    tests_sha256: 6f554175a0d67b23b6c324051ab21ded3d2ea2e8cd6076a28679936b8653ecd2
+    source_sha256: f62bd2e233575f674bfd3a7ea906f639aa3043d765a6fad598c5776b420ccf85
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-il-manual-dhs-csmm-18668-block-5
+  citation: us-il/manual/dhs/csmm/18668/block-5
+  label: known_good
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: f3cf8e6e3f5b8e16ad818b7dc2e6dd02d05984812e30079abd5373d029ba51e2
+    tests_sha256: 88b14bca0e6bd44635f3001d0ce3d68b373884295ac2b72093e253fc07bdbf48
+    source_sha256: 659f3aac7282b6a64e11b0df7cae3641a2ab6c9c9432eb3b2498b36172d9099a
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-il-manual-dhs-csmm-37299-block-6
+  citation: us-il/manual/dhs/csmm/37299/block-6
+  label: known_good
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: 3e132ccea70abebf39e5ba10731c822133c38212a6e6a126345ea9f8896b9ec1
+    tests_sha256: 7a4d4a400a141f8097ecd77b8ff913b08f91b8fe193cedc102b937eb6cc46625
+    source_sha256: 003252a685b340de62af6b880071bf37a4625633337fb29b12e0186f06c33057
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-il-manual-dhs-csmm-37723-block-4
+  citation: us-il/manual/dhs/csmm/37723/block-4
+  label: known_good
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: a1bce74a33c739474aa283e53d2ecb7725cbe580acd805ae22c5cf9150466086
+    tests_sha256: 4c1cb5075be665cfbee95f14636de659d4c6fc7c4c246cc5238c65474b0d8230
+    source_sha256: e8736c036beb2c1cb00a826d042e7bb8a37a1fc3e7276e0c68b9288ffa981e16
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-il-manual-dhs-csmm-56478-block-10
+  citation: us-il/manual/dhs/csmm/56478/block-10
+  label: known_good
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: 211a3decdc63eeea26957e4e072098cbc078726ffa1b0d85b7ff84385e707acd
+    tests_sha256: 734c36f0ffa71277a72f40be16fa85ce0b36fc00c42dd704443cbe8dfb201423
+    source_sha256: 9553b14f36fc4b761213015ea2438dfb39ced01b8218539132539da66f158950
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-il-manual-dhs-csmm-72545-block-1
+  citation: us-il/manual/dhs/csmm/72545/block-1
+  label: known_good
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: e2f63128b5d2a3992584377880b36a1f08ca88bbc56cc59c2c5deed8710f5b2f
+    tests_sha256: 21806309bd36eb2d61ed19e7d7b880fa550d3075d9c2474463b8e9b501b27065
+    source_sha256: 6b7eafedd320190d91d105deeba8e4587cb7fdf6a3c6678638fba300e5d8fadb
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-il-manual-dhs-csmm-83831-block-4
+  citation: us-il/manual/dhs/csmm/83831/block-4
+  label: known_bad
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: d4ca2287814eaee01c96ffe23b3d632ea77f0e6d5abce97e9c1b2af978fbe525
+    tests_sha256: 3a1ad0583aed327d80ff768237560917cc8ffdefc60976b54150e1393d82b1cd
+    source_sha256: 0e3c48476f5848a9aec90ed7d715aafd18895761645529614612abb4c6a474fb
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-in-manual-dfr-snap-tanf-program-policy-manual-page-223
+  citation: us-in/manual/dfr/snap-tanf-program-policy-manual/page-223
+  label: known_bad
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: 531ec0fd8949fc1e7990b9e67329d0573740ed9a3f504eec8dc8c58f3d53f879
+    tests_sha256: d67670d4633c73c31ecc217b57e83febc17bcfd0f4bfe97101d9d95e03d3d433
+    source_sha256: 355d91608783214664cabe324e518650298bf8a04cd2468a558c08522057e37a
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-in-manual-dfr-snap-tanf-program-policy-manual-page-230
+  citation: us-in/manual/dfr/snap-tanf-program-policy-manual/page-230
+  label: known_bad
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: d05e1b74034684d8b1b8101cc5b40037bf28004ca1255a74d8a044d3b1621d53
+    tests_sha256: 2921b9f53d1e8cc1d7b2f8f7ec2af51906465818a466b9c773acd445d328df00
+    source_sha256: 6ddc0c308baad3fe72b2bc53cd169c61c2e04b612752fbd946ddf596ee98f12c
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-manual-ssa-poms-si-00502.115-block-7
+  citation: us/manual/ssa/poms/si/00502.115/block-7
+  label: known_bad
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: 13b8f5b81aff695401482a4dbe587c01a544a5cc8baa3167e514ece5ff7b19c9
+    tests_sha256: 859e9e967058a7b128c990c0a0effd4cdf91599259b5bd1e38793c2eb4b4adf9
+    source_sha256: 3fdfce478ba670c4a9b30a5dab0d48b9a94db1c07418823791fe57d4708860eb
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-manual-ssa-poms-si-00502.116-block-52
+  citation: us/manual/ssa/poms/si/00502.116/block-52
+  label: known_good
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: b5a8d88e8f75bd4618caa3fe9e93d2fd0ab1ebd792d7cb03cb6c389a50ef18e0
+    tests_sha256: 37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570
+    source_sha256: a78a5629191b03dae74119339797475854a3427a15a933c7d1f9a238ed6f2aea
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-manual-ssa-poms-si-00502.145-block-1
+  citation: us/manual/ssa/poms/si/00502.145/block-1
+  label: known_bad
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: 930340fcae18a8bca4fa9a5e99628e9e5cb683945503ebbaf7e0bb8b96f34fad
+    tests_sha256: 22c5212de141e581118687f5d6836fb96cddc984ffb4ffab00e85e4241624506
+    source_sha256: 08627e633df9a8109d0c6ddf21c75201dd63df1ba72764b2e20c65cc230c7ae5
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-manual-ssa-poms-si-00502.152-block-9
+  citation: us/manual/ssa/poms/si/00502.152/block-9
+  label: known_bad
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: 03b43ff6b1bfe0ae79f26a743e4fdcfe9a7a4cd6b8f34f28f0f03247403d9250
+    tests_sha256: 043d10e7f49f493026f8721bbaaedbbb677f4c78eaf9822a76bf26140549c6a1
+    source_sha256: eb06b5d608b82519c3ccea07bf866136b9fff0e2475b3e9d257176339298ca58
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-manual-ssa-poms-si-01130.412-block-5
+  citation: us/manual/ssa/poms/si/01130.412/block-5
+  label: known_bad
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: 8d8c0b606154ff8496c3e1b4bf2fed5ef1b721824ac88487d112547398daf36c
+    tests_sha256: b7abdf7f7a470e1c6d9554253926fd7aaed35db1442a10c4bb0361e0ea8c6c9e
+    source_sha256: e276e94a65becee08ef45764857f3794df794f2c1489524d832abe671a1de97c
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-manual-ssa-poms-si-01130.455-block-1
+  citation: us/manual/ssa/poms/si/01130.455/block-1
+  label: known_bad
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: c513aa4671b128351e4c9ae61bc90f7c774b16fe7fc1d6309a16558ea141e94b
+    tests_sha256: 6d712dc0636ac51e985e167fbe2348a553855dd1dd353730c591c1977350a9e3
+    source_sha256: f1c3e0af73e0d65ba0a83144f0a2788cf1610b9e9906b3a2db8d50c020875f31
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-manual-ssa-poms-si-01130.600-block-3
+  citation: us/manual/ssa/poms/si/01130.600/block-3
+  label: known_bad
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: 7b39e10e52674524942ddc34f4d98918df8a8a99dda27986cddee792213ce5ee
+    tests_sha256: deda76b0ce5e7bddee6fca762d3d99699cd59abb87bf382abc901860bd2285e7
+    source_sha256: 9e329893a8df510e21500e6e2529127fb1571debe345a581840e131a8a002934
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-manual-ssa-poms-si-01130.620-block-2
+  citation: us/manual/ssa/poms/si/01130.620/block-2
+  label: known_bad
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: 676b553ee3da851fdc82a51f3fa158b405177d455b08fc4bd3be758d87db2bca
+    tests_sha256: 40e5314aa95f3b291eb52fb7f4752b6f657bfced83b1f534bcd325428ac97cd3
+    source_sha256: 60a6705c724bd86adab9bc15e34091997baeea35588b9feff2bf698c2a5f61b8
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-manual-ssa-poms-si-01130.630-block-26
+  citation: us/manual/ssa/poms/si/01130.630/block-26
+  label: known_good
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: 450924995ffc754f52a2c1cceeeae83a76d3423aa9547ba1b899177b2ec49040
+    tests_sha256: 37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570
+    source_sha256: 2cdf5211039f8f4f095cd4d8afad97e28e82d528858eafd69d42da087489cc31
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-manual-ssa-poms-si-01130.678-block-25
+  citation: us/manual/ssa/poms/si/01130.678/block-25
+  label: known_good
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: aef1d52c42c141afa44ec919def457b2cca66494ba0ee9af9cee3505328538d3
+    tests_sha256: 37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570
+    source_sha256: 5c9f6f22b05389999c187bf48d39b73dd8b86e14a90d018b0c0690dcf3556dc3
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-manual-ssa-poms-si-02005.001-block-11
+  citation: us/manual/ssa/poms/si/02005.001/block-11
+  label: known_bad
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: b75558e22da0843c9e5ef9f0266ddb13a2531605ed91858966efa2cfc095f577
+    tests_sha256: 647a416c106049ff6c0fcad6d7b32328d897c6c0da3ad9aa34bf8f03e33abadd
+    source_sha256: 8c4a32a0d916944cba72e5e754818d6daf696aac44df58428921874acf37fe76
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-manual-ssa-poms-si-02005.001-block-8
+  citation: us/manual/ssa/poms/si/02005.001/block-8
+  label: known_bad
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: 9e1506ceb695fd41f7fa317a765902aba04debe5d5d8b0e159d6e488133b0210
+    tests_sha256: 033fd096bc723358fffd08398a56ba906190461302a3541821e6112e893cd695
+    source_sha256: 3cea0a5b85dec0c2f677c300fc0f76e2a7fa8680a742e7cac58138b21462340a
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-md-manual-dhs-snap-402-interviews-block-2
+  citation: us-md/manual/dhs/snap/402-interviews/block-2
+  label: known_good
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: df2fc80faaf648f5c3bbcbd7dafd9d059ddf20c5c44bf9c29e20cc302f1a905a
+    tests_sha256: e48d231673a7fa63d21720c6a2048a14970e9735e5f45548c8381e786c348385
+    source_sha256: 9d546f401c2e700c1a140ebd8ed2f91f942ff0e8d7419c2e1f44a6c8e940c78e
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-mo-manual-dss-snap-1105-000-00-1105-010-00-1105-010-03-block-1
+  citation: us-mo/manual/dss/snap/1105-000-00/1105-010-00/1105-010-03/block-1
+  label: known_bad
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: fa248d68a8edb35f88f850e42c62f6af9aa4e572405ce84f7876e32562c3acac
+    tests_sha256: 5c44901e5d97adbd90b99b28dd83ac4c9591171c0d4021b656f5b53758fb6188
+    source_sha256: 82ce9f58f129049ec1c9c833ed51dde52aa838fc8137e4648e5ea6ab4d2a17a3
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-mo-manual-dss-snap-1115-000-00-1115-035-00-1115-035-01-block-1
+  citation: us-mo/manual/dss/snap/1115-000-00/1115-035-00/1115-035-01/block-1
+  label: known_good
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: 2444d65f63e639afe0bfc0fd4e84df41b9493b4c5cba8c8cfbfd60ce148e6e96
+    tests_sha256: f66b749f10ed89ec2222ff5c8ba4d3e187c92434c956cacf7ed8b68fa69893cd
+    source_sha256: b873ff9b3ff89bcf827e1781cc10fcda7eaf3f2dd7fb24e895366e6893b4cedc
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-mo-manual-dss-snap-1115-000-00-1115-035-00-1115-035-20-1115-035-20-20-block-1
+  citation: us-mo/manual/dss/snap/1115-000-00/1115-035-00/1115-035-20/1115-035-20-20/block-1
+  label: known_good
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: 42f06aaa2757a08c43c03ccb869fc5e82283437e58fe6ff23ca45a324ad526e6
+    tests_sha256: d487fc20af13f163392055e173bbad1201c462112a27d22fec43b056ee7af4a1
+    source_sha256: 408015c88b573cbbcca808d0cb85fa8894968301c374726c66d8ad33cfcb407f
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-mo-manual-dss-snap-1135-000-00-1135-035-00-1135-035-05-block-1
+  citation: us-mo/manual/dss/snap/1135-000-00/1135-035-00/1135-035-05/block-1
+  label: known_bad
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: 5eeb7103e734778b12cf6988e474246038ea1d28fd65dd63038232c41c899135
+    tests_sha256: 47d4f381d8dd5de5b8f7e72658d8e2dd303758f01f57785b99064d302c1e1d16
+    source_sha256: 2f44fdc7fde3d2992ef9fa28c3b28c64c19efa39c8711d5eb1efed66b0f0889c
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-mo-manual-dss-snap-1145-000-00-1145-010-00-1145-010-20-block-1
+  citation: us-mo/manual/dss/snap/1145-000-00/1145-010-00/1145-010-20/block-1
+  label: known_bad
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: 7a868cdc68510a5ce15c3d9f41b7c12ff21b82b49576990fa0245d8538a58133
+    tests_sha256: 97597278a056c95581a9d016a4ab4faaadfe60df91a9ce9df5fda01149a62d74
+    source_sha256: 4b665ee1ce947bd6affa0dd6282bf21572fe0f6028e7cafbf644568d918e615a
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-mo-manual-dss-snap-1150-000-00-1150-005-00-block-1
+  citation: us-mo/manual/dss/snap/1150-000-00/1150-005-00/block-1
+  label: known_good
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: 52f96d96aa50c5e808350e2cbf74dbb03b629d6c97e7fb16027f5d1cee8bb665
+    tests_sha256: 767d9749922bc9694b492920bf41742afd70f874a4843b3aac6c5523d9f187f1
+    source_sha256: 104904161487c113df81ba353fa1c83fb821ff7e6842f7e9a16a44bc2b7724fe
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-ms-manual-mdhs-snap-policy-manual-part-14-12.5
+  citation: us-ms/manual/mdhs/snap-policy-manual/part-14/12.5
+  label: known_good
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: af5a191bb9aec46b4e4765a2f01f92cdcac56284cf71597e83ea73588de69e57
+    tests_sha256: 48834fc9fdd6ec6a897da267380488a67cb03b297330178629b779d96995ffc4
+    source_sha256: 3e7d209bb5c0f06409be8ea09bd8dd73ed1214036d555af6fc1501d56ac287d1
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-ms-manual-mdhs-snap-policy-manual-part-14-13.4
+  citation: us-ms/manual/mdhs/snap-policy-manual/part-14/13.4
+  label: known_good
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: 973ac9e67e6dab9fd5f5e0363184b89376bb71d192dbeb09681f44137fa0c902
+    tests_sha256: ea6185179d99d241346928369cd67ac59c9fd1043e3433c67e6b9b07912336c7
+    source_sha256: eee9960a0ab0a45051ff19d0a078721cb11e6a10ed7125eca90688fe0d47f24b
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-ms-manual-mdhs-snap-policy-manual-part-14-2.22
+  citation: us-ms/manual/mdhs/snap-policy-manual/part-14/2.22
+  label: known_good
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: 26880568ab0e47138cc0df6c542f03d7dc88d533f5fd551842600f661418cf69
+    tests_sha256: f286153ec4becf48bc90ea8906899cf917dec061bf7d4564f3379af52c8b9cf9
+    source_sha256: 32445db41b1b01a2815523540a8a2f05d598aa75cb8b34306d68bc2fc33d291d
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-ms-manual-mdhs-snap-policy-manual-part-14-23.11
+  citation: us-ms/manual/mdhs/snap-policy-manual/part-14/23.11
+  label: known_good
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: ef44cd4ac79881c35e501f533441473e536f8c0788e18751bfe51c26903bbd99
+    tests_sha256: 7c791aab98bde170d685300c98bfe8f2e6a44448c438bb54044c1e0bf4b2dc2c
+    source_sha256: 5e02519246bedd943a6a7bdccbc53799918f865ea05fb1b5415997bffe45e451
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-ms-manual-mdhs-snap-policy-manual-part-14-29.3
+  citation: us-ms/manual/mdhs/snap-policy-manual/part-14/29.3
+  label: known_good
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: e1af547163df0608cb2bfa0b16bb8d537c8f86c17b970aa3082010f6192403d4
+    tests_sha256: 52ac8e3f900875fe861afde06834aabde6d4a1901fd3464b4a5bbd2414306cb4
+    source_sha256: 5b56cc77a092e82639a407ef62b8e1e28f255832c24bba8789f588e22e38ae64
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-ms-manual-mdhs-snap-policy-manual-part-14-30.8
+  citation: us-ms/manual/mdhs/snap-policy-manual/part-14/30.8
+  label: known_good
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: 414de7eb6954bf88cab54b5f93de3942700d11cdb9ae987ff24736821360cbce
+    tests_sha256: 74aba87b25fd329b4bdedeea99e8e968cf63fb5d0fcabaa76c280efe60b6de0d
+    source_sha256: 167650d7a0611c38ca68c89b0fd11355a6a6df467bb494989019193841607231
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-ms-manual-mdhs-snap-policy-manual-part-14-32.9
+  citation: us-ms/manual/mdhs/snap-policy-manual/part-14/32.9
+  label: known_good
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: ee8b2e48c3e4f0320d75400e236dbdb7866704c47b1716127b46b06e9c5e7fb2
+    tests_sha256: 351e42c81737d07fd6765571ffdba975b9b23f09e9f5cf39de94d17298fd6bae
+    source_sha256: 0048fafdba875018133a2466fee5a580ccd840fd7b9f7bfef420d0d9d84324eb
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-mt-manual-dphhs-snap-policy-manual-snap402-1-countable-and-excluded-resources-page-10
+  citation: us-mt/manual/dphhs/snap-policy-manual/snap402-1-countable-and-excluded-resources/page-10
+  label: known_good
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: 972c26d14efc53e6a7d1d9032d9cc4083e89b459e1ee4d32242dec51bb82472c
+    tests_sha256: 92521857f9a517e465250cb66a8dcd3b95a3dd89ba8f68889dac802c21229384
+    source_sha256: dd910efaebadbb480a5189331633ebdf6960e3f82e1cbcbb9eaa91c9197f4e12
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-ny-manual-otda-employment-policy-manual-385-8-p-10
+  citation: us-ny/manual/otda/employment-policy-manual/385-8/p-10
+  label: known_bad
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: 17d86238fcd938330abc22ffe7ef829858974295ea0661ad6d157813d5c020e9
+    tests_sha256: 7103a0135a55f7e7a85b1c61625240e305350efef96e2dca0c5363612f71e3ca
+    source_sha256: 0e7764305ee625718635e2ca513d69802720961d1836baddb671cfbd3c04d082
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-ny-manual-otda-employment-policy-manual-385-9-p-26
+  citation: us-ny/manual/otda/employment-policy-manual/385-9/p-26
+  label: known_bad
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: e923ae270662e2f7c250a8c19e29c1406a13d01eac473b25b70b4a525b23a1b2
+    tests_sha256: 1d0a5e299c73e17fc122f21f24731813f97b98503468c67c7ea4f46d182f172b
+    source_sha256: bb5fb9284d403fc29280f311edd4a5a4edac17f6963f0b8cbf1b523e5af746a8
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-or-manual-odhs-open-page-860
+  citation: us-or/manual/odhs/open/page-860
+  label: known_good
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: f67a165caf466fb7b5f545287a2e7cdba1e091aa35aa4fd2ef92e7c6a09630bf
+    tests_sha256: fc4e60e696fd3d95790deb90fd7ffaaf229684c69892e1ede948cc1d7499c1ff
+    source_sha256: e95dc3e29faff53967456c81004dfd1cb75511e7386feba8b69c08312cff219a
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-or-manual-odhs-open-page-893
+  citation: us-or/manual/odhs/open/page-893
+  label: known_bad
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: 3b8e67efb0a89dde199f072562ec422b55e451265fca061d00eaaa2b2645e947
+    tests_sha256: e897d7e9ed25f65f97ae56d9b65082676e121c86aafa30ab18360277937d6bfa
+    source_sha256: 07a60a991e9fdd5d37c51c192bc5c9b5c4a4bbe9317d7770136501db32947575
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-or-manual-odhs-open-page-902
+  citation: us-or/manual/odhs/open/page-902
+  label: known_good
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: 38739e29bd3e0de4eeff63dd6a6ddde9586554d22f8d388c717e99d29b69ff12
+    tests_sha256: 2b7a766f8d39f2985a4c9ff047bec09161802339aed74f630e07a4e39d0deeda
+    source_sha256: 1d3cd5c1a1c7bb804327e1c222aeb327a72bfbe0bf4262d7e70eacc57f4aeed1
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-pa-manual-dhs-snap-540-resources-540-7-recording-in-the-case-record-block-1
+  citation: us-pa/manual/dhs/snap/540-resources-540-7-recording-in-the-case-record/block-1
+  label: known_good
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: 40f7e8b91c0d7d4183440c158c4aca829b57f73086c57cf1740490282b120042
+    tests_sha256: 37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570
+    source_sha256: 3699c5c6f0391d3874c3d55d14e65df98c275d00576b631652f41628abf1021d
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-pa-manual-dhs-snap-560-income-deductions-560-8-shelter-utility-deduction-block-10
+  citation: us-pa/manual/dhs/snap/560-income-deductions-560-8-shelter-utility-deduction/block-10
+  label: known_bad
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: b98a475012e4252d8d39261deef077c45e01addb99df84a2f26460d3a0e2497e
+    tests_sha256: 86f14836acdf248abfa7100f6858db6fca9dbff94c37bf2fbfee8aa8c0cc22dd
+    source_sha256: 0a74da7722a4a2d530e0e7ccf3b174fa743259544fc2c055f7fc40a3f60ff449
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-pa-manual-dhs-snap-581-restoring-benefits-581-8-change-in-who-is-in-the-household-block-1
+  citation: us-pa/manual/dhs/snap/581-restoring-benefits-581-8-change-in-who-is-in-the-household/block-1
+  label: known_good
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: a180462db106cda6773063bcc73085285c2dcb9c7c5ef3495cc4ada9ed908444
+    tests_sha256: 8f5eb5ad4e3e842d07eb35a76c0246a8e9713e9f4dfee92e61d24117b0c9debd
+    source_sha256: 51814f0085832a7728617b23694a7c209f24870f0c127191ba586237a864a464
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-tx-manual-hhs-texas-works-handbook-a-1420-types-deductions-block-6
+  citation: us-tx/manual/hhs/texas-works-handbook/a-1420-types-deductions/block-6
+  label: known_good
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: 411058cd30cf2263a06c5acf1a15804a6be789aa107bf573d09aa49fcd18bc7b
+    tests_sha256: 761daa584c6adf295ccc1d4be4f0a0914eb1d63cbd24390bc7a97a5136975853
+    source_sha256: fbfe1801ded2cf61a1c2863eef7d9ed43fab061cd33c039b73600c060275d8a6
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-tx-manual-hhs-texas-works-handbook-a-2420-eligibility-requirements-block-9
+  citation: us-tx/manual/hhs/texas-works-handbook/a-2420-eligibility-requirements/block-9
+  label: known_good
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: 8290575b8beab0436e40523628ac93a773055bd70eef334420890d0a06cfa4ac
+    tests_sha256: bf68c1953e14ce8d3da08b181f754e151739cd7651c6317f9bc630eeb8efec4b
+    source_sha256: cc3b12076fc03223ae16363432de50c5e63964585f65b77923cb44fabe0ce479
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-vt-manual-dcf-3squaresvt-1600-income-block-102
+  citation: us-vt/manual/dcf/3squaresvt/1600-income/block-102
+  label: known_good
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: 26eb5b8c2a3f40d1d16c382d771d58d90214d0ea70dc67788701695c05da861f
+    tests_sha256: 650cc7498d6b8e853fb4da6dec9ea9572b754e1dbaef9c5d67584a3f67e0b755
+    source_sha256: b2980eaede68f7165b225cbeefbaec0cf99acadf45771dc3994ea04fb8d28818
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-vt-manual-dcf-3squaresvt-1600-income-block-89
+  citation: us-vt/manual/dcf/3squaresvt/1600-income/block-89
+  label: known_good
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: 7685d35c5b018d73b4b652d9bcb4576d9e1a6d09a264788fb133d6ed6af719a1
+    tests_sha256: cd8f300402806a11a929745a033b82a310ba606cb810f3c92986efbe3066c861
+    source_sha256: 61db93737afce87e1d17528448829a15e3e50f3fadb36b899fefb88ebd73126c
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-vt-manual-dcf-3squaresvt-1700-deductions-block-16
+  citation: us-vt/manual/dcf/3squaresvt/1700-deductions/block-16
+  label: known_bad
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: 325366916187a92b2778cf37e7cb344364494e00a2b4d98da45ecc40333960ce
+    tests_sha256: a78dfb0a22d2f60877a86b65343076d1629754fae8d62d0f4ac2cd6fbea1a3a0
+    source_sha256: eecdf77d78d1de581bbc89cadd4986d54b943e48cedfb476f87d6fef25acb372
+  labels:
+    from: readers
+    readers: 3
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-vt-manual-dcf-3squaresvt-1700-deductions-block-40
+  citation: us-vt/manual/dcf/3squaresvt/1700-deductions/block-40
+  label: known_bad
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: 386d858669a37e741b593a70ee77300f4093046b16d83bfac1d546bce37f0579
+    tests_sha256: 88cdf0bc4f4310a71989b75f8f7653e9992cce17e999be1989812ee6051ab8e6
+    source_sha256: 98a6de61f47ed96a5475b34f4e0260f0c7a18c0024cb038a6f297e172d00d337
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-vt-manual-dcf-3squaresvt-1800-determining-income-and-deductions-block-16
+  citation: us-vt/manual/dcf/3squaresvt/1800-determining-income-and-deductions/block-16
+  label: known_good
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: 206103e0118579c51bf37c620a2827d5f40c54d04c548bcc19ad62c88389945f
+    tests_sha256: 2c288eeb757a4543480d24baed8d406c600352f2f19d1439cb44672a7d38093b
+    source_sha256: 7f306dc6d1b689191e70f1e2f371f9fde3a3d580a6a3e69846476b48b81ef197
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-vt-manual-dcf-3squaresvt-1800-determining-income-and-deductions-block-4
+  citation: us-vt/manual/dcf/3squaresvt/1800-determining-income-and-deductions/block-4
+  label: known_good
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: 72a1c113df22417e59b0f410968e05d513dd16743ce21a57959dce7e387c590a
+    tests_sha256: ac5c864e8b63b30e5831c22ba4633016bdc14ce45c070ecf899d391d2fea194a
+    source_sha256: 5e3867a8fb15703bad9967d8575180cefa61a0244f31c35811491717059b93a4
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-vt-manual-dcf-3squaresvt-2600-underpayments-block-15
+  citation: us-vt/manual/dcf/3squaresvt/2600-underpayments/block-15
+  label: known_good
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: 38791ad800aefda9338b89cbe7df025e5b49c0c5b94a2844d046fda6cd32d5d7
+    tests_sha256: ac9a911d190f3f7c72d82917f84d0d19f5b77eb89c09d7691f75c17a599dffc3
+    source_sha256: 4c0952c33b7c14d2dec687796eec9840b5da2d154a62eee4cecf4218d42c8377
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-vt-manual-dcf-3squaresvt-2600-underpayments-block-18
+  citation: us-vt/manual/dcf/3squaresvt/2600-underpayments/block-18
+  label: known_good
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: 0bd3ab28649aff0361110a05f04e7841abe745b241b67a1fccf07a3d8503610b
+    tests_sha256: ddae0404d626e81fc73686a131f78d8f1c9c78fdbdc32f7cdb67686b7dae3ed3
+    source_sha256: 71234a81f66fefd5d21644f531b5711fe48259e88b201b5858be610c562ea4a3
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-wv-manual-bfa-income-maintenance-manual-page-1222
+  citation: us-wv/manual/bfa/income-maintenance-manual/page-1222
+  label: known_bad
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: d6345c62125144b4f0c00f0e2c6ab5ee9ad251a55c63cb65c61a8bdb1081996c
+    tests_sha256: 75638a851d80d1a435235a5dc5afdbfcae2d00bffd03cca8ed19311c90962a88
+    source_sha256: 88acf0734db80db9d187f4391da6ae5704d018840385ad487be0e0f6a0800862
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-wv-manual-bfa-income-maintenance-manual-page-1563
+  citation: us-wv/manual/bfa/income-maintenance-manual/page-1563
+  label: known_bad
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: 5721e7e2d133654d582dcadd7c7771c5ce6e96df25a8da92bdd4570dca38f7ae
+    tests_sha256: b8ecb1067b71c20d2f0710f70853020fd60e53c150eb36a3beb7e56248f17f88
+    source_sha256: d744f4942c95b163b2466395112c9bf65faa08ceacb43dfa8030213539077d09
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-wv-manual-bfa-income-maintenance-manual-page-1880
+  citation: us-wv/manual/bfa/income-maintenance-manual/page-1880
+  label: known_bad
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: 2147c61b7e95eeb1a830432e45b7aa3b34a2f436f177584f7b64d20f66b7a0ee
+    tests_sha256: d98d1faa8637217f776f47f498d01d45cf81ff384d8228fe90a140c40c31c9f8
+    source_sha256: 8da57a242cdf42652a1d099e7466e67b85d216d8e742978c7fbc4f34aabf8034
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-wv-manual-bfa-income-maintenance-manual-page-217
+  citation: us-wv/manual/bfa/income-maintenance-manual/page-217
+  label: known_bad
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: dd4c44c8750994214c7eb5ebec9a59ee48977d79d7118c43e2c764dc92835502
+    tests_sha256: acb03306a9c582a82e1cb3a2b5af8ac1afe6693a06c165c7511df53de63046f7
+    source_sha256: 854124f639d1893c390cb2dd405068208014aa6bc346e22fddca0fc9fa81b1d1
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-wv-manual-bfa-income-maintenance-manual-page-381
+  citation: us-wv/manual/bfa/income-maintenance-manual/page-381
+  label: known_bad
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: 1204b7dff94232d5586b7fb21c2dcc5e21decb9a0559024b54a323fd9c5d9ba2
+    tests_sha256: e17815fb336930f0aedfa1f76aa195b0acc4fbf6b2ac1c41dc12072c170eacad
+    source_sha256: bfef7cd6b32b510a9195d22ad189141ce712eb44ce824997fa23e2a613818d1e
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-sample-us-wv-manual-bfa-income-maintenance-manual-page-552
+  citation: us-wv/manual/bfa/income-maintenance-manual/page-552
+  label: known_bad
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: 1be11014502b100d199daf3de3dcd0cbae3357f692503525b019c3ac31103ee0
+    tests_sha256: 9ffe7a59a76be918d6d821534c3f361c1e86fac8dc1b1810fe09eb58394d86b5
+    source_sha256: 4af22ed444c374ae12e0690c4670278a12b995e03d121a5986e15c1d14535f15
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
 - id: stored-us-pa-manual-dhs-snap-560-income-deductions-560-6-child-support-deduction-block-1
   citation: us-pa/manual/dhs/snap/560-income-deductions-560-6-child-support-deduction/block-1
   label: known_bad
@@ -299,14 +1586,105 @@ cases:
     readers: 2
     agree: 2
     read_on: '2026-12-24'
-- id: stored-us-ut-manual-dws-eligibility-manual-300-participation-requirements-342-5e-snap-work-requirements-releasing-the-sanction-after-the-minimu-block-4
-  citation: us-ut/manual/dws/eligibility-manual/300-participation-requirements-342-5e-snap-work-requirements-releasing-the-sanction-after-the-minimu/block-4
+- id: stored-us-ut-manual-dws-eligibility-manual-400-income-standards-425-13-adoption-assistance-payments-for-children-with-special-needs-htm-block-2
+  citation: us-ut/manual/dws/eligibility-manual/400-income-standards-425-13-adoption-assistance-payments-for-children-with-special-needs-htm/block-2
   label: known_bad
   found_by: reviewer_answer
   inputs:
-    module_sha256: 444374dc6a92435b863f437c9a3fd45cc70327236a52848fb4832f23697ff9ec
-    tests_sha256: ecfe8510830703ca14ae46a155c09266d6b272d2c58da76b810c8d6949ae6a18
-    source_sha256: 780eb1754d205d6ab2083a47f582fdc3b6f74a7b96e85d82fa63114496e2b4f0
+    module_sha256: 4f906bd418513a7f737c93627976665de6448917549f2d85090797bec46577aa
+    tests_sha256: eb0c385581f46d2d67e5a54a8925268462a249d5fd83ae76b95cb0994383dcf7
+    source_sha256: 5fadd2de47eaf6c933fae9a73c43b776693911bbd607aa9fbf4d40bfed5c818e
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-us-ut-manual-dws-eligibility-manual-400-income-standards-425-20-child-support-and-alimony-payments-htm-block-3
+  citation: us-ut/manual/dws/eligibility-manual/400-income-standards-425-20-child-support-and-alimony-payments-htm/block-3
+  label: known_bad
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: 57d91eb020dcd0e51d025247ec6e1e64b3d3557130b5dca1742dfe86a4d003bc
+    tests_sha256: 371bbd7b656e5fb3efb1dd4cc867983c6fe8f07dc5a9e413ed5fd5c2e23dc921
+    source_sha256: 2a54090b1eca116f057acca71b9162015640118076817a3150ca85ebd76bad4a
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-us-ut-manual-dws-eligibility-manual-400-income-standards-425-22-cash-contributions-htm-block-4
+  citation: us-ut/manual/dws/eligibility-manual/400-income-standards-425-22-cash-contributions-htm/block-4
+  label: known_bad
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: ce2b84bf1200d0af3264fe2e17753d4677ac092b83d14bfe7d68e446094c30dd
+    tests_sha256: e2e6c90c24606dee72232e0f58ad09d9704fe890e3c1a669ea5eb4e7372c2b12
+    source_sha256: 3294ddbc8374ab56e782677986c9fdb945e53bd26c85c060f3bde988ffb9aa19
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-us-ut-manual-dws-eligibility-manual-400-income-standards-428-6-trust-fund-payments-htm-block-3
+  citation: us-ut/manual/dws/eligibility-manual/400-income-standards-428-6-trust-fund-payments-htm/block-3
+  label: known_bad
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: a7e625e20c921f1cbc35321c3c0d281af3da29d58b20de4e8bd58fa2283cbbe4
+    tests_sha256: ba7f1829a94ff4c806cd75af1b9c55cf9995e598366ad8d53c2796d2501fcdc4
+    source_sha256: 0fc27581783920f3fdd1767d9eb0bc8a764c835c9496c980682cc3ade201a7c0
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-us-ut-manual-dws-eligibility-manual-400-income-standards-460-quarterly-wage-data-qwd-htm-block-6
+  citation: us-ut/manual/dws/eligibility-manual/400-income-standards-460-quarterly-wage-data-qwd-htm/block-6
+  label: known_bad
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: 8b85b281bfb0c44b1615bf97149f76041249d902b8bf03947126ba57554dcb04
+    tests_sha256: 3a9d23b2e60016094f3ff4cc2866869f10677a475aba836086bb212e5194082b
+    source_sha256: 763a10d640b7ff6ad9aaed72c59ae06ca0849217223dd231e53df9e5ba9b6861
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-us-ut-manual-dws-eligibility-manual-500-assets-530-11-assets-for-burial-arrangements-htm-block-2
+  citation: us-ut/manual/dws/eligibility-manual/500-assets-530-11-assets-for-burial-arrangements-htm/block-2
+  label: known_bad
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: 39e9af4c134e5d1199d812ab400b420099825acb36f24454054771ec5c6345ff
+    tests_sha256: 8ecf32f3fb6b801b0c8d19f504e378b6edbc5f3c4eae07f54f55cfa55de34ba7
+    source_sha256: ee7ef86f2cc099780eac5e319c2d754535c24d07b82a30b7a520377a0d389926
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-us-ut-manual-dws-eligibility-manual-500-assets-555-trusts-htm-block-2
+  citation: us-ut/manual/dws/eligibility-manual/500-assets-555-trusts-htm/block-2
+  label: known_bad
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: 5bee0a001d4c98d9f66c015836c7c8f2ded37baa48b979e3a6668ce8bd5de722
+    tests_sha256: 7134f7f1571db1ed4766f38afa44c25643f9492efe24d0946b27efdc9aa5884d
+    source_sha256: ae2586a68254e9a2d0dfa7fd9dbc078484f44457fd72ba33056d29b1d358955b
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: stored-us-ut-manual-dws-eligibility-manual-600-issuances-and-payments-641-5-cancelling-or-withdrawing-an-ebt-payment-htm-block-2
+  citation: us-ut/manual/dws/eligibility-manual/600-issuances-and-payments-641-5-cancelling-or-withdrawing-an-ebt-payment-htm/block-2
+  label: known_bad
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: 692ce5f8bc17e8317de7e16d2279402c1f691734051de3febd550da19e717563
+    tests_sha256: 46b5012c46a2930d69253294d7ffd7e86fb5cfe3fb2512cc44af430c37264d5c
+    source_sha256: be678abc70a9ae66d6c7beabee463498123d2f0787f0231fcd1b788ee8c0c75a
   labels:
     from: readers
     readers: 2
@@ -322,7 +1700,7 @@ cases:
     source_sha256: a80a8b2dd687921e12d42b4575d87724ff9f1fcbe2aa0fdef5f13fa38dad839a
   labels:
     from: readers
-    readers: 3
+    readers: 2
     agree: 2
     read_on: '2026-12-24'
 - id: stored-us-ut-manual-dws-eligibility-manual-900-disaster-snap-907-eligibility-and-participation-in-other-snap-htm-block-1
@@ -346,19 +1724,6 @@ cases:
     module_sha256: 8cbb7a42e3788a78aba8e423b8bda3b24ecc6f3f526962fd01df91fccbae6772
     tests_sha256: d2dcaaa672f475d03b16189b0725a1dd51b15475ed36069ac9d9bc9ffa32ca74
     source_sha256: c8341eac7ba89a55cf7836452ef07e948806631257f1cbb54f82cc7141d89741
-  labels:
-    from: readers
-    readers: 3
-    agree: 3
-    read_on: '2026-12-24'
-- id: stored-us-wa-manual-dshs-eaz-esa-chemical-dependency-treatment-toc-chemical-dependency-treatment-altsa-and-food-assistance-block-4
-  citation: us-wa/manual/dshs/eaz/esa-chemical-dependency-treatment-toc-chemical-dependency-treatment-altsa-and-food-assistance/block-4
-  label: known_bad
-  found_by: reviewer_answer
-  inputs:
-    module_sha256: 71e06335af6b3fb10ea13e27e7fbc783ea50678c9662be3f5fe5ca7204812461
-    tests_sha256: 8628e3889507258945112f92d438f0f5f859c6f8d4762c8127ee138c3fa1acd8
-    source_sha256: f09f09329c92a9215b5fd536b25f90adc0b81d11a09b11b2352e6df346382dd3
   labels:
     from: readers
     readers: 2
@@ -400,12 +1765,12 @@ cases:
     source_sha256: f2b8bd2dd084627479251402e17161ab43e1117d4350d7e03b10d57b9f81d302
   labels:
     from: readers
-    readers: 2
+    readers: 3
     agree: 2
     read_on: '2026-12-24'
 - id: weekly-us-az-manual-des-faa3-arizona-residency-block-6
   citation: us-az/manual/des/faa3/arizona-residency/block-6
-  label: known_good
+  label: known_bad
   found_by: reviewer_answer
   inputs:
     module_sha256: 9d0b13294e3f8ef963f492c9668ad63341f3b0547f5b62697140cab4f3b57d16
@@ -452,20 +1817,7 @@ cases:
     source_sha256: 6fbf7615b233a8740ffb36270a966eef51a08a06c07453db99afb22b857ed557
   labels:
     from: readers
-    readers: 2
-    agree: 2
-    read_on: '2026-12-24'
-- id: weekly-us-az-manual-des-faa6-self-employment-expense-deduction-current-block-1
-  citation: us-az/manual/des/faa6/self-employment-expense-deduction-current/block-1
-  label: known_good
-  found_by: reviewer_answer
-  inputs:
-    module_sha256: ff12ffe148358cd8cce1578fda93a81525507cd126005b42269f34b9a4dad875
-    tests_sha256: 63daacac139aa7c19aa2e6fed0640f86534a2531b2f63ff70ba9a12ce6aae5b6
-    source_sha256: 3bf1120403b6124d9c71d8d09a225147c37023bb33586299944bdf0d9395bdd2
-  labels:
-    from: readers
-    readers: 2
+    readers: 3
     agree: 2
     read_on: '2026-12-24'
 - id: weekly-us-az-manual-des-faa6-utility-allowance-current-amount-ffy-2027-block-1
@@ -476,19 +1828,6 @@ cases:
     module_sha256: 1d21d4175f8b12ac43783894b79be71314d893b96a20dfabb8d026b5e0164c9e
     tests_sha256: 73b151bce06e9410e4d63d34e3970e92ca526ed44997ccd25507cd2039d42c46
     source_sha256: 43c94df2f1948a54f3c257d375fa0eb8353c0682c6117d6d2499d2424a88b47d
-  labels:
-    from: readers
-    readers: 2
-    agree: 2
-    read_on: '2026-12-24'
-- id: weekly-us-guidance-usda-fns-snap-obbb-alien-eligibility-implementation-memo-page-9
-  citation: us/guidance/usda/fns/snap-obbb-alien-eligibility-implementation-memo/page-9
-  label: known_good
-  found_by: reviewer_answer
-  inputs:
-    module_sha256: 713001859e3ac6b7fde83028b881855558237f3f6310811ff7a002aa0e5f6fea
-    tests_sha256: 710ee68c04f645e56b85453f16635fe9586ca5b9464c206581a4e601230af29c
-    source_sha256: 8e717455a887dbd8ea9663980a52c2daa7e1abac02ca6acb39e329005d793390
   labels:
     from: readers
     readers: 2
@@ -515,19 +1854,6 @@ cases:
     module_sha256: 3e18a23d18d0413b9ce99652a60d5749f40c7161968ae2fc6f31e20558fdae86
     tests_sha256: 992d501f3c8fe3dc8afa2dc80357685458ce0c3f5c2fc0cee96d4e705cf93a9b
     source_sha256: 1aed81331a39b38fad148d7978bfa050690e78c43dd339a272a00cdf610a98d9
-  labels:
-    from: readers
-    readers: 2
-    agree: 2
-    read_on: '2026-12-24'
-- id: weekly-us-il-manual-dhs-csmm-57297-block-3
-  citation: us-il/manual/dhs/csmm/57297/block-3
-  label: known_good
-  found_by: reviewer_answer
-  inputs:
-    module_sha256: 9e7f8316cdae268c98fe5c2734e2f4232e631dae61c917574f43e28daf42d9f9
-    tests_sha256: f463328d77e93038362f26a2e611f2b7900125e6dd8ee4da5e59aabe8ea8dcb0
-    source_sha256: acbb007272740f87bcf33f0014048fe47cba6bf6833419e314dcaba72ad09567
   labels:
     from: readers
     readers: 2
@@ -634,7 +1960,7 @@ cases:
     source_sha256: 2b10c0bc887849fbde83b5b8b1ad5670b64bd423a144b3f162a62d539e1a87b7
   labels:
     from: readers
-    readers: 2
+    readers: 3
     agree: 2
     read_on: '2026-12-24'
 - id: weekly-us-mi-manual-mdhhs-bridges-bem-400-page-39
@@ -699,7 +2025,7 @@ cases:
     source_sha256: c430454881140b88cf4fde48ae108539d0c77b7afcd6a8ad760250ca748912b8
   labels:
     from: readers
-    readers: 3
+    readers: 2
     agree: 2
     read_on: '2026-12-24'
 - id: weekly-us-ms-manual-mdhs-snap-policy-manual-part-14-4.7
@@ -793,9 +2119,22 @@ cases:
     readers: 2
     agree: 2
     read_on: '2026-12-24'
+- id: weekly-us-ne-regulation-title-475-chapter-1-006.02.g.iii
+  citation: us-ne/regulation/title-475/chapter-1/006.02.g.iii
+  label: known_bad
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: 1aec401030a635614f2d8f6ad7a6ba293dd399bfed50c2ff7e70be4cc018197e
+    tests_sha256: 059eeec4f4c4896dc6c9c78c363c8881a3282d1083b0f2c2c4ce734827b57e73
+    source_sha256: 1f9f4c0ce41435ff9ad418ccae5b3f6643ea967b5567f3ccb485a402a0eb127c
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
 - id: weekly-us-ne-regulation-title-475-chapter-2-004.01.a.ii.4.a
   citation: us-ne/regulation/title-475/chapter-2/004.01.a.ii.4.a
-  label: known_good
+  label: known_bad
   found_by: reviewer_answer
   inputs:
     module_sha256: 8c1c426e3a6a917213c233bdfab48577e689a68af3255090e4bc2796dd44eb55
@@ -821,7 +2160,7 @@ cases:
     read_on: '2026-12-24'
 - id: weekly-us-ne-regulation-title-475-chapter-2-004.01.a.ii.7
   citation: us-ne/regulation/title-475/chapter-2/004.01.a.ii.7
-  label: known_good
+  label: known_bad
   found_by: reviewer_answer
   inputs:
     module_sha256: 625af858a4517d1950324dfd7e462c3ec0fcfac1d0d837a8cf11ff698848d3cc
@@ -829,7 +2168,20 @@ cases:
     source_sha256: d2e00672212386828f0af86548236bae4ef463f540096176467d098678a7f133
   labels:
     from: readers
-    readers: 2
+    readers: 3
+    agree: 2
+    read_on: '2026-12-24'
+- id: weekly-us-ne-regulation-title-475-chapter-2-004.04.d.i
+  citation: us-ne/regulation/title-475/chapter-2/004.04.d.i
+  label: known_bad
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: d9617ed941c1fa85847817e436556844cd7e9a236ed114a2464dddc8bb368982
+    tests_sha256: c95dae6be8c5bf442ced9f2854ec6a2fba33f9600ede613473b7ed3f781885ac
+    source_sha256: 2332d9c376ea173212a0b538577b5d81f31f3f5122fa6ed9652b5b05889ac784
+  labels:
+    from: readers
+    readers: 3
     agree: 2
     read_on: '2026-12-24'
 - id: weekly-us-ne-regulation-title-475-chapter-2-004.07.a
@@ -840,6 +2192,19 @@ cases:
     module_sha256: 4f2cdfe70300d9cb8fda27218fbe7a84132de464f2b1aa2048a4ce3b4e74c135
     tests_sha256: 67d452d6a4aa2b57e21b7ecb94ab3e6e62b6426427916d5bed36e15418f6fe05
     source_sha256: 2b6c8df6d73fbb8aed8b4b54a5695215481f257514309ad5ac646bc585037ba0
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: weekly-us-ne-regulation-title-475-chapter-2-004.07.d.i
+  citation: us-ne/regulation/title-475/chapter-2/004.07.d.i
+  label: known_bad
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: b8d45a7a736c35e3826711243f98a35827cde62492c71300e25ce1e8fe1933de
+    tests_sha256: a5daae75b84569b0c275deda30222aacadeaf7ea33a0aa22b2aa15822e61d27f
+    source_sha256: fe1109c66b8e7c368ba243efafef2c758fb1f8f5c36a9d1e583105afeafbfc9b
   labels:
     from: readers
     readers: 2
@@ -923,9 +2288,22 @@ cases:
     readers: 2
     agree: 2
     read_on: '2026-12-24'
+- id: weekly-us-or-manual-odhs-open-page-1015
+  citation: us-or/manual/odhs/open/page-1015
+  label: known_bad
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: be533821defb7605a80ed337a1dc9f86269296e2ce90dede4c797e3a5cb898da
+    tests_sha256: 494f6cbeafacfc6ede63ea8548f8f5739b6d75f0e599436f3991eb53a67fc5c9
+    source_sha256: 93d0368cd6ef7e99c4ff284a943674753928805b2452412e12a19df02d445180
+  labels:
+    from: readers
+    readers: 3
+    agree: 3
+    read_on: '2026-12-24'
 - id: weekly-us-or-manual-odhs-open-page-1034
   citation: us-or/manual/odhs/open/page-1034
-  label: known_good
+  label: known_bad
   found_by: reviewer_answer
   inputs:
     module_sha256: 363eb87640746dfe0723145696bb1c058c9ccf2a274c78908e069649cbc28e3d
@@ -964,7 +2342,7 @@ cases:
     read_on: '2026-12-24'
 - id: weekly-us-or-manual-odhs-open-page-168
   citation: us-or/manual/odhs/open/page-168
-  label: known_good
+  label: known_bad
   found_by: reviewer_answer
   inputs:
     module_sha256: bf384737c3e09bb99720f3a75b23c5024f2999cf0f8ba673f06c3935423c0250
@@ -1009,6 +2387,19 @@ cases:
     module_sha256: 3402a51a53880c6c35ae5d64323e1c2ce485bfc29355ba5f4c7cdf3bfe48287d
     tests_sha256: b668555b3f6ce308ba6bd02e0aa5a50b28c66d1e5a1c2662bed4327f0c36a96a
     source_sha256: fbbad208ee7e286bc08998650eb6994fe6803d36f8e318fb02dad5f5349819c7
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: weekly-us-or-manual-odhs-open-page-820
+  citation: us-or/manual/odhs/open/page-820
+  label: known_bad
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: c4f1fcfcb08ebe394b3da6fdda7bbb1b4b0ebc26e83deb9d272f251efba9027e
+    tests_sha256: e4948cb716616d33758848c9e5c3bf1a5e6a08afa2dccb233947ac2f3629aa91
+    source_sha256: 50f8f4e7ae023485af4eb02a5ac4806294b597ab5c5533f6aa0cc528bc67ff5a
   labels:
     from: readers
     readers: 2
@@ -1269,6 +2660,19 @@ cases:
     module_sha256: dd31e04db18d0e2030b952c8158367d12070a8fb29f851cada8f8aa230bc987b
     tests_sha256: 699368cb61ebec143fc62c7fefda7b0c030aed455b823c5f728f097f35f724a7
     source_sha256: 3bd1f171ae51bac472c6c961618537cc28b9277b0c2a48bd220a3bfaff0fd642
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-24'
+- id: weekly-us-wv-manual-bfa-income-maintenance-manual-page-1830
+  citation: us-wv/manual/bfa/income-maintenance-manual/page-1830
+  label: known_bad
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: 53dbaadbf6f7359a54c8bc2969cf5486a4e01945286957d050891a1c5826e7f9
+    tests_sha256: ddd449fc2c703c360dbcfe123de1ecad5784dd70dac1c607add0c227e4075fae
+    source_sha256: 9216b10dfd67028b3dfbbd87cab8b95145f895b7e6296f43c7c41aa780013102
   labels:
     from: readers
     readers: 2

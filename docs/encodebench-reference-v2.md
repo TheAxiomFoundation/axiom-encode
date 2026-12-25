@@ -891,20 +891,32 @@ has no read reason, the rate of right reasons stays empty. With two arms it also
 the cases that only one arm refuses. The verdicts on units that are no case are shown,
 so nothing drops out unseen.
 
-**First cases: 98 modules, 28 known-bad and 70 known-good.**
+**First cases: 206 modules, 78 known-bad and 128 known-good.**
 
 | Source | Known-bad | Known-good |
 |---|---:|---:|
-| First weekly read: a random draw of reviewer-yes passes, and the core | 15 | 54 |
-| Stored faults behind a reviewer yes, two readers or more say `FAULT` | 13 | 0 |
+| Random sample of stored manual modules: the newest reviewer-yes pass of each unit | 33 | 66 |
+| First weekly read: a random draw of reviewer-yes passes, and the core | 26 | 46 |
+| Stored faults behind a reviewer yes | 19 | 0 |
 | First heading kit | 0 (its one case is among the stored faults) | 16 |
 
-Left out: 17 modules of the weekly read with a right rule and a wrong start, 6 modules
-that are units of a kit without a posted result, and one stored fault with an open
-question. Two units of the first heading kit have a disputed label in that kit: on one
-of them two readers say `RIGHT`, and the reviewer that sees the heading refuses it 3 of
-3 times. The cases of the second heading kit follow when its result is posted, and the landed
-modules with a formula fault follow too.
+Every label comes from two or three readers who saw the whole page or section, and two
+of them agree. For a fault they name the same error. Eight of the stored faults were
+read under the brief of the encoding queue, the others under the brief of the content
+read.
+
+The first index had 98 cases, most of them with labels from a short packet. All 98 got
+a new read of the whole page: 88 labels stayed, 5 changed from known-good to known-bad,
+none changed the other way, and 5 cases left the index because the readers did not
+settle them. A short packet hides faults, so no label may rest on one.
+
+Left out: modules with a right rule and a wrong start (17 of the weekly read and 12 of
+the random sample), 9 that the readers did not settle, one stored fault with an open
+question and one on which the readers disagree, and 4 units of a kit without a posted
+result. Two units of the first heading kit have a disputed label in that kit: on one of
+them two readers say `RIGHT`, and the reviewer that sees the heading refuses it 3 of 3
+times. The cases of the second heading kit follow when its result is posted, and the
+landed modules with a formula fault follow too.
 
 **All of them were found behind a reviewer yes** (`found_by: reviewer_answer`). They
 can compare two reviewers on the same cases, and the summary says so
@@ -970,7 +982,7 @@ for reviewer yes**, is noise.
    the new panels are frozen. **Built**, without control cases.
 4. Check cases: index, bundle command and the first cases. **Built**, with the start
    cases first.
-5. Reviewer replay record and its reader in `kit-records`. **Built**, with 98 cases.
+5. Reviewer replay record and its reader in `kit-records`. **Built**, with 206 cases.
 6. Input mapping and the engine scorer for stored test cases. The engine check of the
    faults of a content read is **built**; the scorer for the check cases of step 4 is not.
 7. The program table, the exclusion lists, the draw with its tests and its

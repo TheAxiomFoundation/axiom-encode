@@ -1,1 +1,1 @@
-Added a record for replays of the reviewer on stored modules, an index of 98 known cases, and `encodebench_cli kit-records --reviewer-cases`, which reads a finished reviewer kit. No model runs, and no gate changes.
+Added a record for replays of the reviewer on stored modules, an index of 206 known cases, and `encodebench_cli kit-records --reviewer-cases`, which reads a finished reviewer kit. No model runs, and no gate changes.
