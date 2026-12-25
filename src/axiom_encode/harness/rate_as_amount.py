@@ -14,6 +14,7 @@ reads the types that the module declares.
 from __future__ import annotations
 
 import ast
+import contextlib
 import functools
 from collections.abc import Callable, Iterable, Mapping
 from typing import Any
@@ -33,8 +34,9 @@ CHECK_RATE_AS_AMOUNT = declare_check(
         "printed number in it, so it passes for the sentence, but its result is wrong."
     ),
     fix=(
-        "Multiply the amount that the source names by the rate. If a rule only gives "
-        "out the rate, declare it as `Rate`."
+        "Multiply the amount that the source names by the rate. If the formula is "
+        "right, correct the declared type: `Rate` is for a percentage or a share, also "
+        "for an amount per dollar, and `Money` is for an amount."
     ),
     cause="encoder_output",
     gate="ci",
@@ -48,20 +50,29 @@ _Names = frozenset[str]
 def _terms(formula: str) -> tuple[_Names, tuple[_Names, ...]]:
     """The names that make up the result of a formula, and those that stand together.
 
-    A sum, a difference and a limit are made up of their names. A product, a quotient or
-    another function isn't: it has a unit of its own. Names also stand together where a
-    comparison has them on its two sides.
+    A sum, a difference and a limit are made up of their names, and a cell of its table. A
+    product, a quotient or another function isn't: it has a unit of its own. Names also
+    stand together where a comparison has them on its two sides.
     """
     from . import source_completeness as s
 
     together: list[_Names] = []
+    branches: dict[str, tuple[_Names, list[_Names]]] = {}
 
-    def terms(node: ast.AST, branches: Mapping[str, _Names]) -> _Names:
+    def terms(node: ast.AST) -> _Names:
         if isinstance(node, ast.Name):
-            return branches.get(node.id, frozenset((node.id,)))
-        parts = (terms(part, branches) for part in ast.iter_child_nodes(node))
+            names, inside = branches.get(node.id, (frozenset((node.id,)), []))
+            together.extend(inside)
+            return names
+        start = len(together)
+        parts = [terms(part) for part in ast.iter_child_nodes(node)]
         names = frozenset().union(*parts)
         match node:
+            case ast.BinOp(op=ast.Mult() | ast.Div()):
+                # A factor can change the unit: `price * (tax_per_dollar + city_rate)`.
+                del together[start:]
+            case ast.Subscript():
+                return parts[0]
             case ast.Compare():
                 together.append(names)
             case (
@@ -74,20 +85,32 @@ def _terms(formula: str) -> tuple[_Names, tuple[_Names, ...]]:
         return frozenset()
 
     def result(text: str) -> _Names:
-        branches: dict[str, _Names] = {}
         while branch := s._first_formula_branch_node(text):
             for condition in branch.selectors:
                 result(condition)
+            start = len(together)
+            names = frozenset().union(*map(result, branch.choices))
             place = f"_branch_{len(branches)}"
-            branches[place] = frozenset().union(*map(result, branch.choices))
+            branches[place] = names, together[start:]
+            del together[start:]
             text = f"{text[: branch.start]}{place}{text[branch.end :]}"
         expression = s._parse_formula_expression(text)
-        return terms(expression, branches) if expression else frozenset()
+        return terms(expression) if expression else frozenset()
 
     try:
         return result(formula), tuple(together)
     except RecursionError:
         return frozenset(), ()
+
+
+def _numbers_in(value: Any) -> Iterable[float]:
+    """The number that a parameter holds, or those in the cells of its table."""
+    if isinstance(value, Mapping):
+        for cell in value.values():
+            yield from _numbers_in(cell)
+    else:
+        with contextlib.suppress(TypeError, ValueError):
+            yield float(value)
 
 
 def rate_as_amount_issues(
@@ -108,21 +131,26 @@ def rate_as_amount_issues(
     types = {name: str(entry.get("dtype")).lower() for name, entry in named.items()}
     # Not a `Decimal`: 0.5 is 50 percent, but also what `floor(amount + 0.5)` adds.
     held = {
-        name: set(map(s._rule_version_scalar, s._rule_version_mappings(entry))) - {None}
+        name: {
+            round(number, 6)
+            for version in s._rule_version_mappings(entry)
+            for key in ("formula", "value", "values")
+            for number in _numbers_in(version.get(key))
+        }
         for name, entry in named.items()
         if types[name] == "rate"
     }
     if not any(held.values()):
         return ()
-    printed = [(round(n.value, 6), n.has_rate_context) for n in numbers(source_text)]
-    # "A rate of $0.05" is an amount, and it equals 5 percent. Zero percent is zero.
-    amounts = {value for value, percent in printed if not percent} | {0}
-    percentages = {value for value, _ in printed} - amounts
-    rates = {
-        name
-        for name, values in held.items()
-        if any(round(float(value), 6) in percentages for value in values)
-    }
+    # A percentage is read as a hundredth. "A rate of $0.05" is an amount, and it equals 5
+    # percent. Zero percent of an amount is zero.
+    percentages, amounts = set(), {0}
+    for number in numbers(source_text):
+        if not number.requires_rate_context:
+            amounts.add(round(number.value, 6))
+        elif number.has_rate_context:
+            percentages.add(round(number.value, 6))
+    rates = {name for name, values in held.items() if values & percentages - amounts}
     if not rates:
         return ()
     formulas = {
@@ -156,9 +184,10 @@ def rate_as_amount_issues(
                 f"[complete-source-unit:formula] `{name}` uses the rate `{used[0]}` as "
                 "an amount of money"
                 + (f", together with `{beside[0]}`" if beside else "")
-                + f": `{' '.join(formula.split())}`. It holds a percentage that the "
-                "source prints. A percentage can multiply an amount, but it can't be "
-                "added to one, taken off, limit one, be compared with one or be one.",
+                + f": `{' '.join(formula.split())}`. The rate comes from a percentage "
+                "that the source prints. A percentage can multiply an amount, but it "
+                "can't be added to one, taken off, limit one, be compared with one or "
+                "be one. Multiply by the rate, or correct a wrong declared type.",
                 check=CHECK_RATE_AS_AMOUNT,
                 subject=IssueSubject(citation=corpus_citation_path or None, rule=name),
                 expected="an amount multiplied by the rate",

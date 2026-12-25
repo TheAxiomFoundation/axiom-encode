@@ -425,19 +425,20 @@ asks for the number, but it reads no operation in "5 percent of". So the sentenc
 met by `income + credit_rate`, by `max(income, credit_rate)` and by `credit_rate` alone.
 
 A percentage has no unit, so this check reads no words. It asks about each `Rate` that
-holds a percentage of the source, and about each `Rate` rule that passes one on, such as
-the rate that applies. It refuses:
+holds a percentage of the source, also in a cell of its table, and about each `Rate` rule
+that passes one on, such as the rate that applies. It refuses:
 
-- a sum, a difference, a limit or a comparison with such a rate and a `Money` value,
-  wherever it stands in a formula;
-- a `Money` rule whose result is such a rate, or is made up of one.
+- a sum, a difference, a limit or a comparison with such a rate and a `Money` value;
+- a `Money` rule whose result is such a rate, or a sum with one.
 
 It says nothing when it can't be sure:
 
-- The source also prints the value as a plain number, such as $0.05.
+- The sum is multiplied or divided. A factor can change the unit, as in
+  `price * (tax_per_dollar + city_rate)`.
+- The source also prints the value as an amount, such as $0.05.
 - The rate is a `Decimal`. 0.5 is 50 percent, but also what `floor(amount + 0.5)` adds.
-- The rate comes from an import, or the module doesn't say that the other value is
-  `Money`.
+- The rate is written as `1 / 3` or comes from an import, or the module doesn't say that
+  the other value is `Money`.
 
 A wrong product still passes, such as `income / credit_rate` or 5 percent of the wrong
 amount.

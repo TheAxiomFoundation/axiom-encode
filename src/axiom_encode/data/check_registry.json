@@ -315,7 +315,7 @@
     {
       "category": "complete-source-unit:formula",
       "cause": "encoder_output",
-      "fix": "Multiply the amount that the source names by the rate. If a rule only gives out the rate, declare it as `Rate`.",
+      "fix": "Multiply the amount that the source names by the rate. If the formula is right, correct the declared type: `Rate` is for a percentage or a share, also for an amount per dollar, and `Money` is for an amount.",
       "gate": "ci",
       "id": "complete-source-unit:formula/rate-as-amount",
       "requires": "A `Rate` that holds a percentage of the source multiplies or divides an amount. It isn't added to a `Money` value, taken off, a limit of one, compared with one, or the result of a `Money` rule.",
