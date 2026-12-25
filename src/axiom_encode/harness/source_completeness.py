@@ -53186,9 +53186,11 @@ def _source_selector_distinctive_concept_matches(
 # "is not participating in, financing or interested": what `neither_..._nor_...` says.
 _ONE_NOT_FOR_A_LIST = re.compile(
     r"^(?!.*\bneither\b).*\bnot\b"
-    r"(?!.*\b(?:not|and|but|is|are|was|were|has|have|does|do)\b).*\bor\b"
-    # "is not registered or lives abroad" has a verb of its own.
-    r"(?!\s+(?:\w+ly\s+)?\w+s\b)"
+    r"(?!.*\b(?:not|and|but|is|are|was|were|has|have|does|do)\b)"
+    # Check every alternative, even if an earlier "or" joins two adjectives.
+    r"(?!.*\bor\s+(?:\w+ly\s+)?(?:\w+s|can|could|may|might|must|"
+    r"shall|should|will|would|lived)\b)"
+    r".*\bor\b"
 )
 
 

@@ -294,6 +294,16 @@ def test_a_pointer_cannot_take_the_licence_pair(table, pointer_first):
 
 
 @pytest.mark.parametrize(
+    "ending", ["lived abroad", "can work", "insured or lives abroad"]
+)
+def test_one_not_does_not_cover_an_independent_verb(ending):
+    name = "neither_registered_nor_" + ending.replace(" ", "_")
+    assert not sc._source_exception_selector_active_value(
+        f"if the person is not registered or {ending}", name
+    )
+
+
+@pytest.mark.parametrize(
     "effect", ["is eligible for benefits if", "is entitled to benefits when"]
 )
 def test_a_student_cannot_be_required(effect):
