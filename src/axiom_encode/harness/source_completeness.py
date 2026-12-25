@@ -168,6 +168,7 @@ from axiom_encode.printed_source_rows import (
     PrintedRowStructure,
     recognize_printed_rows,
 )
+from axiom_encode.reviewed_unit_rows import UnitDutyRows
 from axiom_encode.rulespec_citation_paths import citation_rulespec_path
 from axiom_encode.statute import (
     CitationParts,
@@ -2641,50 +2642,6 @@ _SOURCE_BOUND_RUNTIME_GAP_LANGUAGE = re.compile(
     r"timing|workflow"
     r")[a-z-]*\b",
     flags=re.IGNORECASE,
-)
-_ADMINISTRATIVE_SOURCE_ARTIFACT_LANGUAGE = re.compile(
-    r"\b(?:"
-    r"amendment|approval|audit|certification|comment|complaint|consultation|"
-    r"copy|document|filing|hearing|inspection|notice|plan|procedure|"
-    r"recommendation|record|report|return|submission|waiver"
-    r")[a-z-]*\b",
-    flags=re.IGNORECASE,
-)
-_ADMINISTRATIVE_SOURCE_ACTION_LANGUAGE = re.compile(
-    r"\b(?:"
-    r"adopt|approve|certif|consult|contain|conduct|disapprov|enforce|establish|"
-    r"file|investigat|notify|prescrib|publish|recommend|review|submit|waiv"
-    r")[a-z-]*\b",
-    flags=re.IGNORECASE,
-)
-_SOURCE_BOUND_RUNTIME_GAP_STOPWORDS = frozenset(
-    {
-        "administrative",
-        "available",
-        "because",
-        "cannot",
-        "capability",
-        "capabilities",
-        "computed",
-        "current",
-        "encoded",
-        "encoding",
-        "exact",
-        "input",
-        "inputs",
-        "missing",
-        "required",
-        "requires",
-        "representation",
-        "representations",
-        "runtime",
-        "section",
-        "source",
-        "statute",
-        "under",
-        "unavailable",
-        "until",
-    }
 )
 _IMPRECISE_DEFERRAL_RETRY_EXAMPLE = """\
     - output: de:statutes/estg/32a/6#surviving_spouse_splitting_tax
@@ -10562,6 +10519,22 @@ CHECK_NUMERIC_RECALL_VALUE_UNNAMED = declare_check(
 )
 
 
+@contextlib.contextmanager
+def _unit_reading_scopes(
+    corpus_citation_path: str, unit_source_text: str
+) -> Iterator[None]:
+    """The scopes in which every reader of one source unit reads its text."""
+
+    with (
+        _us_manual_prose_scope(corpus_citation_path, unit_source_text=unit_source_text),
+        _proven_running_header_scope(corpus_citation_path, unit_source_text),
+        _proven_household_size_row_scope(unit_source_text),
+        _proven_printed_size_table_scope(corpus_citation_path, unit_source_text),
+        _condition_cue_scope(corpus_citation_path),
+    ):
+        yield
+
+
 def analyze_complete_source_unit(
     content: str,
     authoritative_source_text: str,
@@ -10588,6 +10561,7 @@ def analyze_complete_source_unit(
     publisher_spans: PublisherSpans | None = None,
     unit_heading: str | None = None,
     sibling_headings: SiblingHeadings = None,
+    reviewed_duty_rows: UnitDutyRows | None = None,
 ) -> CompleteSourceUnitAnalysis:
     """Analyze one artifact against its authoritative, resolver-owned body.
 
@@ -10611,19 +10585,12 @@ def analyze_complete_source_unit(
     ``sibling_headings`` are the headings of the unit's siblings in that
     release (or a callable that loads them); a navigation list is proven only
     against them.
+    ``reviewed_duty_rows`` are the reviewed duty rows of this unit text
+    (`reviewed_unit_rows.load_unit_duty_rows`). Without them no deferral is
+    accepted as an agency or staff duty.
     """
 
-    with (
-        _us_manual_prose_scope(
-            corpus_citation_path, unit_source_text=authoritative_source_text
-        ),
-        _proven_running_header_scope(corpus_citation_path, authoritative_source_text),
-        _proven_household_size_row_scope(authoritative_source_text),
-        _proven_printed_size_table_scope(
-            corpus_citation_path, authoritative_source_text
-        ),
-        _condition_cue_scope(corpus_citation_path),
-    ):
+    with _unit_reading_scopes(corpus_citation_path, authoritative_source_text):
         source_text = authoritative_source_text.strip()
         if not source_text:
             issue = (
@@ -10693,6 +10660,7 @@ def analyze_complete_source_unit(
                     imported_export_bindings=imported_export_bindings,
                     imported_proof_source_context=imported_proof_source_context,
                     resolved_dependency_outputs=resolved_dependency_outputs,
+                    reviewed_duty_rows=reviewed_duty_rows,
                     source_context=source_context,
                 )
                 analysis = None
@@ -10898,6 +10866,7 @@ def _analyze_rulespec_payload(
     authenticated_same_act_aliases: Sequence[str],
     imported_symbol_contents: Sequence[tuple[str, str]],
     resolved_dependency_outputs: Sequence[str],
+    reviewed_duty_rows: UnitDutyRows | None,
     imported_export_bindings: Sequence[ResolvedImportedExport] = (),
     imported_proof_source_context: Mapping[str, str | None] | None = None,
     source_context: Mapping[str, str | None] | None = None,
@@ -10987,6 +10956,7 @@ def _analyze_rulespec_payload(
         branches=branches,
         authenticated_same_act_aliases=authenticated_same_act_aliases,
         resolved_dependency_outputs=resolved_dependency_outputs,
+        reviewed_duty_rows=reviewed_duty_rows,
         deferred_clauses=deferred_clauses,
         imprecise_paths=imprecise_deferral_paths,
     )
@@ -13977,6 +13947,56 @@ def _deferral_anchor_bases(corpus_citation_path: str) -> tuple[str, ...]:
     return tuple(dict.fromkeys((base, module_root)))
 
 
+def unproven_deferral_branches(
+    payload: object,
+    *,
+    corpus_citation_path: str,
+    source_text: str,
+    authenticated_same_act_aliases: Sequence[str] = (),
+    reviewed_duty_rows: UnitDutyRows | None = None,
+) -> list[tuple[str, ...]]:
+    """The deferred source branches that the deferral check does not accept.
+
+    It reads the text as :func:`analyze_complete_source_unit` does, in the same
+    scopes. That function can also credit a deferral to a resolved dependency
+    output, which is not known here: such a deferral is listed. An output
+    outside the unit's own anchors names no source branch and is not listed.
+    """
+
+    module = payload.get("module") if isinstance(payload, dict) else None
+    records = module.get("deferred_outputs") if isinstance(module, dict) else None
+    if not isinstance(records, list):
+        return []
+    with _unit_reading_scopes(corpus_citation_path, source_text):
+        source_text = source_text.strip()
+        covered, _issues = _deferred_coverage(
+            payload,
+            corpus_citation_path=corpus_citation_path,
+            source_text=source_text,
+            branches=recognize_source_structure(
+                source_text, corpus_citation_path=corpus_citation_path
+            ),
+            authenticated_same_act_aliases=authenticated_same_act_aliases,
+            reviewed_duty_rows=reviewed_duty_rows,
+        )
+    anchors = [
+        anchor.lower() for anchor in _deferral_anchor_bases(corpus_citation_path)
+    ]
+    found: list[tuple[str, ...]] = []
+    for record in records:
+        if not isinstance(record, dict):
+            continue
+        target = str(record.get("output") or "").strip().split("#", 1)[0].lower()
+        for anchor in anchors:
+            if target != anchor and not target.startswith(f"{anchor}/"):
+                continue
+            path = tuple(part for part in target[len(anchor) :].split("/") if part)
+            if path not in covered:
+                found.append(path)
+            break
+    return list(dict.fromkeys(found))
+
+
 def _manual_or_form_module_target(corpus_citation_path: str) -> str | None:
     """Return the module's own RuleSpec target of a manual or form unit.
 
@@ -14266,6 +14286,7 @@ def _deferred_coverage(
     branches: Sequence[SourceStructureBranch],
     authenticated_same_act_aliases: Sequence[str] = (),
     resolved_dependency_outputs: Sequence[str] = (),
+    reviewed_duty_rows: UnitDutyRows | None = None,
     deferred_clauses: list[SourceStructureBranch] | None = None,
     imprecise_paths: list[tuple[int, tuple[str, ...]]] | None = None,
 ) -> tuple[set[tuple[str, ...]], list[str]]:
@@ -14458,11 +14479,10 @@ def _deferred_coverage(
                     path=candidate_path,
                     authenticated_same_act_aliases=authenticated_same_act_aliases,
                 )
-                or _reason_names_source_bound_runtime_gap(
-                    reason,
-                    candidate_scope_text,
-                    path=candidate_path,
-                    corpus_citation_path=corpus_citation_path,
+                or _reviewed_duty_covers_branch(
+                    candidate_path,
+                    branches=branches,
+                    reviewed_duty_rows=reviewed_duty_rows,
                 )
                 or _reason_covers_source_authenticated_repeal(
                     reason,
@@ -21011,49 +21031,45 @@ def _prose_dependency_is_external(
     )
 
 
-def _reason_names_source_bound_runtime_gap(
-    reason: str,
-    source_scope_text: str,
-    *,
+def _reviewed_duty_covers_branch(
     path: tuple[str, ...],
-    corpus_citation_path: str,
+    *,
+    branches: Sequence[SourceStructureBranch],
+    reviewed_duty_rows: UnitDutyRows | None,
 ) -> bool:
-    """Accept a concrete runtime gap anchored to the exact current legal branch."""
+    """The deferred branch is a reviewed agency or staff duty.
 
-    if (
-        not path
-        or not source_scope_text.strip()
-        or not _MISSING_DEPENDENCY_LANGUAGE.search(reason)
-        or not _SOURCE_BOUND_RUNTIME_GAP_LANGUAGE.search(reason)
-        or not _ADMINISTRATIVE_SOURCE_ARTIFACT_LANGUAGE.search(source_scope_text)
-        or not _ADMINISTRATIVE_SOURCE_ACTION_LANGUAGE.search(source_scope_text)
-        or source_states_explicit_computation(source_scope_text)
-    ):
-        return False
-    citation_parts = [
-        part for part in corpus_citation_path.strip("/").split("/") if part
-    ]
-    if len(citation_parts) < 3 or not (
-        citation_parts[1] == "statute" or citation_parts[:2] == ["us", "regulation"]
-    ):
-        return False
-    if not _reason_cites_exact_current_statute_branch(
-        reason,
-        corpus_citation_path=corpus_citation_path,
-        path=path,
-    ):
-        return False
+    Only the reviewed row decides (:mod:`axiom_encode.reviewed_unit_rows`): it
+    binds the exact branch and its exact text. The wording of the reason is no
+    proof and is not read. No word of the source is one either: a sentence
+    about a notice or a report can end with a rule. A branch that states a
+    computation is refused also with a row.
 
-    def substantive_tokens(text: str) -> set[str]:
-        return {
-            token
-            for token in re.findall(r"[a-z][a-z0-9]+", text.lower())
-            if len(token) >= 5 and token not in _SOURCE_BOUND_RUNTIME_GAP_STOPWORDS
-        }
+    A deferral covers every branch with this path and all their descendants,
+    also when a unit uses one label twice. So each text with this path needs
+    its row, a descendant must stand inside one of these texts, and no text of
+    a descendant may have a withdrawn row.
+    """
 
-    # Two shared source terms keep an exact self-citation from laundering a vague
-    # or invented capability assertion into complete-source coverage.
-    return len(substantive_tokens(reason) & substantive_tokens(source_scope_text)) >= 2
+    if reviewed_duty_rows is None or not path:
+        return False
+    own = [branch for branch in branches if branch.path == path]
+    return (
+        bool(own)
+        and all(
+            reviewed_duty_rows.proves(path, branch.text)
+            and not source_states_explicit_computation(branch.text)
+            for branch in own
+        )
+        and all(
+            not reviewed_duty_rows.withdraws(branch.text)
+            and any(
+                owner.start <= branch.start and branch.end <= owner.end for owner in own
+            )
+            for branch in branches
+            if len(branch.path) > len(path) and branch.path[: len(path)] == path
+        )
+    )
 
 
 def _reason_covers_source_authenticated_repeal(

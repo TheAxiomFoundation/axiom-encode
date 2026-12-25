@@ -129,6 +129,8 @@
     "repair:companion-preservation": "out_of_encoder",
     "review-content/no-digest": "structure",
     "review-finding:unaddressed": "structure",
+    "reviewed-unit-rows:change": "out_of_encoder",
+    "reviewed-unit-rows:module": "out_of_encoder",
     "rulespec:engine-unread-key/formula-beside-values": "structure",
     "rulespec:engine-unread-key/merge-key": "structure",
     "rulespec:engine-unread-key/rule": "structure",

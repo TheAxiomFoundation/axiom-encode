@@ -2236,6 +2236,30 @@
       "why": "An unchanged replacement leaves the reviewed problem in the repository."
     },
     {
+      "category": "reviewed-unit-rows:change",
+      "cause": "infra",
+      "fix": "Restore the row. To correct a wrong decision set `withdrawn` to the reason in every row of that branch text; for a new text or corpus version add a new row.",
+      "gate": "guard-generated",
+      "id": "reviewed-unit-rows:change",
+      "requires": "A change to `unit-classification/` keeps every reviewed row of the base: it adds rows, or it withdraws the rows of a text. Each file can be read, and a unit has its rows in one file.",
+      "severity": "important",
+      "site": "axiom_encode/reviewed_unit_rows.py:classification_change_issues",
+      "title": "Reviewed unit row deleted, edited or malformed",
+      "why": "A signed module does not name the rows that it was validated against. A deleted or edited row would hide that its deferral lost its proof."
+    },
+    {
+      "category": "reviewed-unit-rows:module",
+      "cause": "encoder_output",
+      "fix": "Land the change of the classification rows first, then the module. For a withdrawn row encode the branch, or defer it for an exact missing dependency, and sign the module again.",
+      "gate": "guard-generated",
+      "id": "reviewed-unit-rows:module",
+      "requires": "A changed module comes after the reviewed rows of its unit. After a withdrawal in the unit, each of its deferrals holds without that row.",
+      "severity": "important",
+      "site": "axiom_encode/reviewed_unit_rows.py:module_row_issues",
+      "title": "Changed module relies on an unlanded or withdrawn reviewed row",
+      "why": "The row is the only proof that a deferred branch states no rule. A change that brings the module and its proof together, or a module that was signed before the withdrawal, has no reviewed proof."
+    },
+    {
       "category": "rulespec:engine-unread-key",
       "cause": "encoder_output",
       "fix": "Keep the table in one rule (versions with `values` only) and put the formula in a separate derived rule that reads the table.",
