@@ -793,23 +793,30 @@ Known limits of the rule:
   Limit: a dating phrase with no listed word beside an accepted form is not seen
   (`approved`, `implemented`).
 - A date with its day in the unit text is a start only in a positive form.
-  Directly in front of it stands "effective", "takes effect", "beginning",
-  "starting", "commencing", "on or after", "from and after" or a date label
-  ("Effective Date", "Issue Date", "Revision Date", "Release Date", "Start
-  Date"), with no "not",
-  "never" or "no longer" up to two words before; or a stamp ("Revised", "Rev.",
+  Directly in front of it stands "effective", "operative", "takes effect",
+  "comes into force" (or "effect", "operation"), "with effect from", "has effect
+  from", "in force from", "beginning", "starting", "commencing", "on or after",
+  "from and after" or a date label ("Effective Date", "Issue Date", "Revision
+  Date", "Release Date", "Start Date"), with no "not", "never", "no longer",
+  "cannot" or "ceases to" up to two words before; or a stamp ("Revised", "Rev.",
   "Updated", "Issued") that opens its line or clause. Or directly behind it stands
   the end of a period ("October 1, 2025 through September 30, 2026") or "and
-  after", where the date opens that period. Every place that prints the date must
-  have such a form. So "entered on 5/16/80 ... beginning 5/16/80" and "prior to
-  July 1, 2004 ... on or after July 1, 2004" give no start. The cost: a right
-  start in another form (`[Eff and comp 11/19/05]`, `NMAC - N, 07/01/2004`,
-  `(08/01/2024, 23-28)`, `the rule 1/1/2025 through 12/31/2025` without
-  "from"), or one that the text also prints another way, needs
-  another basis. Limits on the other side: "repealed effective July 1, 2024", the
-  benefit period of an example person ("from 3/1/2021 through 2/28/2022") and
-  another beginning than that of the rule still count. A date in an
-  `effective_period` proof text from outside the unit text needs no form.
+  after", where the date opens that period; a word in capitals, such as the title
+  of a table, can stand in front of it there. Or the date is the end of a period
+  behind "but before", and the same sentence opens that period with "beginning" or
+  "on or after": the next state begins there, so in "beginning on and after January
+  1, 2025 but before January 1, 2027" both dates are starts. Every place that
+  prints the date must have such a form. So "entered on 5/16/80 ... beginning
+  5/16/80" and "prior to July 1, 2004 ... on or after July 1, 2004" give no start.
+  The cost: a right start in another form (`[Eff and comp 11/19/05]`, `NMAC - N,
+  07/01/2004`, `(08/01/2024, 23-28)`, `the rule 1/1/2025 through 12/31/2025`
+  without "from", the end of a period behind "and before" or "but prior to", or
+  "Effective upon enactment, July 4, 2025"), or one that the text also prints
+  another way, needs another basis. Limits on the other side: "repealed effective
+  July 1, 2024", the benefit period of an example person ("from 3/1/2021 through
+  2/28/2022", also with "but before") and another beginning than that of the rule
+  still count. A date in an `effective_period` proof text from outside the unit
+  text needs no form.
 - A manual number has the shape of a date (`WAG 06-20-00`, `PM 03-02-00`). It
   is read as a number, so it bars no snapshot and supports no start, only where
   the unit's row names the prefix (`text_number_forms.py`, #2781): a metadata key

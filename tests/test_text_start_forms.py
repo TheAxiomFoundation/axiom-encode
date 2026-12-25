@@ -1,11 +1,12 @@
 """A printed date is a start only where the text says so (#2941).
 
-Every text here is made up.
+Every text here is made up, apart from the replay fixtures.
 """
 
 from __future__ import annotations
 
 from datetime import date
+from pathlib import Path
 
 import pytest
 
@@ -14,6 +15,7 @@ from axiom_encode.harness.text_start_forms import FULL_DATE, text_prints_start
 from tests.test_start_date_basis import WITHOUT, evidence, found, module
 
 DAY = date(2024, 7, 1)
+REPLAY = Path(__file__).parent / "fixtures" / "us_replay_benchmark"
 PRINTS = [
     "2024-07-01",
     "7/1/2024",
@@ -80,6 +82,27 @@ def test_every_form_of_a_date_is_judged(printed):
         "July 1, 2024, or later",
         "from July 1, 2024 onward",
         "Effective July 1, 2024. The limit begins on July 1, 2024.",
+        # Plain words of commencement.
+        "This section shall become operative on July 1, 2024.",
+        "Operative date: July 1, 2024",
+        "These Regulations come into force on 1 July 2024.",
+        "The order came into operation on 1 July 2024.",
+        "The rate comes into effect on July 1, 2024.",
+        "With effect from 1 July 2024, the rate is 10.",
+        "This section has effect from 1 July 2024.",
+        "The amount is in force from July 1, 2024.",
+        "The amount is in effect from July 1, 2024.",
+        # A period behind the title of a table.
+        "MAXIMUM ASSET LIMITS JULY 1, 2024, TO JUNE 30, 2025 All households $3,000",
+        # The end of a period that the same sentence opens: the next state begins.
+        "for years beginning on and after January 1, 2022, but before July 1, 2024",
+        "for years beginning January 1, 2022 but before the 1st day of July, 2024",
+        "for years beginning after December 31, 2021, but before July 1, 2024",
+        "paid on or after Jan. 1, 2022\nbut before July 1, 2024",
+        "filed on or after the effective date of the act but before July 1, 2024",
+        "The limit does not apply on or after July 1, 2023 but before July 1, 2024.",
+        "beginning on or after July 1, 2023, but before July 1, 2024, 5 percent. "
+        "Beginning on or after July 1, 2024, but before July 1, 2025, 6 percent.",
     ],
 )
 def test_a_text_that_says_start(text):
@@ -89,6 +112,15 @@ def test_a_text_that_says_start(text):
 @pytest.mark.parametrize(
     "text",
     [
+        # "But before" with no period that the same sentence opens.
+        "The person came, but before July 1, 2024 the clerk had closed the case.",
+        "It is paid on or after July 1, 2023. The person came but before July 1, 2024.",
+        "Paid on or after July 1, 2023\n\nThe person came but before July 1, 2024",
+        "At the beginning of the interview, but before July 1, 2024, ask for it.",
+        # The end of such a period, and the end of a rule beside it.
+        "beginning on or after July 1, 2023 but before July 1, 2024. Prior to "
+        "July 1, 2024, count it.",
+        "on or after July 1, 2023 and prior to July 1, 2024",
         # An example person, whose status also "begins" on the day.
         "A person entered on July 1, 2024 and is qualified, beginning July 1, 2024.",
         # The end of a rule, alone and beside the next rule.
@@ -104,6 +136,11 @@ def test_a_text_that_says_start(text):
         "It is not yet effective July 1, 2024.",
         "It will never again become effective July 1, 2024.",
         "It does not begin July 1, 2024.",
+        "The waiver, which cannot be effective July 1, 2024, stays.",
+        "The rule ceases to be effective July 1, 2024.",
+        "The rules cease to have effect from July 1, 2024.",
+        "These Regulations do not come into force on July 1, 2024.",
+        "The section becomes inoperative on July 1, 2024.",
         "not on or after July 1, 2024",
         "from July 1, 2023 through July 1, 2024 - June 30, 2025",
         "(prior to July 1, 2024 or after June 30, 2025)",
@@ -130,6 +167,45 @@ def test_a_text_that_does_not(text):
     assert basis(text) is None
     [(check, start)] = found(module("2024-07-01"), evidence(), text=text)
     assert (check, start) == (WITHOUT, "2024-07-01")
+
+
+@pytest.mark.parametrize(
+    ("fixture", "start", "expected"),
+    [
+        # The next period, and the day after the last one.
+        ("38131544124", "2025-01-01", "printed"),
+        ("38131544124", "2027-01-01", "printed"),
+        # A period behind the title of a table.
+        ("36550604743", "2023-10-01", "printed"),
+        (
+            "local-usda-snap-fy2027-cola-asset-limit-existence-20261222",
+            "2026-10-01",
+            "printed",
+        ),
+        (
+            "local-usda-snap-fy2027-cola-household-size-range-20261222",
+            "2026-10-01",
+            "printed",
+        ),
+        # A known cost: "effective upon enactment, July 4, 2025", and the day of
+        # signing. The corpus manifest of the memorandum states the date.
+        ("35113847668", "2025-07-04", None),
+        # A tax-estimate period, the stamp of a page, and "after December 31, 2026".
+        ("36608658862", "2026-01-01", None),
+        (
+            "local-us-ar-snap-manual-page-412-section-entry-20261217",
+            "2021-01-01",
+            None,
+        ),
+        ("local-usc-42-1396a-xx-outline-67eb657c", "2026-12-31", None),
+    ],
+)
+def test_the_text_of_a_replay_fixture(fixture, start, expected):
+    text = (REPLAY / fixture / "source.txt").read_text(encoding="utf-8")
+    candidate = (REPLAY / fixture / "candidate.yaml").read_text(encoding="utf-8")
+    assert f"effective_from: '{start}'" in candidate
+    assert sde.text_prints_date(text, date.fromisoformat(start))
+    assert basis(text, date.fromisoformat(start)) == expected
 
 
 def test_a_cut_window_opens_no_clause():
