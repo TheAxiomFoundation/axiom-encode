@@ -1411,11 +1411,11 @@ the clauses that need its evidence, and it asks for a case in which this clause 
 A formula that fits isn't proof: the clause may be meant for a branch that is missing,
 wrong or untested.
 
-One kind of clause has no computation of its own: a list that begins with "In the formula"
-and has an item "calculated using the formula in section ME 3". A right module with its
-condition in the same rule always lacks evidence for it. For such a list the finding says
-how the module can give the evidence: with the imported item, in a rule without branches
-that quotes the printed formula and the list.
+A list of items can be read as a clause of its own, such as "In the formula, … net income
+is …, calculated using the formula in section ME 3". A right module with one branch that
+isn't zero lacks evidence for it. Once a case tests every alternative and limit of the
+list, the printed formula can stand in a rule without branches that quotes the formula
+and the list, and the rule with the condition reads that rule.
 
 ## Counts of rows
 

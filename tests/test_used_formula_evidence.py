@@ -3,9 +3,6 @@
 The Act, the modules and the cases are made up, and the amounts worked out by hand.
 """
 
-from pathlib import Path
-
-import pytest
 import yaml
 
 from axiom_encode.harness import source_completeness as sc
@@ -127,22 +124,21 @@ def _home(kind, cost, result):
     return given | costs | {"deductible": 300}, {"grant": result}
 
 
-def test_a_list_of_items_can_have_its_evidence_from_a_rule_without_branches():
+def test_a_branch_counts_for_one_clause():
     # More cases of the same branch add no evidence.
     cases = [_kites(26, credit=15000), _kites(0, credit=0), _kites(13, credit=7500)]
     (finding,) = _missing(KITES, {"credit": FLYING.format(CREDIT)}, *cases)
     assert finding.found == USED
     assert (
         " A formula of `credit` fits this clause, but a branch counts for one clause "
-        "only, however many cases reach it, and this one is needed for `1 The kite credit"
+        "only, however many cases reach it, while a rule without `if` or `match` counts "
+        "in each case. This branch is needed for `1 The kite credit"
     ) in finding
     assert (
-        "Another section works out an item of this list. Import its amount. If the "
-        "formula is exactly the printed one, put it in a rule without `if` or `match` "
-        "that quotes the printed formula and this list, let `credit` read it, and assert "
-        "that rule in two cases with a result other than zero."
+        "Add a case in which this clause applies and gives a result other than zero, and "
+        "check what the module gives there."
     ) in finding
-    # The right module that follows this advice passes.
+    # The same amounts from a rule without `if`, which the rule with the condition reads.
     rules = {"full_credit": CREDIT, "credit": FLYING.format("full_credit")}
     cases = [
         _kites(26, full_credit=15000, credit=15000),
@@ -155,9 +151,7 @@ def test_a_list_of_items_can_have_its_evidence_from_a_rule_without_branches():
 def test_a_rule_without_branches_gives_evidence_in_each_case():
     (finding,) = _missing(KITES, {"credit": CREDIT}, _kites(26, credit=15000))
     assert finding.found == USED
-    assert (
-        "but a case counts for one clause only, and these cases are needed" in finding
-    )
+    assert "but each case of a rule counts for one clause only, and these" in finding
     assert "Add a case in which this clause applies and gives a result other" in finding
     # A result of zero shows nothing.
     zero = [_kites(26, credit=15000), _kites(0, credit=0)]
@@ -166,16 +160,16 @@ def test_a_rule_without_branches_gives_evidence_in_each_case():
     assert not _missing(KITES, {"credit": CREDIT}, *cases)
 
 
-def test_a_clause_with_its_own_computation_gets_no_recipe():
+def test_the_case_that_is_asked_for_shows_an_untested_branch():
     # A tenant pays 5,000 − 300 = 4,700 and an owner 7,000 − 300 = 6,700. No case has a
-    # lodger, whose branch is wrong, and a rule without branches would hide that.
+    # lodger, whose branch is wrong: 2,000 + 300 = 2,300 instead of 1,700.
     homes = [_home("tenant", 5000, 4700), _home("owner", 7000, 6700)]
     (finding,) = _missing(GRANTS, {"grant": GRANT.format("+")}, *homes)
     assert finding.found == USED
-    assert "Add a case in which this clause applies" in finding
-    assert "without `if`" not in finding
-    homes.append(_home("lodger", 2000, 1700))
-    assert not _missing(GRANTS, {"grant": GRANT.format("-")}, *homes)
+    assert "and `2 The housing grant of an owner" in finding.replace("`, `", "` and `")
+    lodger = _home("lodger", 2000, 1700)
+    assert _missing(GRANTS, {"grant": GRANT.format("+")}, *homes, lodger)
+    assert not _missing(GRANTS, {"grant": GRANT.format("-")}, *homes, lodger)
 
 
 def test_a_clause_that_nothing_fits_keeps_its_words():
@@ -215,41 +209,7 @@ def _clause(number):
 
 def test_the_words_name_at_most_three_clauses():
     needed_for = {("tax", f"leaf:{n}"): _clause(n) for n in reversed(range(5))}
-    words = sc._used_evidence_feedback(_clause(9), needed_for)
+    words = sc._used_evidence_feedback(needed_for)
     assert "needed for `Clause 0 is one plus two. Clause 0" in words
     assert "Clause 2 is" in words and "Clause 3 is" not in words
     assert ", 2 more. Add a case" in words
-
-
-@pytest.mark.parametrize(
-    ("text", "only_lists"),
-    [
-        (KITES[1], True),
-        # The words of the issue and of the public corpus for section ME 1(3).
-        (
-            "Definition of items in formula\n3\nIn the formula,—\na\nprescribed amount is "
-            "$36,604:\nb\nnet family scheme income is the net family scheme income, "
-            "calculated using the formula in section ME 3, for a relationship period "
-            "containing the entitlement period, of—\ni\nthe person:\nc\nweekly periods is "
-            "the number of periods of 1 week in the entitlement period for which the "
-            "person is a full-time earner.",
-            True,
-        ),
-        (KITES[1].replace("calculated using", "of the year. Using"), False),
-        (KITES[1].replace("In the formula", "For the credit"), False),
-        (KITES[1].replace("the number of weeks", "the weeks divided by 2"), False),
-        (KITES[1].replace("the number of weeks", "the total of the weeks"), False),
-        (KITES[1].replace("the number of weeks", "found by deducting two"), False),
-        (KITES[0], False),
-    ],
-)
-def test_which_clauses_only_list_items(text, only_lists):
-    assert sc._only_lists_items(text) is only_lists
-
-
-def test_a_real_list_with_its_own_total_is_a_computation():
-    path = Path(__file__).parent / "fixtures/nz_bare_labels/income_tax_sdg18.txt"
-    text = path.read_text(encoding="utf-8")
-    items = text[text.index("Definition of items") : text.index("No deduction for")]
-    assert sc._ITEM_OF_ANOTHER_SECTION.match(items)
-    assert not sc._only_lists_items(items)
