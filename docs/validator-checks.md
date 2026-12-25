@@ -390,6 +390,33 @@ a record only by that digest, so a long issue keeps its check and fix when a
 (`scripts/extract_repair_candidate.py`) checks `typed_issues` but writes only
 the candidate pair, so a workflow repair replay has no prior issues to re-type.
 
+## An item of a New Zealand formula that another section works out
+
+Section ME 1(3) of the Income Tax Act 2007 says that an item of its formula is "calculated
+using the formula in section ME 3". `complete-source-unit:tests/formula-branch-unwitnessed`
+took the list for a computation of section ME 1 and asked for a case of it. The arithmetic
+is in section ME 3, and so is its proof
+([`harness/cited_section_items.py`](../src/axiom_encode/harness/cited_section_items.py)).
+What the module does with the import of that amount decides now:
+
+- **Met:** every amount that the module gives is the printed formula in all its cases, or
+  zero, and one case shows it. Steps and conditions are written out first. The import
+  stands where the item's name is printed, a printed number may be a named one, and each
+  other name ends with its printed words: `kite_credit_weekly_periods` for "weekly periods".
+  `max(0, ...)` around the whole formula is allowed.
+- **As before:** an amount uses the import in another way, such as in a formula with a
+  limit. The case of a second rule can then still show the list.
+- **Refused:** no amount that a case reaches uses the import. An input is not enough, and
+  neither is a step of the other section's amount. The finding names the module to import
+  from, or to encode first.
+
+The list has to say that something "is", "are" or "means" what is "calculated" or
+"computed" "using the formula in" or "under" a whole section of the same Act, and the
+printed formula has to be readable: one line of names that the list defines, numbers and
+signs. Any other text is read as before, such as a list with arithmetic, a condition or a
+limit of its own, or "section ME 3(2)". So is every other country. Where the module of the
+other section gives two amounts, the check can't tell which of them the item is.
+
 ## Allocation sentences
 
 For a formula clause like the last sentence of 26 USC 661(b) or 652(b), which
@@ -1820,32 +1847,31 @@ country is read as before.
 An amount passes in both directions, as it does for every other exception. One right output
 answers the clause, so a second output that ignores the exception isn't refused by it.
 
-## An item of a New Zealand formula that another section works out
+## A companion period that begins before the start
 
-Section ME 1(3) of the Income Tax Act 2007 says that an item of its formula is "calculated
-using the formula in section ME 3". `complete-source-unit:tests/formula-branch-unwitnessed`
-took the list for a computation of section ME 1 and asked for a case of it. The arithmetic
-is in section ME 3, and so is its proof
-([`harness/cited_section_items.py`](../src/axiom_encode/harness/cited_section_items.py)).
-What the module does with the import of that amount decides now:
+The engine runs the version in force on the first day of a case's period. A
+rule that starts on 2026-04-02 has no version on 2026-04-01, so a case with
+`period: 2026-04` cannot run. The check `tests:period/before-start`
+([`companion_period_start.py`](../src/axiom_encode/harness/companion_period_start.py),
+issue #2940) finds this before the engine runs the case. When possible, it
+names the first full period of the same kind and length whose first day falls
+within a version of every asserted output, here `2026-05`. The case still fails, and nothing
+rewrites it.
 
-- **Met:** every amount that the module gives is the printed formula in all its cases, or
-  zero, and one case shows it. Steps and conditions are written out first. The import
-  stands where the item's name is printed, a printed number may be a named one, and each
-  other name ends with its printed words: `kite_credit_weekly_periods` for "weekly periods".
-  `max(0, ...)` around the whole formula is allowed.
-- **As before:** an amount uses the import in another way, such as in a formula with a
-  limit. The case of a second rule can then still show the list.
-- **Refused:** no amount that a case reaches uses the import. An input is not enough, and
-  neither is a step of the other section's amount. The finding names the module to import
-  from, or to encode first.
-
-The list has to say that something "is", "are" or "means" what is "calculated" or
-"computed" "using the formula in" or "under" a whole section of the same Act, and the
-printed formula has to be readable: one line of names that the list defines, numbers and
-signs. Any other text is read as before, such as a list with arithmetic, a condition or a
-limit of its own, or "section ME 3(2)". So is every other country. Where the module of the
-other section gives two amounts, the check can't tell which of them the item is.
+- It reports only a case in which an asserted output has no version yet. Such a
+  case can't pass: the engine refuses a late derived output, and the runner a
+  late parameter. The other outputs of the case are still judged when no derived
+  output is late, and its parameters always. A gap between two versions, a day after
+  the last version, and a rule that the asserted output only reads stay with
+  the engine and its own message.
+- A missing output keeps its own finding unless its late start explains the
+  omission. Replay counts both parameter-only and derived period findings as
+  `tests:execution-failed`.
+- The search follows days, weeks, whole months and years. It preserves custom
+  names as YAML text. If the interval is irregular, a version is unreadable or
+  no common period fits, the finding gives only the earliest known date.
+  Check each output's versions before choosing a period.
+- The runner of `axiom-encode test` still shows the engine's message.
 
 ## The engine's record of a test case
 
