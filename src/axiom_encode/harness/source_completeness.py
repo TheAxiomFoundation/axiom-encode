@@ -2915,14 +2915,15 @@ _GERMAN_SECTION = r"\d+(?:\.\d+)*[a-z]?"
 _FURTHER_GERMAN_SECTIONS = functools.partial(
     further_numbers,
     _GERMAN_SECTION,
+    sections=True,
     conjunction=r"\s*und\s*",
     others=r"\s*(?:bis|[-–—])\s*",
     ranges=True,
     comma_after_joiner=False,
 )
 _GERMAN_LEGAL_CITATION = re.compile(
-    rf"§(?:§\s*{_GERMAN_SECTION}{_FURTHER_GERMAN_SECTIONS(plural=True)}"
-    rf"|\s*{_GERMAN_SECTION}{_FURTHER_GERMAN_SECTIONS(plural=False)})"
+    rf"§(?:§\s*{_FURTHER_GERMAN_SECTIONS(plural=True)}"
+    rf"|\s*{_FURTHER_GERMAN_SECTIONS(plural=False)})"
     rf"{DASH_BEFORE_AMOUNT}",
     flags=re.IGNORECASE,
 )
@@ -2970,15 +2971,16 @@ _ENGLISH_LEGAL_CITATION_NUMBER = (
 _FURTHER_ENGLISH_NUMBERS = functools.partial(
     further_numbers,
     _ENGLISH_LEGAL_CITATION_NUMBER,
+    sections=True,
     conjunction=r"\s*and\s*",
     others=r"\s*(?:through|to|[-–—])\s*",
     ranges=True,
 )
 _ENGLISH_LEGAL_CITATION = re.compile(
     r"\b(?:(?:articles|sections|secs\.?|regulations|paragraphs)\s+"
-    rf"{_ENGLISH_LEGAL_CITATION_NUMBER}{_FURTHER_ENGLISH_NUMBERS(plural=True)}"
+    rf"{_FURTHER_ENGLISH_NUMBERS(plural=True)}"
     r"|(?:article|section|sec\.?|regulation|paragraph)\s+"
-    rf"{_ENGLISH_LEGAL_CITATION_NUMBER}{_FURTHER_ENGLISH_NUMBERS(plural=False)})"
+    rf"{_FURTHER_ENGLISH_NUMBERS(plural=False)})"
     rf"{DASH_BEFORE_AMOUNT}",
     flags=re.IGNORECASE,
 )

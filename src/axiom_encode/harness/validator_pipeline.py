@@ -2694,8 +2694,9 @@ _STRUCTURAL_SOURCE_CODE_SECTION = (
 
 
 def _code_sections(plural: bool | None) -> str:
-    return _STRUCTURAL_SOURCE_CODE_SECTION + further_numbers(
+    return further_numbers(
         _STRUCTURAL_SOURCE_CODE_SECTION,
+        sections=True,
         conjunction=r"\s*and\s*",
         others=r"\s*or\s*",
         plural=plural,

@@ -115,8 +115,6 @@ _SERIES_AMOUNT = (
     rf"(?:\s{{0,8}}(?:{_TO})|\s{{1,8}}(?:and|or|und|oder)\s{{1,8}})"
     rf"|(?:and|or|und|oder)\s{{1,8}})?{_AMOUNT})"
 )
-#: After `273.2` or `273.2(b)`, no whole number is one of the sections.
-_AFTER_A_SECTION = r"(?:(?<=\.\d)|(?<=\.\d\d)|(?<=\.\d\d\d)|(?<=\)))"
 #: What stands for the section that numeric recall deletes from `7 CFR § 273.2 30
 #: days`. Without it, the tokenizer would take the 30 for the section.
 DELETED_SECTION = "\ue000"
@@ -146,6 +144,7 @@ def further_numbers(
     *,
     conjunction: str,
     others: str,
+    sections: bool = False,
     ranges: bool = False,
     comma: str = r"\s*,\s*",
     plural: bool | None = None,
@@ -161,15 +160,22 @@ def further_numbers(
     the first joining word.
     """
 
+    # For section lists consume "item, " at each step, leaving the final
+    # item to the end. The guard can then inspect the current section,
+    # even after another item or with a long final component (1.1441).
+    before, after = (item, "") if sections else ("", item)
     series = JOINED_AMOUNT if plural is None else _SERIES_AMOUNT
 
     def step(joiner: str, amount: str) -> str:
         """A further number of the list, unless an amount or a series begins there."""
-        series_after_a_section = rf"(?!{_AFTER_A_SECTION}{joiner}{_SERIES_AMOUNT})"
-        return rf"{series_after_a_section}{joiner}(?!{amount}){item}"
+        guard = ""
+        if amount != _SERIES_AMOUNT:
+            section = rf"(?=\d+[a-z]*\.\d){item}|" if sections else ""
+            guard = rf"(?!(?:{section}{before}(?<=\))){joiner}{_SERIES_AMOUNT})"
+        return rf"{guard}{before}{joiner}(?!{amount}){after}"
 
-    # Only the first comma of a run looks for a series, so a long run stays linear.
-    commas = rf"(?:{step(comma, series)}(?:{comma}(?!{JOINED_AMOUNT}){item})*)?"
+    # Within a run, only a completed section starts another series check.
+    commas = rf"(?:{step(comma, series)}(?:{step(comma, JOINED_AMOUNT)})*)?"
     after_joiner = commas if comma_after_joiner else ""
     joined = (
         rf"(?:(?:{step(conjunction, series)}|{step(others, JOINED_AMOUNT)})"
@@ -177,7 +183,8 @@ def further_numbers(
     )
     if plural is False:
         # `section 5 or 6`, but no `chapter 51 and 6`: a singular has one number.
-        return rf"{commas}(?:{others}(?!{AMOUNT_IN_LIST}){item}{after_joiner})?{joined}"
+        alternate = step(others, AMOUNT_IN_LIST)
+        return rf"{commas}(?:{alternate}{after_joiner})?{joined}{before}"
     closing = rf"(?:{conjunction}|{others})"
     closed = rf"{after_joiner}{joined}"
     open_commas = rf"(?:{step(comma, AMOUNT_IN_LIST)})*"
@@ -186,4 +193,4 @@ def further_numbers(
         more = open_commas if comma_after_joiner else ""
         open_list += rf"(?:{step(others, AMOUNT_IN_LIST)}{more})*"
     open_list += rf"(?:{step(closing, AMOUNT_IN_LIST)}{closed})?"
-    return open_list
+    return open_list + before
