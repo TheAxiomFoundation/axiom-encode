@@ -532,7 +532,8 @@ The rule is one positive structural test. Code computes a basis for each
 distinct `effective_from` (including the `from` alias and rule-level implicit
 versions), in this order (`start_basis`):
 
-- `printed`: the unit text prints the date (`text_prints_date`), or the
+- `printed`: the unit text prints the date (`text_prints_date`; in a manual, not
+  where the words around it deny a start, see the limits below), or the
   evidence text of an `effective_period` proof atom of the same rule whose
   `source.corpus_citation_path` is the unit's requested path prints it, and
   that text lies outside the unit text (`start_date_proof_texts`, such as a
@@ -827,6 +828,23 @@ Known limits of the rule:
   (`us-in/manual/dfr/snap-tanf-program-policy-manual/page-240` and `page-271`).
   Limit: a dating phrase with no listed word beside an accepted form is not seen
   (`approved`, `implemented`).
+- In a manual, the words directly in front of a printed date can deny a start on it
+  (`_words_deny_start`, #2941). Code has to read every place that prints the date.
+  Either one of them is an end: "before", "prior to", "until", "through", "by", "no
+  later than", "1/1/2024 to", or a negated beginning ("no longer effective", "does not
+  begin"). "Shall not begin prior to August 1, 2016" is no end, and neither is a day
+  with "effective date" right behind it: both name the first day. So "prior to July 1,
+  2004 ... on or after July 1, 2004" gives no start: the page holds two rules, and
+  code cannot tell which one the start belongs to. Or the places tell of one person:
+  "entered on 5/16/80 ... beginning 5/16/80", both inside a sentence. One place in any
+  other form keeps the date, such as "effective", "Beginning January 1, 2011, we", the
+  stamp of a page ("Change #1-2026 February 1, 2026") or the first day of a period. A
+  single line break is a wrap, and a blank line ends the sentence.
+  Limits: a date that no word denies counts whatever it is for ("Paid July 1, 2024", a
+  birth date, "after December 31, 1996", "not eligible until January 3, 2000"). A
+  right start is refused where the page prints it only as the border between two
+  rules, or only as the end of the old one. It then needs another basis. Every other
+  document class is read without this rule.
 - A manual number has the shape of a date (`WAG 06-20-00`, `PM 03-02-00`). It
   is read as a number, so it bars no snapshot and supports no start, only where
   the unit's row names the prefix (`text_number_forms.py`, #2781): a metadata key
