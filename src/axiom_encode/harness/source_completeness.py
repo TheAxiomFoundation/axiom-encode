@@ -12773,7 +12773,9 @@ def _bracketed_part_text(branch: SourceStructureBranch, law: str) -> str:
 # "No. 5", "s. 2" or the initials in "N.Z. Kites Act".
 _HISTORY_STOP = re.compile(
     r"(?<!\bNo)(?<!\bNos)(?<!\b[A-Za-z])(?<!\bss)(?<!\bcl)(?<!\breg)"
-    r"(?<!\bDr)(?<!\bMr)(?<!\bMrs)(?<!\bLtd)\.(?=\s|$)"
+    r"(?<!\bDr)(?<!\bMr)(?<!\bMrs)(?<!\bLtd)"
+    r"(?<!\bSt)(?<!\bCo)(?<!\bInc)(?<!\bProf)(?<!\bSch)(?<!\bPt)(?<!\bart)"
+    r"(?<!\bApr)\.(?=\s|$)"
 )
 
 

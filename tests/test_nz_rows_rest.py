@@ -110,6 +110,17 @@ def test_law_after_repeal(act):
     assert missing(live, "Pay.", "A pilot must pay.") == []
 
 
+@pytest.mark.parametrize(
+    "abbr", ["St.", "Co.", "Inc.", "Prof.", "Sch.", "Pt.", "art.", "1 Apr."]
+)
+def test_stop_inside_note(abbr):
+    body = (
+        "1\nPay.\n2\n[Repealed]\nSection 8(2): repealed, on 1 April 2020, "
+        f"by section 3 of the {abbr} John Act 2020 (2020 No 5)."
+    )
+    assert missing(body, "Pay.") == []
+
+
 def test_unfinished_history_stops_at_label():
     body = "1\nPay.\nSection 8(1): amended, on Monday, by\n2\n[Repealed]"
     assert missing(body, "Pay.") == []
