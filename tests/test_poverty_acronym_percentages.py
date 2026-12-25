@@ -261,3 +261,21 @@ def test_each_of_two_limits_has_its_own_base(relations, missing):
         )
         == missing
     )
+
+
+@pytest.mark.parametrize(("relations", "missing"), BOTH_LIMITS)
+def test_a_page_that_words_both_limits_equal_to_or(relations, missing):
+    """This needs both readings: of the acronym, and of "equal to or less than"."""
+
+    assert (
+        _missing_boundaries(
+            "People whose PAI is equal to or greater than 100% FPG, but equal to or "
+            "less than 133% FPG using the MinnesotaCare income methodology and "
+            "household composition rules are eligible for MinnesotaCare.",
+            (("100% FPG", 1.0), ("133% FPG", 1.33)),
+            *relations,
+            base="federal_poverty_guideline",
+            incomes=AROUND_BOTH,
+        )
+        == missing
+    )
