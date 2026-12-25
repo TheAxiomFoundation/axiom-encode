@@ -10,7 +10,11 @@ depth). The script only reads them and prints JSON:
   prefix that the row names, the rows for which the snapshot opens, and the
   rows where another number of the same shape stays a date;
 * ``year_ranges`` (#2790): rows whose text prints a range of years, and the
-  rows for which only that range closes the snapshot.
+  rows for which only that range closes the snapshot;
+* ``printed_dates`` (#2941): rows whose text prints a date with its day, the
+  rows in which no such date says at any place that something begins, the rows
+  in which none says it at every place (the rule), and how many of these have
+  no heading or metadata basis either.
 
 Each row is judged alone, as a unit of its own, with the readers of the start
 check. The witnessed heading is not computed: the recorded one bars the
@@ -39,7 +43,14 @@ from axiom_encode.harness.text_number_forms import (
     prints_year_range,
     without_manual_numbers,
 )
+from axiom_encode.harness.text_start_forms import FULL_DATE, says_start
 
+_MONTHS = {
+    name: index
+    for index, name in enumerate(
+        "jan feb mar apr may jun jul aug sep oct nov dec".split(), 1
+    )
+}
 _SHAPE = re.compile(r"(?<![\d/-])\d{2}-\d{2}-\d{2}(?![\d/-])")
 
 
@@ -80,15 +91,53 @@ def row_evidence(row: Mapping[str, Any]) -> sde.StartDateEvidence:
     )
 
 
+def _date_places(text: str) -> dict[date, list[bool]]:
+    """Per printed date with its day: whether each place says that it is a start."""
+
+    places: dict[date, list[bool]] = {}
+    for found in FULL_DATE.finditer(text):
+        value = _printed_day(found.group(0))
+        if value is not None:
+            places.setdefault(value, []).append(says_start(text, *found.span()))
+    return places
+
+
+def _printed_day(printed: str) -> date | None:
+    numbers = [int(number) for number in re.findall(r"\d+", printed)]
+    words = re.findall(r"[A-Za-z]{3,}", printed)
+    month = next((w for w in words if w[:3].lower() in _MONTHS), None)
+    if month is not None:
+        day, year, number = numbers[0], numbers[1], _MONTHS[month[:3].lower()]
+    elif numbers[0] > 999:
+        year, number, day = numbers
+    else:
+        number, day, year = numbers
+    if year < 100:
+        year += 2000 if year < 50 else 1900
+    try:
+        return date(year, number, day)
+    except ValueError:
+        return None
+
+
 def row_findings(row: Mapping[str, Any]) -> set[str]:
     """What holds for one row; the names are the keys of the report."""
 
     text = row["body"]
     found: set[str] = set()
     ranged = prints_year_range(text)
-    if not ranged and _SHAPE.search(text) is None:
+    places = _date_places(text)
+    if not ranged and not places and _SHAPE.search(text) is None:
         return found
     evidence = row_evidence(row)
+    if places:
+        found.add("printed_dates.rows")
+        other = bool(evidence.metadata_dates)
+        for name, says in (("at_any_place", any), ("at_every_place", all)):
+            if not any(says(forms) for forms in places.values()):
+                found.add(f"printed_dates.no_start_form_{name}")
+                if not other:
+                    found.add(f"printed_dates.no_start_form_{name}_and_no_other_basis")
     blanked = without_manual_numbers(text, evidence.manual_prefixes)
     if blanked != text:
         found.add("manual_numbers.rows")

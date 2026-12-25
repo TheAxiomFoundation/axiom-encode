@@ -484,7 +484,9 @@ The rule is one positive structural test. Code computes a basis for each
 distinct `effective_from` (including the `from` alias and rule-level implicit
 versions), in this order (`start_basis`):
 
-- `printed`: the unit text prints the date (`text_prints_date`), or the
+- `printed`: the unit text prints the date (`text_prints_date`) and says at
+  every such place that something begins (`text_start_forms.py`, #2941; see the
+  limits below), or the
   evidence text of an `effective_period` proof atom of the same rule whose
   `source.corpus_citation_path` is the unit's requested path prints it, and
   that text lies outside the unit text (`start_date_proof_texts`, such as a
@@ -689,6 +691,19 @@ Known limits of the rule:
   (`us-in/manual/dfr/snap-tanf-program-policy-manual/page-240` and `page-271`).
   Limit: a dating phrase with no listed word beside an accepted form is not seen
   (`approved`, `implemented`).
+- A date with its day in the unit text is a start only in a positive form.
+  Directly in front of it stands "effective" (not behind "no longer", "not" or
+  "never"), "in effect", "beginning", "starting", "commencing", "on or after",
+  "from and after" or a date label ("Effective Date", "Issue Date", "Revision
+  Date", "Start Date"), or a stamp that opens its clause ("Revised", "Rev.",
+  "Updated", "Issued", "Dated"). Or directly behind it stands the end of a
+  period ("October 1, 2025 through September 30, 2026") or "and after". Every
+  place that prints the date must have such a form. So "entered on 5/16/80 ...
+  beginning 5/16/80" and "prior to July 1, 2004 ... on or after July 1, 2004"
+  give no start. The cost: a right start in another form (`[Eff and comp
+  11/19/05]`, `NMAC - N, 07/01/2004`, `(08/01/2024, 23-28)`), or one that the
+  text also prints another way, needs another basis. A date in an
+  `effective_period` proof text from outside the unit text needs no form.
 - A manual number has the shape of a date (`WAG 06-20-00`, `PM 03-02-00`). It
   is read as a number, so it bars no snapshot and supports no start, only where
   the unit's row names the prefix (`text_number_forms.py`, #2781): a metadata key

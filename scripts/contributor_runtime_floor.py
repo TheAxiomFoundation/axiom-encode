@@ -110,6 +110,7 @@ ENCODE_INPUT_PATHS = (
     "src/axiom_encode/harness/dependency_stubs.py",
     "src/axiom_encode/harness/start_date_evidence.py",
     "src/axiom_encode/harness/text_number_forms.py",
+    "src/axiom_encode/harness/text_start_forms.py",
     "src/axiom_encode/harness/publisher_history_notes.py",
 )
 _PULL_REQUEST = re.compile(r"^Merge pull request #(\d+) from \S+?/(\S+)$")

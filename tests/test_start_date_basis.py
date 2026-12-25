@@ -236,7 +236,10 @@ def test_a_date_derived_from_a_printed_date_is_not_printed():
     assert found(module("2008-10-01"), evidence(), citation=STATUTE, text=text) == [
         (WITHOUT, "2008-10-01")
     ]
-    assert found(module("2008-09-30"), evidence(), citation=STATUTE, text=text) == []
+    # The printed day is the last one before the start, so it is no start either.
+    assert found(module("2008-09-30"), evidence(), citation=STATUTE, text=text) == [
+        (WITHOUT, "2008-09-30")
+    ]
 
 
 def test_unreadable_start_is_refused():
@@ -2361,7 +2364,9 @@ def test_a_day_first_date_with_of_needs_a_four_digit_year(text, value):
 def test_a_day_first_date_prints_its_day(text, value):
     assert sde.text_prints_date(text, value)
     assert sde.excerpt_prints_date(text, value)
-    assert found(module(value.isoformat()), evidence(), text=text) == []
+    # In a unit text the day of a payment or a directive is no start (#2941).
+    expected = [] if text.startswith("Rev.") else [(WITHOUT, value.isoformat())]
+    assert found(module(value.isoformat()), evidence(), text=text) == expected
 
 
 @pytest.mark.parametrize(

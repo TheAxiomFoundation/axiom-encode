@@ -34,7 +34,11 @@ import yaml
 
 from axiom_encode import __version__
 from axiom_encode.corpus_resolver import CorpusResolutionError, LocalCorpusRelease
-from axiom_encode.harness import start_date_evidence, text_number_forms
+from axiom_encode.harness import (
+    start_date_evidence,
+    text_number_forms,
+    text_start_forms,
+)
 from axiom_encode.harness.publisher_history_notes import corpus_publisher_history_notes
 
 if TYPE_CHECKING:
@@ -202,7 +206,7 @@ def basis_code() -> dict[str, str]:
     """The code that decides the basis: package version and digest of the rule."""
     code = b"".join(
         Path(module.__file__).read_bytes()
-        for module in (start_date_evidence, text_number_forms)
+        for module in (start_date_evidence, text_number_forms, text_start_forms)
     )
     return {
         "folded_with": __version__,

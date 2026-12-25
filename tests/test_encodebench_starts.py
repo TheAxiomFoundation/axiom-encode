@@ -334,7 +334,7 @@ def test_the_placeholder_is_forbidden_also_without_a_basis_rule(attempt):
 
 def test_listed_dates_judge_a_printed_start(attempt):
     # The page prints both dates, so the basis rule accepts both.
-    body = PRINTED + " Manual page of 04/02/2026."
+    body = PRINTED + " Manual page issue date: 04/02/2026."
     written = attempt("2024-07-01", "2026-04-02", body=body)
     assert _audit(written) == StartAudit()
     expectation = StartExpectation(
