@@ -1779,7 +1779,8 @@ Everywhere else the text leaves it open, and the check reads it as before. So it
   number of the citation (`part 2, 5 members`);
 - a time after a name that the module does not list (`Artikel 5, 30 Tage`), or after a section of a
   code without a point if it is not much lower (`26 U.S.C. 21, 30 days`);
-- a number after a comma without a blank: `51,30 days` reads as 51.3;
+- a number after a comma without a blank (`51,30 days` reads as 51.3) or after a dash with blanks (the
+  German reader takes `§ 10 – 30 Tage` for -30);
 - a unit that the module does not list, such as seconds and miles.
 
 A citation in an unusual form can still lose a number to this rule: `part 206 and 213 hours worked`, a

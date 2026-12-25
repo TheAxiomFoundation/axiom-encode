@@ -95,7 +95,8 @@ _CLAUSE_END = re.compile(r"\s*(?:$|[.,;:)])")
 class _Item(NamedTuple):
     """A number or a label (`IV`) of a citation's list."""
 
-    #: What joins it to the one before: `,`, `and`, `or`, `to` or a dash without blanks.
+    #: What joins it to the one before: `,`, `and`, `or`, `to`, `-` or, for a dash with
+    #: blanks, `–`.
     joint: str
     #: Where the citation ends if an amount starts here.
     cut: int
@@ -191,7 +192,7 @@ def _items(text: str, start: int, end: int) -> list[_Item]:
         elif link["range"]:
             joint = "to"
         elif link["dash"]:
-            joint, cut = "to" if link["gap"] else "-", start
+            joint, cut = "–" if link["gap"] else "-", start
             apart = bool(link["gap"]) or link.group() == "-"
         else:
             joint, apart = ",", bool(link["blank"])
@@ -220,8 +221,8 @@ def _starts_an_amount(
 
     item, before, unit = items[place], items[place - 1], items[-1].unit
     alone = item is items[-1]
-    if not item.apart:
-        return False
+    if not item.apart or item.joint == "–":
+        return False  # The German reader takes `§ 10 – 30 Tage` for -30.
     if alone and unit == "rate":
         # `HUD Section 8-30 percent`, but not the 15 of `Abs. 2, 10-15 Prozent`
         return item.joint != "-" or place == 1
@@ -248,7 +249,7 @@ def _starts_an_amount(
         return False
     # `chapter 51 and 100 hours`, but not `chapter 7, 12, and 13` or `the limit in part
     # 2 and 6 to 40 hours`.
-    allowed = {"-", "and", "or"} if item.joint == "and" else {"-", "to"}
+    allowed = {"-", "–", "and", "or"} if item.joint == "and" else {"-", "–", "to"}
     return {other.joint for other in items[2:]} <= allowed
 
 
@@ -300,7 +301,8 @@ def blank_citation(match: re.Match[str]) -> str:
 
 
 def delete_citation(match: re.Match[str]) -> str:
-    """Nothing, or the amount at the end of the list in its place."""
+    """Nothing, or the amount at the end of the list in its place. The dash that the
+    English mask takes along stays if no amount follows it."""
 
     kept = blank_citation(match)
-    return kept if kept.strip() else ""
+    return kept if kept.strip(" -–—") else kept.strip()

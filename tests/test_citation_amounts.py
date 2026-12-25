@@ -135,6 +135,7 @@ TWENTY = [*range(20, 32)]
         ("Under 7 CFR 273.2, 45-60 days are allowed.", [45, 60]),
         ("Under chapter 51 and 100 and 120 hours are needed.", [100, 120]),
         ("Under chapter 51 and 30 – 60 days.", [30, 60]),
+        ("Under chapter 51 and 100 – 120 hours of work.", [100, 120]),
         ("Under chapter 51, 30, 60, and 90 days are allowed.", [30, 60, 90]),
         ("Under chapter 51 and 30, 60 or 90 days are allowed.", [30, 60, 90]),
         ("Under chapter 51, 30, 60, 90 days are allowed.", [30, 60, 90]),
@@ -358,6 +359,7 @@ def test_a_part_of_a_citation_is_never_asked_for_or_evidence(source, amounts, nu
         ("Nach § 100, 30, 60 und 90 Tage.", [30, 60, 90]),
         ("Nach § 10, 12,50 Euro im Monat.", [12.5]),
         ("Nach § 8-30 Prozent des Einkommens.", [30]),
+        ("§ 10 – 30 Tage nach Antrag.", []),
         ("Nach Absatz (b) und 30 Tage nach dem Antrag.", [30]),
         ("Nach § 5 Abs. 2, 10-15 Prozent des Einkommens.", []),
         ("Nach § 51, 2,5 Stunden je Tag.", [2.5]),
@@ -405,6 +407,16 @@ def test_the_last_number_of_a_list_does_not_join_the_amount(source):
 def test_the_english_mask_takes_the_dash_only_with_an_amount(source, citation):
     match = sc._ENGLISH_LEGAL_CITATION.search(source)
     assert source[match.start() : citation_end(match)] == citation
+
+
+def test_a_mask_without_an_amount_gives_the_text_of_main():
+    source = "Under section 1.32-7 days are allowed."
+    assert sc.authoritative_numeric_recall_text(source) == "Under -7 days are allowed."
+    # What stays of a match keeps its place in the source.
+    source_map = sc._NumericRecallSourceMap(list(range(len(source))))
+    text = source_map.sub(sc._ENGLISH_LEGAL_CITATION, delete_citation, source)
+    start = text.index("-7")
+    assert source_map.source_span(start, start + 2) == (18, 20)
 
 
 def test_a_dash_without_a_number_is_masked_as_before():

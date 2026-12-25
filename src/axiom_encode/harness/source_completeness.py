@@ -24941,7 +24941,9 @@ class _NumericRecallSourceMap:
                 else match.expand(replacement)
             )
             offsets.extend(self.offsets[cursor : match.start()])
-            if len(result) == len(match.group()):
+            if match.group().endswith(result):  # Only the start is deleted.
+                offsets.extend(self.offsets[match.end() - len(result) : match.end()])
+            elif len(result) == len(match.group()):
                 offsets.extend(
                     self.offsets[match.start() + index]
                     if character == text[match.start() + index]
