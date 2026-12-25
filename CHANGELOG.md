@@ -1,3 +1,8 @@
+## 0.2.2545
+
+- Read a condition that ends with a semicolon before a counted share (#3099)
+- Repair three small points from earlier reviews (#3098)
+
 ## 0.2.2544
 
 - Read German and Danish commencement dates of a bound act (#3072)

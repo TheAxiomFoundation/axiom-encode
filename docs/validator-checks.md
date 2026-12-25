@@ -1378,6 +1378,40 @@ When a rule reads imported values in a condition or as a plain result, the findi
 names them as a possible reason, since a test case can't set such a value directly. It doesn't work out
 whether an import is the reason.
 
+## Printed columns by household size
+
+On a page that holds only complete income tables by household size, the
+whole-source check works out what each output gives for every printed size and for
+two sizes above the last row. It uses the module's own formulas, as they stand on
+the date from which the module's table has the printed amounts. An output whose
+amounts are those of one printed column reads that column. There are three
+`complete-source-unit:structure/branch-unencoded` findings:
+
+- **Quotation:** the proof excerpts that a rule takes from this page, all its
+  versions together, name other columns only. The rule is the output, or the table
+  with the column's amounts. An excerpt that names several columns, such as the
+  whole heading line, is no evidence against any of them. A wrong excerpt beside a
+  right one of the same rule isn't found.
+- **Names:** two outputs each say the column that the other one reads, such as a
+  `net_income_limit` with the gross amounts and a `gross_income_limit` with the
+  net amounts. One odd name alone is left alone, and so are the names of tables.
+- **Further members:** for one or two members above the last row, the output gives
+  more than the last printed amount, but not that amount plus the printed step for
+  each of them. With $1,871 at size four and a step of $349, size six is $2,569.
+  Only an output that no other formula of the module names is asked for this. What
+  another rule goes on with may be a part of the calculation.
+
+"Gross" may also mean a column of which only the percentage is printed. A dollar
+amount is no percentage: `$2,130` doesn't name the 130% column.
+
+The check says nothing about an output that it can't work out from the household
+size and one table alone: one that needs another input or an import, or that
+combines two tables. It doesn't look at a formula version that starts after the
+table's. An output that stays at the last printed amount above the last row, or
+gives nothing there, gets no finding about further members. The other two findings
+still apply to it. The check doesn't read the companion cases, and it adds nothing
+where the checks before it already refuse the module.
+
 ## Counts of weeks
 
 The number reader turns a printed "26 weeks" into 182 days, and it also reads
