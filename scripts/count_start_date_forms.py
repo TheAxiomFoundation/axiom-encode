@@ -31,6 +31,7 @@ import re
 from collections import Counter
 from collections.abc import Iterator, Mapping
 from concurrent.futures import ProcessPoolExecutor
+from contextlib import nullcontext
 from dataclasses import replace
 from datetime import date
 from pathlib import Path
@@ -182,8 +183,11 @@ def report(folder: Path, *, examples: int = 5, workers: int = 3) -> dict[str, An
     totals: Counter[str] = Counter()
     families: dict[str, Counter[str]] = {}
     named: dict[str, list[str]] = {}
-    with ProcessPoolExecutor(workers) as pool:
-        for rows in pool.map(count_file, files):
+    # One worker needs no other process: a fork in a test run would drop the
+    # temporary folders of the parent.
+    pool = ProcessPoolExecutor(workers) if workers > 1 else nullcontext()
+    with pool as executor:
+        for rows in (executor.map if executor else map)(count_file, files):
             for digest, citation, findings in rows:
                 if digest in seen:
                     continue
