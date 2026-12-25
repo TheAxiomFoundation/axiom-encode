@@ -1,4 +1,4 @@
-"""The publication of a signed pin cascade (switched off on main).
+"""The publication of a signed pin cascade (the writer is off on main).
 
 What a hosted run may stage, commit and package for a replacement whose
 receipt has a ``pin_cascade``: exactly the owner manifests the receipt names,
@@ -1033,6 +1033,59 @@ def test_the_guard_refuses_a_refresh_manifest_it_did_not_see_signed(
     assert issues == [f"{path} {message}"]
 
 
+def _reader_values(monkeypatch, *, owner_decision: bool) -> None:
+    """The shipped readers with the writer off; F5 with either value."""
+    monkeypatch.setattr(admission, "REVIEWED_REPLACEMENT_ENABLED", False)
+    monkeypatch.setattr(receipt, "REVIEWED_REPLACEMENT_RECEIPT_ENABLED", True)
+    monkeypatch.setattr(pc, "PIN_CASCADE_ENABLED", True)
+    monkeypatch.setattr(*F5, owner_decision)
+
+
+@pytest.mark.parametrize("owner_decision", [True, False])
+@pytest.mark.parametrize(
+    ("defect", "message"),
+    [
+        (None, None),
+        ("unsigned", "is missing an encoder apply manifest signature"),
+        ("another-identity", "uses an unknown encoder apply manifest signing key"),
+        ("changed-after-signing", "has an invalid encoder apply manifest signature"),
+        ("another-path", f"not at the canonical owner path of {CO}"),
+    ],
+)
+def test_with_the_writer_off_the_readers_admit_only_a_signed_refresh_at_its_path(
+    tmp_path, lane_on, monkeypatch, defect, message, owner_decision
+):
+    """The values that this encoder ships: readers on, writer off."""
+    landing = Landing(tmp_path, ONE)
+    path, payload = canonical(CO), landing.refreshes[CO]
+    if defect == "unsigned":
+        payload = {key: value for key, value in payload.items() if key != "signature"}
+    elif defect == "another-identity":
+        payload = landing.refresh(CO, broker=_another_broker())
+    elif defect == "changed-after-signing":
+        payload = {**payload, "run_id": "54321"}
+    elif defect == "another-path":
+        path = canonical(IMPORTED)
+    landing.put(path, payload)
+    _reader_values(monkeypatch, owner_decision=owner_decision)
+    # The fixture's encoder commit is in no history; another test's subject.
+    monkeypatch.setattr(cli, "_encoder_producer_admission_issue", lambda *_a: None)
+    loaded, _prefix, _digest, issues = (
+        cli._load_verified_applied_encoding_manifest_payload(
+            landing.repo,
+            path,
+            roots=ROOTS,
+            signing_broker=TEST_APPLY_SIGNING_BROKER,
+            expected_waiver_set_sha256="c" * 64,
+        )
+    )
+    if message is None:
+        assert loaded == payload and issues == []
+    else:
+        assert loaded is None
+        assert any(message in str(issue) for issue in issues), issues
+
+
 # --- The switches ------------------------------------------------------------------
 
 
@@ -1172,6 +1225,10 @@ CASCADE_ON = (
     "u.UNIVERSE_VALIDATION_ENABLED = True\n"
 )
 F5_ON = "p.PIN_REFRESH_MAY_SUPERSEDE_MANUAL_OWNER = True\n"
+CASCADE_OFF = CASCADE_ON.replace(
+    "PIN_CASCADE_ENABLED = True", "PIN_CASCADE_ENABLED = False"
+)
+F5_OFF = F5_ON.replace("True", "False")
 
 
 class CascadePackaging(hosted.Packaging):
@@ -1230,8 +1287,8 @@ def test_the_packaging_step_records_every_pin_refresh(tmp_path, lane_on, monkeyp
 @pytest.mark.parametrize(
     ("switches", "change", "reason"),
     [
-        ("", None, "switched off"),
-        (CASCADE_ON, None, "owner class is not-generated"),
+        (CASCADE_OFF + F5_ON, None, "switched off"),
+        (CASCADE_ON + F5_OFF, None, "owner class is not-generated"),
         (CASCADE_ON + F5_ON, _write(IMPORTED, b"rules: []\n"), UNNAMED),
         (CASCADE_ON + F5_ON, _unlink(canonical(CO)), "does not have"),
     ],

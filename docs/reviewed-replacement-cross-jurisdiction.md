@@ -1,9 +1,9 @@
 # Reviewed replacement across jurisdictions (design and measurement)
 
-Status: **built and switched off** (`reviewed_replacement_universe`, the
-writer, the receipt field and the guard; the section split of section 11 is
-design only). No replacement can be admitted until the program engine is
-bound in the signing runtime (section 13.6). The measurement below shows
+Status: **built; the readers and the validator are on, the writer is off**
+(`docs/reviewed-replacement-activation.md`; the section split of section 11 is
+switched off). No replacement can be admitted while the writer is off
+(section 13.6 names the engine that it needs). The measurement below shows
 that the signing runtime cannot execute the programs that read the federal
 SNAP sections today. Section 12 names what is missing and the smallest change
 that supplies it. Section 13 explains why the served programs execute on
@@ -555,6 +555,28 @@ reloads the corpus each time, so 134 programs on two trees cost
 2 × 134 × 55 s ≈ **4.1 hours** serial through the launcher, against about 2
 minutes when the corpus loads once.
 
+`.github/workflows/whole-tree-validation-timing.yml` measures the hosted
+runner: by dispatch only, for the fixed unit `us/statutes/42/1397ff/e.yaml`,
+on the runner class of the signing job, with no secret, no signature and no
+write. `scripts/time_whole_tree_validation.py` sets the validation switch inside
+its own process only, and changes no committed switch. Its candidate is the base
+tree with one trailing comment line in the replaced module, so **a run
+measures time, not correctness**. No other module imports this unit, so two
+stages are at their floor: only the unit's own companion test and the test of
+every composition that a program serves run, and the determinism recheck has no
+changed unit. A replaced module with importers adds the companion test of every module that reaches it,
+and its real changes add rechecks. So **a run inside the job limit does not
+show that the lane fits that limit for a widely imported unit**; the compile
+stages are the part that carries over. The report gives the selected and the
+skipped tests and the units that hold the replaced module, by kind. When tests
+were refused without a run (for example because the composer failed on one
+program), or when every selected test ended with a file error, the result is
+`refused-incomplete` and the job fails: the test stage is then not measured.
+Some tests end with a file error in a normal run, so the report counts the
+selected tests by the stage of that error; many of them mean that the run is
+not a full measurement. The report is a JSON artifact that keeps every finished
+stage if the time limit stops the run.
+
 ## 9. Attack analysis
 
 Each finding of the five review rounds of slices 3–4, and what makes it
@@ -621,10 +643,10 @@ Also refused: an interface change that a non-primary entry reads, any
 dependent test that goes from pass to fail, any program that fails on B or C,
 composition files (#1723), and the generalist review (not run yet).
 
-### 10.1 Pin cascade (switched off)
+### 10.1 Pin cascade (readers on, writer off)
 
 `src/axiom_encode/reviewed_replacement_pin_cascade.py` holds
-`PIN_CASCADE_ENABLED = False`. The readers (the guard and the manifest
+`PIN_CASCADE_ENABLED = True`. The readers (the guard and the manifest
 readers of a pin refresh) need it and the receipt switch; the admission, the
 writer and whole-tree validation need it and all three lane switches.
 Switched off, rule 7 above holds unchanged: the whole-tree validation
@@ -790,13 +812,14 @@ receipt names, in every jurisdiction and owner layout, and refuses any other
 change of the checkout or of the candidate (`verify_publication`; the table is
 in `docs/reviewed-pr-promotion.md`, "Pin cascade publication").
 
-**Owner class (owner decision, switched off).** A pin-refresh manifest is
+**Owner class (owner decision, on).** A pin-refresh manifest is
 its own owner kind, never a generator owner: it re-encoded nothing. Each
 superseded owner's class (`generated`, `not-generated`, `pin-refresh`,
 `pin-refresh-of-generated`) and the pinner's `prior_owner_class` are recorded
 in the admission record, the receipt and the binding.
-`PIN_REFRESH_MAY_SUPERSEDE_MANUAL_OWNER = False`: a cascade is admitted only
-when every pinner has an owner and each superseded owner counts as generated
+`PIN_REFRESH_MAY_SUPERSEDE_MANUAL_OWNER = True`: an owner of any of these
+classes, or no owner, may be superseded. With the switch off, a cascade is
+admitted only when every pinner has an owner and each superseded owner counts as generated
 (a pin refresh of a generator owner counts); otherwise it refuses
 (`manifest:reviewed-replacement/pin-owner-class`, naming the pinner and its
 class), at admission and again at signing. The gates that read the owner
@@ -1037,8 +1060,8 @@ engine (option 2).
 
 ## 14. Remaining work after the program engine is provisioned
 
-Done on this branch, switched off: the validator, the writer, the receipt
-field, the guard's read-set checks, the removal of the resolver, real-tool
+Done: the validator, the receipt field and the guard's read-set checks
+(switched on), the writer (switched off), the removal of the resolver, real-tool
 tests and mutation testing. Remaining:
 
 1. The workflow slice: turn on the program-engine provisioning, select the
