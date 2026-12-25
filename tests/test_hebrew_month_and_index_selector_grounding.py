@@ -10,6 +10,8 @@ embedded-scalar repair lifted them into ``woman_birth_cohort_scalar_limit_*``
 parameters that could not be grounded either.
 """
 
+import json
+import re
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -32,6 +34,7 @@ from axiom_encode.harness.validator_pipeline import (
     numeric_value_is_grounded,
 )
 from axiom_encode.repo_routing import monorepo_checkout_name
+from tests.release_object_fixtures import bind_test_corpus_release
 
 PART_D_CITATION = "il/statute/national-insurance-law-1995/schedule-a1/sign-4"
 # The corpus body of PART_D_CITATION in the 2026-09-29-il-taxben-contributions
@@ -430,11 +433,12 @@ def _embedded_literals(
         policy_repo_path=tmp_path.resolve(),
         axiom_rules_path=tmp_path.resolve(),
         enable_oracles=False,
-        source_text=source_text,
         local_corpus_release=None,
     )
     literals = set()
-    for issue in pipeline._check_embedded_scalar_literals(rules_file):
+    for issue in pipeline._check_embedded_scalar_literals(
+        rules_file, month_source_texts=(source_text,)
+    ):
         assert issue.startswith("Embedded scalar literal: ")
         literals.add(issue.split(" embeds ", 1)[1].split(" ", 1)[0])
     return literals
@@ -1209,6 +1213,124 @@ def test_calendar_month_with_insured_or_required(name):
 )
 def test_quantity_with_insured_or_required(name):
     assert "6" in _reported(f"if {name} >= 6: 1 else: 0", HALF_YEAR_TEXT)
+
+
+def _validate_against_release(tmp_path: Path, content: str, **given) -> list[str]:
+    """What ``validate`` says on literals, with Part D in a corpus release.
+
+    The apply overlay and the validate command give no source text. The
+    encoder's evaluation does, as ``given``.
+    """
+    root = tmp_path.resolve()
+    rows = root / "axiom-corpus/data/corpus/provisions/il/statute/v1.jsonl"
+    rows.parent.mkdir(parents=True)
+    rows.write_text(
+        "".join(
+            json.dumps(
+                {
+                    "id": citation,
+                    "citation_path": citation,
+                    "version": "v1",
+                    "body": body,
+                    "jurisdiction": "il",
+                    "document_class": "statute",
+                    "source_path": "source.txt",
+                    "source_as_of": "2026-01-01",
+                    "expression_date": "2026-01-01",
+                },
+                ensure_ascii=False,
+            )
+            + "\n"
+            for citation, body in (
+                (PART_D_CITATION, PART_D_TEXT),
+                ("il/statute/fictional-card/1", "הכרטיס יינתן לפי הלוח."),
+            )
+        ),
+        encoding="utf-8",
+    )
+    repo = root / monorepo_checkout_name("il") / "il"
+    rules_file = repo / "statutes/national-insurance-law-1995/schedule-a1/sign-4.yaml"
+    rules_file.parent.mkdir(parents=True)
+    rules_file.write_text(content, encoding="utf-8")
+    pipeline = ValidatorPipeline(
+        policy_repo_path=repo,
+        axiom_rules_path=root / "no-engine",
+        enable_oracles=False,
+        local_corpus_release=bind_test_corpus_release(
+            root / "axiom-corpus", "part-d", [("il", "statute", "v1")]
+        ),
+        **given,
+    )
+    # The reviewers are model programs; no test may start them.
+    issues = pipeline.validate(rules_file, skip_reviewers=True).results["ci"].issues
+    return [
+        issue
+        for issue in issues
+        if issue.startswith(("Embedded scalar", "Ungrounded", "Numeric source"))
+    ]
+
+
+@pytest.mark.parametrize(
+    "given",
+    ({}, {"source_text": PART_D_TEXT, "source_citation_path": PART_D_CITATION}),
+    ids=("release", "given_text"),
+)
+def test_part_d_with_its_months_inline_passes_validate(tmp_path, given):
+    # April and August stay inline although the ages add 4 and 8 months.
+    content = _cohort_selector_module(SIXTEEN_ROWS)
+    for name, number in (("יוני", 6), ("אוגוסט", 8), ("אפריל", 4)):
+        content = content.replace(
+            f"birth_month_name == '{name}'", f"birth_month <= {number}"
+        )
+    assert content.count("birth_month <= ") == 10
+    # Part D prints the years as numbers, so those are named parameters.
+    years = sorted(set(re.findall(r"birth_year [<=]+ (\d+)", content)))
+    content = re.sub(r"(birth_year [<=]+ )(\d+)", r"\1cohort_year_\2", content)
+    content += "".join(
+        f"""- name: cohort_year_{year}
+  kind: parameter
+  dtype: Integer
+  versions:
+  - effective_from: '0001-01-01'
+    formula: {year}
+"""
+        for year in years
+    )
+
+    assert _validate_against_release(tmp_path, content, **given) == []
+
+
+def test_a_month_that_only_a_proof_dates_passes_validate(tmp_path):
+    content = _month_module("if birth_month <= 6: 1 else: 0").replace(
+        f"corpus_citation_path: {PART_D_CITATION}",
+        "corpus_citation_path: il/statute/fictional-card/1",
+    )
+    content += f"""  metadata:
+    proof:
+      atoms:
+      - path: versions[0].formula
+        kind: condition
+        source:
+          corpus_citation_path: {PART_D_CITATION}
+          excerpt: עד יוני 1939 | 65
+"""
+
+    assert _validate_against_release(tmp_path, content) == []
+
+
+def test_an_inline_month_leaves_the_same_number_elsewhere_ungrounded(tmp_path):
+    content = _month_module_with_extra(
+        "if birth_month <= 6: 1 else: 0",
+        """- name: waiting_months
+  kind: parameter
+  dtype: Integer
+  versions:
+  - effective_from: '0001-01-01'
+    formula: 6
+""",
+    )
+
+    assert _ungrounded_values(_validate_against_release(tmp_path, content)) == {"6"}
 
 
 EXPECTED_DISQUALIFYING_TOKENS = frozenset(

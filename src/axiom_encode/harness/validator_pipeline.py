@@ -42975,7 +42975,32 @@ class ValidatorPipeline:
                 content, module=self._compile_issue_module(rules_file)
             )
         )
-        issues.extend(self._check_embedded_scalar_literals(rules_file))
+        validation_source_texts = self._source_texts_for_rulespec_content(content)
+        numeric_source_texts = self._numeric_source_texts_for_rulespec_content(
+            content,
+            source_texts=validation_source_texts,
+        )
+        proof_source_texts = self._proof_source_texts_for_rulespec_content(
+            content,
+            source_texts=validation_source_texts,
+        )
+        validation_source_text = (
+            self.source_text
+            if self.source_text is not None
+            else _extract_source_verification_text(
+                content,
+                source_texts=validation_source_texts,
+            )
+        )
+        issues.extend(
+            self._check_embedded_scalar_literals(
+                rules_file,
+                month_source_texts=(
+                    validation_source_text,
+                    *numeric_source_texts.values(),
+                ),
+            )
+        )
 
         tmpdir_cm = tempfile.TemporaryDirectory()
         tmpdir = Path(tmpdir_cm.name)
@@ -43017,23 +43042,6 @@ class ValidatorPipeline:
                 )
             )
 
-        validation_source_texts = self._source_texts_for_rulespec_content(content)
-        numeric_source_texts = self._numeric_source_texts_for_rulespec_content(
-            content,
-            source_texts=validation_source_texts,
-        )
-        proof_source_texts = self._proof_source_texts_for_rulespec_content(
-            content,
-            source_texts=validation_source_texts,
-        )
-        validation_source_text = (
-            self.source_text
-            if self.source_text is not None
-            else _extract_source_verification_text(
-                content,
-                source_texts=validation_source_texts,
-            )
-        )
         # Ground each rule's literals against the provisions that rule cites
         # (module source ∪ its own proof-atom sources), not the single
         # module-level source: a benefit/tax module legitimately draws its
@@ -45060,7 +45068,12 @@ class ValidatorPipeline:
 
         return issues
 
-    def _check_embedded_scalar_literals(self, rulespec_file: Path) -> list[str]:
+    def _check_embedded_scalar_literals(
+        self,
+        rulespec_file: Path,
+        *,
+        month_source_texts: Iterable[str | None] = (),
+    ) -> list[str]:
         """Flag substantive scalar literals embedded inside formulas."""
         issues: list[str] = []
         content = rulespec_file.read_text()
@@ -45070,16 +45083,12 @@ class ValidatorPipeline:
                 content,
             )
         )
-        # A dated month can stay inline only if every use of its value is
-        # a month comparison. Lifting it to a parameter loses that context.
-        dated_months = {
+        # A month that the source dates may stay inline beside a month name.
+        # Lifted to a parameter, it would lose the comparison that grounds it.
+        inline_months = frozenset(
             value
-            for _, value in _iter_hebrew_gregorian_month_matches(self.source_text or "")
-        }
-        inline_months = (
-            _month_comparison_literal_values(content) & dated_months
-            if dated_months
-            else frozenset()
+            for text in month_source_texts
+            for _, value in _iter_hebrew_gregorian_month_matches(text or "")
         )
         for (
             line_number,

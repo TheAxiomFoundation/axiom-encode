@@ -2,8 +2,8 @@
  "schema": "axiom-encode/us-replay-snapshot/v2",
  "context": "workspace",
  "totals": {
-  "cases": 82,
-  "clean": 28,
+  "cases": 81,
+  "clean": 27,
   "issues": 2799,
   "rules": {
    "complete-source-unit:declaration-collision": 2,
@@ -3167,14 +3167,6 @@
   },
   "local-date-silent-merge-41088317595": {
    "citation": "us-az/manual/des/faa5/na-categorical-eligibility/block-5",
-   "control": false,
-   "issues": 0,
-   "rules": {},
-   "error": null,
-   "findings": []
-  },
-  "local-insured-birth-month-2045": {
-   "citation": "il/statute/fictional-card/1",
    "control": false,
    "issues": 0,
    "rules": {},

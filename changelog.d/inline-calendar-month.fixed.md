@@ -1,1 +1,1 @@
-Keep a dated Hebrew month boundary inline when every use of its value compares a calendar month.
+Keep a dated Hebrew month number inline where a formula compares it with a calendar month.
