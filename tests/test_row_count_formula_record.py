@@ -379,6 +379,9 @@ def test_a_record_of_another_source_never_counts(with_record):
         "(1) Where the season is open",
         "(1) If the kite is red",
         "1. Where the season is open",
+        "For an owner of a red kite",
+        "For any red kite",
+        "Provided that the kite is red",
     ],
 )
 def test_a_count_does_not_show_a_condition_before_a_semicolon(with_record, condition):

@@ -578,7 +578,7 @@ def _row_count_witnesses(
         item = " ".join(item.split())
         if re.match(
             r"(?:\(\w+\) *)*"
-            r"(?:if|where|when|in the case of|for a)\b",
+            r"(?:if|where|when|in the case of|for a|for an|for any|provided that)\b",
             item,
             re.I,
         ):
