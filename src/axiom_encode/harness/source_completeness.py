@@ -77,6 +77,15 @@ from axiom_encode.harness.bound_form_operands import (
 from axiom_encode.harness.bound_schedule_execution import observe_schedule
 from axiom_encode.harness.bound_schedule_operands import ScheduleBinding, bind_schedule
 from axiom_encode.harness.dated_heading_sequence import dated_heading_sequence_spans
+from axiom_encode.harness.deferral_scope import (
+    DeferredPaths,
+    awaited_sections,
+    owed_spans,
+    released_sentences,
+    remaining_spans,
+    sentence_spans,
+    span_is_owed,
+)
 from axiom_encode.harness.imported_export_evidence import ResolvedImportedExport
 from axiom_encode.harness.imported_judgment_resolution import (
     PLAIN_RULE_FIELDS,
@@ -11256,10 +11265,8 @@ def _analyze_rulespec_payload(
             )
         )
 
-    active_branches = tuple(
-        branch
-        for branch in branches
-        if not _path_is_deferred(branch.path, deferred_paths)
+    active_branches = _active_source_branches(
+        source_text, branches=branches, deferred_paths=deferred_paths
     )
     printed_operations = _printed_operation_context(
         source_text,
@@ -11404,6 +11411,7 @@ def _analyze_rulespec_payload(
                         "`derived_relation`) and is not "
                         "precisely deferred; parameter-only representation is invalid."
                         + _branch_reason_citation_note(corpus_citation_path, branch)
+                        + _owed_sentence_note(branch, deferred_paths)
                         + _formula_output_binding_feedback(
                             branch,
                             corpus_citation_path=corpus_citation_path,
@@ -11450,7 +11458,8 @@ def _analyze_rulespec_payload(
                 "principal derived/relation output (`derived` or "
                 "`derived_relation`) and is not precisely deferred; "
                 "parameter-only representation is invalid."
-                + _branch_reason_citation_note(corpus_citation_path, branch),
+                + _branch_reason_citation_note(corpus_citation_path, branch)
+                + _owed_sentence_note(branch, deferred_paths),
                 check=CHECK_FORMULA_CONTROL_WITHOUT_OUTPUT,
                 subject=_branch_subject(corpus_citation_path, branch),
                 expected="principal derived/relation output covering the control",
@@ -12521,8 +12530,16 @@ class _StructureReading:
     refusal: str = ""
 
     def covers(self, branch: SourceStructureBranch) -> bool:
-        return _path_covered(
-            branch.path, self.encoded_paths, self.deferred_paths
+        return (
+            _path_covered(branch.path, self.encoded_paths, self.deferred_paths)
+            and not (
+                branch.path not in self.encoded_paths
+                and span_is_owed(
+                    branch.start,
+                    len(self.text[: branch.end].rstrip()),
+                    self.deferred_paths,
+                )
+            )
         ) or _is_marker_only_container(
             branch, branches=self.branches, source_text=self.text
         )
@@ -14323,7 +14340,25 @@ def _deferred_coverage(
     base_target = deferral_anchors[0]
     preferred_anchor = deferral_anchors[-1]
     uncredited_anchor = _manual_or_form_module_target(corpus_citation_path)
-    covered: set[tuple[str, ...]] = set()
+    covered = DeferredPaths()
+    # The sentences of the deferred branches, and those that a deferral accounts
+    # for. The words that make one sentence lean on another are read in English;
+    # a bare outline masks its deferred labels as a whole.
+    deferred_sentences: set[tuple[int, int]] = set()
+    released: set[tuple[int, int]] = set()
+    sentences = (
+        sentence_spans(
+            _source_clause_spans(
+                source_text,
+                branches=branches,
+                corpus_citation_path=corpus_citation_path,
+            ),
+            source_text=source_text,
+        )
+        if _uses_english_branch_labels(corpus_citation_path)
+        and not bare_outline(source_text, corpus_citation_path=corpus_citation_path)
+        else ()
+    )
     issues: list[str] = []
     for index, record in enumerate(records):
         if not isinstance(record, dict):
@@ -14444,12 +14479,17 @@ def _deferred_coverage(
         def reason_is_precise_for(
             candidate_scope_text: str,
             candidate_path: tuple[str, ...],
+            *,
+            sentence: bool = False,
         ) -> bool:
             if "blocked_by" in record:
+                # Validate every blocker for the branch. Each sentence
+                # needs only one of those validated dependencies.
+                matches = any if sentence else all
                 return (
                     exact_blockers
                     and bool(_MISSING_DEPENDENCY_LANGUAGE.search(reason))
-                    and all(
+                    and matches(
                         (
                             _reason_identifies_blocker(
                                 reason,
@@ -14656,6 +14696,46 @@ def _deferred_coverage(
             )
         elif precise:
             covered.add(path)
+
+            def needs_dependency(text: str) -> bool:
+                if "blocked_by" in record:
+                    return reason_is_precise_for(text, path, sentence=True)
+                return _reason_dependency_is_source_bound(
+                    reason,
+                    text,
+                    corpus_citation_path=corpus_citation_path,
+                    path=path,
+                    authenticated_same_act_aliases=authenticated_same_act_aliases,
+                )
+
+            awaited = awaited_sections(
+                " ".join(
+                    clause
+                    for clause in re.split(r"(?<=[.;])\s+(?=[A-Z])", reason)
+                    if _MISSING_DEPENDENCY_LANGUAGE.search(clause)
+                ),
+                corpus_citation_path=corpus_citation_path,
+            )
+            for scope_start, scope_end in (
+                {(item.start, item.end) for item in branches if item.path == path}
+                if branches
+                else {(0, len(source_text))}
+            ):
+                scoped = tuple(
+                    (max(start, scope_start), min(end, scope_end))
+                    for start, end in sentences
+                    if start < scope_end and scope_start < end
+                )
+                deferred_sentences.update(scoped)
+                released.update(
+                    released_sentences(
+                        scoped,
+                        source_text=source_text,
+                        awaited=awaited,
+                        path=path,
+                        needs_dependency=needs_dependency,
+                    )
+                )
         else:
             branch_label = path[0] if path else "source unit"
             rendered_path = "/".join(path) or "<source-unit>"
@@ -14695,7 +14775,25 @@ def _deferred_coverage(
             )
             if imprecise_paths is not None:
                 imprecise_paths.append((len(issues) - 1, path))
+    covered.owed_spans = remaining_spans(
+        deferred_sentences, released, source_text=source_text
+    )
     return covered, issues
+
+
+def _owed_sentence_note(
+    branch: SourceStructureBranch, deferred_paths: set[tuple[str, ...]]
+) -> str:
+    """Say why a deferral of the branch does not answer this demand."""
+
+    if not span_is_owed(branch.start, branch.end, deferred_paths):
+        return ""
+    preview, _truncated = _bounded_source_feedback_preview(branch.text)
+    return (
+        " This module defers the branch, but the deferral accounts only for the "
+        "sentences that need the provision its reason names. This sentence does "
+        f"not need it: `{preview}`. Encode it and keep the deferral for the others."
+    )
 
 
 # The resolver authenticates these exact known interfaces. Shared words in an
@@ -33609,11 +33707,9 @@ def _companion_test_issues(
     formula_execution_cache: dict[tuple[str, int], _FormulaExecution | None] = {}
     permissive_dependency_cache: dict[tuple[str, int], dict[str, Any]] = {}
     permissive_execution_cache: dict[tuple[str, int], _FormulaExecution | None] = {}
-    active_branches = [
-        branch
-        for branch in branches
-        if not _path_is_deferred(branch.path, deferred_paths)
-    ]
+    active_branches = _active_source_branches(
+        source_text, branches=branches, deferred_paths=deferred_paths
+    )
     student_formula_branches = tuple(
         branch
         for branch in formula_branches
@@ -36148,6 +36244,31 @@ def _source_control_branches(
     )
 
 
+def _active_source_branches(
+    source_text: str,
+    *,
+    branches: Sequence[SourceStructureBranch],
+    deferred_paths: set[tuple[str, ...]],
+) -> tuple[SourceStructureBranch, ...]:
+    """Return the branches with demands: a deferred one by its owed sentences."""
+
+    active: list[SourceStructureBranch] = []
+    for branch in branches or _active_or_root_source_branches(
+        source_text, branches=(), active_branches=(), deferred_paths=set()
+    ):
+        if not _path_is_deferred(branch.path, deferred_paths):
+            if branches:
+                active.append(branch)
+            continue
+        for owed_start, owed_end in owed_spans(deferred_paths):
+            start, end = max(branch.start, owed_start), min(branch.end, owed_end)
+            if start < end:
+                active.append(
+                    replace(branch, text=source_text[start:end], start=start, end=end)
+                )
+    return tuple(active)
+
+
 def _active_or_root_source_branches(
     source_text: str,
     *,
@@ -36427,6 +36548,8 @@ def _span_is_deferred(
     branches: Sequence[SourceStructureBranch],
     deferred_paths: set[tuple[str, ...]],
 ) -> bool:
+    if span_is_owed(start, end, deferred_paths):
+        return False
     if not branches:
         return () in deferred_paths
     return any(
