@@ -19758,7 +19758,7 @@ def _unquoted_ancestor_literal_hint(
     unit above the module's."""
 
     for rule in payload["rules"]:
-        alone = yaml.safe_dump({"format": "rulespec/v1", "rules": [rule]})
+        alone = safe_dump_yaml({"format": "rulespec/v1", "rules": [rule]})
         stated = {number for _line, _raw, number in extract_grounding_values(alone)}
         if value not in stated:
             continue
