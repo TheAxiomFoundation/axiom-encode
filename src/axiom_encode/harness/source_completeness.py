@@ -10673,6 +10673,19 @@ def analyze_complete_source_unit(
                         analysis = read()
                 if analysis is None or partition_by_enforcement(analysis.issues)[0]:
                     analysis = read()
+            if (
+                _PROVEN_PRINTED_SIZE_TABLES.get()
+                and not partition_by_enforcement(analysis.issues)[0]
+            ):
+                from .printed_table_columns import printed_table_issues
+
+                analysis = replace(
+                    analysis,
+                    issues=(
+                        *analysis.issues,
+                        *printed_table_issues(payload, corpus_citation_path),
+                    ),
+                )
             empty_claim_issues, non_computational = non_computational_unit_issues(
                 payload,
                 source_text,
