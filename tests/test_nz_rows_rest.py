@@ -34,6 +34,9 @@ def test_deepest_agreeing_part(suffix, expected):
         "(2) Absatz 2, Buchstabe",
         "(2) [Absatz 3], as amended",
         " [Absatz 2], as amended",
+        "(2) - 3",
+        "(2) – /3",
+        "(2) – (a)",
         "(2) – (3)",
         "(2)–(3)",
         "(2) - (3)",
@@ -65,6 +68,19 @@ def test_joined_citations(join):
     ],
 )
 def test_text_after_explicit_qualifier(tail):
+    assert missing("1\nPay.\n2\nFly.", "Pay.", suffix="(2)" + tail) == []
+
+
+@pytest.mark.parametrize(
+    "tail",
+    [
+        " – 1 April 2026",
+        " - 2025 rates",
+        " – 52 weeks",
+        " – (as amended)",
+    ],
+)
+def test_dash_before_annotation(tail):
     assert missing("1\nPay.\n2\nFly.", "Pay.", suffix="(2)" + tail) == []
 
 

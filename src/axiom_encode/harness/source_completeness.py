@@ -12657,7 +12657,10 @@ _CITED_PART = re.compile(
 )
 _QUOTATION_MARKS = "\"'`[]\u2018\u2019\u201c\u201d"
 # Main's messages name a part as "[Absatz 2, Nummer a]".
-_MARKED_RANGE = re.compile(r"\s+[-–—]\s*(?=[(/0-9]|$)")
+_MARKED_RANGE = re.compile(
+    r"\s+[-–—]\s*(?:/[A-Za-z0-9]+|\((?:[0-9]+[A-Za-z]*|[A-Za-z]{1,5})\)"
+    r"|[0-9]+[A-Z]*\s*(?=$|[,;.:!?]))"
+)
 _MARKED_QUALIFIER_START = re.compile(
     r"\s+(?:\[\s*)?(?:Absatz|Nummer|Buchstabe)\b", re.IGNORECASE
 )
