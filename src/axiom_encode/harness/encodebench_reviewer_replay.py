@@ -272,7 +272,8 @@ def _reasons(kit: Path, backend: str, column: str) -> dict[tuple, bool | str]:
     out: dict[tuple, bool | str] = {}
     with path.open(encoding="utf-8", newline="") as handle:
         for row in csv.DictReader(handle, delimiter="\t"):
-            _need(row.get(column) is not None, path.name, f"no column {column}")
+            for name in ("id", column):
+                _need(row.get(name) is not None, path.name, f"no column {name}")
             _need(row["id"] in key, path.name, f"the key has no line {row['id']}")
             answer = row[column].strip().lower()
             _need(answer in _REASONS, path.name, f"{row['id']}: true, false or unclear")
@@ -317,7 +318,10 @@ def _zone(value: Any) -> Any:
 def _units(kit: Path) -> dict[str, dict[str, Any]]:
     """The kit's units, each with the calls that it planned: one number or by arm."""
     units: dict[str, dict[str, Any]] = {}
-    for unit in _lines(kit / "units.jsonl"):
+    for number, unit in enumerate(_lines(kit / "units.jsonl"), start=1):
+        missing = sorted({"unit", "citation", "sha256"} - set(unit))
+        _need(not missing, "units.jsonl", f"line {number} lacks {missing}")
+        _need(isinstance(unit["sha256"], Mapping), "units.jsonl", "sha256: by file")
         name = unit["unit"]
         _need(name not in units, "units.jsonl", f"{name} stands twice")
         reps = unit.get("reps")

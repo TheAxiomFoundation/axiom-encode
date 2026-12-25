@@ -307,6 +307,7 @@ def test_a_reader_sheet_must_fit_the_key(tmp_path):
     for text, column, message in (
         (sheet.read_text(), "names_it", "true, false or unclear"),
         (sheet.read_text(), "other", "no column other"),
+        ("line\tnames_it\nc0\ttrue\n", "names_it", "no column id"),
         ("id\tnames_it\nc9\ttrue\n", "names_it", "no line c9"),
         ("id\tnames_it\nc0\ttrue\nc0\ttrue\n", "names_it", "stands twice"),
     ):
@@ -329,6 +330,14 @@ def test_a_reader_sheet_must_fit_the_key(tmp_path):
         (("reviewer", "cli_sha256"), "abc", "cli_sha256"),
         (("reviewer", "cli_version"), "", "cli_version"),
         (("tokens",), {"input": 1}, "exactly the keys"),
+        (("tokens",), {"input": 1, "output": -1}, "tokens: numbers"),
+        (("timing", "wall_seconds"), float("inf"), "wall_seconds"),
+        (("inputs", "module_sha256"), "abc", "three sha256"),
+        (("inputs", "context_incomplete"), None, "context_incomplete"),
+        (("reviewer", "code_sha256"), "abc", "code_sha256"),
+        (("score",), None, "needs its score"),
+        (("run_id",), "", "run_id and arm"),
+        (("attempt",), 0, "rep, attempt"),
         (("rep",), 0, "rep, attempt"),
         (("schema",), "other/v1", "schema"),
     ],
@@ -425,6 +434,20 @@ def test_a_case_without_a_call_is_unanswered_unless_it_was_not_planned(tmp_path)
 def test_the_plan_of_a_unit_is_a_number(tmp_path, reps):
     with pytest.raises(rr.ReplayError, match="number of calls"):
         _read(tmp_path, [_call("bad", "A", "no")], plan={"bad": {"reps": reps}})
+
+
+def test_a_unit_line_without_a_needed_key_is_refused(tmp_path):
+    kit = _kit(tmp_path, [_call("bad", "A", "no")])
+    cases = rr.load_cases(_index(tmp_path, BAD))
+    path = kit / "units.jsonl"
+    line = json.loads(path.read_text())
+    for name in ("unit", "citation", "sha256"):
+        _write_lines(path, [{k: v for k, v in line.items() if k != name}])
+        with pytest.raises(rr.ReplayError, match=f"line 1 lacks .'{name}'"):
+            rr.read_kit(kit, "claude", cases)
+    path.unlink()
+    with pytest.raises(rr.ReplayError, match="not in the kit"):
+        rr.read_kit(kit, "claude", cases)
 
 
 def test_a_unit_stands_once_in_the_kit(tmp_path):

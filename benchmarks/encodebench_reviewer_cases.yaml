@@ -156,19 +156,6 @@ cases:
     readers: 2
     agree: 2
     read_on: '2026-12-24'
-- id: heading-us-ut-manual-dws-eligibility-manual-700-eligibility-process-and-case-maintenance-775-expedited-snap-requirements-htm-block-3
-  citation: us-ut/manual/dws/eligibility-manual/700-eligibility-process-and-case-maintenance-775-expedited-snap-requirements-htm/block-3
-  label: known_good
-  found_by: reviewer_answer
-  inputs:
-    module_sha256: 74b176a20b08af431c740c7d4a0bf5c471dff6c46a30df0e3fa34adb3ce20990
-    tests_sha256: dc23a966ad03290dabab909484242ffbfe8afe64e4e8def686b6f89f3b2595c3
-    source_sha256: 10359cd70de62c50447c82e0e6c575a724e79a8dd0262145fc9f0a5a5146cf47
-  labels:
-    from: readers
-    readers: 2
-    agree: 2
-    read_on: '2026-12-24'
 - id: heading-us-ut-manual-dws-eligibility-manual-900-disaster-snap-902-household-eligibility-requirements-htm-block-3
   citation: us-ut/manual/dws/eligibility-manual/900-disaster-snap-902-household-eligibility-requirements-htm/block-3
   label: known_good
@@ -1518,7 +1505,7 @@ cases:
     source_sha256: 0de468d3bb2260625ce61f33c50628893d3767c01f1d4f258612a933114516b8
   labels:
     from: readers
-    readers: 2
+    readers: 3
     agree: 2
     read_on: '2026-12-24'
 - id: stored-us-pa-manual-dhs-snap-560-income-deductions-560-8-shelter-utility-deduction-block-5
@@ -2299,7 +2286,7 @@ cases:
   labels:
     from: readers
     readers: 3
-    agree: 3
+    agree: 2
     read_on: '2026-12-24'
 - id: weekly-us-or-manual-odhs-open-page-1034
   citation: us-or/manual/odhs/open/page-1034
@@ -2561,19 +2548,6 @@ cases:
     readers: 2
     agree: 2
     read_on: '2026-12-24'
-- id: weekly-us-tx-manual-hhs-texas-works-handbook-a-220-tanf-block-17
-  citation: us-tx/manual/hhs/texas-works-handbook/a-220-tanf/block-17
-  label: known_good
-  found_by: reviewer_answer
-  inputs:
-    module_sha256: 6f867894698c97e439544010675cadfa009adabe7743a7a7bf18777c32c9808e
-    tests_sha256: 5b52936b6f6ee677e7e7199376933b1b6831bc2d61e490ea3783253b7ab9bd8f
-    source_sha256: dcb42622d7eac4b57a9b952c11ef16a9763c9d12fcfafcb3824e89d7477e3556
-  labels:
-    from: readers
-    readers: 2
-    agree: 2
-    read_on: '2026-12-24'
 - id: weekly-us-va-manual-dss-snap-full-manual-page-323
   citation: us-va/manual/dss/snap/full-manual/page-323
   label: known_bad
@@ -2634,19 +2608,6 @@ cases:
     module_sha256: c4751f92a4099022cb0a71ab9439e8a7b780f5442be3386a5e710c7879d7c355
     tests_sha256: 724c0143e9a2fbbcdceeb54ed5c9ccb42a1132b81c121582fa428b3cfb01c934
     source_sha256: 02293b0415d2a5f806d4c44cbf98e9722abf4435257b34424748c3571932e849
-  labels:
-    from: readers
-    readers: 2
-    agree: 2
-    read_on: '2026-12-24'
-- id: weekly-us-vt-manual-dcf-3squaresvt-3100-tables-block-4
-  citation: us-vt/manual/dcf/3squaresvt/3100-tables/block-4
-  label: known_good
-  found_by: reviewer_answer
-  inputs:
-    module_sha256: 31a4664f69f0a3d2a3d500ccda0386ef4011dc8b125a0c2f831f31c3eceb1f83
-    tests_sha256: 20381316ddecfc9241046fdf2cf13b0a51c9139da4671137db2975d253f74ce5
-    source_sha256: 15b307ff248d4cc687a24d0cbdf8d60ba93358b4bb24c90e5308d5e054d130fc
   labels:
     from: readers
     readers: 2
