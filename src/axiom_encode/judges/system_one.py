@@ -55,7 +55,9 @@ SDK_DISTRIBUTION = "typesafe-sdk"
 _MODEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,127}")
 
 # Per-request HTTP timeout and SDK-side retry budget. The SDK's own default
-# timeout is 10 s; the pilot's median latency was 0.19 s, so 30 s is generous.
+# timeout is 10 s. ``jev-1.13.0`` has a median latency of 0.19 s on the verifier
+# benchmark's board (``benchmarks/verifier/boards/synthetic_us_v1/board.json``),
+# so 30 s is generous.
 DEFAULT_TIMEOUT_SECONDS = 30.0
 DEFAULT_MAX_RETRIES = 2
 

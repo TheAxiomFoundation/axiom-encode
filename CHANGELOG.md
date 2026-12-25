@@ -1,3 +1,58 @@
+## 0.2.2536
+
+- Count a long corpus row as covered only when a unit holds its text (#3024)
+- Refuse a draft whose YAML anchors stand for too much text (#3032)
+- Keep the stream error of a failed Codex run (#3038)
+- Do not count a delegation record as an encoding of its unit (#2959)
+- Retire the replacement writer's own review (inactive) (#2979)
+- Time the whole-tree validation on a hosted runner (dispatch only) (#2965)
+- Take an exception's pair beside a settled imported value (#3011)
+- Place required imports first in the encoder's context (#2948)
+- Read (ii) and later items when a U.S. Code unit's list starts at (i) or (I) (#2980)
+- Report the engine's error, not its first warning (#3036)
+
+## 0.2.2535
+
+- Walk each outline path once when attaching printed letter case (#3034)
+- Read the constants of a yes-or-no rule that a result's condition names (#3002)
+- Check every dated version of a derived rule in new output (#2929)
+- Read the changed folders when GitHub cuts the file list (#3014)
+- Add EncodeBench reference schema v2 and the start audit (#3027)
+- Rest the judge-stages page on published figures (#3018)
+- Keep the verdict of a rejected encode whose files are over the size limit (#2994)
+
+## 0.2.2534
+
+- Refuse a deferred module that has rules and no list of what it leaves out (#2949)
+- Make the slowest tests share their repeated parsing and analysis (#3001)
+- Publish the pin cascade of a reviewed replacement (switches off) (#2964)
+- Raise the contributor runtime floor to 0.2.2531 (start basis) (#3009)
+- Add a central hold list that every contributor machine obeys (#2993)
+- Accept a Codex answer whose connection dropped and came back (#2999)
+
+## 0.2.2533
+
+- Refuse a rule that makes a source exception a requirement (#3003)
+- Refuse an unknown referee effort before an EncodeBench verifier run starts (#2997)
+- Design EncodeBench reference v2 (#2995)
+- Check the contributor runtime floor after each version bump (#2992)
+- Record a revision-date start as revision, and refuse it beside a printed effective date (#2984)
+- EncodeBench: one shared record step for A/B kits, ledger keyed on commit and run (#2990)
+- Read contributor candidate branches into review-intake unit records (#2991)
+- Install uv in at most three tries in every workflow job (#2989)
+
+## 0.2.2532
+
+- Report module issues beside manifest issues in guard-generated --all (#2922)
+- Refuse a replacement that drops the strict-proof requirement (#2919)
+- Raise the contributor runtime floor to 0.2.2529 (after #2761 and #2763) (#2987)
+- Show the generalist reviewer the whole candidate, or make no call (#2977)
+- Split the manifest census by owner kind (#2923)
+- Read proof atoms in the source scope check as proof validation does (#2918)
+- Do not read the year of an Act that only names a law as a date (#2938)
+- Do not read corpus capture notes and section numbers as dates of the text (#2937)
+- Numeric recall: title of a U.S. Code chapter citation, lower-case act year (#2943)
+
 ## 0.2.2531
 
 - Make the local runner's changed-file oracle check fail when nothing matches (#2889)
