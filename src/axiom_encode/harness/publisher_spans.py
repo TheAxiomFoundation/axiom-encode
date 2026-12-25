@@ -30,12 +30,11 @@ _APPLICATION_HEADING = re.compile(
 _MARKED_NUMBER = re.compile(r"([1-9][0-9]{0,3})([A-Z]*)")
 _MARKED_LETTERS = re.compile(r"[a-z]+")
 _MARKED_CAPITALS = re.compile(r"[A-Z]+")
-# What a line without a mark can hold: "2", "2.", "(2)", "(2) Fly." or "2 Fly.". A
-# word such as "or" counts only alone, and "2 kites" is no label.
+# The label of a line without a mark: "2", "2.", "(2)", "2 Fly.", "b" or "b now.", but
+# not "2 kites" or "it". An inserted one ends in a to d, since "of" and "it" are words.
 _LABEL_OF_A_LINE = re.compile(
-    r"(?:\((?P<brackets>[0-9]+[A-Z]*|[a-z]{1,2}|[ivx]+[a-z]?)\)"
-    r"|(?P<alone>[0-9]+[A-Z]*|[a-z]{1,2}|[ivx]+[a-z]?)\.?\Z"
-    r"|(?P<shared>[0-9]+[A-Z]*(?=\.?\s+[A-Z(])|(?:[b-z]|[ivx]{2,}[a-z]?)(?=\.?\s)))"
+    r"\(?(?:([0-9]+[A-Z]*)(?=\)|\.?(?:\Z|\s+[A-Z(]))"
+    r"|([a-z]|[ivx]{2,}[a-d]?)(?=\)|\.?(?:\Z|\s))|([a-z][a-d])(?=\)|\.?\Z))"
 )
 # "After section 8(2), insert:". The labels below it can be those of quoted law.
 _AMENDS = re.compile(
@@ -282,7 +281,7 @@ def _level_of(
     elif not levels:
         levels = [
             level
-            for level, previous in enumerate(last[:3])
+            for level, previous in enumerate(last)
             if _skips_labels(level, previous, numeral, token)
             or _comes_after_its_insertions(previous, token, lists[level])
         ]
@@ -352,7 +351,10 @@ def _label_between(
 
 
 def _order(level: int, token: str) -> tuple[int, str] | None:
-    """Where a label stands in the order of its level: 2, 2A, 2AA, 2B, 3."""
+    """Where a label stands in the order of its level: 2, 2A, 2AA, 2B, 3.
+
+    Capitals have no place here, so none of them may be missing.
+    """
 
     if level == 0:
         found = _MARKED_NUMBER.fullmatch(token)
@@ -379,7 +381,7 @@ def _unmarked_lines(
     for line in re.finditer(r"\S[^\r\n]*", text):
         words = line.group().rstrip()
         if line.start() not in marked and (found := _LABEL_OF_A_LINE.match(words)):
-            unmarked[found[found.lastgroup]] = None
+            unmarked[found[found.lastindex]] = None
         if words.endswith((":", "\u2014")) and _AMENDS.search(words):
             quoted_from = min(quoted_from, line.start())
     return [*unmarked], quoted_from
