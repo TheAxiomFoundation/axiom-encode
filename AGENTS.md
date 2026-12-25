@@ -38,6 +38,15 @@ The encoder emits RuleSpec YAML artifacts. Source documents are expected to live
 - Do not use PolicyEngine workflow skills or PolicyEngine implementation skills for Axiom encoding, RuleSpec, corpus, or oracle-parity tasks. PolicyEngine is an oracle/comparison dependency here, not the workflow owner.
 - If a reusable workflow is missing, add or propose an Axiom-specific skill or project instruction instead of borrowing a PolicyEngine skill.
 
+## How Much of a Source to Encode
+
+- **Primary sources only:** encode the law, the regulation or the agency document itself, never a summary of it.
+- **Laws and regulations:** the unit is the section, or the numbered regulation. Encode it whole, with every part that states a rule. The rest of the Act isn't required.
+- **Manuals, handbooks and other agency documents:** the smallest unit is one complete numbered page or section with all its parts. The document counts as encoded only when all its pages or sections are.
+- **Drafts:** work may go part by part under a plan for the whole unit, but parts stay unsigned drafts until the unit is complete.
+- **Reports:** name what is done, for example "page 1 of the manual". Never call a section, a manual or an Act encoded before it is.
+- `axiom-encode encode` takes one stored citation at a time, so a single run can be smaller than the unit. Plan the runs for the whole unit first. No check refuses a partial unit yet.
+
 ## PR Discipline
 
 - Every PR to `TheAxiomFoundation/axiom-encode` must go through `/cycle` or an equivalent review-fix loop before it is marked ready for review, and again before merge if substantive changes were made after review. Draft PRs may be opened before the cycle when needed to get CI or review context.
