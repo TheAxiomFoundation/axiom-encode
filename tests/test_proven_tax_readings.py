@@ -113,7 +113,7 @@ def test_a_right_module_passes():
 def test_other_accepted_names():
     names = dict(
         below="start_of_first_bracket_at_25_percent_or_more",
-        without="tax_without_subsection_h",
+        without="tax_on_the_amount_in_a_without_subsection_h",
     )
     assert issues(H1, LAW, *module(**names)) == ()
 
@@ -131,6 +131,55 @@ def test_a_right_tax_that_the_limit_leaves_out_keeps_the_demand(limit, if_taxed,
     found = issues(H1, LAW, *tax_apart(limit, if_taxed, cites=cites))
     (issue,) = [i for i in found if NOT_ENACTED in i]
     assert issue.check == sc.CHECK_TESTS_EXCEPTION_PAIR_MISSING.id
+
+
+@pytest.mark.parametrize("places", [["(A)"], [""], ["", "(A)"]])
+def test_the_taxed_amount_need_not_move_with_the_tax(places):
+    # It is named in the same sentence, and can cite the whole unit.
+    rules, cases = module()
+    rules[1]["source"] = rule(H1, "", "", places=places)["source"]
+    assert issues(H1, LAW, rules, cases) == ()
+
+
+@pytest.mark.parametrize("flat", ["", "0.1 * taxed_amount + "])
+def test_the_ordinary_tax_is_not_the_tax_of_the_item(flat):
+    # The limit is compared with the ordinary tax on all income, which is a tax
+    # without the subsection too. No rule holds the tax of item (A).
+    ordinary = "ordinary_tax_without_subsection_h"
+    rules, _cases = module()
+    limit = rule(
+        H1, "limit", f"{flat}tax_on_rest", LEAD, "(B) 15 percent", places=["", "(B)"]
+    )
+    imposed = f"min({ordinary}, limit)"
+    rules[3:] = [
+        limit,
+        rule(H1, "tax_imposed", imposed, LEAD, TAX, places=["", "(A)"]),
+    ]
+    cases = []
+    for low, tax in ((250, 1), (250, 2), (350, 1), (250, 900), (350, 900)):
+        amount = max(500 - 300, min(low, 500 - 100))
+        rest = 0.15 * (500 - amount)
+        most = rest + (0.1 * amount if flat else 0)
+        results = dict(
+            taxed_amount=amount,
+            tax_on_rest=rest,
+            limit=most,
+            tax_imposed=min(tax, most),
+        )
+        given = dict(income=500, net_gain=300, adjusted_gain=100)
+        cases.append((2024, given | {BELOW: low, ordinary: tax}, results))
+    found = issues(H1, LAW, rules, cases)
+    (issue,) = [i for i in found if NOT_ENACTED in i]
+    assert "matching amount without subsection," in issue
+
+
+@pytest.mark.parametrize("note", ["", " # part of limit"])
+def test_a_comment_does_not_hide_a_limit_without_the_tax(note):
+    rules, cases = tax_apart("tax_on_rest")
+    rules[3]["versions"][0]["formula"] += note
+    rules[4] = rule(H1, "limit", "tax_on_rest", "(B) 15 percent", places=["(B)"])
+    found = issues(H1, LAW, rules, cases)
+    assert [i for i in found if NOT_ENACTED in i]
 
 
 def test_a_tax_that_reads_nothing_and_that_nothing_reads_keeps_the_demand():
@@ -186,6 +235,9 @@ def test_a_module_that_does_not_show_it_keeps_the_demand(change, cases, hint, ch
         dict(below="income_taxed_under_25_percent_bracket"),
         dict(below="maximum_zero_rate_amount"),
         dict(without="tax"),
+        # Also the name of the ordinary tax, on all taxable income.
+        dict(without="tax_without_subsection_h"),
+        dict(without="tax_on_that_amount"),
     ],
 )
 def test_another_name_keeps_the_demand(names):
@@ -230,7 +282,10 @@ def test_other_words_are_not_read(text):
             "part of the taxable income taxed at a rate below 12.5 percent.",
             [["below", "12", "5", "percent"]],
         ),
-        ("AS IF THIS SECTION had\nnot been enacted.", [["without", "section"]]),
+        (
+            "AS IF THIS SECTION had\nnot been enacted.",
+            [["amount", "without", "section"]],
+        ),
     ],
 )
 def test_the_words_are_read(text, names):
