@@ -1437,9 +1437,15 @@ whether the rule is the amount that the clause names, and whether a factor with 
 fitting name is the right one. The same is true when the number of rows is an
 input.
 
-It also reads only the clause itself. A condition that ends with a semicolon before
-the clause ("If the kite is red; the share is ..."), or a sentence after it, isn't
-seen here, as with a number of days that is an input.
+The product must appear at the clause's position in the source. A recorded
+count cannot show that a condition just before the product holds. If the
+preceding clause ends in a semicolon and starts with “if”, “where”, “when”,
+“in the case of” or “for a”, the check refuses the record. A list label such
+as “(a)” or “1.” keeps the item separate.
+
+This check can miss other ways of stating a condition and can mistake an
+unlabelled list item for one. It does not read a sentence after the product.
+A formula that takes the number of days as an input is unchanged.
 
 ## Names that hold "family"
 
