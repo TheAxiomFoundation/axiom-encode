@@ -108,14 +108,14 @@ from urllib.parse import urlsplit
 import yaml
 
 from axiom_encode.checks import IssueSubject, ValidationIssue, declare_check
-from axiom_encode.harness.number_forms import (
-    manual_prefixes,
-    prints_year_range,
-    without_manual_numbers,
-)
 from axiom_encode.harness.proof_validator import (
     proof_source_evidence_texts,
     rule_proof_atoms,
+)
+from axiom_encode.harness.text_number_forms import (
+    manual_prefixes,
+    prints_year_range,
+    without_manual_numbers,
 )
 
 SCAFFOLD_START = date(1, 1, 1)

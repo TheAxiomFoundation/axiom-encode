@@ -11,7 +11,7 @@ from datetime import date
 import pytest
 
 from axiom_encode.harness import start_date_evidence as sde
-from axiom_encode.harness.number_forms import (
+from axiom_encode.harness.text_number_forms import (
     manual_prefixes,
     prints_year_range,
     without_manual_numbers,

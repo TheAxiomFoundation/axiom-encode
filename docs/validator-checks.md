@@ -691,7 +691,7 @@ Known limits of the rule:
   (`approved`, `implemented`).
 - A manual number has the shape of a date (`WAG 06-20-00`, `PM 03-02-00`). It
   is read as a number, so it bars no snapshot and supports no start, only where
-  the unit's row names the prefix (`number_forms.py`, #2781): a metadata key
+  the unit's row names the prefix (`text_number_forms.py`, #2781): a metadata key
   `<name>_toc_url` with a value links the contents of a manual, and the prefix is
   the initials of that name (`workers_action_guide_toc_url` gives `WAG`). The
   prefix must stand directly in front of the number. Limits: the second number
