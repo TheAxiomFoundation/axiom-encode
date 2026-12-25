@@ -14,11 +14,29 @@ can promote one new primary and companion from a same-repository RuleSpec PR
 based on current RuleSpec main. The optional derived reverse index is the only
 other permitted changed file. Existing-module replacements, stacked PR bases,
 forks, workflow changes, manifests, imports, queues and repair inputs are refused.
-Scope is derived from complete recursive base/head leaf-tree differences (path,
-type, mode and object ID), not just the mutable PR-files response. Both PR files
-and immutable comparison files must agree exactly with that delta; truncated or
-contradictory evidence fails closed. Later live revalidation checks mutable
-authorization against the provisioned receipt, not repeated immutable queries.
+Admission compares every changed leaf by path, type, mode and object ID.
+Both the PR file list and the immutable comparison file list must agree
+exactly with that difference. Later live revalidation checks mutable
+authorization against the provisioned receipt.
+
+Admission first requests the complete recursive base tree, then the head
+tree. GitHub can cut a listing at 100,000 entries or 7 MB. The size report
+warns at 90,000 entries or 6,000,000 bytes. If either listing is cut,
+admission discards the partial answer and compares both sides by folder.
+A cut base listing skips the request for the full head.
+
+The comparison supplies both root tree IDs. Admission reads each root one
+level deep and skips folders whose name and ID match. It reads changed,
+added and removed folders recursively. If GitHub cuts one of those answers,
+admission discards it and repeats the comparison one level deeper. Each
+listing used in this walk must name the requested ID and reproduce it from
+the Git entries, including each nested tree in a recursive listing. A cut
+one-level listing or an unverifiable result stops admission.
+
+The walk proves the difference only. A path absent from its output can
+exist in an unchanged folder. Damage inside such a folder goes unseen
+because the candidate left it unchanged. As before, the new-module lane
+does not detect the addition or removal of an empty folder.
 
 ## Candidate requirements: the source pin
 
@@ -329,11 +347,16 @@ signing key, and none after a signed commit exists.
   spent: such a run reads more than `35 + 4k` times. A change that landed
   during the wait (a moved head or main, a closed pull request, a veto, an
   ended run) is refused by the same rules as without a wait.
-- The preflight also waits before the budget is used up. When its admission
-  passed but its last read left fewer requests than the rest of the job takes
-  (`11 + 2k` of the provisioner and 12 of three revalidations: `23 + 2k`;
-  `24 + 2k` when the run reads its review records), it waits for the stated
-  reset, as the one wait of the job, and takes its admission again. The
+- The preflight also waits if its admission passes but the last read leaves
+  fewer requests than the rest of the job needs. The usual reserve is
+  `23 + 2k` for the provisioner and three revalidations, or `24 + 2k` when
+  the job also reads review records, even with the token. For each tree read beyond
+  two in this pass, preflight reserves one more because the root provisioner
+  repeats the walk. A zero reserve stays zero. With the token, six units,
+  review records and 26 tree reads, the reserve is 60 and at most 59 requests
+  are left, so preflight waits for the stated reset although the rest of the
+  job takes at most 59. After a wait for the stated reset, preflight starts
+  again with a fresh count of tree reads. The
   budget numbers decide only whether to wait; the admission is decided by
   reads taken after the wait. The remaining count describes one runner
   address at one moment, and other users of that address spend it too: the
@@ -418,9 +441,12 @@ The preflight's answers then state the token's budget, not the anonymous one
 that the rest of the job reads from. So a preflight with a token takes one
 more read, anonymous, of the run object after its admission passed; that
 answer decides nothing, and only its budget headers decide whether the
-preflight waits for the reset before the rest of the job. Anonymous reads of
-a run with the token: 1 + (11 + 2k) + 12 = `24 + 2k` (26 for one unit, 36 for
-six), against `34 + 4k` (or `35 + 4k` with review records) without it.
+preflight waits for the reset before the rest of the job. With two complete tree
+listings, a run with the token uses `1 + (11 + 2k) + 12 = 24 + 2k` anonymous
+reads (26 for one unit, 36 for six). Without the token it uses `34 + 4k`,
+or `35 + 4k` with review records. If an admission takes `t` tree reads,
+add `t - 2` for the provisioner and, without the token, another `t - 2`
+for preflight.
 
 ## Dispatch
 
@@ -672,18 +698,20 @@ an import that the resolver refuses as unsafe each stop the batch.
 
 ### Limits
 
-- `MAX_PROMOTION_UNITS` is 6. The bound is the anonymous GitHub API budget of
-  one signing run without the job's token in the preflight: 60 requests an
-  hour for one address, and the signing runtime holds no token. With the
-  token a run reads `24 + 2k` times anonymously ("Which reads send a
-  credential"); the limit stays 6. One admission of `k` units reads `11 + 2k` times; a
-  revalidation reads 4 times. One run admits twice (preflight and root
-  provisioner) and revalidates three times:
-  `2 x (11 + 2k) + 3 x 4 = 34 + 4k <= 60`, so `k <= 6` (58 reads). A
-  single-unit run costs 38. Ten units need 74 reads: that needs fewer or
-  authenticated reads first, in a reviewed change. A run that requires
-  review records ("Review record") reads once more: `35 + 4k`, 59 for 6
-  units.
+- `MAX_PROMOTION_UNITS` is 6. GitHub allows 60 anonymous requests an hour
+  per address. With complete listings and no job token, two admissions and
+  three revalidations cost `2 x (11 + 2k) + 3 x 4 = 34 + 4k <= 60`,
+  so `k <= 6` (58 reads). Review records add one more. **Without the job's
+  token there is no room for six units once a listing is cut.**
+- Each admission allows at most 26 tree reads, including discarded answers.
+  With the token in preflight, six units cost 34 other anonymous reads,
+  leaving exactly 26 for the provisioner's tree reads. For one changed
+  top-level folder present on both sides, a cut base listing costs five
+  tree reads if both folder listings fit (one cut listing, two roots and
+  two folders). If only the head listing is cut, the cost is six. Each
+  additional changed top-level folder present on both sides costs two more
+  if its listings fit. Further cuts can exhaust the allowance and stop
+  admission.
 - The budget is per address and per hour. A second dispatch from the same
   address in the same hour can exhaust it; each process of the run then waits
   once for the stated reset (at most 65 minutes) and reads its decision again,
@@ -891,8 +919,9 @@ an unknown form: nothing unknown becomes non-blocking.
 6,000, companion over 3,000 or source over 4,000 characters) is reviewed in
 several calls. `calls` lists each one. Whether the calls showed every byte is
 the statement of the embedded v2 record (`coverage`, `files[].complete`),
-which is reused, not repeated: a review that did not show every byte of both
-files and of the source is `partial` there and so here, never `passed`. A
+which is reused, not repeated: when the calls cannot show every byte of both
+files and of the source, no call is made, `calls` is empty and the status is
+`unavailable` there and so here, never `passed` (`partial` in older records). A
 `passed` record must also list every planned call as made and passed, in
 order, with prompt digests that give the prompt digest of the review.
 
@@ -935,6 +964,90 @@ record also when the review does not pass or the attempt fails, and exits 1
 then. It signs nothing and changes no file of the checkout. The three public keys are those of a
 verification-only local encode; without them the reviewer gets the scrubbed
 environment of a protected run, which is not made for a subscription CLI.
+
+**A record from the encode itself.** Step 1 is a second reviewer call for
+bytes that a plain `encode` has already reviewed. To keep that first review
+instead, give the encode a file name:
+
+```bash
+uv run axiom-encode encode <citation> ... --write-candidate-review-record records/<unit>.json
+```
+
+The run then writes the same two files as `create` (the record, and
+`<file>.raw.txt` with the raw reviewer output), with the same builder, and
+prints one line:
+
+```text
+candidate_review_record=written status=<status> advisory_findings=<N> file=<file>
+candidate_review_record=not_written status=<status> advisory_findings=<N> reason=<reason>
+```
+
+**Only `written status=passed` admits a candidate.** Then commit the module
+and its companion test unchanged and go on with step 2. Any other written
+record is at the same path and admits nothing. It exists so that the verdict
+stays known, and no candidate goes into a train with it. The option adds no
+model call, changes no prompt, and never changes the result of the encode.
+
+| `status` | Meaning | File |
+|---|---|---|
+| `passed` | The review passed. | Only for a clean candidate, and only when the check of the signing run admits the record for the exact bytes on disk. |
+| `failed`, `partial` | The review did not pass. | `failed` also for a candidate that is not clean. |
+| `error` | The review did not pass, and its findings are withheld (a local detail, or more than 64 findings). The field `error` says why, without finding text. | Yes. |
+| `unavailable` | The review came to no verdict for the bytes on disk. | No. |
+| `unbound` | A review ran, but the module can have no record (for example zero rules). | No. |
+| `none` | No reviewer ran on the final candidate. | No. |
+
+The line can also say `not_written` with a status that has a verdict. For
+`passed`, the candidate is not clean, or the findings cannot be recorded (a
+local detail, or more than 64 findings). For any verdict, the module or its
+companion test changed after the review, or the write failed. The field
+`reason` says which. Nothing can be handed over then: a runner treats a
+`not_written status=failed` as a review that did not pass.
+
+**A second review of the same bytes.** Only the publisher refuses one: a later
+record for the same bytes is refused by `scripts/publish_candidate_review.py`,
+and only when the first record was given to it. The check of the signing run
+reads no ledger, and `create` reads none either. So for a train that an owner
+dispatches, the rule for the runner is the only guard: a runner that has a
+record that did not pass must not review the same bytes again, and must not
+use a later pass for them.
+
+The publisher searches no directory. Hand a record over with `--record <file>`
+and the ledger of the review machine: one file for each call, in the order in
+which the reviews were made. The review is then in the ledger, also when
+nobody is enrolled and nothing is published. The publisher takes at most three
+versions of one module (`MAX_REVIEWS_PER_MODULE`), and each record it was
+given counts, also one of a failed encode. The recommended rule is therefore:
+hand over the record of each candidate that passed validation, whether its
+review passed or not. Keep the record of a candidate that is not clean with
+its attempt.
+
+Limits and conditions:
+
+- A repair or a retry makes a new review. The record is the last one's, for
+  the last bytes. A failed review of bytes that a repair or a retry replaced
+  leaves no record; only `run.attempt`, which counts the reviews of that run,
+  shows that there was one.
+- `reviewed.commit` is null, because the candidate is in no commit yet. The
+  two file digests bind the review. `encoder.commit` is the commit at the
+  start of the run.
+- The reviewer inside `encode` also reads the advisory validator findings of
+  the run; `create` has none to show. `advisory_findings` in the output line
+  counts all of them; the prompt shows at most 10 and gives the number of the
+  others. The v1 record has no field for them, only the digest of the prompt
+  really sent; a v2 schema should add one. The signing run compares neither.
+  It takes the record in the pull request body, and refuses the unit when the
+  body holds two.
+- No finding text with a machine-local path, an e-mail address, or the login
+  name in a path or before an `@` is written: a passed review with such a
+  finding leaves no record, any other an `error` record. The whole finding is
+  searched, also the part that the record cuts off. A login name alone in
+  a sentence is not found and is written, because it can be an ordinary word.
+  The raw output is not searched: keep it local.
+- The file must not exist, its directory must, and it must be outside the
+  RuleSpec checkout. This is checked before the first model call. The option
+  is refused with `--apply`, with `--skip-reviewers` and for a replacement,
+  which still needs `create --replacement-base`.
 
 `render` writes one block per record. The block starts and ends with a marker
 line, holds a readable part (status, hashes, reviewer, every finding with its
@@ -1029,6 +1142,8 @@ on in one place and off in the other.
 
 The read costs one API request for the run, not one for each unit; with the
 job's token it is not an anonymous request.
+These counts assume two complete tree listings per admission. For extra
+tree reads see "Which reads send a credential".
 With the key, and without the job's token in the preflight and this read, a
 run of `k` units reads `35 + 4k` times anonymously: 39 for one unit, 59 for
 six, against GitHub's limit of 60 an hour for one address. With the token it
@@ -1136,6 +1251,22 @@ admits and is never the central validator. The parser checks only the form
 of `review_binding` (an object with the binding schema). The writer verifies
 it (see "Writer" below and `docs/reviewed-replacement-review-record.md`).
 
+**Generator evidence.** `generator.identity` and `generator.evidence_sha256`
+are a dispatcher claim. No step of the lane can check them against an encoder
+run: a replacement candidate is a pull request, and nothing on the hosted
+runner names the run, trace or prompt that made its bytes. The new-module lane
+has no such field to bind either (its manifest names the fixed reviewed
+candidate runner, not a generator). The lane checks the form, binds the claim
+into the review binding (`generator_sha256`) and signs it into the receipt, so
+a later change of the claim is visible; it does not make the claim true. The
+parser (`reviewed_replacement_run.generator_problems`), the local review step,
+the trusted attestation reader
+(`runtime_attestation.reviewed_replacement_admission_problems`) and the
+receipt refuse a digest that stands for no evidence: 64 zeros and the
+SHA-256 of empty input. Binding the digest to verifiable evidence (for example
+the digest of a published encoder trace, read back by the preflight) is an open
+owner decision.
+
 **Preflight.** `prepare_reviewed_pr_promotion.py prepare` binds the candidate
 to the live signing run (`reviewed_replacement_run.verify_replacement_run`):
 the run, its enrolled dispatcher (or an exact-head owner approval, as the
@@ -1157,10 +1288,8 @@ writes two keys into the runtime attestation:
 - `reviewed_replacement_admission`: exactly the six members the writer
   reads, `workflow_commit`, `selector` (with `actor` and `run_id`), `record`,
   `generator`, `behavior_change_record` and `replacement_review_binding`.
-  The writer treats the binding member as optional (a local
-  `--require-review` run has none). The hosted lane always requires a review
-  record, so it always writes the binding, and the protected reader requires
-  all six;
+  The hosted lane always requires a review record, so it always writes the
+  binding; the writer and the protected reader require all six;
 - `reviewed_replacement_run`: the whole run admission, for the publication
   recheck.
 
@@ -1175,12 +1304,13 @@ requires the composer.
 **Writer.** The encode step adds `--replace` to `promote-reviewed-candidate`
 only when the wrapper's parser and the preflight output agree, with
 `--require-review-record`, and only with the composer. The writer re-runs the
-candidate admission live, runs the replacement check and whole-tree
-validation, and signs the receipt.
+candidate admission (live for the pull request and the two refs, see "Read
+budget"), runs the replacement check and whole-tree validation, re-runs the
+candidate admission again, and signs the receipt.
 
-The writer in `cli.py` (#2700 and its follow-up) needs exactly one of
-`--require-review` and `--require-review-record`; the hosted lane passes only
-`--require-review-record`. With the record, the writer needs a passed pull
+The writer in `cli.py` (#2700 and its follow-ups) requires
+`--require-review-record` and refuses `--require-review`: the review is made
+in the local step, never in the writer. The writer needs a passed pull
 request body record for the exact new bytes at the reviewed head. The binding
 must verify against the base bytes, its own replacement-check report, the
 attested generator and behaviour-change record, and the record's review.
@@ -1222,13 +1352,10 @@ code:
   exactly that one trusted status;
 - the writer refuses unless the description is `replacement-sha256:` and
   `candidate_review_status.replacement_review_digest` of the pull request
-  body record it admitted and the attested binding. A run whose admission
-  carries a binding refuses `--require-review` (a review made in the writer,
-  whose digest no status names); the provisioner always writes the binding.
-  Open: a writer member without the binding (never written by the
-  provisioner, refused by the protected reader) still takes the
-  `--require-review` path, which compares no digest. Retire that path for
-  replacements before the writer switch is turned on.
+  body record it admitted and the attested binding. No other review form
+  exists for a replacement: the writer refuses `--require-review` (a review
+  made in the writer, whose digest no status names) and an admission without
+  the binding.
 - A status list longer than `MAX_STATUS_PAGES` pages reads as incomplete and
   refuses: anyone with write access can block a head that way, but not admit
   it.
@@ -1246,25 +1373,65 @@ reviews give the same decision, and the head has the same one trusted review
 status. An attestation with both a
 new-module and a replacement admission is refused.
 
-**Read budget.** After the preflight, one replacement job takes about 64
-anonymous reads (`reads_after_preflight`), more than the 60 an hour of one
-runner address. The count assumes one page each of changed files, of
-reviews and of the status list (one status read each in the provisioner, the
-writer's run recheck and the publication recheck). Every preflight therefore waits for the reset and reads again, and
-the job still starts with fewer reads than it needs. The last reads are the
-publication recheck and the review record read; the publication recheck runs
-after the signature, so a used-up budget there leaves a signature that is not
-published. Open before activation. Proposed fixes, not built: read with the
-job's own token (authenticated budget), or drop one of the writer's two
-candidate re-verifications (16 reads) now that the run recheck runs before
-the signature.
+**Read budget.** After the preflight, one replacement job takes 39 reads
+(`reads_after_preflight`): the root provisioner's admission (4 + 15, and one
+of the status list), the writer's two candidate re-verifications (2 x 4), its
+run revalidation (4 + 1), the publication recheck (4 + 1) and the review
+record read (1). The review record read sends the job's token, so 38 use the
+anonymous budget of the runner address (60 an hour). The count assumes one
+page each of changed files, of reviews and of the status list, and no pin
+cascade.
 
-**Not built.** The hosted job does not pass `--require-review`: that runs the
-model reviewer in the job, which is an API send. The passed review record and
-its binding stand in its place (see "Trusted review status" above). A
-pin cascade (receipt with `pin_cascade`) fails packaging, because
-publication of pinner manifests is not wired. An oracle
-comparison of old, new and reference values is not part of this lane.
+The writer's re-verifications read from GitHub only what can change while
+the run is open: the pull request (first and last), the main ref and the
+candidate branch ref
+(`reviewed_replacement_admission.reverify_replacement_candidate`). As in the
+new-module lane, the byte-bound immutable content is not downloaded again:
+the comparison of the two commits, the pull request's file list at that
+exact head and base, the two trees and the blobs come from the writer's own
+checkout of the exact head (`local_immutable_reader`), for the attested base
+and head only; any other object refuses. The verifier runs whole on them,
+with every check, and the record it rebuilds must equal the attested record.
+The root provisioner still reads every object from GitHub.
+
+**Not built.** No model reviewer runs in the hosted job; the passed review
+record and its binding stand in its place (see "Trusted review status"
+above). An oracle comparison of old, new and reference values is not part of
+this lane.
+
+**Pin cascade publication (inactive).** A receipt with `pin_cascade` is
+published by one check, `reviewed_replacement_pin_cascade.verify_publication`,
+which reads the checkout through
+`prepare_signed_backfill.verify_cascade_publication`. The checkpoint calls it
+before it stages the signed changes, and the packaging step calls it again on
+the committed result. It refuses unless all four switches of the cascade are
+on, also for a signed receipt. The receipt alone says what may change:
+
+| Side | Path | Change |
+| --- | --- | --- |
+| signing run, on the candidate | canonical owner of the primary and of each pinner | added, or modified when the receipt supersedes it |
+| signing run, on the candidate | every other owner that the receipt supersedes | deleted |
+| candidate, on the receipt's base | the primary and each pinner module | modified |
+| candidate, on the receipt's base | the companion of the primary | modified, added when the base has none, or unchanged |
+
+Any other added, changed or deleted path refuses, and so does a named path
+that is missing or changed in another way, a mode change or a symlink. Each
+module must have a canonical RuleSpec path. Each pinner must replay from its
+base bytes through its recorded hash rewrites, and its owner manifest must
+state the census and the rewrites of the receipt. Each rewrite must move a pin
+of the primary or of another listed pinner from the hash of that file's old
+bytes to the hash of its new bytes; every reader of a receipt, the guard
+included, checks this. A pin that was already stale on the base is recorded
+and stays as it is. The derived index
+`.axiom/index/provisions_to_rules.json` is not in the receipt by path, so a
+cascade candidate that changes it refuses at admission, and here too. The
+check verifies no signature; the guard does, before staging and again before packaging. The packaged evidence of a cascade
+lists each pin refresh and each deleted owner, and the manifest inventory has
+one item per pin refresh, without the citation of the unit.
+
+A replacement without a cascade does not take this path. The checkpoint still
+refuses such a replacement when it deletes an owner in an older layout
+("deleted manifests require exactly one receipt-linked legacy replacement").
 
 **Installer.** The provisioner takes the new flag
 `--reviewed-replacement-selector` and can write the two new attestation keys.

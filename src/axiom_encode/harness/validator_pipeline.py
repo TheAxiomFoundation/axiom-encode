@@ -39,7 +39,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from dataclasses import replace as dataclass_replace
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
 from difflib import SequenceMatcher
 from pathlib import Path
@@ -147,6 +147,7 @@ from axiom_encode.form_numeric_structure import (
 from axiom_encode.form_source_structure import mask_form_display
 from axiom_encode.generalist_review_chunks import (
     MAX_PROMPT_BYTES,
+    REVIEW_INCOMPLETE,
     SINGLE_CALL_SOURCE_CHARS,
     ReviewSource,
     chunked_prompt_sha256,
@@ -168,6 +169,7 @@ from axiom_encode.harness.coverage_exemptions import (
     filter_coverage_demands,
     has_reviewed_repeal,
 )
+from axiom_encode.harness.import_load_guard import without_engine_warnings
 from axiom_encode.harness.imported_export_evidence import ResolvedImportedExport
 from axiom_encode.harness.running_header_witness import (
     corpus_document_pages,
@@ -250,6 +252,8 @@ from .proof_validator import (
     find_plural_corpus_citation_path_issues,
     find_rulespec_proof_issues,
     interpretation_source_citation_paths,
+    proof_source_evidence_texts,
+    rule_proof_atoms,
     validate_rulespec_proofs,
 )
 from .publisher_history_notes import corpus_publisher_history_notes
@@ -264,6 +268,7 @@ from .source_completeness import (
     _IRS_REV_PROC_2025_32_BEHAVIOR_EXPORTS,
     _LINE_BREAK_CHARS,
     CompleteSourceUnitAnalysis,
+    _case_runtime_period_start,
     _is_us_manual_citation_path,
     _nested_outline_marker_spans,
     _qualified_parenthesized_legal_outline_markers,
@@ -283,9 +288,11 @@ from .source_statement_checks import (
 )
 from .start_date_evidence import (
     StartDateEvidence,
+    candidate_start_date_evidence,
     corpus_publisher_heading,
     is_manual_citation,
     start_date_evidence_from_metadata,
+    version_bound,
 )
 
 logger = logging.getLogger(__name__)
@@ -362,6 +369,29 @@ CHECK_TABLE_CELL_UNEVALUABLE = declare_check(
     gate="tests",
     site=(
         "axiom_encode/harness/validator_pipeline.py:find_indexed_table_output_issues"
+    ),
+)
+CHECK_DERIVED_VERSION_UNTESTED = declare_check(
+    "tests:version-coverage/untested",
+    title="A dated version of a derived rule has no companion case",
+    requires=(
+        "In newly generated output, each version of a derived rule with several "
+        "versions is asserted by a companion case whose period starts while that "
+        "version is in force."
+    ),
+    why=(
+        "The engine runs one version per case, the one in force on the first day "
+        "of the case's period. A version that no case selects is never executed."
+    ),
+    fix=(
+        "Add a companion case whose period starts on a date inside the named "
+        "version and whose `output` asserts the rule."
+    ),
+    cause="encoder_output",
+    gate="tests",
+    site=(
+        "axiom_encode/harness/validator_pipeline.py:"
+        "find_untested_derived_version_issues"
     ),
 )
 CHECK_TEST_OUTPUT_VALUE_NOT_SCALAR = declare_check(
@@ -514,8 +544,10 @@ def _compile_issue_module(rules_file: Path, roots: Sequence[Path | None]) -> str
 
 
 def _rules_engine_compile_failed_issue(detail: str, module: str) -> str:
-    line_match = _ENGINE_LINE_RE.search(detail)
-    first_line = detail.splitlines()[0] if detail else ""
+    # The message keeps the warnings; the line and the finding are the error's.
+    error = without_engine_warnings(detail)
+    line_match = _ENGINE_LINE_RE.search(error)
+    first_line = error.splitlines()[0] if error else ""
     return ValidationIssue(
         f"Axiom rules engine compile failed: {detail}",
         check=CHECK_RULES_ENGINE_COMPILE_FAILED,
@@ -22598,16 +22630,6 @@ def _source_text_looks_like_table(source_text: str) -> bool:
     )
 
 
-def find_versioned_derived_formula_issues(content: str) -> list[str]:
-    """Return versioned-derived issues.
-
-    Versioned derived formulas are supported by the Axiom runtime. This hook is
-    retained so older manifests and callers can keep invoking the same
-    validation surface without special-casing the capability transition.
-    """
-    return []
-
-
 class LocalRuleUse(NamedTuple):
     """One dated version of a derived rule, and a local rule that it uses."""
 
@@ -22661,7 +22683,9 @@ def local_rule_uses(content: str) -> Iterator[LocalRuleUse]:
             if not isinstance(formula, str):
                 continue
             for dependency in sorted(
-                _formula_local_identifiers(formula) & coverage_by_rule.keys()
+                # A name in a comment is no use of the rule.
+                _formula_local_identifiers(_blank_formula_strings_and_comments(formula))
+                & coverage_by_rule.keys()
             ):
                 yield LocalRuleUse(
                     name,
@@ -22700,48 +22724,80 @@ def find_local_dependency_temporal_coverage_issues(content: str) -> list[str]:
             f"({_format_effective_intervals(use.used_intervals)}) "
             "do not cover that entire period. Align "
             "the derived interval, extend the dependency with "
-            "authoritative coverage, or add a later derived version."
+            "authoritative coverage, or, only when a law replaces the whole "
+            "computation from a stated date, add a derived version for that date."
         )
     return issues
+
+
+def _dated_versions(
+    versions: Sequence[object],
+) -> list[tuple[int, date, date | None]]:
+    """The index, start and end of each version whose dates can be read."""
+
+    dated: list[tuple[int, date, date | None]] = []
+    for index, version in enumerate(versions):
+        if not isinstance(version, dict):
+            continue
+        start, end = (version_bound(version, bound) for bound in ("from", "to"))
+        if isinstance(start, date) and not isinstance(end, str):
+            dated.append((index, start, end))
+    return dated
+
+
+def _version_index_in_force(
+    dated: Sequence[tuple[int, date, date | None]], day: date
+) -> int | None:
+    """The version the engine runs on a day: the latest start that covers it.
+
+    A version without an end is in force again when a bounded one that replaced
+    it has ended.
+    """
+
+    in_force = [
+        (start, index)
+        for index, start, end in dated
+        if start <= day and (end is None or day <= end)
+    ]
+    return max(in_force)[1] if in_force else None
 
 
 def _rule_effective_intervals(
     rule: Mapping[str, object],
 ) -> tuple[tuple[int, dict[str, Any], date, date | None], ...]:
-    """Return explicit or next-version-bounded inclusive rule intervals."""
+    """Return the inclusive intervals in which each version is in force, in order.
+
+    A version has two intervals when a bounded one interrupts it.
+    """
 
     versions = rule.get("versions")
     if not isinstance(versions, list):
         return ()
-    dated: list[tuple[int, dict[str, Any], date]] = []
-    for index, version in enumerate(versions):
-        if not isinstance(version, dict):
-            continue
-        try:
-            effective_from = date.fromisoformat(str(version["effective_from"]).strip())
-        except (KeyError, TypeError, ValueError):
-            continue
-        dated.append((index, version, effective_from))
-    dated.sort(key=lambda item: (item[2], item[0]))
+    # The version in force can change only on these days.
+    dated = _dated_versions(versions)
+    days: set[date] = set()
+    for _index, start, end in dated:
+        days.add(start)
+        if end is not None and end != date.max:
+            days.add(end + timedelta(days=1))
 
     intervals: list[tuple[int, dict[str, Any], date, date | None]] = []
-    for position, (index, version, effective_from) in enumerate(dated):
-        raw_effective_to = version.get("effective_to")
-        if raw_effective_to not in (None, ""):
-            try:
-                effective_to = date.fromisoformat(str(raw_effective_to).strip())
-            except (TypeError, ValueError):
-                continue
-        elif position + 1 < len(dated):
-            next_effective_from = dated[position + 1][2]
-            if next_effective_from <= effective_from:
-                continue
-            effective_to = date.fromordinal(next_effective_from.toordinal() - 1)
-        else:
-            effective_to = None
-        if effective_to is not None and effective_to < effective_from:
+    ordered = sorted(days)
+    for position, day in enumerate(ordered):
+        index = _version_index_in_force(dated, day)
+        if index is None:
             continue
-        intervals.append((index, version, effective_from, effective_to))
+        last = position + 1 == len(ordered)
+        end = None if last else ordered[position + 1] - timedelta(days=1)
+        if last and version_bound(versions[index], "to") is not None:
+            end = date.max
+        if (
+            intervals
+            and intervals[-1][0] == index
+            and intervals[-1][3] == day - timedelta(days=1)
+        ):
+            day = intervals.pop()[2]
+        intervals.append((index, versions[index], day, end))
     return tuple(intervals)
 
 
@@ -23951,6 +24007,81 @@ def find_missing_derived_companion_output_issues(
             "value that the source text gives for the case's inputs."
         )
 
+    return issues
+
+
+def find_untested_derived_version_issues(
+    content: str,
+    cases: list[Any],
+    *,
+    rules_file: Path,
+    policy_repo_path: Path | None = None,
+) -> list[str]:
+    """Require a case for each version of a derived rule with several versions.
+
+    A rule that no case asserts at all is left to
+    ``find_missing_derived_companion_output_issues``.
+    """
+    try:
+        payload = yaml.safe_load(content)
+    except (yaml.YAMLError, ValueError):
+        return []
+    if not isinstance(payload, dict) or payload.get("format") != "rulespec/v1":
+        return []
+    rules = payload.get("rules")
+    if not isinstance(rules, list):
+        return []
+
+    issues: list[str] = []
+    for rule in rules:
+        if not isinstance(rule, dict) or rule.get("kind") != "derived":
+            continue
+        versions = rule.get("versions")
+        if not isinstance(versions, list) or len(versions) < 2:
+            continue
+        target = _canonical_rulespec_file_target(
+            policy_repo_path=policy_repo_path,
+            rules_file=rules_file,
+            symbol=_rulespec_rule_name(rule),
+        )
+        asserting = [
+            case
+            for case in cases
+            if isinstance(case, dict)
+            and isinstance(case.get("output"), dict)
+            and target in case["output"]
+        ]
+        if target is None or not asserting:
+            continue
+        dated = _dated_versions(versions)
+        tested = {
+            _version_index_in_force(dated, start)
+            for case in asserting
+            # A refusal case asserts no value.
+            if "expected_refusal" not in case
+            and isinstance(start := _case_runtime_period_start(case), date)
+        }
+        for index, version in enumerate(versions):
+            if index in tested:
+                continue
+            dates = version if isinstance(version, dict) else {}
+            start, end = (version_bound(dates, bound) for bound in ("from", "to"))
+            span = f"from {start}" if end is None else f"{start} through {end}"
+            issues.append(
+                ValidationIssue(
+                    "[tests:version-coverage] Derived rule version missing "
+                    f"companion output coverage: `{target}` version {index + 1} "
+                    f"({span}) is in force on the first day of no companion case "
+                    f"that asserts `{target}`. Add a companion case whose period "
+                    "starts inside that version and whose `output` asserts "
+                    f"`{target}` with the value that the source text gives.",
+                    check=CHECK_DERIVED_VERSION_UNTESTED,
+                    subject=IssueSubject(
+                        rule=_rulespec_rule_name(rule), field=f"versions[{index}]"
+                    ),
+                    expected="a companion case that runs this version",
+                )
+            )
     return issues
 
 
@@ -26099,6 +26230,64 @@ def find_source_scope_consistency_issues(content: str) -> list[str]:
     for rule in rules:
         if not isinstance(rule, dict):
             continue
+        found = _source_scope_mismatch_issues(
+            [rule], source_text, unit_relation_aggregate_helper_names
+        )
+        if not found and (respelled := _rule_with_usual_proof_spelling(rule)) != rule:
+            # Only a second look: another spelling never releases a rule.
+            found = _source_scope_mismatch_issues(
+                [respelled], source_text, unit_relation_aggregate_helper_names
+            )
+        issues.extend(found)
+    return issues
+
+
+#: "An employee on family leave is eligible" is about the employee. The name of
+#: the leave is left out only of the texts that only the second look reads.
+#: Limit: "leave" as a verb looks the same, so "Should the family leave the
+#: state, it remains eligible" gives no finding there, as before the second look.
+_FAMILY_LEAVE_NAME_PATTERN = re.compile(
+    r"\bfamily(?=(?:[\s-]+(?:and|medical|care)){0,2}[\s-]+leave\b)", re.IGNORECASE
+)
+
+
+def _rule_with_usual_proof_spelling(rule: dict[str, Any]) -> dict[str, Any]:
+    """The rule with each proof text that proof validation reads as an excerpt.
+
+    Proof validation also accepts a text in ``source.quote`` and atoms under
+    ``rules[].proof``. The scope check reads ``source.excerpt`` under
+    ``metadata.proof``.
+    """
+    metadata = rule.get("metadata")
+    metadata = metadata if isinstance(metadata, dict) else {}
+    under_metadata = isinstance(metadata.get("proof"), dict)
+    atoms: list[dict[str, Any]] = []
+    for atom in rule_proof_atoms(rule):
+        source = atom.get("source")
+        texts = [
+            text
+            if field == "excerpt" and under_metadata
+            else _FAMILY_LEAVE_NAME_PATTERN.sub(" ", text)
+            for field, text in proof_source_evidence_texts(source)
+        ]
+        if not isinstance(source, dict) or not texts:
+            atoms.append(atom)
+            continue
+        rest = {key: value for key, value in source.items() if key != "quote"}
+        atoms.extend({**atom, "source": {**rest, "excerpt": text}} for text in texts)
+    if not atoms:
+        return rule
+    proof = metadata["proof"] if under_metadata else {}
+    return {**rule, "metadata": {**metadata, "proof": {**proof, "atoms": atoms}}}
+
+
+def _source_scope_mismatch_issues(
+    rules: list[dict[str, Any]],
+    source_text: str,
+    unit_relation_aggregate_helper_names: set[str],
+) -> list[str]:
+    issues: list[str] = []
+    for rule in rules:
         kind = str(rule.get("kind") or "").strip().lower()
         if kind != "derived":
             continue
@@ -39227,6 +39416,7 @@ class ValidatorPipeline:
         policyengine_rule_hint: str | None = None,
         require_policy_proofs: bool = False,
         require_complete_source_unit: bool = False,
+        require_version_coverage: bool = False,
         enforce_repository_layout: bool = True,
         source_text: str | None = None,
         source_metadata: dict[str, object] | None = None,
@@ -39242,8 +39432,17 @@ class ValidatorPipeline:
         importer_interface: ImporterInterface | None = None,
         importer_interface_record: RemovalRecord | None = None,
         importer_interface_record_error: str | None = None,
+        repair_predecessor_rulespec: str | None = None,
     ):
         self.policy_repo_path = Path(policy_repo_path)
+        # The signed predecessor module of a reviewed repair: its byte-equal
+        # starts are carried, not encoded (start_date_evidence). Only
+        # apply-reviewed-repair sets it.
+        if repair_predecessor_rulespec is not None and not isinstance(
+            repair_predecessor_rulespec, str
+        ):
+            raise TypeError("repair_predecessor_rulespec must be text")
+        self.repair_predecessor_rulespec = repair_predecessor_rulespec
         self.execution_overlay_origin = execution_overlay_origin
         self.capture_companion_actuals_for = capture_companion_actuals_for
         self.axiom_rules_path = Path(axiom_rules_path)
@@ -39329,6 +39528,9 @@ class ValidatorPipeline:
         if not isinstance(require_complete_source_unit, bool):
             raise TypeError("require_complete_source_unit must be a boolean")
         self.require_complete_source_unit = require_complete_source_unit
+        # Only for newly generated output: most existing modules with several
+        # derived versions don't have a case for each one.
+        self.require_version_coverage = require_version_coverage
         self.enforce_repository_layout = enforce_repository_layout
         self.source_text = source_text
         if source_metadata is not None and not isinstance(source_metadata, dict):
@@ -39829,22 +40031,26 @@ class ValidatorPipeline:
         run. Metadata that is supplied but has no readable dates, and a
         citation the bound release does not resolve, still reach the check as
         evidence with problems, which supports nothing.
+
+        A supplied attestation means a new candidate: the check then applies
+        the start-basis rule (#2212) with the unit's corpus row metadata read
+        from the bound release (``None`` when it cannot be read, which bars
+        the snapshot). ``validate`` of an existing module keeps the earlier
+        rule.
         """
 
         amendment_context = bool(
             self.amendment_documents or self.amendment_source_texts
         )
         if self.source_metadata is not None:
-            evidence = start_date_evidence_from_metadata(
-                self.source_metadata, amendment_context=amendment_context
-            )
-            attestation = (
-                self.source_metadata.get("source_attestation")
-                if isinstance(self.source_metadata, Mapping)
-                else None
-            )
-            return self._with_publisher_heading(
-                evidence, corpus_citation_path, attestation
+            return dataclass_replace(
+                candidate_start_date_evidence(
+                    corpus_citation_path,
+                    self.source_metadata,
+                    self.local_corpus_release,
+                    amendment_context=amendment_context,
+                ),
+                predecessor_rulespec=self.repair_predecessor_rulespec,
             )
         if not isinstance(self.local_corpus_release, LocalCorpusRelease):
             return None
@@ -42456,6 +42662,15 @@ class ValidatorPipeline:
                     policy_repo_path=self.policy_repo_path,
                 )
             )
+            if getattr(self, "require_version_coverage", False):
+                issues.extend(
+                    find_untested_derived_version_issues(
+                        content,
+                        payload,
+                        rules_file=rules_file,
+                        policy_repo_path=self.policy_repo_path,
+                    )
+                )
         # Static unions include facts on unselected branches. For recognized
         # strict-read IR, ordinary execution is authoritative about reached
         # missing facts. Unknown/default-bearing compiled programs (or no
@@ -42747,7 +42962,6 @@ class ValidatorPipeline:
             statement_report_error = f"{type(exc).__name__}: {exc}"[:400]
         issues.extend(refused_statement_issues)
         issues.extend(find_structured_scale_parameter_issues(content))
-        issues.extend(find_versioned_derived_formula_issues(content))
         issues.extend(find_local_dependency_temporal_coverage_issues(content))
         issues.extend(
             find_existing_target_oracle_contract_issues(
@@ -45110,7 +45324,9 @@ class ValidatorPipeline:
         companion test and the source excerpt fit the single-call limits;
         that prompt is unchanged. A larger candidate is reviewed in ordered
         chunks (``generalist_review_chunks``), and passes only when every
-        call passes. A candidate with no chunk plan gets the one call.
+        call passes. When the calls cannot show the whole candidate, no call
+        is made: the result has no score and its error starts with
+        ``REVIEW_INCOMPLETE``, so it is no pass and no refusal.
         """
         start = time.time()
 
@@ -45197,7 +45413,7 @@ class ValidatorPipeline:
         if reviewer_type == GENERALIST_REVIEWER_NAME and not fits_single_call(
             rulespec_content, test_content, source_text
         ):
-            chunked = self._run_chunked_generalist_review(
+            return self._run_chunked_generalist_review(
                 rulespec_content=rulespec_content,
                 test_content=test_content,
                 review_source=review_source,
@@ -45206,8 +45422,6 @@ class ValidatorPipeline:
                 review_evidence=review_evidence,
                 start=start,
             )
-            if chunked is not None:
-                return chunked
 
         if prompt_template is not None:
             prompt = f"""{prompt_template}
@@ -45415,6 +45629,25 @@ Output ONLY valid JSON:
                 codex_fallback_kill=_REVIEWER_CLI_STARTED.codex_fallback_kill,
             )
 
+    @staticmethod
+    def _incomplete_review_result(reason: str, *, start: float) -> ValidationResult:
+        """The result of a review that could not show the whole candidate.
+
+        ``score`` is None, as for a reviewer that gave no verdict: consumers
+        read it as an unavailable review, never as a yes or a no.
+        """
+
+        error = f"{REVIEW_INCOMPLETE}: {reason}; no reviewer call was made"
+        return ValidationResult(
+            validator_name=GENERALIST_REVIEWER_NAME,
+            passed=False,
+            score=None,
+            issues=[error],
+            duration_ms=int((time.time() - start) * 1000),
+            error=error,
+            details={REVIEW_CALLS_DETAIL: []},
+        )
+
     def _run_chunked_generalist_review(
         self,
         *,
@@ -45425,11 +45658,12 @@ Output ONLY valid JSON:
         oracle_section: str,
         review_evidence: dict[str, Any],
         start: float,
-    ) -> ValidationResult | None:
+    ) -> ValidationResult:
         """Review a candidate that does not fit one call, in ordered chunks.
 
-        None when the candidate has no chunk plan (a cap is exceeded, or a
-        text cannot be split): the caller then makes its one call.
+        No call is made when the candidate has no chunk plan (a cap is
+        exceeded, or a text cannot be split) or when a prompt is above the
+        byte cap: the review is incomplete (:meth:`_incomplete_review_result`).
 
         The calls run in plan order and stop at the first call that does not
         pass. The result passes only when every planned call passed; a call
@@ -45444,7 +45678,11 @@ Output ONLY valid JSON:
             None if review_source is None else review_source.text,
         )
         if plan is None:
-            return None
+            return self._incomplete_review_result(
+                "the module, the companion test or the source excerpt cannot be "
+                "split into the calls of one review",
+                start=start,
+            )
         try:
             prompts = chunked_review_prompts(
                 plan,
@@ -45456,9 +45694,14 @@ Output ONLY valid JSON:
             if any(
                 len(prompt.encode("utf-8")) > MAX_PROMPT_BYTES for prompt in prompts
             ):
-                return None
+                return self._incomplete_review_result(
+                    f"a call would need more than {MAX_PROMPT_BYTES} bytes",
+                    start=start,
+                )
         except UnicodeError:
-            return None
+            return self._incomplete_review_result(
+                "a text of the review is not valid UTF-8 text", start=start
+            )
         prompt_sha256s = tuple(str(_sha256_text(prompt)) for prompt in prompts)
         prompt_sha256 = chunked_prompt_sha256(prompt_sha256s)
 

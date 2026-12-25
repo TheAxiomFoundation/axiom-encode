@@ -60,6 +60,10 @@ from axiom_encode.harness.start_date_evidence import (
 )
 
 HISTORY_NOTES_KEY = "publisher_history_notes"
+#: Jurisdictions whose publisher prints such notes in the documented shape. The
+#: key on a row of another one (a US row) is not read: that unit keeps the
+#: start-basis rule (#2212).
+NOTES_JURISDICTIONS = frozenset({"nz"})
 _LEFT_OUT_KEY = "publisher_history_notes_left_out"
 _FIRST_VALID_DATE_KEY = "document_first_valid_date"
 #: Every key that this module reads; the raw metadata in a prompt drops them.
@@ -341,6 +345,7 @@ def publisher_history_notes(
 
     if (
         unit is None
+        or unit.row.jurisdiction not in NOTES_JURISDICTIONS
         or unit.row.document_class not in ("statute", "regulation")
         or HISTORY_NOTES_KEY not in unit.metadata
     ):

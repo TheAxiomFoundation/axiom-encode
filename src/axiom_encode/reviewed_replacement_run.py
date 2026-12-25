@@ -68,9 +68,6 @@ ADMISSION_SCHEMA: Final = "axiom-encode/live-reviewed-replacement-admission/v2"
 SELECTOR_FILE_SCHEMA: Final = "axiom-encode/reviewed-replacement-selector/v1"
 # The attestation key the writer reads, and its exact members.
 ATTESTATION_KEY: Final = "reviewed_replacement_admission"
-# The sixth, ``replacement_review_binding``, is optional for the writer (a
-# local ``--require-review`` run has none); the hosted lane always requires a
-# review record, so it always writes it.
 ATTESTATION_MEMBERS: Final = frozenset(
     {
         "workflow_commit",
@@ -98,6 +95,18 @@ _VALIDATOR_IDENTITIES: Final = frozenset(
     {"axiom-encode", "axiom-encode promote-reviewed-candidate"}
 )
 _SHA256 = re.compile(r"[0-9a-f]{64}")
+# Digests that stand for no evidence: all zeros, and the digest of empty
+# input. The generator evidence is a dispatcher claim that no step of the
+# lane can verify against an encoder run (``docs/reviewed-pr-promotion.md``,
+# "Generator evidence"); these two values are refused so that a placeholder
+# is never signed as evidence. ``reviewed_replacement_receipt`` refuses the
+# same set (a test keeps them equal).
+PLACEHOLDER_EVIDENCE_SHA256: Final = frozenset(
+    {
+        "0" * 64,
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    }
+)
 _SHA1 = re.compile(r"[0-9a-f]{40}")
 _RUN_ID = re.compile(r"[1-9][0-9]{0,19}")
 _ACTOR = re.compile(r"[A-Za-z0-9-]{1,39}")
@@ -109,10 +118,18 @@ REVIEW_STATUS_FIELDS: Final = frozenset({"creator_id", "creator_login", "descrip
 # list of the head (a list longer than one page takes up to
 # ``candidate_review_status.MAX_STATUS_PAGES``).
 STATUS_READS: Final = 1
-# Reads of one ``verify_replacement_candidate`` without a pin cascade: PR,
-# main, comparison, branch tip, one file page, two trees, up to four module
-# blobs, up to three owner blobs and the PR recheck.
-CANDIDATE_READS: Final = 16
+# Reads of one ``verify_replacement_candidate`` from GitHub without a pin
+# cascade (the root provisioner's): PR, main, comparison, branch tip, one
+# file page, two trees, up to four module blobs, up to three owner blobs and
+# the PR recheck. Measured on the worst case by
+# ``tests/test_reviewed_replacement_promotion.py``.
+CANDIDATE_READS: Final = 15
+# Live reads of one writer re-verification
+# (``reviewed_replacement_admission.reverify_replacement_candidate``): the PR,
+# main, the branch tip and the PR recheck. The objects named by id come from
+# the writer's checkout. Equal to its ``LIVE_REREADS`` and measured by the
+# same tests; repeated here so this module does not import the admission.
+CANDIDATE_REREADS: Final = 4
 
 
 def enabled() -> bool:
@@ -135,12 +152,40 @@ def _require_enabled() -> None:
         raise AdmissionError(SWITCHED_OFF)
 
 
+def generator_problems(generator: object) -> list[str]:
+    """What is wrong with the generator of a replacement request, or nothing.
+
+    Exactly ``identity`` (the text form the receipt admits, never the
+    central validator) and ``evidence_sha256`` (64 lowercase hex, never a
+    placeholder digest, ``PLACEHOLDER_EVIDENCE_SHA256``). Both are the
+    dispatcher's claim: the lane checks their form, binds them into the
+    review binding and the receipt, and verifies them against nothing else.
+    Pure: it reads no switch.
+    """
+    if (
+        not isinstance(generator, dict)
+        or set(generator) != GENERATOR_FIELDS
+        or not isinstance(generator["identity"], str)
+        or _GENERATOR_IDENTITY.fullmatch(generator["identity"]) is None
+        or not isinstance(generator["evidence_sha256"], str)
+        or _SHA256.fullmatch(generator["evidence_sha256"]) is None
+    ):
+        return [
+            "replacement generator must be exactly identity and a 64-hex "
+            "evidence_sha256"
+        ]
+    if generator["evidence_sha256"] in PLACEHOLDER_EVIDENCE_SHA256:
+        return ["replacement generator evidence_sha256 is a placeholder digest"]
+    if generator["identity"] in _VALIDATOR_IDENTITIES:
+        return ["replacement generator names the central validator"]
+    return []
+
+
 def replacement_request_problems(value: object) -> list[str]:
     """What is wrong with the dispatch request of a replacement, or nothing.
 
     The request is the value of the promotion wrapper key ``replacement``:
-    exactly ``generator`` (``identity`` and ``evidence_sha256``, in the form
-    the receipt admits, not the central validator), ``behavior_change_record``
+    exactly ``generator`` (``generator_problems``), ``behavior_change_record``
     (an object or ``null``; its content is checked by ``replacement_check`` in
     the writer) and ``review_binding`` (the binding the local review step
     wrote, ``docs/reviewed-replacement-review-record.md``; only its form is
@@ -151,22 +196,7 @@ def replacement_request_problems(value: object) -> list[str]:
             "replacement request must hold exactly generator, "
             "behavior_change_record and review_binding"
         ]
-    problems = []
-    generator = value["generator"]
-    if (
-        not isinstance(generator, dict)
-        or set(generator) != GENERATOR_FIELDS
-        or not isinstance(generator["identity"], str)
-        or _GENERATOR_IDENTITY.fullmatch(generator["identity"]) is None
-        or not isinstance(generator["evidence_sha256"], str)
-        or _SHA256.fullmatch(generator["evidence_sha256"]) is None
-    ):
-        problems.append(
-            "replacement generator must be exactly identity and a 64-hex "
-            "evidence_sha256"
-        )
-    elif generator["identity"] in _VALIDATOR_IDENTITIES:
-        problems.append("replacement generator names the central validator")
+    problems = generator_problems(value["generator"])
     record = value["behavior_change_record"]
     if record is not None and (not isinstance(record, dict) or not record):
         problems.append("replacement behavior_change_record must be an object or null")
@@ -259,17 +289,17 @@ def reads_after_preflight() -> int:
     """Reads one replacement signing job still takes after its preflight.
 
     The root provisioner's admission (the run, the PR, the reviews twice,
-    one candidate verification and the trusted review status), the writer's
-    two live re-verifications, the writer's run revalidation before it signs
-    (four reads and the status), the publication recheck (four reads and the
-    status) and the review record read (one): 64. That is more than the 60
-    anonymous reads an hour of one runner address, so every preflight waits
-    for the reset and the job still starts short: open before activation
-    (docs/reviewed-pr-promotion.md, "Read budget").
+    one candidate verification and the trusted review status, 4 + 15 + 1),
+    the writer's two live re-verifications (each reads only the PR, main, the
+    branch tip and the PR again: 2 x 4), the writer's run revalidation before
+    it signs (four reads and the status), the publication recheck (four reads
+    and the status) and the review record read (one): 39. The review record
+    read sends the job's token, so 38 of them use the anonymous budget of the
+    runner address (60 an hour).
     """
     return (
         (4 + CANDIDATE_READS + STATUS_READS)
-        + 2 * CANDIDATE_READS
+        + 2 * CANDIDATE_REREADS
         + (4 + STATUS_READS)
         + (4 + STATUS_READS)
         + 1
