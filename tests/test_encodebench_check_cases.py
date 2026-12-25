@@ -9,6 +9,7 @@ import copy
 import hashlib
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -145,6 +146,8 @@ def test_the_committed_index_loads_and_names_no_local_path():
         ({"labels": {"from": "code_case", "readers": 2}}, "code_case alone"),
         ({"labels": {"from": "author"}}, "code_case alone"),
         ({"note": "text"}, "unknown keys"),
+        ({"citation": " "}, "expected a text"),
+        ({"tracking": False}, "expected a mapping"),
     ],
 )
 def test_a_malformed_case_is_refused(tmp_path, change, message):
@@ -172,6 +175,21 @@ def test_an_index_needs_its_schema_cases_and_single_ids(tmp_path):
         cc.load_index(_index(tmp_path))
     with pytest.raises(cc.CheckCaseError, match="repeated ids"):
         cc.load_index(_index(tmp_path, entry, entry))
+
+
+def test_one_judgment_stands_once(tmp_path):
+    entry = _pair(tmp_path)
+    twin = {**entry, "id": "pair-twin", "expect": "refuse"}
+    with pytest.raises(cc.CheckCaseError, match="stands twice"):
+        cc.load_index(_index(tmp_path, entry, twin))
+
+
+@pytest.mark.parametrize("tail", ["cases: []\n", "x: {\n"])
+def test_a_repeated_key_or_broken_yaml_is_no_failed_case(tmp_path, tail, capsys):
+    path = _index(tmp_path, _pair(tmp_path))
+    path.write_text(path.read_text() + tail)
+    assert _command(path, tmp_path) == 2
+    assert "not readable as YAML" in capsys.readouterr().err
 
 
 def test_a_start_check_needs_the_release_in_the_index(tmp_path, start):
@@ -229,6 +247,36 @@ def test_a_module_with_imports_is_refused(tmp_path):
     module = _net_module() + "imports:\n  - us:statutes/1\n"
     with pytest.raises(cc.CheckCaseError, match="has imports"):
         _run(tmp_path, _pair(tmp_path, module=module))
+
+
+def test_the_paired_case_check_reads_both_forms_of_the_tests(tmp_path):
+    entry = _pair(tmp_path, "pair-one", {"cases": ONE_SIDED}, expect="refuse")
+    assert _run(tmp_path, entry)["answer"] == "refuse"
+
+
+@pytest.mark.parametrize("cases", [[], "text", {"other": []}])
+def test_tests_that_are_no_list_of_cases_are_refused(tmp_path, cases):
+    with pytest.raises(cc.CheckCaseError, match="no list of cases"):
+        _run(tmp_path, _pair(tmp_path, cases=cases))
+
+
+@pytest.mark.parametrize(
+    "change", [("rulespec/v1", "other/v1"), ("rules:\n", "rules: text\nother:\n")]
+)
+def test_an_analysis_that_did_not_run_is_no_accept(tmp_path, change):
+    module = _net_module().replace(*change, 1)
+    with pytest.raises(cc.CheckCaseError, match="did not run"):
+        _run(tmp_path, _pair(tmp_path, cases=ONE_SIDED, module=module))
+
+
+def test_a_finding_of_another_check_does_not_count(tmp_path, monkeypatch):
+    other = SimpleNamespace(check="complete-source-unit:tests/boundary-missing")
+    monkeypatch.setattr(
+        cc.source_completeness,
+        "analyze_complete_source_unit",
+        lambda *args, **kwargs: SimpleNamespace(issues=(other,)),
+    )
+    assert _run(tmp_path, _pair(tmp_path))["answer"] == "accept"
 
 
 # --- The start checks ------------------------------------------------------
@@ -294,6 +342,7 @@ def test_the_command_counts_open_cases_and_fails_on_a_wrong_answer(tmp_path, cap
         tmp_path,
         "pair-tracked",
         ONE_SIDED,
+        module=_net_module() + "# another module\n",
         status="known_open",
         tracking={"issue": 5, "fix": 6},
     )
@@ -315,6 +364,23 @@ def test_the_command_fails_when_a_known_open_case_is_fixed(tmp_path, capsys):
     assert json.loads(capsys.readouterr().out.splitlines()[-1])["results"] == {
         cc.FIXED: 1
     }
+
+
+def test_the_command_runs_a_start_case_on_the_release_it_binds(
+    tmp_path, start, monkeypatch, capsys
+):
+    entry, release = start("2019-03-01", starts=("2019-03-01",), expect="refuse")
+    asked = []
+
+    def bind(corpus, pins, trust_roots):
+        asked.append((str(corpus), pins, str(trust_roots)))
+        return release
+
+    monkeypatch.setattr(encodebench_cli, "bind_release", bind)
+    options = ("--corpus", "clone", "--trust-roots", "keys")
+    assert _command(_index(tmp_path, entry), tmp_path, *options) == 0
+    assert asked == [("clone", CORPUS, "keys")]
+    assert json.loads(capsys.readouterr().out.splitlines()[0])["result"] == cc.PASS
 
 
 def test_the_command_needs_a_case_and_the_release_of_a_start_case(

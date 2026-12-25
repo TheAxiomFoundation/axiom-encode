@@ -55,6 +55,10 @@ BAD = (FAIL, FIXED)
 _ID = re.compile(r"[a-z0-9][a-z0-9.-]*")
 _HEX64 = re.compile(r"[0-9a-f]{64}")
 _HEX40 = re.compile(r"[0-9a-f]{40}")
+_NOT_RUN = (
+    "[complete-source-unit:unanalyzable]",
+    "[complete-source-unit:authoritative-source]",
+)
 _FILES = {"module": "module.yaml", "tests": "tests.yaml", "source": "source.txt"}
 
 
@@ -88,6 +92,14 @@ def _need(condition: bool, where: str, message: str) -> None:
         raise CheckCaseError(f"{where}: {message}")
 
 
+def _yaml(text: str, where: str) -> Any:
+    """One YAML text; a repeated key is an error, as in the validator."""
+    try:
+        return pipeline._safe_load_unique_keys(text)
+    except (yaml.YAMLError, ValueError) as exc:
+        raise CheckCaseError(f"{where}: not readable as YAML: {exc}") from exc
+
+
 def _keys(value: Any, where: str, required: set[str], optional: set[str]) -> dict:
     _need(isinstance(value, dict), where, "expected a mapping")
     unknown = set(value) - required - optional
@@ -115,7 +127,11 @@ def _parse_case(value: Any, where: str) -> CheckCase:
         "id: small letters, digits, dot and hyphen only",
     )
     where = f"case {case_id}"
-    _need(isinstance(value["citation"], str), where, "citation: expected a text")
+    _need(
+        isinstance(value["citation"], str) and value["citation"].strip() != "",
+        where,
+        "citation: expected a text",
+    )
     _need(check in CHECKS, where, f"check {check!r} has no runner")
     _need(value["expect"] in (ACCEPT, REFUSE), where, "expect: accept or refuse")
     _need(value["status"] in (ACTIVE, KNOWN_OPEN), where, "status: active, known_open")
@@ -126,7 +142,7 @@ def _parse_case(value: Any, where: str) -> CheckCase:
     else:
         _need(start is None, where, "start: only for a start check")
 
-    tracking = _keys(value.get("tracking") or {}, where, set(), {"issue", "fix"})
+    tracking = _keys(value.get("tracking", {}), where, set(), {"issue", "fix"})
     issue, fix = tracking.get("issue"), tracking.get("fix")
     for name, number in (("issue", issue), ("fix", fix)):
         _need(number is None or _number(number), where, f"tracking.{name}: a number")
@@ -181,7 +197,12 @@ def _parse_case(value: Any, where: str) -> CheckCase:
 
 def load_index(path: Path) -> CheckIndex:
     raw = Path(path).read_bytes()
-    data = _keys(yaml.safe_load(raw), str(path), {"schema", "cases"}, {"corpus"})
+    data = _keys(
+        _yaml(raw.decode("utf-8"), str(path)),
+        str(path),
+        {"schema", "cases"},
+        {"corpus"},
+    )
     _need(data["schema"] == INDEX_SCHEMA, str(path), f"schema is not {INDEX_SCHEMA}")
     _need(isinstance(data["cases"], list) and data["cases"], str(path), "no cases")
     cases = tuple(
@@ -190,6 +211,10 @@ def load_index(path: Path) -> CheckIndex:
     )
     repeated = [i for i, n in Counter(c.case_id for c in cases).items() if n > 1]
     _need(not repeated, str(path), f"repeated ids {repeated}")
+    judged = Counter(
+        (c.citation, c.check, c.start, *sorted(c.digests.values())) for c in cases
+    )
+    _need(max(judged.values()) == 1, str(path), "one judgment stands twice")
     corpus = data.get("corpus")
     if corpus is not None:
         names = {"release", "release_content_sha256"}
@@ -226,13 +251,18 @@ def _files_of(case: CheckCase, bundle: Path) -> dict[str, str]:
 
 
 def _paired_case_findings(case: CheckCase, texts: Mapping[str, str]) -> int:
+    where = f"case {case.case_id}"
     module = texts["module"]
-    payload = yaml.safe_load(module)
+    payload = _yaml(module, f"{where}: module")
     _need(
         not (isinstance(payload, dict) and payload.get("imports")),
-        f"case {case.case_id}",
+        where,
         "the module has imports, and this check follows them",
     )
+    tests = _yaml(texts["tests"], f"{where}: tests")
+    if isinstance(tests, dict):
+        tests = tests.get("cases")  # the validator reads both forms
+    _need(isinstance(tests, list) and tests, where, "the tests are no list of cases")
     profile = pipeline._numeric_profile_for_citation_path(case.citation)
     bindings = pipeline.collect_artifact_numeric_bindings(
         module,
@@ -243,7 +273,7 @@ def _paired_case_findings(case: CheckCase, texts: Mapping[str, str]) -> int:
         module,
         texts["source"],
         corpus_citation_path=case.citation,
-        test_cases=yaml.safe_load(texts["tests"]),
+        test_cases=tests,
         extract_numeric_occurrences=functools.partial(
             pipeline.extract_typed_numeric_inventory_occurrences_from_text,
             profile=profile,
@@ -256,6 +286,9 @@ def _paired_case_findings(case: CheckCase, texts: Mapping[str, str]) -> int:
         artifact_numeric_values=tuple(value for _name, value in bindings),
         artifact_numeric_bindings=bindings,
     )
+    # These two say that the analysis did not run, so no finding means nothing.
+    not_run = [str(i) for i in analysis.issues if str(i).startswith(_NOT_RUN)]
+    _need(not not_run, where, f"the check did not run: {not_run[:1]}")
     return sum(str(getattr(i, "check", "")) == case.check for i in analysis.issues)
 
 
@@ -267,7 +300,7 @@ def _start_findings(
     resolved = resolve_local_corpus_source(case.citation, release)
     source = texts["source"]
     _need(resolved.body == source, where, "the release has another source text")
-    payload = yaml.safe_load(texts["module"])
+    payload = _yaml(texts["module"], f"{where}: module")
     evidence = start_date_evidence.candidate_start_date_evidence(
         case.citation, {"source_attestation": resolved.to_attestation()}, release
     )

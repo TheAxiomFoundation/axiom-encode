@@ -826,21 +826,25 @@ small invented forms of each fault stand in the unit tests.
 Two families of checks have a runner:
 
 - **The paired-case check** (`complete-source-unit:tests/exception-pair-missing`)
-  reads module, tests and source. A module with imports is refused, because the
-  runner does not follow them.
+  reads module, tests and source. The validator also has engine results, which can
+  take a finding of this check away, and it follows imports. The runner has neither,
+  so it refuses a module with imports, and a pair case enters the index only when
+  the full validator gave the same answer on its module. A module on which the
+  analysis cannot run is an error, not an "accept".
 - **The two start-basis checks** read the row of the unit from the corpus
   release. Such a case names one start, and only a finding on that start counts.
   The case is judged as a new candidate without amendment context.
 
 **First cases: 38 starts of landed statute and regulation modules**, each read by
-two blind readers who agree. On main, the check accepts all 18 right starts. Of
-the 20 wrong starts it refuses 1 and accepts 19: those are `known_open` under
-issue #2941. The sample was drawn mostly from starts that a proposed rule (#3023)
+two blind readers who agree. Of 19 right starts, main accepts 18, which are the
+cases, and refuses 1, which is left out (below). Of the 20 wrong starts it refuses
+1 and accepts 19: those are `known_open` under issue #2941. The sample was drawn mostly from starts that a proposed rule (#3023)
 refuses, so these counts are no rate of wrong starts. That rule is parked:
 it refuses 13 of the 19, and also 12 of the 18 right starts.
 
 Left out: 3 Idaho starts on which later readers disagree, and 1 right start that
-main refuses because the text prints only its year. The 67 manual starts on which
+main refuses because the text prints only its year. It can enter as `known_open`
+when an issue names that refusal. The 67 manual starts on which
 both readers say "the page does not show when the rule began" are not cases: 66
 of them stand on an edition day, and that does not show that the start is wrong.
 
