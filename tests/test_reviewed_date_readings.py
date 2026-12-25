@@ -15,6 +15,7 @@ from axiom_encode import cli
 from axiom_encode import start_basis_manifest as sbm
 from axiom_encode.harness import reviewed_date_readings as rdr
 from axiom_encode.harness import start_date_evidence as sde
+from axiom_encode.harness.amendment_start_evidence import AmendmentStarts
 from axiom_encode.harness.reviewed_alternative_lists import text_sha256
 from tests import test_start_date_basis as basis_tests
 from tests.test_start_date_basis import (
@@ -98,6 +99,16 @@ def refused(*, text=TEXT, start=START, path=PATH, replaced=True, name=RULE, **fi
     ]
 
 
+def documents(*starts):
+    """A unit with bound documents that state each of these commencement dates."""
+
+    dates = tuple(date.fromisoformat(start) for start in starts)
+    return {
+        "amendment_context": True,
+        "amendment_starts": AmendmentStarts(commencement_dates=dates),
+    }
+
+
 UNREAD = "no reviewed date reading of this rule covers every printed date"
 
 
@@ -161,10 +172,14 @@ def test_the_default_date_of_2008_needs_a_statement(monkeypatch):
 
 
 def test_amendment_documents_do_not_replace_the_statement(monkeypatch):
-    unit = {"text": SILENT, "amendment_context": True}
+    unit = {"text": SILENT, **documents(START, "2009-10-01")}
     [(check, message)] = refused(**unit, path=UNDECIDED)
     assert check == WITHOUT and START in message
-    # A real commencement on another date is left to the documents.
+    # The message names the missing statement and offers the other date only.
+    assert f"no reviewed record states that `{RULE}` was in force on it" in message
+    assert "the `commencement_date` `2009-10-01`" in message
+    assert f"the `commencement_date` `{START}`" not in message
+    # Another date needs the document only.
     assert refused(**unit, path=UNDECIDED, start="2009-10-01") == []
     for path in sde.IN_FORCE_DECIDED_MODULES:
         assert refused(**unit, path=path) == []
@@ -172,6 +187,10 @@ def test_amendment_documents_do_not_replace_the_statement(monkeypatch):
     assert refused(**unit, path=UNDECIDED, replaced=False) == []
     use(monkeypatch, record(text=SILENT, printed=[], in_force=IN_FORCE))
     assert refused(**unit, path=UNDECIDED) == []
+    # Known bad: neither the statement nor the decision replaces the document.
+    unit = {"text": SILENT, **documents("2011-05-01")}
+    for path in (UNDECIDED, *sde.IN_FORCE_DECIDED_MODULES):
+        assert [check for check, _ in refused(**unit, path=path)] == [WITHOUT]
 
 
 def test_a_yearly_day_is_lifted_only_with_a_statement_for_that_start(monkeypatch):
@@ -541,11 +560,19 @@ def test_a_default_date_of_earlier_encodes_is_never_carried(monkeypatch, start, 
     "start", ["0001-01-01", "1974-01-01", "1990-01-01", "2024-01-01"]
 )
 def test_a_default_date_is_refused_beside_an_amendment_document(start):
-    # The rule leaves such a unit alone, so no label would show the old start.
+    # Also when the document states the date: no label would show the old start.
     path = "us/statutes/42/1397jj/c/1.yaml"
-    dated = {"start": f"'{start}'", "text": "A child.", "amendment_context": True}
-    assert [check for check, _ in refused(path=path, **dated)] == [WITHOUT]
-    # As before: a new module, and a date that can come from the document.
+    dated = {
+        "start": f"'{start}'",
+        "text": "A child.",
+        **documents(start, "2009-04-01"),
+    }
+    [(check, message)] = refused(path=path, **dated)
+    assert check == WITHOUT
+    assert "An amendment document does not support this start" in message
+    assert "the `commencement_date` `2009-04-01`" in message
+    assert f"the `commencement_date` `{start}`" not in message
+    # As before: a new module, and another date that the document states.
     assert len(refused(replaced=False, **dated)) == (start == "0001-01-01")
     assert refused(path=path, **dated | {"start": "2009-04-01"}) == []
     # A default date with a basis of its own stays.
@@ -558,22 +585,27 @@ def test_a_listed_module_keeps_no_start_beside_an_amendment_document():
     listed = "us/statutes/42/1397ff/e.yaml"
     assert listed in sde.doubtful_start_modules()
 
-    def refusals(new, old=START):
+    def refusals(new, old=START, stated=(START, "2009-04-01")):
         return sde.start_basis_issues(
             yaml.safe_load(module(new)),
             "A child.",
             corpus_citation_path=CITE,
             evidence=evidence(
-                amendment_context=True,
+                **documents(*stated),
                 unit_citation_paths=(CITE,),
                 replaced_module=sde.ReplacedModule(listed, module(old)),
             ),
             raw_content=module(new),
         )
 
-    assert [issue.found for issue in refusals(START)] == [START]
-    # A new date can come from the document.
+    [issue] = refusals(START)
+    assert issue.found == START
+    assert f"the replaced module already had `{START}`" in str(issue)
+    assert f"the `commencement_date` `{START}`" not in issue.expected
+    assert "the `commencement_date` `2009-04-01`" in issue.expected
+    # A new date that the document states passes; one that it does not state fails.
     assert refusals("2009-04-01") == []
+    assert [i.found for i in refusals("2009-04-01", stated=())] == ["2009-04-01"]
 
 
 @pytest.mark.parametrize("start", ["1974-01-01", "1990-01-01", "2024-01-01", START])

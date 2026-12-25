@@ -1,0 +1,1 @@
+A compile finding now stores the rules engine's error as what the check found, and that error's line number, also when the engine prints `warning[...]` lines first. The message still holds the engine's whole text. The bounded one-line reasons (the import probe, the printed compile issues and the repair manifest) and the replacement lane's first line pass over those warnings too.

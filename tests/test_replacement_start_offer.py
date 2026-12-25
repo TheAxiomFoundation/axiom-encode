@@ -11,6 +11,7 @@ import yaml
 from axiom_encode import cli
 from axiom_encode.harness import evals
 from axiom_encode.harness import start_date_evidence as sde
+from axiom_encode.harness.amendment_start_evidence import AmendmentStarts
 from axiom_encode.harness.eval_prompt_surface import render_start_basis_guidance
 from tests.test_evals import (
     _canonical_rulespec_content_root,
@@ -143,7 +144,12 @@ def test_another_start_key_is_not_offered():
 def test_a_trial_with_amendment_documents_is_refused_a_default_start():
     """The trial refuses what the promotion refuses, before the review."""
     payload = yaml.safe_load(_versions("2024-01-01"))
-    fields = {"unit_citation_paths": (REGULATION_UNIT,), "amendment_context": True}
+    # The documents state the date, so a new module may write it.
+    fields = {
+        "unit_citation_paths": (REGULATION_UNIT,),
+        "amendment_context": True,
+        "amendment_starts": AmendmentStarts(commencement_dates=(date(2024, 1, 1),)),
+    }
     module = sde.ReplacedModule(REPLACED_PATH, _versions("2009-10-01"))
     assert found(payload, evidence(**fields), citation=REGULATION_UNIT) == []
     assert found(

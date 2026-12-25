@@ -1560,7 +1560,10 @@ def test_run_model_eval_appends_repair_parameters_after_existing_public_paramete
     # Appended last: the module that a replacement replaces, none otherwise.
     assert parameters.pop() == "replaced_module"
     assert signature.parameters["replaced_module"].default is None
-    # Off unless a non-apply encode asks for it.
+    # Appended before it, and empty unless an encode requires an import.
+    assert parameters.pop() == "required_import_paths"
+    assert signature.parameters["required_import_paths"].default == ()
+    # Appended before that, and off unless a non-apply encode asks for it.
     assert parameters.pop() == "bind_source_verification"
     assert signature.parameters["bind_source_verification"].default is False
     assert parameters.pop() == "producer_review_guidance"
@@ -6493,7 +6496,7 @@ def test_build_eval_prompt_targets_rulespec_yaml(tmp_path):
     )
     assert "do not invent a predicate fact for an unfiltered sum" in prompt
     assert "Do not write `amount + if condition: extra else: 0`" in prompt
-    assert "Do not emit more than one `versions:` entry for `kind: derived`" in prompt
+    assert "Give a `kind: derived` rule one `versions:` entry." in prompt
     assert (
         "A `kind: table_cell` proof atom must include `source.table.header`" in prompt
     )

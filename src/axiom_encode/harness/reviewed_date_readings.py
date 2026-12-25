@@ -73,8 +73,7 @@ def parse(raw):
         readings.check_review(row)
         # As in the registry of alternative lists: a person answers for it.
         readings.require(
-            row["reviewer"] == registry.PENDING_REVIEWER
-            or registry._GITHUB_LOGIN.fullmatch(row["reviewer"])
+            readings.pending(row) or registry._GITHUB_LOGIN.fullmatch(row["reviewer"])
         )
         key = (row["citation_path"], row["source_text_sha256"], row["rule"])
         readings.require(key not in records)
@@ -109,7 +108,7 @@ def lookup(citation_path, text, rule):
                 if row["citation_path"] == citation_path
                 and row["source_text_sha256"] == registry.text_sha256(text)
                 and row["rule"] == rule
-                and row["reviewer"] != registry.PENDING_REVIEWER
+                and not readings.pending(row)
                 and not readings.reviews_itself(row)
             ),
             None,

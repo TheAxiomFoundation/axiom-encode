@@ -15865,6 +15865,30 @@ rules:
         # The supervised runtime runs with PYTHONDONTWRITEBYTECODE=1.
         monkeypatch.setattr(sys, "dont_write_bytecode", True)
 
+    def test_encode_passes_required_imports_apart_from_optional_context(self, tmp_path):
+        args = self._make_args(tmp_path, sync=False)
+        args.required_import_rulespec_path = [Path("us/statutes/99/2.yaml")]
+        required = args.policy_repo_path / "us/statutes/99/2.yaml"
+        with (
+            patch(
+                "axiom_encode.cli._resolve_required_import_rulespec_paths",
+                return_value=((required,), ("us:statutes/99/2",)),
+            ),
+            patch(
+                "axiom_encode.cli.run_model_eval",
+                return_value=[self._make_eval_result(True)],
+            ) as run,
+            patch.dict(
+                os.environ,
+                {"AXIOM_CORPUS_RELEASE_PUBLIC_KEY": TEST_RELEASE_PUBLIC_KEY},
+            ),
+            pytest.raises(SystemExit),
+        ):
+            cmd_encode(args)
+        kwargs = run.call_args.kwargs
+        assert kwargs["required_import_paths"] == (required,)
+        assert required not in kwargs["extra_context_paths"]
+
     # A replacement trial (--replace-rulespec-path --replacement-trial, no
     # --apply). The existing module lives at a path that is not the encoder's
     # default target for the citation, and another module reads one name.
