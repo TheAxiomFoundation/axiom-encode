@@ -683,6 +683,8 @@ _RECALL_UNIT_WORD = (
 _GLUED_SENTENCE_MARKER = re.compile(
     r"(?<![\w])(?P<label>[1-9]\d?)"
     r"(?![A-ZÄÖÜ](?:\d+)?\b)"
+    # `6AB(2)` numbers an inserted provision; it starts no sentence.
+    r"(?![A-Z]{2,3}\()"
     r"(?!(?i:st|nd|rd|th)\b)"
     rf"(?!{_RECALL_UNIT_WORD}\b|(?i:per[ \t\u00a0\u202f]+cent)\b)"
     r"(?=[A-ZÄÖÜ](?!:)(?![ \t]*[.:/\-\u2010-\u2015\u2212\ufe58\ufe63\uff0d]"
@@ -2946,9 +2948,13 @@ _ENGLISH_LEGAL_CITATION_QUANTITY_FOLLOWS = (
     rf"[ \t]*(?:%|-?{_RECALL_UNIT_WORD}\b|(?i:per[ \t\u00a0\u202f]+cent)\b)"
 )
 # The number is read whole (atomic), so a refused `25 percent` cannot be
-# shortened to a locator `2` that leaves `5 percent` behind.
+# shortened to a locator `2` that leaves `5 percent` behind. An inserted UK
+# provision carries capital letters (`section 6AA(1)`): left behind, `AA(1)`
+# reads as a value 1. They go with their digits only right before a parenthesis,
+# so `6AA(1)` reads as `6(1)` does and no list runs on past a lettered number.
 _ENGLISH_LEGAL_CITATION_NUMBER = (
     rf"(?>\d+(?:\.\d+)*)(?!{_ENGLISH_LEGAL_CITATION_QUANTITY_FOLLOWS})"
+    r"(?:(?-i:[A-Z]{1,3})(?=\())?"
 )
 # `section 290.9725 , 25 percent of`, `this article 3% of the amount` and
 # `under section 8 and 50 percent of` keep their rate: neither the number
