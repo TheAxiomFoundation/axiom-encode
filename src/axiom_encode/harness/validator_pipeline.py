@@ -216,7 +216,7 @@ from axiom_encode.statute import (
 )
 from axiom_encode.yaml_serialization import safe_dump_yaml
 
-from .companion_period_start import period_before_start_issue
+from .companion_period_start import period_before_start_issue, starts_after
 from .dependency_stubs import (
     UnsafeRulespecContextPath,
     has_corpus_provision_for_import_target,
@@ -42017,8 +42017,8 @@ class ValidatorPipeline:
     ) -> tuple[dict[str, Any] | None, list[str]]:
         """Execute one compact RuleSpec test case through `run-compiled`.
 
-        With ``before_start`` the engine has no version to run: the finding
-        takes the place of the run.
+        With ``before_start`` the engine has no version of a derived output to
+        run: the finding takes the place of the run.
         """
         refusal = "expected_refusal" in case
         if refusal:
@@ -42570,6 +42570,13 @@ class ValidatorPipeline:
                         **(
                             {"before_start": before_start}
                             if before_start is not None
+                            and any(
+                                starts_after(
+                                    derived_by_key[name],
+                                    date.fromisoformat(str(period["start"])),
+                                )
+                                for name in derived_outputs
+                            )
                             else {}
                         ),
                     )
@@ -42577,11 +42584,10 @@ class ValidatorPipeline:
                 issues.extend(execution_issues)
                 if response_outputs is not None:
                     actual_outputs.update(response_outputs)
-            if before_start is not None:
-                # The finding above, or beside another defect of the case.
-                if not any(issue is before_start for issue in issues):
-                    issues.extend([before_start])
-                continue
+            if before_start is not None and not any(
+                issue is before_start for issue in issues
+            ):
+                issues.extend([before_start])
 
             for output_name in parameter_outputs:
                 try:
@@ -42591,7 +42597,13 @@ class ValidatorPipeline:
                         case.get("input", {}),
                     )
                 except ValueError as exc:
-                    issues.append(f"Test case `{case_name}` parameter failed: {exc}")
+                    if before_start is None or not starts_after(
+                        parameter_by_key[output_name],
+                        date.fromisoformat(str(period["start"])),
+                    ):
+                        issues.append(
+                            f"Test case `{case_name}` parameter failed: {exc}"
+                        )
                     continue
                 actual_outputs[output_name] = {
                     "kind": "scalar",
@@ -42605,7 +42617,7 @@ class ValidatorPipeline:
                     runtime_key
                 )
                 if actual_output is None:
-                    if (
+                    if before_start is None and (
                         runtime_key in derived_outputs
                         or runtime_key in parameter_outputs
                     ):

@@ -7,9 +7,9 @@ only "no formula version at 2026-04-01". This module finds the same case from
 the compiled program before the engine runs, and names the first full period of
 the same length on which every asserted output is in force.
 
-The finding never judges more than the engine does: it stands only where every
-version of an asserted output starts after the first day of the period, and
-there the engine always refuses. A case that begins in a gap between two
+The finding refuses no case that could pass: it stands only where every version
+of an asserted output starts after the first day of the period. There the engine
+always refuses a derived output, and the runner a parameter. A case that begins in a gap between two
 versions, after the last one, or before the start of a rule that the asserted
 output only reads stays with the engine. Nothing is rewritten here.
 """
@@ -72,6 +72,13 @@ def _version_days(item: Mapping[str, Any]) -> list[tuple[date, date]] | None:
     return days
 
 
+def starts_after(item: Mapping[str, Any], day: date) -> bool:
+    """Whether every version of a compiled output starts after ``day``."""
+
+    days = _version_days(item)
+    return days is not None and day < min(first for first, _last in days)
+
+
 def _add_months(day: date, months: int) -> date:
     index = day.year * 12 + day.month - 1 + months
     return date(index // 12, index % 12 + 1, 1)
@@ -130,8 +137,12 @@ def period_before_start_issue(
     for a derived output, because other code reads them.
     """
 
-    start = date.fromisoformat(str(period["start"]))
-    end = date.fromisoformat(str(period["end"]))
+    try:
+        start = date.fromisoformat(str(period["start"]))
+        end = date.fromisoformat(str(period["end"]))
+    except ValueError:
+        # A timestamp, for example: the run of the case reports it.
+        return None
     versions: list[list[tuple[date, date]]] = []
     late: list[tuple[date, str]] = []
     for kind, items in (("derived", derived), ("parameter", parameters)):
@@ -140,13 +151,14 @@ def period_before_start_issue(
             if days is None:
                 continue
             versions.append(days)
-            first = min(day for day, _last in days)
-            if start < first:
+            if starts_after(item, start):
+                first = min(day for day, _last in days)
                 what = "formula version" if kind == "derived" else "version"
                 late.append((first, f"{kind} `{item.get('name')}` has no {what}"))
     if not late:
         return None
-    first, output = max(late, key=lambda item: item[0])
+    first = max(day for day, _output in late)
+    outputs = " and ".join(output for _day, output in late)
     named: str | None = None
     if start <= end:
         # A date near the end of the calendar has no later period to name.
@@ -164,7 +176,7 @@ def period_before_start_issue(
     begins = _written(written, period, start, end)
     return ValidationIssue(
         f"Test case `{case_name}`: the period `{begins}` begins on {start}, before "
-        f"the start {first}: {output} at {start}. In this case, {use}.",
+        f"the start {first}: {outputs} at {start}. In this case, {use}.",
         check=CHECK_PERIOD_BEFORE_START,
         subject=IssueSubject(test_case=case_name, field="period"),
         expected=named,

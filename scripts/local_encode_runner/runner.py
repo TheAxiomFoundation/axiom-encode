@@ -113,6 +113,7 @@ DEFAULT_FEEDBACK_ALLOW = [
     "complete-source-unit:tests/output-unasserted",
     "compile:rules-engine/failed",
     "untyped:fixture_execution",
+    "tests:period/before-start",  # was untyped:fixture_execution
     "untyped:test_case_output_is_not_a",
     "untyped:test_case_input_invalid_input_does",
 ]

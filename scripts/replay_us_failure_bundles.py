@@ -166,7 +166,7 @@ def recorded_issue_rule(issue: str) -> str:
         return "proof:excerpt-not-found"
     if re.search(r"test case .* expected .* got", lowered):
         return "tests:wrong-expected-value"
-    if "execution failed" in lowered:
+    if "execution failed" in lowered or "before the start" in lowered:
         return "tests:execution-failed"
     if "yaml parse failed" in lowered:
         return "tests:yaml-parse"

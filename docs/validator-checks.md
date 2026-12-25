@@ -1532,12 +1532,15 @@ to use: the first full period of the same kind and length on which every
 asserted output is in force, here `2026-05`. The case still fails, and nothing
 rewrites it.
 
-- It reports only a case in which an asserted output has no version yet. The
-  engine refuses every such case too. A gap between two versions, a day after
+- It reports only a case in which an asserted output has no version yet. Such a
+  case can't pass: the engine refuses a late derived output, and the runner a
+  late parameter. The other outputs of the case are still judged when no derived
+  output is late, and its parameters always. A gap between two versions, a day after
   the last version, and a rule that the asserted output only reads stay with
   the engine and its own message.
 - A custom period that is not a day, a week, whole months or a year has no next
-  period. The message then gives only the first day that is possible.
+  period. The message then gives only the start that the period must not
+  begin before. The name of a custom period is copied as it is.
 - The runner of `axiom-encode test` still shows the engine's message.
 
 ## Keys the rules engine does not read
