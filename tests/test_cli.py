@@ -48494,7 +48494,7 @@ class TestGuardGenerated:
 
         base = commit("base")
 
-        def guard(unlisted=None, **kwargs):
+        def listed(unlisted=None, *, base_ref=None, all_files=False):
             with patch.dict(
                 os.environ,
                 {APPLIED_ENCODING_SIGNING_PUBLIC_KEY_ENV: TEST_APPLY_PUBLIC_KEY_B64},
@@ -48502,15 +48502,16 @@ class TestGuardGenerated:
                 return guard_generated_change_issues(
                     repo,
                     corpus_path=self.corpus_path,
+                    base_ref=base_ref,
+                    all_files=all_files,
                     unlisted_files=unlisted,
-                    **kwargs,
                 )
 
         return SimpleNamespace(
             repo=repo,
             base=base,
             commit=commit,
-            guard=guard,
+            listed=listed,
             write_manifest=write_manifest,
             refused=(
                 ".axiom/encoding-manifests/us/policies/aside.json is not an "
@@ -48524,7 +48525,7 @@ class TestGuardGenerated:
         (standing.repo / "known-validation-gaps.yaml").chmod(0o644)
         standing.commit("configuration only")
         unlisted: list[str] = []
-        assert standing.guard(unlisted, base_ref=standing.base, all_files=True) == [
+        assert standing.listed(unlisted, base_ref=standing.base, all_files=True) == [
             standing.refused
         ]
         assert unlisted == [
@@ -48549,7 +48550,7 @@ class TestGuardGenerated:
             path.rename(path.with_name(changed.replace("plain", "renamed")))
         standing.commit(change)
         unlisted: list[str] = []
-        issues = standing.guard(unlisted, base_ref=standing.base, all_files=True)
+        issues = standing.listed(unlisted, base_ref=standing.base, all_files=True)
         assert issues[0] == standing.refused
         lines = {f"us/policies/plain{s}" for s in (".yaml", ".test.yaml")}
         if change == "rename":
@@ -48562,7 +48563,7 @@ class TestGuardGenerated:
         self._source_backed_rule(standing.repo / "us-az/policies/hand.yaml")
         _git(standing.repo, "add", "us-az")
         standing.commit("by hand")
-        issues = standing.guard(base_ref=standing.base, all_files=True)
+        issues = standing.listed(base_ref=standing.base, all_files=True)
         assert issues == [
             standing.refused,
             self.MISSING.format("us-az/policies/hand.yaml"),
@@ -48585,7 +48586,7 @@ class TestGuardGenerated:
             manifest.write_text("not json")
         standing.commit(change)
         unlisted: list[str] = []
-        issues = standing.guard(unlisted, base_ref=standing.base, all_files=True)
+        issues = standing.listed(unlisted, base_ref=standing.base, all_files=True)
         assert standing.refused in issues
         for path in ("us/policies/signed.yaml", "us/policies/signed.test.yaml"):
             assert {
@@ -48602,7 +48603,7 @@ class TestGuardGenerated:
             "later", {"applied_files": [{"path": "us/policies/plain.yaml"}]}
         )
         standing.commit("a second refused manifest")
-        issues = standing.guard(base_ref=standing.base, all_files=True)
+        issues = standing.listed(base_ref=standing.base, all_files=True)
         assert set(issues) == {
             standing.refused,
             ".axiom/encoding-manifests/us/policies/later.json is not an "
@@ -48610,6 +48611,41 @@ class TestGuardGenerated:
             self.UNVERIFIED.format("later", "us/policies/plain.yaml"),
             self.MISSING.format("us/policies/plain.test.yaml"),
         }
+
+    @pytest.mark.parametrize("arrival", ["linked folder", "ignored"])
+    def test_all_mode_lists_a_file_that_the_base_does_not_hold(self, standing, arrival):
+        """The list of changed paths does not name it, yet it is new."""
+
+        repo = standing.repo
+        if arrival == "ignored":
+            hand = "us/policies/hand.yaml"
+            (repo / ".git/info/exclude").write_text("hand.yaml\n")
+            self._source_backed_rule(repo / hand)
+        else:
+            hand = "us-az/policies/hand.yaml"
+            self._source_backed_rule(repo / "aside/hand.yaml")
+            (repo / "us-az").mkdir()
+            (repo / "us-az/policies").symlink_to("../aside")
+            _git(repo, "add", "aside", "us-az")
+        standing.commit("by hand")
+        unlisted: list[str] = []
+        issues = standing.listed(unlisted, base_ref=standing.base, all_files=True)
+        assert issues == [standing.refused, self.MISSING.format(hand)]
+        assert hand not in unlisted
+
+    def test_all_mode_lists_the_files_of_every_manifest_that_it_reads(self, standing):
+        """`--all` reads each name that ends in `.json`, also one without a stem."""
+
+        path = "us/policies/signed.yaml"
+        standing.write_manifest(
+            "",
+            self._model_manifest(
+                [{"path": path, "sha256": _sha256_file(standing.repo / path)}]
+            ),
+        )
+        standing.commit("a second owner")
+        issues = standing.listed(base_ref=standing.base, all_files=True)
+        assert [i for i in issues if i.startswith(f"{path} has overlapping")]
 
     @pytest.mark.parametrize("change", ["companion", "configuration"])
     def test_all_mode_lists_every_kind_of_file_issue_by_the_same_rule(
@@ -48643,7 +48679,7 @@ class TestGuardGenerated:
             "axiom_encode.cli._generated_provenance_gate_issues_by_file",
             return_value={path: [found]},
         ):
-            issues = standing.guard(unlisted, base_ref=base, all_files=True)
+            issues = standing.listed(unlisted, base_ref=base, all_files=True)
         if change == "companion":
             assert issues == [standing.refused, self.MISSING.format(name), found]
             assert path not in unlisted
@@ -48661,7 +48697,7 @@ class TestGuardGenerated:
             return_value=({}, [standing.refused, f"{manifest} no longer verifies"]),
         ):
             unlisted: list[str] = []
-            issues = standing.guard(unlisted, base_ref=standing.base, all_files=True)
+            issues = standing.listed(unlisted, base_ref=standing.base, all_files=True)
         assert issues == [standing.refused, f"{manifest} no longer verifies"]
         assert "us/policies/signed.yaml" in unlisted
 
@@ -48676,7 +48712,7 @@ class TestGuardGenerated:
             "axiom_encode.cli._guard_base_receipt_bytes",
             return_value=(None, ["the base cannot be read"]),
         ):
-            issues = standing.guard(unlisted, base_ref=standing.base, all_files=True)
+            issues = standing.listed(unlisted, base_ref=standing.base, all_files=True)
         assert unlisted == []
         assert self.MISSING.format("us/policies/other.yaml") in issues
 
@@ -48689,10 +48725,10 @@ class TestGuardGenerated:
             for suffix in (".test.yaml", ".yaml")
         }
         unlisted: list[str] = []
-        assert every <= set(standing.guard(unlisted, all_files=True))
+        assert every <= set(standing.listed(unlisted, all_files=True))
         (standing.repo / ".axiom/encoding-manifests/us/policies/aside.json").unlink()
         base = standing.commit("no manifest issue stands")
-        issues = standing.guard(unlisted, base_ref=base, all_files=True)
+        issues = standing.listed(unlisted, base_ref=base, all_files=True)
         assert set(issues) == every | {
             self.MISSING.format(f"us/policies/held{suffix}")
             for suffix in (".test.yaml", ".yaml")
@@ -48704,7 +48740,7 @@ class TestGuardGenerated:
         path.write_text(path.read_text() + "# changed\n")
         standing.commit("edit")
         unlisted: list[str] = []
-        assert standing.guard(unlisted, base_ref=standing.base) == [
+        assert standing.listed(unlisted, base_ref=standing.base) == [
             "us/policies/plain.yaml changed without a matching "
             ".axiom/encoding-manifests manifest"
         ]

@@ -31857,8 +31857,8 @@ def _ordered_guard_change_issues(
         _guard_touched_rulespec_files(
             repo_path,
             changed,
+            protected,
             base_ref=base_ref,
-            roots=roots,
             base_tree_cache=base_tree_cache,
         )
         if manifest_issues and base_ref is not None
@@ -32137,23 +32137,33 @@ def _guard_base_receipt_bytes(
 def _guard_touched_rulespec_files(
     repo_path: Path,
     changed: Sequence[str],
+    protected: Sequence[str],
     *,
     base_ref: str,
-    roots: tuple[str, ...],
     base_tree_cache: dict[str, _GuardBaseReceiptTree],
 ) -> set[str] | None:
     """The RuleSpec files that a change touches.
 
     A module and its companion test count together: when one of them changes,
     and when a manifest changes that names one of them or stands at the
-    module's position, on the base or on the head. None when a manifest of the
-    base cannot be read: then the caller must leave out no file.
+    module's position, on the base or on the head. A protected file that the base
+    holds at no such path is touched too, whatever the list of changed paths says.
+    None when the base cannot be read: then the caller must leave out no file.
     """
 
-    touched: set[str] = set()
+    if base_ref not in base_tree_cache:
+        base_tree_cache[base_ref] = _guard_base_receipt_tree(repo_path, base_ref)
+    base_tree = base_tree_cache[base_ref]
+    if base_tree.issue:
+        return None
+    touched = {p for p in protected if os.fsencode(p) not in base_tree.records}
     for path in changed:
         relative = Path(path)
-        if not _is_applied_encoding_manifest_path(relative, roots=roots):
+        # The files that ``_all_applied_encoding_manifest_paths`` reads.
+        if not (
+            relative.is_relative_to(APPLIED_ENCODING_MANIFEST_DIR)
+            and relative.name.endswith(".json")
+        ):
             touched.add(path)
             continue
         module = relative.relative_to(APPLIED_ENCODING_MANIFEST_DIR)

@@ -619,11 +619,11 @@ A full-tree result with a base is compared with the result of that base, which a
 earlier encoder may have written. So when a manifest issue stands, `--all --base-ref`
 lists the issues of a RuleSpec file only if the change touches the file. That is the
 case when the change adds, edits, renames or deletes the module, its companion test,
-or a manifest that names one of them on the base or on the head. Manifest issues are
-always listed. A line on standard error counts the files with issues that aren't
-listed. Without a base, or when no manifest issue stands, `--all` lists every file.
-A change that clears the last standing manifest issue therefore lists all of them at
-once.
+or a manifest that names one of them on the base or on the head. It is also the case
+when the base holds no file at the module's path. Manifest issues are always listed.
+A line on standard error counts the files with issues that aren't listed. Without a
+base, or when no manifest issue stands, `--all` lists every file. A change that
+clears the last standing manifest issue therefore lists all of them at once.
 
 No configuration file decides which files are protected or which tools count as a
 generator: the encoder and the manifests do. A new pin, waiver ledger or encoder can
