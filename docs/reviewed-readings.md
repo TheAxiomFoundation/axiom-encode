@@ -96,13 +96,20 @@ without an entry, and an entry for the same place takes precedence.
 Here one covering rule isn't enough. Each rule whose formula proof quotes the
 words, other than a yes-or-no rule, must show the pair.
 
-The module's results must use what these rules show. A result is an amount that no
-other amount reads, whatever it cites. An amount that cites the whole unit is a result
-too, unless another such amount reads it. In both cases each result must read a rule
-that shows the pair, directly or through other rules. Giving the result the other
-case's operand must change it too, here with nothing held. So a right rule that no
+The module's results must use what these rules show. A result is an amount that no other
+amount reads, whatever it cites. A name in a string or a comment isn't a read. Each
+amount that cites the whole unit, or whose proof quotes all of it, is a result too,
+whether or not another amount reads it. In the definition itself, where a helper can
+quote all of it, that is so only when no other such amount reads it. Each result must
+read a rule that shows the pair, directly or through other rules. Giving the result the
+other case's operand must change it too, here with nothing held. So a right rule that no
 result uses proves nothing. A module with another result, which has nothing to do with
 these words, keeps the demand as well.
+
+One wrong module still passes. An amount that cites only an item and leaves the gain
+out isn't asked when another amount reads it, and a total that adds the gain back moves
+with the gain. So `total = adjusted_net_capital_gain + special_gains` hides an
+`adjusted_net_capital_gain` that cites only 1(h)(3)(B) and doesn't subtract the gain.
 
 The direction isn't examined: a result that adds the 28-percent rate gain, where
 1(h)(3) subtracts it, shows the pair. The words "reduced by" can't settle it, because

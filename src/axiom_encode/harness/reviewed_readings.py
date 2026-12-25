@@ -578,10 +578,17 @@ def explain(issues, failures):
             f" cases changing a read operand matching {words}, through rules that"
             f" cite these words{quote}."
         )
+        if row.get("defines"):
+            # An operand with this name would be a wrong input here.
+            hint = (
+                f" For `{row['text']}`, name the rule for the result with {words},"
+                " quote these words in its formula proof, and show different results"
+                " for it in two same-period cases."
+            )
         if "reviewer" not in row:
             hint += (
-                " Each amount that no other amount reads, and the amount for the whole"
-                " unit, must read such a rule in both cases and change too."
+                " Each amount that no other amount reads, and each amount that cites"
+                " the whole unit, must read such a rule in both cases and change too."
             )
         checks = (
             (

@@ -56,24 +56,39 @@ def _quoting(row, text, rules):
     }
 
 
-def _results(rules, paths):
-    """The amounts that no other amount reads, and the same for the whole unit.
+def _reads(name, named):
+    """The rules that a rule reads, directly or through others."""
+    found, todo = set(), [name]
+    while todo:
+        new = named[todo.pop()] - found
+        found |= new
+        todo += new
+    return found - {name}
 
-    An amount for the unit stays a result when a rule for one item reads it. What
-    the other results cite isn't asked.
+
+def _results(rules, paths, each):
+    """The amounts that no other amount reads, and those that cite the whole unit.
+
+    With `each`, an amount for the unit is a result even when another one reads it:
+    a total can hide that it is wrong. Otherwise another amount for the unit takes
+    its place. What the other results cite isn't asked.
     """
     from . import source_completeness as sc
 
+    def names(rule):
+        # Comments first: an apostrophe in one opens no string.
+        code = sc._mask_formula_comments(sc._rule_formula_text(rule))
+        code = sc._mask_formula_strings(code)
+        return rules.keys() & set(sc._FORMULA_IDENTIFIER.findall(code))
+
+    named = {name: names(rule) for name, rule in rules.items()}
     amounts = {name for name, rule in rules.items() if _is_amount(rule)}
     unit = {name for name in amounts if () in paths.get(name, ())}
-    return set().union(
-        *(
-            group.difference(
-                *(sc._rule_transitive_read_names(n, rules) - {n} for n in group)
-            )
-            for group in (amounts, unit)
-        )
-    )
+
+    def unread(group):
+        return group.difference(*(_reads(name, named) for name in group))
+
+    return unread(amounts) | (unit if each else unread(unit))
 
 
 def groups(row, text, rules, paths):
@@ -84,9 +99,11 @@ def groups(row, text, rules, paths):
     module without a result has no sets, and today's demand stays.
     """
     names = _quoting(row, text, rules)
-    sets = [(names, result) for result in sorted(_results(rules, paths))]
-    if sets and not row["defines"]:
-        # The definition has one result. Elsewhere each amount must use the class.
+    # The definition has one result, and its helpers can quote all of it. Elsewhere
+    # each amount must use the class.
+    each = not row["defines"]
+    sets = [(names, result) for result in sorted(_results(rules, paths, each))]
+    if sets and each:
         sets += [({name}, None) for name in sorted(names)]
     return sets
 

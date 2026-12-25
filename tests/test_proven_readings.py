@@ -157,7 +157,7 @@ def test_a_module_that_does_not_show_the_class_keeps_the_demand(change):
     assert issue.check == sc.CHECK_NUMERIC_RECALL_VALUE_UNNAMED.id
     assert "value 0.28 has no named scalar" in issue
     assert "For `28-percent rate gain`, show different results" in issue
-    assert "Each amount that no other amount reads, and the amount for the" in issue
+    assert "Each amount that no other amount reads, and each amount that" in issue
 
 
 def test_another_name_keeps_the_demand():
@@ -267,6 +267,92 @@ def test_a_check_that_adds_the_sum_back_does_not_hide_the_result(change, demande
     assert bool(found) is demanded
 
 
+@pytest.mark.parametrize(
+    "note",
+    [
+        "# taken off in adjusted_net_capital_gain",
+        "# adjusted_net_capital_gain takes the taxpayer's sum off",
+    ],
+)
+@pytest.mark.parametrize("change,demanded", [("", False), ("unread", True)])
+def test_a_name_in_a_comment_is_not_read(note, change, demanded):
+    # The final amount cites only its items, so just the comment names it.
+    rules, cases = apart(change, ("(a)", "(b)"))
+    rules[0]["versions"][0]["formula"] += f" {note}"
+    found = [i for i in issues(H3, ADJUSTED, rules, cases) if "value 0.28 has" in i]
+    assert bool(found) is demanded
+
+
+@pytest.mark.parametrize(
+    "formula,read",
+    [
+        ("first + 1", True),
+        ("1 # first", False),
+        ('if kind == "first": 1 else: 0', False),
+        ("if kind == 'first': 1 else: 0", False),
+        ("1 # the taxpayer's\n+ first", True),
+        ('if kind == "#": first else: 0', True),
+        ("if applies: 1 else: 0", True),
+    ],
+)
+def test_an_amount_is_read_only_by_its_name_in_the_formula(formula, read):
+    rules = {
+        "first": rule(H3, "first", "gain"),
+        "second": rule(H3, "second", formula),
+        "applies": rule(H3, "applies", "first > 0", dtype="Judgment"),
+    }
+    results = proven_readings._results(rules, {}, True)
+    assert results == ({"second"} if read else {"first", "second"})
+
+
+def test_a_rule_that_names_itself_is_still_a_result():
+    rules = {"amount": rule(H3, "amount", "amount + 1")}
+    assert proven_readings._results(rules, {}, True) == {"amount"}
+
+
+def test_amounts_without_a_result_keep_the_demand():
+    rules = {
+        name: rule(H3, name, other, SUM)
+        for name, other in (("first", "second"), ("second", "first"))
+    }
+    (row,) = proven_readings.rows(H3, ADJUSTED)
+    assert proven_readings._quoting(row, ADJUSTED, rules) == {"first", "second"}
+    assert proven_readings.groups(row, ADJUSTED, rules, {}) == []
+
+
+@pytest.mark.parametrize("change,demanded", [("", False), ("unread", True)])
+def test_each_amount_for_the_whole_unit_is_asked(change, demanded):
+    # The total reads the amount and moves with the gain. Both cite the unit.
+    rules, cases = apart(change)
+    total = "adjusted_net_capital_gain + 2 * special_gains"
+    rules.append(rule(H3, "total", total, RESULT[0]))
+    for _year, _given, results in cases:
+        results["total"] = (
+            results["adjusted_net_capital_gain"] + 2 * results["special_gains"]
+        )
+    found = [i for i in issues(H3, ADJUSTED, rules, cases) if "value 0.28 has" in i]
+    assert bool(found) is demanded
+
+
+def test_the_whole_unit_has_one_result_or_each_amount_that_cites_it():
+    rules = {
+        name: rule(H3, name, reads)
+        for name, reads in (("part", "gain"), ("whole", "part"), ("total", "whole"))
+    }
+    paths = {"part": {()}, "whole": {()}, "total": {("B",)}}
+    assert proven_readings._results(rules, paths, False) == {"whole", "total"}
+    assert proven_readings._results(rules, paths, True) == {"part", "whole", "total"}
+
+
+def test_a_parameter_for_the_whole_unit_is_no_result():
+    rules, cases = apart()
+    rules.append(rule(H3, "least", "0", RESULT[0], kind="parameter"))
+    floor = "if reduced_gain < least: least else: reduced_gain"
+    rules[2]["versions"][0]["formula"] = floor
+    found = issues(H3, ADJUSTED, rules, cases)
+    assert not [i for i in found if "value 0.28 has" in i]
+
+
 def test_a_module_without_an_amount_keeps_the_demand():
     rules = [rule(H3, "applies", f"{GAIN} > 0", ADJUSTED, dtype="Judgment")]
     cases = [
@@ -358,7 +444,28 @@ def test_the_definition_names_its_own_result():
     "change", [dict(name="special_gain"), dict(amounts=(70,)), dict(amounts=(70, 70))]
 )
 def test_a_definition_without_its_name_or_a_changed_result(change):
-    assert [i for i in issues(H4, CLASS, *definition(**change)) if "0.28" in i]
+    found = issues(H4, CLASS, *definition(**change))
+    (issue,) = [i for i in found if "value 0.28 has" in i]
+    # Its rule needs the name. An operand of that name would be a wrong input.
+    assert "name the rule for the result with 28 percent gain or" in issue
+    assert "read operand" not in issue
+
+
+def test_the_helpers_of_the_definition_need_no_name():
+    rules, cases = definition()
+    gains, losses = "collectibles_gain + section_1202_gain", "collectibles_loss"
+    losses += " + short_term_loss + carried_loss"
+    (name,) = cases[0][2]
+    rules[0]["versions"][0]["formula"] = "max(0, all_gains - all_losses)"
+    rules += [
+        rule(H4, "all_gains", gains, CLASS, places=["(a)"]),
+        rule(H4, "all_losses", losses, CLASS, places=["(b)"]),
+    ]
+    for _year, given, results in cases:
+        results["all_losses"] = 15
+        results["all_gains"] = given["collectibles_gain"] + 5
+        assert results[name] == results["all_gains"] - 15
+    assert not [i for i in issues(H4, CLASS, rules, cases) if "0.28" in i]
 
 
 @pytest.mark.parametrize(
