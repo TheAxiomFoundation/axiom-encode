@@ -837,10 +837,11 @@ Two families of checks have a runner:
 
 **First cases: 38 starts of landed statute and regulation modules**, each read by
 two blind readers who agree. Of 19 right starts, main accepts 18, which are the
-cases, and refuses 1, which is left out (below). Of the 20 wrong starts it refuses
-1 and accepts 19: those are `known_open` under issue #2941. The sample was drawn mostly from starts that a proposed rule (#3023)
-refuses, so these counts are no rate of wrong starts. That rule is parked:
-it refuses 13 of the 19, and also 12 of the 18 right starts.
+cases, and refuses 1, which is left out (below). Of the 20 wrong starts it refuses 1
+and accepts 19: those are `known_open` under issue #2941. The sample was drawn
+mostly from starts that a proposed rule (#3023) refuses, so these counts are no rate
+of wrong starts. That rule is parked: it refuses 13 of the 19, and also 12 of the 18
+right starts.
 
 Left out: 3 Idaho starts on which later readers disagree, and 1 right start that
 main refuses because the text prints only its year. It can enter as `known_open`

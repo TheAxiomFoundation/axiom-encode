@@ -79,7 +79,13 @@ def start(tmp_path):
     from tests.test_evals import _write_test_corpus_release
 
     def write(
-        case_start, *, body=PRINTED, starts=("2024-07-01",), metadata=None, **over
+        case_start,
+        *,
+        body=PRINTED,
+        starts=("2024-07-01",),
+        metadata=None,
+        form="rulespec/v1",
+        **over,
     ):
         row = {
             "citation_path": STATUTE,
@@ -97,7 +103,10 @@ def start(tmp_path):
             }
             for n, s in enumerate(starts)
         ]
-        texts = {"module": safe_dump_yaml({"rules": rules}), "source": body}
+        texts = {
+            "module": safe_dump_yaml({"format": form, "rules": rules}),
+            "source": body,
+        }
         over = {"start": case_start, **over}
         check = over.pop("check", WITHOUT_BASIS)
         entry = _add(tmp_path, "start-one", check, STATUTE, texts, **over)
@@ -314,6 +323,12 @@ def test_a_start_case_needs_the_release_its_text_and_its_start(tmp_path, start):
     (tmp_path / entry["id"] / "source.txt").write_text(SILENT)
     entry["inputs"]["source_sha256"] = _sha(SILENT)
     with pytest.raises(cc.CheckCaseError, match="another source text"):
+        _run(tmp_path, entry, release)
+
+
+def test_a_module_of_another_format_is_no_accept(tmp_path, start):
+    entry, release = start("2024-07-01", form="rulespec/v2")
+    with pytest.raises(cc.CheckCaseError, match="no rulespec/v1"):
         _run(tmp_path, entry, release)
 
 
