@@ -1719,32 +1719,6 @@ one yes or no for the import gives both asserted results. This covers formulas o
 `and`, `or` and `not` with a `Judgment` result. An import that may differ, or that
 either value would fit, stays refused.
 
-## Amounts after a citation
-
-A number after a citation (`chapters 51 and 52`, `7 CFR § 273.2`) is read as an amount, not as
-the citation's next number, where
-
-- a unit follows it: `§ 273.2, 30 days`, `§ 273.9-7 days`, `7 CFR § 273.9, 7 persons`;
-- it shares the unit of the next number: `chapter 51 and 100 to 120 hours`; or
-- it opens a series of any length that ends in a unit: `chapter 51, 30, 60, and 90 days` or
-  `chapter 51, 30, 60, 90 days`.
-
-Numeric recall then asks for it, and it is evidence for a rule that names it. Before, both were
-missing. The patterns are in `harness/citation_amounts.py`.
-
-Limits:
-
-- A unit has to be on the list there: units of time, money and rate, and words for people. `30
-  seconds` and `30 miles` after a citation are still missed.
-- Where a number can belong to the citation, it does, and nothing asks for it. In `sections 3, 4, 5,
-  and 90 days`, `sections 3, 4 or 90 days` and `7 CFR 273, 274, and 90 days` only the 90 is an amount,
-  also if the law means another number as one too.
-- A singular has one number, so `chapter 51, 52, and 90 days` asks for the 52.
-- Lists of columns and steps read a unit after a number and a range, but no series.
-- In `chapter 51 and 30,60, and 90 days`, without a blank, only 60 and 90 are read. Without a
-  citation before it, and after some forms such as `section 273.2` and `7 CFR § 273.2`, `30,60` is
-  still read as 30.6, as before. After `7 CFR § 273.2 and` one gate reads 30.6 and the other 60.
-
 **A derived relation that a rule counts.** No companion test can assert a
 `derived_relation`. It needs no assertion of its own when a case asserts a rule that
 counts or sums over it (`len`, `count_where`, `sum`, `sum_where`), directly or through
@@ -1763,6 +1737,49 @@ other pages print the same line at the same edge and the number rises by one wit
 does so even where the text of that page or of the other pages says that the number means something
 else, such as "The number immediately before Approval Date is the maximum household size eligible
 for benefits."
+
+## Amounts after a citation
+
+Both numeric recall checks ask a rule to name the 30 in `§ 273.2, 30 days` and the
+100 in `chapter 51 and 100 hours`. A rule that names either amount can use the
+sentence as evidence. Before this change neither amount was required. The 30
+already counted as evidence, while the 100 was lost with the chapter number.
+
+The checks recognize units of time, money and rate and words for people listed
+in `harness/citation_amounts.py`. A range or series can share its final unit.
+For example, both checks require 100 and 120 in `chapter 51 and 100 to 120 hours`
+and all three amounts in `7 CFR 273.1234, 30, 60, and 90 days`. The same applies
+to `7 CFR § 273.2 30, 60, 90 days` and both counts in `7 CFR § 273.2 8 and 10 persons`.
+These values also count as evidence.
+
+**Citation numbers and ambiguous lists**
+
+- In `7 CFR 273.1, 273.4 USD 500` the currency belongs to 500, even with extra
+  spaces. Only 500 is required and only 500 counts as evidence. A currency
+  sign, code or word followed by a figure cannot supply a unit to the section.
+- In `chapters 51 and 52 (as amended) dollars` neither chapter is required or
+  evidence. A recognized repetition such as `30 (thirty) days` can connect a
+  number to a unit. A qualifier or a different figure breaks that connection.
+  The supported pairs cover 1 through 12, multiples of ten through 90 and 100
+  in figures followed by figures or words, plus 1 through 12 in words followed
+  by figures.
+- In `sections 3, 4, 5, and 90 days`, `sections 3, 4 or 90 days` and
+  `7 CFR 273, 274, and 90 days` the list can still take another number.
+  Both checks still require only 90, even if the writer intended a series.
+  In the two `sections` examples main required 90 but did not admit it as
+  evidence. The rule can now use it.
+- As on main, units outside the list, including seconds and miles, can still be
+  missed. Space grouping in `1 000 Euro` gives 1000. In `1 000 dollars`, the
+  checks still miss 1000.
+
+**Other limits**
+
+- A singular citation takes one number, so `chapter 51, 52, and 90 days` asks
+  for 52 as well as 90. Columns and steps support a single amount or a range.
+- In `chapter 51 and 30,60, and 90 days` only 60 and 90 count. Without a space
+  after the comma, other contexts can still give a decimal reading. In
+  `7 CFR § 273.2 and 30,60, and 90 days` recall includes 30.6 while the
+  grounding evidence includes 60 instead.
 
 ## The heading of a tax form
 
