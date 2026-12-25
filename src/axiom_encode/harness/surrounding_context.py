@@ -762,6 +762,9 @@ def surrounding_context(
     return build(citation_path, rows)
 
 
+_SCOPE = """\
+- The unit to encode is still `./source.txt` alone. Do not encode the other
+  items, amounts or results that the surrounding context states."""
 _ANCESTOR_USE = """\
 - Give this unit's rule the effect and direction that the ancestor text states:
   whether it includes or excludes, requires or exempts, to whom, when, and
@@ -777,12 +780,17 @@ _PAGE_BLOCK_USE = """\
   apply to this unit."""
 _NEIGHBOUR_PAGE_USE = """\
 - Read only the sentence or list that the page break cuts. When its other part
-  decides whom or what this unit's rule covers, when, or with which effect, the
-  rule must carry that condition, exception or direction.
-- A rule, item or amount that stands on the neighbour page alone belongs to that
-  page. Never state its value in this unit's module, also when the cut sentence
-  leads to it: import that page's rule when the workspace has it, or else use an
-  input that names the real fact."""
+  limits a rule of this unit, that rule must carry the limit: a condition, an
+  exception, a direction, or an item of the cut list that the rule needs ("all of
+  the following", "any of", "unless"). Use an input that names the real fact.
+- All else on the neighbour page belongs to that page: an item of the cut list
+  that is a rule of its own, every other sentence, and every amount. Never state
+  such an amount in this unit's module, also when the cut sentence leads to it:
+  import that page's rule when the workspace has it, or else use an input that
+  names the amount."""
+_NEIGHBOUR_PAGE_SCOPE = """\
+- The unit to encode is still `./source.txt` alone. Encode no rule, amount or
+  result of the neighbour page; the next line says which limits count."""
 
 
 def encoder_guidance(context: SurroundingContext | None) -> str:
@@ -798,6 +806,7 @@ that the page was not shown, and do not state that no such limit exists.
 """
     if context is None or not text:
         return ""
+    scope = _SCOPE
     if context.page_blocks:
         what = "the other blocks of this unit's manual page, in page order"
         use, owner = _PAGE_BLOCK_USE, "block"
@@ -805,7 +814,7 @@ that the page was not shown, and do not state that no such limit exists.
         what = (
             "the PDF page before or after this page, where a sentence or list runs on"
         )
-        use, owner = _NEIGHBOUR_PAGE_USE, "page"
+        scope, use, owner = _NEIGHBOUR_PAGE_SCOPE, _NEIGHBOUR_PAGE_USE, "page"
     else:
         what = "the own text of the units that contain this unit, outermost first"
         use, owner = _ANCESTOR_USE, "ancestor"
@@ -813,8 +822,7 @@ that the page was not shown, and do not state that no such limit exists.
 Surrounding context (`./{SURROUNDING_CONTEXT_FILE_NAME}`): {what}.
 Each part stands under its corpus citation path. It is authoritative for how this
 unit applies.
-- The unit to encode is still `./source.txt` alone. Do not encode the other
-  items, amounts or results that the surrounding context states.
+{scope}
 {use}
 - Each rule still needs its proof excerpt from this unit. When the surrounding
   context decides the effect of a rule, add one more source proof atom that
@@ -865,10 +873,14 @@ Surrounding context: NOT SHOWN. The source slice is one block of a manual page, 
         blocking = (
             "the RuleSpec contradicts or drops a condition, exception or direction "
             "that the other part of the cut sentence or list states for a rule of "
-            "this slice; or it states an amount that only the neighbour page prints "
-            "as a value of this slice."
+            "this slice, also when it is an item of the cut list that this rule needs "
+            '("all of the following", "any of", "unless"); or it states an amount '
+            "that only the neighbour page prints as a value of this slice."
         )
-        whole = "the neighbour page, or omits its other rules, items or amounts"
+        whole = (
+            "the neighbour page, or omits its amounts, its other sentences or an "
+            "item of the cut list that is a rule of its own"
+        )
     else:
         what = (
             "the own text of the units that contain this source slice, outermost first"

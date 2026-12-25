@@ -43,12 +43,14 @@ REST = "the student lives with a parent. A loan of 75 dollars is not counted."
         # A sentence.
         ("The worker counts income if", "the student works.", OPEN),
         ("The worker counts income if", "The student works.", NOT_PROVEN),
-        ("The worker counts income.", "the student works.", CLOSED),
+        ("The worker counts income.", "the student works.", NOT_PROVEN),
+        ("The worker counts income.", "a. Loans.", CLOSED),
+        ("The worker counts income.", "xii Chapter 18 Table", CLOSED),
         ("The worker counts income.", "The student works.", CLOSED),
         ("Is it counted?", "The student works.", CLOSED),
         ("Do not count it!", "The student works.", CLOSED),
-        ('The worker says "no."', "the student works.", CLOSED),
-        ("The worker counts (all income.)", "the student works.", CLOSED),
+        ('The worker says "no."', "The student works.", CLOSED),
+        ("The worker counts (all income.)", "The student works.", CLOSED),
         ("Payment made", "xii Chapter 18 Table", NOT_PROVEN),
         ("Payment made", "i Chapter 11 Table", NOT_PROVEN),
         ("Payment made", "x-rays are a cost.", OPEN),
@@ -126,6 +128,19 @@ def test_the_end_of_the_last_sentence_is_never_a_footer():
     assert [page_body(pages, number) for number in pages] == words
     pages = _paper(*(f'{word[:-1]}.")' for word in words))
     assert page_body(pages, 2) == 'Heat is income.")'
+
+
+@pytest.mark.parametrize("end", ["for SNAP.", "is $25.", "by it (SSA).", "of 5%."])
+def test_no_token_with_an_end_mark_is_a_footer(end):
+    pages = _paper(*(f"{word} stands {end}" for word in ("Rent", "Heat", "Fuel")))
+    assert page_body(pages, 2) == f"Heat stands {end}"
+
+
+@pytest.mark.parametrize("mark", ["•", "2.", "(b)", "iv)"])
+def test_a_list_marker_is_never_a_header(mark):
+    # Known bad: near pages start with the same marker below their header.
+    items = [f"{mark} {word} is a cost." for word in ("Rent", "Heat", "Fuel")]
+    assert page_body(_paper(*items), 2) == items[1]
 
 
 def test_a_document_of_two_pages_has_no_proven_header():
@@ -297,7 +312,7 @@ def test_the_encoder_and_the_reviewer_get_the_same_page(tmp_path, monkeypatch):
     context = sc.surrounding_context(path, release)
 
     assert context.text.rstrip() in prompt
-    assert "Never state its value in this unit's module" in prompt
+    assert "Encode no rule, amount or" in prompt
     assert files["source.txt"].decode().strip() == rows[3]["body"]
     assert files[sc.SURROUNDING_CONTEXT_FILE_NAME].decode() == context.text
     [record] = json.loads(files["context-manifest.json"])["surrounding_context"][
@@ -314,6 +329,21 @@ def test_the_encoder_and_the_reviewer_get_the_same_page(tmp_path, monkeypatch):
     assert context.text.rstrip() in review.context_after
     assert "an amount that only the neighbour page prints" in review.context_after
     assert "contain this source slice" not in review.context_after
+
+
+def test_an_item_of_a_cut_list_that_the_rule_needs_is_asked_for(tmp_path):
+    """The first review of this change: "belongs to that page" hid a condition."""
+
+    lead = "The cost counts if all the following are true: • The home is owned."
+    item = "• The home is not rented to others. • Report a rent of 75 dollars."
+    context = _pages(tmp_path, *CLOSED_PAGES, lead, item, number=3)
+    assert _sides(context) == [("page-4", True)]
+    prompt = " ".join(sc.encoder_guidance(context).split())
+    review = " ".join(sc.reviewer_guidance(context).split())
+    for text in (prompt, review):
+        assert '"all of the following", "any of", "unless"' in text
+        assert "item of the cut list that is a rule of its own" in text
+    assert "Do not encode the other items" not in prompt
 
 
 def test_a_page_with_closed_breaks_is_byte_identical(tmp_path, monkeypatch):

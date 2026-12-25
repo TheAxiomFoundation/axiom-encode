@@ -8,8 +8,9 @@ alone. It has no list of words, and it never judges what the text means.
 **The running header and footer are left out first** (:func:`page_body`). They
 are the tokens at the edge that a page has in common with at least two of the
 four nearest pages, digits aside. A header that only one of them shares stays.
-A footer holds no word with an end mark ("income."): near pages can end with the
-same words, and the end of the last sentence decides the state.
+A footer holds no token with an end mark ("income.", "$25."), and a header does not
+end in a bullet or a list marker: near pages can end and start with the same words,
+and these characters decide the state.
 
 **Open** (:data:`OPEN`) needs a positive sign:
 
@@ -21,10 +22,12 @@ same words, and the end of the last sentence decides the state.
 4. the next page starts with a bullet that the page prints too.
 
 **Not proven** (:data:`NOT_PROVEN`): the page ends without an end mark and none
-of these signs is there. It can be a heading, a table or a cut sentence.
+of these signs is there (a heading, a table or a cut sentence); or it ends with an
+end mark and the next page starts with a small letter (a note can stand between the
+two parts of a sentence).
 
-**Closed** (:data:`CLOSED`): all else. Closed says only that no sentence or list
-is cut. The next page can still state an exception to a rule of this page.
+**Closed** (:data:`CLOSED`): all else, so no sign of a cut. The next page can still
+state an exception to a rule of this page.
 """
 
 from __future__ import annotations
@@ -53,8 +56,9 @@ _MARKER = re.compile(
 
 # A page number of front matter ("xii Chapter 18"); a list marker has a point.
 _ROMAN_PAGE_NUMBER = re.compile(r"(?=[ivx])x{0,3}(?:ix|iv|v?i{0,3})(?=\s)")
-# A word in small letters with an end mark: it closes a sentence.
-_ENDED_WORD = re.compile(r"[a-z]{2,}[.!?][\"”’')\]]*\Z")
+_MARKER_TOKEN = re.compile(rf"\((?:{_STEP})\)|(?:{_STEP})[.)]")
+# A token that can close a sentence.
+_ENDED_TOKEN = re.compile(r"[\w)%\]][.!?][\"”’')\]]*\Z")
 
 
 def _shared_edge(one: list[str], two: list[str]) -> int:
@@ -79,7 +83,13 @@ def page_body(pages: Mapping[int, str], number: int) -> str:
         sorted(_shared_edge(tokens[::way], other[::way]) for other in near)[-SHARED_BY]
         for way in (1, -1)
     )
-    foot = next((at for at in range(foot) if _ENDED_WORD.search(tokens[-1 - at])), foot)
+    foot = next(
+        (at for at in range(foot) if _ENDED_TOKEN.search(tokens[-1 - at])), foot
+    )
+    while head and (
+        tokens[head - 1] in _BULLETS or _MARKER_TOKEN.fullmatch(tokens[head - 1])
+    ):
+        head -= 1
     if head + foot >= len(tokens):
         return ""
     return text[spans[head][0] : spans[len(tokens) - 1 - foot][1]]
@@ -125,10 +135,9 @@ def break_state(before: str, after: str) -> str:
     if not end or not start:
         return NOT_PROVEN
     ended = end[-1] in ".!?"
-    if (
-        end[-1] in ",;:"
-        or (not ended and start[0].islower() and not _ROMAN_PAGE_NUMBER.match(start))
-        or _continues_a_list(before, start)
-    ):
+    small = start[0].islower() and not _ROMAN_PAGE_NUMBER.match(start)
+    if end[-1] in ",;:" or (small and not ended) or _continues_a_list(before, start):
         return OPEN
-    return CLOSED if ended else NOT_PROVEN
+    if ended and (not small or _MARKER.match(start)):
+        return CLOSED
+    return NOT_PROVEN
