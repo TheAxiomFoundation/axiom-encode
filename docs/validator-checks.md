@@ -470,8 +470,19 @@ issue #2212, strict option A) check every start date of a new candidate: a
 run that supplies the encoder's resolver attestation (an encode, a
 reviewed-candidate promotion, an EncodeBench case). They cover every corpus
 document class (statute, regulation, manual, policy, guidance). A run with
-amendment or commencement context can date the text by an authenticated
-commencement date, so there only the scaffold is refused. `validate` of an
+amendment or commencement context accepts a start without a basis only when it
+is the `commencement_date` of a bound document that targets the unit by its
+citation, or when an `effective_period` proof atom of the same version quotes a
+bound document, or another manual page of the same publisher, and both the quote
+and that page print "effective" directly before the date (or, for the first of a
+month, `effective 03/2026` or `benefit month of 03/2026 and ongoing`;
+`harness/amendment_start_evidence.py`). The word must open its statement: with a
+capital at the start of a paragraph or after `.`, `;`, `:` or a round or square
+bullet, or after "is", "becomes" or "shall be". So "updated as of 03/23/2026", "no longer effective
+06/30/2024" and also "Income Limits Effective October 1, 2025" are not read, nor
+are "takes effect" and "comes into force". Limit: the code sees that the page
+dates something by that day, not that the day belongs to this rule or is a start.
+`validate` of an
 existing module supplies no attestation and keeps the manual-only check of the
 next section, so landed modules are not affected. A statute or regulation row
 that carries the publisher's amendment notes (`publisher_history_notes`, so far
@@ -779,6 +790,22 @@ Known limits of the rule:
   (`us-in/manual/dfr/snap-tanf-program-policy-manual/page-240` and `page-271`).
   Limit: a dating phrase with no listed word beside an accepted form is not seen
   (`approved`, `implemented`).
+- A manual number has the shape of a date (`WAG 06-20-00`, `PM 03-02-00`). It
+  is read as a number, so it bars no snapshot and supports no start, only where
+  the unit's row names the prefix (`text_number_forms.py`, #2781): a metadata key
+  `<name>_toc_url` with a value links the contents of a manual, and the prefix is
+  the initials of that name (`workers_action_guide_toc_url` gives `WAG`). The
+  prefix must stand directly in front of the number. Limits: the second number
+  of a list (`PM 03-02-00, 03-11-00`), `WAG: 03-01-09` and a prefix behind an
+  hour (`3:00 PM 06-20-00`) stay dates, and `validate` of an existing module, which reads no row,
+  reads every such number as before.
+- A range of years is a stated date and bars the snapshot (#2790): two full
+  years, the later one last (`2006-2008`), or a year and the last two digits of
+  the next one (`2026-27`, `2024/25`). It supports no start. `2025-39` and
+  `2010-02` are no range, and neither is a range directly behind `U.S.C.` or
+  `sections`. Any other number of this shape is read
+  as years and closes the snapshot: an act, memo, ruling or form number
+  (`P.A. 2025-26`), an ID range, or an income bracket (`1901-1903`).
 - A year behind a hyphen (`As added by P.L.260-2013`, the Indiana form) is not
   read, so a statute with no other date is date-silent and gets the snapshot.
 - The unit text also reads these as dates, so they bar the snapshot: an
@@ -1310,6 +1337,10 @@ ground may also start with "excluded_by" or "excluded_under", or end with "appli
 The finding names the items that still lack a pair, or says that no rule is the list
 yet.
 
+When a rule reads imported values in a condition or as a plain result, the finding also
+names them as a possible reason, since a test case can't set such a value directly. It doesn't work out
+whether an import is the reason.
+
 ## Counts of weeks
 
 The number reader turns a printed "26 weeks" into 182 days, and it also reads
@@ -1368,6 +1399,63 @@ Limits:
 - "twenty-six weeks" is read as six weeks when a line break splits the number.
 - Months have no such check. The number reader takes "26 months" as 26 only, so a
   constant of 26 days meets it.
+
+## Counts of rows
+
+A rule can count related rows, for example the days on which something holds:
+`count_where(day_of_person, day_counted)`. The formula check
+(`complete-source-unit:tests/formula-branch-unwitnessed`) can't count rows
+itself. Without more help it refuses a formula that uses such a number, however
+many test cases assert it.
+
+If the engine commit is named, the check takes the number from the engine's
+record of the same case. All of this must hold:
+
+- The file has no imports, and every test case passes in the engine.
+- The number is an `Integer` rule of its own, in every version exactly
+  `count_where(<relation>, <rule>)`. The relation has two slots: first the entity of
+  the row, then the entity that counts. The rule that picks the rows is a `Judgment`
+  of the row's entity.
+- The number is the number of the case's own rows for which the engine says that the
+  row rule holds. A case of the same period has a row that isn't counted. Otherwise
+  the number could be the count of all rows.
+- The clause names its result, prints one product with signs, ends with a full stop
+  and says nothing more: "The credit for a year is calculated using the formula:
+  yearly amount × days ÷ 365." A factor in words can't be a divisor.
+- The rule for the amount has no `rounding`, and in every version its formula is
+  exactly that product: each printed factor once, joined by `*` and `/`, without
+  brackets, conditions or anything else. The order, white space and comments don't
+  matter. A number has the printed digits: `365.0` isn't 365. A rule that is the
+  same number in all its versions can stand for it.
+- Exactly one factor is the count that the engine's record names, the same rule in
+  every version. No other factor reads a count or related rows, in any version and
+  in any part, whether or not a case reaches it.
+- The names of the rule and of its factors have all the words that the clause prints
+  for them. "Amount", "for the year", "of a person" and the like don't count for the
+  result: `yearly_share` fits "the share for the year".
+- Each version of the rule, and of every rule that it reads, has a case of its own
+  that asserts the amount and has such a record. If one version has none, the clause
+  stays refused. This also holds for an old version of a number like 365.
+- Every rule for the clause, also a rule that only shares its section, meets all this
+  or is read by a rule that does. No rule in the file
+  has a `source_relation`, because one of the type `sets` swaps the formula of another
+  rule. Each rule that the amount reads has its formulas in `versions`, without `values`.
+- With the recorded number, the formula gives the amount that the engine gave.
+
+No other check reads the number. A right file can stay refused, for example with
+`len(<relation>)` (it counts all rows, as a file would that drops the law's test for a
+row), a product of two counts, signs in words ("multiplied by"), brackets, a limit, a
+comma, percent or currency sign at a number, words such as "from" or "less" in a
+factor, `tables` in a test case, or YAML anchors.
+
+What the check can't judge: whether the row rule is the test that the law gives,
+whether the rule is the amount that the clause names, and whether a factor with a
+fitting name is the right one. The same is true when the number of rows is an
+input.
+
+It also reads only the clause itself. A condition that ends with a semicolon before
+the clause ("If the kite is red; the share is ..."), or a sentence after it, isn't
+seen here, as with a number of days that is an input.
 
 ## Names that hold "family"
 
@@ -1539,6 +1627,33 @@ What still passes:
 - A label's number, where the first reading counts it as an operand: under a
   subsection (2), `ceil(x * 2)` passes for "rounded up", as it did before.
 
+**Which names state a condition.** The pair check compares the switched fact's name
+with the condition's words. For ordinary cases, `harness/pair_input_names.py` can
+also match a yes-or-no fact through a helper, drop a defining place such as
+"under regulation 57" when the condition names no place, or read the condition
+of a cited sibling paragraph. These matches cannot take a table row pair or
+override a conflict between the main clause and the direction of an exception.
+
+For "to which paragraph (1) does not apply", a closing "if" or "when" must
+follow the only comma in the cited sentence. In "90, or 120 a week, if …",
+the condition may govern only the second rate. Nor may "or" or "and" stand before
+it, and "otherwise", "else", "instead" or "rather" anywhere in the cited paragraph
+ends the match, since it then also gives something to everyone else. No list of
+words is complete: "the days rise from 90 to 120" and "30 days are added to the 90
+days that everyone gets" still count as if the paragraph gave nothing to others.
+
+A single "not" can cover a list in a "neither … nor" name. An alternative with its
+own verb, such as "can work", "lived abroad" or "had lived abroad", breaks that
+reading. Other verbs in the past, as in "not registered or worked abroad" or "or
+moved abroad", are still read as part of the list. An amount given in place of
+another has no direction.
+
+A clause with "but not if", "but not when" or "but not where" gets none of these
+matches. After "but not if" and "but not when" a right rule with such a name
+therefore stays refused; "but not where" asks for no pair at all. After "is not
+disqualified if …, unless …" a reversed rule with such a name still passes, and
+the right one is refused.
+
 **A heading that only says when the provision applies.** In a heading such as
 "When this section applies" directly above the first numbered label, "when" is
 no condition, so by itself it asks for no positive and blocking case pair
@@ -1565,6 +1680,36 @@ What follows "other than", "except" or "excluding" in the condition names no suc
 For "sold or let to a tenant" beside `dwelling_let_to_tenant`, a pair on the sale alone
 is refused until a pair on the letting is added. A wrong fact that shares a word still
 passes where the rule reads no better named one.
+
+**A pair of cases in an ended version** counts only while the last version of its rule
+that quotes the clause gives the two cases the same kind of effect
+(`harness/pair_version.py`), with helpers and parameters. If both later results are zero
+or false, the check tries the later formulas once more with the pair's original
+parameters. The pair counts if its effect returns. This lets a penalty fall to zero
+or a programme close while still checking that the formula keeps the exception.
+The pair doesn't count if the new value of one parameter alone, other than a limit,
+removes the effect. Two parameters that remove it only together aren't seen.
+
+No later pair can show a difference between two equal amounts. So a correct rule is
+refused when its amount falls to zero as a number in the formula; as a parameter it
+passes. A correct rule whose two amounts become equal at another value is refused
+too, and there is no way out yet. When one amount crosses the other, the exception
+raises the result where it lowered it before, and the rule needs a later pair.
+
+The check uses the old limit because the cases straddle it. This includes parameters
+behind a helper and both arguments of `min` and `max`. A correct rule can still need
+a new pair when numbers change inside a calculated limit, such as
+`1000 + 300 * extra_members` becoming `1100 + 400 * extra_members`, or when the
+factor in `base * 1.3` changes to 1.35. Conversely, the check treats a compared
+switch such as `bar_in_force == 1` as a limit. Holding it at its old value can hide
+that the switch now disables the exception.
+
+The check can also accept an intermediate version that drops the exception, a new
+limit out of reach, or a last version that quotes another sentence. A year in the
+clause after the pair and up to the change, or the year before the change, can
+excuse a drop even in a citation such as "Public Law 117-169, 2022". Numbers
+immediately after "section", "Act" or "Act," do not count. A correct last version
+that quotes both the old sentence and the one that repeals it is refused.
 
 **A pair beside an imported value.** A rule such as `imported and not exception` has
 no value that the check can compute. For `complete-source-unit:tests/exception-pair-missing`
@@ -1599,6 +1744,25 @@ Limits:
 - In `chapter 51 and 30,60, and 90 days`, without a blank, only 60 and 90 are read. Without a
   citation before it, and after some forms such as `section 273.2` and `7 CFR § 273.2`, `30,60` is
   still read as 30.6, as before. After `7 CFR § 273.2 and` one gate reads 30.6 and the other 60.
+
+**A derived relation that a rule counts.** No companion test can assert a
+`derived_relation`. It needs no assertion of its own when a case asserts a rule that
+counts or sums over it (`len`, `count_where`, `sum`, `sum_where`), directly or through
+other rules of the module. Only the formulas in force on the day of that case count,
+and the case must put at least one row into the relation that is filtered. A count that
+never runs, as in `if false: len(members) else: size`, still passes. So does a filter
+that is always true or always false when the tests hold only one kind of row. A relation
+that filters another derived relation, and one that is used only as the entity of a rule, are still
+reported.
+
+## The page counter in a state plan footer
+
+In the footer of a CMS state plan page, `Effective Date: March 1, 2020 6 Approval Date: June 30, 2020`,
+numeric recall takes the number before `Approval Date:` for the page counter when at least four
+other pages print the same line at the same edge and the number rises by one with each page, and it
+does so even where the text of that page or of the other pages says that the number means something
+else, such as "The number immediately before Approval Date is the maximum household size eligible
+for benefits."
 
 ## The heading of a tax form
 

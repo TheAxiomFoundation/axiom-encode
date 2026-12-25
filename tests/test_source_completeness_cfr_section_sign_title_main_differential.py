@@ -770,6 +770,21 @@ def _typed_recall(source: str) -> set[float]:
     }
 
 
+# Amounts that the occurrence view held on main and typed recall lost, because the
+# masked citation changed the reading of their line (#2338).
+TYPED_SINCE = {
+    "The period may not exceed 12\n7 CFR § 273.10\n24 months applies.": {24},
+    "Limited to 3\n7 CFR § 273.24\n36 month period": {36},
+    "Household size 8\n7 CFR § 273.10\n1,751 dollars per month": {1751},
+    "Resource limit $2,000\n7 CFR § 273.8\n60 years or older: $3,000": {3000},
+    "7 CFR § 273.10\n24 months applies.": {24},
+    "7 CFR § 273.24\n(a) 80 hours\n(b) 3 months": {80},
+    "Minimum benefit 23\n\n7 CFR § 273.10\n\n1 and 2 person households": {1, 2},
+    "Household size 8  7 C.F.R. § 273.1 30 days": {30},
+    "7 CFR § 273.9 and 7 CFR § 273.10\n10 days": {10},
+}
+
+
 @pytest.mark.parametrize(("source", "main_occurrence", "main_typed"), RECORDED_ON_MAIN)
 def test_gates_differ_from_main_by_title_numbers_only(
     source: str, main_occurrence: list[float], main_typed: list[float]
@@ -789,6 +804,7 @@ def test_gates_differ_from_main_by_title_numbers_only(
         for number in re.findall(r"[0-9]+", source[start:end])
     )
     titles += laws
+    main_typed = [*main_typed, *TYPED_SINCE.get(source, ())]
     occurrence = _occurrence_view(source)
     typed = _typed_recall(source)
 
@@ -830,3 +846,9 @@ def test_the_recorded_list_reaches_the_rule() -> None:
     )
 
     assert changed >= 30
+
+
+def test_typed_recall_holds_what_the_occurrence_view_held() -> None:
+    held = {source: set(values) for source, values, _typed in RECORDED_ON_MAIN}
+    for source, since in TYPED_SINCE.items():
+        assert since <= held[source] & _typed_recall(source), source
