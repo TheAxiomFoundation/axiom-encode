@@ -446,7 +446,7 @@ def _strong_continuation(text: str, position: int, end: int) -> bool:
 
 
 def _ordered_upper_rows(body: str) -> bool:
-    """An unlabeled header and consecutive child rows starting at (A)."""
+    """A header and consecutive child rows starting at (A)."""
     rows = body.split("\n")[1:]
     return len(rows) >= 2 and all(
         (marker := _MARKER.match(row))
@@ -696,6 +696,18 @@ def _inline_siblings(
     skip: frozenset[int],
 ) -> tuple[tuple[int, int], ...]:
     found: list[tuple[int, int]] = []
+    # A single newline alone does not establish a paragraph. But the
+    # next Roman numeral heading its own ordered child rows can also
+    # read as a sibling. Neither reading proves the Roman item's end.
+    if len(stack) == 3:
+        offset = text.find("\n", start, end) + 1
+        if (
+            offset
+            and (marker := _MARKER.match(text, offset, end))
+            and _ordinal(marker["token"], "roman") == stack[-1][0] + 1
+            and _ordered_upper_rows(text[offset:end])
+        ):
+            found.append((offset, 2))
     for match in _INLINE_SIBLING.finditer(text, start, end):
         offset = match.start("marker")
         if offset in skip:

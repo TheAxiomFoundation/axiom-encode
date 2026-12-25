@@ -228,18 +228,26 @@ def test_unproven_table_still_shadows_the_outer_span(last):
         _slice(body, "a")
 
 
-def test_part_273_table_rows_are_not_paragraph_markers():
+def test_part_273_table_may_end_the_roman_item():
     body = _skeleton()[f"{PART}/18"]["skeleton_body"]
 
-    sliced = _slice(body, "c/1/i", parent=f"{PART}/18")
-
-    # "(ii)" and "(A)" to "(D)" open single-newline table rows inside (i).
-    assert sliced.endswith(
-        "\n(ii) Row 16.\n(A) Row 17.\n(B) Row 18.\n(C) Row 19.\n(D) Row 20."
-    )
-    for path in ("c/1/ii", "c/1/ii/A", "c/1/i/A"):
+    # The next Roman label may open a sibling or just label a row.
+    with pytest.raises(CorpusSourceSliceError, match="end is not proven"):
+        _slice(body, "c/1/i", parent=f"{PART}/18")
+    for path in ("c/1/ii", "c/1/ii/A", "c/1/ii/B", "c/1/i/A"):
         with pytest.raises(CorpusSourceSliceError, match="missing structural marker"):
             _slice(body, path, parent=f"{PART}/18")
+
+
+def test_single_newline_roman_successor_with_children_can_end_item():
+    first = "(a) Fruit.\n\n(1) Types.\n\n(i) Fresh.\n\n"
+    item = "(ii) Dried.\n(iii) Other.\n(A) Apples.\n(B) Pears."
+    body = first + item + "\n\n(b) Prices."
+    with pytest.raises(CorpusSourceSliceError, match="end is not proven"):
+        _slice(body, "a/1/ii")
+    assert _slice(body, "a/1") == body[body.index("(1)") : body.index("\n\n(b)")]
+    rows = item.replace("(iii)", "(v)")
+    assert _slice(first + rows, "a/1/ii") == rows
 
 
 ENV_BODIES = "AXIOM_ENCODE_CFR_273_SECTION_BODIES"
