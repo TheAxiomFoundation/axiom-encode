@@ -215,6 +215,7 @@ def release_page_text(release: object, citation_path: str) -> str | None:
 
 
 def amendment_starts(
+    target_citation_path: str,
     documents: Sequence[object],
     texts: Mapping[str, str],
     page_text: Callable[[str], str | None] | None,
@@ -224,11 +225,11 @@ def amendment_starts(
     Discovery also binds other provisions of the same act, and documents that
     match by name only. Their ``commencement_date`` can date another provision,
     so it counts only for a document that targets this unit by its citation. The
-    commencement section of such a document is required too but names no target:
-    its text can state the date, its own metadata dates that section only.
+    commencement section of such a document may be required too.
+    Its text can state a date even if its own targets do not include the unit.
     """
 
-    from axiom_encode.harness.evals import _amendment_provision_targets
+    from axiom_encode.harness.evals import _amendment_targets_provision
 
     found = dict(texts)
     required_paths: set[str] = set()
@@ -248,7 +249,7 @@ def amendment_starts(
         value = (
             metadata.get("commencement_date")
             if isinstance(metadata, Mapping)
-            and any(_amendment_provision_targets(metadata))
+            and _amendment_targets_provision(metadata, target_citation_path)
             else None
         )
         if isinstance(value, date):

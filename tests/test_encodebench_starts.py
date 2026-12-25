@@ -398,7 +398,11 @@ def _with_act(
             **section,
             "citation_path": f"{act}/section-2",
             "body": "This act takes effect on October 1, 2008.",
-            "metadata": {"document_type": "amendment act"},
+            "metadata": {
+                "document_type": "amendment act",
+                "amendment_target": unit + "-other",
+                "commencement_date": "2009-10-01",
+            },
         },
     ]
     items = [

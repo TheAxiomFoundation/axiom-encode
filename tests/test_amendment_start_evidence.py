@@ -122,7 +122,7 @@ def refused(
             unit_citation_paths=(UNIT,),
             amendment_context=True,
             amendment_starts=amendment_starts(
-                bound() if documents is None else documents, {}, page_text
+                UNIT, bound() if documents is None else documents, {}, page_text
             ),
         ),
         raw_content=yaml.safe_dump(payload, sort_keys=False),
@@ -234,9 +234,26 @@ def test_a_commencement_section_does_not_offer_its_own_date():
     )
     assert refused(("2026-04-06", None, None), documents=documents) == []
     assert refused(("2025-07-17", None, None), documents=documents) == ["2025-07-17"]
-    assert amendment_starts(documents, {}, None).commencement_dates == (
+    assert amendment_starts(UNIT, documents, {}, None).commencement_dates == (
         date(2026, 4, 6),
     )
+
+
+def test_required_companion_metadata_must_target_the_requested_unit():
+    documents = bound(commencement_date=date(2026, 4, 6)) + bound(
+        path=f"{ACT}/section-9", targets=(UNIT + "-other",), commencement_date="2026-01-01"
+    )
+    assert refused(("2026-01-01", None, None), documents=documents) == ["2026-01-01"]
+    assert refused(("2026-04-06", None, None), documents=documents) == []
+
+
+@pytest.mark.parametrize("day", [2, 17, 31])
+def test_month_only_evidence_supports_only_the_first(day):
+    quote = "Effective 03/2026"
+    documents = bound(body=quote)
+    start = f"2026-03-{day:02}"
+    assert refused((start, NOTICE, quote), documents=documents) == [start]
+    assert refused(("2026-03-01", NOTICE, quote), documents=documents) == []
 
 
 def test_a_capture_day_that_no_snapshot_supports_has_no_basis():
@@ -528,7 +545,7 @@ def test_the_scaffold_never_passes():
 
 
 def test_only_manual_pages_and_never_the_parent_of_the_unit():
-    starts = amendment_starts(bound(), {}, lambda path: "Effective 07/01/2025")
+    starts = amendment_starts(UNIT, bound(), {}, lambda path: "Effective 07/01/2025")
     assert starts.text_of(OLD_PAGE, (UNIT,)) is not None
     parent = UNIT.rpartition("/")[0]
     assert starts.text_of(parent, (UNIT, parent)) is None
@@ -630,7 +647,7 @@ def test_the_issue_names_what_the_documents_can_support():
             basis_rule=True,
             amendment_context=True,
             amendment_starts=amendment_starts(
-                bound(commencement_date="2026-03-01"), {}, None
+                UNIT, bound(commencement_date="2026-03-01"), {}, None
             ),
         ),
     )
