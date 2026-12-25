@@ -893,6 +893,14 @@ _US_PROSE_DESIGNATOR_TITLE_DASH = re.compile(
     r"(?=(?:" + _US_PROSE_REFERENCE_DESIGNATOR + r"(?![\w.-])"
     r"|[A-Z][a-z]+(?![\w$])))"
 )
+# The subject line of a yearly memorandum: a program's initials, a spaced dash,
+# then the fiscal year and the next word of the title (`SUBJECT: SNAP – Fiscal
+# Year 2027 Cost-of-Living Adjustments`). Without `SUBJECT:` the same words can
+# be a subtraction (`AGI - FY 2027 Standard Deduction`), so they stay one.
+_US_PROSE_FISCAL_YEAR_TITLE_DASH = re.compile(
+    r"(?<!\w)SUBJECT:[ \t]+[A-Z]{2,}(?P<dash>[ \t]+[-–][ \t]+)"
+    r"(?=(?:Fiscal[ \t]+Year|FY)[ \t]+(?:19|20)\d{2}[ \t]+[A-Z][a-z]+)"
+)
 _US_PROSE_FIELD_LABEL_RANGE = re.compile(
     r"\((?P<label>[A-Z]{1,3})(?P<low>\d{1,3})(?P<dash>[ \t]+[-\u2013][ \t]+)"
     r"(?P=label)(?P<high>\d{1,3})\)"
@@ -10015,6 +10023,7 @@ def _without_manual_typography_operators(source_text: str) -> str:
     if _US_ADMINISTRATIVE_PROSE_SCOPE.get() and not states_formula:
         for match in (
             *_US_PROSE_DESIGNATOR_TITLE_DASH.finditer(source_text),
+            *_US_PROSE_FISCAL_YEAR_TITLE_DASH.finditer(source_text),
             *(
                 label_range
                 for label_range in _US_PROSE_FIELD_LABEL_RANGE.finditer(source_text)
