@@ -10948,6 +10948,14 @@ def _analyze_rulespec_payload(
     test_cases = _typed_numeric_expected_cases(test_cases, named_rules)
     test_cases = _typed_date_cases(test_cases, payload)
     deferred_clauses: list[SourceStructureBranch] = []
+    marked = _marked_structure(
+        payload,
+        source_text=source_text,
+        corpus_citation_path=corpus_citation_path,
+        publisher_spans=publisher_spans,
+        authenticated_same_act_aliases=authenticated_same_act_aliases,
+        resolved_dependency_outputs=resolved_dependency_outputs,
+    )
     imprecise_deferral_paths: list[tuple[int, tuple[str, ...]]] = []
     deferred_paths, imprecise_deferrals = _deferred_coverage(
         payload,
@@ -10959,19 +10967,12 @@ def _analyze_rulespec_payload(
         reviewed_duty_rows=reviewed_duty_rows,
         deferred_clauses=deferred_clauses,
         imprecise_paths=imprecise_deferral_paths,
+        precise_marked_entries=marked.precise_entries,
     )
     if not (deferred_paths or imprecise_deferrals or deferred_clauses):
         imprecise_deferrals = _no_rule_foreign_deferral_issues(
             payload, corpus_citation_path=corpus_citation_path
         )
-    marked = _marked_structure(
-        payload,
-        source_text=source_text,
-        corpus_citation_path=corpus_citation_path,
-        publisher_spans=publisher_spans,
-        authenticated_same_act_aliases=authenticated_same_act_aliases,
-        resolved_dependency_outputs=resolved_dependency_outputs,
-    )
     # Like a source-bound proof excerpt, a precise clause accounts for its
     # structural owner. It does not defer that owner's other obligations.
     all_covered_paths.update(clause.path for clause in deferred_clauses)
@@ -12517,6 +12518,7 @@ class _StructureReading:
         default_factory=dict
     )
     marks: PublisherSpans | None = None
+    precise_entries: set[int] = dataclass_field(default_factory=set)
     # Why a New Zealand row with numbered label marks has no parts here.
     refusal: str = ""
 
@@ -12568,7 +12570,7 @@ def _marked_structure(
 ) -> _StructureReading:
     """The subsections that the publisher's labels prove, for the structure check.
 
-    Only that check reads them. ``publisher_spans`` belong to this very text.
+    The precision check shares the verdict for each individual deferral.
     """
 
     if publisher_spans is None or publisher_spans.numbered_label_count() < 2:
@@ -12621,10 +12623,12 @@ def _marked_structure(
     # The readers of a deferral's reason know a label by its brackets. The heading
     # of the next subsection is no evidence for this one.
     law = _without_headings(source_text, publisher_spans)
+    precise_entries: set[int] = set()
     deferred_paths, _ = _deferred_coverage(
         payload,
         corpus_citation_path=corpus_citation_path,
         source_text=source_text,
+        collect_marked_entries=precise_entries,
         branches=tuple(
             replace(branch, text=_bracketed_part_text(branch, law))
             for branch in branches
@@ -12637,6 +12641,7 @@ def _marked_structure(
         unlabelled_law,
         encoded_paths,
         deferred_paths,
+        precise_entries=precise_entries,
         repealed=_repealed_parts(branches, unlabelled_law),
         marks=publisher_spans,
     )
@@ -14289,6 +14294,8 @@ def _deferred_coverage(
     reviewed_duty_rows: UnitDutyRows | None = None,
     deferred_clauses: list[SourceStructureBranch] | None = None,
     imprecise_paths: list[tuple[int, tuple[str, ...]]] | None = None,
+    collect_marked_entries: set[int] | None = None,
+    precise_marked_entries: set[int] | None = None,
 ) -> tuple[set[tuple[str, ...]], list[str]]:
     """Return precisely deferred paths and the deferral findings.
 
@@ -14655,7 +14662,17 @@ def _deferred_coverage(
                 )
             )
         elif precise:
+            if collect_marked_entries is not None and path:
+                if not source_scope_text or path not in _cited_marked_paths(
+                    reason, corpus_citation_path
+                ):
+                    continue
+                collect_marked_entries.add(index)
             covered.add(path)
+        elif precise_marked_entries and index in precise_marked_entries:
+            # The outline proves this reason only. Text-based formula and
+            # condition checks must still see the branch as uncovered.
+            continue
         else:
             branch_label = path[0] if path else "source unit"
             rendered_path = "/".join(path) or "<source-unit>"

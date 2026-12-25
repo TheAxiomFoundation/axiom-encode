@@ -372,6 +372,56 @@ def test_a_quote_without_the_label_between_its_words_is_not_verbatim():
     assert asked(analyze(body, [quotes], marks_of(body))) == ["1", "1/a", "1/b", "2"]
 
 
+DEPENDENT = FILING.replace("The pilot", "Subject to section 9 of this Act, the pilot")
+DEPENDENCY = f"{NZ}(2) cannot be encoded until section 9 of this Act is encoded."
+
+
+def test_marked_deferral_uses_its_own_reason_and_keeps_condition_checks():
+    marks = marks_of(DEPENDENT)
+    entry = deferral(DEPENDENCY)
+    result = analyze(DEPENDENT, [rule(FIRST)], marks, [entry])
+    assert not found(result, IMPRECISE)
+    assert not asked(result)
+    assert found(result, "complete-source-unit:tests/exception-pair-missing")
+    mixed = analyze(DEPENDENT, [rule(FIRST)], marks, [entry, deferral("Later.")])
+    (issue,) = found(mixed, IMPRECISE)
+    assert issue.subject.field == "module.deferred_outputs[1].reason"
+    for unread in (None, marks_of(DEPENDENT, skip=(0,))):
+        assert found(analyze(DEPENDENT, [rule(FIRST)], unread, [entry]), IMPRECISE)
+    absent = deferral(DEPENDENCY.replace("(2)", "(3)"), "3")
+    assert found(analyze(DEPENDENT, [rule(FIRST)], marks, [absent]), IMPRECISE)
+    bracketed = DEPENDENT.replace("1\n", "(1) ").replace("2\n", "(2) ")
+    assert not analyze(bracketed, [rule(FIRST)], None, [entry]).issues
+
+
+@pytest.mark.parametrize("citation", [f"{NZ}(2)/a", f"{NZ}(2)–(3)", f"other/{NZ}(2)"])
+def test_marked_deferral_needs_the_whole_designation(citation):
+    entry = deferral(DEPENDENCY.replace(f"{NZ}(2)", citation))
+    result = analyze(DEPENDENT, [rule(FIRST)], marks_of(DEPENDENT), [entry])
+    assert "neither encoded" in found(result, IMPRECISE)[0]
+
+
+def test_marked_precision_gives_no_text_coverage():
+    paths, issues = sc._deferred_coverage(
+        {"module": {"deferred_outputs": [deferral(DEPENDENCY)]}},
+        corpus_citation_path=NZ,
+        source_text=DEPENDENT,
+        branches=(),
+        precise_marked_entries={0},
+    )
+    assert not issues
+    assert not paths
+
+
+def test_next_heading_cannot_supply_a_deferred_dependency():
+    heading = "Subject to section 9 of this Act"
+    body = f"{FILING}{heading}\n3\nStop.\n"
+    at = body.index(heading)
+    marks = marks_of(body, extra=[[at, at + len(heading), "heading"]])
+    result = analyze(body, [rule(FIRST)], marks, [deferral(DEPENDENCY)])
+    assert "neither encoded" in found(result, IMPRECISE)[0]
+
+
 def test_deferrals():
     marks = marks_of(FILING)
     precise = analyze(FILING, [rule(FIRST)], marks, [deferral(PRECISE)])
