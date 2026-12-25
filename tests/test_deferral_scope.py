@@ -330,6 +330,15 @@ def test_later_use_leaves_intervening_rule_owed(ending):
     assert _owed(f"{SUPPLEMENT} {INCREASE} {ending}") == [INCREASE]
 
 
+@pytest.mark.parametrize("independent", [INCREASE, UNDER_151])
+def test_separate_blockers_leave_only_independent_rule_owed(independent):
+    assert _owed(
+        f"{SUPPLEMENT} {BONUS} {independent}",
+        "Cannot be computed until section 8888(c) and section 7777 are encoded.",
+        blocked_by=["us:statutes/26/8888#supplement", "us:statutes/26/7777#bonus"],
+    ) == [independent]
+
+
 # Abridged from the review, retaining the operative labels and references.
 @pytest.mark.parametrize(
     ("source", "section", "unit"),
@@ -401,3 +410,15 @@ def test_branch_label_applies_to_a_later_paragraph():
         f"Rules follow. (1) {SUPPLEMENT} (2) A payment under subsection (b) is exempt."
     )
     assert _owed(body) == ["(b) Veterans Rules follow."]
+
+
+@pytest.mark.parametrize("missing", ["source", "reason"])
+def test_every_blocker_still_needs_branch_evidence(missing):
+    _, covered, issues = _coverage(
+        SUPPLEMENT if missing == "source" else f"{SUPPLEMENT} {BONUS}",
+        "Cannot be computed until section 8888(c) is encoded."
+        if missing == "reason"
+        else "Cannot be computed until section 8888(c) and section 7777 are encoded.",
+        blocked_by=["us:statutes/26/8888#supplement", "us:statutes/26/7777#bonus"],
+    )
+    assert issues and not covered

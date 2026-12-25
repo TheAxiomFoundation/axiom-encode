@@ -13456,12 +13456,17 @@ def _deferred_coverage(
         def reason_is_precise_for(
             candidate_scope_text: str,
             candidate_path: tuple[str, ...],
+            *,
+            sentence: bool = False,
         ) -> bool:
             if "blocked_by" in record:
+                # Validate every blocker for the branch. Each sentence
+                # needs only one of those validated dependencies.
+                matches = any if sentence else all
                 return (
                     exact_blockers
                     and bool(_MISSING_DEPENDENCY_LANGUAGE.search(reason))
-                    and all(
+                    and matches(
                         (
                             _reason_identifies_blocker(
                                 reason,
@@ -13672,7 +13677,7 @@ def _deferred_coverage(
 
             def needs_dependency(text: str) -> bool:
                 if "blocked_by" in record:
-                    return reason_is_precise_for(text, path)
+                    return reason_is_precise_for(text, path, sentence=True)
                 return _reason_dependency_is_source_bound(
                     reason,
                     text,
