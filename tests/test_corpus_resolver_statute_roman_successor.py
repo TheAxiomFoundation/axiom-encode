@@ -194,17 +194,17 @@ ROMAN_LIST = (
 @pytest.mark.parametrize(
     "target, body",
     [
-        ("f", f"(e) E.\n\n(f) Frequency of reporting.— {ROMAN_LIST}\n\n(g) G."),
+        ("f", f"(e) E.\n\n(f) Frequency of reporting.— {ROMAN_LIST}\n\n(j) J."),
         (
             "f",
             "(e) E.\n\n(f) F (1) (A) First rule. (B) Second rule. "
             f"(C) Frequency of reporting.— {ROMAN_LIST}\n\n(g) G.",
         ),
-        ("h", f"(g) G.\n\n(h) Frequency of reporting.— {ROMAN_LIST}\n\n(i) I."),
+        ("h", f"(g) G.\n\n(h) Frequency of reporting.— {ROMAN_LIST}\n\n(j) J."),
         (
             "h/1/B",
             "(h) H.\n\n(1) One who—\n\n(A) meets a test,\n\n"
-            "(B) (i) meets a second test, and (ii) meets a third,\n\n"
+            "(B) (i) meets a second test, and (ii) of the schedule,\n\n"
             "(C) is paid.\n\n(i) I.",
         ),
     ],
@@ -213,6 +213,74 @@ ROMAN_LIST = (
 def test_statute_refuses_to_end_at_a_possible_roman_list(tmp_path, target, body):
     with pytest.raises(CorpusSourceSliceError, match="may start a Roman list"):
         _statute(tmp_path, body)(target)
+
+
+@pytest.mark.parametrize("letter", ["f", "h"])
+def test_statute_keeps_paired_headings(tmp_path, letter):
+    expected = f"({letter}) Frequency of reporting.— {ROMAN_LIST}"
+    following = chr(ord(letter) + 1)
+    body = f"({chr(ord(letter) - 1)}) Previous.\n\n{expected}\n\n({following}) Next."
+    assert _statute(tmp_path, body)(letter) == expected
+
+
+def test_statute_refuses_second_possible_list_at_boundary(tmp_path):
+    body = f"(g) G.\n\n(h) Filing dates.— {ROMAN_LIST}\n\n(i) First.\n(ii) Second."
+    with pytest.raises(CorpusSourceSliceError):
+        _statute(tmp_path, body)("h")
+
+
+@pytest.mark.parametrize("join", [", and", "; or"])
+def test_statute_keeps_parallel_adjacent_items(tmp_path, join):
+    expected = f"(B) (i) meets a second test{join} (ii) meets a third,"
+    body = (
+        "(h) H.\n\n(1) One who—\n\n(A) meets a test,\n\n"
+        f"{expected}\n\n(C) is paid.\n\n(i) I."
+    )
+    assert _statute(tmp_path, body)("h/1/B") == expected
+
+
+@pytest.mark.parametrize(
+    "items",
+    [
+        ROMAN_LIST.split(" (ii) Exception")[0],
+        ROMAN_LIST.replace(" (ii) Exception", " See clause\n(ii) Exception"),
+        ROMAN_LIST.replace("one acts", "one acts (g) in secret"),
+        ROMAN_LIST.replace("one acts", "one acts (I) first"),
+        ROMAN_LIST.replace("one acts", "one acts (1) first"),
+        ROMAN_LIST.replace("one acts", "one acts (ii) twice"),
+        ROMAN_LIST.replace("Another acts", "See paragraph\n(g) for details"),
+        ROMAN_LIST.replace("Another acts", "Another acts (g) too"),
+        ROMAN_LIST.replace("Another acts", "Another acts (unclosed"),
+        ROMAN_LIST.replace("Exception .—", "of this section"),
+        ROMAN_LIST.replace("Another acts", "Another acts (iii) later"),
+    ],
+)
+def test_statute_refuses_uncertain_heading_list(tmp_path, items):
+    body = f"(e) E.\n\n(f) Frequency of reporting.— {items}\n\n(g) G."
+    with pytest.raises(CorpusSourceSliceError):
+        _statute(tmp_path, body)("f")
+
+
+@pytest.mark.parametrize(
+    "items",
+    [
+        "(i) files, and (ii) of this title,",
+        "(i) files under clause (ii) only,",
+        "(i) see paragraph one, and (ii) see paragraph two,",
+    ],
+)
+def test_statute_refuses_adjacent_reference(tmp_path, items):
+    body = f"(h) H.\n\n(1) One who—\n\n(B) {items}\n\n(C) is paid."
+    with pytest.raises(CorpusSourceSliceError):
+        _statute(tmp_path, body)("h/1/B")
+
+
+@pytest.mark.parametrize("letter", "bcdef")
+def test_statute_refuses_dash_without_parent_heading(tmp_path, letter):
+    following = chr(ord(letter) + 1)
+    body = f"({letter}) One who—\n{ROMAN_LIST}\n\n({following}) Next."
+    with pytest.raises(CorpusSourceSliceError):
+        _statute(tmp_path, body)(letter)
 
 
 def test_statute_still_ends_h_at_line_start_i(tmp_path):

@@ -3020,6 +3020,20 @@ def _slice_us_legal_hierarchy(
             # An (i) that skips letters, sits mid-line or directly follows
             # another marker is more likely the first item of a Roman list
             # than the letter after (h). Ending here would drop that list.
+            if (
+                token == "i"
+                and target_start is not None
+                and target_level in {0, 2}
+                and len(stack) == target_level + 1
+                and not provisional_levels
+                and ambiguous_deep_advancing_level is None
+                and not recovered_letter
+            ):
+                end = _bounded_statute_roman_end(
+                    first_scope, target_start, fragments[-1], delimiter_enclosed_starts
+                )
+                if end is not None:
+                    return first_scope[target_start:end]
             raise CorpusSourceSliceError(
                 "Statute paragraph would end at a marker that may start a Roman list"
             )
@@ -3105,6 +3119,53 @@ def _bracket_aware_marker_start(text: str, marker_start: int) -> int:
     if marker_start > 0 and text[marker_start - 1] == "[":
         return marker_start - 1
     return marker_start
+
+
+def _bounded_statute_roman_end(
+    text: str, start: int, parent: str, enclosed: AbstractSet[int]
+) -> int | None:
+    """Recognize a complete two-item span between consecutive lettered paragraphs.
+
+    Match all intervening text. Searching ahead for (ii) could jump over a
+    sibling, a wrapped reference or a competing child. Do not infer child paths.
+    """
+    if len(parent) != 1 or parent == "Z" or (start and text[start - 1] != "\n"):
+        return None
+    following = chr(ord(parent) + 1)
+    # Paired headings distinguish the second item from the first item's
+    # inline citation. An unheaded pair needs parallel openings after a
+    # bare parent and an explicit coordinating delimiter.
+    heading = r"[A-Z][A-Za-z -]*\.—"
+    prose = r"[A-Za-z][A-Za-z ,'-]*"
+    if parent.islower():
+        items = (
+            rf"{heading} \(i\) {heading} {prose} clause \(ii\), {prose}\. "
+            rf"\(ii\) {heading} {prose}\."
+        )
+    else:
+        items = (
+            rf"\(i\) (?P<opening>[a-z]+) {prose}[,;] (?:and|or) "
+            rf"\(ii\) (?P=opening) {prose}[,;.]"
+        )
+    span = re.compile(
+        rf"\({parent}\) {items}\n\n(?P<next>\({following}\)) [A-Za-z]"
+    ).match(text, start)
+    if span is None or span.start("next") in enclosed:
+        return None
+    if parent.isupper() and re.search(
+        rf"\b{_NONSTRUCTURAL_PARENTHETICAL_REFERENCE_LABEL}\b",
+        text[start : span.start("next")],
+        re.IGNORECASE,
+    ):
+        return None
+    # A closing (i) may itself introduce another list. Require a complete
+    # paragraph before the end of the section or the next letter.
+    if following in {"i", "I"}:
+        successor = "j" if following == "i" else "J"
+        tail = re.compile(rf"[^()\n]*\.(?:\s*\Z|\n\n\({successor}\) )")
+        if not tail.match(text, span.end()):
+            return None
+    return span.start("next")
 
 
 def _marker_begins_roman_sequence(
