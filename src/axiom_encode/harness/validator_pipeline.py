@@ -11884,15 +11884,23 @@ def _is_month_operand_name(name: str, *, whole: bool = True) -> bool:
     )
 
 
-def _is_month_comparison_operand(text: str, start: int, end: int) -> bool:
+def _is_month_comparison_operand(
+    text: str, start: int, end: int, *, inline: bool = False
+) -> bool:
     """Whether the literal at ``text[start:end]`` is compared with a month."""
+
     # The literal must be the whole operand: ``birth_month >= 12 * 1`` compares
     # the month with a product, not with 12.
+    # Inline exemptions require a bare name even for legacy month operands
+    # whose grounding historically allowed arithmetic on the name side.
+    def accepts(name: str, *, whole: bool) -> bool:
+        return (whole or not inline) and _is_month_operand_name(name, whole=whole)
+
     arithmetic = tuple("+-*/%")
     before = _MONTH_OPERAND_BEFORE_PATTERN.search(text, 0, start)
     if (
         before is not None
-        and _is_month_operand_name(
+        and accepts(
             before.group("name"),
             whole=not text[: before.start()].rstrip(" \t").endswith(arithmetic),
         )
@@ -11902,7 +11910,7 @@ def _is_month_comparison_operand(text: str, start: int, end: int) -> bool:
     after = _MONTH_OPERAND_AFTER_PATTERN.match(text[end:])
     return (
         after is not None
-        and _is_month_operand_name(
+        and accepts(
             after.group("name"),
             whole=not text[end + after.end() :].lstrip(" \t").startswith(arithmetic),
         )
@@ -44998,6 +45006,17 @@ class ValidatorPipeline:
                 content,
             )
         )
+        # A dated month can stay inline only if every use of its value is
+        # a month comparison. Lifting it to a parameter loses that context.
+        dated_months = {
+            value
+            for _, value in _iter_hebrew_gregorian_month_matches(self.source_text or "")
+        }
+        inline_months = (
+            _month_comparison_literal_values(content) & dated_months
+            if dated_months
+            else frozenset()
+        )
         for (
             line_number,
             name,
@@ -45006,6 +45025,7 @@ class ValidatorPipeline:
         ) in self._collect_embedded_scalar_literals(
             content,
             imported_parameter_scalar_values=imported_parameter_scalar_values,
+            inline_months=inline_months,
         ):
             issues.append(
                 "Embedded scalar literal: "
@@ -45112,6 +45132,7 @@ class ValidatorPipeline:
         content: str,
         *,
         imported_parameter_scalar_values: dict[str, set[str]] | None = None,
+        inline_months: frozenset[float] = frozenset(),
     ) -> list[tuple[int, str, str, str]]:
         """Return embedded substantive scalar literals found in RuleSpec formulas."""
         issues: list[tuple[int, str, str, str]] = []
@@ -45186,6 +45207,7 @@ class ValidatorPipeline:
                         for literal in self._extract_embedded_scalar_literals(
                             expression,
                             structural_selector_keys=structural_selector_keys,
+                            inline_months=inline_months,
                         )
                     )
                     previous_stripped = stripped
@@ -45200,6 +45222,7 @@ class ValidatorPipeline:
         expression: str,
         *,
         structural_selector_keys: set[str] | None = None,
+        inline_months: frozenset[float] = frozenset(),
     ) -> list[str]:
         literals: list[str] = []
         scrubbed_expression = _QUOTED_STRING_PATTERN.sub(" ", expression)
@@ -45216,6 +45239,14 @@ class ValidatorPipeline:
                 continue
             literal = match.group(0)
             if literal in _EMBEDDED_SCALAR_ALLOWED_VALUES:
+                continue
+            if (
+                inline_months
+                and float(literal) in inline_months
+                and _is_month_comparison_operand(
+                    scrubbed_expression, start, end, inline=True
+                )
+            ):
                 continue
             if literal == "0.5" and half_up_rounding_expression:
                 continue

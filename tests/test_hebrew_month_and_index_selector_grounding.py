@@ -421,13 +421,16 @@ rules:
 {extra_rule}"""
 
 
-def _embedded_literals(tmp_path: Path, content: str) -> set[str]:
+def _embedded_literals(
+    tmp_path: Path, content: str, source_text: str | None = None
+) -> set[str]:
     rules_file = tmp_path.resolve() / "sign-4.yaml"
     rules_file.write_text(content)
     pipeline = ValidatorPipeline(
         policy_repo_path=tmp_path.resolve(),
         axiom_rules_path=tmp_path.resolve(),
         enable_oracles=False,
+        source_text=source_text,
         local_corpus_release=None,
     )
     literals = set()
@@ -435,6 +438,27 @@ def _embedded_literals(tmp_path: Path, content: str) -> set[str]:
         assert issue.startswith("Embedded scalar literal: ")
         literals.add(issue.split(" embeds ", 1)[1].split(" ", 1)[0])
     return literals
+
+
+@pytest.mark.parametrize(
+    ("formula", "reported"),
+    (
+        ("if birth_month <= 6: 1 else: 0", set()),
+        ("if 12 >= insured_birth_month: 1 else: 0", set()),
+        ("if birth_month <= 11: 1 else: 0", {"11"}),
+        ("if birth_month <= 6: 6 else: 0", {"6"}),
+        ("if months_insured <= 6: 1 else: 0", {"6"}),
+        ("if birth_month <= 6 * 2: 1 else: 0", {"6"}),
+        ("if 2 * birth_month <= 6: 1 else: 0", {"6"}),
+        ("if 6 >= birth_month + 1: 1 else: 0", {"6"}),
+    ),
+)
+def test_embedded_part_d_month_boundaries(tmp_path, formula, reported):
+    content = _month_module(formula)
+    assert _embedded_literals(tmp_path, content, PART_D_TEXT) == reported
+    if not reported:
+        assert not _reported(formula, PART_D_TEXT)
+        assert _embedded_literals(tmp_path, content)
 
 
 SIXTEEN_ROWS = list(range(16))
