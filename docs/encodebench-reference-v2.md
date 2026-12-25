@@ -782,25 +782,23 @@ installed runtime with its own v1 run, 0.2.2461, had `correct` 21 of 40 and has
 
 ## Check cases: a validator check without a model
 
-A check case is a stored module with its tests and source, and the answer that
-one check must give. An invented example:
+A check case is a stored module with its source (and its tests), and the answer
+that one check must give. The index is
+`benchmarks/encodebench_check_cases.yaml`. An invented example:
 
 ```yaml
-schema: axiom-encode/encodebench-check-case/v1
-id: exception-direction-example
-citation: us-xx/statute/1-100
-check: <check id>
-expect: refuse                 # or accept
-status: known_open             # or active
-tracking: {issue: 1, fix: null}  # fix: the PR, as soon as one exists
-inputs:
-  corpus_release: ...
-  source_sha256: ...
-  module_sha256: ...
-  tests_sha256: ...
-  policy_commit: null          # needed when the check follows imports
-  engine_commit: null          # needed when the check runs the engine
-labels: {from: readers, readers: 2, read_on: "2026-12-24"}  # or from: code_case
+schema: axiom-encode/encodebench-check-cases/v1
+corpus: {release: <name>, release_content_sha256: <sha256>}  # for a start check
+cases:
+- id: start-example
+  citation: us-xx/statute/1-100
+  check: complete-source-unit:effective-date/start-without-basis
+  expect: refuse                 # or accept
+  status: known_open             # or active
+  start: "2024-07-01"            # a start check only: the start that is judged
+  tracking: {issue: 1, fix: 2}   # fix: the PR, as soon as one exists
+  inputs: {module_sha256: ..., source_sha256: ..., policy_commit: ...}
+  labels: {from: readers, readers: 2, read_on: "2026-12-24"}  # or from: code_case
 ```
 
 | Status | Answer of the check | Result |
@@ -810,24 +808,114 @@ labels: {from: readers, readers: 2, read_on: "2026-12-24"}  # or from: code_case
 | `known_open` | wrong | open: counted, not a failure |
 | `known_open` | right | fail with "fixed: set the case to active" |
 
-`known_open` needs an issue at once and the fix PR when it exists. The report
-lists the cases that have no fix PR.
+`known_open` needs an issue at once and the fix PR when it exists. The summary
+lists the open cases that have no fix PR.
 
-First cases: 7 known-good and 2 known-bad modules of the check on count inputs,
-and two exceptions that a check accepts turned round today (`known_open`,
-issue #2838 for one of them). A case whose kit has not run enters Git only
-after that kit's result is posted.
+```bash
+python -m axiom_encode.harness.encodebench_cli check-cases \
+  --index benchmarks/encodebench_check_cases.yaml --bundle <folder> \
+  --corpus <clone> --trust-roots <key file>      # both for a start check only
+```
 
-Git holds the index with digests only. Modules and source texts stay in the
-local archive, so `check-cases --bundle <folder>` runs there and refuses a file
-with another digest. A small invented form of each fault belongs in the normal
-unit tests, where CI runs it.
+Git holds the index with digests only. The modules and source texts stay in the
+local archive, one folder per case (`module.yaml`, `source.txt`, and `tests.yaml`
+where the check reads tests). The command refuses a file with another digest, and
+exits 1 when a case fails. CI has no bundle: it checks the form of the index, and
+small invented forms of each fault stand in the unit tests.
 
-More cases wait for the start-basis check: 23 landed modules whose start is wrong
-for both of two blind readers, and 20 with a right start as their twins. They are
-check cases only, because their modules are on main. 67 manual starts on which
-both readers say "the page does not show when the rule began" are not cases: 66 of
-them stand on an edition day, and that does not show that the start is wrong.
+Two families of checks have a runner:
+
+- **The paired-case check** (`complete-source-unit:tests/exception-pair-missing`)
+  reads module, tests and source. The validator also has engine results, which can
+  take a finding of this check away, and it follows imports. The runner has neither,
+  so it refuses a module with imports, and a pair case enters the index only when
+  the full validator gave the same answer on its module. A module on which the
+  analysis cannot run is an error, not an "accept".
+- **The two start-basis checks** read the row of the unit from the corpus
+  release. Such a case names one start, and only a finding on that start counts.
+  The case is judged as a new candidate without amendment context.
+
+**First cases: 39 starts of landed statute and regulation modules**, each read by
+two blind readers who agree. Of the 19 right starts, main accepts 18 and refuses 1,
+because the text prints only its tax year (`known_open`, issue #3082). Of the 20
+wrong starts it refuses 1 and accepts 19 (`known_open`, issue #2941). The sample was
+drawn mostly from starts that a proposed rule (#3023) refuses, so these counts are
+no rate of wrong starts. That rule is parked: it refuses 13 of the 19, and also 12
+of the 18 right starts.
+
+Left out: 3 Idaho starts on which later readers disagree. The 67 manual starts on
+which both readers say "the page does not show when the rule began" are not cases:
+66 of them stand on an edition day, and that does not show that the start is wrong.
+
+Later cases: the count-input check (7 known-good and 2 known-bad modules), and
+the paired-case kit's modules. A case whose kit has not run enters Git only after
+that kit's result is posted.
+
+## Engine cases: one computed answer of a landed module
+
+An engine case names one output of a landed module, and holds one set of inputs and
+the answer that the text gives. The command computes the output on the engine. It
+shows the fault of today's module by a number, and later that a new encode has cured
+it: the same case runs on the module of any commit.
+
+```bash
+python -m axiom_encode.harness.encodebench_cli engine-cases \
+  --index benchmarks/encodebench_engine_cases.yaml --bundle <folder> \
+  --policy-repo <rulespec-us clone> --engine <binary> [--engine <second binary>] \
+  [--policy-commit <commit>]        # the default is the commit of each case
+```
+
+The index is `benchmarks/encodebench_engine_cases.yaml`. Git holds digests only. The
+period, the inputs, the answers and the quoted words stay in the local bundle, one
+file `<case id>.json` for each case, so that no answer enters a prompt.
+
+| Status | Module | Result |
+|---|---|---|
+| `active` | right | pass |
+| `active` | wrong | fail |
+| `known_open` | wrong | open: counted, not a failure |
+| `known_open` | right | fail with "fixed: set the case to active" |
+| any | the inputs or the kind of output do not fit, or the module is gone | fail with "rewrite" |
+| any | the module of the index gives another value than the case says | fail with "changed" |
+| any | two engines give different values | fail |
+
+"Rewrite" is not a wrong answer: a new encode can use other input names or other
+files. Then a person writes the case again for the new module. No value at all counts
+as a wrong answer only for the module of the index, and only with the message of the
+engine that the case names (a table without the row).
+
+To set a cured case to active, change four things together: the status, the commit and
+the digest of the module in the index, and the `module_answer` in the bundle, which
+also changes the digest of the case.
+
+A case enters only when the module has an input for every fact that decides the answer.
+A module that leaves out a condition often has no input for it. Then its answer is
+right for what is entered, and no run can show the fault.
+
+**First cases: 15 faults of landed manual modules** that a program output reads, all
+`known_open`. They come from the whole-page read of 2026-12-24, so they are a selected
+set and no rate. In 14 cases two blind readers named the fault; one case was found and
+confirmed by two reviewers of the rows. Two engines give equal values in all 15: 13
+wrong answers, and 2 tables without the row.
+
+The answer of the text also comes from a blind author who saw no module and no reader:
+
+- 9 cases: the author gave it from the packet alone.
+- 5 cases: a second author gave it from the whole pages. The intake owner wrote these
+  questions after the first run, so they are weaker proof. The second author was sure
+  of 1 and called 3 likely; in 1 the text leaves two answers open, and both count as
+  right.
+- 2 of the 3 likely ones (Georgia) were in doubt only for the date of a table, and
+  their cases now use that date. The case of 1605 block-4 also uses another household
+  size than the question to the second author. For this case the first author had
+  agreed with the module on both of its cases: that packet did not show the rounding
+  rule, which stands in another block of the section. A reviewer with the whole section
+  found the answer of the case right.
+- The case found by the reviewers has no blind author.
+
+Left out: 7 modules without an input for the deciding fact, two Arizona modules where
+the text does not settle the answer, and one federal module that builds only inside a
+composed program.
 
 ## Reviewer cases and their record
 
@@ -920,7 +1008,8 @@ for reviewer yes**, is noise.
 3. The content read: packet builder, isolated reader folder, verdict file, fold
    into the row and the headline table. The first weekly read can run before
    the new panels are frozen. **Built**, without control cases.
-4. Check cases: index, bundle command and the first cases.
+4. Check cases: index, bundle command and the first cases. **Built**, with the start
+   cases first.
 5. Reviewer replay record and its reader in `kit-records`.
 6. Input mapping and the engine scorer for stored test cases. The engine check of the
    faults of a content read is **built**; the scorer for the check cases of step 4 is not.

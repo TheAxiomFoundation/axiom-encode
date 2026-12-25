@@ -8,6 +8,8 @@ Only ``content-read read`` calls a model.
     python -m axiom_encode.harness.encodebench_cli kit-records ...
     python -m axiom_encode.harness.encodebench_cli reference ...
     python -m axiom_encode.harness.encodebench_cli content-read ...
+    python -m axiom_encode.harness.encodebench_cli check-cases ...
+    python -m axiom_encode.harness.encodebench_cli engine-cases ...
 
 ``facts`` builds the fact table (JSON lines) from queue ``results.jsonl``
 files, ``eval-suite`` outputs and/or local A/B attempt record files. ``report`` cuts it into sliced tables
@@ -17,7 +19,9 @@ attempt records. ``kit-records`` writes those records from a finished A/B kit
 folder. ``reference`` folds one run of the reference set (or the stored queue
 attempts of a runtime that match its pins, or one run of a kit arm) into one
 ledger row with a paired comparison to an earlier row. ``content-read`` samples
-reviewed passes for blind readers and folds their votes. These commands live outside ``axiom-encode``'s ``cli.py`` on purpose;
+reviewed passes for blind readers and folds their votes. ``check-cases`` runs a
+validator check on stored modules with a known answer. ``engine-cases`` computes
+one output of landed modules on the engine, against the answer of the text. These commands live outside ``axiom-encode``'s ``cli.py`` on purpose;
 they read local files and write only the paths given.
 """
 
@@ -28,11 +32,15 @@ import json
 import re
 import subprocess
 import sys
+import tempfile
 from datetime import date
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
 
 from axiom_encode import __version__
+from axiom_encode.harness import encodebench_engine_cases as engine_cases
+from axiom_encode.harness.encodebench_check_cases import BAD, load_index, run_case
+from axiom_encode.harness.encodebench_check_cases import summary as check_summary
 from axiom_encode.harness.encodebench_content_cli import (
     add_content_read,
     add_engine_check,
@@ -41,6 +49,7 @@ from axiom_encode.harness.encodebench_encoder_track import (
     fold_encoder_track,
     render_encoder_track_markdown,
 )
+from axiom_encode.harness.encodebench_engine_check import PolicyTree, engine_runner
 from axiom_encode.harness.encodebench_facts import (
     eval_suite_facts,
     join_oracle_classes,
@@ -636,6 +645,43 @@ def cmd_reference(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_check_cases(args: argparse.Namespace) -> int:
+    index = load_index(args.index)
+    cases = [c for c in index.cases if args.only is None or args.only in c.case_id]
+    if not cases:
+        raise ValueError("no case has that text in its id")
+    release: BoundRelease = NO_RELEASE
+    if args.corpus and args.trust_roots and index.corpus:
+        release = bind_release(args.corpus, index.corpus, args.trust_roots)
+    lines = [run_case(case, args.bundle, release) for case in cases]
+    for line in lines:
+        print(json.dumps(line, sort_keys=True))
+    print(json.dumps(check_summary(index, lines), sort_keys=True))
+    return 1 if any(line["result"] in BAD for line in lines) else 0
+
+
+def cmd_engine_cases(args: argparse.Namespace) -> int:
+    index = engine_cases.load_index(args.index)
+    cases = [c for c in index.cases if args.only is None or args.only in c.case_id]
+    if not cases:
+        raise ValueError("no case has that text in its id")
+    commit = args.policy_commit
+    if commit is not None:  # an empty name is an error, not the default
+        commit = engine_cases.full_commit(args.policy_repo, commit)
+    engines = [engine_runner(path) for path in args.engine]
+    lines = []
+    with tempfile.TemporaryDirectory() as work:
+        tree = PolicyTree(Path(work), args.policy_repo, commit or "")
+        for case in cases:
+            line = engine_cases.run_case(
+                case, args.bundle, args.policy_repo, tree, engines, commit
+            )
+            lines.append(line)
+            print(json.dumps(line, sort_keys=True), flush=True)
+    print(json.dumps(engine_cases.summary(index, lines), sort_keys=True))
+    return 1 if any(line["result"] in engine_cases.BAD for line in lines) else 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m axiom_encode.harness.encodebench_cli",
@@ -830,6 +876,31 @@ def build_parser() -> argparse.ArgumentParser:
         help="append a run or kit row with unmeasured units or starts to the ledger",
     )
     ref.set_defaults(func=cmd_reference)
+
+    check = sub.add_parser(
+        "check-cases", help="stored modules against the answer a check must give"
+    )
+    check.add_argument("--index", type=Path, required=True)
+    check.add_argument("--bundle", type=Path, required=True, help="the stored files")
+    check.add_argument("--only", metavar="TEXT", help="cases whose id holds this text")
+    check.add_argument("--corpus", type=Path, help="corpus clone, for a start check")
+    check.add_argument("--trust-roots", type=Path, help="key file of the release")
+    check.set_defaults(func=cmd_check_cases)
+
+    engine = sub.add_parser(
+        "engine-cases", help="landed modules on the engine, against the text's answer"
+    )
+    engine.add_argument("--index", type=Path, required=True)
+    engine.add_argument("--bundle", type=Path, required=True, help="the case files")
+    engine.add_argument("--policy-repo", type=Path, required=True)
+    engine.add_argument(
+        "--policy-commit", help="the commit to judge; the default is that of each case"
+    )
+    engine.add_argument(
+        "--engine", type=Path, required=True, action="append", help="may stand twice"
+    )
+    engine.add_argument("--only", metavar="TEXT", help="cases whose id holds this text")
+    engine.set_defaults(func=cmd_engine_cases)
 
     add_content_read(sub)
     add_engine_check(sub)
