@@ -127,6 +127,14 @@ def test_an_unmarked_label_of_the_gap_refuses_the_row(line):
         assert reason.endswith(f"skips `{held}`, which a line of the row holds")
 
 
+def test_an_unmarked_numeral_leaves_open_what_i_is_after_h():
+    lines = f"*1 *{TO_H.replace(' ', ' *')} *i {{}} *2".replace(" ", "\n")
+    assert len(outline(lines.format("Fly.")).parts) == 11
+    for line in ("ii", "(ii)", "ii now", "ia"):
+        reason = outline(lines.format(line)).refusal
+        assert reason.endswith("can be read at two levels")
+
+
 def test_every_level_minds_its_own_labels():
     for line in ("5", "3A", "2 kites", "2.5", "b", "and"):
         assert len(outline(f"*1\nPay.\n{line}\n*3\nStop.").parts) == 2

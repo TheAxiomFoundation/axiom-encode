@@ -272,10 +272,13 @@ def _level_of(
     ]
     following = tokens[index + 1] if index + 1 < len(tokens) else ""
     if len(levels) == 2 and token == "i":
-        # Below h this is the next letter or the first numeral.
+        # Below h this is the next letter or the first numeral. A line "ii" without
+        # a mark leaves that open.
         if following == "ii":
             levels = levels[1:]
-        elif following == "j" or _MARKED_NUMBER.fullmatch(following):
+        elif not _held_label(2, "i", "iii", unmarked, ()) and (
+            following == "j" or _MARKED_NUMBER.fullmatch(following)
+        ):
             levels = levels[:1]
     if token == "aa" and len(lists) == 1:
         # Inserted ahead of a, which has to follow in the same subsection.
