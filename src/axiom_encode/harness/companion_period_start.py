@@ -39,8 +39,9 @@ CHECK_PERIOD_BEFORE_START = declare_check(
         "that month, so the case cannot run."
     ),
     fix=(
-        "Set the case's `period` to the period that the issue names. Keep the "
-        "start date of the rule: it rests on the source, not on the test."
+        "If the issue names a period, set the case's `period` to it. Otherwise, "
+        "choose a period beginning on or after the stated date when every asserted "
+        "output is in force. Keep the rule's source-based start date."
     ),
     cause="encoder_output",
     gate="tests",
@@ -161,7 +162,7 @@ def period_before_start_issue(
     first = max(day for day, _output in late)
     outputs = " and ".join(output for _day, output in late)
     named: str | None = None
-    if start <= end:
+    if start <= end and len(versions) == len(derived) + len(parameters):
         # A date near the end of the calendar has no later period to name.
         with contextlib.suppress(ValueError, OverflowError):
             # A new common window can only open when a version starts.

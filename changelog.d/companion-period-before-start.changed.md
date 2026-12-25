@@ -1,1 +1,1 @@
-A companion test period that begins before the start of its rule gets a clear finding before the engine runs, with the first full period to use (#2940).
+A companion case that begins before an asserted rule starts now reports the earliest required start date and, when it can be determined, the first matching period for all asserted outputs (#2940).

@@ -473,3 +473,14 @@ def test_replay_requires_the_whole_finding(tmp_path):
 
 def test_version_end_is_inclusive():
     assert finding("2026-04", ("2026-04-02", "2026-05-01")).expected == "2026-05"
+
+
+def test_unreadable_output_withholds_period():
+    issue = finding("2026-04", ("2026-04-02", None), parameters=[("unknown", None)])
+    assert "derived `eligible`" in issue
+    assert issue.expected is None
+
+
+def test_repair_covers_both_cases():
+    assert "If the issue names a period" in CHECK_PERIOD_BEFORE_START.fix
+    assert "Otherwise" in CHECK_PERIOD_BEFORE_START.fix

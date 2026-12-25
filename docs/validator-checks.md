@@ -1538,9 +1538,9 @@ The engine runs the version in force on the first day of a case's period. A
 rule that starts on 2026-04-02 has no version on 2026-04-01, so a case with
 `period: 2026-04` cannot run. The check `tests:period/before-start`
 ([`companion_period_start.py`](../src/axiom_encode/harness/companion_period_start.py),
-issue #2940) finds this before the engine run of the case and names the period
-to use: the first full period of the same kind and length on which every
-asserted output is in force, here `2026-05`. The case still fails, and nothing
+issue #2940) finds this before the engine runs the case. When possible, it
+names the first full period of the same kind and length whose first day falls
+within a version of every asserted output, here `2026-05`. The case still fails, and nothing
 rewrites it.
 
 - It reports only a case in which an asserted output has no version yet. Such a
@@ -1549,9 +1549,13 @@ rewrites it.
   output is late, and its parameters always. A gap between two versions, a day after
   the last version, and a rule that the asserted output only reads stay with
   the engine and its own message.
-- A custom period that is not a day, a week, whole months or a year has no next
-  period. The message then gives only the start that the period must not
-  begin before. The name of a custom period is copied as it is.
+- A missing output keeps its own finding unless its late start explains the
+  omission. Replay counts both parameter-only and derived period findings as
+  `tests:execution-failed`.
+- The search follows days, weeks, whole months and years. It preserves custom
+  names as YAML text. If the interval is irregular, a version is unreadable or
+  no common period fits, the finding gives only the earliest known date.
+  Check each output's versions before choosing a period.
 - The runner of `axiom-encode test` still shows the engine's message.
 
 ## The engine's record of a test case
