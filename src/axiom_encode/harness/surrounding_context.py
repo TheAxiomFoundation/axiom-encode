@@ -39,8 +39,8 @@ gets every other block of its page in page order. When their text is longer
 than ``PAGE_BLOCK_TEXT_LIMIT`` it gets none, and the context is *incomplete*:
 the pre-encode gate then stops the encode before any model call.
 
-**The next and the previous PDF page of a manual.** A unit that is one page
-(``<document>/page-<n>``) ends where the paper ends. The rest of a sentence or a
+**The next and the previous page of a paged document.** A unit that is one PDF
+page (``<document>/page-<n>``, mostly of a manual) ends where the paper ends. The rest of a sentence or a
 list, the lead-in of a section, or an exception in a sentence of its own can
 stand on the page before or after it. Which text limits the unit is a question of
 meaning, so no break is judged: the unit gets both pages, whole and as stored.
@@ -90,7 +90,8 @@ SECTION_NOT_READ = "section-layout-not-read"
 UNIT_HAS_NO_ROW = "unit-is-a-slice-of-this-row"
 PAGES_TOO_LONG = "neighbour-pages-too-long"
 
-#: The most text of other page blocks that a unit gets, in characters. It
+#: The most text of other page blocks, or of the two neighbour pages, that a
+#: unit gets, in characters. It
 #: counts the stored bodies; headings and labels come on top.
 PAGE_BLOCK_TEXT_LIMIT = 40_000
 _PAGE_PATH = re.compile(r"(?P<document>.+)/page-(?P<number>[1-9][0-9]*)")
@@ -768,19 +769,29 @@ _NEIGHBOUR_PAGE_USE = """\
 - A page ends where the paper ends, not where the text ends. For each rule of this
   unit, look on the neighbour pages for text about that same rule: the other part
   of a cut sentence or list, the lead-in of a section that goes on here, or a
-  sentence of its own that states a condition, an exception, a direction or an
-  end of that rule ("all of the following", "any of", "unless", "except"). The
-  rule must carry it. Use an input that names the real fact.
-- The text must be about the same rule. What a neighbour page says about another
-  benefit, group or step, or in another section, limits nothing here.
-- When this unit prints only a part of a list or a table, a rule that decides over
-  the whole list is wrong for the items on the other page. Give such a rule every
-  item that the pages shown here print, each with an input that names it. When the
-  list goes on past these pages, add one input for the rest of the list.
+  sentence of its own that states a condition, an exception, a direction or when
+  the rule stops ("all of the following", "any of", "unless", "except"). It counts
+  also under another heading or section number, and also when it names a group that
+  the rule must leave out. The rule must carry it. Use an input that names the
+  real fact, and quote each page that you use in a proof atom of its own.
+- What a neighbour page says about another benefit or another rule limits nothing
+  here.
+- When this unit prints only a part of a list, a rule over the whole list is wrong
+  for the items on the other pages. Write a rule over the whole list only when this
+  unit prints the words that lead into the list. Give it every item that the pages
+  shown here print, each with an input that names it, and one input for the other
+  items when the list goes on after these pages. In every other case name the rule
+  for the items that this unit prints, and give them the effect that the lead-in
+  states. When no page shown here prints the lead-in, do not guess the effect: use
+  a neutral name, and say in `module.summary` that the lead-in is not shown.
+- When this unit prints only a part of a table of amounts, state the rows of this
+  unit only, and use one input that names the amount of the other rows. Never
+  return 0 or the amount of a printed row for them.
 - All else on a neighbour page belongs to that page: each rule of its own, and
-  every amount. Never state such an amount in this unit's module, also when a cut
-  sentence leads to it: import that page's rule when the workspace has it, or else
-  use an input that names the amount."""
+  every amount or other number (an age, a count, a number of days, a date). Never
+  state such a number in this unit's module, also when a cut sentence leads to it:
+  import that page's rule when the workspace has it, or else use an input that
+  names the amount or the fact ("the person is younger than the age limit")."""
 _NEIGHBOUR_PAGE_SCOPE = """\
 - The unit to encode is still `./source.txt` alone. Encode no rule, amount or
   result that only a neighbour page states; the next lines say what counts."""
@@ -859,17 +870,21 @@ Surrounding context: NOT SHOWN. The source slice is one block of a manual page, 
     elif context.neighbour_pages:
         what = "the PDF pages directly before and after this source slice"
         blocking = (
-            "the RuleSpec contradicts or drops a condition, exception, direction or "
-            "end that a neighbour page states for the same rule of this slice, in the "
-            "other part of a cut sentence or list or in a sentence of its own "
+            "the RuleSpec contradicts or drops a condition, an exception, a direction "
+            "or a stop that a neighbour page states for the same rule of this slice, "
+            "in the other part of a cut sentence or list or in a sentence of its own, "
+            "also under another heading or section number "
             '("all of the following", "any of", "unless", "except"); or a rule '
-            "decides over a whole list of which this slice prints a part, and it is "
-            "wrong for the items that a neighbour page prints; or the RuleSpec states "
-            "an amount that only a neighbour page prints as a value of this slice."
+            "decides over a whole list or table of which this slice prints a part, and "
+            "it is wrong for the items or rows that a neighbour page prints (a rule "
+            "that is named for the items of this slice only is not such a rule); or "
+            "the RuleSpec states a number that only a neighbour page prints as a "
+            "value of this slice."
         )
         whole = (
-            "the neighbour pages, or omits their amounts, their own rules or what "
-            "they say about another benefit, group, step or section"
+            "the neighbour pages, or omits their numbers, their own rules or what "
+            "they say about another benefit or another rule; or it uses one input for "
+            "list items or table rows that this slice does not print"
         )
     else:
         what = (

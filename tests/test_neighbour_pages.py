@@ -173,24 +173,56 @@ def test_the_encoder_and_the_reviewer_get_the_same_page(tmp_path, monkeypatch):
         rows[3]["body"], surrounding_context=context
     )
     assert context.text.rstrip() in review.context_after
-    assert "an amount that only a neighbour page prints" in review.context_after
+    assert "a number that only a neighbour page prints" in review.context_after
     assert "contain this source slice" not in review.context_after
 
 
-def test_the_prompt_and_the_review_ask_for_the_same_limits(tmp_path):
-    """The first review of the neighbour page: "belongs to that page" hid a
-    condition. The measured run: a rule for a whole list knew half of it."""
-
+def _guidance(tmp_path) -> tuple[str, str]:
     context = _pages(tmp_path, *OTHER_PAGES, CUT, REST, number=3)
-    prompt = " ".join(sc.encoder_guidance(context).split())
-    review = " ".join(sc.reviewer_guidance(context).split())
-    for text in (prompt, review):
+    return tuple(
+        " ".join(text.split())
+        for text in (sc.encoder_guidance(context), sc.reviewer_guidance(context))
+    )
+
+
+def test_a_limit_of_the_same_rule_counts_wherever_it_stands(tmp_path):
+    """Known bad, first review of this wording: "in another section, limits nothing"
+    cancelled the exception that opens the next section."""
+
+    for text in _guidance(tmp_path):
         assert '"all of the following", "any of", "unless", "except"' in text
         assert "sentence of its own" in text
-        assert "same rule" in text
-        assert "whole list" in text
-        assert "another benefit, group" in text
-    assert "Do not encode the other items" not in prompt
+        assert "also under another heading or section number" in text
+        assert "another benefit or another rule" in text
+        assert "another section" not in text
+
+
+def test_the_half_of_a_list_is_no_whole_list(tmp_path):
+    """Known bad, the measured run: a rule for the listed items knew half of them."""
+
+    prompt, review = _guidance(tmp_path)
+    assert "name the rule for the items that this unit prints" in prompt
+    assert "one input for the other items when the list goes on" in prompt
+    assert "named for the items of this slice only is not such a rule" in review
+    assert "it uses one input for list items or table rows" in review
+
+
+def test_a_number_of_a_neighbour_page_is_never_a_value_of_the_unit(tmp_path):
+    prompt, review = _guidance(tmp_path)
+    assert "Never state such a number in this unit's module" in prompt
+    assert "state the rows of this unit only" in prompt
+    assert "a number that only a neighbour page prints as a value" in review
+
+
+def test_a_page_without_a_neighbour_is_byte_identical(tmp_path, monkeypatch):
+    release = _release(tmp_path, _manual("Fuel is one."), MANUAL)
+    path = f"{DOCUMENT}/page-1"
+    workspace, prompt, _ = _run(tmp_path, release, path, monkeypatch, "us-wv")
+    files = _workspace_files(workspace.root)
+    monkeypatch.setattr(sc, "surrounding_context", lambda *_: sc.SurroundingContext())
+    before, prompt_before, _ = _run(tmp_path, release, path, monkeypatch, "us-wv")
+    assert str(prompt) == str(prompt_before)
+    assert files == _workspace_files(before.root)
 
 
 @pytest.mark.parametrize(("page", "accepted"), [("page-4", True), ("page-3", False)])
