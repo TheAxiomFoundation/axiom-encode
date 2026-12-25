@@ -46477,16 +46477,28 @@ _NZ_AMOUNT_OF_A_TIME = re.compile(
     rf"the\s+{_NZ_TIME}",
     flags=re.IGNORECASE,
 )
+# ME 3(3)(a)(i) puts "is" in the parent item and continues after "falls".
+_NZ_AMOUNT_ITEM = re.compile(
+    rf"\s*(?:\([ivx]+\)\s*)?the\s+amount\s+of\s+(?:{_NZ_PLAIN_WORD})+"
+    rf"for\s+the\s+{_NZ_TIME}in\s+which\s+the\s+{_NZ_TIME}",
+    flags=re.IGNORECASE,
+)
 _NZ_LABEL_LINE = re.compile(r"^[^\S\n]*(?:\d+[A-Z]*|[a-z]{1,4})[^\S\n]*$", re.MULTILINE)
 
 
 def _nz_falls_dates_an_amount(source_text: str, match: re.Match[str]) -> bool:
     """Whether "falls" only says which time's amount a definition takes."""
 
-    if (
-        match.group(0).lower() != "falls"
-        or re.compile(r"\s*[.;]").match(source_text, match.end()) is None
+    if match.group(0).lower() != "falls":
+        return False
+    if re.compile(r"\s+that\s+is\s+attributable\s+to\b", re.IGNORECASE).match(
+        source_text, match.end()
     ):
+        line = source_text[
+            source_text.rfind("\n", 0, match.start()) + 1 : match.start()
+        ]
+        return _NZ_AMOUNT_ITEM.fullmatch(line) is not None
+    if re.compile(r"\s*[.;]").match(source_text, match.end()) is None:
         return False
     sentence = re.split(r"[.;:]\s", source_text[: match.start()])[-1]
     # A dash and a label open the list of times: "is the rate for—", "i".

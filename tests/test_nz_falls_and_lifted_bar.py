@@ -20,6 +20,13 @@ BAR = (
     "The formula in subsection (2) should not be used to calculate an amount of levy "
     "except for the purposes of determining the amount of the levy for the single day."
 )
+ME_3 = (
+    "the amount of the person's family scheme income for the tax year in which the "
+    "relationship period falls that is attributable to the number of weeks in which "
+    "the person is a full-time earner, adjusted to an annualised amount that is found "
+    "by multiplying the amount by the fraction that is 52 divided by the number of weeks "
+    "in the relationship period for which the person is a full-time earner; and"
+)
 MD_13 = (
     "the formula in subsection (2) should not be used to calculate an amount of parental "
     "tax credit abatement for the days described in paragraph (a), except for the purposes "
@@ -110,6 +117,8 @@ def findings(text, rules, cases, inputs, citation=NZ):
     "text",
     [
         LEVY,
+        pytest.param(ME_3, id="me3"),
+        pytest.param(f"(3)\n(a) adjusted income is—\n(i) {ME_3}", id="me3-outline"),
         f"The levy is the rate for {FALLS}; and",
         f"Rate of levy\n2\nThe levy means the average income of {FALLS}.",
         f"The levy is the amount of tax for\u2014\ni\n{FALLS}; and\nii\nthe year after.",
@@ -136,6 +145,13 @@ def test_a_verb_that_dates_an_amount_is_no_condition(text):
         f"The grant is not payable, except for {FALLS}.",
         "The levy is the rate for a week in which a holiday falls.",
         "The levy is the rate for the week in which the pilot's birthday falls.",
+        pytest.param(
+            ME_3.replace(
+                "that is attributable",
+                "to the extent to which the amount is attributable",
+            ),
+            id="me3-2007",
+        ),
         # The income drops.
         "The levy is the rate for the month in which the income for the month falls.",
         # What stands before or behind it can state a condition.
