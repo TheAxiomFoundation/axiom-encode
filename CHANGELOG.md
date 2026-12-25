@@ -1,3 +1,13 @@
+## 0.2.2536
+
+- Do not count a delegation record as an encoding of its unit (#2959)
+- Retire the replacement writer's own review (inactive) (#2979)
+- Time the whole-tree validation on a hosted runner (dispatch only) (#2965)
+- Take an exception's pair beside a settled imported value (#3011)
+- Place required imports first in the encoder's context (#2948)
+- Read (ii) and later items when a U.S. Code unit's list starts at (i) or (I) (#2980)
+- Report the engine's error, not its first warning (#3036)
+
 ## 0.2.2535
 
 - Walk each outline path once when attaching printed letter case (#3034)
