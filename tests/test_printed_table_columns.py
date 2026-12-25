@@ -283,7 +283,7 @@ def test_two_names_that_each_say_the_column_of_the_other(first, second):
 # A State prints these headings with the gross column first. The words of the net
 # column stand between two percentages, of which neither is its own.
 GROSS_FIRST = (
-    f"Household Size 130% FPIG {GROSS}* {NET} 165% FPIG Maximum Thrifty Food Plan"
+    f"Household Size 130% FPIG {GROSS}* {NET} 160% FPIG Maximum Thrifty Food Plan"
 )
 
 
@@ -298,7 +298,7 @@ def _gross_first(gross="gross_income_limit", net="net_income_limit"):
     return _module(columns), _cases(columns), page
 
 
-@pytest.mark.parametrize("excerpt", [None, f"{GROSS}*", "165% FPIG"])
+@pytest.mark.parametrize("excerpt", [None, f"{GROSS}*", "160% FPIG"])
 def test_a_right_module_on_a_page_with_the_gross_column_first(excerpt):
     module, cases, page = _gross_first()
     if excerpt:
@@ -315,7 +315,7 @@ def test_swapped_limits_on_a_page_with_the_gross_column_first(prefix):
 
 
 def test_a_net_column_with_another_percentage_of_its_own_keeps_its_label():
-    page = TABLE.replace("(100% FPIG)", "(150% FPIG)")
+    page = TABLE.replace("(100% FPIG)", "(160% FPIG)")
     assert not _issues(_module(), _cases(), page)
     assert len(_issues(_module(SWAPPED), _cases(SWAPPED), page)) == 2
 
