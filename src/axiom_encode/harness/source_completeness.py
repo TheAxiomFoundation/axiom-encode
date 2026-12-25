@@ -12664,9 +12664,10 @@ _MARKED_QUALIFIER_START = re.compile(
 _GERMAN_QUALIFIER = re.compile(
     r"\s+(?P<bracket>\[)?(?P<part>Absatz\s+\d+[a-z]*"
     r"(?:,?\s+(?:Nummer|Buchstabe)\s+[0-9a-z]+)*)"
-    r"(?(bracket)\])\s*(?=$|[;.\r\n])",
-    re.IGNORECASE | re.MULTILINE,
+    r"(?(bracket)\])",
+    re.IGNORECASE,
 )
+_QUALIFIER_END = re.compile(r"\s*(?=$|[;.\r\n])")
 
 
 def _cited_marked_paths(source: str, corpus_citation_path: str) -> set[tuple[str, ...]]:
@@ -12676,7 +12677,8 @@ def _cited_marked_paths(source: str, corpus_citation_path: str) -> set[tuple[str
     qualifier anywhere in the text, so it takes `8(2)xyz`, `x/<unit>(2)` and
     "§ 9 Absatz 2" of another law for subsection (2). Here a citation starts with
     this unit's name and counts whole or not at all, and a qualifier counts only
-    right behind it, with nothing after.
+    right behind it. Only an explicit part with a closed bracketed qualifier
+    can be followed by more text.
     """
 
     units = [
@@ -12696,6 +12698,10 @@ def _cited_marked_paths(source: str, corpus_citation_path: str) -> set[tuple[str
             if _MARKED_QUALIFIER_START.match(source, chunk.end()):
                 qualifier = _GERMAN_QUALIFIER.match(source, chunk.end())
                 if qualifier is None:
+                    continue
+                if not (path and qualifier["bracket"]) and not _QUALIFIER_END.match(
+                    source, qualifier.end()
+                ):
                     continue
                 named = tuple(
                     re.findall(

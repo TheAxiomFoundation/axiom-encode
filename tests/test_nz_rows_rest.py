@@ -32,6 +32,8 @@ def test_deepest_agreeing_part(suffix, expected):
         "(2) [Absatz 2",
         "(2) [Absatz 3]",
         "(2) Absatz 2, Buchstabe",
+        "(2) [Absatz 3], as amended",
+        " [Absatz 2], as amended",
         "(2) – (3)",
         "(2)–(3)",
         "(2) - (3)",
@@ -46,6 +48,24 @@ def test_no_partial_credit(suffix):
 @pytest.mark.parametrize("suffix", ["(2) [as amended]", "(2)#receipt [Absatz 2]"])
 def test_explicit_part_survives_annotation(suffix):
     assert missing("1\nPay.\n2\nFly.", "Pay.", suffix=suffix) == []
+
+
+@pytest.mark.parametrize("join", [", ", " and ", " & ", " / ", ",\n", "; ", ". ", "\n"])
+def test_joined_citations(join):
+    suffix = f"(1) [Absatz 1]{join}{NZ}(2) [Absatz 2]"
+    assert missing("1\nPay.\n2\nFly.", suffix=suffix) == []
+
+
+@pytest.mark.parametrize(
+    "tail",
+    [
+        " [Absatz 2], as amended",
+        " [Absatz 2] and (3)",
+        " [Absatz 2] (Kites Act)",
+    ],
+)
+def test_text_after_explicit_qualifier(tail):
+    assert missing("1\nPay.\n2\nFly.", "Pay.", suffix="(2)" + tail) == []
 
 
 def test_german_row_keeps_its_designation():
