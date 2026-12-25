@@ -169,6 +169,7 @@ from axiom_encode.harness.coverage_exemptions import (
     filter_coverage_demands,
     has_reviewed_repeal,
 )
+from axiom_encode.harness.import_load_guard import without_engine_warnings
 from axiom_encode.harness.imported_export_evidence import ResolvedImportedExport
 from axiom_encode.harness.running_header_witness import (
     corpus_document_pages,
@@ -262,6 +263,7 @@ from .same_case_execution import (
     ExecutionOverlayOrigin,
     SameCaseEvidence,
     compilation_snapshot,
+    unused_engine_record,
 )
 from .source_completeness import (
     _IRS_REV_PROC_2025_32_BEHAVIOR_EXPORTS,
@@ -543,8 +545,10 @@ def _compile_issue_module(rules_file: Path, roots: Sequence[Path | None]) -> str
 
 
 def _rules_engine_compile_failed_issue(detail: str, module: str) -> str:
-    line_match = _ENGINE_LINE_RE.search(detail)
-    first_line = detail.splitlines()[0] if detail else ""
+    # The message keeps the warnings; the line and the finding are the error's.
+    error = without_engine_warnings(detail)
+    line_match = _ENGINE_LINE_RE.search(error)
+    first_line = error.splitlines()[0] if error else ""
     return ValidationIssue(
         f"Axiom rules engine compile failed: {detail}",
         check=CHECK_RULES_ENGINE_COMPILE_FAILED,
@@ -39424,6 +39428,7 @@ class ValidatorPipeline:
         validation_staging_root: Path | None = None,
         existing_target_oracle_contract: ExistingTargetOracleContract | None = None,
         axiom_rules_engine_ref: str | None = None,
+        engine_record_is_evidence: bool = True,
         execution_overlay_origin: ExecutionOverlayOrigin | None = None,
         capture_companion_actuals_for: Path | None = None,
         importer_interface: ImporterInterface | None = None,
@@ -39441,6 +39446,8 @@ class ValidatorPipeline:
             raise TypeError("repair_predecessor_rulespec must be text")
         self.repair_predecessor_rulespec = repair_predecessor_rulespec
         self.execution_overlay_origin = execution_overlay_origin
+        # False: the named engine runs the cases, but no check reads its record.
+        self.engine_record_is_evidence = engine_record_is_evidence
         self.capture_companion_actuals_for = capture_companion_actuals_for
         self.axiom_rules_path = Path(axiom_rules_path)
         self.axiom_compose_path = (
@@ -42750,6 +42757,13 @@ class ValidatorPipeline:
         )
 
     def _run_rulespec_ci(self, rules_file: Path) -> ValidationResult:
+        if not getattr(self, "engine_record_is_evidence", True):
+            # The same call as for a validation that names no engine commit.
+            result = self._run_rulespec_ci_impl(rules_file)
+            result.details["engine_record_unused"] = unused_engine_record(
+                self, rules_file
+            )
+            return result
         with compilation_snapshot(self, rules_file) as capture:
             result = self._run_rulespec_ci_impl(rules_file, execution_capture=capture)
             if capture is not None:
