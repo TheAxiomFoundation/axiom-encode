@@ -214,11 +214,145 @@ def test_numbers_joined_without_a_blank_make_no_decimal(chapters):
     assert not vp.numeric_value_is_grounded(30.6, occurrences)
 
 
+@pytest.mark.parametrize(
+    ("source", "amounts", "excluded"),
+    [
+        *[
+            (f"Under {citation} {currency}{gap}500 per month.", [500], section)
+            for citation, section in [
+                ("7 CFR 273.1, 273.4", 273.4),
+                ("26 CFR 1.32-2", 2),
+            ]
+            for currency, gap in [
+                ("$", ""),
+                ("$", "  "),
+                ("£", " "),
+                ("¥", "  "),
+                ("€", "  "),
+                ("USD", " "),
+                ("EUR", "          "),
+                ("dollars", " "),
+                ("Euro", " "),
+                ("kroner", "  "),
+            ]
+        ],
+        (
+            "Under 7 CFR 273.1 and 273.4 (as amended) days spent abroad count.",
+            [],
+            273.4,
+        ),
+        ("Under chapters 51 and 52 (as amended) dollars paid are excluded.", [], 52),
+        ("Under chapters 51 and 52 (53) days.", [], 52),
+        ("Under chapters 51 and 52 (a) days.", [], 52),
+        ("Under 7 CFR 273.1, 273.4         days.", [], 273.4),
+        ("Under 7 CFR 273.1, 273.4\nStunden.", [], 273.4),
+        ("Under 7 CFR §§ 273.1234, 30, 60, and 90 days.", [30, 60, 90], 273.1234),
+        (
+            "Under 7 CFR 273.2 and 273.3, 273.1234, 30, 60, and 90 days.",
+            [30, 60, 90],
+            273.1234,
+        ),
+        ("Under chapter 51 and 30 – 60 days.", [30, 60], 51),
+        ("Under chapter 51 and 2,5 Euro.", [2.5], 51),
+        *[
+            (f"Under chapter 51 and 30 {unit}.", [30], 51)
+            for unit in (
+                "Stunden",
+                "dage",
+                "jours",
+                "dagen",
+                "Personen",
+                "Kinder",
+                "DKK",
+                "vom Hundert",
+                "pour cent",
+            )
+        ],
+        ("Under chapters 51 and 52 (five) dollars paid are excluded.", [5], 52),
+        ("Under 7 CFR § 273.2 30, 60, and 90 days.", [30, 60, 90], 273.2),
+        ("Under 7 CFR § 273.2 8 and 10 persons.", [8, 10], 273.2),
+        ("Under 7 CFR 273.1234, 30, 60, and 90 days.", [30, 60, 90], 273.1234),
+        ("Under 26 CFR 1.1441, 30, 60, and 90 days.", [30, 60, 90], 1.1441),
+        ("Under 7 CFR 273.1, 273.12345, 8 and 10 persons.", [8, 10], 273.12345),
+        ("Under 7 CFR 273.1, 273.4 or more stringent state law.", [], 273.4),
+        ("Under 7 CFR 273.1, 273.4 persons.", [], 273.4),
+        ("Under chapter 51, 30, 60, 90 days.", [30, 60, 90], 51),
+        (
+            f"Under chapter 51, {', '.join(map(str, range(20, 32)))}, and 40 days.",
+            [*range(20, 32), 40],
+            51,
+        ),
+        ("Under chapter 51 and 30,60, and 90 days.", [60, 90], 30.6),
+        ("Under 7 CFR § 273.2 8 persons.", [8], 273.2),
+        ("Under chapters 51 and 52 and 100 and 120 hours.", [100, 120], 52),
+        ("Under chapter 51 and 30 (thirty) days.", [30], 51),
+        ("Under chapter 51 and 30 (30) days.", [30], 51),
+        ("Under chapter 51 and 100 (one hundred) hours.", [100], 51),
+        ("Under chapter 51 and 10 (ten) days.", [10], 51),
+        ("Under chapter 51 and 1 000 Euro.", [1000], 51),
+        ("Under chapter 51 and 30 USD.", [30], 51),
+        ("Under chapter 51 and 30 EUR.", [30], 51),
+        ("Under chapter 51 and 30 through 60 days.", [30, 60], 51),
+        ("Under chapter 51 and 30, 60 or 90 days.", [30, 60, 90], 51),
+    ],
+)
+def test_review_amounts_and_evidence(source, amounts, excluded):
+    occurrences = vp.extract_typed_numeric_occurrences_from_text(source)
+    assert not vp.numeric_value_is_grounded(excluded, occurrences)
+    assert vp.extract_numbers_from_text(source) == set(amounts)
+    for value in amounts:
+        assert vp.numeric_value_is_grounded(value, occurrences)
+    assert _demanded(source, REGULATION) == set(amounts)
+    if amounts:
+        assert _demanded(source, REGULATION, _naming(amounts[-1])) == set(amounts[:-1])
+
+
+@pytest.mark.parametrize(
+    ("source", "rest"),
+    [
+        ("Nach Absatz 2-30 Tage.", "30 Tage."),
+        ("Nach Absatz 2 und 3 gilt dies.", " gilt dies."),
+        ("Nach §§ 2 bis 4 und 30 Tage.", " und 30 Tage."),
+        ("Nach § 2 und 30 bis 60 Tage.", " und 30 bis 60 Tage."),
+        ("Nach § 2 und 30 und 60 Tage.", " und 30 und 60 Tage."),
+        ("Nach § 2 und 30 oder 60 Tage.", " und 30 oder 60 Tage."),
+        ("Nach §§ 2, 3 und 60 Tage.", " und 60 Tage."),
+        ("Nach § 2, 30, 60 und 90 Tage.", ", 30, 60 und 90 Tage."),
+        ("Nach §§ 2, 3 und 4 Kinder.", " Kinder."),
+        ("Under sections 2 through 4, 5 and 60 days.", " and 60 days."),
+        ("Under sections 2 to 4, 5 and 60 days.", " and 60 days."),
+        ("Under section 2, 30, 60 and 90 days.", ", 30, 60 and 90 days."),
+        ("Under sections 2, 3, 4 and 90 days.", " and 90 days."),
+    ],
+)
+def test_reference_cleanup_preserves_the_amount_boundary(source, rest):
+    prefix = source.split()[0] + " "
+    assert sc.authoritative_numeric_recall_text(source) == prefix + rest
+
+
+@pytest.mark.parametrize("amount", ["30 (thirty)", "30 (30)", "ten (10)", "1 000"])
+def test_reference_stops_before_the_entire_amount(amount):
+    source = f"chapter 51 and {amount} Euro."
+    assert vp._SOURCE_REFERENCE_PATTERNS[0].match(source).group() == "chapter 51"
+
+
+def test_space_grouping_does_not_create_a_demand_for_one():
+    source = "Under chapter 51 and 1 000 dollars."
+    assert _demanded(source, REGULATION) == set()
+    occurrences = vp.extract_typed_numeric_occurrences_from_text(source)
+    assert not vp.numeric_value_is_grounded(1, occurrences)
+
+
 def test_only_the_section_of_a_code_leaves_a_mark():
     def recall(source):
         return sc.authoritative_numeric_recall_text(source)
 
     assert DELETED_SECTION in recall("Under 7 CFR § 273.2 30 days")
+    assert DELETED_SECTION in recall("Under 7 CFR § 273.2 30, 60, and 90 days")
+    assert DELETED_SECTION in recall("Under 7 CFR § 273.2 8 and 10 persons")
+    assert vp._STRUCTURAL_SOURCE_CODE_CITATION_PATTERN.fullmatch(
+        f"7 CFR {DELETED_SECTION}"
+    )
     assert DELETED_SECTION in recall("Under 7 CFR section 273.2 30 days")
     for source in ("§ 273.2 30 days", "7 CFR § 273.2 applies", "7 CFR 273.2 30 days"):
         assert DELETED_SECTION not in recall(f"Under {source}")
