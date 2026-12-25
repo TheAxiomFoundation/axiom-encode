@@ -4333,7 +4333,9 @@ def main():
         default=[],
         help=(
             "Independent-review findings that the generated encoding must address "
-            "without narrowing unaffected source-backed behavior (repeatable)"
+            "without narrowing unaffected source-backed behavior (repeatable). "
+            "They have no effect on a repair candidate that passes the checks, "
+            "unless --generate-from-repair-candidate is given"
         ),
     )
     encode_parser.add_argument(
@@ -4359,8 +4361,9 @@ def main():
         "--repair-candidate-root",
         type=Path,
         help=(
-            "Root containing one preserved validator-rejected generated candidate; "
-            "requires --repair-candidate-path"
+            "Root containing one preserved generated candidate: one that the "
+            "validator rejected or, with --generate-from-repair-candidate, one "
+            "that passes the checks; requires --repair-candidate-path"
         ),
     )
     encode_parser.add_argument(

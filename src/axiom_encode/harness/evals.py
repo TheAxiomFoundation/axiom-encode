@@ -2132,11 +2132,6 @@ def run_model_eval(
                 "review findings, and excludes tests-only repair and the "
                 "retained-candidate preflight"
             )
-        base_issue = _repair_overlay_candidate_base_issue(generate_from_candidate)
-        if base_issue is not None:
-            raise ValueError(
-                f"No answer can be laid over this repair candidate: {base_issue}"
-            )
     include_tests = (
         include_tests or require_complete_source_unit or repair_candidate_tests_only
     )
@@ -13432,6 +13427,18 @@ def _run_single_eval_once(
     output_file = _contained_eval_output_file(output_root, runner.name, relative_output)
     artifact_root = Path(output_root).resolve()
     _clear_eval_target_artifacts(output_file, artifact_root)
+    repeated_candidate = (
+        _repeated_repair_candidate(
+            generate_from_candidate,
+            output_file,
+            artifact_root=artifact_root,
+            source_text=source_text,
+            policyengine_rule_hint=policyengine_rule_hint,
+            target_ref_prefix=target_ref_prefix,
+        )
+        if generate_from_candidate is not None
+        else None
+    )
     bind_source: Callable[[], Exception | None] | None = None
     if bind_source_verification:
         # A tests-only repair keeps its RuleSpec immutable: it only checks.
@@ -13682,9 +13689,9 @@ def _run_single_eval_once(
         else:
             if overlay_repairs:
                 print("  repair_candidate_overlay:" + ",".join(overlay_repairs))
-            if generate_from_candidate is not None:
+            if generate_from_candidate is not None and repeated_candidate is not None:
                 answered_changes = _repair_candidate_changes(
-                    output_file, generate_from_candidate
+                    output_file, generate_from_candidate, repeated_candidate
                 )
             materialized_paths = frozenset(
                 set(materialized_paths)
@@ -13754,13 +13761,16 @@ def _run_single_eval_once(
     mark_encode_phase(PHASE_RECORD_RESULT)
     if (
         generate_from_candidate is not None
+        and repeated_candidate is not None
         and wrote_artifact
         and overlay_validation_issue is None
     ):
-        # The encoder's own edits (the source pin, a repaired hash) are no
-        # answer to the findings, and may undo one: a change counts only when
-        # the model made it and it is still there after them.
-        changes = _repair_candidate_changes(output_file, generate_from_candidate)
+        # The encoder's repairs after staging are no answer to the findings, and
+        # may undo one: a part counts only when it differed before them and
+        # still does.
+        changes = _repair_candidate_changes(
+            output_file, generate_from_candidate, repeated_candidate
+        )
         print("  repair_candidate_changes:" + (",".join(changes) or "none"))
         if not set(changes) & set(answered_changes):
             overlay_validation_issue = (
@@ -24383,22 +24393,85 @@ _REPAIR_NAMED_PARTS = {
 }
 
 
-def _repair_candidate_changes(
-    rulespec_file: Path, candidate: ValidationRetryCandidate
-) -> tuple[str, ...]:
-    """Name each part of the staged pair whose content differs from ``candidate``.
+def _repeated_repair_candidate(
+    candidate: ValidationRetryCandidate,
+    output_file: Path,
+    *,
+    artifact_root: Path,
+    source_text: str,
+    policyengine_rule_hint: str | None,
+    target_ref_prefix: str | None,
+) -> tuple[str, str]:
+    """The two files that the encoder stages when an answer repeats ``candidate``.
 
-    Content is what the YAML holds: spelling, comments and the order of named
-    items do not count, but `1`, `1.0` and `true` differ.
+    Staging edits some files: it writes `'0'` in a test as `0`, and moves a
+    deferral to its source root. Raises when no answer can be laid over them.
+    """
+
+    test_file = _rulespec_test_path(output_file)
+    tests = candidate.tests or "[]\n"
+    answer = (
+        f"=== FILE: {output_file.name} ===\n{candidate.rulespec}\n"
+        f"=== FILE: {test_file.name} ===\n{tests}\n"
+    )
+    try:
+        if not _materialize_eval_artifact(
+            answer,
+            output_file,
+            source_text=source_text,
+            policyengine_rule_hint=policyengine_rule_hint,
+            artifact_root=artifact_root,
+        ):
+            raise ValueError("the encoder cannot stage it")
+        _overlay_validation_retry_candidate(
+            output_file,
+            artifact_root=artifact_root,
+            candidate=candidate,
+            target_ref_prefix=target_ref_prefix,
+        )
+        return (
+            output_file.read_text(encoding="utf-8"),
+            test_file.read_text(encoding="utf-8"),
+        )
+    except ValueError as exc:
+        raise ValueError(
+            f"No answer can be laid over this repair candidate: {exc}"
+        ) from exc
+    finally:
+        _clear_eval_target_artifacts(output_file, artifact_root)
+
+
+def _repair_candidate_changes(
+    rulespec_file: Path,
+    candidate: ValidationRetryCandidate,
+    repeated: tuple[str, str],
+) -> tuple[str, ...]:
+    """Name each part of the staged pair that is not the candidate's.
+
+    ``repeated`` is that candidate as the encoder stages it; a part that the
+    overlay restored can still be as in ``candidate``. Spelling, comments and the
+    order of named items do not count: `5`, `'5'` and `5.0` are equal, as are a
+    date with and without quotes, and texts that differ in white space only.
+    The source hash and the import hashes do not count, as the encoder sets them.
     """
 
     def content(value: object) -> str:
         if isinstance(value, dict):
-            items = sorted(f"{content(k)}: {content(v)}" for k, v in value.items())
-            return "{" + ", ".join(items) + "}"
+            return "{%s}" % ", ".join(
+                sorted(
+                    f"{content(k)}: {content(v)}"
+                    for k, v in value.items()
+                    if k not in ("source_sha256", "hash")
+                )
+            )
         if isinstance(value, list):
             return "[" + ", ".join(map(content, value)) + "]"
-        return repr(value)
+        if value is None or isinstance(value, bool):
+            return repr(json.dumps(value))
+        text = " ".join(str(value).split())
+        if re.fullmatch(r"-?(0|[1-9][0-9]*)\.[0-9]+", text):
+            text = text.rstrip("0").rstrip(".")
+        return repr(text)
 
     def parts(rulespec: str, tests: str) -> dict[str, list[str]]:
         payload = dict(yaml.safe_load(rulespec))
@@ -24418,7 +24491,8 @@ def _repair_candidate_changes(
                 found.setdefault(f"{label}:{named}", []).append(content(item))
         return {label: sorted(values) for label, values in found.items()}
 
-    before = parts(candidate.rulespec, candidate.tests or "[]")
+    raw = parts(candidate.rulespec, candidate.tests or "[]")
+    before = parts(*repeated)
     after = parts(
         rulespec_file.read_text(encoding="utf-8"),
         _rulespec_test_path(rulespec_file).read_text(encoding="utf-8"),
@@ -24434,6 +24508,7 @@ def _repair_candidate_changes(
         + f"_{label}"
         for label in sorted(before.keys() | after.keys())
         if before.get(label) != after.get(label)
+        and not (label in after and raw.get(label) == after[label])
     )
 
 

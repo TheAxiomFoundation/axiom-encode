@@ -312,11 +312,14 @@ axiom-encode encode <citation> <usual runtime options> \
 The first try then calls the model with both files and the findings. The prompt
 says that the files pass the checks; the run does not check that first, so use
 the switch for such a candidate only. The encoder lays the answer over the
-candidate, validates the result in full, and prints
-`repair_candidate_changes:` with each rule, input, test case or other part that
-differs. It refuses an answer that equals the candidate. After such an answer,
-or after one that it cannot lay over the candidate, the next try starts from the
-candidate again. The switch is not available with `--apply`,
+candidate, validates the result in full, and prints `repair_candidate_changes:`
+with each rule, input, test case or other part that differs. It refuses an
+answer that equals the candidate. Quotes around a number or a date, white space,
+comments, the order of named items, the source hash, the import hashes and what
+the encoder itself edits in every answer are no difference. After such an
+answer, or after one that it cannot lay over the candidate, the next try starts
+from the candidate again. The encoder can write both files anew, so their
+comments can be lost. The switch is not available with `--apply`,
 `--repair-candidate-tests-only` or `--replace-rulespec-path`.
 
 ## Run telemetry and repair manifests

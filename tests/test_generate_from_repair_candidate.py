@@ -280,8 +280,23 @@ def test_the_switch_is_refused_before_the_model(tmp_path, changes, message):
         run.assert_not_called()
 
 
-def test_a_candidate_that_takes_no_overlay_is_refused_before_the_model(tmp_path):
-    module = MODULE.replace("inputs:\n- name: income", "inputs:\n- label: income")
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("inputs:\n- name: income", "inputs:\n- label: income"),
+        ("module:\n", "module:\n  proof_validation: strict\n"),
+        ("module:\n", "module:\n  interpretations: {a: b}\n"),
+        (
+            "module:\n",
+            "module:\n  deferred_outputs:\n"
+            "  - {output: 'us:statutes/26/1/j/2#x', reason: r, note: n}\n",
+        ),
+    ],
+)
+def test_a_candidate_that_takes_no_overlay_is_refused_before_the_model(
+    tmp_path, old, new
+):
+    module = MODULE.replace(old, new)
     with (
         patch.object(evals, "_run_prompt_eval") as model,
         patch.dict(
@@ -377,6 +392,50 @@ def test_an_equal_answer_is_refused_and_the_next_try_starts_from_the_candidate(
     assert " ".join(MODULE.split()) in second
 
 
+OLD_PIN = MODULE.replace(SOURCE_SHA256, "0" * 64)
+WITHOUT_PIN = MODULE.replace(f"    source_sha256: {SOURCE_SHA256}\n", "")
+QUOTED_NUMBER = TESTS.replace("input: {}", "input: {income: '0'}")
+# Staging takes the last bound of such a table away: no source names it.
+OPEN_BOUND = """\
+- name: bracket_upper
+  kind: parameter
+  dtype: Money
+  indexed_by: bracket
+  versions:
+  - effective_from: '2026-01-01'
+    values: {0: 10, 1: 9999999}
+"""
+
+
+@pytest.mark.parametrize(
+    ("module", "tests", "answer"),
+    [
+        pytest.param(
+            MODULE, QUOTED_NUMBER, _answer(MODULE, QUOTED_NUMBER), id="quoted number"
+        ),
+        pytest.param(OLD_PIN, TESTS, _answer(WITHOUT_PIN, TESTS), id="old source hash"),
+        pytest.param(
+            OLD_PIN + OPEN_BOUND,
+            QUOTED_NUMBER,
+            _answer(MODULE_HEAD + "rules: []\n"),
+            id="all left out",
+        ),
+        pytest.param(
+            MODULE + OPEN_BOUND,
+            TESTS,
+            _answer(MODULE + OPEN_BOUND, TESTS),
+            id="open table bound",
+        ),
+    ],
+)
+def test_what_the_encoder_edits_in_an_equal_answer_is_no_change(
+    tmp_path, capsys, module, tests, answer
+):
+    args = _args(tmp_path, module=module, tests=tests, escalation_enabled=False)
+    assert _encode(args, [answer])[0] == 1
+    assert "repair_candidate_changes:none\n" in capsys.readouterr().out
+
+
 def test_equal_answers_on_every_try_never_succeed(tmp_path):
     args = _args(tmp_path, escalation_enabled=False)
     assert _encode(args, [_answer(MODULE, TESTS)])[0] == 1
@@ -434,18 +493,16 @@ def test_an_unusable_draft_never_replaces_the_candidate(tmp_path):
     draft = _answer(CHANGED.replace("formula: 7", "formula: 6"))
     short = _answer(MODULE_HEAD + "rules: []\n")
     overlay = evals._overlay_validation_retry_candidate
-    calls = []
 
-    def second_base_is_unusable(*args, **kwargs):
-        calls.append(kwargs)
-        if len(calls) == 2:
+    def the_draft_is_unusable(*args, **kwargs):
+        if "formula: 6" in kwargs["candidate"].rulespec:
             raise evals._PreservedRepairOverlayError("the draft takes no overlay")
         return overlay(*args, **kwargs)
 
     with patch.object(
         evals,
         "_overlay_validation_retry_candidate",
-        side_effect=second_base_is_unusable,
+        side_effect=the_draft_is_unusable,
     ):
         _code, prompts, staged = _encode(
             _args(tmp_path), [draft, short, _answer(CHANGED)], [("the rate is not 6",)]
@@ -465,6 +522,17 @@ def test_a_refused_answer_does_not_outrank_a_later_draft(tmp_path):
     assert "formula: 6" in prompts[2]
 
 
+def test_a_note_that_blocks_nothing_does_not_unmake_a_passing_candidate(tmp_path):
+    _code, prompts, _staged = _encode(
+        _args(tmp_path),
+        [_answer(MODULE, TESTS), _answer(CHANGED)],
+        [("[non-blocking] a wide case",)],
+    )
+    assert "The two files below pass the deterministic checks." in " ".join(
+        prompts[1].split()
+    )
+
+
 def test_a_candidate_that_the_checks_refuse_is_not_called_passing_again(tmp_path):
     _code, prompts, _staged = _encode(
         _args(tmp_path),
@@ -479,38 +547,119 @@ def test_a_candidate_that_the_checks_refuse_is_not_called_passing_again(tmp_path
 # The comparison
 
 
+def _changes(tmp_path, module, tests=TESTS, candidate=(MODULE, TESTS)):
+    target = tmp_path / "2.yaml"
+    target.write_text(module)
+    target.with_suffix(".test.yaml").write_text(tests)
+    return _repair_candidate_changes(
+        target, ValidationRetryCandidate(*candidate), candidate
+    )
+
+
 @pytest.mark.parametrize(
     ("old", "new", "expected"),
     [
-        ("formula: 5", "formula: 5.0", ("changed_rule:second_rule",)),
+        ("formula: 5", "formula: '7'", ("changed_rule:second_rule",)),
         ("formula: 5", "formula: 1", ("changed_rule:second_rule",)),
+        ("formula: 5", "formula: 50", ("changed_rule:second_rule",)),
+        ("formula: 5", "formula: '05'", ("changed_rule:second_rule",)),
         ("dtype: Money", "dtype: Count", ("changed_input:income",)),
         ("name: income", "name: wages", ("removed_input:income", "added_input:wages")),
         ("Made-up module.", "Other.", ("changed_module.summary",)),
-        ("format: rulespec/v1", "format: rulespec/v1 # note", ()),
         (
             "inputs:",
             "imports: ['us:a#b']\ninputs:",
             ("added_import:us:a#b",),
         ),
+        # Only the spelling differs.
+        ("formula: 5", "formula: '5'", ()),
+        ("formula: 5", "formula: 5.0", ()),
+        ("formula: 5", "formula: '5.00'", ()),
+        ("from: '2026-01-01'", "from: 2026-01-01", ()),
+        ("Made-up module.", "|\n    Made-up module.", ()),
+        ("Made-up module.", ">-\n    Made-up\n    module.", ()),
+        ("format: rulespec/v1", "format: rulespec/v1 # note", ()),
+        (
+            "  entity: Person\n  dtype: Money\n",
+            "  dtype: Money\n  entity: Person\n",
+            (),
+        ),
+        # The encoder sets the source hash.
+        (SOURCE_SHA256, "0" * 64, ()),
     ],
 )
 def test_the_comparison_names_what_differs(tmp_path, old, new, expected):
-    target = tmp_path / "2.yaml"
-    target.write_text(MODULE.replace(old, new))
-    target.with_suffix(".test.yaml").write_text(TESTS)
-    candidate = ValidationRetryCandidate(MODULE, TESTS)
-    assert _repair_candidate_changes(target, candidate) == expected
+    assert _changes(tmp_path, MODULE.replace(old, new)) == expected
 
 
-def test_true_and_one_differ(tmp_path):
-    target = tmp_path / "2.yaml"
-    target.write_text(MODULE.replace("formula: 5", "formula: true"))
-    target.with_suffix(".test.yaml").write_text(TESTS)
-    candidate = ValidationRetryCandidate(
-        MODULE.replace("formula: 5", "formula: 1"), TESTS
+@pytest.mark.parametrize(
+    ("was", "now", "differs"),
+    [
+        ("1", "true", True),
+        ("null", "0", True),
+        ("null", "None", True),
+        ("'1,5'", "15", True),
+        ("0.1", "0.01", True),
+        ("true", "'true'", False),
+        ("0.10", "'0.10'", False),
+    ],
+)
+def test_other_values(tmp_path, was, now, differs):
+    candidate = (MODULE.replace("formula: 5", f"formula: {was}"), TESTS)
+    module = MODULE.replace("formula: 5", f"formula: {now}")
+    expected = ("changed_rule:second_rule",) if differs else ()
+    assert _changes(tmp_path, module, candidate=candidate) == expected
+
+
+def test_an_import_hash_is_no_change_and_its_target_is(tmp_path):
+    proof = (
+        "  metadata: {proof: {atoms: [{import: "
+        "{target: 'us:a#b', output: b, hash: 'sha256:1'}}]}}\n"
     )
-    assert _repair_candidate_changes(target, candidate) == ("changed_rule:second_rule",)
+    candidate = (MODULE + proof, TESTS)
+    module = MODULE + proof.replace("sha256:1", "sha256:2")
+    assert _changes(tmp_path, module, candidate=candidate) == ()
+    module = MODULE + proof.replace("us:a#b", "us:c#b")
+    assert _changes(tmp_path, module, candidate=candidate) == (
+        "changed_rule:second_rule",
+    )
+
+
+def test_a_case_is_named_when_the_tests_are_a_mapping(tmp_path):
+    def mapping(tests):
+        return yaml.safe_dump({"cases": yaml.safe_load(tests)})
+
+    tests = mapping(TESTS.replace("second_rule: 5", "second_rule: 7"))
+    candidate = (MODULE, mapping(TESTS))
+    assert _changes(tmp_path, MODULE, tests, candidate) == ("changed_test:base case",)
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [
+        {"validation_retry_candidate": None},
+        {"review_findings_paths": []},
+        {"accept_valid_retry_candidate": True},
+    ],
+)
+def test_the_run_itself_refuses_the_switch_without_what_it_needs(tmp_path, changed):
+    candidate = ValidationRetryCandidate(MODULE, TESTS, context_role="passing")
+    options = {
+        "validation_retry_candidate": candidate,
+        "review_findings_paths": [tmp_path / "findings.txt"],
+        **changed,
+    }
+    with pytest.raises(ValueError, match="requires the candidate and review"):
+        evals.run_model_eval(
+            ["us/statute/26/1/j/2"],
+            ["openai:x"],
+            tmp_path,
+            tmp_path,
+            tmp_path,
+            None,
+            generate_from_candidate=candidate,
+            **options,
+        )
 
 
 # The hosted signing run
