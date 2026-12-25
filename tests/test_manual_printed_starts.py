@@ -25,7 +25,7 @@ def basis(text, day=DAY, **kwargs):
     return sde.start_basis(evidence(), day, source_text=text, **kwargs)
 
 
-# Words of three pages of the SSA manual: SI 00502.108, 01130.455 and 01130.680.
+# Shortened from three pages of the SSA manual: SI 00502.108, 01130.455 and 01130.680.
 PERSON = (
     "For example, if an alien entered the U.S. on 5/16/80 in one of the categories, "
     "they are a qualified alien, beginning 5/16/80."
@@ -114,6 +114,8 @@ def test_a_date_that_no_word_denies_counts_as_before(text, start):
         "no longer effective",
         "not effective on",
         "It does not begin on",
+        "It did not go into effect",
+        "It will no longer be effective",
         "It may not become operative",
         "It never took effect",
         "This cannot start",
@@ -126,18 +128,53 @@ def test_an_end_or_a_negated_beginning_denies_the_start(front):
     # Stored text wraps, but a blank line ends the sentence.
     assert basis(f"{front}\nJuly 1, 2024".replace(" ", "\n", 1)) is None
     assert basis(f"{front}\n\nJuly 1, 2024") == "printed"
-    # A place in another form keeps the date, and a point in time does not.
+    # A place in another form keeps the date. "After" and "starting" do not.
     assert basis(f"{front} July 1, 2024. Effective July 1, 2024") == "printed"
-    assert basis(f"{front} July 1, 2024. Starting July 1, 2024") is None
+    assert basis(f"{front} July 1, 2024; on or after July 1, 2024") is None
+    assert basis(f"{front} July 1, 2024; starting July 1, 2024") is None
 
 
-@pytest.mark.parametrize("point", ["beginning", "starting", "commencing", "after"])
-def test_an_event_beside_a_point_in_time_denies_the_start(point):
-    assert basis(f"Limits {point} July 1, 2024") == "printed"
-    assert basis(f"Paid on July 1, 2024, due {point} July 1, 2024") is None
-    assert basis(f"Paid on July 1, 2024, due {point} with the 1 July 2024") == (
-        "printed" if point == "after" else None
-    )
+@pytest.mark.parametrize("since", ["beginning", "starting", "commencing"])
+def test_an_event_and_a_status_since_then_deny_the_start(since):
+    assert basis(f"Limits {since} July 1, 2024") == "printed"
+    assert basis(f"She entered on July 1, 2024, eligible {since} July 1, 2024") is None
+    for word in ("on", "with", "from the"):
+        text = f"She entered on July 1, 2024, eligible {since} {word} 1 July 2024"
+        assert basis(text) is None
+    # A capital opens the sentence of a rule.
+    rule = f"{since.capitalize()} July 1, 2024, we count it. Paid on July 1, 2024."
+    assert basis(rule) == "printed"
+
+
+@pytest.mark.parametrize(
+    ("text", "start"),
+    [
+        # Shortened from Alaska MC 18-01, SSA SI 00502.100 and Texas MEPD B-2600.
+        (
+            "Beginning January 1, 2011, we are making several changes. Clarifies "
+            "that on January 1, 2011, the amount is indexed.",
+            "2011-01-01",
+        ),
+        (
+            "For claims filed on or after 8/22/96, only the following may be "
+            "eligible: aliens who were receiving SSI on 8/22/96.",
+            "1996-08-22",
+        ),
+        (
+            "On March 1, 2005, Texas implemented the program. It covers services on "
+            "or after March 1, 2005.",
+            "2005-03-01",
+        ),
+        # Shortened from the Medicare claims manual, chapter 4, 20.6.16.
+        (
+            "On January 1, 2018, CMS established the modifier. Specifically, "
+            "beginning January 1, 2018, hospitals report it.",
+            "2018-01-01",
+        ),
+    ],
+)
+def test_an_event_beside_the_start_of_a_rule_denies_nothing(text, start):
+    assert basis(text, date.fromisoformat(start)) == "printed"
 
 
 @pytest.mark.parametrize(

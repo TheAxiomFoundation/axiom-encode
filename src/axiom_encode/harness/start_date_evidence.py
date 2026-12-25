@@ -1396,20 +1396,22 @@ def _printed_date_starts(text: str, value: date) -> Iterator[int]:
 
 # What stands directly in front of a date in a manual, as far as it says that no
 # rule of the page starts there (#2941): the end of a period or of a rule, also as
-# a beginning that the text negates (`end`), a point in time that a new rule and
-# the status of a person share (`since`), or the day of an event (`event`). "Takes
-# effect on" is none of them. On folded text, as below: a blank line ends the
-# sentence, and a single line break is a wrap.
+# a beginning that the text negates (`end`), "after" (`after`), or inside a sentence
+# the day of an event (`event`) or since when somebody has a status (`since`).
+# "Takes effect on" is none of them, and a capital opens the sentence of a rule
+# ("Beginning January 1, 2011, we"). On folded text, as below: a blank line ends
+# the sentence, and a single line break is a wrap.
 _START_WORD = (
     r"(?:effective|operative|(?:in|takes?|took|into) effect|in force"
     r"|into (?:force|operation)|beg(?:ins?|an)|start(?:s|ed)?|commence[sd]?)"
 )
 _FRONT_OF_DAY = re.compile(
     r"(?:(?P<end>\b(?:before|prior to|until|through|thru|by|later than)|\d,? to"
-    r"|\b(?:no longer|not|never|cannot|ceases? to)(?: (?:yet|again|be|become|come|go))*"
+    r"|\b(?:no longer|not|never|cannot|ceases? to)(?: (?:be|become|come|go))*"
     rf" {_START_WORD}(?: on)?)"
-    r"|(?P<since>\b(?:(?:beginning|starting|commencing)(?: (?:on|with|from))?|after))"
-    rf"|\b{_START_WORD} on|(?P<event>\bon)) (?:the )?\Z",
+    r"|(?P<after>\bafter)"
+    r"|(?P<since>\b(?-i:beginning|starting|commencing)(?: (?:on|with|from))?)"
+    rf"|\b{_START_WORD} on|(?P<event>\b(?-i:on))) (?:the )?\Z",
     re.IGNORECASE,
 )
 
@@ -1418,8 +1420,8 @@ def _words_deny_start(text: str, places: Iterable[int]) -> bool:
     """Whether the words in front of a date, printed at ``places``, deny a start.
 
     They deny it only where each place can be read: one of them is an end ("prior
-    to July 1, 2004, count it; on or after July 1, 2004, do not"), or an event
-    stands beside a point in time ("entered on 5/16/80 ... beginning 5/16/80").
+    to July 1, 2004, count it; on or after July 1, 2004, do not"), or they tell of
+    one person ("entered on 5/16/80 ... beginning 5/16/80").
     One place in any other form, such as "effective" or the stamp of a page,
     keeps the date.
     """

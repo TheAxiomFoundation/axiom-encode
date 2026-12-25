@@ -834,10 +834,10 @@ Known limits of the rule:
   "later than", "1/1/2024 to", or a negated beginning ("no longer effective", "does
   not begin"). So "prior to July 1, 2004 ... on or after July 1, 2004" gives no
   start: the page holds two rules, and code cannot tell which one the start belongs
-  to. Or an event stands beside a point in time: "entered on 5/16/80 ... beginning
-  5/16/80" tells of one person. One place in any other form keeps the date, such as
-  "effective", the stamp of a page ("Change #1-2026 February 1, 2026") or the first
-  day of a period. A single line break is a wrap, and a blank line ends the sentence.
+  to. Or the places tell of one person: "entered on 5/16/80 ... beginning 5/16/80",
+  both inside a sentence. One place in any other form keeps the date, such as
+  "effective", "Beginning January 1, 2011, we", the stamp of a page ("Change #1-2026
+  February 1, 2026") or the first day of a period. A single line break is a wrap, and a blank line ends the sentence.
   Limits: a date that no word denies counts whatever it is for ("Paid July 1, 2024",
   a birth date, "after December 31, 1996"). A right start is refused where the page
   prints it only as the border between two rules, or only as the end of the old one.
