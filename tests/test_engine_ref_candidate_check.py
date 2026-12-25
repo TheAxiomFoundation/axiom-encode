@@ -30,7 +30,7 @@ from axiom_encode.harness.admission_cli import (
     run_admission_score,
 )
 from axiom_encode.toolchain import load_rulespec_local_corpus_release
-from tests.environment_assertions import hides_environment
+from tests.environment_assertions import hides_environment, raising
 from tests.real_engine import binding_receipt
 from tests.release_object_fixtures import (
     TEST_RELEASE_PUBLIC_KEY,
@@ -1083,7 +1083,7 @@ def test_a_promotion_goes_on_with_the_pinned_engine_or_without_a_pin(
         pin(world, pins(OTHER_COMMIT))
     else:
         pin_none_or_the_named_one(world, engine, case)
-    monkeypatch.setattr(cli, "resolve_corpus_source_unit", _stand_in_raising(_Seen))
+    monkeypatch.setattr(cli, "resolve_corpus_source_unit", raising(_Seen))
     with pytest.raises(_Seen):
         promote(world, engine.root, ref)
 
@@ -1104,18 +1104,9 @@ def test_the_replacement_promotion_compares_the_named_engine_with_the_pin(
         replacement.run(monkeypatch)
 
 
-def _stand_in_raising(error):
-    def stand_in(*_arguments, **_options):
-        raise error
-
-    return stand_in
-
-
 def validate_until_the_corpus(world, engine, ref, monkeypatch, capsys):
     """Run ``validate`` until it would load the corpus; return what it said."""
-    monkeypatch.setattr(
-        cli, "load_rulespec_local_corpus_release", _stand_in_raising(_Seen)
-    )
+    monkeypatch.setattr(cli, "load_rulespec_local_corpus_release", raising(_Seen))
     named = [] if ref is None else ["--axiom-rules-engine-ref", ref]
     arguments = [
         "axiom-encode",
@@ -1185,7 +1176,7 @@ def test_a_promotion_refuses_a_pins_file_that_is_a_link(world, engine, monkeypat
 def encode_until_the_roots(world, ref, monkeypatch, capsys, *, apply):
     """Start an encode, stop it before any work; return what it said."""
     monkeypatch.setattr(
-        cli, "_authoritative_rulespec_dependency_scope", _stand_in_raising(_Seen)
+        cli, "_authoritative_rulespec_dependency_scope", raising(_Seen)
     )
     args = SimpleNamespace(
         axiom_rules_engine_ref=ref, policy_repo_path=world.checkout, apply=apply
