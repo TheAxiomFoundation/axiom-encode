@@ -5,10 +5,9 @@ from __future__ import annotations
 import logging
 import re
 from bisect import bisect_right
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from itertools import takewhile
-from operator import itemgetter
 
 from axiom_encode.corpus_resolver import (
     PROOF_EVIDENCE_SEGMENT_SEPARATOR,
@@ -32,16 +31,22 @@ _MARKED_NUMBER = re.compile(r"([1-9][0-9]{0,3})([A-Z]*)")
 _MARKED_LETTERS = re.compile(r"[a-z]+")
 _MARKED_CAPITALS = re.compile(r"[A-Z]+")
 # The label of a line without a mark: "2", "2.", "(2)", "2 Fly.", "b" or "b now.", but
-# not "2 kites" or "it". An inserted one ends in a to d, since "of" and "it" are words.
+# not "2 kites", "b × c" or "it". An inserted one ends in a to d, since "of" is a word.
 _LABEL_OF_A_LINE = re.compile(
-    r"\(?(?:([0-9]+[A-Z]*)(?=\)|\.?(?:\Z|\s+[A-Z(]))"
-    r"|([a-z]|[ivx]{2,}[a-d]?)(?=\)|\.?(?:\Z|\s))|([a-z][a-d])(?=\)|\.?\Z))"
+    r"\(?(?:([0-9]+[A-Z]*)(?=\)|\.?(?:\Z|\s+[^\da-zāēīōū]))"
+    r"|([a-z]|[ivx]{2,}[a-d]?)(?=\)|\.?(?:\Z|\s+[\w\"'(\[‘“]))"
+    r"|([a-z][a-d])(?=\)|\.?\Z))"
 )
-# "After section 8(2), insert:". The labels below it can be those of quoted law.
-_AMENDS = re.compile(
-    r"\b(?:(?:add|amend|insert)(?:s|ed|ing)?|(?:replac|substitut)(?:es?|ed|ing))\b",
+# A lead-in to quoted law, whose labels aren't those of the row: "After section 9(4),
+# insert:" or "applies as if it read:", but not "is found by adding these amounts:".
+_QUOTES_LAW = re.compile(
+    r"\b(?:insert|substitut)|\bamended (?:by|as|to)\b|\breplac.*\bwith\b"
+    r"|\badd(?:s|ed|ing)?\b.*(?:section|paragraph|clause|part|schedule|definition)s?\b"
+    r"|\b(?:add|read(?:s|ing)?(?: as follows)?)\W*\Z",
     re.IGNORECASE,
 )
+_ENDS_AN_ITEM = re.compile(r"(?:[;.]|[;,] (?:and|or|but))\Z")
+_DASH, _TWO_LEVELS = "\u2014", "can be read at two levels"
 _ROMAN_DIGITS = (
     (1000, "m"),
     (900, "cm"),
@@ -57,10 +62,6 @@ _ROMAN_DIGITS = (
     (4, "iv"),
     (1, "i"),
 )
-
-
-# For subsections, paragraphs and subparagraphs: each label with its place in the order.
-_LabelsInOrder = list[list[tuple[tuple[int, str], str]]]
 
 
 @dataclass(frozen=True)
@@ -178,13 +179,12 @@ def marked_outline(marks: PublisherSpans) -> MarkedOutline:
     """The numbered subsections of a row and what is below them, from its marks.
 
     Every label has to take the one place that the legal order leaves it: a
-    number is a subsection, small letters below it are its paragraphs, small
-    roman numerals below a paragraph are its subparagraphs, and capitals below a
-    numeral are the level under that. One label that is repeated, goes back,
-    shares its line with other text while another label doesn't, or fits two
-    levels refuses the whole row. So does one that skips a label which another
-    line of the row holds. One number by itself proves no list, since it can be
-    the row's own number.
+    number is a subsection, small letters below it are its paragraphs, and
+    small roman numerals below a paragraph are its subparagraphs. `_Habits`
+    reads what else New Zealand's labels do. One label that is repeated, goes
+    back, shares its line with other text while another label doesn't, or fits
+    two levels refuses the whole row. One number by itself proves no list,
+    since it can be the row's own number.
     """
 
     text = marks.body.strip()
@@ -193,31 +193,46 @@ def marked_outline(marks: PublisherSpans) -> MarkedOutline:
     alone = [_alone_on_line(text, start, end) for start, end in marks.labels]
     if not any(alone):
         return MarkedOutline(refusal="no label stands alone on its line")
-    tokens = [text[start:end] for start, end in marks.labels]
-    unmarked, quoted_from = _unmarked_lines(text, marks.labels)
-    # The labels so far of each open list: numbers, letters, numerals, capitals.
-    lists: list[dict[str, None]] = []
+    habits = _Habits(text, marks.labels)
+    last, seen = habits.last, habits.seen
     numeral: tuple[int, str] | None = None
     placed: list[tuple[tuple[str, ...], int, int, tuple[int, str] | None]] = []
-    for index, ((start, end), token) in enumerate(
-        zip(marks.labels, tokens, strict=True)
-    ):
+    needs_a_habit, doubt = False, habits.quoted_law
+    for index, (start, end) in enumerate(marks.labels):
+        token = text[start:end]
         # The refusal is shown to people and to the reviewer: keep it short.
         shown = f"label `{token[:20]}` at character {start}"
         if not alone[index]:
             return MarkedOutline(refusal=f"{shown} isn't alone on its line")
-        level = _level_of(index, tokens, lists, numeral, unmarked, start > quoted_from)
+        kinds = _MARKED_NUMBER, _MARKED_LETTERS, _MARKED_CAPITALS
+        if not any(kind.fullmatch(token) for kind in kinds[: max(2, len(last))]):
+            return MarkedOutline(
+                refusal=f"{shown} is no number, small letter or small roman numeral"
+            )
+        levels = [
+            level
+            for level, previous in enumerate([*last, None][:4])
+            if _comes_next(level, previous, numeral, token)
+            and (*last[:level], token) not in seen
+        ]
+        level: int | str
+        if levels in ([0], [1], [2]):
+            level = levels[0]
+            if habits.leave_doubt(index, level, numeral):
+                doubt = doubt or f"{shown} {_TWO_LEVELS}"
+        else:
+            needs_a_habit = True
+            level = habits.level(index, levels, numeral)
         if isinstance(level, str):
             return MarkedOutline(refusal=f"{shown} {level}")
         if level < 3:
-            numeral = _next_roman(numeral, token) or _order(2, token)
-            numeral = numeral if level == 2 else None
-        del lists[level + 1 :]
-        if level == len(lists):
-            lists.append({})
-        lists[level][token] = None
-        path = tuple(next(reversed(labels)) for labels in lists)
-        placed.append((path, start, end, numeral if level == 2 else None))
+            following = _next_roman(numeral, token) or _order(2, token)
+            numeral = following if level == 2 else None
+        last[level:] = [token]
+        seen.add(tuple(last))
+        placed.append((tuple(last), start, end, numeral if level == 2 else None))
+    if needs_a_habit and doubt:
+        return MarkedOutline(refusal=doubt)
     if sum(len(path) == 1 for path, *_ in placed) < 2:
         return MarkedOutline(refusal="fewer than two numbered labels")
 
@@ -248,163 +263,154 @@ def _alone_on_line(text: str, start: int, end: int) -> bool:
     return True
 
 
-def _level_of(
-    index: int,
-    tokens: Sequence[str],
-    lists: Sequence[Mapping[str, None]],
-    numeral: tuple[int, str] | None,
-    unmarked: _LabelsInOrder,
-    below_quoted_law: bool,
-) -> int | str:
-    """The level of a label, 0 for a subsection, or why the row has no outline.
+class _Habits:
+    """Four habits of New Zealand's labels, and what speaks against each (#2986).
 
-    The label comes next in one open list or starts a new one. If it does neither,
-    it can skip labels that were repealed, or come after those that were inserted
-    ahead of it, but never where a second reading or a lost mark is possible.
+    A repealed label is missing (1, 3, 3A), one ahead of the first has two letters
+    (1, 1AA, 1A), i follows h, and capitals stand below a numeral. A row that needs
+    one of them gets no outline if any of its labels has a second reading, or if
+    labels in it can be those of quoted law. Any other row reads as it did before.
     """
 
-    token = tokens[index]
-    last = [next(reversed(labels)) for labels in lists]
-    levels = [
-        level
-        for level, previous in enumerate([*last, None][:4])
-        if _comes_next(level, previous, numeral, token)
-    ]
-    following = tokens[index + 1] if index + 1 < len(tokens) else ""
-    if len(levels) == 2 and token == "i":
-        # Below h this is the next letter or the first numeral. A line "ii" without
-        # a mark leaves that open.
-        if following == "ii":
-            levels = levels[1:]
-        elif not _held_label(2, "i", "iii", unmarked, ()) and (
-            following == "j" or _MARKED_NUMBER.fullmatch(following)
-        ):
-            levels = levels[:1]
-    if token == "aa" and len(lists) == 1:
-        # Inserted ahead of a, which has to follow in the same subsection.
-        own = takewhile(
-            lambda label: not _MARKED_NUMBER.fullmatch(label), tokens[index:]
-        )
-        levels = [1] if "a" in own else []
-    elif not levels:
-        levels = [
-            level
-            for level, previous in enumerate(last)
-            if _skips_labels(level, previous, numeral, token)
-            or _comes_after_its_insertions(previous, token, lists[level])
+    def __init__(self, text: str, labels: Sequence[tuple[int, int]]) -> None:
+        self._text = text
+        self._starts = [start for start, _end in labels]
+        self._tokens = [text[start:end] for start, end in labels]
+        # The reader keeps the path of the label above and all paths so far here.
+        self.last: list[str] = []
+        self.seen: set[tuple[str, ...]] = set()
+        self.quoted_law = ""
+        marked, unmarked, sentence = {*self._starts}, set(), ""
+        for line in re.finditer(r"\S[^\r\n]*", text):
+            words = line.group().rstrip()
+            if line.start() in marked:
+                sentence = ""
+                continue
+            if found := _LABEL_OF_A_LINE.match(words):
+                unmarked.add(found[found.lastindex])
+            # A lead-in can run over two lines.
+            sentence = f"{sentence} {words}"[-300:]
+            if words.endswith((":", _DASH)) and _QUOTES_LAW.search(sentence):
+                if line.start() < self._starts[-1]:
+                    self.quoted_law = f"`{words[-40:]}` can quote the labels below it"
+            if words.endswith((".", ";", ":", _DASH)):
+                sentence = ""
+        # The labels that lines hold without a mark, in the order of each level.
+        self._unmarked = [
+            sorted((at, label) for label in unmarked if (at := _order(level, label)))
+            for level in range(3)
         ]
-        if len(levels) == 1:
-            (level,) = levels
-            deeper = [label for labels in lists[level + 1 :] for label in labels]
-            if held := _held_label(level, last[level], token, unmarked, deeper):
-                return f"skips `{held}`, which a line of the row holds"
-            if below_quoted_law:
-                return "skips a label and can belong to quoted law"
-    if len(levels) > 1:
-        return "can be read at two levels"
-    if levels and (levels[0] == len(lists) or token not in lists[levels[0]]):
-        return levels[0]
-    kinds = (_MARKED_NUMBER, _MARKED_LETTERS, _MARKED_CAPITALS)[: 2 + (len(lists) > 2)]
-    if any(kind.fullmatch(token) for kind in kinds):
+
+    def leave_doubt(
+        self, index: int, level: int, numeral: tuple[int, str] | None
+    ) -> bool:
+        """Whether a label that comes next can also be a later one of another list."""
+
+        token = self._tokens[index]
+        if level == 1 and numeral and (place := _order(2, token)):
+            # Below u with numerals up to iii, v is a letter, or iv is missing.
+            return numeral < place
+        # Below g, i is the first numeral, or h is missing.
+        return token == "i" > self.last[1] and self._level_of_i(index) != 2
+
+    def level(
+        self, index: int, levels: Sequence[int], numeral: tuple[int, str] | None
+    ) -> int | str:
+        """The level of a label that needs a habit, or why it has none."""
+
+        token, last, seen = self._tokens[index], self.last, self.seen
+        if levels == [3]:
+            # A list of capitals starts below words that open it.
+            return _TWO_LEVELS if token == "A" and self._above(index) == ";" else 3
+        if levels:
+            return token == "i" and self._level_of_i(index) or _TWO_LEVELS
+        if token == "aa" and len(last) == 1:
+            # Ahead of a, which has to follow in the same subsection.
+            labels = self._tokens[index:]
+            if "a" in takewhile(lambda label: not label[0].isdigit(), labels):
+                return 1
+        for level, previous in enumerate(last[:3]):
+            path = *last[:level], token
+            if path in seen:
+                continue
+            if previous[:-1] == token and token[-1] in "aA":
+                # 1A after 1AA and 1AB, which were inserted ahead of it.
+                if (*path[:-1], token + token[-1]) in seen:
+                    return level
+            then = numeral if level == 2 else _order(level, previous)
+            now = _order(level, token)
+            if not then or not now or then >= now:
+                continue
+            if level == 1 and token[0] in "ivx":
+                return _TWO_LEVELS
+            held = self._held(level, then, now)
+            if level == 1:
+                # A numeral below g can itself be the letter i.
+                below = (x for x in "ivx" if (*last[:2], x) in seen)
+                held = held or next((x for x in below if previous < x < token), "")
+            if not held:
+                return level
+            return f"skips `{held}`, which another line of the row holds"
         return "is repeated or out of order"
-    return "is no number, small letter or small roman numeral"
+
+    def _level_of_i(self, index: int) -> int | None:
+        """2 for the first numeral below a letter, 1 for the letter after h.
+
+        The next label and the words above have to agree, and no line may hold a
+        label between without its mark.
+        """
+
+        letter, above = self.last[1], self._above(index)
+        below = "".join(self._tokens[index + 1 : index + 2])
+        if letter >= "g" and above == ":" == self._above(index - 1):
+            # The items above end with a colon too, so it opens no list.
+            above = ";"
+        if above == _DASH and letter[0] != "h" or below == "ii" and above != ";":
+            if not self._held(1, (ord(letter[0]), ""), (ord("i"), "a")):
+                return 2
+        elif below == "j" or below[:1].isdigit() and above != ":":
+            if above != _DASH and not self._held(2, (1, ""), (5, "")):
+                return 1
+        return None
+
+    def _held(self, level: int, then: tuple[int, str], now: tuple[int, str]) -> str:
+        """A label between two places that a line holds without a mark, or nothing."""
+
+        unmarked = self._unmarked[level]
+        at = bisect_right(unmarked, (then, "~"))
+        return next(
+            (label for place, label in unmarked[at : at + 1] if place < now), ""
+        )
+
+    def _above(self, index: int) -> str:
+        """The end of the words above a label: a dash, a colon, or ; for an item's end."""
+
+        start = self._starts[index]
+        words = self._text[max(0, start - 60) : start].rstrip()
+        ends_an_item = _ENDS_AN_ITEM.search(words)
+        return ";" if ends_an_item else words[-1:].replace("\u2013", _DASH)
 
 
 def _comes_next(
     level: int, previous: str | None, numeral: tuple[int, str] | None, token: str
 ) -> bool:
     if level == 0:
-        return _MARKED_NUMBER.fullmatch(token) is not None and _number_follows(
-            previous, token
-        )
+        return token[0].isdigit() and _number_follows(previous, token)
     if level == 2:
         return _next_roman(numeral, token) is not None
-    first, kind = ("a", _MARKED_LETTERS) if level == 1 else ("A", _MARKED_CAPITALS)
-    if kind.fullmatch(token) is None:
-        return False
+    first = "a" if level == 1 else "A"
     return (
         token == first if previous is None else _suffix_follows(previous, token, first)
     )
 
 
-def _comes_after_its_insertions(
-    previous: str, token: str, labels: Mapping[str, None]
-) -> bool:
-    """Whether 1A comes after 1AA, 1AB. A label ahead of the first gets two letters.
-
-    That 1AA can come after 1 needs no rule: it skips 1A, as if that were repealed.
-    """
-
-    return token[-1] in "aA" and previous[:-1] == token and token + token[-1] in labels
-
-
-def _skips_labels(
-    level: int, previous: str, numeral: tuple[int, str] | None, token: str
-) -> bool:
-    if level == 1:
-        # A second list i, ii below one paragraph is no paragraph i, ii.
-        as_numeral = _order(2, token)
-        if token[0] == "i" or as_numeral and len(token) - len(as_numeral[1]) > 1:
-            return False
-    then, now = numeral if level == 2 else _order(level, previous), _order(level, token)
-    return then is not None and now is not None and then < now
-
-
-def _held_label(
-    level: int,
-    previous: str,
-    token: str,
-    unmarked: _LabelsInOrder,
-    deeper: Sequence[str],
-) -> str | None:
-    """A label between two of its level that another line of the row holds."""
-
-    then, now = _order(level, previous), _order(level, token)
-    at = bisect_right(unmarked[level], then, key=itemgetter(0))
-    lines = [*unmarked[level][at : at + 1]]
-    lines += [(_order(level, label), label) for label in deeper]
-    return next((label for place, label in lines if place and then < place < now), None)
-
-
 def _order(level: int, token: str) -> tuple[int, str] | None:
-    """Where a label stands in the order of its level: 2, 2A, 2AA, 2B, 3.
+    """Where a label stands in the order of its level: 2, 2A, 2AA, 2B, 3."""
 
-    Capitals have no place here, so none of them may be missing.
-    """
-
-    if level == 0:
-        found = _MARKED_NUMBER.fullmatch(token)
-        return None if found is None else (int(found[1]), found[2])
-    if _MARKED_LETTERS.fullmatch(token) is None:
+    if (found := _PLACES[level].fullmatch(token)) is None:
         return None
-    if level == 1:
-        return ord(token[0]), token[1:]
-    # The longest numeral at its start: iva is iv and a, not i and va.
-    for end in range(len(token), 0, -1):
-        if token[:end] in _NUMERALS:
-            return _NUMERALS[token[:end]], token[end:]
-    return None
-
-
-def _unmarked_lines(
-    text: str, labels: Sequence[tuple[int, int]]
-) -> tuple[_LabelsInOrder, int]:
-    """The labels that lines hold without a mark, and where the row quotes law."""
-
-    marked = {start for start, _end in labels}
-    unmarked: set[str] = set()
-    quoted_from = len(text)
-    for line in re.finditer(r"\S[^\r\n]*", text):
-        words = line.group().rstrip()
-        if line.start() not in marked and (found := _LABEL_OF_A_LINE.match(words)):
-            unmarked.add(found[found.lastindex])
-        if words.endswith((":", "\u2014")) and _AMENDS.search(words):
-            quoted_from = min(quoted_from, line.start())
-    places = [
-        sorted((place, label) for label in unmarked if (place := _order(level, label)))
-        for level in range(3)
-    ]
-    return places, quoted_from
+    value = (int, ord, _NUMERALS.get)[level](found[1])
+    return None if value is None else (value, found[2])
 
 
 def _suffix_follows(previous: str, token: str, first: str) -> bool:
@@ -446,7 +452,12 @@ def _roman(value: int) -> str:
     return numeral
 
 
-# No list of subparagraphs is longer. Of the letters, only i, v and x are here.
+# Numbers, letters and numerals, each with the letters of an inserted label.
+_PLACES = (
+    _MARKED_NUMBER,
+    re.compile(r"([a-z])([a-h]*)"),
+    re.compile(r"([ivx]+)([a-h]*)"),
+)
 _NUMERALS = {_roman(value): value for value in range(1, 40)}
 
 
@@ -489,12 +500,11 @@ def _is_insertion_after(part: MarkedPart, token: str) -> bool:
         found, current = map(_MARKED_NUMBER.fullmatch, (token, label))
         return found is not None and found[2] != "" and found[1] == current[1]
     if len(part.path) in (2, 4):
-        first, kind = ("a", _MARKED_LETTERS), ("A", _MARKED_CAPITALS)
-        first, kind = first if len(part.path) == 2 else kind
+        kind = _MARKED_LETTERS if len(part.path) == 2 else _MARKED_CAPITALS
         return (
             len(token) > 1
             and kind.fullmatch(token) is not None
-            and _suffix_follows(label, token, first)
+            and _suffix_follows(label, token, "a" if len(part.path) == 2 else "A")
         )
     following = _next_roman(part.numeral, token)
     return following is not None and following[1] != ""

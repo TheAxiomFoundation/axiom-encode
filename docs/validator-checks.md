@@ -1479,32 +1479,37 @@ one in brackets: `(2)`, `(3)(a)`, `(3)(a)(i)`, `(3)(a)(i)(A)`. `marked_outline` 
 
 **What counts as an outline.** A marked number, with capitals after it for an
 inserted one, is a subsection. Marked small letters below it are its paragraphs,
-marked small roman numerals below a paragraph are its subparagraphs, and marked
-capitals below a numeral are a fourth level. Text above the first label is no part. A
-list starts with 1, a, i or A. An inserted label adds a letter to the one before it, A
-or B first (2, 2A, 2AA, 2B or 2, 2B, 2BA, 2C). Three more habits are read:
+and marked small roman numerals below a paragraph are its subparagraphs. Text
+above the first label is no part. A list starts with 1, a, i or A. An inserted label
+adds a letter to the one before it, A or B first (2, 2A, 2AA, 2B or 2, 2B, 2BA, 2C).
 
-- **Gaps.** A repeal takes a part out of the text, so labels run 1, 3, 3A, 4 or a, c. A
-  number, letter or numeral may skip others if no other line of the row holds one of
-  them ("2", "(2)" or "2 Fly.").
-- **1AA before 1A.** A label that is inserted ahead of the first one gets two letters:
-  1, 1AA, 1AB, 1A and aa, ab, a.
-- **i after h.** Before j or the next subsection it is paragraph (i). Before ii it is
-  subparagraph (i) of (h).
+Four more habits of New Zealand's labels are read:
+
+- **Gaps.** A repealed part is taken out of the text, so labels run 1, 3, 3A, 4 or a, c.
+  A number, letter or numeral may skip others, unless a line without a mark starts with
+  one of them ("2", "(2)" or "2 Fly.") or a marked numeral can be one (i below g).
+- **1AA before 1A.** A label inserted ahead of the first one gets two letters: 1, 1AA,
+  1AB, 1A and aa, ab, a.
+- **i after h.** Before ii it is subparagraph (i) of (h), unless an item ends above it
+  ("; or"). Before j or the next subsection it is paragraph (i), unless the words above
+  it open a list ("—", and before a subsection also ":").
+- **Capitals** below a small roman numeral are a fourth level. They may skip none.
+
+A row that needs one of them gives no parts if another label in it has a second
+reading: i below g is a subparagraph, or paragraph (i) with (h) repealed. It gives none
+either if labels stand below a line that quotes other law ("After section 8(2),
+insert:"). A row that needs none of them is read without these two questions.
 
 The whole row gives no parts if one label
 
 - is repeated or goes back (so 1AA before 1 gives none either),
-- skips a label that another line holds, or skips any label at the start of a list, among
-  capitals, or below a line such as "After section 8(2), insert:", where it can belong to
-  the quoted law,
 - shares its line with other text while another label stands alone,
 - lies outside the row's text,
 - fits two levels, such as i between h and k, or v after h, i, ii, iii,
 - is anything else, such as a capital letter below a paragraph, or
 - has an inserted label below it that stands alone on its line without a mark: any
   one of its number below a subsection (2A or 2D below 2), the next one below a
-  paragraph or subparagraph.
+  paragraph, subparagraph or capital.
 
 A row with fewer than two numbered labels has no parts either: one number can be
 the row's own. If a row has two or more and gives no parts, the advisory check
@@ -1533,7 +1538,10 @@ lost that text. Only a citation covers it.
 **What still goes unseen.** As with brackets, a short quote that the row prints in
 two parts counts for the shorter one (if the quote holds a label, for none), and a
 quote of a heading alone counts for the part above it. If the publisher leaves out the mark of a plain number, letter or
-numeral that ends its list, the text of that label belongs to the part before it.
+numeral that ends its list, the text of that label belongs to the part before it. So
+does the text of a capital that ends its list, and of aa ahead of a. If all of the list
+below (h) but (i) is repealed, and no dash stands above that (i), it reads as
+paragraph (i).
 
 **A deferral still gets a finding.** This check accepts a precise deferral of a part.
 But `complete-source-unit:deferral/reason-imprecise` reads the text without the marks.
