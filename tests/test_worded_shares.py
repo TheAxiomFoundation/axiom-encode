@@ -24,34 +24,23 @@ PROPORTION = (
     "class of items entering into the computation of the income of the fund as the total "
     "of each class bears to the income of the fund."
 )
-SHARE = "member_credit * class_income / fund_income"
 # Five percent of an income of 1,000 is 50.
 PERCENTAGE = "The credit of a member is 5 percent of the income of the member."
 IN_WORDS = PERCENTAGE.replace("5 percent", "five per cent")
 AT_ONCE = "If the member asks, then 5 percent of the income is the credit."
+FLAT = "The credit of a member is computed as the income and a flat rate of $20."
 # The check reads two clauses here, and the condition is in the first.
 IF_ASKED = (
     "If the fund asks, it files a return; the units are computed in the same proportion "
     "as the income of each class bears to the income of the fund."
 )
-FLAT = "The credit of a member is computed as the income and a flat rate of $20."
-FACTS = {
-    PROPORTION: {
-        "member_credit": 300,
-        "class_income": 40,
-        "fund_income": 120,
-        "given_share": 0.25,
-        "terms_divide_classes": "not_holds",
-    },
-    **dict.fromkeys((PERCENTAGE, IN_WORDS, AT_ONCE, FLAT), {"income": 1000}),
-    IF_ASKED: {"class_income": 40, "terms_divide_classes": "not_holds"},
-}
-FACTS[f"{PROPORTION} {PERCENTAGE}"] = {**FACTS[PROPORTION], **FACTS[PERCENTAGE]}
-DIVIDED = {"is_divided": ("not terms_divide_classes", "holds")}
+FACTS = {"credit": 300, "class_income": 40, "fund_income": 120, "income": 1000}
+FACTS |= {"given_share": 0.25, "classes_are_equal": "not_holds"}
+RATES = {"credit_rate": 0.05, "flat_rate": 20, "third_rate": 0.03, "no_rate": 0}
 
 
 def _dtype(name):
-    if name.startswith(("is_", "other_is_")):
+    if name.startswith(("is_", "other_is_")) or name == "classes_are_equal":
         return "Judgment"
     return "Rate" if name.endswith("_rate") else "Money"
 
@@ -61,47 +50,39 @@ def _rule(name, formula, quote="", kind="derived"):
     source = {"source": {"corpus_citation_path": ROW, "excerpt": quote}}
     link = {"target": IMPORT, "output": "imported_share", "hash": "sha256:" + "0" * 64}
     atoms = [{"kind": "formula", **source}] if quote else []
-    if "imported_share" in formula:
+    if formula == "imported_share":
         atoms.append({"kind": "import", "import": link})
+    proof = {"atoms": [{"path": "versions[0].formula", **atom} for atom in atoms]}
     return {
         **{"name": name, "kind": kind, **about, "dtype": _dtype(name), "source": ROW},
-        "metadata": {
-            "proof": {"atoms": [{"path": "versions[0].formula", **a} for a in atoms]}
-        },
+        "metadata": {"proof": proof},
         "versions": [{"effective_from": "2020-01-01", "formula": formula}],
     }
 
 
-def _asked(text, rules):
+def _asked(text, rules, quotes=None):
     """The findings that no case shows a clause.
 
-    A rule has a formula, a result that the case asserts, and the words that it quotes.
+    Each rule is "name = formula -> the result that the case asserts, if it does".
     """
-    rules = {name: (*rule, None, text)[:3] for name, rule in rules.items()}
-    law = [
-        _rule("credit_rate", "0.05", text, kind="parameter"),
-        _rule("flat_rate", "20", text, kind="parameter"),
-    ]
+    parts = [rule.replace(" -> ", " = ").split(" = ") for rule in rules.split("; ")]
     module = {
         "format": "rulespec/v1",
-        "imports": [IMPORT] if "imported_share" in str(rules) else [],
-        "inputs": [
-            {"name": name, "dtype": "Judgment" if value == "not_holds" else "Money"}
-            for name, value in FACTS[text].items()
-        ],
+        "imports": [IMPORT] if "imported" in rules else [],
+        "inputs": [{"name": name, "dtype": _dtype(name)} for name in FACTS],
         "rules": [
-            *(rule for rule in law if rule["name"] in str(rules)),
-            *(_rule(name, rule[0], rule[2]) for name, rule in rules.items()),
+            *(
+                _rule(n, str(v), text, "parameter")
+                for n, v in RATES.items()
+                if n in rules
+            ),
+            *(_rule(n, f, (quotes or {}).get(n, text)) for n, f, *_ in parts),
         ],
     }
     case = {
         "period": "2025",
-        "input": {f"{MODULE}#input.{name}": v for name, v in FACTS[text].items()},
-        "output": {
-            f"{MODULE}#{name}": result
-            for name, (_, result, _) in rules.items()
-            if result is not None
-        },
+        "input": {f"{MODULE}#input.{name}": value for name, value in FACTS.items()},
+        "output": {f"{MODULE}#{n}": yaml.safe_load(v[0]) for n, _, *v in parts if v},
     }
     issues = sc.analyze_complete_source_unit(
         yaml.safe_dump(module),
@@ -116,84 +97,75 @@ def _asked(text, rules):
     return [issue for issue in issues if getattr(issue, "check", None) == check]
 
 
+def _rows(table):
+    """The lines "verdict  the rest" of a table, without its remarks."""
+    lines = [line.strip() for line in table.splitlines()]
+    return [line.split(None, 1) for line in lines if line and line[0] != "#"]
+
+
 @pytest.mark.parametrize(
-    ("text", "rules", "met"),
-    [
-        (PROPORTION, {"class_share": (SHARE, 100)}, True),
-        (PROPORTION, {"class_share": ("member_credit * given_share", 75)}, True),
-        (
-            PROPORTION,
-            {
-                "class_part": ("class_income / fund_income", 0.3333333333333333),
-                "class_share": ("member_credit * class_part", 100),
-            },
-            True,
-        ),
-        (
-            PROPORTION,
-            {**DIVIDED, "class_share": (f"if is_divided: {SHARE} else: 0", 100)},
-            True,
-        ),
-        # The import may be the share, and no case can show that it is.
-        (PROPORTION, {**DIVIDED, "class_share": ("imported_share", 100)}, True),
-        # The whole credit, a sum, a difference, a limit, and yes or no.
-        (PROPORTION, {"class_share": ("member_credit", 300)}, False),
-        (PROPORTION, {"class_share": ("member_credit + class_income", 340)}, False),
-        (PROPORTION, {"class_share": ("member_credit - class_income", 260)}, False),
-        (PROPORTION, {"class_share": ("min(member_credit, class_income)", 40)}, False),
-        (PROPORTION, DIVIDED, False),
-        (PROPORTION, {"is_divided": ("class_income > 0", "holds")}, False),
-        (
-            PROPORTION,
-            {**DIVIDED, "class_share": ("(if is_divided: member_credit else: 0)", 300)},
-            False,
-        ),
-        *(
-            row
-            for text in (PERCENTAGE, IN_WORDS, AT_ONCE)
-            for row in (
-                (text, {"credit": ("income * credit_rate", 50)}, True),
-                # The rate is added, taken off, compared, or all there is.
-                (text, {"credit": ("income + credit_rate", 1000.05)}, False),
-                (text, {"credit": ("income - credit_rate", 999.95)}, False),
-                (text, {"credit": ("max(income, credit_rate)", 1000)}, False),
-                (text, {"credit": ("credit_rate", 0.05)}, False),
-            )
-        ),
-    ],
+    ("verdict", "rules"),
+    _rows("""
+    right  share = credit * class_income / fund_income -> 100
+    right  share = credit * given_share -> 75
+    right  part = class_income / fund_income -> 0.3333333333333333; share = credit * part -> 100
+    right  is_so = not classes_are_equal -> holds; share = if is_so: credit * given_share else: 0 -> 75
+    # The import may be the share, and no case can show that it is.
+    right  is_so = not classes_are_equal -> holds; share = imported_share -> 100
+    # The whole credit, a sum, a difference, a limit, and yes or no.
+    wrong  share = credit -> 300
+    wrong  share = credit + class_income -> 340
+    wrong  share = credit - class_income -> 260
+    wrong  share = min(credit, class_income) -> 40
+    wrong  is_so = not classes_are_equal -> holds
+    wrong  is_so = class_income > 0 -> holds
+    wrong  is_so = not classes_are_equal -> holds; share = (if is_so: credit else: 0) -> 300
+    """),
 )
-def test_a_share_in_words_needs_a_rule_that_works_it_out(text, rules, met):
+def test_a_proportion_needs_a_product_or_a_quotient(verdict, rules):
+    found = _asked(PROPORTION, rules)
+    assert bool(found) == (verdict == "wrong")
+    assert not found or "states a share in words" in found[0]
+
+
+@pytest.mark.parametrize("text", [PERCENTAGE, IN_WORDS, AT_ONCE])
+@pytest.mark.parametrize(
+    ("verdict", "rules"),
+    _rows("""
+    right  paid = income * credit_rate -> 50
+    wrong  paid = income + credit_rate -> 1000.05
+    wrong  paid = income - credit_rate -> 999.95
+    wrong  paid = max(income, credit_rate) -> 1000
+    wrong  paid = credit_rate -> 0.05
+    """),
+)
+def test_the_rate_of_a_percentage_is_no_amount(text, verdict, rules):
     found = _asked(text, rules)
-    assert met == (not found)
-    advice = "share in words" if text == PROPORTION else "but `credit` adds the rate"
-    assert met or advice in found[0]
+    assert bool(found) == (verdict == "wrong")
+    assert not found or "but `paid` adds the rate itself" in found[0]
 
 
-@pytest.mark.parametrize(
-    "credit", [("income", 1000), ("income + credit_rate",), ("income * credit_rate",)]
-)
-def test_a_clause_that_no_case_shows_has_only_the_finding_it_had(credit):
-    (found,) = _asked(PERCENTAGE, {"credit": credit})
+@pytest.mark.parametrize("formula", ["income -> 1000", "income + credit_rate"])
+def test_a_clause_that_no_case_shows_has_only_the_finding_it_had(formula):
+    (found,) = _asked(PERCENTAGE, f"paid = {formula}")
     assert "states a percentage" not in found
 
 
 def test_a_condition_before_the_clause_and_a_plain_number_state_no_share():
-    assert not _asked(IF_ASKED, {"is_divided": ("not terms_divide_classes", "holds")})
-    assert not _asked(FLAT, {"credit": ("income + flat_rate", 1020)})
+    assert not _asked(IF_ASKED, "is_so = not classes_are_equal -> holds")
+    assert not _asked(FLAT, "paid = income + flat_rate -> 1020")
 
 
-@pytest.mark.parametrize(
-    ("quote", "met"), [(PROPORTION, True), ("", True), (PERCENTAGE, False)]
-)
+@pytest.mark.parametrize(("quote", "met"), [("", True), (PERCENTAGE, False)])
 def test_a_product_that_only_quotes_another_computation_is_not_the_share(quote, met):
-    right = {
-        "is_divided": (*DIVIDED["is_divided"], PROPORTION),
-        "credit": ("income * credit_rate", 50, PERCENTAGE),
-        "class_share": (SHARE, 100, quote),
-    }
-    found = _asked(f"{PROPORTION} {PERCENTAGE}", right)
+    found = _asked(
+        f"{PROPORTION} {PERCENTAGE}",
+        "is_so = not classes_are_equal -> holds; paid = income * credit_rate -> 50; "
+        "share = credit * class_income / fund_income -> 100",
+        {"is_so": PROPORTION, "paid": PERCENTAGE, "share": quote},
+    )
     assert met == (not found)
-    # The usual advice would name `credit`, which doesn't work out this share.
+    # The usual advice would name `paid`, which doesn't work out this share.
     assert met or "Asserted principal formula" not in found[0]
 
 
@@ -236,37 +208,34 @@ def test_which_sentences_state_a_proportion(before, clause, stated):
 @pytest.mark.parametrize(
     ("formula", "results"),
     [
-        ("a + b - 5", [{"a", "b", 5}]),
-        ("max(0, -a)", [{"a", 0}]),
-        ("ceil(a) + floor(b) + round(c)", [{"a", "b", "c"}]),
-        ("if a > b: c else: d", [{"c"}, {"d"}]),
-        ("(if a: b else: (if c: d else: e))", [{"b"}, {"d"}, {"e"}]),
-        ("f + (if a: b else: (if c: d else: e))", [{"f", "b", "d", "e", 0}]),
-        ("match a:\n  1 => b\n  2 => c", [{"b"}, {"c"}]),
-        ("if a / b > c: d else: e", [{"d"}, {"e"}]),
-        ("a > b", [set()]),
-        ("a and not b", [set()]),
+        ("a + b - 5", ["5.0 a b"]),
+        ("max(0, -a)", ["0.0 a"]),
+        ("ceil(a) + floor(b) + round(c)", ["a b c"]),
+        ("if a > b: c else: d", ["c", "d"]),
+        ("(if a: b else: (if c: d else: e))", ["b", "d", "e"]),
+        ("f + (if a: b else: (if c: d else: e))", ["0.0 b d e f"]),
+        ("match a:\n  1 => b\n  2 => c", ["b", "c"]),
+        ("if a / b > c: d else: e", ["d", "e"]),
+        *((formula, [""]) for formula in ("a > b", "a and not b")),
         *((formula, []) for formula in ("a * b", "a / b", "a[b]", "f(a)", "a.b")),
         *((formula, []) for formula in ("a / b > c", "a and b * c > d", "", "a +")),
         ("if a: b else: c * d", []),
-        (" + ".join(["(if a: b else: c)"] * 40), [{"b", "c", 0}]),
+        (" + ".join(["(if a: b else: c)"] * 40), ["0.0 b c"]),
     ],
 )
 def test_what_a_formula_adds(formula, results):
-    assert sorted(map(sorted, map(lambda x: map(str, x), _added(formula)))) == sorted(
-        sorted(str(float(part)) if isinstance(part, int) else part for part in parts)
-        for parts in results
-    )
+    assert sorted(" ".join(sorted(map(str, x))) for x in _added(formula)) == results
 
 
 def _why(clause, formulas, percentages=(0.05,)):
-    """The reason, for rules that quote the clause. "_x" quotes none, "other_x" another."""
-    constants = {
-        **{"credit_rate": "0.05", "third_rate": "0.03", "no_rate": "0"},
-        "five_cents": "0.05",
+    """The reason, for "name: formula" rules that quote the clause.
+
+    A rule "_x" quotes no computation, and a rule "other_x" quotes another one.
+    """
+    rules = {
+        name: _rule(name, formula)
+        for name, formula in (rule.split(": ", 1) for rule in formulas.split("; "))
     }
-    inputs = ("a", "b", "c", "income", "flat", "is_so", "given_rate")
-    rules = {name: _rule(name, formula) for name, formula in formulas.items()}
     return why_no_share(
         clause,
         "",
@@ -275,79 +244,76 @@ def _why(clause, formulas, percentages=(0.05,)):
         unbound=[name for name in rules if name.startswith("_")],
         rules=rules,
         declared={
-            **{name: _rule(name, formula) for name, formula in constants.items()},
-            **{name: {"dtype": _dtype(name)} for name in inputs},
+            **{name: _rule(name, str(value)) for name, value in RATES.items()},
+            "five_cents": _rule("five_cents", "0.05"),
+            "given_rate": {"dtype": "Rate", "versions": [{"value": 0.05}]},
+            **{name: {"dtype": _dtype(name)} for name in ("a", "b", "c", "is_so")},
             **rules,
         },
     )
 
 
 @pytest.mark.parametrize(
-    ("clause", "formulas", "refused"),
-    [
-        (PROPORTION, {"share": "a"}, True),
-        ("The share is the credit.", {"share": "a"}, False),
-        (PROPORTION, {"_share": "a"}, False),
-        # A condition and a comparison work out no share. A product in either may test it.
-        (PROPORTION, {"share": "if a / b > c: a else: b"}, True),
-        (PROPORTION, {"is_it": "a > b"}, True),
-        (PROPORTION, {"is_it": "a * b > c"}, False),
-        (PROPORTION, {"share": "other_x + a", "other_x": "share"}, True),
-        # A name that the module doesn't declare may be an imported share.
-        (PROPORTION, {"share": "if is_so: a else: imported"}, False),
-        (PROPORTION, {"share": "if imported > 0: a else: b"}, True),
-        (PROPORTION, {"is_it": "imported"}, True),
-        # A rule that these rules read, or that reads one, at any distance.
-        (PROPORTION, {"share": "other_x", "other_x": "a / b"}, False),
-        (
-            PROPORTION,
-            {"share": "other_x", "other_x": "other_y - b", "other_y": "a / b"},
-            False,
-        ),
-        (PROPORTION, {"is_it": "is_so", "other_x": "if is_it: a / b else: 0"}, False),
-        (
-            PROPORTION,
-            {"share": "a", "other_x": "share + b", "other_y": "other_x * c"},
-            False,
-        ),
-        (
-            PROPORTION,
-            {"share": "if other_is_it: a else: b", "other_is_it": "a / b > c"},
-            True,
-        ),
-        # A product that quotes no computation may be the share, but not one that quotes
-        # another computation and has no link with these rules.
-        (PROPORTION, {"share": "a", "_x": "a / b"}, False),
-        (PROPORTION, {"share": "a", "other_x": "a / b"}, True),
-        # A rate can be for an amount in another module.
-        (PROPORTION, {"part_rate": "given_rate"}, False),
-        (PROPORTION, {"part_rate": "given_rate", "other_x": "a + part_rate"}, True),
-        (PERCENTAGE, {"total_rate": "credit_rate + third_rate"}, False),
-        (PERCENTAGE, {"total_rate": "credit_rate", "_x": "income + total_rate"}, True),
-        # A rate that is added to an amount is wrong whatever happens to the sum.
-        (PERCENTAGE, {"credit": "income + credit_rate", "_x": "credit / b"}, True),
-        (PERCENTAGE, {"credit": "a + (if is_so: credit_rate else: 0)"}, True),
-        (PERCENTAGE, {"credit": "income + third_rate"}, False),
-        (PERCENTAGE, {"credit": "income + five_cents"}, False),
-        # A rate that is all there is, or beside an import, may still be multiplied.
-        (PERCENTAGE, {"credit": "if is_so: credit_rate else: 0"}, True),
-        (PERCENTAGE, {"credit": "if is_so: credit_rate else: 0", "_x": "a * b"}, False),
-        (PERCENTAGE, {"credit": "imported + credit_rate"}, True),
-        (PERCENTAGE, {"credit": "if credit_rate > a: income else: 0"}, False),
-        (
-            PERCENTAGE,
-            {"credit": "if is_so: flat else: credit_rate", "_x": "credit * income"},
-            False,
-        ),
-    ],
+    ("verdict", "formulas"),
+    _rows("""
+    wrong  share: a
+    # It isn't the check's business to ask for a rule that quotes the sentence.
+    maybe  _share: a
+    # A condition and a comparison work out no share. A product in a comparison may test it.
+    wrong  share: if a / b > c: a else: b
+    wrong  is_it: a > b
+    maybe  is_it: a * b > c
+    # A name that the module doesn't declare may be an imported share.
+    maybe  share: if is_so: a else: imported
+    wrong  share: if imported > 0: a else: b
+    wrong  is_it: imported
+    # Rules that the share reads, or that read it, at any distance.
+    maybe  share: other_x; other_x: a / b
+    maybe  share: other_x; other_x: other_y - b; other_y: a / b
+    maybe  is_it: is_so; other_x: if is_it: a / b else: 0
+    maybe  share: a; other_x: share + b; other_y: other_x * c
+    wrong  share: if other_is_it: a else: b; other_is_it: a / b > c
+    wrong  share: other_x + a; other_x: share
+    # A product that quotes no computation may be the share. One that quotes another
+    # computation, and has no link with these rules, is not.
+    maybe  share: a; _x: a / b
+    wrong  share: a; other_x: a / b
+    # A rate can be for an amount in another module.
+    maybe  part_rate: given_rate
+    wrong  part_rate: given_rate; other_x: a + part_rate
+    """),
 )
-def test_the_check_is_silent_where_a_rule_may_work_it_out(clause, formulas, refused):
-    assert refused is bool(_why(clause, formulas))
+def test_which_rules_may_work_out_a_proportion(verdict, formulas):
+    assert bool(_why(PROPORTION, formulas)) == (verdict == "wrong")
+    assert not _why("The share is the credit.", formulas, ())
+
+
+@pytest.mark.parametrize(
+    ("verdict", "formulas"),
+    _rows("""
+    maybe  all_rate: credit_rate + third_rate
+    wrong  all_rate: credit_rate; _x: a + all_rate
+    # The sum of an amount and a rate is wrong, whatever happens to it later.
+    wrong  paid: a + credit_rate; _x: paid / b
+    wrong  paid: a + (if is_so: credit_rate else: 0)
+    wrong  paid: a + given_rate
+    # The sentence prints neither 3 percent nor $0.05.
+    maybe  paid: a + third_rate
+    maybe  paid: a + five_cents
+    # A rate that is all there is, or stands beside an import, may still be multiplied.
+    wrong  paid: if is_so: credit_rate else: 0
+    maybe  paid: if is_so: credit_rate else: 0; _x: a * b
+    wrong  paid: imported + credit_rate
+    maybe  paid: if credit_rate > a: b else: 0
+    maybe  paid: if is_so: a else: credit_rate; _x: paid * b
+    """),
+)
+def test_which_rules_may_work_out_a_percentage(verdict, formulas):
+    assert bool(_why(PERCENTAGE, formulas)) == (verdict == "wrong")
 
 
 def test_no_percent_of_an_amount_may_be_a_plain_zero():
-    formulas = {"credit": "if is_so: income else: no_rate"}
-    assert not _why("The credit is 0 percent of the income.", formulas, (0.0,))
+    assert not _why(PERCENTAGE, "paid: if is_so: a else: no_rate", (0.0,))
 
 
 @pytest.mark.parametrize("versions", [None, "a", 5, [None], ["a"], [{}]])

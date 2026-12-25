@@ -40,11 +40,14 @@ def _states_a_proportion(clause: str, before: str) -> bool:
     """Whether a clause says that an amount is as large a part as A is of B."""
     from . import source_completeness as s
 
+    def lead(end: int) -> str:
+        """The sentence up to the share, which can begin in an earlier clause."""
+        # No sentence of a law is longer than 10,000 characters.
+        text = (before[-10_000:] + clause[:end])[-10_000:]
+        return _SENTENCE_END.split(text)[-1]
+
     return not s._formula_operation_kinds(clause) and any(
-        _AS_LARGE_AS.match(words[1])
-        and not _ASIDE.search(
-            _SENTENCE_END.split((before[-2000:] + clause[: words.start()])[-2000:])[-1]
-        )
+        _AS_LARGE_AS.match(words[1]) and not _ASIDE.search(lead(words.start()))
         for words in _BEARS.finditer(clause)
     )
 
@@ -98,14 +101,6 @@ def _added(formula: str) -> tuple[frozenset[str | float], ...]:
     return tuple(map(frozenset, results))
 
 
-def _formulas(about: Mapping[str, Any]) -> list[str]:
-    versions = about.get("versions")
-    return [
-        str(version.get("formula") or "") if isinstance(version, Mapping) else ""
-        for version in (versions if isinstance(versions, list) else ())
-    ]
-
-
 def _reached(start: Iterable[str], step: Callable[[str], Collection[str]]) -> set[str]:
     waiting, seen = [*start], set()
     while waiting:
@@ -138,11 +133,17 @@ def why_no_share(
     proportion = _states_a_proportion(clause, before)
     if not quoting or not percentages and not proportion:
         return ""
-    added = {name: [*map(_added, _formulas(it))] for name, it in declared.items()}
-    results = {name: [*itertools.chain(*it)] for name, it in added.items()}
+    formulas = {
+        name: [
+            str(version.get("formula", version.get("value")))
+            for version in s._rule_version_mappings(about)
+        ]
+        for name, about in declared.items()
+    }
+    added = {name: [*map(_added, texts)] for name, texts in formulas.items()}
+    results = {name: [*itertools.chain(*found)] for name, found in added.items()}
     reads = {
-        name: set().union(*map(s._formula_read_names, _formulas(rule)))
-        for name, rule in rules.items()
+        name: set().union(*map(s._formula_read_names, formulas[name])) for name in rules
     }
 
     def dtype(name: str | float) -> str:
