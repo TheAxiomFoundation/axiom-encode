@@ -1399,6 +1399,14 @@ For "sold or let to a tenant" beside `dwelling_let_to_tenant`, a pair on the sal
 is refused until a pair on the letting is added. A wrong fact that shares a word still
 passes where the rule reads no better named one.
 
+**A pair beside an imported value.** A rule such as `imported and not exception` has
+no value that the check can compute. For `complete-source-unit:tests/exception-pair-missing`
+its pair counts (`harness/pair_imported_value.py`) when the other module provably
+doesn't read the input that differs, so the import is the same in both cases, and only
+one yes or no for the import gives both asserted results. This covers formulas of
+`and`, `or` and `not` with a `Judgment` result. An import that may differ, or that
+either value would fit, stays refused.
+
 ## The heading of a tax form
 
 In the marking "Protected B when completed" on a form of the Canada Revenue
