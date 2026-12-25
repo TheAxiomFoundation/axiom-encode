@@ -157,7 +157,8 @@ def test_a_module_that_does_not_show_the_class_keeps_the_demand(change):
     assert issue.check == sc.CHECK_NUMERIC_RECALL_VALUE_UNNAMED.id
     assert "value 0.28 has no named scalar" in issue
     assert "For `28-percent rate gain`, show different results" in issue
-    assert "Each amount that no other amount reads, and each amount that" in issue
+    assert "Each amount that no other amount reads must" in issue
+    assert "So must each amount that cites the whole unit." in issue
 
 
 def test_another_name_keeps_the_demand():
@@ -449,6 +450,7 @@ def test_a_definition_without_its_name_or_a_changed_result(change):
     # Its rule needs the name. An operand of that name would be a wrong input.
     assert "name the rule for the result with 28 percent gain or" in issue
     assert "read operand" not in issue
+    assert "So must each amount" not in issue
 
 
 def test_the_helpers_of_the_definition_need_no_name():
@@ -486,6 +488,29 @@ def test_the_result_of_the_definition_uses_its_rule(formula, demanded):
             "collectibles_gain": given["collectibles_gain"],
             "twenty_eight_percent_rate_gain": gain,
         }.get(formula, 1)
+    found = [i for i in issues(H4, CLASS, rules, cases) if "0.28" in i]
+    assert bool(found) is demanded
+
+
+@pytest.mark.parametrize(
+    "use,demanded",
+    [
+        ("+ twenty_eight_percent_rate_gain", False),
+        ("- twenty_eight_percent_rate_gain", False),
+        ("+ 0 * twenty_eight_percent_rate_gain", True),
+        ("+ min(twenty_eight_percent_rate_gain, 5)", True),
+    ],
+)
+def test_the_result_of_the_definition_moves_with_the_class(use, demanded):
+    rules, cases = definition()
+    rules[0]["source"] += "(A)"
+    rules.append(rule(H4, "special_gain", f"other_gain {use}", CLASS.split("\n")[0]))
+    for (_year, given, results), other in zip(cases, (100, 150)):
+        (gain,) = results.values()
+        given["other_gain"] = other
+        results["special_gain"] = other + {"+ t": gain, "- t": -gain, "+ 0": 0}.get(
+            use[:3], 5
+        )
     found = [i for i in issues(H4, CLASS, rules, cases) if "0.28" in i]
     assert bool(found) is demanded
 
@@ -546,10 +571,36 @@ def test_a_finding_about_other_words_gets_no_hint():
     assert found and not any("28-percent rate gain`, show" in i for i in found)
 
 
-def test_a_reviewed_entry_for_the_place_wins(monkeypatch):
-    (row,) = proven_readings.rows(H3, ADJUSTED)
-    entry = row | dict(
-        source_text_sha256=reviewed_readings.text_sha256(ADJUSTED), reviewer="A"
+def reviewed(cite, text, phrase, **fields):
+    """An entry as the registry reads it from its file."""
+    row = dict(
+        citation_path=cite,
+        source_text_sha256=reviewed_readings.text_sha256(text),
+        physical_start=text.index(phrase),
+        text=phrase,
+        reading="names_a_class",
+        operand_words=[["net", "gain"]],
+        reason="Synthetic",
+        not_examined=["meaning"],
+        reviewer_must_verify=["meaning"],
+        author="A",
+        reviewer="Model B",
+        reviewed_at="2026-01-01",
+        review_evidence="docs/validator-checks.md",
     )
+    (entry,) = reviewed_readings.parse(json.dumps(row | fields))
+    return entry
+
+
+def test_a_reviewed_entry_for_the_place_wins(monkeypatch):
+    entry = reviewed(H3, ADJUSTED, "28-percent rate gain")
     monkeypatch.setattr(reviewed_readings, "load", lambda: (entry,))
     assert reviewed_readings.lookup(H3, ADJUSTED) == (entry,)
+
+
+def test_a_reviewed_entry_for_another_place_stands_beside_it(monkeypatch):
+    entry = reviewed(H3, ADJUSTED, "net capital gain")
+    monkeypatch.setattr(reviewed_readings, "load", lambda: (entry,))
+    proven = tuple(proven_readings.rows(H3, ADJUSTED))
+    assert len(proven) == 1 and "reviewer" not in proven[0]
+    assert reviewed_readings.lookup(H3, ADJUSTED) == (entry, *proven)

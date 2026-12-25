@@ -177,9 +177,10 @@ entry for the same place takes precedence.
 
 Here one covering rule isn't enough for `names_a_class`. Each rule whose formula
 proof quotes the words, other than a yes-or-no rule, must show the pair. So a rule for
-the tax in 1(h)(1)(A) quotes only the words up to "enacted", and not the brackets.
-For `hypothetical` one quoting rule is enough: the amount that is taxed is named in
-the same sentence, and it can't move with the tax.
+the tax in 1(h)(1)(A) quotes only the words up to "enacted", and not the brackets. In
+the definition itself only the rule with the class's name must show it, because its
+helpers quote the words too. For `hypothetical` one quoting rule is enough: the amount
+that is taxed is named in the same sentence, and it can't move with the tax.
 
 The module's results must use what these rules show. A result is an amount that no other
 amount reads, whatever it cites. A name in a string or a comment isn't a read. Each
@@ -189,9 +190,10 @@ quote all of it, and for the two readings of 1(h)(1), that is so only when no ot
 amount reads it: a right rule for the tax or for the taxed amount can cite all of
 1(h)(1), and it doesn't move with the other one. Each result must read a rule that shows
 the pair, directly or through other rules. Giving the result the other case's operand
-must change it too, here with nothing held. So a right rule that no result uses proves
-nothing. A module with another result, which has nothing to do with these words, keeps
-the demand as well.
+must change it too, here with nothing held. In the definition itself, that other result
+is given the other case's class. So a right rule that no result uses proves nothing. A
+module with another result, which has nothing to do with these words, keeps the demand
+as well.
 
 Some wrong modules still pass. An amount that cites only an item and leaves the gain out
 isn't asked when another amount reads it, and a total that adds the gain back moves with
