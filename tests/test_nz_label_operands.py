@@ -267,6 +267,10 @@ def test_a_number_of_a_cited_section_is_seen_wherever_the_rule_uses_it(
     formula = formula.replace("{n}", str(number))
     before, after = findings(UNSHAPED_LEVY, formula, cases, CITED, **helpers(number))
     assert (before, after) == ({"formula"}, refused)
+    if factor(number) != 1:
+        # The formula that is read whole prints no such factor.
+        found = findings(LEVY, formula, cases, CITED, **helpers(number))
+        assert found == ({"formula"}, {"formula"})
 
 
 @pytest.mark.parametrize("number, refused", [(9, {"formula"}), (8, set())])

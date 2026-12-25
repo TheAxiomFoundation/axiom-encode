@@ -445,35 +445,6 @@ def test_capital_letter_does_not_hide_a_step(lead):
 
 
 @pytest.mark.parametrize(
-    "lead,sentence,passes",
-    [
-        ("The levy is", "The levy must be rounded up to the complete dollar.", "ceil"),
-        ("The levy is", "The levy is rounded down to a dollar.", "floor"),
-        ("The levy is", "The weekly periods must be rounded up.", None),
-        ("The levy is", "The levy must be paid by a round date.", None),
-        ("The roundtrip levy is", "", None),
-        ("The roundabout levy is", "", None),
-    ],
-)
-def test_rounding_needs_a_sentence_that_rounds_the_result(lead, sentence, passes):
-    text = f"{lead} {PRINTED}."
-
-    def shape(rule):
-        return sc._formula_has_printed_arithmetic_shape(
-            rule,
-            {},
-            printed_text=text,
-            raw_text=text,
-            source_text=f"{text}\n{sentence}",
-        )
-
-    assert shape(RIGHT)
-    for function in ("ceil", "floor"):
-        assert shape(f"{function}({RIGHT})") is (function == passes)
-    assert not shape(f"floor(ceil({RIGHT}))")
-
-
-@pytest.mark.parametrize(
     "rule",
     [
         "full_levy / 52 * weeks_flown",
@@ -612,37 +583,6 @@ def test_divisor_that_the_text_prints_stays_free():
     assert matches(LEVY, "full_levy * weeks_flown / year", {"year": 52})
 
 
-@pytest.mark.parametrize(
-    "sentence,right",
-    [
-        ("The kite levy must be rounded up to the complete dollar.", True),
-        ("The kite levy for a season is rounded up to the next dollar.", True),
-        ("The result must be rounded up to the nearest whole dollar.", False),
-        (f"The fee is {PRINTED}. The result is rounded up to a dollar.", False),
-        ("The season must be rounded up to a whole week.", False),
-        ("The season must be rounded up to a whole number.", False),
-        ("The result must be rounded up to the nearest ten dollars.", False),
-        ("The kite levy must be rounded up to the nearest 5 cents.", False),
-        ("The kite levy must be rounded up.", False),
-        ("The kite levy must be rounded up to a dollar if it is low.", False),
-        ("The late fee is rounded up to a dollar.", False),
-        ("The late fee is $5. The result is rounded up to a dollar.", False),
-    ],
-)
-def test_rounding_sentence_belongs_to_this_result(sentence, right):
-    text = f"The kite levy for a season is {PRINTED}."
-    assert (
-        sc._formula_has_printed_arithmetic_shape(
-            f"ceil({RIGHT})",
-            {},
-            printed_text=text,
-            raw_text=text,
-            source_text=f"{text}\n{sentence}",
-        )
-        is right
-    )
-
-
 FACTORS = ("basic rate", "paid hours", "loading factor", "zone factor", "daily units")
 
 
@@ -698,19 +638,6 @@ def test_constant_that_is_zero_is_no_new_divisor(value):
 def test_table_lookup_is_refused_where_every_name_is_checked():
     # Nothing here compares a cell with the amount that the text states.
     assert not matches(PLAIN, RIGHT.replace("amount_b", "amount_b[band]"))
-
-
-def test_lead_that_names_the_act_still_names_the_result():
-    text = f"Under section 9, the kite levy is {PRINTED}."
-    options = {"printed_text": text, "raw_text": text}
-    sentence = "\nThe kite levy must be rounded up to a whole dollar."
-    for source, right in ((text + sentence, True), (text, False)):
-        assert (
-            sc._formula_has_printed_arithmetic_shape(
-                f"ceil({RIGHT})", {}, source_text=source, **options
-            )
-            is right
-        )
 
 
 def test_more_names_than_places_need_no_search():
@@ -808,3 +735,100 @@ def test_printed_number_of_and_thousands():
     text = "The levy is A × 1,200 ÷ (number of children + 1)."
     assert matches(text, "a * 1200 / (children + 1)")
     assert not matches(text, "a * 1.2 / (children + 1)")
+
+
+# The fourth outside review.
+@pytest.mark.parametrize(
+    "rule,constants",
+    [
+        ("annual_salary / (weeks * year)", {"year": 52}),
+        ("annual_salary / (weeks * 52)", {}),
+        ("annual_salary / weeks / year", {"year": 52}),
+    ],
+)
+def test_named_constant_in_a_mixed_divisor(rule, constants):
+    text = "The levy is annual salary ÷ weeks ÷ 52."
+    assert matches(text, rule, constants)
+    assert not matches(text, f"{rule} * bonus / bonus", constants)
+    assert not matches(text, rule.replace("weeks", "(weeks * weeks)"), constants)
+
+
+@pytest.mark.parametrize(
+    "text,right,wrong",
+    [
+        (
+            "The levy is weekly rate ÷ weekly rates.",
+            "weekly_rate / weekly_rates",
+            "weekly_rates / weekly_rate",
+        ),
+        (
+            "The levy is children ÷ number of children.",
+            "children / number_of_children",
+            "number_of_children / children",
+        ),
+    ],
+)
+def test_two_printed_names_that_look_alike(text, right, wrong):
+    assert matches(text, right)
+    assert not matches(text, wrong)
+
+
+@pytest.mark.parametrize(
+    "printed,other",
+    [
+        ("weekly_periods", "weeklys_periods"),
+        ("weekly_periods", "weekly_period"),
+        ("children", "childrens"),
+        ("children", "child"),
+        ("gas", "ga"),
+    ],
+)
+def test_plural_is_another_name(printed, other):
+    text = PLAIN.replace("children", "gas") if printed == "gas" else PLAIN
+    rule = RIGHT.replace("children", "gas") if printed == "gas" else RIGHT
+    assert matches(text, rule)
+    assert not matches(text, rule.replace(printed, other))
+
+
+@pytest.mark.parametrize(
+    "lead,sentence",
+    [
+        (
+            "The kite levy for a season is",
+            "For 2027 only,\nthe kite levy must be rounded up to a whole dollar.",
+        ),
+        (
+            "The result is",
+            "The late fee is $5.\nThe result must be rounded up to a whole dollar.",
+        ),
+        ("The kite levy is", "The kite levy must be rounded up to a whole dollar."),
+        ("The roundtrip levy is", ""),
+    ],
+)
+@pytest.mark.parametrize("function", ["ceil", "floor"])
+def test_rounded_formula_stays_refused_where_it_was(lead, sentence, function):
+    text = f"{lead} {PRINTED}."
+    options = {"printed_text": text, "raw_text": text}
+    source = f"{text}\n{sentence}"
+    shape = sc._formula_has_printed_arithmetic_shape
+    assert shape(RIGHT, {}, **options, source_text=source)
+    assert not shape(f"{function}({RIGHT})", {}, **options, source_text=source)
+    # Where no shape was asked for, rounding is no matter of this check, as before.
+    assert matches(LEVY, f"{function}({SHARE})")
+    assert not matches(LEVY, f"{function}({SHARE} * 2)")
+
+
+def test_formula_on_two_lines_inside_brackets():
+    text = PLAIN.replace("amount A + ", "amount A +\n")
+    assert text != PLAIN
+    assert matches(text, RIGHT)
+    assert not matches(text, WRONG["no division"])
+    assert sc._whole_printed_formula("The levy is A × B +\nC ÷ 52.") is None
+
+
+def test_boolean_is_no_number():
+    text = "The levy is A × 1 ÷ days."
+    options = {"printed_text": text, "raw_text": text, "source_text": text}
+    shape = sc._formula_has_printed_arithmetic_shape
+    assert shape("a * 1 / days", {}, **options)
+    assert not shape("a * True / days", {}, **options)

@@ -39797,26 +39797,24 @@ def _linked_printed_names(
 ) -> dict[str, str]:
     """The printed name that each name of a rule states.
 
-    Both have the same words, in the same order and as often. Only a leading
-    "number of" and the "s" of a plural may differ. A name that fits two printed
-    names, or two names that fit one, are left out.
+    Both have the same words in the same order, and only a leading "number of" may
+    differ. The same name comes before one that differs so.
     """
 
-    def words(name: str) -> tuple[str, ...]:
-        found = name.casefold().removeprefix("number_of_").split("_")
-        return tuple(w.removesuffix("s") if len(w) > 2 else w for w in found)
-
-    names = tuple(printed)
-    fits = {
-        name: [target for target in names if words(target) == words(name)]
+    links = {name.casefold(): name for name in printed}
+    same = {name: links[name.casefold()] for name in used if name.casefold() in links}
+    open_names = {
+        name.casefold().removeprefix("number_of_"): name
+        for name in links.values()
+        if name not in same.values()
+    }
+    near = {
+        name: open_names[key]
         for name in used
+        if name not in same
+        and (key := name.casefold().removeprefix("number_of_")) in open_names
     }
-    taken = Counter(target for targets in fits.values() for target in targets)
-    return {
-        name: targets[0]
-        for name, targets in fits.items()
-        if len(targets) == 1 and taken[targets[0]] == 1
-    }
+    return same | near
 
 
 def _arithmetic_symbol(kind: str, key: object) -> int:
@@ -39897,38 +39895,6 @@ class _LookupOperands(ast.NodeTransformer):
         return node.value if isinstance(node.value, ast.Name) else node
 
 
-_ROUNDED_TO_A_UNIT = (
-    r"(?:must|shall|is|is\s+to)\s+(?:be\s+)?"
-    r"rounded\s+(?P<direction>up|down)(?:wards?)?\s+to\s+(?:the|an?)\s+"
-    r"(?:(?:nearest|next)\s+)?(?:(?:higher|lower)\s+)?"
-    r"(?:(?:whole|complete|full)\s+)?(?:dollar|euro|pound|number)\s*(?:[.;]|\Z)"
-)
-_PRINTED_RESULT_NAME = re.compile(
-    r"[^A-Za-z]*(?:\([a-z]+\)\s*)?(?:Under\s[^,]*,\s*)?[Tt]he\s+"
-    r"(?P<name>[\w\s'’-]+?)(?P<rest>\s+(?:for|of|in)\s[\w\s'’-]+?)?\s+"
-    r"(?:is|are|equals)\b"
-)
-
-
-def _source_rounds_the_result(source_text: str, lead: str, function: str) -> bool:
-    """Whether a sentence rounds what the lead sentence defines to a whole unit."""
-
-    defined = _PRINTED_RESULT_NAME.match(lead)
-    if defined is None:
-        return False
-    name = r"\s+".join(map(re.escape, defined["name"].split()))
-    rest = r"\s+".join(map(re.escape, (defined["rest"] or "").split()))
-    direction = {"ceil": "up", "floor": "down"}[function]
-    return any(
-        sentence["direction"] == direction
-        for sentence in re.finditer(
-            rf"(?:\A|[.;\n])\s*(?:\(?\w{{1,4}}\)?\s+)?[Tt]he\s+{name}(?:\s+{rest})?\s+"
-            rf"{_ROUNDED_TO_A_UNIT}",
-            source_text,
-        )
-    )
-
-
 # After this many ways to bind the names of a rule, the older check decides.
 _PRINTED_BINDING_LIMIT = 720
 
@@ -39973,8 +39939,8 @@ def _formula_has_printed_arithmetic_shape(
 
     Where the older reader demanded a fragment, no right formula passed, so the
     new demand is strict: each name of the rule must state its printed name, a
-    named constant needs its value in the source, and rounding needs a sentence
-    that rounds what the formula defines. Where it demanded nothing, a name that states no
+    named constant needs its value in the source, and a rounded formula stays
+    refused. Where it demanded nothing, a name that states no
     printed name may stand for any that is left, as before, and a table lookup
     counts as its operand.
     """
@@ -39991,20 +39957,9 @@ def _formula_has_printed_arithmetic_shape(
         rule = ast.parse(formula.strip(), mode="eval").body
     except SyntaxError:
         return False
-    inner = _unwrap_formula_result_wrapper(rule)
-    if (
-        strict
-        and inner is not rule
-        and not (
-            inner is rule.args[0]
-            and _source_rounds_the_result(
-                source_text, printed_text.partition(printed.printed)[0], rule.func.id
-            )
-        )
-    ):
-        return False
-    rule = inner
+    # The older check never passed a formula here, with or without rounding.
     if not strict:
+        rule = _unwrap_formula_result_wrapper(rule)
         # The text prints no index, so a lookup counts as its operand. Which row of
         # a table is which operand isn't certain: then nothing is asked, as before.
         tables = [
@@ -40082,6 +40037,7 @@ def _formula_has_printed_arithmetic_shape(
                         for node in ast.walk(rule)
                         if isinstance(node, ast.Constant) and node.value
                     ),
+                    *(symbols[name] for name, value in constants.items() if value),
                 ],
             )
         ):
