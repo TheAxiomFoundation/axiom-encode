@@ -1,0 +1,1 @@
+A date that a manual prints only with words that deny a start on it, such as "prior to" or "through", no longer supports a start of a new candidate (#2941). Every other printed date counts as before, and so does the text of every other document class.

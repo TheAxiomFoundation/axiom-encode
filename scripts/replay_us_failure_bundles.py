@@ -159,6 +159,7 @@ _DATE = r"\d{4}-\d{2}-\d{2}"
 _LATE_OUTPUT = (
     r"(?:derived `[^`]+` has no formula version|parameter `[^`]+` has no version)"
 )
+# The words in which encoders 0.2.2541 to 0.2.2543 recorded a late start.
 _PERIOD_BEFORE_START = re.compile(
     rf"Test case `.+?`: the period `.+?` begins on (?P<day>{_DATE}), "
     rf"before the start (?P<first>{_DATE}): {_LATE_OUTPUT}(?: and {_LATE_OUTPUT})* "
