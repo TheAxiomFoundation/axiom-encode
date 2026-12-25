@@ -255,6 +255,22 @@ cases:
     from: readers
     readers: 2
     read_on: '2026-12-24'
+- id: start-us-co-statute-39-39-36-106-2023-01-01
+  citation: us-co/statute/39/39-36-106
+  check: complete-source-unit:effective-date/start-without-basis
+  expect: accept
+  status: known_open
+  start: '2023-01-01'
+  inputs:
+    module_sha256: 312140cc966e5c8c53df0e66488df90e126e434310c8dd46789e679f437840fb
+    source_sha256: 5e88eec0386c41c804896f0fdc6f9a6214b04ae20bfbf2f0ea064b5a56e543fe
+    policy_commit: b5411cb43f5c28dd7893f935733d9a041b638200
+  labels:
+    from: readers
+    readers: 2
+    read_on: '2026-12-24'
+  tracking:
+    issue: 3082
 - id: start-us-il-statute-35-5-201-2026-01-01
   citation: us-il/statute/35/5/201
   check: complete-source-unit:effective-date/start-without-basis
