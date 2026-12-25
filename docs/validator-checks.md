@@ -1877,6 +1877,13 @@ rewrites it.
   output is late, and its parameters always. A gap between two versions, a day after
   the last version, and a rule that the asserted output only reads stay with
   the engine and its own message.
+- A case that asserts a parameter itself never reaches the engine: the runner
+  reads the amount from the compiled program. It takes the version that the
+  engine would take
+  ([`parameter_version.py`](../src/axiom_encode/harness/parameter_version.py),
+  issue #3138). In a gap, and after an `effective_to` that no version follows,
+  the case fails with "has no version at" the day. `axiom-encode test` and
+  `validate` use the same function.
 - A missing output keeps its own finding unless its late start explains the
   omission. Replay counts both parameter-only and derived period findings as
   `tests:execution-failed`.
