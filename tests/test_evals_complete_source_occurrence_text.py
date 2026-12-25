@@ -425,7 +425,13 @@ def _replay_fixtures():
     "fixture", list(_replay_fixtures()), ids=lambda path: path.name
 )
 def test_view_contains_every_number_numeric_recall_demands(fixture):
-    """Property over the replay fixtures: view ⊇ numeric recall's source view."""
+    """Property over the replay fixtures: view ⊇ numeric recall's source view.
+
+    The view leaves the numbers of a reviewed or proven reading, such as the 28 of
+    "28-percent rate gain", to the complete-source check on purpose
+    (`reviewed_readings.inventory_positions`). They are put back here, so that no
+    other number can be missing.
+    """
 
     citation = json.loads((fixture / "fixture.json").read_text())["citation"]
     source_text = (fixture / "source.txt").read_text()
@@ -445,7 +451,8 @@ def test_view_contains_every_number_numeric_recall_demands(fixture):
         extract_named_scalars=extract_named_scalar_occurrences,
         numeric_value_is_grounded=numeric_value_is_grounded,
     )
-    view = _recall_values(source_text, citation)
+    with patch.object(sc.reviewed_readings, "inventory_positions", return_value=set()):
+        view = _recall_values(source_text, citation)
 
     if analysis.source_numeric_occurrence_count == 0 and any(
         str(issue).startswith(_EARLY_REFUSALS) for issue in analysis.issues

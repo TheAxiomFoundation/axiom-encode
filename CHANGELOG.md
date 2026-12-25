@@ -1,3 +1,57 @@
+## 0.2.2539
+
+- Accept a derived relation that an asserted rule counts over (#3059)
+- Connect more true input names with the exception they state (#3010)
+- Refuse a proof requirement that is not a real true or false (#2917)
+- Keep units apart by their count of demanded numbers in the content read (#3083)
+- Accept a duty deferral only through a reviewed unit-classification row (#2961)
+- Add EncodeBench check cases: stored modules with the answer a check must give (#3080)
+- Release a page counter between the two date labels of a state plan page (#2924)
+- Read a count of rows from the engine's record in the formula check (#2891)
+- Bind a Schedule form only on a real true proof requirement (#3025)
+- Keep failure diagnostics when the guard reports the attestation carry (#3071)
+
+## 0.2.2538
+
+- Keep the rates that a mask hides from typed recall (#3058)
+- Name the imported value that hides an exception pair (#2920)
+- Refuse a start that no bound amendment document supports (#3017)
+- Ask for the quote when a proof names a unit above the module's (#3055)
+- Give a flat-list regulation paragraph the text of the paragraphs above it (#3062)
+- Record the hosted batch canary and pin what the engine reads (#3048)
+- Share one record of attempts between machine 1 and the central queue (#3045)
+- Check the build commit of the contributor runtime, not only its version (#3043)
+- Check the faults of a content read in the rules engine (#3042)
+- Nest (I) and (II) under their letter in four Colorado sections (#2921)
+- Read a leaf paragraph's list whose first item stands on its own line (#3041)
+
+## 0.2.2537
+
+- Accept a reviewed reading for a fact that a law fixes for every covered year (#2883)
+- Turn on the readers of the reviewed replacement lane (writer stays off) (#2982)
+- Say what kind of date a start rests on in the start basis record (#3028)
+- Let the candidate check and the promotion name the engine commit (#2884)
+- Refuse a pair on one shared word beside a better named fact (#3012)
+- Keep a context_incomplete stop out of the EncodeBench reference rates (#3026)
+- Ask for New Zealand's numbered subsections from the publisher's marks (#2932)
+- Read a footnote star in a printed table's headings as a footnote mark (#2930)
+- Write out YAML anchors in a generated draft (#2928)
+- Let a plain encode keep its own review as a candidate review record (#3022)
+- Add the tools of the blind content read to EncodeBench (#3039)
+
+## 0.2.2536
+
+- Count a long corpus row as covered only when a unit holds its text (#3024)
+- Refuse a draft whose YAML anchors stand for too much text (#3032)
+- Keep the stream error of a failed Codex run (#3038)
+- Do not count a delegation record as an encoding of its unit (#2959)
+- Retire the replacement writer's own review (inactive) (#2979)
+- Time the whole-tree validation on a hosted runner (dispatch only) (#2965)
+- Take an exception's pair beside a settled imported value (#3011)
+- Place required imports first in the encoder's context (#2948)
+- Read (ii) and later items when a U.S. Code unit's list starts at (i) or (I) (#2980)
+- Report the engine's error, not its first warning (#3036)
+
 ## 0.2.2535
 
 - Walk each outline path once when attaching printed letter case (#3034)

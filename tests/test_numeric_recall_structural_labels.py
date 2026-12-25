@@ -175,6 +175,7 @@ def test_every_rule_is_registered():
         labels.RULE_HISTORY_BLOCK,
         labels.RULE_RUNNING_HEADER,
         labels.RULE_SIBLING_PAGE_HEADER,
+        labels.RULE_DATE_LABEL_COUNTER,
         labels.RULE_REGISTER_HISTORY,
         labels.RULE_US_NOTE,
         labels.RULE_US_SECTION_LIST,

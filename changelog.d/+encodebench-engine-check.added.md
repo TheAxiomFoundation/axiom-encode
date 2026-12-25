@@ -1,0 +1,1 @@
+Added `encodebench_cli engine-check`: blind authors write a test case for each fault that a content read found, blind mappers enter it in the module, and the rules engine confirms or refutes the fault. Measurement only.
