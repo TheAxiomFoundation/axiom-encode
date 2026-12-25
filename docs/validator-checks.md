@@ -1611,6 +1611,33 @@ What still passes:
 - A label's number, where the first reading counts it as an operand: under a
   subsection (2), `ceil(x * 2)` passes for "rounded up", as it did before.
 
+**Which names state a condition.** The pair check compares the switched fact's name
+with the condition's words. For ordinary cases, `harness/pair_input_names.py` can
+also match a yes-or-no fact through a helper, drop a defining place such as
+"under regulation 57" when the condition names no place, or read the condition
+of a cited sibling paragraph. These matches cannot take a table row pair or
+override a conflict between the main clause and the direction of an exception.
+
+For "to which paragraph (1) does not apply", a closing "if" or "when" must
+follow the only comma in the cited sentence. In "90, or 120 a week, if …",
+the condition may govern only the second rate. Nor may "or" or "and" stand before
+it, and "otherwise", "else", "instead" or "rather" anywhere in the cited paragraph
+ends the match, since it then also gives something to everyone else. No list of
+words is complete: "the days rise from 90 to 120" and "30 days are added to the 90
+days that everyone gets" still count as if the paragraph gave nothing to others.
+
+A single "not" can cover a list in a "neither … nor" name. An alternative with its
+own verb, such as "can work", "lived abroad" or "had lived abroad", breaks that
+reading. Other verbs in the past, as in "not registered or worked abroad" or "or
+moved abroad", are still read as part of the list. An amount given in place of
+another has no direction.
+
+A clause with "but not if", "but not when" or "but not where" gets none of these
+matches. After "but not if" and "but not when" a right rule with such a name
+therefore stays refused; "but not where" asks for no pair at all. After "is not
+disqualified if …, unless …" a reversed rule with such a name still passes, and
+the right one is refused.
+
 **A heading that only says when the provision applies.** In a heading such as
 "When this section applies" directly above the first numbered label, "when" is
 no condition, so by itself it asks for no positive and blocking case pair
