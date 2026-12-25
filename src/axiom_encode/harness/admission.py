@@ -507,7 +507,8 @@ def _surrounding_context_artifact(root: Path, record: object) -> dict[str, str]:
         record = {}
     if (
         isinstance(record, dict)
-        and not record.keys() & {"file", "sha256", "ancestors", "page_blocks"}
+        and not record.keys()
+        & {"file", "sha256", "ancestors", "page_blocks", "neighbour_pages"}
         and not (root / SURROUNDING_CONTEXT_FILE_NAME).exists()
     ):
         return {}  # no text was given

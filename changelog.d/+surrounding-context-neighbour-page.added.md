@@ -1,0 +1,1 @@
+A manual unit that is one PDF page now gets the next or the previous page as labelled context, for the encoder and for every review, on a side where the page break is proven to cut a sentence or a list. A side that is not proven is named in the context manifest.

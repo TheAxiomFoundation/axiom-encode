@@ -8,6 +8,8 @@ alone. It has no list of words, and it never judges what the text means.
 **The running header and footer are left out first** (:func:`page_body`). They
 are the tokens at the edge that a page has in common with at least two of the
 four nearest pages, digits aside. A header that only one of them shares stays.
+A footer holds no word with an end mark ("income."): near pages can end with the
+same words, and the end of the last sentence decides the state.
 
 **Open** (:data:`OPEN`) needs a positive sign:
 
@@ -49,6 +51,10 @@ _MARKER = re.compile(
 )
 
 
+# A word in small letters with an end mark: it closes a sentence.
+_ENDED_WORD = re.compile(r"[a-z]{2,}[.!?][\"”’')\]]*\Z")
+
+
 def _shared_edge(one: list[str], two: list[str]) -> int:
     """How many tokens two pages have in common from the start, digits aside."""
 
@@ -77,6 +83,7 @@ def page_body(pages: Mapping[int, str], number: int) -> str:
         sorted(_shared_edge(tokens[::way], other[::way]) for other in near)[-SHARED_BY]
         for way in (1, -1)
     )
+    foot = next((at for at in range(foot) if _ENDED_WORD.search(tokens[-1 - at])), foot)
     if head + foot >= len(tokens):
         return ""
     return text[spans[head][0] : spans[len(tokens) - 1 - foot][1]]

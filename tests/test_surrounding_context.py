@@ -574,7 +574,9 @@ def test_a_sliced_unit_reports_the_row_it_is_cut_from(tmp_path):
 @pytest.mark.parametrize(
     "path",
     [
-        "us-xx/manual/agency/snap/chapter-1/page-2",
+        "us-xx/manual/agency/snap/chapter-1/page-2/block",
+        "us-xx/manual/agency/snap/chapter-1/page-0",
+        "us-xx/manual/agency/snap/chapter-1/page-a",
         "us-xx/manual/agency/snap/chapter-1",
         "us-xx/policy/agency/snap/block-2",
         "us-xx/guidance/agency/snap/block-2",

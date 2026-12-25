@@ -691,35 +691,35 @@ def neighbour_pages(
     unit = _PAGE_PATH.fullmatch(citation_path)
     if unit is None or citation_path not in rows:
         return SurroundingContext()
-    number, source = int(unit["number"]), rows[citation_path].source_path
+    number, source = int(unit["number"]), rows[citation_path].row.source_path
     stored = {
         int(page["number"]): row
         for path, row in rows.items()
         if (page := _PAGE_PATH.fullmatch(path))
         and page["document"] == unit["document"]
-        and row.source_path == source
+        and row.row.source_path == source
     }
-    texts = {at: row.row.body or "" for at, row in stored.items()}
+    texts = {at: row.body for at, row in stored.items()}
     own = page_body(texts, number)
     given: list[PageBlock] = []
     unproven: list[UnprovenText] = []
     for at in (number - 1, number + 1):
         if not texts.get(at, "").strip():
             continue
-        other, row = page_body(texts, at), stored[at].row
+        other, row = page_body(texts, at), stored[at]
         state = break_state(other, own) if at < number else break_state(own, other)
         if state == OPEN:
             given.append(
                 PageBlock(
-                    row.citation_path,
-                    _one_line(row.heading),
-                    texts[at],
-                    at > number,
-                    _sha256(texts[at]),
+                    citation_path=row.row.citation_path,
+                    heading=_one_line(row.heading),
+                    body=row.body.strip(),
+                    after_unit=at > number,
+                    body_sha256=row.row.body_sha256,
                 )
             )
         elif state != CLOSED:
-            unproven.append(UnprovenText(row.citation_path, PAGE_BREAK_NOT_PROVEN))
+            unproven.append(UnprovenText(row.row.citation_path, PAGE_BREAK_NOT_PROVEN))
     if sum(len(page.body) for page in given) > PAGE_BLOCK_TEXT_LIMIT:
         unproven += [UnprovenText(page.citation_path, PAGES_TOO_LONG) for page in given]
         given = []
