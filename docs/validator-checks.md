@@ -469,55 +469,55 @@ reclassified, and generated candidates are not manually rewritten to fit it.
 issue #2212, strict option A) check every start date of a new candidate: a
 run that supplies the encoder's resolver attestation (an encode, a
 reviewed-candidate promotion, an EncodeBench case). They cover every corpus
-document class (statute, regulation, manual, policy, guidance).
+document class (statute, regulation, manual, policy, guidance). A run with
+amendment or commencement context accepts a start without a basis only when it
+is the `commencement_date` of a bound document that targets the unit by its
+citation (or of the commencement section that this document names), or when an
+`effective_period` proof atom of the same version quotes a
+bound document, or another manual page of the same publisher, and both the quote
+and that page print "effective" directly before the date (or, for the first of a
+month, `effective 03/2026` or `benefit month 03/2026 and ongoing`;
+`harness/amendment_start_evidence.py`). The word must open its statement: with a
+capital at the start of a paragraph or after `.`, `;`, `:` or a round or square
+bullet, or after "is", "becomes" or "shall be", or in small letters after "last
+revised 03/23/2026". So "updated as of 03/23/2026", "no longer effective
+06/30/2024" and also "Income Limits Effective October 1, 2025" are not read, nor
+is "effective on and after". Limit: the code sees that the page
+dates something by that day, not that the day belongs to this rule or is a start.
 
-When a candidate binds amendment documents, a start with no other basis needs
-one of the following kinds of evidence.
-
-- A required bound document gives the date in `commencement_date` and its own
-  provision targets match the requested citation. Discovery compares whole
-  path segments and accepts the unit, its ancestors and its descendants. When
-  no such document gives a date, the date of its required commencement section
-  counts if that section names no target. The date of a section that targets
-  only another unit never counts. Its text can still be quoted in a proof.
-- An `effective_period` atom for that version quotes a bound document or
-  another manual page of the same publisher. Both the quote and page state
-  the effective date. “Effective” must open its statement: with a capital at
-  the start of a paragraph or after `.`, `;`, `:` or a round or square bullet,
-  or after “is”, “becomes” or “shall be”. A lower-case “effective” can follow
-  “last revised 03/23/2026”. After a bracket, a dash or another list mark it is
-  not read, because the date can be an end there (“Cancelled (Effective
-  03/01/2026)”). Numeric US dates are month first. “Effective 03/2026” and
-  “For benefit month 03/2026 and ongoing” support only 1 March.
-- The same kind of atom quotes a whole commencement sentence of a required
-  bound document, from its subject (or its paragraph number or heading) to its
-  full stop. English, German and Danish forms are read.
-
-The sentence states one date and nothing else, and its subject is a numbered
+Such a proof may instead quote a whole commencement sentence, in English, German
+or Danish, of a bound document that is required for the unit: one that targets it
+by its citation, or the commencement section that such a document names. The
+sentence states one date and nothing else, and its subject is a numbered
 provision: “Section 9 comes into force on 1 January 2026.”, “Die Artikel 2, 4
 und 6 treten am 1. Januar 2026 in Kraft.”, “§ 3 træder i kraft den 1. januar
-2026.” It must begin where a sentence certainly begins: at the start of the
-document, under a numbered commencement heading, or after a sentence that ends
-in a year or in “in Kraft”. After any other full stop it is not read, because
-that can belong to an abbreviation (“The repeal of 42 U.S.C. Section 9 takes
-effect on …”).
+2026.” The proof quotes it alone, with its paragraph number, or with its whole
+heading. It must begin where a sentence certainly begins: at the start of the
+document, under a numbered commencement heading, or after a sentence that ends in
+a year or in “in Kraft”. Any other full stop can belong to an abbreviation (“The
+repeal of 42 U.S.C. Section 9 takes effect on …”).
 
 “This Act takes effect on 1 January 2026.”, “Dieses Gesetz tritt …” and “Loven
 træder …” count only when the document holds nothing but that sentence and its
 heading. Any further text can start a provision on another day.
 
+A document is not read for such sentences if a `commencement_date` speaks for it:
+one in its own metadata or in that of a row below it, or one of a document that
+names it as its commencement section. There the date in the metadata counts.
+
 Quotations are skipped if their marks open one way and close another (“…”,
-„…“, «…», »…«) and all of them close. A document with any other quotation mark,
-or with one that stays open, is not read for commencement sentences.
+„…“, «…», »…«) and all of them close. A document is not read for commencement
+sentences if a quotation stays open, or if it holds any other character that
+Unicode names a quotation mark, an apostrophe outside a word, or `,,`, a
+backtick, an acute accent, a prime or a corner bracket.
 
 Limits: a sentence with an exception (“vorbehaltlich des Absatzes 2”, “subject
-to section 9”) or a further clause (“and applies to all claims”) is not read.
-What the reader refuses still needs a `commencement_date`. The check cannot see
-which rule a named provision governs, whether a later sentence sets a condition,
-whether another section of the act sets another day, or that words of another act
-stand there without quotation marks. The proof shows the sentence to a reviewer.
-See
-[the evidence reader](../src/axiom_encode/harness/amendment_start_evidence.py).
+to section 9”) or a further clause (“and applies to all claims”) is not read, and
+“Loven træder …” is not read beside a “Stk. 2.”. Such a start still needs a
+`commencement_date`. The check cannot see which rule a named provision governs,
+whether a later sentence sets a condition, whether another section of the act
+sets another day, or that words of another act stand there without quotation
+marks. The proof shows the sentence to a reviewer.
 
 `validate` of an
 existing module supplies no attestation and keeps the manual-only check of the

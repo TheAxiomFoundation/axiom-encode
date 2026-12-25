@@ -61,14 +61,13 @@ def bound(
     tier: str = "structured",
     path: str = NOTICE,
     body: str = TEXTS[NOTICE],
-    targets: tuple[str, ...] = (UNIT,),
     **metadata,
 ) -> list[SimpleNamespace]:
     return [
         SimpleNamespace(
             citation_path=path,
             body=body,
-            metadata={"amendment_targets": list(targets), **metadata},
+            metadata=metadata,
             required_for_target=required,
             match_tier=tier,
         )
@@ -122,7 +121,7 @@ def refused(
             unit_citation_paths=(UNIT,),
             amendment_context=True,
             amendment_starts=amendment_starts(
-                UNIT, bound() if documents is None else documents, {}, page_text
+                bound() if documents is None else documents, {}, page_text
             ),
         ),
         raw_content=yaml.safe_dump(payload, sort_keys=False),
@@ -226,27 +225,70 @@ def test_the_commencement_date_of_another_provision_does_not_count():
         assert refused(start, documents=documents) == ["2025-07-01"]
 
 
-def test_a_commencement_section_does_not_offer_its_own_date():
-    # Section 5 targets the unit. Its commencement section is required too, but
-    # its own metadata date is the day on which that section came into force.
-    documents = bound(commencement_date="2026-04-06") + bound(
-        path=f"{ACT}/section-9", targets=(), commencement_date="2025-07-17"
-    )
-    assert refused(("2026-04-06", None, None), documents=documents) == []
-    assert refused(("2025-07-17", None, None), documents=documents) == ["2025-07-17"]
-    assert amendment_starts(UNIT, documents, {}, None).commencement_dates == (
-        date(2026, 4, 6),
-    )
+def test_a_document_without_metadata_offers_its_text_only():
+    documents = bound()
+    documents[0].metadata = None
+    assert refused(("2025-07-01", None, None), documents=documents) == ["2025-07-01"]
+    notice = ("2026-03-01", NOTICE, "Effective 03/01/2026")
+    assert refused(notice, documents=documents) == []
 
 
-def test_required_companion_metadata_must_target_the_requested_unit():
-    documents = bound(commencement_date=date(2026, 4, 6)) + bound(
-        path=f"{ACT}/section-9",
-        targets=(UNIT + "-other",),
-        commencement_date="2026-01-01",
+def test_each_act_keeps_the_commencement_date_of_its_metadata():
+    # Section 1 of act 7 names section 2, which holds the date. Act 8 states its own.
+    targets = {"amendment_targets": [UNIT]}
+    seven = bound(path="us-zz/statute/act-7/section-1", **targets) + bound(
+        path="us-zz/statute/act-7/section-2", commencement_date="2008-10-01"
     )
-    assert refused(("2026-01-01", None, None), documents=documents) == ["2026-01-01"]
-    assert refused(("2026-04-06", None, None), documents=documents) == []
+    eight = bound(
+        path="us-zz/statute/act-8/section-1", commencement_date="2009-01-01", **targets
+    )
+    for documents in (seven + eight, eight + seven):
+        for start in ("2008-10-01", "2009-01-01"):
+            assert refused((start, None, None), documents=documents) == []
+        assert refused(("2010-01-01", None, None), documents=documents) == [
+            "2010-01-01"
+        ]
+
+
+def test_a_sentence_does_not_count_against_the_date_of_the_metadata():
+    # Shaped like New Zealand's Act 2026/54, where section 2 states two days (the
+    # later one for Part 2) and each section that amends has its day in its metadata.
+    act = "nz/statute/act/public/2026/0054"
+    sentence = "Section 15 comes into force on 1 April 2027."
+    section = f"{act}/section/2"
+    start = ("2027-04-01", section, sentence)
+    amending = {
+        "path": f"{act}/section/5",
+        "commencement_citation_path": section,
+    }
+    stated = {"commencement_date": "2026-11-02"}
+    commencement = {
+        "path": section,
+        "body": f"This Act comes into force on 2 November 2026. {sentence}",
+    }
+    undated = bound(**amending) + bound(**commencement)
+    assert refused(start, documents=undated) == []
+    whole = undated + bound(path=act, body=commencement["body"])
+    assert refused((start[0], act, sentence), documents=whole) == []
+    dated = bound(**amending, **stated) + bound(**commencement)
+    for documents in (
+        dated,
+        dated[::-1],
+        bound(**amending) + bound(**commencement, **stated),
+        # The act as one document, which holds the section with the date.
+        dated + bound(path=act, body=commencement["body"]),
+    ):
+        assert refused((start[0], act, sentence), documents=documents) == [start[0]]
+        assert refused(start, documents=documents) == ["2027-04-01"]
+        assert refused(("2026-11-02", None, None), documents=documents) == []
+    # The date of another act, or of a document that is not required, says nothing.
+    other = bound(path="nz/statute/act/public/2026/0001/section/1", **stated)
+    for documents in (
+        other + undated,
+        undated + other,
+        undated + bound(**amending, **stated, required=False),
+    ):
+        assert refused(start, documents=documents) == []
 
 
 @pytest.mark.parametrize("day", [2, 17, 31])
@@ -302,6 +344,16 @@ def test_the_act_as_the_corpus_stores_it_on_one_line():
         assert refused(start, documents=bound(path=ACT, body=body)) == []
     cut = ("2026-01-01", ACT, GERMAN_SECOND.removeprefix("Die ") + ".")
     assert refused(cut, documents=bound(path=ACT, body=body)) == ["2026-01-01"]
+
+
+def test_a_heading_after_a_quotation_opens_the_commencement():
+    # As the stored act prints it: the quoted text ends with its own full stop.
+    sentence = "Artikel 2 tritt am 1. Januar 2026 in Kraft."
+    heading = "Artikel 10 Inkrafttreten (1) "
+    body = f"\u00a7 16 wird: \u201eDas gilt f\u00fcr das erste Quartal.\u201c {heading}{sentence}"
+    for quote in (sentence, f"(1) {sentence}", heading + sentence):
+        start = ("2026-01-01", ACT, quote)
+        assert refused(start, documents=bound(path=ACT, body=body)) == []
 
 
 JAN = "This Act takes effect on 1 January 2026"
@@ -382,6 +434,15 @@ ARTICLE = "Artikel 2 tritt am 1. Januar 2026 in Kraft"
         (JAN + ". Section 9 applies from 1 July 2026.", JAN + "."),
         (DANISH + " Stk. 2. \u00a7 3 har virkning fra den 1. juli 2026.", DANISH),
         ("Rates rise in 2025. " + JAN + ".", JAN + "."),
+        # A number that is cut names another heading or paragraph.
+        (f"Section 12. Commencement. {SECTION}", f"2. Commencement. {SECTION}"),
+        (f"Section 12. Commencement. {SECTION}", f"12. Commencement. {SECTION}"),
+        (f"Section 12. Commencement. {SECTION}", f"Commencement. {SECTION}"),
+        (f"Section 12. {SECTION}", f"2. {SECTION}"),
+        (f"It ended in 2025. (12) {SECTION}", f"2) {SECTION}"),
+        # Something stands directly after the full stop, or inside the subject.
+        (f"{SECTION}4 If the council agrees.", SECTION),
+        (f"Section\u201c 2 to\u201d {SECTION.removeprefix('Section ')}", SECTION),
         # A quotation whose marks don't tell where it ends.
         (
             'Section 9 is amended to read:\n"(a) The credit is $500.\n'
@@ -405,6 +466,32 @@ ARTICLE = "Artikel 2 tritt am 1. Januar 2026 in Kraft"
 def test_only_the_complete_commencement_at_the_quoted_place_counts(body, quote):
     act = bound(path=ACT, body=body)
     assert refused(("2026-01-01", ACT, quote or body), documents=act) == ["2026-01-01"]
+
+
+@pytest.mark.parametrize(
+    "mark",
+    # What Unicode names a quotation mark, but for the four pairs that are read.
+    [
+        *'"\u2018\u201a\u201b\u201d\u201f\u2039\u203a\u275b\u275c\u275d\u275e\u275f\u2760\u276e\u276f\u2e42'
+    ]
+    + [*"\u301d\u301e\u301f\uff02\U0001f676\U0001f677\U0001f678"]
+    # Other signs that stand for one, and an apostrophe outside a word.
+    + [*"`\u00b4\u2032\u2033\u300c\u300d\u300e\u300f\uff07", ",,", "'", "\u2019"],
+)
+def test_a_document_with_an_unclear_mark_is_not_read(mark):
+    start = ("2026-01-01", ACT, SECTION)
+    body = f"Add %It ends in 2025. {SECTION} More."
+    assert refused(start, documents=bound(path=ACT, body=body.replace("%", ""))) == []
+    marked = body.replace("%", mark)
+    assert refused(start, documents=bound(path=ACT, body=marked)) == ["2026-01-01"]
+
+
+def test_an_apostrophe_inside_a_word_is_no_quotation_mark():
+    body = (
+        f"The employer\u2019s share ends in 2025. The state's too, in 2025. {SECTION}"
+    )
+    start = ("2026-01-01", ACT, SECTION)
+    assert refused(start, documents=bound(path=ACT, body=body)) == []
 
 
 @pytest.mark.parametrize(
@@ -445,14 +532,60 @@ def test_named_sentence_also_printed_in_quotes_counts_at_its_own_place():
 
 
 def test_the_danish_commencement_section_dates_the_start():
-    # The section is its own row beside the paragraph that changes the unit.
-    path = "dk/statute/lov-1642-2025/aendring/ikraft-10"
-    for targets in ((UNIT,), ()):
-        section = bound(path=path, body=f"\u00a7 10.\n\n{DANISH}", targets=targets)
-        assert refused(("2026-01-01", path, DANISH), documents=section) == []
-        assert refused(("2026-07-01", path, DANISH), documents=section) == [
-            "2026-07-01"
-        ]
+    # LOV nr. 674 of 2025: the section is a row of its own, and holds no more.
+    path = "dk/statute/lov-674-2025/aendringslov/ikraftcentreretparagraf-2"
+    sentence = "Loven tr\u00e6der i kraft den 1. juli 2025."
+    section = bound(path=path, body=f"\u00a7 2 {sentence}")
+    for quote in (sentence, f"\u00a7 2 {sentence}"):
+        assert refused(("2025-07-01", path, quote), documents=section) == []
+        assert refused(("2026-07-01", path, quote), documents=section) == ["2026-07-01"]
+
+
+@pytest.mark.parametrize(
+    ("start", "day", "rest"),
+    [
+        # LOV nr. 1642 of 2025, section 10, and LOV nr. 303 of 2026, section 11
+        # (shortened): the next paragraph sets another first year or day.
+        (
+            "2026-01-01",
+            "\u00a7 10 Stk. 1. Loven tr\u00e6der i kraft den 1. januar 2026.",
+            "Stk. 2. \u00a7 3, nr. 1 og 2, har virkning fra og med indkomst\u00e5ret 2026.",
+        ),
+        (
+            "2026-03-01",
+            "\u00a7 11 Stk. 1. Loven tr\u00e6der i kraft den 1. marts 2026.",
+            "Stk. 2. \u00a7 1, nr. 12-16 og 18, og \u00a7\u00a7 5-10 finder ikke anvendelse for "
+            "forhold beg\u00e5et f\u00f8r lovens ikrafttr\u00e6den. For s\u00e5danne forhold finder de "
+            "hidtil g\u00e6ldende regler anvendelse.",
+        ),
+    ],
+)
+def test_a_danish_section_with_a_second_paragraph_dates_no_start(start, day, rest):
+    path = "dk/statute/lov-1642-2025/aendring/ikraftcentreretparagraf-10"
+    section = bound(path=path, body=f"{day} {rest}")
+    sentence = day[day.index("Loven") :]
+    for quote in (sentence, f"Stk. 1. {sentence}", day, f"{day} {rest}"):
+        assert refused((start, path, quote), documents=section) == [start]
+
+
+def test_a_danish_paragraph_that_names_its_provision_dates_the_start():
+    # LOV nr. 1703 of 2024, section 21: each paragraph starts other provisions.
+    path = "dk/statute/lov-1703-2024/aendringslov/ikraftcentreretparagraf-21"
+    body = (
+        "\u00a7 21 Ikrafttr\u00e6den m.v. Stk. 1. \u00a7 3, nr. 3, og \u00a7 5 tr\u00e6der i kraft den "
+        "31. december 2024. Stk. 2. \u00a7 6 tr\u00e6der i kraft den 1. januar 2025. Stk. 3. "
+        "\u00a7\u00a7 1 og 2, \u00a7 3, nr. 2, og \u00a7\u00a7 4 og 7-20 tr\u00e6der i kraft den 1. juli 2025."
+    )
+    section = bound(path=path, body=body)
+    second = "\u00a7 6 tr\u00e6der i kraft den 1. januar 2025."
+    for quote in (second, f"Stk. 2. {second}"):
+        assert refused(("2025-01-01", path, quote), documents=section) == []
+    # Only the end of a longer subject stands before the verb.
+    for start, quote in (
+        ("2024-12-31", "\u00a7 5 tr\u00e6der i kraft den 31. december 2024."),
+        ("2025-07-01", "7-20 tr\u00e6der i kraft den 1. juli 2025."),
+    ):
+        assert refused((start, path, quote), documents=section) == [start]
 
 
 GERMAN_JAN = "Dieses Gesetz tritt am 1. Januar 2026 in Kraft."
@@ -469,26 +602,9 @@ GERMAN_JAN = "Dieses Gesetz tritt am 1. Januar 2026 in Kraft."
     ],
 )
 def test_the_sentence_under_its_heading_dates_the_start(before, heading, sentence):
-    act = bound(path=ACT, body=before + heading + sentence, targets=())
+    act = bound(path=ACT, body=before + heading + sentence)
     for quote in (sentence, heading + sentence):
         assert refused(("2026-01-01", ACT, quote), documents=act) == []
-
-
-def test_the_date_of_the_commencement_section_counts_when_no_other_is_given():
-    # Section 1 targets the unit and names section 2, which holds the date.
-    start = ("2008-10-01", None, None)
-    section = bound(
-        path=f"{ACT}/section-2",
-        targets=(),
-        body="This act takes effect on the day that the council sets.",
-        commencement_date="2008-10-01",
-    )
-    assert refused(start, documents=bound() + section) == []
-    # Main took every such date. A date of the targeting section goes first.
-    dated = bound(commencement_date="2009-01-01") + section
-    assert refused(start, documents=dated) == ["2008-10-01"]
-    section[0].metadata["amendment_targets"] = [UNIT + "-other"]
-    assert refused(start, documents=bound() + section) == ["2008-10-01"]
 
 
 def test_a_quote_names_what_starts_when_the_act_has_several_starts():
@@ -728,6 +844,29 @@ def test_the_commencement_forms_that_are_not_read(text):
     assert not prints_commencement(text, date(2026, 3, 1))
 
 
+@pytest.mark.parametrize(
+    ("day", "right", "wrong"),
+    [
+        (1, "st", "th"),
+        (2, "nd", "th"),
+        (3, "rd", "th"),
+        (4, "th", "st"),
+        (11, "th", "st"),
+        (12, "th", "nd"),
+        (13, "th", "rd"),
+        (21, "st", "th"),
+        (22, "nd", "th"),
+        (23, "rd", "th"),
+    ],
+)
+def test_the_ordinal_of_the_day(day, right, wrong):
+    value = date(2026, 1, day)
+    for text in ("the {} day of January 2026", "{} January 2026", "January {}, 2026"):
+        sentence = f"Section 9 comes into force on {text}."
+        assert prints_commencement(sentence.format(f"{day}{right}"), value)
+        assert not prints_commencement(sentence.format(f"{day}{wrong}"), value)
+
+
 def test_many_dates_in_one_text_stay_fast():
     # 5,000 dates whose sentence takes them away: seconds, not minutes.
     began = time.perf_counter()
@@ -749,10 +888,7 @@ def test_the_scaffold_never_passes():
         SimpleNamespace(
             citation_path=NOTICE,
             body="Effective 1/1/01, the limit applies.",
-            metadata={
-                "amendment_targets": [UNIT],
-                "commencement_date": "0001-01-01",
-            },
+            metadata={"commencement_date": "0001-01-01"},
             required_for_target=True,
             match_tier="structured",
         )
@@ -764,7 +900,7 @@ def test_the_scaffold_never_passes():
 
 
 def test_only_manual_pages_and_never_the_parent_of_the_unit():
-    starts = amendment_starts(UNIT, bound(), {}, lambda path: "Effective 07/01/2025")
+    starts = amendment_starts(bound(), {}, lambda path: "Effective 07/01/2025")
     assert starts.text_of(OLD_PAGE, (UNIT,)) is not None
     parent = UNIT.rpartition("/")[0]
     assert starts.text_of(parent, (UNIT, parent)) is None
@@ -822,7 +958,9 @@ def test_known_limit_the_date_of_another_rule_on_the_page_passes():
         ("| Limit | Effective 03/01/2026 |", False),
         ("**Effective 03/01/2026**", False),
         ("Limits **Effective 03/01/2026**", False),
-        ("Effective on and after March 1, 2026", True),
+        # "On and after" is not read, as on main: "if" can stand before it.
+        ("Effective on and after March 1, 2026", False),
+        ("If this section is effective on and after March 1, 2026, act.", False),
         ("For benefit month 03/2026 and ongoing", True),
         ("until benefit month 03/2026 and ongoing", False),
         ("last revised 02/17/2026; effective 03/01/2026", True),
@@ -869,7 +1007,7 @@ def test_the_issue_names_what_the_documents_can_support():
             basis_rule=True,
             amendment_context=True,
             amendment_starts=amendment_starts(
-                UNIT, bound(commencement_date="2026-03-01"), {}, None
+                bound(commencement_date="2026-03-01"), {}, None
             ),
         ),
     )

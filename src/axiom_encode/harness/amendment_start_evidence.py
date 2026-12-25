@@ -6,14 +6,15 @@ but the scaffold. Now a start that has no basis of its own
 (``start_date_evidence.start_basis``) needs one of two supports:
 
 - the ``commencement_date`` of a bound document that targets the unit by its
-  citation (authenticated row metadata), or, when no such document gives one, of
-  its commencement section if that names no target;
+  citation, or of the commencement section that it names (authenticated row
+  metadata);
 - an ``effective_period`` proof atom of the same version that quotes a bound
   document, or another manual page of the same publisher in the bound release,
   where the quote and the page's own text both print the date as an effective
   date (:func:`prints_effective_date`). In a bound document that is required for
-  this unit, the quote may instead be a whole commencement sentence of the act,
-  in English, German or Danish (:func:`prints_commencement`).
+  this unit and that no ``commencement_date`` speaks for, the quote may instead
+  be a whole commencement sentence of the act, in English, German or Danish
+  (:func:`prints_commencement`).
 
 Known limits: the code sees that the page dates something by that day, not that
 the day belongs to this rule, or that it is a start ("The waiver ended. Effective
@@ -94,10 +95,12 @@ _ACT_OPENS = rf"^(?:(?:{_NUMBERED}|[1-9][0-9]*[.:]? )?{_TITLE}|{_NUMBERED})?"
 _PROVISION_OPENS = (
     rf"(?:{_ACT_OPENS}|(?<=[.\u2026] ){_NUMBERED}{_TITLE}"
     r"|(?<=[0-9]{4}\. )|(?<=Kraft\. ))"
-    r"(?:\([1-9][0-9]*\) |Stk\. [1-9][0-9]*\. )?"
 )
-# Marks that open one way and close another. A text with any other quotation mark
-# is not read: a straight or single one can open, close or be an apostrophe.
+_PARAGRAPH = r"(?:\([1-9][0-9]*\) |Stk\. [1-9][0-9]*\. )?"
+# Marks that open one way and close another. A text with any other mark that
+# Unicode names a quotation mark is not read, and neither is one with an apostrophe
+# outside a word or with another sign that can stand for a quotation mark: these
+# don't tell whether they open or close.
 _QUOTES = {
     "\u201e": "\u201c\u201d",
     "\u201c": "\u201d",
@@ -105,9 +108,7 @@ _QUOTES = {
     "\u00bb": "\u00ab",
 }
 _UNCLEAR_QUOTE = re.compile(
-    r"(?<![^\W_])['\u2019]|['\u2019](?![^\W_])|,,"
-    r"|[\"`\u00b4\u2018\u201a\u201b\u201f\u2032\u2033\u2039\u203a\u275b-\u275e\u300c-\u300f"
-    r"\u301d-\u301f\uff02\uff07]"
+    r"(?<![^\W_])['\u2019]|['\u2019](?![^\W_])|,,|[`\u00b4\u2032\u2033\u300c-\u300f\uff07]"
 )
 
 
@@ -120,9 +121,11 @@ class AmendmentStarts:
     commencement_dates: tuple[date, ...] = ()
     # The text of a page of the bound release, or None when it has none.
     page_text: Callable[[str], str | None] | None = None
-    # The bound documents that discovery requires for this unit: an act that
-    # targets the unit, and the section that holds its commencement.
-    required_paths: frozenset[str] = frozenset()
+    # The documents whose commencement sentences count: discovery requires them
+    # for this unit, and no row metadata states a commencement date for them, for
+    # a row below them, or for a document that names them (or a row below them) as
+    # its commencement section.
+    sentence_paths: frozenset[str] = frozenset()
 
     def text_of(self, citation_path: str, unit_paths: Sequence[str]) -> str | None:
         """The text that a proof may quote for a start, or ``None``.
@@ -161,7 +164,6 @@ def release_page_text(release: object, citation_path: str) -> str | None:
 
 
 def amendment_starts(
-    target_citation_path: str,
     documents: Sequence[object],
     texts: Mapping[str, str],
     page_text: Callable[[str], str | None] | None,
@@ -170,53 +172,51 @@ def amendment_starts(
 
     Discovery also binds other provisions of the same act, and documents that
     match by name only. Their ``commencement_date`` can date another provision,
-    so it counts only for a document that targets this unit by its citation. The
-    commencement section of such a document is required too. Its own date counts
-    when it names no target and no targeting document gives a date.
+    so it counts only for a document that targets this unit by its citation, or
+    for the commencement section that such a document names.
     """
 
-    from axiom_encode.harness.evals import (
-        _amendment_provision_targets,
-        _amendment_targets_provision,
-    )
-
     found = dict(texts)
+    commencement: list[date] = []
     required_paths: set[str] = set()
-    targeted: list[date] = []
-    untargeted: list[date] = []
+    dated_paths: set[str] = set()
     for document in documents:
         path = str(getattr(document, "citation_path", "") or "").strip(" /")
         body = getattr(document, "body", None)
         if path and isinstance(body, str) and body.strip():
             found.setdefault(path, body)
-        if (
-            not getattr(document, "required_for_target", False)
-            or getattr(document, "match_tier", None) == "name"
-        ):
-            continue
-        required_paths.add(path)
         metadata = getattr(document, "metadata", None)
-        if not isinstance(metadata, Mapping):
-            continue
-        if _amendment_targets_provision(metadata, target_citation_path):
-            dates = targeted
-        elif not any(_amendment_provision_targets(metadata)):
-            dates = untargeted
-        else:
-            continue
-        value = metadata.get("commencement_date")
+        value = (
+            metadata.get("commencement_date")
+            if isinstance(metadata, Mapping)
+            and getattr(document, "required_for_target", False)
+            and getattr(document, "match_tier", None) != "name"
+            else None
+        )
+        if (
+            getattr(document, "required_for_target", False)
+            and getattr(document, "match_tier", None) != "name"
+        ):
+            required_paths.add(path)
+            if value:
+                section = str(metadata.get("commencement_citation_path") or "")
+                dated_paths |= {path, section.strip(" /")}
         if isinstance(value, date):
             value = value.isoformat()
         if isinstance(value, str) and _ISO_DATE.fullmatch(value.strip()):
             try:
-                dates.append(date.fromisoformat(value.strip()))
+                commencement.append(date.fromisoformat(value.strip()))
             except ValueError:
                 pass
     return AmendmentStarts(
         tuple(sorted(found.items())),
-        tuple(sorted(set(targeted or untargeted))),
+        tuple(sorted(set(commencement))),
         page_text,
-        frozenset(required_paths),
+        frozenset(
+            path
+            for path in required_paths
+            if not any(f"{dated}/".startswith(f"{path}/") for dated in dated_paths)
+        ),
     )
 
 
@@ -233,7 +233,6 @@ def prints_effective_date(text: str, value: date) -> bool:
 
     for paragraph in re.split(r"\n\s*\n", text):
         folded = " ".join(paragraph.split())
-        folded = re.sub(r"(?i)\b(effective) on and after\b", r"\1 on", folded)
         for match in dates._EFFECTIVE_FULL_DATE.finditer(folded):
             if (
                 _opens(folded, match.start())
@@ -277,7 +276,7 @@ def _without_quotations(text: str) -> str | None:
             if not closing:
                 parts.append("\u2026")
             closing.append(_QUOTES[char])
-        elif char == "\u201d":
+        elif char != "\u2019" and "QUOTATION MARK" in unicodedata.name(char, ""):
             return None
         elif not closing:
             parts.append(char)
@@ -291,8 +290,8 @@ def prints_commencement(
 
     The subject is a numbered provision. "This Act" counts only when the text
     holds nothing but this sentence and its heading: any further text can start
-    a provision on another day. A proof quotes the sentence from its subject, or
-    its paragraph number or heading, to its full stop.
+    a provision on another day. A proof quotes the whole sentence: alone, with its
+    paragraph number, or with its whole heading.
     """
 
     from axiom_encode.harness import start_date_evidence as dates
@@ -300,7 +299,7 @@ def prints_commencement(
     page = _without_quotations(_fold(text))
     if page is None:
         return False
-    day = rf"0?{value.day}" if value.day < 10 else str(value.day)
+    day = str(value.day)
     year = f"{value.year:04d}"
     month = dates._month_alternatives(value.month)
     suffix = (
@@ -327,12 +326,12 @@ def prints_commencement(
     return any(
         excerpts is None
         or any(
-            quote.endswith(match["body"]) and match.group().endswith(quote)
+            quote in (match["body"], match["numbered"], match.group())
             for quote in excerpts
         )
         for pattern in (
-            rf"{_ACT_OPENS}{act}$",
-            rf"{_PROVISION_OPENS}{provision}(?= |$)",
+            rf"{_ACT_OPENS}(?P<numbered>{act})$",
+            rf"{_PROVISION_OPENS}(?P<numbered>{_PARAGRAPH}{provision})(?= |$)",
         )
         for match in re.finditer(pattern, page)
     )
@@ -396,7 +395,7 @@ def amendment_start_supported(
             prints_effective_date(quote, value) for quote in quotes
         ):
             return True
-        if path in starts.required_paths and prints_commencement(
+        if path in starts.sentence_paths and prints_commencement(
             page, value, quotes=quotes
         ):
             return True

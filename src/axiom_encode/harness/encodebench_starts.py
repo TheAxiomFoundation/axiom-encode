@@ -291,7 +291,7 @@ def _basis_findings(
         evidence = replace(
             evidence,
             amendment_starts=amendment_starts(
-                citation, documents, {}, partial(release_page_text, release)
+                documents, {}, partial(release_page_text, release)
             ),
         )
     if evidence.stated_metadata is None:

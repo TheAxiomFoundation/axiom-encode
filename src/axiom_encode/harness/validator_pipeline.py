@@ -40125,7 +40125,6 @@ class ValidatorPipeline:
                 predecessor_rulespec=self.repair_predecessor_rulespec,
                 amendment_starts=(
                     amendment_starts(
-                        corpus_citation_path,
                         self.amendment_documents,
                         self.amendment_source_texts,
                         self._release_page_text,
