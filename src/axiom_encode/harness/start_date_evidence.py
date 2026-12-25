@@ -3168,7 +3168,13 @@ def _starts_above_after(
             if (row.row.citation_path + "/").startswith(parents[-1] + "/")
         }
         above = ancestor_texts(corpus_citation_path, rows)
-        texts = [rows[path].heading or "" for path in parents if path in rows]
+        # A flat list names an ancestor by its printed number, not by its path.
+        numbered = [item.citation_path for item in (*above.ancestors, *above.unproven)]
+        texts = [
+            rows[path].heading or ""
+            for path in dict.fromkeys((*parents, *numbered))
+            if path in rows
+        ]
         texts += [piece for item in above.ancestors for piece in item.pieces]
         texts += [rows[item.citation_path].body or "" for item in above.unproven]
     except Exception:  # noqa: BLE001 - an unread row is never a pass

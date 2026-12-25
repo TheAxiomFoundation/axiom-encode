@@ -90,6 +90,33 @@ def test_the_heading_above_and_a_text_two_rows_above_count(tmp_path):
     assert not refused(tmp_path / "silent", silent, unit=deep, between=between)
 
 
+@pytest.mark.parametrize("place", ["heading", "body"])
+def test_a_flat_list_states_its_ancestor_by_the_printed_number(tmp_path, place):
+    chapter = "us-xx/regulation/469-3/006.02.g"
+    later = "Effective October 1, 2026"
+
+    def capture_day_is_refused(label):
+        rows = [
+            _row(
+                chapter,
+                body=later if place == "body" else "The following apply:",
+                heading=later if place == "heading" else None,
+                metadata={"section_label": label},
+            ),
+            _row(
+                f"{chapter}.iii",
+                body=SILENT,
+                metadata={"section_label": "006.02(G)(iii)"},
+            ),
+        ]
+        unit = f"{chapter}.iii"
+        _release, _attestation, body, ev = _candidate(tmp_path / label, rows, unit)
+        return bool(found(module(FLOOR, cite=unit), ev, citation=unit, text=body))
+
+    assert capture_day_is_refused("006.02(G)")
+    assert not capture_day_is_refused("006.03(G)")
+
+
 def test_a_slice_reads_the_whole_stored_row(tmp_path):
     def capture_day(name, body):
         path = SECTION + "/a"
