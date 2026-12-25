@@ -531,8 +531,13 @@ versions), in this order (`start_basis`):
   `regulation_effective_date`, `rule_effective_date`, `manual_effective_date`,
   `effective_date`, `effective_start`; `CURRENCY_DATE_FIELDS`:
   `manual_revision_date`, `compiled_through_date`, `nmac_current_through`; a
-  strict `YYYY-MM-DD` value), or it is the corpus `expression_date` and that
-  differs from `source_as_of`. A `CURRENCY_DATE_FIELDS` date is no basis
+  strict `YYYY-MM-DD` value). This list is closed: a row must say what its date
+  is. Where the publisher prints a month without a day, the field holds the
+  first day of the next month, and `<field>_month_only` holds the printed month
+  (`YYYY-MM`); a marker of another month, or without its field, makes the date
+  no basis. An `expression_date` alone does not (it can be a version, compile,
+  approval or memo date, or a web server's file date), so it supports no start;
+  apart from `source_as_of` it only bars the snapshot. A `CURRENCY_DATE_FIELDS` date is no basis
   while an `EFFECTIVE_DATE_FIELDS` field states a date, readable or not, or
   a note in `EFFECTIVE_DATE_NOTE_FIELDS` prints one: the effective date
   dates the text (`start-without-basis` names this case).
@@ -637,10 +642,10 @@ whose text is built from its child rows) also reads every attested component
 row, found by its full row identity: what any of them states counts as the
 unit's metadata, and when one of them cannot be read, the metadata is unread.
 The dates of a component row count as the unit's own row dates do: a
-component `expression_date` that differs from that row's `source_as_of` is a
-stated date (`component_rows.expression_date`), and a component row whose
+component `expression_date` that differs from that row's `source_as_of`
+(`component_rows.expression_date`), and a component row whose
 `source_as_of` differs from the unit's, or whose dates are not ISO dates,
-states a date that is no basis (`component_rows.source_as_of`). Each bars
+state a date that is no basis (`component_rows.source_as_of`). Each bars
 the snapshot.
 The validator, the encoder prompt and the promotion manifest writer build the
 evidence with the same function (`candidate_start_date_evidence`).
@@ -661,8 +666,7 @@ heading's date, then a stated metadata date, then the floor. Of the stated
 metadata dates it names the effective-date fields first and the revision or
 current-through fields only when no effective-date field states a date; when
 the fields of that group disagree, it names no single date (each stated date
-is still a basis), and without a stated field it names the `expression_date`
-when that differs from `source_as_of`. When no basis gives a start, the
+is still a basis). It never names an `expression_date` alone. When no basis gives a start, the
 prompt asks for an unresolved-context blocker. The earlier prompt line
 "Prefer the earliest scaffold date ... copied precedent" is gone: a copied
 date is never offered as a start, in any document class.
@@ -698,10 +702,11 @@ The basis says where the date stands. The `kind` says what the date is
   (also a current-through date), or the basis is `revision` or
   `unchanged_since`.
 - `snapshot`: the basis is `snapshot`.
-- `unclear`: nothing above shows the kind. This is the kind of an
-  `expression_date` alone, because the corpus writes printed effective dates,
-  revision and publication dates and even file dates there, and has no typed
-  field that says which.
+- `unclear`: nothing above shows the kind.
+
+An `expression_date` alone is no basis, so it has no kind: the corpus writes
+printed effective dates, revision and publication dates and even file dates
+there.
 
 Every other metadata field with an effective date gives `unclear`, because it
 dates a page version or a whole book, and the corpus copies it to each row of the
@@ -853,11 +858,7 @@ Known limits of the rule:
   the same basis as a stated effective date. The `kind` in the signed record
   tells them apart where a label or a metadata field shows it
   ([#2782](https://github.com/TheAxiomFoundation/axiom-encode/issues/2782)). The
-  issue stamps of the Minnesota Combined Manual are `printed` and `version`. The
-  dates of `us-az/manual/des/faa3/arizona-residency/block-3` and
-  `us-md/manual/dhs/snap/210-income/block-3` are `metadata` and `unclear`: they
-  stand only in the `expression_date`, and the row's own notes name them revision
-  dates.
+  issue stamps of the Minnesota Combined Manual are `printed` and `version`.
 - The issue date on a Minnesota Combined Manual page (`ISSUE DATE 08/2020`) is
   the date of that version of the section (its `kind` is `version`); the rule
   itself can be older. A reader of 20 sampled pages found no page that states
@@ -896,13 +897,13 @@ Known limits of the rule:
 - The month rule also refuses right dates. Compared with the reader without it,
   5,113 month dates on 3,369 corpus rows no longer print a first of the month
   (a date that a row prints more than once counts once). 1,319 of these rows
-  have an Oregon edition stamp (`(07/2026)`) and state the same date in their
-  metadata, which is a basis. A blind reader classed a random 40 of the 5,057
+  have an Oregon edition stamp (`(07/2026)`) and state the same date only as
+  their `expression_date`, which alone is no basis. A blind reader classed a random 40 of the 5,057
   dates that an earlier form of the rule refused: 4 are the start of a rule, 11
   are a version date, and 25 are no start. So about 1 in 10 of the lost dates is
   a real start, and none of the 4 is the row's `expression_date`. 8 of the 11
-  version dates are, and keep a `metadata` basis; the other 3 are Massachusetts
-  page footers.
+  version dates are, and have a `metadata` basis only where a named field states
+  them too; the other 3 are Massachusetts page footers.
 - By the text in front, the lost dates stand after (rows; one row can count
   twice) a parenthesis 1,431, `in` 687, `for` 218, `through` 192, `after` 125,
   `prior to` 112, `from` 109, `since` 59 and `on or after` 2, and after a dating

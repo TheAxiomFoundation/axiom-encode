@@ -1254,9 +1254,11 @@ def test_eval_prompt_for_an_expression_date_apart_from_the_snapshot(tmp_path):
     prompt = _eval_prompt(
         tmp_path, CITATION, _attestation(CITATION, "2025-08-14", "2025-10-01")
     )
-    assert "`2025-10-01` (`expression_date`)" in prompt
+    # No field says what that date is, so the prompt offers no start on it.
+    assert "`2025-10-01` (`expression_date`)" not in prompt
     assert "the corpus `expression_date` differs from `source_as_of`" in prompt
-    assert "Without a printed or heading date, use `2025-10-01`." in prompt
+    assert "Without a printed or heading date, use" not in prompt
+    assert "stop with an explicit unresolved-context blocker" in prompt
     assert "`snapshot`: the evidence floor" not in prompt
 
 

@@ -153,7 +153,7 @@ TARGETS: tuple[Target, ...] = (
             ("row", {"source_as_of": "2024-03-15", "expression_date": "2024-09-01"}),
         ),
         row_metadata=(),
-        expects=("`2024-09-01` (`expression_date`)",),
+        expects=("does not say what its date is: alone it is no start",),
     ),
     Target(
         "us-manual-dated-expression-only",

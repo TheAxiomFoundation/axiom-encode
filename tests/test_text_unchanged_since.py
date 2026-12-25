@@ -196,7 +196,8 @@ def test_a_dated_heading_or_expression_date_decides(tmp_path):
     assert ev.unchanged_since_start(SILENT) is None
     ev = unit(tmp_path / "e", {FIELD: proof()}, expression_date="2025-01-17")
     assert ev.unchanged_since_start(SILENT) is None
-    assert found(module("2025-01-17"), ev, citation=UNIT) == []
+    # No field says what that date is, so it is no start either.
+    assert found(module("2025-01-17"), ev, citation=UNIT) == [(WITHOUT, "2025-01-17")]
 
 
 def _nested(key, name, value):
@@ -644,7 +645,7 @@ def test_a_composed_text_has_no_proved_date(tmp_path):
             [],
             [],
         ),
-        ({"expression_date": "2025-01-17"}, ["2025-01-17"], ["2025-01-17"]),
+        ({"expression_date": "2025-01-17"}, [], []),
         # A field of another form is no proof and bars it, whatever stands above.
         ({"field": proof(note="x")}, [], [CAPTURED]),
         ({"field": SINCE}, [], [CAPTURED]),
