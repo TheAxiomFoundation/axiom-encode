@@ -39,8 +39,8 @@ _ITEM = re.compile(
 )
 # Limits and shares that the shared readers of operations don't know, and conditions.
 _LIMIT = re.compile(
-    r"[$%]|\b(?:maximum|minimum|limit\w*|ceiling|cap|capped|half|halve[ds]?|doubled?"
-    r"|twice|nearest|round\w*|least|most|exceed\w*|percent\w*|proportion\w*)\b",
+    r"[$%]|\b(?:maximum|minimum|limit\w*|ceiling|cap|half|nearest|round\w*|least|most"
+    r"|percent\w*|proportion\w*|adjust\w*|shares?|dollars?)\b",
     re.IGNORECASE,
 )
 _CONDITION = re.compile(
@@ -51,8 +51,7 @@ _CONDITION = re.compile(
 )
 # One line. A formula on more lines can be a fraction.
 _FORMULA = re.compile(r"\bformula(?:\s+is)?\s*[—:]\s*(?P<printed>[^\n]+?)\.(?=\s|\Z)")
-_PART = re.compile(rf"(?P<name>{_NAME})|\d[\d,]*(?:\.\d+)?|[−+×÷()]|[^\S\n]+")
-_NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?")
+_PART = re.compile(rf"(?P<name>{_NAME})|\d[\d,]*(?:\.\d+)?|[−+×÷()]|\s+")
 _SIGNS = str.maketrans("−×÷", "-*/", ",")
 
 
@@ -109,21 +108,19 @@ def cited_items(clause: str, citation: str, source_text: str) -> CitedItems | No
             r"(?P<text>(?:[^:;.]|\.(?=\d))*)",
             source_text,
         )
-        numbers = _NUMBER.findall(defined["text"]) if defined else ()
-        if not defined or len(numbers) > 1:
+        if not defined:
             return None
-        if numbers:
-            stated[name] = Decimal(numbers[0].replace(",", ""))
-            # Only the amount itself: "$36,000", not "40 cents in the dollar".
-            if not re.search(rf"[\s$]{re.escape(numbers[0])}\s*\Z", defined["text"]):
-                return None
-            source_text = source_text.replace(f"${numbers[0]}", " ")
-            clause = clause.replace(f"${numbers[0]}", " ")
-    clause = _ITEM.sub(" ", clause)
-    rest = _ITEM.sub(" ", source_text.replace(printed["printed"], " "))
+        # The number itself: "$36,000", not "40 cents in the dollar".
+        number = re.fullmatch(r"\D*?(\$?(\d[\d,]*(?:\.\d+)?))\s*", defined["text"])
+        if number:
+            stated[name] = Decimal(number[2].replace(",", ""))
+            source_text = source_text.replace(number[1], " ")
+        elif re.search(r"\d", defined["text"]):
+            return None
+    rest = source_text.replace(printed["printed"], " ")
     more = (_LIMIT, s._UNREAD_OPERATION, *s._MARKED_CLAUSE_OPERATIONS.values())
     if (
-        _CONDITION.search(clause)
+        _CONDITION.search(_ITEM.sub(" ", clause))
         or s._formula_operation_kinds(rest)
         or any(words.search(rest) for words in more)
     ):
@@ -259,7 +256,7 @@ def gives_the_printed_formula(
     amounts = {n for n, rule in rules.items() if rule.get("dtype") != "Judgment"}
     cases = {id(c): c for name in amounts for c in asserted_by_rule.get(name, ())}
     reached: dict[str, set[str]] = {name: set() for name in amounts}
-    unshown = set(amounts)
+    shown = False
     for case in cases.values():
         recorded = evidence.values(case, content) if evidence is not None else None
         environment = {**formula_environment, **(recorded[0] if recorded else {})}
@@ -296,10 +293,5 @@ def gives_the_printed_formula(
                 amount, items, imported, constants
             ):
                 return False
-            unshown.discard(name)
-        unshown -= leaves.keys() & steps
-    return (
-        bool(amounts)
-        and not unshown
-        and all(_is_reached(rules[name], reached[name]) for name in amounts)
-    )
+            shown = True
+    return shown and all(_is_reached(rules[name], reached[name]) for name in amounts)
