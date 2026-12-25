@@ -48615,40 +48615,41 @@ class TestGuardGenerated:
     def test_all_mode_lists_every_kind_of_file_issue_by_the_same_rule(
         self, standing, change
     ):
-        """Other content than the manifest, and an owner that no generator made.
+        """A file with a verified manifest whose owner no generator made.
 
         A change of configuration can alter the reading of an unchanged
         manifest. A file that gets its issue that way is counted, not listed.
         """
 
-        rule = standing.repo / "us/policies/signed.yaml"
-        rule.write_text(rule.read_text() + "# after signing\n")
-        base = standing.commit("a file with other content than its manifest")
-        path = standing.repo / (
-            "us/policies/signed.test.yaml"
+        path = "us/policies/solo.yaml"
+        self._source_backed_rule(standing.repo / path)
+        standing.write_manifest(
+            "solo",
+            self._model_manifest(
+                [{"path": path, "sha256": _sha256_file(standing.repo / path)}]
+            ),
+        )
+        base = standing.commit("a signed module without a companion")
+        name = (
+            "us/policies/solo.test.yaml"
             if change == "companion"
             else ".axiom/workflow-toolchain.toml"
         )
-        path.write_text("# changed\n")
+        (standing.repo / name).write_text("# changed\n")
         standing.commit(change)
-        found = [
-            "us/policies/signed.yaml content does not match the encoder apply "
-            "manifest sha256",
-            "us/policies/signed.yaml is covered only by another owner",
-        ]
+        found = f"{path} is covered only by another owner"
         unlisted: list[str] = []
         with patch(
             "axiom_encode.cli._generated_provenance_gate_issues_by_file",
-            return_value={"us/policies/signed.yaml": found[1]},
+            return_value={path: found},
         ):
             issues = standing.guard(unlisted, base_ref=base, all_files=True)
-        assert issues[0] == standing.refused
         if change == "companion":
-            assert set(found) <= set(issues[1:])
-            assert "us/policies/signed.yaml" not in unlisted
+            assert issues == [standing.refused, self.MISSING.format(name), found]
+            assert path not in unlisted
         else:
             assert issues == [standing.refused]
-            assert "us/policies/signed.yaml" in unlisted
+            assert path in unlisted
 
     def test_all_mode_lists_a_manifest_that_no_longer_verifies(self, standing):
         """The manifest stays as it is; its own issue is listed all the same."""

@@ -31071,8 +31071,9 @@ def guard_generated_change_issues(
         "expected_encoder_checkout": expected_encoder_checkout,
         "producer_guidance_request": producer_guidance_request,
         "producer_guidance_records": producer_guidance_records,
-        "unlisted_files": unlisted_files,
     }
+    if unlisted_files is not None:
+        kwargs["unlisted_files"] = unlisted_files
     carry, report = None, None
     if (
         allow_attestation_carry
