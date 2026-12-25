@@ -215,8 +215,8 @@ def _page_line_atom(page_line: tuple[date, str, str]) -> str:
 def render_page_line_with_amendment_guidance(page_line: tuple[date, str, str]) -> str:
     """The page's last line for a unit that also has amendment documents.
 
-    Such a unit is out of the start-basis rule: a commencement date of the
-    amendment context goes first, and the line dates every other rule.
+    A commencement date of the amendment context goes first, and the line
+    dates every other rule.
     """
 
     start = page_line[0].isoformat()

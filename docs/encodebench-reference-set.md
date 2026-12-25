@@ -15,10 +15,12 @@ Files:
 | File | Content |
 |---|---|
 | `benchmarks/encodebench_reference_v1.expect.yaml` | pins, units, expectations (frozen) |
+| `benchmarks/encodebench_reference_v1.starts.yaml` | start expectations of the same units; names the digest of the frozen file |
 | `benchmarks/encodebench_reference_v1.yaml` | the suite manifest (same units, same order) |
 | `scripts/encodebench_reference/run_reference.py` | the runner (one runtime, resumable) |
 | `scripts/encodebench_reference/wrapper.py` | verification-only encode, logged |
 | `src/axiom_encode/harness/encodebench_reference.py` | rule kind, audit, row, comparison, ledger |
+| `src/axiom_encode/harness/encodebench_starts.py` | start expectations and the start audit |
 | `src/axiom_encode/harness/encodebench_kit.py` | records and rows from an A/B kit folder |
 
 ## Frozen inputs
@@ -100,6 +102,26 @@ a wrong pass. In the count-threshold A/B, both gate passes of the Arizona
 utility block 21 (worked examples) encoded the example persons as rules;
 the audit marks them `control_encoded`.
 
+### Start dates
+
+The audit above does not see a start that nothing supports. A second audit checks
+every `effective_from` of a gate pass and keeps its findings apart, so `correct`
+and the trend line do not change:
+
+| Finding | When |
+|---|---|
+| `start_without_basis` | the validator's start-basis rule refuses the start |
+| `start_forbidden` | the start is on a forbidden date (`0001-01-01` for every unit) |
+| `start_outside_only` | the unit lists its right dates and the start is on another one |
+
+The rule needs the kept workspace of the attempt and the pinned corpus release.
+The release is checked with the key file of the run's runtime or of the kit;
+`--trust-roots <signing-trust-roots.json>` names another one. When an input is
+gone or differs, the starts of that pass are "not measured" and the row says
+why; the rest of the row does not change. The row gives `correct_v2` only when
+every gate pass was measured. The starts of a stored queue row never are. A run
+or kit row with unmeasured starts enters the ledger only with `--allow-partial`.
+
 ## Row
 
 One row per run of one encoder commit. The origin is `run`, `stored` or `kit`:
@@ -107,6 +129,8 @@ One row per run of one encoder commit. The origin is `run`, `stored` or `kit`:
 | Field | Meaning |
 |---|---|
 | `attempts`, `infra_attempts` | measured encoder invocations; rate or auth failures, and stops because the Codex login could not be used (not measurements) |
+| `units_measured` | units with a measured attempt; the counts below read only these |
+| `context_incomplete` | units that the pre-encode gate stopped before any model call, because the rest of the manual page is too long to show |
 | `gate_passes` | validator accepted the module |
 | `substantive_passes` | gate passes whose module has a substantive rule |
 | `reviewer_yes` | gate passes with reviewer yes |
@@ -115,9 +139,19 @@ One row per run of one encoder commit. The origin is `run`, `stored` or `kit`:
 | `audit_unmeasured` | gate passes whose module could not be read back; their `correct` is unknown |
 | `controls.refused_correctly` | control units that were refused, classified (`non_computational`, `deferred_only`), or passed with no substantive rule and no finding; an error or a timeout is not a refusal |
 | `correct` | computed units: substantive pass and no finding; control units: as `controls.refused_correctly` |
+| `starts` | the start audit: gate passes measured and not measured (with the reason), findings by check, `correct_v2` (empty when a gate pass was not measured), and the code that decided the basis |
+| `per_unit[].correct_v2` | `correct`, and no start finding; empty for a gate pass whose starts were not measured |
 | `comparison` | paired with the previous row, or with the row that `--compare-to` names: per unit, exact McNemar on gate pass and on `correct`, over units measured in both; `previous` names the version, commit, origin and run id; `cross_origin` marks a pair of two origins (two runners) |
 | `kit` | (kit rows) kit name, arm, run, the arm's encoder options, how they depart from the pins, freeze digest, and the encoder version that folded the row |
 | `backfill` | (rows added after the fact) date, source kit and caveats |
+
+A `context_incomplete` unit is no attempt and no failure: it is in no count
+of the row and in no pair of a comparison. The fold needs the full proof from
+the attempt's `encodings.db`: a non-zero exit, status `pre_encode_blocked`, the
+enforced `context_incomplete` finding and a recorded count of zero attempts.
+Anything less stays an error. The state is final, so the row needs no
+`--allow-partial` for it. Such a row has no site file, which needs a result for
+every unit.
 
 A stored row reads queue attempts: the unit's earliest measured first
 attempt of a run on that encoder version (an infra attempt is skipped; the
@@ -128,7 +162,8 @@ pinned engine and model, no feedback, no sibling overlay and no target
 module. A gate pass whose candidate file is gone, has no recorded digest or
 no longer hashes to it is `audit_unmeasured`. The row is marked `stored`
 and is never shown as a rerun. Its units without such an attempt are
-`missing` and drop out of the pairing. A stored attempt ran under the queue
+`missing` and drop out of the pairing. A stored `context_incomplete` stop is a
+note: its unit is `missing` too, and `stored_selection.left_out.note` counts it. A stored attempt ran under the queue
 (signing supervisor, queue settings), a run attempt under the
 verification-only wrapper; the comparison says so (`cross_origin`).
 

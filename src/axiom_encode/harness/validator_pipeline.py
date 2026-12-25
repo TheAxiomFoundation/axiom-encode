@@ -39,7 +39,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from dataclasses import replace as dataclass_replace
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
 from difflib import SequenceMatcher
 from pathlib import Path
@@ -163,12 +163,17 @@ from axiom_encode.generalist_review_record import (
     empty_deferred_companion_test,
     review_evidence_digests,
 )
+from axiom_encode.harness.amendment_start_evidence import (
+    amendment_starts,
+    release_page_text,
+)
 from axiom_encode.harness.amendment_timing import amendment_timing_issues
 from axiom_encode.harness.coverage_exemptions import (
     CoverageDemand,
     filter_coverage_demands,
     has_reviewed_repeal,
 )
+from axiom_encode.harness.import_load_guard import without_engine_warnings
 from axiom_encode.harness.imported_export_evidence import ResolvedImportedExport
 from axiom_encode.harness.running_header_witness import (
     corpus_document_pages,
@@ -262,11 +267,13 @@ from .same_case_execution import (
     ExecutionOverlayOrigin,
     SameCaseEvidence,
     compilation_snapshot,
+    unused_engine_record,
 )
 from .source_completeness import (
     _IRS_REV_PROC_2025_32_BEHAVIOR_EXPORTS,
     _LINE_BREAK_CHARS,
     CompleteSourceUnitAnalysis,
+    _case_runtime_period_start,
     _is_us_manual_citation_path,
     _nested_outline_marker_spans,
     _qualified_parenthesized_legal_outline_markers,
@@ -291,6 +298,7 @@ from .start_date_evidence import (
     corpus_publisher_heading,
     is_manual_citation,
     start_date_evidence_from_metadata,
+    version_bound,
 )
 
 logger = logging.getLogger(__name__)
@@ -367,6 +375,29 @@ CHECK_TABLE_CELL_UNEVALUABLE = declare_check(
     gate="tests",
     site=(
         "axiom_encode/harness/validator_pipeline.py:find_indexed_table_output_issues"
+    ),
+)
+CHECK_DERIVED_VERSION_UNTESTED = declare_check(
+    "tests:version-coverage/untested",
+    title="A dated version of a derived rule has no companion case",
+    requires=(
+        "In newly generated output, each version of a derived rule with several "
+        "versions is asserted by a companion case whose period starts while that "
+        "version is in force."
+    ),
+    why=(
+        "The engine runs one version per case, the one in force on the first day "
+        "of the case's period. A version that no case selects is never executed."
+    ),
+    fix=(
+        "Add a companion case whose period starts on a date inside the named "
+        "version and whose `output` asserts the rule."
+    ),
+    cause="encoder_output",
+    gate="tests",
+    site=(
+        "axiom_encode/harness/validator_pipeline.py:"
+        "find_untested_derived_version_issues"
     ),
 )
 CHECK_TEST_OUTPUT_VALUE_NOT_SCALAR = declare_check(
@@ -519,8 +550,10 @@ def _compile_issue_module(rules_file: Path, roots: Sequence[Path | None]) -> str
 
 
 def _rules_engine_compile_failed_issue(detail: str, module: str) -> str:
-    line_match = _ENGINE_LINE_RE.search(detail)
-    first_line = detail.splitlines()[0] if detail else ""
+    # The message keeps the warnings; the line and the finding are the error's.
+    error = without_engine_warnings(detail)
+    line_match = _ENGINE_LINE_RE.search(error)
+    first_line = error.splitlines()[0] if error else ""
     return ValidationIssue(
         f"Axiom rules engine compile failed: {detail}",
         check=CHECK_RULES_ENGINE_COMPILE_FAILED,
@@ -11475,12 +11508,34 @@ def plural_history_unit_paths(payload: Any) -> frozenset[str]:
     return frozenset(listed)
 
 
+def _module_unit_paths(
+    payload: Mapping[str, Any], module_citation_path: str | None
+) -> frozenset[str]:
+    """The corpus paths of the module's own unit: the one it records and the
+    one its caller validates it for."""
+
+    return frozenset(
+        path.strip().strip("/")
+        for path in (_module_numeric_citation_path(payload), module_citation_path)
+        if path and path.strip().strip("/")
+    )
+
+
+def _contains_a_unit(citation_path: str, unit_paths: Iterable[str]) -> bool:
+    """Whether the path is an ancestor of one of the units. The text of an
+    ancestor also holds the paragraphs beside the unit."""
+
+    above = citation_path.strip("/") + "/"
+    return any(path.startswith(above) for path in unit_paths)
+
+
 def _rule_atom_numeric_evidence_items_by_path(
     rule: Any,
     proof_source_texts: Mapping[str, str | None] | None = None,
     *,
     require_body_bound_evidence: bool = True,
     listed_unit_paths: frozenset[str] = frozenset(),
+    module_unit_paths: frozenset[str] = frozenset(),
 ) -> dict[str, tuple[_NumericEvidenceItem, ...]]:
     """Map each proof anchor to separately profileable numeric evidence items.
 
@@ -11492,6 +11547,9 @@ def _rule_atom_numeric_evidence_items_by_path(
     unrelated atom in the same rule can launder nothing, because neither its
     excerpt nor its cited provision is consulted for another path's literal.
     Fragments retain their own citation and are never joined before tokenization.
+    A citation-only atom on an ancestor of ``module_unit_paths`` gives nothing:
+    that text holds every sibling paragraph too, so the atom must quote the
+    words that state its number (#2812).
     (Follow-up ratchet: require excerpts on numeric-bearing atoms.)
 
     ``listed_unit_paths`` (see ``plural_history_unit_paths``) names the units
@@ -11590,7 +11648,7 @@ def _rule_atom_numeric_evidence_items_by_path(
         if proof_source_texts is not None:
             for citation_path, citation_identity in cited_by_path.get(path, []):
                 text = proof_source_texts.get(citation_path)
-                if text:
+                if text and not _contains_a_unit(citation_path, module_unit_paths):
                     resolved.append(_NumericEvidenceItem(citation_identity, text))
         evidence[path] = tuple(resolved)
     return evidence
@@ -11633,8 +11691,14 @@ def _source_evidence_fragment_is_body_bound(
 def _rule_verified_source_excerpt_pairs_by_path(
     rule: Any,
     proof_source_texts: Mapping[str, str | None] | None,
+    *,
+    module_unit_paths: frozenset[str] = frozenset(),
 ) -> dict[str, tuple[tuple[str | None, str], ...]]:
-    """Map proof anchors to citation-only or verified excerpt/source evidence."""
+    """Map proof anchors to citation-only or verified excerpt/source evidence.
+
+    As for numbers, a citation-only atom on an ancestor of the module's unit
+    gives nothing.
+    """
     if not isinstance(rule, dict) or proof_source_texts is None:
         return {}
     metadata = rule.get("metadata")
@@ -11672,7 +11736,8 @@ def _rule_verified_source_excerpt_pairs_by_path(
                 # Do not widen them to the entire cited provision for semantic
                 # exemptions such as source-described rounding operations.
                 continue
-            by_path.setdefault(path, []).append((None, resolved_text))
+            if not _contains_a_unit(citation_path, module_unit_paths):
+                by_path.setdefault(path, []).append((None, resolved_text))
             continue
         for excerpt in selected_excerpts:
             normalized_excerpt = collapse_evidence_whitespace(excerpt).lower()
@@ -19721,6 +19786,37 @@ def _attached_amendment_ungrounded_literal_hint(
     )
 
 
+def _unquoted_ancestor_literal_hint(
+    value: float,
+    payload: Mapping[str, Any],
+    proof_source_texts: Mapping[str, str | None] | None,
+    module_unit_paths: frozenset[str],
+) -> str:
+    """Ask for the quote when an atom only names a unit above the module's."""
+
+    for rule in payload["rules"]:
+        for atom in rule_proof_atoms(rule) if isinstance(rule, dict) else ():
+            source = atom.get("source")
+            if not isinstance(source, dict) or proof_source_evidence_texts(source):
+                continue
+            citation_path = str(source.get("corpus_citation_path") or "").strip()
+            text = (proof_source_texts or {}).get(citation_path)
+            if (
+                text
+                and not source.get("table")
+                and _contains_a_unit(citation_path, module_unit_paths)
+                and value in extract_numbers_from_text(text)
+            ):
+                return (
+                    f" A proof atom cites `{citation_path}`, a unit above this "
+                    "module's own unit, without an `excerpt`. That text also "
+                    "holds the paragraphs beside this unit, so it does not "
+                    "ground a number. If the words above the unit state this "
+                    "number, quote them verbatim in `source.excerpt`."
+                )
+    return ""
+
+
 def _ungrounded_from_values(
     grounding_values: Sequence[tuple[int, str, float]],
     source: str,
@@ -19995,12 +20091,14 @@ def evaluate_numeric_grounding_values_scoped(
         citation_path=module_citation_path,
     )
     listed_unit_paths = plural_history_unit_paths(payload)
+    module_unit_paths = _module_unit_paths(payload, module_citation_path)
     evidence_items_by_rule = [
         _rule_atom_numeric_evidence_items_by_path(
             rule,
             proof_source_texts,
             require_body_bound_evidence=require_body_bound_proof_evidence,
             listed_unit_paths=listed_unit_paths,
+            module_unit_paths=module_unit_paths,
         )
         for rule in payload["rules"]
     ]
@@ -20026,6 +20124,7 @@ def evaluate_numeric_grounding_values_scoped(
         verified_source_pairs_by_path = _rule_verified_source_excerpt_pairs_by_path(
             rule,
             proof_source_texts,
+            module_unit_paths=module_unit_paths,
         )
         rule_name = (
             str(rule.get("name") or "").strip() if isinstance(rule, dict) else ""
@@ -20147,12 +20246,14 @@ def find_ungrounded_numeric_issues_scoped(
         citation_path=module_citation_path,
     )
     listed_unit_paths = plural_history_unit_paths(payload)
+    module_unit_paths = _module_unit_paths(payload, module_citation_path)
     evidence_items_by_rule = [
         _rule_atom_numeric_evidence_items_by_path(
             rule,
             proof_source_texts,
             require_body_bound_evidence=require_body_bound_proof_evidence,
             listed_unit_paths=listed_unit_paths,
+            module_unit_paths=module_unit_paths,
         )
         for rule in payload["rules"]
     ]
@@ -20196,10 +20297,13 @@ def find_ungrounded_numeric_issues_scoped(
         ambiguous_hint = _ambiguous_reading_ungrounded_literal_hint(
             module_source, value
         )
+        ancestor_hint = _unquoted_ancestor_literal_hint(
+            value, payload, proof_source_texts, module_unit_paths
+        )
         issue = (
             "Ungrounded generated numeric literal: "
             f"{display} does not appear as a substantive numeric value in the source text."
-            f"{stated_conversion_hint}{amendment_hint}{ambiguous_hint}"
+            f"{stated_conversion_hint}{amendment_hint}{ambiguous_hint}{ancestor_hint}"
         )
         if issue not in seen:
             seen.add(issue)
@@ -22603,16 +22707,6 @@ def _source_text_looks_like_table(source_text: str) -> bool:
     )
 
 
-def find_versioned_derived_formula_issues(content: str) -> list[str]:
-    """Return versioned-derived issues.
-
-    Versioned derived formulas are supported by the Axiom runtime. This hook is
-    retained so older manifests and callers can keep invoking the same
-    validation surface without special-casing the capability transition.
-    """
-    return []
-
-
 class LocalRuleUse(NamedTuple):
     """One dated version of a derived rule, and a local rule that it uses."""
 
@@ -22666,7 +22760,9 @@ def local_rule_uses(content: str) -> Iterator[LocalRuleUse]:
             if not isinstance(formula, str):
                 continue
             for dependency in sorted(
-                _formula_local_identifiers(formula) & coverage_by_rule.keys()
+                # A name in a comment is no use of the rule.
+                _formula_local_identifiers(_blank_formula_strings_and_comments(formula))
+                & coverage_by_rule.keys()
             ):
                 yield LocalRuleUse(
                     name,
@@ -22705,48 +22801,80 @@ def find_local_dependency_temporal_coverage_issues(content: str) -> list[str]:
             f"({_format_effective_intervals(use.used_intervals)}) "
             "do not cover that entire period. Align "
             "the derived interval, extend the dependency with "
-            "authoritative coverage, or add a later derived version."
+            "authoritative coverage, or, only when a law replaces the whole "
+            "computation from a stated date, add a derived version for that date."
         )
     return issues
+
+
+def _dated_versions(
+    versions: Sequence[object],
+) -> list[tuple[int, date, date | None]]:
+    """The index, start and end of each version whose dates can be read."""
+
+    dated: list[tuple[int, date, date | None]] = []
+    for index, version in enumerate(versions):
+        if not isinstance(version, dict):
+            continue
+        start, end = (version_bound(version, bound) for bound in ("from", "to"))
+        if isinstance(start, date) and not isinstance(end, str):
+            dated.append((index, start, end))
+    return dated
+
+
+def _version_index_in_force(
+    dated: Sequence[tuple[int, date, date | None]], day: date
+) -> int | None:
+    """The version the engine runs on a day: the latest start that covers it.
+
+    A version without an end is in force again when a bounded one that replaced
+    it has ended.
+    """
+
+    in_force = [
+        (start, index)
+        for index, start, end in dated
+        if start <= day and (end is None or day <= end)
+    ]
+    return max(in_force)[1] if in_force else None
 
 
 def _rule_effective_intervals(
     rule: Mapping[str, object],
 ) -> tuple[tuple[int, dict[str, Any], date, date | None], ...]:
-    """Return explicit or next-version-bounded inclusive rule intervals."""
+    """Return the inclusive intervals in which each version is in force, in order.
+
+    A version has two intervals when a bounded one interrupts it.
+    """
 
     versions = rule.get("versions")
     if not isinstance(versions, list):
         return ()
-    dated: list[tuple[int, dict[str, Any], date]] = []
-    for index, version in enumerate(versions):
-        if not isinstance(version, dict):
-            continue
-        try:
-            effective_from = date.fromisoformat(str(version["effective_from"]).strip())
-        except (KeyError, TypeError, ValueError):
-            continue
-        dated.append((index, version, effective_from))
-    dated.sort(key=lambda item: (item[2], item[0]))
+    # The version in force can change only on these days.
+    dated = _dated_versions(versions)
+    days: set[date] = set()
+    for _index, start, end in dated:
+        days.add(start)
+        if end is not None and end != date.max:
+            days.add(end + timedelta(days=1))
 
     intervals: list[tuple[int, dict[str, Any], date, date | None]] = []
-    for position, (index, version, effective_from) in enumerate(dated):
-        raw_effective_to = version.get("effective_to")
-        if raw_effective_to not in (None, ""):
-            try:
-                effective_to = date.fromisoformat(str(raw_effective_to).strip())
-            except (TypeError, ValueError):
-                continue
-        elif position + 1 < len(dated):
-            next_effective_from = dated[position + 1][2]
-            if next_effective_from <= effective_from:
-                continue
-            effective_to = date.fromordinal(next_effective_from.toordinal() - 1)
-        else:
-            effective_to = None
-        if effective_to is not None and effective_to < effective_from:
+    ordered = sorted(days)
+    for position, day in enumerate(ordered):
+        index = _version_index_in_force(dated, day)
+        if index is None:
             continue
-        intervals.append((index, version, effective_from, effective_to))
+        last = position + 1 == len(ordered)
+        end = None if last else ordered[position + 1] - timedelta(days=1)
+        if last and version_bound(versions[index], "to") is not None:
+            end = date.max
+        if (
+            intervals
+            and intervals[-1][0] == index
+            and intervals[-1][3] == day - timedelta(days=1)
+        ):
+            day = intervals.pop()[2]
+        intervals.append((index, versions[index], day, end))
     return tuple(intervals)
 
 
@@ -23956,6 +24084,81 @@ def find_missing_derived_companion_output_issues(
             "value that the source text gives for the case's inputs."
         )
 
+    return issues
+
+
+def find_untested_derived_version_issues(
+    content: str,
+    cases: list[Any],
+    *,
+    rules_file: Path,
+    policy_repo_path: Path | None = None,
+) -> list[str]:
+    """Require a case for each version of a derived rule with several versions.
+
+    A rule that no case asserts at all is left to
+    ``find_missing_derived_companion_output_issues``.
+    """
+    try:
+        payload = yaml.safe_load(content)
+    except (yaml.YAMLError, ValueError):
+        return []
+    if not isinstance(payload, dict) or payload.get("format") != "rulespec/v1":
+        return []
+    rules = payload.get("rules")
+    if not isinstance(rules, list):
+        return []
+
+    issues: list[str] = []
+    for rule in rules:
+        if not isinstance(rule, dict) or rule.get("kind") != "derived":
+            continue
+        versions = rule.get("versions")
+        if not isinstance(versions, list) or len(versions) < 2:
+            continue
+        target = _canonical_rulespec_file_target(
+            policy_repo_path=policy_repo_path,
+            rules_file=rules_file,
+            symbol=_rulespec_rule_name(rule),
+        )
+        asserting = [
+            case
+            for case in cases
+            if isinstance(case, dict)
+            and isinstance(case.get("output"), dict)
+            and target in case["output"]
+        ]
+        if target is None or not asserting:
+            continue
+        dated = _dated_versions(versions)
+        tested = {
+            _version_index_in_force(dated, start)
+            for case in asserting
+            # A refusal case asserts no value.
+            if "expected_refusal" not in case
+            and isinstance(start := _case_runtime_period_start(case), date)
+        }
+        for index, version in enumerate(versions):
+            if index in tested:
+                continue
+            dates = version if isinstance(version, dict) else {}
+            start, end = (version_bound(dates, bound) for bound in ("from", "to"))
+            span = f"from {start}" if end is None else f"{start} through {end}"
+            issues.append(
+                ValidationIssue(
+                    "[tests:version-coverage] Derived rule version missing "
+                    f"companion output coverage: `{target}` version {index + 1} "
+                    f"({span}) is in force on the first day of no companion case "
+                    f"that asserts `{target}`. Add a companion case whose period "
+                    "starts inside that version and whose `output` asserts "
+                    f"`{target}` with the value that the source text gives.",
+                    check=CHECK_DERIVED_VERSION_UNTESTED,
+                    subject=IssueSubject(
+                        rule=_rulespec_rule_name(rule), field=f"versions[{index}]"
+                    ),
+                    expected="a companion case that runs this version",
+                )
+            )
     return issues
 
 
@@ -39290,6 +39493,7 @@ class ValidatorPipeline:
         policyengine_rule_hint: str | None = None,
         require_policy_proofs: bool = False,
         require_complete_source_unit: bool = False,
+        require_version_coverage: bool = False,
         enforce_repository_layout: bool = True,
         source_text: str | None = None,
         source_metadata: dict[str, object] | None = None,
@@ -39300,6 +39504,7 @@ class ValidatorPipeline:
         validation_staging_root: Path | None = None,
         existing_target_oracle_contract: ExistingTargetOracleContract | None = None,
         axiom_rules_engine_ref: str | None = None,
+        engine_record_is_evidence: bool = True,
         execution_overlay_origin: ExecutionOverlayOrigin | None = None,
         capture_companion_actuals_for: Path | None = None,
         importer_interface: ImporterInterface | None = None,
@@ -39329,6 +39534,8 @@ class ValidatorPipeline:
             raise ValueError("a replacement has no repair predecessor")
         self.replaced_module = replaced_module
         self.execution_overlay_origin = execution_overlay_origin
+        # False: the named engine runs the cases, but no check reads its record.
+        self.engine_record_is_evidence = engine_record_is_evidence
         self.capture_companion_actuals_for = capture_companion_actuals_for
         self.axiom_rules_path = Path(axiom_rules_path)
         self.axiom_compose_path = (
@@ -39413,6 +39620,9 @@ class ValidatorPipeline:
         if not isinstance(require_complete_source_unit, bool):
             raise TypeError("require_complete_source_unit must be a boolean")
         self.require_complete_source_unit = require_complete_source_unit
+        # Only for newly generated output: most existing modules with several
+        # derived versions don't have a case for each one.
+        self.require_version_coverage = require_version_coverage
         self.enforce_repository_layout = enforce_repository_layout
         self.source_text = source_text
         if source_metadata is not None and not isinstance(source_metadata, dict):
@@ -39934,6 +40144,15 @@ class ValidatorPipeline:
                 ),
                 predecessor_rulespec=self.repair_predecessor_rulespec,
                 replaced_module=self.replaced_module,
+                amendment_starts=(
+                    amendment_starts(
+                        self.amendment_documents,
+                        self.amendment_source_texts,
+                        self._release_page_text,
+                    )
+                    if amendment_context
+                    else None
+                ),
             )
         if not isinstance(self.local_corpus_release, LocalCorpusRelease):
             return None
@@ -39956,6 +40175,11 @@ class ValidatorPipeline:
             corpus_citation_path,
             attestation,
         )
+
+    def _release_page_text(self, citation_path: str) -> str | None:
+        """The text of one page of the bound corpus release, or ``None``."""
+
+        return release_page_text(self.local_corpus_release, citation_path)
 
     def _with_publisher_heading(
         self,
@@ -42545,6 +42769,15 @@ class ValidatorPipeline:
                     policy_repo_path=self.policy_repo_path,
                 )
             )
+            if getattr(self, "require_version_coverage", False):
+                issues.extend(
+                    find_untested_derived_version_issues(
+                        content,
+                        payload,
+                        rules_file=rules_file,
+                        policy_repo_path=self.policy_repo_path,
+                    )
+                )
         # Static unions include facts on unselected branches. For recognized
         # strict-read IR, ordinary execution is authoritative about reached
         # missing facts. Unknown/default-bearing compiled programs (or no
@@ -42627,6 +42860,13 @@ class ValidatorPipeline:
         )
 
     def _run_rulespec_ci(self, rules_file: Path) -> ValidationResult:
+        if not getattr(self, "engine_record_is_evidence", True):
+            # The same call as for a validation that names no engine commit.
+            result = self._run_rulespec_ci_impl(rules_file)
+            result.details["engine_record_unused"] = unused_engine_record(
+                self, rules_file
+            )
+            return result
         with compilation_snapshot(self, rules_file) as capture:
             result = self._run_rulespec_ci_impl(rules_file, execution_capture=capture)
             if capture is not None:
@@ -42836,7 +43076,6 @@ class ValidatorPipeline:
             statement_report_error = f"{type(exc).__name__}: {exc}"[:400]
         issues.extend(refused_statement_issues)
         issues.extend(find_structured_scale_parameter_issues(content))
-        issues.extend(find_versioned_derived_formula_issues(content))
         issues.extend(find_local_dependency_temporal_coverage_issues(content))
         issues.extend(
             find_existing_target_oracle_contract_issues(

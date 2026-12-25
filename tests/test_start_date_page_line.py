@@ -719,7 +719,8 @@ def test_only_the_present_writer_switch_writes_the_basis(tmp_path, monkeypatch):
     written = _write(
         monkeypatch, release, attestation, UNIT, rules(START, atom()), body
     )
-    assert written == {sbm.FIELD: [ENTRY]}
+    # The line dates a version of the page, not the beginning of the rule.
+    assert written == {sbm.FIELD: [{**ENTRY, "kind": "unclear"}]}
     with pytest.raises(ValueError, match="has no start basis"):
         _write(monkeypatch, release, attestation, UNIT, rules(START), body)
 
