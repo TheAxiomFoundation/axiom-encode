@@ -450,7 +450,7 @@ def test_a_definition_without_its_name_or_a_changed_result(change):
     # Its rule needs the name. An operand of that name would be a wrong input.
     assert "name the rule for the result with 28 percent gain or" in issue
     assert "read operand" not in issue
-    assert "So must each amount" not in issue
+    assert "So must an amount that cites the whole unit, unless" in issue
 
 
 def test_the_helpers_of_the_definition_need_no_name():
@@ -490,6 +490,39 @@ def test_the_result_of_the_definition_uses_its_rule(formula, demanded):
         }.get(formula, 1)
     found = [i for i in issues(H4, CLASS, rules, cases) if "0.28" in i]
     assert bool(found) is demanded
+
+
+@pytest.mark.parametrize(
+    "amounts,others", [((70, 90), (60, 200)), ((90, 70), (200, 60))]
+)
+def test_both_cases_must_move_with_the_defined_class(amounts, others):
+    rules, cases = definition(amounts=amounts)
+    rules[0]["source"] += "(A)"
+    formula = "min(twenty_eight_percent_rate_gain, other_gain)"
+    rules.append(rule(H4, "special_gain", formula, CLASS.split("\n")[0]))
+    for (_year, given, results), other in zip(cases, others):
+        (gain,) = results.values()
+        given["other_gain"] = other
+        results["special_gain"] = min(gain, other)
+    assert any("0.28" in i for i in issues(H4, CLASS, rules, cases))
+
+
+@pytest.mark.parametrize("use", ["", " + 0 * twenty_eight_percent_rate_gain"])
+def test_an_input_with_the_name_of_the_defined_class_shows_nothing(use):
+    rules, cases = definition("special_gain")
+    formula = rules[0]["versions"][0]["formula"]
+    formula = formula.replace("collectibles_gain", GAIN)
+    rules[0]["versions"][0]["formula"] = formula
+    if use:
+        rules[0]["name"] = "twenty_eight_percent_rate_gain"
+        rules[0]["source"] += "(A)"
+        rules.append(rule(H4, "special_gain", GAIN + use, CLASS.split("\n")[0]))
+    for _year, given, results in cases:
+        given[GAIN] = given.pop("collectibles_gain")
+        if use:
+            results["twenty_eight_percent_rate_gain"] = results["special_gain"]
+            results["special_gain"] = given[GAIN]
+    assert any("0.28" in i for i in issues(H4, CLASS, rules, cases))
 
 
 @pytest.mark.parametrize(

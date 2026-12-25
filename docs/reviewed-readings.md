@@ -169,10 +169,10 @@ amount that cites the whole unit, or whose proof quotes all of it, is a result t
 whether or not another amount reads it. In the definition itself, where a helper can
 quote all of it, that is so only when no other such amount reads it. Each result must
 read a rule that shows the pair, directly or through other rules. Giving the result the
-other case's operand must change it too, here with nothing held. In the definition itself, that other
-result is given the other case's class. So a right rule that no
-result uses proves nothing. A module with another result, which has nothing to do with
-these words, keeps the demand as well.
+other case's operand must change it too, here with nothing held. In the definition
+itself, a result other than the class is given the other case's class. So a right rule
+that no result uses proves nothing. A module with another result, which has nothing to
+do with these words, keeps the demand as well.
 
 One wrong module still passes. An amount that cites only an item and leaves the gain
 out isn't asked when another amount reads it, and a total that adds the gain back moves
