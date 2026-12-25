@@ -226,7 +226,7 @@ def _reads(text: str) -> tuple[bool, set[str], bool, list[str], list[str]]:
     used.extend(such)
     used.extend(match[1] for match in _UNDER_THIS.finditer(text))
     set_ = [quantity or term for quantity, term in _SET_QUANTITY.findall(text)]
-    return this_unit, labels, points_back, used, [name for name in set_ if " " in name]
+    return this_unit, labels, points_back, used, set_
 
 
 def awaited_sections(reason: str, *, corpus_citation_path: str) -> set[str]:

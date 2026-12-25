@@ -437,6 +437,12 @@ def test_new_label_family_ends_a_list():
             "151",
             "us/statute/26/25A",
         ),
+        (
+            "(f) Dependents (1) The term “dependent” means an individual described in section 152 of this title. "
+            "(2) The credit is increased by $500 for each dependent.",
+            "152",
+            "us/statute/26/32",
+        ),
     ],
 )
 def test_statutory_dependencies(source, section, unit):
