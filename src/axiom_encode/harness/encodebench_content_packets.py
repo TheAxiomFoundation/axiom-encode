@@ -122,6 +122,20 @@ def source_kind(citation: str) -> str:
     return f"{'federal' if jurisdiction == 'us' else 'state'} {document}"
 
 
+#: The queue holds units back by the count of numbers that a module must ground, so
+#: a week can hold mostly units of one group. Rates of the groups are not pooled.
+NUMBER_GROUPS = ("no demanded number", "1 or 2", "3 or more")
+NOT_COUNTED = "not counted"
+
+
+def number_group(citation: str, numbers: Mapping[str, Sequence[Any]]) -> str:
+    """The group of a unit, from its list of demanded numbers."""
+    if citation not in numbers:
+        return NOT_COUNTED
+    count = len(numbers[citation])
+    return NUMBER_GROUPS[0 if count == 0 else 1 if count <= 2 else 2]
+
+
 def _moment(value: Any) -> datetime:
     moment = datetime.fromisoformat(str(value))
     return moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)
@@ -136,6 +150,7 @@ def draw(
     seed: int,
     reviewer_model: str,
     programs: Mapping[str, str] | None = None,
+    numbers: Mapping[str, Sequence[Any]] | None = None,
 ) -> dict[str, Any]:
     """The production stream: a seeded draw from the reviewed passes of a window.
 
@@ -143,6 +158,8 @@ def draw(
     including, ``end_day`` (UTC), by the end of the attempt. The population is
     the newest gate pass with a reviewer yes of each unit. ``programs`` maps a
     citation to its program; a unit without one is ``not named``, never guessed.
+    ``numbers`` maps a citation to the list of its demanded numbers. With it, each
+    group of units gets its share of the cases and stands apart in the row.
     """
     if end_day <= first_day:
         raise ContentReadError("the window ends before it begins")
@@ -175,9 +192,14 @@ def draw(
 
     # The units themselves, as short digests: a unit that runs in two weeks must
     # count once in a report over both.
-    queue: dict[str, dict[str, list[str]]] = defaultdict(
-        lambda: {name: [] for name in QUEUE_RESULTS}
-    )
+    def by_result() -> dict[str, list[str]]:
+        return {name: [] for name in QUEUE_RESULTS}
+
+    def group(citation: str) -> str:
+        return number_group(citation, numbers or {})
+
+    queue: dict[str, dict[str, list[str]]] = defaultdict(by_result)
+    grouped: dict[str, dict[str, list[str]]] = defaultdict(by_result)
     for citation in sorted(ran):
         if citation in newest:
             result = "passed"
@@ -186,17 +208,19 @@ def draw(
             result = "no_rules"
         else:
             result = "not_passed"
-        queue[stratum(citation)][result].append(sha256(citation)[:12])
+        for units in (queue[stratum(citation)], grouped[group(citation)]):
+            units[result].append(sha256(citation)[:12])
     if not newest:
         raise ContentReadError("the window has no gate pass with a reviewer yes")
     rng = random.Random(seed)
     order = sorted(newest)
     rng.shuffle(order)
-    order.sort(key=stratum)
+    order.sort(key=lambda citation: (group(citation), stratum(citation)))
     taken = min(cases, len(order))
     step = len(order) / taken
     offset = rng.random() * step
     drawn = [order[min(int(offset + i * step), len(order) - 1)] for i in range(taken)]
+    in_group = Counter(map(group, order))
     return {
         "schema": STREAM_SCHEMA,
         "stream": PRODUCTION,
@@ -205,12 +229,17 @@ def draw(
         "population": len(order),
         "strata": dict(sorted(Counter(map(stratum, order)).items())),
         "queue": dict(sorted(queue.items())),
+        "number_groups": {
+            name: {"population": in_group[name], "queue": units}
+            for name, units in sorted(grouped.items())
+        },
         "reviewer_model": reviewer_model,
         "cases": [
             {
                 "citation": citation,
                 "program": programs.get(citation, NO_PROGRAM),
                 "source_kind": source_kind(citation),
+                "number_group": group(citation),
                 "weight": len(order) / taken,
                 "module": record.get("candidate_path"),
                 "module_sha256": record["candidate_sha256"],

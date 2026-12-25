@@ -61,6 +61,14 @@ def cmd_sample(args: argparse.Namespace) -> int:
     unknown = set(programs.values()) - set(READER_PROGRAMS)
     if unknown:
         raise ContentReadError(f"unknown programs: {sorted(unknown)}")
+    numbers: dict[str, list] = {}
+    for path in args.demanded_numbers or ():
+        for citation, listed in json.loads(path.read_text("utf-8")).items():
+            if not isinstance(listed, list | None):
+                raise ContentReadError(f"{path}: {citation}: expected a list or null")
+            # Null: the unit had no text to count in.
+            if listed is not None:
+                numbers.setdefault(citation, listed)
     stream = draw(
         read_queue_records(args.queue_results),
         first_day=args.first_day,
@@ -69,6 +77,7 @@ def cmd_sample(args: argparse.Namespace) -> int:
         seed=args.seed,
         reviewer_model=args.reviewer_model,
         programs=programs,
+        numbers=numbers,
     )
     _write_stream(args.out, stream)
     return 0
@@ -166,6 +175,13 @@ def add_content_read(sub: argparse._SubParsersAction) -> None:
     sample.add_argument("--seed", type=int, required=True)
     sample.add_argument(
         "--programs", type=Path, help="JSON object: citation to program"
+    )
+    sample.add_argument(
+        "--demanded-numbers",
+        nargs="+",
+        type=Path,
+        help="JSON objects: citation to the list of its demanded numbers; "
+        "the first file that names a citation counts",
     )
     sample.add_argument("--out", type=Path, required=True)
 

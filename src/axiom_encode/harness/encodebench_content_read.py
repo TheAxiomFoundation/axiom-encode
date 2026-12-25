@@ -44,6 +44,8 @@ from axiom_encode import __version__
 from axiom_encode.harness.encodebench_content_packets import (
     CONTROL_TYPES,
     KEY_SCHEMA,
+    NOT_COUNTED,
+    NUMBER_GROUPS,
     PACKET_CASES,
     PRODUCTION,
     QUEUE_RESULTS,
@@ -719,6 +721,13 @@ def fold_read(folder: Path, *, read_on: date) -> dict[str, Any]:
                     }
                     for name in sorted(about["queue"])
                 },
+                "number_groups": {
+                    name: {
+                        **about_group,
+                        **_count([c for c in cases if c.entry["number_group"] == name]),
+                    }
+                    for name, about_group in about.get("number_groups", {}).items()
+                },
             }
         else:
             block |= {
@@ -853,10 +862,19 @@ def report(rows: Sequence[Mapping[str, Any]], reads: int = 4) -> str:
     out = [f"# Content read, {len(used)} reads up to {last['read_on']}", ""]
     if used:
         cells: dict[str, list[tuple[float, Mapping[str, int]]]] = defaultdict(list)
+        groups: dict[str, list[tuple[float, Mapping[str, int]]]] = defaultdict(list)
         for row in used:
             block = row["streams"][PRODUCTION]
+            weight = block["case_weight"]
             for name, cell in block["cells"].items():
-                cells[name].append((block["case_weight"], cell))
+                cells[name].append((weight, cell))
+                if not block.get("number_groups"):
+                    # A row from before the groups.
+                    groups[NOT_COUNTED].append((weight, cell))
+            for name, cell in block.get("number_groups", {}).items():
+                groups[name].append((weight, cell))
+        # With groups, the first row is the mix that the queue happened to run.
+        mixed = set(groups) != {NOT_COUNTED}
         everything = [item for items in cells.values() for item in items]
 
         def table_row(name: str, items: Sequence[tuple[float, Mapping[str, int]]]):
@@ -879,7 +897,12 @@ def report(rows: Sequence[Mapping[str, Any]], reads: int = 4) -> str:
             "| Program and source | Pass rate of the queue | Fault rate behind a yes "
             "| Faults of cases read | Shown in the engine | Close | Unsettled | Start wrong | Start not shown |",
             "|---|---|---|---:|---:|---:|---:|---:|---:|",
-            table_row("**All**", everything),
+            table_row("**All, as run**" if mixed else "**All**", everything),
+            *(
+                table_row(f"Demanded numbers: {name}", groups[name])
+                for name in (*NUMBER_GROUPS, NOT_COUNTED)
+                if mixed and name in groups
+            ),
             *(
                 table_row(name.replace("|", ", "), items)
                 for name, items in sorted(cells.items())
@@ -891,6 +914,12 @@ def report(rows: Sequence[Mapping[str, Any]], reads: int = 4) -> str:
             "Fault rate: weighted, 95% interval, a lower bound.",
             "",
         ]
+        if mixed:
+            out += [
+                "The queue selects units by their count of demanded numbers. Compare "
+                "two reads inside a group only, not by the first row.",
+                "",
+            ]
         blocks = [row["streams"][PRODUCTION] for row in used]
         classes: Counter[str] = Counter()
         for block in blocks:
