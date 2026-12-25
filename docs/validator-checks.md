@@ -795,7 +795,8 @@ Known limits of the rule:
 - A date with its day in the unit text is a start only in a positive form.
   Directly in front of it stands "effective", "takes effect", "beginning",
   "starting", "commencing", "on or after", "from and after" or a date label
-  ("Effective Date", "Issue Date", "Revision Date", "Start Date"), with no "not",
+  ("Effective Date", "Issue Date", "Revision Date", "Release Date", "Start
+  Date"), with no "not",
   "never" or "no longer" up to two words before; or a stamp ("Revised", "Rev.",
   "Updated", "Issued") that opens its line or clause. Or directly behind it stands
   the end of a period ("October 1, 2025 through September 30, 2026") or "and

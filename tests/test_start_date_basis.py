@@ -474,7 +474,21 @@ def _kind(start: str, ev: StartDateEvidence, text: str = SILENT, **kwargs):
     return entry["basis"], entry["kind"]
 
 
+def _printed_kind(ev: StartDateEvidence, text: str) -> str | None:
+    """The kind of a printed date, also where the text says no start (#2941)."""
+
+    day = date(2024, 10, 1)
+    assert sde.text_prints_date(text, day)
+    return sde.start_kind(ev, day, "printed", source_text=text)
+
+
 UNLABELLED = "Applications of October 1, 2024 get the allowance."
+# The text prints the date, and says that nothing begins on it.
+NO_START = {
+    "This is no longer effective October 1, 2024.",
+    "Effective through October 1, 2024",
+    "Effective 7/1/2024 to 10/1/2024",
+}
 _LABELLED = """
 effective | Effective October 1, 2024, the limit is $50.
 stamp | EFFECTIVE DATE: 10/01/2024 PAGE 3
@@ -569,7 +583,9 @@ def test_the_label_in_front_of_a_printed_date_gives_its_kind(line):
         ((REGULATION,), other),
     ):
         ev = evidence(unit_citation_paths=paths)
-        assert _kind("2024-10-01", ev, text) == ("printed", expected)
+        assert _printed_kind(ev, text) == expected
+        basis = None if text in NO_START else "printed"
+        assert start_basis(ev, date(2024, 10, 1), source_text=text) == basis
 
 
 @pytest.mark.parametrize(
@@ -593,7 +609,7 @@ def test_the_window_in_front_of_the_date_can_cut_the_word():
     for front in ("This is no longer effective", "Repealed, effective"):
         for gap in range(70):
             text = f"{front}{' ' * gap} 10/1/2024"
-            assert _kind("2024-10-01", evidence(), text) == ("printed", "unclear")
+            assert _printed_kind(evidence(), text) == "unclear"
 
 
 def test_a_joined_word_or_a_long_gap_gives_no_kind():
@@ -603,7 +619,7 @@ def test_a_joined_word_or_a_long_gap_gives_no_kind():
         "non\u2013effective 10/1/2024",
         long_gap,
     ):
-        assert _kind("2024-10-01", evidence(), text) == ("printed", "unclear")
+        assert _printed_kind(evidence(), text) == "unclear"
 
 
 @pytest.mark.parametrize(
@@ -637,7 +653,7 @@ def test_the_metadata_field_gives_the_kind(field, kind):
         instrument = path in (POLICY, guidance)
         expected = "unclear" if kind == "effective" and not instrument else kind
         assert _kind("2024-10-01", ev) == ("metadata", expected)
-        assert _kind("2024-10-01", ev, UNLABELLED) == ("printed", expected)
+        assert _printed_kind(ev, UNLABELLED) == expected
 
 
 def test_a_rulemaking_row_is_an_instrument_and_a_mixed_unit_is_not():
@@ -712,7 +728,7 @@ def test_a_label_in_the_text_decides_beside_a_version_field():
 def test_the_other_bases_have_one_kind():
     headed = evidence(publisher_heading="Effective: October 1, 2024")
     assert _kind("2024-10-01", headed) == ("heading", "effective")
-    assert _kind("2024-10-01", headed, UNLABELLED) == ("printed", "effective")
+    assert _printed_kind(headed, UNLABELLED) == "effective"
     assert _kind("2026-07-01", revision_evidence()) == ("revision", "version")
     assert _kind("2026-08-01", evidence()) == ("snapshot", "snapshot")
 

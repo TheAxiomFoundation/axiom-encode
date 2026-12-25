@@ -35,12 +35,13 @@ FULL_DATE = re.compile(
 # stamp of an edition ("Revised", "Issued") must open its line or its clause.
 _BEGINS_BEFORE = re.compile(
     r"(?:"
+    r"(?<!\w[-\u00ad\u2010-\u2014])"
     r"\b(?:(?:takes?|go(?:es)? into) effect|took effect|effective|eff)\b\.?"
     r"(?:\sdates?)?"
     r"|\b(?:begin(?:s|ning)?|start(?:s|ing)?|commenc(?:es?|ing))\b"
     r"|\b(?:on (?:or|and)|from and) after"
-    r"|\b(?:issue|revision|start|beginning)\sdate"
-    r"|(?:^|\n|[.:;|*\u2022\u2010-\u2014-])\s?(?:revised|rev|updated|issued)\b\.?"
+    r"|\b(?:issue|revision|release|start|beginning)\sdate"
+    r"|(?:^|\n|[.:;|*\u2022\u2010-\u2014-])\s?(?:last\s)?(?:revised|rev|updated|issued)\b\.?"
     r"|\((?:revised|rev|updated)\b\.?"
     r")[\s:;,|*(\u2010-\u2014-]{0,6}(?:(?:is|on|as of|of|from|with)\s)?(?:the )?\Z",
     re.IGNORECASE,
