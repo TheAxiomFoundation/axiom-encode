@@ -550,6 +550,42 @@ versions), in this order (`start_basis`):
   and is refused beside an "effective" date; an end ("no longer effective June
   30, 2024") and a date in an example count as an effective date. A slice is
   read alone: an "effective" date in the parent's lead-in is not seen.
+- `unchanged_since`: it is exactly the date since which the corpus proves the
+  row's text unchanged
+  ([`harness/text_unchanged_since.py`](../src/axiom_encode/harness/text_unchanged_since.py)).
+  The corpus compared the publisher's version of the section on every date of
+  eCFR's change list and wrote the first day of the unbroken period, with its
+  evidence, as `text_unchanged_since` on the row. The proved date takes the
+  place of the snapshot: it is a basis only when nothing else states a date
+  (the conditions of `snapshot` below), and then the snapshot is barred. A
+  proof that gives a unit no date, because of the text above it or because the
+  unit is a slice or composed, changes nothing: the snapshot stands or falls
+  as it does without the field. A field of any other form is no proof and bars
+  the snapshot. No earlier and no later day has
+  this basis. The value must be one object with exactly the known keys, a
+  known comparison method and the exact eCFR addresses of the row's own
+  section on that day, and its period must end on the row's `source_as_of`.
+  Every row from the section down to the unit must be stored with its text, and
+  the text above the unit must be proven and must print no date (a bare year
+  counts, as it does in the unit text), because a
+  dated lead-in ("Beginning October 1, 2026, the following apply:") dates the
+  paragraphs under it. eCFR prints a section's footnotes behind its last
+  paragraph. In one exact form ("[n] For guidance, see ... the DOJ Interim
+  Guidance published", with the publication day and the `FR` citation) they
+  bar only a unit that can cite one of them: when it, its heading or the text
+  above it prints a number of a footnote anywhere but in a paragraph marker
+  or inside a longer number, or prints the word "footnote" (eCFR prints the
+  same reference as `[1]` and as a bare `1`). A bare number that is glued to
+  another digit (`in 19961`) is not seen; no 273.4 paragraph has one. They must be the last text of
+  the section, one per block, numbered from `[1]` without a gap, each number
+  printed in the section. In any other form they count for every unit of the
+  section. A slice of a stored row and a unit composed of several
+  rows have no such date: the text above a slice is not separated from it, and
+  a row that was removed shows in none of the others. The date is a fact about
+  text ("in force at least since"), not an effective date, and it does not say
+  that no statute overrides the text. The encoder prompt and the text of the
+  two checks do not name this basis yet, because the model reads both; the
+  issue of a unit that has such a date names it.
 - `snapshot`: it is `source_as_of` or the evidence floor, and nothing states
   a date: the unit text prints none (`text_prints_any_date`: every form that
   a metadata string can print, from one shared pattern set, and also a bare
@@ -659,7 +695,8 @@ The basis says where the date stands. The `kind` says what the date is
 - `version`: the date of this version of the text, which does not show when the
   rule began. `Issue Date`, `Revision Date`, `Last revised` or `Last updated`
   stands directly in front of it, a field in `CURRENCY_DATE_FIELDS` states it
-  (also a current-through date), or the basis is `revision`.
+  (also a current-through date), or the basis is `revision` or
+  `unchanged_since`.
 - `snapshot`: the basis is `snapshot`.
 - `unclear`: nothing above shows the kind. This is the kind of an
   `expression_date` alone, because the corpus writes printed effective dates,

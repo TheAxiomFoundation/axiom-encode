@@ -1,8 +1,8 @@
 """The start basis of a new candidate (#2212, strict option A).
 
-A start is supported only when code computes one of five bases for it from
+A start is supported only when code computes one of six bases for it from
 the unit's own evidence: ``printed``, ``heading``, ``metadata``, ``revision``
-or ``snapshot``. Every citation, text and date here is synthetic.
+or ``snapshot`` (``unchanged_since``: ``test_text_unchanged_since.py``). Every citation, text and date here is synthetic.
 """
 
 from __future__ import annotations
@@ -752,6 +752,7 @@ def test_the_reader_ties_the_kind_to_the_basis():
             assert (problems == []) is (kind in sde.START_KINDS_OF_BASIS[basis])
     # The date of a version is never read as a stated effective date.
     assert "effective" not in sde.START_KINDS_OF_BASIS["revision"]
+    assert sde.START_KINDS_OF_BASIS["unchanged_since"] == ("version",)
 
 
 def test_writer_is_off_by_default():

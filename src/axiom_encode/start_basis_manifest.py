@@ -3,9 +3,9 @@
 A reviewed-candidate promotion manifest (``applied-rulespec/v5``) can carry
 ``start_basis``: one entry per stated start of the promoted module, with the
 rule, the start field, the ``effective_from`` date and its basis
-(``printed``, ``heading``, ``metadata``, ``revision`` or ``snapshot``), and the
-kind of that date (#2782: ``effective``, ``version``, ``snapshot`` or
-``unclear``). Code computes both from the unit's corpus evidence
+(``printed``, ``heading``, ``metadata``, ``revision``, ``unchanged_since``
+or ``snapshot``), and the kind of that date (#2782: ``effective``,
+``version``, ``snapshot`` or ``unclear``). Code computes both from the unit's corpus evidence
 (:func:`axiom_encode.harness.start_date_evidence.start_basis` and
 :func:`~axiom_encode.harness.start_date_evidence.start_kind`); the model
 never writes them, and the module bytes do not carry them. A reader of a landed
@@ -68,11 +68,11 @@ CHECK_START_BASIS_SHAPE = declare_check(
         "with exactly `rule`, `field` (`versions[N].effective_from`, "
         "`versions[N].from` or a rule-level `effective_from`/`from`), "
         "`effective_from` (a real `YYYY-MM-DD` calendar date), `basis` "
-        "(`printed`, `heading`, `metadata`, `revision` or `snapshot`) and, on "
-        "every entry or on none, `kind` (`effective` for `heading`, `version` "
-        "for `revision`, `snapshot` for `snapshot`, else `effective`, `version` "
-        "or `unclear`), one per stated "
-        "start of the promoted module: no `(rule, field)` pair twice."
+        "(`printed`, `heading`, `metadata`, `revision`, `unchanged_since` or "
+        "`snapshot`) and, on every entry or on none, `kind` (`effective` for "
+        "`heading`, `version` for `revision` and `unchanged_since`, `snapshot` "
+        "for `snapshot`, else `effective`, `version` or `unclear`), one per "
+        "stated start of the promoted module: no `(rule, field)` pair twice."
     ),
     why=(
         "The start basis tells a reader of a landed module whether its start "
