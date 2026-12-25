@@ -49794,6 +49794,14 @@ def _unwitnessed_exception_branches(
         formula_environment=formula_environment or {},
         notes=list_feedback,
     )
+    from .pair_version import drop_ended_pairs
+
+    still_shown = functools.partial(
+        drop_ended_pairs,
+        principal_rules=principal_rules,
+        formula_environment=formula_environment or {},
+        notes=list_feedback,
+    )
     candidate_witnesses: dict[SourceStructureBranch, set[_ExceptionWitness]] = {}
     for branch in exception_branches:
         witnesses = _exception_witnesses_for_branch(
@@ -49810,6 +49818,7 @@ def _unwitnessed_exception_branches(
             extract_numeric_occurrences=extract_numeric_occurrences,
         )
         witnesses = well_named(witnesses, branch, asserted_by_rule)
+        witnesses = still_shown(witnesses, branch, asserted_by_rule)
         affected_outputs = _bare_definition_condition_outputs(
             branch,
             branches=bare_branches,
@@ -49904,6 +49913,7 @@ def _unwitnessed_exception_branches(
                 extract_numeric_occurrences=extract_numeric_occurrences,
             )
             witnesses = well_named(witnesses, branch, row_allocation.assertions)
+            witnesses = still_shown(witnesses, branch, row_allocation.assertions)
             resources.update(
                 (0, _original_row_pair(witness, row_allocation.originals))
                 for witness in witnesses
