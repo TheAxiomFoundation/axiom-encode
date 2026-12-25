@@ -407,6 +407,39 @@ def test_a_bound_amendment_dates_a_start_as_in_the_validator(attempt):
     }
 
 
+@pytest.mark.parametrize("bound", [True, False])
+def test_the_audit_answers_as_the_validator_does(attempt, bound):
+    """One unit through the validator's own evidence and through the audit."""
+    from axiom_encode.harness import validator_pipeline as vp
+
+    starts = ("2024-07-01", "2008-10-01", "2009-10-01", SCAFFOLD)
+    written = _with_act(attempt, *starts)[0] if bound else attempt(*starts)
+    module, source, release = written
+    pipeline = object.__new__(vp.ValidatorPipeline)
+    pipeline.local_corpus_release = release
+    pipeline.repair_predecessor_rulespec = None
+    pipeline.source_metadata = json.loads(
+        (_workspace(module) / "source-metadata.json").read_text()
+    )
+    documents = resolve_corpus_source_unit(STATUTE, release).amendment_documents
+    assert bool(documents) is bound
+    pipeline.amendment_documents = documents
+    pipeline.amendment_source_texts = {d.citation_path: d.body for d in documents}
+    issues = starts_module.start_date_evidence.start_basis_issues(
+        yaml.safe_load(module.read_text()),
+        source,
+        corpus_citation_path=STATUTE,
+        evidence=pipeline._complete_source_start_date_evidence(STATUTE),
+        raw_content=module.read_text(),
+    )
+    refused = {str(issue.found) for issue in issues}
+    assert refused == {"2009-10-01", SCAFFOLD} | (
+        set() if bound else {"2024-07-01", "2008-10-01"}
+    )
+    basis = [f for f in _audit(written).findings if f["check"] == "start_without_basis"]
+    assert {f["id"] for f in basis} == refused
+
+
 @pytest.mark.parametrize("fault", ["no citation", "other text", "no file"])
 def test_an_amendment_that_cannot_be_bound_is_not_measured(attempt, fault):
     if fault == "no citation":
