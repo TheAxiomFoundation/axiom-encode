@@ -190,10 +190,10 @@ quote all of it, and for the two readings of 1(h)(1), that is so only when no ot
 amount reads it: a right rule for the tax or for the taxed amount can cite all of
 1(h)(1), and it doesn't move with the other one. Each result must read a rule that shows
 the pair, directly or through other rules. Giving the result the other case's operand
-must change it too, here with nothing held. In the definition itself, that other result
-is given the other case's class. So a right rule that no result uses proves nothing. A
-module with another result, which has nothing to do with these words, keeps the demand
-as well.
+must change it too, here with nothing held. In the definition itself, a result other
+than the class is given the other case's class. So a right rule that no result uses
+proves nothing. A module with another result, which has nothing to do with these words,
+keeps the demand as well.
 
 Some wrong modules still pass. An amount that cites only an item and leaves the gain out
 isn't asked when another amount reads it, and a total that adds the gain back moves with

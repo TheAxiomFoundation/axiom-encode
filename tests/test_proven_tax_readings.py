@@ -226,6 +226,13 @@ def test_a_module_that_does_not_show_it_keeps_the_demand(change, cases, hint, ch
     assert {issue.check for issue in found} == wanted
 
 
+def test_the_hint_asks_what_the_reading_asks():
+    found = issues(H1, LAW, *module("brackets left out"))
+    (issue,) = [i for i in found if BRACKETS in i]
+    assert "So must an amount that cites the whole unit, unless another" in issue
+    assert "So must each amount" not in issue
+
+
 @pytest.mark.parametrize(
     "names",
     [
