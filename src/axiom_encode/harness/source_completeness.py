@@ -684,8 +684,8 @@ _RECALL_UNIT_WORD = (
 _GLUED_SENTENCE_MARKER = re.compile(
     r"(?<![\w])(?P<label>[1-9]\d?)"
     r"(?![A-ZÄÖÜ](?:\d+)?\b)"
-    # `6AB(2)` numbers an inserted provision; it starts no sentence.
-    r"(?![A-Z]{2,3}\()"
+    # `6AB(2)` numbers an inserted provision and starts no sentence; `2ALG(II)` does.
+    r"(?![A-Z]{2,3}\(\d)"
     r"(?!(?i:st|nd|rd|th)\b)"
     rf"(?!{_RECALL_UNIT_WORD}\b|(?i:per[ \t\u00a0\u202f]+cent)\b)"
     r"(?=[A-ZÄÖÜ](?!:)(?![ \t]*[.:/\-\u2010-\u2015\u2212\ufe58\ufe63\uff0d]"
@@ -2966,6 +2966,19 @@ _ENGLISH_LEGAL_CITATION = re.compile(
     rf"(?:\s*(?:through|to|[-–—]|and|,)\s*{_ENGLISH_LEGAL_CITATION_NUMBER})*",
     flags=re.IGNORECASE,
 )
+
+
+def _drop_english_legal_citation(match: re.Match[str]) -> str:
+    """Take a citation out, but let no parenthesis move to the start of a line.
+
+    There, `(a)` reads as a list label and goes too, and after it a `30.` as a
+    list number. `section 6A(a) 30.` would lose its amount.
+    """
+    lettered = match.group()[-1].isupper()
+    line_start = not match.string[: match.start()].rpartition("\n")[2].strip()
+    return ";" if lettered and line_start else ""
+
+
 # A coordinated list of titled references, as UK instruments print them:
 # "regulation 15 (persons not entitled to council tax reduction: absentees),
 # regulation 16 (...) or 19 (...)". _ENGLISH_LEGAL_CITATION removes each
@@ -27068,7 +27081,7 @@ def authoritative_numeric_recall_text(
     # Before _ENGLISH_LEGAL_CITATION removes "regulation 15", the keyword that
     # anchors the rest of a titled list.
     cleaned = sub(_ENGLISH_TITLED_REFERENCE_LIST, _blank_titled_reference_list, cleaned)
-    cleaned = sub(_ENGLISH_LEGAL_CITATION, "", cleaned)
+    cleaned = sub(_ENGLISH_LEGAL_CITATION, _drop_english_legal_citation, cleaned)
     cleaned = sub(_STRUCTURAL_REFERENCE, "", cleaned)
     cleaned = sub(
         r"(?m)^[ \t]*\((?:\d+[a-z]?|[a-z])\)(?:[ \t]+bis[ \t]+\(\d+[a-z]?\))?",

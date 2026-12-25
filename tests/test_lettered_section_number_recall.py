@@ -20,6 +20,7 @@ import pytest
 
 from axiom_encode.harness import source_completeness as sc
 from axiom_encode.harness.validator_pipeline import (
+    _numeric_profile_for_citation_path,
     extract_typed_numeric_inventory_occurrences_from_text,
 )
 
@@ -50,7 +51,7 @@ def values(text: str, citation: str = CITATION) -> list[float]:
     return sorted(
         occurrence.value
         for occurrence in extract_typed_numeric_inventory_occurrences_from_text(
-            recall, profile="en-GB"
+            recall, profile=_numeric_profile_for_citation_path(citation)
         )
     )
 
@@ -119,14 +120,14 @@ def test_letters_change_no_amount(text: str, letters: str) -> None:
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
-        ("section 5 A 10 per cent rate applies", [10.0]),
-        ("section 6A 10 per cent of the duty", [10.0]),
-        ("section 6A, 10 per cent of the duty", [10.0]),
+        ("section 5 A 10 per cent rate applies", [0.1]),
+        ("section 6A 10 per cent of the duty", [0.1]),
+        ("section 6A, 10 per cent of the duty", [0.1]),
         ("section 6A, 500 households", [500.0]),
         ("section 6A and 500 pounds", [500.0]),
-        ("section 290.9725 , 25 percent of the tax", [25.0]),
+        ("section 290.9725 , 25 percent of the tax", [0.25]),
         ("the rate AA(1) applies", [1.0]),
-        ("an amount of 8% (1)", [8.0]),
+        ("an amount of 8% (1)", [0.08]),
         ("a grant of 500 (1)", [500.0]),
         # More than three letters, or small ones, are no UK section suffix.
         ("section 6ABCD(1) applies", [1.0]),
@@ -160,8 +161,29 @@ def test_a_lettered_number_starts_no_sentence() -> None:
     assert "sentence" in kinds("1Der Satz beträgt 5 Euro. 2Er gilt.")
 
 
+def test_an_amount_after_a_citation_at_the_start_of_a_line_stays() -> None:
+    # Without a mark in its place, "(a)" and then "30." would each stand at the
+    # start of the line and go as list labels.
+    text = "Maximum number of days\nSection 6A(a) 30. This limit may not be exceeded."
+    assert values(text) == [30.0]
+    assert values("Section 6AA(1) applies.\nSection 6A(1)(b) applies.") == []
+    assert values("Section 6A(1) 25 per cent of the duty") == [0.25]
+
+
+def test_a_german_sentence_that_starts_with_capitals_is_kept() -> None:
+    def sentences(text: str) -> int:
+        structure = sc.recognize_source_structure(
+            text, corpus_citation_path="de/statute/estg/1"
+        )
+        return sum(branch.kind == "sentence" for branch in structure)
+
+    text = "(1) 1Der Zuschuss ist steuerfrei. 2ALG(II) ist anzurechnen."
+    assert sentences(text) == 2
+    assert sentences("(1) 1ALG(II) ist frei. 2Er gilt.") == 2
+
+
 CITATION_LETTERS = r"(?:(?-i:[A-Z]{1,3})(?=\())?"
-SENTENCE_GUARD = r"(?![A-Z]{2,3}\()"
+SENTENCE_GUARD = r"(?![A-Z]{2,3}\(\d)"
 
 
 @pytest.mark.parametrize(
