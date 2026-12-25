@@ -1638,7 +1638,10 @@ For "to which paragraph (1) does not apply", a closing "if" or "when" must
 follow the only comma in the cited sentence. In "90, or 120 a week, if …",
 the condition may govern only the second rate. Nor may "or" or "and" stand before
 it, and "otherwise", "else", "instead" or "rather" anywhere in the cited paragraph
-ends the match, since it then also gives something to everyone else. No list of
+ends the match, since it then also gives something to everyone else. An opening
+"if" also gives no match when the sentence ends with "and for any person, 90" or
+"and are 90 for all persons": each gives everyone an allowance. "The 90 days are
+doubled" still matches, since the days may be granted elsewhere. No list of
 words is complete: "the days rise from 90 to 120" and "30 days are added to the 90
 days that everyone gets" still count as if the paragraph gave nothing to others.
 
@@ -1889,6 +1892,51 @@ standard error: that no record was used, and why. The reason is either that a ch
 could read one for this module, so a finding can stay for want of it, or why no
 check could. `admission-score` has it as `engine_record` in the JSON too. A result
 with status 2 has no such line.
+
+### The commit that the law checkout pins
+
+Naming a commit does not approve it. The option says which engine runs; it does
+not say that anybody reviewed that engine. The engine that a law repository
+decided on is `workflow_toolchain.axiom_rules_engine_ref` in its
+`.axiom/workflow-toolchain.toml`. Where the law checkout has that pin and the
+named commit is another one:
+
+| Command | What happens |
+| --- | --- |
+| `admission-score`, `promote-reviewed-candidate` | refuses and names both commits |
+| `validate`, `encode` with and without `--apply` | prints a note with both commits on standard error and goes on |
+| `refresh-applied-manifest`, `compile` | the two are not compared |
+
+`admission-score` refuses with status 2 and the category `unresolvable-ref`; a
+promotion stops with an error. Without the file, or without the pin in it, nothing
+is compared. A file that cannot show whether it has a pin (a link, not TOML, a
+value that is not a full commit id) is refused like another commit, and `validate`
+and `encode` say so in their note. The file is read as it is in the working tree.
+
+Why the others go on:
+
+- A draft may be made (`encode` without `--apply`) and checked (`validate`) with a
+  newer engine than the pin. Neither command signs, and the pull request of a draft
+  is tested on the pinned engine.
+- `encode --apply` and `refresh-applied-manifest` get the commit from the input
+  `rules_engine_ref` of the signing workflow, and nothing in that workflow
+  compares the input with the pin. Signed manifests of 2026 in rulespec-us,
+  rulespec-nz and rulespec-uk record another engine than the one that their
+  checkout pinned. A refusal would stop such a run, so it has to wait until the
+  pins have moved.
+- `compile` also serves composed programs, for which a checkout can pin a second
+  engine (`axiom_artifact_rules_engine_ref`).
+
+`identity.engine.declared_ref` in the JSON of `admission-score` holds:
+
+- with the option: the commit of the command line, also in a refusal of that
+  commit. It says what was named, not what is pinned;
+- without the option: `axiom_rules_engine_ref` of the table `[toolchain]` in the
+  law checkout's `.axiom/toolchain.toml`. It is never the pin of
+  `.axiom/workflow-toolchain.toml`. A checkout without that field, which is every
+  one with the strict three-field table, gives no `declared_ref`.
+
+A result that ends before the engine is looked at has no `declared_ref` either.
 
 ## Keys the rules engine does not read
 

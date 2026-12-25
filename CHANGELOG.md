@@ -1,3 +1,14 @@
+## 0.2.2543
+
+- Property test has a real counterexample on main: table row 1800 is not recalled as a quantity (#3122)
+- Ask for a pair when a cited paragraph also gives everyone an allowance (#3102)
+
+## 0.2.2542
+
+- Refuse a named engine commit that the law checkout does not pin (#3103)
+- Read a printed formula whole with names of several words and "÷" (#2976)
+- Number check: release lists of two, long lists and repeats of a named form code (#3063)
+
 ## 0.2.2541
 
 - Name the test period to use when a case begins before its rule starts (#3086)

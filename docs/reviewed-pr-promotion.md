@@ -577,6 +577,9 @@ admission, not from its arguments, and processes them in path order:
    validation must run. It is not required. With the same engine binary it
    changes no verdict on the module
    ([validator checks](validator-checks.md#the-engines-record-of-a-test-case)).
+   It must be the engine that the checkout pins for its workflows, if it pins
+   one: naming a commit does not approve it
+   ([validator checks](validator-checks.md#the-commit-that-the-law-checkout-pins)).
 4. The admission is read live again, once.
 5. Every unit: the signature.
 6. One transaction installs every manifest, then verifies every installed

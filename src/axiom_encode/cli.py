@@ -234,7 +234,9 @@ from .engine_binding import (
     NamedEngineRefAction,
     engine_builds_refused,
     require_engine_ref_sha,
+    require_pinned_engine_ref,
     resolve_pinned_engine_binary,
+    unpinned_engine_ref_issue,
 )
 from .failure_classes import PRE_ENCODE_BLOCKED_STATUS, failure_class_payload
 from .generalist_review_chunks import REVIEW_INCOMPLETE
@@ -604,6 +606,7 @@ from .proof_hash_migration import (
     render_proof_hash_cascade_plan,
 )
 from .repair_candidate_contract import FAILED_ENCODE_CANDIDATE_MAX_ISSUES_BYTES
+from .repin_allowance import pinned_release
 from .replacement_trial import (
     check_replacement_trial_request,
     is_replacement_trial,
@@ -2370,7 +2373,10 @@ def main():
         default=None,
         help=(
             "Full 40-hex axiom-rules-engine commit that overrides the "
-            "toolchain-declared engine pin"
+            "toolchain-declared engine pin. Naming a commit does not approve it: "
+            "a note says when the RuleSpec checkout pins another one "
+            "(workflow_toolchain.axiom_rules_engine_ref in "
+            ".axiom/workflow-toolchain.toml)"
         ),
     )
     validate_parser.add_argument(
@@ -4287,7 +4293,8 @@ def main():
         help=(
             "Full 40-hex engine revision for candidate and apply validation; "
             "binding may build a matching clean engine checkout before generation "
-            "if no valid binary receipt exists"
+            "if no valid binary receipt exists. Naming a commit does not approve "
+            "it: a note says when the RuleSpec checkout pins another one"
         ),
     )
     encode_parser.add_argument(
@@ -5362,6 +5369,9 @@ def _cmd_validate_with_resolution_cache(args):
         pipeline = pipelines.get(roots)
         if pipeline is None:
             policy_repo_root, axiom_rules_path = roots
+            engine_ref = getattr(args, "axiom_rules_engine_ref", None)
+            if engine_ref is not None:
+                _note_unpinned_engine("validate", engine_ref, policy_repo_root)
             corpus_release = load_rulespec_local_corpus_release(
                 policy_repo_root,
                 args.corpus_path,
@@ -13283,10 +13293,10 @@ def _cmd_promote_reviewed_replacement(args) -> None:
     axiom_rules_path = _resolve_explicit_existing_directory(
         args.axiom_rules_path, label="Axiom rules engine"
     )
+    engine_ref = getattr(args, "axiom_rules_engine_ref", None)
+    require_pinned_engine_ref(engine_ref, repo_path)
     engine_binding = _pinned_apply_engine_binding(
-        axiom_rules_path,
-        getattr(args, "axiom_rules_engine_ref", None),
-        allow_build=False,
+        axiom_rules_path, engine_ref, allow_build=False
     )
     axiom_compose_path = _resolve_optional_axiom_compose_path(
         getattr(args, "axiom_compose_path", None)
@@ -14237,7 +14247,8 @@ def _validate_reviewed_candidate_unit(
     one) it runs one pass, as before.
 
     ``axiom_rules_engine_ref`` names the engine commit. The engine must already
-    carry a receipt for it: a promotion never builds one. No check accepts the
+    carry a receipt for it: a promotion never builds one. Where the checkout
+    pins an engine for its workflows, it must be that one. No check accepts the
     engine's record of a test case as evidence, so with the same binary the
     verdict is the one without a named commit. Each pass says so on standard error.
     """
@@ -14248,6 +14259,7 @@ def _validate_reviewed_candidate_unit(
         # rules (non_computational or deferred_only) never enters either
         # promotion lane, new module or replacement.
         raise ValueError(refusal)
+    require_pinned_engine_ref(axiom_rules_engine_ref, repo_path)
     _pinned_apply_engine_binding(
         axiom_rules_path, axiom_rules_engine_ref, allow_build=False
     )
@@ -31048,6 +31060,8 @@ def guard_generated_change_issues(
     unless the protected base declares it; then a manifest attested to the
     base pin that carries to the new pin is reported in
     ``attestation_carry_report`` instead of failing its release identity.
+    When the corpus pin moves, the guard compares the two pins for each
+    manifest that names neither of them and does not carry.
     """
 
     kwargs = {
@@ -31090,6 +31104,8 @@ def guard_generated_change_issues(
                 subject=IssueSubject(field="attestation_carry"),
             )
         ]
+    if carry is None and report is not None:
+        carry = _closed_guard_carry(repo_path, base_ref, report)
     if carry is None:
         with _settled_migration_contexts():
             return _guard_generated_change_issues(repo_path, **kwargs)
@@ -31402,6 +31418,24 @@ def _open_guard_attestation_carry(
         return None, refused
     except Exception as exc:
         return inactive(f"cannot inspect the change: {type(exc).__name__}: {exc}")
+
+
+def _closed_guard_carry(
+    repo_path: Path, base_ref: str, report: dict[str, object]
+) -> _attestation_carry.GuardCarry | None:
+    """The corpus pin move that no carry is open for; None when the pin stays."""
+
+    toolchain = ".axiom/toolchain.toml"
+    base_pin = new_pin = None
+    with contextlib.suppress(Exception):  # an unreadable base pin is a move
+        base_pin = pinned_release(_carry_protected_blob(repo_path, base_ref, toolchain))
+    with contextlib.suppress(Exception):  # the guard refuses such a pin itself
+        new_pin = pinned_release((Path(repo_path) / toolchain).read_bytes())
+    if new_pin == base_pin:
+        return None
+    return _attestation_carry.GuardCarry(
+        Path(repo_path), base_pin, new_pin, None, None, report
+    )
 
 
 def _guard_generated_change_issues(repo_path: Path, **kwargs: Any) -> list[str]:
@@ -42000,6 +42034,12 @@ def _load_verified_applied_encoding_manifest_payload(
             manifest_sha256=manifest_sha256,
         )
     ):
+        if landed_context is None:
+            issues.extend(
+                _attestation_carry.guard_pin_move_issues(
+                    source_attestation, payload, manifest_label=manifest_label
+                )
+            )
         toolchain = (
             parse_rulespec_toolchain_bytes(
                 landed_context.toolchain_raw, root=Path(repo_path).resolve()
@@ -43781,12 +43821,40 @@ def _resolve_encode_producer_review_guidance(
     )
 
 
+def _note_unpinned_engine(
+    command: str, engine_ref: str, policy_repo_path: Path | None
+) -> None:
+    """Say on standard error when a command's engine is not the pinned one.
+
+    A note and never a refusal. A draft may be made and validated with a newer
+    engine than the law checkout pins: it is not signed, and its pull request is
+    tested on the pinned one. A signing run names the engine of its own workflow
+    input, which may be ahead of the pin too, so ``encode --apply`` goes on as
+    well.
+    """
+
+    if policy_repo_path is None:
+        return
+    try:
+        issue = unpinned_engine_ref_issue(engine_ref, policy_repo_path)
+    except (OSError, ValueError, RuntimeError) as exc:
+        issue = f"cannot tell which engine the RuleSpec checkout pins: {exc}"
+    if issue is not None:
+        print(
+            f"{command}: note: {issue}; this run goes on with the named engine",
+            file=sys.stderr,
+        )
+
+
 def _cmd_encode_under_current_trust(args):
     """Encode with the exact caller-authorized RuleSpec dependency roots."""
     _validate_encode_producer_guidance_request(args)
     engine_ref = getattr(args, "axiom_rules_engine_ref", None)
     if engine_ref is not None:
         require_engine_ref_sha(engine_ref, description="axiom_rules_engine_ref")
+        _note_unpinned_engine(
+            "encode", engine_ref, getattr(args, "policy_repo_path", None)
+        )
     with _authoritative_rulespec_dependency_scope(
         _rulespec_dependency_roots_from_args(args)
     ):
