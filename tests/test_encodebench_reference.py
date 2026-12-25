@@ -904,7 +904,10 @@ def test_cli_reference_folds_a_run_with_stops(
     assert "1 units are not measured yet" in capsys.readouterr().err
     _stop(run_dir, never_run)
     capsys.readouterr()
-    assert encodebench_cli.main(argv) == 0
+    # only the starts are open now: this test has no corpus release
+    assert encodebench_cli.main(argv) != 0
+    assert "the starts are not measured" in capsys.readouterr().err
+    assert encodebench_cli.main([*argv, "--allow-partial"]) == 0
     assert json.loads(capsys.readouterr().out)["context_incomplete"] == 39
     (row,) = read_ledger(ledger)
     assert row["units_measured"] == 1
