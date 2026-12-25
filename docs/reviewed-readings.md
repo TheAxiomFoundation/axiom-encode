@@ -145,3 +145,39 @@ Check the exact source and proof, add positive and negative tests and run
 A stale binding, unreadable registry or uncertain position retains the demand.
 When a module doesn't meet an entry, today's demands stay, and one of today's
 findings says what would meet it. A module that meets today's demands passes.
+
+## Readings that need no entry
+
+`src/axiom_encode/harness/proven_readings.py` holds the few words that have one
+meaning wherever the named law uses them. They are read as `names_a_class`
+without an entry, and an entry for the same place takes precedence.
+
+* "28-percent rate gain" in a unit of title 26 of the U.S. Code. 26 U.S.C.
+  1(h)(4) defines it as a class of gain. The operand's name holds `28` or
+  `twenty_eight`, `percent`, and `gain` or `gains`. The definition itself isn't read:
+  there the class is the result, and its helpers can have a name like it, so the demand
+  stays. It stays in 911(f)(2)(A)(iii) too, where this gain is a result "determined
+  after increasing" another amount.
+
+Here one covering rule isn't enough. Each rule whose formula proof quotes the
+words, other than a yes-or-no rule, must show the pair.
+
+The module's results must use what these rules show. A result is an amount that no other
+amount reads, whatever it cites. A name in a string or a comment isn't a read. Each
+amount that cites the whole unit, or whose proof quotes all of it, is a result too,
+whether or not another amount reads it. Each result must read a rule that shows the
+pair, directly or through other rules. Giving the result the other case's operand must
+change it too, here with nothing held. So a right rule that no result uses proves
+nothing. A module with another result, which has nothing to do with these words, keeps
+the demand as well.
+
+One wrong module still passes. An amount that cites only an item and leaves the gain
+out isn't asked when another amount reads it, and a total that adds the gain back moves
+with the gain. So `total = adjusted_net_capital_gain + special_gains` hides an
+`adjusted_net_capital_gain` that cites only 1(h)(3)(B) and doesn't subtract the gain.
+
+The direction isn't examined: a result that adds the 28-percent rate gain, where
+1(h)(3) subtracts it, shows the pair. The words "reduced by" can't settle it, because
+more of this gain lowers the amount in 1(h)(3) and raises the tax in 1(h) as a whole.
+
+A module that names the number passes as before.

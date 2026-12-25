@@ -33303,6 +33303,113 @@ def _with_absorbed_obligations(issue: str, count: int) -> str:
     )
 
 
+# Match the relation operand of the four RuleSpec aggregate forms. The
+# tokenizer discards comments and keeps quoted strings as single tokens.
+_RELATION_ARGUMENTS = {
+    "len": ("IDENT", "RPAREN"),
+    "count_where": ("IDENT", "COMMA", "IDENT", "RPAREN"),
+    "sum": ("IDENT", "DOT", "IDENT", "RPAREN"),
+    "sum_where": ("IDENT", "COMMA", "IDENT", "COMMA", "IDENT", "RPAREN"),
+}
+
+
+def _relation_formula_reads(
+    rule: dict[str, Any], case: dict[str, Any]
+) -> tuple[set[str], set[str]]:
+    """Separate scalar reads from relation operands in the case's formula."""
+    reads: set[str] = set()
+    operands: set[str] = set()
+    formula = _rule_formula_text_for_case(rule, case)
+    tokens = _rulespec_formula_tokens(formula or "") or ()
+    for i, (kind, value, _, _) in enumerate(tokens):
+        if kind != "IDENT" or (i and tokens[i - 1][0] == "DOT"):
+            continue
+        if tokens[i + 1][0] != "LPAREN":
+            if tokens[i + 1][0] != "DOT":
+                reads.add(value)
+            continue
+        shape = _RELATION_ARGUMENTS.get(value)
+        if not shape:
+            continue
+        args = tokens[i + 2 : i + 2 + len(shape)]
+        if tuple(token[0] for token in args) == shape:
+            operands.add(args[0][1])
+            if value == "sum":
+                reads.add(args[2][1])
+    return reads, operands
+
+
+def _case_fills_relation(case: dict[str, Any], relation: object) -> bool:
+    """The case puts at least one row into a relation."""
+    tables = case.get("tables")
+    rows = [
+        row
+        for table in (tables.values() if isinstance(tables, dict) else ())
+        for row in (table if isinstance(table, list) else ())
+    ]
+    name = str(relation).rsplit("#", 1)[-1].removeprefix("relation.")
+    return any(
+        isinstance(members, list) and bool(members)
+        for given in (case.get("input"), *rows)
+        if isinstance(given, dict)
+        for key, members in given.items()
+        if str(key).rsplit("#", 1)[-1] == f"relation.{name}"
+    )
+
+
+def _relations_used_by_asserted_rules(
+    rules: dict[str, dict[str, Any]],
+    cases: Sequence[dict[str, Any]],
+    paths: dict[str, set[tuple[str, ...]]],
+    deferred_paths: set[tuple[str, ...]],
+) -> set[str]:
+    """The derived relations that a case reaches from a rule it asserts.
+
+    Follows the formulas in force on the case's day, without excusing the
+    intermediate scalar outputs. An empty relation shows nothing of its filter,
+    so the case must give a row to the relation that it filters.
+    """
+    # In the module's order: two relations can share a member name.
+    relations = {
+        name: rule.get("derived_relation")
+        for name, rule in rules.items()
+        if str(rule.get("kind")).strip().lower() == "derived_relation"
+    }
+    # A filtered entity can expose its relation under a member name shared
+    # with another entity. Resolve that name only on the declaring entity.
+    members = {
+        (str(spec["entity"]), str(spec["member_relation"])): name
+        for name, spec in relations.items()
+        if isinstance(spec, dict) and spec.get("entity") and spec.get("member_relation")
+    }
+
+    covered: set[str] = set()
+    for case in cases if relations else ():
+        filled = {
+            name
+            for name, spec in relations.items()
+            if isinstance(spec, dict)
+            and _case_fills_relation(case, spec.get("source_relation"))
+        }
+        used: set[str] = set()
+        seen: set[str] = set()
+        pending = (_test_case_output_names(case) & rules.keys()) - relations.keys()
+        while pending:
+            name = pending.pop()
+            seen.add(name)
+            if paths.get(name) and all(
+                _path_is_deferred(p, deferred_paths) for p in paths[name]
+            ):
+                continue
+            rule = rules[name]
+            reads, operands = _relation_formula_reads(rule, case)
+            pending.update((reads & rules.keys()) - relations.keys() - seen)
+            for operand in operands:
+                used.add(members.get((str(rule.get("entity")), operand), operand))
+        covered |= used & filled
+    return covered
+
+
 def _companion_test_issues(
     principal_rules: dict[str, dict[str, Any]],
     *,
@@ -33469,10 +33576,20 @@ def _companion_test_issues(
             obligation_sink=obligations,
         )
     )
+    used_relations = _relations_used_by_asserted_rules(
+        principal_rules,
+        cases,
+        principal_rule_paths,
+        deferred_paths,
+    )
     for name, asserted_cases in asserted_by_rule.items():
-        if not asserted_cases and not (
-            certified_transfers is not None
-            and certified_transfers.owns_output(name, principal_rules[name])
+        if (
+            not asserted_cases
+            and name not in used_relations
+            and not (
+                certified_transfers is not None
+                and certified_transfers.owns_output(name, principal_rules[name])
+            )
         ):
             obligations.append(
                 CompanionTestObligation("principal-output", (name,), label=name)
@@ -49677,6 +49794,14 @@ def _unwitnessed_exception_branches(
         formula_environment=formula_environment or {},
         notes=list_feedback,
     )
+    from .pair_version import drop_ended_pairs
+
+    still_shown = functools.partial(
+        drop_ended_pairs,
+        principal_rules=principal_rules,
+        formula_environment=formula_environment or {},
+        notes=list_feedback,
+    )
     candidate_witnesses: dict[SourceStructureBranch, set[_ExceptionWitness]] = {}
     for branch in exception_branches:
         witnesses = _exception_witnesses_for_branch(
@@ -49693,6 +49818,7 @@ def _unwitnessed_exception_branches(
             extract_numeric_occurrences=extract_numeric_occurrences,
         )
         witnesses = well_named(witnesses, branch, asserted_by_rule)
+        witnesses = still_shown(witnesses, branch, asserted_by_rule)
         affected_outputs = _bare_definition_condition_outputs(
             branch,
             branches=bare_branches,
@@ -49787,6 +49913,7 @@ def _unwitnessed_exception_branches(
                 extract_numeric_occurrences=extract_numeric_occurrences,
             )
             witnesses = well_named(witnesses, branch, row_allocation.assertions)
+            witnesses = still_shown(witnesses, branch, row_allocation.assertions)
             resources.update(
                 (0, _original_row_pair(witness, row_allocation.originals))
                 for witness in witnesses
