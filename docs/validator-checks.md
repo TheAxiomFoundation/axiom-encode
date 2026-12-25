@@ -1329,20 +1329,34 @@ whether an import is the reason.
 
 On a page of complete household-size income tables, the whole-source check
 matches each direct lookup to a column by its full sequence of dollar amounts.
-A proof excerpt for another column gives a
-`complete-source-unit:structure/branch-unencoded` finding naming both columns.
-The quote takes precedence over the output name. When lookups use different
-columns of the same table, name or quote each column. A percentage can
-distinguish adjacent income limits.
+It compares that column with the proof and with the name:
 
-For a printed step per additional member, assert the output two sizes past
-the final row. If the last amount is $1,871 at size four and the step is $349,
-size six must give $2,569. A missing or incorrect assertion gives
+- A proof excerpt that names other columns only gives a
+  `complete-source-unit:structure/branch-unencoded` finding with both columns.
+- An excerpt that names exactly this column settles it, whatever the output is
+  called.
+- An excerpt that names several columns, such as the whole heading line, settles
+  nothing. Then the output name decides, or else the name of its table, where
+  the lookups use different columns of the table. A name that says no printed
+  label is left alone.
+
+A percentage can distinguish adjacent income limits. "Gross" may also mean a
+column of which only the percentage is printed. A dollar amount in an excerpt is
+no percentage: `$2,130` doesn't name the 130% column.
+
+For a printed step per additional member, assert the output for a size above the
+final row. If the last amount is $1,871 at size four and the step is $349, size
+six must give $2,569. Any size above the final row counts, except that a formula
+that adds the step only once needs one at least two sizes above. Each asserted
+amount above the final row must follow the printed step. The size may be an input
+or an output that the case asserts, and where a case doesn't give it, nothing is
+asked. A missing or incorrect assertion gives
 `complete-source-unit:tests/formula-branch-unwitnessed`.
 
-This reading uses the same table proof with or without a heading star. It
-leaves merged headings, shared amounts, multi-version lookups and formulas
-combining columns to the existing checks.
+A lookup may name the printed rows or the further members first. This reading
+uses the same table proof with or without a heading star. It leaves merged
+headings, shared amounts, multi-version lookups and formulas combining columns
+to the existing checks.
 
 ## Counts of weeks
 

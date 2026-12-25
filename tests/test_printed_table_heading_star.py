@@ -302,13 +302,11 @@ def _cases(columns=COLUMNS, *, further: bool = True) -> list[dict]:
             "period": "2025-11",
             "input": {f"{PREFIX}#input.household_size": size},
             "output": {
-                f"{PREFIX}#{name}": amounts[size - 1]
-                if size < 5
-                else amounts[3] + (size - 4) * more
+                f"{PREFIX}#{name}": amounts[size - 1] if size < 5 else amounts[3] + more
                 for name, (amounts, more) in columns.items()
             },
         }
-        for size in range(1, 7 if further else 5)
+        for size in range(1, 6 if further else 5)
     ]
 
 
@@ -379,7 +377,7 @@ ONCE = "(household_size - largest_tabulated_household_size) * "
     [
         (_module(SWAPPED), _cases(SWAPPED)),
         # The amount for a further member is added once, whatever the size.
-        (_module().replace(ONCE, ""), _cases()[:-1]),
+        (_module().replace(ONCE, ""), _cases()),
     ],
     ids=["swapped columns", "further amount added once"],
 )
