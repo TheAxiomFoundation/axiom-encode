@@ -47791,6 +47791,46 @@ def _says_what_it_applies_to(text: str) -> bool:
     )
 
 
+# From one of these words on, an item can say the opposite of an input's name or set a
+# condition of its own: "The teen has no living parent".
+_ITEM_TURN = re.compile(
+    r"\b(?:no|non|not|nor|never|none|neither|without|cannot|fail\w*|lack\w*|refus\w*|"
+    r"den(?:y|ies|ied|ial)|ceas\w*|un(?:able|willing\w*)|ineligible|other\s+than|"
+    r"unless|except|if|when)\b|n['’]t\b",
+    flags=re.IGNORECASE,
+)
+
+
+def _listed_item_starts(
+    branches: Sequence[SourceStructureBranch], owner: SourceStructureBranch, start: int
+) -> set[int]:
+    """Return where the items of the list that begins at ``start`` stand.
+
+    The labels must follow each other, and a paragraph without a label ends the
+    list: any later label can belong to another clause.
+    """
+
+    items: list[SourceStructureBranch] = []
+    for branch in branches:
+        if (
+            not branch.path
+            or branch.path[:-1] != owner.path
+            or not start <= branch.start < owner.end
+        ):
+            continue
+        label = branch.path[-1]
+        if items and (
+            re.search(r"\n[ \t]*\n[ \t]*[^\s(]", items[-1].text)
+            or not any(
+                _parenthesized_outline_label_follows(items[-1].path[-1], label, kind)
+                for kind in _parenthesized_legal_outline_categories(label)
+            )
+        ):
+            break
+        items.append(branch)
+    return {item.start for item in items}
+
+
 def _source_exception_branches(
     source_text: str,
     *,
@@ -47947,26 +47987,21 @@ def _source_exception_branches(
             ):
                 continue
             condition_items = ()
-            if branch_text.endswith((":", "—")) and re.fullmatch(
+            if re.fullmatch(
                 r"(?:if|unless)\s*[:—]",
                 _source_exception_condition_text(branch_text),
                 re.I,
             ):
                 # Match each child separately. A period can end an item without
                 # ending the list, and later prose need not be a condition.
-                starts = {
-                    child.start
-                    for child in active_branches
-                    if child.path[:-1] == owner.path
-                    and child.path
-                    and branch_end <= child.start < owner.end
+                starts = _listed_item_starts(branches, owner, branch_end) & {
+                    branch.start for branch in active_branches
                 }
-                if starts and not source_text[branch_end : min(starts)].strip():
-                    condition_items = tuple(
-                        _strip_source_clause_marker(text)
-                        for start, _, text in source_clauses
-                        if start in starts
-                    )
+                condition_items = tuple(
+                    _ITEM_TURN.split(_strip_source_clause_marker(text), maxsplit=1)[0]
+                    for start, _, text in source_clauses
+                    if start in starts
+                )
             if numeric_limits_only and not _STATED_NUMERIC_LIMIT.search(branch_text):
                 continue
             obligations.append(
@@ -52477,6 +52512,19 @@ def _formula_comparison_changes_boolean_output(
     ) is (not actual)
 
 
+def _listed_item_shows(
+    branch: SourceStructureBranch, witness: _ExceptionWitness
+) -> bool:
+    """Tell whether an item after a bare cue names the input in its direction."""
+
+    name = _normalized_selector_name(witness.selector_name)
+    return any(
+        _source_selector_distinctive_concept_matches(item, name)
+        and witness.active_value == _source_exception_selector_active_value(item, name)
+        for item in branch.condition_items
+    )
+
+
 def _exception_witnesses_for_branch(
     branch: SourceStructureBranch,
     *,
@@ -52667,10 +52715,13 @@ def _exception_witnesses_for_branch(
                                 numeric_interval=numeric_interval,
                             )
                         )
-                        and witness.active_value
-                        == _source_exception_selector_active_value(
-                            condition_text,
-                            witness.selector_name,
+                        and (
+                            witness.active_value
+                            == _source_exception_selector_active_value(
+                                condition_text,
+                                witness.selector_name,
+                            )
+                            or _listed_item_shows(branch, witness)
                         )
                     )
                 )
@@ -52687,12 +52738,7 @@ def _exception_witnesses_for_branch(
                         )
                     ),
                 )
-                or any(
-                    _source_selector_distinctive_concept_matches(
-                        item, _normalized_selector_name(witness.selector_name)
-                    )
-                    for item in branch.condition_items
-                )
+                or _listed_item_shows(branch, witness)
                 or _source_qualified_cardinality_evidence(
                     branch,
                     witness,

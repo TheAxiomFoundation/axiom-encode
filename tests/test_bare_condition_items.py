@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from axiom_encode.harness import source_completeness as sc
 from tests.test_exception_pair_non_condition_text import _case, _findings
 
 SOURCE = (
@@ -45,20 +46,122 @@ def test_inline_condition_keeps_its_own_words():
     assert _missing(SOURCE.replace("if:", "if the account is closed:"))
 
 
-def test_only_children_of_the_cue_supply_words():
-    from axiom_encode.harness import source_completeness as sc
+LICENSE, PERMIT = "The license is current.", "The permit is valid."
 
-    source = (
-        "(a) Coverage is required if:\n"
-        "(1) The license is current.\n"
-        "(2) The permit is valid.\n"
-        "(b) The account is closed."
-    )
+
+@pytest.mark.parametrize(
+    ("source", "items"),
+    [
+        # The next subsection.
+        (
+            f"(a) Coverage is required if:\n(1) {LICENSE}\n(2) {PERMIT}\n"
+            "(b) The account is closed.",
+            [(LICENSE, PERMIT)],
+        ),
+        # The same, where "(a)" isn't recognized and all labels stand side by side.
+        (
+            f"Sec. 16. (a) Coverage is required if:\n(1) {LICENSE}\n(2) {PERMIT}\n"
+            "(b) The county shall close the account.",
+            [(LICENSE, PERMIT)],
+        ),
+        # The numbers run on in another clause, which stays unread.
+        (
+            f"Coverage is required if:\n\n(1) {LICENSE}\n\n(2) The fee is paid;\n\n"
+            f"and a refund is due only if—\n\n(3) {PERMIT}\n\n(4) The lease is signed.",
+            [(LICENSE, "The fee is paid;"), ()],
+        ),
+        # Items below an item belong to it.
+        (
+            "Coverage is required if:\n\n(1) The license is—\n\n(A) current; or\n\n"
+            f"(B) renewed; and\n\n(2) {PERMIT}",
+            [("The license is—", PERMIT)],
+        ),
+        # Another "(a)", later or earlier in the source.
+        (
+            "(a) Coverage is required if:\n(b) Reserved.\n"
+            f"(a) The account has these terms:\n(1) {PERMIT}",
+            [()],
+        ),
+        (
+            f"(a) The account has these terms:\n(1) {LICENSE}\n(b) Reserved.\n"
+            f"(a) Coverage is required if:\n(1) {PERMIT}",
+            [(PERMIT,)],
+        ),
+    ],
+)
+def test_a_list_ends_where_its_labels_or_paragraphs_do(source, items):
     branches = sc.recognize_source_structure(source)
-    (clause,) = sc._source_exception_branches(
+    clauses = sc._source_exception_branches(
         source, branches=branches, active_branches=branches, deferred_paths=set()
     )
-    assert clause.condition_items == ("The license is current.", "The permit is valid.")
+    assert [clause.condition_items for clause in clauses] == items
+
+
+def test_a_definition_is_not_an_item():
+    root, item, term = (
+        sc.SourceStructureBranch(path, "", "", "text", start, 90)
+        for path, start in (((), 0), (("1",), 20), ((), 40))
+    )
+    assert sc._listed_item_starts((root, item, term), root, 10) == {20}
+
+
+def test_a_deferred_first_item_leaves_the_other():
+    branches = sc.recognize_source_structure(SOURCE)
+    (clause,) = sc._source_exception_branches(
+        SOURCE,
+        branches=branches,
+        active_branches=[branch for branch in branches if branch.path != ("a",)],
+        deferred_paths=set(),
+    )
+    assert clause.condition_items == (PERMIT,)
+
+
+@pytest.mark.parametrize("outcome", ["is eligible", "is not eligible"])
+@pytest.mark.parametrize(
+    ("name", "shown"), [("license_revoked", True), ("license_not_revoked", False)]
+)
+def test_an_item_gives_the_direction(outcome, name, shown):
+    source = f"A person {outcome} if:\n(A) The license is revoked.\n(B) {PERMIT}"
+    right = shown == (outcome == "is eligible")
+    assert not _missing(source, name, inverse=not right)
+    assert _missing(source, name, inverse=right)
+
+
+@pytest.mark.parametrize(
+    "item",
+    [
+        "The teen has no living parent.",
+        "The parent is a non-living person.",
+        "The parent is not living.",
+        "The home is empty, nor is the parent living.",
+        "The parent was never living.",
+        "None of the parents is living.",
+        "Neither parent is living.",
+        "The teen is without a living parent.",
+        "The parent cannot be living.",
+        "The parent isn’t living.",
+        "The teen fails to show that the parent is living.",
+        "The teen lacks a living parent.",
+        "The teen refuses to say that the parent is living.",
+        "The county denies that the parent is living.",
+        "The parent ceases to be living.",
+        "The county is unable to find a living parent.",
+        "The county is unwilling to find a living parent.",
+        "An ineligible teen has a living parent.",
+        "The person is other than a living parent.",
+        "The teen lives alone unless the parent is living.",
+        "The teen lives alone except with a living parent.",
+        "The teen lives at home if the parent is living.",
+        "The teen lives at home when the parent is living.",
+    ],
+)
+def test_an_item_is_read_up_to_a_word_that_can_turn_it_round(item):
+    source = f"A person is eligible if:\n(A) {{}}\n(B) {PERMIT}"
+    plain = "The parent is living and does not work."
+    assert not _missing(source.format(plain), "parent_living")
+    for inverse in (False, True):
+        (finding,) = _missing(source.format(item), "parent_living", inverse=inverse)
+        assert "`A person is eligible if:`" in str(finding)
 
 
 @pytest.mark.parametrize(
