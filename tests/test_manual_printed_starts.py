@@ -89,6 +89,19 @@ def test_the_three_pages_of_the_issue(text, start):
         # The last day before the start is the only date of such a page.
         ("For months beginning after September 30, 2008, it is $10.", "2008-09-30"),
         ("Beginning January 1, 1997, count none after January 1, 1997.", "1997-01-01"),
+        # "Not before" a day is the first day (Illinois, Missouri, Oregon).
+        ("Medical coverage may not start prior to January 1, 2014.", "2014-01-01"),
+        ("The coverage will not begin prior to July 1, 2021 and", "2021-07-01"),
+        ("Eligibility did not exist before July 1, 1988.", "1988-07-01"),
+        ("No payment is made\nuntil the July 1, 2024 rate", "2024-07-01"),
+        # The words "effective date" behind the day (Ohio).
+        (
+            "For requests filed before the August 1, 2016 effective date of this rule",
+            "2016-08-01",
+        ),
+        ("Prior to 7/1/2024, the effective date, count it.", "2024-07-01"),
+        # "Later than" is an end only with "no" or "not".
+        ("The date is equal to or later than 7/1/88.", "1988-07-01"),
         # Known limits: nothing denies the start, whatever the date is for.
         ("Paid July 1, 2024.", "2024-07-01"),
         ("The person entered on July 1, 2024.", "2024-07-01"),
@@ -109,6 +122,11 @@ def test_a_date_that_no_word_denies_counts_as_before(text, start):
         "thru",
         "by",
         "no later than",
+        "not later than",
+        # The negation belongs to another clause, or to an end that isn't "before".
+        "This is not income. Count it before",
+        "This is not income; count it prior to",
+        "It is not paid through",
         "1/1/2024 to",
         "January 1, 2024, to",
         "no longer effective",

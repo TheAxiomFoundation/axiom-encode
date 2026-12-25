@@ -1406,12 +1406,23 @@ _START_WORD = (
     r"|into (?:force|operation)|beg(?:ins?|an)|start(?:s|ed)?|commence[sd]?)"
 )
 _FRONT_OF_DAY = re.compile(
-    r"(?:(?P<end>\b(?:before|prior to|until|through|thru|by|later than)|\d,? to"
+    r"(?:(?P<end>\b(?:before|prior to|until|through|thru|by|(?:no|not) later than)|\d,? to"
     r"|\b(?:no longer|not|never|cannot|ceases? to)(?: (?:be|become|come|go))*"
     rf" {_START_WORD}(?: on)?)"
     r"|(?P<after>\bafter)"
     r"|(?P<since>\b(?-i:beginning|starting|commencing)(?: (?:on|with|from))?)"
     rf"|\b{_START_WORD} on|(?P<event>\b(?-i:on))) (?:the )?\Z",
+    re.IGNORECASE,
+)
+# A negation in the same clause turns the end around: "shall not begin prior to
+# August 1, 2016" names the first day. So does "the August 1, 2016 effective date".
+_NOT_BEFORE_DAY = re.compile(
+    r"\b(?:no|not|never|cannot)\b[^.;:\n]*\b(?:before|prior to|until) (?:the )?\Z",
+    re.IGNORECASE,
+)
+_EFFECTIVE_DATE_BEHIND = re.compile(
+    r"(?:[A-Za-z]+\.?\s+\d{1,2},?\s+\d{4}|[\d/-]+),?\s+(?:which\s+is\s+)?"
+    r"(?:the\s+)?effective\s+date\b",
     re.IGNORECASE,
 )
 
@@ -1422,8 +1433,8 @@ def _words_deny_start(text: str, places: Iterable[int]) -> bool:
     They deny it only where each place can be read: one of them is an end ("prior
     to July 1, 2004, count it; on or after July 1, 2004, do not"), or they tell of
     one person ("entered on 5/16/80 ... beginning 5/16/80").
-    One place in any other form, such as "effective" or the stamp of a page,
-    keeps the date.
+    One place in any other form, such as "effective", "not before" or the stamp of
+    a page, keeps the date.
     """
 
     kinds = set()
@@ -1433,6 +1444,8 @@ def _words_deny_start(text: str, places: Iterable[int]) -> bool:
             lambda run: "\n" if run[0].count("\n") > 1 else " ",
             text[max(0, place - _LABEL_WINDOW) : place],
         )
+        if _NOT_BEFORE_DAY.search(before) or _EFFECTIVE_DATE_BEHIND.match(text, place):
+            return False
         found = _FRONT_OF_DAY.search(before)
         kinds.add(found and found.lastgroup)
     return None not in kinds and ("end" in kinds or kinds == {"since", "event"})
