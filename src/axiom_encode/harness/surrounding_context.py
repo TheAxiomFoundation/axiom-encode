@@ -35,16 +35,20 @@ an excerpt that starts with a marker outside the unit.
 stored as one flat list per document: the paths of 006.02(G) and 006.02(G)(iii)
 are ``<chapter>/006.02.g`` and ``<chapter>/006.02.g.iii``, and no path segment
 separates them. The rows state the printed number (``section_label``). A row is
-an ancestor of another when both come from the same source document and the
-number of the lower one is the number of the upper one plus one or more printed
-steps (".3", "(iii)"), and their paths say the same. A number with a colon or a
-hyphen (340:50-5-7.1) is the number of a section of a code: a step added to it
-names an inserted section, not a part, so it has no ancestor here. An ancestor
-that prints the text of a row below it is not given. An ancestor can print a
-list of its own: "(1) ...; (2) ..." in 004.07(D), whose rows below are (i) and
-(ii). That list is its own text when its markers have another style (digits,
-capitals, small letters) than the steps to the rows below. With the same style
-an item can be a row that the corpus does not hold, and the text is not given.
+an ancestor of another when both come from the same source document, the number
+of the lower one is the number of the upper one plus one or more printed steps
+(".3", "(iii)"), and the path of the lower one continues the path of the upper
+one after a dot. A number with a colon or a hyphen (340:50-5-7.1) is the number
+of a section of a code: a step added to it names an inserted section, not a
+part, so it has no ancestor here.
+
+An ancestor can print a list of its own: "(1) ...; (2) ..." in 004.07(D), whose
+rows below are (i) and (ii). That list is given. The text is not given when it
+can hold a paragraph that has no row: it prints the ancestor's number with one
+more step where a sentence or a line opens ("9034. 1 Evidence" in 9034), or a
+marker in parentheses in the style (digits, capitals, small letters) of the
+steps to the rows below. It is not given either when it prints the text of a
+row below it.
 
 **The other blocks of a manual page.** A manual page is stored as one row per
 heading (``<page>/block-N``). One block often limits the whole page ("for
@@ -113,10 +117,12 @@ _MARKER = re.compile(
     rf"[\[“\"\s]*(?:\((?P<a>{_TOKEN})\)|(?P<b>{_TOKEN})(?:\.(?=\s|$)|\)))"
 )
 _INLINE_MARKER = re.compile(rf"\({_TOKEN}\)")
+# Markers that stand apart from a word: "(1)(i)", not "member(s)" or "273.2(d)".
+_DETACHED_MARKERS = re.compile(rf"(?<![0-9A-Za-z)])\({_TOKEN}\)(?:\s*\({_TOKEN}\))*")
 # The printed number of a paragraph in a flat list: "3.606.1", "006.02(G)(iii)".
 _NUMBER_STEP = r"(?:\.[0-9]+|\([0-9A-Za-z]+\))"
 _NUMBER = re.compile(rf"[0-9]+{_NUMBER_STEP}*")
-_NUMBER_STEP_PATTERN = re.compile(_NUMBER_STEP)
+_NUMBER_STEP_PATTERN = re.compile(r"\.[0-9]+|\(([0-9A-Za-z]+)\)")
 _NUMBER_STEPS = re.compile(rf"{_NUMBER_STEP}+")
 # A marker inside a line opens an item when the sentence or item before it is
 # closed. After an abbreviation ("under par. (a)") or a numbered part ("under
@@ -414,38 +420,44 @@ def _rows_below_by_number(
     return [lower for lower in rows.values() if _contains_by_number(row, lower)]
 
 
-def _marker_style(marker: str) -> str:
-    token = re.sub(r"[\W_]", "", marker)
-    if token[:1].isdigit():
+def _marker_style(token: str) -> str:
+    if token[0].isdigit():
         return "digits"
     return "capitals" if token.isupper() else "small letters"
 
 
-def _item_styles(piece: str) -> set[str]:
-    """The styles of the markers that open a line or an item of ``piece``."""
+def _can_print_a_row_below(
+    piece: str, row: ActiveCorpusBodyRow, below: Sequence[ActiveCorpusBodyRow]
+) -> bool:
+    """``piece`` can hold a numbered paragraph that has no row of its own.
 
-    markers = [
+    Such a paragraph prints its full number ("9034. 1 Evidence", "006.02(G)(i)")
+    where a sentence or a line opens, or its last step ("(i)") anywhere.
+    """
+
+    number = _printed_number(row)
+    full = r"\s*".join(re.escape(character) for character in number)
+    if re.search(
+        rf"(?:\A|\n|[.;:!?—–][\"”’')\]]*)\s*{full}\s*(?:\.\s*[0-9]|\(\s*[0-9A-Za-z])",
+        piece,
+    ):
+        return True
+    steps = [
+        _NUMBER_STEP_PATTERN.match(_printed_number(lower), len(number))
+        for lower in below
+    ]
+    styles = {_marker_style(step.group(1)) for step in steps if step and step.group(1)}
+    printed = [
+        token
+        for run in _DETACHED_MARKERS.finditer(piece)
+        for token in re.findall(r"[0-9A-Za-z]+", run.group(0))
+    ]
+    printed += [
         found.group("a") or found.group("b")
         for at in _LINE_START.finditer(piece)
         if (found := _MARKER.match(piece, at.end()))
     ]
-    markers += [
-        item.group(0).rpartition("(")[2] for item in _INLINE_ITEM.finditer(piece)
-    ]
-    return {_marker_style(marker) for marker in markers}
-
-
-def _step_styles(
-    row: ActiveCorpusBodyRow, lower_rows: Sequence[ActiveCorpusBodyRow]
-) -> set[str]:
-    """The styles of the first printed step from ``row`` to each row below it."""
-
-    start = len(_printed_number(row))
-    return {
-        _marker_style(step.group(0))
-        for lower in lower_rows
-        if (step := _NUMBER_STEP_PATTERN.match(_printed_number(lower), start))
-    }
+    return any(_marker_style(token) in styles for token in printed)
 
 
 def _child_extent(
@@ -708,8 +720,10 @@ def _own_text(
             continue
         if span.reason:
             reasons.append(span.reason)
-        elif _opens_paragraph(piece) and (
-            children or _item_styles(piece) & _step_styles(row, below)
+        elif (
+            _opens_paragraph(piece)
+            if children
+            else _can_print_a_row_below(piece, row, below)
         ):
             reasons.append(MARKER_WITHOUT_ROW)
         else:

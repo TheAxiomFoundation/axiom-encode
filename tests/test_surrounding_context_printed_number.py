@@ -194,9 +194,16 @@ def test_the_own_list_of_an_ancestor_is_given(tmp_path):
         "It continues when: (i) The household asks; and (iii) The period runs.",
         "It continues when:\n(i) The household asks.",
         "The notice states: (1) The action; (2) One of these: (a) A cut.",
+        "It continues when (i) the household asks and (iv) the period runs",
+        "It continues: (1)(i) The household asks.",
+        "It continues when\ni. The household asks",
+        # The paragraph prints its full number.
+        "Benefits continue. 006.02(G)(1) FIRST. The household asks.",
+        "Benefits continue\n006.02 (G) (1) FIRST. The household asks.",
+        "006.02(G)(1) FIRST. The household asks.",
     ],
 )
-def test_a_list_in_the_style_of_the_rows_below_is_not_given(tmp_path, text):
+def test_text_that_can_hold_a_paragraph_without_a_row_is_not_given(tmp_path, text):
     context = _context(tmp_path, _rows(parent=text))
 
     assert _given(context) == [f"{CHAPTER}/006", f"{CHAPTER}/006.02"]
@@ -219,6 +226,48 @@ def test_a_list_beside_path_children_is_not_given(tmp_path):
     context = _context(tmp_path, [*rows, _row(f"{PARENT}/x", None, "An item.")])
     assert [(item.citation_path, item.reason) for item in context.unproven] == [
         (PARENT, sc.MARKER_WITHOUT_ROW)
+    ]
+
+
+def test_a_row_that_prints_an_unsplit_paragraph_with_a_dot_is_not_given(tmp_path):
+    """Delaware 9034: the row holds 9034.1, and only 9034.2 has a row."""
+
+    paths, rows = _pair("title-16/9000", "9034", "9034.2", segments=("9034", "9034.2"))
+    rows[0]["body"] = "9034. 1 Documentary Evidence Use documentary evidence."
+    context = _context(tmp_path, rows, paths[1])
+    assert context.ancestors == ()
+    assert [item.reason for item in context.unproven] == [sc.MARKER_WITHOUT_ROW]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # Rows below print their full number, so a bare "1." is an own list.
+        "A household is entitled when: 1. It has no income. 2. It has no cash.",
+        "Benefits stop, except as DSSM 9034.3 or 9034.4 states.",
+        "Each member(s) counts under 7 CFR 273.2(d).",
+    ],
+)
+def test_an_own_list_or_a_reference_above_a_dot_row_is_given(tmp_path, text):
+    paths, rows = _pair("title-16/9000", "9034", "9034.2", segments=("9034", "9034.2"))
+    rows[0]["body"] = text
+    context = _context(tmp_path, rows, paths[1])
+    assert context.ancestors[0].pieces == (text,)
+
+
+def test_a_word_ending_or_a_citation_is_no_marker(tmp_path):
+    text = "Each member(s) counts under 7 CFR 273.2(d) and (1) is an own item."
+    context = _context(tmp_path, _rows(parent=text))
+    assert context.ancestors[-1].pieces == (text,)
+
+
+def test_a_unit_without_a_row_gets_no_ancestor_by_number(tmp_path):
+    """Nothing states the printed number of the unit."""
+
+    context = _context(tmp_path, _rows(), f"{PARENT}.iv")
+    assert context.ancestors == ()
+    assert [(item.citation_path, item.reason) for item in context.unproven] == [
+        (CHAPTER, sc.UNIT_HAS_NO_ROW)
     ]
 
 
