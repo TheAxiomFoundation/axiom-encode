@@ -12801,6 +12801,11 @@ def _without_notes(text: str) -> str:
         )
         if history or compare:
             stop = _HISTORY_STOP.search(line) if history else None
+            while stop:
+                following = _HISTORY_NOTE.match(line[stop.end() :].lstrip())
+                if not following or _HISTORY_STOP.search(following[0]):
+                    break
+                stop = _HISTORY_STOP.search(line, stop.end())
             end = stop.end() if stop else len(line)
             line = re.sub(r"[^\r\n]", " ", line[:end]) + line[end:]
             history = history and stop is None

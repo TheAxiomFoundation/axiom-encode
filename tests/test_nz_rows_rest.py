@@ -121,6 +121,17 @@ def test_stop_inside_note(abbr):
     assert missing(body, "Pay.") == []
 
 
+def test_two_history_notes_on_one_line():
+    body = (
+        "1\nPay.\n2\n[Repealed]\nSection 8(2): amended, on Monday, by the Kites Act. "
+        "Section 8(2): repealed, on Tuesday, by the Wind Act."
+    )
+    assert missing(body, "Pay.") == []
+    assert missing(body + " A pilot must pay.", "Pay.") == ["2"]
+    between = body.replace("Act. Section", "Act. A pilot must pay. Section")
+    assert missing(between, "Pay.") == ["2"]
+
+
 def test_unfinished_history_stops_at_label():
     body = "1\nPay.\nSection 8(1): amended, on Monday, by\n2\n[Repealed]"
     assert missing(body, "Pay.") == []
