@@ -54565,6 +54565,8 @@ def _imported_condition_note(
         versions = rule.get("versions")
         for version in versions if isinstance(versions, list) else ():
             text = str(version.get("formula")) if isinstance(version, dict) else ""
+            if _rulespec_formula_tokens(text) is None:
+                continue
             # Tokens tell a variable from quoted text and from a called name.
             read |= _formula_exception_selector_names(
                 _mask_formula_comments(text), condition_names=_formula_read_names

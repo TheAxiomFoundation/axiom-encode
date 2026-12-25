@@ -260,7 +260,7 @@ def test_an_import_read_only_inside_arithmetic_is_left_out():
 
 
 def test_a_formula_that_cannot_be_read_names_nothing():
-    rule = _rule('if filing_status == "single": 1 else: "married')
+    rule = _rule('match code % "single":\n  1 => 0\n  2 => 1')
     imports = [f"{PROVIDER}#single"]
     assert sc._imported_condition_note({"rule": rule}, imports, set()) == ""
 
