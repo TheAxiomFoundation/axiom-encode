@@ -607,9 +607,14 @@ versions), in this order (`start_basis`):
   does not count); only the capture
   fields in
   `MECHANICAL_DATE_FIELDS`, a value that is exactly the ISO `source_as_of`,
-  on a US Code row the top-level `created_date`, a capture note and the row's
-  own section number are exempt), and the `expression_date` equals
+  on a US Code row the top-level `created_date`, the day the page was last saved
+  (`sitemap_lastmod`), a capture note and the row's own section number are exempt), and the `expression_date` equals
   `source_as_of`.
+
+`sitemap_lastmod`, a top-level key, is the day on which the publisher last saved
+the page, from the site's sitemap. It is exempt where the date is `source_as_of` or earlier
+and the row has no `archive_timestamp`. A later date bars. So does every copy from a web
+archive: the page can have been saved again after the copy was made, on the same day too.
 
 A capture note is a top-level `discovered_via` or `access_note` string: how the
 corpus found or fetched the document. An ISO date directly after a lead that the
