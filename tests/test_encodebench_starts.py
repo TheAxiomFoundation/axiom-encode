@@ -446,6 +446,7 @@ def _validator_refuses(written, unit, documents) -> set[str]:
     pipeline = object.__new__(vp.ValidatorPipeline)
     pipeline.local_corpus_release = release
     pipeline.repair_predecessor_rulespec = None
+    pipeline.replaced_module = None
     pipeline.source_metadata = json.loads(
         (_workspace(module) / "source-metadata.json").read_text()
     )

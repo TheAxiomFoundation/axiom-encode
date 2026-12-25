@@ -384,7 +384,7 @@ from .harness.source_completeness import (
     recognize_source_structure,
     split_imprecise_deferral_branches,
 )
-from .harness.start_date_evidence import version_bound
+from .harness.start_date_evidence import ReplacedModule, version_bound
 from .harness.validator_pipeline import (
     _SNAP_UTILITY_ALLOWANCE_SETTING_TARGETS,
     _US_TAX_JOINT_ONLY_ANY_OTHER_CASE_TEXT_PATTERN,
@@ -13775,6 +13775,7 @@ def _cmd_promote_reviewed_replacement(args) -> None:
         )
 
         _recover_apply_transaction(repo_path)
+        replaced_module = _replaced_module_for_starts(primary, old[primary])
         with _authoritative_rulespec_dependency_scope(dependency_roots):
             with _isolated_apply_manifest_signer(preflight=True) as signing_broker:
                 local_corpus_release = load_rulespec_local_corpus_release(
@@ -13795,6 +13796,7 @@ def _cmd_promote_reviewed_replacement(args) -> None:
                         axiom_compose_path=axiom_compose_path,
                         dependency_roots=dependency_roots,
                         replacement_baseline_root=base_tree / jurisdiction,
+                        replaced_module=replaced_module,
                     )
                 )
                 # The generalist review in replacement mode, made locally and
@@ -13842,6 +13844,7 @@ def _cmd_promote_reviewed_replacement(args) -> None:
                     normalized_source=normalized_source,
                     source_attestation=source_attestation,
                     local_corpus_release=local_corpus_release,
+                    replaced_module=replaced_module,
                 )
                 validated_policy = validation_execution.get("policy_pre_apply")
                 validated_waiver_set_sha256 = (
@@ -14142,6 +14145,18 @@ def _cmd_promote_reviewed_replacement(args) -> None:
     print(f"promoted reviewed replacement {layouts[0]}")
 
 
+def _replaced_module_for_starts(primary: Path, raw: bytes) -> ReplacedModule | None:
+    """The replaced module, for a start that a replacement carries.
+
+    ``None`` while the start-basis writer is off: the signed manifest cannot
+    then label the start, and without the label no start is carried.
+    """
+
+    if not _start_basis_manifest.writer_enabled():
+        return None
+    return ReplacedModule(path=primary.as_posix(), content=raw.decode("utf-8"))
+
+
 def _add_promotion_start_basis(
     payload: dict[str, object],
     *,
@@ -14150,11 +14165,14 @@ def _add_promotion_start_basis(
     normalized_source: str,
     source_attestation: Mapping[str, object],
     local_corpus_release: LocalCorpusRelease,
+    replaced_module: ReplacedModule | None = None,
 ) -> None:
     """Add the code-computed ``start_basis`` while its writer is on (#2212).
 
     Off (the default) the payload is unchanged. On, a start without a basis
-    stops the promotion before any signature (``ValueError``).
+    stops the promotion before any signature (``ValueError``). A reviewed
+    replacement gives the ``replaced_module``; each start that it carries is
+    a line of the run log.
     """
 
     if not _start_basis_manifest.writer_enabled():
@@ -14174,9 +14192,17 @@ def _add_promotion_start_basis(
         source_attestation=source_attestation,
         local_corpus_release=local_corpus_release,
         amendment_context=amendment_context,
+        replaced_module=replaced_module,
     )
     if entries is not None:
         payload[_start_basis_manifest.FIELD] = entries
+        if replaced_module is not None:
+            for line in _start_basis_manifest.carried_start_lines(
+                entries,
+                rulespec_content=rulespec_bytes.decode("utf-8"),
+                replaced_content=replaced_module.content,
+            ):
+                print(line, file=sys.stderr)
 
 
 def _validate_reviewed_candidate_unit(
@@ -14193,6 +14219,7 @@ def _validate_reviewed_candidate_unit(
     dependency_roots,
     isolate_from: Sequence[Path] = (),
     replacement_baseline_root: Path | None = None,
+    replaced_module: ReplacedModule | None = None,
 ) -> tuple[dict, dict, str]:
     """Rerun complete-source validation of one reviewed unit's exact bytes.
 
@@ -14313,6 +14340,8 @@ def _validate_reviewed_candidate_unit(
                     _REVIEWED_REPLACEMENT_BASELINE_ATTR,
                     Path(replacement_baseline_root),
                 )
+            if replaced_module is not None:
+                setattr(result, _REPLACED_MODULE_ATTR, replaced_module)
             if hidden:
                 setattr(
                     result,
@@ -37760,13 +37789,17 @@ def _applied_manifest_exact_schema_issues(
         # The code-computed start basis (#2212): the same contract plus the
         # one optional field. The reader admits it; the writer is off.
         variants = tuple(fields | {_start_basis_manifest.FIELD} for fields in variants)
+        replacement = False
+        if _replacement_receipt.enabled():
+            replacement = _replacement_receipt.BINDING_FIELD in payload
         issues.extend(
             ValidationIssue(
                 f"{manifest_label} {problem}",
                 check=_start_basis_manifest.CHECK_START_BASIS_SHAPE,
             )
             for problem in _start_basis_manifest.shape_problems(
-                payload[_start_basis_manifest.FIELD]
+                payload[_start_basis_manifest.FIELD],
+                replacement=replacement,
             )
         )
     admitted_fields = frozenset().union(*variants)
@@ -44679,6 +44712,9 @@ _REVIEWED_CANDIDATE_PROMOTION_ATTR = "_axiom_reviewed_candidate_promotion"
 # tree (old bytes), not with the candidate checkout, which already holds the
 # new bytes and would tolerate every regression it causes.
 _REVIEWED_REPLACEMENT_BASELINE_ATTR = "_axiom_reviewed_replacement_baseline_root"
+# The module that a reviewed replacement replaces (`ReplacedModule`): the start
+# check may carry its start when the source states no date.
+_REPLACED_MODULE_ATTR = "_axiom_replaced_module"
 
 
 def _reviewed_replacement_baseline_root(
@@ -75076,6 +75112,7 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
                 if repair_predecessor_rulespec is not None
                 else {}
             ),
+            replaced_module=vars(result).get(_REPLACED_MODULE_ATTR),
             existing_target_oracle_contract=existing_target_oracle_contract,
             capture_companion_actuals_for=(
                 overlay_target if capture_companion_actuals else None

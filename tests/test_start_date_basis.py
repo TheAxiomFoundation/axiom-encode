@@ -9,8 +9,10 @@ from __future__ import annotations
 
 import copy
 import dataclasses
+import json
 import re
 from datetime import date
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -750,6 +752,13 @@ def test_the_reader_ties_the_kind_to_the_basis():
         for kind in ("effective", "version", "snapshot", "unclear", None, ["version"]):
             problems = sbm.shape_problems([dict(GOOD_ENTRY, basis=basis, kind=kind)])
             assert (problems == []) is (kind in sde.START_KINDS_OF_BASIS[basis])
+    # A carried start has no stated date, so nothing shows its kind.
+    carried = dict(GOOD_ENTRY, basis="carried", effective_from="2025-07-01")
+    for kind in ("effective", "version", "snapshot", "unclear"):
+        entry = [dict(carried, kind=kind)]
+        admitted = sbm.shape_problems(entry, replacement=True) == []
+        assert admitted is (kind == "unclear")
+        assert sbm.shape_problems(entry)
     # The date of a version is never read as a stated effective date.
     assert "effective" not in sde.START_KINDS_OF_BASIS["revision"]
 
@@ -2154,7 +2163,15 @@ def test_manifest_shape_admits_each_start_field(field):
 # --------------------------------------------------------------------------
 
 
-def _write(monkeypatch, release, attestation, citation, payload_module, source):
+def _write(
+    monkeypatch,
+    release,
+    attestation,
+    citation,
+    payload_module,
+    source,
+    replaced_module=None,
+):
     from axiom_encode import cli
 
     monkeypatch.setattr(sbm, "START_BASIS_WRITER_ENABLED", True)
@@ -2166,6 +2183,7 @@ def _write(monkeypatch, release, attestation, citation, payload_module, source):
         normalized_source=source,
         source_attestation=attestation,
         local_corpus_release=release,
+        replaced_module=replaced_module,
     )
     return payload
 
@@ -2239,7 +2257,8 @@ def test_verifier_admits_the_signed_output_of_the_writer(
 # --------------------------------------------------------------------------
 # Repair and replacement lanes (owner decision 2026-12-21): a reviewed repair
 # carries a start byte-equal to its signed predecessor's start of the same
-# rule and version; a reviewed replacement is a new encode and stays strict.
+# rule and version; a reviewed replacement is a new encode (its one exception,
+# the carried start of the replaced module, has its own section below).
 # --------------------------------------------------------------------------
 
 # The shape of 7 CFR 273.7 on main: two starts the unit's evidence does not
@@ -2440,10 +2459,10 @@ def test_a_rule_that_moves_carries_nothing():
     ]
 
 
-def test_a_reviewed_replacement_carries_no_exemption():
-    # A reviewed replacement is a new encode: the validator gets no
-    # predecessor, so a start carried over from the replaced module is
-    # refused like any other.
+def test_a_validator_without_a_replaced_module_carries_nothing():
+    # The validator gets no repair predecessor and no replaced module unless
+    # its caller gives one: a start of an older module is then refused like
+    # any other.
     from pathlib import Path
 
     from axiom_encode.harness import validator_pipeline as vp
@@ -2493,8 +2512,8 @@ def test_the_replacement_lane_validates_with_no_repair_predecessor(
     tmp_path, monkeypatch
 ):
     # The reviewed-candidate validation of both promotion lanes (new module and
-    # replacement) passes no predecessor: a start carried over from the
-    # replaced module meets the full start rule, and is refused above.
+    # replacement) passes no repair predecessor. The replaced module travels
+    # on the result, and only when the caller gives it.
     from pathlib import Path
     from types import SimpleNamespace
 
@@ -2508,7 +2527,7 @@ def test_the_replacement_lane_validates_with_no_repair_predecessor(
     seen = []
 
     def validate(result, **kwargs):
-        seen.append(kwargs)
+        seen.append((kwargs, vars(result).get(cli._REPLACED_MODULE_ATTR)))
         return False, ["fixture stop"], {}
 
     monkeypatch.setattr(
@@ -2522,7 +2541,12 @@ def test_the_replacement_lane_validates_with_no_repair_predecessor(
         ),
     )
     monkeypatch.setattr(cli, "_run_generated_encoding_overlay_validation", validate)
-    for baseline in (None, tmp_path / "base"):
+    replaced = sde.ReplacedModule(relative.as_posix(), PREDECESSOR)
+    for baseline, given in (
+        (None, None),
+        (tmp_path / "base", None),
+        (tmp_path / "base", replaced),
+    ):
         with pytest.raises(RuntimeError, match="fixture stop"):
             cli._validate_reviewed_candidate_unit(
                 repo_path=tmp_path,
@@ -2535,13 +2559,460 @@ def test_the_replacement_lane_validates_with_no_repair_predecessor(
                 axiom_compose_path=None,
                 dependency_roots=(),
                 replacement_baseline_root=baseline,
+                replaced_module=given,
             )
-    assert len(seen) == 2
-    assert all("repair_predecessor_rulespec" not in kwargs for kwargs in seen)
+    assert [module for _kwargs, module in seen] == [None, None, replaced]
+    assert all("repair_predecessor_rulespec" not in kwargs for kwargs, _ in seen)
     assert _repair_issues(PREDECESSOR, None) == [
         (WITHOUT, "2025-07-04"),
         (WITHOUT, "2025-10-01"),
     ]
+
+
+# --------------------------------------------------------------------------
+# A reviewed replacement carries the replaced module's start when the source
+# states no date (owner decision 2026-12-24). The signed manifest labels it.
+# --------------------------------------------------------------------------
+
+REPLACED_PATH = "us/regulations/7-cfr/273/7.yaml"
+
+
+def _replacement_issues(
+    candidate: str, replaced=PREDECESSOR, *, path=REPLACED_PATH, source=SILENT, **fields
+):
+    fields = {"unit_citation_paths": (REGULATION_UNIT,), **fields}
+    ev = evidence(
+        replaced_module=(
+            None if replaced is None else sde.ReplacedModule(path, replaced)
+        ),
+        **fields,
+    )
+    return date_silent_start_issues(
+        yaml.safe_load(candidate),
+        source,
+        corpus_citation_path=REGULATION_UNIT,
+        evidence=ev,
+        raw_content=candidate,
+    )
+
+
+def _refused(issues) -> list[str]:
+    assert all(issue.check == WITHOUT for issue in issues)
+    return sorted(issue.found for issue in issues)
+
+
+BOTH = ["2025-07-04", "2025-10-01"]
+
+
+def test_a_replacement_carries_the_start_of_the_same_rule():
+    assert _refused(_replacement_issues(PREDECESSOR, None)) == BOTH
+    assert _replacement_issues(PREDECESSOR) == []
+    # New formulas and a new order of the rules change no start.
+    encoded = "format: rulespec/v1\nrules:\n" + _EXEMPTION_RULE + _WORK_RULE
+    encoded = encoded.replace("formula: exempt", "formula: is_exempt")
+    assert _replacement_issues(encoded) == []
+
+
+def test_the_carried_basis_is_named_only_where_the_source_gives_none():
+    text = PREDECESSOR + _EXEMPTION_RULE.replace(
+        "exemption_applies", "new_rule"
+    ).replace("2025-10-01", FLOOR.isoformat())
+    records = module_start_bases(
+        yaml.safe_load(text),
+        SILENT,
+        evidence=evidence(
+            replaced_module=sde.ReplacedModule(REPLACED_PATH, PREDECESSOR),
+            unit_citation_paths=(REGULATION_UNIT,),
+        ),
+        raw_content=text,
+    )
+    assert [(r.effective_from, r.basis) for r in records] == [
+        ("2025-07-04", "carried"),
+        ("2025-10-01", "carried"),
+        ("2025-10-01", "carried"),
+        (FLOOR.isoformat(), "snapshot"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("candidate", "refused"),
+    [
+        # Another rule name.
+        (PREDECESSOR.replace("exemption_applies", "exemption_holds"), ["2025-10-01"]),
+        # The date moved by one day: the other version of the rule is refused
+        # too, because the old start is gone.
+        (
+            PREDECESSOR.replace("from: 2025-07-04", "from: 2025-07-05"),
+            ["2025-07-05", "2025-10-01"],
+        ),
+        # The start of one rule on another rule.
+        (
+            PREDECESSOR.replace(
+                "from: 2025-10-01\n        formula: exempt",
+                "from: 2025-07-04\n        formula: exempt",
+            ),
+            ["2025-07-04"],
+        ),
+        # Two rules with one name: the name does not name one rule.
+        (PREDECESSOR + _EXEMPTION_RULE, BOTH),
+    ],
+)
+def test_a_replacement_carries_no_other_start(candidate, refused):
+    assert candidate != PREDECESSOR
+    assert _refused(_replacement_issues(candidate)) == refused
+
+
+_FIRST_VERSION = """      - effective_from: 2025-07-04
+        formula: is_able_bodied
+"""
+_SECOND_VERSION = """      - effective_from: 2025-10-01
+        formula: is_able_bodied and not exempt
+"""
+
+
+def test_a_dropped_version_bars_the_carry_of_the_others():
+    """One version from the first start would give today's content to the period
+    of the old first version."""
+    assert _FIRST_VERSION + _SECOND_VERSION in PREDECESSOR
+    one = PREDECESSOR.replace(_FIRST_VERSION, "").replace("2025-10-01", "2025-07-04", 1)
+    assert "2025-07-04" in _refused(_replacement_issues(one))
+    # A new version after the old ones drops nothing.
+    added = PREDECESSOR.replace(
+        _SECOND_VERSION,
+        _SECOND_VERSION
+        + f"      - effective_from: {FLOOR.isoformat()}\n        formula: exempt\n",
+    )
+    assert _replacement_issues(added) == []
+
+
+def test_the_refusal_names_the_dropped_start():
+    refusal = sde.replacement_carry_refusal(
+        evidence(
+            replaced_module=sde.ReplacedModule(REPLACED_PATH, PREDECESSOR),
+            unit_citation_paths=(REGULATION_UNIT,),
+        ),
+        source_text=SILENT,
+        raw_content=PREDECESSOR.replace(_SECOND_VERSION, ""),
+        rule_name="work_requirement_applies",
+        field="versions[0].effective_from",
+        start=date(2025, 7, 4),
+    )
+    assert "another start of `work_requirement_applies` (`2025-10-01`)" in str(refusal)
+
+
+def _with_end(text, line):
+    return text.replace("from: 2025-07-04\n", f"from: 2025-07-04\n        {line}\n", 1)
+
+
+@pytest.mark.parametrize("key", ["effective_to", "to"])
+def test_a_dropped_or_moved_end_bars_the_carry(key):
+    """Without the old end, today's content covers a time after the rule ended."""
+    old = _with_end(PREDECESSOR, f"{key}: 2025-08-31")
+    both = ["2025-07-04", "2025-10-01"]
+    assert _refused(_replacement_issues(PREDECESSOR, old)) == both
+    for line in ("effective_to: 2025-09-30", "effective_to: 2025-08-01"):
+        assert _refused(_replacement_issues(_with_end(PREDECESSOR, line), old)) == both
+    # The same end carries, in either spelling.
+    for line in ("effective_to: 2025-08-31", "to: '2025-08-31'"):
+        assert _replacement_issues(_with_end(PREDECESSOR, line), old) == []
+    # A new end is refused as well: when the later version ends, the open earlier
+    # one applies again.
+    assert _refused(_replacement_issues(old, PREDECESSOR)) == both
+    ended = PREDECESSOR.replace(
+        _SECOND_VERSION, _SECOND_VERSION + "        effective_to: 2025-10-01\n"
+    )
+    assert _refused(_replacement_issues(ended, PREDECESSOR)) == both
+
+
+@pytest.mark.parametrize(
+    "end",
+    [
+        "effective_to: 2025-08-31\n        to: 2025-08-31",
+        "effective_to: August 2025",
+    ],
+)
+def test_an_end_that_is_no_date_bars_the_carry(end):
+    """Two unreadable ends can have the same text and mean different days."""
+    module = _with_end(PREDECESSOR, end)
+    issues = _replacement_issues(module, module)
+    assert _refused(issues) == ["2025-07-04", "2025-10-01"]
+    assert "whose end is no readable date" in str(issues)
+
+
+@pytest.mark.parametrize(
+    "start",
+    [
+        "effective_from: April 2015",
+        "effective_from: 2015-04-01\n        from: 2015-04-01",
+    ],
+)
+def test_an_old_start_that_is_no_date_bars_the_carry_of_the_others(start):
+    old = PREDECESSOR.replace("effective_from: 2025-07-04", start, 1)
+    assert old != PREDECESSOR
+    assert "2025-10-01" in _refused(_replacement_issues(PREDECESSOR, old))
+
+
+def test_a_replaced_module_with_a_repeated_name_carries_nothing():
+    assert (
+        _refused(_replacement_issues(PREDECESSOR, PREDECESSOR + _EXEMPTION_RULE))
+        == BOTH
+    )
+
+
+def test_a_rule_without_a_name_carries_nothing():
+    unnamed = PREDECESSOR + _UNNAMED_RULE
+    start = yaml.safe_load(unnamed)["rules"][2]["versions"][0]["effective_from"]
+    assert str(start) in _refused(_replacement_issues(unnamed, unnamed))
+    # An old rule that is named like the index label is not that rule.
+    named = PREDECESSOR + _EXEMPTION_RULE.replace(
+        "name: exemption_applies", 'name: "rules[2]"'
+    )
+    assert _refused(_replacement_issues(unnamed, named))
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"source": "The allowance applies from October 1, 2024."},
+        {"publisher_heading": "Effective October 1, 2024"},
+        {"stated_metadata": metadata_start_dates({"effective_date": "2024-10-01"})},
+        # Metadata that nobody read counts as metadata that states a date.
+        {"stated_metadata": None},
+        {"amendment_context": True},
+    ],
+)
+def test_a_source_that_states_a_date_bars_the_carried_start(fields):
+    fields = {"source": SILENT, **fields}
+    source = fields.pop("source")
+    refusal = sde.replacement_carry_refusal(
+        evidence(
+            replaced_module=sde.ReplacedModule(REPLACED_PATH, PREDECESSOR),
+            unit_citation_paths=(REGULATION_UNIT,),
+            **fields,
+        ),
+        source_text=source,
+        raw_content=PREDECESSOR,
+        rule_name="exemption_applies",
+        field="versions[0].effective_from",
+        start=date(2025, 10, 1),
+    )
+    assert "not silent on dates" in str(refusal)
+
+
+def test_a_dated_proof_text_bars_the_carried_start():
+    arguments = {
+        "source_text": SILENT,
+        "raw_content": PREDECESSOR,
+        "rule_name": "exemption_applies",
+        "field": "versions[0].effective_from",
+        "start": date(2025, 10, 1),
+    }
+    ev = evidence(
+        replaced_module=sde.ReplacedModule(REPLACED_PATH, PREDECESSOR),
+        unit_citation_paths=(REGULATION_UNIT,),
+    )
+    assert sde.replacement_carry_refusal(ev, **arguments) is None
+    payload = yaml.safe_load(PREDECESSOR)
+    [rule] = [r for r in payload["rules"] if r["name"] == "exemption_applies"]
+    rule["proof"] = {
+        "atoms": [
+            {
+                "kind": "effective_period",
+                "source": {"excerpt": "effective October 1, 2024"},
+            }
+        ]
+    }
+    arguments["raw_content"] = yaml.safe_dump(payload)
+    assert "proof text prints a date" in str(
+        sde.replacement_carry_refusal(ev, **arguments)
+    )
+
+
+def test_the_carry_needs_a_replaced_module_and_the_start_in_the_new_one():
+    def refusal(raw_content, replaced):
+        return sde.replacement_carry_refusal(
+            evidence(replaced_module=replaced, unit_citation_paths=(REGULATION_UNIT,)),
+            source_text=SILENT,
+            raw_content=raw_content,
+            rule_name="exemption_applies",
+            field="versions[0].effective_from",
+            start=date(2025, 10, 1),
+        )
+
+    replaced = sde.ReplacedModule(REPLACED_PATH, PREDECESSOR)
+    assert refusal(PREDECESSOR, replaced) is None
+    assert "no replaced module" in refusal(PREDECESSOR, None)
+    moved = PREDECESSOR.replace("2025-10-01", "2025-10-02")
+    assert "does not write this start" in refusal(moved, replaced)
+
+
+def test_the_scaffold_is_never_carried():
+    scaffold = PREDECESSOR.replace("2025-07-04", "'0001-01-01'")
+    issues = _replacement_issues(scaffold, scaffold)
+    assert _refused(issues) == ["0001-01-01"]
+    assert "scaffold is no date" in str(issues[0])
+
+
+def test_a_known_doubtful_start_is_never_carried():
+    # 42 USC 1397ff(e) landed with 2024-01-01, which nothing supports.
+    listed = "us/statutes/42/1397ff/e.yaml"
+    assert listed in sde.doubtful_start_modules()
+    assert REPLACED_PATH not in sde.doubtful_start_modules()
+    issues = _replacement_issues(PREDECESSOR, path=listed)
+    assert _refused(issues) == BOTH
+    assert all("list of doubtful starts" in str(issue) for issue in issues)
+
+
+def test_the_list_of_doubtful_starts_is_sound():
+    payload = json.loads(
+        (Path(sde.__file__).parents[1] / "data" / "doubtful_starts.json").read_text()
+    )
+    assert set(payload) == {"schema", "modules"}
+    assert list(payload["modules"]) == sorted(payload["modules"])
+    for path, starts in payload["modules"].items():
+        assert re.fullmatch(r"us(-[a-z]{2})?/[a-z0-9/._-]+\.yaml", path)
+        assert starts and all(date.fromisoformat(item) for item in starts)
+
+
+def test_an_unreadable_list_of_doubtful_starts_raises(monkeypatch):
+    sde.doubtful_start_modules.cache_clear()
+    monkeypatch.setattr(sde.json, "loads", lambda _text: {"schema": "other"})
+    try:
+        with pytest.raises(ValueError, match="doubtful starts"):
+            sde.doubtful_start_modules()
+    finally:
+        sde.doubtful_start_modules.cache_clear()
+
+
+def test_the_pipeline_takes_a_replaced_module_or_a_repair_predecessor():
+    from axiom_encode.harness import validator_pipeline as vp
+
+    def pipeline(**kwargs):
+        return vp.ValidatorPipeline(
+            Path("rulespec-us/us"),
+            Path("unused"),
+            enable_oracles=False,
+            local_corpus_release=None,
+            source_metadata={"source_attestation": {}},
+            **kwargs,
+        )
+
+    replaced = sde.ReplacedModule(REPLACED_PATH, PREDECESSOR)
+    given = pipeline(replaced_module=replaced)
+    assert (
+        given._complete_source_start_date_evidence(REGULATION_UNIT).replaced_module
+        == replaced
+    )
+    assert (
+        pipeline()._complete_source_start_date_evidence(REGULATION_UNIT).replaced_module
+        is None
+    )
+    with pytest.raises(TypeError):
+        pipeline(replaced_module=PREDECESSOR)
+    with pytest.raises(ValueError):
+        pipeline(replaced_module=replaced, repair_predecessor_rulespec=PREDECESSOR)
+
+
+def test_no_label_no_carried_start(monkeypatch):
+    # While the signed manifest cannot label the start, the replacement lane
+    # gives validation no replaced module.
+    from axiom_encode import cli
+
+    primary, raw = Path(REPLACED_PATH), PREDECESSOR.encode()
+    assert cli._replaced_module_for_starts(primary, raw) is None
+    monkeypatch.setattr(sbm, "START_BASIS_WRITER_ENABLED", True)
+    assert cli._replaced_module_for_starts(primary, raw) == sde.ReplacedModule(
+        REPLACED_PATH, PREDECESSOR
+    )
+
+
+def test_only_a_replacement_manifest_may_name_a_carried_start():
+    entry = dict(GOOD_ENTRY, basis="carried")
+    assert sbm.shape_problems([entry], replacement=True) == []
+    assert sbm.shape_problems([entry])
+    assert sbm.shape_problems([dict(entry, basis="scaffold")], replacement=True)
+    for start in ([], {}, None, 20081001):  # Reported, not raised.
+        malformed = dict(entry, effective_from=start)
+        assert sbm.shape_problems([malformed], replacement=True)
+
+
+@pytest.mark.parametrize("receipt_on", [True, False])
+def test_the_reader_admits_a_carried_start_only_beside_a_receipt(
+    tmp_path, monkeypatch, receipt_on
+):
+    from axiom_encode import cli
+    from axiom_encode import reviewed_replacement_receipt as receipt
+    from tests.test_reviewed_replacement_receipt import Replacement
+
+    monkeypatch.setattr(receipt, "REVIEWED_REPLACEMENT_RECEIPT_ENABLED", True)
+    payload = Replacement(tmp_path, "v1-manual").payload()
+    payload[sbm.FIELD] = [dict(GOOD_ENTRY, basis="carried")]
+    monkeypatch.setattr(receipt, "REVIEWED_REPLACEMENT_RECEIPT_ENABLED", receipt_on)
+
+    def issues():
+        return cli._applied_manifest_exact_schema_issues(payload, manifest_label="m")
+
+    def basis_is_refused():
+        return any("start_basis[0].basis" in str(issue) for issue in issues())
+
+    assert (issues() == []) is receipt_on
+    assert basis_is_refused() is not receipt_on
+    for start in ("0001-01-01", "1974-01-01", "1990-01-01", "2024-01-01"):
+        payload[sbm.FIELD] = [dict(GOOD_ENTRY, basis="carried", effective_from=start)]
+        assert issues()
+        assert any("never `carried`" in str(issue) for issue in issues()) is receipt_on
+        payload[sbm.FIELD] = [dict(GOOD_ENTRY, basis="printed", effective_from=start)]
+        assert not any("start_basis" in str(issue) for issue in issues())
+    payload[sbm.FIELD] = [dict(GOOD_ENTRY, basis="carried")]
+    del payload[receipt.BINDING_FIELD]
+    assert basis_is_refused()
+
+
+def test_the_log_line_reads_a_rule_name_with_outer_spaces():
+    old = PREDECESSOR.replace("name: exemption_applies", 'name: " exemption_applies"')
+    entry = dict(GOOD_ENTRY, basis="carried", rule="exemption_applies")
+    entry["field"] = "versions[0].effective_from"
+    for new, changed in ((PREDECESSOR, False), (old.replace("exempt\n", "x\n"), True)):
+        [line] = sbm.carried_start_lines(
+            [entry], rulespec_content=new, replaced_content=old
+        )
+        assert ("formula of the rule changed" in line) is changed
+
+
+def test_verifier_refuses_a_carried_start_on_a_new_module(signed_promotion):
+    repo, _model, promotion, expected = signed_promotion
+    promotion[sbm.FIELD] = [dict(GOOD_ENTRY, basis="carried")]
+    verified, _root, _digest, issues = _verify(repo, promotion, expected)
+    assert verified is None
+    assert any("start_basis[0].basis" in str(issue) for issue in issues)
+
+
+def test_the_writer_signs_and_logs_a_carried_start(tmp_path, monkeypatch):
+    import io
+
+    release, attestation, body, _ev = _candidate(
+        tmp_path, [_row(REGULATION_UNIT)], REGULATION_UNIT
+    )
+    unit = (release, attestation, REGULATION_UNIT, yaml.safe_load(PREDECESSOR), body)
+    log = io.StringIO()
+    monkeypatch.setattr("sys.stderr", log)
+    entries = _write(
+        monkeypatch, *unit, sde.ReplacedModule(REPLACED_PATH, PREDECESSOR)
+    )[sbm.FIELD]
+    assert [entry["basis"] for entry in entries] == ["carried"] * 3
+    assert log.getvalue().count("carried start: ") == 3
+    assert "formula of the rule changed" not in log.getvalue()
+    # The log names the start whose formula is not the replaced module's.
+    log = io.StringIO()
+    monkeypatch.setattr("sys.stderr", log)
+    old = PREDECESSOR.replace("formula: exempt", "formula: is_exempt")
+    _write(monkeypatch, *unit, sde.ReplacedModule(REPLACED_PATH, old))
+    [changed] = [line for line in log.getvalue().splitlines() if "changed" in line]
+    assert "`exemption_applies` versions[0].effective_from = 2025-10-01" in changed
+    assert sbm.shape_problems(entries, replacement=True) == []
+    # The writer of a new module gets no replaced module.
+    with pytest.raises(ValueError, match="has no start basis"):
+        _write(monkeypatch, *unit)
 
 
 # --------------------------------------------------------------------------

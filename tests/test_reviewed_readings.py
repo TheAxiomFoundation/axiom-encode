@@ -136,6 +136,14 @@ def test_version_after_the_replacement(monkeypatch):
     )
 
 
+def test_an_installed_package_refuses_blank_evidence(monkeypatch):
+    # It holds no review file, so it can only check the name.
+    monkeypatch.setattr(rr, "in_checkout", lambda: False)
+    assert rr.parse(json.dumps(entry(CLASS) | dict(review_evidence="docs/x.md")))
+    with pytest.raises(ValueError):
+        rr.parse(json.dumps(entry(CLASS) | dict(review_evidence=" ")))
+
+
 def test_duplicate():
     with pytest.raises(ValueError):
         rr.parse("\n".join([json.dumps(entry(CLASS))] * 2))

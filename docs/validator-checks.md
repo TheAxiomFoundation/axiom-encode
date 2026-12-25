@@ -751,9 +751,96 @@ YAML. Every changed, added or moved start is a new candidate's start and gets
 the full rule; a repair with no signed predecessor, or one that cannot be
 read, carries nothing, and so does a file (candidate or predecessor) where
 two rules share a label (a repeated name, or a name such as `rules[2]` that
-is also the label of an unnamed rule). A reviewed-replacement promotion is a new encode and
-stays strict: its validation gets no predecessor, so a start carried over
-from the replaced module needs a basis like any other.
+is also the label of an unnamed rule). A reviewed-replacement promotion is a
+new encode: its validation gets no repair predecessor, and every start needs a
+basis.
+
+One start of a replacement may have the basis `carried` (owner decision
+2026-12-24): the start of the replaced module, kept because the source states
+no start (`replacement_carry_refusal`). All of these hold:
+
+- The lane is the reviewed-replacement promotion, and the start has none of
+  the other bases. A new module has no replaced module and carries nothing.
+- Both modules write the date once, for the one rule with the same name, at
+  the same version and the same start key. A changed name, a moved date, a
+  rule without a name and a file with a repeated name carry nothing.
+- The new module writes every start that the replaced module has for this rule,
+  and leaves the end date (`effective_to`) of each version as it is, absent
+  or not: when a later version ends, an open earlier one applies again. A rule with
+  versions from 2008 and 2015 that becomes one version from 2008 would give
+  today's content to the years before 2015. An old start that is no readable
+  date counts too. The cost: a wrong old start or two equal old versions cannot
+  be corrected while the other starts of that rule are carried. The check
+  compares dates, not content: a replacement that writes today's formula at
+  every old start passes, and the reviewer must read each version.
+- The date is a real date, never the `0001-01-01` scaffold.
+- The date is not `1974-01-01`, `1990-01-01` or `2024-01-01`. Earlier encodes wrote these
+  dates by default (894 rule versions of 26 USC on main start on `1990-01-01`), so no module carries them, with or without a reading
+  record. The cost: a module whose real start is one of these dates needs
+  another basis (a printed date, the heading or the metadata).
+  `manifest:start-basis/shape` refuses the label `carried` on these dates and the scaffold
+  too.
+- `2008-10-01` needs a statement. Earlier encodes also wrote it by default (129
+  rule versions in 41 of the 44 modules of 7 USC on main), but some rules did
+  start on it. A replacement carries it only when a
+  [reviewed record](reviewed-readings.md#reviewed-date-readings) states that this
+  rule was in force on that date (`in_force`). 7 USC 2017(a) and 2012(j) need no
+  statement (owner decision 2026-12-24). The record must also cover every date
+  that the text prints. The same holds with amendment documents.
+- The date is not a capture date of the release (`source_as_of`, or the first of
+  the month after it), with or without a reading record: only the `snapshot`
+  basis supports it. The check does not know the capture date of an older
+  release. Three statute modules on main with such a date were found so far and
+  are in `doubtful_starts.json`. A start on the first of January can be a tax
+  year or a capture date, and the module does not say which.
+- The unit is not a manual unit. A later `validate
+  --require-complete-source-unit` has no attestation and no replaced module, and
+  it refuses a start without support in a manual unit that prints no date
+  (`effective-date/start-unsupported`). It leaves statutes, regulations and
+  policies alone. (The shared `validate` workflow of the RuleSpec repositories
+  does not set that flag.)
+- The replaced module is not in
+  [`doubtful_starts.json`](../src/axiom_encode/data/doubtful_starts.json). The
+  file lists landed modules that reviews found to have a start without support,
+  such as the Arizona pages that start on the date of the page capture. It is
+  not complete: a module that is not in it was not shown to have a good start.
+- The source is silent on dates: the snapshot has no barrier, the unit has no
+  amendment or commencement documents, and no `effective_period` proof text of
+  the rule prints a date, in the new or in the replaced module, whatever unit
+  the text cites.
+
+For the unit text and the proof texts, a wider reader decides here
+(`carry_date_spans`). It also sees year ranges (`1994-95`, `2008/2009`), dates
+without separators (`20081001`), `10.1.08`, `MAY 1`, days in words (`October
+first`, `the first day of October`), `date of enactment`, and `takes effect`,
+`shall apply`, `effective` or `beginning` next to a time (`effective on the first
+day of the month`). The snapshot basis of a new module does not use it. On a
+sample of 1,899 corpus units, 14 of the 1,245 silent units (1.1 percent) are no
+longer silent for a carried start; on a wider sample of 21,728 units, 148 of
+8,211 (1.8 percent).
+
+A date that the unit text prints is lifted as a barrier in one case only: a
+[reviewed date reading](reviewed-readings.md#reviewed-date-readings) of this
+rule and this exact text gives, for every printed date, the reason why it is no
+start of the rule. No record lifts a date in the heading, the corpus metadata,
+an amendment document or a proof text.
+
+In a unit with amendment or commencement documents a start without a basis needs
+the support of a bound document, as above, and its manifest has no label. No start
+is carried there: neither the replaced module nor a statement replaces the
+document. A replacement of such a unit is also refused a start without a basis of
+its own that is `0001-01-01`, `1974-01-01`, `1990-01-01` or `2024-01-01`, that is
+`2008-10-01` without the statement above, or that a listed module already had. A
+real commencement on one of these dates that only the document prints is refused
+too. Nothing compares the old and the new periods of such a unit.
+
+The signed manifest labels the start `carried`, and `manifest:start-basis/shape`
+admits that basis only in a manifest with a reviewed-replacement receipt. The
+run log names each carried start and says when the formula at that start
+changed. While the writer of `start_basis` is off,
+the lane gives validation no replaced module, so no start is carried.
+`carried` says where the date is from; it does not say that the source supports
+it. So the kind of a carried start is always `unclear`.
 
 Known limits of the rule:
 
@@ -810,6 +897,11 @@ Known limits of the rule:
   new content under the same name at the same index keeps the carried start,
   and so does a new unnamed rule at the index of an unnamed predecessor rule
   (owner decision: the same rule is the same index and label).
+- The date readers do not see every date. For the snapshot basis, `1994-95` and
+  `2008/2009` count as silent. For a carried start, these do: a year in words
+  (`nineteen hundred ninety-six`), a month alone (`each October`), `(10/08)`
+  inside a sentence, `'08` alone, and the words `effective date` when nothing
+  says that it is the date of this law.
 - A basis names the place of a date, not its kind. `printed` and `metadata` say
   where the date was found; they do not say that it is an effective date. A
   version date (the issue or revision date of this version of the section) gets

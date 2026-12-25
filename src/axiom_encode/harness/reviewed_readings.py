@@ -49,6 +49,47 @@ def words(groups):
             require(isinstance(word, str) and word.isascii() and word.isalnum())
 
 
+def _name(row, field):
+    """A name without its spaces, ``@`` and capitals: ``X`` and ``@x`` are one name."""
+    return " ".join(row[field].split()).removeprefix("@").casefold()
+
+
+def reviews_itself(row):
+    """Whether the reviewer is the author."""
+    return _name(row, "author") == _name(row, "reviewer")
+
+
+def pending(row):
+    """Whether no one has reviewed the entry yet."""
+    return _name(row, "reviewer") == registry.PENDING_REVIEWER
+
+
+def check_review(row):
+    """The review fields that every reviewed reading has: who, when, evidence."""
+    registry._literal(row["review_evidence"], "review_evidence")
+    require(row["review_evidence"].strip())
+    for field in ("author", "reviewer"):
+        registry._one_line(row[field], field)
+    require(not reviews_itself(row))
+    path = Path(row["review_evidence"])
+    require(
+        not path.is_absolute()
+        and ".." not in path.parts
+        and (
+            not in_checkout()
+            or (ROOT / path).resolve().is_relative_to(ROOT)
+            and (ROOT / path).is_file()
+        )
+    )
+    if pending(row):
+        require(row["reviewed_at"] is None and not registry.owner_review_is_required())
+    else:
+        require(
+            registry._review_date(registry._one_line(row["reviewed_at"], "date"))
+            <= date.today()
+        )
+
+
 # The one form of clause that an entry for a fixed fact can stand for, whole:
 # "In the case of any year in which the base amount is zero, the award is $500."
 # A condition that ends at a comma needs a result, and the only result before the
@@ -161,7 +202,7 @@ def parse(raw):
         )
         extra = EXTRA[row["reading"]]
         require(set(row) == FIELDS | ({extra} if extra else set()))
-        for key in ("citation_path", "text", "review_evidence"):
+        for key in ("citation_path", "text"):
             registry._literal(row[key], key)
             require(row[key].strip())
         registry._digest(row["source_text_sha256"], "digest")
@@ -170,35 +211,12 @@ def parse(raw):
         key = (row["citation_path"], row["source_text_sha256"], start)
         require(key not in entries)
         entries[key] = row
-        for field in ("author", "reviewer", "reason"):
-            registry._one_line(row[field], field)
+        registry._one_line(row["reason"], "reason")
+        check_review(row)
         for field in ("not_examined", "reviewer_must_verify"):
             require(isinstance(row[field], list) and row[field])
             for item in row[field]:
                 registry._one_line(item, field)
-        author, reviewer = (
-            " ".join(row[field].split()).casefold() for field in ("author", "reviewer")
-        )
-        require(author != reviewer)
-        path = Path(row["review_evidence"])
-        require(
-            not path.is_absolute()
-            and ".." not in path.parts
-            and (
-                not in_checkout()
-                or (ROOT / path).resolve().is_relative_to(ROOT)
-                and (ROOT / path).is_file()
-            )
-        )
-        if reviewer == registry.PENDING_REVIEWER:
-            require(
-                row["reviewed_at"] is None and not registry.owner_review_is_required()
-            )
-        else:
-            require(
-                registry._review_date(registry._one_line(row["reviewed_at"], "date"))
-                <= date.today()
-            )
         words(row["operand_words"])
         if extra == "pair":
             pair = row[extra]

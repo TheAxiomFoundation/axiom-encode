@@ -337,6 +337,7 @@ def test_the_pipeline_reads_pages_of_the_bound_release_only(monkeypatch):
     # The evidence of a run carries the bound documents and this reader.
     pipeline.source_metadata = {}
     pipeline.repair_predecessor_rulespec = None
+    pipeline.replaced_module = None
     pipeline.amendment_documents = tuple(bound(commencement_date="2026-03-01"))
     pipeline.amendment_source_texts = {NOTICE: TEXTS[NOTICE]}
     monkeypatch.setattr(
