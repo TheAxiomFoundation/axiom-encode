@@ -4,9 +4,10 @@ A manual prints its page number and its chapter at the head of each page, and it
 names its own sections by number. Such a number places the page or points to a
 section; it is no value of the law. Each rule reads one closed form, and each
 form carries its own proof: the citation path of the unit, the other pages of the
-same document, or a second number in the same header. There is no list of words to
-ignore. A number that no form covers keeps its demand, and so does a number with an
-amount, an operator, a percent sign or a unit directly beside it.
+same document, a second number in the same header, or the name of the act. There is no
+list of words to ignore. A number that no form covers keeps its demand, and so does
+a number with a currency sign, an operator, a percent sign or a unit directly beside
+it.
 
 Rules (US units; registered in ``numeric_recall_structural_labels``):
 
@@ -25,17 +26,21 @@ Rules (US units; registered in ``numeric_recall_structural_labels``):
     (``0840.0101 Face-To-Face Interview (MSSI)``), or in a list after ``passage`` or
     ``Refer to``.
 ``heading/letter-spaced-behind-header``
-    The section number of a letter-spaced heading directly behind the page number
-    of the unit's own header (``310 1 2 . 6 D E P E N D E N T``), or behind a
-    ``Chapter <n>`` title of the same chapter (``Chapter 9 Work Rules 9 . 1 T H E``).
+    The page number of the unit's own header and the section number of the
+    letter-spaced heading directly behind it (``310 1 2 . 6 D E P E N D E N T``), also
+    with the ``Chapter <n>`` title of the same chapter between them. Proof: another
+    page of the document (its table of contents) prints that number with the same
+    title (``12.6 Dependent Care Deduction``).
 ``reference/titled-section-of-document``
-    ``See 11.5 Unearned Income``: a section number with its title. Proof: another
-    page of the same document prints that number and the same title as a
+    ``See 11.5 Unearned Income``: a section number with its title, where a word such
+    as ``See`` or ``in``, a bracket, a comma, a line or a sentence opens the form.
+    Proof: another page of the document prints that number and the same title as a
     letter-spaced heading.
 ``citation/named-act-section``
     ``Section 101(a) 15 and 101 (a) 20 of the INA``: every number of the citation,
     also with a space before or behind a paragraph; and ``1619 status``, the status
-    under section 1619 of the Social Security Act.
+    under section 1619 of the Social Security Act, in a unit that also names
+    ``1619(a)``, ``1619(b)`` or ``section 1619``.
 """
 
 from __future__ import annotations
@@ -90,6 +95,12 @@ _BEHIND_PAGE = re.compile(
     rf"{_SPACED_LABEL} {_SPACED_WORDS}"
 )
 _SPACED_HEADING = re.compile(rf"(?<!\S){_SPACED_LABEL} {_SPACED_WORDS}")
+# What opens a reference to a section; `Percent 7.5 Medical Deduction` is a row.
+_REFERENCE_OPENS = re.compile(
+    r"(?:\A|[\n(,.;]|(?<![A-Za-z])(?:[Ss]ee|[Ss]ections?|in|with|of|and|or))[ \t]*\Z"
+)
+# Operators that `_us_locator_is_bound` does not read: `x 11.5`, `20 % 11.5`.
+_OPERATOR_BEFORE = re.compile(r"(?:(?<![A-Za-z])[xX]|%)\s*\Z")
 _TITLED_SECTION = re.compile(
     r"(?<![\w.,/$-])(?P<number>[1-9][0-9]?\.[1-9][0-9]?)[ \t]+"
     r"(?P<title>[A-Z][A-Za-z’'/-]*(?:[ \t]+[A-Za-z&][A-Za-z’'/-]*){0,9})"
@@ -97,7 +108,11 @@ _TITLED_SECTION = re.compile(
 #: The fewest letters of a title that the two prints must share.
 _MIN_TITLE_LETTERS = 10
 _ACT_PARAGRAPH = r"(?:[ \t]?\([A-Za-z0-9]{1,5}\))"
-_ACT_SECTION = rf"[1-9][0-9]{{2,3}}{_ACT_PARAGRAPH}+(?:[ \t]?[1-9][0-9]?(?![0-9]))?{_ACT_PARAGRAPH}*"
+# A number parts the two paragraph runs, so a run can be read in one way only.
+_ACT_SECTION = (
+    rf"[1-9][0-9]{{2,3}}{_ACT_PARAGRAPH}+"
+    rf"(?:[ \t]?[1-9][0-9]?(?![0-9]){_ACT_PARAGRAPH}*)?"
+)
 _NAMED_ACT_SECTION = re.compile(
     rf"(?<![A-Za-z])[Ss]ections?[ \t]+(?P<number>{_ACT_SECTION}"
     rf"(?:(?:,[ \t]*(?:and[ \t]+|or[ \t]+)?|[ \t]+(?:and|or)[ \t]+){_ACT_SECTION})*)"
@@ -106,10 +121,21 @@ _NAMED_ACT_SECTION = re.compile(
 _STATUS_1619 = re.compile(
     r"(?<![\w.,/$-])(?P<number>1619)(?=[ \t]?(?:-[ \t]?SSI[ \t]+)?[ \t]?(?i:status)\b)"
 )
+_SECTION_1619 = re.compile(
+    r"(?<![\w.,/$-])1619[ \t]?\([ab]\)|(?i:\bsection)[ \t]+1619\b"
+)
 
 
 def _letters(text: str) -> str:
     return "".join(char for char in text.upper() if "A" <= char <= "Z")
+
+
+def _same_title(one: str, other: str) -> bool:
+    """Whether two prints share the title; a print can hold a letter more."""
+
+    return min(len(one), len(other)) >= _MIN_TITLE_LETTERS and (
+        one.startswith(other) or other.startswith(one)
+    )
 
 
 def _spaced_number(match: re.Match[str]) -> str:
@@ -133,7 +159,7 @@ def _page_counter(text: str, corpus_citation_path: str) -> Iterator[re.Match[str
     support = sum(
         other is not None and int(other["number"]) - page == offset
         for page in nearest
-        for other in (_PAGE_COUNTER.match(pages[page]),)
+        for other in (_PAGE_COUNTER.match(pages[page] or ""),)
     )
     if support >= MIN_SUPPORTING_PAGES:
         yield match
@@ -172,8 +198,16 @@ def _spaced_behind_header(
     if match is None or place is None or int(match["page"]) != place[1]:
         return
     whole = match["whole"].replace(" ", "")
-    if match["chapter"] is None or match["chapter"] == whole:
-        yield match
+    if match["chapter"] is not None and match["chapter"] != whole:
+        return
+    number, title = _spaced_number(match), _letters(match["title"])
+    for page, body in (bound_document_pages(corpus_citation_path) or {}).items():
+        if page != place[1] and any(
+            entry["number"] == number and _same_title(_letters(entry["title"]), title)
+            for entry in _TITLED_SECTION.finditer(body or "")
+        ):
+            yield match
+            return
 
 
 def _titled_sections(text: str, corpus_citation_path: str) -> Iterator[re.Match[str]]:
@@ -182,7 +216,7 @@ def _titled_sections(text: str, corpus_citation_path: str) -> Iterator[re.Match[
     wanted = [
         match
         for match in _TITLED_SECTION.finditer(text)
-        if len(_letters(match["title"])) >= _MIN_TITLE_LETTERS
+        if _REFERENCE_OPENS.search(text, max(0, match.start() - 12), match.start())
     ]
     place = page_document(corpus_citation_path)
     if not wanted or place is None:
@@ -192,15 +226,13 @@ def _titled_sections(text: str, corpus_citation_path: str) -> Iterator[re.Match[
     for page, body in (bound_document_pages(corpus_citation_path) or {}).items():
         if page == place[1]:
             continue
-        for heading in _SPACED_HEADING.finditer(body):
+        for heading in _SPACED_HEADING.finditer(body or ""):
             if (number := _spaced_number(heading)) in numbers:
                 headings.setdefault(number, set()).add(_letters(heading["title"]))
     for match in wanted:
         title = _letters(match["title"])
         if any(
-            len(heading) >= _MIN_TITLE_LETTERS
-            and (title.startswith(heading) or heading.startswith(title))
-            for heading in headings.get(match["number"], ())
+            _same_title(title, heading) for heading in headings.get(match["number"], ())
         ):
             yield match
 
@@ -227,8 +259,10 @@ def page_reference_spans(
             yield RULE_SPACED_BEHIND_HEADER, match, "number"
         for match in _titled_sections(text, corpus_citation_path):
             yield RULE_TITLED_SECTION, match, "number"
-        for pattern in (_NAMED_ACT_SECTION, _STATUS_1619):
-            for match in pattern.finditer(text):
+        for match in _NAMED_ACT_SECTION.finditer(text):
+            yield RULE_NAMED_ACT_SECTION, match, "number"
+        if _SECTION_1619.search(text) is not None:
+            for match in _STATUS_1619.finditer(text):
                 yield RULE_NAMED_ACT_SECTION, match, "number"
 
     for rule, match, group in found():
@@ -236,5 +270,7 @@ def page_reference_spans(
         # The bar of `Page | 69` is part of the form, no operator.
         if rule == RULE_RUN_IN_PAGE_COUNTER:
             start = match.start()
-        if not _us_locator_is_bound(text, start, end):
+        if not _us_locator_is_bound(text, start, end) and not _OPERATOR_BEFORE.search(
+            text, max(0, start - 12), start
+        ):
             yield rule, match.span(group), match.span()

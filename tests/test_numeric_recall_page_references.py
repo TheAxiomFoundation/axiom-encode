@@ -8,6 +8,7 @@ look-alike that states a value keeps its demand.
 from __future__ import annotations
 
 import functools
+import time
 
 import pytest
 
@@ -103,6 +104,18 @@ def test_a_counter_without_proof_keeps_its_demand(pages):
     assert _demanded(COUNTER, pages=pages) == [34.0]
 
 
+def test_a_page_without_a_body_proves_nothing_and_stops_nothing():
+    pages = {**_counter_pages(), 39: None, 41: None}
+    assert _demanded(COUNTER, pages=pages) == []
+    assert _demanded(COUNTER, pages=dict.fromkeys(range(30, 51))) == [34.0]
+
+
+def test_only_the_nearest_pages_prove_the_counter():
+    pages = dict.fromkeys(range(30, 51), "The worker reads the case file.")
+    pages |= {page: f"Page | {page - 6} The file." for page in range(100, 110)}
+    assert _demanded(COUNTER, pages=pages) == [34.0]
+
+
 def test_the_units_own_page_does_not_prove_itself():
     pages = {
         page: body
@@ -120,6 +133,8 @@ def test_the_units_own_page_does_not_prove_itself():
         "Page | 34% of the income counts.",
         "Page | 34 percent of the income counts.",
         "Page | 34.5 hours is the limit.",
+        "Page | 34 days is the limit.",
+        "Page | 34\ndays is the limit.",
         "Household | 34 The limit applies.",
         "The rule applies. Page | 34 The limit applies.",
     ],
@@ -152,6 +167,8 @@ def test_the_chapter_and_the_section_of_a_header_are_no_values(source):
         ("Policy Manual CHAPTER: 2400 SECTION: 3100 LIMITS", 3100.0),
         ("Policy Manual LIMIT: 2400 SECTION: 2400 LIMITS", 2400.0),
         ("Policy Manual CHAPTER: 2400 SECTION: 2400 $ 15 A MONTH", 2400.0),
+        ("Word " * 20 + "CHAPTER: 2400 SECTION: 2400 LIMITS", 2400.0),
+        ("Policy Manual CHAPTER: 2400 limit of SECTION: 2400 LIMITS", 2400.0),
         ("Read this.\nPolicy CHAPTER: 2400 SECTION: 2400 LIMITS", 2400.0),
     ],
 )
@@ -190,7 +207,19 @@ def test_a_passage_of_the_own_chapter_is_no_value(source):
         ("The factor is 0840.0101 Income Limits (GROSS) then.", CHAPTER),
         # Bound to an amount or an operator.
         ("The amount is $0840.0101 Interview (MSSI) A person may ask.", CHAPTER),
-        ("Multiply by x 0840.0101 Interview (MSSI) A person may ask.", CHAPTER),
+        ("Multiply by × 0840.0101 Interview (MSSI) A person may ask.", CHAPTER),
+        ("The amount is $ 0840.0101 Interview (MSSI) A person may ask.", CHAPTER),
+        ("Refer to 0840.0101%.", CHAPTER),
+        ("The factor is 0840.01012 Interview (MSSI) A person may ask.", CHAPTER),
+        ("The factor is 0840.0101 Income\nLimits (MSSI) then.", CHAPTER),
+        ("The factor is 0840.0101 Income of 15% (MSSI) then.", CHAPTER),
+        # Two chapters in the path, a chapter outside the document, a chapter word.
+        (
+            "Refer to 0840.0101.",
+            "us-zz/manual/agency/800-ongoing/900-other/page-3",
+        ),
+        ("Refer to 0840.0101.", "us-zz/800-forms/agency/handbook/page-3"),
+        ("Refer to 0840.0101.", "us-zz/manual/agency/part-800-ongoing/page-3"),
         (
             "The amount is 840.0101 Income Limits (MSSI) then.",
             CHAPTER,
@@ -205,9 +234,21 @@ def test_a_number_that_is_no_passage_keeps_its_demand(source, citation):
     assert _demanded(source, citation)
 
 
+def test_an_operator_before_a_passage_or_a_section_keeps_the_demand():
+    source = "Multiply by x 0840.0101 Interview (MSSI) A person may ask."
+    assert forms.RULE_OWN_CHAPTER_PASSAGE not in _rules(source, CHAPTER)
+    source = "Deduct 20 % 11.5 Unearned Income of a month."
+    assert 11.5 in _demanded(source, pages=HEADINGS)
+
+
 # -- letter-spaced headings behind the header -------------------------------------------
 
 SPACED = "S T A T E M A N U A L\n\n40 "
+CONTENTS = {
+    6: "Contents 12.6 Dependent Care Deduction .... 40 8.16 Countable Months .... 40 "
+    "9.1 The Program and its Rules .... 40 14.1 Treatment of Income .... 40 "
+    "1.5 The Program Rules .... 3",
+}
 
 
 @pytest.mark.parametrize(
@@ -222,27 +263,54 @@ SPACED = "S T A T E M A N U A L\n\n40 "
     ],
 )
 def test_a_spaced_heading_behind_the_own_header_is_no_value(source):
-    assert _demanded(source) == []
-    assert forms.RULE_SPACED_BEHIND_HEADER in _rules(source)
+    assert _demanded(source, pages=CONTENTS) == []
+    assert forms.RULE_SPACED_BEHIND_HEADER in _rules(source, pages=CONTENTS)
+
+
+HEADED = SPACED + "1 2 . 6 D E P E N D E N T C A R E D E D U C T I O N Costs count."
 
 
 @pytest.mark.parametrize(
-    ("source", "citation"),
+    ("source", "citation", "pages"),
     [
+        # No contents, only the unit's own page, or an empty page.
+        (HEADED, PAGE, None),
+        (HEADED, PAGE, {40: CONTENTS[6]}),
+        (HEADED, PAGE, {6: None}),
+        # The contents print another title, another number, or a short title.
+        (HEADED, PAGE, {6: "Contents 12.6 Medical Expense Deduction .... 40"}),
+        (HEADED, PAGE, {6: "Contents 12.7 Dependent Care Deduction .... 40"}),
+        (HEADED, PAGE, {6: "Contents 12.6 Dependent"}),
         # The page number is not the page of the unit.
-        (
-            SPACED + "1 2 . 6 D E P E N D E N T C A R E Costs count.",
-            f"{DOCUMENT}/page-41",
-        ),
+        (HEADED, f"{DOCUMENT}/page-41", CONTENTS),
         # The chapter is not the chapter of the heading.
-        (SPACED + "Chapter 9 Work Rules 1 . 5 T H E P R O G R A M The rule.", PAGE),
+        (
+            SPACED + "Chapter 9 Work Rules 1 . 5 T H E P R O G R A M Text.",
+            PAGE,
+            CONTENTS,
+        ),
         # No letter-spaced title behind the number.
-        (SPACED + "1 2 . 6 Dependent care costs count.", PAGE),
-        (SPACED + "1 2 . 6 % O F I N C O M E Costs count.", PAGE),
+        (SPACED + "1 2 . 6 Dependent Care Deduction costs count.", PAGE, CONTENTS),
+        # No letter-spaced manual name before the page number.
+        ("The manual\n\n40 1 2 . 6 D E P E N D E N T C A R E Text.", PAGE, CONTENTS),
     ],
 )
-def test_a_spaced_number_without_the_proof_keeps_its_demand(source, citation):
-    assert _demanded(source, citation)
+def test_a_spaced_number_without_the_proof_keeps_its_demand(source, citation, pages):
+    assert _demanded(source, citation, pages)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "1 2 . 5 P E R C E N T O F I N C O M E The worker counts it.",
+        "1 . 5 T I M E S T H E S T A N D A R D The worker counts it.",
+        "7 . 5 H O U R S A D A Y The worker counts it.",
+        "2 . 5 P E O P L E I N T H E H O M E The worker counts them.",
+        "Chapter 7 Medical Deduction 7 . 5 P E R C E N T F L O O R It applies.",
+    ],
+)
+def test_a_letter_spaced_value_behind_the_header_keeps_its_demand(value):
+    assert len(_demanded(SPACED + value, pages=CONTENTS)) >= 2
 
 
 @pytest.mark.parametrize("behind", ["(B) A person", "• The worker", "(12) A person"])
@@ -252,7 +320,7 @@ def test_the_own_page_number_stands_before_a_list_mark(behind):
 
 
 @pytest.mark.parametrize(
-    "behind", ["6 $ 5934 7 $ 6690", "(12.5) hours", "$ 15 a month"]
+    "behind", ["6 $ 5934 7 $ 6690", "(12.5) hours", "$ 15 a month", "(40) days after"]
 )
 def test_the_own_page_number_before_a_number_keeps_its_demand(behind):
     assert 40.0 in _demanded(SPACED + behind)
@@ -271,6 +339,8 @@ HEADINGS = {
     [
         "The benefit counts. See 11.5 Unearned Income (AA) for the steps.",
         "Persons described in 2.2 Special Homes: a student.",
+        "The worker applies one rule (2.2 Special Homes) here.",
+        "The worker reads this.\n2.2 Special Homes",
     ],
 )
 def test_a_titled_section_whose_heading_another_page_prints_is_no_value(source):
@@ -286,7 +356,11 @@ def test_a_titled_section_whose_heading_another_page_prints_is_no_value(source):
         ("The benefit counts. See 11.5 Countable Hours Weekly.", HEADINGS),
         ("The benefit counts. See 11.6 Unearned Income for the steps.", HEADINGS),
         ("Persons described in 2.2 Special.", HEADINGS),
+        # No word or mark opens a reference: a row of a table.
+        ("Household Size One Percent 11.5 Unearned Income", HEADINGS),
+        ("See 11.5 Unearned Income for the steps.", {52: None}),
         # Bound to an amount or a percent sign.
+        ("The limit is one of $ 11.5 Unearned Income of a month.", HEADINGS),
         ("The limit is $11.5 Unearned Income of a month.", HEADINGS),
         ("The limit is 11.5% Unearned Income of a month.", HEADINGS),
         # The heading stands only on the page of the unit.
@@ -305,8 +379,9 @@ def test_a_titled_number_without_the_heading_keeps_its_demand(source, pages):
     [
         "Admitted under Section 101(a) 15 and 101 (a) 20 of the INA, with such status.",
         "Admitted under Section 207(c) of the Immigration and Nationality Act.",
-        "Eligibility still exists in 1619 status.",
-        "A recipient's 1619 -SSI status is verified.",
+        "Admitted under sections 212(d)(5) and 101(a)(15)(K) of the INA.",
+        "Section 1619(a) applies. Eligibility still exists in 1619 status.",
+        "Section 1619 applies. A recipient's 1619 -SSI status is verified.",
     ],
 )
 def test_a_section_of_a_named_act_is_no_value(source):
@@ -318,10 +393,25 @@ def test_a_section_of_a_named_act_is_no_value(source):
     [
         ("Section 101(a) 15 of the household income counts.", 15.0),
         ("Work 101 (a) 20 of the INA hours.", 20.0),
-        ("The limit is $1619 status pending.", 1619.0),
+        ("The limit is $1619 status pending under 1619(b).", 1619.0),
+        ("The agency processed 1619 status changes.", 1619.0),
+        ("Section 101(a) 115 of the INA report.", 115.0),
         ("The limit is 1619 a month.", 1619.0),
         ("There are 1620 status codes.", 1620.0),
     ],
 )
 def test_a_number_outside_the_citation_keeps_its_demand(source, kept):
     assert kept in _demanded(source)
+
+
+def test_a_long_list_of_another_act_is_read_in_linear_time():
+    text = "sections " + ", ".join(
+        f"{number}(a)(10)(A)(ii)(V)" for number in range(1900, 1960)
+    )
+    started = time.perf_counter()
+    assert not list(
+        forms.page_reference_spans(
+            text + " of the Social Security Act", corpus_citation_path=PAGE
+        )
+    )
+    assert time.perf_counter() - started < 2

@@ -78,7 +78,8 @@ Rules (US units; registered in ``numeric_recall_structural_labels``):
 ``running-header/own-page-number``
     The number behind the letter-spaced manual name that opens a page (``S N A P
     M A N U A L`` and then ``310``), when it is the page number that ends the
-    unit's own citation path (``.../page-310``).
+    unit's own citation path (``.../page-310``). A word, a bullet or a list mark with
+    a capitalized item (``(4) Duties``) stands behind it.
 ``address/telephone``
     ``(<3 digits>) <3 digits>-<4 digits>``, also with a space at the hyphen.
 """
@@ -325,7 +326,7 @@ _SPACED_HEADING = re.compile(
 )
 _OWN_PAGE = re.compile(
     r"\A\s*[A-Z](?: [A-Z&]){5,}[ \t]*\r?\n\s*(?P<number>[1-9][0-9]{0,3})"
-    r"(?=[ \t]+(?:[A-Za-z•]|\([A-Z0-9]{1,3}\)))"
+    r"(?=[ \t]+(?:[A-Za-z•]|\((?:[A-Z]{1,3}|[1-9][0-9]?)\)[ \t]+[A-Z]))"
 )
 _PATH_PAGE = re.compile(r"/page-(?P<page>[1-9][0-9]{0,3})/?\Z")
 _TELEPHONE = re.compile(
