@@ -371,11 +371,6 @@ def test_the_amounts_for_each_further_member_are_asked_for():
 ONCE = "(household_size - largest_tabulated_household_size) * "
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="These checks ask for each printed number, not for its place or its "
-    "use, also in a table without a star.",
-)
 @pytest.mark.parametrize("source", [TABLE, TABLE.replace("*", "")])
 @pytest.mark.parametrize(
     ("module", "cases"),
