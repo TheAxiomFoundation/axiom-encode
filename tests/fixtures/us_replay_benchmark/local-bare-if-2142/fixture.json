@@ -1,0 +1,33 @@
+{
+  "schema": "axiom-encode/us-replay-fixture/v1",
+  "origin": "local-diagnostic",
+  "run_id": "local-bare-if-2142",
+  "citation": "us/statute/99/9999/a",
+  "module_path": "statutes/99/9999/a.yaml",
+  "policy_prefix": "us",
+  "split": "visible",
+  "recorded_verdict": "rejected",
+  "encoder_commit": "af5beaa6b92c86a1ce46bc1d625752726aa37d5b",
+  "encoder_tree": "8b7268dba1f6f9f27d2b75b51724cb0dbe159e2f",
+  "encoder_version": "0.2.2538",
+  "diagnostic_command": "python scripts/replay_us_failure_bundles.py replay --fixtures tests/fixtures/us_replay_benchmark --jobs 1 --out replay.json",
+  "derivation": "Synthetic source, Boolean rule and cases constructed for #2142. A period separates two items under a bare if cue.",
+  "input_origins": {
+    "candidate.test.yaml": "tests/fixtures/us_replay_benchmark/local-bare-if-2142/candidate.test.yaml",
+    "candidate.yaml": "tests/fixtures/us_replay_benchmark/local-bare-if-2142/candidate.yaml",
+    "source.txt": "tests/fixtures/us_replay_benchmark/local-bare-if-2142/source.txt"
+  },
+  "context_imports": {},
+  "context_origins": {},
+  "provider_git_blob_sha1": {},
+  "files": {
+    "candidate.test.yaml": "89cc40ce10347c20d62596a883ffa2761a265e407de652ec028b150f80dcaa51",
+    "candidate.yaml": "61509c1bc11e1aca0f5b03f629cf6f0181192c9e3552cb25cb191d4f18705d9b",
+    "issues.json": "41e88fb3078349770e0c7101a5e3584d8b54875a275fd7c77eb3670323da0293",
+    "source.txt": "7b0eb78c64fb5a8e235ba0690cacd44fb26b231f9e2c5804b3671fce1e08eeab"
+  },
+  "recorded_rules": [
+    "complete-source-unit:structure",
+    "complete-source-unit:tests"
+  ]
+}

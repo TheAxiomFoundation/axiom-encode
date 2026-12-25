@@ -297,6 +297,8 @@ class SourceStructureBranch:
         default=frozenset(), compare=False, repr=False
     )
 
+    condition_items: tuple[str, ...] = ()
+
     @property
     def computation_chapeau(self) -> tuple[int, int, str] | None:
         """The nearest authenticated cue, when a computation inherits context."""
@@ -47447,6 +47449,27 @@ def _source_exception_branches(
                 )
             ):
                 continue
+            condition_items = ()
+            if branch_text.endswith((":", "—")) and re.fullmatch(
+                r"(?:if|unless)\s*[:—]",
+                _source_exception_condition_text(branch_text),
+                re.I,
+            ):
+                # Match each child separately. A period can end an item without
+                # ending the list, and later prose need not be a condition.
+                starts = {
+                    child.start
+                    for child in active_branches
+                    if child.path[:-1] == owner.path
+                    and child.path
+                    and branch_end <= child.start < owner.end
+                }
+                if starts and not source_text[branch_end : min(starts)].strip():
+                    condition_items = tuple(
+                        _strip_source_clause_marker(text)
+                        for start, _, text in source_clauses
+                        if start in starts
+                    )
             if numeric_limits_only and not _STATED_NUMERIC_LIMIT.search(branch_text):
                 continue
             obligations.append(
@@ -47458,6 +47481,7 @@ def _source_exception_branches(
                     branch_start,
                     branch_end,
                     display_path=owner.display_path,
+                    condition_items=condition_items,
                 )
             )
     return tuple(
@@ -52099,6 +52123,12 @@ def _exception_witnesses_for_branch(
                             principal_rules[witness.rule_name]
                         )
                     ),
+                )
+                or any(
+                    _source_selector_distinctive_concept_matches(
+                        item, _normalized_selector_name(witness.selector_name)
+                    )
+                    for item in branch.condition_items
                 )
                 or _source_qualified_cardinality_evidence(
                     branch,
