@@ -205,6 +205,18 @@
       "why": "A deferral is a recorded gap in the encoding. A gap that is vague, or rooted at the wrong place, cannot be audited or closed later, and it can hide law that the module should encode."
     },
     {
+      "category": "complete-source-unit:deferral",
+      "cause": "encoder_output",
+      "fix": "List each omitted output in `module.deferred_outputs` with the exact missing dependency, or remove `module.status` and encode the whole unit.",
+      "gate": "ci",
+      "id": "complete-source-unit:deferral/status-with-rules",
+      "requires": "A module with rules and status deferred or entity_not_supported must have a nonempty list of deferred outputs.",
+      "severity": "important",
+      "site": "axiom_encode/harness/source_completeness.py:_deferred_coverage",
+      "title": "Deferred module has rules but lists no missing outputs",
+      "why": "Dropping the list hides gaps and bypasses validation of their reasons."
+    },
+    {
       "category": "complete-source-unit:effective-date",
       "cause": "source_corpus",
       "fix": "Repair the row in the corpus and pin a release that holds it. No change to the encoding resolves this finding.",
@@ -215,6 +227,18 @@
       "site": "axiom_encode/harness/publisher_history_notes.py:as_at_start_issues",
       "title": "The publisher's amendment notes in the corpus can't be read",
       "why": "Without the notes neither the drafter nor the check can tell a start date from the as-at date of the document."
+    },
+    {
+      "category": "complete-source-unit:effective-date",
+      "cause": "encoder_output",
+      "fix": "Change `rules[].versions[].effective_from` (and the companion test periods that depend on it) to a date with a basis that the issue lists: a printed date, the heading's start, a stated metadata date, or the snapshot floor when nothing states a date. Prefer them in that order. Do not use the `0001-01-01` scaffold, and do not copy or import the start of a context module: a date that equals another module's start gets no support from that match. When no basis gives a start, stop with an unresolved-context blocker that names the missing start-date evidence.",
+      "gate": "ci",
+      "id": "complete-source-unit:effective-date/snapshot-start-with-stated-date",
+      "requires": "In a new candidate of any corpus document class without amendment context, a `rules[].versions[].effective_from` that equals `source_as_of` or the evidence floor and has no other basis is used only when the unit text prints no date, no heading recorded on the unit's row (witnessed or not) dates the text, the corpus row metadata of the unit and of every component row of a composed unit states none (a value of any field that holds an ISO date other than `source_as_of`, or prints a date in another form such as `October 1, 2024`, `10/01/2024`, `3/1/26`, `03/2026`, `03-2026` or `FY 2026`, states one; the capture fields are skipped, and so is `created_date` on a row whose `source_url` is an http(s) URL on the US Code host), the corpus `expression_date` equals `source_as_of`, and every component row has the unit's `source_as_of` and an `expression_date` equal to it.",
+      "severity": "important",
+      "site": "axiom_encode/harness/start_date_evidence.py:start_basis_issues",
+      "title": "Snapshot start used while the unit states a date",
+      "why": "The evidence floor only rounds the corpus snapshot date to a month. When the unit's text, heading or metadata states a date, that date dates the text, and a snapshot start hides it: the module claims the text starts at the capture, which no evidence says."
     },
     {
       "category": "complete-source-unit:effective-date",
@@ -231,14 +255,26 @@
     {
       "category": "complete-source-unit:effective-date",
       "cause": "encoder_output",
-      "fix": "Change `rules[].versions[].effective_from` (and the companion test periods that depend on it) to a date the unit's own evidence supports: a date printed in `./source.txt`, a date printed in the evidence text of a proof atom of the same rule with `kind: effective_period`, the corpus `expression_date` or `source_as_of`, the evidence floor, or the `0001-01-01` scaffold. A date quoted by any other proof atom is not support. Do not copy the start date of a neighbouring module. The evidence floor is a proposed calendar convention, not a claimed legal commencement date. The same rule applies to a `from` alias and to the start on a rule with absent or empty `versions`.",
+      "fix": "Change `rules[].versions[].effective_from` (and the companion test periods that depend on it) to a date the unit's own evidence supports: a date printed in `./source.txt`, a date printed in the evidence text of a proof atom of the same rule with `kind: effective_period`, the start date that the unit's recorded publisher heading states (`Effective: <date>`, shown in `./provision-metadata.txt`, when the check names it as support), the corpus `expression_date` or `source_as_of`, the evidence floor (unless the check says the unit's dated heading bars it), or the `0001-01-01` scaffold. A date quoted by any other proof atom is not support. Do not copy the start date of a neighbouring module. The evidence floor is a proposed calendar convention, not a claimed legal commencement date. The same rule applies to a `from` alias and to the start on a rule with absent or empty `versions`.",
       "gate": "ci",
       "id": "complete-source-unit:effective-date/start-unsupported",
-      "requires": "In a manual source unit that prints no date, every `rules[].versions[].effective_from` (including its `from` alias and rule-level implicit versions) is the `0001-01-01` scaffold, the corpus `expression_date` or `source_as_of`, the evidence floor (the first day of the first full calendar month on or after `source_as_of`), or a date printed in the evidence text of an `effective_period` proof atom of the same rule.",
+      "requires": "In a manual source unit that prints no date, every `rules[].versions[].effective_from` (including its `from` alias and rule-level implicit versions) is the `0001-01-01` scaffold, the corpus `expression_date` or `source_as_of`, the evidence floor (the first day of the first full calendar month on or after `source_as_of`; not when the unit's recorded publisher heading dates the text (a month with a year, a full date, a year after a temporal label, or another stated start) and does not state the floor itself), a date printed in the evidence text of an `effective_period` proof atom of the same rule, or the start date that the unit's recorded publisher heading states as a commencement label followed by its only date (for example `Effective: <date>`).",
       "severity": "important",
       "site": "axiom_encode/harness/start_date_evidence.py:date_silent_start_issues",
       "title": "Start date of a date-silent unit has no support in its own evidence",
       "why": "A start date that nothing in the unit supports was copied from a neighbouring module or guessed. The rule then claims to apply from a date for which the corpus holds no evidence about this unit, and compile, the other completeness checks and the companion tests all pass on it."
+    },
+    {
+      "category": "complete-source-unit:effective-date",
+      "cause": "encoder_output",
+      "fix": "Change `rules[].versions[].effective_from` (and the companion test periods that depend on it) to a date with a basis that the issue lists: a printed date, the heading's start, a stated metadata date, or the snapshot floor when nothing states a date. Prefer them in that order. Do not use the `0001-01-01` scaffold, and do not copy or import the start of a context module: a date that equals another module's start gets no support from that match. When no basis gives a start, stop with an unresolved-context blocker that names the missing start-date evidence.",
+      "gate": "ci",
+      "id": "complete-source-unit:effective-date/start-without-basis",
+      "requires": "In a new candidate of any corpus document class, every `rules[].versions[].effective_from` (including its `from` alias and rule-level implicit versions) has a code-computed basis: the date is printed in the unit text, or in the evidence text of an `effective_period` proof atom of the same rule that cites the unit's requested corpus path and lies outside the unit text (a text inside it, or an atom of the stored parent of a slice, adds nothing; a month or day-first date at the very start of such a text is not read) (`printed`), is the start that the unit's witnessed publisher heading states (`heading`), is a date that the corpus row metadata of the unit or of a component row of a composed unit states, or an `expression_date` of either that differs from its `source_as_of` (`metadata`; a revision or current-through date is no basis while an effective-date field states a date, readable or not, or an effective-date note prints one), or is `source_as_of` or the evidence floor while the unit text, the heading recorded on its row and the metadata state no date (`snapshot`). The `0001-01-01` scaffold and a date copied from a context or imported module have no basis. With amendment or commencement context only the scaffold is refused, because an authenticated commencement date can date the text. A reviewed repair of a signed module may keep a start without a basis only at a site where the signed predecessor writes the same start scalar, at the same rule index and label, version and start key, in files where no two rules share a label.",
+      "severity": "important",
+      "site": "axiom_encode/harness/start_date_evidence.py:start_basis_issues",
+      "title": "Start date of a new candidate has no basis in its unit's evidence",
+      "why": "A start with no basis in the unit's own evidence is a scaffold, a date copied from a neighbouring module or a guess. The engine applies a rule only from its first start, so a scaffold silently applies today's text to every past period, and a copied date is arbitrary; compile, the other checks and the companion tests all pass on it."
     },
     {
       "category": "complete-source-unit:formula-output",
@@ -294,7 +330,7 @@
       "fix": "Encode every rule the unit states, or list each operative branch that cannot be encoded in `module.deferred_outputs` with a reason that names the exact missing dependency. Do not invent a rule the source does not state.",
       "gate": "ci",
       "id": "complete-source-unit:non-computational/unproven",
-      "requires": "A module with no rules and no `module.deferred_outputs` claims that the unit states nothing to compute. The claim is accepted only when the whole unit text is a recognized non-computational form: a blank page, or, under the matching corpus heading, a references block, a document header or a regulation's authority note, or a navigation list whose every item names a sibling unit's corpus heading.",
+      "requires": "A module with no rules and no `module.deferred_outputs` claims that the unit states nothing to compute. The claim is accepted only when the whole unit text is a recognized non-computational form: a blank page, or, under the matching corpus heading, a references block, a document header or a regulation's authority note, or a navigation list whose every item names a sibling unit's corpus heading. A `source_relation` record of type `delegates` is not a rule.",
       "severity": "important",
       "site": "axiom_encode/harness/non_computational.py:non_computational_unit_issues",
       "title": "Empty module for a unit that is not a recognized non-computational form",
@@ -348,6 +384,19 @@
       "site": "axiom_encode/harness/source_completeness.py:analyze_complete_source_unit",
       "title": "Source branch neither encoded nor precisely deferred",
       "why": "A complete-source encoding claims the whole unit. A branch that is neither encoded nor deferred is silently dropped law: the module computes a result the source does not support."
+    },
+    {
+      "category": "complete-source-unit:structure",
+      "cause": "source_corpus",
+      "enforcement": "advisory",
+      "fix": "Compare the module with every numbered subsection of the source and encode or defer each one. The module can't clear this finding.",
+      "gate": "ci",
+      "id": "complete-source-unit:structure/marked-labels-unread",
+      "requires": "The labels that the publisher marks in a New Zealand row are numbered subsections in their legal order, with paragraphs and subparagraphs below them, each label alone on its line.",
+      "severity": "important",
+      "site": "axiom_encode/harness/source_completeness.py:analyze_complete_source_unit",
+      "title": "The publisher's labels don't form one outline",
+      "why": "Without such an outline the check can't ask for each subsection by its number, so a module can leave one out without a finding."
     },
     {
       "category": "complete-source-unit:t1170-evidence",
@@ -600,6 +649,18 @@
       "site": "axiom_encode/cli.py:_guard_single_signed_owner_issues",
       "title": "One signed owner manifest per RuleSpec file",
       "why": "Two signed owners of one file leave the guard to pick one record of provenance and let a stale record survive beside the current one."
+    },
+    {
+      "category": "guard:owner",
+      "cause": "encoder_output",
+      "fix": "Repair the manifest that the line names through a signing lane (a fresh encode, a refresh or a retirement); never edit it by hand.",
+      "gate": "guard-generated",
+      "id": "guard:owner/unverified",
+      "requires": "In a full-tree guard run, every protected RuleSpec file has a verified owner manifest that lists it.",
+      "severity": "important",
+      "site": "axiom_encode/cli.py:_guard_generated_change_issues",
+      "title": "No verified manifest covers the file; an unverified one stands for it",
+      "why": "A base and a head result are compared. Without this line one standing manifest issue hides a file that no verified manifest covers."
     },
     {
       "category": "guard:waiver",
@@ -1612,7 +1673,7 @@
     {
       "category": "infra:verify-generated-provenance",
       "cause": "infra",
-      "fix": "Read the guard's JSON diagnostics in the step's log; they name each file and the reason. Without guard JSON, the last command (`git diff --check`) found a whitespace error.",
+      "fix": "Read the guard's JSON diagnostics in the step's log; they name each file and the reason. Without guard JSON, either the last command (`git diff --check`) found a whitespace error, or the reviewed base of a replacement could not be read; the last line of the log says which.",
       "gate": "workflow",
       "id": "infra:verify-generated-provenance",
       "requires": "Every changed RuleSpec file carries a valid signed manifest from this encoder commit, bound to the pinned corpus and the base ref.",
@@ -1982,6 +2043,18 @@
       "why": "A split deletes the replaced module, so its waiver entry would name a file that is gone. Retiring removes a waiver. A landing must never add one or carry one over to a new module."
     },
     {
+      "category": "manifest:start-basis",
+      "cause": "encoder_output",
+      "fix": "Promote the module again with the writer that computes the start basis from the unit's corpus evidence; never edit a signed manifest.",
+      "gate": "manifest",
+      "id": "manifest:start-basis/shape",
+      "requires": "A promotion manifest's `start_basis` is a non-empty list of objects with exactly `rule`, `field` (`versions[N].effective_from`, `versions[N].from` or a rule-level `effective_from`/`from`), `effective_from` (a real `YYYY-MM-DD` calendar date) and `basis` (`printed`, `heading`, `metadata`, `revision` or `snapshot`), one per stated start of the promoted module: no `(rule, field)` pair twice.",
+      "severity": "important",
+      "site": "axiom_encode/start_basis_manifest.py:shape_problems",
+      "title": "Signed start basis of a promotion manifest is malformed",
+      "why": "The start basis tells a reader of a landed module whether its start is printed, headed, metadata-stated or the snapshot floor. A malformed label would sign a basis that no code computed."
+    },
+    {
       "category": "migrate:waiver-transition",
       "cause": "encoder_output",
       "fix": "Name the importer in the plan with retire or reduce when its outcome only loses findings. When its findings change text or it gains a finding, take the cause out of the plan, land the change that removes it first, or have the owner stage the observed outcome as a pending record in a waiver-only change; the plan then consumes it.",
@@ -2223,6 +2296,18 @@
       "why": "The engine ignores a key it does not know at these levels and reports nothing. A misspelt or invented key compiles, and the date, formula or attribute it was meant to state is dropped: a version whose end date is under an unknown key has no end."
     },
     {
+      "category": "rulespec:proof-requirement-dropped",
+      "cause": "encoder_output",
+      "fix": "Add `required: true` under `module.proof_validation`.",
+      "gate": "overlay",
+      "id": "rulespec:proof-requirement-dropped",
+      "requires": "A replacement keeps `module.proof_validation.required: true` when the module that it replaces has it.",
+      "severity": "important",
+      "site": "axiom_encode/encode_apply_checks.py:proof_requirement_preservation_issues",
+      "title": "Replacement drops the strict-proof requirement",
+      "why": "Without the flag the test-input check skips the module, and its own repository no longer asks for a proof on each policy rule."
+    },
+    {
       "category": "rulespec:unread-input",
       "cause": "encoder_output",
       "fix": "If no rule should read an input, remove it with an item containing only name: <input> and repair_remove: true, and remove or rewrite any companion case that sets it. If a rule should read the input, make that rule read it.",
@@ -2305,6 +2390,18 @@
       "site": "axiom_encode/harness/validator_pipeline.py:_compare_rulespec_output",
       "title": "A companion case expects something other than one value",
       "why": "The runner compares one value per output (or one per row for a row-ordered list); a mapping such as a whole table, or a null, cannot be compared and used to stop the run with an untyped error."
+    },
+    {
+      "category": "tests:version-coverage",
+      "cause": "encoder_output",
+      "fix": "Add a companion case whose period starts on a date inside the named version and whose `output` asserts the rule.",
+      "gate": "tests",
+      "id": "tests:version-coverage/untested",
+      "requires": "In newly generated output, each version of a derived rule with several versions is asserted by a companion case whose period starts while that version is in force.",
+      "severity": "important",
+      "site": "axiom_encode/harness/validator_pipeline.py:find_untested_derived_version_issues",
+      "title": "A dated version of a derived rule has no companion case",
+      "why": "The engine runs one version per case, the one in force on the first day of the case's period. A version that no case selects is never executed."
     },
     {
       "category": "validation-waivers:corpus-release-repin",

@@ -34,6 +34,7 @@ from axiom_encode.harness import evals as evals_module
 from axiom_encode.harness import validator_pipeline
 from axiom_encode.reviewed_pr_admission import AdmissionError, verify_reviewed_pr
 from tests.environment_assertions import Names, hides_environment
+from tests.surrounding_context_fixtures import ancestor_text_of
 from tests.test_multi_unit_promotion_admission import (
     HEAD,
     ROOT,
@@ -87,6 +88,7 @@ class Reviewed(Run):
         # could read from its working directory, at the time of the review.
         self.visible: dict[str, list[str]] = {}
         self.sources: dict[str, str] = {}
+        self.prompts: dict[str, str] = {}
         self.trees: dict[str, list[str]] = {}
         self.crlf = False
         self.outputs: dict[str, object] = {}
@@ -139,6 +141,7 @@ class Reviewed(Run):
             return real_source(text, **kwargs)
 
         def reviewer(prompt, **_kwargs):
+            self.prompts[_unit_of(prompt)] = prompt
             output = self.outputs.get(_unit_of(prompt), PASS)
             return output if isinstance(output, tuple) else (output, 0)
 
@@ -216,7 +219,7 @@ def test_every_unit_is_reviewed_on_its_own_bytes_before_any_signature(
 # --- (b) the second unit's review does not pass: nothing is signed ------------
 
 
-@pytest.mark.parametrize("mode", ["failed", "unavailable", "partial", "raises"])
+@pytest.mark.parametrize("mode", ["failed", "unavailable", "incomplete", "raises"])
 def test_the_second_unit_without_a_passed_review_stops_the_batch(
     reviewed, monkeypatch, capsys, mode
 ):
@@ -225,7 +228,7 @@ def test_the_second_unit_without_a_passed_review_stops_the_batch(
         reviewed.outputs["b"] = FAIL
     elif mode == "unavailable":
         reviewed.outputs["b"] = ("reviewer_unavailable: no reviewer CLI", 1)
-    elif mode == "partial":
+    elif mode == "incomplete":
         reviewed.truncate_for = "b"
     else:
         reviewed.raise_for = "b"
@@ -238,7 +241,9 @@ def test_the_second_unit_without_a_passed_review_stops_the_batch(
     if mode == "raises":
         assert message.endswith("reviewer process crashed")
     else:
-        assert f"has none: status {mode}" in message
+        # An incomplete review is recorded as one without a verdict.
+        status = "failed" if mode == "failed" else "unavailable"
+        assert f"has none: status {status}" in message
         assert message.endswith("Nothing was signed.")
     # Every unit was validated; the review stopped at the second unit; no
     # signature was requested for any unit and no manifest exists.
@@ -443,6 +448,10 @@ def test_each_review_reads_the_normalized_source_text(reviewed, monkeypatch):
         assert reviewed.sources[name] == (
             f"source text of {citation(name)}\nsecond line\nthird line\n"
         )
+        # The text around this unit, and around no other unit of the batch.
+        for other in NAMES:
+            text = ancestor_text_of(citation(other))
+            assert (text in reviewed.prompts[name]) is (other == name)
 
 
 # --- (e) the source pin of every unit -----------------------------------------

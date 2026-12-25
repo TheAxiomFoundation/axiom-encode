@@ -44,9 +44,12 @@ from .amendment_timing import (
     normalize_proof_location,
 )
 from .leaf_paragraph_roman import (
+    LeafRomanItem,
     leaf_paragraph_roman_items,
     leaf_paragraph_unit_chain,
     rule_source_unit_scope,
+    rule_source_us_code_chains,
+    us_code_unit_chain,
 )
 
 
@@ -2756,11 +2759,17 @@ def _proof_excerpt_subsection_scope_issues(
     """Reject an explicit excerpt marker outside the rule citation."""
     if not isinstance(rule_source, str):
         return []
-    if _leaf_paragraph_roman_excerpt_is_in_scope(
-        source_text=source_text,
-        evidence_text=evidence_text,
-        rule_source=rule_source,
-        corpus_citation_path=corpus_citation_path,
+    if any(
+        in_scope(
+            source_text=source_text,
+            evidence_text=evidence_text,
+            rule_source=rule_source,
+            corpus_citation_path=corpus_citation_path,
+        )
+        for in_scope in (
+            _leaf_paragraph_roman_excerpt_is_in_scope,
+            _us_code_unit_excerpt_is_in_scope,
+        )
     ):
         return []
     scope = _rule_source_subsection_scope(rule_source)
@@ -2975,30 +2984,20 @@ def _proof_excerpt_subsection_scope_issues(
     ]
 
 
-def _leaf_paragraph_roman_excerpt_owner(
+def _leaf_run_of_excerpt(
     *,
     source_text: str,
     evidence_text: str,
     corpus_citation_path: str,
-) -> tuple[tuple[str, ...], str, bool] | None:
-    """Return the owner chain, roman label and child flag of a roman excerpt.
+) -> tuple[tuple[LeafRomanItem, ...], int, int] | None:
+    """Return a leaf unit's run, the index of the item that the excerpt opens
+    with, and the excerpt's end.
 
-    The flag says whether the excerpt runs into one of the item's own
-    uppercase children.
-
-    The excerpt's own ``corpus_citation_path`` names a leaf CFR paragraph unit
-    ``.../<letter>/<number>``, and the excerpt starts at an item of the roman
-    run under that unit's root (``leaf_paragraph_roman``). The excerpt must
-    occur exactly once, as a bounded span, and the run is read only inside the
-    evidence record that holds it, so another record never lends it an owner.
+    The excerpt must occur exactly once, as a bounded span, and the run is read
+    only inside the evidence record that holds it, so another record never
+    lends it an owner.
     """
 
-    chain = leaf_paragraph_unit_chain(corpus_citation_path)
-    if chain is None:
-        return None
-    opening = re.match(r"^\s*\((?P<marker>[ivxlcdm]+)\)(?:\s|$)", evidence_text)
-    if opening is None:
-        return None
     words = re.split(r"\s+", evidence_text.strip())
     evidence_pattern = r"\s+".join(re.escape(word) for word in words)
     evidence_matches = [
@@ -3014,7 +3013,6 @@ def _leaf_paragraph_roman_excerpt_owner(
     if len(evidence_matches) != 1:
         return None
     evidence_start = evidence_matches[0].start()
-    evidence_end = evidence_matches[0].end()
     record_start = source_text.rfind(
         PROOF_EVIDENCE_SEGMENT_SEPARATOR, 0, evidence_start
     )
@@ -3029,31 +3027,99 @@ def _leaf_paragraph_roman_excerpt_owner(
         start=record_start,
         end=record_end,
     )
+    evidence_end = evidence_matches[0].end()
+    if evidence_end > record_end:
+        return None
     for index, item in enumerate(items):
-        if (
-            item.marker_start == evidence_start
-            and len(item.path) == 1
-            and item.label == opening.group("marker")
-        ):
-            # The excerpt stays inside its item and the item's own children:
-            # it ends before the next roman item of the run.
-            item_end = next(
-                (
-                    later.line_start
-                    for later in items[index + 1 :]
-                    if len(later.path) == 1
-                ),
-                record_end,
-            )
-            if evidence_end > item_end:
-                return None
-            holds_child = any(
-                len(later.path) == 2 and later.line_start < evidence_end
-                for later in items[index + 1 :]
-                if later.line_start < item_end
-            )
-            return chain, item.label, holds_child
+        if item.marker_start == evidence_start:
+            return items, index, evidence_end
     return None
+
+
+def _leaf_paragraph_roman_excerpt_owner(
+    *,
+    source_text: str,
+    evidence_text: str,
+    corpus_citation_path: str,
+) -> tuple[tuple[str, ...], str, bool] | None:
+    """Return the owner chain, roman label and child flag of a roman excerpt.
+
+    The flag says whether the excerpt runs into one of the item's own
+    uppercase children.
+
+    The excerpt's own ``corpus_citation_path`` names a leaf CFR paragraph unit
+    ``.../<letter>/<number>``, and the excerpt starts at an item of the roman
+    run under that unit's root (``leaf_paragraph_roman``), as
+    :func:`_leaf_run_of_excerpt` locates it.
+    """
+
+    chain = leaf_paragraph_unit_chain(corpus_citation_path)
+    if chain is None:
+        return None
+    opening = re.match(r"^\s*\((?P<marker>[ivxlcdm]+)\)(?:\s|$)", evidence_text)
+    if opening is None:
+        return None
+    located = _leaf_run_of_excerpt(
+        source_text=source_text,
+        evidence_text=evidence_text,
+        corpus_citation_path=corpus_citation_path,
+    )
+    if located is None:
+        return None
+    items, index, evidence_end = located
+    item = items[index]
+    if len(item.path) != 1 or item.label != opening.group("marker"):
+        return None
+    # The excerpt stays inside its item and the item's own children: it ends
+    # before the next roman item of the run.
+    reached = [later for later in items[index + 1 :] if later.line_start < evidence_end]
+    if any(len(later.path) == 1 for later in reached):
+        return None
+    return chain, item.label, bool(reached)
+
+
+def _us_code_unit_excerpt_is_in_scope(
+    *,
+    source_text: str,
+    evidence_text: str,
+    rule_source: str,
+    corpus_citation_path: str,
+) -> bool:
+    """Admit a U.S. Code unit's list excerpt that the rule's own source covers.
+
+    The unit's address gives the excerpt's item its full chain, such as
+    ``(z)(1)(E)(ii)``. The rule's ``source`` must be one citation of the unit's
+    section (`rule_source_us_code_chains`) that names the unit or an ancestor,
+    the item, or a level under the item. The excerpt must end inside the cited
+    item. A citation of a listed item below it covers its lead text only: a
+    child that the run does not hold may stand inside that text.
+    """
+
+    unit_chain = us_code_unit_chain(corpus_citation_path)
+    chains = rule_source_us_code_chains(rule_source, corpus_citation_path)
+    if unit_chain is None or not chains:
+        return False
+    located = _leaf_run_of_excerpt(
+        source_text=source_text,
+        evidence_text=evidence_text,
+        corpus_citation_path=corpus_citation_path,
+    )
+    if located is None:
+        return False
+    items, index, evidence_end = located
+    unit = tuple(level.lower() for level in unit_chain)
+    owner = (*unit, *items[index].path)
+    listed = {(*unit, *item.path) for item in items}
+    reached = [
+        (*unit, *later.path)
+        for later in items[index + 1 :]
+        if later.line_start < evidence_end
+    ]
+    return any(
+        all(path[: len(cited)] == cited for path in (owner, *reached))
+        or (cited[: len(owner)] == owner and cited in listed and not reached)
+        for cited in chains
+    )
 
 
 def _leaf_paragraph_roman_excerpt_is_in_scope(

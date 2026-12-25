@@ -17,6 +17,7 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from .. import __version__
 from ..corpus_resolver import LocalCorpusRelease, ResolvedCorpusSource
+from .surrounding_context import SURROUNDING_CONTEXT_FILE_NAME
 
 COMPLETE_SOURCE_UNIT_CATEGORIES = (
     "authoritative-source",
@@ -51,6 +52,10 @@ _ISSUE_FAMILIES = (
         ("ungrounded numeric", "ungrounded generated numeric", "ungrounded scalar"),
     ),
     ("ci_embedded_literal", ("embedded scalar literal",)),
+    (
+        "overlay_proof_requirement_dropped",
+        ("dropped `module.proof_validation.required",),
+    ),
     ("ci_proof_claim_unsupported", ("unsupported proof", "proof claim")),
     (
         "ci_proof_anchor",
@@ -197,9 +202,14 @@ class AdmissionResult:
     scorer_error: dict[str, str] | None = None
     applicable: bool = True
     not_applicable_reason: str | None = None
+    # Only when the caller named an engine commit: that commit, and why no check
+    # used the engine's record of a test case.
+    engine_record: dict[str, object] | None = None
 
     def to_dict(self) -> dict[str, object]:
         payload = asdict(self)
+        if self.engine_record is None:
+            payload.pop("engine_record")
         if self.applicable:
             payload.pop("applicable")
             payload.pop("not_applicable_reason")
@@ -495,6 +505,35 @@ def _read_frozen_artifact(
     return raw
 
 
+def _surrounding_context_artifact(root: Path, record: object) -> dict[str, str]:
+    """Check the frozen surrounding context file that the manifest names."""
+
+    if record is None:
+        record = {}
+    if (
+        isinstance(record, dict)
+        and not record.keys() & {"file", "sha256", "ancestors", "page_blocks"}
+        and not (root / SURROUNDING_CONTEXT_FILE_NAME).exists()
+    ):
+        return {}  # no text was given
+    digest = record.get("sha256") if isinstance(record, dict) else None
+    if (
+        not isinstance(digest, str)
+        or record.get("file") != SURROUNDING_CONTEXT_FILE_NAME
+    ):
+        raise _FrozenContextError(
+            "invalid-context-artifact",
+            "The manifest must name the surrounding context file and its sha256",
+        )
+    artifact = _read_frozen_artifact(
+        root / SURROUNDING_CONTEXT_FILE_NAME,
+        label="surrounding_context",
+        category="context-artifact",
+        expected_sha256=digest,
+    )
+    return {"surrounding_context": hashlib.sha256(artifact).hexdigest()}
+
+
 def _generation_failed_without_workspace(result) -> bool:
     """Whether the row itself records a generation that left no workspace.
 
@@ -723,6 +762,11 @@ def _preflight_frozen_context(
                 expected_sha256=context.get(key.removesuffix("_file") + "_sha256"),
             )
             artifacts[key] = hashlib.sha256(artifact).hexdigest()
+    artifacts.update(
+        _surrounding_context_artifact(
+            manifest.parent, context.get("surrounding_context")
+        )
+    )
     for key in ("context_files", "review_findings_files"):
         for item in context.get(key, []):
             artifact = _read_frozen_artifact(
@@ -872,6 +916,7 @@ def score_admission(
     validate_dependents: bool = True,
     expected_context: Mapping[str, object] | None = None,
     generation_infrastructure_failure: str | None = None,
+    axiom_rules_engine_ref: str | None = None,
 ) -> AdmissionResult:
     """Run signed apply's repairs and validation on disposable candidate bytes.
 
@@ -901,6 +946,13 @@ def score_admission(
     ``policy_repo_commit``, the ordered ``dependency_content_sha256`` list and
     ``corpus_release_content_sha256`` from a suite manifest. Resolved identities
     are recorded even when these expected values are not supplied.
+
+    ``axiom_rules_engine_ref`` names the engine commit. The engine checkout must
+    be at that commit and its binary must carry a receipt for it; the scorer
+    never builds one. Anything else is the ``unresolvable-ref`` prerequisite
+    failure. Unlike in ``encode``, no check accepts the engine's record of a
+    test case as evidence, so with the same binary the verdict is the one
+    without a named commit.
     """
 
     if str(getattr(result, "backend", "") or "").strip().lower() == "claude-api":
@@ -908,8 +960,11 @@ def score_admission(
 
     from .. import cli
     from ..engine_binding import (
+        EnginePin,
         _engine_binary_candidates,
+        engine_builds_refused,
         load_declared_engine_pin,
+        require_engine_ref_sha,
         resolve_pinned_engine_binary,
     )
     from .evals import (
@@ -917,6 +972,7 @@ def score_admission(
         _resolve_eval_output_path,
         resolve_corpus_source_unit,
     )
+    from .same_case_execution import unused_record_reason
     from .validator_pipeline import _rulespec_dependencies_for_active_root
 
     if (
@@ -1065,13 +1121,24 @@ def score_admission(
         )
         _rulespec_dependencies_for_active_root(content_root, dependencies)
         prerequisite = "unresolvable-ref"
-        pin = load_declared_engine_pin(content_root)
+        if axiom_rules_engine_ref is None:
+            pin = load_declared_engine_pin(content_root)
+        else:
+            pin = EnginePin(
+                require_engine_ref_sha(
+                    axiom_rules_engine_ref, description="axiom_rules_engine_ref"
+                ),
+                Path("<admission-score>"),
+            )
         if pin is not None:
             identity["engine"]["declared_ref"] = pin.sha
         if artifact_issue is not None:
             # Runtime receipt verification reads binary bytes. A refused
             # artifact can occupy that path, so only enrich frozen metadata.
             return artifact_failure()
+        engine_binding = cli._pinned_apply_engine_binding(
+            axiom_rules_path, axiom_rules_engine_ref, allow_build=False
+        )
         if pin is not None:
             binary = resolve_pinned_engine_binary(
                 axiom_rules_path, pin, allow_build=False
@@ -1127,6 +1194,28 @@ def score_admission(
             )
         # Every prerequisite held, so the absence is the chain's own outcome.
         return artifact_failure()
+
+    def engine_moved() -> AdmissionResult | None:
+        """The prerequisite failure when the engine is not the same any more.
+
+        Another process can replace the engine while the cases run. Part of the
+        answers is then not the named engine's, so no verdict counts.
+        """
+
+        try:
+            if engine_binding == cli._pinned_apply_engine_binding(
+                axiom_rules_path, axiom_rules_engine_ref, allow_build=False
+            ):
+                return None
+            issue = "its binary is another one"
+        except (OSError, ValueError, RuntimeError) as exc:
+            issue = str(exc)
+        return prerequisite_admission_result(
+            [f"The named engine is not confirmed after the validation: {issue}"],
+            identity=identity,
+            categories=["unresolvable-ref"],
+        )
+
     latest: dict[str, object] = {}
 
     def observe(validations: Sequence[tuple[Path, object]]) -> None:
@@ -1142,7 +1231,10 @@ def score_admission(
         return text
 
     try:
-        with tempfile.TemporaryDirectory(prefix="axiom-admission-") as directory:
+        with (
+            engine_builds_refused(axiom_rules_engine_ref is not None),
+            tempfile.TemporaryDirectory(prefix="axiom-admission-") as directory,
+        ):
             staged_result = copy.deepcopy(result)
             staging_container = Path(directory).resolve()
             staged_root = staging_container / "output"
@@ -1169,6 +1261,8 @@ def score_admission(
                     output_root=staged_root,
                     policy_repo_path=policy_repo_path,
                     axiom_rules_path=axiom_rules_path,
+                    axiom_rules_engine_ref=axiom_rules_engine_ref,
+                    engine_record_is_evidence=axiom_rules_engine_ref is None,
                     axiom_compose_path=axiom_compose_path,
                     local_corpus_release=local_corpus_release,
                     rulespec_dependency_roots=rulespec_dependency_roots,
@@ -1183,7 +1277,11 @@ def score_admission(
             # Early production refusals can name the disposable candidate root.
             issues = [normalize(issue) for issue in issues]
     except Exception as exc:
-        return _scorer_error_result(exc, identity=identity, message=normalize(str(exc)))
+        return engine_moved() or _scorer_error_result(
+            exc, identity=identity, message=normalize(str(exc))
+        )
+    if (moved := engine_moved()) is not None:
+        return moved
     if not ok and not issues:
         issues = [f"{relative}: candidate validation refused without a diagnostic"]
     categories = [issue_category(issue) for issue in issues]
@@ -1214,4 +1312,13 @@ def score_admission(
             if category
             in {"unknown-prefix", "ci-other", "compile-other", "overlay-other"}
         ],
+        engine_record=(
+            {
+                "engine_ref": axiom_rules_engine_ref,
+                "used_as_evidence": False,
+                "reason": unused_record_reason(staged_result),
+            }
+            if axiom_rules_engine_ref is not None
+            else None
+        ),
     )
