@@ -23,10 +23,11 @@ import binascii
 import hashlib
 import json
 import re
+import subprocess
 import unicodedata
 import urllib.parse
 from dataclasses import dataclass
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from typing import Callable, Collection, Final, Iterable, Mapping, Sequence
 
 from .legacy_replacement import (
@@ -299,7 +300,9 @@ def replacement_scope_issue(
     as a regular 100644 blob; its companion ``modified``, ``added`` or
     unchanged (but present at the head); and at most the derived index
     ``INDEX_PATH`` (``added`` or ``modified``), exactly as the new-module lane
-    permits it. Nothing is removed or renamed. No other ``.axiom`` path
+    permits it. With a pin cascade the index may not change: the receipt does
+    not name it, so ``verify_publication`` would refuse it after signing.
+    Nothing is removed or renamed. No other ``.axiom`` path
     (manifests, receipts, registries) changes: the signing run writes those.
     The PR file list, the comparison and the complete tree delta must agree,
     and every changed entry is a regular 100644 blob
@@ -380,6 +383,11 @@ def replacement_scope_issue(
                     f"candidate PR changes {path}, which is neither the replacement "
                     f"of {primary} nor a modified module its pin cascade may refresh"
                 )
+    if cascade and INDEX_PATH in status:
+        return (
+            f"candidate PR changes {INDEX_PATH} together with a pin cascade; a "
+            "cascade receipt does not name the index, so it cannot be published"
+        )
     base_all = {entry["path"]: entry for entry in base_tree["tree"]}
     for path in extra if cascade else ():
         entry = base_all.get(path)
@@ -426,12 +434,20 @@ def replacement_scope_issue(
 
 
 def _is_refreshable_module(path: str) -> bool:
-    """A module unit (not a companion, not a ``.axiom`` path) with a plain path."""
-    from . import reviewed_replacement_pin_cascade as pin_cascade
+    """A module unit (not a companion, not a ``.axiom`` path) with a plain path.
 
+    It stands under a RuleSpec root, as the publication requires of every
+    path it stages, so no signature is made for a pinner that cannot publish.
+    """
+    from . import reviewed_replacement_pin_cascade as pin_cascade
+    from .prepare_signed_backfill import RULESPEC_ATOMIC_ROOTS
+
+    parts = path.split("/")
     return (
         _plain_path(path)
         and pin_cascade.is_module_path(path)
+        and len(parts) > 2
+        and parts[1] in RULESPEC_ATOMIC_ROOTS
         and not any(_fold_segment(part) == ".axiom" for part in path.split("/"))
     )
 
@@ -1511,3 +1527,236 @@ def _admit_pin_cascade(
         "pinners": cascade.pinner_records(),
         "schema": pin_cascade.CASCADE_SCHEMA,
     }
+
+
+# --- Writer re-verification ----------------------------------------------------
+#
+# The writer verifies the attested admission again before it signs, twice.
+# Of the reads of ``verify_replacement_candidate`` only four can change while
+# a signing run is open: the pull request (read first and again last), the
+# main ref and the candidate branch ref. Every other read names an immutable
+# object by its id: the comparison of the two commits, the PR's file list at
+# that exact head and base (the PR read checks both), the two trees and the
+# blobs. The root provisioner read those from GitHub in full and attested the
+# record they give. The writer's re-verification runs the same verifier, with
+# every check, but serves those reads from its own checkout of the candidate
+# (``local_immutable_reader``), as the new-module lane rereads only mutable
+# state (docs/reviewed-pr-promotion.md, "Reviewed replacement (inactive)",
+# "Read budget"). The rebuilt record must equal the attested one.
+LIVE_REREADS: Final = 4
+# GitHub's own bound for one blob read; a blob over it cannot be read there.
+_LOCAL_BLOB_BOUND: Final = 100 * 1024 * 1024
+
+
+# One local Git command; the network reads it replaces had their own bounds.
+_LOCAL_GIT_SECONDS: Final = 300
+
+
+def _local_git(repo: Path, *arguments: str) -> subprocess.CompletedProcess:
+    # The writer's ``git``: in the protected runtime, the trusted Git wrapper,
+    # which admits exactly these command forms and runs Git without replace
+    # refs, grafts or lazy fetches (GIT_NO_REPLACE_OBJECTS, GIT_GRAFT_FILE,
+    # GIT_NO_LAZY_FETCH), so a commit or tree lists what its id names. Only
+    # blobs are re-hashed by the verifier.
+    try:
+        return subprocess.run(
+            ["git", "-C", str(repo), *arguments],
+            capture_output=True,
+            check=False,
+            timeout=_LOCAL_GIT_SECONDS,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise AdmissionError(
+            f"the checkout cannot run git {arguments[0]}: {type(exc).__name__}"
+        ) from exc
+
+
+def local_immutable_reader(
+    repo: Path, *, repository: str, pr: int, base: str, head: str
+) -> Callable[[str], object]:
+    """GitHub's answer for the immutable reads of one admission, from Git.
+
+    Only the objects of the admission of ``base`` and ``head`` are served,
+    as the JSON that the GitHub API gives for them and that the verifier
+    reads: the comparison ``base...head``, the pages of the PR's file list,
+    the recursive tree of either commit, and a blob listed in either tree.
+    Any other path refuses, so a moved PR base or head cannot be read here.
+    The file list is the tree delta of the two commits, which is what the
+    verifier requires GitHub's lists to equal. Under the trusted Git wrapper
+    nothing is read from the network and no replace ref or graft applies.
+    Each tree and the delta are listed once per reader.
+    """
+    _require_enabled()
+    if not re.fullmatch(r"TheAxiomFoundation/rulespec-[a-z]{2}", str(repository)):
+        raise AdmissionError("invalid replacement repository")
+    if type(pr) is not int or pr <= 0:
+        raise AdmissionError("invalid candidate PR number")
+    for value in (base, head):
+        if not isinstance(value, str) or not _SHA1.fullmatch(value):
+            raise AdmissionError("base and head must be exact commits")
+    root = "/repos/" + repository
+    files_path = re.compile(
+        re.escape(f"{root}/pulls/{pr}/files") + r"\?per_page=100&page=([1-9][0-9]?)"
+    )
+    blob_path = re.compile(re.escape(f"{root}/git/blobs/") + r"([0-9a-f]{40})")
+    trees: dict[str, dict] = {}
+
+    def tree(commit: str) -> dict:
+        if commit not in trees:
+            listed = _local_git(
+                repo, "ls-tree", "-r", "-t", "-l", "-z", "--full-tree", commit
+            )
+            if listed.returncode != 0:
+                raise AdmissionError(
+                    f"the checkout cannot list the tree of {commit[:12]}"
+                )
+            entries = []
+            for item in filter(None, listed.stdout.split(b"\0")):
+                meta, tab, name = item.partition(b"\t")
+                fields = meta.split()
+                try:
+                    path = name.decode("utf-8")
+                    mode, kind, sha, size = (field.decode("ascii") for field in fields)
+                except (UnicodeDecodeError, ValueError) as exc:
+                    raise AdmissionError(
+                        f"the checkout lists an unreadable entry in {commit[:12]}"
+                    ) from exc
+                if tab != b"\t" or not _SHA1.fullmatch(sha):
+                    raise AdmissionError(
+                        f"the checkout lists an unreadable entry in {commit[:12]}"
+                    )
+                entry: dict[str, object] = {
+                    "path": path,
+                    "mode": mode,
+                    "type": kind,
+                    "sha": sha,
+                }
+                if kind == "blob":
+                    if not size.isdigit():
+                        raise AdmissionError(
+                            f"the checkout lists an unreadable entry in {commit[:12]}"
+                        )
+                    entry["size"] = int(size)
+                entries.append(entry)
+            trees[commit] = {"sha": commit, "truncated": False, "tree": entries}
+        return trees[commit]
+
+    def leaves(commit: str) -> dict[str, tuple]:
+        return {
+            str(entry["path"]): (entry["type"], entry["mode"], entry["sha"])
+            for entry in tree(commit)["tree"]
+            if entry["type"] != "tree"
+        }
+
+    def delta() -> list[dict]:
+        old, new = leaves(base), leaves(head)
+        changed = []
+        for path in sorted(old.keys() | new.keys()):
+            if old.get(path) == new.get(path):
+                continue
+            status = (
+                "added"
+                if path not in old
+                else "removed"
+                if path not in new
+                else "modified"
+            )
+            changed.append({"filename": path, "status": status})
+        return changed
+
+    def read(path: str) -> object:
+        if path == f"{root}/compare/{base}...{head}":
+            ancestor = _local_git(repo, "merge-base", "--is-ancestor", base, head)
+            if ancestor.returncode not in (0, 1):
+                raise AdmissionError("the checkout cannot compare the candidate")
+            if ancestor.returncode == 1:
+                return {"status": "diverged", "merge_base_commit": {"sha": None}}
+            return {
+                "status": "identical" if base == head else "ahead",
+                "merge_base_commit": {"sha": base},
+                "files": delta(),
+            }
+        page = files_path.fullmatch(path)
+        if page is not None:
+            first = (int(page.group(1)) - 1) * 100
+            return delta()[first : first + 100]
+        for commit in (base, head):
+            if path == f"{root}/git/trees/{commit}?recursive=1":
+                return json.loads(json.dumps(tree(commit)))
+        listed_blob = blob_path.fullmatch(path)
+        if listed_blob is not None:
+            sha = listed_blob.group(1)
+            sizes = {
+                entry["sha"]: entry["size"]
+                for commit in (base, head)
+                for entry in tree(commit)["tree"]
+                if entry["type"] == "blob"
+            }
+            if sha not in sizes:
+                raise AdmissionError(
+                    f"blob {sha[:12]} is not in a tree of this admission"
+                )
+            if sizes[sha] > _LOCAL_BLOB_BOUND:
+                raise AdmissionError(f"blob {sha[:12]} exceeds the blob read bound")
+            raw = _local_git(repo, "cat-file", "blob", sha)
+            if raw.returncode != 0:
+                raise AdmissionError(f"the checkout cannot read blob {sha[:12]}")
+            return {
+                "sha": sha,
+                "size": len(raw.stdout),
+                "encoding": "base64",
+                "content": base64.b64encode(raw.stdout).decode("ascii"),
+            }
+        raise AdmissionError(
+            "the writer's re-verification reads no such immutable object: " + path
+        )
+
+    return read
+
+
+def reverify_replacement_candidate(
+    selector: ReplacementSelector,
+    record: Mapping[str, object],
+    *,
+    checkout: Path,
+    fetch: Callable[[str], object] | None = None,
+) -> Mapping[str, object]:
+    """The writer's live re-verification of an attested admission, or refuse.
+
+    ``verify_replacement_candidate`` runs whole, with every check. Its reads
+    of the pull request and of the main and candidate branch refs go to
+    GitHub (``fetch``, by default ``github_json``; ``LIVE_REREADS`` reads).
+    Its reads of the objects named by id go to ``checkout``, the writer's
+    checkout of the candidate, for the base of the attested ``record`` and
+    the selector's head only. The record it rebuilds must equal ``record``:
+    the same base, head, PR, digests of every byte read and owner census.
+    """
+    _require_enabled()
+    if not isinstance(selector, ReplacementSelector):
+        raise AdmissionError("replacement selector is not a replacement selector")
+    if (
+        not isinstance(record, Mapping)
+        or record.get("candidate_commit") != selector.head
+    ):
+        raise AdmissionError("attested replacement record is not for this head")
+    live = github_json if fetch is None else fetch
+    immutable = local_immutable_reader(
+        Path(checkout),
+        repository=selector.repository,
+        pr=selector.pr,
+        base=str(record.get("base_commit")),
+        head=selector.head,
+    )
+    root = "/repos/" + selector.repository
+    mutable = {
+        f"{root}/pulls/{selector.pr}",
+        root + "/git/ref/heads/main",
+        root + "/git/ref/heads/" + urllib.parse.quote(selector.branch, safe=""),
+    }
+
+    def read(path: str) -> object:
+        return live(path) if path in mutable else immutable(path)
+
+    if verify_replacement_candidate(selector, fetch=read) != record:
+        raise AdmissionError("reviewed replacement admission is no longer current")
+    return record

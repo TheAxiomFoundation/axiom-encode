@@ -219,7 +219,7 @@ def test_every_unit_is_reviewed_on_its_own_bytes_before_any_signature(
 # --- (b) the second unit's review does not pass: nothing is signed ------------
 
 
-@pytest.mark.parametrize("mode", ["failed", "unavailable", "partial", "raises"])
+@pytest.mark.parametrize("mode", ["failed", "unavailable", "incomplete", "raises"])
 def test_the_second_unit_without_a_passed_review_stops_the_batch(
     reviewed, monkeypatch, capsys, mode
 ):
@@ -228,7 +228,7 @@ def test_the_second_unit_without_a_passed_review_stops_the_batch(
         reviewed.outputs["b"] = FAIL
     elif mode == "unavailable":
         reviewed.outputs["b"] = ("reviewer_unavailable: no reviewer CLI", 1)
-    elif mode == "partial":
+    elif mode == "incomplete":
         reviewed.truncate_for = "b"
     else:
         reviewed.raise_for = "b"
@@ -241,7 +241,9 @@ def test_the_second_unit_without_a_passed_review_stops_the_batch(
     if mode == "raises":
         assert message.endswith("reviewer process crashed")
     else:
-        assert f"has none: status {mode}" in message
+        # An incomplete review is recorded as one without a verdict.
+        status = "failed" if mode == "failed" else "unavailable"
+        assert f"has none: status {status}" in message
         assert message.endswith("Nothing was signed.")
     # Every unit was validated; the review stopped at the second unit; no
     # signature was requested for any unit and no manifest exists.

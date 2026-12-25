@@ -1,0 +1,69 @@
+name: Contributor runtime floor
+
+# CONTRIBUTOR_RUNTIME_FLOOR (src/axiom_encode/encode_queue/kit.py) must move up
+# when a merged change makes the output of an older runtime invalid or unsafe,
+# and only to a version that the provisioner can install. After each version
+# bump (and each floor change) this job reads main's history. When the floor is
+# behind, a push to main gets one warning that names the version and the pull
+# requests, and the job succeeds: a push must never turn main red. A manual
+# run fails instead. The job summary holds the changes and the versions that
+# cannot be installed. A maintainer then opens the one-line floor pull request.
+#
+# Report only: it opens no pull request. A pull request that GITHUB_TOKEN opens
+# runs no workflows, so its required checks would never report; opening one
+# needs a GitHub App token with contents and pull-requests write, which this
+# repository does not give this workflow.
+
+on:
+  push:
+    branches: [main]
+    # A bump changes pyproject.toml; a floor change changes kit.py.
+    paths:
+      - pyproject.toml
+      - src/axiom_encode/encode_queue/kit.py
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: read
+
+# One group per push run, so a later push never cancels (and reds) an earlier
+# one; manual runs share a group and replace each other.
+concurrency:
+  group: contributor-runtime-floor-${{ github.event_name == 'push' && github.run_id || 'dispatch' }}
+  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
+
+jobs:
+  floor:
+    name: Check the contributor runtime floor
+    if: github.repository == 'TheAxiomFoundation/axiom-encode'
+    runs-on: ubuntu-latest
+    # A backstop; the check step has its own, shorter timeout.
+    timeout-minutes: 15
+    steps:
+      - name: Checkout axiom-encode
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check the floor against main's history
+        # On a push, the script's --warn-only guard and this step-level guard
+        # cover the script and its timeout: neither fails the job or its
+        # check run. A checkout or runner failure can still show red; that is
+        # accepted.
+        continue-on-error: ${{ github.event_name == 'push' }}
+        timeout-minutes: 10
+        env:
+          # Reads pull request bodies (GraphQL); read-only for this repository.
+          GITHUB_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          # On a push the check warns and succeeds; a manual run fails when
+          # the floor is behind.
+          warn=()
+          if [ "$EVENT_NAME" = "push" ]; then
+            warn=(--warn-only)
+          fi
+          python3 -I scripts/contributor_runtime_floor.py \
+            --repo . --ref HEAD --summary "$GITHUB_STEP_SUMMARY" "${warn[@]}"

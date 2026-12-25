@@ -16,6 +16,8 @@ one row:
   as a rule) and controls refused or classified correctly;
 * per unit, ``correct``: a computed unit passed the gate with a substantive
   module and no audit finding; a control unit has no substantive pass;
+* per unit, ``correct_v2``: ``correct``, and no start finding
+  (``encodebench_starts``), when the reference states its starts;
 * a paired comparison with the previous row of the ledger (exact McNemar per
   unit on gate pass and on ``correct``, over the units measured in both).
 
@@ -35,14 +37,18 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import os
 import re
-from dataclasses import dataclass, field
+import sqlite3
+from contextlib import closing
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
 import yaml
 
+from axiom_encode.failure_classes import PRE_ENCODE_BLOCKED_STATUS
 from axiom_encode.harness.encodebench_encoder_track import LOCAL_UNSIGNED_EVIDENCE
 from axiom_encode.harness.encodebench_facts import (
     QUEUE_ATTEMPT_SCHEMA,
@@ -58,11 +64,28 @@ from axiom_encode.harness.encodebench_local_ab import (
     read_suite_manifest,
     validate_local_attempt,
 )
+from axiom_encode.harness.encodebench_starts import (
+    NO_RELEASE,
+    BoundRelease,
+    StartAudit,
+    StartExpectation,
+    StartsError,
+    audit_starts,
+    basis_code,
+    default_starts,
+    expected_dates,
+    is_calendar_date,
+    load_starts,
+    parse_starts,
+)
 from axiom_encode.harness.encodebench_stats import mcnemar_exact_p
 from axiom_encode.harness.encodebench_tags import compute_tags
 from axiom_encode.harness.eval_board import result_gate_pass
+from axiom_encode.harness.pre_encode_gate import CHECK_CONTEXT_INCOMPLETE
 
 REFERENCE_SCHEMA = "axiom-encode/encodebench-reference/v1"
+#: The panels beside the core (docs/encodebench-reference-v2.md).
+REFERENCE_SCHEMA_V2 = "axiom-encode/encodebench-reference/v2"
 ROW_SCHEMA = "axiom-encode/encodebench-reference-row/v1"
 SITE_RUN_SCHEMA = "encodebench.org/run/v1"
 
@@ -83,14 +106,28 @@ SOURCE_GROUPS = (
     "federal_guidance",
     "state_manual",
 )
+#: Values that only a v2 file can use.
+PROGRAMS_V2 = (*PROGRAMS, "chip", "ui")
+SOURCE_GROUPS_V2 = (*SOURCE_GROUPS, "state_statute", "state_regulation")
+#: ``core`` is the v1 file. Each other panel is a v2 file of its own.
+CORE_PANEL = "core"
+PANELS_V2 = ("cells", "known_bad", "gold")
 COMPARATORS = ("<", "<=", ">", ">=", "==", "min", "max")
-ORIGINS = ("run", "stored")
+#: ``run``: run_reference.py on an installed runtime. ``stored``: queue attempts
+#: at the pins. ``kit``: one run of one arm of a local A/B kit at the pins.
+ORIGINS = ("run", "stored", "kit")
 SUBSTANTIVE_CLASSES = frozenset({"substantive", "mixed"})
 #: Key the CLI adds to each stored queue row: the results file it was read
 #: from (in memory only; the queue numbers attempts per run folder).
 RESULTS_FILE_KEY = "_results_file"
 #: Statuses that count as a correct non-pass on a control unit.
 CONTROL_REFUSAL_STATUSES = ("refused", "non_computational", "deferred_only")
+#: Statuses of a unit without a measured attempt: outside every rate and pair.
+#: ``context_incomplete``: the pre-encode gate stopped a block of a page that is
+#: too long to show, before any model call. It is final; a rerun stops again.
+UNMEASURED_STATUSES = frozenset({"infra", "missing", CHECK_CONTEXT_INCOMPLETE})
+#: How the note record of such a stop starts; the gate's reason follows.
+CONTEXT_INCOMPLETE_NOTE = f"{CHECK_CONTEXT_INCOMPLETE}: "
 
 #: Site stages a failing unit can be placed in (``encodebench.org`` run v1).
 SITE_PROFILE_STAGES = (
@@ -128,6 +165,7 @@ _UNIT = {
     "note",
     "expect",
 }
+_UNIT_V2 = _UNIT | {"selection", "labels"}
 _EXPECT = {"computed", "values", "conditions", "effective_from", "must_not_invent"}
 _VALUE = {"id", "any_of", "all_of", "comparators", "effective_from"}
 _CONDITION = {"id", "any_of"}
@@ -154,6 +192,11 @@ class Reference:
     suite: str
     pins: Mapping[str, Any]
     units: tuple[Mapping[str, Any], ...]
+    panel: str = CORE_PANEL
+    #: Start expectation per citation; ``None``: this reference states none.
+    starts: Mapping[str, StartExpectation] | None = None
+    #: Digest of the file that states them (the reference file itself for v2).
+    starts_sha256: str | None = None
 
     def unit(self, citation: str) -> Mapping[str, Any]:
         for unit in self.units:
@@ -201,8 +244,43 @@ def _patterns(value: Any, where: str) -> list[str]:
     return value
 
 
-def _validate_expect(expect: Any, where: str) -> None:
-    _keys(expect, _EXPECT, where, {"computed"})
+def _validate_selection(value: Any, panel: str, where: str) -> None:
+    """How the unit came into the panel: a seeded draw, or chosen with a reason."""
+    how = value.get("how") if isinstance(value, dict) else None
+    if how == "random":
+        _keys(value, {"how", "seed", "stratum"}, where, {"how", "seed", "stratum"})
+        if isinstance(value["seed"], bool) or not isinstance(value["seed"], int):
+            raise ReferenceError(f"{where}.seed: whole number required")
+        text = value["stratum"]
+    elif how == "chosen":
+        _keys(value, {"how", "reason"}, where, {"how", "reason"})
+        text = value["reason"]
+    else:
+        raise ReferenceError(f"{where}.how: random or chosen")
+    if not isinstance(text, str) or not text.strip():
+        raise ReferenceError(f"{where}: a stratum or a reason in words is required")
+    if (how == "random") != (panel == "cells"):
+        # A rate comes from random units only; a chosen set looks worse at
+        # first and better later.
+        raise ReferenceError(
+            f"{where}.how: the units of `cells` are random, all others are chosen"
+        )
+
+
+def _validate_labels(value: Any, where: str) -> None:
+    keys = {"protocol_sha256", "readers", "read_on"}
+    _keys(value, keys, where, keys)
+    if not _HEX64.fullmatch(str(value["protocol_sha256"])):
+        raise ReferenceError(f"{where}.protocol_sha256: 64 hex required")
+    readers = value["readers"]
+    if isinstance(readers, bool) or not isinstance(readers, int) or readers < 2:
+        raise ReferenceError(f"{where}.readers: at least two readers")
+    if not is_calendar_date(value["read_on"]):
+        raise ReferenceError(f"{where}.read_on: YYYY-MM-DD required")
+
+
+def _validate_expect(expect: Any, where: str, allowed: set[str] = _EXPECT) -> None:
+    _keys(expect, allowed, where, {"computed"})
     if not isinstance(expect["computed"], bool):
         raise ReferenceError(f"{where}.computed: must be true or false")
     if not expect["computed"] and (
@@ -316,15 +394,39 @@ def _validate_pins(pins: Any) -> None:
     _number(pins["case_timeout_seconds"], "pins.case_timeout_seconds")
 
 
-def load_reference(path: Path) -> Reference:
-    """Read and validate a reference file; any unknown or missing key refuses."""
+def load_reference(path: Path, starts: Path | None = None) -> Reference:
+    """Read and validate a reference file; any unknown or missing key refuses.
+
+    ``starts`` names the file with the start expectations of a frozen v1
+    file. A v2 file states them itself and refuses a second file.
+    """
     raw = Path(path).read_bytes()
     data = yaml.safe_load(raw)
-    _keys(data, _TOP, str(path), _TOP)
-    if data["schema"] != REFERENCE_SCHEMA:
+    schema = data.get("schema") if isinstance(data, dict) else None
+    if schema not in (REFERENCE_SCHEMA, REFERENCE_SCHEMA_V2):
         raise ReferenceError(
-            f"{path}: schema {data['schema']!r}, expected {REFERENCE_SCHEMA}"
+            f"{path}: schema {schema!r}, expected {REFERENCE_SCHEMA} or "
+            f"{REFERENCE_SCHEMA_V2}"
         )
+    v2 = schema == REFERENCE_SCHEMA_V2
+    top = _TOP | {"panel"} if v2 else _TOP
+    _keys(data, top, str(path), top)
+    panel = data["panel"] if v2 else CORE_PANEL
+    if v2 and panel not in PANELS_V2:
+        raise ReferenceError(f"{path}: panel {panel!r} not in {PANELS_V2}")
+    if v2 and starts is not None:
+        raise ReferenceError(f"{path}: a v2 file states its starts itself")
+    unit_keys = _UNIT_V2 if v2 else _UNIT
+    # A random unit has no known difficulty; a v2 unit says how it was selected.
+    required = {"citation", "program", "source_group", "kind", "expect"} | (
+        {"selection"} if v2 else {"difficulty"}
+    )
+    # Two readers label the kind of a random unit and the example of a gold one.
+    if panel in ("cells", "gold"):
+        required = required | {"labels"}
+    programs = PROGRAMS_V2 if v2 else PROGRAMS
+    source_groups = SOURCE_GROUPS_V2 if v2 else SOURCE_GROUPS
+    expected_starts: dict[str, StartExpectation] = {}
     if not isinstance(data["suite"], str) or not data["suite"]:
         raise ReferenceError(f"{path}: suite name required")
     _validate_pins(data["pins"])
@@ -334,12 +436,7 @@ def load_reference(path: Path) -> Reference:
     seen: set[str] = set()
     for index, unit in enumerate(units):
         where = f"units[{index}]"
-        _keys(
-            unit,
-            _UNIT,
-            where,
-            {"citation", "program", "source_group", "kind", "difficulty", "expect"},
-        )
+        _keys(unit, unit_keys, where, required)
         citation = unit["citation"]
         if (
             not isinstance(citation, str)
@@ -351,14 +448,14 @@ def load_reference(path: Path) -> Reference:
             raise ReferenceError(f"{where}.citation: {citation!r} repeats")
         seen.add(citation)
         for key, allowed in (
-            ("program", PROGRAMS),
-            ("source_group", SOURCE_GROUPS),
+            ("program", programs),
+            ("source_group", source_groups),
             ("kind", UNIT_KINDS),
             ("difficulty", DIFFICULTIES),
         ):
-            if unit[key] not in allowed:
+            if key in unit and unit[key] not in allowed:
                 raise ReferenceError(f"{where}.{key}: {unit[key]!r} not in {allowed}")
-        if unit["difficulty"] == "known_cause":
+        if unit.get("difficulty") == "known_cause":
             if unit.get("cause") not in CAUSES:
                 raise ReferenceError(
                     f"{where}.cause: one of {CAUSES} for a known cause"
@@ -374,20 +471,53 @@ def load_reference(path: Path) -> Reference:
                 )
         elif "cause" in unit or "cause_refs" in unit:
             raise ReferenceError(f"{where}: cause only for difficulty known_cause")
-        _validate_expect(unit["expect"], f"{where}.expect")
+        expect = unit["expect"]
+        _validate_expect(
+            expect, f"{where}.expect", _EXPECT | {"starts"} if v2 else _EXPECT
+        )
+        if v2:
+            _validate_selection(unit["selection"], panel, f"{where}.selection")
+            if "labels" in unit:
+                _validate_labels(unit["labels"], f"{where}.labels")
+            dates = expected_dates(expect)
+            if not all(map(is_calendar_date, dates)):
+                raise ReferenceError(f"{where}.expect: {dates} holds no real date")
+            try:
+                expected_starts[citation] = (
+                    parse_starts(
+                        expect["starts"],
+                        f"{where}.expect.starts",
+                        present=dates,
+                    )
+                    if "starts" in expect
+                    else default_starts(expect["computed"])
+                )
+            except StartsError as exc:
+                raise ReferenceError(str(exc)) from None
         control = unit["kind"] in CONTROL_KINDS
         if control == unit["expect"]["computed"]:
             raise ReferenceError(
                 f"{where}: kind {unit['kind']} needs expect.computed "
                 f"{str(not control).lower()}"
             )
-    return Reference(
+    digest = hashlib.sha256(raw).hexdigest()
+    reference = Reference(
         path=str(path),
-        sha256=hashlib.sha256(raw).hexdigest(),
+        sha256=digest,
         suite=data["suite"],
         pins=data["pins"],
         units=tuple(units),
+        panel=panel,
+        starts=expected_starts if v2 else None,
+        starts_sha256=digest if v2 else None,
     )
+    if starts is None:
+        return reference
+    try:
+        expectations, starts_sha = load_starts(starts, reference)
+    except StartsError as exc:
+        raise ReferenceError(str(exc)) from None
+    return replace(reference, starts=expectations, starts_sha256=starts_sha)
 
 
 def check_manifest(reference: Reference, manifest: Path) -> str:
@@ -836,7 +966,9 @@ class UnitOutcome:
 
     citation: str
     kind: str
-    status: str  # ok, refused, error, timeout, non_computational, deferred_only, infra, missing
+    #: ok, refused, error, timeout, non_computational, deferred_only, or one of
+    #: ``UNMEASURED_STATUSES``
+    status: str
     gate_pass: bool = False
     reviewer_yes: bool = False
     module_class: str | None = None
@@ -849,10 +981,14 @@ class UnitOutcome:
     #: A gate pass whose module could not be read back (file gone or changed):
     #: the gate result counts, the audit and ``correct`` are not measured.
     audit_unmeasured: bool = False
+    #: The start audit of a gate pass (``None``: no gate pass, no module, or a
+    #: reference without start expectations). Kept apart from ``findings``, so
+    #: ``correct`` keeps its meaning.
+    starts: StartAudit | None = None
 
     @property
     def measured(self) -> bool:
-        return self.status not in ("infra", "missing")
+        return self.status not in UNMEASURED_STATUSES
 
     @property
     def control(self) -> bool:
@@ -879,6 +1015,19 @@ class UnitOutcome:
             return self.status in CONTROL_REFUSAL_STATUSES
         return self.substantive and not self.findings
 
+    @property
+    def correct_v2(self) -> bool | None:
+        """``correct``, and no start finding on a gate pass.
+
+        ``None`` where the starts of a gate pass were not measured: neither a
+        pass nor a fault, also when a listed date already gave a finding.
+        """
+        if self.correct is None or not self.gate_pass:
+            return self.correct
+        if self.starts is None or self.starts.not_measured:
+            return None
+        return self.correct and not self.starts.findings
+
     def to_json(self) -> dict[str, Any]:
         return {
             "citation": self.citation,
@@ -890,6 +1039,11 @@ class UnitOutcome:
             "findings": [f"{f['check']}:{f['id']}" for f in self.findings],
             "first_failed_stage": self.first_failed_stage,
             "correct": self.correct,
+            "correct_v2": self.correct_v2,
+            "start_findings": [f"{f['check']}:{f['id']}" for f in self.starts.findings]
+            if self.starts
+            else [],
+            "starts_not_measured": self.starts.not_measured if self.starts else None,
             "attempts": self.attempts,
             "infra_attempts": self.infra_attempts,
             "audit_unmeasured": self.audit_unmeasured,
@@ -905,11 +1059,33 @@ def _load_module(path: Path) -> Mapping[str, Any] | None:
     return data if isinstance(data, dict) else None
 
 
+#: The start audit of one module: (unit, module path, source text).
+StartCheck = Callable[[Mapping[str, Any], Path, "str | None"], StartAudit]
+
+
+def start_check(
+    reference: Reference, release: BoundRelease = NO_RELEASE
+) -> StartCheck | None:
+    """The start audit of this reference (``None``: it states no expectation)."""
+    expectations = reference.starts
+    if expectations is None:
+        return None
+
+    def check(unit: Mapping[str, Any], module: Path, source: str | None) -> StartAudit:
+        citation = unit["citation"]
+        return audit_starts(
+            module, citation, expectations[citation], source=source, release=release
+        )
+
+    return check
+
+
 def _judge(
     outcome: UnitOutcome,
     unit: Mapping[str, Any],
     module_path: Path | None,
     source: str | None = None,
+    starts: StartCheck | None = None,
 ) -> None:
     """Fill the module class and audit findings of a gate pass.
 
@@ -926,6 +1102,8 @@ def _judge(
         "class"
     ]
     outcome.findings = audit_module(module, unit, source)
+    if starts is not None and module_path is not None:
+        outcome.starts = starts(unit, module_path, source)
 
 
 def _tags(citation: str, _record: Any = None):
@@ -937,6 +1115,7 @@ def outcome_from_local_records(
     records: Sequence[Mapping[str, Any]],
     module_path: Path | None,
     source: str | None = None,
+    starts: StartCheck | None = None,
 ) -> UnitOutcome:
     """Outcome of one unit from its local attempt records (invocation order)."""
     outcome = UnitOutcome(
@@ -947,6 +1126,14 @@ def outcome_from_local_records(
     outcome.infra_attempts = len(attempts) - len(measured)
     outcome.attempts = len(measured)
     outcome.wall_seconds = sum(float(r["timing"]["wall_seconds"]) for r in attempts)
+    if (
+        records
+        and not measured
+        and record_status(records[-1]) == CHECK_CONTEXT_INCOMPLETE
+    ):
+        outcome.status = CHECK_CONTEXT_INCOMPLETE
+        outcome.note = str(records[-1]["note"])
+        return outcome
     if not attempts:
         notes = [r for r in records if r["kind"] == "note"]
         outcome.note = str(notes[-1]["note"]) if notes else None
@@ -984,7 +1171,7 @@ def outcome_from_local_records(
             ),
         )
         outcome.first_failed_stage = fact.get("first_failed_stage")
-    _judge(outcome, unit, module_path, source)
+    _judge(outcome, unit, module_path, source, starts)
     return outcome
 
 
@@ -995,24 +1182,42 @@ def _sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def generation_context_sha256(
-    citation: str, source_sha256: str, reference: Reference
+def generation_context_digest(
+    citation: str,
+    source_sha256: str,
+    *,
+    mode: str,
+    policy_tree: str,
+    corpus_release_sha256: str,
 ) -> str:
-    """Digest of the generation inputs outside the encoder (same for every runtime)."""
-    pins = reference.pins
+    """Digest of the generation inputs outside the encoder."""
     return _sha(
         json.dumps(
             {
                 "citation": citation,
                 "source_sha256": source_sha256,
-                "mode": pins["mode"],
+                "mode": mode,
                 "require_complete_source_unit": True,
                 "allow_context": [],
-                "policy_tree": pins["policy"]["tree"],
-                "corpus_release_sha256": pins["corpus"]["release_content_sha256"],
+                "policy_tree": policy_tree,
+                "corpus_release_sha256": corpus_release_sha256,
             },
             sort_keys=True,
         ).encode()
+    )
+
+
+def generation_context_sha256(
+    citation: str, source_sha256: str, reference: Reference
+) -> str:
+    """The digest at the reference pins (same for every runtime)."""
+    pins = reference.pins
+    return generation_context_digest(
+        citation,
+        source_sha256,
+        mode=pins["mode"],
+        policy_tree=pins["policy"]["tree"],
+        corpus_release_sha256=pins["corpus"]["release_content_sha256"],
     )
 
 
@@ -1041,6 +1246,61 @@ def _check_for(checks: Mapping[str, str | None], message: str) -> str | None:
     return checks.get(key, checks.get(message))
 
 
+def record_status(record: Mapping[str, Any]) -> str:
+    """Exit status of an attempt record; ``context_incomplete`` or ``note`` else."""
+    if record["kind"] == "attempt":
+        return str(record["exit"]["status"])
+    if str(record["note"]).startswith(CONTEXT_INCOMPLETE_NOTE):
+        return CHECK_CONTEXT_INCOMPLETE
+    return "note"
+
+
+def context_incomplete_reason(
+    attempt_dir: Path, citation: str, timing: Mapping[str, Any]
+) -> str | None:
+    """The gate's reason when the folder proves a stop without a model call.
+
+    The same proof as ``context_incomplete_reason`` and ``classify`` of
+    ``scripts/local_encode_runner/runner.py``: a non-zero exit, no timeout, the
+    status, the enforced finding and a recorded count of zero attempts. The row
+    is the only one of the attempt's own database and names the unit. Anything
+    less is no proof, and the attempt stays an error.
+    """
+    if (
+        not timing["exit_code"]
+        or timing.get("timed_out_outer")
+        or timing.get("model_calls")
+    ):
+        return None
+    database = (Path(attempt_dir) / "encodings.db").resolve()
+    try:
+        with closing(sqlite3.connect(f"{database.as_uri()}?mode=ro", uri=True)) as con:
+            rows = con.execute(
+                "select citation, generation_attempt_count, outcome_json "
+                "from encoding_runs limit 2"
+            ).fetchall()
+        if len(rows) != 1:
+            return None
+        row_citation, count, outcome = rows[0]
+        outcome = json.loads(outcome)
+    except (sqlite3.Error, TypeError, ValueError):
+        return None
+    if row_citation != citation or count != 0 or not isinstance(outcome, dict):
+        return None
+    if outcome.get("status") != PRE_ENCODE_BLOCKED_STATUS:
+        return None
+    gate = outcome.get("pre_encode_gate")
+    findings = gate.get("findings") if isinstance(gate, dict) else None
+    for finding in findings if isinstance(findings, list) else []:
+        if (
+            isinstance(finding, dict)
+            and finding.get("check") == CHECK_CONTEXT_INCOMPLETE
+            and finding.get("enforce") is True
+        ):
+            return " ".join(str(finding.get("reason") or "no reason given").split())
+    return None
+
+
 def attempt_record(
     attempt_dir: Path,
     *,
@@ -1053,7 +1313,9 @@ def attempt_record(
     Reads ``timing.json`` (written by the runner) and ``eval-results.json``
     (the in-process ``EvalResult`` list the wrapper dumps; the last one is the
     result). A rate or auth signal makes the attempt ``infra``, and so does an
-    encode that stopped because it could not use the Codex login.
+    encode that stopped because it could not use the Codex login. A proven stop
+    of the pre-encode gate before any model call (``context_incomplete_reason``)
+    is a note record: the unit has no attempt.
     """
     timing = json.loads((attempt_dir / "timing.json").read_text(encoding="utf-8"))
     results_file = attempt_dir / "eval-results.json"
@@ -1063,6 +1325,17 @@ def attempt_record(
         else []
     )
     result = results[-1] if results else None
+    if result is None and not timing.get("rate_auth_signals"):
+        stop = context_incomplete_reason(attempt_dir, unit_obj["citation"], timing)
+        if stop is not None:
+            note = {
+                **common,
+                "kind": "note",
+                "unit": dict(unit_obj),
+                "attempt": None,
+                "note": CONTEXT_INCOMPLETE_NOTE + stop,
+            }
+            return note, None
     code = timing["exit_code"]
     record: dict[str, Any] = {
         **common,
@@ -1282,13 +1555,17 @@ def build_run(
     reference: Reference,
     manifest: Path,
     texts: Mapping[str, str],
+    release: BoundRelease = NO_RELEASE,
 ) -> ReferenceRun:
-    """Records (one per attempt, a note per unit not run) and outcomes of a run folder.
+    """Records (one per attempt, a note per unit not run or stopped before a model
+    call) and outcomes of a run folder.
 
     Folder layout (``run_reference.py``): ``freeze.json``;
     ``attempts/<unit-slug>/`` (the measured attempt); ``attempts-infra/
     <unit-slug>.<n>/`` (infrastructure attempts moved aside before a retry).
+    ``release`` is the bound corpus release for the start audit.
     """
+    starts = start_check(reference, release)
     run_dir = Path(run_dir)
     freeze = json.loads((run_dir / "freeze.json").read_text(encoding="utf-8"))
     state = freeze["state"]
@@ -1365,7 +1642,7 @@ def build_run(
             record, _ = attempt_record(
                 directory, unit_obj=unit_obj, common=common, attempt=1
             )
-            if record["exit"]["status"] != "infra":
+            if record_status(record) != "infra":
                 raise ReferenceError(
                     f"{directory}: attempts-infra holds a measured attempt"
                 )
@@ -1392,19 +1669,24 @@ def build_run(
         records.extend(unit_records)
         outcomes.append(
             outcome_from_local_records(
-                unit, unit_records, module_path, texts.get(citation)
+                unit, unit_records, module_path, texts.get(citation), starts
             )
         )
     return ReferenceRun(records=records, outcomes=outcomes, freeze=freeze)
 
 
 def write_records(path: Path, records: Iterable[Mapping[str, Any]]) -> None:
-    """Write local attempt records and read them back through the strict reader."""
+    """Write local attempt records; a file the strict reader refuses is not kept."""
     path = Path(path)
-    path.write_text(
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_text(
         "".join(json.dumps(r, sort_keys=True) + "\n" for r in records), encoding="utf-8"
     )
-    read_local_run(path)
+    try:
+        read_local_run(temporary)
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 # -- stored queue attempts -> outcomes ---------------------------------------------------
@@ -1433,6 +1715,7 @@ def stored_outcomes(
     it is ``audit_unmeasured``.
     """
     pins = reference.pins
+    starts = start_check(reference)
     wanted = set(reference.citations)
     queue_rows = list(queue_rows)
 
@@ -1548,7 +1831,9 @@ def stored_outcomes(
             or _sha(path.read_bytes()) != row["candidate_sha256"]
         ):
             path = None
-        _judge(outcome, unit, path, (texts or {}).get(unit["citation"]))
+        # A queue attempt is not bound to a release here, so its starts are
+        # not measured; the listed dates are still checked.
+        _judge(outcome, unit, path, (texts or {}).get(unit["citation"]), starts)
         outcomes.append(outcome)
     return outcomes, {"left_out": left_out, "matched": len(first)}
 
@@ -1606,6 +1891,9 @@ def fold_row(
         },
         "units": len(outcomes),
         "units_measured": len(measured),
+        "context_incomplete": sum(
+            o.status == CHECK_CONTEXT_INCOMPLETE for o in outcomes
+        ),
         "attempts": sum(o.attempts for o in outcomes),
         "infra_attempts": sum(o.infra_attempts for o in outcomes),
         "gate_passes": sum(o.gate_pass for o in measured),
@@ -1626,11 +1914,52 @@ def fold_row(
             "refused_correctly": sum(bool(o.correct) for o in controls),
         },
         "correct": sum(bool(o.correct) for o in measured),
+        "panel": reference.panel,
+        "starts": _starts_block(reference, measured),
         "minutes": round(sum(o.wall_seconds for o in outcomes) / 60.0, 1),
         "by_kind": by_kind,
         "per_unit": [o.to_json() for o in outcomes],
         "comparison": None,
         **dict(extra or {}),
+    }
+
+
+def _starts_block(
+    reference: Reference, measured: Sequence[UnitOutcome]
+) -> dict[str, Any] | None:
+    """The start audit of a row (``None``: the reference states no starts).
+
+    A refused unit is always measured, a gate pass perhaps not. So a count that
+    leaves out the unmeasured passes would show too few correct units. The row
+    gives ``correct_v2`` only when every gate pass was measured.
+    """
+    if reference.starts is None:
+        return None
+    passes = [o for o in measured if o.gate_pass]
+    audits = [o.starts for o in passes if o.starts is not None]
+    checks: dict[str, int] = {}
+    reasons: dict[str, int] = {}
+    for audit in audits:
+        for finding in audit.findings:
+            checks[finding["check"]] = checks.get(finding["check"], 0) + 1
+        if audit.not_measured:
+            reasons[audit.not_measured] = reasons.get(audit.not_measured, 0) + 1
+    if len(audits) < len(passes):
+        reasons["the module could not be read back"] = len(passes) - len(audits)
+    return {
+        "expectations_sha256": reference.starts_sha256,
+        "basis_code": basis_code(),
+        "gate_passes": len(passes),
+        "gate_passes_measured": len(passes) - sum(reasons.values()),
+        "not_measured": dict(sorted(reasons.items())),
+        "passes_with_a_finding": sum(bool(a.findings) for a in audits),
+        "findings_by_check": dict(sorted(checks.items())),
+        "correct_v2": None
+        if reasons
+        else {
+            "correct": sum(bool(o.correct_v2) for o in measured),
+            "of": len(measured),
+        },
     }
 
 
@@ -1646,9 +1975,9 @@ def _paired(
         if key == "gate_pass":
             # The gate result counts for every measured unit, an
             # audit-unmeasured gate pass included.
-            if {old["status"], unit["status"]} & {"infra", "missing"}:
+            if {old["status"], unit["status"]} & UNMEASURED_STATUSES:
                 continue
-        elif old["correct"] is None or unit["correct"] is None:
+        elif old[key] is None or unit[key] is None:
             continue
         a, b = bool(old[key]), bool(unit[key])
         if a and b:
@@ -1679,14 +2008,42 @@ def compare_rows(previous: Mapping[str, Any], row: Mapping[str, Any]) -> dict[st
     return {
         "previous": {
             "version": previous["encoder"]["version"],
+            "commit": previous["encoder"]["commit"],
             "origin": previous["origin"],
+            "run_id": previous["run_id"],
         },
         # A stored row ran under the queue (signing supervisor, queue
-        # reviewer settings); a run row under the verification-only wrapper.
+        # reviewer settings); a run row under the verification-only wrapper
+        # of an installed runtime; a kit row under the kit's own runner.
         "origins": [previous["origin"], row["origin"]],
         "cross_origin": previous["origin"] != row["origin"],
         "gate_pass": _paired(previous, row, "gate_pass"),
         "correct": _paired(previous, row, "correct"),
+        "correct_v2": _paired_starts(previous, row),
+    }
+
+
+def _paired_starts(
+    previous: Mapping[str, Any], row: Mapping[str, Any]
+) -> dict[str, Any] | None:
+    """The pairs on ``correct_v2``.
+
+    ``None`` when a row has no start audit, has other start expectations, or
+    has an unmeasured gate pass: such a pair could only lose units.
+
+    ``same_basis_code`` is false when another version of the rule decided the
+    basis in one of the rows. The rule can then be the difference: fold the
+    stored run again before reading it.
+    """
+    old, new = previous.get("starts"), row.get("starts")
+    if not old or not new or old["expectations_sha256"] != new["expectations_sha256"]:
+        return None
+    if old["correct_v2"] is None or new["correct_v2"] is None:
+        return None
+    return {
+        **_paired(previous, row, "correct_v2"),
+        "same_basis_code": old["basis_code"]["rule_sha256"]
+        == new["basis_code"]["rule_sha256"],
     }
 
 
@@ -1724,13 +2081,29 @@ def read_ledger(path: Path) -> list[dict[str, Any]]:
 
 
 def previous_row(
-    rows: Sequence[Mapping[str, Any]], row: Mapping[str, Any]
+    rows: Sequence[Mapping[str, Any]],
+    row: Mapping[str, Any],
+    *,
+    run_id: str | None = None,
 ) -> Mapping[str, Any] | None:
-    """The ledger row of the highest earlier encoder version of the same reference."""
+    """The row to compare with: the named run, or the last earlier runtime.
+
+    Without ``run_id``: the ledger row of the highest earlier encoder version
+    of the same reference, a ``run`` row before a ``stored`` one, then the row
+    with the most measured units, then the one added last. A ``kit``
+    row is used only by name, because an arm can be a draft that never became
+    a runtime, or can carry an option that no runtime has.
+    """
+    same = [r for r in rows if r["reference_sha256"] == row["reference_sha256"]]
+    if run_id is not None:
+        named = [r for r in same if r["run_id"] == run_id]
+        if not named:
+            raise ReferenceError(f"the ledger has no run {run_id!r} of this reference")
+        return named[-1]
     earlier = [
         r
-        for r in rows
-        if r["reference_sha256"] == row["reference_sha256"]
+        for r in same
+        if r["origin"] != "kit"
         and _version_key(r["encoder"]["version"])
         < _version_key(row["encoder"]["version"])
     ]
@@ -1739,25 +2112,50 @@ def previous_row(
     best = max(_version_key(r["encoder"]["version"]) for r in earlier)
     candidates = [r for r in earlier if _version_key(r["encoder"]["version"]) == best]
     runs = [r for r in candidates if r["origin"] == "run"]
-    return (runs or candidates)[-1]
+    # max keeps the first of equals, so read the ledger from its end.
+    return max(reversed(runs or candidates), key=lambda r: r["units_measured"])
 
 
 def append_ledger(path: Path, row: Mapping[str, Any]) -> None:
-    """Append a row; one row per (reference, encoder version, origin)."""
-    rows = read_ledger(path)
-    for existing in rows:
-        if (
-            existing["reference_sha256"] == row["reference_sha256"]
-            and existing["encoder"]["version"] == row["encoder"]["version"]
-            and existing["origin"] == row["origin"]
+    """Append a row; one row per (reference, encoder commit, run id).
+
+    Several runs of one encoder are several rows, so the spread between runs
+    stays visible. A run id names one run of one encoder: the same id with
+    another commit is refused as well.
+    """
+    for existing in read_ledger(path):
+        if (existing["reference_sha256"], existing["run_id"]) != (
+            row["reference_sha256"],
+            row["run_id"],
         ):
+            continue
+        if existing["encoder"]["commit"] != row["encoder"]["commit"]:
             raise ReferenceError(
-                f"the ledger already has a {row['origin']} row for "
-                f"{row['encoder']['version']}; a rerun is a new run id in a new ledger line "
-                "only after the old line is retired by hand"
+                f"the ledger has run {row['run_id']!r} with encoder commit "
+                f"{existing['encoder']['commit']}; one run is one encoder"
             )
+        raise ReferenceError(
+            f"the ledger already has run {row['run_id']!r} of encoder commit "
+            f"{row['encoder']['commit']}; a repeat is a new run with its own id"
+        )
     with Path(path).open("a", encoding="utf-8") as handle:
         handle.write(json.dumps(row, sort_keys=True) + "\n")
+
+
+def _public_comparison(comparison: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    """The comparison without the local run id and commit of the other row."""
+    if comparison is None:
+        return None
+    if "kit" in comparison["origins"]:
+        raise ReferenceError(
+            "the row is compared with a kit arm; a site point compares runtimes"
+        )
+    previous = comparison["previous"]
+    return {
+        # The site file does not hold the start audit yet.
+        **{k: v for k, v in comparison.items() if k != "correct_v2"},
+        "previous": {k: previous[k] for k in ("version", "origin")},
+    }
 
 
 def site_run_record(
@@ -1776,6 +2174,8 @@ def site_run_record(
             "refusing to publish a local-unsigned reference row; pass "
             "publish_local_unsigned to publish it labelled as a local run"
         )
+    if row["origin"] == "kit":
+        raise ReferenceError("a kit arm is no installed runtime; it has no site point")
     if row["units_measured"] != row["units"]:
         raise ReferenceError(
             f"{row['units'] - row['units_measured']} units were not measured; a site "
@@ -1818,6 +2218,6 @@ def site_run_record(
             "controls_refused_correctly": row["controls"]["refused_correctly"],
             "controls": row["controls"]["units"],
             "correct": row["correct"],
-            "comparison": row["comparison"],
+            "comparison": _public_comparison(row["comparison"]),
         },
     }

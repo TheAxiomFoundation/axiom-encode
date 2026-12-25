@@ -629,6 +629,39 @@ def test_compile_issues_name_the_module_by_its_repo_relative_path(tmp_path):
     assert crashed.subject.module == "us/statutes/26/1/a.yaml"
 
 
+def test_compile_issue_finds_the_error_after_the_engine_warnings():
+    from axiom_encode.harness.validator_pipeline import (
+        _rules_engine_compile_failed_issue,
+    )
+
+    module = "us/statutes/26/1/a.yaml"
+    warnings = (
+        "warning[unknown_key]: RuleSpec file `a.yaml`: unknown key at line 3\n"
+        "warning[relation_slot_entity_mismatch]: RuleSpec file `a.yaml`: slot 1"
+    )
+    error = "failed to load RuleSpec module `us:a`: invalid field at line 12"
+    plain = _rules_engine_compile_failed_issue(f"{error}\nsecond line", module)
+    warned = _rules_engine_compile_failed_issue(
+        f"{warnings}\n{error}\nsecond line", module
+    )
+    assert plain.found == warned.found == error
+    assert plain.subject.line == warned.subject.line == 12
+    # A warning does not make another problem of the same error.
+    assert warned.fingerprint == plain.fingerprint
+    # The message keeps the engine's whole text.
+    assert str(warned) == (
+        f"Axiom rules engine compile failed: {warnings}\n{error}\nsecond line"
+    )
+
+    # With nothing but warnings, the first one is all there is to report.
+    only = _rules_engine_compile_failed_issue(warnings, module)
+    assert only.found == warnings.splitlines()[0]
+    assert only.subject.line == 3
+    assert str(only) == f"Axiom rules engine compile failed: {warnings}"
+    empty = _rules_engine_compile_failed_issue("", module)
+    assert empty.found == "engine returned a nonzero exit status"
+
+
 def test_pipeline_compile_issues_keep_the_jurisdiction_of_a_content_root(
     tmp_path, monkeypatch
 ):
@@ -949,10 +982,16 @@ def test_infra_issue_script_emits_the_envelope(tmp_path):
 #: refuse a run or only run after it failed. The encode step now has a registered
 #: producer-guidance routing check and is included in the coverage assertion.
 #: The retired apply step only writes fixed pins. Installation and verification
-#: can refuse the run in the checked provisioning step.
+#: can refuse the run in the checked provisioning step. The first two tries to
+#: install uv may fail and the waits only sleep: "Install uv", the third try,
+#: has the step check.
 STEP_CHECK_EXEMPT_STEPS = frozenset(
     {
         "Pin retired apply trust for the planned signing key change",
+        "Install uv, first try",
+        "Wait for the uv download host",
+        "Install uv, second try",
+        "Wait longer for the uv download host",
         "Complete signed encode checkpoints",
         "Record model-free signing transaction",
         "Record completed model-capable generation",

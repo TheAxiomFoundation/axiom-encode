@@ -109,6 +109,10 @@ the first one. These findings come first, and the other findings of the try
 stay. No reviewer runs, so the file has no review result (`null`). A run that
 asked for no reviewers keeps its placeholder, a pass without a score.
 
+A draft whose anchors stand for more than about 10 MiB of text, each alias
+written out, never gets this far. Staging refuses it before any step loads it:
+no file is written, and the reason is the error of the run.
+
 When `encode` ranks its tries, such a finding counts like any other one. A try
 that also didn't compile ranks behind the compiled tries. The next try gets the
 findings of the best-ranked try, up to the limit on feedback items, these ones
@@ -156,11 +160,12 @@ Rules (each has a test in `tests/test_check_enforcement.py`):
   blocks.
 - `declare_check` refuses a second declaration of a check id with another
   `enforcement`.
-- Two checks are advisory:
+- Three checks are advisory:
   `complete-source-unit:source-explicit-conditions/gates-collapsed` (issue
-  #2300) and `program:entity/cross-entity-read` (a report-only check of a
-  compiled program, `axiom-encode program-entity-reads`; no validation path
-  calls it). A test pins that list.
+  #2300), `complete-source-unit:structure/marked-labels-unread` (issue #2904)
+  and `program:entity/cross-entity-read` (a report-only check of a compiled
+  program, `axiom-encode program-entity-reads`; no validation path calls it).
+  A test pins that list.
 
 `checks.partition_by_enforcement(issues)` gives `(blocking, advisory)`. The CI
 step of the validator pipeline calls it once, where it builds its result:
@@ -285,7 +290,8 @@ included:
 - **Actions log:** `apply=blocked_validation:` prints the first message of a
   try that the apply checks refused, `compile_issue=` prints up to five
   standalone compile messages, and `generalist_review=error` prints the start
-  of a reviewer's message.
+  of a reviewer's message. `generalist_review=incomplete` prints why the
+  reviewer could not be shown the whole candidate.
 - **Failure bundle:** `issues.json` of the final rejected candidate holds the
   messages of the selected try. The trace of a retry holds its whole prompt,
   with the feedback from the try before it, and a module's `.repair.json` holds
@@ -519,6 +525,20 @@ versions), in this order (`start_basis`):
   while an `EFFECTIVE_DATE_FIELDS` field states a date, readable or not, or
   a note in `EFFECTIVE_DATE_NOTE_FIELDS` prints one: the effective date
   dates the text (`start-without-basis` names this case).
+- `revision`: it is the row's `manual_revision_date`, and no other field
+  of the lists above, heading label or "effective" text states the same date. This is read
+  first, also when the page prints the date, so the record tells a revision
+  date from an effective date. The date can belong to a whole chapter or volume
+  and be years later than the page's own label. It is no basis, also not
+  through an equal `expression_date`, while the unit text prints "effective"
+  directly before a full date (`effective_date_phrases`): that date dates the
+  rule that it stands with, and a rule outside that part then has no start. The
+  prompt and the issue name the refused date. Limits, all on the strict side or
+  in the label only: a start in other words that falls on the revision date
+  ("applications taken on or after 10/25/2025") is also recorded as `revision`,
+  and is refused beside an "effective" date; an end ("no longer effective June
+  30, 2024") and a date in an example count as an effective date. A slice is
+  read alone: an "effective" date in the parent's lead-in is not seen.
 - `snapshot`: it is `source_as_of` or the evidence floor, and nothing states
   a date: the unit text prints none (`text_prints_any_date`: every form that
   a metadata string can print, from one shared pattern set, and also a bare
@@ -538,8 +558,19 @@ versions), in this order (`start_basis`):
   does not count); only the capture
   fields in
   `MECHANICAL_DATE_FIELDS`, a value that is exactly the ISO `source_as_of`,
-  and on a US Code row the top-level `created_date` are exempt), and the
-  `expression_date` equals `source_as_of`.
+  on a US Code row the top-level `created_date`, a capture note and the row's
+  own section number are exempt), and the `expression_date` equals
+  `source_as_of`.
+
+A capture note is a top-level `discovered_via` or `access_note` string: how the
+corpus found or fetched the document. An ISO date directly after a lead that the
+ingest writes (`gap list `, `needs-closure-`, `confirmed by agent `,
+`docs/ingest-runs/`, the list `_CAPTURE_DATE`) is the date of that work. The note
+still bars when it prints any other date or year, and on a row whose heading,
+`title`, `source_url` or citation path prints a year other than the snapshot. The
+row's own section number is a top-level value that equals the last segment of
+the row's citation path on a statute or regulation row and is a hyphenated
+number (`12-6-1110`); a last number from 1900 to 2099 can be a year and bars.
 
 `created_date` is a capture field only when its value is one ISO date and the
 row's `source_url` is an `http` or `https` URL whose network location, parsed
@@ -645,10 +676,19 @@ Known limits of the rule:
   public law citation is a stated year: it bars the snapshot of the unit text.
   In one text the Act only names a program, in another its enactment is the
   start ("effective on the date of enactment of the ... Act of 2008", 7 U.S.C.
-  2016(f)(3)), and the code cannot tell them apart. A date-silent unit that
-  names such an Act therefore has no basis from the snapshot. Two stored pages
-  are such dead ends: `us-in/manual/dfr/snap-tanf-program-policy-manual/page-240`
-  and `page-271`.
+  2016(f)(3)). Three forms show that the Act only names a law, and there its year
+  is no date (`_ACT_NAME_YEAR`): programs, payments, benefits, allowances,
+  assistance or requirements `under` the named Act or a section or title of it;
+  `defined in` or `described in` a section of it; and `in accordance with` a
+  section of it. The year must be 2019 or earlier, because a rule of this decade
+  often starts with the Act that it names. A listed word anywhere in the unit
+  that can date something (`effective`, `enacted`, `amended`, `after`, `now`; the
+  list `_CAN_DATE_WORDS` holds stems and only narrows) keeps every Act year a
+  stated year. A date-silent unit with another form of an Act year has no basis
+  from the snapshot; two stored pages are such dead ends
+  (`us-in/manual/dfr/snap-tanf-program-policy-manual/page-240` and `page-271`).
+  Limit: a dating phrase with no listed word beside an accepted form is not seen
+  (`approved`, `implemented`).
 - A year behind a hyphen (`As added by P.L.260-2013`, the Indiana form) is not
   read, so a statute with no other date is date-silent and gets the snapshot.
 - The unit text also reads these as dates, so they bar the snapshot: an
@@ -1306,6 +1346,76 @@ includes "the family scheme income of the household", since "the scheme income o
 household" doesn't say whom a rule is for either. Rules about a family, a household
 or a tax unit read the excerpt as it stands.
 
+## Numbered subsections from the publisher's marks in New Zealand
+
+New Zealand rows print a subsection's number alone on its line. The text alone
+doesn't prove that such a number is a label, but the publisher's marks do. With
+them, `complete-source-unit:structure/branch-unencoded` asks for each part as for
+one in brackets: `(2)`, `(3)(a)`, `(3)(a)(i)`. `marked_outline` in
+`harness/publisher_spans.py` reads the parts. Only this check uses them.
+
+**What counts as an outline.** A marked number, with capitals after it for an
+inserted one, is a subsection. Marked small letters below it are its paragraphs,
+and marked small roman numerals below a paragraph are its subparagraphs. Text
+above the first label is no part. The first number is 1. An inserted label adds a
+letter to the one before it, A or B first (2, 2A, 2AA, 2B or 2, 2B, 2BA, 2C).
+
+The whole row gives no parts if one label
+
+- is repeated, leaves a gap or goes back (so 1AA before 1 gives none either),
+- shares its line with other text while another label stands alone,
+- lies outside the row's text,
+- fits two levels, such as i after paragraph h,
+- is anything else, such as a capital letter, or
+- has an inserted label below it that stands alone on its line without a mark: any
+  one of its number below a subsection (2A or 2D below 2), the next one below a
+  paragraph or subparagraph.
+
+A row with fewer than two numbered labels has no parts either: one number can be
+the row's own. If a row has two or more and gives no parts, the advisory check
+`complete-source-unit:structure/marked-labels-unread` says which label is the
+reason, and the row keeps the reading of its text.
+
+**What covers a part.** A rule's citation, a verbatim excerpt from inside the part,
+or a precise deferral. A label by itself is no excerpt. An excerpt that runs over
+two subsections counts for both, if its share of each has a whole word; in a row with
+brackets it counts for neither. Lines without a stop at the end of a subsection are
+no share of it, since they can be the headings of the next one. A part that only
+says "[Repealed]" or "[Revoked]" isn't asked for, with or without the heading of the
+next part or a note of the publisher ("Compare: ...", "Section 8(2): repealed, on ...")
+below it, also one that runs over several lines. The paragraphs of a repealed subsection
+are read by themselves. That heading is one line that
+doesn't read like law, or whatever the publisher marks as a heading. A parent
+that prints only its label and a marked heading isn't asked for either.
+
+An excerpt has to hold a whole word of the part. A citation counts whole or not at
+all, and it has to name this unit: "8(2)xyz", "8(2)/a", "x/.../8(2)", the range
+"8(2)–(3)", "§ 8(2)" and "§ 9 Absatz 2" of another law cover nothing.
+
+A marked label without any text below it is still asked for, since the row may have
+lost that text. Only a citation covers it.
+
+**What still goes unseen.** As with brackets, a short quote that the row prints in
+two parts counts for the shorter one (if the quote holds a label, for none), and a
+quote of a heading alone counts for the part above it. If the publisher leaves out the mark of a plain number, letter or
+numeral that ends its list, the text of that label belongs to the part before it.
+
+**A deferral still gets a finding.** This check accepts a precise deferral of a part.
+But `complete-source-unit:deferral/reason-imprecise` reads the text without the marks.
+It finds no subsection (2) there and refuses every deferral of one, a precise one too.
+So a file has to encode or cite each subsection: neither silence nor a deferral passes.
+
+**German sentences.** The reader of the text takes "section 80KW" for a German
+sentence 80. With an outline, the check doesn't ask for such a sentence if two things
+hold. Its number is shown to be a section's: the publisher marks it, as a label or in
+a reference, or two or more capitals end it and "section" or "s" stands before it. And
+the sentence starts at or after the first label, where the parts cover the same words,
+or in a heading right above the first label that names another section, as in
+"Relationship with section 80KW of the Tax Administration Act 1994", with no stop,
+colon, semicolon or dash and no such word as "must", "is" or "applies". In a repealed
+part that isn't asked for, only such a heading counts too. Any other sentence keeps its
+demand, such as "2Carry a receipt" in "1Pay.2Carry a receipt."
+
 ## Publisher marks in New Zealand formula and condition clauses
 
 A New Zealand corpus row can carry the publisher's marks for its labels and
@@ -1410,6 +1520,25 @@ levy for every company with more than 100 kites"). Any other heading with a
 condition word ("When not fringe benefit"), and a heading above a later
 subsection, still count as conditions.
 
+**A better named fact beside the switched one.** A fact with a one- or two-word name
+counts for a condition when one of its words occurs there. For
+`complete-source-unit:tests/exception-pair-missing` that isn't enough when the same
+rule, or a helper that it reads, has another yes-or-no fact (`harness/pair_named_fact.py`)
+whose every word stands in the condition, the switched fact's words there among them and
+more, which by itself gives the same exception, and which no pair of the module switches.
+What follows "other than", "except" or "excluding" in the condition names no such fact.
+For "sold or let to a tenant" beside `dwelling_let_to_tenant`, a pair on the sale alone
+is refused until a pair on the letting is added. A wrong fact that shares a word still
+passes where the rule reads no better named one.
+
+**A pair beside an imported value.** A rule such as `imported and not exception` has
+no value that the check can compute. For `complete-source-unit:tests/exception-pair-missing`
+its pair counts (`harness/pair_imported_value.py`) when the other module provably
+doesn't read the input that differs, so the import is the same in both cases, and only
+one yes or no for the import gives both asserted results. This covers formulas of
+`and`, `or` and `not` with a `Judgment` result. An import that may differ, or that
+either value would fit, stays refused.
+
 ## The heading of a tax form
 
 In the marking "Protected B when completed" on a form of the Canada Revenue
@@ -1459,6 +1588,50 @@ Limits:
   still reads the marking's "when" as a condition if an output quotes this clause of
   form T2036 as proof of its formula. Its finding also withholds the evidence for the
   form's worksheet, which can bring back blocking findings.
+
+## The engine's record of a test case
+
+Some checks can read what the engine worked out inside a test case, such as the
+amount that an imported rule gave: the engine's explain trace of that case, its
+*engine record*
+([`harness/same_case_execution.py`](../src/axiom_encode/harness/same_case_execution.py)).
+For example, line 2 holds an amount that another module works out from an input,
+and line 3 is printed as "Line 2 plus line 1". A test case shows the printed sum
+only if the check knows what line 2 held.
+
+A record exists only when the engine commit is named with
+`--axiom-rules-engine-ref`. What the option does depends on the command:
+
+| Command | The engine | Its record |
+| --- | --- | --- |
+| `encode` and `validate`, with `--require-complete-source-unit` | bound to the commit; may be built | the checks read it |
+| `admission-score`, `promote-reviewed-candidate` | bound to the commit; never built | no check reads it |
+
+The last two do not accept the record, because the formula check asks whether the
+printed operation occurs, not whether something was added. With a record, a formula
+such as `line_2 + line_1 + 1` would pass for "Line 2 plus line 1", where without
+one it is refused. So with the option these commands give the same verdict on a
+module as without it, if both use the same engine binary; without the option, that
+is the first binary found, whatever its commit. A right module that needs a record
+stays refused (#2974).
+
+`admission-score` and `promote-reviewed-candidate` accept the option once, and only
+the engine that it names:
+
+- the option is a full commit id: 40 lowercase hex digits;
+- the engine checkout is at that commit;
+- the binary has a receipt that names that commit and matches its bytes.
+
+Otherwise no check of the module runs. `admission-score` ends with status 2 and
+the category `unresolvable-ref`, or with status 1 if the candidate is not even a
+regular file; a promotion stops with an error. Neither passes a candidate when the
+engine is another one after the validation than before it.
+
+When such a validation has judged the module, the command prints one line on
+standard error: that no record was used, and why. The reason is either that a check
+could read one for this module, so a finding can stay for want of it, or why no
+check could. `admission-score` has it as `engine_record` in the JSON too. A result
+with status 2 has no such line.
 
 ## Keys the rules engine does not read
 
