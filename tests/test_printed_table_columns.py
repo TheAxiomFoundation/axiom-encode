@@ -311,7 +311,7 @@ def test_swapped_limits_on_a_page_with_the_gross_column_first(prefix):
     names = (f"{prefix}net_income_limit", f"{prefix}gross_income_limit")
     issues = _issues(*_gross_first(*names))
     assert len(issues) == 2
-    assert all(f"{name} reads" in issue for issue in issues for name in names)
+    assert all(f" {name} reads" in issue for issue in issues for name in names)
 
 
 def test_a_net_column_with_another_percentage_of_its_own_keeps_its_label():
