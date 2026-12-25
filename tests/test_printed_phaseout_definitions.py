@@ -274,13 +274,30 @@ def test_the_joint_amount_for_all_other_statuses_stays_open():
     payload = _module()
     formula = f"{GREATER} > {_amount('threshold', 'joint')}"
     _write(payload, OUTPUTS["threshold", "other"], formula)
-    pair = _pair("threshold", "joint")
+    # A right pair for the other amount too, so that only the column is wrong.
+    pair = _pair("threshold", "joint", adjusted=11_000, earned=(10_000, 18_731))
     for case in pair:
         case["output"] = {
             HERE + OUTPUTS["threshold", "other"]: value
             for value in case["output"].values()
         }
     assert _open(payload, _cases(threshold_other=pair)) == {"threshold"}
+
+
+@pytest.mark.parametrize(
+    "dates",
+    [
+        ("2026-01-01", "2026-12-31"),
+        ("2027-01-01", "2028-12-31"),
+        ("2026-01-01", "2027-12-31"),
+    ],
+)
+@pytest.mark.parametrize("part", [_table, _amount, lambda *key: OUTPUTS[key]])
+def test_a_rule_with_other_dates_than_the_year_2027_stays_open(part, dates):
+    payload = _module()
+    version = _rule(payload, part("threshold", "joint"))["versions"][0]
+    version["effective_from"], version["effective_to"] = dates
+    assert _open(payload, _cases()) == {"threshold"}
 
 
 def test_a_completed_phaseout_at_the_threshold_stays_open():
