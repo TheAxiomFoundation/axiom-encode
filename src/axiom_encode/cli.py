@@ -44465,10 +44465,10 @@ def _validate_tests_only_repair_contract(
 def _repair_answer_refusals(attempt: _FailedEncodeAttempt) -> list[str]:
     """The attempt's refusals under ``--generate-from-repair-candidate``."""
 
-    issues = attempt.full_validation_issues or attempt.validation_issues
+    # Only the materialized list: the other one may be long and lazy.
     return [
         issue
-        for issue in issues
+        for issue in getattr(attempt, "full_validation_issues", None) or ()
         if isinstance(issue, str) and issue.startswith(REPAIR_ANSWER_REFUSED)
     ]
 
@@ -44862,14 +44862,15 @@ def _encode_validation_retry_context(
         return _encode_validation_retry_feedback(
             prior_attempts
         ), initial_retry_candidate
-    refusals = _repair_answer_refusals(prior_attempts[-1])
-    if refusals and initial_retry_candidate is not None:
+    if initial_retry_candidate is not None and (
+        refusals := _repair_answer_refusals(prior_attempts[-1])
+    ):
         # Start from the original again, never from what the model wrote. When
         # the checks refused the original itself, it isn't called passing.
         last = prior_attempts[-1]
         issues = [
             issue
-            for issue in last.full_validation_issues or last.validation_issues
+            for issue in last.full_validation_issues
             if not str(issue).startswith("[non-blocking] ")
         ]
         return _encode_validation_retry_feedback((last,)), (

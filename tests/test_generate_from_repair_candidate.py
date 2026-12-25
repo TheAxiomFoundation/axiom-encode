@@ -516,7 +516,7 @@ def test_true_and_one_differ(tmp_path):
 # The hosted signing run
 
 
-def test_the_signing_run_gets_the_same_call_as_before(tmp_path):
+def test_the_signing_run_gets_the_same_call_as_before(tmp_path, monkeypatch):
     """Its options leave the switch off, and the call holds nothing new."""
 
     encode_call = WORKFLOW.read_text().split("local -a args=(", 1)[1]
@@ -550,6 +550,11 @@ def test_the_signing_run_gets_the_same_call_as_before(tmp_path):
     parsed = command.call_args.args[0]
     assert parsed.generate_from_repair_candidate is False
 
+    cli_fixtures.install_test_eval_evidence_keys(
+        monkeypatch,
+        apply_private_key=cli_fixtures.TEST_APPLY_PRIVATE_KEY_B64,
+        apply_public_key=cli_fixtures.TEST_APPLY_PUBLIC_KEY_B64,
+    )
     args = _args(
         tmp_path,
         apply=True,
