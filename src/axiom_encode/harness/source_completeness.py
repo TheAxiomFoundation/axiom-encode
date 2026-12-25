@@ -48017,8 +48017,8 @@ def _source_exception_or_applicability_matches(
 ) -> tuple[re.Match[str], ...]:
     """Return ordered, de-duplicated negative and positive condition cues.
 
-    Only branch discovery has the original clause boundaries. A selector or
-    consequence excerpt can begin mid-clause, even at a locative "where".
+    Only branch discovery (``branch_openers``) reads the UK exclusion wording;
+    the readers of one branch's text keep their old cues.
     """
 
     raw_source = source_text if raw_source_text is None else raw_source_text
@@ -48062,24 +48062,13 @@ def _source_exception_or_applicability_matches(
 
 
 _UK_CONDITION = re.compile(
-    r"\b(?:where|is\s+not\s+a\s+person\s+(?:who|to\s+whom))\b", re.IGNORECASE
-)
-# A wrapped line can continue a place name. Require punctuation or a structural
-# label, so a cross-reference in "paragraph (2) where ..." cannot open a clause.
-_UK_CLAUSE_START = re.compile(
-    r"(?:\A|[.;:!?—–]|(?<=\n)(?=[ \t]*\())\s*"
-    r"(?:\((?:\d+[a-z]?|[a-z]{1,2}|[ivxlcdm]+)\)\s*)*\Z",
-    re.IGNORECASE,
+    r"\bis\s+not\s+a\s+person\s+(?:who|to\s+whom)\b", re.IGNORECASE
 )
 
 
 def _uk_condition_cues(source_text: str) -> Iterator[re.Match[str]]:
     if _condition_cues_read_uk_text():
-        for match in _UK_CONDITION.finditer(source_text):
-            if match.group().lower() != "where" or _UK_CLAUSE_START.search(
-                source_text, 0, match.start()
-            ):
-                yield match
+        yield from _UK_CONDITION.finditer(source_text)
 
 
 def _condition_cues_read_uk_text() -> bool:

@@ -1375,10 +1375,6 @@ def branch_cues(text: str, citation: str) -> list[tuple[int, int, str]]:
 @pytest.mark.parametrize(
     ("prefix", "cue"),
     [
-        ("", "Where"),
-        ("A grant is due; ", "where"),
-        ("A grant is due. (9) ", "Where"),
-        ("(a)(ii) ", "where"),
         ("(d) ", "is not a person who"),
         ("The claimant ", "is not a person to whom"),
     ],
@@ -1395,16 +1391,37 @@ def test_uk_condition_cues(citation: str, prefix: str, cue: str) -> None:
 @pytest.mark.parametrize(
     "text",
     [
-        "The address where the person lives.",
-        "The address\nwhere the person lives.",
-        "The address in paragraph (2) where the person lives.",
         "See regulation 5 (a claimant is not a person who pays rent).",
-        "(a) Wherever the person lives.",
         "A person is not a person whose rent is due.",
     ],
 )
 def test_uk_condition_cues_ignore_non_conditions(text: str) -> None:
     assert branch_cues(text, CITATION) == []
+
+
+# "where" stays without a cue (issue 2153): SI 2013/376, Schedule 4, paragraphs
+# 14(3) and 24, state a comparison that max() computes and the key of a formula.
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Where the sum of all the housing cost contributions to be deducted in the "
+        "renter's case exceeds the amount referred to in sub-paragraph (2)—\n"
+        "the amount determined under this Schedule is to be reduced to nil;",
+        "where—\n“A” is the amount resulting from step 3 in sub-paragraph (2),",
+        "The address where the person lives.",
+    ],
+)
+def test_where_opens_no_condition(text: str) -> None:
+    assert branch_cues(text, CITATION) == []
+
+
+def test_a_right_model_clears_the_gate_under_another_rule_name() -> None:
+    # The signed module of regulation 14 names paragraph (6)'s rule this way.
+    old, new = "regulation_14_paragraph_6_applies", "regulation_14_alternative_route"
+    cases = yaml.safe_load(
+        yaml.safe_dump([*SIX_CASES, LIMB_B_PAIR, LIMB_C_PAIR]).replace(old, new)
+    )
+    assert analyze(tuple(cases), PARAGRAPH_LIMBS.replace(old, new)) == []
 
 
 def test_regulation_14_condition_branches() -> None:
@@ -1418,8 +1435,7 @@ def test_regulation_14_condition_branches() -> None:
         deferred_paths=set(),
         corpus_citation_path=CITATION,
     )
-    assert len(conditions) == 6
-    assert any(b.text.startswith("Where a relevant person") for b in conditions)
+    assert len(conditions) == 5
     assert any(b.text.startswith("is not a person to whom") for b in conditions)
 
 
