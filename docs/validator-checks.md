@@ -394,28 +394,29 @@ the candidate pair, so a workflow repair replay has no prior issues to re-type.
 
 Section ME 1(3) of the Income Tax Act 2007 says that an item of its formula is "calculated
 using the formula in section ME 3". `complete-source-unit:tests/formula-branch-unwitnessed`
-took the list for a computation of section ME 1 and asked for a case of it. The arithmetic
-is in section ME 3, and so is its proof
-([`harness/cited_section_items.py`](../src/axiom_encode/harness/cited_section_items.py)).
-What the module does with the import of that amount decides now:
+takes the list for a computation of section ME 1 and asks for a case of it. The arithmetic
+is in section ME 3, and so is its proof. So the list needs no case of its own when the
+module surely gives the printed formula
+([`harness/cited_section_items.py`](../src/axiom_encode/harness/cited_section_items.py)):
 
-- **Met:** every amount that the module gives is the printed formula in all its cases, or
-  zero, and one case shows it. Steps and conditions are written out first. The import
-  stands where the item's name is printed, a printed number may be a named one, and each
-  other name ends with its printed words: `kite_credit_weekly_periods` for "weekly periods".
-  `max(0, ...)` around the whole formula is allowed.
-- **As before:** an amount uses the import in another way, such as in a formula with a
-  limit. The case of a second rule can then still show the list.
-- **Refused:** no amount that a case reaches uses the import. An input is not enough, and
-  neither is a step of the other section's amount. The finding names the module to import
-  from, or to encode first.
+- In every case each amount is the printed formula or zero, and one case shows it. A step
+  that another amount reads is written out first, `max(0, ...)` around the whole formula
+  counts as a condition, and a case reaches every branch that isn't plainly zero.
+- Where the formula prints the item, there is the import from the module of the cited
+  section. Its name ends with the item's words, and no other name in that module does,
+  or it is the item's name.
+- Every other name ends with its printed words, such as `kite_credit_weekly_periods` for
+  "weekly periods", and has the number that the list gives, or is a printed number itself.
 
-The list has to say that something "is", "are" or "means" what is "calculated" or
-"computed" "using the formula in" or "under" a whole section of the same Act, and the
-printed formula has to be readable: one line of names that the list defines, numbers and
-signs. Any other text is read as before, such as a list with arithmetic, a condition or a
-limit of its own, or "section ME 3(2)". So is every other country. Where the module of the
-other section gives two amounts, the check can't tell which of them the item is.
+Any other module is asked for what it was: a case of the list, which a second case or a
+second rule can show, right or wrong. An input for the item changes nothing.
+
+The text has to be understood too. The item is "the net income" or "the amount" that is
+"calculated" or "computed" "using the formula in" or "under" one whole section of the same
+Act, at most for a period and of the person. The formula is one line of numbers, signs and
+names that the list defines. The rest of the list states no condition, and the rest of the
+section no other computation or limit. Otherwise the text is read as before, and so is
+every other country. A condition that gives zero isn't compared with the text.
 
 ## Allocation sentences
 

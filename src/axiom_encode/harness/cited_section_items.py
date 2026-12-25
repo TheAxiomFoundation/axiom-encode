@@ -2,12 +2,12 @@
 
 "Net income is the net income, calculated using the formula in section ME 3" makes a
 list of items look like a computation of its own, but the arithmetic is in section
-ME 3, and so is its proof. So the list is met when every amount that the module gives
-is the printed formula, with the import from the module of section ME 3 where the
-formula prints "net income". The check of the formula itself compares only the kinds of
-operation, so without this the import could stand twice or in another place. A module
-that uses the import in another way keeps today's demand of a case for the list, and
-one that doesn't use it is refused: an input is not enough.
+ME 3, and so is its proof. Such a list needs no case of its own when the module surely
+gives the printed formula: in every case each amount is that formula or zero, with the
+import from the module of section ME 3 where the formula prints "net income". The check
+of the formula itself compares only the kinds of operation, so it would not see the
+import twice or in another place. Any other text and any other module keep the demand,
+an input for the item too.
 """
 
 from __future__ import annotations
@@ -15,44 +15,45 @@ from __future__ import annotations
 import ast
 import contextlib
 import re
-from collections.abc import Collection, Mapping, Sequence
+import unicodedata
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import Any
 
 from .imported_export_evidence import ResolvedImportedExport, _named, _payload
 from .same_case_execution import SameCaseEvidence
 
-# One whole section of the same Act: not "section ME 3(2)", "section 8 of the Tax Act",
-# "section ME 3 or ME 4" or "section ME 3, ME 4 or ME 5".
-_ELSEWHERE = re.compile(
-    r"\b(?:calculated|computed)\s+(?:using\s+the\s+formula\s+in|under)\s+section\s+"
-    r"(?P<section>(?:[A-Z]{1,3}\s)?\d+[A-Z]{0,3})\b"
-    r"(?!\s*\(|\s+(?:of|in)\s+(?:the|that|an?)\s"
-    r"|,?\s+(?:(?:and|or|to)\s+)?(?:[A-Z]{1,3}\s)?\d)"
-)
-# The start of an item: its label, alone on a line or in brackets, may come first.
-_START = r"(?:\A|[:;—]|\n)\s*(?:\([a-z]{1,4}\)\s+|[a-z]{1,4}[^\S\n]*\n\s*)?"
+_START = r"(?:\A|[:;—\n])\s*(?:\([a-z]{1,4}\)\s+)?"
+_NAME = r"[^\W\d_](?:\w|-(?=[^\W\d_])|[^\S\n](?=[^\W\d_]))*"
+# The whole text of the item. After the section, with or without its title, it may only
+# say for which period and of whom.
 _ITEM = re.compile(
-    _START + r"(?P<name>[^\W\d_][^:;,—.\n]*?)\s+(?:is|are|means)\s[^.:;]*\Z"
+    rf"{_START}(?P<name>{_NAME}?)\s+(?:is|are|means)\s+the\s+"
+    r"(?:amount(?:\s+of(?:\s+the)?\s+(?P=name))?|(?P=name))\s*,?\s+"
+    r"(?:calculated|computed)\s+(?:using\s+the\s+formula\s+in|under)\s+section\s+"
+    r"(?P<section>(?:[A-Z]{1,3}\s)?\d+[A-Z]{0,3})(?:\s+\([A-Z][a-z][^()\d]*\))?"
+    r"(?:,?\s+for\s+(?:an?|the)\s+(?:[a-z-]+\s+){0,3}(?:period|year)"
+    r"(?:\s+containing\s+the\s+(?:[a-z-]+\s+){0,3}(?:period|year))?)?"
+    r"(?:,?\s+of\s*(?:—\s*(?:\(?i\)?\s+)?)?the\s+person)?\s*(?=[:;.]|\Z)"
 )
-# A condition or a limit in words that the shared readers of operations don't know.
-_MORE = re.compile(
+# Limits and shares that the shared readers of operations don't know, and conditions.
+_LIMIT = re.compile(
+    r"[$%]|\b(?:maximum|minimum|limit\w*|ceiling|cap|capped|half|halve[ds]?|doubled?"
+    r"|twice|nearest|round\w*|least|most|exceed\w*|percent\w*|proportion\w*)\b",
+    re.IGNORECASE,
+)
+_CONDITION = re.compile(
     r"\b(?:if|unless|except|when|where|while|until|only|but|not|no|nil|zero|provided"
-    r"|however|instead|otherwise|without|ignor\w*|disregard\w*|treat\w*|limit\w*"
-    r"|(?:max|min)imum|at\s+(?:least|most)|half|double|twice|nearest|round\w*"
+    r"|however|instead|otherwise|without|ignor\w*|disregard\w*|treat\w*"
     r"|calculated|computed|determined)\b",
     re.IGNORECASE,
 )
-_FORMULA = re.compile(
-    r"\bformula(?:\s+is)?\s*[—:]\s*(?P<printed>(?:[^.;:—]|\.(?=\d))+)(?:[.;]|\Z)"
-)
-# A formula on more than one line can be a fraction, and "-" can be part of a name.
-_PART = re.compile(
-    r"(?P<name>[^\W\d_](?:\w|[^\S\n](?=[^\W\d_]))*)"
-    r"|\d[\d,]*(?:\.\d+)?|[−+×÷()]|[^\S\n]+"
-)
+# One line. A formula on more lines can be a fraction.
+_FORMULA = re.compile(r"\bformula(?:\s+is)?\s*[—:]\s*(?P<printed>[^\n]+?)\.(?=\s|\Z)")
+_PART = re.compile(rf"(?P<name>{_NAME})|\d[\d,]*(?:\.\d+)?|[−+×÷()]|[^\S\n]+")
+_NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?")
 _SIGNS = str.maketrans("−×÷", "-*/", ",")
-_NO_AMOUNT = frozenset(("judgment", "boolean", "bool", "text", "string", "date"))
 
 
 @dataclass(frozen=True)
@@ -61,118 +62,123 @@ class CitedItems:
 
     sections: Mapping[str, str]
     formula: ast.expr
+    # The numbers that the list gives to other names of the formula.
+    stated: Mapping[str, Decimal]
 
 
 def _spelled(name: str) -> str:
-    """A printed name as a module writes it: "net income" is ``net_income``."""
-    return "_".join(name.lower().split())
+    """A printed name as a module writes it: "whānau in-kind" is ``whanau_in_kind``."""
+    plain = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode()
+    return re.sub(r"[-\s]+", "_", plain.strip()).lower()
 
 
 def _names(expression: ast.expr) -> set[str]:
     return {node.id for node in ast.walk(expression) if isinstance(node, ast.Name)}
 
 
-def _printed_formula(text: str, items: Collection[str]) -> ast.expr | None:
-    """The one printed formula with these items, if the text defines all its names."""
-    from . import source_completeness as s
-
-    found = []
-    for printed in _FORMULA.finditer(text):
-        parts = list(_PART.finditer(printed["printed"]))
-        spelled = " ".join(
-            _spelled(part["name"]) if part["name"] else part[0].translate(_SIGNS)
-            for part in parts
-        )
-        defined = all(
-            re.search(rf"{_START}{re.escape(name)}(?:\s*,|\s+(?:is|are|means)\s)", text)
-            for part in parts
-            if (name := part["name"])
-        )
-        with contextlib.suppress(SyntaxError):
-            formula = ast.parse(f"({spelled})", mode="eval").body
-            if (
-                defined
-                and not _PART.sub("", printed["printed"])
-                and s._is_supported_arithmetic_expression(formula)
-                and set(items) <= _names(formula)
-            ):
-                found.append(formula)
-    return found[0] if len(found) == 1 else None
-
-
 def cited_items(clause: str, citation: str, source_text: str) -> CitedItems | None:
-    """The items that other sections work out, if the clause states nothing else.
+    """What a clause says about items of other sections, if all of it is understood.
 
-    The clause has to say what something is: "a person with an amount calculated under
-    section ME 3 must file a return" gives no item.
+    ``None`` if the clause has a computation, a condition or a limit of its own, if the
+    source prints no other computation or limit but one formula with these items, and
+    if that formula can't be read whole.
     """
     from . import source_completeness as s
 
     act, _, own = citation.strip("/").rpartition("/section/")
-    found = list(_ELSEWHERE.finditer(clause))
-    if not act.startswith("nz/statute/") or not found:
+    items = list(_ITEM.finditer(clause))
+    if not act.startswith("nz/") or not items:
         return None
-    rest = _ELSEWHERE.sub(" ", clause)
-    more = (_MORE, s._UNREAD_OPERATION, *s._MARKED_CLAUSE_OPERATIONS.values())
-    items = [_ITEM.search(clause[: place.start()]) for place in found]
-    sections = [place["section"].lower().replace(" ", "-") for place in found]
+    paths = [i["section"].lower().replace(" ", "-") for i in items]
+    sections = dict(zip([_spelled(i["name"]) for i in items], paths, strict=True))
+    found = [
+        (printed, formula)
+        for printed in _FORMULA.finditer(source_text)
+        if (formula := _printed_formula(printed["printed"]))
+        and sections.keys() <= _names(formula)
+    ]
+    if len(found) != 1 or own.split("/")[0] in paths or len({*paths}) < len(paths):
+        return None
+    ((printed, formula),) = found
+    stated = {}
+    for part in _PART.finditer(printed["printed"]):
+        if not part["name"] or (name := _spelled(part["name"])) in sections:
+            continue
+        defined = re.search(
+            rf"{_START}{re.escape(part['name'])}(?:\s*,|\s+(?:is|are|means)\b)"
+            r"(?P<text>(?:[^:;.]|\.(?=\d))*)",
+            source_text,
+        )
+        numbers = _NUMBER.findall(defined["text"]) if defined else ()
+        if not defined or len(numbers) > 1:
+            return None
+        if numbers:
+            stated[name] = Decimal(numbers[0].replace(",", ""))
+            # Only the amount itself: "$36,000", not "40 cents in the dollar".
+            if not re.search(rf"[\s$]{re.escape(numbers[0])}\s*\Z", defined["text"]):
+                return None
+            source_text = source_text.replace(f"${numbers[0]}", " ")
+            clause = clause.replace(f"${numbers[0]}", " ")
+    clause = _ITEM.sub(" ", clause)
+    rest = _ITEM.sub(" ", source_text.replace(printed["printed"], " "))
+    more = (_LIMIT, s._UNREAD_OPERATION, *s._MARKED_CLAUSE_OPERATIONS.values())
     if (
-        None in items
-        or len({own.split("/")[0], *sections}) <= len(sections)
+        _CONDITION.search(clause)
         or s._formula_operation_kinds(rest)
         or any(words.search(rest) for words in more)
     ):
         return None
-    names = [_spelled(item["name"]) for item in items]
-    formula = _printed_formula(source_text, names)
-    if formula is None:
-        return None
-    paths = (f"{act}/section/{section}" for section in sections)
-    return CitedItems(dict(zip(names, paths, strict=True)), formula)
+    paths = {item: f"{act}/section/{path}" for item, path in sections.items()}
+    return CitedItems(paths, formula, stated)
 
 
-def _is_amount(rule: Mapping[str, Any]) -> bool:
-    return (
-        rule.get("kind") == "derived"
-        and str(rule.get("dtype")).lower() not in _NO_AMOUNT
-    )
-
-
-def _imported_from(section: str, exports: Sequence[ResolvedImportedExport]) -> set[str]:
-    """The imported amounts that the module of a section gives, not its steps."""
+def _printed_formula(printed: str) -> ast.expr | None:
     from . import source_completeness as s
 
-    names = set()
+    spelled = " ".join(
+        _spelled(part["name"]) if part["name"] else part[0].translate(_SIGNS)
+        for part in _PART.finditer(printed)
+    )
+    with contextlib.suppress(SyntaxError):
+        formula = ast.parse(f"({spelled})", mode="eval").body
+        if s._is_supported_arithmetic_expression(formula) and not _PART.sub(
+            "", printed
+        ):
+            return formula
+    return None
+
+
+def _imported(
+    item: str, section: str, exports: Sequence[ResolvedImportedExport]
+) -> str | None:
+    """The import of what the module of a section calls by the item's name.
+
+    Of ``net_income`` and ``weekly_net_income`` that is the first, and of
+    ``weekly_net_income`` and ``yearly_net_income`` neither is sure.
+    """
+    from . import source_completeness as s
+
     for export in exports:
         name = export.export_name
         module = (export.canonical_target or export.import_uri).partition("#")[0]
         rules = _named(_payload(export.content) or {}, "rules") or {}
-        read = {
-            read
-            for rule in rules.values()
-            for version in rule.get("versions") or ()
-            for read in s._formula_read_names(str(version.get("formula")))
-        }
-        if (
-            module in s._own_unit_targets(section)
-            and _is_amount(rules.get(name) or {})
-            and name not in read
-        ):
-            names.add(name)
-    return names
+        named = {rule for rule in rules if f"_{rule}".endswith(f"_{item}")}
+        if module in s._own_unit_targets(section) and (name == item or named == {name}):
+            return name
+    return None
 
 
 def _is_printed(
     amount: ast.expr,
     items: CitedItems,
-    imported: Mapping[str, set[str]],
+    imported: Mapping[str, str | None],
     constants: dict[str, Any],
 ) -> bool:
     """Whether an amount is the printed formula, with each import in its place.
 
     Any other name stands for the printed words that it ends with, as
-    ``kite_credit_weekly_periods`` does for "weekly periods", or for a printed number
-    that is its value.
+    ``kite_credit_weekly_periods`` does for "weekly periods", and has the number that
+    the list gives. A name without printed words has to be a number of the formula.
     """
     from . import source_completeness as s
 
@@ -191,18 +197,44 @@ def _is_printed(
     printed = {name: 10**9 + n for n, name in enumerate(sorted(_names(items.formula)))}
     stands: dict[str, Any] = {}
     for name in _names(amount):
-        item = [item for item, names in imported.items() if name in names]
         ends = [place for place in printed if f"_{name}".endswith(f"_{place}")]
-        place = max(item or ends, key=len, default=None)
-        if place in items.sections and not item:
+        place = max(ends, key=len, default=None)
+        number = s._rulespec_runtime_decimal(constants.get(name))
+        if (
+            imported.get(place, name) != name
+            or items.stated.get(place, number) != number
+        ):
             return False
-        stands[name] = printed.get(place, constants.get(name))
+        stands[name] = printed.get(place, number)
     return s._formula_arithmetic_topology(
         ast.unparse(amount), environment=stands
     ) == s._formula_arithmetic_topology(ast.unparse(items.formula), environment=printed)
 
 
-def uses_the_import(
+def _is_reached(rule: Mapping[str, Any], reached: set[str]) -> bool:
+    """Whether the cases reach every branch of a rule that isn't plainly zero."""
+    from . import source_completeness as s
+
+    leaves = [
+        s._formula_structural_leaves(str(version.get("formula")))
+        for version in rule.get("versions") or ()
+    ]
+    expressions = [
+        s._parse_formula_expression(leaf)
+        for of_version in leaves
+        for leaf in of_version or ("",)
+    ]
+    return all(
+        expression is not None
+        and (
+            ast.unparse(expression) in reached
+            or s._known_numeric_formula_value(expression, {}) == 0
+        )
+        for expression in expressions
+    )
+
+
+def gives_the_printed_formula(
     items: CitedItems,
     *,
     exports: Sequence[ResolvedImportedExport],
@@ -211,53 +243,63 @@ def uses_the_import(
     formula_environment: dict[str, Any],
     evidence: SameCaseEvidence | None,
     content: str,
-) -> bool | None:
-    """Whether every amount of the module is the printed formula in all its cases.
+) -> bool:
+    """Whether in every case each amount of the module is the printed formula or zero.
 
-    ``False`` if no amount uses the import, and ``None`` if one does in another way.
-    A case that gives zero without the formula says nothing, but one has to show it.
-    An amount that another one is worked out from is a step, and is read there.
+    An amount that another one is worked out from in the same case is a step of that
+    one. Nothing is sure if a case can't be worked out, if a rounding changes an amount,
+    or if no case reaches some branch.
     """
     from . import source_completeness as s
 
     imported = {
-        item: _imported_from(section, exports)
+        item: _imported(item, section, exports)
         for item, section in items.sections.items()
     }
-    shown: dict[str, list[bool]] = {n: [] for n, r in rules.items() if _is_amount(r)}
-    steps: set[str] = set()
-    used: set[str] = set()
-    for name, case in (
-        (n, case) for n in shown for case in asserted_by_rule.get(n, ())
-    ):
+    amounts = {n for n, rule in rules.items() if rule.get("dtype") != "Judgment"}
+    cases = {id(c): c for name in amounts for c in asserted_by_rule.get(name, ())}
+    reached: dict[str, set[str]] = {name: set() for name in amounts}
+    unshown = set(amounts)
+    for case in cases.values():
         recorded = evidence.values(case, content) if evidence is not None else None
         environment = {**formula_environment, **(recorded[0] if recorded else {})}
         known = s._case_asserted_dependency_environment(
             rules, case, formula_environment=environment
         )
-        reached = {"formula_environment": environment, "dependency_environment": known}
-        execution = s._case_formula_execution(rules[name], case, **reached)
-        amount = execution and s._parse_formula_expression(
-            s._expand_reached_formula_dependencies(
-                execution.leaf, principal_rules=rules, case=case, **reached
-            )
-        )
-        if amount is None:
-            # A condition on the import, for one, can't be read without its value.
-            used |= s._formula_read_names(
-                str(s._rule_formula_text_for_case(rules[name], case))
-            )
-            shown[name].append(False)
-            continue
-        steps |= s._formula_read_names(execution.leaf)
-        used |= _names(amount)
+        values = {"formula_environment": environment, "dependency_environment": known}
+        leaves = {}
+        for name in amounts:
+            if not any(case is asserted for asserted in asserted_by_rule.get(name, ())):
+                continue
+            execution = s._case_formula_execution(rules[name], case, **values)
+            leaf = execution and s._parse_formula_expression(execution.leaf)
+            if leaf is None or execution.unrounded_value not in (
+                None,
+                s._rulespec_runtime_decimal(
+                    s._formula_execution_runtime_value(execution)
+                ),
+            ):
+                return False
+            leaves[name] = ast.unparse(leaf)
+            reached[name].add(leaves[name])
+        steps = set().union(*map(s._formula_read_names, leaves.values()))
         constants = s._formula_environment_for_case(formula_environment, case)
-        if s._known_numeric_formula_value(amount, constants) != 0:
-            shown[name].append(
-                not rules.keys() & _names(amount)
-                and _is_printed(amount, items, imported, constants)
+        for name in leaves.keys() - steps:
+            amount = s._parse_formula_expression(
+                s._expand_reached_formula_dependencies(
+                    leaves[name], principal_rules=rules, case=case, **values
+                )
             )
-    if not all(names & used for names in imported.values()):
-        return False
-    given = shown.keys() - steps
-    return all(shown[name] and all(shown[name]) for name in given) or None
+            if s._known_numeric_formula_value(amount, constants) == 0:
+                continue
+            if rules.keys() & _names(amount) or not _is_printed(
+                amount, items, imported, constants
+            ):
+                return False
+            unshown.discard(name)
+        unshown -= leaves.keys() & steps
+    return (
+        bool(amounts)
+        and not unshown
+        and all(_is_reached(rules[name], reached[name]) for name in amounts)
+    )

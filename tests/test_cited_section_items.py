@@ -14,12 +14,16 @@ import yaml
 
 from axiom_encode.harness import source_completeness as sc
 from axiom_encode.harness import validator_pipeline as vp
-from axiom_encode.harness.cited_section_items import cited_items, uses_the_import
+from axiom_encode.harness.cited_section_items import (
+    cited_items,
+    gives_the_printed_formula,
+)
 from axiom_encode.harness.imported_export_evidence import ResolvedImportedExport
 from axiom_encode.harness.publisher_spans import parse_publisher_spans
 
 ACT = "nz/statute/act/public/1999/0042/section/"
 MODULES = "nz:statutes/act/public/1999/0042/section/"
+OWN = f"{ACT}ke-1"
 PRINTED = "(prescribed amount − net income − gifts) × weekly periods ÷ 52"
 ITEM = "net income is the net income, calculated using the formula in section KE 3"
 GIFTS = "gifts is the value of the kites that the person gave away"
@@ -27,15 +31,15 @@ GIFTS = "gifts is the value of the kites that the person gave away"
 # gifts are 10 and the weeks 26: (36,000 − 6,000 − 10) × 26 ÷ 52 = 14,995.
 NAMES = {
     "P": "prescribed_amount",
-    "N": "family_scheme_income",
+    "N": "family_net_income",
     "G": "gifts",
     "W": "kite_credit_weekly_periods",
     "Y": "weeks_in_year",
 }
 RIGHT = "(P - N - G) * W / Y"
 WITHOUT = "(P - G) * W / Y"
+KE_3 = {"family_net_income": "wages_part + benefits", "wages_part": "wages"}
 FROM_KE_3 = (("ke-3", NAMES["N"]),)
-KE_3 = {"family_scheme_income": "wages_part + benefits", "wages_part": "wages"}
 
 
 def _text(printed=PRINTED, item=ITEM, gifts=GIFTS):
@@ -43,6 +47,12 @@ def _text(printed=PRINTED, item=ITEM, gifts=GIFTS):
     items = f"a\nprescribed amount is $36,000:\nb\n{item}:\nc\n{gifts}:\nd\n"
     weeks = "weekly periods is the number of whole weeks in the year."
     return f"{lead}{printed}.\n", f"In the formula,—\n{items}{weeks}"
+
+
+def _read(clause=None, citation=OWN, more="", **words):
+    """What the list says, in a section that goes on with ``more``."""
+    formula, items = _text(**words)
+    return cited_items(clause or items, citation, formula + items + more)
 
 
 def _rule(name, formula, words=(), section="ke-1", dtype="Money", kind="derived"):
@@ -54,7 +64,6 @@ def _rule(name, formula, words=(), section="ke-1", dtype="Money", kind="derived"
         for excerpt in words
     ]
     about = {"entity": "Person", "period": "Year"} if kind == "derived" else {}
-    dtype = "Judgment" if name.startswith("is_") else dtype
     formula = re.sub(r"\b[PNGWY]\b", lambda letter: NAMES[letter[0]], formula)
     return {
         **{"name": name, "kind": kind, **about, "dtype": dtype},
@@ -63,13 +72,12 @@ def _rule(name, formula, words=(), section="ke-1", dtype="Money", kind="derived"
     }
 
 
-def _exports(imports):
+def _exports(imports, provider=KE_3):
     """The imports, each from the made-up module of a section."""
     refs = {name: f"{MODULES}{section}#{name}" for section, name in imports}
     exports = []
     for section, name in imports:
-        rules = [_rule(n, formula, (), section) for n, formula in KE_3.items()]
-        rules.append(_rule("income_limit", "9000", (), section, kind="parameter"))
+        rules = [_rule(n, formula, (), section) for n, formula in provider.items()]
         content = yaml.safe_dump({"format": "rulespec/v1", "rules": rules})
         digest = hashlib.sha256(content.encode()).hexdigest()
         place = (refs[name], refs[name], name, f"/{section}.yaml", "nz", digest)
@@ -103,7 +111,7 @@ def _asked(rules, *cases, imports=FROM_KE_3, **words):
     ]
     module = {
         "format": "rulespec/v1",
-        "module": {"source_verification": {"corpus_citation_path": f"{ACT}ke-1"}},
+        "module": {"source_verification": {"corpus_citation_path": OWN}},
         "imports": [*refs.values()],
         "inputs": [
             {"name": name, "entity": "Person", "dtype": "Money"} for name in shown[0][0]
@@ -118,7 +126,7 @@ def _asked(rules, *cases, imports=FROM_KE_3, **words):
     issues = sc.analyze_complete_source_unit(
         yaml.safe_dump(module),
         text,
-        corpus_citation_path=f"{ACT}ke-1",
+        corpus_citation_path=OWN,
         test_cases=[
             {
                 "period": year,
@@ -131,9 +139,7 @@ def _asked(rules, *cases, imports=FROM_KE_3, **words):
         extract_numeric_occurrences=vp.extract_typed_numeric_inventory_occurrences_from_text,
         extract_named_scalars=vp.extract_named_scalar_occurrences,
         numeric_value_is_grounded=vp.numeric_value_is_grounded,
-        publisher_spans=parse_publisher_spans(
-            marks, body=text, citation_path=f"{ACT}ke-1"
-        ),
+        publisher_spans=parse_publisher_spans(marks, body=text, citation_path=OWN),
     ).issues
     check = sc.CHECK_TESTS_FORMULA_BRANCH_UNWITNESSED.id
     return [issue for issue in issues if getattr(issue, "check", None) == check]
@@ -167,195 +173,270 @@ def _asked(rules, *cases, imports=FROM_KE_3, **words):
         (f"{RIGHT} * G / G", 14995, False),
         (f"min(0, {RIGHT})", 0, False),
         (f"max(N, {RIGHT})", 14995, False),
-        (f"max({RIGHT}, G)", 14995, False),
+        (f"max(Y, {RIGHT})", 14995, False),
         (f"ceil({RIGHT})", 14995, False),
         # No case gives the amount.
         (RIGHT, None, False),
     ],
 )
-def test_the_credit_is_the_printed_formula_with_the_import(credit, result, met):
+def test_one_case_of_the_printed_formula_with_the_import_is_enough(credit, result, met):
     found = _asked({"credit": (credit, result)})
     assert met == (not found)
     if not met:
         assert "In the formula,—" in found[-1].evidence
-        assert f"import its amount from `{MODULES}ke-3`" in found[-1]
+        assert f"Import its amount (`{MODULES}ke-3#net_income`;" in found[-1]
 
 
-GATED = {"sum": (RIGHT, 14995), "credit": ("if G > 5: sum else: 0", 14995)}
-TWO_CASES = [({}, {}), ({"gifts": 4}, {"sum": 14998, "credit": 0})]
-
-
-@pytest.mark.parametrize(
-    ("rules", "cases", "imports", "met"),
-    [
-        (GATED, TWO_CASES, FROM_KE_3, True),
-        # An input, another section, and a step or a limit of section KE 3.
-        ({"credit": (RIGHT, 14995)}, [({NAMES["N"]: 6000}, {})], (), False),
-        (GATED, [({NAMES["N"]: 6000}, {})], (), False),
-        (GATED, TWO_CASES, [("ke-4", NAMES["N"])], False),
-        *(
-            (
-                {"credit": (RIGHT.replace("N", name), 14995)},
-                [],
-                [("ke-3", name)],
-                False,
-            )
-            for name in ("wages_part", "income_limit")
-        ),
-        # Another item has a step of its own, whether or not a case shows it.
-        *(
-            (
-                {
-                    "kite_gifts": ("G + G", shown),
-                    "credit": ("(P - N - kite_gifts) * W / Y", 14990),
-                },
-                [],
-                FROM_KE_3,
-                False,
-            )
-            for shown in (20, None)
-        ),
-        # As before, the case of a second rule can show the list. This is right if the
-        # section limits the credit, and wrong if the credit leaves the item out.
-        (
-            {"sum": (RIGHT, 14995), "credit": ("min(sum, P)", 14995)},
-            [],
-            FROM_KE_3,
-            True,
-        ),
-        ({"spare": (RIGHT, 14995), "credit": (WITHOUT, 17995)}, [], FROM_KE_3, True),
-    ],
-)
-def test_a_module_that_uses_the_import_is_never_asked_for_more(
-    rules, cases, imports, met
-):
-    found = _asked(rules, *cases, imports=imports)
-    assert met == (not found)
-    assert met or "import its amount from" in found[-1]
-
-
-@pytest.mark.parametrize(
-    ("rules", "gifts", "recorded", "use"),
-    [
-        ({"rest": "P - N - G", "credit": "rest * W / Y"}, [10], True, True),
-        ({"rest": "P - N - G", "credit": "rest / Y"}, [10], True, None),
-        ({"credit": RIGHT, "is_paid": "credit > 0"}, [10], True, True),
-        # Which branch a case reaches is known only from the value of the import.
-        ({"credit": f"if N < P: {RIGHT} else: 0"}, [10], True, True),
-        ({"credit": f"if N < P: {RIGHT} else: 0"}, [10], False, None),
-        ({"credit": f"if N < P: {WITHOUT} else: 0"}, [10], True, False),
-        ({"credit": f"if G > 5 or N > 5: {RIGHT} else: 0"}, [10, 4], True, True),
-        ({"credit": f"if G > 5 or N > 5: {RIGHT} else: 0"}, [10, 4], False, None),
-        # Every case has to give the printed formula or zero, and one the formula.
-        ({"credit": f"if G > 5: {RIGHT} else: 0"}, [10, 4], True, True),
-        ({"credit": f"if G > 5: {RIGHT} else: 0"}, [4], True, False),
-        ({"credit": f"if G > 5: {RIGHT} else: {WITHOUT}"}, [10, 4], True, None),
-        # So has every amount: one without the item, with an input in its place, with
-        # an input that isn't a printed one, and one that no case shows.
-        ({"credit": RIGHT, "other": WITHOUT}, [10], True, None),
-        (
-            {"credit": RIGHT, "other": RIGHT.replace("N", "net_income")},
-            [10],
-            True,
-            None,
-        ),
-        ({"credit": RIGHT.replace("G", "regifts")}, [10], True, None),
-        ({"credit": RIGHT, "unshown": RIGHT}, [10], True, None),
-    ],
-)
-def test_every_amount_in_every_case_is_the_formula(rules, gifts, recorded, use):
-    record = SimpleNamespace(values=lambda *_: ({NAMES["N"]: Decimal(6000)}, {}))
-    results = {"rest": 29990, "credit": 14995, "other": 1, "is_paid": "holds"}
-    facts = {NAMES["W"]: 26, "net_income": 1, "regifts": 1}
-    cases = [
-        {
-            "period": 2027,
-            "input": {"gifts": value, **facts},
-            "output": {name: results[name] for name in rules if name in results},
-        }
-        for value in gifts
-    ]
-    formula, items = _text()
-    assert use is uses_the_import(
-        cited_items(items, f"{ACT}ke-1", formula + items),
-        exports=_exports(FROM_KE_3)[1],
-        rules={name: _rule(name, text) for name, text in rules.items()},
-        asserted_by_rule={name: cases for name in rules if name in results},
-        formula_environment={"prescribed_amount": 36000, "weeks_in_year": 52},
-        evidence=record if recorded else None,
-        content="",
-    )
-
-
-@pytest.mark.parametrize(
-    ("name", "met"), [("pilot_income", True), ("pilot_net_income", False)]
-)
-def test_a_name_stands_for_the_longest_printed_name_that_it_ends_with(name, met):
-    words = {
-        "printed": "net income − income",
-        "gifts": "income is the income of the pilot",
-    }
-    found = _asked({"credit": (f"N - {name}", 5999)}, ({name: 1}, {}), **words)
-    assert met == (not found)
+def test_any_other_module_is_asked_for_what_it_was():
+    """An input for the item: one case is too few, and a second one shows the list."""
+    facts, more = {NAMES["N"]: 6000}, {NAMES["N"]: 6000, "gifts": 4}
+    rules = {"credit": (RIGHT, 14995)}
+    assert _asked(rules, (facts, {}), imports=())
+    assert not _asked(rules, (facts, {}), (more, {"credit": 14998}), imports=())
 
 
 @pytest.mark.parametrize(
     ("words", "read"),
     [
-        ({"item": f"{ITEM}, for the period that contains the year, of— her"}, True),
-        ({"item": ITEM.replace("using the formula in", "under")}, True),
-        ({"item": f"{ITEM}, less $500"}, False),
-        ({"item": f"{ITEM}, if the person asks"}, False),
-        ({"item": f"{ITEM}, or nil"}, False),
-        ({"item": f"{ITEM}(2)"}, False),
-        ({"item": f"{ITEM} or KE 4"}, False),
-        ({"item": f"{ITEM}, KE 4 or KE 5"}, False),
-        ({"item": f"{ITEM} of the Tax Act 1994"}, False),
+        (
+            {
+                "item": f"{ITEM}, for a relationship period containing the year, of— i the person"
+            },
+            True,
+        ),
+        ({"item": f"{ITEM} (Family scheme income) of the person"}, True),
+        (
+            {
+                "item": "net income means the amount of the net income computed under section KE 3"
+            },
+            True,
+        ),
+        (
+            {"item": f"{ITEM}, for the tax year", "gifts": "gifts are what she gave"},
+            True,
+        ),
+        *(
+            ({"item": f"{ITEM}{more}"}, False)
+            for more in (
+                ", less $500",
+                ", if she asks",
+                ", or nil",
+                "(2)",
+                " or KE 4",
+                " , KE 4",
+                " or section KE 4",
+                " of the Tax Act 1994",
+                " of Part 52 of the Tax Act",
+                ", to a ceiling of $5,000",
+                ", at 40 cents in the dollar",
+                ", in proportion to the days",
+                ", adjusted under section KE 4",
+                " for a person and under section KE 4 for a couple",
+                ", rounded down",
+            )
+        ),
         ({"item": ITEM.replace("KE 3", "KE 1")}, False),
+        ({"item": ITEM.replace("the net income", "half the net income")}, False),
         ({"item": "a sum calculated under section KE 3 gives net income"}, False),
-        ({"gifts": "gifts is the gifts, calculated under section KE 3"}, False),
-        ({"gifts": "gifts is one-third of the value of the kites"}, False),
-        ({"gifts": "gifts is the difference between the kites and the balls"}, False),
-        ({"gifts": "the gifts are the value of the kites"}, False),
-        ({"gifts": "gifts of kites are the value of the kites"}, False),
-        ({"printed": f"{PRINTED}, rounded down"}, False),
+        *(
+            ({"gifts": f"gifts {text}"}, False)
+            for text in (
+                "is the gifts, calculated using the formula in section KE 3",
+                "is the value of the kites, at 40 cents in the dollar",
+                "is the difference between the kites and the balls",
+                "is the value of the kites after deducting the balls",
+                "is one-third of the value of the kites",
+                "is the value of the kites, but no more than their price",
+                "is the value of the kites when the person gave them",
+                "of kites are the value of the kites",
+            )
+        ),
+        # The section prints another step or a limit, before, behind or below the formula.
+        ({"printed": f"{PRINTED}; and the result is halved"}, False),
+        ({"printed": f"{PRINTED}. The result is halved"}, False),
+        ({"printed": f"{PRINTED}.\n(9) A minimum formula— 2 × net income"}, False),
+        ({"more": "\n3\nThe maximum kite credit is $9,000."}, False),
+        ({"more": "\n3\nThe credit is paid only if the person asks."}, True),
+        # Not read whole: another name, a fraction, a function, a hyphen for a minus.
         ({"printed": PRINTED.replace("net income", "income")}, False),
+        ({"printed": "net income\n−\ngifts"}, False),
+        ({"printed": "net income (gifts)"}, False),
+        ({"printed": "net income - gifts"}, False),
+        ({"printed": "net income − presents"}, False),
     ],
 )
-def test_a_list_that_says_more_is_read_as_before(words, read):
-    found = _asked({"credit": (RIGHT, 14995)}, **words)
-    assert read == (not found)
-    assert "Another section works out" not in str(found)
+def test_only_a_text_that_is_understood_is_read(words, read):
+    assert read == (_read(**words) is not None)
+
+
+def test_what_is_read():
+    gifts = "whānau in-kind gifts is, for a year, $1,000.50"
+    printed = "net income × 1,000 ÷ 2 + prescribed amount − whānau in-kind gifts"
+    found = _read(printed=printed, gifts=gifts)
+    spelled = "net_income * 1000 / 2 + prescribed_amount - whanau_in_kind_gifts"
+    assert ast.unparse(found.formula) == spelled
+    stated = {"whanau_in_kind_gifts": Decimal("1000.50"), "prescribed_amount": 36000}
+    assert found.stated == stated
+    assert found.sections == {"net_income": f"{ACT}ke-3"}
+    assert _read(ITEM).sections == found.sections
+    assert _read(_text()[1].replace("\nb\n", "\n(b) ")).sections == found.sections
+    plain = _read(item=ITEM.replace("KE 3", "33B"))
+    assert plain.sections == {"net_income": f"{ACT}33b"}
+    assert _read(citation="us/statute/99/section/9") is None
+    assert _read(citation=f"{ACT}ke-3/2") is None
+
+
+def _met(
+    rules, cases, imported=NAMES["N"], provider=KE_3, law=None, income=6000, **words
+):
+    """Whether a module gives the printed formula.
+
+    ``rules`` have their formulas, and a case the gifts and what the rules give.
+    """
+    record = SimpleNamespace(values=lambda *_: ({imported: Decimal(income)}, {}))
+    others = {name: 1 for name in ("net_income", "regifts") if name != imported}
+    shown = [
+        {
+            "period": 2027,
+            "input": {"gifts": gifts, NAMES["W"]: 26, **others},
+            "output": results,
+        }
+        for gifts, results in cases
+    ]
+    return gives_the_printed_formula(
+        _read(**words),
+        exports=_exports([("ke-3", imported), ("ke-4", "gift_value")], provider)[1],
+        rules=rules,
+        asserted_by_rule={n: [c for c in shown if n in c["output"]] for n in rules},
+        formula_environment={"prescribed_amount": 36000, "weeks_in_year": 52}
+        | (law or {}),
+        evidence=record if income else None,
+        content="",
+    )
+
+
+STEPS = {"rest": "P - N - G", "credit": "rest * W / Y"}
+FIRST = {"rest": 29990, "credit": 14995}
 
 
 @pytest.mark.parametrize(
-    ("printed", "read"),
+    ("formulas", "cases", "met"),
     [
-        ("net income + gifts × 1,000.5", "net_income + gifts * 1000.5"),
-        ("net income − (gifts ÷ 2)", "net_income - gifts / 2"),
-        ("gifts × 2", None),
-        # A fraction, words between, and two such formulas.
-        ("net income\n−\ngifts", None),
-        ("net income − gifts\n52", None),
-        ("net income - gifts", None),
-        ("net income (gifts)", None),
-        ("net income − gifts%", None),
-        ("net income − gifts: less 5", None),
-        ("net income − gifts.\nOr the formula: gifts − net income", None),
+        (STEPS, [(10, FIRST)], True),
+        (STEPS | {"credit": "rest / Y"}, [(10, FIRST)], False),
+        ({"credit": RIGHT, "is_paid": "credit > 0"}, [(10, FIRST)], True),
+        # Every case has to give the formula or zero, and one the formula.
+        (
+            {"credit": f"if G > 5: {RIGHT} else: 0"},
+            [(10, FIRST), (4, {"credit": 0})],
+            True,
+        ),
+        ({"credit": f"if G > 5: {RIGHT} else: 0"}, [(10, FIRST)], True),
+        ({"credit": f"if G > 5: {RIGHT} else: N"}, [(10, FIRST)], False),
+        ({"credit": f"if G > 5: {RIGHT} else: 0"}, [(4, {"credit": 0})], False),
+        (
+            {"credit": f"if G > 5: {RIGHT} else: {WITHOUT}"},
+            [(10, FIRST), (4, {"credit": 17998})],
+            False,
+        ),
+        # So has every amount: one without the item, with an input for it, and one that
+        # no case shows, or that is a step in one case and an amount in another.
+        ({"credit": RIGHT, "other": WITHOUT}, [(10, FIRST | {"other": 17995})], False),
+        (
+            {"credit": RIGHT.replace("N", "net_income")},
+            [(10, {"credit": 17994.5})],
+            False,
+        ),
+        ({"credit": RIGHT, "unshown": RIGHT}, [(10, FIRST)], False),
+        (
+            {"credit": "(P - N - own_gifts) * W / Y", "own_gifts": "G + G"},
+            [(10, {"credit": 14990})],
+            False,
+        ),
+        (
+            {
+                "credit": "if G > 5: N else: 0",
+                "worked": f"if G > 5: {RIGHT} else: credit",
+            },
+            [(10, {"credit": 6000, "worked": 14995}), (4, {"credit": 0, "worked": 0})],
+            False,
+        ),
+        # An input that isn't a printed one.
+        ({"credit": RIGHT.replace("G", "regifts")}, [(10, {"credit": 14999.5})], False),
     ],
 )
-def test_a_formula_is_read_whole_or_not_at_all(printed, read):
-    formula, items = _text(printed)
-    for lead, listed in [
-        (formula, items),
-        (formula, items.replace("\na\n", " ").replace("\nb\n", " ")),
-        (formula, items.replace("\nb\n", "\n(b) ").replace(":\nc", "; and\nc")),
+def test_every_amount_in_every_case_is_the_formula(formulas, cases, met):
+    rules = {
+        name: _rule(name, formula, dtype="Judgment" if name == "is_paid" else "Text")
+        for name, formula in formulas.items()
+    }
+    assert met == _met(rules, cases)
+
+
+@pytest.mark.parametrize(
+    ("change", "met"),
+    [
+        ({}, True),
+        # A condition on the import can't be read without the record of the engine.
+        ({"formula": f"if N < P: {RIGHT} else: 0"}, True),
+        ({"formula": f"if N < P: {RIGHT} else: 0", "income": None}, False),
+        # A step of the other section, and one of two amounts with the item's name.
+        ({"imported": "wages_part"}, False),
         (
-            formula.replace("calculated using the formula", "this. The formula is"),
-            items,
+            {
+                "imported": "net_income",
+                "provider": {"net_income": "a", "weekly_net_income": "b"},
+            },
+            True,
         ),
-    ]:
-        found = cited_items(listed, f"{ACT}ke-1", lead + listed)
-        assert read == (found and ast.unparse(found.formula))
-        assert not found or [*found.sections] == ["net_income"]
-    assert cited_items(items, "us/statute/99/section/9", formula + items) is None
+        (
+            {
+                "imported": "weekly_net_income",
+                "provider": {"net_income": "a", "weekly_net_income": "b"},
+            },
+            False,
+        ),
+        (
+            {
+                "imported": "weekly_net_income",
+                "provider": {"weekly_net_income": "a", "yearly_net_income": "b"},
+            },
+            False,
+        ),
+        # The list says $36,000.
+        ({"law": {"prescribed_amount": 52}}, False),
+    ],
+)
+def test_the_import_and_the_numbers_are_those_of_the_text(change, met):
+    change = dict(change)
+    formula = change.pop("formula", RIGHT).replace("N", change.get("imported", "N"))
+    rules = {"credit": _rule("credit", formula)}
+    assert met == _met(rules, [(10, FIRST)], **change)
+
+
+def test_a_rounding_that_changes_the_amount_is_no_printed_step():
+    """With gifts of 9 the formula gives 14,995.50."""
+    rule = _rule("credit", RIGHT) | {"rounding": "ceil", "unit": "NZD"}
+    units = [{"name": "NZD", "kind": "currency", "minor_units": 0}]
+    payload = sc._bind_currency_rounding_rules({"units": units, "rules": [rule]})
+    rules = {"credit": payload["rules"][0]}
+    assert not _met(rules, [(9, {"credit": 14996})])
+    assert _met(rules, [(10, {"credit": 14995})])
+
+
+def test_two_items_of_other_sections_need_both_imports():
+    words = {"gifts": "gifts are the gifts, calculated under section KE 4"}
+    provider = KE_3 | {"gift_value": "a", "value_of_gifts": "b"}
+    for gifts, met in (("value_of_gifts", True), ("gift_value", False), ("G", False)):
+        rules = {"credit": _rule("credit", RIGHT.replace("G", gifts))}
+        exports = _exports([*FROM_KE_3, ("ke-4", gifts)], provider)[1]
+        case = {"input": {"gifts": 10, NAMES["W"]: 26}, "output": FIRST, "period": 2027}
+        assert met == gives_the_printed_formula(
+            _read(**words),
+            exports=exports,
+            rules=rules,
+            asserted_by_rule={"credit": [case]},
+            formula_environment={"prescribed_amount": 36000, "weeks_in_year": 52},
+            evidence=None,
+            content="",
+        )

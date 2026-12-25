@@ -184,7 +184,7 @@ from axiom_encode.taiwan_article_structure import (
 )
 
 from .allocation_sentence import allocation_subject, allocation_witness
-from .cited_section_items import cited_items, uses_the_import
+from .cited_section_items import cited_items, gives_the_printed_formula
 from .physical_allowance_conditions import read_physical_allowance_condition
 from .printed_product import row_count_advice
 from .same_case_execution import SameCaseEvidence, formula_witnesses
@@ -33647,7 +33647,8 @@ def _companion_test_issues(
     def bracket_inputs(branch):
         return schedule_incomes.get((branch.start, branch.end), ())
 
-    # An item that another section works out is met by its import in the printed place.
+    # The list of an item that another section works out needs no case of its own if the
+    # module gives the printed formula with the import of it.
     items_elsewhere = {
         branch: items
         for branch in formula_branches
@@ -33658,7 +33659,9 @@ def _companion_test_issues(
         )
     }
     items_met = {
-        branch: uses_the_import(
+        branch
+        for branch, items in items_elsewhere.items()
+        if gives_the_printed_formula(
             items,
             exports=floor_imported_exports,
             rules=principal_rules,
@@ -33667,7 +33670,6 @@ def _companion_test_issues(
             evidence=execution_evidence,
             content=partnership_content or "",
         )
-        for branch, items in items_elsewhere.items()
     }
     allocation_gaps = {}
     missing_formula_branches = _unwitnessed_formula_branches(
@@ -33675,7 +33677,7 @@ def _companion_test_issues(
             branch
             for branch in formula_branches
             if not branch.schedule
-            and items_met.get(branch) is None
+            and branch not in items_met
             and branch not in student_formula_branches
             and branch not in child_formula_branches
             and branch not in retirement_formula_branches
@@ -33717,9 +33719,6 @@ def _companion_test_issues(
         dependency_cache=formula_dependency_cache,
         execution_cache=formula_execution_cache,
         local_module=local_module,
-    )
-    missing_formula_branches += tuple(
-        branch for branch, met in items_met.items() if met is False
     )
     if student_loan is not None:
         missing_formula_branches = (
@@ -33839,16 +33838,16 @@ def _companion_test_issues(
                 "rule's net amount."
             )
         if branch in items_elsewhere:
-            modules = ", ".join(
-                f"`{_own_unit_targets(section)[-1]}`"
-                for section in items_elsewhere[branch].sections.values()
+            targets = ", ".join(
+                f"`{_own_unit_targets(section)[-1]}#{item}`"
+                for item, section in items_elsewhere[branch].sections.items()
             )
             source_binding_detail += (
-                f" Another section works out this item, so import its amount from "
-                f"{modules}; an input is not enough, and without that module, encode it "
-                "first. The list is met when every amount that this module gives is the "
-                "printed formula, or zero, with the import in the item's place and each "
-                "other name ending with its printed words."
+                f" Another section works out this item. Import its amount ({targets}; "
+                "encode that section first if it has no module). The list then needs no "
+                "case of its own if in every case each amount of this module is the "
+                "printed formula, or zero, with the import in the item's place and "
+                "every other name ending with its printed words."
             )
         if (
             branch in formula_output_reported_branches
