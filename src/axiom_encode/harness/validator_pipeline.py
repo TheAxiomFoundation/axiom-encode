@@ -15216,9 +15216,19 @@ def _blank_match(match: re.Match[str]) -> str:
     return " " * len(match.group(0))
 
 
+# A rule text that prints the old amount in brackets and the new one behind it:
+# `[$1,062] $1,100`. The dollar sign decides: without it, `[1,062]` can be a list of
+# two numbers, and without a new amount the old one still stands.
+_SUPERSEDED_DOLLAR_AMOUNT_PATTERN = re.compile(
+    r"\[\s*\$\s?\d{1,3}(?:,\d{3})+(?:\.\d+)?\s*\](?=\s*\$\s?\d)"
+)
+
+
 def _strip_superseded_bracketed_numeric_text(match: re.Match[str]) -> str:
     """Drop superseded bracketed numerics but preserve bracketed formulas."""
     bracketed = match.group(0)
+    if _SUPERSEDED_DOLLAR_AMOUNT_PATTERN.match(match.string, match.start()):
+        return " " * len(bracketed)
     inner = bracketed[1:-1]
     if re.search(r"\d+,\d+", inner):
         return bracketed

@@ -75,12 +75,21 @@ Rules (registered in ``numeric_recall_structural_labels``):
     before it too, when the text between them is a whole street name with its
     suffix, an optional directional and suite, and the city. A street name that
     starts with a spelled number keeps the number before it.
+
+The numbers that only name something (an OMB control number, a Public Act, the year
+of a date before an amount, a section heading) are in
+``numeric_recall_identifier_forms``.
 """
 
 from __future__ import annotations
 
 import re
 from collections.abc import Iterator
+
+from axiom_encode.harness.numeric_recall_identifier_forms import (
+    IDENTIFIER_FORM_RULES,
+    identifier_form_spans,
+)
 
 RULE_ENGLISH_ARTICLE = "unit-reading/english-article-an"
 RULE_PARAGRAPH_RUN = "list-ordinal/paragraph-run"
@@ -109,6 +118,7 @@ CLOSED_FORM_RULES = {
     RULE_CFR_LIST: "a further section of a parenthesized CFR citation list",
     RULE_VIRGINIA_FORM: "a complete form code of the Virginia department",
     RULE_STATE_ZIP: "the ZIP code or house number of a whole postal address",
+    **IDENTIFIER_FORM_RULES,
 }
 
 _Span = tuple[int, int]
@@ -392,6 +402,7 @@ def citation_and_address_spans(
         _us_letterhead_continues_amount,
     )
 
+    yield from identifier_form_spans(text, corpus_citation_path=corpus_citation_path)
     for match in _PUBLIC_LAW_CITATION.finditer(text):
         if _is_free(text, match.start(), match.end()):
             yield RULE_PUBLIC_LAW, match.span("number"), match.span()

@@ -1778,6 +1778,30 @@ does so even where the text of that page or of the other pages says that the num
 else, such as "The number immediately before Approval Date is the maximum household size eligible
 for benefits."
 
+## Numbers that only name something
+
+A section number, the number of an act or a form, and the year of a date are no rule,
+so numeric recall doesn't ask a module for them in these printed forms
+([`numeric_recall_identifier_forms.py`](../src/axiom_encode/harness/numeric_recall_identifier_forms.py)):
+
+| Text | Not asked for | What proves it |
+|---|---|---|
+| `OMB Control Number: 0938-1148` | both halves | the label, and four digits on each side; without a word for "number" one half needs a leading zero |
+| `Public Act 24-81`, `P.A. 24-81` in a Connecticut or Illinois unit | both halves | the label, in a State that numbers its acts so |
+| `Effective October 1, 2026 $616` | the 2026 | month, day, comma and year directly before the dollar sign |
+| `Section 106 Page 1 106.1 Purpose` in a manual | the 106.1 | the citation path names section 106, and the number stands behind the page's own header; or the path names the whole number; or the number opens a line or a sentence and its title names no amount |
+| `referenced in 220.04`, `see 220.04` in manual section 220 | the 220.04 | the citation path names section 220, and the words before the number point to a section |
+| `1.1 Standards ... 1.2 Formula ... 1.3 Deduction ...` in a manual | all three | a run from 1 with no gap, titles that open differently, sentences between them, and no other `1.<n>` on the page; two are enough behind the page's own header, else three |
+
+The number is left out only in that place. The same value elsewhere in the unit is still
+asked for, and so is a number with a dollar sign, a percent sign or a unit beside it.
+When the form isn't complete, the check goes on asking: `October 1 2026 $616` can be a
+row of a table, and `106.50 Basic Grant` can be an amount.
+
+An amending text prints the old amount in brackets: `[$1,062] $1,100`. The number reader
+drops a bracket that holds one dollar amount when a new dollar amount follows directly.
+`[1,062]` without the sign can be a list of two numbers, so it stays.
+
 ## The heading of a tax form
 
 In the marking "Protected B when completed" on a form of the Canada Revenue
