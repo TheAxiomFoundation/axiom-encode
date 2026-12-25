@@ -617,12 +617,19 @@ cannot detect a settled receipt reused for a deletion that already merged; pass
 
 A full-tree result with a base is compared with the result of that base, which an
 earlier encoder may have written. So when a manifest issue stands, `--all --base-ref`
-lists a file without a verified manifest only if the change touches it. That is the
+lists the issues of a RuleSpec file only if the change touches the file. That is the
 case when the change adds, edits, renames or deletes the module, its companion test,
 or a manifest that names one of them on the base or on the head. Manifest issues are
-always listed. A line on standard error counts the files that aren't listed. Without
-a base, or when no manifest issue stands, `--all` lists every file. A change that
-clears the last standing manifest issue therefore lists all of them at once.
+always listed. A line on standard error counts the files with issues that aren't
+listed. Without a base, or when no manifest issue stands, `--all` lists every file.
+A change that clears the last standing manifest issue therefore lists all of them at
+once.
+
+No configuration file decides which files are protected or which tools count as a
+generator: the encoder and the manifests do. A new pin, waiver ledger or encoder can
+still change how an unchanged manifest reads. If the manifest no longer verifies, its
+manifest issue is listed. If an untouched file gets another issue from that reading,
+the file is counted and not listed.
 
 The Python client marks the broker descriptor non-inheritable immediately and
 closes it in fork children. It authenticates the actual peer using kernel socket

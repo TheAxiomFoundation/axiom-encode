@@ -10824,8 +10824,8 @@ def cmd_guard_generated(args):
     if unlisted_files:
         # Beside the result, not in it: a comparison reads the issues only.
         print(
-            f"{len(unlisted_files)} files without a verified manifest are not "
-            "listed, because the change does not touch them.",
+            f"{len(unlisted_files)} RuleSpec files with issues are not listed, "
+            "because a manifest issue stands and the change does not touch them.",
             file=sys.stderr,
         )
     if args.json:
@@ -31056,8 +31056,8 @@ def guard_generated_change_issues(
     ``attestation_carry_report`` instead of failing its release identity.
     When the corpus pin moves, the guard compares the two pins for each
     manifest that names neither of them and does not carry.
-    ``unlisted_files`` receives the files without a verified manifest that a
-    full-tree result leaves out beside a manifest issue.
+    ``unlisted_files`` receives the files whose issues a full-tree result
+    leaves out beside a manifest issue.
     """
 
     kwargs = {
@@ -31847,11 +31847,11 @@ def _ordered_guard_change_issues(
     # A full-tree result is compared between a base and a head, so a standing
     # manifest issue must not hide the module issues of the change. The encoder
     # that reads the base may be an earlier one that reports manifest issues
-    # alone, and then a line about a file that the change leaves as it is would
-    # read as new. So beside a manifest issue a file without a verified manifest
-    # is listed when the change touches it, and counted when it does not. A
-    # changed-file result is not compared; its manifest issues alone refuse the
-    # change.
+    # alone, and then an issue of a file that the change leaves as it is would
+    # read as new. So beside a manifest issue the issues of a file are listed
+    # when the change touches the file, and the file is counted when it does
+    # not. A changed-file result is not compared; its manifest issues alone
+    # refuse the change.
     touched = (
         _guard_touched_rulespec_files(
             repo_path,
@@ -31863,7 +31863,7 @@ def _ordered_guard_change_issues(
         if manifest_issues and base_ref is not None
         else None
     )
-    issues: list[str] = []
+    found: list[tuple[str, str]] = []
     unverified_owners = (
         _unverified_manifest_claims(repo_path, surviving_manifest_paths)
         if manifest_issues
@@ -31872,49 +31872,59 @@ def _ordered_guard_change_issues(
     for path in protected:
         expected_hashes = manifest_entries.get(path)
         if expected_hashes is None:
-            if touched is not None and path not in touched:
-                if unlisted_files is not None:
-                    unlisted_files.append(path)
-                continue
             missing = f"{path} is missing a matching {APPLIED_ENCODING_MANIFEST_DIR.as_posix()} manifest"
             if path in unverified_owners and missing not in manifest_issues:
                 # One text for every reason, so that a standing issue reads
                 # the same at the base and at the head. It starts with the
                 # manifest, as each issue that a re-pin allowance can name.
                 for owner in unverified_owners[path]:
-                    issues.append(
-                        ValidationIssue(
-                            f"{owner} could not be verified, so {path} has no "
-                            "verified manifest",
-                            check=UNVERIFIED_OWNER_CHECK,
+                    found.append(
+                        (
+                            path,
+                            ValidationIssue(
+                                f"{owner} could not be verified, so {path} has no "
+                                "verified manifest",
+                                check=UNVERIFIED_OWNER_CHECK,
+                            ),
                         )
                     )
             elif all_files:
-                issues.append(missing)
+                found.append((path, missing))
             else:
-                issues.append(
-                    f"{path} changed but is not listed in a changed encoder apply manifest"
+                found.append(
+                    (
+                        path,
+                        f"{path} changed but is not listed in a changed encoder apply manifest",
+                    )
                 )
             continue
         current_path = repo_path / path
         if APPLIED_ENCODING_DELETED_MARKER in expected_hashes:
             if not _is_unambiguously_absent_repo_path(repo_path, Path(path)):
-                issues.append(
-                    f"{path} is listed as deleted in an encoder apply manifest "
-                    "but still exists in the working tree"
+                found.append(
+                    (
+                        path,
+                        f"{path} is listed as deleted in an encoder apply manifest "
+                        "but still exists in the working tree",
+                    )
                 )
             continue
         if not current_path.exists():
-            issues.append(f"{path} changed but does not exist in the working tree")
+            found.append(
+                (path, f"{path} changed but does not exist in the working tree")
+            )
             continue
         current_hash = _sha256_file(current_path)
         if current_hash not in expected_hashes:
-            issues.append(
-                f"{path} content does not match the encoder apply manifest sha256"
+            found.append(
+                (
+                    path,
+                    f"{path} content does not match the encoder apply manifest sha256",
+                )
             )
 
-    issues.extend(
-        _generated_provenance_gate_issues(
+    found.extend(
+        _generated_provenance_gate_issues_by_file(
             repo_path,
             historical_verification=all_files or retrospective,
             historical_head_ref=head_ref,
@@ -31931,12 +31941,17 @@ def _ordered_guard_change_issues(
             admitted_metadata_migration_manifests=(
                 admitted_metadata_migration_manifests
             ),
-        )
+        ).items()
     )
 
     # The checks above can state one issue twice, or name a module already.
     manifest_issues = list(dict.fromkeys(manifest_issues))
-    issues = [issue for issue in issues if issue not in manifest_issues]
+    found = [(path, issue) for path, issue in found if issue not in manifest_issues]
+    if touched is not None:
+        if unlisted_files is not None:
+            unlisted_files.extend(sorted({path for path, _ in found} - touched))
+        found = [(path, issue) for path, issue in found if path in touched]
+    issues = [issue for _, issue in found]
     if issues and not manifest_issues:
         # Beside a manifest issue this would name a manifest that moved away,
         # for the sake of a module issue that stood before.
@@ -36195,7 +36210,7 @@ def _unchanged_direct_importer_of_changed_rulespec(
     return False
 
 
-def _generated_provenance_gate_issues(
+def _generated_provenance_gate_issues_by_file(
     repo_path: Path,
     *,
     historical_verification: bool = True,
@@ -36211,7 +36226,7 @@ def _generated_provenance_gate_issues(
     path_migration_receipt_proof_cache: dict[tuple[str, str], tuple[str, ...]],
     post_waiver_dependent_manifests: frozenset[str] = frozenset(),
     admitted_metadata_migration_manifests: frozenset[str] = frozenset(),
-) -> list[str]:
+) -> dict[str, str]:
     """Reject protected files authorized only by manual attestations.
 
     One exception, for the change that lands it only: a file whose owner is a
@@ -36239,7 +36254,7 @@ def _generated_provenance_gate_issues(
         post_waiver_dependent_manifests=post_waiver_dependent_manifests,
         path_migration_receipt_proof_cache=path_migration_receipt_proof_cache,
     )
-    issues: list[str] = []
+    issues: dict[str, str] = {}
     for path in protected:
         records = coverage.get(path)
         if not records:
@@ -36248,7 +36263,7 @@ def _generated_provenance_gate_issues(
             continue
         if len(records) != 1:
             manifests = ", ".join(sorted(str(record["manifest"]) for record in records))
-            issues.append(
+            issues[path] = (
                 f"{path} has overlapping apply-manifest ownership: {manifests}. "
                 "Each protected RuleSpec file must have exactly one current "
                 "model-generated manifest owner."
@@ -36269,13 +36284,19 @@ def _generated_provenance_gate_issues(
             continue
         backends = sorted({str(record["backend"]) or "<absent>" for record in records})
         manifests = ", ".join(sorted({str(record["manifest"]) for record in records}))
-        issues.append(
+        issues[path] = (
             f"{path} is covered only by non-generator apply manifest(s) "
             f"({manifests}; found backends {backends}). Protected RuleSpec must "
             f"be produced by one of {sorted(APPLIED_ENCODING_GENERATED_BACKENDS)}; "
             "manual sign-only attestation is not accepted."
         )
     return issues
+
+
+def _generated_provenance_gate_issues(repo_path: Path, **kwargs: Any) -> list[str]:
+    """The issues of ``_generated_provenance_gate_issues_by_file``, in its order."""
+
+    return list(_generated_provenance_gate_issues_by_file(repo_path, **kwargs).values())
 
 
 def _all_protected_rulespec_yaml_paths(

@@ -48611,6 +48611,59 @@ class TestGuardGenerated:
             self.MISSING.format("us/policies/plain.test.yaml"),
         }
 
+    @pytest.mark.parametrize("change", ["companion", "configuration"])
+    def test_all_mode_lists_every_kind_of_file_issue_by_the_same_rule(
+        self, standing, change
+    ):
+        """Other content than the manifest, and an owner that no generator made.
+
+        A change of configuration can alter the reading of an unchanged
+        manifest. A file that gets its issue that way is counted, not listed.
+        """
+
+        rule = standing.repo / "us/policies/signed.yaml"
+        rule.write_text(rule.read_text() + "# after signing\n")
+        base = standing.commit("a file with other content than its manifest")
+        path = standing.repo / (
+            "us/policies/signed.test.yaml"
+            if change == "companion"
+            else ".axiom/workflow-toolchain.toml"
+        )
+        path.write_text("# changed\n")
+        standing.commit(change)
+        found = [
+            "us/policies/signed.yaml content does not match the encoder apply "
+            "manifest sha256",
+            "us/policies/signed.yaml is covered only by another owner",
+        ]
+        unlisted: list[str] = []
+        with patch(
+            "axiom_encode.cli._generated_provenance_gate_issues_by_file",
+            return_value={"us/policies/signed.yaml": found[1]},
+        ):
+            issues = standing.guard(unlisted, base_ref=base, all_files=True)
+        assert issues[0] == standing.refused
+        if change == "companion":
+            assert set(found) <= set(issues[1:])
+            assert "us/policies/signed.yaml" not in unlisted
+        else:
+            assert issues == [standing.refused]
+            assert "us/policies/signed.yaml" in unlisted
+
+    def test_all_mode_lists_a_manifest_that_no_longer_verifies(self, standing):
+        """The manifest stays as it is; its own issue is listed all the same."""
+
+        standing.commit("nothing that names the manifest")
+        manifest = ".axiom/encoding-manifests/us/policies/signed.json"
+        with patch(
+            "axiom_encode.cli._load_applied_encoding_manifest_entries",
+            return_value=({}, [standing.refused, f"{manifest} no longer verifies"]),
+        ):
+            unlisted: list[str] = []
+            issues = standing.guard(unlisted, base_ref=standing.base, all_files=True)
+        assert issues == [standing.refused, f"{manifest} no longer verifies"]
+        assert "us/policies/signed.yaml" in unlisted
+
     def test_all_mode_leaves_out_nothing_when_a_base_manifest_is_unreadable(
         self, standing
     ):
@@ -48682,8 +48735,8 @@ class TestGuardGenerated:
         printed = capsys.readouterr()
         assert json.loads(printed.out)["issues"] == [standing.refused]
         assert printed.err == (
-            "6 files without a verified manifest are not listed, because the "
-            "change does not touch them.\n"
+            "6 RuleSpec files with issues are not listed, because a manifest "
+            "issue stands and the change does not touch them.\n"
         )
 
     def test_all_mode_rejects_empty_rulespec_corpus(self, tmp_path):
