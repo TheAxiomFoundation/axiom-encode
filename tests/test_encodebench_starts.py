@@ -375,11 +375,20 @@ def test_listed_dates_judge_a_printed_start(attempt):
 
 
 def _with_act(
-    attempt, *starts, unit=STATUTE, act=ACT, shown=(0, 1), text=None, others=(), **kw
+    attempt,
+    *starts,
+    unit=STATUTE,
+    act=ACT,
+    shown=(0, 1),
+    text=None,
+    others=(),
+    day="2008-10-01",
+    **kw,
 ):
     """An attempt whose workspace holds an act that targets the unit.
 
     ``shown`` are the sections in the workspace; the size limit dropped the rest.
+    ``day`` is the commencement date in the metadata of section 1, or ``None``.
     """
     section = {"source_path": "sources/us-xx/act.pdf"}
     acts = [
@@ -390,8 +399,8 @@ def _with_act(
             "metadata": {
                 "document_type": "amendment act",
                 "amendment_target": unit,
-                "commencement_date": "2008-10-01",
                 "commencement_citation_path": f"{act}/section-2",
+                **({"commencement_date": day} if day else {}),
             },
         },
         {
@@ -514,6 +523,28 @@ def test_a_proof_from_another_manual_page_counts_as_in_the_validator(attempt):
     documents = resolve_corpus_source_unit(unit, written[2]).amendment_documents
     assert _validator_refuses(written, unit, documents) == {"2025-07-01"}
     assert _ids(_audit(written, unit=unit)) == {"start_without_basis:2025-07-01"}
+
+
+@pytest.mark.parametrize(
+    ("day", "proven", "refused"),
+    [
+        # The date in the metadata needs no sentence. Without it the sentence counts.
+        ("2008-10-01", False, {"2009-10-01"}),
+        ("2008-10-01", True, {"2009-10-01"}),
+        (None, True, {"2009-10-01"}),
+        (None, False, {"2008-10-01", "2009-10-01"}),
+    ],
+)
+def test_a_commencement_sentence_counts_as_in_the_validator(
+    attempt, day, proven, refused
+):
+    sentence = "This act takes effect on October 1, 2008."
+    starts = ("2008-10-01", "2009-10-01")
+    proofs = {start: (f"{ACT}/section-2", sentence) for start in starts if proven}
+    written, _ = _with_act(attempt, *starts, day=day, proofs=proofs)
+    documents = resolve_corpus_source_unit(STATUTE, written[2]).amendment_documents
+    assert _validator_refuses(written, STATUTE, documents) == refused
+    assert _ids(_audit(written)) == {f"start_without_basis:{s}" for s in refused}
 
 
 def test_documents_without_a_visible_text_are_not_measured(attempt):

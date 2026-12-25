@@ -17700,8 +17700,24 @@ def _temporal_numeric_component_spans(
     for match in _TEMPORAL_YEAR_RANGE_PATTERN.finditer(text):
         spans.add(match.span("start"))
         spans.add(match.span("end"))
+    # "Years" at the end of a unit caption does not introduce a calendar
+    # year on the next row. Without a colon require an explicit quantity.
+    quantity_starts = {
+        caption.end()
+        for caption in re.finditer(
+            r"\b(?:in[ \t]+years[ \t]*:|"
+            r"(?:ages?|age[ \t]+bands?|durations?|lengths?)[ \t]+in[ \t]+years)"
+            r"[ \t]*\r?\n\s*",
+            text,
+            re.IGNORECASE,
+        )
+    }
     for match in _TEMPORAL_YEAR_CUE_PATTERN.finditer(text):
         years_start = match.start("years")
+        if years_start in quantity_starts and _TEMPORAL_YEAR_TOKEN_PATTERN.fullmatch(
+            match["years"]
+        ):
+            continue
         spans.update(
             (
                 years_start + year_match.start(),
