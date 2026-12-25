@@ -884,31 +884,36 @@ files. Then a person writes the case again for the new module. No value at all c
 as a wrong answer only for the module of the index, and only with the message of the
 engine that the case names (a table without the row).
 
+To set a cured case to active, change four things together: the status, the commit and
+the digest of the module in the index, and the `module_answer` in the bundle, which
+also changes the digest of the case.
+
 A case enters only when the module has an input for every fact that decides the answer.
 A module that leaves out a condition often has no input for it. Then its answer is
 right for what is entered, and no run can show the fault.
 
-**First cases: 17 faults of landed manual modules** that a program output reads, all
+**First cases: 15 faults of landed manual modules** that a program output reads, all
 `known_open`. They come from the whole-page read of 2026-12-24, so they are a selected
-set and no rate. In 16 cases two blind readers named the fault; one case was found and
-confirmed by two reviewers of the rows. Two engines give equal values in all 17: 15
+set and no rate. In 14 cases two blind readers named the fault; one case was found and
+confirmed by two reviewers of the rows. Two engines give equal values in all 15: 13
 wrong answers, and 2 tables without the row.
 
 The answer of the text also comes from a blind author who saw no module and no reader:
 
-- 10 cases: the author gave it from the packet alone.
-- 6 cases: a second author gave it from the whole pages. The intake owner wrote these
+- 9 cases: the author gave it from the packet alone.
+- 5 cases: a second author gave it from the whole pages. The intake owner wrote these
   questions after the first run, so they are weaker proof. The second author was sure
-  of 2 and called 3 likely; in 1 the text leaves two answers open, and both count as
+  of 1 and called 3 likely; in 1 the text leaves two answers open, and both count as
   right.
 - 2 of the 3 likely ones (Georgia) were in doubt only for the date of a table, and
-  their cases now use that date. For one of them (1605 block-4) the first author had
+  their cases now use that date. The case of 1605 block-4 also uses another household
+  size than the question to the second author. For this case the first author had
   agreed with the module on both of its cases: that packet did not show the rounding
   rule, which stands in another block of the section. A reviewer with the whole section
   found the answer of the case right.
 - The case found by the reviewers has no blind author.
 
-Left out: 5 modules without an input for the deciding fact, two Arizona modules where
+Left out: 7 modules without an input for the deciding fact, two Arizona modules where
 the text does not settle the answer, and one federal module that builds only inside a
 composed program.
 

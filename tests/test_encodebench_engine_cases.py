@@ -156,10 +156,15 @@ def test_two_engines_must_agree(world, monkeypatch, capsys):
     code, (line, _), _ = world.run(monkeypatch, capsys, engines=("one", "other"))
     assert (code, line["result"]) == (1, ec.DIFFER)
     assert line["answers"] == ["155", "156"]
-    # Two wrong answers that are not equal also differ.
+    # Two wrong answers that are not equal also differ, on a later module too.
     world.write()
-    code, (line, _), _ = world.run(monkeypatch, capsys, engines=("one", "other"))
-    assert (code, line["result"]) == (1, ec.DIFFER)
+    later = world.land(_module(170))
+    for commit in (world.commit, later):
+        words = ("--policy-commit", commit)
+        code, (line, _), _ = world.run(
+            monkeypatch, capsys, *words, engines=("one", "other")
+        )
+        assert (code, line["result"]) == (1, ec.DIFFER)
 
 
 def _on(world, amount, body, *, known=True):
@@ -282,8 +287,9 @@ def test_a_module_that_is_gone_needs_a_new_case(world, monkeypatch, capsys):
 
 
 def test_wrong_files_and_commits_stop_the_run(world, monkeypatch, capsys):
-    code, _, error = world.run(monkeypatch, capsys, "--policy-commit", "0" * 40)
-    assert code == 2 and "no commit" in error
+    for name in ("0" * 40, ""):
+        code, _, error = world.run(monkeypatch, capsys, "--policy-commit", name)
+        assert code == 2 and "no commit" in error
     changed = {**world.entry["inputs"], "module_sha256": "1" * 64}
     world.save({**world.entry, "inputs": changed})
     code, _, error = world.run(monkeypatch, capsys)
@@ -332,7 +338,7 @@ def test_one_case_stands_once(world):
 
 def test_the_stored_index_is_valid_and_holds_no_answer():
     index = ec.load_index(INDEX)
-    assert len(index.cases) == 17
+    assert len(index.cases) == 15
     assert {case.status for case in index.cases} == {ec.KNOWN_OPEN}
     stored = yaml.safe_load(INDEX.read_text())["cases"]
     names = {"id", "file", "output", "status", "inputs", "labels"}

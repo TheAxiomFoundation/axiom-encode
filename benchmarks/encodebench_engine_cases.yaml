@@ -1,17 +1,5 @@
 schema: axiom-encode/encodebench-engine-cases/v1
 cases:
-- id: us-ak-2026-adult-included-maximum-payment
-  file: us-ak/policies/dpa/atap/standards/2026/adult-included-maximum-payment.yaml
-  output: ak_atap_maximum_payment
-  status: known_open
-  inputs:
-    case_sha256: cd9f9a64f5622b6e9205778b7dce084395ab9421efacc354d177f8cc7d09fb09
-    module_sha256: 1ab9115c9262ce5ff722815e3df9dc9dbeef9e34159da73a0b2c48a44e088f07
-    policy_commit: e8b8bd48d5a851ce8dccb4f3d3dc41d4af3ddaae
-  labels:
-    from: readers
-    people: 2
-    read_on: '2026-12-24'
 - id: us-ar-2024-payment-levels
   file: us-ar/policies/dhs/tea/manual/2024/payment-levels.yaml
   output: ar_tea_maximum_benefit
@@ -67,18 +55,6 @@ cases:
   inputs:
     case_sha256: 395f0cf14fba0262eb52ef6344d99fba82c6d925ac0682edab7368e0ac1f4bf3
     module_sha256: 2d081aefc4bfdc112d0fde7ac415212ddbee04f56e606422fe82f5b470ab760a
-    policy_commit: e8b8bd48d5a851ce8dccb4f3d3dc41d4af3ddaae
-  labels:
-    from: readers
-    people: 2
-    read_on: '2026-12-24'
-- id: us-az-na-utility-expenses-and-allowances-utility-allowance-eligibility
-  file: us-az/policies/des/faa5/na-utility-expenses-and-allowances/utility-allowance-eligibility.yaml
-  output: snap_standard_utility_allowance
-  status: known_open
-  inputs:
-    case_sha256: d3594fcea539bc78d087c7e4789c9a30c8a8ddc93cab92f9a18966d6bfa7e966
-    module_sha256: 26aee41fb081c7eb7c51d897df0199ffa0eb50428137e4007acf0ca4ad956e26
     policy_commit: e8b8bd48d5a851ce8dccb4f3d3dc41d4af3ddaae
   labels:
     from: readers

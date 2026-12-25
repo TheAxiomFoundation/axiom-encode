@@ -661,9 +661,9 @@ def cmd_engine_cases(args: argparse.Namespace) -> int:
     cases = [c for c in index.cases if args.only is None or args.only in c.case_id]
     if not cases:
         raise ValueError("no case has that text in its id")
-    commit = args.policy_commit and engine_cases.full_commit(
-        args.policy_repo, args.policy_commit
-    )
+    commit = args.policy_commit
+    if commit is not None:  # an empty name is an error, not the default
+        commit = engine_cases.full_commit(args.policy_repo, commit)
     engines = [engine_runner(path) for path in args.engine]
     lines = []
     with tempfile.TemporaryDirectory() as work:
