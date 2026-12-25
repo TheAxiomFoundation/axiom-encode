@@ -8,8 +8,8 @@ gets the old-versus-new difference, the review record binds the old digests").
 This module holds the two pieces that the writer
 (``promote-reviewed-candidate --replace``), the PR-body review record and the
 hosted workflow share. It calls no model, reads no file and writes nothing.
-The lane switches (``REVIEWED_REPLACEMENT_ENABLED`` and
-``REVIEWED_REPLACEMENT_RECEIPT_ENABLED``) stay off; nothing turns them on here.
+The writer's switch (``REVIEWED_REPLACEMENT_ENABLED``) stays off; nothing turns
+it on here.
 
 1. **The replacement context** (``axiom-encode/replacement-review-context/v1``),
    :func:`replacement_review_context`. A deterministic text built only from
