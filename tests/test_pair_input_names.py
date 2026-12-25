@@ -79,6 +79,8 @@ VETERAN = "person_is_veteran"
         ("Where the person is insured, it is 90, if the person is a veteran.", "allowed", f"not {VETERAN}", False),
         ("If the person is a worker without a break, the days are 90.", "allowed", "not person_is_worker", False),
         ("If the person is a veteran, it is 90, when the person is a worker.", "allowed", f"not {VETERAN}", False),
+        ("The rate is 90, or 120 a week, if the person is a veteran.", "allowed", f"not {VETERAN}", False),
+        ("The days are 90, increased to 120, if the person is a veteran.", "allowed", f"not {VETERAN}", False),
         ("The days are 90 for an illness, if the person is a veteran.", "allowed", f"not {VETERAN}", True),
         ("The days are 90. The insurer is told, if the person is a veteran.", "allowed", f"not {VETERAN}", False),
         ("If the person is a veteran, the days are 90.", "no claim is allowed", f"not {VETERAN}", False),

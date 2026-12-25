@@ -67,7 +67,11 @@ def _plain_condition(text: str) -> str:
     if len(found) != 1:
         return ""
     opens = found[0].start() == 0
-    ends = found[0].end() == len(text) and text[: found[0].start()].rstrip()[-1:] == ","
+    ends = (
+        found[0].end() == len(text)
+        and text.count(",") == 1
+        and text[: found[0].start()].rstrip().endswith(",")
+    )
     return found[0][0].rstrip(".;:") if opens or ends else ""
 
 
