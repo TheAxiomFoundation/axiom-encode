@@ -444,10 +444,10 @@ an import has a value. It says nothing where it can't be sure:
 
 These still pass: a wrong product or quotient, a rate that isn't declared as `Rate` or is
 written as `1 / 3`, any other wording of a proportion, such as "in the same proportion as"
-or one whose amounts stand in a list, and any formula with the right numbers for a sum or
-a difference in words ("reduced by", "the excess of"). So does every formula for a sentence
-that isn't read as a computation at all. "The credit is an amount which bears the same
-ratio to …" needs a word such as "computed" for that.
+or one that is cut into list items, and any formula with the right numbers for a sum or a
+difference in words that the check doesn't read, such as "reduced by" or "the excess of".
+So does every formula for a sentence that isn't read as a computation at all. "The credit
+is an amount which bears the same ratio to …" needs a word such as "computed" for that.
 
 ## Bounded physical allowance alternatives
 

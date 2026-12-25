@@ -33706,6 +33706,7 @@ def _companion_test_issues(
                 branch,
                 source_text,
                 numbers=extract_numeric_occurrences,
+                imports_nothing=module_imports_nothing,
                 rules=principal_rules,
                 declared={
                     **parameter_rules,

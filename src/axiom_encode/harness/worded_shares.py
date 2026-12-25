@@ -33,15 +33,14 @@ _SAME_SHARE = re.compile(
 _ASIDE = re.compile(
     r"\b(?:if|unless|whether|when(?:ever)?|where(?:ver)?|while|until|once|long|extent"
     r"|event|condition|in\s+case|provided|insofar|should|which|that|who(?:se|m)?|not?"
-    r"|nor|neither|never|nothing|before|after|prior)\b",
+    r"|nor|neither|never|nothing|before|after|prior|must|requir\w*|qualif\w*)\b",
     re.IGNORECASE,
 )
-# A sentence ends after a word, a number or a bracket, and a label may follow it: "the
-# trust. (b) The amount". "26 U.S.C. Section 21", "Treas. Reg." and "par. (2) applies"
-# end none.
+# A sentence ends after a word in small letters, and a label may follow: "the trust. (b)
+# The amount". A list's "2. The payment", "26 U.S.C. Section 21", "Treas. Reg.", "par. (2)
+# applies" and "par. B" end none.
 _SENTENCE_END = re.compile(
-    r"(?:\b[a-z][a-z-]{2,}|[\d)])\.[\"”’)]*\s+"
-    r"(?=(?:\(\w{1,4}\)\s+)*[\"“]?[A-Z][a-z\s])"
+    r"\b[a-z][a-z-]{2,}\.[\"”’)]*\s+(?=(?:\(\w{1,4}\)\s+)*[\"“]?[A-Z][a-z])"
 )
 _LEAD = 10_000
 _LIMITS = frozenset(("min", "max", "ceil", "floor", "round"))
@@ -130,6 +129,7 @@ def why_no_share(
     source: str,
     *,
     numbers: NumericOccurrenceExtractor,
+    imports_nothing: bool,
     rules: Mapping[str, Mapping[str, Any]],
     declared: Mapping[str, Mapping[str, Any]],
 ) -> str:
@@ -145,7 +145,7 @@ def why_no_share(
         ]
         return {round(number.value, 6) for number in found}
 
-    percentages = printed(clause.text, percent=True)
+    percentages = printed(clause.text, percent=True) - {0}
     if percentages:
         # The rate of "a rate of $0.05" is an amount, and it equals 5 percent.
         percentages -= printed(source, percent=False)
@@ -188,10 +188,12 @@ def why_no_share(
 
     rates = _reached((n for p in percentages for n in rates_with(p)), rates_with)
 
-    # The rules that may multiply a rate, or an amount that another rule makes of it.
-    multiply = {
-        name for name in _reached(readers(*rates), readers) if may_do_more((name,))
-    }
+    @functools.cache
+    def multiply(some: frozenset[str]) -> set[str]:
+        """The rules that may multiply one of these rates, or what a rule makes of it."""
+        return {
+            name for name in _reached(readers(*some), readers) if may_do_more((name,))
+        }
 
     for name in sorted(rules):
         if dtype(name) in ("judgment", "boolean", "bool"):
@@ -199,7 +201,7 @@ def why_no_share(
         for parts in filter(None, given[name]):
             if parts & rates and (
                 any(dtype(part) == "money" for part in parts)
-                or (dtype(name) == "money" and not multiply - {name})
+                or (dtype(name) == "money" and not multiply(parts & rates) - {name})
             ):
                 return (
                     f" The sentence states a percentage, but `{name}` uses the rate "
@@ -208,16 +210,23 @@ def why_no_share(
                 )
 
     # Only a module of facts and rules surely has the share nowhere. An import or a
-    # constant can be the share, also where a rule compares an amount with it.
-    facts = {
-        name for name, about in declared.items() if about.get("kind") != "parameter"
-    }
+    # constant can be the share, also where a rule compares an amount with it. Without
+    # imports, a name that the module doesn't declare is a fact that the cases give.
+    used = set().union(
+        *reads.values(), *(x or () for name in rules for x in given[name])
+    )
+    others = {part for part in used - declared.keys() if part not in (0, 1)}
+    if imports_nothing:
+        others = {part for part in others if not isinstance(part, str)}
     if (
         not proportion
+        or others
+        or any(
+            declared[part].get("kind") == "parameter" for part in used & declared.keys()
+        )
         or may_do_more(rules)
         or any(dtype(name) in ("rate", "decimal", "number", "float") for name in rules)
         or any(not given[name] or None in given[name] for name in rules)
-        or not all(reads[name].union(*given[name]) <= {0, 1, *facts} for name in rules)
     ):
         return ""
     return (

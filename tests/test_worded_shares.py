@@ -3,6 +3,7 @@
 The sentences, the modules and the cases are made up, and the amounts worked out by hand.
 """
 
+import functools
 from pathlib import Path
 
 import pytest
@@ -38,7 +39,8 @@ IF_ASKED = (
 )
 FACTS = {"credit": 300, "class_income": 40, "fund_income": 120, "income": 1000}
 FACTS |= {"given_share": 0.25, "classes_are_equal": "not_holds"}
-RATES = {"credit_rate": 0.05, "flat_rate": 20, "third_rate": 0.03, "no_rate": 0}
+RATES = {"credit_rate": 0.05, "fee_rate": 0.05, "third_rate": 0.03}
+RATES |= {"flat_rate": 20, "no_rate": 0}
 
 
 def _dtype(name):
@@ -62,7 +64,7 @@ def _rule(name, formula, quote="", kind="derived"):
     }
 
 
-def _asked(text, rules, quotes=None):
+def _asked(text, rules, quotes=None, *, declare=True):
     """The findings that no case shows a clause.
 
     Each rule is "name = formula -> the result that the case asserts, if it does".
@@ -71,7 +73,7 @@ def _asked(text, rules, quotes=None):
     module = {
         "format": "rulespec/v1",
         "imports": [IMPORT] if "imported" in rules else [],
-        "inputs": [{"name": name, "dtype": _dtype(name)} for name in FACTS],
+        "inputs": [{"name": n, "dtype": _dtype(n)} for n in FACTS if declare],
         "rules": [
             *(
                 _rule(n, str(v), text, "parameter")
@@ -92,6 +94,7 @@ def _asked(text, rules, quotes=None):
         corpus_citation_path=ROW,
         test_cases=[case],
         extract_numeric_occurrences=vp.extract_typed_numeric_inventory_occurrences_from_text,
+        extract_numeric_grounding_occurrences=vp.extract_typed_numeric_occurrences_from_text,
         extract_named_scalars=vp.extract_named_scalar_occurrences,
         numeric_value_is_grounded=vp.numeric_value_is_grounded,
     ).issues
@@ -170,6 +173,17 @@ def test_a_module_that_works_the_share_out_passes_whatever_the_rule_quotes(quote
     )
 
 
+def test_a_module_without_imports_or_a_list_of_inputs_only_reads_facts():
+    # As in the example of the issue.
+    asked = functools.partial(_asked, PROPORTION, declare=False)
+    assert asked("is_so = not classes_are_equal -> holds")
+    assert asked("share = credit -> 300")
+    assert not asked("share = credit * class_income / fund_income -> 100")
+    assert _why(PROPORTION, "share: undeclared", imports_nothing=True)
+    assert not _why(PROPORTION, "share: 1030", imports_nothing=True)
+    assert not _why(PROPORTION, "share: five_cents", imports_nothing=True)
+
+
 def test_the_finding_does_not_name_a_rule_that_cannot_help():
     fee = "The fee of a member is computed as the credit less the class income."
     found = _asked(
@@ -193,8 +207,8 @@ def test_the_finding_does_not_name_a_rule_that_cannot_help():
     stated  It is treated as consisting of the same proportion of X as A bears to B.
     # The sentence may begin in an earlier clause, before the "|".
     stated  It pays if asked. |It is the amount which bears the same ratio to X as A bears to B.
-    stated  It pays if X is 5. |It is the amount which bears the same ratio to X as A bears to B.
-    stated  It pays if asked under (a). |It is the amount which bears the same ratio to X as A bears to B.
+    silent  If X is 5. |It is the amount which bears the same ratio to X as A bears to B.
+    silent  A fund for which: 1. The fee is due; and 2. |The tax is the amount which bears the same ratio to X as A bears to B.
     stated  It pays if asked. (b) (1) |It is the amount which bears the same ratio to X as A bears to B.
     stated  It pays “if asked.” |“It is the amount which bears the same ratio to X as A bears to B.
     silent  If asked—(a) |it is the amount which bears the same ratio to X as A bears to B.
@@ -202,6 +216,7 @@ def test_the_finding_does_not_name_a_rule_that_cannot_help():
     silent  If 26 U.S.C. Section 21 applies, |it is the amount which bears the same ratio to X as A bears to B.
     silent  If, under Treas. Reg. 1.99, |it is the amount which bears the same ratio to X as A bears to B.
     silent  If Pub. L. 99 applies, |it is the amount which bears the same ratio to X as A bears to B.
+    silent  If par. B applies, |it is the amount which bears the same ratio to X as A bears to B.
     silent  If par. (2) or art. IV applies, |it is the amount which bears the same ratio to X as A bears to B.
     # A fact, a duty, a comparison, an amount that is worked out elsewhere, or no share.
     silent  Units are held in the same proportion as A bears to B.
@@ -230,7 +245,8 @@ def test_the_sentence_of_26_usc_661_b_is_read_in_its_section():
     "If/Unless/Whether/When/Whenever/Where/Wherever/While/Until/Once/So long as/To the "
     "extent/In the event/On condition/Provided that/Should/In any case in which/A fund that/"
     "A fund who/A fund whose/A fund whom/No/Not/Nor/Neither/Never/Nothing in it says/In case/"
-    "Provided/Insofar as/Before 2019/After 2019/Prior to 2019".split("/"),
+    "Provided/Insofar as/Before 2019/After 2019/Prior to 2019/As it must/"
+    "Qualified means/As required".split("/"),
 )
 def test_a_proportion_after_such_words_can_be_a_condition(words):
     clause = " it is the amount which bears the same ratio to X as A bears to B."
@@ -265,7 +281,7 @@ def test_what_a_formula_adds(formula, results):
     ]
 
 
-def _why(text, formulas, **about):
+def _why(text, formulas, *, imports_nothing=False, **about):
     """The reason, for the rules "name: formula" of a module."""
     rules = {
         name: _rule(name, formula) | about
@@ -274,7 +290,8 @@ def _why(text, formulas, **about):
     return why_no_share(
         sc.SourceStructureBranch((), "formula-clause", "", text, 0, len(text)),
         text,
-        numbers=vp.extract_typed_numeric_inventory_occurrences_from_text,
+        numbers=vp.extract_typed_numeric_occurrences_from_text,
+        imports_nothing=imports_nothing,
         rules=rules,
         declared={
             **{n: _rule(n, str(v), "", "parameter") for n, v in RATES.items()},
@@ -344,6 +361,8 @@ def test_a_rule_that_may_give_a_rate_says_nothing(dtype):
     wrong  paid: imported + credit_rate
     wrong  paid: credit_rate; total: paid + 0.5; other: a * b
     wrong  paid: if is_so: credit_rate else: a * third_rate
+    # Another rate of 5 percent, for another sentence.
+    wrong  paid: credit_rate; fee: a * fee_rate
     maybe  paid: a * credit_rate; other: credit_rate
     maybe  all_rate: credit_rate; paid: a * all_rate; other: credit_rate
     maybe  paid: credit_rate; total: paid * b
