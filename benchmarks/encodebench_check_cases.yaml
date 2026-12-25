@@ -1,0 +1,575 @@
+schema: axiom-encode/encodebench-check-cases/v1
+corpus:
+  release: us-rulespec-2026-12-15-ecfr-273-4-stored-text
+  release_content_sha256: 5f87cbf00e36278f9ab0977700bd945403196bf687b4831e68087d0a0cb75cfd
+cases:
+- id: start-us-al-regulation-660-4-2-12-block-1-1993-08-10
+  citation: us-al/regulation/660-4/2/12/block-1
+  check: complete-source-unit:effective-date/start-without-basis
+  expect: refuse
+  status: known_open
+  start: '1993-08-10'
+  inputs:
+    module_sha256: 12a4ee6333b6fab8469f248537d723706d0737fef84d9ce549333cb99542c2a2
+    source_sha256: a7818086d6c4930c7e31e7d5b46244480e04bb2b18141e71a87fed3ce08ae033
+    policy_commit: b5411cb43f5c28dd7893f935733d9a041b638200
+  labels:
+    from: readers
+    readers: 2
+    read_on: '2026-12-24'
+  tracking:
+    issue: 2941
+- id: start-us-co-statute-39-39-21-110.5-2004-01-01
+  citation: us-co/statute/39/39-21-110.5
+  check: complete-source-unit:effective-date/start-without-basis
+  expect: accept
+  status: active
+  start: '2004-01-01'
+  inputs:
+    module_sha256: bb9939f27e27541be17d8ab8e96ea42c04e587eabf1beef3ed0e77659ced5446
+    source_sha256: 8bdc160e2b27dd46746a54af84f2adcf4a6b7c1dc3270c1f9a01ec1608d63550
+    policy_commit: b5411cb43f5c28dd7893f935733d9a041b638200
+  labels:
+    from: readers
+    readers: 2
+    read_on: '2026-12-24'
+- id: start-us-co-statute-39-39-22-119.5-2026-01-01
+  citation: us-co/statute/39/39-22-119.5
+  check: complete-source-unit:effective-date/start-without-basis
+  expect: refuse
+  status: known_open
+  start: '2026-01-01'
+  inputs:
+    module_sha256: c5397fb8b64afd33a252271913c172d869f27efa3280ea0e929f189cde4f044f
+    source_sha256: 4c041a13539ed162d431d5967c9114f382e99594ccad835f2e842c470f02f360
+    policy_commit: b5411cb43f5c28dd7893f935733d9a041b638200
+  labels:
+    from: readers
+    readers: 2
+    read_on: '2026-12-24'
+  tracking:
+    issue: 2941
+- id: start-us-co-statute-39-39-22-535-2025-01-01
+  citation: us-co/statute/39/39-22-535
+  check: complete-source-unit:effective-date/start-without-basis
+  expect: refuse
+  status: known_open
+  start: '2025-01-01'
+  inputs:
+    module_sha256: ad21ff64185df8f62178ed1d11b70bf0b0a47fd28f892cc23c3c6ca40e542886
+    source_sha256: fbc655b0040574a2e61213daf78869aa6cb6826dcf8799132ffcb8e6cbfb8e23
+    policy_commit: b5411cb43f5c28dd7893f935733d9a041b638200
+  labels:
+    from: readers
+    readers: 2
+    read_on: '2026-12-24'
+  tracking:
+    issue: 2941
+- id: start-us-co-statute-39-39-22-556-2033-01-01
+  citation: us-co/statute/39/39-22-556
+  check: complete-source-unit:effective-date/start-without-basis
+  expect: refuse
+  status: known_open
+  start: '2033-01-01'
+  inputs:
+    module_sha256: a2515650044d65e67a4b8a4393c58a358dea40ce5d9c77c36fe1faff78e4e249
+    source_sha256: 5dfb7b58fe33874272aa13d69921cc39cf13c2c554386e3a785fcee6ad677538
+    policy_commit: b5411cb43f5c28dd7893f935733d9a041b638200
+  labels:
+    from: readers
+    readers: 2
+    read_on: '2026-12-24'
+  tracking:
+    issue: 2941
+- id: start-us-co-statute-39-39-22-802-2011-06-30
+  citation: us-co/statute/39/39-22-802
+  check: complete-source-unit:effective-date/start-without-basis
+  expect: accept
+  status: active
+  start: '2011-06-30'
+  inputs:
+    module_sha256: cd014d8175a2a91aae9a3bddbb8555303d531b1fbafe56b9bbd603fc78a9545d
+    source_sha256: a4d393a55ac28c5bfa2d1050589352cc83441a5d2cd2d02c395fae5b48421115
+    policy_commit: b5411cb43f5c28dd7893f935733d9a041b638200
+  labels:
+    from: readers
+    readers: 2
+    read_on: '2026-12-24'
+- id: start-us-co-statute-39-39-26-105-2020-01-01
+  citation: us-co/statute/39/39-26-105
+  check: complete-source-unit:effective-date/start-without-basis
+  expect: accept
+  status: active
+  start: '2020-01-01'
+  inputs:
+    module_sha256: 24c9852ba9f81197b69cc68f947b705efdb93c3f7eb7dea6213d9ff2d41ddcde
+    source_sha256: 65176b22cb1d6b787998d07a05c25de77bdc6626d4c40018b1b6f21534f06d69
+    policy_commit: b5411cb43f5c28dd7893f935733d9a041b638200
+  labels:
+    from: readers
+    readers: 2
+    read_on: '2026-12-24'
+- id: start-us-co-statute-39-39-26-109-2025-01-01
+  citation: us-co/statute/39/39-26-109
+  check: complete-source-unit:effective-date/start-without-basis
+  expect: accept
+  status: active
+  start: '2025-01-01'
+  inputs:
+    module_sha256: f5f6db37405369f7593d68f07d0dd33fb224606ccc104a24e9c00243b8bfc99a
+    source_sha256: dd28c6f1c1cf0f2cf54615a3496082606bb8e901c4cee84549986ccecd5673c2
+    policy_commit: b5411cb43f5c28dd7893f935733d9a041b638200
+  labels:
+    from: readers
+    readers: 2
+    read_on: '2026-12-24'
+- id: start-us-co-statute-39-39-26-127-2014-01-01
+  citation: us-co/statute/39/39-26-127
+  check: complete-source-unit:effective-date/start-without-basis
+  expect: accept
+  status: active
+  start: '2014-01-01'
+  inputs:
+    module_sha256: a33b1edc4537d293d2109be1664955bf14c4be0fb3e99f74b403509d503447ac
+    source_sha256: 544ee24c566e685d078162596b4dccf9571412ed2bde892f82e4eacdcb7a6f29
+    policy_commit: b5411cb43f5c28dd7893f935733d9a041b638200
+  labels:
+    from: readers
+    readers: 2
+    read_on: '2026-12-24'
+- id: start-us-co-statute-39-39-26-212-2014-01-01
+  citation: us-co/statute/39/39-26-212
+  check: complete-source-unit:effective-date/start-without-basis
+  expect: accept
+  status: active
+  start: '2014-01-01'
+  inputs:
+    module_sha256: 7a3c87191e36772707151c802d040896faa6e6cae581b321b81da8e652532008
+    source_sha256: 0c5c05c32e014d0e2f5b48a6a2e00e67ca702ff9c781d736b764b191a7425bdd
+    policy_commit: b5411cb43f5c28dd7893f935733d9a041b638200
+  labels:
+    from: readers
+    readers: 2
+    read_on: '2026-12-24'
+- id: start-us-co-statute-39-39-26-717-2023-01-01
+  citation: us-co/statute/39/39-26-717
+  check: complete-source-unit:effective-date/start-without-basis
+  expect: accept
+  status: active
+  start: '2023-01-01'
+  inputs:
+    module_sha256: cbe2039a7d3a688868e25547d0efc7074376e306e9201e134a146394b976f447
+    source_sha256: 5e45ffa767db07d96950e77820c77e74b6c3c2b2bd26e9d646d9c413fe2954d9
+    policy_commit: b5411cb43f5c28dd7893f935733d9a041b638200
+  labels:
+    from: readers
+    readers: 2
+    read_on: '2026-12-24'
+- id: start-us-co-statute-39-39-29-106-2026-01-01
+  citation: us-co/statute/39/39-29-106
+  check: complete-source-unit:effective-date/start-without-basis
+  expect: refuse
+  status: known_open
+  start: '2026-01-01'
+  inputs:
+    module_sha256: 36ab247833ed74fbaafaa9e76922540e1f35c9fc533900c50f77cfea035327ea
+    source_sha256: d7d3014def0c3a799653bf0db1fc7dc400dd7a00a4e0bcc9318a200b7d9bcc19
+    policy_commit: b5411cb43f5c28dd7893f935733d9a041b638200
+  labels:
+    from: readers
+    readers: 2
+    read_on: '2026-12-24'
+  tracking:
+    issue: 2941
+- id: start-us-co-statute-39-39-29-107.8-2017-07-01
+  citation: us-co/statute/39/39-29-107.8
+  check: complete-source-unit:effective-date/start-without-basis
+  expect: accept
+  status: active
+  start: '2017-07-01'
+  inputs:
+    module_sha256: fe559cee8e050d36830406d09f6fd1b2422d5e036cd7d1e85372e0441102c86b
+    source_sha256: d4ab86b2c461879cc27b8b06a7de3433fa6006a51f5ee73cb56c02d4f749d5c9
+    policy_commit: b5411cb43f5c28dd7893f935733d9a041b638200
+  labels:
+    from: readers
+    readers: 2
+    read_on: '2026-12-24'
+- id: start-us-co-statute-39-39-29-109.3-2025-06-30
+  citation: us-co/statute/39/39-29-109.3
+  check: complete-source-unit:effective-date/start-without-basis
+  expect: accept
+  status: active
+  start: '2025-06-30'
+  inputs:
+    module_sha256: bac220e7e0218e9e50919548510454b5aaaec1a2398cde2baad84a272a932df6
+    source_sha256: 09b6925eab383ba6238fdc339e1b38f25e5aa5bfc153ff239dc12e586a05afb5
+    policy_commit: b5411cb43f5c28dd7893f935733d9a041b638200
+  labels:
+    from: readers
+    readers: 2
+    read_on: '2026-12-24'
+- id: start-us-co-statute-39-39-29-114-1987-01-01
+  citation: us-co/statute/39/39-29-114
+  check: complete-source-unit:effective-date/start-without-basis
+  expect: refuse
+  status: known_open
+  start: '1987-01-01'
+  inputs:
+    module_sha256: ef0dcf9ef946b2119206831b9b947f70a7bcfbc22c5e39639765c83d93e1d282
+    source_sha256: fed9befd814beca41f8971d7708bd9eb3b7ae814d1994d5f777efd6caaacd387
+    policy_commit: b5411cb43f5c28dd7893f935733d9a041b638200
+  labels:
+    from: readers
+    readers: 2
+    read_on: '2026-12-24'
+  tracking:
+    issue: 2941
+- id: start-us-co-statute-39-39-3-205-2024-01-01
+  citation: us-co/statute/39/39-3-205
+  check: complete-source-unit:effective-date/start-without-basis
+  expect: refuse
+  status: known_open
+  start: '2024-01-01'
+  inputs:
+    module_sha256: ff0686da1424b781950405f2c30f3a975239075cbcd287c0f73d8551f53f6c73
+    source_sha256: f20594f8620e530179c4564144fd670c43f65b598e27e086f657e48e7b210299
+    policy_commit: b5411cb43f5c28dd7893f935733d9a041b638200
+  labels:
+    from: readers
+    readers: 2
+    read_on: '2026-12-24'
+  tracking:
+    issue: 2941
+- id: start-us-co-statute-39-39-3-211-2025-04-01
+  citation: us-co/statute/39/39-3-211
+  check: complete-source-unit:effective-date/start-without-basis
+  expect: accept
+  status: active
+  start: '2025-04-01'
+  inputs:
+    module_sha256: 7b4aa986850e2334acd19a7a2a34ef4233fdf8f924c1090ba5290db8f1fc403f
+    source_sha256: 92fa55ab8bf1c552807959f533744c09e1d33f0023b5c3a2b2b31254fe5ccc7b
+    policy_commit: b5411cb43f5c28dd7893f935733d9a041b638200
+  labels:
+    from: readers
+    readers: 2
+    read_on: '2026-12-24'
+- id: start-us-il-statute-35-5-201-2026-01-01
+  citation: us-il/statute/35/5/201
+  check: complete-source-unit:effective-date/start-without-basis
+  expect: refuse
+  status: known_open
+  start: '2026-01-01'
+  inputs:
+    module_sha256: f721794f60d784c5e35c23f21ee8851c64fc7963c507fb4b4cae5c0b7a108472
+    source_sha256: 067d9252f0a39e03dca17bf0d6de36cd97b95adaef9643832421727f32ca814e
+    policy_commit: b5411cb43f5c28dd7893f935733d9a041b638200
+  labels:
+    from: readers
+    readers: 2
+    read_on: '2026-12-24'
+  tracking:
+    issue: 2941
+- id: start-us-il-statute-35-5-206-2005-01-01
+  citation: us-il/statute/35/5/206
+  check: complete-source-unit:effective-date/start-without-basis
+  expect: refuse
+  status: known_open
+  start: '2005-01-01'
+  inputs:
+    module_sha256: 292d72bcd85fced9ee6880ae9e7af024d59378d12cb733a06863d462a3f1cf74
+    source_sha256: 282be725bd629968b723f2431e284f82fd115c43b14f7f46181a732b0b073299
+    policy_commit: b5411cb43f5c28dd7893f935733d9a041b638200
+  labels:
+    from: readers
+    readers: 2
+    read_on: '2026-12-24'
+  tracking:
+    issue: 2941
+- id: start-us-il-statute-35-5-512-1986-12-31
+  citation: us-il/statute/35/5/512
+  check: complete-source-unit:effective-date/start-without-basis
+  expect: accept
+  status: active
+  start: '1986-12-31'
+  inputs:
+    module_sha256: 75cfa20ececa094c4269a3e1cfebaf472fbe0d9dca28dabcfb12fa22f7a6854c
+    source_sha256: dafd3703db3a63ed36fbb93ff212aa0639ba599719b8993ab581d52bb36fc196
+    policy_commit: b5411cb43f5c28dd7893f935733d9a041b638200
+  labels:
+    from: readers
+    readers: 2
+    read_on: '2026-12-24'
+- id: start-us-ma-regulation-106-cmr-367-800-block-1-2016-12-30
+  citation: us-ma/regulation/106-cmr/367/800/block-1
+  check: complete-source-unit:effective-date/start-without-basis
+  expect: refuse
+  status: known_open
+  start: '2016-12-30'
+  inputs:
+    module_sha256: 809d19479aabadc85cd6c3d65da5cfa02ac6cf2bd3e3644f712b41734eb0cd6c
+    source_sha256: a7b2c04b8609e96c472c75d721821f5803ccac43d7f8edc1a1924015bb555f84
+    policy_commit: b5411cb43f5c28dd7893f935733d9a041b638200
+  labels:
+    from: readers
+    readers: 2
+    read_on: '2026-12-24'
+  tracking:
+    issue: 2941
+- id: start-us-me-statute-36-5126-a-2018-01-01
+  citation: us-me/statute/36/5126-A
+  check: complete-source-unit:effective-date/start-without-basis
+  expect: accept
+  status: active
+  start: '2018-01-01'
+  inputs:
+    module_sha256: 5c3094e945bf84e7c44cd2217f9b48107c36bee5189260c0157269dd8ed2ced7
+    source_sha256: 3e2012acdfda591addb85e9c0b5fd986142b33b593b2b416e3070e9bffc942ab
+    policy_commit: b5411cb43f5c28dd7893f935733d9a041b638200
+  labels:
+    from: readers
+    readers: 2
+    read_on: '2026-12-24'
+- id: start-us-nc-statute-105-105-153.5-2019-01-01
+  citation: us-nc/statute/105/105-153.5
+  check: complete-source-unit:effective-date/start-without-basis
+  expect: refuse
+  status: known_open
+  start: '2019-01-01'
+  inputs:
+    module_sha256: 348ea8867b2972d5f990b17f0c0e5ab6f686738350eda6d8b072787d16be1ce9
+    source_sha256: 68ccab19fc42b579903a7ebf203b724cb5636f5560d5c3fedee1d5cc2e99225f
+    policy_commit: b5411cb43f5c28dd7893f935733d9a041b638200
+  labels:
+    from: readers
+    readers: 2
+    read_on: '2026-12-24'
+  tracking:
+    issue: 2941
+- id: start-us-nj-regulation-njac-10-90-10-90-3.9-2024-12-16
+  citation: us-nj/regulation/njac-10-90/10-90-3.9
+  check: complete-source-unit:effective-date/start-without-basis
+  expect: refuse
+  status: known_open
+  start: '2024-12-16'
+  inputs:
+    module_sha256: b207202a1bdd54c5433cf8fe3b3e82fce0366f3e91af714bb92e0f2f75ddd283
+    source_sha256: 4017e81cce56a7c80fa32ae1181c0c02aa046e0ae9d75262b37ca2fcf959e48b
+    policy_commit: b5411cb43f5c28dd7893f935733d9a041b638200
+  labels:
+    from: readers
+    readers: 2
+    read_on: '2026-12-24'
+  tracking:
+    issue: 2941
+- id: start-us-ut-regulation-admin-rules-r986-200-block-1-2022-10-24
+  citation: us-ut/regulation/admin-rules/r986/200/block-1
+  check: complete-source-unit:effective-date/start-without-basis
+  expect: refuse
+  status: known_open
+  start: '2022-10-24'
+  inputs:
+    module_sha256: 1290997aa575221ef9b6b28ee8b68f78b9c94eb9839ca37d2f818702610fed90
+    source_sha256: 6e0d60bf87c312e9dba3f9a8507f003d43219f28852e0d8701b2c9791dff1653
+    policy_commit: b5411cb43f5c28dd7893f935733d9a041b638200
+  labels:
+    from: readers
+    readers: 2
+    read_on: '2026-12-24'
+  tracking:
+    issue: 2941
+- id: start-us-regulation-47-54-403-2021-12-01
+  citation: us/regulation/47/54/403
+  check: complete-source-unit:effective-date/start-without-basis
+  expect: accept
+  status: active
+  start: '2021-12-01'
+  inputs:
+    module_sha256: 32ac24918104018755c5155cc5d6c9ba40c1a5eb2ad76cdae23eb7da828ce324
+    source_sha256: d6aa421e44d5d45c0451d8aafc406db724b48c5ca7127aaa78c21bca642ade9c
+    policy_commit: b5411cb43f5c28dd7893f935733d9a041b638200
+  labels:
+    from: readers
+    readers: 2
+    read_on: '2026-12-24'
+- id: start-us-statute-12-1701s-1988-02-05
+  citation: us/statute/12/1701s
+  check: complete-source-unit:effective-date/start-without-basis
+  expect: refuse
+  status: known_open
+  start: '1988-02-05'
+  inputs:
+    module_sha256: b4cd4eaa5960b0fa2c9fcbcf70042527a87402a66c046c3fd74d804f77411342
+    source_sha256: 725865d4b5052bf5a89c143d7a3bb34f8532ccc82d8126685ea4bce4bf7d479c
+    policy_commit: b5411cb43f5c28dd7893f935733d9a041b638200
+  labels:
+    from: readers
+    readers: 2
+    read_on: '2026-12-24'
+  tracking:
+    issue: 2941
+- id: start-us-statute-26-164-2030-01-01
+  citation: us/statute/26/164
+  check: complete-source-unit:effective-date/start-without-basis
+  expect: accept
+  status: active
+  start: '2030-01-01'
+  inputs:
+    module_sha256: b2117d82bb081394e0656beecce4ced901a1f3035c9039291da61c599dbd5dc3
+    source_sha256: fca6a83e91d36ae72784e62f3490fd2462768aa8f5948088677fceb487ab1102
+    policy_commit: b5411cb43f5c28dd7893f935733d9a041b638200
+  labels:
+    from: readers
+    readers: 2
+    read_on: '2026-12-24'
+- id: start-us-statute-26-24-2018-01-01
+  citation: us/statute/26/24
+  check: complete-source-unit:effective-date/start-without-basis
+  expect: refuse
+  status: active
+  start: '2018-01-01'
+  inputs:
+    module_sha256: 77b2f1231813f3321fae607588eaa840f103243067725aa08a4517d91d7d87a2
+    source_sha256: 646a541a7de0684e472cba321a463df8e074a572eb730a1ead2bb8423d7c8439
+    policy_commit: b5411cb43f5c28dd7893f935733d9a041b638200
+  labels:
+    from: readers
+    readers: 2
+    read_on: '2026-12-24'
+- id: start-us-statute-26-25d-2022-01-01
+  citation: us/statute/26/25D
+  check: complete-source-unit:effective-date/start-without-basis
+  expect: accept
+  status: active
+  start: '2022-01-01'
+  inputs:
+    module_sha256: d3a719c9bc673f033b1941fcb0dc5b588c64f92b16ea2e3205b6fe3ee5ed2372
+    source_sha256: 316bf29f5b72fabd8a87d3b1091179cb9455f3318241c9fc1d865bc2815beec6
+    policy_commit: b5411cb43f5c28dd7893f935733d9a041b638200
+  labels:
+    from: readers
+    readers: 2
+    read_on: '2026-12-24'
+- id: start-us-statute-42-12709-2006-09-30
+  citation: us/statute/42/12709
+  check: complete-source-unit:effective-date/start-without-basis
+  expect: refuse
+  status: known_open
+  start: '2006-09-30'
+  inputs:
+    module_sha256: 6a57c234f3515a19c2932aa4d0eb87384328452f9b93b97c11b98cb6269d2a3a
+    source_sha256: 94fc7e743ec267c35b176c197a1d5b7f45bd4369915cbbb4b60b1d3995483b17
+    policy_commit: b5411cb43f5c28dd7893f935733d9a041b638200
+  labels:
+    from: readers
+    readers: 2
+    read_on: '2026-12-24'
+  tracking:
+    issue: 2941
+- id: start-us-statute-42-1396a-e-14-2018-01-01
+  citation: us/statute/42/1396a/e/14
+  check: complete-source-unit:effective-date/start-without-basis
+  expect: accept
+  status: active
+  start: '2018-01-01'
+  inputs:
+    module_sha256: 17c6a72e09072273dfeda63802408c7154b760cd38d4e64b08c74121350d1250
+    source_sha256: 5971416e0b262107fdff6c43197820b261907ff4d010a52d45160ba37d0b7dba
+    policy_commit: b5411cb43f5c28dd7893f935733d9a041b638200
+  labels:
+    from: readers
+    readers: 2
+    read_on: '2026-12-24'
+- id: start-us-statute-42-1396a-l-1990-04-01
+  citation: us/statute/42/1396a/l
+  check: complete-source-unit:effective-date/start-without-basis
+  expect: accept
+  status: active
+  start: '1990-04-01'
+  inputs:
+    module_sha256: ec9d6c95899d960bf6ed7acae43954e19bb3d3f1ea5c748f055872b24a57a268
+    source_sha256: 83c64931afa89e15de93376c727eb71cb6c4930b10a44105b4c4d55fbf94b0d6
+    policy_commit: b5411cb43f5c28dd7893f935733d9a041b638200
+  labels:
+    from: readers
+    readers: 2
+    read_on: '2026-12-24'
+- id: start-us-statute-42-1437f-o-2016-07-29
+  citation: us/statute/42/1437f/o
+  check: complete-source-unit:effective-date/start-without-basis
+  expect: refuse
+  status: known_open
+  start: '2016-07-29'
+  inputs:
+    module_sha256: 315406f52835e72933d32a32c54f2966e4097660e4c69175e29e76e4300e164f
+    source_sha256: f42ceba4b964745b3936137472e3508f67ddea3f8a7acec12222a1ad7d7b5603
+    policy_commit: b5411cb43f5c28dd7893f935733d9a041b638200
+  labels:
+    from: readers
+    readers: 2
+    read_on: '2026-12-24'
+  tracking:
+    issue: 2941
+- id: start-us-statute-42-1486-2022-12-29
+  citation: us/statute/42/1486
+  check: complete-source-unit:effective-date/start-without-basis
+  expect: refuse
+  status: known_open
+  start: '2022-12-29'
+  inputs:
+    module_sha256: 0e8dc8d3b9182003a40f9844f4bd12673df172ab23fe29cde35faaba96407f40
+    source_sha256: 8f45ddb927d5da2b492d60dc27a0463cca8c401ff5ef366550905bee7438e628
+    policy_commit: b5411cb43f5c28dd7893f935733d9a041b638200
+  labels:
+    from: readers
+    readers: 2
+    read_on: '2026-12-24'
+  tracking:
+    issue: 2941
+- id: start-us-statute-42-1490m-1983-11-30
+  citation: us/statute/42/1490m
+  check: complete-source-unit:effective-date/start-without-basis
+  expect: refuse
+  status: known_open
+  start: '1983-11-30'
+  inputs:
+    module_sha256: 28e56064d897796ba5bc585a034681429280b556e4e96672b20e3371ed2b7ef4
+    source_sha256: ff52ffc36e526c8489ff6c8dbfc778f91237b9f480b67d3780fe0a6822a90a6d
+    policy_commit: b5411cb43f5c28dd7893f935733d9a041b638200
+  labels:
+    from: readers
+    readers: 2
+    read_on: '2026-12-24'
+  tracking:
+    issue: 2941
+- id: start-us-statute-42-18795-2022-08-16
+  citation: us/statute/42/18795
+  check: complete-source-unit:effective-date/start-without-basis
+  expect: accept
+  status: active
+  start: '2022-08-16'
+  inputs:
+    module_sha256: 9ee0d9f079f6b7e4507351fdf1c8fb9518c2b4e0bb83f3b7bb3eb75dfbff4674
+    source_sha256: 0209f0fa3ca7c889ff37b7431e2f4b2c2e275b97e74158b3594ae97d3d501c3c
+    policy_commit: b5411cb43f5c28dd7893f935733d9a041b638200
+  labels:
+    from: readers
+    readers: 2
+    read_on: '2026-12-24'
+- id: start-us-statute-42-8011-1990-11-28
+  citation: us/statute/42/8011
+  check: complete-source-unit:effective-date/start-without-basis
+  expect: refuse
+  status: known_open
+  start: '1990-11-28'
+  inputs:
+    module_sha256: af583d53925c94a4e1140537193fc4451c2607cada2fcd8eed2004e563e716a0
+    source_sha256: f628c0c01a1f61b94c95d7b3afae532ba6d1fc0b02520556b4873cc241c9c6b6
+    policy_commit: b5411cb43f5c28dd7893f935733d9a041b638200
+  labels:
+    from: readers
+    readers: 2
+    read_on: '2026-12-24'
+  tracking:
+    issue: 2941
