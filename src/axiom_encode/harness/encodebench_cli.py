@@ -1,10 +1,13 @@
-"""EncodeBench encoder-track commands (no model call, no network).
+"""EncodeBench encoder-track commands.
+
+Only ``content-read read`` calls a model.
 
     python -m axiom_encode.harness.encodebench_cli facts ...
     python -m axiom_encode.harness.encodebench_cli report ...
     python -m axiom_encode.harness.encodebench_cli encoder-track ...
     python -m axiom_encode.harness.encodebench_cli kit-records ...
     python -m axiom_encode.harness.encodebench_cli reference ...
+    python -m axiom_encode.harness.encodebench_cli content-read ...
 
 ``facts`` builds the fact table (JSON lines) from queue ``results.jsonl``
 files, ``eval-suite`` outputs and/or local A/B attempt record files. ``report`` cuts it into sliced tables
@@ -13,7 +16,8 @@ suite, from ``eval-suite`` outputs or (``--input local``) from local A/B
 attempt records. ``kit-records`` writes those records from a finished A/B kit
 folder. ``reference`` folds one run of the reference set (or the stored queue
 attempts of a runtime that match its pins, or one run of a kit arm) into one
-ledger row with a paired comparison to an earlier row. These commands live outside ``axiom-encode``'s ``cli.py`` on purpose;
+ledger row with a paired comparison to an earlier row. ``content-read`` samples
+reviewed passes for blind readers and folds their votes. These commands live outside ``axiom-encode``'s ``cli.py`` on purpose;
 they read local files and write only the paths given.
 """
 
@@ -29,6 +33,10 @@ from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
 
 from axiom_encode import __version__
+from axiom_encode.harness.encodebench_content_cli import (
+    add_content_read,
+    add_engine_check,
+)
 from axiom_encode.harness.encodebench_encoder_track import (
     fold_encoder_track,
     render_encoder_track_markdown,
@@ -556,15 +564,18 @@ def cmd_reference(args: argparse.Namespace) -> int:
             manifest_sha256=manifest_sha,
             extra={"stored_selection": {**meta, "source_texts": len(texts or {})}},
         )
+    # A context_incomplete unit is final without a measurement: a resumed run
+    # stops at it again, so it does not make the row partial.
+    open_units = row["units"] - row["units_measured"] - row["context_incomplete"]
     if (
         row["origin"] in ("run", "kit")
-        and row["units_measured"] < row["units"]
+        and open_units
         and args.ledger
         and not args.dry_run
         and not args.allow_partial
     ):
         raise ValueError(
-            f"{row['units'] - row['units_measured']} units are not measured yet; "
+            f"{open_units} units are not measured yet; "
             "resume the run first, or pass --allow-partial (the ledger keeps one "
             "row per run id)"
         )
@@ -604,6 +615,7 @@ def cmd_reference(args: argparse.Namespace) -> int:
             "origin",
             "run_id",
             "units_measured",
+            "context_incomplete",
             "attempts",
             "gate_passes",
             "substantive_passes",
@@ -818,6 +830,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="append a run or kit row with unmeasured units or starts to the ledger",
     )
     ref.set_defaults(func=cmd_reference)
+
+    add_content_read(sub)
+    add_engine_check(sub)
     return parser
 
 
