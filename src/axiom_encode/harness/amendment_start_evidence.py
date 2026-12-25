@@ -53,14 +53,15 @@ _CLAUSE_OPENS = re.compile(
 )
 _STATEMENT_STARTS = re.compile(r"(?:^|[.;:\u2022\u25cf\u25aa])\s*$")
 # Also a bracket, a table cell, a list mark or bold type, but not after a word
-# that ends something ("Discontinued (Effective 03/01/2026)").
+# that ends something in the same statement ("Discontinued (Effective 03/01/2026)").
 _MARK_OPENS = re.compile(
     r"(?:[(\[|\u25e6\u25a0]|(?:^|\s)(?:[-\u2013\u2014*]|\(?\d{1,2}\))|\*\*)\s*$"
 )
 _ENDS_BEFORE_MARK = re.compile(
-    r"\b(?:not|never|no longer|repealed|discontinued|ended|expired|obsolete"
-    r"|terminated|deleted|removed|suspended|withdrawn|rescinded|revoked"
-    r"|superseded)\W*$",
+    r"\b(?:not|never|no longer|until|end(?:s|ed|ing)?|ceas(?:es?|ed|ing)"
+    r"|clos(?:es?|ed|ing)|obsolete|(?:repeal|discontinu|expir|terminat|delet|remov"
+    r"|suspend|withdr|rescind|rescission|revo[ck]|supersed|eliminat|abolish)\w*)\b"
+    r"(?:[^.;:]*|\W*)$",
     re.IGNORECASE,
 )
 # The date line of a page: "last revised 03/23/2026; effective 03/01/2026".
@@ -82,13 +83,14 @@ _DANISH_MONTHS = (
     "november december"
 ).split()
 _GERMAN_REFERENCE = (
-    r"(?:(?:vorbehaltlich|abweichend von|mit Ausnahme)"
+    r"(?:,? ?(?:vorbehaltlich|abweichend von|mit Ausnahme)"
     r"(?: (?:von|der|des|dem|den|und|bis|sowie|oder|Abs(?:atz(?:es)?|\u00e4tzen?|\.)"
-    r"|Art(?:ikel[ns]?|\.)|Nummern?|Nr\.|Satz(?:es)?|S\u00e4tzen?|\d{1,3}[a-z]?)"
+    r"|Art(?:ikel[ns]?|\.)|Nummern?|Nr\.|Satz(?:es)?|S\u00e4tzen?|Buchstaben?"
+    r"|\u00a7\u00a7?|[a-z]|\d{1,3}[a-z]?)"
     r",?){1,25} )?"
 )
 _GERMAN_COMMENCEMENT = re.compile(
-    rf"\b(?:tritt|treten) {_GERMAN_REFERENCE}am (?P<day>\d{{1,2}})\. ?"
+    rf"\b(?:tritt|treten)(?: |(?=,)){_GERMAN_REFERENCE}am (?P<day>\d{{1,2}})\. ?"
     rf"(?P<month>{'|'.join(_GERMAN_MONTHS)}) (?P<year>\d{{4}}) in Kraft\b"
 )
 _DANISH_COMMENCEMENT = re.compile(
@@ -98,22 +100,53 @@ _DANISH_COMMENCEMENT = re.compile(
 _ENGLISH_COMMENCEMENT = re.compile(r"\b(?:comes? into force|takes? effect) on ")
 # What takes the date away: before the verb in the same sentence a condition, a
 # negation at the verb or of the subject, or the end of a rule as the subject;
-# after the date a condition or another day.
+# directly after the date a condition or another day. "Unless otherwise provided"
+# is no condition: the sentence states the day.
+_REFERRED = (
+    r"(?:(?:des|der|den|dem|von|the|provisions|of) )*(?:Abs|Art|Nummer|Nr|Satz"
+    r"|S\u00e4tze|\u00a7|(?:sub)?(?:section|paragraph)|part|schedule|regulation)"
+)
 _NO_COMMENCEMENT_BEFORE = re.compile(
-    r"\b(?:if|unless|whether|hvis|s\u00e5fremt|medmindre)\b"
-    r"|\b(?:not|never|no longer|cannot|ikke|aldrig)(?: \w+)?\s*$"
-    r"|^\W*(?:no|none|neither|nothing|keine?r?|ingen)\b"
-    r"|\b(?:repeal|revocation|expiry|expiration|termination|cessation"
-    r"|Aufhebung|oph\u00e6velsen?)\b",
+    r"\b(?:if|unless|whether|when|once|upon|provided that|in the event"
+    r"|wenn|falls|sofern|hvis|s\u00e5fremt|medmindre|forudsat)\b"
+    r"|\bom (?:loven|\u00a7[^,]*)\s*$"
+    r"|(?:\b(?:not|never|no longer|cannot|would|may|might|could|ikke|aldrig)"
+    r"|n['\u2019]t)(?: \w+)?\s*$"
+    r"|^\W*(?:\w{1,3}\)\W*|\d+[a-z]? )*(?:no(?!\.)|none|neither|nothing|kein\w*|weder|ingen"
+    r"|hverken)\b"
+    r"|(?<!and )(?<!and the )\b(?:repeal|revocation|abolition|expiry|expiration"
+    r"|termination|cessation)s? (?:of|by|made)\b"
+    r"|(?<!und )(?<!und die )\bAufhebung(?:en)? (?:des|der|von)\b"
+    r"|(?<!og )\boph\u00e6velsen? af\b"
+    r"|^\W*(?:the |die )?(?:repeals?|revocations?|Aufhebung(?:en)?"
+    r"|oph\u00e6velser?n?e?)\s*$"
+    rf"|\b(?:vorbehaltlich|subject to) (?!{_REFERRED})",
     re.IGNORECASE,
 )
 _NO_COMMENCEMENT_AFTER = re.compile(
-    r",? ?(?:(?:but |aber |men )?only )?(?:if|unless|provided|or|at the earliest"
-    r"|wenn|falls|sofern|soweit|oder|es sei denn|hvis|s\u00e5fremt|medmindre|eller"
-    r"|tidligst|senest)\b|[^.;]*\bwhichever\b",
+    r"[ ,(]*(?:(?:but|and|aber|jedoch|und|men|dog|og|only|nur|kun),? )*"
+    r"(?:(?:if|unless|when|wenn|sofern|soweit|medmindre)\b"
+    r"(?! otherwise\b| andet\b|[^.;]{0,60}\bnichts (?:anderes|Abweichendes)\b)"
+    r"|(?:provided|once|upon|after|pending|nicht (?:aber|jedoch|vor)|as long as|contingent|conditional|or(?!, for)"
+    r"|at the (?:earliest|latest)|no earlier|not (?:before|earlier)"
+    r"|falls|oder|es sei denn|vorausgesetzt|fr\u00fchestens|sp\u00e4testens"
+    r"|hvis|s\u00e5fremt|eller|forudsat|tidligst|senest)\b"
+    rf"|(?:vorbehaltlich|subject to) (?!{_REFERRED}))"
+    r"|[^.;]*\bwhichever\b",
     re.IGNORECASE,
 )
-_SENTENCE_BREAK = re.compile(r"\n|[.;:!?] (?=[^\W\d_a-z\u00df-\u00ff]|[\u00a7(\u201e])")
+# A sentence ends at a line of its own or before a capital, but not after an
+# abbreviation ("U.S. Secretary", "Nr. 5") and not at a colon or a list mark.
+_SENTENCE_BREAK = re.compile(
+    r"\n|(?:(?<!\b[A-Z])(?<!\b(?i:nr|no))(?<!\b(?i:art|abs|stk|pkt))\.|[;!?]) "
+    r"(?=[^\W\d_a-z\u00df-\u00ff]|[\u00a7\u201e])"
+)
+_COMMENCEMENT_VERB = re.compile(
+    r"\b(?:comes? into force|takes? effect|in Kraft|i kraft)\b"
+)
+# How much text around a date is read for these words.
+_BEFORE = 2000
+_AFTER = 300
 
 
 @dataclass(frozen=True)
@@ -284,11 +317,22 @@ def prints_commencement(text: str, value: date) -> bool:
             end = folded.index(phrase.group()[len("effective ") :], match.end())
             ends.append((match.start(), end + len(phrase.group()) - len("effective ")))
     return any(
-        _NO_COMMENCEMENT_BEFORE.search(_SENTENCE_BREAK.split(folded[:start])[-1])
-        is None
-        and _NO_COMMENCEMENT_AFTER.match(folded[end:]) is None
+        _NO_COMMENCEMENT_BEFORE.search(_statement_before(folded, start)) is None
+        and _NO_COMMENCEMENT_AFTER.match(folded[end : end + _AFTER]) is None
         for start, end in ends
     )
+
+
+def _statement_before(text: str, start: int) -> str:
+    """The words of the sentence before ``start``.
+
+    A clause before a semicolon that has its own commencement verb is another
+    statement ("Section 1 takes effect upon enactment; section 2 ...").
+    """
+
+    sentence = _SENTENCE_BREAK.split(text[max(0, start - _BEFORE) : start])[-1]
+    earlier, _semicolon, last = sentence.rpartition(";")
+    return last if _COMMENCEMENT_VERB.search(earlier) else sentence
 
 
 def _year_window(phrase: str, value: date) -> bool:
@@ -298,7 +342,7 @@ def _year_window(phrase: str, value: date) -> bool:
 
 
 def _opens(text: str, start: int) -> bool:
-    before = text[:start]
+    before = text[max(0, start - _BEFORE) : start]
     if _STATEMENT_STARTS.search(before):
         # A lower-case word can be the rest of a sentence ("130% F.P.L. effective").
         return text[start].isupper() or _REVISED_BEFORE.search(before) is not None

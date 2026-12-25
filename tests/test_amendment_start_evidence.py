@@ -7,6 +7,7 @@ such a unit accepted every start but the scaffold. The texts are shortened.
 
 from __future__ import annotations
 
+import time
 from datetime import date
 from types import SimpleNamespace
 
@@ -339,6 +340,25 @@ def test_a_conditional_or_moved_date_supports_no_start(body, quote):
         "Sections 2 and 3 come into force on the 1st day of March 2026.",
         "Section 4 takes effect on March 1, 2026, subject to section 9.",
         "If a claim is late, it fails. This Act comes into force on 1 March 2026.",
+        "Commencement and repeal\nThis Act comes into force on 1 March 2026.",
+        "Inkrafttreten, Aufhebung\nDieses Gesetz tritt am 1. M\u00e4rz 2026 in Kraft.",
+        "The Social Security (Amendment and Revocation) Regulations 2025 come into force on 1st March 2026.",
+        "The Termination Payments Regulations 2025 come into force on 1st March 2026.",
+        "Lovens \u00a7 1, nr. 1, og oph\u00e6velsen af \u00a7 2 tr\u00e6der i kraft den 1. marts 2026.",
+        "Das Gesetz tritt am 1. M\u00e4rz 2026 in Kraft, soweit in Absatz 2 nichts anderes bestimmt ist.",
+        "Loven tr\u00e6der i kraft den 1. marts 2026, medmindre andet f\xf8lger af stk. 2.",
+        "This Act takes effect on March 1, 2026, unless otherwise provided.",
+        "This Act comes into force on 1 March 2026 or, for section 4, on 1 July 2026.",
+        "Dieses Gesetz tritt vorbehaltlich des \u00a7 5 am 1. M\u00e4rz 2026 in Kraft.",
+        "Dieses Gesetz tritt, vorbehaltlich des Absatzes 2, am 1. M\u00e4rz 2026 in Kraft.",
+        "Dieses Gesetz tritt mit Ausnahme von Artikel 1 Nummer 3 Buchstabe a am 1. M\u00e4rz 2026 in Kraft.",
+        "No. 12 of 2025 takes effect on March 1, 2026.",
+        "Sections 1 and 2 take effect upon enactment; and section 3 takes effect on March 1, 2026.",
+        "Upon its passage, sections 1 to 3 take effect; section 4 takes effect on March 1, 2026.",
+        "Die \u00c4nderung in \u00a7 32, soweit sie den Freibetrag betrifft, tritt am 1. M\u00e4rz 2026 in Kraft.",
+        "Dieses Gesetz tritt am 1. M\u00e4rz 2026 in Kraft, soweit sich aus Absatz 2 nichts Abweichendes ergibt.",
+        "Subject to section 9, this Act comes into force on 1 March 2026.",
+        "Section 2 and the repeal of section 4 take effect on March 1, 2026.",
     ],
 )
 def test_the_commencement_forms_that_are_read(text):
@@ -377,6 +397,47 @@ def test_the_commencement_forms_that_are_read(text):
         "later.",
         "The Act comes into force on 1 March 2026 unless revoked.",
         "The Act comes into force on 1 March 2026 or on a later day set by order.",
+        "Artikel 3 tritt am 1. M\u00e4rz 2026 in Kraft, jedoch nur, wenn die Kommission zustimmt.",
+        "Artikel 3 tritt am 1. M\u00e4rz 2026 in Kraft, vorausgesetzt der Rat stimmt zu.",
+        "Artikel 3 tritt am 1. M\u00e4rz 2026 in Kraft, vorbehaltlich der Genehmigung durch die Kommission.",
+        "Artikel 3 tritt am 1. M\u00e4rz 2026 in Kraft, fr\u00fchestens jedoch am Tag nach der Verk\u00fcndung.",
+        "Artikel 3 tritt am 1. M\u00e4rz 2026 in Kraft (wenn die Kommission zustimmt).",
+        "Loven tr\u00e6der i kraft den 1. marts 2026, forudsat at Kommissionen godkender.",
+        "Loven tr\u00e6der i kraft den 1. marts 2026, dog tidligst dagen efter.",
+        "This Act takes effect on March 1, 2026 (if approved).",
+        "This Act takes effect on March 1, 2026, contingent on approval.",
+        "This Act takes effect on March 1, 2026, when the waiver is approved.",
+        "This Act takes effect on March 1, 2026, as long as approved.",
+        "This Act takes effect on March 1, 2026, subject to appropriation.",
+        "Falls die Kommission zustimmt, gilt Folgendes: Artikel 2 tritt am 1. M\u00e4rz 2026 in Kraft.",
+        "Upon approval by CMS, this section takes effect on March 1, 2026.",
+        "When approved, this section takes effect on March 1, 2026.",
+        "Provided that the Secretary approves, this Act takes effect on March 1, 2026.",
+        "In the event that Congress acts, this Act takes effect on March 1, 2026.",
+        "Ministeren fasts\u00e6tter, om loven tr\u00e6der i kraft den 1. marts 2026.",
+        "If the U.S. Secretary approves the waiver, this Act takes effect on March 1, 2026.",
+        "If the following are met: (a) approval; (b) funding, this Act takes effect on March 1, 2026.",
+        "(1) No provision of this Act comes into force on 1 March 2026.",
+        "Keines der Gesetze tritt am 1. M\u00e4rz 2026 in Kraft.",
+        "Weder Artikel 1 noch Artikel 2 tritt am 1. M\u00e4rz 2026 in Kraft.",
+        "Hverken \u00a7 1 eller \u00a7 2 tr\u00e6der i kraft den 1. marts 2026.",
+        "Section 3 doesn't take effect on March 1, 2026.",
+        "Section 3 would have come into force on 1 March 2026.",
+        "The abolition of the benefit takes effect on March 1, 2026.",
+        "The repeal takes effect on March 1, 2026.",
+        "Sofern der Rat zustimmt, gilt: Artikel 2 tritt am 1. M\u00e4rz 2026 in Kraft.",
+        "Wenn der Rat zustimmt, gilt: Artikel 2 tritt am 1. M\u00e4rz 2026 in Kraft.",
+        "The repeals made by section 3 take effect on March 1, 2026.",
+        "The repeal by this Act of section 4 takes effect on March 1, 2026.",
+        "Die Aufhebung tritt am 1. M\u00e4rz 2026 in Kraft.",
+        "Oph\u00e6velsen tr\u00e6der i kraft den 1. marts 2026.",
+        "Subject to federal approval, this section takes effect on March 1, 2026.",
+        "Vorbehaltlich der Zustimmung der Kommission: Artikel 2 tritt am 1. M\u00e4rz 2026 in Kraft.",
+        "This Act takes effect on March 1, 2026, after approval by CMS.",
+        "This Act takes effect on March 1, 2026, pending federal approval.",
+        "Das Gesetz tritt am 1. M\u00e4rz 2026 in Kraft, nicht aber vor dem Tag der Verk\u00fcndung.",
+        "(2)(a) No provision of Part 2 comes into force on 1 March 2026.",
+        "\u00a7 5 Keine Vorschrift tritt am 1. M\u00e4rz 2026 in Kraft.",
         # The date belongs to another verb or to no verb.
         "Dieses Gesetz tritt am Tag nach der Verk\u00fcndung in Kraft. Am 1. M\u00e4rz 2026 "
         "endet die Frist.",
@@ -395,6 +456,17 @@ def test_the_commencement_forms_that_are_read(text):
 )
 def test_the_commencement_forms_that_are_not_read(text):
     assert not prints_commencement(text, date(2026, 3, 1))
+
+
+def test_many_dates_in_one_text_stay_fast():
+    # 5,000 dates whose sentence takes them away: seconds, not minutes.
+    began = time.perf_counter()
+    day = date(2026, 3, 1)
+    assert not prints_commencement(
+        "hvis " + "loven tr\u00e6der i kraft den 1. marts 2026, hvis " * 5000, day
+    )
+    assert not prints_effective_date("repealed (Effective 03/01/2026) " * 5000, day)
+    assert time.perf_counter() - began < 10
 
 
 def test_the_scaffold_never_passes():
@@ -483,6 +555,17 @@ def test_known_limit_the_date_of_another_rule_on_the_page_passes():
         ("Policy no longer - Effective 03/01/2026", False),
         ("The limit is not **Effective 03/01/2026**", False),
         ("Limits-Effective 03/01/2026", False),
+        ("Discontinued program (Effective 03/01/2026)", False),
+        ("Repealed by Act 5 (Effective 03/01/2026)", False),
+        ("Closed (Effective 03/01/2026)", False),
+        ("Eliminated (Effective 03/01/2026)", False),
+        ("Rule ends (Effective 03/01/2026)", False),
+        ("Benefit ceases - Effective 03/01/2026", False),
+        ("Expires | Effective 03/01/2026", False),
+        ("Limits not in force - Effective 03/01/2026", False),
+        ("Repealed. (Effective 03/01/2026)", False),
+        ("Discontinued: (Effective 03/01/2026)", False),
+        ("Old limits removed. New limits (Effective 03/01/2026)", True),
         ("The rule takes effect March 1, 2026", False),
         ("until the benefit month of 03/2026 and ongoing", False),
         ("for the benefit month of 03/2026", False),
