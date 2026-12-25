@@ -62,6 +62,7 @@ class ProofValidationResult:
     issues: list[str]
     atoms_checked: int
     proof_required: bool
+    anchor_notes: list[str] = field(default_factory=list)
 
 
 PROOF_ATOM_KINDS = frozenset(
@@ -304,13 +305,14 @@ def validate_rulespec_proofs(
         )
 
     atoms_checked = 0
+    anchor_notes: list[str] = []
     for index, rule in enumerate(rules):
         if not isinstance(rule, dict):
             continue
         rule_name = str(rule.get("name") or f"rules[{index}]").strip() or (
             f"rules[{index}]"
         )
-        issues.extend(_version_proof_location_issues(rule, rule_name))
+        issues.extend(_version_proof_location_issues(rule, rule_name, anchor_notes))
         proof = _rule_proof(rule)
         if proof is None:
             if proof_required and _is_policy_bearing_rule(rule):
@@ -321,6 +323,7 @@ def validate_rulespec_proofs(
                 )
             continue
         rule_issues, rule_atom_count = _validate_rule_proof(
+            anchor_notes=anchor_notes,
             rule_name=rule_name,
             rule=rule,
             proof=proof,
@@ -334,6 +337,7 @@ def validate_rulespec_proofs(
         issues=issues,
         atoms_checked=atoms_checked,
         proof_required=proof_required,
+        anchor_notes=anchor_notes,
     )
 
 
@@ -932,7 +936,9 @@ def _is_policy_bearing_rule(rule: dict[str, Any]) -> bool:
     return bool(rule.get("versions"))
 
 
-def _version_proof_location_issues(rule: dict[str, Any], rule_name: str) -> list[str]:
+def _version_proof_location_issues(
+    rule: dict[str, Any], rule_name: str, anchor_notes: list[str]
+) -> list[str]:
     """Check version-owned indices even when no rule-level proof is present."""
     versions = rule.get("versions")
     if not isinstance(versions, list):
@@ -944,22 +950,26 @@ def _version_proof_location_issues(rule: dict[str, Any], rule_name: str) -> list
         for atom_index, atom in enumerate(_proof_atoms(version)):
             if not isinstance(atom, dict):
                 continue
+            label = (
+                f"rule `{rule_name}` versions[{version_index}] proof atom {atom_index}"
+            )
+            path = normalize_proof_location(str(atom.get("path") or ""))
             issue = indexed_proof_path_issue(
-                str(atom.get("path") or ""),
+                path,
                 versions=versions,
-                label=(
-                    f"rule `{rule_name}` versions[{version_index}] "
-                    f"proof atom {atom_index}"
-                ),
+                label=label,
                 owner_version_index=version_index,
             )
             if issue is not None:
                 issues.append(issue)
+            elif note := _version_field_note(path, atom, rule, label):
+                anchor_notes.append(note)
     return issues
 
 
 def _validate_rule_proof(
     *,
+    anchor_notes: list[str],
     rule_name: str,
     rule: dict[str, Any],
     proof: dict[str, Any],
@@ -986,6 +996,7 @@ def _validate_rule_proof(
         atoms_checked += 1
         issues.extend(
             _validate_proof_atom(
+                anchor_notes=anchor_notes,
                 atom=atom,
                 label=label,
                 rule=rule,
@@ -997,6 +1008,7 @@ def _validate_rule_proof(
 
 def _validate_proof_atom(
     *,
+    anchor_notes: list[str],
     atom: dict[str, Any],
     label: str,
     rule: dict[str, Any],
@@ -1007,9 +1019,12 @@ def _validate_proof_atom(
     if not path:
         issues.append(f"Proof atom missing path: {label} must declare `path`.")
     else:
-        anchor_issue = _atom_anchor_issue(path=path, label=label, rule=rule)
+        normalized = normalize_proof_location(path)
+        anchor_issue = _atom_anchor_issue(path=normalized, label=label, rule=rule)
         if anchor_issue is not None:
             issues.append(anchor_issue)
+        elif note := _version_field_note(normalized, atom, rule, label):
+            anchor_notes.append(note)
 
     kind = str(atom.get("kind") or "").strip()
     if kind not in PROOF_ATOM_KINDS:
@@ -1063,6 +1078,27 @@ def _validate_proof_atom(
 _ANCHOR_FIELD_PATTERN = re.compile(r"^versions\[(\d+)\]\.(values|formula)\b")
 
 
+def _version_field_note(
+    path: str, atom: dict[str, Any], rule: dict[str, Any], label: str
+) -> str | None:
+    """Check the first field after a validated version index."""
+    match = re.match(r"^versions\[(\d+)\]\.([^.\[]+)", path)
+    if not match:
+        return None
+    version = rule["versions"][int(match[1])]
+    field = match[2]
+    prefix = f"Proof atom anchor mismatch: {label} anchors `{path}`, but"
+    if field not in version:
+        return f"{prefix} that version declares no `{field}`."
+    if (
+        field == "effective_from"
+        and str(atom.get("kind") or "").strip() == "effective_period"
+        and str(version[field]) == "0001-01-01"
+    ):
+        return f"{prefix} 0001-01-01 is a fallback start. Remove this date atom."
+    return None
+
+
 def _atom_anchor_issue(
     *,
     path: str,
@@ -1075,13 +1111,12 @@ def _atom_anchor_issue(
     A ``.values`` anchor additionally requires a ``values`` table; a ``.formula``
     anchor requires a ``formula``. Bare fields remain available to other checks.
     """
-    normalized = normalize_proof_location(path)
     location_issue = indexed_proof_path_issue(
-        normalized, versions=rule.get("versions"), label=label
+        path, versions=rule.get("versions"), label=label
     )
     if location_issue is not None:
         return location_issue
-    match = _ANCHOR_FIELD_PATTERN.match(normalized)
+    match = _ANCHOR_FIELD_PATTERN.match(path)
     if match is None:
         return None
 

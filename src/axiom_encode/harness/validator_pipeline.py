@@ -255,7 +255,6 @@ from .proof_validator import (
     bind_maqaf_space,
     collapse_evidence_whitespace,
     find_plural_corpus_citation_path_issues,
-    find_rulespec_proof_issues,
     interpretation_source_citation_paths,
     proof_source_evidence_texts,
     rule_proof_atoms,
@@ -42979,19 +42978,20 @@ class ValidatorPipeline:
         issues.extend(self._trusted_source_binding_issues(content))
         issues.extend(find_source_claim_reference_issues(content))
         issues.extend(find_empty_rules_module_issues(content))
-        proof_issues = (
-            validate_rulespec_proofs(
-                content,
-                require_policy_proofs=self.require_policy_proofs,
-                source_texts=proof_source_texts,
-            ).issues
-            if self.require_policy_proofs
-            else find_rulespec_proof_issues(
-                content,
-                source_texts=proof_source_texts,
-            )
+        proof_result = validate_rulespec_proofs(
+            content,
+            require_policy_proofs=self.require_policy_proofs,
+            source_texts=proof_source_texts,
         )
-        issues.extend(proof_issues)
+        issues.extend(proof_result.issues)
+        # Version coverage distinguishes fresh output from repository validation
+        # and manifest-only refreshes, independently of proof requirements.
+        proof_anchor_notes = proof_result.anchor_notes
+        if self.require_version_coverage:
+            issues.extend(proof_anchor_notes)
+            proof_anchor_notes = []
+        for note in proof_anchor_notes:
+            logger.warning("%s", note)
         # Stating-text checks (source_statement_checks): a finding of a check
         # in "refuse" mode is a blocking CI issue; one in "report" mode is
         # recorded only in `details["source_statement_report"]` and changes
@@ -43365,6 +43365,11 @@ class ValidatorPipeline:
                 error=issues[0] if issues else None,
                 raw_output=raw_output,
                 details={
+                    **(
+                        {"proof_anchor_notes": proof_anchor_notes}
+                        if proof_anchor_notes
+                        else {}
+                    ),
                     **(
                         {"manual_outcome_exception_advice": list(manual_advice)}
                         if manual_advice
