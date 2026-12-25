@@ -1583,6 +1583,37 @@ four ways:
   over" and "and over". An adjective that only names an amount ("total
   instalments", "average cost") doesn't count, and neither does "at least" before
   a share or a count ("at least 35% of the care").
+- Two exact sentences are read although they state operations on that list
+  (`harness/nz_formula_shapes.py`): "Income Test N means that the applicable
+  rate of benefit must be reduced by N cents for every $1 of the total income of
+  the beneficiary and the beneficiary's spouse or partner that is more than $X a
+  week", and "The amount of the tax credit is an amount equal to quarter of a
+  person's total member credit contributions ... up to a maximum amount of $Y".
+  The reduction must be the whole row and the quarter a whole subsection, with
+  the publisher's mark on the next one, so any other word closes the reading.
+  The rule's whole formula must be written in one of a few forms. The check
+  compares how it is written and computes nothing, so it promises nothing about
+  other formulas, right or wrong. For the reduction, the forms are the rate
+  times `max(0, income - X)`, the same with the rate inside the `max`, and one
+  comparison of the income with X, with 0 in the other arm. The rate is 0.35, or
+  35 divided by 100, and a division by the printed $1 may stand beside it. For
+  the quarter, they are `min` of the quarter and Y, also inside `max(0, ...)`,
+  and one comparison of the quarter with Y. The quarter is a product with 0.25
+  or a division by 4. A constant or another rule of the module may stand for any
+  part. A constant counts with every digit of the formula that applies to the
+  case, so 0.34999999999999999 isn't 0.35. Where that text gives no exact
+  number, the formula is refused: an import, two versions that could both
+  apply, an expression such as `35 / 100` in a parameter, or a number without
+  quotes that YAML reads as a float. Any other number or
+  operation refuses the formula, also in an arm that no case reaches. The
+  unknown amount has "income" or "contributions" in its name, and only an
+  income may be the sum of two, one of them the spouse's or partner's. A rule
+  that takes the reduction off a rate isn't read, and neither is a sentence
+  with a limit for each kind of benefit. A later rule isn't compared with the
+  sentence, so one that adds the reduction to a rate passes, as it does for
+  other clauses. The check doesn't know whether the input is the right income,
+  it sees a dated parameter only at the dates of the test cases, and it
+  doesn't read another subsection that changes the quarter.
 - A clause that divides by a number the check can't place or read whole has no
   second reading either. The number must directly follow the first "by" after
   "dividing" (not so in "dividing the levy by the weeks and reducing the result
