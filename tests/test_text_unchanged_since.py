@@ -680,22 +680,107 @@ def test_the_field_takes_no_start_without_giving_one(
     )
 
 
-def test_the_prompt_does_not_offer_the_proved_date(tmp_path):
-    """What the model reads does not change until a measured run says so."""
+def _start_rule(
+    tmp_path,
+    field,
+    *,
+    lead_in="The following rules apply:",
+    body=SILENT,
+    heading=None,
+    **metadata,
+):
+    """The prompt without the row metadata, which is shown as it is stored."""
 
     from tests.test_evals import _write_test_corpus_release
 
-    rows = [above(SILENT), _row(UNIT, metadata={FIELD: proof("2019-04-16")})]
+    unit_row = _row(
+        UNIT,
+        body=f"(d) {body}",
+        metadata=metadata | ({} if field is None else {FIELD: field}),
+    )
+    if heading is not None:
+        unit_row["heading"] = heading
+    rows = [_row(SECTION, body=f"{lead_in}\n(d) {body}"), unit_row]
     release = _write_test_corpus_release(tmp_path, rows)
     resolved, workspace, prompt = _sliced_workspace(tmp_path, release, UNIT)
     evidence = workspace.start_date_evidence
     assert evidence == _validator_evidence(release, resolved)
-    assert evidence.unchanged_since_start(resolved.body) == date(2019, 4, 16)
-    # The row metadata is shown as it is stored; the start rule names no date.
-    before, metadata = prompt.split("=== BEGIN Provision metadata", 1)
-    _metadata, after = metadata.split("=== END Provision metadata", 1)
-    assert "unchanged_since" not in before + after
-    assert "2019-04-16" not in before + after
+    marker = "=== BEGIN Provision metadata"
+    if marker in prompt:
+        before, shown = prompt.split(marker, 1)
+        prompt = before + shown.split("=== END Provision metadata", 1)[1]
+    return prompt, evidence, resolved.body
+
+
+def test_the_prompt_offers_the_proved_date_in_the_place_of_the_snapshot(tmp_path):
+    prompt, evidence, body = _start_rule(tmp_path, proof("2019-04-16"))
+    assert sde.start_basis(evidence, date(2019, 4, 16), source_text=body) == (
+        "unchanged_since"
+    )
+    assert "`unchanged_since`: exactly `2019-04-16`" in prompt
+    assert "Without a printed or heading date, use `2019-04-16`." in prompt
+    assert "or the `unchanged_since` date when nothing else states a date" in prompt
+    assert "the `unchanged_since` date takes its place" in prompt
+    assert "do not call it an effective date or a commencement date" in prompt
+    assert "write no version for a day before it" in prompt
+    assert "is not a basis for this unit, because" not in prompt
+    assert "`snapshot`: the evidence floor" not in prompt
+
+
+@pytest.mark.parametrize(
+    ("field", "change"),
+    [
+        (None, {}),
+        (proof("2019-04-16"), {"lead_in": "Beginning October 1, 2025, these apply:"}),
+        (proof("2019-04-16", note="x"), {}),
+        ("2019-04-16", {}),
+        (proof("2019-04-16"), {"body": f"{SILENT} It ends on May 1, 2027."}),
+        (proof("2019-04-16"), {"heading": "Rates effective May 1, 2024"}),
+        (proof("2019-04-16"), {"effective_date": "2025-02-01"}),
+        (proof("2019-04-16"), {"manual_revision_date": "2025-02-01"}),
+    ],
+    ids=[
+        "no-field",
+        "dated-above",
+        "other-form",
+        "bare-date",
+        "printed-date",
+        "dated-heading",
+        "effective-date",
+        "revision-date",
+    ],
+)
+def test_the_prompt_names_no_proved_date_that_is_no_basis(tmp_path, field, change):
+    prompt, evidence, body = _start_rule(tmp_path, field, **change)
+    assert sde.start_basis(evidence, date(2019, 4, 16), source_text=body) is None
+    assert "`unchanged_since`: exactly" not in prompt
+    assert "2019-04-16" not in prompt
+
+
+@pytest.mark.parametrize(
+    ("field", "change", "use"),
+    [
+        (None, {"expression_date": "2025-02-01"}, "date that the unit states"),
+        (proof("2019-04-16"), {}, "`unchanged_since` date"),
+        (
+            proof("2019-04-16"),
+            {"body": f"{SILENT} It ends on May 1, 2027."},
+            "date that the unit states",
+        ),
+    ],
+    ids=["none", "proved", "printed-date"],
+)
+def test_the_issue_names_the_date_to_use(tmp_path, field, change, use):
+    _prompt, evidence, body = _start_rule(tmp_path, field, **change)
+    floor = evidence.evidence_floor.isoformat()
+    issues = sde.start_basis_issues(
+        {"rules": [{"name": "r", "versions": [{"effective_from": floor}]}]},
+        body,
+        corpus_citation_path=UNIT,
+        evidence=evidence,
+    )
+    texts = [str(issue) for issue in issues]
+    assert len(texts) == 1 and f"Use the {use}" in texts[0], texts
 
 
 def test_the_check_texts_that_reach_the_model_do_not_name_the_new_basis():

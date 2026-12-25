@@ -3553,7 +3553,11 @@ def start_basis_issues(
                 f"`{evidence.evidence_floor}`), but the snapshot is no basis "
                 "for this unit: "
                 + "; ".join(evidence.snapshot_barriers(source_text))
-                + ". Use the date that the unit states"
+                + (
+                    ". Use the date that the unit states"
+                    if evidence.unchanged_since_start(source_text) is None
+                    else ". Use the `unchanged_since` date"
+                )
             )
         else:
             check = CHECK_START_WITHOUT_BASIS

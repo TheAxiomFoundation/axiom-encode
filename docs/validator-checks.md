@@ -583,9 +583,9 @@ versions), in this order (`start_basis`):
   rows have no such date: the text above a slice is not separated from it, and
   a row that was removed shows in none of the others. The date is a fact about
   text ("in force at least since"), not an effective date, and it does not say
-  that no statute overrides the text. The encoder prompt and the text of the
-  two checks do not name this basis yet, because the model reads both; the
-  issue of a unit that has such a date names it.
+  that no statute overrides the text. The encoder prompt and the issue of a
+  unit that has such a date name it; the general text of the two checks does
+  not, because the model reads that text for every unit.
 - `snapshot`: it is `source_as_of` or the evidence floor, and nothing states
   a date: the unit text prints none (`text_prints_any_date`: every form that
   a metadata string can print, from one shared pattern set, and also a bare
@@ -662,8 +662,9 @@ metadata dates it names the effective-date fields first and the revision or
 current-through fields only when no effective-date field states a date; when
 the fields of that group disagree, it names no single date (each stated date
 is still a basis), and without a stated field it names the `expression_date`
-when that differs from `source_as_of`. When no basis gives a start, the
-prompt asks for an unresolved-context blocker. The earlier prompt line
+when that differs from `source_as_of`. For a unit with an `unchanged_since`
+basis it names that date in the place of the floor. When no basis gives a
+start, the prompt asks for an unresolved-context blocker. The earlier prompt line
 "Prefer the earliest scaffold date ... copied precedent" is gone: a copied
 date is never offered as a start, in any document class.
 
