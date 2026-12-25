@@ -1384,6 +1384,63 @@ Limits:
 - Months have no such check. The number reader takes "26 months" as 26 only, so a
   constant of 26 days meets it.
 
+## Counts of rows
+
+A rule can count related rows, for example the days on which something holds:
+`count_where(day_of_person, day_counted)`. The formula check
+(`complete-source-unit:tests/formula-branch-unwitnessed`) can't count rows
+itself. Without more help it refuses a formula that uses such a number, however
+many test cases assert it.
+
+If the engine commit is named, the check takes the number from the engine's
+record of the same case. All of this must hold:
+
+- The file has no imports, and every test case passes in the engine.
+- The number is an `Integer` rule of its own, in every version exactly
+  `count_where(<relation>, <rule>)`. The relation has two slots: first the entity of
+  the row, then the entity that counts. The rule that picks the rows is a `Judgment`
+  of the row's entity.
+- The number is the number of the case's own rows for which the engine says that the
+  row rule holds. A case of the same period has a row that isn't counted. Otherwise
+  the number could be the count of all rows.
+- The clause names its result, prints one product with signs, ends with a full stop
+  and says nothing more: "The credit for a year is calculated using the formula:
+  yearly amount × days ÷ 365." A factor in words can't be a divisor.
+- The rule for the amount has no `rounding`, and in every version its formula is
+  exactly that product: each printed factor once, joined by `*` and `/`, without
+  brackets, conditions or anything else. The order, white space and comments don't
+  matter. A number has the printed digits: `365.0` isn't 365. A rule that is the
+  same number in all its versions can stand for it.
+- Exactly one factor is the count that the engine's record names, the same rule in
+  every version. No other factor reads a count or related rows, in any version and
+  in any part, whether or not a case reaches it.
+- The names of the rule and of its factors have all the words that the clause prints
+  for them. "Amount", "for the year", "of a person" and the like don't count for the
+  result: `yearly_share` fits "the share for the year".
+- Each version of the rule, and of every rule that it reads, has a case of its own
+  that asserts the amount and has such a record. If one version has none, the clause
+  stays refused. This also holds for an old version of a number like 365.
+- Every rule for the clause, also a rule that only shares its section, meets all this
+  or is read by a rule that does. No rule in the file
+  has a `source_relation`, because one of the type `sets` swaps the formula of another
+  rule. Each rule that the amount reads has its formulas in `versions`, without `values`.
+- With the recorded number, the formula gives the amount that the engine gave.
+
+No other check reads the number. A right file can stay refused, for example with
+`len(<relation>)` (it counts all rows, as a file would that drops the law's test for a
+row), a product of two counts, signs in words ("multiplied by"), brackets, a limit, a
+comma, percent or currency sign at a number, words such as "from" or "less" in a
+factor, `tables` in a test case, or YAML anchors.
+
+What the check can't judge: whether the row rule is the test that the law gives,
+whether the rule is the amount that the clause names, and whether a factor with a
+fitting name is the right one. The same is true when the number of rows is an
+input.
+
+It also reads only the clause itself. A condition that ends with a semicolon before
+the clause ("If the kite is red; the share is ..."), or a sentence after it, isn't
+seen here, as with a number of days that is an input.
+
 ## Names that hold "family"
 
 The source scope check reads whom a rule is for from its proof excerpts. In New
@@ -1563,6 +1620,33 @@ What still passes:
 - A label's number, where the first reading counts it as an operand: under a
   subsection (2), `ceil(x * 2)` passes for "rounded up", as it did before.
 
+**Which names state a condition.** The pair check compares the switched fact's name
+with the condition's words. For ordinary cases, `harness/pair_input_names.py` can
+also match a yes-or-no fact through a helper, drop a defining place such as
+"under regulation 57" when the condition names no place, or read the condition
+of a cited sibling paragraph. These matches cannot take a table row pair or
+override a conflict between the main clause and the direction of an exception.
+
+For "to which paragraph (1) does not apply", a closing "if" or "when" must
+follow the only comma in the cited sentence. In "90, or 120 a week, if …",
+the condition may govern only the second rate. Nor may "or" or "and" stand before
+it, and "otherwise", "else", "instead" or "rather" anywhere in the cited paragraph
+ends the match, since it then also gives something to everyone else. No list of
+words is complete: "the days rise from 90 to 120" and "30 days are added to the 90
+days that everyone gets" still count as if the paragraph gave nothing to others.
+
+A single "not" can cover a list in a "neither … nor" name. An alternative with its
+own verb, such as "can work", "lived abroad" or "had lived abroad", breaks that
+reading. Other verbs in the past, as in "not registered or worked abroad" or "or
+moved abroad", are still read as part of the list. An amount given in place of
+another has no direction.
+
+A clause with "but not if", "but not when" or "but not where" gets none of these
+matches. After "but not if" and "but not when" a right rule with such a name
+therefore stays refused; "but not where" asks for no pair at all. After "is not
+disqualified if …, unless …" a reversed rule with such a name still passes, and
+the right one is refused.
+
 **A heading that only says when the provision applies.** In a heading such as
 "When this section applies" directly above the first numbered label, "when" is
 no condition, so by itself it asks for no positive and blocking case pair
@@ -1597,6 +1681,25 @@ doesn't read the input that differs, so the import is the same in both cases, an
 one yes or no for the import gives both asserted results. This covers formulas of
 `and`, `or` and `not` with a `Judgment` result. An import that may differ, or that
 either value would fit, stays refused.
+
+**A derived relation that a rule counts.** No companion test can assert a
+`derived_relation`. It needs no assertion of its own when a case asserts a rule that
+counts or sums over it (`len`, `count_where`, `sum`, `sum_where`), directly or through
+other rules of the module. Only the formulas in force on the day of that case count,
+and the case must put at least one row into the relation that is filtered. A count that
+never runs, as in `if false: len(members) else: size`, still passes. So does a filter
+that is always true or always false when the tests hold only one kind of row. A relation
+that filters another derived relation, and one that is used only as the entity of a rule, are still
+reported.
+
+## The page counter in a state plan footer
+
+In the footer of a CMS state plan page, `Effective Date: March 1, 2020 6 Approval Date: June 30, 2020`,
+numeric recall takes the number before `Approval Date:` for the page counter when at least four
+other pages print the same line at the same edge and the number rises by one with each page, and it
+does so even where the text of that page or of the other pages says that the number means something
+else, such as "The number immediately before Approval Date is the maximum household size eligible
+for benefits."
 
 ## The heading of a tax form
 

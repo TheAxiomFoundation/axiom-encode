@@ -204,6 +204,7 @@ from axiom_encode.repo_routing import (
     jurisdiction_subdir_names,
     monorepo_checkout_name,
 )
+from axiom_encode.reviewed_unit_rows import UnitDutyRows, load_unit_duty_rows
 from axiom_encode.rules_engine_compat import run_rulespec_compile
 from axiom_encode.scan_memo import (
     ParseOutcome,
@@ -299,6 +300,7 @@ from .start_date_evidence import (
     start_date_evidence_from_metadata,
     version_bound,
 )
+from .unique_key_yaml import safe_load_unique_keys as _safe_load_unique_keys
 
 logger = logging.getLogger(__name__)
 
@@ -728,46 +730,6 @@ def _without_sensitive_environment(env: Mapping[str, str]) -> dict[str, str]:
         for name, value in env.items()
         if not any(marker in name.upper() for marker in _SENSITIVE_ENV_NAME_MARKERS)
     }
-
-
-class _UniqueKeySafeLoader(yaml.SafeLoader):
-    """PyYAML safe loader that rejects duplicate mapping keys."""
-
-
-def _construct_mapping_without_duplicate_keys(
-    loader: yaml.SafeLoader,
-    node: yaml.nodes.MappingNode,
-    deep: bool = False,
-) -> dict[Any, Any]:
-    loader.flatten_mapping(node)
-    seen: set[Any] = set()
-    for key_node, _value_node in node.value:
-        key = loader.construct_object(key_node, deep=deep)
-        try:
-            duplicate = key in seen
-        except TypeError:
-            key = repr(key)
-            duplicate = key in seen
-        if duplicate:
-            raise yaml.constructor.ConstructorError(
-                "while constructing a mapping",
-                node.start_mark,
-                f"found duplicate key {key!r}",
-                key_node.start_mark,
-            )
-        seen.add(key)
-    return loader.construct_mapping(node, deep=deep)
-
-
-_UniqueKeySafeLoader.add_constructor(
-    yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG,
-    _construct_mapping_without_duplicate_keys,
-)
-
-
-def _safe_load_unique_keys(content: str) -> Any:
-    """Load YAML with duplicate mapping keys treated as parse errors."""
-    return yaml.load(content, Loader=_UniqueKeySafeLoader)
 
 
 _YAML_PLAIN_FORMULA_LINE = re.compile(
@@ -40077,6 +40039,9 @@ class ValidatorPipeline:
                 corpus_citation_path, self.local_corpus_release
             ),
             unit_heading=self._complete_source_unit_heading(corpus_citation_path),
+            reviewed_duty_rows=self._complete_source_reviewed_duty_rows(
+                corpus_citation_path
+            ),
             publisher_spans=corpus_publisher_spans(
                 corpus_citation_path, self.local_corpus_release
             ),
@@ -40087,6 +40052,33 @@ class ValidatorPipeline:
             ),
         )
         return completeness
+
+    def _complete_source_reviewed_duty_rows(
+        self, corpus_citation_path: str
+    ) -> UnitDutyRows | None:
+        """The reviewed duty rows of the checkout that this run validates.
+
+        The rows bind the unit text and the row version of the bound corpus
+        release. A file that cannot be read proves nothing.
+        """
+
+        if not isinstance(self.local_corpus_release, LocalCorpusRelease):
+            return None
+        try:
+            source = resolve_local_corpus_source(
+                corpus_citation_path, self.local_corpus_release
+            )
+            return load_unit_duty_rows(
+                _rulespec_checkout_root_for_active_path(self.policy_repo_path),
+                corpus_citation_path,
+                source_sha256=source.resolved_text_sha256,
+                corpus_row_version=source.row.version,
+            )
+        except (CorpusResolutionError, OSError, TypeError, ValueError) as exc:
+            logger.warning(
+                "No reviewed duty rows for %s: %s", corpus_citation_path, exc
+            )
+            return None
 
     def _complete_source_unit_heading(self, corpus_citation_path: str) -> str | None:
         """The unit's heading in the bound corpus release, or ``None``.
