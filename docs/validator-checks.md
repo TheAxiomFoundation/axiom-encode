@@ -1824,20 +1824,26 @@ one yes or no for the import gives both asserted results. This covers formulas o
 `and`, `or` and `not` with a `Judgment` result. An import that may differ, or that
 either value would fit, stays refused.
 
-**A choice between two amounts.** "Adjusted gross income (or, if greater, earned income)"
-and "(or, if less, X)" pick one of two amounts. A pair counts for such a sentence
-(`harness/two_amount_choice.py`) when the rule that quotes it depends on the two amounts
-only through the greater (or lesser) one, and the second amount decides in one of the two
-cases and not in the other. The check calculates the rule at and beside its own numbers,
-table values included, so `max`, an `if`, two comparisons and a helper are the same to it.
-Both amounts need the law's own words as names. When the sentence defines an amount
-(`The "X" is the amount of ... above which`), the rule must read X, and the result must
-change just above it, or at it for "at or above which". An imported second amount needs
-no value: if the first one stays and the result changes, the second must have decided.
-Such a pair may leave open whether the second amount was already the greater one in the
-other case. An imported first amount, a rule with more than twelve different numbers,
-and a sentence with a second condition stay refused. The check doesn't compare the
-result's name with the law. Page 14 of Rev. Proc. 2025-32 keeps its older, stricter route.
+**The phaseout definitions of Rev. Proc. 2026-35, section 3.06.** The section says twice
+that an amount is met by "adjusted gross income (or, if greater, earned income)". For
+`complete-source-unit:tests/exception-pair-missing` such a definition counts as shown
+(`harness/printed_phaseout_definitions.py`) only in one form, for joint returns and for all
+other filing statuses:
+
+- `eitc_printed_phaseout_begun_joint` and `..._other`, `eitc_printed_phaseout_complete_joint`
+  and `..._other` are exactly `max(adjusted_gross_income, earned_income)` compared with
+  their own amount, `>` for "above" and `>=` for "at or above";
+- the amount is the table's cell for `min(qualifying_child_count, 3)`, and the table holds
+  the four amounts of its printed row;
+- no income and no number of children is a rule of the module, and only earned income may
+  be imported, from section 32(c)(2) of the Code;
+- two cases differ in one input. In one the earned income is the greater one and meets the
+  amount, in the other it is below the adjusted gross income, which never meets it.
+
+Any other form is refused, also a right one. An imported earned income has no value in this
+check. There the two results prove that it meets the amount in one case and not in the
+other, but the other case may be a tie. No other section can use this route: page 14 of
+Rev. Proc. 2025-32 keeps its own.
 
 **A derived relation that a rule counts.** No companion test can assert a
 `derived_relation`. It needs no assertion of its own when a case asserts a rule that

@@ -34508,6 +34508,16 @@ def _companion_test_issues(
             extract_numeric_occurrences=extract_numeric_occurrences,
             row_allocation=row_allocation,
         )
+        from .printed_phaseout_definitions import definitions_left
+
+        missing_exception_branches = definitions_left(
+            missing_exception_branches,
+            notes=list_feedback,
+            source_text=source_text,
+            corpus_citation_path=corpus_citation_path,
+            payload=module_payload or {},
+            cases=cases,
+        )
         if (
             missing_exception_branches
             and execution_evidence is not None
@@ -50604,12 +50614,6 @@ def _unwitnessed_exception_branches(
         )
         missing = tuple(branch for branch in missing if branch not in proven)
     from .exception_fact_orientation import reversed_exceptions
-    from .two_amount_choice import choice_note
-
-    if list_feedback is not None:
-        for branch in missing:
-            if note := choice_note(branch.text):
-                list_feedback.setdefault(branch, note)
 
     # Only added here, after every match and excuse above has been settled.
     reversed_branches = reversed_exceptions(
@@ -52068,33 +52072,6 @@ def _source_owned_greater_alternative_witness(
     ):
         return False
     cases = [indexed[identity] for identity in witness.case_pair_identity]
-    return _rule_cites_condition_clause(
-        branch,
-        rule=rule,
-        cases=cases,
-        source_text=source_text,
-        corpus_citation_path=corpus_citation_path,
-    ) and _greater_alternative_definition_comparison_is_executed(
-        branch,
-        corpus_citation_path=corpus_citation_path,
-        rule=rule,
-        witness=witness,
-        principal_rules=principal_rules,
-        cases=cases,
-        formula_environment=formula_environment,
-    )
-
-
-def _rule_cites_condition_clause(
-    branch: SourceStructureBranch,
-    *,
-    rule: dict[str, Any],
-    cases: Sequence[dict[str, Any]],
-    source_text: str,
-    corpus_citation_path: str,
-) -> bool:
-    """Whether the proof of the version that the cases run rests on the clause."""
-
     selected = _selected_rule_formula_version_index(rule, cases[0])
     if selected is None or any(
         _selected_rule_formula_version_index(rule, case) != selected for case in cases
@@ -52138,7 +52115,17 @@ def _rule_cites_condition_clause(
         and _normalized_formula_clause_text(owned.text)
         == _normalized_formula_clause_text(branch.text)
     ]
-    return len(matching) == 1
+    if len(matching) != 1:
+        return False
+    return _greater_alternative_definition_comparison_is_executed(
+        branch,
+        corpus_citation_path=corpus_citation_path,
+        rule=rule,
+        witness=witness,
+        principal_rules=principal_rules,
+        cases=cases,
+        formula_environment=formula_environment,
+    )
 
 
 def _greater_alternative_definition_comparison_is_executed(
@@ -52707,7 +52694,6 @@ def _exception_witnesses_for_branch(
     # Recognized but unresolved residence statements cannot escape through a
     # generic/composite semantic shortcut below.
     from .pair_input_names import named_witnesses
-    from .two_amount_choice import choice_witnesses
 
     return (
         equality_witnesses
@@ -52818,15 +52804,6 @@ def _exception_witnesses_for_branch(
             corpus_citation_path=corpus_citation_path,
             principal_rules=principal_rules,
             asserted_by_rule=asserted_by_rule,
-        )
-        | choice_witnesses(
-            branch,
-            source_text=source_text,
-            corpus_citation_path=corpus_citation_path,
-            principal_rules=principal_rules,
-            parameter_rules=parameter_rules or {},
-            asserted_by_rule=asserted_by_rule,
-            formula_environment=formula_environment or {},
         )
     )
 
