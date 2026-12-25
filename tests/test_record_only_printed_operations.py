@@ -21,6 +21,8 @@ CAD = {"name": "CAD", "kind": "currency", "minor_units": 2}
 AMOUNT = {"entity": "Person", "period": "Year", "dtype": "Money", "unit": "CAD"}
 LINE_2 = "Line 2: enter reported."
 SUM, OUT = "Line 2 plus local_amount.", "line_2 + local_amount"
+ONE_MORE = "Line 2: reported plus 1."
+TAKEN = "Line 2 minus local_amount."
 
 # The words of line 3, a formula, and its result for line 2 = 20 and local_amount = 7.
 # "no": the formula does something else, or the words can't be counted.
@@ -66,6 +68,38 @@ Reducing line 2 plus local_amount. | line_2 + local_amount | 27 | no
 Line 2 plus local_amount, but not more. | line_2 + local_amount | 27 | no
 If you ask, line 2 plus local_amount. | line_2 + local_amount | 27 | no
 Line 2. | line_2 | 20 | no
+Line 2 plus 40 percent of line 2. | line_2 + line_2 * 0.4 | 28 | yes
+Line 2 minus 40 percent of line 2. | line_2 - line_2 * 0.4 | 12 | yes
+Line 2 plus 40 percent of line 2. | line_2 + line_2 * 0.4 + line_2 | 48 | no
+Line 2 plus 40 percent of local_amount. | line_2 + line_2 * 0.4 | 28 | no
+Line 2 plus line 20. | line_2 + line_2 | 40 | no
+Line 2 plus reported. | line_2 + reported | 40 | yes
+Line 2 plus reported. | line_2 + line_2 | 40 | no
+Line 2 plus local_amount. Do not include a refund. | line_2 + local_amount | 27 | yes
+Do not include a refund. Line 2 plus local_amount. | line_2 + local_amount | 27 | yes
+Line 2 plus local_amount. Do not enter more than 1,000. | line_2 + local_amount | 27 | no
+Line 2 plus local_amount. Do not enter more than 1,000. | min(1000, line_2 + local_amount) | 27 | no
+Line 2 plus local_amount. Do not go above the maximum. | line_2 + local_amount | 27 | no
+Line 2 plus local_amount. The result is not over 1,000. | line_2 + local_amount | 27 | no
+Line 2 plus local_amount, not the levy. | line_2 + local_amount | 27 | no
+Line 2 minus local_amount (if negative, enter "0"). | max(line_2 - local_amount, 0) | 13 | yes
+Line 2 minus local_amount (if negative, enter "0"). | max(line_2 - local_amount, 1) | 13 | no
+Line 2 minus local_amount (if negative, enter "0"). | min(line_2 - local_amount, 0) | 0 | no
+One-half of line 2. | line_2 * 0.5 | 10 | yes
+One-half of line 2. | line_2 * 0.4 | 8 | no
+Line 2 times a half. | line_2 * 0.5 | 10 | no
+The product of line 2 and local_amount. | line_2 * local_amount | 140 | yes
+The product of line 2, a levy and local_amount. | line_2 * local_amount | 140 | no
+Line 2 minus local_amount, but not less than zero. | max(0, line_2 - local_amount) | 13 | yes
+Line 2 minus local_amount, but not less than zero. | line_2 - local_amount | 13 | no
+Line 2 minus local_amount. | local_amount - line_2 | -13 | no
+Line 2 – local_amount. | local_amount - line_2 | -13 | no
+Subtract local_amount from line 2. | local_amount - line_2 | -13 | no
+local_amount divided by line 2. | local_amount / line_2 | 0.35 | yes
+Line 2 divided by local_amount. | local_amount / line_2 | 0.35 | no
+The greater of line 2 minus local_amount and local_amount minus line 2. | max(line_2 - local_amount, local_amount - line_2) | 13 | yes
+Line 2 ÷ local_amount. | local_amount / line_2 | 0.35 | no
+Divide line 2 by local_amount. | local_amount / line_2 | 0.35 | no
 """
 
 
@@ -130,8 +164,12 @@ def test_a_record_shows_the_printed_operation_and_no_more(monkeypatch, row):
         (LINE_2, "max(0, reported)", 20, 0, None, False),
         (LINE_2, "reported", 20, 0, "half_up", False),
         ("Line 2: reported, rounded.", "reported", 20, 0, "half_up", True),
-        ("Line 2: reported plus 1.", "reported + 1", 21, 0, None, True),
-        ("Line 2: reported plus 1.", "reported + 1", 21, 1, None, False),
+        (ONE_MORE, "reported + 1", 21, 0, None, True),
+        (ONE_MORE, "reported + 1", 21, 1, None, False),
+        (f"{ONE_MORE} Do not include a levy.", "reported + 1", 21, 0, None, True),
+        (f"{ONE_MORE} Do not go past 1,000.", "reported + 1", 21, 0, None, False),
+        ("Line 2: reported plus reported.", "reported + reported", 40, 0, None, True),
+        ("Line 2: reported plus a levy.", "reported + reported", 40, 0, None, False),
     ],
 )
 def test_a_line_that_the_rule_reads_adds_nothing_either(
@@ -145,7 +183,7 @@ def test_a_line_that_the_rule_reads_adds_nothing_either(
 
 @pytest.mark.parametrize(
     ("words", "formula", "value"),
-    [("Line 2: reported plus 1.", "reported + 1", 21), ("Line 2: 20.", "20", 20)],
+    [(ONE_MORE, "reported + 1", 21), ("Line 2: 20.", "20", 20)],
 )
 def test_a_computed_line_and_its_amount_are_two_operands(
     monkeypatch, words, formula, value
@@ -262,6 +300,9 @@ def engine_findings(root, engine, body, rules, imported, *cases):
         (SUM, OUT, "reported - local_amount", "gross", (-2, 5), False),
         ("5 + local_amount.", OUT, "reported", "gross", (5, 12), False),
         ("5 + local_amount.", OUT, "reported", "5", (5, 12), True),
+        (f"{SUM} Do not include a refund.", OUT, "reported", "gross", (5, 12), True),
+        (TAKEN, "local_amount - line_2", "reported", "gross", (5, 2), False),
+        (TAKEN, "line_2 - local_amount", "reported", "gross", (5, -2), True),
     ],
 )
 def test_the_cases_of_the_issue_on_the_real_engine(
@@ -317,3 +358,41 @@ def test_an_imported_gate_about_a_tax_unit_has_its_value(
     found = [issue for issue in issues if "do not demonstrate formula branch" in issue]
     assert len(found) == (not right) and (found or not issues), issues
     assert right or "The engine's record of a case is not enough here." in found[0]
+
+
+def rate_findings(root, engine, words, out, result):
+    """The findings for a line 3 that uses a named rate. Line 2 is 50."""
+    line, other = f"Line 3: {words}", ("The gross amount.", f"{LAW[:15]}provider")
+    rate = _rule("rate", "0.4", line, dtype="Rate") | {"kind": "parameter"}
+    rate = {key: rate[key] for key in rate if key not in ("entity", "period", "unit")}
+    rules = [rate, _rule("line_2", "reported", LINE_2), _rule("out", out, line)]
+    case = {
+        "consumer": {"local_amount": 7} if "local_amount" in out else {},
+        "provider": {"gross": 50},
+        "output": {"line_2": 50, "out": result},
+    }
+    world = (f"{LINE_2} {line}", rules, _rule("reported", "gross", *other), case)
+    issues = engine_findings(root, engine, *world)
+    found = [issue for issue in issues if "do not demonstrate formula branch" in issue]
+    assert found or not issues, issues
+    return found
+
+
+@pytest.mark.parametrize(
+    ("words", "out", "result", "right"),
+    [
+        ("Line 2 plus 40 percent of line 2.", "line_2 + line_2 * rate", 70, True),
+        ("Line 2 minus 40 percent of line 2.", "line_2 - line_2 * rate", 30, True),
+        (
+            "Line 2 plus 40 percent of local_amount.",
+            "line_2 + line_2 * rate",
+            70,
+            False,
+        ),
+    ],
+)
+def test_a_line_that_prints_an_operand_twice_on_the_real_engine(
+    tmp_path, real_engine, words, out, result, right
+):
+    found = rate_findings(tmp_path, real_engine, words, out, result)
+    assert len(found) == (not right)
