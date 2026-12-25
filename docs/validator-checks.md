@@ -1501,11 +1501,11 @@ of any label in it:
 
 - It is i below g, without a dash above it or ii below it. It can be paragraph (i) with
   (h) repealed.
-- It starts a list of numerals or capitals, but not right below the first line of the part
-  above. Closing words such as "and is liable on conviction—" open no list of the last
-  item.
-- It stands right below a dash and isn't of the next level. Only the letters or numerals
-  of a list may go on below closing words that end with a dash.
+- It starts a list of numerals or capitals where the item above has ended ("; or"), or
+  below a second line of its words. So closing words such as "and is liable on
+  conviction—" open no list of the last item.
+- It stands right below a dash and isn't of the next level. Only a list of letters,
+  numerals or capitals may go on below closing words that end with a dash.
 - It stands below the heading of an example ("Example", "Example 1—Kites"), or below a
   line that quotes other law ("After section 8(2), insert:").
 - A line without a mark starts with an inserted label that comes after it ("3A This is

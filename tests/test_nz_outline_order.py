@@ -173,6 +173,8 @@ def test_i_after_h_needs_the_words_above_and_the_label_below(row, parts):
         ("3 4", "3", REPEATED),
         ("1 b c 2", "b", REPEATED),
         ("1 a- ii 2", "ii", REPEATED),
+        ("1 a- i iiii 2", "iiii", REPEATED),
+        ("1 a aa ab ac ad ae af ag ah ai c 2", "c", REPEATED),
         ("1 a- i- B 2", "B", REPEATED),
         ("1 a- i- A C 2", "C", REPEATED),
         ("aa a 1 2", "aa", REPEATED),
@@ -196,7 +198,7 @@ def test_a_doubtful_label_refuses_the_whole_row(row, label, why):
         f"1 {TO_G}: i 2",
         "1 a b c d e f: g: i ii 2",
         "1 a; i ii 2",
-        f"1 {TO_G}, ~h i ii 2",
+        f"1 {TO_G}- i ii 2 ~(h)_or_this",
         f"1 {TO_G}; ~and_is_liable— i; ii 2",
     ],
 )
@@ -223,7 +225,7 @@ def test_a_second_reading_counts_only_beside_a_habit(row):
             "b (b) b. b) (b)_now b_now b_$10 ba (ba)_now ba_now bd (bh)",
             "be bad (bad a d 2",
         ),
-        ("1 a-{} i{} iii 2 4", "ii (ii)_now ii_now iia iid", "is i iii iv v"),
+        ("1 a-{} i{} iv 2 4", "ii (ii)_now ii_now iia iid (iii)_now", "is i iv v"),
     ],
 )
 def test_an_unmarked_label_of_the_gap_refuses_the_row(gap, held, free):
@@ -375,9 +377,10 @@ def test_each_part_is_asked_for(body, cited, beside):
 def deferred(body, path, rules):
     """What is asked for if a reviewed row proves the deferral of a part of the text."""
 
+    labels = tuple(path.split("/"))
     parts = sc.recognize_source_structure(body.strip(), corpus_citation_path=NZ)
-    (text,) = [part.text for part in parts if part.path == (path,)]
-    rows = UnitDutyRows(NZ, {(path,): frozenset({text_sha256(text)})})
+    (text,) = [part.text for part in parts if part.path == labels]
+    rows = UnitDutyRows(NZ, {labels: frozenset({text_sha256(text)})})
     later = [deferral("The board keeps this list. It states no rule.", path)]
     return asked(analyze(body, rules, marks_of(body), later, reviewed_duty_rows=rows))
 
@@ -397,6 +400,10 @@ def test_a_deferral_that_the_text_alone_proves_counts_for_that_part():
     ):
         rules = [rule(*(quote for quote in quotes if quote != left_out))]
         assert deferred(body, "2", rules) == missing
+    # The deferral of (i) covers the capitals below it.
+    rest = [x for x in quotes if x not in capitals and x != "carry one of these:"]
+    rules = [rule(*rest, "The board must keep a list of kites.")]
+    assert deferred(body, "1/a/i", rules) == []
     # A row without a habit reads as before.
     plain = body.replace(capitals, "")
     rules = [rule(*(quote for quote in quotes if quote not in capitals))]
