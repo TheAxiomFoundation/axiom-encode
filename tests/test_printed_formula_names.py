@@ -661,6 +661,6 @@ def test_search_that_gets_too_large_does_what_it_did_before(monkeypatch):
 
 
 def test_piece_that_the_older_reader_takes_from_elsewhere_keeps_its_demand():
-    formula = "the levy is amount A × (B − C) ÷ 52."
+    formula = "the levy is amount A × weekly periods × tax rate ÷ 52."
     assert sc._whole_printed_formula(f"Under rule 9, {formula}") is not None
     assert sc._whole_printed_formula(f"Under rule 40-18-2, {formula}") is None
