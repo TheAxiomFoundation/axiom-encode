@@ -172,6 +172,51 @@ def test_a_helper_rule_carries_the_exception_of_its_input(fact, bar, right):
     assert (pair_finding(law, rules, cases) is None) is right
 
 
+@pytest.mark.parametrize(
+    ("formulas", "values"),
+    [
+        ((REFUSED,), (True,)),
+        ((REFUSED, "not first_helper"), (True, False)),
+        ((f"not {REFUSED}", "first_helper"), (False, False)),
+        ((REFUSED, "not first_helper", "not second_helper"), (True, False, True)),
+    ],
+)
+@pytest.mark.parametrize("right", [True, False])
+def test_bar_through_helpers(formulas, values, right):
+    law = f"{DISPUTE}the employer refused to conform to the agreement."
+    names = ("first_helper", "second_helper", "third_helper")[: len(formulas)]
+    rules = dict(zip(names, formulas, strict=True))
+    negate = right == values[-1]
+    rules["bar_applies"] = f"dispute and {'not ' if negate else ''}{names[-1]}"
+    cases = []
+    for refused in (False, True):
+        facts = {"dispute": True, REFUSED: refused}
+        outputs = {
+            name: refused == value for name, value in zip(names, values, strict=True)
+        }
+        outputs["bar_applies"] = refused != right
+        cases.append(("2021", facts, outputs))
+    assert (pair_finding(law, rules, cases) is None) is right
+
+
+def test_two_facts_in_a_helper():
+    law = f"{DISPUTE}the employer refused to conform to the agreement."
+    rules = {
+        "first_helper": f"{REFUSED} and insured",
+        "second_helper": "not first_helper",
+        "bar_applies": "dispute and not second_helper",
+    }
+    cases = [
+        (
+            "2021",
+            {"dispute": True, REFUSED: v, "insured": True},
+            {"first_helper": v, "second_helper": not v, "bar_applies": v},
+        )
+        for v in (False, True)
+    ]
+    assert pair_finding(law, rules, cases) is None
+
+
 def _behind(helper, held, facts=({REFUSED: False}, {REFUSED: True}), active=True):
     """The input behind a helper with the values ``held`` in two cases."""
 

@@ -1618,6 +1618,11 @@ also match a yes-or-no fact through a helper, drop a defining place such as
 of a cited sibling paragraph. These matches cannot take a table row pair or
 override a conflict between the main clause and the direction of an exception.
 
+For an exclusion such as "this section shall not apply if the employer refused",
+a helper that switches off cannot stand in for a bar that switches on. The check
+follows names and counts each `not` back from the conjunction to the input in
+the same pair. It stops if a helper combines facts or has differing formulas.
+
 For "to which paragraph (1) does not apply", a closing "if" or "when" must
 follow the only comma in the cited sentence. In "90, or 120 a week, if …",
 the condition may govern only the second rate. Nor may "or" or "and" stand before

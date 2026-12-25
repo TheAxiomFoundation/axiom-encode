@@ -52049,7 +52049,19 @@ def _exception_witnesses_for_branch(
     )
     # Recognized but unresolved residence statements cannot escape through a
     # generic/composite semantic shortcut below.
-    from .pair_input_names import named_witnesses
+    from .pair_input_names import named_witnesses, reversed_helper_pairs
+
+    if requirement == "exclude":
+        reversed_pairs = reversed_helper_pairs(
+            {w for w in toggled_exception_selectors if w.rule_name in affecting_rules},
+            condition_text,
+            principal_rules,
+        )
+        toggled_exception_selectors = {
+            w
+            for w in toggled_exception_selectors
+            if (w.rule_name, w.case_pair_identity) not in reversed_pairs
+        }
 
     return (
         equality_witnesses
