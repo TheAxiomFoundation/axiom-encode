@@ -57,17 +57,37 @@ def released(source, citation, pages):
         "Effective Date: March 13th, 2020 {n} Approval Date: June 21st, 2020",
         "Effective Date: March 22nd, 2020 {n} Approval Date: June 23rd, 2020",
         "Effective Date: February 29, 2020 {n} Approval Date:",
+        "Effective Date: March 31, 2020 {n} Approval Date: May 31, 2020",
+        "Effective Date: March 1, 2020 {n} Approval Date: __",
         "Effective Date: March 1, 2020 {n} Approval Date: Model Application "
         "Template for the State Children's Health Insurance Program",
         "Effective Date: March 1, 2020 {n} Approval Date: June 30, 2020 State Plan "
         "for the Idaho State Children\u2019s Health Insurance Program",
     ],
 )
-@pytest.mark.parametrize("offset", [0, -2, 40])
+@pytest.mark.parametrize("offset", [0, -2, 40, 140])
 def test_the_counter_is_released(line, offset):
     pages, source = siblings(line, offset=offset), page(line, 6 + offset)
     found = released(source, _page(DOC, 6), pages)
     assert found == [(RULE, str(6 + offset))]
+
+
+def test_a_zero_padded_counter_is_released():
+    line = LINE.replace("{n}", "{n:03d}")
+    found = released(page(line, 6), _page(DOC, 6), siblings(line))
+    assert found == [(RULE, "006")]
+
+
+def test_a_number_that_means_something_and_counts_with_the_pages_is_released():
+    """The accepted limit (`docs/validator-checks.md`): the proof reads no meaning."""
+
+    below = (
+        "The number immediately before Approval Date is the maximum household "
+        "size eligible for benefits."
+    )
+    pages = {m: f"{LINE.format(n=m)}\n{below}\n{BODY}" for m in range(1, 10)}
+    for source in (pages[6], f"{LINE.format(n=6)}\n{BODY}"):
+        assert released(source, _page(DOC, 6), pages) == [(RULE, "6")]
 
 
 def test_only_the_counter_loses_its_demand():
@@ -144,6 +164,10 @@ KEPT = {
     ),
     "unknown-title": (
         "Effective Date: March 1, 2020 {n} Approval Date: Oklahoma Title XXI Revised"
+    ),
+    "title-without-its-apostrophe": (
+        "Effective Date: March 1, 2020 {n} Approval Date: State Plan for the Idaho "
+        "State Childrens Health Insurance Program"
     ),
     "impossible-approval-date": "Effective Date: March 1, 2020 {n} Approval Date: June 31, 2020",
     "advancing-approval-day": (

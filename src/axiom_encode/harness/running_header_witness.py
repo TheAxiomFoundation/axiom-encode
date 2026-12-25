@@ -57,10 +57,11 @@ the bare page counter of a CMS state plan footer, ``Effective Date: March 1,
 plan pages print it (`_PLAN_FOOTER`): nothing before the first label, a whole
 effective date, each label once, and every date a day that exists. A number
 where the effective date is missing keeps its demand: it can be a part of the
-date. For this form, 1 holds except that the item has a month name and the word
-"effective"; the two labels take the place of the page word of 2; 3 and 4 hold
-as they are; and 5 holds except that the item yields to an ordinary proven item
-at its edge, which keeps its proof. Only the counter is released, never a year.
+date. For this form, 1 holds except that the item contains the word "effective"
+and may contain a month name; the two labels take the place of the page word of
+2; 3 and 4 hold as they are; and 5 holds except that the item yields to an
+ordinary proven item at its edge, which keeps its proof. Only the counter is
+released, never a year.
 The dates and every other number keep their demand, and the arithmetic reading
 of the line does not change. A head token on such a line is judged alone, and
 the rest of the line keeps its reading. A numeric date (``5-1-2026``) does not
