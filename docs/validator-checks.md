@@ -415,6 +415,28 @@ later version, a `match` arm or an `else` that skips the deductions. It doesn't
 ask whether another rule reads the net amount. A clause with any other wording
 keeps the usual formula checks.
 
+## A share in words
+
+`complete-source-unit:tests/formula-branch-unwitnessed` asks a formula for the operations
+that a clause names. It reads "5% of", but no operation in "5 percent of", "five per cent
+of", "the same proportion" or "the ratio that A bears to B", and a clause without one
+accepted every formula: the whole amount, the income plus 0.05, or a rule that only says
+yes or no. A clause that plainly states such a share now also needs a rule that can work
+it out ([`harness/worded_shares.py`](../src/axiom_encode/harness/worded_shares.py)).
+
+The check refuses only where no rule can: the rules that quote the sentence, those that
+they read and, for a rule that gives no money, those that read it consist of names,
+numbers, sums, differences, `min`, `max`, roundings and yes-or-no operators. A product, a
+quotient, a comparison, a table or another function counts as one that may. So does an
+import, except beside a printed percentage: a rule that uses the rate itself has to
+multiply by it. The check runs no formula, so a rule that waits for an imported value
+keeps its credit, and so does a right rule that no case reaches.
+
+It leaves the clause to the usual check when the share is a condition or a limit ("if 5
+percent of", "not more than 5 percent of"), 0 or 100 percent, or beside an operation that
+is read. Sums and differences in words, such as "reduced by" and "the excess of", still
+accept every formula, and so do "in proportion to" and "the ratio of A to B".
+
 ## Bounded physical allowance alternatives
 
 The source-explicit-condition factual-gate check has a closed reader for a

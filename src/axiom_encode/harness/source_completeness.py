@@ -189,6 +189,7 @@ from .printed_product import row_count_advice
 from .same_case_execution import SameCaseEvidence, formula_witnesses
 from .signed_condition_paths import signed_granting_paths
 from .week_counts import missing_week_count_note, read_week_counts_as_printed
+from .worded_shares import lacks_the_share
 
 if TYPE_CHECKING:
     from axiom_encode.harness.worksheet_composition_evidence import (
@@ -33648,7 +33649,7 @@ def _companion_test_issues(
 
     allocation_gaps = {}
     missing_formula_branches = _unwitnessed_formula_branches(
-        tuple(
+        generic_formula_branches := tuple(
             branch
             for branch in formula_branches
             if not branch.schedule
@@ -33693,6 +33694,23 @@ def _companion_test_issues(
         dependency_cache=formula_dependency_cache,
         execution_cache=formula_execution_cache,
         local_module=local_module,
+    )
+    # A share in words names no operation above, so every formula would do.
+    shares_without_a_rule = {
+        branch
+        for branch in generic_formula_branches
+        if branch not in missing_formula_branches
+        and lacks_the_share(
+            branch.computation_text,
+            principal_formula_clause_rules[branch],
+            rules=principal_rules,
+            imported=set().union(
+                *map(_rule_external_import_output_names, principal_rules.values())
+            ),
+        )
+    }
+    missing_formula_branches += tuple(
+        branch for branch in generic_formula_branches if branch in shares_without_a_rule
     )
     if student_loan is not None:
         missing_formula_branches = (
@@ -33810,6 +33828,12 @@ def _companion_test_issues(
                 "the quote off every other numeric rule, such as one that computes "
                 "the allocated amount, or a share that reads an import and another "
                 "rule's net amount."
+            )
+        if branch in shares_without_a_rule:
+            source_binding_detail += (
+                " The sentence states a share in words, such as the same proportion or "
+                "a percentage of an amount, but no rule that quotes it multiplies, "
+                "divides or compares. Let the rule that works the share out quote it."
             )
         if (
             branch in formula_output_reported_branches
