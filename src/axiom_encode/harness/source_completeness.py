@@ -1953,43 +1953,41 @@ _CFR_SECTION_SIGN_CITATION = re.compile(
     + _CFR_CITATION_END
     + _CFR_NO_OTHER_INSTRUMENT
 )
-# An IRS guidance unit cites the Internal Revenue Code, title 26, as a bare
-# `§ 63(f)`. The publisher in the citation path is the proof of the title; the
-# guidance of no other agency has one. The word before the sign is lower case
-# (`under § 63(f)`, not `ERISA § 3` or `C.F.R. § 825`), and the citation ends as
-# a CFR citation does, so `§ 1.63-1`, a `§§` list and a range are not read. Nor is
-# one that another instrument or the document itself follows (`§ 3 of the Act`,
-# `§ 5 of this revenue procedure`, `§ 5 above`).
+# The one deferral of an IRS guidance paragraph that a bare Code section can
+# carry. IRS guidance cites title 26 as a bare `§ 63(f)`; the publisher in the
+# citation path is the proof of the title. Reason and paragraph are each read
+# whole, so another word in either keeps the deferral refused. The paragraph
+# states one amount under the cited section and a second one for a filing status:
+# `the additional standard deduction amount under § 63(f) for the aged or the blind
+# is $1,700. The additional standard deduction amount is increased to $2,100 if the
+# individual is also unmarried and not a surviving spouse.`
 _IRS_GUIDANCE_PATH_PREFIX = "us/guidance/irs/"
-_IRS_BARE_CODE_SECTION = re.compile(
-    r"(?P<before>(?:\A|\(|(?<!\S)[a-z]+(?=\s))\s*)"
-    r"(?P<sign>§|[Ss]ection\s)\s*"
-    r"(?P<citation>\d++[A-Za-z]*+(?:[-\u2010-\u2015]\d++)?+"
-    r"(?:\s*\(\s*[A-Za-z0-9]+\s*\))*+)" + _CFR_CITATION_END + r"(?!\s*,?\s*"
-    r"(?:(?:above|below)\b|(?:of|in|under)\s+(?:th(?:e|is|at|ese|ose)\b|title\b|[A-Z])))"
+_CODE_SECTION = (
+    r"(?P<section>\d+[A-Za-z]*(?:-\d+)?)(?P<tail>(?:\s*\(\s*[A-Za-z0-9]+\s*\))*)"
 )
-# Words that compare or combine amounts (`the greater of`, `exceeds $12,200`).
-_OWN_AMOUNT_OPERATION = re.compile(
-    r"\b(?:exceed(?:s|ed|ing)?|excess|sum|product|difference|total|average|"
-    r"percent(?:age)?|plus|minus|times|multiplied|divided|reduced|"
-    r"(?:increased|decreased)\s+by|(?<!other\s)than|at\s+(?:least|most)|up\s+to|whichever|"
-    r"or\s+(?:more|less|fewer|above|below|over|under)|"
-    r"(?:(?:great|larg|small|high|low)e(?:r|st)|lesser|least)\s+of)\b|%",
+_IRS_CODE_SECTION_REASON = re.compile(
+    r"\s*(?:paragraph\s+\((?P<label>[A-Za-z0-9]+)\)\s+)?cannot\s+be\s+computed\s+until\s+"
+    r"(?:26\s+U\.?\s?S\.?\s?C\.?\s*(?:§\s*)?|§\s*|section\s+)"
+    + _CODE_SECTION
+    + r"\s+is\s+encoded\s*\.?\s*",
     flags=re.IGNORECASE,
 )
-# Words that open a condition in a paragraph, with every English cue for which
-# this analysis demands a conditional output.
-_PARAGRAPH_CONDITION_CUE = re.compile(
-    r"\b(?:if|when|where|unless|except(?:ion)?|in\s+the\s+case\s+of|subject\s+to|"
-    r"not\s+apply|notwithstanding|provided\s+that|as\s+long\s+as|only|who(?:se)?)\b",
-    flags=re.IGNORECASE,
+# A module may not declare a filing status as an input
+# (`find_tax_status_component_local_input_issues` in `validator_pipeline`).
+_FILING_STATUS = (
+    r"(?:not\s+)?(?:(?:un)?married|"
+    r"(?:an?\s+)?(?:surviving\s+spouse|head\s+of\s+(?:a\s+)?household))"
 )
-# The filing statuses that `_US_TAX_STATUS_COMPONENT_FRAGMENT_PATTERN`
-# (`validator_pipeline`) refuses as local inputs, as prose writes them.
-_FILING_STATUS_TERM = re.compile(
-    r"\b(?:surviving\s+spouses?|heads?\s+of\s+(?:a\s+)?households?|"
-    r"qualifying\s+widow(?:er)?s?|filing\s+(?:jointly|separately)|joint\s+returns?|"
-    r"unmarried|(?:not|is|are)\s+married)\b",
+_PRINTED_DOLLARS = r"\$\d[\d,]*(?:\.\d+)?"
+_IRS_FILING_STATUS_AMOUNT_PARAGRAPH = re.compile(
+    r"\s*\([A-Za-z0-9]+\)\s+(?:[A-Z][A-Za-z ]*\.\s+)?"
+    r"(?:For\s+taxable\s+years\s+beginning\s+in\s+\d{4},\s+)?"
+    r"the\s+(?P<term>[a-z]+(?:\s+[a-z]+)*?)\s+under\s+§\s*"
+    + _CODE_SECTION
+    + rf"(?:\s+for\s+the\s+[a-z]+(?:\s+or\s+the\s+[a-z]+)?)?\s+is\s+{_PRINTED_DOLLARS}\."
+    rf"\s+The\s+(?P=term)\s+is\s+increased\s+to\s+{_PRINTED_DOLLARS}\s+if\s+the\s+"
+    rf"(?:individual|taxpayer)\s+is\s+(?:also\s+)?{_FILING_STATUS}"
+    rf"(?:\s+(?:and|or)\s+{_FILING_STATUS})*\.\s*",
     flags=re.IGNORECASE,
 )
 # Any title reads the section-sign form where only a citation's span is used.
@@ -17213,43 +17211,32 @@ def _qualified_usc_dependencies(text: str) -> tuple[re.Match[str], ...]:
     )
 
 
-def _states_rule_on_own_facts(text: str) -> bool:
-    """Whether a paragraph states a rule that its own facts can compute.
+def _irs_paragraph_waits_on_code_section(
+    reason: str,
+    paragraph: str,
+    *,
+    corpus_citation_path: str,
+    path: tuple[str, ...] | None,
+) -> bool:
+    """Whether the reason names the Code section of a filing-status paragraph.
 
-    It does when it compares or combines amounts, or when a condition turns on
-    anything but a filing status, which a module may not declare as an input. The
-    section such a rule applies is no missing dependency, though it is cited.
+    Read only for a paragraph of its own (``path``) of an IRS guidance unit, never
+    for the unit as a whole. The reason names one Code section as the thing that
+    is missing, and the paragraph states its amounts under the same section, with
+    the same subsections. The amounts themselves stay due in the file.
     """
 
+    if not path or not corpus_citation_path.startswith(_IRS_GUIDANCE_PATH_PREFIX):
+        return False
+    named = _IRS_CODE_SECTION_REASON.fullmatch(reason)
+    cited = _IRS_FILING_STATUS_AMOUNT_PARAGRAPH.fullmatch(paragraph)
     return bool(
-        _OWN_AMOUNT_OPERATION.search(text)
-        or source_states_explicit_computation(text)
-        or any(
-            not _FILING_STATUS_TERM.search(re.split(r"[,.;\n]", text[cue.end() :])[0])
-            for cue in _PARAGRAPH_CONDITION_CUE.finditer(text)
-        )
+        named
+        and cited
+        and (named.group("label") or path[-1]).lower() == path[-1].lower()
+        and named.group("section").lower() == cited.group("section").lower()
+        and _usc_dependency_fragments(named) == _usc_dependency_fragments(cited)
     )
-
-
-def _with_irs_code_title(text: str, *, read_section_word: bool = False) -> str:
-    """Write title 26 into each bare Code citation of an IRS guidance unit.
-
-    `under § 63(f)` becomes `under 26 USC 63(f)`, so the U.S.C. rules decide
-    about it. The word `section` can also name a section of the document itself:
-    only a deferral reason may use it (``read_section_word``).
-    """
-
-    qualified = [match.span() for match in _qualified_usc_dependencies(text)]
-
-    def titled(match: re.Match[str]) -> str:
-        sign = match.start("sign")
-        if (match.group("sign") != "§" and not read_section_word) or any(
-            start <= sign < end for start, end in qualified
-        ):
-            return match.group(0)
-        return f"{match.group('before')}26 USC {match.group('citation')}"
-
-    return _IRS_BARE_CODE_SECTION.sub(titled, text)
 
 
 def _qualified_louisiana_rs_dependencies(text: str) -> tuple[re.Match[str], ...]:
@@ -17392,11 +17379,13 @@ def _reason_dependency_is_source_bound(
     ):
         return True
 
-    if corpus_citation_path.startswith(
-        _IRS_GUIDANCE_PATH_PREFIX
-    ) and not _states_rule_on_own_facts(source_scope_text):
-        reason = _with_irs_code_title(reason, read_section_word=True)
-        source_scope_text = _with_irs_code_title(source_scope_text)
+    if _irs_paragraph_waits_on_code_section(
+        reason,
+        source_scope_text,
+        corpus_citation_path=corpus_citation_path,
+        path=path,
+    ):
+        return True
 
     louisiana_dependencies = _qualified_louisiana_rs_dependencies(reason)
     if not _MISSING_DEPENDENCY_LANGUAGE.search(reason) and not any(
