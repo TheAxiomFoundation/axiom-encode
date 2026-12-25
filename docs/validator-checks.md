@@ -1373,10 +1373,18 @@ What still passes:
   subsection (2), `ceil(x * 2)` passes for "rounded up", as it did before.
 
 **Which names state a condition.** The pair check compares the switched fact's name
-with the condition's words. A yes-or-no name may also (`harness/pair_input_names.py`)
-end in the place that defines its term, where the condition names no place; say the one
-"if" of paragraph (1), for "to which paragraph (1) does not apply"; or be the input of a
-helper rule. An amount given in place of another has no direction.
+with the condition's words. For ordinary cases, `harness/pair_input_names.py` can
+also match a yes-or-no fact through a helper, drop a defining place such as
+"under regulation 57" when the condition names no place, or read the condition
+of a cited sibling paragraph. These matches cannot take a table row pair or
+override a conflict between the main clause and the direction of an exception.
+
+For "to which paragraph (1) does not apply", a closing "if" or "when" must
+follow the only comma in the cited sentence. In "90, or 120 a week, if …",
+the condition may govern only the second rate. A single "not" can cover a list
+in a "neither … nor" name. An alternative with its own verb, such as "can work"
+or "lived abroad", breaks that reading. An amount given in place of another
+has no direction.
 
 **A heading that only says when the provision applies.** In a heading such as
 "When this section applies" directly above the first numbered label, "when" is
