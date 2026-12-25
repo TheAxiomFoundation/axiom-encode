@@ -57,6 +57,7 @@ def _terms(formula: str) -> tuple[_Names, tuple[_Names, ...]]:
     from . import source_completeness as s
 
     together: list[_Names] = []
+    compared: list[_Names] = []
     branches: dict[str, tuple[_Names, list[_Names]]] = {}
 
     def terms(node: ast.AST) -> _Names:
@@ -74,7 +75,7 @@ def _terms(formula: str) -> tuple[_Names, tuple[_Names, ...]]:
             case ast.Subscript():
                 return parts[0]
             case ast.Compare():
-                together.append(names)
+                compared.append(names)
             case (
                 ast.BinOp(op=ast.Add() | ast.Sub())
                 | ast.UnaryOp()
@@ -98,7 +99,7 @@ def _terms(formula: str) -> tuple[_Names, tuple[_Names, ...]]:
         return terms(expression) if expression else frozenset()
 
     try:
-        return result(formula), tuple(together)
+        return result(formula), (*together, *compared)
     except RecursionError:
         return frozenset(), ()
 

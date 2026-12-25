@@ -113,6 +113,7 @@ def test_the_whole_check_refuses_a_percentage_as_an_amount(formula, result, refu
         refused  paid: -credit_rate
         refused  paid: undeclared + credit_rate
         refused  paid: min(wages, income + credit_rate)
+        refused  paid: abs(income + credit_rate) + wages * other_rate
         refused  paid: if is_member: credit_rate else: 0
         refused  paid: wages + (if is_member: credit_rate else: 0)
         refused  paid: (if is_member: credit_rate else: 0) + (if is_member: income else: 0)
@@ -136,6 +137,7 @@ def test_the_whole_check_refuses_a_percentage_as_an_amount(formula, result, refu
         passes   paid: income / (1 + wages + credit_rate)
         passes   paid: income * (if is_member: wages + credit_rate else: 1)
         refused  paid: income * (if wages > credit_rate: 1 else: 2)
+        refused  paid: income * (if is_member: (if wages > credit_rate: 1 else: 2) else: 3)
         # A wrong quotient, a percentage that isn't printed, and a name without a type.
         passes   paid: income / credit_rate
         passes   paid: income + other_rate

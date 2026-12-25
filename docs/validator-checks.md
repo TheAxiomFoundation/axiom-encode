@@ -433,9 +433,12 @@ that passes one on, such as the rate that applies. It refuses:
 
 It says nothing when it can't be sure:
 
-- The sum is multiplied or divided. A factor can change the unit, as in
+- The sum or the limit is multiplied or divided. A factor can change the unit, as in
   `price * (tax_per_dollar + city_rate)`.
-- The source also prints the value as an amount, such as $0.05.
+- Another rule multiplies or divides the rate first. Its result can be money, such as 75
+  percent of an hourly wage.
+- The source also prints the value as a plain number, such as $0.05, or 2 beside 200
+  percent.
 - The rate is a `Decimal`. 0.5 is 50 percent, but also what `floor(amount + 0.5)` adds.
 - The rate is written as `1 / 3` or comes from an import, or the module doesn't say that
   the other value is `Money`.
