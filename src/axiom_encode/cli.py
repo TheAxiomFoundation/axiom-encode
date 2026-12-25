@@ -200,6 +200,11 @@ from .encode_apply_checks import (
     unread_input_issue,
     with_proof_requirement,
 )
+from .encode_review_record import (
+    check_encode_review_record_request,
+    requested_record_file,
+    write_encode_review_record,
+)
 from .encode_timing import (
     PHASE_APPLY_REPAIR,
     PHASE_APPLY_WRITE,
@@ -225,6 +230,8 @@ from .encoder_cli import (
 from .engine_binding import (
     EngineBindingError,
     EnginePin,
+    NamedEngineRefAction,
+    engine_builds_refused,
     require_engine_ref_sha,
     resolve_pinned_engine_binary,
 )
@@ -365,8 +372,10 @@ from .harness.proof_validator import (
     validate_rulespec_proofs,
 )
 from .harness.same_case_execution import (
+    UNUSED_RECORD_ATTR,
     bind_execution_overlay_origin,
     capture_execution_git_origin,
+    unused_record_reason,
 )
 from .harness.source_completeness import (
     MISSING_BOUNDARY_DETAIL_MARKER,
@@ -3475,6 +3484,10 @@ def main():
         help="Exact axiom-rules-engine checkout (no sibling discovery)",
     )
     promote_reviewed_candidate_parser.add_argument(
+        "--axiom-rules-engine-ref",
+        action=NamedEngineRefAction,
+    )
+    promote_reviewed_candidate_parser.add_argument(
         "--axiom-compose-path",
         type=Path,
         help="Explicit axiom-compose executable for composition modules",
@@ -4383,6 +4396,21 @@ def main():
         help=(
             "Write the final validator-rejected RuleSpec, companion tests, and "
             "issue metadata to one fresh absolute directory"
+        ),
+    )
+    encode_parser.add_argument(
+        "--write-candidate-review-record",
+        type=Path,
+        default=None,
+        metavar="FILE",
+        help=(
+            "Without --apply: write the generalist review that this run made "
+            "of its final candidate as an "
+            "axiom-encode/candidate-review-record/v1 file, as review-record "
+            "create does, and the raw reviewer output to FILE.raw.txt. No "
+            "reviewer call is added. The output line gives the status: only a "
+            "passed record admits a candidate; a failed review is recorded too. "
+            "FILE must not exist"
         ),
     )
     encode_parser.add_argument(
@@ -11877,7 +11905,6 @@ def _write_promotion_review_record(
     args,
     reviewed_ref: str,
     review_record: Mapping[str, object],
-    replacement_review: Mapping[str, object] | None = None,
 ) -> None:
     """Write the review record of one promotion attempt to its new file.
 
@@ -11899,11 +11926,6 @@ def _write_promotion_review_record(
         "review_passed": review_requirement_refusal(review_record) is None,
         GENERALIST_REVIEW_FIELD: review_record,
     }
-    if getattr(args, "replace", False) is True:
-        # A replacement attempt: the binding of a passed review, or None.
-        payload[REPLACEMENT_REVIEW_FIELD] = (
-            None if replacement_review is None else dict(replacement_review)
-        )
     with open(record_file, "x", encoding="utf-8") as handle:
         handle.write(json.dumps(payload, indent=2, sort_keys=True) + "\n")
 
@@ -12006,7 +12028,18 @@ def _promotion_generalist_review(
         advisory_context=advisory_context,
         surrounding_context=surrounding_context,
     )
-    record = build_generalist_review_record(
+    return _reviewed_unit_record(review, applied, rulespec_relative), review
+
+
+def _reviewed_unit_record(
+    review: ValidationResult,
+    applied: Mapping[Path, bytes],
+    rulespec_relative: Path,
+) -> dict[str, object]:
+    """The v2 record of one reviewer result for the exact bytes ``applied``."""
+
+    companion_relative = _rulespec_test_path(rulespec_relative)
+    return build_generalist_review_record(
         _required_generalist_review_state(review),
         [
             applied_pair(
@@ -12021,7 +12054,6 @@ def _promotion_generalist_review(
         ],
         reviewed_rulespec_path=rulespec_relative.as_posix(),
     )
-    return record, review
 
 
 def _review_staged_rulespec_pair(
@@ -12264,7 +12296,9 @@ def cmd_promote_reviewed_candidate(args):
     if getattr(args, "replace", False) is True:
         # The reviewed replacement mode (switched off); the branch below is
         # the new-module promotion, unchanged.
-        return _cmd_promote_reviewed_replacement(args)
+        engine_ref = getattr(args, "axiom_rules_engine_ref", None)
+        with engine_builds_refused(engine_ref is not None):
+            return _cmd_promote_reviewed_replacement(args)
 
     from .prepare_signed_backfill import (
         UNBOUND_PROMOTION_REVIEWED_RULESPEC_REFS,
@@ -12556,6 +12590,9 @@ def cmd_promote_reviewed_candidate(args):
                         before=unit["before"],
                         local_corpus_release=local_corpus_release,
                         axiom_rules_path=axiom_rules_path,
+                        axiom_rules_engine_ref=getattr(
+                            args, "axiom_rules_engine_ref", None
+                        ),
                         axiom_compose_path=axiom_compose_path,
                         dependency_roots=dependency_roots,
                         # A unit of a batch is validated without the files
@@ -12947,8 +12984,9 @@ def _trusted_reviewed_replacement_admission(
     Only the trusted runtime attestation carries it (key
     ``reviewed_replacement_admission``): the selector with the run id, the
     admission record of ``reviewed_replacement_admission``, the generator
-    evidence, and the behaviour-change record (or ``None``). No argument,
-    file or environment variable of the caller can supply it.
+    evidence, the behaviour-change record (or ``None``) and the
+    replacement-review binding of the locally made review. No argument, file
+    or environment variable of the caller can supply it.
     """
 
     if os.environ.get(_TRUSTED_RUNTIME_ENV) != "1":
@@ -12962,13 +13000,16 @@ def _trusted_reviewed_replacement_admission(
         "record",
         "generator",
         "behavior_change_record",
+        REPLACEMENT_REVIEW_BINDING_MEMBER,
     }
-    # The replacement-review binding of a locally made review is the one
-    # optional member: --require-review-record refuses without it.
-    if not isinstance(live, dict) or set(live) not in (
-        members,
-        members | {REPLACEMENT_REVIEW_BINDING_MEMBER},
-    ):
+    if isinstance(live, dict) and set(live) == members - {
+        REPLACEMENT_REVIEW_BINDING_MEMBER
+    }:
+        raise ValueError(
+            "the trusted reviewed replacement admission carries no "
+            "replacement-review binding"
+        )
+    if not isinstance(live, dict) or set(live) != members:
         raise ValueError("trusted runtime holds no reviewed replacement admission")
     if live["workflow_commit"] != attestation.get("workflow_commit", runtime["commit"]):
         raise ValueError(
@@ -13047,101 +13088,6 @@ def _reviewed_replacement_full_cascade(
 
 
 REPLACEMENT_REVIEW_FIELD = "replacement_review"
-
-
-def _reviewed_replacement_generalist_review(
-    *,
-    args,
-    repo_path: Path,
-    primary: Path,
-    companion: Path,
-    base: str,
-    reviewed_ref: str,
-    old: Mapping[Path, bytes | None],
-    new: Mapping[Path, bytes],
-    report: Mapping[str, object],
-    behavior_record: Mapping[str, object] | None,
-    generator: Mapping[str, object],
-    source_text: str,
-    review_record_target: tuple[Path, int | None] | None,
-    surrounding_context: _surrounding_context.SurroundingContext | None = None,
-) -> dict[str, object]:
-    """Run the replacement-mode review of one unit; return its binding.
-
-    The reviewer reads a staged copy of the candidate pair (the bytes the
-    manifest signs) and, as advisory context, the predecessor pair from the
-    protected base and the ``replacement_check`` report. The v2 record binds
-    the verdict to the candidate bytes; the binding
-    (``axiom-encode/replacement-review-binding/v1``) binds the record to the
-    predecessor, the report, the behaviour-change record, the generator and
-    the exact context. The record file, when asked for, holds both.
-    """
-
-    from . import reviewed_replacement_review as _replacement_review
-
-    old_primary = old.get(primary)
-    if old_primary is None:
-        raise ValueError("reviewed replacement review has no predecessor bytes")
-    try:
-        context = _replacement_review.replacement_review_context(
-            rulespec_path=primary.as_posix(),
-            old_rulespec=old_primary,
-            old_companion=old.get(companion),
-            check_report=report,
-        )
-    except _replacement_review.ReplacementReviewError as exc:
-        raise ValueError(f"reviewed replacement review refused: {exc}") from exc
-    review_record, _review = _promotion_generalist_review(
-        source_text=source_text,
-        cwd=repo_path / primary.parts[0],
-        applied={primary: new[primary], companion: new[companion]},
-        rulespec_relative=primary,
-        advisory_context=context,
-        surrounding_context=surrounding_context,
-    )
-    print(
-        "reviewed replacement generalist review: "
-        + json.dumps(review_record, sort_keys=True)
-    )
-    binding: dict[str, object] | None = None
-    if review_requirement_refusal(review_record) is None:
-        try:
-            binding = _replacement_review.build_binding(
-                rulespec_path=primary.as_posix(),
-                base_commit=base,
-                old_rulespec=old_primary,
-                old_companion=old.get(companion),
-                new_rulespec=new[primary],
-                new_companion=new[companion],
-                check_report=report,
-                behavior_change_record=behavior_record,
-                generator=generator,
-                review_record=review_record,
-            )
-        except _replacement_review.ReplacementReviewError as exc:
-            raise RuntimeError(
-                f"reviewed replacement review does not bind: {exc}. Nothing was signed."
-            ) from exc
-    if review_record_target is not None:
-        _write_promotion_review_record(
-            review_record_target,
-            args=args,
-            reviewed_ref=reviewed_ref,
-            review_record=review_record,
-            replacement_review=binding,
-        )
-    if binding is None:
-        reason = review_record.get("reason")
-        raise RuntimeError(
-            "reviewed replacement promotion requires a passed generalist review "
-            "in replacement mode (--require-review) and has none: status "
-            f"{review_record.get('status')}"
-            + (f" ({reason})" if reason else "")
-            + ". Nothing was signed."
-        )
-    return binding
-
-
 REPLACEMENT_REVIEW_BINDING_MEMBER = "replacement_review_binding"
 
 
@@ -13287,30 +13233,42 @@ def _cmd_promote_reviewed_replacement(args) -> None:
         or replacement_admission.REVIEWED_REPLACEMENT_ENABLED is not True
     ):
         raise ValueError(REVIEWED_REPLACEMENT_SWITCHED_OFF)
-    # Slice 4: a passed generalist review in replacement mode is required,
-    # in exactly one of two forms. With --require-review the writer runs it
-    # (a local run on the subscription). With --require-review-record the
-    # review was made locally before dispatch: the candidate pull request
-    # body holds its record, and the trusted admission carries its
-    # replacement-review binding, which the writer verifies against its own
-    # predecessor bytes, check report, generator and behaviour-change record.
-    # The hosted runner never calls a model.
-    runs_review = _promotion_requires_review(args)
-    reads_record = getattr(args, "require_review_record", None) is not None
-    if runs_review == reads_record:
+    # Slice 4: a passed generalist review in replacement mode is required, in
+    # one form. It was made locally before the dispatch (``review-record
+    # create --replacement-base``): the candidate pull request body holds its
+    # record, and the trusted admission carries its replacement-review
+    # binding, which the writer verifies against its own predecessor bytes,
+    # check report, generator and behaviour-change record. The writer never
+    # makes a review: no trusted review status could name its digest.
+    if (
+        getattr(args, "require_review_record", None) is None
+        or getattr(args, "require_review", False) is not False
+    ):
         raise ValueError(
-            "reviewed replacement promotion requires exactly one of "
-            "--require-review (the writer runs the review in replacement mode) "
-            "and --require-review-record (a locally made review, bound by the "
-            "replacement-review binding of the trusted admission)"
+            "reviewed replacement promotion requires --require-review-record (a "
+            "locally made review, bound by the replacement-review binding of the "
+            "trusted admission) and refuses --require-review: the writer makes "
+            "no review of its own"
+        )
+    if (
+        getattr(args, "review_record_file", None) is not None
+        or getattr(args, "run_attempt", None) is not None
+    ):
+        raise ValueError(
+            "reviewed replacement promotion refuses --review-record-file and "
+            "--run-attempt: the writer makes no review to record"
         )
     repo_path = _resolve_canonical_rulespec_checkout(
         args.repo, label="RuleSpec checkout"
     )
-    review_record_target = _promotion_review_record_target(args, repo_path)
     required_review_records = _promotion_required_review_records(args)
     axiom_rules_path = _resolve_explicit_existing_directory(
         args.axiom_rules_path, label="Axiom rules engine"
+    )
+    engine_binding = _pinned_apply_engine_binding(
+        axiom_rules_path,
+        getattr(args, "axiom_rules_engine_ref", None),
+        allow_build=False,
     )
     axiom_compose_path = _resolve_optional_axiom_compose_path(
         getattr(args, "axiom_compose_path", None)
@@ -13334,16 +13292,6 @@ def _cmd_promote_reviewed_replacement(args) -> None:
         raise ValueError("reviewed candidate checkout does not match its exact ref")
 
     live, run_admission = _trusted_reviewed_replacement_admission(with_run=True)
-    # A provisioned run carries the replacement-review binding of a review
-    # made before the dispatch, and the trusted review status names that
-    # review's digest. Such a run verifies that review; it never makes a new
-    # one, whose digest no status can name (--require-review).
-    if runs_review and REPLACEMENT_REVIEW_BINDING_MEMBER in live:
-        raise ValueError(
-            "reviewed replacement admission carries a replacement-review "
-            "binding: verify it with --require-review-record; --require-review "
-            "would sign a review that the trusted review status does not name"
-        )
     selector_payload = live["selector"]
     if not isinstance(selector_payload, dict) or str(
         selector_payload.get("run_id")
@@ -13782,6 +13730,16 @@ def _cmd_promote_reviewed_replacement(args) -> None:
             axiom_rules_path=axiom_rules_path,
             axiom_compose_path=axiom_compose_path,
         )
+        if engine_binding is not None and tools.identities["validation_engine"] != {
+            "commit": engine_binding["ref"],
+            "sha256": engine_binding["sha256"],
+        }:
+            # This stage picks its engine from the checkout by itself. A second
+            # binary there can be another commit's.
+            raise ValueError(
+                "whole-tree validation refused: it binds another engine than the "
+                "named one"
+            )
         if cascade is not None:
             # The engine gate means what the pinned validation engine means.
             engine_refusals = _pin_cascade.engine_commit_issues(
@@ -13832,51 +13790,34 @@ def _cmd_promote_reviewed_replacement(args) -> None:
                         before=new,
                         local_corpus_release=local_corpus_release,
                         axiom_rules_path=axiom_rules_path,
+                        axiom_rules_engine_ref=getattr(
+                            args, "axiom_rules_engine_ref", None
+                        ),
                         axiom_compose_path=axiom_compose_path,
                         dependency_roots=dependency_roots,
                         replacement_baseline_root=base_tree / jurisdiction,
                     )
                 )
-                # The generalist review in replacement mode: after
-                # validation, before any signature, on the exact bytes the
-                # manifest signs, with the predecessor and the check report
-                # as context. A review that does not pass, or that does not
-                # bind, stops the run; nothing is signed.
-                if reads_record:
-                    replacement_review = _reviewed_replacement_bound_review(
-                        document=required_review_records,
-                        binding=live.get(REPLACEMENT_REVIEW_BINDING_MEMBER),
-                        citation=selector.citation,
-                        primary=primary,
-                        companion=companion,
-                        base=base,
-                        reviewed_ref=reviewed_ref,
-                        old=old,
-                        new=new,
-                        report=report,
-                        behavior_record=behavior_record,
-                        generator=generator,
-                        review_status=run_admission.get("review_status"),
-                    )
-                else:
-                    replacement_review = _reviewed_replacement_generalist_review(
-                        args=args,
-                        repo_path=repo_path,
-                        primary=primary,
-                        companion=companion,
-                        base=base,
-                        reviewed_ref=reviewed_ref,
-                        old=old,
-                        new=new,
-                        report=report,
-                        behavior_record=behavior_record,
-                        generator=generator,
-                        source_text=normalized_source,
-                        review_record_target=review_record_target,
-                        surrounding_context=_review_surrounding_context(
-                            source_attestation, local_corpus_release
-                        ),
-                    )
+                # The generalist review in replacement mode, made locally and
+                # verified here: after validation, before any signature, bound
+                # to the exact bytes the manifest signs, the predecessor and
+                # the check report. A review that did not pass, or that does
+                # not bind, stops the run; nothing is signed.
+                replacement_review = _reviewed_replacement_bound_review(
+                    document=required_review_records,
+                    binding=live[REPLACEMENT_REVIEW_BINDING_MEMBER],
+                    citation=selector.citation,
+                    primary=primary,
+                    companion=companion,
+                    base=base,
+                    reviewed_ref=reviewed_ref,
+                    old=old,
+                    new=new,
+                    report=report,
+                    behavior_record=behavior_record,
+                    generator=generator,
+                    review_status=run_admission.get("review_status"),
+                )
                 axiom_encode_git = _require_clean_axiom_encode_git_provenance()
                 payload: dict[str, object] = {
                     "schema_version": APPLIED_ENCODING_MANIFEST_SCHEMA,
@@ -14248,6 +14189,7 @@ def _validate_reviewed_candidate_unit(
     before: Mapping[Path, bytes],
     local_corpus_release,
     axiom_rules_path: Path,
+    axiom_rules_engine_ref: str | None = None,
     axiom_compose_path: Path | None,
     dependency_roots,
     isolate_from: Sequence[Path] = (),
@@ -14275,6 +14217,11 @@ def _validate_reviewed_candidate_unit(
 
     With an empty ``isolate_from`` (a single-unit promotion, or a batch of
     one) it runs one pass, as before.
+
+    ``axiom_rules_engine_ref`` names the engine commit. The engine must already
+    carry a receipt for it: a promotion never builds one. No check accepts the
+    engine's record of a test case as evidence, so with the same binary the
+    verdict is the one without a named commit. Each pass says so on standard error.
     """
 
     refusal = zero_rule_admission_refusal(before[rulespec_relative])
@@ -14283,6 +14230,9 @@ def _validate_reviewed_candidate_unit(
         # rules (non_computational or deferred_only) never enters either
         # promotion lane, new module or replacement.
         raise ValueError(refusal)
+    _pinned_apply_engine_binding(
+        axiom_rules_path, axiom_rules_engine_ref, allow_build=False
+    )
     rulespec_file = repo_path / rulespec_relative
     companion_file = repo_path / companion_relative
     _verifications, rulespec_root = _manifest_primary_source_verifications(
@@ -14307,7 +14257,10 @@ def _validate_reviewed_candidate_unit(
     def validate_once(hidden: Sequence[Path], failure: str) -> dict:
         """One complete-source validation; ``hidden`` is absent from its overlay."""
 
-        with tempfile.TemporaryDirectory() as temporary:
+        with (
+            engine_builds_refused(axiom_rules_engine_ref is not None),
+            tempfile.TemporaryDirectory() as temporary,
+        ):
             output_root = Path(temporary)
             context_root = output_root / "reviewed-candidate-context"
             context_root.mkdir()
@@ -14373,6 +14326,8 @@ def _validate_reviewed_candidate_unit(
                     output_root=output_root,
                     policy_repo_path=content_root,
                     axiom_rules_path=axiom_rules_path,
+                    axiom_rules_engine_ref=axiom_rules_engine_ref,
+                    engine_record_is_evidence=axiom_rules_engine_ref is None,
                     axiom_compose_path=axiom_compose_path,
                     local_corpus_release=local_corpus_release,
                     rulespec_dependency_roots=dependency_roots,
@@ -14384,6 +14339,12 @@ def _validate_reviewed_candidate_unit(
                     require_complete_source_unit=True,
                 )
             )
+            if axiom_rules_engine_ref is not None:
+                print(
+                    f"{rulespec_relative.as_posix()}: no engine record was used as "
+                    f"evidence: {unused_record_reason(result)}",
+                    file=sys.stderr,
+                )
             if not valid:
                 raise RuntimeError(failure + "; ".join(validation_issues))
             reviewed_artifact_bytes = {
@@ -37622,16 +37583,16 @@ def _applied_manifest_tool_execution_issues(
 
 
 def _replacement_review_shape_problems(payload: Mapping[str, object]) -> list[str]:
-    """Shape of a signed manifest's replacement review binding, when present.
+    """Shape of a signed replacement manifest's review binding.
 
     Exactly the binding fields with the binding schema. The values are
     checked by the writer against the bytes it signed
     (``reviewed_replacement_review.binding_problems``); a reader here
-    refuses an empty, ``null`` or foreign member.
+    refuses an absent, empty, ``null`` or foreign member.
     """
 
     if REPLACEMENT_REVIEW_FIELD not in payload:
-        return []
+        return [f"holds a replacement receipt without {REPLACEMENT_REVIEW_FIELD}"]
     from . import reviewed_replacement_review as _replacement_review
 
     binding = payload[REPLACEMENT_REVIEW_FIELD]
@@ -37782,9 +37743,8 @@ def _applied_manifest_exact_schema_issues(
         # and the binding of its generalist review in replacement mode
         # (slice 4), which the writer always adds.
         variants = tuple(
-            fields | {_replacement_receipt.BINDING_FIELD} | extra
+            fields | {_replacement_receipt.BINDING_FIELD, REPLACEMENT_REVIEW_FIELD}
             for fields in variants
-            for extra in (frozenset(), frozenset({REPLACEMENT_REVIEW_FIELD}))
         )
         issues.extend(
             ValidationIssue(
@@ -43292,6 +43252,7 @@ def cmd_encode(args):
     if landing_refusal is not None:
         # Before any model call, checkout read or signing-key isolation.
         raise ValueError(landing_refusal)
+    check_encode_review_record_request(args)
     check_replacement_trial_request(args)
     local_roots = _local_verification_encode_roots(args)
     if local_roots is None:
@@ -48277,6 +48238,16 @@ def _run_encode_attempts_with_retries(
             )
         if repair_manifest and repair_manifest.exists():
             print(f"  repair_manifest={repair_manifest}")
+        record_file = requested_record_file(args)
+        if record_file is not None:
+            write_encode_review_record(
+                args,
+                record_file,
+                execution.result,
+                outcome,
+                run_id=logged_run.id,
+                earlier_results=[failure.result for failure in failed_attempts],
+            )
         if getattr(args, "sync", True) is True:
             _sync_encode_run_and_report(logged_run, db_path=db_path)
 
@@ -70169,7 +70140,7 @@ def _apply_policy_content_files(content_root: Path) -> dict[str, str]:
 
 
 def _pinned_apply_engine_binding(
-    axiom_rules_path: Path, engine_ref: str | None
+    axiom_rules_path: Path, engine_ref: str | None, *, allow_build: bool = True
 ) -> dict[str, str] | None:
     """Bind explicit apply validation to the verified engine's exact bytes."""
     if engine_ref is None:
@@ -70184,7 +70155,9 @@ def _pinned_apply_engine_binding(
             "Apply engine binding revision must match engine checkout HEAD: "
             f"pin {pin.sha}, checkout {checkout.get('commit')!r}"
         )
-    binary = resolve_pinned_engine_binary(Path(axiom_rules_path), pin)
+    binary = resolve_pinned_engine_binary(
+        Path(axiom_rules_path), pin, allow_build=allow_build
+    )
     return {
         "ref": pin.sha,
         "binary": str(binary.resolve()),
@@ -74482,6 +74455,7 @@ def _validate_generated_encoding_in_policy_overlay_with_release(
     retired_source_admission: dict[str, Any] | None = None,
     validation_observer: _ApplyOverlayObserver | None = None,
     capture_companion_actuals: bool = False,
+    engine_record_is_evidence: bool = True,
     repair_predecessor_rulespec: str | None = None,
 ) -> tuple[bool, list[str], dict[Path, str]]:
     """Validate and bind the successful overlay for the signed apply transaction.
@@ -74508,6 +74482,7 @@ def _validate_generated_encoding_in_policy_overlay_with_release(
         retired_source_admission=retired_source_admission,
         apply_validation_observer=validation_observer,
         capture_companion_actuals=capture_companion_actuals,
+        engine_record_is_evidence=engine_record_is_evidence,
         record_apply_snapshot=True,
         **(
             {"repair_predecessor_rulespec": repair_predecessor_rulespec}
@@ -74645,9 +74620,13 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
     capture_companion_actuals: bool = False,
     normalize_staging_paths: bool = False,
     record_apply_snapshot: bool = False,
+    engine_record_is_evidence: bool = True,
     repair_predecessor_rulespec: str | None = None,
 ) -> tuple[bool, list[str], dict[Path, str]]:
     """Validate generated artifacts in a temporary policy-repo overlay.
+
+    With ``engine_record_is_evidence`` off, a named engine commit binds the
+    engine, but no check accepts what the engine recorded for a test case.
 
     ``normalize_staging_paths`` replaces the temporary overlay root in the
     returned issues with a fixed placeholder. The signed apply path leaves it
@@ -75079,6 +75058,7 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
             ),
             axiom_rules_path=axiom_rules_path,
             axiom_rules_engine_ref=axiom_rules_engine_ref,
+            engine_record_is_evidence=engine_record_is_evidence,
             axiom_compose_path=axiom_compose_path,
             enable_oracles=False,
             require_policy_proofs=True,
@@ -75211,12 +75191,17 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
                         synthesized_companion = None
                     if not synthesized_companion and overlay_test.is_file():
                         validated_retained_companion = overlay_test.read_bytes()
-            return _validate_overlay_files(
+            validations = _validate_overlay_files(
                 pipeline,
                 dependent_pipeline=dependent_pipeline,
                 overlay_target=overlay_target,
                 dependents=dependents,
             )
+            if not engine_record_is_evidence:
+                ci = getattr(validations[0][1], "results", {}).get("ci")
+                details = getattr(ci, "details", None) or {}
+                setattr(result, UNUSED_RECORD_ATTR, details.get("engine_record_unused"))
+            return validations
 
         validations = validate_overlay()
         for _ in range(_APPLY_OVERLAY_VALIDATION_REPAIR_LIMIT):
@@ -75800,6 +75785,7 @@ def _run_generated_encoding_overlay_validation(
     retired_source_admission: dict[str, Any] | None = None,
     validation_observer: _ApplyOverlayObserver | None = None,
     capture_companion_actuals: bool = False,
+    engine_record_is_evidence: bool = True,
     repair_predecessor_rulespec: str | None = None,
 ) -> tuple[bool, list[str], dict[Path, str]]:
     """Dispatch a release-bound overlay run through the patchable test seam."""
@@ -75826,6 +75812,7 @@ def _run_generated_encoding_overlay_validation(
         retired_source_admission=retired_source_admission,
         **({"validation_observer": validation_observer} if validation_observer else {}),
         **({"capture_companion_actuals": True} if capture_companion_actuals else {}),
+        **({} if engine_record_is_evidence else {"engine_record_is_evidence": False}),
         **(
             {"repair_predecessor_rulespec": repair_predecessor_rulespec}
             if repair_predecessor_rulespec is not None
