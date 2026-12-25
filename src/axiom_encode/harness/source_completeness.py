@@ -3772,21 +3772,37 @@ _CURRENCY_BEFORE = re.compile(
     r"(?:[$€£¥₪]|(?<![A-Za-z])(?:USD|EUR|GBP|CAD|AUD|NZD|CHF|DKK|FRW|kr\.?))\s*\Z"
 )
 _GROUPED_NUMBER = re.compile(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?")
+# The numbers after one that share its unit (`1 and 2 person households`).
+_JOINED_NUMBERS = re.compile(
+    r"(?:\s*+(?:,(?:\s*+(?i:and|or)\b)?|[-–]|\b(?i:and|or|to|through)\b)\s*+"
+    r"\d++(?:[.,]\d++)*+){1,12}+"
+)
 
 
 def _states_a_quantity(text: str, occurrence: NumericOccurrenceLike) -> bool:
     """Whether the words at a number say that it is an amount, not a label: a
-    rate, a currency, a unit or a counted noun, or grouped thousands."""
+    rate, a currency, a unit or a counted noun, also the unit that it shares with
+    the next numbers, or grouped thousands."""
 
     start, end = occurrence.start, occurrence.end
-    after = end
-    while after < min(len(text), end + _US_LOCATOR_WINDOW) and text[after].isspace():
-        after += 1
+
+    def has_a_unit(end: int) -> bool:
+        after = end
+        while (
+            after < min(len(text), end + _US_LOCATOR_WINDOW) and text[after].isspace()
+        ):
+            after += 1
+        return bool(
+            _US_LOCATOR_UNIT_AFTER.match(text, after)
+            or _MORE_VALUE_AFTER.match(text, end)
+        )
+
+    joined = _JOINED_NUMBERS.match(text, end)
     return bool(
         getattr(occurrence, "has_rate_context", False)
         or _US_LOCATOR_QUANTITY_WORD.search(text, start, end)
-        or _US_LOCATOR_UNIT_AFTER.match(text, after)
-        or _MORE_VALUE_AFTER.match(text, end)
+        or has_a_unit(end)
+        or (joined is not None and has_a_unit(joined.end()))
         or _CURRENCY_BEFORE.search(text, max(0, start - 8), start)
         or _GROUPED_NUMBER.fullmatch(text, start, end)
     )

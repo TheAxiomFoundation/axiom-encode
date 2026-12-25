@@ -121,6 +121,13 @@ def test_the_amounts_of_the_issue_are_asked_for(citation, source, amounts):
     )
 
 
+def test_a_number_that_shares_the_next_unit_is_asked_for():
+    source = (
+        "(b) Part B income is exempt for 30 or 60 days in a unit of 1, 2, or 3 persons."
+    )
+    assert _demanded(source, MASSACHUSETTS) == {1, 2, 3, 30, 60}
+
+
 def test_the_number_is_located_for_the_repair():
     source = "(b) Part B income shall be taxed at the rate of 5.3 per cent."
     (issue,) = [
@@ -140,6 +147,7 @@ def test_the_number_is_located_for_the_repair():
         "(b) Part 5 Schedule 7",
         "(b) 4 Rules of the program: who may apply",
         "(b) Part B applies under section 5.",
+        "(b) Part 5 and 6 Schedule 7 and 8",
         # Three capital letters before a number are no currency.
         "Article 132, CIR 92 (revenus)",
     ],
