@@ -350,6 +350,88 @@ def test_the_text_above_the_unit_decides(tmp_path):
     assert ev.unchanged_since_start(body) is None
 
 
+@pytest.mark.parametrize(
+    "lead_in",
+    [
+        "This furthers the purposes of the Food and Nutrition Act of 2008:",
+        "Payments under the Low Income Home Energy\nAssistance Act of 1981 (LIHEAA):",
+        "Assistance under Section 1931 of the SSA, and the following:",
+        "Assistance under sections 1931(b)(2) of the Act:",
+        "The limits are revised each October 1 to reflect these factors:",
+        "The agency shall submit a report by April 15 each year with:",
+        "The agency shall submit a report by April 15 of each year with:",
+        "For the fiscal year ending the preceding September 30, the following:",
+    ],
+)
+def test_a_form_that_dates_nothing_does_not_date_the_unit_below(tmp_path, lead_in):
+    body, ev = _below(tmp_path, lead_in)
+    assert ev.unchanged_since_start(body) == date.fromisoformat(SINCE)
+    assert found(module(SINCE), ev, citation=UNIT, text=body) == []
+
+
+@pytest.mark.parametrize(
+    "lead_in",
+    [
+        # One of the forms, and another date or year.
+        "The limits change each October 1, beginning in 2027:",
+        "Section 4 of the Act takes effect October 1, 2026:",
+        "Section 1931 of the Act takes effect October 1, 2026:",
+        "The Food and Nutrition Act of 2008, as amended effective October 1, 2026:",
+        "Reports are due April 15 each year from fiscal year 2027:",
+        "For the year ending the preceding September 30, starting July 1:",
+        # The date readers do not see these years; the leftover test does.
+        "Under the Kids Act of 2010, beginning in School Year 2027-2028:",
+        "The agency shall announce this each July 1, beginning in SY 27-28:",
+        "The limits change each October 1, beginning in the 27-28 school year:",
+        "The limits change each October 1, beginning with PY 27:",
+        "Under section 1931 of the Act, in 2027-2029 the following apply:",
+        "Under the Food and Nutrition Act of 2008, for tax years 2026,2027:",
+        "The limits change each October 1 '26:",
+        "Beginning in School Year 2027-2028, the following apply:",
+        # The Act's year with an enactment or an effect.
+        "Ten years after enactment of the Food and Nutrition Act of 2008:",
+        "On the effective date of the Food and Nutrition Act of 2008:",
+        "Two years after the Food and Nutrition Act of 2008 takes effect:",
+        "Ten years after passage of the Food and Nutrition Act of 2008:",
+        "After the Food and Nutrition Act of 2008 became law:",
+        "After the Food and Nutrition Act of 2008 was signed:",
+        "Ten years after the date of the Food and Nutrition Act of 2008:",
+        # Next to one of the forms.
+        "The Act of 2008 adds the following:",
+        "The Food and Nutrition Act of 2008-2026 adds the following:",
+        "In this section 2026 of the following apply:",
+        "This section 2026 of the following applies:",
+        "In this\nsection 2026 of the following apply:",
+        "The limits change each October 1, 27:",
+        "The limits change each October 1.2026:",
+        "Income limits under section 1931 of the Act 10/26\nThe following apply:",
+        "The Agriculture Improvement Act of 2018 adds the following:",
+        "The Food and Nutrition Act of 2026 adds the following:",
+        "An act of 2008 adds the following:",
+        "The Act of 2008-10-01 adds the following:",
+        "Section 2026 applies as follows:",
+        "The limits change each October 1, 2026:",
+        "The limits change each October 1 2026:",
+        "Beginning October 1, the following apply:",
+        "The previous November 30 decides:",
+        "Each fiscal year 2027 the following apply:",
+        "For FY 1996 the following apply:",
+    ],
+)
+def test_any_other_date_above_the_unit_still_decides(tmp_path, lead_in):
+    body, ev = _below(tmp_path, lead_in)
+    assert ev.unchanged_since_start(body) is None
+    assert found(module(SINCE), ev, citation=UNIT, text=body) == [(WITHOUT, SINCE)]
+
+
+def test_the_three_forms_still_date_the_unit_itself(tmp_path):
+    for index, text in enumerate(
+        ("The Food and Nutrition Act of 2008 applies.", "It changes each October 1.")
+    ):
+        ev = unit(tmp_path / str(index), {FIELD: proof()}, body=text)
+        assert ev.unchanged_since_start(text) is None
+
+
 def test_text_above_that_is_not_proven_decides(tmp_path):
     # Paragraph (c) has no row, so its text is not separated from the lead-in.
     body, ev = _below(tmp_path, "(c) The agency pays it.")

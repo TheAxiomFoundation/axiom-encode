@@ -569,7 +569,16 @@ versions), in this order (`start_basis`):
   the text above the unit must be proven and must print no date (a bare year
   counts, as it does in the unit text), because a
   dated lead-in ("Beginning October 1, 2026, the following apply:") dates the
-  paragraphs under it. eCFR prints a section's footnotes behind its last
+  paragraphs under it. Three printed forms in the text above count as no date:
+  the year before 2017 in an Act's name ("the Food and Nutrition Act of 2008"),
+  a section number before "of" ("Section 1931 of the SSA"), and a day without a
+  year directly beside "each", "each year" or "preceding" ("each October 1",
+  "April 15 each year"). The Act's year counts while the text speaks of an
+  enactment, a passage, a signature or an effect. A text that prints one of the
+  forms and any other date or year ("2027-2028" and "SY 27" too, and a section
+  number in another form, such as "7 U.S.C. 2011") stays a dated text as a
+  whole. In the unit's own text the forms count as before.
+  eCFR prints a section's footnotes behind its last
   paragraph. In one exact form ("[n] For guidance, see ... the DOJ Interim
   Guidance published", with the publication day and the `FR` citation) they
   bar only a unit that can cite one of them: when it, its heading or the text
