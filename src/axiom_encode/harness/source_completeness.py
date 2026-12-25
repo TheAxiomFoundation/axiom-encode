@@ -107,8 +107,11 @@ from axiom_encode.harness.measurement_role_evidence import (
     bind_measurement_roles,
 )
 from axiom_encode.harness.non_computational import (
+    DELEGATES_RECORD_NOTE,
     NonComputationalProof,
     SiblingHeadings,
+    has_no_rules,
+    is_delegates_record,
     non_computational_unit_issues,
 )
 from axiom_encode.harness.numeric_recall_requirement_references import (
@@ -12080,6 +12083,9 @@ def _rule_coverage(
     for rule in rules:
         if not isinstance(rule, dict):
             continue
+        if is_delegates_record(rule):
+            # It names the authority that sets a value; it encodes no branch.
+            continue
         kind = str(rule.get("kind") or "").strip().lower()
         name = str(rule.get("name") or "").strip()
         paths = _paths_from_source_reference(
@@ -13296,7 +13302,7 @@ def _no_rule_foreign_deferral_issues(
 
     module = payload.get("module")
     records = module.get("deferred_outputs") if isinstance(module, Mapping) else None
-    if not records or payload.get("rules") not in (None, []):
+    if not records or not has_no_rules(payload):
         return []
     own_targets = _own_unit_targets(corpus_citation_path)
     for record in records if isinstance(records, list) else ():
@@ -13306,12 +13312,13 @@ def _no_rule_foreign_deferral_issues(
         named = output.strip().partition("#")[0]
         if any(named == own or named.startswith(f"{own}/") for own in own_targets):
             return []
+    record_note = DELEGATES_RECORD_NOTE if payload.get("rules") else ""
     return [
         ValidationIssue(
             "[complete-source-unit:deferral] The module has no rules, and no "
             "`module.deferred_outputs` entry names an output of its own source "
             f"unit {corpus_citation_path}, so it says nothing about the unit's "
-            "text. Remove each deferral that names an output of another unit, "
+            f"text.{record_note} Remove each deferral that names an output of another unit, "
             "and encode every rule the unit states. Do not invent a rule the "
             "source does not state.",
             check=CHECK_DEFERRAL_NO_RULE_FOREIGN_UNIT,
