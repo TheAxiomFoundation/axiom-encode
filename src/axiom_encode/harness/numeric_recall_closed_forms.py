@@ -362,6 +362,10 @@ _STATE_NAME = (
 _ADDRESS_ENDS = (
     r"(?=[ \t]*(?:\Z|\r?\n|[.;)](?!\d)|\(?(?:Phone|Telephone|Tel|Fax|TTY)\b))"
 )
+_ADDRESS_CUE = re.compile(
+    r"\b(?:Street|St|Avenue|Ave|Road|Rd|Drive|Dr|Boulevard|Blvd|Lane|Highway|Hwy|Suite"
+    r"|Room|Floor|Building|Mail[ \t]+Stop|P\.?[ \t]?O\.?[ \t]+Box|Post[ \t]+Office[ \t]+Box)\b"
+)
 # A word of a place name. Only initials and a short abbreviation end in a full
 # stop (`N.W.`, `St.`); another word before one ends a sentence.
 _NAME = r"(?:(?:[A-Z]\.){1,3}|[A-Z][a-z]{1,2}\.|[A-Z][A-Za-z'’-]*(?![A-Za-z'’.-]))"
@@ -438,6 +442,16 @@ def citation_and_address_spans(
             if _is_free(text, match.start(), match.end()):
                 yield RULE_VIRGINIA_FORM, match.span(), match.span()
     for match in _CITY_ZIP.finditer(text):
+        # A row of an area table looks the same (`Portland, Oregon 45000`), so
+        # behind a full State name the address must show its street or box.
+        if (
+            match["named"]
+            and "-" not in match["zip"]
+            and not _ADDRESS_CUE.search(
+                text, max(0, match.start() - 100), match.start()
+            )
+        ):
+            continue
         if _is_free(text, match.start("zip"), match.end()):
             yield RULE_STATE_ZIP, match.span("zip"), match.span()
     for match in _STREET_ADDRESS.finditer(text):

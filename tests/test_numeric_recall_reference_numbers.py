@@ -16,6 +16,7 @@ from axiom_encode.harness import source_completeness as sc
 from axiom_encode.harness.validator_pipeline import (
     extract_typed_numeric_inventory_occurrences_from_text,
 )
+from tests.test_numeric_recall_structural_labels import _typed, _view
 
 UNIT = "us-zz/manual/agency/handbook/540-resources-540-3-countable/block-2"
 FOUR = "us-zz/manual/agency/handbook/2600-calculation/page-9"
@@ -24,6 +25,16 @@ PAGE = "us-zz/manual/agency/handbook/page-310"
 INVENTORY = functools.partial(
     extract_typed_numeric_inventory_occurrences_from_text, profile="legacy"
 )
+
+
+def _both_gates(source: str, citation: str = UNIT) -> list[float]:
+    """The demand of the legacy profile; both gates agree in each profile."""
+
+    for profile in ("legacy", "en-US"):
+        assert _typed(source, citation, profile) == set(
+            _view(source, citation, profile)
+        )
+    return _demanded(source, citation)
 
 
 def _demanded(source: str, citation: str = UNIT) -> list[float]:
@@ -53,6 +64,8 @@ WASHINGTON = "us-wa/manual/agency/handbook/page-3"
 MICHIGAN = "us-mi/manual/agency/handbook/page-3"
 FLORIDA = "us-fl/manual/agency/handbook/page-3"
 MONTANA = "us-mt/manual/dphhs/medicaid/cma404-1/page-2"
+PERCENT = "us-zz/manual/agency/130-percent-gross-income/block-1"
+ILLINOIS = "us-il/manual/agency/handbook/page-3"
 ARKANSAS = "us-ar/manual/dco/medicaid/policy-manual/page-7"
 POINTS = [
     (forms.RULE_STATE_RULE_NUMBER, "Ask first (see OAR 461-160 -0015).", OREGON),
@@ -90,7 +103,10 @@ POINTS = [
     (forms.RULE_FORM_POSITION, "The limit is in Table 2 (see the end).", UNIT),
     (forms.RULE_APPENDIX_NUMBER, "Refer to Appendix A-9 for the amounts.", UNIT),
     (forms.RULE_APPENDIX_NUMBER, "Use Chapter M11, Appendix 2.", UNIT),
-    (forms.RULE_NAMED_FORM, "Send the checklist (IL444-0267) to the client.", UNIT),
+    (forms.RULE_NAMED_FORM, "Send the checklist (IL444-0267) to the client.", ILLINOIS),
+    (forms.RULE_REASON_CODE, "Reason code 556 or 583 is entered.", UNIT),
+    (forms.RULE_REASON_CODE, "Use reason codes 556, 583 and 590.", UNIT),
+    (forms.RULE_NONIMMIGRANT_CLASS, "Derivative T visas (T-2 or T-5) count.", UNIT),
     (
         forms.RULE_FEDERAL_CITATION,
         "Persons without dependents\n\n7 U.S.C. § 2015(o)(3)(A)(ii)(II)\n\nThe rule goes on.",
@@ -176,6 +192,12 @@ POINTS = [
         "Z Z A P M A N U A L\n\n310 Residents in a category",
         PAGE,
     ),
+    (
+        forms.RULE_OWN_PAGE_NUMBER,
+        "Z Z A P M A N U A L\n\n310 Individuals in a category",
+        PAGE,
+    ),
+    (forms.RULE_APPENDIX_NUMBER, "Refer to Appendix A-9 Income Limit", PAGE),
     (forms.RULE_TELEPHONE, "You may call (202) 606- 5000 to check a card.", UNIT),
 ]
 
@@ -183,7 +205,7 @@ POINTS = [
 @pytest.mark.parametrize(("rule", "source", "citation"), POINTS)
 def test_a_number_that_points_to_something_leaves_the_demand(rule, source, citation):
     assert rule in _rules(source, citation)
-    assert _demanded(source, citation) == []
+    assert _both_gates(source, citation) == []
 
 
 @pytest.mark.parametrize(("rule", "source", "citation"), POINTS)
@@ -191,7 +213,7 @@ def test_the_same_unit_still_demands_a_limit_beside_the_reference(
     rule, source, citation
 ):
     limit = "\n\nThe limit is $4,321 for 3 months and 17 percent for persons of age 61."
-    assert _demanded(source + limit, citation) == [0.17, 3.0, 61.0, 4321.0]
+    assert _both_gates(source + limit, citation) == [0.17, 3.0, 61.0, 4321.0]
 
 
 @pytest.mark.parametrize(("rule", "source", "citation"), POINTS)
@@ -238,19 +260,120 @@ def test_the_rules_read_only_units_of_the_united_states(rule, source, citation):
         ("Fourth Requirement: The person signs.", [4.0]),
         ("Live in Salem, Oregon 12000 people do.", [12000.0]),
         ("The state form 1500 dollars.", [1500.0]),
-        ("U-1 and K-3 are rows of the table.", None),
-        ("A visa holder in group K-9 pays 9.", None),
+        ("U-1 and K-3 are rows of the table.", [1.0, 3.0]),
+        ("A visa holder in group K-9 asks.", [9.0]),
+        ("A Visa gift card counts. Codes C-1 for one adult, C-2.", [1.0, 2.0]),
         ("7 CFR 273.9 (2 adults and a child) applies.", [2.0]),
-        ("Members under §§ 273.4 and 273.5 percent of income.", None),
-        ("Members under §§ 273.4 and 18.5, respectively.", None),
+        # found by the review: a label word that stands before a value
+        ("EXAMPLE 3 PERSON HOUSEHOLD WITH INCOME: The limit is $2,888.", [3.0]),
+        ("EXAMPLE 18 YEAR OLD STUDENT: The person is exempt.", [18.0]),
+        ("SNAP Income Table 1 1,632 2 2,215 3 2,798", [1.0, 2.0, 3.0]),
+        ("Household Size Table 1 2 3 4 5 6 7 8", [1.0, 2.0, 8.0]),
+        ("Income Limit Table 1 to 3 persons 2,500", [1.0, 3.0]),
+        ("Need Standard Table 1 individual 943 2 couple 1,415", [1.0, 2.0]),
+        ("Income Limits Appendix 1 1,580 2 2,137", [1.0, 2.0]),
+        ("Income Limits Appendix 1. 1,580 2. 2,137", [1.0]),
+        ("Maximum Option 1 562 Option 2 402 Option 3 90", [1.0, 2.0, 3.0]),
+        ("Maximum Option 1 - $300 Option 2 - $450", [1.0, 2.0]),
+        ("Deny with reason code 45 and 30 more days are given.", [30.0]),
+        ("Use reason code 045, 30 additional days, and a notice.", [30.0]),
+        ("Enter reason code 052 and 1200 as the amount.", [1200.0]),
+        ("Enter reason codes 052 and 1200 as the amount.", [1200.0]),
+        ("Reason code 45, 100 meals, and 20 trips.", [100.0, 20.0]),
+        ("Enter action code 30 or 60 additional days pass.", [30.0, 60.0]),
+        ("When eligibility is in question 45 additional days run.", [45.0]),
+        ("If the age is in question 18 is the age that applies.", [18.0]),
+        ("When it is in  question 2 pay stubs are needed.", [2.0]),
+        ("The question 2 stubs answer is income.", [2.0]),
+        ("Portland, Oregon 45000\nSalem, Oregon 42000", [45000.0, 42000.0]),
+        ("Envelopes Box 50 Folders Box 25", [50.0, 25.0]),
+        ("Books per\nBox 25", [25.0]),
+        ("Books in each Box 25", [25.0]),
+        ("Infant formula: Box 12 cans", [12.0]),
+        ("The household chooses Option 3 meals.", [3.0]),
+        ("The Field 5 acres in size is exempt.", [5.0]),
+        ("The Fields 3 or 4 acres in size.", [3.0, 4.0]),
+        ("Utility Table 2 bedroom 145 3 bedroom 178", [2.0, 3.0]),
+        ("Appendix 2 individuals qualify.", [2.0]),
+        ("Appendix A 2, 3 and 4 person households differ.", [2.0, 3.0, 4.0]),
+        ("Appendix A 2 person households differ.", [2.0]),
+        ("The IL 100-2000 is the limit.", [2000.0]),
+        ("Operations Memorandum 070104, 123456 households", [123456.0]),
+        ("Notice 100 option 4 visits", [4.0]),
+        ("1.5 P E R C E N T of income", [1.5]),
     ],
 )
 def test_a_value_beside_a_reference_word_keeps_its_demand(source, values):
-    found = _demanded(source)
-    if values is None:
-        assert found
-    else:
-        assert [value for value in values if value not in found] == []
+    assert [value for value in values if value not in _both_gates(source)] == []
+
+
+# Each rule with the shared guard: one bare reference, then a unit behind it.
+GUARDED = {
+    forms.RULE_FEDERAL_CITATION: ("7 CFR 273.9", PLAIN),
+    forms.RULE_SECTION_SIGN_LIST: ("§§ 273.4 and 273.5", PLAIN),
+    forms.RULE_STATE_RULE_NUMBER: ("OAR 461-160-0015", OREGON),
+    forms.RULE_OWN_CHAPTER_SECTION: ("See 540.34", UNIT),
+    forms.RULE_OWN_MANUAL_SECTION: ("MS F-110", ARKANSAS),
+    forms.RULE_CHAPTER_NUMBER: ("Chapter 3000", PLAIN),
+    forms.RULE_REASON_CODE: ("reason code 063", UNIT),
+    forms.RULE_NOTICE_OPTION: ("notice 083 option 4", UNIT),
+    forms.RULE_QUESTION_NUMBER: ("question 12", UNIT),
+    forms.RULE_FORM_POSITION: ("PO Box 45", UNIT),
+    forms.RULE_APPENDIX_NUMBER: ("Appendix A-9", UNIT),
+    forms.RULE_OPERATIONS_MEMO: ("Operations Memorandum 070104", UNIT),
+    forms.RULE_NUMBERED_GUIDE: ("ERDC Provider Guide (7492)", UNIT),
+    forms.RULE_NAMED_FORM: ("State Form 3758", UNIT),
+    forms.RULE_NONIMMIGRANT_CLASS: ("A nonimmigrant K-3", UNIT),
+    forms.RULE_TELEPHONE: ("(202) 606-5000", UNIT),
+}
+
+
+@pytest.mark.parametrize("behind", [" percent of income", " months", " acres", "%"])
+@pytest.mark.parametrize("rule", sorted(GUARDED))
+def test_a_unit_behind_the_reference_stops_the_rule(rule, behind):
+    source, citation = GUARDED[rule]
+    assert rule in _rules(source + ".", citation)
+    assert rule not in _rules(source + behind, citation)
+
+
+def test_only_rules_with_a_closed_end_have_no_guard_case():
+    assert set(forms.REFERENCE_NUMBER_RULES) - set(GUARDED) == {
+        forms.RULE_EXAMPLE_LABEL,
+        forms.RULE_ORDINAL_REQUIREMENT,
+        forms.RULE_SPACED_HEADING,
+        forms.RULE_OWN_PAGE_NUMBER,
+    }
+
+
+@pytest.mark.parametrize(
+    ("source", "citation", "kept"),
+    [
+        ("Income range 150-200 WAC", WASHINGTON, [150.0, 200.0]),
+        ("The home is on MS A-120 acres.", ARKANSAS, [120.0]),
+        ("Refer to 130.50 as the limit.", PERCENT, [130.5]),
+        ("Send the checklist (IL444-0267) to the client.", PLAIN, [267.0]),
+    ],
+)
+def test_a_form_of_one_state_or_manual_stays_there(source, citation, kept):
+    found = _both_gates(source, citation)
+    assert [value for value in kept if value not in found] == []
+
+
+def test_a_zip_after_a_state_name_needs_its_street_or_box():
+    zip_rule = "address/state-zip"
+
+    def rules(source: str) -> set[str]:
+        return {
+            item.rule
+            for item in labels.structural_label_discharges(
+                source, corpus_citation_path=UNIT
+            )
+        }
+
+    assert zip_rule in rules("P.O. Box 309, Ridge, Wisconsin 53701.")
+    assert zip_rule in rules("12 Elm Street, Ridge, Wisconsin 53701.")
+    assert zip_rule in rules("Ridge, Wisconsin 53701-0309.")
+    assert zip_rule not in rules("Ridge, Wisconsin 53701.")
 
 
 def test_a_payment_table_is_no_list_of_sections():

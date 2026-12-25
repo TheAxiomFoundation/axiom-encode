@@ -5,8 +5,12 @@ number points to something; it is no value of the law. Each rule here reads one
 whole printed form, and the form itself proves what the number is: the name of
 the numbered thing and its number stand together in one fixed shape. There is
 no list of words to ignore. A number that no form covers keeps its demand, a
-form that touches an amount, an operator, a percent sign or a unit keeps every
-number, and the same value elsewhere in the unit keeps its demand.
+form with an amount, an operator, a percent sign or a unit directly beside it is
+not read, and the same value elsewhere in the unit keeps its demand.
+
+A bare label word is weak: ``Table 1 1,632`` is a pay grid and ``Option 3 meals``
+is a count. So the forms with such a word also need a proof that the label ends
+at the number (``_LABEL_ENDS``).
 
 Rules (US units; registered in ``numeric_recall_structural_labels``):
 
@@ -24,8 +28,8 @@ Rules (US units; registered in ``numeric_recall_structural_labels``):
     and the Florida Statutes ``Sections 414.095(16) and 414.39(10), Florida
     Statutes``. Each is read only in units of its State.
 ``reference/example-label``
-    ``Example <n>:``: the label only, never a number of the example. In capitals
-    also ``EXAMPLE <n> <CAPITALS>:``.
+    ``Example <n>:`` and ``EXAMPLE <n> OF <CAPITALS>:``: the label only, never a
+    number of the example.
 ``reference/own-chapter-section``
     A section of the manual chapter that the citation path names
     (``540-resources`` owns ``540.312``, ``2600-...`` owns ``2640.0118``), after
@@ -39,22 +43,23 @@ Rules (US units; registered in ``numeric_recall_structural_labels``):
 ``reference/chapter-number``
     ``Chapter <n>`` with three or four digits.
 ``reference/reason-code``
-    ``reason code <n>`` (also ``closing``, ``denial`` and ``action code``) with a
-    list, and ``, option <n>`` behind it.
+    ``reason code <n>`` (also ``closing``, ``denial`` and ``action code``), with
+    ``or <n>`` or ``, option <n>`` behind it; a list only after ``codes``. All codes
+    of one form have the same number of digits.
 ``reference/notice-option``
     ``notice <3 digits> option <n>``.
 ``reference/question-number``
     ``question <n>``, or a list after the plural (``questions 3 and 7``). ``3
-    questions`` counts questions and is not read.
+    questions`` counts questions, and ``in question 45`` is no form; neither is read.
 ``reference/screen-or-form-position``
-    ``Field <n>``, ``Fields <n>-<n>``, ``Option <n>``, ``Box <n>``, ``Step <n>``,
-    ``Line <n>`` and ``Table <n>`` with a capital letter, and ``in field <n> of``.
-    A ``Box`` above 99 is read only as a post office box. ``4 options``, ``Books
-    per Box 250`` and a label directly before a dollar amount are not read.
+    ``Field <n>``, ``Fields <n>-<n>``, ``Option <n>``, ``Step <n>``, ``Line <n>``
+    and ``Table <n>`` with a capital letter, ``in field <n> of``, ``Box <n>`` after
+    a word such as ``in`` or ``mark``, and a post office box. ``4 options`` and
+    ``Books per Box 250`` are not read.
 ``reference/appendix-number``
     ``Appendix <letter> <n>``, ``Appendix <letter>-<n>`` and ``Appendix <n>``.
 ``reference/operations-memorandum``
-    ``Operations Memorandum <6 digits>``, also the plural with a list.
+    ``Operations Memorandum <6 digits>``; a list only after the plural.
 ``reference/numbered-guide``
     ``<NAME> Provider Guide (<4 digits>)``: the publication number.
 ``reference/ordinal-requirement``
@@ -62,10 +67,10 @@ Rules (US units; registered in ``numeric_recall_structural_labels``):
     the first.
 ``form-code/named-form``
     ``State Form <4 or 5 digits>`` and ``Schedule <letter> of <return>`` for the
-    federal income tax returns, and the Illinois form codes (``IL444-2891``).
+    federal income tax returns, and in Illinois units ``IL444-2891``.
 ``form-code/nonimmigrant-class``
     A class of 8 U.S.C. 1101(a)(15) (``K-3``, ``U-1``), when the unit names
-    nonimmigrants or visas.
+    nonimmigrants, that section or a visa status.
 ``heading/letter-spaced-number``
     The section number of a heading that the extraction printed letter by letter
     (``8 . 1 2 D E F I N I T I O N``).
@@ -133,7 +138,8 @@ _Span = tuple[int, int]
 # that `_us_locator_is_bound` reads. The list is not complete.
 _VALUE_AFTER = re.compile(
     r"\s*[(,]?\s*(?:(?i:per|each|times|monthly|weekly|yearly|annual(?:ly)?|daily|people"
-    r"|children|adults|members|or[ \t]+(?:more|less|fewer|older|younger|over|under|above|below)"
+    r"|child(?:ren)?(?![ \t]+of\b)|adults?|members?|individuals?|couples?|meals?|acres?|visits?|bedrooms?"
+    r"|additional|more|or[ \t]+(?:more|less|fewer|older|younger|over|under|above|below)"
     r"|and[ \t]+(?:over|under|older|younger|above|below)"
     r"|an?[ \t]+(?:day|week|month|year|hour))\b|%)"
 )
@@ -141,6 +147,18 @@ _VALUE_AFTER = re.compile(
 # A number that stands free: no digit, letter, separator or sign touches it.
 _FREE = r"(?<![\w.,/$¢£¥€₹₩+‐-―−-])"
 _END = r"(?![\w%]|[.,/‐-―−-][0-9])"
+# What proves that a bare label word and its number end there: a closing mark, a
+# dash before a word, a line end before a word, or one of these words. A noun, a
+# number or an amount behind the number proves nothing (`Table 1 1,632`, `Option 3
+# meals`, `Appendix 2 individuals`), so the number keeps its demand.
+_LABEL_ENDS = (
+    r"(?=\s*\Z|[ \t]*[.,;:?)\]\"”’'](?!\s*[$0-9])|[ \t]*[—–]\s*[A-Za-z(“\"]"
+    r"|[ \t]+-[ \t]+[A-Za-z(“\"]|[ \t]*\((?!\s*[$0-9])|[ \t]*\r?\n\s*[A-Za-z(“\"•]"
+    r"|[ \t]+(?:is|are|was|were|has|have|may|must|shall|should|will|can|cannot|does"
+    r"|shows?|contains|lists|describes|provides|appl(?:y|ies)|exceeds|equals?"
+    r"|in|on|for|by|from|as|at|with|if|when|that|which|under|above|below|before|after|of"
+    r"|(?:and|or|to|through)(?!\s*[$0-9]))\b)"
+)
 _LIST = r"(?:,[ \t]*(?:(?:and|or)[ \t]+)?|[ \t]+(?:and|or|through)[ \t]+)"
 
 
@@ -174,8 +192,9 @@ _STATE_RULE_NUMBERS = {
         r"(?<![\w.,/$-])(?P<number>[1-9][0-9]{2}[ \t]?-\s?[0-9]{3}[ \t]?-\s?[0-9]{4})(?![\w%-])"
     ),
     "us-wa": re.compile(
-        r"(?<![\w.,/$-])(?P<number>[1-9][0-9]{2}-[0-9]{2,3}[A-Z]?(?:-[0-9]{3,5})?)"
-        r"(?=[ \t]+WAC\b)|(?<![A-Za-z])WAC[ \t]+"
+        r"(?<![\w.,/$-])(?P<whole>[1-9][0-9]{2}-[0-9]{2,3}[A-Z]?-[0-9]{3,5})(?=[ \t]+WAC\b)"
+        r"|(?<![A-Za-z])[Cc]hapter[ \t]+(?P<number>[1-9][0-9]{2}-[0-9]{2,3}[A-Z]?)(?=[ \t]+WAC\b)"
+        r"|(?<![A-Za-z])WAC[ \t]+"
         r"(?P<behind>[1-9][0-9]{2}-[0-9]{2,3}[A-Z]?(?:-[0-9]{3,5})?)(?![\w%-])"
     ),
     "us-mi": re.compile(
@@ -191,15 +210,11 @@ _STATE_RULE_NUMBERS = {
 
 # -- the manual's own numbers ----------------------------------------------------
 
-_EXAMPLE_LABELS = (
-    re.compile(
-        r"(?<![A-Za-z])(?:Example|EXAMPLE)[ \t]+(?P<number>[1-9][0-9]?)[ \t]?:(?![0-9])"
-    ),
-    re.compile(
-        r"(?<![A-Za-z])EXAMPLE[ \t]+(?P<number>[1-9][0-9]?)(?=(?:[ \t]+[A-Z]{2,}){1,8}:)"
-    ),
+_EXAMPLE_LABEL = re.compile(
+    r"(?<![A-Za-z])(?:Example|EXAMPLE)[ \t]+(?P<number>[1-9][0-9]?)"
+    r"(?=[ \t]?:(?![0-9])|[ \t]+OF(?:[ \t]+[A-Z]{2,}){1,8}:)"
 )
-_PATH_CHAPTER = re.compile(r"(?P<chapter>[1-9][0-9]{2,3})-[a-z]")
+_PATH_CHAPTER = re.compile(r"(?P<chapter>[1-9][0-9]{2,3})-(?!percent)[a-z]")
 #: The section labels of a manual, by its citation prefix. The Arkansas pattern
 #: takes the letter of the page's own `SECTION <letter>` header.
 OWN_MANUAL_SECTIONS = {
@@ -219,38 +234,49 @@ _CHAPTER_NUMBER = re.compile(
 )
 _CODE = r"[\"“‘']?[0-9]{2,4}(?![0-9])[\"”’']?"
 _REASON_CODE = re.compile(
-    rf"(?<![A-Za-z])(?:[Rr]eason|[Cc]losing|[Dd]enial|[Aa]ction)[ \t]+codes?[ \t]+(?P<number>{_listed(_CODE)}"
-    rf"(?:,?[ \t]+option[ \t]+[1-9])?){_END}"
+    r"(?<![A-Za-z])(?:[Rr]eason|[Cc]losing|[Dd]enial|[Aa]ction)[ \t]+code"
+    rf"(?:[ \t]+(?P<one>{_CODE}(?:[ \t]+or[ \t]+{_CODE}|,?[ \t]+option[ \t]+[1-9])?)"
+    rf"|s[ \t]+(?P<many>{_listed(_CODE)})){_END}{_LABEL_ENDS}"
 )
 _NOTICE_OPTION = re.compile(
-    rf"(?<![A-Za-z])[Nn]otice[ \t]+(?P<number>[0-9]{{3}}[ \t]+option[ \t]+[1-9]){_END}"
+    r"(?<![A-Za-z])[Nn]otice[ \t]+(?P<number>[0-9]{3}[ \t]+option[ \t]+[1-9])"
+    rf"{_END}{_LABEL_ENDS}"
 )
+# `the income in question 2 pay stubs prove`: that is no number of a question.
 _QUESTION_NUMBER = re.compile(
     r"(?<![A-Za-z])[Qq]uestion(?:[ \t]+(?P<one>[1-9][0-9]?)"
     r"|s[ \t]+(?P<many>[1-9][0-9]?(?:,[ \t]*[1-9][0-9]?)*,?[ \t]+(?:and|or|through)[ \t]+"
-    rf"[1-9][0-9]?)){_END}"
+    rf"[1-9][0-9]?)){_END}{_LABEL_ENDS}"
 )
+_IN_QUESTION = re.compile(r"(?i:\bin)\s+\Z")
 _FORM_POSITION = re.compile(
     r"(?<![A-Za-z])(?:(?:Field|Option|Step|Line|Table)[ \t]+(?P<one>[1-9][0-9]?)"
     r"|Fields[ \t]+(?P<many>[1-9][0-9]?[ \t]?(?:[-–]|and|or|through)[ \t]?[1-9][0-9]?)"
-    r"|(?:P(?:ost)?\.?[ \t]?O(?:ffice)?\.?|PO)[ \t]+Box[ \t]+(?P<postal>[1-9][0-9]{0,5})"
-    r"|(?<![Pp]er )Box[ \t]+(?P<box>[1-9][0-9]?)"
-    rf"|in[ \t]+field[ \t]+(?P<field>[1-9][0-9]?)(?=[ \t]+of\b)){_END}(?!\s*\$)"
+    r"|(?i:in|to|from|on|see|mark|check|complete|change)[ \t]+Box[ \t]+(?P<box>[1-9][0-9]?)"
+    rf"|in[ \t]+field[ \t]+(?P<field>[1-9][0-9]?)(?=[ \t]+of\b)){_END}{_LABEL_ENDS}"
+)
+_POST_OFFICE_BOX = re.compile(
+    r"(?<![A-Za-z])(?:P(?:ost)?\.?[ \t]?O(?:ffice)?\.?|PO)[ \t]+Box[ \t]+"
+    rf"(?P<number>[1-9][0-9]{{0,5}}){_END}(?!\s*\$)"
 )
 # The extraction can part the first letter from its word (`A ppendix`).
 _APPENDIX_NUMBERS = (
     re.compile(
         r"(?<![A-Za-z])A[ \t]?(?:ppendix|PPENDIX)[ \t]+[A-Z][ \t]?(?P<number>[1-9])"
-        r"(?=[ \t]?[).;:,](?![0-9])|\s*\Z|[ \t]+(?:lists|shows|contains|describes|provides|may)\b)"
+        rf"{_END}{_LABEL_ENDS}"
     ),
     re.compile(
-        r"(?<![A-Za-z])A[ \t]?(?:ppendix|PPENDIX)[ \t]+(?:[A-Z]-[ \t]?)?"
+        r"(?<![A-Za-z])A[ \t]?(?:ppendix|PPENDIX)[ \t]+[A-Z]-[ \t]?"
         rf"(?P<number>[1-9][0-9]?){_END}"
+    ),
+    re.compile(
+        r"(?<![A-Za-z])A[ \t]?(?:ppendix|PPENDIX)[ \t]+"
+        rf"(?P<number>[1-9][0-9]?){_END}{_LABEL_ENDS}"
     ),
 )
 _OPERATIONS_MEMO = re.compile(
-    r"(?<![A-Za-z])Operations[ \t]+Memorand(?:um|a)[ \t]+(?:No\.?[ \t]+|#[ \t]?)?"
-    rf"(?P<number>{_listed(r'[0-9]{6}(?![0-9])')}){_END}"
+    r"(?<![A-Za-z])Operations[ \t]+Memorand(?:um[ \t]+(?:No\.?[ \t]+|#[ \t]?)?(?P<one>[0-9]{6})"
+    rf"|a[ \t]+(?:Nos?\.?[ \t]+)?(?P<many>{_listed(r'[0-9]{6}(?![0-9])')})){_END}"
 )
 _NUMBERED_GUIDE = re.compile(
     r"(?<![A-Za-z])[A-Z][A-Za-z]+[ \t]+Provider[ \t]+Guide[ \t]+\((?P<number>[1-9][0-9]{3})\)"
@@ -268,9 +294,9 @@ _NAMED_FORMS = (
         r"(?<![A-Za-z])Schedules?[ \t]+[A-Z](?:-[1-9])?[ \t]+of[ \t]+(?:the[ \t]+)?"
         rf"(?:Form[ \t]+)?(?P<number>104[01]|1065|1120)S?{_END}"
     ),
-    re.compile(
-        r"(?<![\w-])IL[ \t]?(?P<number>[1-9][0-9]{2}-[ \t]?[0-9]{3,4})[A-Z]{0,3}(?![\w%])"
-    ),
+)
+_ILLINOIS_FORM = re.compile(
+    r"(?<![\w-])IL[ \t]?(?P<number>[1-9][0-9]{2}-[ \t]?[0-9]{3,4})[A-Z]{0,3}(?![\w%])"
 )
 # 8 U.S.C. 1101(a)(15): the letter of the class and its highest printed number.
 _NONIMMIGRANT_CLASS = re.compile(
@@ -279,18 +305,27 @@ _NONIMMIGRANT_CLASS = re.compile(
     r"|N-(?P<n>[89])|O-(?P<o>[1-3])|P-(?P<p>[1-4])|Q-(?P<q>[1-3])|R-(?P<r>[12])"
     rf"|T-(?P<t>[1-6])|U-(?P<u>[1-5])|V-(?P<v>[1-3])){_END}"
 )
-_NONIMMIGRANT_TEXT = re.compile(r"(?i:\bnonimmigrants?\b|\bvisas?\b)")
+_NONIMMIGRANT_TEXT = re.compile(
+    r"(?i:\bnon-?[ \t]?immigrants?\b|\bvisa[ \t]+(?:holders?|status|class|category)\b"
+    r"|\bderivative\b[^.\n]{0,20}\bvisas?\b)|(?<![A-Za-z])(?:[A-Z]|[A-Z]-[1-9])[ \t]+visas?\b"
+    r"|101\(a\)\(15\)"
+)
 _SPACED_HEADING = re.compile(
     r"(?<!\S)(?P<number>[1-9](?: [0-9])? ?\. ?[1-9](?: [0-9])?)"
+    r"(?! (?:P E R|D O L L A R|D A Y|M O N T H|Y E A R|W E E K|H O U R|M E M B E R)\b)"
     r"(?= [A-Z](?: [A-Z&/,'’-]){4,}(?![A-Za-z]))"
 )
 _OWN_PAGE = re.compile(
-    r"\A\s*[A-Z](?: [A-Z&]){5,}\s*\n\s*(?P<number>[1-9][0-9]{0,3})(?=[ \t]+[A-Za-z])"
+    r"\A\s*[A-Z](?: [A-Z&]){5,}[ \t]*\r?\n\s*(?P<number>[1-9][0-9]{0,3})(?=[ \t]+[A-Za-z])"
 )
 _PATH_PAGE = re.compile(r"/page-(?P<page>[1-9][0-9]{0,3})/?\Z")
 _TELEPHONE = re.compile(
     r"(?<![\w$])(?P<number>\([2-9][0-9]{2}\)[ \t]?[2-9][0-9]{2}[ \t]?-[ \t]?[0-9]{4})(?![\w%-])"
 )
+
+
+def _one_width(codes: str) -> bool:
+    return len({len(code) for code in re.findall(r"[0-9]{2,}", codes)}) == 1
 
 
 def _own_chapter_patterns(corpus_citation_path: str) -> tuple[re.Pattern[str], ...]:
@@ -364,10 +399,9 @@ def reference_number_spans(
         (RULE_OWN_CHAPTER_SECTION, _own_chapter_patterns(corpus_citation_path)),
         (RULE_OWN_MANUAL_SECTION, _own_manual_patterns(text, corpus_citation_path)),
         (RULE_CHAPTER_NUMBER, (_CHAPTER_NUMBER,)),
-        (RULE_REASON_CODE, (_REASON_CODE,)),
         (RULE_NOTICE_OPTION, (_NOTICE_OPTION,)),
         (RULE_APPENDIX_NUMBER, _APPENDIX_NUMBERS),
-        (RULE_OPERATIONS_MEMO, (_OPERATIONS_MEMO,)),
+        (RULE_FORM_POSITION, (_POST_OFFICE_BOX,)),
         (RULE_NUMBERED_GUIDE, (_NUMBERED_GUIDE,)),
         (RULE_NAMED_FORM, _NAMED_FORMS),
         (RULE_SPACED_HEADING, (_SPACED_HEADING,)),
@@ -378,27 +412,36 @@ def reference_number_spans(
             for match in pattern.finditer(text):
                 if free(match):
                     yield rule, match.span("number"), match.span()
-    for pattern in _EXAMPLE_LABELS:
-        for match in pattern.finditer(text):
-            yield RULE_EXAMPLE_LABEL, match.span("number"), match.span()
-    own_code = _STATE_RULE_NUMBERS.get(corpus_citation_path.split("/")[0])
+    for match in _EXAMPLE_LABEL.finditer(text):
+        yield RULE_EXAMPLE_LABEL, match.span("number"), match.span()
+    state = corpus_citation_path.split("/")[0]
     for rule, pattern in (
-        (RULE_STATE_RULE_NUMBER, own_code),
+        (RULE_STATE_RULE_NUMBER, _STATE_RULE_NUMBERS.get(state)),
+        (RULE_NAMED_FORM, _ILLINOIS_FORM if state == "us-il" else None),
         (RULE_FORM_POSITION, _FORM_POSITION),
+        (RULE_OPERATIONS_MEMO, _OPERATIONS_MEMO),
+        (RULE_QUESTION_NUMBER, _QUESTION_NUMBER),
+        (RULE_REASON_CODE, _REASON_CODE),
     ):
         for match in pattern.finditer(text) if pattern else ():
+            if rule == RULE_QUESTION_NUMBER and _IN_QUESTION.search(
+                text, max(0, match.start() - 12), match.start()
+            ):
+                continue
+            # Codes of one system have one width: `052 and 1200` is no code list.
+            if rule == RULE_REASON_CODE and not _one_width(match[match.lastgroup]):
+                continue
             if free(match):
                 yield rule, match.span(match.lastgroup), match.span()
-    for match in _QUESTION_NUMBER.finditer(text):
-        if free(match):
-            yield (
-                RULE_QUESTION_NUMBER,
-                match.span("one" if match["one"] else "many"),
-                match.span(),
-            )
     header = _OWN_PAGE.match(text)
     page = _PATH_PAGE.search(corpus_citation_path)
-    if header and page and header["number"] == page["page"] and free(header):
+    # The path proves this number, so a noun behind it (`310 Individuals`) is text.
+    if (
+        header
+        and page
+        and header["number"] == page["page"]
+        and not _us_locator_is_bound(text, header.start(), header.end())
+    ):
         yield RULE_OWN_PAGE_NUMBER, header.span("number"), header.span()
     ordinals = list(_ORDINAL_REQUIREMENT.finditer(text))
     if len(ordinals) > 1 and [item["number"] for item in ordinals] == list(
