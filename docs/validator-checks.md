@@ -1646,6 +1646,15 @@ one yes or no for the import gives both asserted results. This covers formulas o
 `and`, `or` and `not` with a `Judgment` result. An import that may differ, or that
 either value would fit, stays refused.
 
+## The page counter in a state plan footer
+
+In the footer of a CMS state plan page, `Effective Date: March 1, 2020 6 Approval Date: June 30, 2020`,
+numeric recall takes the number before `Approval Date:` for the page counter when at least four
+other pages print the same line at the same edge and the number rises by one with each page, and it
+does so even where the text of that page or of the other pages says that the number means something
+else, such as "The number immediately before Approval Date is the maximum household size eligible
+for benefits."
+
 ## The heading of a tax form
 
 In the marking "Protected B when completed" on a form of the Canada Revenue
