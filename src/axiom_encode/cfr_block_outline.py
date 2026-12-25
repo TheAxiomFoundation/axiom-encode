@@ -220,6 +220,7 @@ class _Block:
     structured: bool = False
     # The block starts inside a quotation that an earlier block opened.
     quoted: bool = False
+    ordered_rows: bool = False
 
 
 @dataclass(frozen=True)
@@ -444,6 +445,17 @@ def _strong_continuation(text: str, position: int, end: int) -> bool:
     return word != word.capitalize()
 
 
+def _ordered_upper_rows(body: str) -> bool:
+    """An unlabeled header and consecutive child rows starting at (A)."""
+    rows = body.split("\n")[1:]
+    return len(rows) >= 2 and all(
+        (marker := _MARKER.match(row))
+        and _ordinal(marker["token"], "upper") == number
+        and row[marker.end() :].startswith(" ")
+        for number, row in enumerate(rows, 1)
+    )
+
+
 def _layout(text: str) -> _Layout:
     """Blocks before the trailing section notes, with their certainty.
 
@@ -536,6 +548,7 @@ def _layout(text: str) -> _Layout:
                     False,
                     structured=structured,
                     quoted=quotes.inside(start),
+                    ordered_rows=_ordered_upper_rows(body),
                 )
             )
         if len(blocks) > _MAX_EVENTS:
@@ -700,6 +713,7 @@ def _transitions(
     layout: _Layout,
     text: str,
     block: _Block,
+    following_block: _Block | None,
     stack: tuple[tuple[int, str, bool], ...],
     shadowed: frozenset[tuple[str, ...]],
 ) -> list[tuple[tuple[tuple[int, str, bool], ...], _Edge, frozenset[tuple[str, ...]]]]:
@@ -713,10 +727,22 @@ def _transitions(
         # Unlabeled text (flush text, a table, a note-like block that is not
         # trailing, or a paragraph whose designation was omitted, at any
         # depth) can shift how every later designation reads up to the next
-        # top-level paragraph.  Only the strict form of a top-level
-        # paragraph, designated blocks alone, is accepted: the whole open
-        # top-level paragraph is unproven.
+        # top-level paragraph. An ordered table under a Roman item can
+        # belong to that item or its ancestors. If the next block uniquely
+        # advances the outer letter, only the open child stays unproven.
         open_path = tuple(entry[1] for entry in stack)[:1]
+        if (
+            len(stack) == 3
+            and block.ordered_rows
+            and not block.structured
+            and not block.quoted
+            and following_block
+            and following_block.chain
+            and not following_block.uncertain
+            and _options(stack, following_block.chain[0][1])
+            == [(0, stack[0][0] + 1, 0)]
+        ):
+            open_path = open_path + (stack[1][1],)
         return [
             (
                 stack,
@@ -844,13 +870,16 @@ def _build_outline(text: str) -> CfrBlockOutline:
     stacks: list[list[_State]] = [[((), frozenset())]]
     raw: list[list[list[tuple[_Edge, frozenset[tuple[str, ...]]]]]] = []
     edge_count = 0
-    for block in blocks:
+    for index_in_body, block in enumerate(blocks):
+        successor = (
+            blocks[index_in_body + 1] if index_in_body + 1 < len(blocks) else None
+        )
         index: dict[_State, int] = {}
         following: list[_State] = []
         layer: list[list[tuple[_Edge, frozenset[tuple[str, ...]]]]] = []
         for stack, shadowed in stacks[-1]:
             try:
-                readings = _transitions(layout, text, block, stack, shadowed)
+                readings = _transitions(layout, text, block, successor, stack, shadowed)
             except _WalkLimitError:
                 raise too_many from None
             edges = []

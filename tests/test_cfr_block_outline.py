@@ -199,6 +199,35 @@ def test_part_273_section_note_stays_outside_the_last_paragraph():
     assert _slice(body, "s/2", parent=f"{PART}/11").startswith("(2)")
 
 
+@pytest.mark.parametrize("path", ["c", "d", "e"])
+def test_part_273_claim_paragraphs_have_exact_boundaries(path):
+    section = f"{PART}/18"
+    data = _skeleton()[section]
+    sliced = _slice(data["skeleton_body"], path, parent=section)
+    assert _sha(sliced) == data["skeleton_span_sha256"][path]
+
+
+def test_ordered_table_before_next_letter_proves_only_the_outer_span():
+    paragraph = (
+        "(a) Counts.\n\n(1) Items.\n\n(i) Summer.\n\n(ii) Winter."
+        "\n\nStock.\n(A) Apples.\n(B) Pears."
+    )
+    body = paragraph + "\n\n(b) Sales."
+    assert _slice(body, "a") == paragraph
+    with pytest.raises(CorpusSourceSliceError):
+        _slice(body, "a/1/ii")
+
+
+@pytest.mark.parametrize("last", ["(C) Gap.", "(A) Repeat.", "(b) Next.", "More."])
+def test_unproven_table_still_shadows_the_outer_span(last):
+    body = (
+        "(a) Counts.\n\n(1) Items.\n\n(i) Summer.\n\n(ii) Winter."
+        f"\n\nStock.\n(A) Apples.\n{last}\n\n(b) Sales."
+    )
+    with pytest.raises(CorpusSourceSliceError):
+        _slice(body, "a")
+
+
 def test_part_273_table_rows_are_not_paragraph_markers():
     body = _skeleton()[f"{PART}/18"]["skeleton_body"]
 
