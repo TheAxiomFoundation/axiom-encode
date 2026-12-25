@@ -171,7 +171,7 @@ START_KINDS_OF_BASIS: Mapping[str, tuple[str, ...]] = {
 # nothing. Every other metadata value that holds an ISO date bars the
 # snapshot too (the exemptions are :data:`MECHANICAL_DATE_FIELDS`, on a US Code
 # row only :data:`US_CODE_CAPTURE_DATE_FIELDS`, a capture note
-# (:data:`CAPTURE_NOTE_FIELDS`), the web server's date of a page
+# (:data:`CAPTURE_NOTE_FIELDS`), the day a page was last saved
 # (:data:`SITEMAP_DATE_FIELD`) and the row's own section number) and supports
 # nothing: its meaning for the start is not known.
 EFFECTIVE_DATE_FIELDS = (
@@ -229,12 +229,13 @@ MECHANICAL_DATE_FIELDS = (
 # under the same name.
 US_CODE_SOURCE_HOST = "uscode.house.gov"
 US_CODE_CAPTURE_DATE_FIELDS = ("created_date",)
-# The day on which the publisher's web server last touched the page, from its
-# sitemap (#3151). It says nothing about the rules of the page, and it leaves the
-# snapshot alone where the stored text is the page of the snapshot day: the page
-# was last touched on that day or before, or the corpus took the text from a web
-# archive that saved it on that day (``archive_timestamp``). Any later date bars:
-# the stored text can hold a change that was made after the snapshot day.
+# The day on which the publisher last saved the page, from the site's sitemap
+# (#3151). It doesn't say from when a rule of the page counts, and it leaves the
+# snapshot alone where the stored text is the page of the snapshot day and was
+# not changed after it: the page was last saved on that day or before, and a
+# text from a web archive was saved on that day (``archive_timestamp``). Any later
+# date bars, also beside an archive copy: the snapshot offers the evidence floor
+# too, and the page can have changed before that day.
 SITEMAP_DATE_FIELD = "sitemap_lastmod"
 ARCHIVE_TIME_FIELD = "archive_timestamp"
 _SITEMAP_DATE = re.compile(
@@ -341,10 +342,13 @@ def _is_capture_sitemap_date(
     if touched is None or source_as_of is None:
         return False
     archived = metadata.get(ARCHIVE_TIME_FIELD)
-    return touched <= source_as_of or (
-        isinstance(archived, str)
-        and re.fullmatch(r"\d{14}", archived) is not None
-        and archived[:8] == source_as_of.strftime("%Y%m%d")
+    return touched <= source_as_of and (
+        archived is None
+        or (
+            isinstance(archived, str)
+            and re.fullmatch(r"[0-9]{14}", archived) is not None
+            and archived[:8] == source_as_of.strftime("%Y%m%d")
+        )
     )
 
 

@@ -1915,9 +1915,10 @@ def test_capture_dates_and_the_snapshot_date_leave_the_snapshot(metadata):
     assert found(module("2026-08-01"), evidence(stated_metadata=read)) == []
 
 
-# From Missouri's SNAP manual, moved to the snapshot of this file: 463 pages were
-# last touched before the snapshot, 76 come from a copy that a web archive saved on
-# the snapshot day.
+# TOUCHED_BEFORE is a value of Missouri's SNAP manual: 463 of its stored sections
+# were last saved before the snapshot. 76 come from a web archive's copy of the
+# snapshot day and were saved again later; ARCHIVED is one of them, moved to the
+# snapshot of this file.
 TOUCHED_BEFORE = {"sitemap_lastmod": "2025-02-24T08:49:42-06:00"}
 ARCHIVED = {
     "sitemap_lastmod": "2026-08-02T15:42:42-06:00",
@@ -1929,12 +1930,12 @@ ARCHIVED = {
     "metadata",
     [
         TOUCHED_BEFORE,
-        ARCHIVED,
+        {**TOUCHED_BEFORE, "archive_timestamp": "20260717082733"},
         {"sitemap_lastmod": "2025-02-24"},
         {"sitemap_lastmod": "2026-07-17T23:59:59Z"},
     ],
 )
-def test_the_web_servers_date_of_a_page_leaves_the_snapshot(metadata):
+def test_a_page_last_saved_before_the_snapshot_leaves_it(metadata):
     read = metadata_start_dates(metadata, source_as_of=SNAPSHOT)
     assert read == MetadataStartDates()
     ev = evidence(stated_metadata=read)
@@ -1960,6 +1961,12 @@ def test_the_web_servers_date_of_a_page_leaves_the_snapshot(metadata):
     [
         # Touched after the snapshot, and no copy of the snapshot day.
         {"sitemap_lastmod": "2026-07-18T00:00:01Z"},
+        # A copy of the snapshot day, but the page changed before the floor.
+        {**ARCHIVED, "sitemap_lastmod": "2026-07-19T14:57:54-05:00"},
+        ARCHIVED,
+        # A copy that is older than the last change of the page.
+        {**TOUCHED_BEFORE, "archive_timestamp": "20240101000000"},
+        {**TOUCHED_BEFORE, "archive_timestamp": "20260717"},
         {**ARCHIVED, "archive_timestamp": "20260716082733"},
         {**ARCHIVED, "archive_timestamp": "20260802082733"},
         {**ARCHIVED, "archive_timestamp": "20260717"},
@@ -1971,13 +1978,13 @@ def test_the_web_servers_date_of_a_page_leaves_the_snapshot(metadata):
         {"page": TOUCHED_BEFORE},
     ],
 )
-def test_a_web_servers_date_after_the_snapshot_bars_it(metadata):
+def test_a_page_saved_after_the_snapshot_bars_it(metadata):
     read = metadata_start_dates(metadata, source_as_of=SNAPSHOT)
     assert read.unreadable_fields == (next(iter(metadata)),)
     assert _basis(SNAPSHOT, evidence(stated_metadata=read)) is None
 
 
-def test_without_a_snapshot_day_the_web_servers_date_bars():
+def test_without_a_snapshot_day_the_day_of_saving_bars():
     assert metadata_start_dates(TOUCHED_BEFORE).unreadable_fields == (
         "sitemap_lastmod",
     )
