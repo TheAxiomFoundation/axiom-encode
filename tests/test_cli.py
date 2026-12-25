@@ -16026,6 +16026,8 @@ rules:
         )
         assert kwargs["target_relative_output"] == Path(self._TRIAL_TARGET)
         assert kwargs["replacement_overlay_scope"] is True
+        assert kwargs["replaced_module"].path == f"us/{self._TRIAL_TARGET}"
+        assert "synthetic_maximum_amount" in kwargs["replaced_module"].content
         assert checkout / "us" / self._TRIAL_TARGET in kwargs["extra_context_paths"]
         (workspace,) = workspaces
         interface = workspace.root / "importer-interface.txt"

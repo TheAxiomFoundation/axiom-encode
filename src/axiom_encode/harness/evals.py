@@ -264,6 +264,7 @@ from .source_completeness import (
 )
 from .start_date_evidence import (
     MetadataStartDates,
+    ReplacedModule,
     StartDateEvidence,
     candidate_start_date_evidence,
     citation_document_class,
@@ -271,6 +272,7 @@ from .start_date_evidence import (
     is_manual_citation,
     metadata_date_fields,
     metadata_start_dates,
+    offered_carried_starts,
     publisher_heading_in_records,
     refused_revision_dates_text,
     start_date_evidence_from_metadata,
@@ -630,6 +632,10 @@ _EVAL_CASE_TIMEOUT_SECONDS: ContextVar[int | None] = ContextVar(
 _RULESPEC_VALIDATION_STAGING_ROOT: ContextVar[Path | None] = ContextVar(
     "_RULESPEC_VALIDATION_STAGING_ROOT",
     default=None,
+)
+# The module that this encode replaces (:func:`_replaced_module_scope`).
+_REPLACED_MODULE: ContextVar[ReplacedModule | None] = ContextVar(
+    "_REPLACED_MODULE", default=None
 )
 _POLICYENGINE_HINT_BROAD_PLACEHOLDER_RE = re.compile(
     r"\b(?:"
@@ -2062,6 +2068,7 @@ def run_model_eval(
     producer_review_guidance: ProducerReviewGuidance | None = None,
     bind_source_verification: bool = False,
     required_import_paths: Sequence[Path] = (),
+    replaced_module: ReplacedModule | None = None,
 ) -> list[EvalResult]:
     """Run a deterministic comparison over one or more citations."""
     if producer_review_guidance is not None:
@@ -2128,6 +2135,7 @@ def run_model_eval(
     with (
         _authoritative_rulespec_dependency_scope(rulespec_dependency_roots),
         document_pages_scope(corpus_document_pages(corpus_release)),
+        _replaced_module_scope(replaced_module),
     ):
         for runner in runners:
             for citation, source_unit in resolved_sources:
@@ -11146,6 +11154,7 @@ def _eval_validator_pipeline(
             document.citation_path: document.body for document in amendment_documents
         },
         existing_target_oracle_contract=existing_target_oracle_contract,
+        replaced_module=_REPLACED_MODULE.get(),
         **(
             {"importer_interface": importer_interface}
             if importer_interface is not None
@@ -15876,6 +15885,7 @@ Preferred principal output:
                         else None
                     )
                 ),
+                carried_starts=offered_carried_starts(start_date_evidence, source_text),
             )
         )
     elif (
@@ -17043,6 +17053,22 @@ Do not respond with summaries, markdown prose, or file-write confirmations.
     )
 
 
+@contextlib.contextmanager
+def _replaced_module_scope(module: ReplacedModule | None) -> Iterator[None]:
+    """Encode and validate as the replacement of ``module``.
+
+    The prompt then offers the starts that a replacement may carry
+    (``start_date_evidence.offered_carried_starts``), and the validation of
+    the same encode admits them. ``None`` (every other encode) changes nothing.
+    """
+
+    token = _REPLACED_MODULE.set(module)
+    try:
+        yield
+    finally:
+        _REPLACED_MODULE.reset(token)
+
+
 def _workspace_start_date_evidence(
     source_metadata: Mapping[str, object] | None,
     local_corpus_release: object | None,
@@ -17061,11 +17087,14 @@ def _workspace_start_date_evidence(
     )
     if not isinstance(requested, str) or not requested.strip():
         return None
-    return candidate_start_date_evidence(
-        requested.strip(),
-        source_metadata,
-        local_corpus_release,
-        amendment_context=amendment_context,
+    return replace(
+        candidate_start_date_evidence(
+            requested.strip(),
+            source_metadata,
+            local_corpus_release,
+            amendment_context=amendment_context,
+        ),
+        replaced_module=_REPLACED_MODULE.get(),
     )
 
 
