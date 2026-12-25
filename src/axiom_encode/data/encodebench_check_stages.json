@@ -122,6 +122,7 @@
     "program:slot/fill-mismatch": "structure",
     "proof:operator-support/default-unstated": "stating_text",
     "proof:operator-support/floor-unstated": "stating_text",
+    "proof:requirement/malformed": "proof",
     "proof:source-evidence/excerpt-required": "stating_text",
     "proof:source-evidence/not-found": "proof",
     "proof:source-evidence/out-of-scope": "proof",

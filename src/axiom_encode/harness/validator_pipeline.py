@@ -300,6 +300,7 @@ from .start_date_evidence import (
     start_date_evidence_from_metadata,
     version_bound,
 )
+from .unique_key_yaml import safe_load_unique_keys as _safe_load_unique_keys
 
 logger = logging.getLogger(__name__)
 
@@ -729,46 +730,6 @@ def _without_sensitive_environment(env: Mapping[str, str]) -> dict[str, str]:
         for name, value in env.items()
         if not any(marker in name.upper() for marker in _SENSITIVE_ENV_NAME_MARKERS)
     }
-
-
-class _UniqueKeySafeLoader(yaml.SafeLoader):
-    """PyYAML safe loader that rejects duplicate mapping keys."""
-
-
-def _construct_mapping_without_duplicate_keys(
-    loader: yaml.SafeLoader,
-    node: yaml.nodes.MappingNode,
-    deep: bool = False,
-) -> dict[Any, Any]:
-    loader.flatten_mapping(node)
-    seen: set[Any] = set()
-    for key_node, _value_node in node.value:
-        key = loader.construct_object(key_node, deep=deep)
-        try:
-            duplicate = key in seen
-        except TypeError:
-            key = repr(key)
-            duplicate = key in seen
-        if duplicate:
-            raise yaml.constructor.ConstructorError(
-                "while constructing a mapping",
-                node.start_mark,
-                f"found duplicate key {key!r}",
-                key_node.start_mark,
-            )
-        seen.add(key)
-    return loader.construct_mapping(node, deep=deep)
-
-
-_UniqueKeySafeLoader.add_constructor(
-    yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG,
-    _construct_mapping_without_duplicate_keys,
-)
-
-
-def _safe_load_unique_keys(content: str) -> Any:
-    """Load YAML with duplicate mapping keys treated as parse errors."""
-    return yaml.load(content, Loader=_UniqueKeySafeLoader)
 
 
 _YAML_PLAIN_FORMULA_LINE = re.compile(
