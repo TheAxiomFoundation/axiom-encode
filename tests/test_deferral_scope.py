@@ -516,7 +516,23 @@ def test_every_blocker_still_needs_branch_evidence(missing):
 
 
 UNDER_THIS = "amount determined under this subsection shall be"
+FOR_ANY_MONTH = "amount determined for any month under this subsection shall be"
+BY_THE_SECRETARY = "amount determined by the Secretary under this subsection shall be"
+FOR_THE_YEAR = "amount determined for the taxable year under this section shall be"
 NEAREST = "rounded to the nearest one-hundredth of one percent"
+NUMBERS = {"90": "$90", "10": "$10", "500": "$500", "0.20": "20 percent"}
+
+
+def _module_issues(body):
+    """The findings for a module that defers (b) and has only its numbers."""
+
+    numbers = [
+        _rule(f"number_{index}", number, body, "(b)", kind="parameter")
+        for index, (number, words) in enumerate({**NUMBERS, "0.0001": NEAREST}.items())
+        if words in body
+    ]
+    source = f"(a) Credit {CREDIT}\n\n(b) Veterans {body}"
+    return _analyze([RATE, BASE_CREDIT, *numbers], DEFER_B, source=source)
 
 
 @pytest.mark.parametrize(
@@ -528,17 +544,28 @@ NEAREST = "rounded to the nearest one-hundredth of one percent"
         f"{SUPPLEMENT} However, the rate determined under this subsection shall be {NEAREST}.",
         f"{SUPPLEMENT} Any amount computed under this section is halved if it exceeds $90.",
         f"{SUPPLEMENT} Any amount calculated under this section is halved if it exceeds $90.",
+        f"{SUPPLEMENT} The {FOR_ANY_MONTH} reduced by $90.",
+        f"(1) In general {SUPPLEMENT} (2) Reduction The {FOR_ANY_MONTH} reduced by $90.",
+        f"{SUPPLEMENT} The {BY_THE_SECRETARY} reduced by $90.",
+        f"{SUPPLEMENT} The {FOR_THE_YEAR} rounded to the nearest $10.",
     ],
 )
 def test_an_amount_determined_here_waits_with_the_deferral(body):
     assert _owed(body) == []
-    source = f"(a) Credit {CREDIT}\n\n(b) Veterans {body}"
-    numbers = [
-        _rule(f"number_{n}", n, body, "(b)", kind="parameter")
-        for n in ("90", "10", "0.0001")
-        if n in body or (n == "0.0001" and NEAREST in body)
-    ]
-    assert _analyze([RATE, BASE_CREDIT, *numbers], DEFER_B, source=source) == ()
+    assert _module_issues(body) == ()
+
+
+@pytest.mark.parametrize(
+    "rule",
+    [
+        "Once the income is determined by March, the bonus under this subsection is $500.",
+        # "Determined" is too far away to say anything about the bonus.
+        "A worker who is determined to be a veteran of the armed forces shall be paid "
+        "a bonus of $500 under this subsection.",
+    ],
+)
+def test_another_thing_determined_does_not_link_the_rule(rule):
+    assert _owed(f"{SUPPLEMENT} {rule}") == [rule]
 
 
 @pytest.mark.parametrize(
@@ -554,6 +581,29 @@ def test_an_amount_determined_here_waits_with_the_deferral(body):
 def test_a_relative_clause_does_not_make_an_item_a_sentence(tips):
     body = f"The supplement is the sum of: (1) The {CITED}. (2) 20 percent of {tips}."
     assert _owed(body) == []
+
+
+SUM = f"The training supplement is the sum of: (1) The {CITED}."
+
+
+@pytest.mark.parametrize(
+    "operand",
+    [
+        "20 percent of wages if the worker is a veteran.",
+        "$90 if the worker is a veteran.",
+        "$90 unless the worker is a minor.",
+        "$90 for a veteran.",
+    ],
+)
+def test_a_condition_does_not_make_an_item_a_sentence(operand):
+    body = f"{SUM} (2) {operand}"
+    assert _owed(body) == []
+    assert _module_issues(body) == ()
+
+
+def test_a_sentence_that_opens_with_its_condition_stays_a_sentence():
+    item = "(2) If the worker is a veteran, the bonus is $90."
+    assert _owed(f"{SUM} {item}") == [item]
 
 
 @pytest.mark.parametrize("such", ["such worker", "said worker", "that worker"])
@@ -598,3 +648,63 @@ def test_section_numbers_in_other_forms():
     # These follow the word "section" and are no section.
     assert awaited("The section 7777 percent rule isn't encoded.") == set()
     assert awaited("Section 7777 U.S.C. isn't encoded.") == set()
+
+
+ALLOWED = f"There shall be allowed as a tax credit the {CITED}."
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        f"{ALLOWED} No credit shall be allowed under this subsection if the worker is a minor.",
+        f"{SUPPLEMENT} A supplement under this subsection shall not be paid if the worker is a minor.",
+        f"{ALLOWED} No credit may be paid under this section if the worker is a minor.",
+        f"{ALLOWED} No credit is allowable under this section if the worker is a minor.",
+        f"{ALLOWED} A credit is not payable under this subsection if the worker is a minor.",
+        f"{ALLOWED} Any credit provided under this subsection ends if the worker is a minor.",
+        f"{ALLOWED} Any credit made under this subsection ends if the worker is a minor.",
+    ],
+)
+def test_a_denial_of_the_awaited_quantity_waits_with_it(body):
+    assert _owed(body) == []
+    assert _module_issues(body) == ()
+
+
+TRAINED = SUPPLEMENT.replace("The", "If a worker trains, the", 1)
+
+
+@pytest.mark.parametrize(
+    ("before", "rule"),
+    [
+        (
+            SUPPLEMENT,
+            "If the worker is a veteran, the credit under this subsection is increased by $500.",
+        ),
+        (
+            SUPPLEMENT,
+            "If the worker is a veteran, the bonus paid under this subsection is increased by $90.",
+        ),
+        (
+            f"The following apply: (1) The {CITED}.",
+            "(2) Each veteran receives an increase of $500 if the worker served.",
+        ),
+        (
+            TRAINED,
+            "If a worker is a veteran, the credit of such worker is increased by $500.",
+        ),
+        # The word before "under this subsection" isn't always the quantity.
+        (
+            TRAINED,
+            "If the worker is a veteran, the credit allowed to a worker under this "
+            "subsection is increased by $500.",
+        ),
+        (
+            ALLOWED,
+            "A bonus of $90 shall not be paid under this subsection if the worker is a minor.",
+        ),
+    ],
+)
+def test_a_rule_beside_the_awaited_quantity_stays_owed(before, rule):
+    body = f"{before} {rule}"
+    assert _owed(body) == [rule]
+    assert {OUTPUT, CONTROL} & _checks(_module_issues(body))

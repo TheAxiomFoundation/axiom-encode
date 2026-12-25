@@ -65,7 +65,9 @@ _FINITE_VERB = re.compile(
     r"means?|equals?|appl(?:y|ies)|includes?|receives?)\b",
     re.IGNORECASE,
 )
-_RELATIVE_CLAUSE = re.compile(r"\b(?:that|which|who)\b[^,;.]*", re.IGNORECASE)
+_SUBORDINATE_CLAUSE = re.compile(
+    r"\b(?:that|which|who|if|unless)\b[^,;.]*", re.IGNORECASE
+)
 _SENTENCE_END = re.compile("[.!?][\"'\u201d\u2019)\\]]*$")
 _ABBREVIATION_END = re.compile(
     r"\b(?:[A-Z]|[Ss]ecs?|[Nn]os?|[Aa]rts?|[Pp]ars?|[Pp]ub|[Ss]tat|[Rr]egs?|[Rr]ev|"
@@ -93,11 +95,14 @@ def sentence_spans(
             first = _LABEL_NAME.findall(label.group())[0]
             while open_lists and not re.fullmatch(open_lists[-1][0], first):
                 open_lists.pop()
-        # "Tips that the worker receives" is an item, not a sentence.
+        # "Tips that the worker receives" and "$90 if the worker is a veteran" are
+        # items, not sentences.
         if (
             label
             and open_lists
-            and not (closed and _FINITE_VERB.search(_RELATIVE_CLAUSE.sub(" ", piece)))
+            and not (
+                closed and _FINITE_VERB.search(_SUBORDINATE_CLAUSE.sub(" ", piece))
+            )
         ):
             opener = open_lists[-1][1]
             sentences[opener:] = [(sentences[opener][0], end)]
@@ -138,9 +143,11 @@ _OWN_RULE = re.compile(
     r"[$£€]|\b\d[\d,.]*\s*(?:%|percent\b|dollars?\b)",
     re.IGNORECASE,
 )
-# "The amount determined under this subsection" isn't known without the rest of it.
+# "The amount determined (for any month) under this subsection" isn't known without
+# the rest of it.
 _DETERMINED = re.compile(
-    r"\b(?:determined|computed|calculated)\s+under\s*$", re.IGNORECASE
+    r"\b(?:determined|computed|calculated)\s+(?:[^,;.]{1,40}\s)?under\s*$",
+    re.IGNORECASE,
 )
 _POINTS_BACK = re.compile(
     r"\bso\s+(?:determined|computed|calculated|obtained|adjusted)\b|"
@@ -151,15 +158,23 @@ _POINTS_BACK = re.compile(
     re.IGNORECASE,
 )
 _SUCH = re.compile(r"\b(?:such|said)\s+(?:an?\s+)?(?!as\b)([\w-]+)", re.IGNORECASE)
-_QUANTITY = (
-    r"((?:[\w'\u2019-]+\s+){0,4}?(?:amount|credit|deduction|benefit|allotment|"
+_QUANTITY_NOUN = (
+    r"(?:amount|credit|deduction|benefit|allotment|"
     r"allowance|payment|tax|rate|percentage|limit|limitation|threshold|exemption|"
     r"exclusion|reduction|increase|adjustment|excess|maximum|minimum|sum|total|value|"
     r"cost|fee|premium|contribution|interest|subsidy|grant|award|supplement|refund|"
     r"standard|level|ratio|income|earnings|resources|assets|expenses|wages|period|"
-    r"date|age)s?)"
+    r"date|age)s?"
 )
+_QUANTITY = rf"((?:[\w'\u2019-]+\s+){{0,4}}?{_QUANTITY_NOUN})"
 _USED_QUANTITY = re.compile(rf"\b(?:the|that|this|its|their)\s+{_QUANTITY}\b", re.I)
+# "No credit shall be allowed under this subsection" uses the credit set before it.
+_UNDER_THIS = re.compile(
+    rf"\b({_QUANTITY_NOUN})\s+(?:(?:is|shall\s+be|may\s+be)\s+)?(?:not\s+)?"
+    r"(?:(?:allowed|allowable|payable|paid|provided|made)\s+)?"
+    r"under\s+this\s+(?:sub)?section\b",
+    re.IGNORECASE,
+)
 # `the amount of wages` says itself which amount it means; `the amount` does not.
 _OWN_MEANING = re.compile(
     r"\s+(?:of|by|in|that|which|determined|described|specified|paid|equal)\b", re.I
@@ -209,6 +224,7 @@ def _reads(text: str) -> tuple[bool, set[str], bool, list[str], list[str]]:
         if " " in match.group(1) or not _OWN_MEANING.match(text, match.end())
     ]
     used.extend(such)
+    used.extend(match[1] for match in _UNDER_THIS.finditer(text))
     set_ = [quantity or term for quantity, term in _SET_QUANTITY.findall(text)]
     return this_unit, labels, points_back, used, [name for name in set_ if " " in name]
 
