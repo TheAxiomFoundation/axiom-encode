@@ -1930,7 +1930,6 @@ ARCHIVED = {
     "metadata",
     [
         TOUCHED_BEFORE,
-        {**TOUCHED_BEFORE, "archive_timestamp": "20260717082733"},
         {"sitemap_lastmod": "2025-02-24"},
         {"sitemap_lastmod": "2026-07-17T23:59:59Z"},
     ],
@@ -1959,18 +1958,15 @@ def test_a_page_last_saved_before_the_snapshot_leaves_it(metadata):
 @pytest.mark.parametrize(
     "metadata",
     [
-        # Touched after the snapshot, and no copy of the snapshot day.
         {"sitemap_lastmod": "2026-07-18T00:00:01Z"},
-        # A copy of the snapshot day, but the page changed before the floor.
-        {**ARCHIVED, "sitemap_lastmod": "2026-07-19T14:57:54-05:00"},
         ARCHIVED,
-        # A copy that is older than the last change of the page.
+        # Every copy from a web archive bars, whenever the page was saved: here
+        # before the copy, after it on the same day, and with a copy of a day
+        # before the last change.
+        {**TOUCHED_BEFORE, "archive_timestamp": "20260717082733"},
+        {**ARCHIVED, "sitemap_lastmod": "2026-07-17T15:42:42-06:00"},
         {**TOUCHED_BEFORE, "archive_timestamp": "20240101000000"},
-        {**TOUCHED_BEFORE, "archive_timestamp": "20260717"},
-        {**ARCHIVED, "archive_timestamp": "20260716082733"},
-        {**ARCHIVED, "archive_timestamp": "20260802082733"},
-        {**ARCHIVED, "archive_timestamp": "20260717"},
-        {**ARCHIVED, "archive_timestamp": 20260717082733},
+        {**TOUCHED_BEFORE, "archive_timestamp": None},
         # Not the form of a sitemap, no calendar date, or not a top-level key.
         {"sitemap_lastmod": "2025-02-24, for rules from 2025-10-01"},
         {"sitemap_lastmod": "2025-02-30"},
@@ -1978,7 +1974,7 @@ def test_a_page_last_saved_before_the_snapshot_leaves_it(metadata):
         {"page": TOUCHED_BEFORE},
     ],
 )
-def test_a_page_saved_after_the_snapshot_bars_it(metadata):
+def test_a_later_day_or_an_archived_copy_bars_the_snapshot(metadata):
     read = metadata_start_dates(metadata, source_as_of=SNAPSHOT)
     assert read.unreadable_fields == (next(iter(metadata)),)
     assert _basis(SNAPSHOT, evidence(stated_metadata=read)) is None

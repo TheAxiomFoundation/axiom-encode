@@ -231,11 +231,10 @@ US_CODE_SOURCE_HOST = "uscode.house.gov"
 US_CODE_CAPTURE_DATE_FIELDS = ("created_date",)
 # The day on which the publisher last saved the page, from the site's sitemap
 # (#3151). It doesn't say from when a rule of the page counts, and it leaves the
-# snapshot alone where the stored text is the page of the snapshot day and was
-# not changed after it: the page was last saved on that day or before, and a
-# text from a web archive was saved on that day (``archive_timestamp``). Any later
-# date bars, also beside an archive copy: the snapshot offers the evidence floor
-# too, and the page can have changed before that day.
+# snapshot alone only where the page was last saved on the snapshot day or before.
+# A later date bars: the stored text can be older or newer than that change. So
+# does any copy from a web archive (``archive_timestamp``): the page can have been
+# saved again after the copy was made, on the same day too.
 SITEMAP_DATE_FIELD = "sitemap_lastmod"
 ARCHIVE_TIME_FIELD = "archive_timestamp"
 _SITEMAP_DATE = re.compile(
@@ -341,15 +340,7 @@ def _is_capture_sitemap_date(
     touched = _strict_iso_date(match["day"]) if match else None
     if touched is None or source_as_of is None:
         return False
-    archived = metadata.get(ARCHIVE_TIME_FIELD)
-    return touched <= source_as_of and (
-        archived is None
-        or (
-            isinstance(archived, str)
-            and re.fullmatch(r"[0-9]{14}", archived) is not None
-            and archived[:8] == source_as_of.strftime("%Y%m%d")
-        )
-    )
+    return touched <= source_as_of and ARCHIVE_TIME_FIELD not in metadata
 
 
 def _is_capture_note(value: object) -> bool:

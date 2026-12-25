@@ -612,9 +612,8 @@ versions), in this order (`start_basis`):
 
 `sitemap_lastmod`, a top-level key, is the day on which the publisher last saved
 the page, from the site's sitemap. It is exempt where the date is `source_as_of` or earlier
-and `archive_timestamp`, if the row has one, shows that a web archive saved the text
-on the snapshot day. A later date bars, also beside such a copy: the snapshot offers
-the evidence floor too, and the page can have changed before that day.
+and the row has no `archive_timestamp`. A later date bars. So does every copy from a web
+archive: the page can have been saved again after the copy was made, on the same day too.
 
 A capture note is a top-level `discovered_via` or `access_note` string: how the
 corpus found or fetched the document. An ISO date directly after a lead that the
