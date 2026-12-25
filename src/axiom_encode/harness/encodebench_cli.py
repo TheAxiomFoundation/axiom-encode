@@ -33,7 +33,10 @@ from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
 
 from axiom_encode import __version__
-from axiom_encode.harness.encodebench_content_cli import add_content_read
+from axiom_encode.harness.encodebench_content_cli import (
+    add_content_read,
+    add_engine_check,
+)
 from axiom_encode.harness.encodebench_encoder_track import (
     fold_encoder_track,
     render_encoder_track_markdown,
@@ -829,6 +832,7 @@ def build_parser() -> argparse.ArgumentParser:
     ref.set_defaults(func=cmd_reference)
 
     add_content_read(sub)
+    add_engine_check(sub)
     return parser
 
 
