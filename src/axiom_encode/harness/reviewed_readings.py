@@ -609,12 +609,12 @@ def witness(
             same = sc._formula_runtime_values_equal
             if a["period"] != b["period"] or same(x, y) or left.keys() != right.keys():
                 continue
-            if (
-                row.get("defines")
-                and fits(name, row["operand_words"])
-                and (result is None or not same(va[result], vb[result]))
-            ):
-                return True
+            if row.get("defines") and fits(name, row["operand_words"]):
+                # Here the class is this rule's own result. Another result must
+                # move when it is given the other case's class.
+                swaps = (a, va, {name: vb[name]}), (b, vb, {name: va[name]})
+                if result in (None, name) or follows(result, rules, swaps, env, set()):
+                    return True
             changed = {n for n in left if not same(left[n], right[n])}
             sides = (a, va), (b, vb)
             for n in ra & rb:
@@ -845,9 +845,11 @@ def explain(issues, failures):
                 )
             if "reviewer" not in row:
                 hint += (
-                    " Each amount that no other amount reads, and each amount that cites"
-                    " the whole unit, must read such a rule in both cases and change too."
+                    " Each amount that no other amount reads must read such a rule in both"
+                    " cases and change with it."
                 )
+                if not row["defines"]:
+                    hint += " So must each amount that cites the whole unit."
         checks = (
             (
                 sc.CHECK_TESTS_FORMULA_BRANCH_UNWITNESSED.id,
