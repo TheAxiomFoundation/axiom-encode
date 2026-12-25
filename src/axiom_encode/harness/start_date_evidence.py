@@ -471,9 +471,9 @@ class StartDateEvidence:
     stated_metadata: MetadataStartDates | None = None
     row_heading: str | None = None
     unit_citation_paths: tuple[str, ...] = ()
+    manual_prefixes: tuple[str, ...] = ()
     predecessor_rulespec: str | None = None
     effective_phrases: tuple[str, ...] = ()
-    manual_prefixes: tuple[str, ...] = ()
 
     @property
     def revision_dates(self) -> frozenset[date]:
