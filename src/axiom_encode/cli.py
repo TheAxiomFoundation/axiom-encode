@@ -35406,11 +35406,8 @@ def _guard_reviewed_row_issues(
 
     from axiom_encode import reviewed_unit_rows as reviewed
 
-    from .yaml_anchor_limit import (
-        MAX_WRITTEN_OUT_BYTES,
-        OversizedDraftError,
-        check_written_out_size,
-    )
+    from .source_hash import _MAX_RULESPEC_YAML_BYTES
+    from .yaml_anchor_limit import OversizedDraftError, check_written_out_size
 
     root = repo_path.resolve()
     files = sorted({path for path in changed if reviewed.is_classification_path(path)})
@@ -35428,7 +35425,7 @@ def _guard_reviewed_row_issues(
                 root,
                 root / relative,
                 label="changed module",
-                max_bytes=MAX_WRITTEN_OUT_BYTES,
+                max_bytes=_MAX_RULESPEC_YAML_BYTES,
             ).decode("utf-8")
             check_written_out_size(source, "module")
             payload = _safe_load_unique_keys(source)

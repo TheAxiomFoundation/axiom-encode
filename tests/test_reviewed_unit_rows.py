@@ -720,7 +720,7 @@ def test_a_linked_or_too_long_module_is_refused(tmp_path):
             unparsed_modules=[],
         )
 
-    target.write_text("# " + "x" * yaml_anchor_limit.MAX_WRITTEN_OUT_BYTES)
+    target.write_text("# " + "x" * 4 * 1024 * 1024)
     assert "safety limit" in refusals()[0]
     target.unlink()
     (tmp_path / "elsewhere.yaml").write_text(MODULE_TEXT)
