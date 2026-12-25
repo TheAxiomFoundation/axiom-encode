@@ -1818,6 +1818,21 @@ one yes or no for the import gives both asserted results. This covers formulas o
 `and`, `or` and `not` with a `Judgment` result. An import that may differ, or that
 either value would fit, stays refused.
 
+**A choice between two amounts.** "Adjusted gross income (or, if greater, earned income)"
+and "(or, if less, X)" pick one of two amounts. A pair counts for such a sentence
+(`harness/two_amount_choice.py`) when the rule that quotes it depends on the two amounts
+only through the greater (or lesser) one, and the second amount decides in one of the two
+cases and not in the other. The check calculates the rule at and beside its own numbers,
+table values included, so `max`, an `if`, two comparisons and a helper are the same to it.
+Both amounts need the law's own words as names. When the sentence defines an amount
+(`The "X" is the amount of ... above which`), the rule must read X, and the result must
+change just above it, or at it for "at or above which". An imported second amount needs
+no value: if the first one stays and the result changes, the second must have decided.
+Such a pair may leave open whether the second amount was already the greater one in the
+other case. An imported first amount, a rule with more than twelve different numbers,
+and a sentence with a second condition stay refused. The check doesn't compare the
+result's name with the law. Page 14 of Rev. Proc. 2025-32 keeps its older, stricter route.
+
 **A derived relation that a rule counts.** No companion test can assert a
 `derived_relation`. It needs no assertion of its own when a case asserts a rule that
 counts or sums over it (`len`, `count_where`, `sum`, `sum_where`), directly or through
