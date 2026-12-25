@@ -476,36 +476,48 @@ one of the following kinds of evidence.
 
 - A required bound document gives the date in `commencement_date` and its own
   provision targets match the requested citation. Discovery compares whole
-  path segments and accepts the unit, its ancestors and its descendants. A
-  required commencement section targeting only another unit can supply text
-  for a proof. Its metadata cannot date this unit.
+  path segments and accepts the unit, its ancestors and its descendants. When
+  no such document gives a date, the date of its required commencement section
+  counts if that section names no target. The date of a section that targets
+  only another unit never counts. Its text can still be quoted in a proof.
 - An `effective_period` atom for that version quotes a bound document or
   another manual page of the same publisher. Both the quote and page state
-  the effective date. “Effective” can open a statement, follow a list mark,
-  bracket or table bar, or appear in “is effective” or “shall be effective”.
-  A lower-case “effective” can follow “last revised 03/23/2026”. Numeric US
-  dates here are month first. “Effective 03/2026” and “For benefit month
-  03/2026 and ongoing” support only 1 March.
-- The same kind of atom quotes a complete commencement sentence in a required
-  bound document. The reader normalizes Unicode and whitespace, then matches
-  the quote at an unquoted occurrence through the final full stop. A leading
-  paragraph number may be included or omitted. The subject must be the act
-  or a numbered provision. If the document has several commencement verbs,
-  only a numbered provision qualifies.
+  the effective date. “Effective” must open its statement: with a capital at
+  the start of a paragraph or after `.`, `;`, `:` or a round or square bullet,
+  or after “is”, “becomes” or “shall be”. A lower-case “effective” can follow
+  “last revised 03/23/2026”. After a bracket, a dash or another list mark it is
+  not read, because the date can be an end there (“Cancelled (Effective
+  03/01/2026)”). Numeric US dates are month first. “Effective 03/2026” and
+  “For benefit month 03/2026 and ongoing” support only 1 March.
+- The same kind of atom quotes a whole commencement sentence of a required
+  bound document, from its subject (or its paragraph number or heading) to its
+  full stop. English, German and Danish forms are read.
 
-Examples for a single start include “Dieses Gesetz tritt vorbehaltlich des
-Absatzes 2 am 1. Januar 2025 in Kraft.”, “Loven træder i kraft den 1. januar
-2026.” and “This Act takes effect subject to section 9 on 1 January 2026.”
-A named subject such as “Die Artikel 2, 4 und 6 treten am 1. Januar 2026 in
-Kraft.” or “Section 9 comes into force on 1 January 2026.” also works for
-multiple starts. English dates may use ISO order. A reference between verb
-and date needs a provision number.
+The sentence states one date and nothing else, and its subject is a numbered
+provision: “Section 9 comes into force on 1 January 2026.”, “Die Artikel 2, 4
+und 6 treten am 1. Januar 2026 in Kraft.”, “§ 3 træder i kraft den 1. januar
+2026.” It must begin where a sentence certainly begins: at the start of the
+document, under a numbered commencement heading, or after a sentence that ends
+in a year or in “in Kraft”. After any other full stop it is not read, because
+that can belong to an abbreviation (“The repeal of 42 U.S.C. Section 9 takes
+effect on …”).
 
-The reader deliberately refuses longer sentences, including “This Act takes
-effect on 1 January 2026 and applies to all claims.” A separate sentence
-about application does not change the result. The check cannot establish
-which rule a named provision governs. The proof exposes that choice for review.
-See [the evidence reader](../src/axiom_encode/harness/amendment_start_evidence.py).
+“This Act takes effect on 1 January 2026.”, “Dieses Gesetz tritt …” and “Loven
+træder …” count only when the document holds nothing but that sentence and its
+heading. Any further text can start a provision on another day.
+
+Quotations are skipped if their marks open one way and close another (“…”,
+„…“, «…», »…«) and all of them close. A document with any other quotation mark,
+or with one that stays open, is not read for commencement sentences.
+
+Limits: a sentence with an exception (“vorbehaltlich des Absatzes 2”, “subject
+to section 9”) or a further clause (“and applies to all claims”) is not read.
+What the reader refuses still needs a `commencement_date`. The check cannot see
+which rule a named provision governs, whether a later sentence sets a condition,
+whether another section of the act sets another day, or that words of another act
+stand there without quotation marks. The proof shows the sentence to a reviewer.
+See
+[the evidence reader](../src/axiom_encode/harness/amendment_start_evidence.py).
 
 `validate` of an
 existing module supplies no attestation and keeps the manual-only check of the
