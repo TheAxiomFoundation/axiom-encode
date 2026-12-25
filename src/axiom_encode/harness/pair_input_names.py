@@ -7,7 +7,6 @@ word of a short name, so none rests on one shared word.
 
 from __future__ import annotations
 
-import ast
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
@@ -113,53 +112,6 @@ def _switched_input(
     if value is None or name not in sc._rule_transitive_read_names(helper, rules):
         return None
     return sc._normalized_selector_name(name), value
-
-
-def reversed_helper_pairs(
-    witnesses: set[sc._ExceptionWitness],
-    condition: str,
-    rules: Mapping[str, dict[str, Any]],
-) -> set[tuple[str, tuple[int, ...]]]:
-    """An intermediate negation cannot prove that the final rule switches off."""
-
-    reversed_pairs = set()
-    for witness in witnesses:
-        if not witness.boolean_effect or witness.selector_name not in rules:
-            continue
-        rule = rules[witness.rule_name]
-        if sc._exception_witness_satisfies_requirement(witness, "exclude", rule=rule):
-            continue
-        # A conjunction gives the main condition as well as the exception.
-        formula = sc._unambiguous_rule_formula_text(rule)
-        result = sc._parse_formula_expression(formula or "")
-        if not isinstance(result, ast.BoolOp) or not isinstance(result.op, ast.And):
-            continue
-        name, active = witness.selector_name, witness.active_value
-        chain: set[str] = set()
-        while name in rules and name not in chain:
-            chain.add(name)
-            formula = sc._unambiguous_rule_formula_text(rules[name])
-            node = sc._parse_formula_expression(formula or "")
-            while isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
-                active = not active
-                node = node.operand
-            if not isinstance(node, ast.Name):
-                break
-            name = node.id
-        else:
-            if name in rules:
-                continue
-            fact = sc._normalized_selector_name(name)
-            expected = sc._source_exception_selector_active_value(condition, fact)
-            if (
-                len(sc._source_selector_distinctive_tokens(fact)) > 1
-                and sc._source_selector_relevance_matches(condition, fact)
-                and active == expected
-            ):
-                reversed_pairs.update(
-                    (helper, witness.case_pair_identity) for helper in chain
-                )
-    return reversed_pairs
 
 
 def named_witnesses(

@@ -176,48 +176,50 @@ def test_a_helper_rule_carries_the_exception_of_its_input(fact, bar, right):
 
 
 @pytest.mark.parametrize(
-    ("formulas", "values"),
+    ("provision", "fact", "helper", "output", "negate"),
     [
-        ((REFUSED,), (True,)),
-        ((REFUSED, "not first_helper"), (True, False)),
-        ((f"not {REFUSED}", "first_helper"), (False, False)),
-        ((REFUSED, "not first_helper", "not second_helper"), (True, False, True)),
+        (
+            "A person is entitled to a supplement unless ",
+            "claim_made",
+            "person_is_entitled",
+            "refusal_notice_due",
+            True,
+        ),
+        (DISPUTE, "dispute", "labor_dispute_bar_stands", "benefits_payable", True),
+        (
+            DISPUTE,
+            "dispute",
+            "labor_dispute_bar_stands",
+            "claimant_is_disqualified",
+            False,
+        ),
+        (
+            "A person is not eligible for benefits if ",
+            "claim_made",
+            "claim_may_proceed",
+            "bar_applies",
+            True,
+        ),
     ],
 )
-@pytest.mark.parametrize("right", [True, False])
-def test_bar_through_helpers(formulas, values, right):
-    law = f"{DISPUTE}the employer refused to conform to the agreement."
-    names = ("first_helper", "second_helper", "third_helper")[: len(formulas)]
-    rules = dict(zip(names, formulas, strict=True))
-    negate = right == values[-1]
-    rules["bar_applies"] = f"dispute and {'not ' if negate else ''}{names[-1]}"
-    cases = []
-    for refused in (False, True):
-        facts = {"dispute": True, REFUSED: refused}
-        outputs = {
-            name: refused == value for name, value in zip(names, values, strict=True)
-        }
-        outputs["bar_applies"] = refused != right
-        cases.append(("2021", facts, outputs))
-    assert (pair_finding(law, rules, cases) is None) is right
-
-
-def test_two_facts_in_a_helper():
-    law = f"{DISPUTE}the employer refused to conform to the agreement."
+def test_another_rule_reading_a_helper_preserves_its_pair(
+    provision, fact, helper, output, negate
+):
+    law = f"{provision}the employer refused to conform to the agreement."
     rules = {
-        "first_helper": f"{REFUSED} and insured",
-        "second_helper": "not first_helper",
-        "bar_applies": "dispute and not second_helper",
+        helper: f"not {REFUSED}",
+        output: f"{fact} and {'not ' if negate else ''}{helper}",
     }
     cases = [
         (
             "2021",
-            {"dispute": True, REFUSED: v, "insured": True},
-            {"first_helper": v, "second_helper": not v, "bar_applies": v},
+            {fact: True, REFUSED: refused},
+            {helper: not refused, output: refused if negate else not refused},
         )
-        for v in (False, True)
+        for refused in (False, True)
     ]
     assert pair_finding(law, rules, cases) is None
+    assert pair_finding(law, rules, cases[:1]) is not None
 
 
 def _behind(helper, held, facts=({REFUSED: False}, {REFUSED: True}), active=True):
