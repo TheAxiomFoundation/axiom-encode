@@ -103,6 +103,8 @@ POINTS = [
     (forms.RULE_FORM_POSITION, "The limit is in Table 2 (see the end).", UNIT),
     (forms.RULE_APPENDIX_NUMBER, "Refer to Appendix A-9 for the amounts.", UNIT),
     (forms.RULE_APPENDIX_NUMBER, "Use Chapter M11, Appendix 2.", UNIT),
+    (forms.RULE_FORM_POSITION, "See Table 2 for the limits.", UNIT),
+    (forms.RULE_FORM_POSITION, "The worker reads Table 2 below.", UNIT),
     (forms.RULE_NAMED_FORM, "Send the checklist (IL444-0267) to the client.", ILLINOIS),
     (forms.RULE_REASON_CODE, "Reason code 556 or 583 is entered.", UNIT),
     (forms.RULE_REASON_CODE, "Use reason codes 556, 583 and 590.", UNIT),
@@ -300,6 +302,26 @@ def test_the_rules_read_only_units_of_the_united_states(rule, source, citation):
         ("The IL 100-2000 is the limit.", [2000.0]),
         ("Operations Memorandum 070104, 123456 households", [123456.0]),
         ("Notice 100 option 4 visits", [4.0]),
+        ("Median income\nSt. Louis, Missouri 45000\nDover, Ohio 42000", [45000.0]),
+        ("Room and board rates:\nPortland, Oregon 45000\nSalem", [45000.0]),
+        ("The office is at 12 Elm Street. In Salem, Oregon 42000.", [42000.0]),
+        ("Payment Table 1 – one person 943 2 – two persons 1,415", [1.0]),
+        ("The limits are in Table 1 – one person 943", [1.0]),
+        ("Payment Table 1 - Single 943 2 - Couple 1,415", [1.0]),
+        ("Household Income Table 1 (single) 1,305 2 (couple) 1,763", [1.0]),
+        ("Need Standard Table 1. One person 214 2. Two persons 338", [1.0]),
+        ("Income Limits Table 1 in household 1,580 2 in household", [1.0]),
+        ("Income Limits Appendix 1 in household 1,580", [1.0]),
+        ("Income Limits Table 1 to three persons 1,580", [1.0]),
+        ("Income Limits Table 1 or two persons 1,580", [1.0]),
+        ("Age Table 18 to under 21 214 21 to under 60 338", [18.0]),
+        ("Option 1 (up to $300) Option 2 (up to $450)", [1.0, 2.0]),
+        ("Option 1 is $300 and Option 2 is $450.", [1.0, 2.0]),
+        ("Use action code 30 or 60 from the date of the notice.", [60.0]),
+        ("The amount called into question 45 if it is not proven.", [45.0]),
+        ("A visa gift card counts. Codes C-1 for one adult, C-2.", [1.0, 2.0]),
+        ("Rate is 1 . 5 T I M E S T H E W A G E", [1.0, 5.0]),
+        ("Table 3 (three) persons", [3.0]),
         ("1.5 P E R C E N T of income", [1.5]),
     ],
 )
@@ -371,6 +393,8 @@ def test_a_zip_after_a_state_name_needs_its_street_or_box():
         }
 
     assert zip_rule in rules("P.O. Box 309, Ridge, Wisconsin 53701.")
+    assert zip_rule in rules("Room 334, Ridge, Wisconsin 53701.")
+    assert zip_rule in rules("P.O. Box 309\nRidge, Wisconsin 53701.")
     assert zip_rule in rules("12 Elm Street, Ridge, Wisconsin 53701.")
     assert zip_rule in rules("Ridge, Wisconsin 53701-0309.")
     assert zip_rule not in rules("Ridge, Wisconsin 53701.")

@@ -10,7 +10,8 @@ not read, and the same value elsewhere in the unit keeps its demand.
 
 A bare label word is weak: ``Table 1 1,632`` is a pay grid and ``Option 3 meals``
 is a count. So the forms with such a word also need a proof that the label ends
-at the number (``_LABEL_ENDS``).
+at the number (``_LABEL_ENDS``), and the label word must not end a title
+(``Income Limits Table 1``).
 
 Rules (US units; registered in ``numeric_recall_structural_labels``):
 
@@ -73,7 +74,7 @@ Rules (US units; registered in ``numeric_recall_structural_labels``):
     nonimmigrants, that section or a visa status.
 ``heading/letter-spaced-number``
     The section number of a heading that the extraction printed letter by letter
-    (``8 . 1 2 D E F I N I T I O N``).
+    (``8 . 1 2 D E F I N I T I O N``), where a line or a sentence opens.
 ``running-header/own-page-number``
     The number behind the letter-spaced manual name that opens a page (``S N A P
     M A N U A L`` and then ``310``), when it is the page number that ends the
@@ -149,15 +150,27 @@ _FREE = r"(?<![\w.,/$¢£¥€₹₩+‐-―−-])"
 _END = r"(?![\w%]|[.,/‐-―−-][0-9])"
 # What proves that a bare label word and its number end there: a closing mark, a
 # dash before a word, a line end before a word, or one of these words. A noun, a
-# number or an amount behind the number proves nothing (`Table 1 1,632`, `Option 3
-# meals`, `Appendix 2 individuals`), so the number keeps its demand.
+# number (also a spelled one) or an amount behind the number proves nothing
+# (`Table 1 1,632`, `Option 3 meals`, `Table 1 - one person`).
+_NO_NUMBER = (
+    r"(?!\s*(?:[$0-9]|(?i:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve"
+    r"|single|couple|up[ \t]+to)\b))"
+)
 _LABEL_ENDS = (
-    r"(?=\s*\Z|[ \t]*[.,;:?)\]\"”’'](?!\s*[$0-9])|[ \t]*[—–]\s*[A-Za-z(“\"]"
-    r"|[ \t]+-[ \t]+[A-Za-z(“\"]|[ \t]*\((?!\s*[$0-9])|[ \t]*\r?\n\s*[A-Za-z(“\"•]"
+    rf"(?=\s*\Z|[ \t]*[.,;:?)\]\"”’']{_NO_NUMBER}|[ \t]*[—–]{_NO_NUMBER}\s*[A-Za-z(“\"]"
+    rf"|[ \t]+-{_NO_NUMBER}[ \t]+[A-Za-z(“\"]|[ \t]*\({_NO_NUMBER}(?![^)\n]{{0,60}}\$)"
+    rf"|[ \t]*\r?\n{_NO_NUMBER}\s*[A-Za-z(“\"•]"
     r"|[ \t]+(?:is|are|was|were|has|have|may|must|shall|should|will|can|cannot|does"
     r"|shows?|contains|lists|describes|provides|appl(?:y|ies)|exceeds|equals?"
     r"|in|on|for|by|from|as|at|with|if|when|that|which|under|above|below|before|after|of"
-    r"|(?:and|or|to|through)(?!\s*[$0-9]))\b)"
+    rf"|and|or|to|through)\b{_NO_NUMBER})"
+)
+# A title that ends in the label word makes the number a row of its table
+# (`Income Limits Table 1 in household 1,580`). So a capitalized word directly
+# before the label must be one of these.
+_BEFORE_LABEL = re.compile(r"(?P<word>[A-Za-z0-9][\w'’/&-]*)[ \t]+\Z")
+_LABEL_MAY_FOLLOW = frozenset(
+    "See In Use Under From To The On At Of For Complete Enter Select Mark And Or".split()
 )
 _LIST = r"(?:,[ \t]*(?:(?:and|or)[ \t]+)?|[ \t]+(?:and|or|through)[ \t]+)"
 
@@ -235,7 +248,7 @@ _CHAPTER_NUMBER = re.compile(
 _CODE = r"[\"“‘']?[0-9]{2,4}(?![0-9])[\"”’']?"
 _REASON_CODE = re.compile(
     r"(?<![A-Za-z])(?:[Rr]eason|[Cc]losing|[Dd]enial|[Aa]ction)[ \t]+code"
-    rf"(?:[ \t]+(?P<one>{_CODE}(?:[ \t]+or[ \t]+{_CODE}|,?[ \t]+option[ \t]+[1-9])?)"
+    rf"(?:[ \t]+(?P<one>{_CODE}(?:(?<=[0-9]{{3}})[ \t]+or[ \t]+{_CODE}|,?[ \t]+option[ \t]+[1-9])?)"
     rf"|s[ \t]+(?P<many>{_listed(_CODE)})){_END}{_LABEL_ENDS}"
 )
 _NOTICE_OPTION = re.compile(
@@ -248,7 +261,7 @@ _QUESTION_NUMBER = re.compile(
     r"|s[ \t]+(?P<many>[1-9][0-9]?(?:,[ \t]*[1-9][0-9]?)*,?[ \t]+(?:and|or|through)[ \t]+"
     rf"[1-9][0-9]?)){_END}{_LABEL_ENDS}"
 )
-_IN_QUESTION = re.compile(r"(?i:\bin)\s+\Z")
+_IN_QUESTION = re.compile(r"(?i:\b(?:in|into|beyond|without|under|open))\s+\Z")
 _FORM_POSITION = re.compile(
     r"(?<![A-Za-z])(?:(?:Field|Option|Step|Line|Table)[ \t]+(?P<one>[1-9][0-9]?)"
     r"|Fields[ \t]+(?P<many>[1-9][0-9]?[ \t]?(?:[-–]|and|or|through)[ \t]?[1-9][0-9]?)"
@@ -260,19 +273,13 @@ _POST_OFFICE_BOX = re.compile(
     rf"(?P<number>[1-9][0-9]{{0,5}}){_END}(?!\s*\$)"
 )
 # The extraction can part the first letter from its word (`A ppendix`).
-_APPENDIX_NUMBERS = (
-    re.compile(
-        r"(?<![A-Za-z])A[ \t]?(?:ppendix|PPENDIX)[ \t]+[A-Z][ \t]?(?P<number>[1-9])"
-        rf"{_END}{_LABEL_ENDS}"
-    ),
-    re.compile(
-        r"(?<![A-Za-z])A[ \t]?(?:ppendix|PPENDIX)[ \t]+[A-Z]-[ \t]?"
-        rf"(?P<number>[1-9][0-9]?){_END}"
-    ),
-    re.compile(
-        r"(?<![A-Za-z])A[ \t]?(?:ppendix|PPENDIX)[ \t]+"
-        rf"(?P<number>[1-9][0-9]?){_END}{_LABEL_ENDS}"
-    ),
+_APPENDIX_HYPHEN = re.compile(
+    r"(?<![A-Za-z])A[ \t]?(?:ppendix|PPENDIX)[ \t]+[A-Z]-[ \t]?"
+    rf"(?P<number>[1-9][0-9]?){_END}"
+)
+_APPENDIX_NUMBER = re.compile(
+    r"(?<![A-Za-z])A[ \t]?(?:ppendix|PPENDIX)[ \t]+"
+    rf"(?:[A-Z][ \t]?(?P<lettered>[1-9])|(?P<number>[1-9][0-9]?)){_END}{_LABEL_ENDS}"
 )
 _OPERATIONS_MEMO = re.compile(
     r"(?<![A-Za-z])Operations[ \t]+Memorand(?:um[ \t]+(?:No\.?[ \t]+|#[ \t]?)?(?P<one>[0-9]{6})"
@@ -307,12 +314,13 @@ _NONIMMIGRANT_CLASS = re.compile(
 )
 _NONIMMIGRANT_TEXT = re.compile(
     r"(?i:\bnon-?[ \t]?immigrants?\b|\bvisa[ \t]+(?:holders?|status|class|category)\b"
-    r"|\bderivative\b[^.\n]{0,20}\bvisas?\b)|(?<![A-Za-z])(?:[A-Z]|[A-Z]-[1-9])[ \t]+visas?\b"
+    r"|\bderivative\b[^.\n]{0,20}\bvisas?\b)|(?<![A-Za-z])(?:[B-Z]|[A-Z]-[1-9])[ \t]+visas?\b"
     r"|101\(a\)\(15\)"
 )
 _SPACED_HEADING = re.compile(
     r"(?<!\S)(?P<number>[1-9](?: [0-9])? ?\. ?[1-9](?: [0-9])?)"
-    r"(?! (?:P E R|D O L L A R|D A Y|M O N T H|Y E A R|W E E K|H O U R|M E M B E R)\b)"
+    r"(?! (?:P E R|P E O P L E|A D U L T|T I M E S|D O L L A R|D A Y|M O N T H|Y E A R"
+    r"|W E E K|H O U R|M E M B E R))"
     r"(?= [A-Z](?: [A-Z&/,'’-]){4,}(?![A-Za-z]))"
 )
 _OWN_PAGE = re.compile(
@@ -322,6 +330,16 @@ _PATH_PAGE = re.compile(r"/page-(?P<page>[1-9][0-9]{0,3})/?\Z")
 _TELEPHONE = re.compile(
     r"(?<![\w$])(?P<number>\([2-9][0-9]{2}\)[ \t]?[2-9][0-9]{2}[ \t]?-[ \t]?[0-9]{4})(?![\w%-])"
 )
+
+
+def _label_may_stand(text: str, start: int) -> bool:
+    """No word of a title and no number stands directly before the label word."""
+
+    before = _BEFORE_LABEL.search(text, max(0, start - 40), start)
+    if before is None:
+        return True
+    word = before["word"]
+    return word[0].islower() or word in _LABEL_MAY_FOLLOW
 
 
 def _one_width(codes: str) -> bool:
@@ -385,7 +403,10 @@ def reference_number_spans(
 ) -> Iterator[tuple[str, _Span, _Span]]:
     """The rule, the discharged span and the whole match of each closed form."""
 
-    from axiom_encode.harness.source_completeness import _us_locator_is_bound
+    from axiom_encode.harness.source_completeness import (
+        _us_locator_is_bound,
+        _us_locator_opens_line_or_sentence,
+    )
 
     def free(match: re.Match[str]) -> bool:
         return not (
@@ -400,11 +421,10 @@ def reference_number_spans(
         (RULE_OWN_MANUAL_SECTION, _own_manual_patterns(text, corpus_citation_path)),
         (RULE_CHAPTER_NUMBER, (_CHAPTER_NUMBER,)),
         (RULE_NOTICE_OPTION, (_NOTICE_OPTION,)),
-        (RULE_APPENDIX_NUMBER, _APPENDIX_NUMBERS),
+        (RULE_APPENDIX_NUMBER, (_APPENDIX_HYPHEN,)),
         (RULE_FORM_POSITION, (_POST_OFFICE_BOX,)),
         (RULE_NUMBERED_GUIDE, (_NUMBERED_GUIDE,)),
         (RULE_NAMED_FORM, _NAMED_FORMS),
-        (RULE_SPACED_HEADING, (_SPACED_HEADING,)),
         (RULE_TELEPHONE, (_TELEPHONE,)),
     )
     for rule, patterns in simple:
@@ -419,6 +439,8 @@ def reference_number_spans(
         (RULE_STATE_RULE_NUMBER, _STATE_RULE_NUMBERS.get(state)),
         (RULE_NAMED_FORM, _ILLINOIS_FORM if state == "us-il" else None),
         (RULE_FORM_POSITION, _FORM_POSITION),
+        (RULE_APPENDIX_NUMBER, _APPENDIX_NUMBER),
+        (RULE_SPACED_HEADING, _SPACED_HEADING),
         (RULE_OPERATIONS_MEMO, _OPERATIONS_MEMO),
         (RULE_QUESTION_NUMBER, _QUESTION_NUMBER),
         (RULE_REASON_CODE, _REASON_CODE),
@@ -426,6 +448,15 @@ def reference_number_spans(
         for match in pattern.finditer(text) if pattern else ():
             if rule == RULE_QUESTION_NUMBER and _IN_QUESTION.search(
                 text, max(0, match.start() - 12), match.start()
+            ):
+                continue
+            if rule in (RULE_FORM_POSITION, RULE_APPENDIX_NUMBER) and not (
+                _label_may_stand(text, match.start())
+            ):
+                continue
+            # `2 . 5 P E O P L E` in a sentence is a value, no heading.
+            if rule == RULE_SPACED_HEADING and not _us_locator_opens_line_or_sentence(
+                text, match.start()
             ):
                 continue
             # Codes of one system have one width: `052 and 1200` is no code list.
