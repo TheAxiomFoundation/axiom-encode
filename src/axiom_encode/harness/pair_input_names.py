@@ -13,6 +13,7 @@ from dataclasses import replace
 from typing import Any
 
 from . import source_completeness as sc
+from .exception_fact_orientation import exception_part
 
 _DEFINING_PLACE = re.compile(
     r"_(?:under|in|of)_(?P<unit>section|regulation|clause|schedule)_"
@@ -113,6 +114,9 @@ def named_witnesses(
     """The pairs of yes-or-no facts that one of the three routes connects."""
 
     clause = sc._collapse_text(branch.text)
+    part = exception_part(branch.text, requirement=requirement)
+    if part is not None and part[1] != (requirement == "exclude"):
+        return set()
     cited = _CITED_CONDITION.search(clause)
     cited_words, cited_requirement = "", requirement
     if cited is not None and re.match(r"does\s+not\s+apply\b", condition_text, re.I):

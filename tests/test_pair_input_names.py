@@ -216,3 +216,97 @@ def test_a_helper_that_turns_the_fact_round_shows_the_reverse(helper, right):
     )
     # Marked as a pair that may add a match and never displace one.
     assert [pair.one_version for pair in shown] == ([True] if right else [])
+
+
+BENEFICIARY = "is_beneficiary_under_regulation_57"
+ENTITLEMENT = "A person is entitled to the supplement if the person is a resident"
+UNLESS = "unless the person is a beneficiary"
+LAW = f"{ENTITLEMENT}, {UNLESS}."
+
+
+@pytest.mark.parametrize(
+    ("law", "term", "accepted"),
+    [
+        (LAW, BENEFICIARY, False),
+        # The existing direction check also refuses the correct rule here.
+        (LAW, f"not {BENEFICIARY}", False),
+        (LAW, "is_beneficiary", False),
+        *[
+            (
+                f"A person {verb} if the person is a resident, {UNLESS}.",
+                f"not {BENEFICIARY}",
+                True,
+            )
+            for verb in ("is payable", "qualifies", "shall be paid", "may claim")
+        ],
+    ],
+)
+def test_exception_after_a_requirement(law, term, accepted):
+    name = term.removeprefix("not ")
+    output = "entitled_to_supplement"
+    cases = [
+        (
+            "2021",
+            {"is_resident": resident, name: beneficiary},
+            {output: resident and (beneficiary != term.startswith("not "))},
+        )
+        for resident in (False, True)
+        for beneficiary in (False, True)
+    ]
+    assert (
+        pair_finding(law, {output: f"is_resident and {term}"}, cases) is None
+    ) is accepted
+
+
+@pytest.mark.parametrize(
+    "effect", ["is eligible for benefits if", "is entitled to benefits when"]
+)
+def test_a_student_cannot_be_required(effect):
+    law = f"An individual {effect} the individual is unemployed, unless the individual is a student."
+    student = "is_student_under_regulation_57"
+    cases = [
+        ("2021", {"is_unemployed": u, student: s}, {"benefits": u and s})
+        for u in (False, True)
+        for s in (False, True)
+    ]
+    assert pair_finding(law, {"benefits": f"is_unemployed and {student}"}, cases)
+
+
+@pytest.mark.parametrize(
+    "law",
+    [
+        f"{ENTITLEMENT}, except if the person is a beneficiary.",
+        f"Unless the person is a beneficiary, {ENTITLEMENT.lower()}.",
+    ],
+)
+def test_switching_only_the_exception_cannot_prove_a_reversed_rule(law):
+    cases = [
+        ("2021", {"is_resident": True, BENEFICIARY: v}, {"entitled_to_supplement": v})
+        for v in (False, True)
+    ]
+    assert pair_finding(
+        law, {"entitled_to_supplement": f"is_resident and {BENEFICIARY}"}, cases
+    )
+
+
+def test_another_output_cannot_rescue_a_reversed_rule():
+    law = f"Unless the person is a beneficiary, {ENTITLEMENT.lower()}."
+    rules = {
+        "entitled_to_supplement": "is_resident and is_beneficiary",
+        "notice_needed": f"applied and {BENEFICIARY}",
+    }
+    cases = [
+        (
+            "2021",
+            {
+                "is_resident": True,
+                "is_beneficiary": plain,
+                "applied": True,
+                BENEFICIARY: qualified,
+            },
+            {"entitled_to_supplement": plain, "notice_needed": qualified},
+        )
+        for plain in (False, True)
+        for qualified in (False, True)
+    ]
+    assert pair_finding(law, rules, cases)
