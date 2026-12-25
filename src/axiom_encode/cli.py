@@ -40,11 +40,12 @@ from base64 import b64decode, b64encode
 from binascii import Error as BinasciiError
 from calendar import monthrange
 from collections import Counter, defaultdict, deque
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import asdict, dataclass, is_dataclass
 from dataclasses import replace as dataclass_replace
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation, localcontext
+from functools import partial
 from pathlib import Path
 from typing import Any, Callable, NamedTuple, NoReturn, Protocol
 
@@ -352,6 +353,7 @@ from .harness.pre_encode_gate import (
 from .harness.proof_validator import (
     _UNRESOLVED_NUMERIC_ALPHA_PARENT,
     MONEY_UNITS,
+    YAML_LOAD_ERRORS,
     MoneyAtomRatchet,
     ProofValidationResult,
     _rule_source_broad_structural_chains,
@@ -385,6 +387,7 @@ from .harness.source_completeness import (
     split_imprecise_deferral_branches,
 )
 from .harness.start_date_evidence import version_bound
+from .harness.unique_key_yaml import safe_load_unique_keys_with_position
 from .harness.validator_pipeline import (
     _SNAP_UTILITY_ALLOWANCE_SETTING_TARGETS,
     _US_TAX_JOINT_ONLY_ANY_OTHER_CASE_TEXT_PATTERN,
@@ -923,7 +926,7 @@ _MODEL_CODEX_APPLY_PER_FILE_WAIVER_MANIFEST_FIELDS = (
 _REVIEWED_CANDIDATE_PER_FILE_WAIVER_MANIFEST_FIELDS = (
     _REVIEWED_CANDIDATE_MANIFEST_FIELDS - _PER_FILE_WAIVER_FIELD_SWAP[0]
 ) | _PER_FILE_WAIVER_FIELD_SWAP[1]
-# A pin refresh (switched off): the provenance, waiver and signature fields of
+# A pin refresh (no writer makes one yet): the provenance, waiver and signature fields of
 # a promotion, the pinner's applied files, and the replay binding instead of
 # a source attestation and a validation execution (the bytes are derived; the
 # whole-tree validation of the replacement covered them).
@@ -3493,9 +3496,8 @@ def main():
         help="Explicit axiom-compose executable for composition modules",
     )
     if _replacement_receipt.enabled():
-        # Exposed only with both replacement switches on: switched off, the
-        # parser, its help and its errors are those of main, and the admission
-        # module is not imported.
+        # Exposed only with both replacement switches on. With either one off,
+        # the parser, its help and its errors are those of main.
         from . import reviewed_replacement_admission as _replacement_admission
 
         if _replacement_admission.REVIEWED_REPLACEMENT_ENABLED is True:
@@ -7700,7 +7702,7 @@ def cmd_proof_validate(args):
     for display_path, content in money_atom_files:
         try:
             payload = yaml.safe_load(content)
-        except (yaml.YAMLError, ValueError):
+        except YAML_LOAD_ERRORS:
             continue
         identity_issues = find_noncanonical_corpus_citation_path_issues(payload)
         if identity_issues:
@@ -23609,8 +23611,9 @@ def _replace_formula_identifier(content: str, *, old: str, new: str) -> str:
 
 def _repair_missing_source_proof_atoms(content: str) -> tuple[str, list[str]]:
     try:
-        payload = yaml.safe_load(content)
-    except (yaml.YAMLError, ValueError):
+        payload = safe_load_unique_keys_with_position(content)
+    except (yaml.YAMLError, RecursionError):
+        # Validation reports it. A rewrite could drop one of two equal keys.
         return content, []
     if not isinstance(payload, dict) or payload.get("format") != "rulespec/v1":
         return content, []
@@ -23641,6 +23644,17 @@ def _repair_missing_source_proof_atoms(content: str) -> tuple[str, list[str]]:
 
     if not repairs_by_rule:
         return content, []
+
+    if (
+        isinstance(module, dict)
+        and "proof_validation" in module
+        and not (
+            isinstance(module["proof_validation"], dict)
+            and module["proof_validation"].get("required") is True
+        )
+    ):
+        # Change the block that is there; a second one would be a repeated key.
+        return _insert_missing_source_proof_atoms_structured(payload, repairs_by_rule)
 
     lines = content.splitlines(keepends=True)
     lines = _ensure_module_proof_validation_required(lines, module)
@@ -31374,10 +31388,21 @@ def _open_guard_attestation_carry(
         return inactive(f"cannot inspect the change: {type(exc).__name__}: {exc}")
 
 
-def _guard_generated_change_issues(
+def _guard_generated_change_issues(repo_path: Path, **kwargs: Any) -> list[str]:
+    """The guard's issues, and each changed module that is not valid YAML."""
+
+    unparsed: list[str] = []
+    issues = _ordered_guard_change_issues(
+        repo_path, unparsed_modules=unparsed, **kwargs
+    )
+    return [*unparsed, *issues]
+
+
+def _ordered_guard_change_issues(
     repo_path: Path,
     *,
     corpus_path: Path,
+    unparsed_modules: list[str],
     base_ref: str | None = None,
     head_ref: str = "HEAD",
     roots: tuple[str, ...] = tuple(sorted(RULESPEC_ATOMIC_MODULE_ROOTS)),
@@ -31516,6 +31541,17 @@ def _guard_generated_change_issues(
             "--all found no protected RuleSpec YAML files or changed deletions; "
             "refusing to approve an empty corpus"
         ]
+    reviewed_row_issues = _guard_reviewed_row_issues(
+        repo_path,
+        changed,
+        base_ref=base_ref,
+        head_ref=head_ref,
+        roots=roots,
+        local_corpus_release=local_corpus_release,
+        unparsed_modules=unparsed_modules,
+    )
+    if reviewed_row_issues:
+        return reviewed_row_issues
     changed_manifest_paths = [
         path
         for path in changed
@@ -32878,7 +32914,7 @@ def _unreceipted_retirement_current_ownership_issues(
 #   signed re-encode of such a module is admitted (for ``old-layout``, with the
 #   deletion of the stale record), and it stays admitted after it. The three
 #   federal SNAP COLA tables are ``absent`` and need a re-encode or a split
-#   later, and the replacement and pin-refresh lanes are off today.
+#   later, and the writer of the replacement and pin-refresh lanes is off.
 #
 # To lock every first owner state, add the two other kinds here.
 RETIRED_SOURCE_METADATA_LOCKED_FIRST_OWNER_KINDS = frozenset(
@@ -35407,6 +35443,172 @@ def _guard_commit_file_bytes_unchecked(
         raise RuntimeError(f"The tree entry of {relative} at {commit} is malformed")
     # The exact listed blob, not a second lookup of the path.
     return _rulespec_migration_git_bytes(repo_path, "cat-file", "blob", object_id)
+
+
+def _guard_reviewed_row_issues(
+    repo_path: Path,
+    changed: Sequence[str],
+    *,
+    base_ref: str | None,
+    head_ref: str,
+    roots: tuple[str, ...],
+    local_corpus_release: LocalCorpusRelease,
+    unparsed_modules: list[str],
+) -> list[str]:
+    """Judge changed classification files, and changed modules against the rows.
+
+    The rows are read at the protected base, so a change cannot bring both a
+    module and the decision that admits it. A signed module does not record
+    the rows it was validated against; a row is therefore never deleted, and a
+    module that still defers a branch whose decision was withdrawn is refused
+    here, also when it was signed before the withdrawal.
+
+    A module that is not valid YAML goes to ``unparsed_modules``: the caller
+    refuses it beside the later findings of the guard. A module that no step may
+    load ends the guard here.
+    """
+
+    from axiom_encode import reviewed_unit_rows as reviewed
+
+    from .source_hash import _MAX_RULESPEC_YAML_BYTES
+    from .yaml_anchor_limit import OversizedDraftError, check_written_out_size
+
+    root = repo_path.resolve()
+    files = sorted({path for path in changed if reviewed.is_classification_path(path)})
+    modules: list[tuple[str, dict[str, Any], str]] = []
+    unreadable: list[Any] = []
+    for relative in sorted(set(changed)):
+        if (
+            not _is_protected_rulespec_yaml_path(Path(relative), roots=roots)
+            or relative.endswith(".test.yaml")
+            or not (repo_path / relative).is_file()
+        ):
+            continue
+        try:
+            source = read_bounded_regular_file(
+                root,
+                root / relative,
+                label="changed module",
+                max_bytes=_MAX_RULESPEC_YAML_BYTES,
+            ).decode("utf-8")
+            check_written_out_size(source, "module")
+            payload = _safe_load_unique_keys(source)
+            module = payload["module"]
+            citation = module["source_verification"]["corpus_citation_path"]
+        except (KeyError, TypeError):
+            # No single source unit: such a module cannot be promoted.
+            continue
+        except yaml.YAMLError as exc:
+            unparsed_modules.append(reviewed.unreadable_module_issue(relative, exc))
+            continue
+        except (OSError, ValueError, RecursionError, OversizedDraftError) as exc:
+            unreadable.append(reviewed.unreadable_module_issue(relative, exc))
+            continue
+        if module.get("deferred_outputs"):
+            modules.append((relative, payload, citation))
+    if not files and not modules:
+        return unreadable
+    head = reviewed.checkout_row_files(repo_path)
+    # Without a base the change is the work tree against its own commit. The
+    # refs are exact commits here; only a checkout without Git has none.
+    commit = base_ref or head_ref
+    base = (
+        reviewed.RowFiles(*_guard_classification_reader(repo_path, commit))
+        if re.fullmatch(r"[0-9a-f]{40}", commit)
+        else head
+    )
+    issues: list[str] = list(unreadable)
+    for relative in files:
+        issues.extend(reviewed.classification_change_issues(relative, base, head))
+    for relative, payload, citation in modules:
+        issues.extend(
+            reviewed.module_row_issues(
+                relative,
+                citation_path=citation,
+                base=base,
+                head=head,
+                unproven_deferrals=partial(
+                    _guard_unproven_deferrals,
+                    payload,
+                    citation,
+                    local_corpus_release,
+                ),
+            )
+        )
+    return issues
+
+
+def _guard_unproven_deferrals(
+    payload: dict[str, Any],
+    citation: str,
+    local_corpus_release: LocalCorpusRelease,
+    rows: Sequence[Any],
+) -> list[tuple[str, ...]]:
+    """The module's deferrals that do not hold with these rows on the pinned text."""
+
+    from axiom_encode.harness.source_completeness import unproven_deferral_branches
+    from axiom_encode.harness.validator_pipeline import (
+        _authenticated_same_act_aliases_from_metadata,
+    )
+    from axiom_encode.reviewed_unit_rows import unit_duty_rows
+
+    source = resolve_local_corpus_source(citation, local_corpus_release)
+    return unproven_deferral_branches(
+        payload,
+        corpus_citation_path=citation,
+        source_text=source.body,
+        authenticated_same_act_aliases=_authenticated_same_act_aliases_from_metadata(
+            {"source_attestation": source.to_attestation()}
+        ),
+        reviewed_duty_rows=unit_duty_rows(
+            rows,
+            citation,
+            source_sha256=source.resolved_text_sha256,
+            corpus_row_version=source.row.version,
+        ),
+    )
+
+
+def _guard_classification_reader(
+    repo_path: Path, commit: str
+) -> tuple[Callable[[str], bytes | None], Callable[[], Iterable[str]]]:
+    """Read and list classification files of a commit; its tree is listed once.
+
+    A failed query is a ``ReviewedRowError``, so that no caller reads it as an
+    absent file.
+    """
+
+    from axiom_encode.reviewed_unit_rows import ReviewedRowError, is_classification_path
+
+    blobs: dict[str, str] = {}
+    listed = False
+
+    def git(*arguments: str) -> bytes:
+        try:
+            return _rulespec_migration_git_bytes(repo_path, *arguments)
+        except (OSError, RuntimeError) as exc:
+            raise ReviewedRowError(f"Git cannot read {commit}: {exc}") from exc
+
+    def names() -> Iterable[str]:
+        nonlocal listed
+        if not listed:
+            for record in git("ls-tree", "-r", "-z", "--", commit).split(b"\0"):
+                metadata, _tab, name = record.partition(b"\t")
+                path = name.decode("utf-8", errors="replace")
+                if is_classification_path(path):
+                    mode, _kind, object_id = metadata.decode("ascii").split()
+                    blobs[path] = object_id if mode in {"100644", "100755"} else ""
+            listed = True
+        return blobs
+
+    def read(relative: str) -> bytes | None:
+        if relative not in names():
+            return None
+        if not blobs[relative]:
+            raise ReviewedRowError(f"{relative} at {commit} is not a regular file")
+        return git("cat-file", "blob", blobs[relative])
+
+    return read, names
 
 
 def _guard_change_switches_encoder_verifier(

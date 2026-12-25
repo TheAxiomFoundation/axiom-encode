@@ -1174,10 +1174,15 @@ def test_switched_off_help_is_mains(monkeypatch):
     assert "--replace" in _help(monkeypatch)
 
 
-def test_switched_off_replace_is_an_unrecognized_argument(tmp_path):
+@pytest.mark.parametrize("receipt_on", [True, False])
+def test_switched_off_replace_is_an_unrecognized_argument(tmp_path, receipt_on):
+    """Admission off: no `--replace`. Receipt off too: the parser of main,
+    without an import of the admission module."""
     code = (
         "import sys\n"
         "import axiom_encode.cli as cli\n"
+        "from axiom_encode import reviewed_replacement_receipt as receipt\n"
+        f"receipt.REVIEWED_REPLACEMENT_RECEIPT_ENABLED = {receipt_on}\n"
         "sys.argv = ['axiom-encode', 'promote-reviewed-candidate', '--repo', 'r',"
         " '--rulespec-path', 'p', '--citation', 'c', '--reviewed-rulespec-ref', 'x',"
         " '--axiom-rules-engine-path', 'e', '--corpus-path', 'k', '--replace']\n"
@@ -1193,7 +1198,7 @@ def test_switched_off_replace_is_an_unrecognized_argument(tmp_path):
     )
     assert "unrecognized arguments: --replace" in done.stderr
     assert "exit 2" in done.stdout
-    assert "admission imported False" in done.stdout
+    assert f"admission imported {receipt_on}" in done.stdout
 
 
 CTC_BASE = (

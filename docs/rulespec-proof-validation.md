@@ -99,6 +99,11 @@ For table-backed atoms, provenance should identify the source table, header,
 row, column, cell or cell range, footnote context, extraction version, and
 source hash as soon as ingestion provides those fields.
 
+An atom without an `excerpt`, `quote` or `table` grounds a number on the whole
+text of the provision that it names. A unit above the module's own unit is the
+exception: its text also holds the paragraphs beside the unit, so an atom that
+names it must quote the words that state the number.
+
 ### Import
 
 Import proof must name an explicit exported RuleSpec output, not an ambient
