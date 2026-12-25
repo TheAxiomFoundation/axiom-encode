@@ -22,6 +22,8 @@ from datetime import date, timedelta
 from itertools import islice
 from typing import Any
 
+import yaml
+
 from axiom_encode.checks import IssueSubject, ValidationIssue, declare_check
 
 CHECK_PERIOD_BEFORE_START = declare_check(
@@ -115,10 +117,16 @@ def _written(written: object, period: Mapping[str, Any], start: date, end: date)
     """A period in the form in which the case writes its own."""
 
     if isinstance(written, Mapping):
-        fields = {**period, "start": start.isoformat(), "end": end.isoformat()}
-        order = ("period_kind", "name", "start", "end")
-        return "{" + ", ".join(f"{k}: {fields[k]}" for k in order if k in fields) + "}"
-    return start.isoformat() if start == end else f"{start:%Y-%m}"
+        fields = {k: period[k] for k in ("period_kind", "name") if k in period}
+        return yaml.safe_dump(
+            {**fields, "start": start, "end": end},
+            default_flow_style=True,
+            sort_keys=False,
+            width=10**9,
+            default_style='"' if "\n" in str(fields.get("name")) else None,
+        ).strip()
+    return start.isoformat() if start == end else start.isoformat()[:7]
+
 
 
 def period_before_start_issue(

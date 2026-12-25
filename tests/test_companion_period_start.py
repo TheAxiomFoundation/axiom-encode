@@ -409,3 +409,21 @@ def test_expected_refusal_reaches_execution(tmp_path, monkeypatch):
         tmp_path, [case], program("2026-04-02"), execution_capture=Mock()
     )
     assert "execution failed" in issue
+
+
+@pytest.mark.parametrize("name", ["a: b", "yes", "week, trial", "a" * 90, "two\nlines"])
+def test_custom_name_round_trips(name):
+    written = mapping("custom", "2026-04-01", "2026-04-07", name=name)
+    suggestion = finding(written, ("2026-04-02", None)).expected
+    assert len(suggestion.splitlines()) == 1
+    assert ValidatorPipeline._coerce_rulespec_period(
+        None, yaml.safe_load(suggestion)
+    ) == {**written, "start": "2026-04-08", "end": "2026-04-14"}
+
+
+def test_early_year_round_trips():
+    suggestion = finding("0999-01", ("0999-01-02", None)).expected
+    assert (
+        ValidatorPipeline._coerce_rulespec_period(None, suggestion)["start"]
+        == "0999-02-01"
+    )
