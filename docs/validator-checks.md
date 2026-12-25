@@ -1741,6 +1741,27 @@ does so even where the text of that page or of the other pages says that the num
 else, such as "The number immediately before Approval Date is the maximum household size eligible
 for benefits."
 
+## A dated share of the poverty level
+
+The formula check (`complete-source-unit:tests/formula-branch-unwitnessed`) reads the
+operations that a clause names. It takes the slashes of a date such as `03/01/2026` for
+a division. A clause that prints such a date and takes a percentage of the poverty level
+is the exception, as in "200% of the current Federal Poverty Level (FPL) is used for all
+of the following: Effective 03/01/2026, the maximum gross monthly income of ...". There
+the date asks for nothing, and the check asks for the whole product instead:
+
+- The reached formula is the printed rate times an amount whose name holds `poverty`
+  or, as a word of its own, `fpl`, `fpg`, `fpil` or `fpig`. It may compare that product
+  or round it with `ceil`, `floor` or `round`, and it may divide a level whose name
+  doesn't say `month` by 12. It adds, subtracts and multiplies nothing else. A level
+  made of a first amount and an addition for each person is fine if both names say so.
+- If the clause has a colon and rules quote the words after it, only those rules count.
+
+Limits: names are trusted. A right rule stays refused if it limits the product with
+`min` or `max`, or uses the percentage only in a condition for another amount. So does a
+right rule for a dated clause on any other amount, since the date still asks for a
+division there.
+
 ## The heading of a tax form
 
 In the marking "Protected B when completed" on a form of the Canada Revenue

@@ -185,6 +185,15 @@ from axiom_encode.taiwan_article_structure import (
 )
 
 from .allocation_sentence import allocation_subject, allocation_witness
+from .dated_poverty_share import (
+    ADVICE as DATED_POVERTY_SHARE_ADVICE,
+)
+from .dated_poverty_share import (
+    dated_poverty_shares,
+    rules_with_own_words,
+    takes_poverty_shares,
+    without_slash_dates,
+)
 from .physical_allowance_conditions import read_physical_allowance_condition
 from .printed_product import row_count_advice
 from .same_case_execution import SameCaseEvidence, formula_witnesses
@@ -33872,6 +33881,11 @@ def _companion_test_issues(
                 "including every overlapping operand and alias version; a valid "
                 "case cannot excuse an invalid alternative."
             )
+        # Where the percentage is the caption of a table, the table is the rule.
+        if dated_poverty_shares(
+            branch.computation_text
+        ) and not _captioned_poverty_income_tables(branch.text):
+            witness_requirement += DATED_POVERTY_SHARE_ADVICE
         observed_periods = sorted(
             {
                 period
@@ -36485,6 +36499,21 @@ def _unwitnessed_formula_branches(
 ) -> tuple[SourceStructureBranch, ...]:
     """Consume each executed rule/case witness for at most one source formula."""
 
+    citation = corpus_citation_path.strip("/").lower()
+    quotes = {
+        name: [
+            excerpt
+            for path, excerpt in _rule_formula_source_excerpts(rule)
+            if path.strip("/").lower() == citation
+        ]
+        for name, rule in principal_rules.items()
+    }
+    principal_formula_clause_rules = {
+        branch: rules_with_own_words(
+            branch.computation_text, principal_formula_clause_rules[branch], quotes
+        )
+        for branch in branches
+    }
     candidate_witnesses = {
         branch: _formula_branch_test_witnesses(
             branch,
@@ -40393,6 +40422,10 @@ def _formula_execution_matches_source_branch(
         if projection is not None
         else branch
     )
+    poverty_shares = dated_poverty_shares(operation_text)
+    if poverty_shares:
+        # Its date asks for no division. The product is asked for below.
+        operation_text = without_slash_dates(operation_text)
     source_operations = (
         set(source_operation_kinds)
         if source_operation_kinds is not None
@@ -40408,6 +40441,10 @@ def _formula_execution_matches_source_branch(
         execution.leaf,
         environment=binding_environment,
     )
+    if poverty_shares and not takes_poverty_shares(
+        operative_leaf, poverty_shares, binding_environment
+    ):
+        return False
     clamp_subject_names = _formula_progressive_clamp_subject_names(operative_leaf)
     if interval is not None and clamp_subject_names:
         if len(clamp_subject_names) != 1 or not _formula_subject_matches_source(
