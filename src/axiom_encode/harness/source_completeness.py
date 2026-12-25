@@ -5256,8 +5256,23 @@ def recognize_source_structure(
         )
     # A listed record reads its outline with the U.S. Code levels below a
     # clause (_US_CODE_OUTLINE_RECORDS). This is the only place they open.
+    # A listed Colorado record reads upper-case roman items under a letter.
     sentence_markers = _US_CORPUS_CITATION_PATH.match(corpus_citation_path) is None
     view = _us_code_outline_listed_view(source_text, corpus_citation_path)
+    colorado_view = _us_code_outline_listed_view(
+        source_text, corpus_citation_path, _COLORADO_OUTLINE_RECORDS
+    )
+    if colorado_view is not None:
+        return _with_display_paths(
+            replace(branch, text=source_text[branch.start : branch.end].strip())
+            for branch in _recognize_source_structure(
+                colorado_view,
+                sentence_markers=sentence_markers,
+                qualified_markers=_qualified_parenthesized_legal_outline_markers(
+                    colorado_view, upper_roman_items=True
+                ),
+            )
+        )
     if view is None:
         return _with_display_paths(
             _recognize_source_structure(
@@ -5858,6 +5873,35 @@ _US_CODE_OUTLINE_RECORDS: tuple[tuple[str, str, int], ...] = (
 )
 
 
+# Colorado sections whose outline runs (1), (a), (I), (A), so that (I) and (II) are
+# roman items under a letter, not the letters after (H). Matched as
+# _US_CODE_OUTLINE_RECORDS is. A record joins only when somebody has compared its
+# reading with the printed law, because a wrong reading can hide a provision from
+# the completeness check (axiom-encode#2921).
+_COLORADO_OUTLINE_RECORDS: tuple[tuple[str, str, int], ...] = (
+    (
+        "us-co/statute/39/39-22-2001",
+        "88cd5a2ba276bf1e708a4497d6eda3252c8492ab7d4a17f70d8dde00629c24f5",
+        4015,
+    ),
+    (
+        "us-co/statute/39/39-22-5404",
+        "6633a5ac9ace64171a0ab2e84d241a09b14e855ae7fff3383883117306147e06",
+        1351,
+    ),
+    (
+        "us-co/statute/39/39-31-104.5",
+        "4b6650b9738760126a2da70ff3f73a1084527487de0e3b5e82da9e3fedaafbfb",
+        6876,
+    ),
+    (
+        "us-co/statute/39/39-5-204",
+        "5eb6564fbfa6b40e5fb2c1c1d045154cbc57a5001668751ff6c30102647145ca",
+        1062,
+    ),
+)
+
+
 def _us_code_outline_record_is_listed(
     source_text: str, corpus_citation_path: str
 ) -> bool:
@@ -5872,7 +5916,9 @@ _US_CODE_OUTLINE_BLANK_EDGE = frozenset(" \t\n\r")
 
 
 def _us_code_outline_listed_view(
-    source_text: str, corpus_citation_path: str
+    source_text: str,
+    corpus_citation_path: str,
+    records: tuple[tuple[str, str, int], ...] | None = None,
 ) -> str | None:
     """The text a listed record's outline is read from, or None if none is listed.
 
@@ -5898,14 +5944,16 @@ def _us_code_outline_listed_view(
     what the method does with it can change the reading of an outer call
     that is not listed.
     """
+    if records is None:
+        records = _US_CODE_OUTLINE_RECORDS
     if type(source_text) is not str or type(corpus_citation_path) is not str:
         return None
-    if all(path != corpus_citation_path for path, *_ in _US_CODE_OUTLINE_RECORDS):
+    if all(path != corpus_citation_path for path, *_ in records):
         return None
     text = source_text.replace("\r\n", "\n").replace("\r", "\n").strip()
     # surrogatepass keeps the hash from raising on text main accepts.
     digest = hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()
-    if (corpus_citation_path, digest, len(text)) not in _US_CODE_OUTLINE_RECORDS:
+    if (corpus_citation_path, digest, len(text)) not in records:
         return None
     view = re.sub(r"\r(?!\n)", "\n", source_text)
     first = len(view) - len(view.lstrip())
@@ -5922,6 +5970,8 @@ def _us_code_outline_listed_view(
 
 def _qualified_parenthesized_legal_outline_markers(
     source_text: str,
+    *,
+    upper_roman_items: bool = False,
 ) -> tuple[_OutlineMarker, ...]:
     """Resolve a proven all-parenthesized U.S. legal outline.
 
@@ -5929,6 +5979,10 @@ def _qualified_parenthesized_legal_outline_markers(
     ``(a)(3)``, ``(a)(6)(ii)(G)(3)``, and ``(c)(3)``.  Use the conventional
     U.S. legal hierarchy only when sequential root subsections prove that the
     source is an outline; otherwise retain the legacy flat recognizer.
+
+    ``upper_roman_items`` reads ``(I)``, ``(II)`` as roman items and never a
+    lower-case label. It is for listed records only. Their outline needs no
+    proof from a second root when its first marker is the root ``(1)``.
     """
 
     line_matches = tuple(_PARENTHESIZED_OUTLINE_MARKER.finditer(source_text))
@@ -6029,6 +6083,7 @@ def _qualified_parenthesized_legal_outline_markers(
                 attached_parent_level=attached_parent_level,
                 outline_levels=outline_levels,
                 following_label=following_label,
+                upper_roman_items=upper_roman_items,
             )
             if (
                 marker_start in inline_marker_starts
@@ -6069,6 +6124,8 @@ def _qualified_parenthesized_legal_outline_markers(
         and _parenthesized_outline_label_follows(first, second, root_category)
         for first, second in itertools.pairwise(root_labels)
     )
+    if upper_roman_items and markers and markers[0].path == ("1",):
+        return tuple(markers)
     return tuple(markers) if has_sequential_roots else ()
 
 
@@ -7257,8 +7314,14 @@ def _parenthesized_legal_outline_level(
     attached_parent_level: int | None,
     outline_levels: Sequence[str],
     following_label: str | None = None,
+    upper_roman_items: bool = False,
 ) -> tuple[int, str]:
     categories = _parenthesized_legal_outline_categories(raw_label)
+    if upper_roman_items and raw_label.islower():
+        # Only upper-case labels are roman items here: (d) is never 500.
+        categories = ("lower-alpha",)
+    elif upper_roman_items and _is_roman_outline_label(raw_label):
+        categories = (*categories, "roman")
     candidate_levels = tuple(
         level for level, category in enumerate(outline_levels) if category in categories
     )
@@ -49417,6 +49480,19 @@ def _unwitnessed_exception_branches(
         if bare_outline(source_text, corpus_citation_path=corpus_citation_path)
         else ()
     )
+    from .pair_named_fact import drop_poorly_named_pairs
+
+    well_named = functools.partial(
+        drop_poorly_named_pairs,
+        switched={
+            witness.selector_name
+            for witness in toggled_exception_selectors
+            | (row_allocation.witnesses if row_allocation is not None else set())
+        },
+        principal_rules=principal_rules,
+        formula_environment=formula_environment or {},
+        notes=list_feedback,
+    )
     candidate_witnesses: dict[SourceStructureBranch, set[_ExceptionWitness]] = {}
     for branch in exception_branches:
         witnesses = _exception_witnesses_for_branch(
@@ -49432,6 +49508,7 @@ def _unwitnessed_exception_branches(
             toggled_exception_selectors=toggled_exception_selectors,
             extract_numeric_occurrences=extract_numeric_occurrences,
         )
+        witnesses = well_named(witnesses, branch, asserted_by_rule)
         affected_outputs = _bare_definition_condition_outputs(
             branch,
             branches=bare_branches,
@@ -49525,6 +49602,7 @@ def _unwitnessed_exception_branches(
                 toggled_exception_selectors=row_allocation.witnesses,
                 extract_numeric_occurrences=extract_numeric_occurrences,
             )
+            witnesses = well_named(witnesses, branch, row_allocation.assertions)
             resources.update(
                 (0, _original_row_pair(witness, row_allocation.originals))
                 for witness in witnesses

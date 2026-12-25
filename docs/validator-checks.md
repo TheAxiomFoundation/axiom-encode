@@ -633,14 +633,104 @@ date is never offered as a start, in any document class.
 
 The basis is also a signed record. A reviewed-candidate promotion manifest can
 carry `start_basis`, one entry per stated start (`rule`, `field`,
-`effective_from`, `basis`), computed by
+`effective_from`, `basis`, `kind`), computed by
 [`start_basis_manifest.py`](../src/axiom_encode/start_basis_manifest.py) from
 the validator's evidence. The module bytes do not carry it. The verifier
 admits the field and checks its shape (`manifest:start-basis/shape`: a real
 calendar date, a start field of the form `versions[N].effective_from`,
-`versions[N].from` or a rule-level `effective_from`/`from`, and no
-`(rule, field)` pair twice); the writer is off until the RuleSpec repositories
-pin an encoder whose verifier admits it.
+`versions[N].from` or a rule-level `effective_from`/`from`, a `kind` that the
+basis can have, and no `(rule, field)` pair twice); the writer is off until the
+RuleSpec repositories pin an encoder whose verifier admits it. The verifier
+still admits a record without any `kind`, from before the field existed (#2782).
+
+The basis says where the date stands. The `kind` says what the date is
+(`start_kind`). It decides nothing: the same starts pass and fail without it.
+
+- `effective`: a stated effective date. `Effective`, `Effective Date` or `eff.`
+  stands directly in front of the printed date, or the witnessed heading states
+  it, or the metadata field `effective_date` or `effective_start` does on a row
+  that is one instrument: a `policy`, `guidance` or `rulemaking` row, such as a
+  memorandum, a notice or a plan amendment. On a manual row the label
+  `Effective Date` doesn't count, because it is mostly the stamp of the current
+  page version (Montana, Connecticut, Georgia, Louisiana). `Effective October 1,
+  2025` counts there too. A row with the `document_subtype` `state_plan` or
+  `qc_technical_documentation` isn't an instrument: there the field holds the
+  first day of the plan year or of the data year.
+- `version`: the date of this version of the text, which does not show when the
+  rule began. `Issue Date`, `Revision Date`, `Last revised` or `Last updated`
+  stands directly in front of it, a field in `CURRENCY_DATE_FIELDS` states it
+  (also a current-through date), or the basis is `revision`.
+- `snapshot`: the basis is `snapshot`.
+- `unclear`: nothing above shows the kind. This is the kind of an
+  `expression_date` alone, because the corpus writes printed effective dates,
+  revision and publication dates and even file dates there, and has no typed
+  field that says which.
+
+Every other metadata field with an effective date gives `unclear`, because it
+dates a page version or a whole book, and the corpus copies it to each row of the
+document. `effective_date_printed` is the start of the current version of a POMS
+section, `rule_effective_date` that of a whole Colorado rule,
+`regulation_effective_date` that of a whole Rhode Island part;
+`source_document_effective_date` and `manual_effective_date` date an edition of a
+manual, and `latest_register_effective_date` the latest change anywhere in
+Delaware's chapter 9000. `effective_date` and `effective_start` give `unclear` on
+a statute, regulation or manual row, where they date the current text of a
+section or of a whole chapter (Nebraska, Utah).
+
+A label counts only when it opens its clause. It does not count:
+
+- in a sentence: `the change is effective July 1, 2024` can be an example;
+- behind another label without a date (`Issue Date: Effective Date: 8/1/2020
+  9/1/2020`), or behind any other word with a colon (`Published: Effective:`),
+  except `Note:` and `as follows:`, which open a rule;
+- behind `supersedes` or `superseded` in the same sentence, because the date can be
+  that of the older document (`Supersedes Chapter 7 of the SNAP Manual, Effective
+  7/13/2017`);
+- behind a negation (`not (yet) effective`) or an end, also over a full stop
+  (`repealed, effective`, `Repealed. Effective`), and behind a repeal also with
+  its law in between (`Repealed. 1991, No. 186, s. 8(b), eff. May 7, 1992`);
+- for `effective`, behind the number or date of a revision, version, release or
+  transmittal, because the label then dates the page version: `Revision 25-4;
+  Effective Oct. 1, 2025` (the Texas handbooks), `Release Date: 04/04/2022
+  Effective Date: 04/04/2022` (the Wisconsin handbooks);
+- for `effective`, in front of a period that is still open, which dates the
+  current version: `Effective Dates: 08/08/2023 - Present` (the header of a POMS
+  section);
+- where the text in front is cut off, at the start of an outside proof text or of
+  the 64 characters that are read, unless a word stands in front of the label: the
+  cut may have removed `no longer`.
+
+A date with both labels is `effective`, except on a manual row, where `Effective
+Date` doesn't count. The label does not show that the date
+belongs to this rule: a labelled date of another document that the page names
+counts too.
+
+Known limits of the kind. The check reads the few words in front of the label
+from lists (`_LABEL_NOT_OF_DATE`, `_REVISION_STAMP`), so these still give
+`effective`:
+
+- a page header or section stamp that is labelled `Effective Date` and names no
+  revision (`EFFECTIVE DATE: 10/01/2024 PAGE 3`), on a row that isn't a manual row:
+  the date can be that of the page version;
+- a proof text that is cut inside a word or behind the end that matters (`ed,
+  effective October 1, 2024` out of `Repealed`, or `by Laws 2024, c. 5, eff. October
+  1, 2024` behind `Repealed`): any letter in front of the label counts as a word;
+- a stamp in other words, without a number, or behind the date (`TN 74,
+  effective`, `Change 5, effective`, `Revision A, effective`, `Effective
+  10/1/2024 (Rev. 24-4)`);
+- an older version, a draft or another word that the lists don't name (`Previous
+  rate, effective October 1, 2024`, `Draft, effective October 1, 2024`);
+- an end that the list doesn't name (`No longer in force, effective October 1,
+  2024`), or that stands farther from the label (`Ended for all households,
+  effective October 1, 2024`; a repeal more than 64 characters before the date);
+- dates in front of their labels (`11/1/2024 Effective Date 10/1/2024 Issue
+  Date`): each date gets the label of the date before it.
+
+The other way round, a true effective date can read `unclear`, for example behind
+a colon (`Income limits: Effective October 1, 2024`), behind `Effective Date` on a
+manual row that states the policy's own date (`Effective Date: 10/01/2016 Revised:
+10/06/2025` in Georgia's child care manual), behind a sentence that
+closes with an end, or in the metadata of a session law, which is a statute row.
 
 Migration and re-sign do not reach this rule. The retired-source-metadata
 migration measures each module with `static_ci_findings`, and the waiver audit
@@ -750,7 +840,7 @@ run log names each carried start and says when the formula at that start
 changed. While the writer of `start_basis` is off,
 the lane gives validation no replaced module, so no start is carried.
 `carried` says where the date is from; it does not say that the source supports
-it.
+it. So the kind of a carried start is always `unclear`.
 
 Known limits of the rule:
 
@@ -815,18 +905,20 @@ Known limits of the rule:
 - A basis names the place of a date, not its kind. `printed` and `metadata` say
   where the date was found; they do not say that it is an effective date. A
   version date (the issue or revision date of this version of the section) gets
-  the same basis as a stated effective date, and the record does not tell them
-  apart ([#2782](https://github.com/TheAxiomFoundation/axiom-encode/issues/2782)).
-  Cases: the issue stamps of the Minnesota Combined Manual (`printed`), and
-  `us-az/manual/des/faa3/arizona-residency/block-3` and
-  `us-md/manual/dhs/snap/210-income/block-3` (`metadata`; the row's own notes
-  name the date a revision date).
+  the same basis as a stated effective date. The `kind` in the signed record
+  tells them apart where a label or a metadata field shows it
+  ([#2782](https://github.com/TheAxiomFoundation/axiom-encode/issues/2782)). The
+  issue stamps of the Minnesota Combined Manual are `printed` and `version`. The
+  dates of `us-az/manual/des/faa3/arizona-residency/block-3` and
+  `us-md/manual/dhs/snap/210-income/block-3` are `metadata` and `unclear`: they
+  stand only in the `expression_date`, and the row's own notes name them revision
+  dates.
 - The issue date on a Minnesota Combined Manual page (`ISSUE DATE 08/2020`) is
-  the date of that version of the section; the rule itself can be older. A
-  reader of 20 sampled pages found no page that states another start for its
-  rules (19 of 20; one is a fragment and unclear), and no page (0 of 20) that
-  shows that its rules began on the issue date. 2,781 corpus rows carry the
-  stamp.
+  the date of that version of the section (its `kind` is `version`); the rule
+  itself can be older. A reader of 20 sampled pages found no page that states
+  another start for its rules (19 of 20; one is a fragment and unclear), and no
+  page (0 of 20) that shows that its rules began on the issue date. 2,781 corpus
+  rows carry the stamp.
 - A printed date is accepted without a check of its role. The EncodeBench
   window has two known wrong passes: the date of an example person
   (`us/manual/ssa/poms/si/00502.108/block-2`), and the end date of a rule used
@@ -1566,6 +1658,17 @@ levy for every company with more than 100 kites"). Any other heading with a
 condition word ("When not fringe benefit"), and a heading above a later
 subsection, still count as conditions.
 
+**A better named fact beside the switched one.** A fact with a one- or two-word name
+counts for a condition when one of its words occurs there. For
+`complete-source-unit:tests/exception-pair-missing` that isn't enough when the same
+rule, or a helper that it reads, has another yes-or-no fact (`harness/pair_named_fact.py`)
+whose every word stands in the condition, the switched fact's words there among them and
+more, which by itself gives the same exception, and which no pair of the module switches.
+What follows "other than", "except" or "excluding" in the condition names no such fact.
+For "sold or let to a tenant" beside `dwelling_let_to_tenant`, a pair on the sale alone
+is refused until a pair on the letting is added. A wrong fact that shares a word still
+passes where the rule reads no better named one.
+
 **A pair beside an imported value.** A rule such as `imported and not exception` has
 no value that the check can compute. For `complete-source-unit:tests/exception-pair-missing`
 its pair counts (`harness/pair_imported_value.py`) when the other module provably
@@ -1623,6 +1726,50 @@ Limits:
   still reads the marking's "when" as a condition if an output quotes this clause of
   form T2036 as proof of its formula. Its finding also withholds the evidence for the
   form's worksheet, which can bring back blocking findings.
+
+## The engine's record of a test case
+
+Some checks can read what the engine worked out inside a test case, such as the
+amount that an imported rule gave: the engine's explain trace of that case, its
+*engine record*
+([`harness/same_case_execution.py`](../src/axiom_encode/harness/same_case_execution.py)).
+For example, line 2 holds an amount that another module works out from an input,
+and line 3 is printed as "Line 2 plus line 1". A test case shows the printed sum
+only if the check knows what line 2 held.
+
+A record exists only when the engine commit is named with
+`--axiom-rules-engine-ref`. What the option does depends on the command:
+
+| Command | The engine | Its record |
+| --- | --- | --- |
+| `encode` and `validate`, with `--require-complete-source-unit` | bound to the commit; may be built | the checks read it |
+| `admission-score`, `promote-reviewed-candidate` | bound to the commit; never built | no check reads it |
+
+The last two do not accept the record, because the formula check asks whether the
+printed operation occurs, not whether something was added. With a record, a formula
+such as `line_2 + line_1 + 1` would pass for "Line 2 plus line 1", where without
+one it is refused. So with the option these commands give the same verdict on a
+module as without it, if both use the same engine binary; without the option, that
+is the first binary found, whatever its commit. A right module that needs a record
+stays refused (#2974).
+
+`admission-score` and `promote-reviewed-candidate` accept the option once, and only
+the engine that it names:
+
+- the option is a full commit id: 40 lowercase hex digits;
+- the engine checkout is at that commit;
+- the binary has a receipt that names that commit and matches its bytes.
+
+Otherwise no check of the module runs. `admission-score` ends with status 2 and
+the category `unresolvable-ref`, or with status 1 if the candidate is not even a
+regular file; a promotion stops with an error. Neither passes a candidate when the
+engine is another one after the validation than before it.
+
+When such a validation has judged the module, the command prints one line on
+standard error: that no record was used, and why. The reason is either that a check
+could read one for this module, so a finding can stay for want of it, or why no
+check could. `admission-score` has it as `engine_record` in the JSON too. A result
+with status 2 has no such line.
 
 ## Keys the rules engine does not read
 
