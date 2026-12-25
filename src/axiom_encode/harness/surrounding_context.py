@@ -31,6 +31,25 @@ The ancestor's own printed marker ("(c)") is left out of its text: the
 citation path above the text names the paragraph, and the proof check refuses
 an excerpt that starts with a marker outside the unit.
 
+**Ancestors that only the printed number states.** Some state regulations are
+stored as one flat list per document: the paths of 006.02(G) and 006.02(G)(iii)
+are ``<chapter>/006.02.g`` and ``<chapter>/006.02.g.iii``, and no path segment
+separates them. The rows state the printed number (``section_label``). A row is
+an ancestor of another when both come from the same source document, the number
+of the lower one is the number of the upper one plus one or more printed steps
+(".3", "(iii)"), and the path of the lower one continues the path of the upper
+one after a dot. A number with a colon or a hyphen (340:50-5-7.1) is the number
+of a section of a code: a step added to it names an inserted section, not a
+part, so it has no ancestor here.
+
+An ancestor can print a list of its own: "(1) ...; (2) ..." in 004.07(D), whose
+rows below are (i) and (ii). That list is given. The text is not given when it
+shows a sign of a paragraph that has no row: the ancestor's number with one more
+step where a sentence or a line opens or before a heading ("9034. 1 Evidence" in
+9034), or a marker in the style (digits, capitals, small letters) of the steps
+to the rows below, in parentheses or at the start of a line. It is not given
+either when it prints the text of a row below it.
+
 **The other blocks of a manual page.** A manual page is stored as one row per
 heading (``<page>/block-N``). One block often limits the whole page ("for
 elderly participants only"), and it can stand before or after the unit. Which
@@ -92,6 +111,7 @@ SECTION_NOT_READ = "section-layout-not-read"
 UNIT_HAS_NO_ROW = "unit-is-a-slice-of-this-row"
 PAGE_BREAK_NOT_PROVEN = "page-break-not-proven-open"
 PAGES_TOO_LONG = "neighbour-pages-too-long"
+CHILD_TEXT_PRINTED = "text-of-a-lower-row-inside-this-row"
 
 #: The most text of other page blocks that a unit gets, in characters. It
 #: counts the stored bodies; headings and labels come on top.
@@ -110,6 +130,13 @@ _MARKER = re.compile(
     rf"[\[“\"\s]*(?:\((?P<a>{_TOKEN})\)|(?P<b>{_TOKEN})(?:\.(?=\s|$)|\)))"
 )
 _INLINE_MARKER = re.compile(rf"\({_TOKEN}\)")
+# Markers that stand apart from a word: "(1)(i)", not "member(s)" or "273.2(d)".
+_DETACHED_MARKERS = re.compile(rf"(?<![0-9A-Za-z)])\({_TOKEN}\)(?:\s*\({_TOKEN}\))*")
+# The printed number of a paragraph in a flat list: "3.606.1", "006.02(G)(iii)".
+_NUMBER_STEP = r"(?:\.[0-9]+|\([0-9A-Za-z]+\))"
+_NUMBER = re.compile(rf"[0-9]+{_NUMBER_STEP}*")
+_NUMBER_STEP_PATTERN = re.compile(r"\.[0-9]+|\(([0-9A-Za-z]+)\)")
+_NUMBER_STEPS = re.compile(rf"{_NUMBER_STEP}+")
 # A marker inside a line opens an item when the sentence or item before it is
 # closed. After an abbreviation ("under par. (a)") or a numbered part ("under
 # par. (am) 6. and (ar)") it is a cross-reference.
@@ -354,6 +381,106 @@ def _nearest_children(path: str, rows: Mapping[str, ActiveCorpusBodyRow]) -> lis
     return children
 
 
+def _printed_number(row: ActiveCorpusBodyRow) -> str:
+    """The number that the publisher prints for a row of a flat list, or ''."""
+
+    if row.row.document_class != "regulation":
+        return ""
+    label = row.metadata.get("section_label")
+    if not isinstance(label, str) or _NUMBER.fullmatch(label) is None:
+        return ""
+    return label
+
+
+def _contains_by_number(upper: ActiveCorpusBodyRow, lower: ActiveCorpusBodyRow) -> bool:
+    """The printed numbers of two rows of one document state containment."""
+
+    above, below = _printed_number(upper), _printed_number(lower)
+    return (
+        above != ""
+        and below.startswith(above)
+        and _NUMBER_STEPS.fullmatch(below[len(above) :]) is not None
+        and upper.row.source_path == lower.row.source_path
+        and lower.row.citation_path.startswith(upper.row.citation_path + ".")
+    )
+
+
+def _ancestors_by_number(
+    path: str, rows: Mapping[str, ActiveCorpusBodyRow]
+) -> list[str]:
+    """The rows of a flat list that contain ``path``, nearest first."""
+
+    folder, _, segment = path.rpartition("/")
+    found = []
+    while path in rows and "." in segment:
+        segment = segment.rpartition(".")[0]
+        above = rows.get(f"{folder}/{segment}")
+        if above is not None and _contains_by_number(above, rows[path]):
+            found.append(above.row.citation_path)
+    return found
+
+
+def _ancestor_paths(
+    citation_path: str, rows: Mapping[str, ActiveCorpusBodyRow]
+) -> list[str]:
+    """Every path above a unit, nearest first: by path segment and by number."""
+
+    found = _ancestors_by_number(citation_path, rows)
+    for path in parent_citation_paths(citation_path):
+        found += [path, *_ancestors_by_number(path, rows)]
+    return found
+
+
+def _rows_below_by_number(
+    row: ActiveCorpusBodyRow, rows: Mapping[str, ActiveCorpusBodyRow]
+) -> list[ActiveCorpusBodyRow]:
+    return [lower for lower in rows.values() if _contains_by_number(row, lower)]
+
+
+def _marker_style(token: str) -> str:
+    if token[0].isdigit():
+        return "digits"
+    return "capitals" if token.isupper() else "small letters"
+
+
+def _can_print_a_row_below(
+    piece: str, row: ActiveCorpusBodyRow, below: Sequence[ActiveCorpusBodyRow]
+) -> bool:
+    """``piece`` shows a sign of a numbered paragraph that has no row of its own.
+
+    The signs: the row's number with one more step where a sentence or a line
+    opens, or before a heading ("9034. 1 Evidence", "006.02(G)(i) FIRST"); and a
+    marker in the style of the steps to the rows below ("(i)").
+    """
+
+    number = _printed_number(row)
+    full = r"\s*".join(re.escape(character) for character in number)
+    step = r"\s*(?:\.\s*[0-9]+|\(\s*[0-9A-Za-z]+\s*\))"
+    more = r"(?:\.[0-9]+|\s*\(\s*[0-9A-Za-z]+\s*\))"
+    if re.search(
+        rf"(?:\A|\n|[.;:!?—–][\"”’')\]]*)\s*{full}{step}"
+        rf"|(?<![0-9.]){full}{step}{more}*[\s\"“]+[A-Z]",
+        piece,
+    ):
+        return True
+    steps = [
+        _NUMBER_STEP_PATTERN.match(_printed_number(lower), len(number))
+        for lower in below
+    ]
+    styles = {_marker_style(at.group(1)) for at in steps if at and at.group(1)}
+    printed = [
+        token
+        for run in _DETACHED_MARKERS.finditer(piece)
+        for token in re.findall(r"[0-9A-Za-z]+", run.group(0))
+    ]
+    printed += [
+        found.group("a") or found.group("b")
+        for at in _LINE_START.finditer(piece)
+        if (found := _MARKER.match(piece, at.end()))
+    ]
+    return any(_marker_style(token) in styles for token in printed)
+
+
 def _child_extent(
     path: str, rows: Mapping[str, ActiveCorpusBodyRow], parent: _Squashed
 ) -> _Extent:
@@ -589,6 +716,12 @@ def _own_text(
                 spans = section
             else:
                 spans, reasons = _subtracted_pieces(row, children, rows)
+        below = _rows_below_by_number(row, rows)
+        printed = _squash(row.body) if below else ""
+        if any(
+            lower.body.strip() and _squash(lower.body) in printed for lower in below
+        ):
+            raise _NotProven(CHILD_TEXT_PRINTED)
         limit = len(text)
         if row.row.jurisdiction == "us" and row.row.document_class == "regulation":
             # Trailing section notes are publisher apparatus, not section text.
@@ -608,7 +741,9 @@ def _own_text(
             continue
         if span.reason:
             reasons.append(span.reason)
-        elif _opens_paragraph(piece):
+        elif (children and _opens_paragraph(piece)) or (
+            below and _can_print_a_row_below(piece, row, below)
+        ):
             reasons.append(MARKER_WITHOUT_ROW)
         else:
             pieces.append(piece)
@@ -623,7 +758,7 @@ def ancestor_texts(
     ancestors: list[AncestorText] = []
     unproven: list[UnprovenText] = []
     held = citation_path in rows
-    for path in parent_citation_paths(citation_path):
+    for path in _ancestor_paths(citation_path, rows):
         if path not in rows:
             continue
         if not held:

@@ -1,3 +1,17 @@
+## 0.2.2537
+
+- Accept a reviewed reading for a fact that a law fixes for every covered year (#2883)
+- Turn on the readers of the reviewed replacement lane (writer stays off) (#2982)
+- Say what kind of date a start rests on in the start basis record (#3028)
+- Let the candidate check and the promotion name the engine commit (#2884)
+- Refuse a pair on one shared word beside a better named fact (#3012)
+- Keep a context_incomplete stop out of the EncodeBench reference rates (#3026)
+- Ask for New Zealand's numbered subsections from the publisher's marks (#2932)
+- Read a footnote star in a printed table's headings as a footnote mark (#2930)
+- Write out YAML anchors in a generated draft (#2928)
+- Let a plain encode keep its own review as a candidate review record (#3022)
+- Add the tools of the blind content read to EncodeBench (#3039)
+
 ## 0.2.2536
 
 - Count a long corpus row as covered only when a unit holds its text (#3024)
