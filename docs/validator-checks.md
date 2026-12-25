@@ -472,16 +472,53 @@ reviewed-candidate promotion, an EncodeBench case). They cover every corpus
 document class (statute, regulation, manual, policy, guidance). A run with
 amendment or commencement context accepts a start without a basis only when it
 is the `commencement_date` of a bound document that targets the unit by its
-citation, or when an `effective_period` proof atom of the same version quotes a
+citation (or of the commencement section that this document names), or when an
+`effective_period` proof atom of the same version quotes a
 bound document, or another manual page of the same publisher, and both the quote
 and that page print "effective" directly before the date (or, for the first of a
-month, `effective 03/2026` or `benefit month of 03/2026 and ongoing`;
+month, `effective 03/2026` or `benefit month 03/2026 and ongoing`;
 `harness/amendment_start_evidence.py`). The word must open its statement: with a
 capital at the start of a paragraph or after `.`, `;`, `:` or a round or square
-bullet, or after "is", "becomes" or "shall be". So "updated as of 03/23/2026", "no longer effective
+bullet, or after "is", "becomes" or "shall be", or in small letters after "last
+revised 03/23/2026". So "updated as of 03/23/2026", "no longer effective
 06/30/2024" and also "Income Limits Effective October 1, 2025" are not read, nor
-are "takes effect" and "comes into force". Limit: the code sees that the page
+is "effective on and after". Limit: the code sees that the page
 dates something by that day, not that the day belongs to this rule or is a start.
+
+Such a proof may instead quote a whole commencement sentence, in English, German
+or Danish, of a bound document that is required for the unit: one that targets it
+by its citation, or the commencement section that such a document names. The
+sentence states one date and nothing else, and its subject is a numbered
+provision: “Section 9 comes into force on 1 January 2026.”, “Die Artikel 2, 4
+und 6 treten am 1. Januar 2026 in Kraft.”, “§ 3 træder i kraft den 1. januar
+2026.” The proof quotes it alone, with its paragraph number, or with its whole
+heading. It must begin where a sentence certainly begins: at the start of the
+document, under a numbered commencement heading, or after a sentence that ends in
+a year or in “in Kraft”. Any other full stop can belong to an abbreviation (“The
+repeal of 42 U.S.C. Section 9 takes effect on …”).
+
+“This Act takes effect on 1 January 2026.”, “Dieses Gesetz tritt …” and “Loven
+træder …” count only when the document holds nothing but that sentence and its
+heading. Any further text can start a provision on another day.
+
+A document is not read for such sentences if a `commencement_date` speaks for it:
+one in its own metadata or in that of a row below it, or one of a document that
+names it as its commencement section. There the date in the metadata counts.
+
+Quotations are skipped if their marks open one way and close another (“…”,
+„…“, «…», »…«) and all of them close. A document is not read for commencement
+sentences if a quotation stays open, or if it holds any other character that
+Unicode names a quotation mark, an apostrophe outside a word, or `,,`, a
+backtick, an acute accent, a prime or a corner bracket.
+
+Limits: a sentence with an exception (“vorbehaltlich des Absatzes 2”, “subject
+to section 9”) or a further clause (“and applies to all claims”) is not read, and
+“Loven træder …” is not read beside a “Stk. 2.”. Such a start still needs a
+`commencement_date`. The check cannot see which rule a named provision governs,
+whether a later sentence sets a condition, whether another section of the act
+sets another day, or that words of another act stand there without quotation
+marks. The proof shows the sentence to a reviewer.
+
 `validate` of an
 existing module supplies no attestation and keeps the manual-only check of the
 next section, so landed modules are not affected. A statute or regulation row
@@ -790,6 +827,22 @@ Known limits of the rule:
   (`us-in/manual/dfr/snap-tanf-program-policy-manual/page-240` and `page-271`).
   Limit: a dating phrase with no listed word beside an accepted form is not seen
   (`approved`, `implemented`).
+- A manual number has the shape of a date (`WAG 06-20-00`, `PM 03-02-00`). It
+  is read as a number, so it bars no snapshot and supports no start, only where
+  the unit's row names the prefix (`text_number_forms.py`, #2781): a metadata key
+  `<name>_toc_url` with a value links the contents of a manual, and the prefix is
+  the initials of that name (`workers_action_guide_toc_url` gives `WAG`). The
+  prefix must stand directly in front of the number. Limits: the second number
+  of a list (`PM 03-02-00, 03-11-00`), `WAG: 03-01-09` and a prefix behind an
+  hour (`3:00 PM 06-20-00`) stay dates, and `validate` of an existing module, which reads no row,
+  reads every such number as before.
+- A range of years is a stated date and bars the snapshot (#2790): two full
+  years, the later one last (`2006-2008`), or a year and the last two digits of
+  the next one (`2026-27`, `2024/25`). It supports no start. `2025-39` and
+  `2010-02` are no range, and neither is a range directly behind `U.S.C.` or
+  `sections`. Any other number of this shape is read
+  as years and closes the snapshot: an act, memo, ruling or form number
+  (`P.A. 2025-26`), an ID range, or an income bracket (`1901-1903`).
 - A year behind a hyphen (`As added by P.L.260-2013`, the Indiana form) is not
   read, so a statute with no other date is date-silent and gets the snapshot.
 - The unit text also reads these as dates, so they bar the snapshot: an
@@ -1622,7 +1675,10 @@ For "to which paragraph (1) does not apply", a closing "if" or "when" must
 follow the only comma in the cited sentence. In "90, or 120 a week, if …",
 the condition may govern only the second rate. Nor may "or" or "and" stand before
 it, and "otherwise", "else", "instead" or "rather" anywhere in the cited paragraph
-ends the match, since it then also gives something to everyone else. No list of
+ends the match, since it then also gives something to everyone else. An opening
+"if" also gives no match when the sentence ends with "and for any person, 90" or
+"and are 90 for all persons": each gives everyone an allowance. "The 90 days are
+doubled" still matches, since the days may be granted elsewhere. No list of
 words is complete: "the days rise from 90 to 120" and "30 days are added to the 90
 days that everyone gets" still count as if the paragraph gave nothing to others.
 
@@ -1664,6 +1720,36 @@ What follows "other than", "except" or "excluding" in the condition names no suc
 For "sold or let to a tenant" beside `dwelling_let_to_tenant`, a pair on the sale alone
 is refused until a pair on the letting is added. A wrong fact that shares a word still
 passes where the rule reads no better named one.
+
+**A pair of cases in an ended version** counts only while the last version of its rule
+that quotes the clause gives the two cases the same kind of effect
+(`harness/pair_version.py`), with helpers and parameters. If both later results are zero
+or false, the check tries the later formulas once more with the pair's original
+parameters. The pair counts if its effect returns. This lets a penalty fall to zero
+or a programme close while still checking that the formula keeps the exception.
+The pair doesn't count if the new value of one parameter alone, other than a limit,
+removes the effect. Two parameters that remove it only together aren't seen.
+
+No later pair can show a difference between two equal amounts. So a correct rule is
+refused when its amount falls to zero as a number in the formula; as a parameter it
+passes. A correct rule whose two amounts become equal at another value is refused
+too, and there is no way out yet. When one amount crosses the other, the exception
+raises the result where it lowered it before, and the rule needs a later pair.
+
+The check uses the old limit because the cases straddle it. This includes parameters
+behind a helper and both arguments of `min` and `max`. A correct rule can still need
+a new pair when numbers change inside a calculated limit, such as
+`1000 + 300 * extra_members` becoming `1100 + 400 * extra_members`, or when the
+factor in `base * 1.3` changes to 1.35. Conversely, the check treats a compared
+switch such as `bar_in_force == 1` as a limit. Holding it at its old value can hide
+that the switch now disables the exception.
+
+The check can also accept an intermediate version that drops the exception, a new
+limit out of reach, or a last version that quotes another sentence. A year in the
+clause after the pair and up to the change, or the year before the change, can
+excuse a drop even in a citation such as "Public Law 117-169, 2022". Numbers
+immediately after "section", "Act" or "Act," do not count. A correct last version
+that quotes both the old sentence and the one that repeals it is refused.
 
 **A pair beside an imported value.** A rule such as `imported and not exception` has
 no value that the check can compute. For `complete-source-unit:tests/exception-pair-missing`
@@ -1742,6 +1828,64 @@ Limits:
   form T2036 as proof of its formula. Its finding also withholds the evidence for the
   form's worksheet, which can bring back blocking findings.
 
+## "Falls" and a lifted bar in New Zealand conditions
+
+`complete-source-unit:tests/exception-pair-missing` asks for a pair of cases for each
+condition. It reads two phrases of New Zealand law in their own sense. Every other
+country is read as before.
+
+- **"The levy is the rate for the tax year in which the relationship period falls."** The
+  check took "falls" for the German word for "if" and asked for a pair, though the
+  sentence only says which year's rate it takes. Now it asks for none there. The sentence
+  must say that something is, means or equals the rate, amount, income, value, average or
+  total of a time, and hold no word that can limit it. In ME 3(3)(a)(i), "is" belongs
+  to the parent item. A line beginning "the amount of ..." right after such a parent
+  can also date the amount
+  with "for the tax year in which the relationship period falls" when "that is
+  attributable to" follows. The 2007 wording "falls to the extent to which" still
+  needs a pair, as do conditions such as "income falls below $160".
+- **"The formula should not be used to calculate an amount, except for X."** The exception
+  lets the formula be used for X, so it enables. The same holds for "must", "may" and
+  "shall not be used", and for "unless". This reading counts only for a yes-or-no output
+  whose name says that the barred thing is used, such as `formula_may_be_used`, and only
+  for a fact in plain words, such as `determining_amount_for_single_day`. An output such
+  as `formula_must_not_be_used` can stand for the bar, and a fact such as
+  `pilot_is_non_resident` for the opposite, so any other pair is judged as before. The
+  check deliberately leaves `subsection_2_formula_is_available` unchanged because
+  availability alone does not say the formula may be used. In MD 12 and MD 13(4B)(b),
+  the purpose ends with "described in paragraph (a)". The check allows one such
+  reference to a paragraph, subsection or section at the end of the purpose. A bar
+  limited to a day or place and an exception in two parts keep their earlier reading.
+
+An amount passes in both directions, as it does for every other exception. One right output
+answers the clause, so a second output that ignores the exception isn't refused by it.
+
+## A companion period that begins before the start
+
+The engine runs the version in force on the first day of a case's period. A
+rule that starts on 2026-04-02 has no version on 2026-04-01, so a case with
+`period: 2026-04` cannot run. The check `tests:period/before-start`
+([`companion_period_start.py`](../src/axiom_encode/harness/companion_period_start.py),
+issue #2940) finds this before the engine runs the case. When possible, it
+names the first full period of the same kind and length whose first day falls
+within a version of every asserted output, here `2026-05`. The case still fails, and nothing
+rewrites it.
+
+- It reports only a case in which an asserted output has no version yet. Such a
+  case can't pass: the engine refuses a late derived output, and the runner a
+  late parameter. The other outputs of the case are still judged when no derived
+  output is late, and its parameters always. A gap between two versions, a day after
+  the last version, and a rule that the asserted output only reads stay with
+  the engine and its own message.
+- A missing output keeps its own finding unless its late start explains the
+  omission. Replay counts both parameter-only and derived period findings as
+  `tests:execution-failed`.
+- The search follows days, weeks, whole months and years. It preserves custom
+  names as YAML text. If the interval is irregular, a version is unreadable or
+  no common period fits, the finding gives only the earliest known date.
+  Check each output's versions before choosing a period.
+- The runner of `axiom-encode test` still shows the engine's message.
+
 ## The engine's record of a test case
 
 Some checks can read what the engine worked out inside a test case, such as the
@@ -1785,6 +1929,51 @@ standard error: that no record was used, and why. The reason is either that a ch
 could read one for this module, so a finding can stay for want of it, or why no
 check could. `admission-score` has it as `engine_record` in the JSON too. A result
 with status 2 has no such line.
+
+### The commit that the law checkout pins
+
+Naming a commit does not approve it. The option says which engine runs; it does
+not say that anybody reviewed that engine. The engine that a law repository
+decided on is `workflow_toolchain.axiom_rules_engine_ref` in its
+`.axiom/workflow-toolchain.toml`. Where the law checkout has that pin and the
+named commit is another one:
+
+| Command | What happens |
+| --- | --- |
+| `admission-score`, `promote-reviewed-candidate` | refuses and names both commits |
+| `validate`, `encode` with and without `--apply` | prints a note with both commits on standard error and goes on |
+| `refresh-applied-manifest`, `compile` | the two are not compared |
+
+`admission-score` refuses with status 2 and the category `unresolvable-ref`; a
+promotion stops with an error. Without the file, or without the pin in it, nothing
+is compared. A file that cannot show whether it has a pin (a link, not TOML, a
+value that is not a full commit id) is refused like another commit, and `validate`
+and `encode` say so in their note. The file is read as it is in the working tree.
+
+Why the others go on:
+
+- A draft may be made (`encode` without `--apply`) and checked (`validate`) with a
+  newer engine than the pin. Neither command signs, and the pull request of a draft
+  is tested on the pinned engine.
+- `encode --apply` and `refresh-applied-manifest` get the commit from the input
+  `rules_engine_ref` of the signing workflow, and nothing in that workflow
+  compares the input with the pin. Signed manifests of 2026 in rulespec-us,
+  rulespec-nz and rulespec-uk record another engine than the one that their
+  checkout pinned. A refusal would stop such a run, so it has to wait until the
+  pins have moved.
+- `compile` also serves composed programs, for which a checkout can pin a second
+  engine (`axiom_artifact_rules_engine_ref`).
+
+`identity.engine.declared_ref` in the JSON of `admission-score` holds:
+
+- with the option: the commit of the command line, also in a refusal of that
+  commit. It says what was named, not what is pinned;
+- without the option: `axiom_rules_engine_ref` of the table `[toolchain]` in the
+  law checkout's `.axiom/toolchain.toml`. It is never the pin of
+  `.axiom/workflow-toolchain.toml`. A checkout without that field, which is every
+  one with the strict three-field table, gives no `declared_ref`.
+
+A result that ends before the engine is looked at has no `declared_ref` either.
 
 ## Keys the rules engine does not read
 
