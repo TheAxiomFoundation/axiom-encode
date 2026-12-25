@@ -339,6 +339,22 @@ def test_separate_blockers_leave_only_independent_rule_owed(independent):
     ) == [independent]
 
 
+@pytest.mark.parametrize("detail", ["in 2026", "at age 65"])
+def test_incidental_number_is_not_a_section(detail):
+    increase = INCREASE.replace("veteran", f"veteran {detail}")
+    assert _owed(
+        f"{SUPPLEMENT} {increase}",
+        f"The supplement {detail} cannot be computed until 26 U.S.C. 8888(c) is encoded.",
+    ) == [increase]
+
+
+def test_only_external_citations_are_awaited():
+    assert scope.awaited_sections(
+        "26 U.S.C. 9999 depends on § 999.9 and section 151 in 2026 at age 65.",
+        corpus_citation_path=UNIT,
+    ) == {"999.9", "151"}
+
+
 # Abridged from the review, retaining the operative labels and references.
 @pytest.mark.parametrize(
     ("source", "section", "unit"),

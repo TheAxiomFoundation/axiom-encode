@@ -110,8 +110,10 @@ def sentence_spans(
 
 
 _SECTION_NUMBER = re.compile(
-    r"(?<![\w$.(])\d\w{1,4}(?:[-.:]\d+[A-Za-z]{0,3})*"
-    r"(?!\w|\s*(?:%|percent|[UC]\.?\s?[SF]\.?))"
+    r"(?:§{1,2}|\b(?:sections?|secs?\.|U\.?\s*S\.?\s*C\.?|C\.?\s*F\.?\s*R\.?)|"
+    r"\bus[:/]statutes?/\d+/)\s*(\d\w{1,4}(?:[-.:]\d+[A-Za-z]{0,3})*)"
+    r"(?!\w|\s*(?:%|percent|[UC]\.?\s?[SF]\.?))",
+    re.IGNORECASE,
 )
 _UNIT_REFERENCE = re.compile(
     r"\b(?P<this>this\s+)?"
