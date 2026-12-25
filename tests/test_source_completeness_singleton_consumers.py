@@ -87,6 +87,7 @@ EXPECTED_CONSUMERS = {
     ("pair_imported_value", "gives_the_results"): 1,
     ("pair_input_names", "_switched_input"): 1,
     ("pair_named_fact", "better_named_fact"): 1,
+    ("pair_version", "_asserted"): 1,
     ("source_completeness", "_annual_source_evidence"): 1,
     ("source_completeness", "_annual_form_source_evidence"): 1,
     ("source_completeness", "_formula_execution_is_source_branch_witness"): 2,

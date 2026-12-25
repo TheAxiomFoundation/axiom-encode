@@ -221,6 +221,7 @@ from axiom_encode.statute import (
 )
 from axiom_encode.yaml_serialization import safe_dump_yaml
 
+from .companion_period_start import period_before_start_issue, starts_after
 from .dependency_stubs import (
     UnsafeRulespecContextPath,
     has_corpus_provision_for_import_target,
@@ -17724,8 +17725,24 @@ def _temporal_numeric_component_spans(
     for match in _TEMPORAL_YEAR_RANGE_PATTERN.finditer(text):
         spans.add(match.span("start"))
         spans.add(match.span("end"))
+    # "Years" at the end of a unit caption does not introduce a calendar
+    # year on the next row. Without a colon require an explicit quantity.
+    quantity_starts = {
+        caption.end()
+        for caption in re.finditer(
+            r"\b(?:in[ \t]+years[ \t]*:|"
+            r"(?:ages?|age[ \t]+bands?|durations?|lengths?)[ \t]+in[ \t]+years)"
+            r"[ \t]*\r?\n\s*",
+            text,
+            re.IGNORECASE,
+        )
+    }
     for match in _TEMPORAL_YEAR_CUE_PATTERN.finditer(text):
         years_start = match.start("years")
+        if years_start in quantity_starts and _TEMPORAL_YEAR_TOKEN_PATTERN.fullmatch(
+            match["years"]
+        ):
+            continue
         spans.update(
             (
                 years_start + year_match.start(),
@@ -42122,8 +42139,13 @@ class ValidatorPipeline:
         compiled_relations: list[dict] | None = None,
         input_entities: dict[str, str] | None = None,
         execution_capture: ExecutionCapture | None = None,
+        before_start: ValidationIssue | None = None,
     ) -> tuple[dict[str, Any] | None, list[str]]:
-        """Execute one compact RuleSpec test case through `run-compiled`."""
+        """Execute one compact RuleSpec test case through `run-compiled`.
+
+        With ``before_start`` the engine has no version of a derived output to
+        run: the finding takes the place of the run.
+        """
         refusal = "expected_refusal" in case
         if refusal:
             from .scoped_execution import refusal_target
@@ -42234,6 +42256,8 @@ class ValidatorPipeline:
                 for entity_id in query_entity_ids
             ],
         }
+        if before_start is not None:
+            return None, [before_start]
         command = [str(binary), "run-compiled", "--artifact", str(compiled_path)]
         try:
             from .local_case_custody import run_observed_case
@@ -42610,6 +42634,17 @@ class ValidatorPipeline:
                         f"a compiled derived output or scalar parameter in {rules_file.name}."
                     )
 
+            before_start = (
+                None
+                if refusal
+                else period_before_start_issue(
+                    case_name=case_name,
+                    written=case["period"],
+                    period=period,
+                    derived=[derived_by_key[name] for name in derived_outputs],
+                    parameters=[parameter_by_key[name] for name in parameter_outputs],
+                )
+            )
             actual_outputs: dict[str, Any] = {}
             if derived_outputs:
                 derived_entities = {
@@ -42658,11 +42693,27 @@ class ValidatorPipeline:
                             "relations", []
                         ),
                         input_entities=input_entities,
+                        **(
+                            {"before_start": before_start}
+                            if before_start is not None
+                            and any(
+                                starts_after(
+                                    derived_by_key[name],
+                                    date.fromisoformat(str(period["start"])),
+                                )
+                                for name in derived_outputs
+                            )
+                            else {}
+                        ),
                     )
                 )
                 issues.extend(execution_issues)
                 if response_outputs is not None:
                     actual_outputs.update(response_outputs)
+            if before_start is not None and not any(
+                issue is before_start for issue in issues
+            ):
+                issues.extend([before_start])
 
             for output_name in parameter_outputs:
                 try:
@@ -42672,7 +42723,13 @@ class ValidatorPipeline:
                         case.get("input", {}),
                     )
                 except ValueError as exc:
-                    issues.append(f"Test case `{case_name}` parameter failed: {exc}")
+                    if before_start is None or not starts_after(
+                        parameter_by_key[output_name],
+                        date.fromisoformat(str(period["start"])),
+                    ):
+                        issues.append(
+                            f"Test case `{case_name}` parameter failed: {exc}"
+                        )
                     continue
                 actual_outputs[output_name] = {
                     "kind": "scalar",
@@ -42686,9 +42743,16 @@ class ValidatorPipeline:
                     runtime_key
                 )
                 if actual_output is None:
-                    if (
-                        runtime_key in derived_outputs
-                        or runtime_key in parameter_outputs
+                    if runtime_key in derived_outputs:
+                        if before_start is not None and response_outputs is None:
+                            continue
+                        item = derived_by_key[runtime_key]
+                    elif runtime_key in parameter_outputs:
+                        item = parameter_by_key[runtime_key]
+                    else:
+                        continue
+                    if before_start is None or not starts_after(
+                        item, date.fromisoformat(str(period["start"]))
                     ):
                         issues.append(
                             f"Test case `{case_name}` output `{output_key}` missing "

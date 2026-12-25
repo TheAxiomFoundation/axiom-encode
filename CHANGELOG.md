@@ -1,3 +1,35 @@
+## 0.2.2542
+
+- Refuse a named engine commit that the law checkout does not pin (#3103)
+- Read a printed formula whole with names of several words and "÷" (#2976)
+- Number check: release lists of two, long lists and repeats of a named form code (#3063)
+
+## 0.2.2541
+
+- Name the test period to use when a case begins before its rule starts (#3086)
+- Read two phrases of 26 USC 1(h)(1)(A) as the law means them (#3037)
+- Read "in which the period falls" and "should not be used … except" in New Zealand law as they are meant (#3047)
+- Read manual numbers as numbers and year ranges as dates in the start checks (#3087)
+- Try a download again in the coverage exemption check (#3097)
+
+## 0.2.2540
+
+- Read "28-percent rate gain" as a class of gain, not a rate (#3031)
+- Count an old pair only while the last version shows its effect (#3013)
+
+## 0.2.2539
+
+- Accept a derived relation that an asserted rule counts over (#3059)
+- Connect more true input names with the exception they state (#3010)
+- Refuse a proof requirement that is not a real true or false (#2917)
+- Keep units apart by their count of demanded numbers in the content read (#3083)
+- Accept a duty deferral only through a reviewed unit-classification row (#2961)
+- Add EncodeBench check cases: stored modules with the answer a check must give (#3080)
+- Release a page counter between the two date labels of a state plan page (#2924)
+- Read a count of rows from the engine's record in the formula check (#2891)
+- Bind a Schedule form only on a real true proof requirement (#3025)
+- Keep failure diagnostics when the guard reports the attestation carry (#3071)
+
 ## 0.2.2538
 
 - Keep the rates that a mask hides from typed recall (#3058)
