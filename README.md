@@ -220,8 +220,11 @@ the check. When neither is present `encode` stops with a clear error before
 starting a run. Other backends stay available explicitly with
 `--backend claude`, `--backend claude-api` or `--backend openai`. Without
 `--model` and `--escalation-model`, both Claude backends use `claude-opus-5-5`
-for each. Both put every context file whole in the prompt; `--backend claude`
-runs the Claude CLI without tools and sends the prompt on standard input.
+for each. Both put every context file whole in the prompt and stop if a copy
+changed after it was prepared; `--backend claude` runs the Claude CLI without
+tools and sends the prompt on standard input. It ends with a clear error when
+there is no `claude` program on the run's `PATH`, or when the CLI returns no
+completed answer.
 
 `encode` verifies the pinned corpus release before it starts a run. A protected
 run gets the trust roots from its attached signing broker. Without a broker,

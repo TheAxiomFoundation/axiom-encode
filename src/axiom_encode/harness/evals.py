@@ -1365,6 +1365,10 @@ class EvalWorkspace:
     # (workspace path, characters, role); see
     # `_eval_workspace_input_accounting`.
     input_accounting: tuple[tuple[str, int, str], ...] = ()
+    # SHA-256 of each context copy, interface view and review findings copy as
+    # it was prepared, by workspace path; `_read_prepared_context_copy` checks
+    # a copy against it before the prompt takes the copy whole.
+    context_copy_sha256: Mapping[str, str] = field(default_factory=dict)
     # `importer-interface.txt`: the names that readers on the base tree use
     # from the existing target (`importer_interface.py`); None when the unit
     # replaces no module that other modules read.
@@ -8005,6 +8009,12 @@ def prepare_eval_workspace(
         context_files.sort(
             key=lambda item: Path(item.source_path) not in required_paths
         )
+    context_copy_sha256 = {
+        item.workspace_path: hashlib.sha256(
+            (workspace_root / item.workspace_path).read_bytes()
+        ).hexdigest()
+        for item in (*context_files, *review_findings_files)
+    }
     manifest_file = workspace_root / "context-manifest.json"
     manifest_file.write_text(manifest_text(context_files, context_budget_record))
     workspace_inputs.append(("context-manifest.json", "manifest"))
@@ -8062,6 +8072,7 @@ def prepare_eval_workspace(
         input_accounting=_eval_workspace_input_accounting(
             workspace_root, workspace_inputs
         ),
+        context_copy_sha256=context_copy_sha256,
     )
 
 
@@ -15503,6 +15514,10 @@ Import and context rules:
 {scaffold_dates_section}
 """
 
+    if runner_backend in CLAUDE_BACKENDS:
+        # The prompt already holds the text of these copies.
+        for item in workspace.review_findings_files:
+            _read_prepared_context_copy(workspace, item)
     if runner_backend in CLAUDE_BACKENDS and context_files:
         # Include the original copies as well as any derived guidance above.
         # Amendments and replacement baselines must retain whitespace, too.
@@ -17535,6 +17550,31 @@ Rate-only source boundary:
 """
 
 
+_MAX_INLINE_CONTEXT_COPY_BYTES = 32 * 1024 * 1024
+
+
+def _read_prepared_context_copy(
+    workspace: EvalWorkspace, item: EvalContextFile
+) -> bytes:
+    """Read one prepared copy; refuse one that is missing, linked or changed."""
+    raw = _corpus_resolver.read_bounded_regular_file(
+        workspace.root,
+        workspace.root / item.workspace_path,
+        label="eval context copy",
+        max_bytes=_MAX_INLINE_CONTEXT_COPY_BYTES,
+    )
+    expected = workspace.context_copy_sha256.get(item.workspace_path)
+    if expected is None:
+        raise ValueError(
+            f"Eval context copy has no recorded digest: {item.workspace_path}"
+        )
+    if hashlib.sha256(raw).hexdigest() != expected:
+        raise ValueError(
+            f"Eval context copy changed after it was prepared: {item.workspace_path}"
+        )
+    return raw
+
+
 def _format_inline_context_snippets(
     workspace: EvalWorkspace,
     context_files: list[EvalContextFile],
@@ -17546,8 +17586,8 @@ def _format_inline_context_snippets(
         path = workspace.root / item.workspace_path
         if max_chars_per_file is None:
             # UTF-8 decode preserves CRLF and surrounding whitespace. A missing
-            # copy must fail, never silently reduce the model's context.
-            content = path.read_bytes().decode("utf-8")
+            # or changed copy must fail, never silently alter the model's context.
+            content = _read_prepared_context_copy(workspace, item).decode("utf-8")
         else:
             try:
                 content = path.read_text().strip()
@@ -20767,22 +20807,67 @@ def _run_prompt_eval(
     raise ValueError(f"Unsupported backend: {runner.backend}")
 
 
+def _claude_cli_result_error(payload: Mapping[str, object]) -> str | None:
+    """Say why a Claude CLI result is not one whole, finished answer."""
+    text = payload.get("result")
+    if payload.get("is_error"):
+        return (text if isinstance(text, str) else "") or (
+            "Claude eval returned an error"
+        )
+    stop_reason = payload.get("stop_reason")
+    if stop_reason == "max_tokens":
+        return "Claude CLI response hit its output token limit before it was complete"
+    if stop_reason == "refusal":
+        return "model declined the encode request"
+    if stop_reason == "model_context_window_exceeded":
+        return "Claude CLI response exceeded the model's context window"
+    if stop_reason not in ("end_turn", "stop_sequence"):
+        return f"Claude CLI response did not finish (stop_reason: {stop_reason})"
+    if (
+        payload.get("type") != "result"
+        or payload.get("subtype") != "success"
+        or not isinstance(text, str)
+    ):
+        return "Claude CLI returned no completed result"
+    if payload.get("num_turns") != 1:
+        # The CLI itself continues an answer that was cut off, in a new turn,
+        # and then reports only the last piece.
+        return "Claude CLI needed more than one turn, so its result may be a part"
+    return None
+
+
 def _run_claude_prompt_eval(
     runner: EvalRunnerSpec,
     workspace: EvalWorkspace,
     prompt: str,
 ) -> EvalPromptResponse:
     """Run prompt-only eval via Claude CLI."""
-    executable = "claude"
     environment = scrub_attestation_signing_keys()
     if _local_reviewer_context_active():
         # In a verification-only local run the scrubbed environment has an empty
         # PATH and no home, so the CLI and its login are found as the reviewer
         # finds them, in an allowlisted environment without keys or tokens.
-        resolved = _resolve_local_reviewer_executable(executable)
-        if resolved is not None:
-            executable = resolved
-            environment = _local_reviewer_environment([resolved])
+        executable = _resolve_local_reviewer_executable("claude")
+        if executable is not None:
+            environment = _local_reviewer_environment([executable])
+    else:
+        executable = shutil.which("claude", path=environment.get("PATH", ""))
+    if executable is None or not os.path.isabs(executable):
+        # A bare name with an empty PATH would be looked up in the child's
+        # folder, which holds the workspace files.
+        return EvalPromptResponse(
+            text="",
+            duration_ms=0,
+            trace={
+                "provider": "anthropic",
+                "backend": "claude-print",
+                "model": runner.model,
+            },
+            error=(
+                "Claude CLI not found: this run's PATH has no `claude` program. "
+                "Install it, or choose another backend."
+            ),
+        )
     # Claude CLI uses subscription authentication, never the API credit key.
     environment.pop("ANTHROPIC_API_KEY", None)
     cmd = [
@@ -20878,7 +20963,7 @@ def _run_claude_prompt_eval(
             timeout_attempts=1,
         )
 
-    text = result.stdout + result.stderr
+    text = ""
     tokens = None
     actual_cost = None
     error = None
@@ -20886,8 +20971,13 @@ def _run_claude_prompt_eval(
     try:
         # The result is the whole of stdout; a warning on stderr is not part of it.
         payload = json.loads(result.stdout)
+    except json.JSONDecodeError:
+        payload = None
+    if isinstance(payload, dict):
         trace["json_result"] = payload
-        usage = payload.get("usage", {}) or {}
+        usage = payload.get("usage")
+        if not isinstance(usage, dict):
+            usage = {}
         cache_read_tokens = int(usage.get("cache_read_input_tokens", 0) or 0)
         cache_creation_tokens = int(usage.get("cache_creation_input_tokens", 0) or 0)
         # The CLI reports uncached input apart from its cache counts, as the
@@ -20904,16 +20994,17 @@ def _run_claude_prompt_eval(
             reasoning_output_tokens=extract_reasoning_output_tokens(trace),
         )
         actual_cost = payload.get("total_cost_usd")
-        text = payload.get("result", "") or ""
-        if payload.get("is_error"):
-            error = text or "Claude eval returned an error"
-    except json.JSONDecodeError:
+        error = _claude_cli_result_error(payload)
+    else:
         trace["raw_output"] = result.stdout + result.stderr
-        if result.returncode != 0:
-            error = (result.stdout + result.stderr).strip() or "Claude eval failed"
+        if result.returncode == 0:
+            error = "Claude CLI returned no valid JSON result"
 
     if result.returncode != 0 and not error:
         error = (result.stdout + result.stderr).strip() or "Claude eval failed"
+    if error is None:
+        # Only a whole, finished answer can become a candidate file.
+        text = payload["result"]
 
     return EvalPromptResponse(
         text=text,

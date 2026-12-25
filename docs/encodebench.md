@@ -79,12 +79,30 @@ Use `claude-api:<model>` for a Claude Messages API contestant authenticated by
 `ANTHROPIC_API_KEY`. This runner is prompt-only, with every context file inlined
 in full; context overflow fails as an infrastructure error without scoring a
 partial artifact. Claude CLI runners and reviewers continue to use subscription
-authentication. A `claude:<model>` encoder gets the same prompt, with every
+authentication. A `claude:<model>` encoder gets the same user prompt, with every
 context file whole: the CLI runs without tools, so it can't open a file that the
-prompt only names. The prompt goes to the CLI on standard input, which has no
-argument length limit. Earlier encoders only named the precedent files in the
-prompt of a Claude CLI run, so don't compare such a run with a later one on a
-case that has context.
+prompt only names. The system prompts differ: the Messages route sends its own
+system message and the CLI adds its own. The prompt goes to the CLI on standard
+input, which has no argument length limit. Both routes check each context copy
+against the digest recorded when the workspace was prepared, and a missing,
+linked or changed copy stops the run. A CLI run counts as answered only with a
+completed result of one turn: a refusal, a cut-off answer, a full context window
+or output that is not JSON is an error, and its text is not scored.
+
+Two things changed for Claude CLI encoders, so don't compare older runs with
+newer ones without allowing for both:
+
+- **Prompt.** Older prompts only named the precedent files, and did not say that
+  the model has no file access. Every prompt changed, also in a case without
+  context.
+- **Tokens.** Input tokens now include cached input. Older records left it out,
+  so their token totals and estimated costs are lower for the same work.
+
+A known limit of both Claude routes: context files are separated by the same
+`=== FILE: ... ===` lines that the answer must use, and nothing marks their text
+as data. A context file that holds such a line, or instructions, could mislead
+the model.
+
 `--skip-reviewers` disables the advisory reviewer and enters the
 execution identity. Repeat `--skip-reviewers` when resuming a suite created with
 it; omitting the flag causes an execution-identity mismatch. The Messages request
