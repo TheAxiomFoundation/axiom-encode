@@ -43,10 +43,12 @@ AT_MOST = (
     "at or below",
     "at or under",
     "at or less than",
+    "at/below",
     "the same as or less than",
     "less than or equal to",
     "less than, or equal to,",
     "less than or equal",
+    "less than/equal to",
     "less or equal to",
     "fewer than or equal to",
     "lower than or equal to",
@@ -70,6 +72,7 @@ AT_LEAST = (
     "at or above",
     "at or over",
     "at or more than",
+    "at/above",
     "the same as, or more than,",
     "greater than or equal to",
     "more than or equal to",
@@ -333,6 +336,56 @@ def test_a_negated_two_half_comparison_leaves_its_amount_out(wording, expected):
     ]
 
 
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    (
+        # Nothing but a comma, or no word at all, stands before the second limit.
+        ("Greater than 100%, equal to or less than 120% of FPL", [("<=", 1.2)]),
+        (
+            "A person whose income is more than 50 dollars a month equal to or less "
+            "than 133 dollars a month is eligible.",
+            [("<=", 133)],
+        ),
+        # A negation before it could turn it round, so it isn't read alone.
+        ("Income greater than 100% is not one equal to or less than 120%", []),
+        ("Income greater than 100% cannot be one equal to or less than 120%", []),
+        # But a clause of its own is read, whatever the clause before it says.
+        (
+            "People who are not disabled, whose income is more than 100% of FPL but "
+            "equal to or less than 120% of FPL",
+            [("<=", 1.2)],
+        ),
+    ),
+)
+def test_the_second_limit_needs_no_conjunction_before_it(text, expected):
+    assert _second(text) == expected
+
+
+@pytest.mark.parametrize(
+    "text",
+    (
+        "Standards that meet or exceed the interim standards under 7 AAC 70.",
+        "Income is less than $900, and standards meet or exceed those under 7 AAC 70.",
+    ),
+)
+def test_a_wording_with_no_amount_behind_it_adds_no_demand(text):
+    branches = recognize_source_structure(
+        text, corpus_citation_path="us/statute/7/9999"
+    )
+    roots = completeness_module._active_or_root_source_branches(
+        text, branches=branches, active_branches=branches, deferred_paths=set()
+    )
+    asked = {
+        float(occurrence.value)
+        for _branch, occurrence in completeness_module._source_boundary_obligations(
+            roots, extract_numeric_occurrences=EXTRACT
+        )
+    }
+
+    assert 7 not in asked
+    assert _second(text) == []
+
+
 def test_an_equality_with_its_own_number_is_a_separate_clause():
     text = "A person whose score is equal to 50 or less than 10 is eligible."
 
@@ -361,6 +414,11 @@ def test_the_joined_text_keeps_every_offset():
     text = (
         "income equal to, or less than, $133 or meets or\nexceeds $20, and assets "
         "greater than or equal to $7"
+    )
+    # Shorter than "at least", so it can't be replaced without moving the text.
+    too_short = "age at/over 65"
+    assert (
+        completeness_module._with_inclusive_comparisons_joined(too_short) == too_short
     )
     joined = completeness_module._with_inclusive_comparisons_joined(text)
 
