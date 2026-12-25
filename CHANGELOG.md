@@ -1,3 +1,8 @@
+## 0.2.2544
+
+- Read German and Danish commencement dates of a bound act (#3072)
+- Compare both corpus pins for signed manifests that do not carry (#3111)
+
 ## 0.2.2543
 
 - Property test has a real counterexample on main: table row 1800 is not recalled as a quantity (#3122)
