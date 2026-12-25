@@ -472,16 +472,53 @@ reviewed-candidate promotion, an EncodeBench case). They cover every corpus
 document class (statute, regulation, manual, policy, guidance). A run with
 amendment or commencement context accepts a start without a basis only when it
 is the `commencement_date` of a bound document that targets the unit by its
-citation, or when an `effective_period` proof atom of the same version quotes a
+citation (or of the commencement section that this document names), or when an
+`effective_period` proof atom of the same version quotes a
 bound document, or another manual page of the same publisher, and both the quote
 and that page print "effective" directly before the date (or, for the first of a
-month, `effective 03/2026` or `benefit month of 03/2026 and ongoing`;
+month, `effective 03/2026` or `benefit month 03/2026 and ongoing`;
 `harness/amendment_start_evidence.py`). The word must open its statement: with a
 capital at the start of a paragraph or after `.`, `;`, `:` or a round or square
-bullet, or after "is", "becomes" or "shall be". So "updated as of 03/23/2026", "no longer effective
+bullet, or after "is", "becomes" or "shall be", or in small letters after "last
+revised 03/23/2026". So "updated as of 03/23/2026", "no longer effective
 06/30/2024" and also "Income Limits Effective October 1, 2025" are not read, nor
-are "takes effect" and "comes into force". Limit: the code sees that the page
+is "effective on and after". Limit: the code sees that the page
 dates something by that day, not that the day belongs to this rule or is a start.
+
+Such a proof may instead quote a whole commencement sentence, in English, German
+or Danish, of a bound document that is required for the unit: one that targets it
+by its citation, or the commencement section that such a document names. The
+sentence states one date and nothing else, and its subject is a numbered
+provision: “Section 9 comes into force on 1 January 2026.”, “Die Artikel 2, 4
+und 6 treten am 1. Januar 2026 in Kraft.”, “§ 3 træder i kraft den 1. januar
+2026.” The proof quotes it alone, with its paragraph number, or with its whole
+heading. It must begin where a sentence certainly begins: at the start of the
+document, under a numbered commencement heading, or after a sentence that ends in
+a year or in “in Kraft”. Any other full stop can belong to an abbreviation (“The
+repeal of 42 U.S.C. Section 9 takes effect on …”).
+
+“This Act takes effect on 1 January 2026.”, “Dieses Gesetz tritt …” and “Loven
+træder …” count only when the document holds nothing but that sentence and its
+heading. Any further text can start a provision on another day.
+
+A document is not read for such sentences if a `commencement_date` speaks for it:
+one in its own metadata or in that of a row below it, or one of a document that
+names it as its commencement section. There the date in the metadata counts.
+
+Quotations are skipped if their marks open one way and close another (“…”,
+„…“, «…», »…«) and all of them close. A document is not read for commencement
+sentences if a quotation stays open, or if it holds any other character that
+Unicode names a quotation mark, an apostrophe outside a word, or `,,`, a
+backtick, an acute accent, a prime or a corner bracket.
+
+Limits: a sentence with an exception (“vorbehaltlich des Absatzes 2”, “subject
+to section 9”) or a further clause (“and applies to all claims”) is not read, and
+“Loven træder …” is not read beside a “Stk. 2.”. Such a start still needs a
+`commencement_date`. The check cannot see which rule a named provision governs,
+whether a later sentence sets a condition, whether another section of the act
+sets another day, or that words of another act stand there without quotation
+marks. The proof shows the sentence to a reviewer.
+
 `validate` of an
 existing module supplies no attestation and keeps the manual-only check of the
 next section, so landed modules are not affected. A statute or regulation row
@@ -1453,9 +1490,20 @@ whether the rule is the amount that the clause names, and whether a factor with 
 fitting name is the right one. The same is true when the number of rows is an
 input.
 
-It also reads only the clause itself. A condition that ends with a semicolon before
-the clause ("If the kite is red; the share is ..."), or a sentence after it, isn't
-seen here, as with a number of days that is an input.
+The product must appear at the clause's position in the source. A recorded
+count cannot show that a condition just before the product holds. If the
+preceding clause ends in a semicolon and starts with “if”, “where”, “when”,
+“in the case of”, “for a”, “for an”, “for any” or “provided that”, the check
+refuses the record. A label such as “(a)” or “1.” before the condition
+leaves it in force. A share with its own label such as “(b)” starts a separate
+item. A full stop followed by whitespace ends the sentence, even after a
+number or a single letter. A number on a line of its own separates a heading
+from the text below it.
+
+The check reads only the last clause before the product. It misses other
+openings and can mistake a list item for a condition. It does not read a
+sentence after the product.
+A formula that takes the number of days as an input is unchanged.
 
 ## Names that hold "family"
 
@@ -1468,6 +1516,13 @@ household. If not, the excerpt counts as unclear, never as one about a person. T
 includes "the family scheme income of the household", since "the scheme income of the
 household" doesn't say whom a rule is for either. Rules about a family, a household
 or a tax unit read the excerpt as it stands.
+
+## Roman numerals in U.S. Code units
+
+For `complete-source-unit:structure/branch-unencoded`, a clause ending in
+“this clause (ii), or” can refer to itself. The reader continues to (iii).
+It still treats “clause (i), (ii), or” at the end of (ii) as a possible list
+of references split across lines.
 
 ## Numbered subsections from the publisher's marks in New Zealand
 
@@ -1548,6 +1603,13 @@ every other jurisdiction, is read as before. In a marked row a formula can
 satisfy more clauses than before and none fewer, but each result that a test case
 asserts still counts for one clause only. So a finding can disappear, and it can
 also move to another clause of the row.
+
+**Numbers in conditions.** The check follows an asserted yes-or-no rule that
+decides a formula branch and quotes the clause, even if it quotes only words.
+It counts the numbers from that rule’s own tests when the rule or a parameter
+it reads quotes a number in the clause. A rule it calls can supply its own
+evidence. Quoting “long period” here and “70 days” elsewhere cannot account
+for a missing 70 dollars.
 
 **Formula and rounding clauses.** `complete-source-unit:tests/formula-branch-unwitnessed`
 and `complete-source-unit:tests/rounding-unwitnessed` read a clause as printed
