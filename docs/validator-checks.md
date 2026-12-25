@@ -390,34 +390,6 @@ a record only by that digest, so a long issue keeps its check and fix when a
 (`scripts/extract_repair_candidate.py`) checks `typed_issues` but writes only
 the candidate pair, so a workflow repair replay has no prior issues to re-type.
 
-## An item of a New Zealand formula that another section works out
-
-Section ME 1(3) of the Income Tax Act 2007 says that an item of its formula is "calculated
-using the formula in section ME 3". `complete-source-unit:tests/formula-branch-unwitnessed`
-takes the list for a computation of section ME 1 and asks for a case of it. The arithmetic
-is in section ME 3, and so is its proof. So the list needs no case of its own when the
-module surely gives the printed formula
-([`harness/cited_section_items.py`](../src/axiom_encode/harness/cited_section_items.py)):
-
-- In every case each amount is the printed formula or zero, and one case shows it. A step
-  that another amount reads is written out first, `max(0, ...)` around the whole formula
-  counts as a condition, and a case reaches every branch that isn't plainly zero.
-- Where the formula prints the item, there is the import from the module of the cited
-  section. Its name ends with the item's words, and no other name in that module does,
-  or it is the item's name.
-- Every other name ends with its printed words, such as `kite_credit_weekly_periods` for
-  "weekly periods", and has the number that the list gives, or is a printed number itself.
-
-Any other module is asked for what it was: a case of the list, which a second case or a
-second rule can show, right or wrong. An input for the item changes nothing.
-
-The text has to be understood too. The item is "the net income" or "the amount" that is
-"calculated" or "computed" "using the formula in" or "under" one whole section of the same
-Act, at most for a period and of the person. The formula is one line of numbers, signs and
-names that the list defines. The rest of the list states no condition, and the rest of the
-section no other computation or limit. Otherwise the text is read as before, and so is
-every other country. A condition that gives zero isn't compared with the text.
-
 ## Allocation sentences
 
 For a formula clause like the last sentence of 26 USC 661(b) or 652(b), which
@@ -1427,6 +1399,20 @@ Limits:
 - "twenty-six weeks" is read as six weeks when a line break splits the number.
 - Months have no such check. The number reader takes "26 months" as 26 only, so a
   constant of 26 days meets it.
+
+## Evidence that another clause needs
+
+`complete-source-unit:tests/formula-branch-unwitnessed` wants evidence of its own for each
+computation clause. A rule without `if` or `match` gives one piece in each case that
+asserts it. A rule with branches gives one for each branch that a case reaches, however
+many cases do. So a right module can run out of evidence. The finding then names the rule
+that would show the clause, the clauses that need its evidence, and what helps: one more
+case, or the computation in a rule of its own that the rule with the branches reads.
+
+An example is a New Zealand section that prints a formula and then lists its items, one of
+them "calculated using the formula in section ME 3". The check reads two clauses, although
+section ME 3 works out that item. Import its amount, write the printed formula in a rule
+without branches, and assert that rule in two cases.
 
 ## Counts of rows
 

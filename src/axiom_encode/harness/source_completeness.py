@@ -185,7 +185,6 @@ from axiom_encode.taiwan_article_structure import (
 )
 
 from .allocation_sentence import allocation_subject, allocation_witness
-from .cited_section_items import cited_items, gives_the_printed_formula
 from .physical_allowance_conditions import read_physical_allowance_condition
 from .printed_product import row_count_advice
 from .same_case_execution import SameCaseEvidence, formula_witnesses
@@ -33648,37 +33647,13 @@ def _companion_test_issues(
     def bracket_inputs(branch):
         return schedule_incomes.get((branch.start, branch.end), ())
 
-    # The list of an item that another section works out needs no case of its own if the
-    # module gives the printed formula with the import of it.
-    items_elsewhere = {
-        branch: items
-        for branch in formula_branches
-        if (
-            items := cited_items(
-                branch.computation_text, corpus_citation_path, source_text
-            )
-        )
-    }
-    items_met = {
-        branch
-        for branch, items in items_elsewhere.items()
-        if gives_the_printed_formula(
-            items,
-            exports=floor_imported_exports,
-            rules=principal_rules,
-            asserted_by_rule=asserted_by_rule,
-            formula_environment=formula_environment,
-            evidence=execution_evidence,
-            content=partnership_content or "",
-        )
-    }
     allocation_gaps = {}
+    shown_by: dict[SourceStructureBranch, set[tuple[str, str]]] = {}
     missing_formula_branches = _unwitnessed_formula_branches(
         tuple(
             branch
             for branch in formula_branches
             if not branch.schedule
-            and branch not in items_met
             and branch not in student_formula_branches
             and branch not in child_formula_branches
             and branch not in retirement_formula_branches
@@ -33695,6 +33670,7 @@ def _companion_test_issues(
             )
         ),
         allocation_gaps=allocation_gaps,
+        shown_by=shown_by,
         execution_evidence=execution_evidence,
         local_relation_context=local_relation_context,
         execution_content=partnership_content,
@@ -33721,6 +33697,11 @@ def _companion_test_issues(
         execution_cache=formula_execution_cache,
         local_module=local_module,
     )
+    used_evidence_details = {
+        branch: _used_evidence_feedback(branch, shown_by, missing_formula_branches)
+        for branch in missing_formula_branches
+        if shown_by[branch]
+    }
     if student_loan is not None:
         missing_formula_branches = (
             *missing_formula_branches,
@@ -33838,18 +33819,6 @@ def _companion_test_issues(
                 "the allocated amount, or a share that reads an import and another "
                 "rule's net amount."
             )
-        if branch in items_elsewhere:
-            targets = ", ".join(
-                f"`{_own_unit_targets(section)[-1]}#{item}`"
-                for item, section in items_elsewhere[branch].sections.items()
-            )
-            source_binding_detail += (
-                f" Another section works out this item. Import its amount ({targets}; "
-                "encode that section first if it has no module). The list then needs no "
-                "case of its own if in every case each amount of this module is the "
-                "printed formula, or zero, with the import in the item's place and "
-                "every other name ending with its printed words."
-            )
         if (
             branch in formula_output_reported_branches
             and not principal_formula_clause_rules[branch]
@@ -33938,6 +33907,7 @@ def _companion_test_issues(
                 f"{_branch_citation(corpus_citation_path, branch)}. Exact source "
                 f"computation ({source_location}): `{source_excerpt}`. "
                 f"{witness_requirement}{observed_period_detail}"
+                f"{used_evidence_details.get(branch, '')}"
                 f"{source_binding_detail}{dependency_detail}{row_count_detail} "
                 "Each formula branch needs distinct executed "
                 "test evidence; an internal formula-clause ordinal is not a legal "
@@ -33945,7 +33915,9 @@ def _companion_test_issues(
                 check=CHECK_TESTS_FORMULA_BRANCH_UNWITNESSED,
                 subject=_branch_subject(corpus_citation_path, branch),
                 expected="executed case reaching the branch computation",
-                found="no executed case reaches it",
+                found="the cases that reach it are needed for other clauses"
+                if branch in used_evidence_details
+                else "no executed case reaches it",
                 evidence=source_excerpt,
             )
         )
@@ -36499,6 +36471,7 @@ def _unwitnessed_formula_branches(
     branches: Sequence[SourceStructureBranch],
     *,
     allocation_gaps: dict[SourceStructureBranch, set[str]] | None = None,
+    shown_by: dict[SourceStructureBranch, set[tuple[str, str]]] | None = None,
     source_text: str = "",
     represented_annual_spans: set[tuple[int, int]] | None = None,
     measurement_roles: BoundMeasurementRoles | None = None,
@@ -36634,6 +36607,8 @@ def _unwitnessed_formula_branches(
             # A case that shows the subtraction may be used up by another sentence.
             if allocation_gaps is not None and not witnesses:
                 allocation_gaps[branch] = missing
+    if shown_by is not None:
+        shown_by.update(candidate_witnesses)
     return _unmatched_evidence_obligations(candidate_witnesses)
 
 
@@ -39308,6 +39283,40 @@ def _unbound_formula_binding_feedback(
             "reported names."
         )
     return detail
+
+
+def _used_evidence_feedback(
+    branch: SourceStructureBranch,
+    shown_by: Mapping[SourceStructureBranch, set[tuple[str, str]]],
+    missing: Sequence[SourceStructureBranch],
+) -> str:
+    """Name the clauses that need the evidence which would show a missing one too."""
+
+    own = shown_by[branch]
+    others = [
+        f"characters {other.start}:{other.end} "
+        f"(`{_bounded_source_feedback_excerpt(other.text, limit=80)}`)"
+        for other in sorted(shown_by, key=lambda clause: clause.start)
+        if other not in missing and shown_by[other] & own
+    ]
+    if len(others) > 3:
+        others[3:] = [f"{len(others) - 3} more"]
+    rules = _bounded_identifier_feedback(tuple(rule for rule, _ in own))
+    one_more = tuple(rule for rule, key in own if key.startswith("case:"))
+    if one_more:
+        return (
+            f" {rules} would show this clause, but a case shows only one clause for each "
+            f"rule, and these cases are needed for {', '.join(others)}. Assert "
+            f"{_bounded_identifier_feedback(one_more)} in one more case that reaches "
+            "this clause."
+        )
+    return (
+        f" {rules} would show this clause, but a branch of a rule with `if` or `match` "
+        "shows only one clause, however many cases reach it, and this one is needed for "
+        f"{', '.join(others)}. Put the computation in a rule of its own without `if` or "
+        f"`match`, let {rules} read it, and assert that rule in one case for each of "
+        "these clauses."
+    )
 
 
 def _uncorroborated_formula_dependency_diagnostic(
