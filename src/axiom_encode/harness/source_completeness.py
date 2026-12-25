@@ -48621,7 +48621,8 @@ def _unwitnessed_exception_branches(
             resources.update(
                 (0, _original_row_pair(witness, row_allocation.originals))
                 for witness in witnesses
-                if branch.required_principal_output in (None, witness.rule_name)
+                if not witness.one_version
+                and branch.required_principal_output in (None, witness.rule_name)
             )
         row_allocation.candidates = normalized
         row_allocation.missing = missing

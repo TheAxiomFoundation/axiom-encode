@@ -258,6 +258,39 @@ def test_exception_after_a_requirement(law, term, accepted):
     ) is accepted
 
 
+@pytest.mark.parametrize("table", [False, True])
+@pytest.mark.parametrize("pointer_first", [False, True])
+def test_a_pointer_cannot_take_the_licence_pair(table, pointer_first):
+    pointer = "This section is subject to clause 7 (Medical review) of Schedule 4."
+    valid = "The licence is valid unless the holder is unfit."
+    first = f"(1) {pointer} {valid}" if pointer_first else f"(1) {valid} {pointer}"
+    second = "(2) A holder is unfit if the holder has a medical review."
+    rules = {
+        "holder_is_unfit": [("2020-01-01", "has_medical_review", second)],
+        "licence_is_valid": [
+            ("2020-01-01", "licence_was_issued and not holder_is_unfit", first)
+        ],
+    }
+    cases = [
+        (
+            "2021",
+            {"licence_was_issued": True, "has_medical_review": review},
+            {"holder_is_unfit": review, "licence_is_valid": not review},
+        )
+        for review in (False, True)
+    ]
+    assert (
+        pair_finding(
+            f"{first}\n{second}",
+            rules,
+            cases,
+            table=table,
+            citation="nz/statute/act/public/2025/0101/section/17",
+        )
+        is None
+    )
+
+
 @pytest.mark.parametrize(
     "effect", ["is eligible for benefits if", "is entitled to benefits when"]
 )
