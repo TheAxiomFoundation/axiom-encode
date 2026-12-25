@@ -22,14 +22,13 @@ What the screen is and is not:
   the referee. An errored or incomplete screen always requests the referee
   (fail closed).
 
-Question text and the state shape are verbatim from the 2026-09-17 pilot
-(``_axiom-runs/jev-judge-pilot-2026-09-17``); changing either invalidates the
-pilot evidence behind the placeholder threshold. The default thresholds are a
-PLACEHOLDER (see :data:`~axiom_encode.constants.DEFAULT_JUDGE_SCREEN_THRESHOLD`);
-the verifier track under ``benchmarks/verifier/`` is the authority for the
-real value. By default only the two pilot-validated kinds (amount, boundary)
-carry a threshold; the other two are recorded but never reported as findings
-or used by the cascade unless a per-kind threshold is configured.
+A changed question text or state shape makes probabilities from different runs
+incomparable, so change :data:`QUESTIONS_VERSION` with either. The default
+thresholds are a PLACEHOLDER without published evidence (see
+:data:`~axiom_encode.constants.DEFAULT_JUDGE_SCREEN_THRESHOLD` and
+``docs/judge-stages.md``). By default only amount and boundary carry a
+threshold; the other two kinds are recorded but never reported as findings or
+used by the cascade unless a per-kind threshold is configured.
 """
 
 from __future__ import annotations
@@ -67,10 +66,8 @@ from .system_one import (
 
 MODES = frozenset({JUDGE_SCREEN_MODE_ADVISORY, JUDGE_SCREEN_MODE_CASCADE})
 
-# Kinds the 2026-09-17 planted-defect pilot validated (amount AUC 1.000,
-# boundary AUC 0.953). They carry the placeholder threshold by default.
-# ``unrepresented_clause`` (dropped-conjunct AUC 0.603) and
-# ``untraceable_branch`` are recorded only unless configured per kind.
+# Kinds that carry the placeholder threshold by default. ``unrepresented_clause``
+# and ``untraceable_branch`` are recorded only unless configured per kind.
 CASCADE_KINDS: tuple[str, ...] = ("amount_mismatch", "boundary_direction")
 
 SCREEN_MODE_ENV = "AXIOM_JUDGE_SCREEN_MODE"

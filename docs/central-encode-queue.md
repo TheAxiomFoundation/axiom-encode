@@ -93,9 +93,10 @@ A worker that got no answer (a timeout) sends the same request again:
 
 | Document | Content | Written by |
 | --- | --- | --- |
-| `packages.json` | The priority list: id, program, jurisdiction, rank, status, what unblocks it, who added it | `add`, `move`, `package` |
+| `packages.json` | The priority list: id, program, jurisdiction, rank, status, what unblocks it, who added it; the `holds: required` marker | `add`, `move`, `package`; `holds publish` (the marker) |
 | `units/<package>.json` | The derived units of one package, with build inputs (corpus ref, RuleSpec ref, bundle date) and document counts | `build` only |
 | `ledger/<package>.json` | One entry per unit of the package that is not simply `ready`: lease, owner, outcome, attempts, refused versions | `claim`, `heartbeat`, `release`, `report`, `build` |
+| `lists/holds.json` | The hold list: units that must not be claimed, encoded or published now (see "Holds") | `holds publish` only |
 
 A backend stores the documents with one revision for all of them. Every
 write is a compare-and-swap on that revision: read, decide, commit only if
@@ -292,6 +293,9 @@ assigned-citations [--format lines|json]
 seed     --package ID --worklist FILE --rulespec DIR [--open-prs FILE] --person P
 build    --corpus DIR --rulespec DIR [--open-prs FILE] [--package ID ...] --person P
 status   [--json] [--encoder-version V]
+holds publish [--queue-file [LABEL=]FILE ...] [--signing-file [LABEL=]FILE ...]
+         [--drop-source LABEL ...] [--allow-shrink] [--repair] [--clear] --person P
+holds show [--json]
 claim    --machine M --person P [--count N] [--package ID] [--lease-seconds S]
          [--request-id ID]
 heartbeat --machine M --person P --lease CITATION=LEASE_ID [--lease ...] [--encoding]
@@ -346,6 +350,120 @@ An operation of `apply` is the command with its options as fields:
   `candidate`, and keeps every earlier member that has a ledger entry, so a
   new list cannot erase an attempt. `build` skips a seeded package unless it
   is named with `--package`.
+
+## Holds
+
+The queue owner keeps holds: units that must not be encoded or signed now,
+for example corpus rows whose text is not the text of the source, or results
+with a start date that has no basis. The owner's hold files are on the
+owner's machine. `holds publish` copies them into the queue, so that every
+machine that claims from the queue obeys them.
+
+```text
+axiom-encode queue --repo OWNER/NAME --branch central-queue-state holds publish \
+  --queue-file corpus-holds.tsv --signing-file start-dates=signing-holds.tsv \
+  --person <login>
+axiom-encode queue ... holds show [--json]
+```
+
+- **One list, replaced as a whole.** Each publish writes the whole list in one
+  commit. Publish all the hold files every time. A publish that changes
+  nothing writes nothing (`"changed": false`). Because a publish replaces
+  everything, three guards refuse a publish that looks like a mistake (the
+  queue is then unchanged):
+
+  | Guard | To publish anyway |
+  | --- | --- |
+  | A source of the published list has no file in this publish | `--drop-source LABEL` for each source to remove |
+  | The holds of a source shrink by more than 20 percent | `--allow-shrink` |
+  | The publish has no file | `--clear`, the only way to empty the list |
+  | The stored list fails its check, or is missing although `packages.json` has `holds: required` (any publish, `--clear` too) | `--repair`; the answer lists the ledger units it freed (`repair_freed`) |
+
+  The answer gives the holds per source before and after (`per_source`), and
+  stderr prints one line per source. A source whose rows all fall outside
+  the queue gives zero holds; if it had holds before, that publish needs
+  `--allow-shrink`. Without a trusted stored list the first two guards
+  cannot compare, and a held unit that was never claimed has no ledger entry
+  that shows its hold. So every publish over a damaged or lost list waits
+  for `--repair`: the owner checks the files, and the repair publish is
+  taken as it is.
+- **The marker in `packages.json`.** The first publish sets the top-level
+  field `holds: required` in `packages.json`. From then on the queue must
+  have a hold list: a missing `lists/holds.json` counts as damaged, so
+  claims and the heartbeat that starts an encode are refused, `status` shows
+  the list as damaged, and the next publish needs `--repair`. Only
+  `--clear --repair` removes the marker (and leaves an empty list).
+  Code older than the hold list refuses this unknown field in
+  `packages.json`, so an older kit stops at the whole queue instead of
+  claiming units it cannot check. **Every contributor must update the kit
+  before the first publish.**
+- **Trust.** Anyone who can write the queue branch can edit the list by
+  hand. A hand edit that leaves a valid but smaller list is at the same
+  trust level as an owner publish: the queue checks the document, not who
+  wrote it, and the publish guards apply only to `holds publish`.
+- **Two file formats**, read by their header. Any bad line, an unknown header,
+  or a `# rows: N` line that is not the number of rows refuses the whole
+  publish; the queue is then unchanged.
+
+  | Header | Other lines | Match |
+  | --- | --- | --- |
+  | `citation_path`, `hold`, `class` (tab-separated) | `#` comments; exactly one `# rows: N` | `tree`: the row, every unit below it (its text comes from the row) and every unit above it (a parent takes the text of its children) |
+  | Any tab-separated header with a `unit` column | `#` comments | `unit`: the named unit only |
+
+  The second format is read by column name: `unit` is required, `class` is
+  read when there is one (with no `class` column the source label is the
+  class), and other columns (reason, date, release condition) are ignored. A
+  row with more fields than the header is refused. Rows of one source that
+  name the same unit are one hold; their classes are joined with `+`.
+  Only the citation and a short class are published (`hold:class` for the
+  first format). Reasons, dates and other columns stay on the owner's
+  machine.
+- **Kind.** `--queue-file` gives kind `queue`, `--signing-file` kind
+  `signing`. The queue treats both kinds the same; the kind says which list
+  of the owner a hold came from.
+- **Source.** Each file has a label: the text before `=`, or the file name
+  without its extension. The label is all the list says about the file, never
+  a path.
+- **Only units of the queue.** The owner's files hold tens of thousands of
+  rows for every jurisdiction (about 9 MB as a queue document), and every
+  claim reads the list. So the list keeps only the rows that apply to a unit
+  of the queue: a member of a package, or a unit with a ledger entry. The
+  answer counts the rows it left out (`outside_queue`). A `unit` row that
+  names no unit of the queue, but has units of the queue below it, holds
+  those units (fail closed); the answer counts them in `held_below`.
+- **A seed or build after a publish.** The list records the members it was
+  filtered against (`checked`, a digest per package). When a seed or build
+  changes the members of a package, a new unit may be held by a row that the
+  publish left out. So the units of that package are not claimed until the
+  owner publishes again: a claim with `--package` is refused, `status` shows
+  the package as blocked with that reason (`holds_stale`), and `seed` and
+  `build` print a warning. Publish again after every seed or build.
+- With no published list, nothing is held and nothing is checked. A list that
+  fails its check stops every claim; `status` shows it as damaged and every
+  package as blocked. Only a publish with `--repair` replaces it (see the
+  guards above). A seed or build may still run and may drop a unit that only
+  a hold blocked, but no unit is claimed until the repair publish, which
+  holds the unit again if a file still names it.
+
+What a hold does:
+
+| When | What happens to a held unit |
+| --- | --- |
+| Claim, and a dry-run preview | Never leased. The answer lists it under `held` with its holds; `status` shows it `blocked` and names the hold |
+| A publish while the unit is `reserved` (claimed, not started) | In the same commit the unit is `blocked` with category `queue-hold` and an `unblock` text that names the hold. `attempts` does not change. The lease ends: the owner's heartbeat and release are refused ("Stop this unit"); a report of the same block is answered as a repeat |
+| The heartbeat that marks a `reserved` unit `encoding` | The same block, if the unit is held by then (for example a list written by hand): the answer is `"ok": false, "held": true` |
+| The unit is `encoding` | Nothing changes: the encode started. Its result is reported as usual. The publish lists it under `encoding_held` |
+| A hold is removed (the next publish) | A unit that only a hold blocked is ready again, with no attempt spent: its ledger entry goes, or keeps earlier attempts, refused versions and requeues. A unit that another hold still names stays blocked, and its `unblock` text names the holds that are left. A unit blocked or refused for another reason, or an expired `encoding` unit, does not change |
+
+A unit blocked by a hold is not an attempt: under `one_attempt` a person can
+requeue it with no `--override-one-attempt`, and a seed or build may drop it.
+So only the queue writes the category `queue-hold`: a report with it is
+accepted only from the lease holder of a `reserved` unit that is on the list
+now (the kit's check before the encode). Every other report with that
+category is refused.
+No ledger field is new, so the ledger schema stays at v2; the list has its own
+schema, `axiom-encode/central-queue/holds/v1`, checked like every other
+document.
 
 The contributor encode kit (`axiom-encode contributor`,
 `docs/contributor-encode-queue.md`) is the first worker that uses the queue;
