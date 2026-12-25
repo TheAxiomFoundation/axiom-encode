@@ -291,6 +291,34 @@ composition modules and reporting rule-kind totals. It does not discover
 sibling repositories. Use `--json` when feeding the current inventory into
 status reports or dashboards.
 
+### Work review findings into a module that passes the checks
+
+`encode` can start from a repair candidate: a RuleSpec file and its companion
+tests, named by the four `--repair-candidate-*` options. A candidate that passes
+the checks comes back as it is. No model runs, `--review-findings` have no
+effect, and the log prints `review_findings=no_effect`. To have the findings
+worked in, add `--generate-from-repair-candidate`:
+
+```bash
+axiom-encode encode <citation> <usual runtime options> \
+  --review-findings findings.txt \
+  --repair-candidate-root <root> \
+  --repair-candidate-path <path> \
+  --repair-candidate-rulespec-sha256 <sha256> \
+  --repair-candidate-tests-sha256 <sha256> \
+  --generate-from-repair-candidate
+```
+
+The first try then calls the model with both files and the findings. The prompt
+says that the files pass the checks; the run does not check that first, so use
+the switch for such a candidate only. The encoder lays the answer over the
+candidate, validates the result in full, and prints
+`repair_candidate_changes:` with each rule, input, test case or other part that
+differs. It refuses an answer that equals the candidate. After such an answer,
+or after one that it cannot lay over the candidate, the next try starts from the
+candidate again. The switch is not available with `--apply`,
+`--repair-candidate-tests-only` or `--replace-rulespec-path`.
+
 ## Run telemetry and repair manifests
 
 `axiom-encode encode` records each completed eval-backed run in the local
