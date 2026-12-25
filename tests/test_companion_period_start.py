@@ -427,3 +427,37 @@ def test_early_year_round_trips():
         ValidatorPipeline._coerce_rulespec_period(None, suggestion)["start"]
         == "0999-02-01"
     )
+
+
+@pytest.mark.parametrize(
+    ("message", "rule"),
+    [
+        ("Test case `before the start` output must be a mapping.", "other"),
+        ("YAML parse failed: before the start", "tests:yaml-parse"),
+    ],
+)
+def test_unrelated_replay_messages(message, rule):
+    from scripts.replay_us_failure_bundles import recorded_issue_rule
+
+    assert recorded_issue_rule(message) == rule
+
+
+def test_replay_requires_the_whole_finding(tmp_path):
+    from scripts.replay_us_failure_bundles import recorded_issue_rule
+
+    [message] = run_cases(
+        tmp_path,
+        [
+            {
+                "name": "early",
+                "period": "2026-04",
+                "input": {},
+                "output": {f"{MODULE}#limit": 5},
+            }
+        ],
+        program("2026-04-02"),
+    )
+    message = str(message)
+    assert recorded_issue_rule(message) == "tests:execution-failed"
+    assert recorded_issue_rule("prefix " + message) == "other"
+    assert recorded_issue_rule(message + " suffix") == "other"
