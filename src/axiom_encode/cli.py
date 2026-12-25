@@ -11127,6 +11127,22 @@ def _guard_candidate_module_path(path: str) -> str:
     return path
 
 
+def _refuse_hostile_module_yaml(source: str, path: Path) -> None:
+    """Raise before a loader constructs values from YAML that could exhaust memory.
+
+    Token, depth, alias and node budgets apply to the composed graph, and merge
+    keys are refused, as RuleSpec refuses them everywhere. The error is a
+    ``RuleSpecScanError``.
+    """
+
+    from .source_hash import _validate_yaml_node_graph, _validate_yaml_tokens
+
+    _validate_yaml_tokens(source, path)
+    _validate_yaml_node_graph(
+        yaml.compose(source, Loader=yaml.SafeLoader), path, reject_merges=True
+    )
+
+
 def _guard_candidate_citation(blob: bytes, path: str) -> tuple[str | None, str]:
     """Return the module's corpus citation, or why its YAML was rejected.
 
@@ -11135,20 +11151,13 @@ def _guard_candidate_citation(blob: bytes, path: str) -> tuple[str | None, str]:
     (RuleSpec refuses merge keys everywhere), so hostile YAML stays cheap.
     """
 
-    from .source_hash import (
-        _MAX_RULESPEC_YAML_BYTES,
-        RuleSpecScanError,
-        _validate_yaml_node_graph,
-        _validate_yaml_tokens,
-    )
+    from .source_hash import _MAX_RULESPEC_YAML_BYTES, RuleSpecScanError
 
     if len(blob) > _MAX_RULESPEC_YAML_BYTES:
         return None, f"larger than the {_MAX_RULESPEC_YAML_BYTES}-byte RuleSpec limit"
     try:
         source = blob.decode("utf-8")
-        _validate_yaml_tokens(source, Path(path))
-        root_node = yaml.compose(source, Loader=yaml.SafeLoader)
-        _validate_yaml_node_graph(root_node, Path(path), reject_merges=True)
+        _refuse_hostile_module_yaml(source, Path(path))
         document = yaml.load(  # noqa: S506 - unique-key safe loader
             source, Loader=_LegacyReplacementYamlLoader
         )
@@ -35399,11 +35408,14 @@ def _guard_reviewed_row_issues(
     module that still defers a branch whose decision was withdrawn is refused
     here, also when it was signed before the withdrawal.
 
-    A module that is not valid YAML goes to ``unparsed_modules``: the caller
-    refuses it beside the later findings of the guard.
+    A module that is not valid YAML, or that exceeds the limits of a RuleSpec
+    scan, goes to ``unparsed_modules``: the caller refuses it beside the later
+    findings of the guard.
     """
 
     from axiom_encode import reviewed_unit_rows as reviewed
+
+    from .source_hash import RuleSpecScanError
 
     files = sorted({path for path in changed if reviewed.is_classification_path(path)})
     modules: list[tuple[str, dict[str, Any], str]] = []
@@ -35416,11 +35428,24 @@ def _guard_reviewed_row_issues(
         ):
             continue
         try:
-            payload = _safe_load_unique_keys((repo_path / relative).read_text())
+            source = (repo_path / relative).read_text()
+            _refuse_hostile_module_yaml(source, Path(relative))
+            payload = _safe_load_unique_keys(source)
             module = payload["module"]
             citation = module["source_verification"]["corpus_citation_path"]
         except (KeyError, TypeError):
             # No single source unit: such a module cannot be promoted.
+            continue
+        except RuleSpecScanError as exc:
+            cause = exc.__cause__
+            unparsed_modules.append(
+                reviewed.unreadable_module_issue(
+                    relative,
+                    cause
+                    if isinstance(cause, yaml.YAMLError)
+                    else ValueError(exc.reason),
+                )
+            )
             continue
         except yaml.YAMLError as exc:
             unparsed_modules.append(reviewed.unreadable_module_issue(relative, exc))

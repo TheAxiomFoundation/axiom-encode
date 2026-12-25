@@ -672,6 +672,21 @@ def test_a_module_that_cannot_be_read_is_refused(tmp_path, monkeypatch, broken):
     assert "cannot be read" in issue
 
 
+@pytest.mark.parametrize("deferring", [True, False])
+def test_the_guard_refuses_merge_keys_before_it_expands_them(
+    tmp_path, monkeypatch, deferring
+):
+    # Sixteen levels: a regression fails here and does not exhaust the memory.
+    bomb = "a0: &a0 {x: 1}\n" + "".join(
+        f"a{level}: &a{level} {{<<: [*a{level - 1}, *a{level - 1}]}}\n"
+        for level in range(1, 17)
+    )
+    text = (MODULE_TEXT if deferring else "") + bomb + "last:\n  <<: *a16\n"
+    (issue,) = _guard(tmp_path, monkeypatch, {PATH: _file(WITHDRAWN)}, {MODULE: text})
+    assert issue.check == rows.CHECK_MODULE.id
+    assert "merge keys are not permitted" in issue
+
+
 def test_the_guard_reads_the_text_as_the_validator_does(tmp_path, monkeypatch):
     # The body of the corpus ends with a line break; the last branch of a bare
     # outline keeps it unless the text is stripped first.
