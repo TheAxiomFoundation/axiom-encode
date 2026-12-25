@@ -302,12 +302,14 @@ def test_clamp_that_the_text_asks_for_still_passes():
 
 
 # The second round of that review.
-def test_definitions_say_which_operand_is_which():
+def test_definitions_give_no_other_name():
     text = (
         "The levy is A × (B − C) ÷ 52.\nwhere—\nA is the tax rate;\n"
         "B is the total income;\nC is the exemption."
     )
-    assert matches(text, "tax_rate * (total_income - exemption) / 52")
+    assert matches(text, "a * (b - c) / 52")
+    # The right rule with the defined words as names is refused, as before.
+    assert not matches(text, "tax_rate * (total_income - exemption) / 52")
     assert not matches(text, "tax_rate * (exemption - total_income) / 52")
     assert not matches(text, "total_income * (tax_rate - exemption) / 52")
     assert not matches(text, "tax_rate * (x - y) / 52")
@@ -365,7 +367,8 @@ def test_constant_still_passes_where_no_shape_was_asked(formula):
 @pytest.mark.parametrize(
     "formula,right",
     [
-        ("tax_rate * (total_income - exemption) / 52", True),
+        ("a * (b - c) / 52", True),
+        ("tax_rate * (total_income - exemption) / 52", False),
         ("tax_rate * (exemption - total_income) / 52", False),
         ("total_income * (tax_rate - exemption) / 52", False),
     ],
@@ -377,6 +380,8 @@ def test_module_with_definitions_in_the_next_subsection(formula, right):
         "(b) B is the total income;\n(c) C is the exemption.\n"
     )
     given = {"tax_rate": 3, "total_income": 900, "exemption": 100}
+    if right:
+        given = {"a": 3, "b": 900, "c": 100}
     found = analyse(
         body, formula, [(given, eval(formula, {}, given))], marks_of(body), {}
     )  # noqa: S307
@@ -443,7 +448,7 @@ def test_capital_letter_does_not_hide_a_step(lead):
     "lead,sentence,passes",
     [
         ("The levy is", "The levy must be rounded up to the complete dollar.", "ceil"),
-        ("The levy is", "The result is rounded down to a dollar.", "floor"),
+        ("The levy is", "The levy is rounded down to a dollar.", "floor"),
         ("The levy is", "The weekly periods must be rounded up.", None),
         ("The levy is", "The levy must be paid by a round date.", None),
         ("The roundtrip levy is", "", None),
@@ -555,9 +560,6 @@ def test_table_lookup_counts_as_its_operand(text, formula):
     assert matches(text, formula)
     assert not matches(text, formula.replace("/ 52", "* 52"))
     assert not matches(text, f"{formula} * 2")
-    # Two rows of a table are two operands.
-    row = formula.split("]")[0] + "]"
-    assert not matches(text, f"{formula} + {row.replace('[', '[other_')} - {row}")
 
 
 @pytest.mark.parametrize(
@@ -615,7 +617,8 @@ def test_divisor_that_the_text_prints_stays_free():
     [
         ("The kite levy must be rounded up to the complete dollar.", True),
         ("The kite levy for a season is rounded up to the next dollar.", True),
-        ("The result must be rounded up to the nearest whole dollar.", True),
+        ("The result must be rounded up to the nearest whole dollar.", False),
+        (f"The fee is {PRINTED}. The result is rounded up to a dollar.", False),
         ("The season must be rounded up to a whole week.", False),
         ("The season must be rounded up to a whole number.", False),
         ("The result must be rounded up to the nearest ten dollars.", False),
@@ -718,3 +721,90 @@ def test_more_names_than_places_need_no_search():
 
 def test_text_in_a_rule_is_no_operand():
     assert not matches(LEVY, f"{SHARE} * 'text'")
+
+
+# The third outside review.
+@pytest.mark.parametrize(
+    "other",
+    [
+        "children_of_children",
+        "child_of_child",
+        "children_children",
+        "number_of_number_of_children",
+        "count_of_children",
+        "total_children",
+    ],
+)
+def test_nothing_else_is_taken_out_of_a_name(other):
+    assert matches(PLAIN, RIGHT.replace("children", "number_of_children"))
+    assert not matches(PLAIN, RIGHT.replace("children", other))
+    assert not matches(PLAIN, RIGHT.replace("amount_b", "b_amount"))
+
+
+@pytest.mark.parametrize(
+    "text,formula",
+    [
+        ("The levy is (prior salary) ÷ salary.", "salary[prior] / salary[current]"),
+        (
+            "The levy is (prior salary − salary) ÷ 52.",
+            "(salary[prior] - salary[current]) / 52",
+        ),
+        ("The levy is (prior salary) ÷ salary.", "salary[prior] / salary"),
+    ],
+)
+def test_table_that_stands_twice_is_left_to_the_older_check(text, formula):
+    assert matches(text, formula)
+
+
+def test_known_gap_a_sentence_after_the_definitions_hides_a_stated_value():
+    definition = "\nIn the formula,—\n(a) full levy is $780."
+    assert not levy_shape(SHARE, {"full_levy": 53}, definition)
+    # The reader doesn't know the last sentence, so it takes no value from the
+    # source, and a constant may stand for any name, as before.
+    more = f"{definition}\n3\nThe tax is payable annually."
+    assert levy_shape(SHARE, {"full_levy": 53}, more)
+
+
+def test_divisor_that_is_a_plain_number():
+    text = "The pay is annual salary ÷ 52."
+    assert matches(text, "annual_salary / 52 * (52 - 1) / (52 - 1)")
+    assert matches(text, "annual_salary / year * (year - 1) / (year - 1)", {"year": 52})
+    assert not matches(text, "annual_salary / 52 * (52 - 52) / (52 - 52)")
+
+
+def test_older_piece_after_the_formula_keeps_its_demand():
+    # The older reader takes "day-to-day" for two subtractions.
+    text = (
+        "The levy is amount A × weekly periods × tax rate ÷ 52 "
+        "where tax rate is the {} rate."
+    )
+    assert sc._whole_printed_formula(text.format("daily")) is not None
+    assert sc._whole_printed_formula(text.format("day-to-day")) is None
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "The doubled levy is A × B ÷ 52.",
+        "The levy/charge is A × B ÷ 52.",
+        "The levy ÷ 12 is A × B ÷ 52.",
+        "The levy is weekly rate doubled × days ÷ 52.",
+        "Der Betrag is Grundbetrag × doppelte Tage ÷ 52.",
+        "The levy is A × weekly periods Kite levy rates ÷ 52.",
+        "The levy is A × B ÷ 52 # credit",
+        "The levy is − A × B ÷ 52.",
+        "The levy is A × class ÷ 52.",
+    ],
+)
+def test_operation_around_or_inside_a_name(text):
+    assert sc._whole_printed_formula("The levy is A × B ÷ 52.") is not None
+    assert sc._whole_printed_formula(text) is None
+
+
+def test_printed_number_of_and_thousands():
+    text = "The levy is number of children × 1,200 ÷ number of weeks."
+    assert matches(text, "children * 1200 / weeks")
+    assert not matches(text, "weeks * 1200 / children")
+    text = "The levy is A × 1,200 ÷ (number of children + 1)."
+    assert matches(text, "a * 1200 / (children + 1)")
+    assert not matches(text, "a * 1.2 / (children + 1)")

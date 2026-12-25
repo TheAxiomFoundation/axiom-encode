@@ -19,7 +19,6 @@ import functools
 import hashlib
 import heapq
 import itertools
-import keyword
 import math
 import re
 import textwrap
@@ -39650,35 +39649,27 @@ def _printed_operand_name(words: Sequence[str]) -> str | None:
         or _formula_operation_kinds(text)
     ):
         return None
-    name = re.sub(r"['’]", "", text.replace(" ", "_"))
-    return name if name.isidentifier() and not keyword.iskeyword(name) else None
+    return re.sub(r"['’]", "", text.replace(" ", "_"))
 
 
 @dataclass(frozen=True)
 class _PrintedFormula:
-    """A formula that was read whole, and what the text says about its names."""
+    """A formula that was read whole, and the values given to its names."""
 
     expression: str
     printed: str
     values: tuple[tuple[str, float], ...]
-    meanings: tuple[tuple[str, str], ...]
 
 
-def _printed_definitions(
-    text: str, names: Collection[str]
-) -> tuple[dict[str, float], dict[str, str]] | None:
-    """The values and meanings that a text of definitions gives.
-
-    ``None`` if the text says anything else.
-    """
+def _printed_definitions(text: str, names: Collection[str]) -> dict[str, float] | None:
+    """The values that a text of definitions gives, or ``None`` if it says more."""
 
     if not text.strip(" \t\n.;"):
-        return {}, {}
+        return {}
     lead = _PRINTED_DEFINITIONS_LEAD.match(text)
     if lead is None:
         return None
     values: dict[str, float] = {}
-    meanings: dict[str, str] = {}
     undefined = set(names)
     position = lead.end()
     while position < len(text):
@@ -39691,18 +39682,15 @@ def _printed_definitions(
         undefined.remove(name)
         if definition["value"]:
             values[name] = float(definition["value"].replace(",", ""))
-        else:
-            meaning = definition["meaning"]
-            # "Amount B is amount A" is a rule of its own.
-            if any(
-                re.search(rf"\b{other.replace('_', ' ')}\b", meaning)
-                for other in names
-                if other != name
-            ):
-                return None
-            meanings[name] = meaning
+        # "Amount B is amount A" is a rule of its own.
+        elif any(
+            re.search(rf"\b{other.replace('_', ' ')}\b", definition["meaning"])
+            for other in names
+            if other != name
+        ):
+            return None
         position = definition.end()
-    return values, meanings
+    return values
 
 
 @functools.lru_cache(maxsize=4096)
@@ -39781,10 +39769,9 @@ def _whole_printed_formula(text: str) -> _PrintedFormula | None:
         or _formula_operation_kinds(around)
     ):
         return None
-    definitions = _printed_definitions(text[end:], spellings.values())
-    if definitions is None:
+    values = _printed_definitions(text[end:], spellings.values())
+    if values is None:
         return None
-    values, meanings = definitions
     expression_text = " ".join(parts)
     with contextlib.suppress(SyntaxError):
         expression = ast.parse(expression_text, mode="eval").body
@@ -39801,55 +39788,35 @@ def _whole_printed_formula(text: str) -> _PrintedFormula | None:
                     expression_text,
                     text[start:end],
                     tuple(sorted(values.items())),
-                    tuple(sorted(meanings.items())),
                 )
     return None
 
 
-def _name_words(text: str) -> frozenset[str]:
-    """The words that make a name, without fillers, "number of" and a plural s.
-
-    A number counts as a word: ``children_18`` is not ``children``.
-    """
-
-    words = re.findall(r"[^\W\d_]+|\d+", text.casefold())
-    fillers = _AROUND_PRINTED_FORMULA | {"number", "count", "person", "s"}
-    return frozenset(
-        {"children": "child"}.get(word, word.removesuffix("s"))
-        for index, word in enumerate(words)
-        # The "a" of "amount A" is no article.
-        if len(words) == 1
-        or (word not in fillers and (word != "a" or index == len(words) - 1))
-    )
-
-
 def _linked_printed_names(
-    printed: Mapping[str, str], used: Iterable[str]
+    printed: Iterable[str], used: Iterable[str]
 ) -> dict[str, str]:
-    """The printed name that each name of a rule states, where that is certain.
+    """The printed name that each name of a rule states.
 
-    ``printed`` holds the text that defines each printed name. A name of the rule
-    has all the words of the printed name or of its definition, and no other
-    word: "monthly periods" and "disabled children" are other things than "weekly
-    periods" and "children".
+    Both have the same words, in the same order and as often. Only a leading
+    "number of" and the "s" of a plural may differ. A name that fits two printed
+    names, or two names that fit one, are left out.
     """
 
-    words = {
-        name: {_name_words(name), _name_words(f"{meaning} {name}")}
-        | ({_name_words(meaning)} if meaning else set())
-        for name, meaning in printed.items()
+    def words(name: str) -> tuple[str, ...]:
+        found = name.casefold().removeprefix("number_of_").split("_")
+        return tuple(w.removesuffix("s") if len(w) > 2 else w for w in found)
+
+    names = tuple(printed)
+    fits = {
+        name: [target for target in names if words(target) == words(name)]
+        for name in used
     }
-    exact = {name.casefold(): name for name in printed}
-    links: dict[str, str] = {}
-    for name in used:
-        own = _name_words(name)
-        found = {target for target, forms in words.items() if own and own in forms}
-        if name.casefold() in exact:
-            found = {exact[name.casefold()]}
-        if len(found) == 1:
-            links[name] = found.pop()
-    taken = Counter(links.values())
-    return {name: target for name, target in links.items() if taken[target] == 1}
+    taken = Counter(target for targets in fits.values() for target in targets)
+    return {
+        name: targets[0]
+        for name, targets in fits.items()
+        if len(targets) == 1 and taken[targets[0]] == 1
+    }
 
 
 def _arithmetic_symbol(kind: str, key: object) -> int:
@@ -39897,46 +39864,37 @@ def _arithmetic_value(node: ast.expr, symbols: Mapping[str, int]) -> Fraction | 
     return None
 
 
-def _divisors(node: ast.expr, symbols: Mapping[str, int]) -> list[Fraction]:
-    """Everything that an expression with a value divides by; none of it is zero."""
+def _divisors(
+    node: ast.expr, symbols: Mapping[str, int], environment: dict[str, Any]
+) -> list[int]:
+    """What an expression that has a value divides by, without known numbers."""
 
     return [
-        _arithmetic_value(part.right, symbols)
+        _arithmetic_value(part.right, symbols).numerator
         for part in ast.walk(node)
-        if isinstance(part, ast.BinOp) and isinstance(part.op, ast.Div)
+        if isinstance(part, ast.BinOp)
+        and isinstance(part.op, ast.Div)
+        and not _known_numeric_formula_value(part.right, environment)
     ]
 
 
-def _divides_only_where(
-    rule: ast.expr, symbols: Mapping[str, int], nonzero: Iterable[int]
-) -> bool:
-    """Whether each divisor is a product of factors that aren't zero.
+def _adds_no_divisor(rule: Iterable[int], printed: Iterable[int]) -> bool:
+    """Whether each divisor of a rule is a product of printed ones and numbers.
 
-    The symbols are large, so a divisor that shares no factor with ``nonzero``
-    doesn't divide a power of their product.
+    A new one could be zero where the printed formula has a value. The symbols
+    are large, so one that shares no factor with the printed divisors doesn't
+    divide a power of their product.
     """
 
-    allowed = math.prod(nonzero)
-    return all(
-        pow(allowed, 64, abs(divisor.numerator)) == 0
-        for divisor in _divisors(rule, symbols)
-    )
+    allowed = math.prod(printed)
+    return all(pow(allowed, 64, abs(divisor)) == 0 for divisor in rule)
 
 
 class _LookupOperands(ast.NodeTransformer):
-    """Replace each table lookup (``salary[grade]``) by a name for its operand."""
-
-    def __init__(self) -> None:
-        self.slices: dict[str, str] = {}
+    """Replace a table lookup (``salary[grade]``) by the name of its table."""
 
     def visit_Subscript(self, node: ast.Subscript) -> ast.expr:
-        if not isinstance(node.value, ast.Name):
-            return node
-        table = node.value.id
-        index = ast.unparse(node.slice)
-        # Two rows of one table are two operands.
-        name = table if self.slices.setdefault(table, index) == index else None
-        return ast.Name(id=name or f"{table}[{index}]", ctx=ast.Load())
+        return node.value if isinstance(node.value, ast.Name) else node
 
 
 _ROUNDED_TO_A_UNIT = (
@@ -39952,32 +39910,22 @@ _PRINTED_RESULT_NAME = re.compile(
 )
 
 
-def _source_rounds_the_result(
-    source_text: str, lead: str, printed: str, function: str
-) -> bool:
-    """Whether a sentence rounds this formula's result to a whole unit.
+def _source_rounds_the_result(source_text: str, lead: str, function: str) -> bool:
+    """Whether a sentence rounds what the lead sentence defines to a whole unit."""
 
-    Its subject is what the lead sentence defines ("the kite levy"), or "the
-    result" in the sentence right after the formula.
-    """
-
-    direction = {"ceil": "up", "floor": "down"}[function]
-    label = r"\s*(?:\(?\w{1,4}\)?\s+)?"
-    patterns = [
-        rf"{re.escape(printed.strip())}\s*[.;]{label}The\s+result\s+{_ROUNDED_TO_A_UNIT}"
-    ]
     defined = _PRINTED_RESULT_NAME.match(lead)
-    if defined is not None:
-        name = r"\s+".join(map(re.escape, defined["name"].split()))
-        rest = r"\s+".join(map(re.escape, (defined["rest"] or "").split()))
-        patterns.append(
-            rf"(?:\A|[.;\n]){label}[Tt]he\s+{name}(?:\s+{rest})?\s+"
-            rf"{_ROUNDED_TO_A_UNIT}"
-        )
+    if defined is None:
+        return False
+    name = r"\s+".join(map(re.escape, defined["name"].split()))
+    rest = r"\s+".join(map(re.escape, (defined["rest"] or "").split()))
+    direction = {"ceil": "up", "floor": "down"}[function]
     return any(
-        match["direction"] == direction
-        for pattern in patterns
-        for match in re.finditer(pattern, source_text)
+        sentence["direction"] == direction
+        for sentence in re.finditer(
+            rf"(?:\A|[.;\n])\s*(?:\(?\w{{1,4}}\)?\s+)?[Tt]he\s+{name}(?:\s+{rest})?\s+"
+            rf"{_ROUNDED_TO_A_UNIT}",
+            source_text,
+        )
     )
 
 
@@ -40026,7 +39974,7 @@ def _formula_has_printed_arithmetic_shape(
     Where the older reader demanded a fragment, no right formula passed, so the
     new demand is strict: each name of the rule must state its printed name, a
     named constant needs its value in the source, and rounding needs a sentence
-    that rounds the result. Where it demanded nothing, a name that states no
+    that rounds what the formula defines. Where it demanded nothing, a name that states no
     printed name may stand for any that is left, as before, and a table lookup
     counts as its operand.
     """
@@ -40050,27 +39998,30 @@ def _formula_has_printed_arithmetic_shape(
         and not (
             inner is rule.args[0]
             and _source_rounds_the_result(
-                source_text,
-                printed_text.partition(printed.printed)[0],
-                printed.printed,
-                rule.func.id,
+                source_text, printed_text.partition(printed.printed)[0], rule.func.id
             )
         )
     ):
         return False
     rule = inner
     if not strict:
-        # The text prints no index. The strict check has always refused a lookup.
+        # The text prints no index, so a lookup counts as its operand. Which row of
+        # a table is which operand isn't certain: then nothing is asked, as before.
+        tables = [
+            node.value.id
+            for node in ast.walk(rule)
+            if isinstance(node, ast.Subscript) and isinstance(node.value, ast.Name)
+        ]
         rule = _LookupOperands().visit(rule)
+        names = Counter(n.id for n in ast.walk(rule) if isinstance(n, ast.Name))
+        if any(names[table] > 1 for table in tables):
+            return True
 
     expression = ast.parse(printed.expression, mode="eval").body
-    # Definitions count only when the whole source is this formula and them:
+    # Values count only when the whole source is this formula and definitions:
     # other text can give a second value for some cases.
     whole = _whole_printed_formula(source_text)
-    if whole is None or whole.expression != printed.expression:
-        whole = None
     stated = dict(whole.values) if whole else {}
-    meanings = dict((whole or printed).meanings)
     printed_names = {n.id for n in ast.walk(expression) if isinstance(n, ast.Name)}
     numbers = {
         float(n.value) for n in ast.walk(expression) if isinstance(n, ast.Constant)
@@ -40081,9 +40032,7 @@ def _formula_has_printed_arithmetic_shape(
         for name in used
         if _rulespec_runtime_decimal(environment.get(name)) is not None
     }
-    links = _linked_printed_names(
-        {name: meanings.get(name, "") for name in printed_names}, used
-    )
+    links = _linked_printed_names(printed_names, used)
 
     places = {name: _arithmetic_symbol("name", name) for name in printed_names}
     bound: dict[str, int] = {}
@@ -40108,14 +40057,6 @@ def _formula_has_printed_arithmetic_shape(
                 if name not in constants or place not in stated
             )
         choices.append(options)
-    nonzero = {name for name, value in constants.items() if value != 0}
-    literals = [
-        _number_symbol(node.value)
-        for node in ast.walk(rule)
-        if isinstance(node, ast.Constant)
-        and isinstance(node.value, (int, float))
-        and node.value
-    ]
     for tried, choice in enumerate(_printed_bindings(choices)):
         if tried == _PRINTED_BINDING_LIMIT:
             return True
@@ -40132,14 +40073,15 @@ def _formula_has_printed_arithmetic_shape(
         if (
             expected is not None
             and expected == _arithmetic_value(rule, symbols)
-            # A new divisor could be zero where the printed formula has a value.
-            and _divides_only_where(
-                rule,
-                symbols,
+            and _adds_no_divisor(
+                _divisors(rule, symbols, environment),
                 [
-                    *literals,
-                    *(symbols[name] for name in nonzero),
-                    *(d.numerator for d in _divisors(expression, values)),
+                    *_divisors(expression, values, {}),
+                    *(
+                        _number_symbol(node.value)
+                        for node in ast.walk(rule)
+                        if isinstance(node, ast.Constant) and node.value
+                    ),
                 ],
             )
         ):
