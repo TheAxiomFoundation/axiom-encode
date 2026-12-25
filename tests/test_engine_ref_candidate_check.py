@@ -1175,9 +1175,7 @@ def test_a_promotion_refuses_a_pins_file_that_is_a_link(world, engine, monkeypat
 
 def encode_until_the_roots(world, ref, monkeypatch, capsys, *, apply):
     """Start an encode, stop it before any work; return what it said."""
-    monkeypatch.setattr(
-        cli, "_authoritative_rulespec_dependency_scope", raising(_Seen)
-    )
+    monkeypatch.setattr(cli, "_authoritative_rulespec_dependency_scope", raising(_Seen))
     args = SimpleNamespace(
         axiom_rules_engine_ref=ref, policy_repo_path=world.checkout, apply=apply
     )
