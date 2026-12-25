@@ -225,6 +225,30 @@ def test_a_rule_with_an_ended_earlier_version_gets_its_end():
     ]
 
 
+def test_the_answers_are_compared_day_by_day():
+    def rule(*spans):
+        return {
+            "name": "limit",
+            "versions": [
+                {"effective_from": first, **({"effective_to": last} if last else {})}
+                for first, last in spans
+            ],
+        }
+
+    last = date(2023, 12, 31)
+    before = rule(("2020-01-01", "2022-12-31"), ("2023-01-01", None))
+    after = rule(("2020-01-01", "2022-12-31"), ("2023-01-01", "2023-12-31"))
+    rule_end_date.require_same_answers(before, after, last)
+    for wrong in (
+        before,
+        rule(("2020-01-01", None), ("2023-01-01", "2023-12-31")),
+        rule(("2020-01-01", "2022-12-31"), ("2023-01-01", "2023-11-30")),
+        rule(("2020-01-01", "2022-12-31"), ("2023-02-01", "2023-12-31")),
+    ):
+        with pytest.raises(RetiredSourceMetadataError, match="another answer"):
+            rule_end_date.require_same_answers(before, wrong, last)
+
+
 # --- each refusal that the issue lists ---------------------------------------------
 
 
@@ -730,7 +754,10 @@ def test_the_guard_refuses_every_other_difference_even_when_it_is_signed(
             == []
         )
 
-    # The control: the untouched change, signed again, is admitted.
+    # The control: the untouched change, written and signed again, is admitted.
+    if with_receipt:
+        same = _rewrite_receipt(checkout, report, MODULE, signed[MODULE])
+        assert same == changed(report)
     _resign(checkout, MODULE)
     assert admitted(changed(report))
 

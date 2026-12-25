@@ -507,7 +507,31 @@ def rewrite_module(
             f"and must end with it: {', '.join(late)}"
         )
     _require_only_ends(text, after, changed, last)
+    new = yaml.safe_load(after)["rules"]
+    for position, _index in changed:
+        require_same_answers(decoded[position], new[position], last)
     return after.encode("utf-8"), records
+
+
+def require_same_answers(
+    before: Mapping[str, Any], after: Mapping[str, Any], last: date
+) -> None:
+    """The same version holds on every day up to the last one, and none later."""
+
+    old = [
+        (index, start, min(end or date.max, last))
+        for index, _version, start, end in _rule_effective_intervals(before)
+        if start <= last
+    ]
+    new = [
+        (index, start, end)
+        for index, _version, start, end in _rule_effective_intervals(after)
+    ]
+    if old != new:
+        raise _refuse(
+            f"rule {after.get('name')} would give another answer up to {last}, or "
+            "still give one after it"
+        )
 
 
 def _require_only_ends(
@@ -590,7 +614,7 @@ def other_files(
                     closures[path] = import_closure(tree, path)
             except PinCascadeError as exc:
                 raise _refuse(
-                    f"cannot read {path}, which holds the name of an ended rule: {exc}"
+                    f"cannot read {path}, which may read an ended rule: {exc}"
                 ) from exc
             for name, rule in declared.items():
                 if (path, name) in affected:
