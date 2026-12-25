@@ -53,6 +53,15 @@ CONTROL_TYPES = ("attention", "miss_estimate")
 PACKET_CASES = 20
 PACKET_CHARACTERS = 230_000
 CASE_CHARACTERS = 90_000
+#: The rest of a unit's page is shown whole up to here. A reader that saw three
+#: clipped neighbours missed faults that the page proves.
+PAGE_CHARACTERS = 40_000
+#: Names the form of a packet; a read under another form is another protocol.
+PACKET_FORM = "whole-page"
+_BLOCK = re.compile(r"block-\d+")
+_PAGE = re.compile(r"page-\d+")
+#: Documents that are cut into pages, so that a rule can run over two units.
+_PAGED = frozenset({"manual", "policy", "guidance"})
 #: A control is small, so that it fits in every packet beside the cases.
 CONTROL_CHARACTERS = 25_000
 #: Tried in order until a case fits: rows below, characters of each, units near
@@ -398,6 +407,80 @@ class CorpusView:
             *after[:3],
         ]
 
+    def page(self, citation: str) -> tuple[list[ActiveCorpusBodyRow], list[str]]:
+        """The text that belongs together with a unit, and what is too long to show.
+
+        For a block these are all other blocks of its page. For another page of a
+        document, and for each unit of a manual, a policy or a guidance, they are the
+        unit before it and the one after it, because a page break cuts sentences and
+        lists. The nearest ones come
+        first until the page is full. They stand in the order of the document.
+        """
+        parent, _, name = citation.rpartition("/")
+        rows = self._bucket(citation)
+        file = rows[self._place[citation][1]].row.provision_file
+        units = [
+            r
+            for r in rows
+            if r.row.provision_file == file
+            and r.row.citation_path.rpartition("/")[0] == parent
+        ]
+        at = next(i for i, r in enumerate(units) if r.row.citation_path == citation)
+        if _BLOCK.fullmatch(name):
+            order = [i for i in range(len(units)) if i != at]
+        elif _PAGE.fullmatch(name) or citation.split("/")[1] in _PAGED:
+            order = [i for i in (at - 1, at + 1) if 0 <= i < len(units)]
+        else:
+            order = []
+        room, shown = PAGE_CHARACTERS, []
+        for i in sorted(order, key=lambda i: abs(i - at)):
+            room -= len(units[i].body or "")
+            if room < 0:
+                break
+            shown.append(i)
+        return (
+            [units[i] for i in sorted(shown)],
+            [units[i].row.citation_path for i in order if i not in shown],
+        )
+
+    def section(self, citation: str) -> tuple[ActiveCorpusBodyRow, str] | None:
+        """The nearest unit above a part of a section that has a text, and that text.
+
+        A text over the limit is cut to the stretch around the unit.
+        """
+        parts = citation.split("/")
+        if (
+            parts[1] in _PAGED
+            or _BLOCK.fullmatch(parts[-1])
+            or _PAGE.fullmatch(parts[-1])
+        ):
+            return None
+        for n in range(len(parts) - 1, 2, -1):
+            above = self.row("/".join(parts[:n]))
+            if above is not None and above.body:
+                break
+        else:
+            return None
+        text = above.body
+        if len(text) > PAGE_CHARACTERS:
+            row = self.row(citation)
+            words = ((row.body if row else "") or "").strip()[:80]
+            place = text.find(words) if words else -1
+            start = min(
+                max(0, place - PAGE_CHARACTERS // 2), len(text) - PAGE_CHARACTERS
+            )
+            end = start + PAGE_CHARACTERS
+            text = (
+                (f"[cut here: {start} characters before]\n" if start else "")
+                + text[start:end]
+                + (
+                    f"\n[cut here: {len(text) - end} more characters]"
+                    if end < len(text)
+                    else ""
+                )
+            )
+        return above, text
+
 
 def _clip(text: str, limit: int | None) -> str:
     if limit is None or len(text) <= limit:
@@ -475,10 +558,15 @@ def render_case(
     parts = citation.split("/")
     parents = [corpus.row("/".join(parts[:n])) for n in range(3, len(parts))]
     named = [corpus.row(name) for name in sorted(set(_CITATION.findall(module)))]
+    page, page_missing = corpus.page(citation)
+    section = corpus.section(citation)
+    on_page = {r.row.citation_path for r in page}
+    if section:
+        on_page.add(section[0].row.citation_path)
     near = {
         r.row.citation_path: r
         for r in (*named, *parents, *corpus.around(citation))
-        if r is not None and r.row.citation_path not in own
+        if r is not None and r.row.citation_path not in own | on_page
     }
     imports = _import_texts(
         sorted(set(_IMPORT.findall(module))), case.get("policy_commit"), policy_repo
@@ -507,6 +595,14 @@ def render_case(
         for name, body in imports.items():
             text.append(f"--- IMPORTED MODULE {name}")
             text.append(_clip(body, import_limit) if body else "(not shown)")
+        if page or page_missing or section:
+            text.append("--- THE PAGE AROUND IT, WHOLE (not part of the unit)")
+            text += [_row_text(r, None) for r in page]
+        if section:
+            above, whole = section
+            text.append(f"[{above.row.citation_path}] {above.heading or ''}\n{whole}")
+        if page_missing:
+            text.append(f"[not shown, the page is too long: {', '.join(page_missing)}]")
         text.append("--- UNITS NEAR IT (not part of the unit)")
         text += [_row_text(r, unit_limit) for r in list(near.values())[:units]]
         if len(near) > units:

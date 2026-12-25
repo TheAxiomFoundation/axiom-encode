@@ -45,6 +45,7 @@ from axiom_encode.harness.encodebench_content_packets import (
     CONTROL_TYPES,
     KEY_SCHEMA,
     PACKET_CASES,
+    PACKET_FORM,
     PRODUCTION,
     QUEUE_RESULTS,
     READER_PROGRAMS,
@@ -144,10 +145,12 @@ RIGHT, FAULT, UNSETTLED, OPEN = "right", "fault", "unsettled", "open"
 
 
 def protocol_sha256() -> str:
-    """The brief and the launch of a reader. Another one is another protocol."""
+    """The brief, the form of a packet and the launch of a reader. Another one is
+    another protocol."""
     launch = {
         "version": PROTOCOL_VERSION,
         "brief_sha256": sha256(brief()),
+        "packet_form": PACKET_FORM,
         "command": list(READER_COMMAND),
         "settings": READER_SETTINGS,
     }
