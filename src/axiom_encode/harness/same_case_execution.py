@@ -1126,8 +1126,8 @@ def formula_witnesses(
 
     No imported value enters the legacy caches, case maps, boundary evaluator or
     expected-output bridge. Trace membership alone is not target reachability.
-    A record doesn't count for a rule that surely does something else than its quoted
-    words print (``printed_operations``).
+    A record doesn't count for a rule that surely gives another amount than its line
+    prints (``printed_operations``).
     """
     from . import source_completeness as s
     from .printed_operations import contradicts_the_print
@@ -1208,19 +1208,21 @@ def formula_witnesses(
                         pending.append(child)
             if not reached_imports:
                 continue
+            law = _numbers_of_the_law(evidence, content)
+            numbers = {**constants, **{n: v for n, v in imported.items() if n in law}}
             if contradicts_the_print(
                 name,
                 case,
                 branch,
                 source_text=kwargs["source_text"],
                 rules=principal,
+                numbers=s._formula_environment_for_case(numbers, case),
             ):
                 if declined is not None:
                     declined.add(branch)
                 continue
             # An amount that the case sets is an input here, so it can't stand for a
             # printed number. An imported number of the law can.
-            law = _numbers_of_the_law(evidence, content)
             facts = {n: value for n, value in imported.items() if n not in law}
             given = {**case, "input": {**case["input"], **facts}}
             environment = {n: v for n, v in environment.items() if n not in facts}

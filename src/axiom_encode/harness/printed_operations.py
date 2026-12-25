@@ -1,370 +1,379 @@
-"""Whether a rule surely does something else than the words print that it quotes.
+"""Whether a rule works out something else than the line of a form that it stands for.
 
 The formula check asks whether a test case shows the printed operation, not what else
 the formula does. The engine's record supplies values that the check can't work out, so
-a record doesn't count for a rule that surely does something else. These forms are
-checked, for the rule and for each rule that it reads:
+a record doesn't count for a rule that differs from its line.
 
-- an operation, a limit or a rounding that the lines don't print from which it quotes,
-- a number, or a condition by its name, that the source doesn't print,
-- a condition turned round by a "not" that isn't printed,
-- an operand used more often than the lines print its name,
-- a difference or a quotient of two operands that the lines print the other way round,
-- a limit such as "not more than 1,000" in the lines, where the formula has none.
+A line begins with "Line 3:" or "Line 3 is" and runs to the next one. It's compared only
+if a small grammar reads it to its last word: lines and named amounts, numbers, plus,
+minus, times, divided by, a percentage of, the sum, product, greater or lesser of two, a
+cap ("but not more than", "maximum") and a floor of zero. The formula, with the rules
+that it reads put in, must then give the same amount as the words for 400 made-up sets
+of amounts. None is below zero: rules guard an amount with `max(0, ...)`. Where the words can be taken in two ways, such as
+"5% of line 2 plus line 3", either will do.
 
-For the rule itself, an operation or a condition that the clause prints and the formula
-leaves out is checked too. For a rule that it reads, the check of that rule's own line
-asks for it.
+One word left over, such as a condition, a rounding or a "do not", and the record counts
+as it does without this comparison. So it does where the formula or the rule can't be
+compared: a "match", another function, a quotation from outside the line, or a printed
+amount that the formula has under another name.
 
-Everything else passes as it does without this comparison: words with an operation that
-isn't counted here, a list of amounts, formulas of another shape, and an operand in a
-wrong place in any other way.
+An added limit or condition may be printed elsewhere on the page. It's only refused
+where every other line can be read too.
 """
 
 from __future__ import annotations
 
 import ast
+import copy
 import itertools
+import operator
+import random
 import re
-from collections import Counter
-from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field
-from typing import Any, NamedTuple
+from collections.abc import Iterator, Mapping
+from decimal import Decimal
+from fractions import Fraction
+from typing import Any
 
-# Exactly two amounts: a range of lines or a longer list has an unknown count.
-_PAIR = (
-    r"\b(?!\s+lines\s+\S+\s+to\b)(?=[^.,;:]*\s(?:and|to)\s[^.,;:]*(?:[.;:]|\Z))"
-    r"(?![^.;:]*\s(?:and|to)\s[^.;:]*\s(?:and|to)\s)"
-)
-# One match is one operation. A label is none: the signs after "Add:" count.
-_PRINTED = re.compile(
-    rf"""
-    (?P<label>\badd: | \bif\s+negative,\s+show\s+in\s+brackets)
-    | (?P<floor>\bif\s+(?:(?:the\s+result|it)\s+is\s+)?negative,\s+enter\s+["“]?
-        (?:0|zero)\b | \bbut\s+not\s+less\s+than\s+zero\b)
-    | (?P<add>\+ | \bplus\b | \b(?:add(?:ing)?|(?:sum|total)\s+of){_PAIR})
-    | (?P<subtract>(?<=\s)[−–-](?=\s) | \bminus\b | \bsubtract(?:ing)?\b
-        | \bdifference\s+between\b)
-    | (?P<multiply>[×*] | (?:%|\bper\s?cent)\s+of\b | \bmultipl(?:y|ying|ied)\b
-        | \bone-half\s+of\b | \bproduct\s+of{_PAIR})
-    | (?P<divide>÷ | (?<!\band)/(?!or\b) | \bdivid(?:e|ing|ed)\b)
-    | (?P<min>\b(?:less|low|small)er\s+of\b)
-    | (?P<max>\b(?:great|high|larg)er\s+of\b)
-    | (?P<round>\bround(?:ed|ing)?\b)
-    """,
-    re.IGNORECASE | re.VERBOSE,
-)
-_TERMS, _FACTORS = frozenset({"add", "subtract"}), frozenset({"multiply", "divide"})
-_LIMITS = frozenset({"min", "max", "floor"})
-_SENTENCE_END = re.compile(r"(?<=[.])\s+(?=[A-Z])")
-# A quotation can hold a part of a line, and the next one can limit the result.
-_LINE_END = re.compile(r"(?<=[.;])\s+|\n|(?=\bLine\s+\d+\w*:)", re.I)
-_NOT = re.compile(
-    r"\b(?:not|no|nor|neither|never|unless|except|without|other\s+than)\b", re.I
-)
-# Words for what a condition with a "not" says.
-_DENIAL = re.compile(
-    rf"{_NOT.pattern}|\b(?:0|zero|nil|nothing|other|outside|exempt)\b", re.I
-)
-# With a "not", these set a limit: "Do not enter more than 1,000."
-_CAP = re.compile(
-    r"\b(?:more|less|fewer|greater|higher|lower|larger|smaller)\b"
-    r"(?=\s+than\b(?!\s+one\b)|\s*(?:[.,;:)]|\Z))"
-    r"|\b(?:over|above|below|past|beyond|exceed\w*|limit\w*|maximum|minimum)\b"
-    r"|\benter\s+a\s+negative\b",
-    re.I,
-)
-_ZERO_IF = re.compile(r"\bif\b[^.;]*\benter\s+[\"“]?(?:0|zero|nil)\b", re.I)
-# Other words that may print a limit or a rounding.
-_LIMIT_OR_ROUND = re.compile(
-    r"\b(?:round\w*|0|zero|nil|negative|positive|more|less|fewer|great\w*|high\w*|low\w*|larg\w*"
-    r"|small\w*|above|below|over|under|past|beyond|exce\w*|limit\w*|max\w*|min\w*|least"
-    r"|most|cap\w*|ceiling|floor|up\s+to|whichever|either)\b",
-    re.I,
-)
-# Words that may print an operation which neither this file nor the formula check counts.
-_UNCOUNTED = re.compile(
-    r"%|\b(?:per\s?cent\w*|times|twice|thrice|double|triple|half|halves|quarter|squared?"
-    r"|rates?|shares?|portion|fraction|together|combined|again|sums?|(?:the|in)\s+total"
-    r"|average|mean|nearest|whole\s+dollars?|annual\w*|yearly|monthly|weekly|daily)\b",
-    re.I,
-)
-_NUMBER_WORD = re.compile(
-    r"\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\w+teen"
-    r"|(?:twen|thir|for|fif|six|seven|eigh|nine)ty|hundred|thousand|million|dozen"
-    r"|(?:four|fif|six|seven|eigh|nin|ten|eleven|twelf)th|third)\b",
-    re.I,
-)
-_IF = re.compile(
-    r"(?<!\beven )(?<!\bas )(?<!\bsee )\bif\b"
-    r"(?!\s+(?:any|applicable|necessary|needed|required)\b)|\bprovided\s+that\b",
-    re.I,
-)
-_ONLY_IF = re.compile(r"\bonly\s+(?:if|when|for|in\s+the\s+case\s+of)\b", re.I)
-# An "and" that a printed operation doesn't need can join further amounts: "plus wages
-# and tips".
-_AND = re.compile(r"\band\b", re.I)
-_OF_TWO = re.compile(r"add|sum|total|product|difference|\w+er\s+of", re.I)
-# These may name an operand once more.
-_AGAIN = re.compile(
-    r"\b(?:it|its|that|this|those|these|same|such|result|balance|remainder)\b", re.I
-)
-_SIGNS = {ast.Add: "add", ast.Sub: "subtract", ast.Mult: "multiply", ast.Div: "divide"}
-_SMALL_WORDS = frozenset(
-    "a an and are as at be by for from had has have in is it its of on or that the their "
-    "this to was were with family household individual person taxpayer".split()
+# A line begins with "Line 3:" or "Line 3 is".
+_LINE = re.compile(r"(?:\A|(?<=[.;:\n]))[ \t]*Line\s+(\w+)(?::|\s+is\b)", re.I)
+_ZERO = r"[\"“]?(?:0|zero)\b[\"”]?"
+_NEGATIVE = r"\bif\s+(?:(?:the\s+result|it)\s+is\s+)?"
+_NUMBER = r"\$?\d+(?:,\d\d\d)*(?:\.\d+)?"
+# Each kind of token. ``{names}`` are the amounts that the module knows.
+_TOKENS = rf"""(?:
+    (?P<skip>\A(?:enter|add:) | \b(?:the|an?|your)\b | ,\s*encoded\s+as\s+{_NUMBER}
+        | \({_NEGATIVE}negative,\s+show\s+in\s+brackets\))
+    | (?P<floor>[.,]?\s*\(?(?:\bfloored\s+at
+        | {_NEGATIVE}(?:negative|less\s+than\s+zero|zero\s+or\s+less),\s+enter)\s+{_ZERO}\)?)
+    | (?P<max>[.,]?\s*\b(?:but\s+not|do\s+not\s+enter)\s+less\s+than\b)
+    | (?P<min>[.,]?\s*\b(?:but\s+not|do\s+not\s+enter)\s+more\s+than\b | ,\s*maximum\b)
+    | \bline[\s_]+(?P<line>\d+[a-z]?|[a-z])\b
+    | (?P<name>{{names}})
+    | (?P<share>{_NUMBER}\s*(?:%|per\s?cent))\s+of\b
+    | (?P<number>{_NUMBER}(?:\s*(?:%|per\s?cent\b))?|\bzero\b)
+    | (?P<sign>\+|\bplus\b|(?<=\s)[−–-](?=\s)|\bminus\b|[×*]|\btimes\b|\bmultiplied\s+by\b
+        |[÷/]|\bdivided\s+by\b)
+    | (?P<two>\badd\b(?!:)|\b(?:(?:sum|total|product|(?:less|low|small)er
+        |(?:great|high|larg)er)\s+of|subtract|multiply|divide)\b)
+    | (?P<word>[()]|\b(?:and|from|by)\b)
+    )\s*"""
+_SIGNS = {
+    **dict.fromkeys(("+", "plus"), ast.Add),
+    **dict.fromkeys(("−", "–", "-", "minus"), ast.Sub),
+    **dict.fromkeys(("×", "*", "times", "multiplied by"), ast.Mult),
+    **dict.fromkeys(("÷", "/", "divided by"), ast.Div),
+}
+# An operation on two amounts, and the word between them.
+_OF_TWO = {
+    **{"add": (ast.Add, "and"), "sum of": (ast.Add, "and")},
+    **{"total of": (ast.Add, "and"), "product of": (ast.Mult, "and")},
+    **{"subtract": (ast.Sub, "from"), "multiply": (ast.Mult, "by")},
+    "divide": (ast.Div, "by"),
+}
+_WORK = {
+    **{ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul},
+    **{ast.Lt: operator.lt, ast.LtE: operator.le, ast.Gt: operator.gt},
+    **{ast.GtE: operator.ge, ast.Eq: operator.eq, ast.NotEq: operator.ne},
+    **{ast.Div: operator.truediv, ast.USub: operator.neg, ast.Not: operator.not_},
+}
+_PICKS = {"min": min, "max": max}
+_READABLE = (
+    *(ast.Constant, ast.Name, ast.expr_context, ast.IfExp, ast.BinOp, ast.UnaryOp),
+    *(ast.BoolOp, ast.boolop, ast.Compare, ast.Call, *_WORK),
 )
 
 
-@dataclass
-class _Formula:
-    """What a formula writes, whether a case reaches it or not.
-
-    Where it chooses between amounts, each count is that of the amount with the most.
-    """
-
-    done: Counter[str] = field(default_factory=Counter)
-    operands: Counter[str] = field(default_factory=Counter)
-    pairs: Counter[tuple[str, str, str]] = field(default_factory=Counter)
-    numbers: set[float] = field(default_factory=set)
-    facts: set[str] = field(default_factory=set)
-    denied: set[str] = field(default_factory=set)
-    chooses: bool = False
-    # Whether nothing in it was passed over.
-    whole: bool = True
-
-    def join(self, other: _Formula) -> None:
-        self.done |= other.done
-        self.operands |= other.operands
-        self.pairs |= other.pairs
-        self.numbers |= other.numbers
-        self.facts |= other.facts
-        self.denied |= other.denied
-        self.chooses |= other.chooses
-        self.whole &= other.whole
+class _Unread(Exception):
+    """Words or a formula that this comparison doesn't read."""
 
 
-def _read(text: str, *, judgment: bool) -> _Formula:
-    from . import source_completeness as s
-
-    branch = s._parse_first_formula_branch_node(text)
-    if branch is None:
-        return _read_expression(s._parse_formula_expression(text), judgment)
-    if len(re.findall(r"\b(?:if|elif|match)\b", text)) > 8:
-        return _Formula(chooses=True, whole=False)
-    around = text[: branch.start], text[branch.end :]
-    alone = not "".join(around).strip()
-    formula = _Formula(chooses=True)
-    # An amount under a condition, else 0. Another amount can have words elsewhere.
-    others = [choice.strip() for choice in branch.choices[1:]]
-    formula.whole = alone and branch.kind == "if" and others == ["0"]
-    for choice in branch.choices[: 1 if formula.whole else None]:
-        inner = choice if alone else f"({choice})".join(around)
-        formula.join(_read(inner, judgment=judgment))
-    for selector in branch.selectors:
-        formula.join(_read_expression(s._parse_formula_expression(selector), True))
-    return formula
+def _pick(limit: str, *amounts: ast.expr) -> ast.expr:
+    return ast.Call(ast.Name(limit), [*amounts], [])
 
 
-def _read_expression(expression: ast.expr | None, condition: bool) -> _Formula:
-    formula, parts = _Formula(), [(expression, condition)]
-    while parts:
-        node, condition = parts.pop()
-        match node:
-            case ast.Name(name) if condition:
-                formula.facts.add(name)
-            case ast.Name(name):
-                formula.operands[name] += 1
-            case ast.BoolOp(sign, facts) if condition:
-                parts += [(fact, True) for fact in facts]
-                formula.whole &= isinstance(sign, ast.And)
-            case ast.UnaryOp(ast.Not(), ast.Name(name)) if condition:
-                formula.denied.add(name)
-                formula.whole = False
-            case ast.Constant(value) if type(value) in (int, float):
-                formula.numbers.add(value)
-            case ast.BinOp(left, sign, right) if type(sign) in _SIGNS:
-                formula.done[_SIGNS[type(sign)]] += 1
-                if _SIGNS[type(sign)] in _ORDERS and {type(left), type(right)} == {
-                    ast.Name
-                }:
-                    formula.pairs[_SIGNS[type(sign)], left.id, right.id] += 1
-                parts += [(left, False), (right, False)]
-            case ast.Call(ast.Name("max" | "min" as limit), [left, right], []):
-                if ast.unparse(right) == "0":
-                    left, right = right, left
-                floor = limit == "max" and ast.unparse(left) == "0"
-                formula.done["floor" if floor else limit] += 1
-                parts += [(right, False)] if floor else [(left, False), (right, False)]
-            case _:
-                formula.whole = False
-    return formula
+def _number(text: str) -> ast.expr:
+    if text.casefold() == "zero":
+        return ast.Constant(0)
+    figure = Decimal(re.sub(r"[^\d.]", "", text))
+    return ast.Constant(figure if text[-1].isdigit() else figure / 100)
 
 
-@dataclass
-class _Words:
-    """What some parts of the source print."""
+class _Page:
+    """The lines of a source text, each read into the expressions that it can mean."""
 
-    text: str = ""
-    # The words without the counted operations.
-    rest: str = ""
-    # Each operation and its place. A sentence that says "not" needn't mean its own.
-    asked: set[tuple[str, int]] = field(default_factory=set)
-    other: set[tuple[str, int]] = field(default_factory=set)
-    capped: bool = False
-    conditional: bool = False
-    listed: bool = False
+    def __init__(self, text: str, names: set[str], rules: Mapping[str, Any]) -> None:
+        self.rules = rules
+        self.names = {
+            " ".join(n.casefold().replace("_", " ").split()): n for n in names
+        }
+        longest = sorted(filter(None, self.names), key=len, reverse=True)
+        printed = "|".join(r"[\s_]+".join(map(re.escape, n.split())) for n in longest)
+        self.token = re.compile(
+            _TOKENS.format(names=rf"\b(?:{printed})\b"), re.I | re.VERBOSE
+        )
+        heads = [(m.start(), m.end(), m[1]) for m in _LINE.finditer(text)]
+        ends = [start for start, _end, _number in heads] + [len(text)]
+        self.lines = [(0, "", text[: ends[0]])] + [
+            (start, number.casefold(), text[end:stop])
+            for (start, end, number), stop in zip(heads, ends[1:], strict=True)
+        ]
+        # The lines that another line names, by a name such as "line 2".
+        self.named: dict[str, list[ast.expr]] = {}
 
-    @property
-    def counted(self) -> bool:
+    def read(self, words: str) -> list[ast.expr]:
+        """Each way to read all of the words, or none."""
+        words, found, at = words.strip().removesuffix("."), [], 0
+        while at < len(words):
+            token = self.token.match(words, at)
+            if token is None:
+                return []
+            if (kind := str(token.lastgroup)) != "skip":
+                found.append((kind, " ".join(token[kind].casefold().split())))
+            at = token.end()
+        # Each of these can have two readings.
+        nested = sum(kind in ("share", "two") for kind, _text in found)
+        if nested > 4 or len(found) > 60:
+            return []
+        try:
+            readings = list(self._limited([*found, ("end", "")]))
+        except _Unread:
+            return []
+        return list({ast.dump(reading): reading for reading in readings}.values())
+
+    def _limited(self, found) -> Iterator[ast.expr]:
+        pending = list(self._sums(found, 0))
+        while pending:
+            amount, at = pending.pop()
+            kind = found[at][0]
+            if kind == "end":
+                yield amount
+            elif kind == "floor":
+                pending.append((_pick("max", amount, ast.Constant(0)), at + 1))
+            elif kind in _PICKS:
+                pending += [
+                    (_pick(kind, amount, limit), end)
+                    for limit, end in self._amounts(found, at + 1)
+                ]
+
+    def _sums(self, found, at) -> Iterator[tuple[ast.expr, int]]:
+        # "a × b + c" is read. In "a + b × c" the words don't say what comes first.
+        pending = [(*first, True) for first in self._amounts(found, at)]
+        while pending:
+            left, at, product = pending.pop()
+            yield left, at
+            kind, text = found[at]
+            sign = _SIGNS.get(text) if kind == "sign" else None
+            again = product and sign in (ast.Mult, ast.Div)
+            if sign in (ast.Add, ast.Sub) or again:
+                pending += [
+                    (ast.BinOp(left, sign(), right), end, again)
+                    for right, end in self._amounts(found, at + 1)
+                ]
+
+    def _amounts(self, found, at) -> Iterator[tuple[ast.expr, int]]:
+        kind, text = found[at]
+        if kind == "line":
+            yield self._line(text), at + 1
+        elif kind == "name":
+            yield ast.Name(self.names[" ".join(re.split(r"[\s_]+", text))]), at + 1
+        elif kind == "number":
+            yield _number(text), at + 1
+        elif kind == "share":
+            for amount, end in self._sums(found, at + 1):
+                yield ast.BinOp(_number(text), ast.Mult(), amount), end
+        elif text == "(":
+            for amount, end in self._sums(found, at + 1):
+                if found[end][1] == ")":
+                    yield amount, end + 1
+        elif kind == "two":
+            limit = "max" if text[:4] in ("grea", "high", "larg") else "min"
+            sign, between = _OF_TWO.get(text, (None, "and"))
+            for first, middle in self._sums(found, at + 1):
+                if found[middle][1] != between:
+                    continue
+                for second, end in self._sums(found, middle + 1):
+                    if sign is None:
+                        yield _pick(limit, first, second), end
+                    elif between == "from":
+                        yield ast.BinOp(second, sign(), first), end
+                    else:
+                        yield ast.BinOp(first, sign(), second), end
+
+    def _line(self, number: str) -> ast.expr:
+        """The amount of a line: what is printed there, or the amount with its name."""
+        line, name = f"line {number}", self.names.get(f"line {number}")
+        printed = [words for _start, other, words in self.lines if other == number]
+        if line not in self.named and len(printed) == 1:
+            # A line that names itself has no reading.
+            self.named[line] = []
+            self.named[line] = self.read(printed[0])
+        if len(self.named.get(line, ())) == 1 and (name is None or name in self.rules):
+            return ast.Name(line)
+        if printed and name is None:
+            raise _Unread
+        return ast.Name(name or line)
+
+
+class _PutIn(ast.NodeTransformer):
+    """An expression with the lines, the rules and the numbers of the law put in."""
+
+    def __init__(self, rules, case, numbers, lines) -> None:
+        self.rules, self.case, self.numbers, self.lines = rules, case, numbers, lines
+        # The rules that were put in, and those that can't be: each stays an amount.
+        self.read: set[str] = set()
+        self.unread: set[str] = set()
+        # Each rule is put in where it is read, so a long chain has an end here.
+        self.left = 60
+
+    def formula(self, text: str) -> ast.expr:
         from . import source_completeness as s
 
-        unread = (
-            _UNCOUNTED,
-            s._UNREAD_OPERATION,
-            *s._MARKED_CLAUSE_OPERATIONS.values(),
-        )
-        return not (
-            any(words.search(self.rest) for words in unread)
-            or s._formula_operation_kinds(self.rest)
-        )
+        branch = s._parse_first_formula_branch_node(text)
+        if branch is None:
+            node = s._parse_formula_expression(text)
+            if node is None:
+                raise _Unread
+            return self.visit(node)
+        if branch.kind != "if" or (text[: branch.start] + text[branch.end :]).strip():
+            raise _Unread
+        *choices, last = map(self.formula, branch.choices)
+        conditions = map(self.formula, branch.selectors)
+        for condition, choice in reversed([*zip(conditions, choices, strict=True)]):
+            last = ast.IfExp(condition, choice, last)
+        return last
+
+    def generic_visit(self, node: ast.AST) -> ast.AST:
+        if not isinstance(node, _READABLE):
+            raise _Unread
+        return super().generic_visit(node)
+
+    def visit_Constant(self, node: ast.Constant) -> ast.expr:
+        if not isinstance(node.value, int | float | Decimal):
+            raise _Unread
+        return node
+
+    def visit_Call(self, node: ast.Call) -> ast.expr:
+        limit = node.func.id if isinstance(node.func, ast.Name) else None
+        if limit not in _PICKS or node.keywords or len(node.args) < 2:
+            raise _Unread
+        return _pick(limit, *map(self.visit, node.args))
+
+    def visit_Name(self, node: ast.Name) -> ast.expr:
+        from . import source_completeness as s
+
+        name = node.id
+        if name in ("true", "false"):
+            return ast.Constant(name == "true")
+        if name in self.numbers:
+            return self.visit_Constant(ast.Constant(self.numbers[name]))
+        if name not in self.rules and name not in self.lines:
+            return ast.Name(name)
+        self.left -= 1
+        if name in self.lines:
+            if self.left < 0:
+                raise _Unread
+            return self.visit(copy.deepcopy(self.lines[name][0]))
+        text = s._rule_formula_text_for_case(self.rules[name], self.case)
+        self.read.add(name)
+        try:
+            if text is None or self.left < 0:
+                raise _Unread
+            return self.formula(text)
+        except _Unread:
+            self.unread.add(name)
+            return ast.Name(name)
 
 
-def _printed(source_text: str, spans: Iterable[tuple[int, int]]) -> _Words:
-    words = _Words()
-    for start, end in spans:
-        ends = [m.end() for m in _SENTENCE_END.finditer(source_text, start, end)]
-        for here, there in itertools.pairwise((start, *ends, end)):
-            sentence = source_text[here:there]
-            found = {
-                (str(m.lastgroup), here + m.start())
-                for m in _PRINTED.finditer(sentence)
-                if m["label"] is None
-            }
-            rest = _PRINTED.sub("@", sentence)
-            words.text += sentence + "\n"
-            words.rest += rest + "\n"
-            of_two = sum(bool(_OF_TWO.match(m[0])) for m in _PRINTED.finditer(sentence))
-            words.listed |= len(_AND.findall(rest)) > of_two
-            denied = _NOT.search(rest)
-            words.capped |= bool(denied and _CAP.search(rest) or _ZERO_IF.search(rest))
-            words.conditional |= bool(
-                (found and _IF.search(rest)) or _ONLY_IF.search(rest)
+def _value(node: ast.expr, amounts: Mapping[str, Any], picked: list[int]) -> Any:
+    """The amount of an expression. ``picked`` gets each choice that it makes."""
+
+    def of(part: ast.expr) -> Any:
+        return _value(part, amounts, picked)
+
+    match node:
+        case ast.Constant(value):
+            return Fraction(str(value)) if type(value) is not bool else value
+        case ast.Name(name):
+            return amounts[name]
+        case ast.IfExp(condition, choice, other):
+            picked.append(bool(of(condition)))
+            return of(choice if picked[-1] else other)
+        case ast.BoolOp(ast.And(), parts):
+            return all(map(of, parts))
+        case ast.BoolOp(_, parts):
+            return any(map(of, parts))
+        case ast.UnaryOp(sign, part):
+            return _WORK[type(sign)](of(part))
+        case ast.Compare(left, [sign], [right]) | ast.BinOp(left, sign, right):
+            shared, among = of(left), of(right)
+            if isinstance(sign, ast.Div) and among <= 0:
+                # No form says what a share among nobody is, and a rule may guard it.
+                raise ZeroDivisionError
+            return _WORK[type(sign)](shared, among)
+        case ast.Call(ast.Name(limit), parts):
+            values = [*map(of, parts)]
+            picked.append(values.index(value := _PICKS[limit](values)))
+            return value
+    raise _Unread
+
+
+def _names_and_numbers(tree: ast.expr) -> tuple[set[str], set[str], set[Any]]:
+    """The amounts, the facts of the conditions and the numbers of an expression."""
+    conditions, names, numbers = [], [], set()
+    for node in ast.walk(tree):
+        match node:
+            case ast.IfExp(condition):
+                conditions.append(condition)
+            case ast.BoolOp(_, parts):
+                conditions += parts
+            case ast.UnaryOp(ast.Not(), part):
+                conditions.append(part)
+            case ast.Name(name) if name not in _PICKS:
+                names.append(node)
+            case ast.Constant(value):
+                numbers.add(Fraction(str(value * 1)))
+    places = {id(condition) for condition in conditions}
+    amounts = {node.id for node in names if id(node) not in places}
+    return amounts, {node.id for node in names} - amounts, numbers
+
+
+def _differs(printed: ast.expr, formula: ast.expr, everywhere: bool) -> bool:
+    """Whether the formula surely gives another amount than the words."""
+    asked, conditions, figures = _names_and_numbers(printed)
+    used, facts, numbers = _names_and_numbers(formula)
+    facts = sorted((facts | conditions) - asked - used)
+    if len(facts) > 4:
+        return False
+    if used - asked and (asked - used or figures - numbers - {0}):
+        # The formula may have a printed amount under another name.
+        return False
+    chance = random.Random(0)
+    digits = len(str(int(max(figures | numbers | {1})))) + 4
+    # For each printed case, such as "over the cap", whether the two agree.
+    agree: dict[tuple[int, ...], list[bool]] = {}
+    for _ in range(400):
+        amounts = {
+            name: Fraction(
+                chance.randrange(10**9, 10 ** (digits + 9)),
+                10 ** chance.randint(9, digits + 9),
             )
-            (words.other if denied else words.asked).update(found)
-    return words
-
-
-def _figures(words: str) -> set[float]:
-    """The numbers in the words, also as a share of 100, without those of lines."""
-    figures = re.findall(r"(?<!line )(?<!lines )\b\d[\d,]*(?:\.\d+)?", words, re.I)
-    values = {float(figure.replace(",", "")) for figure in figures}
-    if re.search(r"\bone-half\s+of\b", words, re.I):
-        values.add(0.5)
-    return values | {round(value / 100, 9) for value in values}
-
-
-def _says(words: str, name: str) -> bool:
-    """Whether the words hold every telling word of a name, give or take a plural s."""
-    printed = {
-        word.removesuffix("s") for word in re.findall(r"[a-z0-9]+", words.casefold())
-    }
-    telling = {*name.casefold().split("_")} - _SMALL_WORDS
-    return all(word.removesuffix("s") in printed for word in telling)
-
-
-def _in_print(name: str) -> str:
-    """A pattern for a name as words: ``line 2`` for ``line_2``."""
-    return rf"\b{r'[\s_]+'.join(map(re.escape, name.split('_')))}\b"
-
-
-def _alike(kind: str, other: str) -> bool:
-    """Whether one operation can stand for the other: a + b - c is a - (c - b)."""
-    return kind == other or any(
-        {kind, other} <= kinds for kinds in (_TERMS, _FACTORS, {"max", "floor"})
-    )
-
-
-def _places(pattern: str, text: str, spans: Iterable[tuple[int, int]]) -> set[int]:
-    find = re.compile(rf"(?={pattern})", re.I).finditer
-    return {match.start() for span in spans for match in find(text, *span)}
-
-
-# Two operands and what may stand around them: "line 2 minus (the local_amount)".
-_ORDERS = {
-    "subtract": r"{0}\s*(?:[−–-]|minus)\s*{1}|subtract(?:ing)?\s+{1}\s+from\s+{0}",
-    "divide": r"{0}\s*(?:[÷/]|divided\s+by)\s*{1}|divid(?:e|ing)\s+{0}\s+by\s+{1}",
-}
-
-
-def _ordered(kind: str, left: str, right: str) -> str:
-    """A pattern for the difference or quotient of two operands in this order."""
-    around = (
-        rf"(?:\(\s*|(?:the|an?|your)\s+)*{_in_print(name)}(?:\s*\))*"
-        for name in (left, right)
-    )
-    return rf"(?:{_ORDERS[kind].format(*around)})"
-
-
-class _Rule(NamedTuple):
-    """A rule of the comparison: its formula, and the lines that it quotes from."""
-
-    formula: _Formula
-    spans: set[tuple[int, int]]
-    said: _Words
-    # The line after each quotation can limit or round the result.
-    after: str
-
-
-def _compared(
-    rule: dict[str, Any],
-    case: dict[str, Any],
-    source_text: str,
-    clause: set[tuple[int, int]],
-) -> _Rule:
-    """The formula of the case's version, and the lines that this version quotes from."""
-    from . import source_completeness as s
-
-    text = s._rule_formula_text_for_case(rule, case)
-    version = s._selected_rule_formula_version_index(rule, case)
-    formula = _Formula(whole=False)
-    if text is not None and version is not None:
-        formula = _read(text, judgment=rule.get("dtype") == "Judgment")
-    if rule.get("rounding") is not None:
-        formula.done["round"] += 1
-    breaks = [m.span() for m in _LINE_END.finditer(source_text)]
-    spans, after = set(clause), ""
-    for path, _citation, excerpt in s._rule_source_excerpt_atoms(rule):
-        quote = r"\s+".join(map(re.escape, excerpt.split()))
-        place = re.search(quote, source_text, re.IGNORECASE)
-        if place and s._formula_proof_version_index(path) == version:
-            start = max((e for _, e in breaks if e <= place.start()), default=0)
-            ends = [b for b, _ in breaks if b >= place.end()] + [len(source_text)] * 2
-            spans.add((start, ends[0]))
-            after += source_text[ends[0] : ends[1]]
-    if spans:
-        return _Rule(formula, spans, _printed(source_text, spans), after)
-    # A rule without a quotation can do whatever the source prints.
-    said = _printed(source_text, page := {(0, len(source_text))})
-    said.capped = False
-    return _Rule(formula, page, said, after)
-
-
-def _has_no_words(rule: _Rule, rules: Mapping[str, Any], source_text: str) -> bool:
-    """Whether a number or a condition of a rule surely isn't printed."""
-    formula, text = rule.formula, rule.said.text
-    unprinted = formula.numbers - _figures(source_text) - {0}
-    if formula.done["multiply"] + formula.done["divide"]:
-        # The 1 of `line_2 * (1 + rate)` has no words.
-        unprinted -= {1}
-    if unprinted and rule.said.counted and not _NUMBER_WORD.search(text):
-        return True
-    return any(
-        name not in rules and not _says(source_text, name) for name in formula.facts
-    ) or any(
-        name not in rules and _says(text, name) and not _DENIAL.search(text)
-        for name in formula.denied
-    )
+            for name in sorted(asked | used)
+        }
+        if everywhere:
+            # Whole amounts and nothing: a rule may ask for at least 1.
+            amounts = {name: int(amount) for name, amount in amounts.items()}
+        for held in itertools.product((True, False), repeat=len(facts)):
+            given, picked = amounts | dict(zip(facts, held)), []
+            try:
+                wanted = _value(printed, given, picked)
+                same = _value(formula, given, []) == wanted
+            except ZeroDivisionError:
+                continue
+            agree.setdefault(tuple(picked), []).append(same)
+    if everywhere:
+        return not all(map(all, agree.values()))
+    # A case that few of the amounts reach says nothing.
+    return not all(any(same) or len(same) < 30 for same in agree.values())
 
 
 def contradicts_the_print(
@@ -374,96 +383,47 @@ def contradicts_the_print(
     *,
     source_text: str,
     rules: Mapping[str, dict[str, Any]],
+    numbers: Mapping[str, Any],
 ) -> bool:
-    """Whether a rule, or one that it reads, surely does something else than it quotes."""
+    """Whether a rule surely gives another amount than the line of ``branch`` prints.
+
+    ``numbers`` are the numbers of the law by name.
+    """
     from . import source_completeness as s
 
-    clause = {(branch.start, branch.end)}
-    found: dict[str, _Rule] = {}
-    pending = [name]
-    while pending:
-        rule_name = pending.pop()
-        if rule_name in rules and rule_name not in found:
-            found[rule_name] = _compared(
-                rules[rule_name],
-                case,
-                source_text,
-                clause if rule_name == name else set(),
-            )
-            read = found[rule_name].formula
-            pending += {*read.operands, *read.facts, *read.denied}
+    def quotes(rule: str) -> list[str]:
+        return [
+            " ".join(excerpt.casefold().split())
+            for _path, _citation, excerpt in s._rule_source_excerpt_atoms(rules[rule])
+        ]
 
-    def origin(operand: str) -> str:
-        """What an operand holds, past the rules that only pass it on."""
-        copy = found[operand].formula if operand in found else _Formula(whole=False)
-        if not copy.whole or copy.done or copy.facts or len(copy.operands) != 1:
-            return operand
-        return origin(*copy.operands)
+    def holds(words: str, *readers: str) -> bool:
+        """Whether every quotation of the rules is in the words."""
+        words = " ".join(words.casefold().split())
+        return all(quote in words for reader in readers for quote in quotes(reader))
 
-    # Each operation done, and each pair of operands, with its partners in print.
-    done: dict[tuple[str, str, int], set[tuple[str, int]]] = {}
-    pairs: dict[tuple[str, tuple[str, str, str], int], set[int]] = {}
-    unsure = set()
-    for rule_name, rule in found.items():
-        formula, said = rule.formula, rule.said
-        if _has_no_words(rule, rules, source_text):
-            return True
-        limits = formula.done.keys() & _LIMITS
-        if said.capped and formula.whole and not formula.chooses and not limits:
-            return True
-        for number, kind in enumerate(formula.done.elements()):
-            item = rule_name, kind, number
-            done[item] = {
-                cue for cue in said.asked | said.other if _alike(cue[0], kind)
-            }
-            other_words = said.listed
-            if kind not in _TERMS | _FACTORS:
-                other_words = _LIMIT_OR_ROUND.search(said.rest + rule.after)
-            if other_words or not said.counted:
-                unsure.add(item)
-        used: dict[str, list[str]] = {}
-        for operand in formula.operands.elements():
-            used.setdefault(origin(operand), []).append(operand)
-        for names in used.values():
-            named = "|".join(map(_in_print, sorted({*names})))
-            places = len(_places(named, source_text, rule.spans))
-            if (
-                len(names) > places > 0
-                and said.counted
-                and not _AGAIN.search(said.text)
-            ):
-                return True
-        for number, (kind, left, right) in enumerate(formula.pairs.elements()):
-            this_way, other_way = (
-                _places(_ordered(kind, *order), source_text, rule.spans)
-                for order in ((left, right), (right, left))
-            )
-            if this_way or other_way:
-                pairs[rule_name, (kind, left, right), number] = this_way
-
-    # Every operation done and every pair has a partner of its own.
-    missing = s._unmatched_evidence_obligations
-    if missing(pairs) or missing({d: done[d] for d in done.keys() - unsure}):
-        return True
-    formula, said = found[name].formula, _printed(source_text, clause)
-    kinds = {kind for _rule, kind, _number in done}
-    if (
-        said.conditional
-        and not kinds & _LIMITS
-        and not any(
-            rule.formula.chooses or rule.formula.facts for rule in found.values()
-        )
-    ):
-        return True
-    # A printed operation is surely left out only where the formula names all it uses.
-    if not said.counted or not all(rule.formula.whole for rule in found.values()):
+    formula = _PutIn(rules, case, numbers, {})
+    tree = formula.visit(ast.Name(name))
+    given = {re.split(r"[#.]", str(key))[-1] for key in case.get("input") or ()}
+    known = {*rules, *given}.union(*_names_and_numbers(tree)[:2])
+    page = _Page(source_text, known, rules)
+    at = max(i for i, line in enumerate(page.lines) if line[0] <= branch.start)
+    start, _number, words = page.lines[at]
+    stop = page.lines[at + 1][0] if page.lines[at + 1 :] else len(source_text)
+    readings = page.read(words)
+    if not holds(source_text[start:stop], name):
         return False
-    if not all(
-        re.search(_in_print(used), said.text, re.I) for used in formula.operands
-    ):
-        return False
-    # One factor can stand for two: (a + b) * 0.05 is 5% of a plus 5% of b.
-    asked = {cue for cue in said.asked if not (kinds & _FACTORS and cue[0] in _FACTORS)}
-    return bool(
-        missing({cue: {d for d, cues in done.items() if cue in cues} for cue in asked})
+    # Where other words are left on the page, they may print a limit or a condition.
+    everywhere = holds(source_text, *formula.read) and all(
+        page.read(line) for _start, _number, line in page.lines if line.strip()
     )
+    for reading in readings:
+        printed = _PutIn(rules, case, numbers, page.named)
+        try:
+            wanted = printed.visit(reading)
+            surely = _differs(wanted, tree, everywhere)
+        except _Unread:
+            return False
+        if not surely or formula.unread - printed.unread:
+            return False
+    return bool(readings)
