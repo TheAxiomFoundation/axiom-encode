@@ -49,6 +49,7 @@ from axiom_encode.harness.encodebench_reference import (
     attempt_record,
     generation_context_digest,
     outcome_from_local_records,
+    record_status,
     start_check,
     write_records,
 )
@@ -142,10 +143,7 @@ class KitRun:
         return f"{self.arm}-{self.run}.jsonl"
 
     def by_status(self) -> dict[str, int]:
-        counts = Counter(
-            r["exit"]["status"] if r["kind"] == "attempt" else "note"
-            for r in self.records
-        )
+        counts = Counter(record_status(r) for r in self.records)
         return dict(sorted(counts.items()))
 
 
@@ -430,10 +428,11 @@ def build_kit_run(
             record, module = attempt_record(
                 folder, unit_obj=unit_obj, common=unit_common, attempt=1
             )
-            if (record["exit"]["status"] == "infra") != (position < infra_count):
+            status = record_status(record)
+            if (status == "infra") != (position < infra_count):
                 raise KitError(
                     f"{arm}/{run} {citation}: {folder.parent.name} holds an attempt "
-                    f"with status {record['exit']['status']}"
+                    f"with status {status}"
                 )
             records.append(record)
             if folder is measured:
@@ -495,8 +494,9 @@ def write_kit_run(kit: Kit, run: KitRun, out_dir: Path) -> Path:
         on_disk = read_local_run(path)
         if on_disk.run_id != run.run_id:
             raise KitError(f"{path.name} holds run {on_disk.run_id!r}")
-        before = sum(r["kind"] == "attempt" for r in on_disk.records)
-        attempts = sum(r["kind"] == "attempt" for r in run.records)
+        # A context_incomplete note came from an attempt folder too.
+        before = sum(record_status(r) != "note" for r in on_disk.records)
+        attempts = sum(record_status(r) != "note" for r in run.records)
         if attempts < before:
             raise KitError(
                 f"{path.name} holds {before} attempts and the kit now has "
