@@ -3821,6 +3821,17 @@ def test_verdict_evidence_refuses_an_inconsistent_quote_repair_record(lines, fla
         evals_module._eval_result_verdict_evidence_payload(result, result.admission)
 
 
+def test_retry_trace_for_long_legacy_slug(tmp_path):
+    # The old temporary filename used all 255 bytes for a 212-byte slug.
+    slug = "x" * 212
+    first = evals_module._write_eval_trace(tmp_path, "runner", slug, {"try": 1})
+    second = evals_module._write_eval_trace(tmp_path, "runner", slug, {"try": 2})
+    assert first.name == f"{slug}.json"
+    assert second.name == f"{slug}~2.json"
+    assert json.loads(first.read_text()) == {"try": 1}
+    assert json.loads(second.read_text()) == {"try": 2}
+
+
 def test_model_eval_marks_each_encode_try_phase_in_order(tmp_path):
     """Inside an encode try, one generation walks prepare -> model call ->
     staging -> validation -> result recording, each a timeline phase."""
@@ -19255,6 +19266,34 @@ class TestEvalSuiteManifest:
                 expected_source_attestation=attestation,
                 source_unit=source,
             )
+
+    def test_routed_amendment_trace_names(self, tmp_path):
+        from tests.test_amending_section_context import (
+            _AMENDING_SECTION,
+            _PRINCIPAL_TARGET,
+        )
+
+        result = _fake_eval_result("openai-gpt-5.4", _PRINCIPAL_TARGET)
+        result.amendment_request = _AMENDING_SECTION
+        result.output_file = result.context_manifest_file = ""
+        case = EvalSuiteCase(
+            kind="citation", name="demo", mode="cold", citation=_AMENDING_SECTION
+        )
+        directory = tmp_path / "01-demo" / "traces" / result.runner
+        slug = _slugify(_PRINCIPAL_TARGET)
+
+        def validate(name):
+            result.trace_file = str(directory / name)
+            evals_module._validate_eval_suite_result_generation_artifact_ownership(
+                result, output_root=tmp_path, case_index=1, case=case, seen_paths=set()
+            )
+
+        validate(f"{slug}.json")
+        validate(f"{slug}~2.json")
+        validate(f"{slug}~10.json")
+        for invalid in ("~1", "~02", "~extra", "-other~2", "/nested~2"):
+            with pytest.raises(ValueError, match="routed principal artifact path"):
+                validate(f"{slug}{invalid}.json")
 
     def test_routed_amendment_suite_rejects_amending_artifact_path(self, tmp_path):
         from tests.test_amending_section_context import (
