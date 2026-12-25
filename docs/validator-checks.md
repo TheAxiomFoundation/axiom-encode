@@ -1673,6 +1673,16 @@ one yes or no for the import gives both asserted results. This covers formulas o
 `and`, `or` and `not` with a `Judgment` result. An import that may differ, or that
 either value would fit, stays refused.
 
+**A derived relation that a rule counts.** No companion test can assert a
+`derived_relation`. It needs no assertion of its own when a case asserts a rule that
+counts or sums over it (`len`, `count_where`, `sum`, `sum_where`), directly or through
+other rules of the module. Only the formulas in force on the day of that case count,
+and the case must put at least one row into the relation that is filtered. A count that
+never runs, as in `if false: len(members) else: size`, still passes. So does a filter
+that is always true or always false when the tests hold only one kind of row. A relation
+that filters another derived relation, and one that is used only as the entity of a rule, are still
+reported.
+
 ## The page counter in a state plan footer
 
 In the footer of a CMS state plan page, `Effective Date: March 1, 2020 6 Approval Date: June 30, 2020`,
