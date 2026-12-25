@@ -22,6 +22,10 @@ def _amounts(row):
     )
 
 
+def _rated(label):
+    return set(re.findall(r"(\d+(?:\.\d+)?)%", label))
+
+
 def _said(text, labels):
     """The columns that a text may mean: by a percentage, and by a word."""
     # A number is read whole: the 130 of `$2,130` is no percentage.
@@ -34,7 +38,7 @@ def _said(text, labels):
     }
     rated, named = set(), set()
     for column, label in enumerate(labels):
-        if set(tokens) & set(re.findall(r"(\d+(?:\.\d+)?)%", label)):
+        if set(tokens) & _rated(label):
             rated.add(column)
         # The heading of the gross columns may stand over further ones, of which
         # only the percentage is printed.
@@ -142,10 +146,17 @@ def printed_table_issues(payload, citation):
     """Use the same page, row and amount proofs as heading-star recognition."""
     for text in sorted(sc._PROVEN_PRINTED_SIZE_TABLES.get()):
         table = sc._PRINTED_SIZE_TABLE.fullmatch(text)
-        readings = (
+        readings = [
             re.findall(pattern, table["headings"])
             for pattern in sc._PRINTED_SIZE_TABLE_LABEL_READINGS
-        )
+        ]
+        # The net limit is 100% of the poverty line. A reading that gives it the
+        # percentage of its neighbour has cut the headings in the wrong places.
+        readings = [
+            labels
+            for labels in readings
+            if not any("Net" in label and _rated(label) - {"100"} for label in labels)
+        ] or readings
         labels = [
             " / ".join(dict.fromkeys(pair)) for pair in zip(*readings, strict=True)
         ]

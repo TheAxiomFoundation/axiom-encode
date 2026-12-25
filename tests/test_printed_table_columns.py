@@ -280,6 +280,46 @@ def test_two_names_that_each_say_the_column_of_the_other(first, second):
     assert all(f"{first} reads" in i and f"{second} reads" in i for i in issues)
 
 
+# A State prints these headings with the gross column first. The words of the net
+# column stand between two percentages, of which neither is its own.
+GROSS_FIRST = (
+    f"Household Size 130% FPIG {GROSS}* {NET} 165% FPIG Maximum Thrifty Food Plan"
+)
+
+
+def _gross_first(gross="gross_income_limit", net="net_income_limit"):
+    columns = {
+        gross: COLUMNS["gross_income_limit"],
+        net: COLUMNS["net_income_limit"],
+        "elderly_gross_income_limit": COLUMNS["wider_income_limit"],
+        "food_plan_amount": COLUMNS["food_plan_amount"],
+    }
+    page = f"{GROSS_FIRST} {_rows(columns)} {_further(columns)}"
+    return _module(columns), _cases(columns), page
+
+
+@pytest.mark.parametrize("excerpt", [None, f"{GROSS}*", "165% FPIG"])
+def test_a_right_module_on_a_page_with_the_gross_column_first(excerpt):
+    module, cases, page = _gross_first()
+    if excerpt:
+        module = _quote(module, "elderly_gross_income_limit", excerpt)
+    assert not _issues(module, cases, page)
+
+
+@pytest.mark.parametrize("prefix", ["", "snap_"])
+def test_swapped_limits_on_a_page_with_the_gross_column_first(prefix):
+    names = (f"{prefix}net_income_limit", f"{prefix}gross_income_limit")
+    issues = _issues(*_gross_first(*names))
+    assert len(issues) == 2
+    assert all(f"{name} reads" in issue for issue in issues for name in names)
+
+
+def test_a_net_column_with_another_percentage_of_its_own_keeps_its_label():
+    page = TABLE.replace("(100% FPIG)", "(150% FPIG)")
+    assert not _issues(_module(), _cases(), page)
+    assert len(_issues(_module(SWAPPED), _cases(SWAPPED), page)) == 2
+
+
 def test_a_quotation_of_the_column_that_was_read_excuses_no_swap():
     module = _quote(_module(SWAPPED), "net_income_limit", "130% FPIG")
     module = _quote(module, "gross_income_limit", NET)
