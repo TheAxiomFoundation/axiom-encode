@@ -33303,6 +33303,113 @@ def _with_absorbed_obligations(issue: str, count: int) -> str:
     )
 
 
+# Match the relation operand of the four RuleSpec aggregate forms. The
+# tokenizer discards comments and keeps quoted strings as single tokens.
+_RELATION_ARGUMENTS = {
+    "len": ("IDENT", "RPAREN"),
+    "count_where": ("IDENT", "COMMA", "IDENT", "RPAREN"),
+    "sum": ("IDENT", "DOT", "IDENT", "RPAREN"),
+    "sum_where": ("IDENT", "COMMA", "IDENT", "COMMA", "IDENT", "RPAREN"),
+}
+
+
+def _relation_formula_reads(
+    rule: dict[str, Any], case: dict[str, Any]
+) -> tuple[set[str], set[str]]:
+    """Separate scalar reads from relation operands in the case's formula."""
+    reads: set[str] = set()
+    operands: set[str] = set()
+    formula = _rule_formula_text_for_case(rule, case)
+    tokens = _rulespec_formula_tokens(formula or "") or ()
+    for i, (kind, value, _, _) in enumerate(tokens):
+        if kind != "IDENT" or (i and tokens[i - 1][0] == "DOT"):
+            continue
+        if tokens[i + 1][0] != "LPAREN":
+            if tokens[i + 1][0] != "DOT":
+                reads.add(value)
+            continue
+        shape = _RELATION_ARGUMENTS.get(value)
+        if not shape:
+            continue
+        args = tokens[i + 2 : i + 2 + len(shape)]
+        if tuple(token[0] for token in args) == shape:
+            operands.add(args[0][1])
+            if value == "sum":
+                reads.add(args[2][1])
+    return reads, operands
+
+
+def _case_fills_relation(case: dict[str, Any], relation: object) -> bool:
+    """The case puts at least one row into a relation."""
+    tables = case.get("tables")
+    rows = [
+        row
+        for table in (tables.values() if isinstance(tables, dict) else ())
+        for row in (table if isinstance(table, list) else ())
+    ]
+    name = str(relation).rsplit("#", 1)[-1].removeprefix("relation.")
+    return any(
+        isinstance(members, list) and bool(members)
+        for given in (case.get("input"), *rows)
+        if isinstance(given, dict)
+        for key, members in given.items()
+        if str(key).rsplit("#", 1)[-1] == f"relation.{name}"
+    )
+
+
+def _relations_used_by_asserted_rules(
+    rules: dict[str, dict[str, Any]],
+    cases: Sequence[dict[str, Any]],
+    paths: dict[str, set[tuple[str, ...]]],
+    deferred_paths: set[tuple[str, ...]],
+) -> set[str]:
+    """The derived relations that a case reaches from a rule it asserts.
+
+    Follows the formulas in force on the case's day, without excusing the
+    intermediate scalar outputs. An empty relation shows nothing of its filter,
+    so the case must give a row to the relation that it filters.
+    """
+    # In the module's order: two relations can share a member name.
+    relations = {
+        name: rule.get("derived_relation")
+        for name, rule in rules.items()
+        if str(rule.get("kind")).strip().lower() == "derived_relation"
+    }
+    # A filtered entity can expose its relation under a member name shared
+    # with another entity. Resolve that name only on the declaring entity.
+    members = {
+        (str(spec["entity"]), str(spec["member_relation"])): name
+        for name, spec in relations.items()
+        if isinstance(spec, dict) and spec.get("entity") and spec.get("member_relation")
+    }
+
+    covered: set[str] = set()
+    for case in cases if relations else ():
+        filled = {
+            name
+            for name, spec in relations.items()
+            if isinstance(spec, dict)
+            and _case_fills_relation(case, spec.get("source_relation"))
+        }
+        used: set[str] = set()
+        seen: set[str] = set()
+        pending = (_test_case_output_names(case) & rules.keys()) - relations.keys()
+        while pending:
+            name = pending.pop()
+            seen.add(name)
+            if paths.get(name) and all(
+                _path_is_deferred(p, deferred_paths) for p in paths[name]
+            ):
+                continue
+            rule = rules[name]
+            reads, operands = _relation_formula_reads(rule, case)
+            pending.update((reads & rules.keys()) - relations.keys() - seen)
+            for operand in operands:
+                used.add(members.get((str(rule.get("entity")), operand), operand))
+        covered |= used & filled
+    return covered
+
+
 def _companion_test_issues(
     principal_rules: dict[str, dict[str, Any]],
     *,
@@ -33469,10 +33576,20 @@ def _companion_test_issues(
             obligation_sink=obligations,
         )
     )
+    used_relations = _relations_used_by_asserted_rules(
+        principal_rules,
+        cases,
+        principal_rule_paths,
+        deferred_paths,
+    )
     for name, asserted_cases in asserted_by_rule.items():
-        if not asserted_cases and not (
-            certified_transfers is not None
-            and certified_transfers.owns_output(name, principal_rules[name])
+        if (
+            not asserted_cases
+            and name not in used_relations
+            and not (
+                certified_transfers is not None
+                and certified_transfers.owns_output(name, principal_rules[name])
+            )
         ):
             obligations.append(
                 CompanionTestObligation("principal-output", (name,), label=name)
@@ -47259,6 +47376,10 @@ def _source_exception_branches(
             deferred_paths=deferred_paths,
         ):
             continue
+        if corpus_citation_path.startswith("nz/") and _nz_falls_dates_an_amount(
+            source_text, match
+        ):
+            continue
         clause = next(
             (
                 (start, end, text)
@@ -47424,6 +47545,62 @@ def _condition_cues_read_uk_text() -> bool:
 
     namespace = _CONDITION_CUE_CITATION_PATH.get().split("/", 1)[0]
     return namespace == "uk" or namespace.startswith("uk-")
+
+
+# "The levy is the rate for the tax year in which the relationship period falls." says
+# what an amount is, and "falls" only which year's amount it takes. In "not entitled to a
+# grant for the week in which the holiday period falls" the same words are the condition.
+# So the sentence must be this one, without a word that can limit it.
+_NZ_PLAIN_WORD = (
+    r"(?!(?:not|no|never|only|if|unless|when|where|except|other|than|entitled|eligible|"
+    r"payable|paid|due|charged|granted|liable|must|may|shall|can|cannot|who|whose|which|"
+    r"that|and|or|but|per|within|until|before|after)\b)[\w()$'\u2019-]+\s+"
+)
+_NZ_TIME = (
+    r"(?:(?!(?:for|of|in|on|to|by|from|with)\b)[^\W\d_]+\s+){0,2}"
+    r"(?:time|day|date|week|fortnight|month|quarter|year|period)\s+"
+)
+_NZ_AMOUNT_OF_A_TIME = re.compile(
+    rf"\s*(?:{_NZ_PLAIN_WORD})+(?:is|means|equals)\s+the\s+(?:{_NZ_PLAIN_WORD}){{0,6}}"
+    rf"(?:rate|amount|income|value|average|total)\s+(?:of\s+(?:{_NZ_PLAIN_WORD}){{1,4}})?"
+    rf"(?:\([^()]*\)\s+)?(?:for|of|in)\s+the\s+{_NZ_TIME}(?:in|on|during)\s+which\s+"
+    rf"the\s+{_NZ_TIME}",
+    flags=re.IGNORECASE,
+)
+# ME 3(3)(a)(i) puts "is" in the parent item and continues after "falls".
+_NZ_AMOUNT_ITEM = re.compile(
+    rf"\s*(?:\([ivx]+\)\s*)?the\s+amount\s+of\s+(?:{_NZ_PLAIN_WORD})+"
+    rf"for\s+the\s+{_NZ_TIME}in\s+which\s+the\s+{_NZ_TIME}",
+    flags=re.IGNORECASE,
+)
+# The parent says that the item is an amount. "Is not entitled to" says something else.
+_NZ_AMOUNT_PARENT = re.compile(
+    r"(?:\A|\b(?:is|means|equals)\s*\u2014?)(?:\s*\([a-z\d]+\))*\s*\Z",
+    re.IGNORECASE,
+)
+_NZ_LABEL_LINE = re.compile(r"^[^\S\n]*(?:\d+[A-Z]*|[a-z]{1,4})[^\S\n]*$", re.MULTILINE)
+
+
+def _nz_falls_dates_an_amount(source_text: str, match: re.Match[str]) -> bool:
+    """Whether "falls" only says which time's amount a definition takes."""
+
+    if match.group(0).lower() != "falls":
+        return False
+    if re.compile(r"\s+that\s+is\s+attributable\s+to\b", re.IGNORECASE).match(
+        source_text, match.end()
+    ):
+        start = source_text.rfind("\n", 0, match.start()) + 1
+        parent = _NZ_LABEL_LINE.sub(" ", source_text[:start])
+        return (
+            _NZ_AMOUNT_ITEM.fullmatch(source_text[start : match.start()]) is not None
+            and _NZ_AMOUNT_PARENT.search(parent) is not None
+        )
+    if re.compile(r"\s*[.;]").match(source_text, match.end()) is None:
+        return False
+    sentence = re.split(r"[.;:]\s", source_text[: match.start()])[-1]
+    # A dash and a label open the list of times: "is the rate for—", "i".
+    sentence = _NZ_LABEL_LINE.sub(" ", sentence).replace("\u2014", " ")
+    return _NZ_AMOUNT_OF_A_TIME.fullmatch(sentence) is not None
 
 
 def _is_english_verb_falls(match: re.Match[str]) -> bool:
@@ -49677,6 +49854,14 @@ def _unwitnessed_exception_branches(
         formula_environment=formula_environment or {},
         notes=list_feedback,
     )
+    from .pair_version import drop_ended_pairs
+
+    still_shown = functools.partial(
+        drop_ended_pairs,
+        principal_rules=principal_rules,
+        formula_environment=formula_environment or {},
+        notes=list_feedback,
+    )
     candidate_witnesses: dict[SourceStructureBranch, set[_ExceptionWitness]] = {}
     for branch in exception_branches:
         witnesses = _exception_witnesses_for_branch(
@@ -49693,6 +49878,7 @@ def _unwitnessed_exception_branches(
             extract_numeric_occurrences=extract_numeric_occurrences,
         )
         witnesses = well_named(witnesses, branch, asserted_by_rule)
+        witnesses = still_shown(witnesses, branch, asserted_by_rule)
         affected_outputs = _bare_definition_condition_outputs(
             branch,
             branches=bare_branches,
@@ -49787,6 +49973,7 @@ def _unwitnessed_exception_branches(
                 extract_numeric_occurrences=extract_numeric_occurrences,
             )
             witnesses = well_named(witnesses, branch, row_allocation.assertions)
+            witnesses = still_shown(witnesses, branch, row_allocation.assertions)
             resources.update(
                 (0, _original_row_pair(witness, row_allocation.originals))
                 for witness in witnesses
@@ -53529,6 +53716,103 @@ _BARE_REFERENCE_LEAD = re.compile(
 )
 
 
+class _LiftedBar(str):
+    """ "enable", where the exception lifts a bar on using something.
+
+    An output can state the use ("formula_may_be_used"), the bar itself or what applies
+    instead, and a fact can state the exception or its opposite. Only an output whose
+    name says that the barred thing is used is read as enabled, and only by a fact in
+    plain words. For any other the exception goes on excluding, as before.
+    """
+
+    subject: tuple[str, ...] = ()
+
+    def __format__(self, spec: str) -> str:
+        return "enable, where the output's name says that it is used"
+
+    def is_stated_by(
+        self, witness: _ExceptionWitness, rule: Mapping[str, Any] | None
+    ) -> bool:
+        from .exception_fact_orientation import _UNSURE
+
+        said = _bar_words(witness.rule_name)
+        described = str((rule or {}).get("description") or "")
+        return (
+            witness.active_value is True
+            and _UNSURE.search(witness.selector_name.replace("_", " ")) is None
+            # "The daily formula in subsection (2)": a formula, and maybe which.
+            and self.subject[0] in said
+            and not _WORDS_FOR_USE.isdisjoint(said)
+            and _WORDS_FOR_USE.union(self.subject, _WORDS_AROUND_USE).issuperset(said)
+            and _SAYS_NOT_USED.search(described) is None
+        )
+
+
+_WORDS_FOR_USE = frozenset("use used using apply applie applied allowed".split())
+_WORDS_AROUND_USE = frozenset("may can is are be to for in of the a an".split())
+_SAYS_NOT_USED = re.compile(
+    r"\b(?:no|not|nor|never|neither|none|non|without|cannot|false|unused|unavailable|"
+    r"dis(?:allow|appl|regard)\w*|inapplicable|invalid|void|prohibit\w*|barr?(?:ed|s)?|"
+    r"bann?(?:ed|s)?|forbid\w*|restrict\w*|limit\w*|exclu\w*|except\w*|unless|"
+    r"den(?:y|ied|ies|ial)|reject\w*|refus\w*|stop\w*|ceas\w*|other\w*|instead)\b",
+    flags=re.IGNORECASE,
+)
+# "The formula in subsection (2) should not be used to calculate an amount, except ...":
+# one plain subject, at most a purpose, and one plain exception. A day, a person or a
+# number would limit the bar itself, and a second verb could own the exception.
+_NZ_BAR_ON_USE = re.compile(
+    r"(?:\A|[.;:,\u2014\n])\s*(?:(?:and|but|or)\s+)?"
+    r"(?P<subject>(?:(?!(?:that|which|who|whom|whose|where|when|if|unless|except|and|or)\b)"
+    r"[\w()'\u2019-]+[^\S\n]+)+?)"
+    r"(?:should|must|may|shall)\s+not\s+be\s+used"
+    r"(?:\s+to(?:\s+(?!(?:and|or|but|nor|that|which|who|whom|whose|where|when|whether|if|"
+    r"unless|except|on|by|after|before|during|while|until|within|outside|more|less|than)"
+    r"\b)[^\W\d_][\w'\u2019-]*)+"
+    r"(?:\s+(?:paragraph|subsection|section)\s+"
+    r"(?:(?:[A-Z]{1,3}\s+)?\d+[A-Z]*|\([a-z0-9]+\))(?:\([a-z0-9]+\))*)?)?"
+    r"\s*,?\s+(?P<cue>unless|except(?!\s+(?:that|as)\b))\b"
+    r"(?P<exception>(?:(?!\b(?:and|or|but)\b)[^.;:,])+)[.;:]?\s*",
+    flags=re.IGNORECASE,
+)
+
+
+def _bar_words(text: str) -> list[str]:
+    return [
+        word.removesuffix("s") if len(word) > 3 else word
+        for word in re.findall(r"[a-z]+|\d+", text.casefold())
+    ]
+
+
+def _nz_lifted_bar(text: str) -> _LiftedBar | None:
+    """Read "the formula should not be used ..., except ..." in New Zealand law.
+
+    The exception must be the clause's only condition ("except if" is one), in words
+    that don't leave open whether a fact or its opposite brings it about.
+    """
+
+    from .exception_fact_orientation import _UNSURE
+
+    if not _CONDITION_CUE_CITATION_PATH.get().startswith("nz/"):
+        return None
+    bar = _NZ_BAR_ON_USE.search(text)
+    if bar is None or bar.end() != len(text) or _UNSURE.search(bar["exception"]):
+        return None
+    cue, *others = _source_exception_or_applicability_matches(text) or (None,)
+    if (
+        cue is None
+        or cue.start() != bar.start("cue")
+        or any(text[cue.end() : other.start()].strip() for other in others)
+        or _source_positive_effect_matches(text[: cue.start()])
+    ):
+        return None
+    lifted = _LiftedBar("enable")
+    # The noun first: the last word before "in", "of" and the like.
+    noun, *rest = re.split(r"\b(?:in|of|for|to|under|on)\b", bar["subject"], maxsplit=1)
+    words = _bar_words(noun)
+    lifted.subject = (*words[::-1], *_bar_words(" ".join(rest)))
+    return lifted if words else None
+
+
 def _source_exception_effect_requirement(text: str) -> str:
     """Classify the minimum isolated effect expressly required by one clause."""
 
@@ -53538,7 +53822,7 @@ def _source_exception_effect_requirement(text: str) -> str:
         return requirement
     lead = _BARE_REFERENCE_LEAD.match(collapsed)
     if lead is None:
-        return requirement
+        return _nz_lifted_bar(text) or requirement
     remainder = collapsed[lead.end() :]
     if _EXCEPTION_LANGUAGE.search(remainder) or re.search(
         r"\b(?:other than|do not apply)\b", remainder, flags=re.IGNORECASE
@@ -54765,6 +55049,9 @@ def _relational_exception_witness_has_source_effect(
         requirement = "exclude"
     else:
         requirement = _source_exception_effect_requirement(effect_text)
+        if isinstance(requirement, _LiftedBar):
+            # The relation brings the bar about. The exception is another condition.
+            requirement = "exclude"
     if requirement == "zero":
         return witness.zeroes
     if requirement == "exclude":
@@ -55049,6 +55336,10 @@ def _exception_witness_satisfies_requirement(
     *,
     rule: Mapping[str, Any] | None = None,
 ) -> bool:
+    if isinstance(requirement, _LiftedBar):
+        if requirement.is_stated_by(witness, rule):
+            return not (witness.boolean_effect and witness.blocks)
+        requirement = "exclude"
     negative_output = _rule_has_negative_output_semantics(
         rule,
         fallback_name=witness.rule_name,

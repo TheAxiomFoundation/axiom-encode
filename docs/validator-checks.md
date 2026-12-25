@@ -790,6 +790,22 @@ Known limits of the rule:
   (`us-in/manual/dfr/snap-tanf-program-policy-manual/page-240` and `page-271`).
   Limit: a dating phrase with no listed word beside an accepted form is not seen
   (`approved`, `implemented`).
+- A manual number has the shape of a date (`WAG 06-20-00`, `PM 03-02-00`). It
+  is read as a number, so it bars no snapshot and supports no start, only where
+  the unit's row names the prefix (`text_number_forms.py`, #2781): a metadata key
+  `<name>_toc_url` with a value links the contents of a manual, and the prefix is
+  the initials of that name (`workers_action_guide_toc_url` gives `WAG`). The
+  prefix must stand directly in front of the number. Limits: the second number
+  of a list (`PM 03-02-00, 03-11-00`), `WAG: 03-01-09` and a prefix behind an
+  hour (`3:00 PM 06-20-00`) stay dates, and `validate` of an existing module, which reads no row,
+  reads every such number as before.
+- A range of years is a stated date and bars the snapshot (#2790): two full
+  years, the later one last (`2006-2008`), or a year and the last two digits of
+  the next one (`2026-27`, `2024/25`). It supports no start. `2025-39` and
+  `2010-02` are no range, and neither is a range directly behind `U.S.C.` or
+  `sections`. Any other number of this shape is read
+  as years and closes the snapshot: an act, memo, ruling or form number
+  (`P.A. 2025-26`), an ID range, or an income bracket (`1901-1903`).
 - A year behind a hyphen (`As added by P.L.260-2013`, the Indiana form) is not
   read, so a statute with no other date is date-silent and gets the snapshot.
 - The unit text also reads these as dates, so they bar the snapshot: an
@@ -1671,6 +1687,36 @@ For "sold or let to a tenant" beside `dwelling_let_to_tenant`, a pair on the sal
 is refused until a pair on the letting is added. A wrong fact that shares a word still
 passes where the rule reads no better named one.
 
+**A pair of cases in an ended version** counts only while the last version of its rule
+that quotes the clause gives the two cases the same kind of effect
+(`harness/pair_version.py`), with helpers and parameters. If both later results are zero
+or false, the check tries the later formulas once more with the pair's original
+parameters. The pair counts if its effect returns. This lets a penalty fall to zero
+or a programme close while still checking that the formula keeps the exception.
+The pair doesn't count if the new value of one parameter alone, other than a limit,
+removes the effect. Two parameters that remove it only together aren't seen.
+
+No later pair can show a difference between two equal amounts. So a correct rule is
+refused when its amount falls to zero as a number in the formula; as a parameter it
+passes. A correct rule whose two amounts become equal at another value is refused
+too, and there is no way out yet. When one amount crosses the other, the exception
+raises the result where it lowered it before, and the rule needs a later pair.
+
+The check uses the old limit because the cases straddle it. This includes parameters
+behind a helper and both arguments of `min` and `max`. A correct rule can still need
+a new pair when numbers change inside a calculated limit, such as
+`1000 + 300 * extra_members` becoming `1100 + 400 * extra_members`, or when the
+factor in `base * 1.3` changes to 1.35. Conversely, the check treats a compared
+switch such as `bar_in_force == 1` as a limit. Holding it at its old value can hide
+that the switch now disables the exception.
+
+The check can also accept an intermediate version that drops the exception, a new
+limit out of reach, or a last version that quotes another sentence. A year in the
+clause after the pair and up to the change, or the year before the change, can
+excuse a drop even in a citation such as "Public Law 117-169, 2022". Numbers
+immediately after "section", "Act" or "Act," do not count. A correct last version
+that quotes both the old sentence and the one that repeals it is refused.
+
 **A pair beside an imported value.** A rule such as `imported and not exception` has
 no value that the check can compute. For `complete-source-unit:tests/exception-pair-missing`
 its pair counts (`harness/pair_imported_value.py`) when the other module provably
@@ -1678,6 +1724,16 @@ doesn't read the input that differs, so the import is the same in both cases, an
 one yes or no for the import gives both asserted results. This covers formulas of
 `and`, `or` and `not` with a `Judgment` result. An import that may differ, or that
 either value would fit, stays refused.
+
+**A derived relation that a rule counts.** No companion test can assert a
+`derived_relation`. It needs no assertion of its own when a case asserts a rule that
+counts or sums over it (`len`, `count_where`, `sum`, `sum_where`), directly or through
+other rules of the module. Only the formulas in force on the day of that case count,
+and the case must put at least one row into the relation that is filtered. A count that
+never runs, as in `if false: len(members) else: size`, still passes. So does a filter
+that is always true or always false when the tests hold only one kind of row. A relation
+that filters another derived relation, and one that is used only as the entity of a rule, are still
+reported.
 
 ## The page counter in a state plan footer
 
@@ -1737,6 +1793,38 @@ Limits:
   still reads the marking's "when" as a condition if an output quotes this clause of
   form T2036 as proof of its formula. Its finding also withholds the evidence for the
   form's worksheet, which can bring back blocking findings.
+
+## "Falls" and a lifted bar in New Zealand conditions
+
+`complete-source-unit:tests/exception-pair-missing` asks for a pair of cases for each
+condition. It reads two phrases of New Zealand law in their own sense. Every other
+country is read as before.
+
+- **"The levy is the rate for the tax year in which the relationship period falls."** The
+  check took "falls" for the German word for "if" and asked for a pair, though the
+  sentence only says which year's rate it takes. Now it asks for none there. The sentence
+  must say that something is, means or equals the rate, amount, income, value, average or
+  total of a time, and hold no word that can limit it. In ME 3(3)(a)(i), "is" belongs
+  to the parent item. A line beginning "the amount of ..." right after such a parent
+  can also date the amount
+  with "for the tax year in which the relationship period falls" when "that is
+  attributable to" follows. The 2007 wording "falls to the extent to which" still
+  needs a pair, as do conditions such as "income falls below $160".
+- **"The formula should not be used to calculate an amount, except for X."** The exception
+  lets the formula be used for X, so it enables. The same holds for "must", "may" and
+  "shall not be used", and for "unless". This reading counts only for a yes-or-no output
+  whose name says that the barred thing is used, such as `formula_may_be_used`, and only
+  for a fact in plain words, such as `determining_amount_for_single_day`. An output such
+  as `formula_must_not_be_used` can stand for the bar, and a fact such as
+  `pilot_is_non_resident` for the opposite, so any other pair is judged as before. The
+  check deliberately leaves `subsection_2_formula_is_available` unchanged because
+  availability alone does not say the formula may be used. In MD 12 and MD 13(4B)(b),
+  the purpose ends with "described in paragraph (a)". The check allows one such
+  reference to a paragraph, subsection or section at the end of the purpose. A bar
+  limited to a day or place and an exception in two parts keep their earlier reading.
+
+An amount passes in both directions, as it does for every other exception. One right output
+answers the clause, so a second output that ignores the exception isn't refused by it.
 
 ## The engine's record of a test case
 
