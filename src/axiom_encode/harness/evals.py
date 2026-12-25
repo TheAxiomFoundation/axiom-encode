@@ -3551,12 +3551,22 @@ def _prompt_response_timeout_evidence(
     )
 
 
+# The stored error starts with this line. Other errors of the run may follow it.
+_DISALLOWED_SKILLS_ERROR = (
+    "Codex eval attempted to use PolicyEngine skills, "
+    "which are disallowed for Axiom encoding"
+)
+
+
 def _response_allows_empty_artifact_retry(response: EvalPromptResponse) -> bool:
     """Return true when a missing artifact should get one forced retry."""
     if response.codex_login_refused:
         return False
     if response.error is None:
         return True
+    # A second try replaces the error, so it would clear the disallowed command.
+    if response.error.startswith(_DISALLOWED_SKILLS_ERROR):
+        return False
     return not response.text.strip() and "timed out" in response.error.lower()
 
 
@@ -20998,6 +21008,7 @@ def _run_codex_prompt_eval(
     unexpected_accesses: list[str] = []
     error = None
     stream_error = None
+    last_stream_error = None
     runtime_initialization_error = None
 
     for line in (stdout_text + stderr_text).splitlines():
@@ -21028,10 +21039,7 @@ def _run_codex_prompt_eval(
                 if _command_uses_policyengine_skill(command):
                     unexpected_accesses.append(command)
                     if not error:
-                        error = (
-                            "Codex eval attempted to use PolicyEngine skills, "
-                            "which are disallowed for Axiom encoding"
-                        )
+                        error = _DISALLOWED_SKILLS_ERROR
                 if _command_looks_out_of_bounds(command, workspace.root):
                     unexpected_accesses.append(command)
         elif payload.get("type") == "turn.completed":
@@ -21040,8 +21048,10 @@ def _run_codex_prompt_eval(
             # reconnects. The turn completed, so that error did not end it.
             stream_error = None
         elif payload.get("type") == "error":
-            stream_error = payload.get("message") or "Codex eval error"
-    error = error or stream_error
+            stream_error = str(payload.get("message") or "Codex eval error")
+            last_stream_error = stream_error
+    # Keep both: a usage limit must stay readable beside a disallowed command.
+    error = "\n".join(filter(None, (error, stream_error))) or None
 
     tokens = None
     if usage_payload is not None:
@@ -21096,7 +21106,13 @@ def _run_codex_prompt_eval(
         and not error
         and not ((wait_result.terminated_after_output or timed_out) and final_text)
     ):
-        error = (stdout_text + stderr_text).strip() or "Codex eval failed"
+        # An error that the turn recovered from says more than the whole stream,
+        # but it may not be why the process failed, so keep stderr beside it.
+        error = (
+            "\n".join(filter(None, (last_stream_error, stderr_text.strip())))
+            if last_stream_error
+            else (stdout_text + stderr_text).strip()
+        ) or "Codex eval failed"
     error = with_codex_model_availability_hint(error)
 
     return EvalPromptResponse(
