@@ -605,6 +605,7 @@ from .proof_hash_migration import (
     render_proof_hash_cascade_plan,
 )
 from .repair_candidate_contract import FAILED_ENCODE_CANDIDATE_MAX_ISSUES_BYTES
+from .repin_allowance import pinned_release
 from .replacement_trial import (
     check_replacement_trial_request,
     is_replacement_trial,
@@ -31043,6 +31044,8 @@ def guard_generated_change_issues(
     unless the protected base declares it; then a manifest attested to the
     base pin that carries to the new pin is reported in
     ``attestation_carry_report`` instead of failing its release identity.
+    When the corpus pin moves, the guard compares the two pins for each
+    manifest that names neither of them and does not carry.
     """
 
     kwargs = {
@@ -31085,6 +31088,8 @@ def guard_generated_change_issues(
                 subject=IssueSubject(field="attestation_carry"),
             )
         ]
+    if carry is None and report is not None:
+        carry = _closed_guard_carry(repo_path, base_ref, report)
     if carry is None:
         with _settled_migration_contexts():
             return _guard_generated_change_issues(repo_path, **kwargs)
@@ -31397,6 +31402,24 @@ def _open_guard_attestation_carry(
         return None, refused
     except Exception as exc:
         return inactive(f"cannot inspect the change: {type(exc).__name__}: {exc}")
+
+
+def _closed_guard_carry(
+    repo_path: Path, base_ref: str, report: dict[str, object]
+) -> _attestation_carry.GuardCarry | None:
+    """The corpus pin move that no carry is open for; None when the pin stays."""
+
+    toolchain = ".axiom/toolchain.toml"
+    base_pin = new_pin = None
+    with contextlib.suppress(Exception):  # an unreadable base pin is a move
+        base_pin = pinned_release(_carry_protected_blob(repo_path, base_ref, toolchain))
+    with contextlib.suppress(Exception):  # the guard refuses such a pin itself
+        new_pin = pinned_release((Path(repo_path) / toolchain).read_bytes())
+    if new_pin == base_pin:
+        return None
+    return _attestation_carry.GuardCarry(
+        Path(repo_path), base_pin, new_pin, None, None, report
+    )
 
 
 def _guard_generated_change_issues(repo_path: Path, **kwargs: Any) -> list[str]:
@@ -41995,6 +42018,12 @@ def _load_verified_applied_encoding_manifest_payload(
             manifest_sha256=manifest_sha256,
         )
     ):
+        if landed_context is None:
+            issues.extend(
+                _attestation_carry.guard_pin_move_issues(
+                    source_attestation, payload, manifest_label=manifest_label
+                )
+            )
         toolchain = (
             parse_rulespec_toolchain_bytes(
                 landed_context.toolchain_raw, root=Path(repo_path).resolve()
