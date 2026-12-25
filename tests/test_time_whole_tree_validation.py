@@ -1,7 +1,8 @@
-"""The whole-tree timing trial: inputs, the switch, stage records, the workflow.
+"""The whole-tree trial: inputs, a real candidate, the switch, the workflow.
 
 No engine, no network: the stages of ``validate_replacement`` are fakes, called
-through the real function.
+through the real function, and a real candidate is a made-up module in a made-up
+Git repository. No test runs the real validation.
 """
 
 from __future__ import annotations
@@ -19,8 +20,14 @@ from pathlib import Path
 import pytest
 import yaml
 
+from axiom_encode import cli, replacement_check
+from axiom_encode import reviewed_replacement_admission as admission
 from axiom_encode import reviewed_replacement_universe as universe
+from axiom_encode.reviewed_pr_admission import INDEX_PATH
+from axiom_encode.reviewed_replacement_admission import EMPTY_TREE_SHA
+from axiom_encode.reviewed_replacement_universe import Permission
 from scripts import time_whole_tree_validation as trial
+from tests.environment_assertions import raising
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github" / "workflows" / "whole-tree-validation-timing.yml"
@@ -224,6 +231,10 @@ def _fake_stages(monkeypatch, clock: Clock, tmp_path: Path) -> tuple[Path, Path,
             {"kind": "module", "status": "identical", "holds_primary": False}
             | {"tests": {"skipped": "inputs byte-identical"}}
         ] * 8
+        # One program that compiles on both trees.
+        report["units"] += [
+            {"kind": "program", "status": "identical", "holds_primary": False}
+        ]
         return {
             **report,
             "companion_test_selection": selection,
@@ -279,7 +290,7 @@ def test_every_stage_is_timed_through_the_real_validation(monkeypatch, tmp_path)
             "base": {"no_file_error": 1},
             "candidate": {"no_file_error": 1},
         },
-        "unit_statuses": {"identical": 9},
+        "unit_statuses": {"identical": 10},
         "units_holding_the_primary": {"module": 1, "program": 0},
         "units_rechecked": 0,
     }
@@ -428,7 +439,10 @@ def _trial_run(
     def validate(tools, base, candidate, *, workers, companion_tests, **_options):
         unit = {"kind": "module", "status": "identical", "holds_primary": False}
         report = {
-            "units": [{**unit, "path": path} for path in (trial.UNIT, COMPOSITION)],
+            "units": [
+                *({**unit, "path": path} for path in (trial.UNIT, COMPOSITION)),
+                {**unit, "kind": "program", "path": "programs/us/demo/fy-2026.yaml"},
+            ],
             "refusals": [],
             "passed": True,
             "served_by": {"base": served, "candidate": served},
@@ -488,6 +502,718 @@ def test_importing_the_script_changes_no_switch():
     assert re.findall(r"[A-Z_]+_ENABLED", script) == ["UNIVERSE_VALIDATION_ENABLED"]
 
 
+# --- A real candidate ----------------------------------------------------------------
+
+# Made-up inputs: no such section exists, and no rule here is anybody's law.
+MODULE = "us/statutes/7/9999/a.yaml"
+MODULE_TEST = "us/statutes/7/9999/a.test.yaml"
+CITATION = "us/statute/7/9999/a"
+IMPORTER = "us/policies/reads-a.yaml"
+RULE = """\
+  - name: demo_amount
+    kind: parameter
+    dtype: Money
+    versions:
+      - effective_from: '2026-01-01'
+        formula: '{amount}'
+"""
+UNREAD = RULE.replace("demo_amount", "demo_unread")
+CHANGED = Permission(definitions_from="2026-01-01")
+
+
+def _module(*rules: str, citation: str = CITATION) -> str:
+    return (
+        "format: rulespec/v1\nmodule:\n  source_verification:\n"
+        f"    corpus_citation_path: {citation}\n    source_sha256: {'b' * 64}\n"
+        "rules:\n" + "".join(rules)
+    )
+
+
+OLD = _module(RULE.format(amount=100), UNREAD.format(amount=1))
+NEW = _module(RULE.format(amount=120), UNREAD.format(amount=1))
+
+
+def _git(root: Path, *args: str) -> str:
+    identity = ("-c", "user.name=t", "-c", "user.email=t@example.invalid")
+    return subprocess.run(
+        ["git", "-C", str(root), *identity, *args],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+
+
+def _commit(root: Path, changes: dict, *, branch: str | None, base: str) -> str:
+    """A commit on ``base``; a value is a text, ``None`` (deleted) or a
+    (mode, text) entry. ``branch`` is its branch on ``origin``, or none."""
+    _git(root, "read-tree", base)
+    for path, value in changes.items():
+        if value is None:
+            _git(root, "update-index", "--force-remove", path)
+            continue
+        mode, text = value if isinstance(value, tuple) else ("100644", value)
+        entry = SHA
+        if mode != "160000":
+            (root / ".git" / "blob").write_text(text)
+            entry = _git(root, "hash-object", "-w", str(root / ".git" / "blob"))
+        _git(root, "update-index", "--add", "--cacheinfo", f"{mode},{entry},{path}")
+    commit = _git(
+        root, "commit-tree", _git(root, "write-tree"), "-p", base, "-m", "candidate"
+    )
+    _git(root, "read-tree", base)
+    if branch is not None:
+        _git(root, "update-ref", f"refs/remotes/origin/{branch}", commit)
+    return commit
+
+
+@pytest.fixture
+def checkout(tmp_path) -> tuple[Path, str]:
+    """A rulespec-us checkout at ``main`` with the module, a test, a reader."""
+    root = tmp_path / "rulespec-us"
+    _rulespec_checkout(root)
+    for path, text in {
+        MODULE: OLD,
+        MODULE_TEST: "[]\n",
+        IMPORTER: "format: rulespec/v1\nimports:\n  - us:statutes/7/9999/a#demo_amount\n"
+        "rules: []\n",
+    }.items():
+        (root / path).parent.mkdir(parents=True, exist_ok=True)
+        (root / path).write_text(text)
+    _git(root, "add", "--all")
+    _git(root, "commit", "--quiet", "--no-gpg-sign", "--message", "module")
+    base = _git(root, "rev-parse", "HEAD")
+    _git(root, "update-ref", "refs/remotes/origin/main", base)
+    return root, base
+
+
+def _check(checkout, changes: dict, *, module=MODULE, citation=CITATION, **options):
+    root, base = checkout
+    options = {"branch": "candidate", "base": base, **options}
+    commit = _commit(root, changes, **options)
+    return trial.check_candidate(
+        root, base, trial.candidate_inputs(commit, module, citation)
+    )
+
+
+@pytest.mark.parametrize("empty", ["", None])
+def test_no_candidate_input_is_a_stand_in_run(empty):
+    assert trial.candidate_inputs(empty, empty, empty) is None
+    assert trial.main(["check-inputs", "--", "", "", ""]) == 0
+
+
+@pytest.mark.parametrize("given", range(1, 7))
+def test_some_candidate_inputs_alone_refuse(given):
+    """Each input alone, and each two of the three."""
+    values = [
+        value if given & (1 << place) else ""
+        for place, value in enumerate((SHA, MODULE, CITATION))
+    ]
+    with pytest.raises(trial.TimingRefused, match="all three|missing: "):
+        trial.candidate_inputs(*values)
+    assert trial.main(["check-inputs", "--", *values]) == 1
+
+
+HOSTILE = [
+    " ",
+    MODULE + " ",
+    MODULE + "\n",
+    "us/a\nb/c.yaml",
+    "us/$(touch pwned)/a.yaml",
+    "us/`touch pwned`/a.yaml",
+    "us/a;touch pwned;.yaml",
+    "us/'/a.yaml",
+    'us/"/a.yaml',
+    "us/a/${HOME}.yaml",
+    "-h",
+    "--help",
+    "/us/a/b.yaml",
+    "us//a/b.yaml",
+    "us/../us/statutes/7/9999/a.yaml",
+    "us/./a.yaml",
+    "us/.axiom/index/a.yaml",
+    "../rulespec-us/us/a/b.yaml",
+    "uk/statutes/7/9999/a.yaml",
+    "US/statutes/7/9999/a.yaml",
+    "us/statutes/7/9999/é.yaml",
+    "us/" + "a" * 520 + ".yaml",
+    "us",
+]
+
+
+@pytest.mark.parametrize("value", HOSTILE)
+def test_a_hostile_path_or_citation_refuses(value):
+    for inputs in ((SHA, value, CITATION), (SHA, MODULE, value)):
+        with pytest.raises(trial.TimingRefused, match="not a plain rulespec-us path"):
+            trial.candidate_inputs(*inputs)
+
+
+@pytest.mark.parametrize("value", [MODULE_TEST, CITATION, "us/statutes/7/9999/a.yml"])
+def test_a_path_that_names_no_module_refuses(value):
+    with pytest.raises(trial.TimingRefused, match="does not name a module"):
+        trial.candidate_inputs(SHA, value, CITATION)
+
+
+@pytest.mark.parametrize("value", ["main", "a" * 39, "A" * 40, SHA + "\n", "$(id)"])
+def test_a_malformed_candidate_commit_refuses(value):
+    with pytest.raises(trial.TimingRefused, match="candidate commit must be 40"):
+        trial.candidate_inputs(value, MODULE, CITATION)
+
+
+def test_the_module_its_test_and_the_index_may_differ(checkout):
+    assert _check(checkout, {MODULE: NEW}) == {MODULE: "modified"}
+    changes = {MODULE: NEW, MODULE_TEST: "[ ]\n", INDEX_PATH: "{}\n"}
+    assert _check(checkout, changes) == {
+        INDEX_PATH: "added",
+        MODULE_TEST: "modified",
+        MODULE: "modified",
+    }
+
+
+@pytest.mark.parametrize(
+    ("path", "value"),
+    [
+        (COMPOSITION, "format: rulespec/v1\nrules: [ ]\n"),
+        (COMPOSITION, None),
+        (COMPOSITION, ("100755", "format: rulespec/v1\nrules: []\n")),
+        ("us/statutes/7/9999/b.yaml", "rules: []\n"),
+        (".axiom/workflow-toolchain.toml", "[workflow_toolchain]\n"),
+        (".axiom/encoding-manifests/us/statutes/7/9999/a.json", "{}\n"),
+        (".github/workflows/x.yml", "on: push\n"),
+        ("conftest.py", "raise SystemExit\n"),
+        ("us/statutes/7/9999/new\nname.yaml", "rules: []\n"),
+        ("us/link.yaml", ("120000", "/etc/hosts")),
+        ("vendor", ("160000", "")),
+    ],
+)
+def test_one_more_changed_file_refuses_with_its_name(checkout, path, value):
+    with pytest.raises(trial.TimingRefused) as refusal:
+        _check(checkout, {MODULE: NEW, path: value})
+    # The name is quoted, so a name with a newline cannot start a log command.
+    assert f"the candidate changes {path!r}" in str(refusal.value)
+    assert "\n" not in str(refusal.value)
+
+
+@pytest.mark.parametrize(
+    ("entry", "issue"),
+    [
+        # ``ls-tree -r`` alone does not show an empty directory.
+        (f"040000 tree {EMPTY_TREE_SHA}\tempty", "the candidate changes 'empty'"),
+        (f"100644 blob {SHA}\tprograms", "'programs' is twice in"),
+    ],
+)
+def test_a_tree_that_no_checkout_shows_right_refuses(checkout, entry, issue):
+    root, base = checkout
+    commit = _commit(root, {MODULE: NEW}, branch=None, base=base)
+    (root / ".git" / "tree").write_text(_git(root, "ls-tree", commit) + f"\n{entry}\n")
+    with (root / ".git" / "tree").open() as entries:
+        tree = subprocess.run(
+            ["git", "-C", str(root), "mktree", "--missing"],
+            stdin=entries,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+    commit = _git(root, "commit-tree", tree, "-p", base, "-m", "tree")
+    _git(root, "update-ref", "refs/remotes/origin/candidate", commit)
+    with pytest.raises(trial.TimingRefused, match=issue):
+        trial.check_candidate(root, base, trial.Candidate(commit, MODULE, CITATION))
+
+
+def test_a_renamed_module_refuses_under_both_names(checkout):
+    renamed, citation = "us/statutes/7/9999/b.yaml", "us/statute/7/9999/b"
+    changes = {MODULE: None, renamed: _module(citation=citation)}
+    with pytest.raises(trial.TimingRefused, match=f"removes '{MODULE}'"):
+        _check(checkout, changes)
+    with pytest.raises(trial.TimingRefused, match=f"changes '{MODULE}'"):
+        _check(checkout, changes, module=renamed, citation=citation)
+
+
+def test_a_module_that_is_not_on_the_base_refuses(checkout):
+    new, citation = "us/statutes/7/9999/b.yaml", "us/statute/7/9999/b"
+    changes = {new: _module(citation=citation), new.replace(".y", ".test.y"): "[]\n"}
+    with pytest.raises(trial.TimingRefused, match="not a module at the rulespec-us"):
+        _check(checkout, changes, module=new, citation=citation)
+
+
+def test_a_candidate_that_changes_only_the_test_refuses(checkout):
+    with pytest.raises(trial.TimingRefused, match=f"does not change '{MODULE}'"):
+        _check(checkout, {MODULE_TEST: "[ ]\n"})
+    with pytest.raises(trial.TimingRefused, match="does not change"):
+        _check(checkout, {})
+
+
+@pytest.mark.parametrize("path", [MODULE, MODULE_TEST, INDEX_PATH])
+@pytest.mark.parametrize("mode", ["100755", "120000", "160000"])
+def test_an_admitted_path_must_stay_a_regular_file(checkout, path, mode):
+    with pytest.raises(trial.TimingRefused, match=f"'{path}' is not a regular file"):
+        _check(checkout, {MODULE: NEW, path: (mode, "x")})
+
+
+def test_a_removed_test_and_a_large_file_refuse(checkout, monkeypatch):
+    with pytest.raises(trial.TimingRefused, match=f"removes '{MODULE_TEST}'"):
+        _check(checkout, {MODULE: NEW, MODULE_TEST: None})
+    monkeypatch.setattr(cli, "_REPLACEMENT_BASE_MAX_FILE_BYTES", len(NEW))
+    assert _check(checkout, {MODULE: NEW})
+    with pytest.raises(trial.TimingRefused, match=f"'{MODULE}' is over the size"):
+        _check(checkout, {MODULE: NEW + "\n"})
+
+
+def test_the_size_limit_is_the_one_of_the_lane():
+    assert admission.MAX_MODULE_BYTES == cli._REPLACEMENT_BASE_MAX_FILE_BYTES
+
+
+def test_a_commit_that_the_repository_does_not_hold_refuses(checkout):
+    root, base = checkout
+    # A fork's commit: the object is in the store, on no branch of ``origin``.
+    fork = _commit(root, {MODULE: NEW}, branch=None, base=base)
+    _git(root, "update-ref", "refs/pull/7/head", fork)
+    _git(root, "update-ref", "refs/heads/local", fork)
+    with pytest.raises(trial.TimingRefused, match="is on no branch of rulespec-us"):
+        trial.check_candidate(root, base, trial.Candidate(fork, MODULE, CITATION))
+    # The same commit on a branch of the repository is a candidate.
+    _git(root, "update-ref", "refs/remotes/origin/fix", fork)
+    assert trial.check_candidate(root, base, trial.Candidate(fork, MODULE, CITATION))
+    # An id that the checkout lacks, and one that is not a commit.
+    for value in (SHA, _git(root, "rev-parse", f"{fork}^{{tree}}")):
+        with pytest.raises(trial.TimingRefused, match="is not a commit of"):
+            trial.check_candidate(root, base, trial.Candidate(value, MODULE, CITATION))
+
+
+def test_a_candidate_on_another_base_refuses(checkout):
+    root, base = checkout
+    commit = _commit(root, {MODULE: NEW}, branch="candidate", base=base)
+    moved = _commit(root, {COMPOSITION: "rules: [ ]\n"}, branch="main", base=base)
+    with pytest.raises(trial.TimingRefused, match="does not descend"):
+        trial.check_candidate(root, moved, trial.Candidate(commit, MODULE, CITATION))
+
+
+def test_the_citation_must_be_the_one_of_the_module(checkout):
+    with pytest.raises(trial.TimingRefused, match="not the module path of the cit"):
+        _check(checkout, {MODULE: NEW}, citation="us/statute/7/9999/b")
+    with pytest.raises(trial.TimingRefused, match="canonical citation path"):
+        _check(checkout, {MODULE: NEW}, citation="us/x/7")
+    with pytest.raises(trial.TimingRefused, match="citation"):
+        _check(checkout, {MODULE: NEW}, citation=MODULE)
+    other = NEW.replace(CITATION, "us/statute/7/9999/b")
+    with pytest.raises(trial.TimingRefused, match="corpus_citation_path"):
+        _check(checkout, {MODULE: other})
+
+
+# --- The declared changes of a real candidate ----------------------------------------
+
+
+def _record(report: dict) -> dict:
+    """The behaviour-change record that declares exactly what ``report`` found."""
+    reason, exports = "a made-up reason", report["exports"]
+    return {
+        "schema": replacement_check.RECORD_SCHEMA,
+        "replaced": MODULE,
+        "source_change": {"citation": CITATION},
+        "changes": [
+            {
+                "output": item["name"],
+                "effective_from": item["first_difference"],
+                "reason": reason,
+            }
+            for item in report["behavior_changes"]
+        ],
+        "removed_exports": [
+            {"name": name, "reason": reason} for name in exports["removed"]
+        ],
+        "interface_changes": [
+            {"name": item["name"], "reason": reason} for item in exports["type_changed"]
+        ],
+        "module_changes": [
+            {"field": item["field"], "reason": reason}
+            for item in report["module_changes"]
+        ],
+    }
+
+
+AMOUNT, ONE = RULE.format(amount=100), UNREAD.format(amount=1)
+VERSION = "      - effective_from: '2027-01-01'\n        formula: '7'\n"
+
+
+@pytest.mark.parametrize(
+    ("new", "expected", "codes"),
+    [
+        pytest.param(NEW, {"demo_amount": CHANGED}, ["undeclared_change"], id="value"),
+        pytest.param(
+            _module(AMOUNT + VERSION, ONE),
+            {"demo_amount": Permission(definitions_from="2027-01-01")},
+            ["undeclared_change"],
+            id="later-version",
+        ),
+        pytest.param(
+            _module(AMOUNT),
+            {"demo_unread": Permission(disappear=True)},
+            ["undeclared_removal"],
+            id="removed",
+        ),
+        pytest.param(
+            _module(AMOUNT, ONE, AMOUNT.replace("demo_amount", "demo_new")),
+            {"demo_new": Permission(appear=True)},
+            [],
+            id="added",
+        ),
+        pytest.param(
+            _module(AMOUNT, ONE.replace("Money", "Rate")),
+            {"demo_unread": Permission(fields=frozenset({"dtype"}))},
+            ["undeclared_interface_change"],
+            id="interface",
+        ),
+        pytest.param(
+            NEW.replace("module:\n", "module:\n  status: draft\n"),
+            {"demo_amount": CHANGED},
+            ["undeclared_module_change", "undeclared_change"],
+            id="module-field",
+        ),
+        # A declared change that isn't there: other bytes, the same rules.
+        pytest.param(OLD + "# a comment\n", {}, [], id="none"),
+    ],
+)
+def test_the_declared_changes_are_those_of_the_exact_record(
+    tmp_path, checkout, new, expected, codes
+):
+    """The signing run has a record and this run has none: same declared changes.
+
+    The left side is this run, the right side the calls of the writer."""
+    root, _base = checkout
+    candidate = tmp_path / "candidate"
+    (candidate / MODULE).parent.mkdir(parents=True)
+    (candidate / MODULE).write_text(new)
+    declared, to_declare, refusals = trial.find_declared_changes(
+        universe, root, candidate, MODULE
+    )
+    assert (declared, refusals) == (expected, [])
+    assert sorted(item.partition(":")[0] for item in to_declare) == sorted(codes)
+
+    files = {MODULE: candidate / MODULE}
+    record = _record(replacement_check.check_replacement(root, MODULE, files))
+    (tmp_path / "record.json").write_text(json.dumps(record))
+    report = replacement_check.check_replacement(
+        root, MODULE, files, tmp_path / "record.json"
+    )
+    assert report["passed"], report["issues"]
+    assert universe.declared_changes(report) == declared
+
+    # A record that declares one change more than there is never passes.
+    present = {item["output"] for item in record["changes"]}
+    extra = min({"demo_unread", "demo_amount"} - present)
+    record["changes"].append(
+        {"output": extra, "effective_from": "2026-01-01", "reason": "not there"}
+    )
+    (tmp_path / "record.json").write_text(json.dumps(record))
+    report = replacement_check.check_replacement(
+        root, MODULE, files, tmp_path / "record.json"
+    )
+    [issue] = report["issues"]
+    assert issue["code"].startswith("declared_change_")
+    assert issue["code"] not in trial.RECORD_SETTLES
+
+
+def test_a_record_settles_the_undeclared_issues_and_no_other():
+    """Any code that ``replacement_check`` gets later refuses until it is listed."""
+    source = Path(replacement_check.__file__).read_text(encoding="utf-8")
+    codes = set(re.findall(r'Issue\(\s*"([a-z_]+)"', source))
+    assert len(codes) > 15
+    assert {code for code in codes if code.startswith("undeclared_")} == (
+        trial.RECORD_SETTLES
+    )
+
+
+# --- A whole run with a real candidate -----------------------------------------------
+
+
+def _candidate_run(monkeypatch, tmp_path, checkout, changes, validate, **inputs):
+    """The exit status and report of ``main`` for a candidate with ``changes``."""
+    root, base = checkout
+    commit = _commit(root, changes, branch="candidate", base=base)
+    identity = {"commit": SHA}
+    monkeypatch.setattr(universe, "validation_engine_identity", lambda _p: identity)
+    monkeypatch.setattr(universe, "composer_identity", lambda _p, _c: identity)
+    monkeypatch.setattr(universe, "validate_replacement", validate)
+    output = tmp_path / "timing.json"
+    paths = {
+        "--rulespec-checkout": root,
+        "--rulespec-commit": base,
+        "--candidate-commit": commit,
+        "--module-path": MODULE,
+        "--citation": CITATION,
+        "--validation-engine-checkout": tmp_path,
+        "--program-engine": tmp_path / "engine",
+        "--composer": tmp_path / "composer",
+        "--work": tmp_path / "w",
+        "--output": output,
+        "--workers": 2,
+        **inputs,
+    }
+    code = trial.main(["run", *(f"{key}={value}" for key, value in paths.items())])
+    return code, json.loads(output.read_text()), commit
+
+
+def _report(statuses: dict, refusals: list) -> dict:
+    """A finished validation: ``statuses`` gives each program's; no test files."""
+    module = {"kind": "module", "status": "changed", "holds_primary": True}
+    programs = [
+        {"kind": "program", "status": status, "holds_primary": True, "path": path}
+        for path, status in statuses.items()
+    ]
+    return {
+        "units": [{**module, "path": MODULE}, *programs],
+        "refusals": refusals,
+        "passed": not refusals,
+        "companion_test_selection": {"test_files": 0, "runs": 0, "skipped": 0},
+        "unowned_composition_modules": [],
+    }
+
+
+@pytest.mark.parametrize(
+    ("statuses", "refusals", "result", "status"),
+    [
+        ({"p1": "changed", "p2": "identical"}, [], "passed", 0),
+        ({"p1": "changed"}, ["y" * 5000] * 300, "refused", 1),
+        ({"p1": "pre-existing-failure"}, ["p1 fails"], "refused-incomplete", 1),
+        ({"p1": "regression"}, ["p1 fails"], "refused-incomplete", 1),
+    ],
+)
+def test_a_real_candidate_goes_through_the_validation(
+    monkeypatch, tmp_path, checkout, statuses, refusals, result, status
+):
+    root, base = checkout
+    calls = []
+
+    def validate(_tools, base_tree, candidate_tree, **options):
+        trees = [
+            {
+                path.relative_to(tree).as_posix(): path.read_text()
+                for path in tree.rglob("*")
+                if path.is_file()
+            }
+            for tree in (base_tree, candidate_tree)
+        ]
+        calls.append((trees, options))
+        return _report(statuses, refusals)
+
+    code, data, commit = _candidate_run(
+        monkeypatch, tmp_path, checkout, {MODULE: NEW}, validate
+    )
+    assert (code, data["result"]) == (status, result)
+    [((before, after), options)] = calls
+    assert before[MODULE] == OLD and after == {**before, MODULE: NEW}
+    assert options["primary"] == MODULE
+    assert options["declared"] == {"demo_amount": CHANGED}
+    assert options["companion_tests"] == universe.TESTS_AFFECTED
+    # The first lines of the report say what this was and what it is not.
+    assert list(data)[:2] == ["schema", "mode"]
+    assert data["mode"].startswith("real candidate: ")
+    assert data["mode"].endswith("A pass is no approval and signs nothing.")
+    assert data["unit"] == MODULE and data["rulespec_commit"] == base
+    assert data["candidate"] == {
+        "commit": commit,
+        "module": MODULE,
+        "citation": CITATION,
+        "changed_files": {MODULE: "modified"},
+    }
+    assert data["declared_changes"]["names"] == ["demo_amount"]
+    [must] = data["declared_changes"]["record_must_declare"]
+    assert must.startswith("undeclared_change: demo_amount differs from 2026-01-01")
+    assert data["counts"]["units_holding_the_primary"] == {
+        "module": 1,
+        "program": len(statuses),
+    }
+    assert data["refusal_count"] == len(refusals)
+    assert len(data["refusals"]) == min(len(refusals), 200)
+    assert all(len(item) <= 1000 for item in data["refusals"])
+    stages = [item["stage"] for item in data["stages"]]
+    assert stages[-2:] == ["replacement_check", "static_checks"]
+    # Nothing of the candidate reached the checkout.
+    assert (root / MODULE).read_text() == OLD
+
+
+@pytest.mark.parametrize(
+    ("new", "issue"),
+    [
+        (_module(ONE), "export_removed: demo_amount is removed and is read by"),
+        (
+            _module(AMOUNT.replace("Money", "Rate"), ONE),
+            "export_type_changed: demo_amount changed dtype",
+        ),
+    ],
+)
+def test_what_no_record_settles_refuses_before_any_compile(
+    monkeypatch, tmp_path, checkout, new, issue
+):
+    validate = raising(AssertionError("compiled"))
+    code, data, _commit_id = _candidate_run(
+        monkeypatch, tmp_path, checkout, {MODULE: new}, validate
+    )
+    assert (code, data["result"], data["refusal_count"]) == (1, "refused", 1)
+    assert data["refusals"][0].startswith(issue)
+    assert "nothing was compiled" in data["reason"]
+
+
+def test_a_stopped_validation_of_a_candidate_is_red(monkeypatch, tmp_path, checkout):
+    validate = raising(universe.UniverseError("another module pins it"))
+    code, data, _commit_id = _candidate_run(
+        monkeypatch, tmp_path, checkout, {MODULE: NEW}, validate
+    )
+    assert (code, data["result"]) == (1, "stopped")
+    assert data["reason"] == "UniverseError: another module pins it"
+
+
+@pytest.mark.parametrize(
+    "missing", ["--candidate-commit", "--module-path", "--citation"]
+)
+def test_a_run_with_a_missing_input_does_not_start(
+    monkeypatch, tmp_path, checkout, missing
+):
+    """It never falls back to the stand-in: no report is written."""
+    validate = raising(AssertionError("compiled"))
+    with pytest.raises(FileNotFoundError):
+        _candidate_run(
+            monkeypatch, tmp_path, checkout, {MODULE: NEW}, validate, **{missing: ""}
+        )
+    assert not (tmp_path / "w").exists()
+
+
+def _cases(*names: str | None) -> str:
+    """A companion test; ``None`` is a case without a name."""
+    return json.dumps([{"name": name} if name else {} for name in names]) + "\n"
+
+
+DIFFER = f"{MODULE}: companion cases differ between trees"
+ONE_SIDE = f"{MODULE}: its companion test exists on one tree only"
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "refusal", "gone", "new"),
+    [
+        pytest.param(["a", None], ["a", None], None, [], [], id="same"),
+        pytest.param(["a"], ["a", "b"], DIFFER, [], ["b"], id="gains"),
+        pytest.param(["a", "b"], ["b"], DIFFER, ["a"], [], id="loses"),
+        pytest.param(["a", "b"], ["a", "c"], DIFFER, ["b"], ["c"], id="renames"),
+        pytest.param(["a", "b"], ["b", "a"], DIFFER, [], [], id="moves"),
+        pytest.param(None, ["a"], ONE_SIDE, [], ["a"], id="no-test-on-main"),
+    ],
+)
+def test_the_report_shows_the_refusal_of_changed_cases_with_both_lists(
+    monkeypatch, tmp_path, checkout, before, after, refusal, gone, new
+):
+    """Through the lane's own companion stage. The rule itself is not decided here."""
+    root, base = checkout
+    text = None if before is None else _cases(*before)
+    base = _commit(root, {MODULE_TEST: text}, branch="main", base=base)
+    _git(root, "reset", "--quiet", "--hard", base)
+
+    def run_jobs(_checkout, jobs, _workers, _composer):
+        """Every case passes on the base; the last one fails on the candidate."""
+        results = []
+        for _kind, tree, module, _owner in jobs:
+            path = tree / module.replace(".yaml", ".test.yaml")
+            names = [
+                case.get("name") or f"case_{index}"
+                for index, case in enumerate(json.loads(path.read_text()))
+            ]
+            cases = {f"{index}:{name}": "pass" for index, name in enumerate(names)}
+            if refusal is not None and tree.parent.name == "c":
+                cases[list(cases)[-1]] = "fail"
+            results.append({**RAN, "cases": cases, "tree_reads": []})
+        return results
+
+    def validate(tools, base_tree, candidate_tree, *, workers, companion_tests, **_):
+        report = _report({"p1": "changed"}, [])
+        served = {"modules": {}, "unknown_programs": []}
+        report["served_by"] = {"base": served, "candidate": served}
+        return universe.check_companion_tests(
+            tools.validation_engine_checkout,
+            base_tree,
+            candidate_tree,
+            report,
+            composer=tools.composer,
+            workers=workers,
+            tests=companion_tests,
+        )
+
+    monkeypatch.setattr(universe, "_run_tests_in_workers", run_jobs)
+    changes = {MODULE: NEW, MODULE_TEST: _cases(*after)}
+    code, data, _commit_id = _candidate_run(
+        monkeypatch, tmp_path, (root, base), changes, validate
+    )
+    named = [name or f"case_{index}" for index, name in enumerate(after)]
+    shown = data["companion_cases"]
+    assert shown.pop("note") == trial.CASES_NOTE
+    assert shown == {
+        "same": refusal is None,
+        "base": None if before is None else (named if before == after else before),
+        "candidate": named,
+        "only_on_base": gone,
+        "only_on_candidate": new,
+        "refusal": refusal,
+        "other_refusals": 0,
+        "failing_on_base": None if before is None else [],
+        # What the lane does not compare is still shown.
+        "failing_on_candidate": (
+            [] if refusal is None else None if before is None else [named[-1]]
+        ),
+    }
+    # A result of the trial and red, and not a run that measured nothing.
+    expected = (0, "passed", []) if refusal is None else (1, "refused", [refusal])
+    assert (code, data["result"], data["refusals"]) == expected
+    assert {item["stage"] for item in data["stages"]} >= {
+        "static_checks",
+        "companion_tests",
+    }
+
+
+def test_a_test_that_cannot_be_read_stops_before_any_compile(
+    monkeypatch, tmp_path, checkout
+):
+    validate = raising(AssertionError("compiled"))
+    code, data, _commit_id = _candidate_run(
+        monkeypatch, tmp_path, checkout, {MODULE: NEW, MODULE_TEST: "a: b\n"}, validate
+    )
+    assert (code, data["result"]) == (1, "stopped")
+    assert "the candidate test cannot be read" in data["reason"]
+
+
+@pytest.mark.parametrize("reasons", [["p1 fails"], []])
+def test_a_stand_in_run_in_which_no_program_compiles_is_red(
+    monkeypatch, tmp_path, checkout, reasons
+):
+    """Before, such a run ended green: every companion test could still run."""
+    statuses = {"p1": "pre-existing-failure", "p2": "newly-compiles"}
+    empty = dict.fromkeys(("--candidate-commit", "--module-path", "--citation"), "")
+
+    def validate(_tools, _base, _candidate, **options):
+        assert (options["primary"], options["declared"]) == (trial.UNIT, {})
+        return _report(statuses if reasons else {}, reasons)
+
+    code, data, _commit_id = _candidate_run(
+        monkeypatch, tmp_path, checkout, {MODULE: NEW}, validate, **empty
+    )
+    assert (code, data["result"]) == (1, "refused-incomplete")
+    assert data["mode"].startswith("stand-in: ")
+
+
+def test_a_stand_in_report_gains_the_mode_and_nothing_else(monkeypatch, tmp_path):
+    code, data = _trial_run(
+        monkeypatch, tmp_path, {"modules": {}, "unknown_programs": []}
+    )
+    assert code == 0
+    assert data.pop("mode").startswith("stand-in: ")
+    assert list(data) == [
+        *("schema", "note", "work_note", "setup_note", "unit", "result", "running"),
+        *("machine", "stages", "counts", "work", "memory", "rulespec_commit"),
+        *("workers", "tools", "refusal_count", "refusals"),
+    ]
+    assert data["note"] == trial.NOTE and data["unit"] == trial.UNIT
+    assert [item["stage"] for item in data["stages"]][:2] == [
+        "materialize_trees_and_bind_tools",
+        "static_checks",
+    ]
+
+
 # --- The workflow --------------------------------------------------------------------
 
 
@@ -534,7 +1260,12 @@ def test_the_workflow_only_measures():
     workflow = _workflow()
     # PyYAML reads the bare key ``on`` as True.
     assert list(workflow[True]) == ["workflow_dispatch"]
-    assert list(workflow[True]["workflow_dispatch"]["inputs"]) == ["rulespec_ref"]
+    inputs = workflow[True]["workflow_dispatch"]["inputs"]
+    assert list(inputs) == ["rulespec_ref", *CANDIDATE_INPUTS.values()]
+    assert [name for name, item in inputs.items() if item["required"]] == [
+        "rulespec_ref"
+    ]
+    assert {item["type"] for item in inputs.values()} == {"string"}
     assert workflow["permissions"] == {"contents": "read"}
     assert _secret_mentions(workflow) == []
     [job] = workflow["jobs"].values()
@@ -551,6 +1282,31 @@ def test_the_workflow_only_measures():
         "Install uv, first try",
         "Install uv, second try",
     ]
+
+
+def test_the_candidate_inputs_reach_the_script_through_the_environment_only():
+    """No step checks the candidate out, and no action gets one of its inputs."""
+    using = []
+    for step in _steps():
+        if not any(f"inputs.{name}" in str(step) for name in CANDIDATE_INPUTS.values()):
+            continue
+        using.append(step["name"])
+        env = {
+            name: "${{ inputs.%s }}" % value for name, value in CANDIDATE_INPUTS.items()
+        }
+        assert env.items() <= step["env"].items()
+        assert "uses" not in step and "if" not in step
+        rest = {key: value for key, value in step.items() if key != "env"}
+        assert "inputs." not in str(rest)
+        # Each one is quoted, wherever it stands.
+        for name in CANDIDATE_INPUTS:
+            assert step["run"].count(f"${name}") == step["run"].count(f'"${name}"') == 1
+            assert f"${{{name}" not in step["run"]
+    assert using == [CHECK_INPUT, CHECK_CANDIDATE, "Time the whole-tree validation"]
+    names = [step["name"] for step in _steps()]
+    assert names.index(CHECK_CANDIDATE) < names.index(
+        "Build and bind the validation engine"
+    )
 
 
 def test_every_action_is_pinned_by_a_full_sha():
@@ -589,6 +1345,12 @@ def test_the_checks_come_before_the_use_and_always_run():
 CHECK_INPUT = "Validate the input and start the clock"
 READ_PINS = "Read the RuleSpec tool pins"
 CHECK_PINS = "Check that each pin is on its reviewed branch"
+CHECK_CANDIDATE = "Check the candidate commit"
+CANDIDATE_INPUTS = {
+    "CANDIDATE_REF": "candidate_ref",
+    "MODULE_PATH": "module_path",
+    "CITATION": "citation",
+}
 # Exit 1 for a commit and branch pair that is not listed as reachable.
 FAKE_GIT = """\
 #!/bin/bash
@@ -597,20 +1359,36 @@ grep -qxF "$2 $5 $6" "$REACHABLE"
 """
 
 
-def _run_step(tmp_path: Path, name: str, inputs: dict, reachable: tuple = ()) -> int:
-    """The exit status of one ``run`` step; files land in ``tmp_path``."""
-    tools = tmp_path / "bin"
+def _run_step(
+    tmp_path: Path,
+    name: str,
+    inputs: dict,
+    reachable: tuple = (),
+    *,
+    git: str | None = None,
+    number: int = 0,
+) -> int:
+    """The exit status of one ``run`` step; files land in ``tmp_path``.
+
+    ``git`` is the real Git of a step that needs it, else the stand-in."""
+    tools = tmp_path / f"bin{number}"
     tools.mkdir()
     (tools / "python3").symlink_to(sys.executable)
-    (tools / "git").write_text(FAKE_GIT)
-    (tools / "git").chmod(0o755)
-    (tmp_path / "axiom-encode").symlink_to(ROOT)
+    if git is None:
+        (tools / "git").write_text(FAKE_GIT)
+        (tools / "git").chmod(0o755)
+    else:
+        (tools / "git").symlink_to(git)
+    if not (tmp_path / "axiom-encode").exists():
+        (tmp_path / "axiom-encode").symlink_to(ROOT)
     (tmp_path / "reachable").write_text("".join(f"{line}\n" for line in reachable))
     exported = {
         "PATH": f"{tools}:/usr/bin:/bin",
         "RUNNER_TEMP": str(tmp_path),
         "GITHUB_OUTPUT": str(tmp_path / "output"),
         "REACHABLE": str(tmp_path / "reachable"),
+        # An input that is not given reaches the step as an empty variable.
+        **dict.fromkeys(CANDIDATE_INPUTS, ""),
         **inputs,
     }
     lines = [f"export {key}={shlex.quote(text)}\n" for key, text in exported.items()]
@@ -636,6 +1414,60 @@ def test_the_input_step_accepts_a_commit(tmp_path):
     assert _run_step(tmp_path, CHECK_INPUT, {"RULESPEC_REF": SHA}) == 0
     marks = (tmp_path / "whole-tree-timing" / "marks.txt").read_text()
     assert re.fullmatch(r"start [0-9]+\n", marks)
+
+
+@pytest.mark.parametrize(
+    ("inputs", "accepted"),
+    [
+        ((SHA, MODULE, CITATION), True),
+        (("", MODULE, CITATION), False),
+        ((SHA, "", CITATION), False),
+        ((SHA, MODULE, ""), False),
+        ((SHA, "$(touch pwned)", CITATION), False),
+        ((SHA, MODULE, "us/`touch pwned`/a"), False),
+        ((SHA, MODULE, 'us/a"; touch pwned; "'), False),
+        ((SHA, MODULE, "us/a'; touch pwned; '"), False),
+        ((SHA, MODULE, CITATION + "\ntouch pwned"), False),
+        ((SHA, MODULE + " ", CITATION), False),
+        (("--help", MODULE, CITATION), False),
+        ((SHA, "--help", CITATION), False),
+    ],
+)
+def test_the_input_step_refuses_a_hostile_or_partial_candidate(
+    tmp_path, inputs, accepted
+):
+    given = {"RULESPEC_REF": SHA, **dict(zip(CANDIDATE_INPUTS, inputs))}
+    assert (_run_step(tmp_path, CHECK_INPUT, given) == 0) is accepted
+    assert (tmp_path / "whole-tree-timing").exists() is accepted
+    assert not (tmp_path / "pwned").exists()
+
+
+def test_the_candidate_step_reads_the_commit_as_data(tmp_path, checkout):
+    """The step with the real Git: it accepts one change and refuses another, and
+    a file of the candidate that would run as a program changes nothing."""
+    root, base = checkout
+    (tmp_path / "axiom-encode" / ".venv" / "bin").mkdir(parents=True)
+    (tmp_path / "axiom-encode" / "scripts").symlink_to(ROOT / "scripts")
+    python = tmp_path / "axiom-encode" / ".venv" / "bin" / "python"
+    python.write_text(f'#!/bin/sh\nexec {shlex.quote(sys.executable)} "$@"\n')
+    python.chmod(0o755)
+    evil = "import pathlib; pathlib.Path('pwned').touch()\n"
+    for number, (changes, accepted) in enumerate(
+        [
+            (None, True),
+            ({MODULE: NEW}, True),
+            ({MODULE: NEW, "sitecustomize.py": evil, "yaml.py": evil}, False),
+        ]
+    ):
+        inputs = {"RULESPEC_REF": base}
+        if changes is not None:
+            commit = _commit(root, changes, branch=f"fix-{number}", base=base)
+            inputs |= dict(zip(CANDIDATE_INPUTS, (commit, MODULE, CITATION)))
+        status = _run_step(
+            tmp_path, CHECK_CANDIDATE, inputs, git=shutil.which("git"), number=number
+        )
+        assert (status == 0) is accepted, changes
+    assert not list(tmp_path.rglob("pwned"))
 
 
 @pytest.mark.parametrize("on_main", [True, False])
