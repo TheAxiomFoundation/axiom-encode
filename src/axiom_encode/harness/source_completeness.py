@@ -183,6 +183,7 @@ from axiom_encode.taiwan_article_structure import (
 
 from .allocation_sentence import allocation_subject, allocation_witness
 from .physical_allowance_conditions import read_physical_allowance_condition
+from .printed_product import row_count_advice
 from .same_case_execution import SameCaseEvidence, formula_witnesses
 from .signed_condition_paths import signed_granting_paths
 from .week_counts import missing_week_count_note, read_week_counts_as_printed
@@ -33744,6 +33745,9 @@ def _companion_test_issues(
                 )
             }
         )
+        row_count_detail = row_count_advice(
+            principal_formula_clause_rules[branch], principal_rules
+        )
         observed_period_detail = (
             " Observed asserted candidate-case periods: "
             + _bounded_period_feedback(observed_periods)
@@ -33758,8 +33762,8 @@ def _companion_test_issues(
                 f"{_branch_citation(corpus_citation_path, branch)}. Exact source "
                 f"computation ({source_location}): `{source_excerpt}`. "
                 f"{witness_requirement}{observed_period_detail}"
-                f"{source_binding_detail}{dependency_detail} Each formula branch "
-                "needs distinct executed "
+                f"{source_binding_detail}{dependency_detail}{row_count_detail} "
+                "Each formula branch needs distinct executed "
                 "test evidence; an internal formula-clause ordinal is not a legal "
                 "paragraph number.",
                 check=CHECK_TESTS_FORMULA_BRANCH_UNWITNESSED,
@@ -37294,6 +37298,7 @@ def _formula_branch_test_witnesses(
     printed_operations: _PrintedOperationContext | None = None,
     local_corroboration: object | None = None,
     local_module: str | None = None,
+    recorded_counts: Mapping[str, int] | None = None,
 ) -> set[tuple[str, str]]:
     # A good execution must never hide another invalid source-owned version,
     # alternative, operand or alias after the closed credit demand removal.
@@ -37397,6 +37402,7 @@ def _formula_branch_test_witnesses(
                 dependency_environment=dependency_environment,
                 require_corroborated_dependencies=True,
                 local_corroboration=local_corroboration,
+                recorded_counts=recorded_counts,
                 annual_evidence=annual_evidence,
                 measurement_evidence=measurement_evidence,
                 formula_environment=formula_environment,
@@ -38744,8 +38750,13 @@ def _formula_execution_is_source_branch_witness(
     certified_replacement: BoundWorksheetReplacement | None = None,
     printed_operations: _PrintedOperationContext | None = None,
     local_corroboration: object | None = None,
+    recorded_counts: Mapping[str, int] | None = None,
 ) -> bool:
-    """Return whether one resolved execution proves the exact source branch."""
+    """Return whether one resolved execution proves the exact source branch.
+
+    ``recorded_counts`` holds the numbers of rows that the engine counted in this
+    case. The case need not assert them, and their row rules have no one value.
+    """
 
     from .local_relation_source_evidence import (
         corroborated_dependencies,
@@ -38769,6 +38780,7 @@ def _formula_execution_is_source_branch_witness(
         name not in dependency_environment
         or (
             _test_case_asserted_output_value(case, name) is _UNRESOLVED_CONDITION_VALUE
+            and name not in (recorded_counts or {})
             and not corroborates(
                 local_corroboration, case, name, dependency_environment[name]
             )
@@ -38779,6 +38791,7 @@ def _formula_execution_is_source_branch_witness(
             principal_rules=principal_rules,
             formula_environment=formula_environment,
             dependency_environment=dependency_environment,
+            recorded_counts=recorded_counts,
         )
     ):
         return False
@@ -39309,6 +39322,7 @@ def _reached_local_formula_dependency_names(
     principal_rules: dict[str, dict[str, Any]],
     formula_environment: dict[str, Any],
     dependency_environment: dict[str, Any],
+    recorded_counts: Mapping[str, int] | None = None,
 ) -> set[str]:
     """Return every local derived rule reached by one formula execution."""
 
@@ -39342,7 +39356,7 @@ def _reached_local_formula_dependency_names(
         if dependency_rule is None:
             continue
         dependencies.add(name)
-        if name not in dependency_environment:
+        if name not in dependency_environment or name in (recorded_counts or {}):
             continue
         dependency_execution = _case_formula_execution(
             dependency_rule,
