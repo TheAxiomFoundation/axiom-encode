@@ -432,6 +432,7 @@ def test_only_whole_dates_are_blanked(text: str, blanked: str):
         ("rate * federal_poverty_level_monthly_for_family_size", True),
         ("rate * monthly_fpl_by_size[size]", True),
         ("monthly_poverty_guideline_amount * 300 / 200", True),
+        ("monthly_poverty_guideline_amount / (2 / 3)", True),
         ("rate * monthly_fpg / 12", False),
         ("monthly_fpg * (rate / 12)", False),
         # Unread, so the check goes on as before.
@@ -460,13 +461,16 @@ def test_the_product_that_is_read(leaf: str, expected: bool | None):
 def test_the_words_after_the_colon_are_the_sentence_s_own():
     text = f"{OPENING}\n\n● {FIRST}"
     page = f"{text}\n\n● {SECOND}"
-    assert quotes_own_words([OPENING, FIRST.upper()], text, page)
+    assert quotes_own_words([OPENING, FIRST], text, page)
     assert quotes_own_words([text], text, page)
     assert not quotes_own_words([OPENING], text, page)
     assert not quotes_own_words([SECOND], text, page)
     assert not quotes_own_words(["Effective  03/01/2026"], text, page)
-    assert not quotes_own_words(["", "● "], text, page)
+    assert not quotes_own_words(["", "●"], text, page)
     assert not quotes_own_words([], text, page)
     # Without a colon the whole sentence is its own.
     sentence = "From 1/1/2026 the limit is 133% of FPL."
     assert quotes_own_words(["133% of FPL"], sentence, f"{page} {sentence}")
+    # A colon with nothing after it opens nothing.
+    assert quotes_own_words(["133% of FPL"], f"{sentence}: ", f"{page} {sentence}")
+    assert not quotes_own_words([SECOND], f"{sentence}: ", f"{page} {sentence}")

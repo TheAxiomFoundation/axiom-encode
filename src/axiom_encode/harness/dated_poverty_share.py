@@ -109,17 +109,16 @@ def quotes_own_words(quotes: Iterable[str], text: str, page: str) -> bool:
     The words before a colon can open a list, so only those after it count.
     """
 
-    own = _plain(re.split(r":(?=\s)", text)[-1])
-    whole = _plain(page)
+    own = _one_line(re.split(r":(?=\s+\S)", text)[-1])
+    whole = _one_line(page)
     return any(
         (quote in own or own in quote) and whole.count(quote) == 1
-        for quote in map(_plain, quotes)
-        if quote
+        for quote in map(_one_line, quotes)
     )
 
 
-def _plain(text: str) -> str:
-    return " ".join(re.sub(r"[●•▪◦]", " ", text).split()).casefold()
+def _one_line(text: str) -> str:
+    return " ".join(text.split())
 
 
 def _factors(node: ast.expr, divides: bool = False) -> Iterator[tuple[ast.expr, bool]]:
