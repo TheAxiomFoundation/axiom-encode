@@ -1,0 +1,1 @@
+Typed numeric recall no longer asks for a grouped number that a word names, such as `Form 1,040`, `Ordinance No. 12,345`, `100 Stat. 2,085` or `page 1,234`, when a mask changed the reading of its line. The hint to quote a unit above the module's own now looks only at the proof atoms of a rule that states the number.

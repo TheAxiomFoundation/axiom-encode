@@ -101,6 +101,34 @@ def test_the_hint_speaks_only_of_a_number_that_the_text_above_states():
     assert "A proof atom cites" not in issue
 
 
+def test_the_hint_speaks_only_of_the_rule_that_states_the_number():
+    content = yaml.safe_load(_module(40, OWN_QUOTE))
+    content["rules"] += yaml.safe_load(_module(25, PARENT_ONLY, name="b"))["rules"]
+    (issue,) = find_ungrounded_numeric_issues_scoped(
+        yaml.safe_dump(content),
+        module_source_text=OWN,
+        module_citation_path=UNIT,
+        proof_source_texts=TEXTS,
+    )
+    assert "literal: 40" in issue and HINT not in issue
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        # A table names its own place, and a provision beside the unit is not above it.
+        {**PARENT_ONLY, "table": {"title": "Allowances"}},
+        {"corpus_citation_path": SIBLING},
+    ],
+)
+def test_the_hint_speaks_only_of_an_unquoted_unit_above(source):
+    content = yaml.safe_load(_module(40, OWN_QUOTE))
+    atoms = content["rules"][0]["metadata"]["proof"]["atoms"]
+    atoms.append({"path": "source", "kind": "parameter", "source": source})
+    (issue,) = _issues(yaml.safe_dump(content))
+    assert "A proof atom cites" not in issue
+
+
 @pytest.mark.parametrize(
     ("ancestor", "unit"),
     [
@@ -118,6 +146,18 @@ def test_every_unit_above_is_an_ancestor(ancestor, unit):
 def test_the_path_that_the_module_records_is_enough():
     content = _module(40, PARENT_ONLY)
     assert _issues(content, unit=None)
+
+
+def test_the_path_that_the_caller_validates_is_enough():
+    assert _issues(_module(40, PARENT_ONLY, unit=None))
+    assert _issues(_module(40, PARENT_ONLY, unit=None), unit=f" /{UNIT}/ ")
+
+
+def test_a_shorter_number_is_no_unit_above():
+    # `.../c/9` is not above `.../c/90`.
+    texts = {f"{PARENT}/90": OWN, UNIT: BESIDE}
+    content = _module(40, {"corpus_citation_path": UNIT}, unit=f"{PARENT}/90")
+    assert _issues(content, texts=texts, unit=f"{PARENT}/90") == []
 
 
 @pytest.mark.parametrize(

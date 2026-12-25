@@ -19754,9 +19754,14 @@ def _unquoted_ancestor_literal_hint(
     proof_source_texts: Mapping[str, str | None] | None,
     module_unit_paths: frozenset[str],
 ) -> str:
-    """Ask for the quote when an atom only names a unit above the module's."""
+    """Ask for the quote when an atom of a rule that states the value only names a
+    unit above the module's."""
 
     for rule in payload["rules"]:
+        alone = yaml.safe_dump({"format": "rulespec/v1", "rules": [rule]})
+        stated = {number for _line, _raw, number in extract_grounding_values(alone)}
+        if value not in stated:
+            continue
         for atom in rule_proof_atoms(rule) if isinstance(rule, dict) else ():
             source = atom.get("source")
             if not isinstance(source, dict) or proof_source_evidence_texts(source):

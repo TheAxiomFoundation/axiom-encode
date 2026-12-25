@@ -3743,6 +3743,10 @@ _CURRENCY_BEFORE = re.compile(
     r"(?:[$€£¥₪]|(?<![A-Za-z])(?:USD|EUR|GBP|CAD|AUD|NZD|CHF|DKK|FRW|kr\.?))\s*\Z"
 )
 _GROUPED_NUMBER = re.compile(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?")
+# `Form 1,040`, `Ordinance No. 12,345`, `100 Stat. 2,085`, `page 1,234`.
+_NAME_BEFORE = re.compile(
+    r"(?<![a-z])(?:nos?\.|stat\.|form|pages?)\s*\Z", re.IGNORECASE
+)
 # The numbers after one that share its unit (`1 and 2 person households`).
 _JOINED_NUMBERS = re.compile(
     r"(?:\s*+(?:,(?:\s*+(?i:and|or)\b)?|[-–]|\b(?i:and|or|to|through)\b)\s*+"
@@ -3753,7 +3757,7 @@ _JOINED_NUMBERS = re.compile(
 def _states_a_quantity(text: str, occurrence: NumericOccurrenceLike) -> bool:
     """Whether the words at a number say that it is an amount, not a label: a
     rate, a currency, a unit or a counted noun, also the unit that it shares with
-    the next numbers, or grouped thousands."""
+    the next numbers, or grouped thousands that no word names (`Form 1,040`)."""
 
     start, end = occurrence.start, occurrence.end
 
@@ -3771,11 +3775,13 @@ def _states_a_quantity(text: str, occurrence: NumericOccurrenceLike) -> bool:
     joined = _JOINED_NUMBERS.match(text, end)
     return bool(
         getattr(occurrence, "has_rate_context", False)
-        or _US_LOCATOR_QUANTITY_WORD.search(text, start, end)
         or has_a_unit(end)
         or (joined is not None and has_a_unit(joined.end()))
         or _CURRENCY_BEFORE.search(text, max(0, start - 8), start)
-        or _GROUPED_NUMBER.fullmatch(text, start, end)
+        or (
+            _GROUPED_NUMBER.fullmatch(text, start, end)
+            and not _NAME_BEFORE.search(text, max(0, start - 8), start)
+        )
     )
 
 
@@ -11856,11 +11862,7 @@ def _analyze_rulespec_payload(
             ),
             exempt={i for span in illustrations for i in range(*span)},
         )
-        return asked + tuple(
-            occurrence
-            for occurrence in hidden
-            if not _temporal_occurrence_is_recall_exempt_preface(occurrence, text)
-        )
+        return asked + hidden
 
     source_occurrences = _structural_source_view(
         demanded_occurrences(source_inventory, numeric_recall_text, source_recall_map),

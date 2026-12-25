@@ -128,6 +128,50 @@ def test_a_number_that_shares_the_next_unit_is_asked_for():
     assert _demanded(source, MASSACHUSETTS) == {1, 2, 3, 30, 60}
 
 
+@pytest.mark.parametrize(
+    ("words", "amount"),
+    [
+        # One for each kind of word that calls a number a quantity.
+        ("income over 50,000 is exempt.", 50_000),
+        ("covers 3 students.", 3),
+        ("has a 30-day period.", 30),
+        ("lasts 30\ndays.", 30),
+        ("costs CHF 45 a day.", 45),
+        ("pays ten percent.", 0.1),
+    ],
+)
+def test_the_words_at_a_number_call_it_a_quantity(words, amount):
+    assert _demanded(f"(b) Part B {words}", MASSACHUSETTS) == {amount}
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        "pays the fee in Form 1,040.",
+        "applies under Ordinance No. 12,345.",
+        "follows 100 Stat. 2,085.",
+        "is on page 1,234 of volume 12.",
+        "has the code abcUSD 45.",
+    ],
+)
+def test_a_number_that_only_names_something_does_not_come_back(words):
+    analysis = _analysis(f"(b) Part B {words}", MASSACHUSETTS)
+    assert analysis.source_numeric_occurrence_values == ()
+
+
+def test_a_number_that_the_recall_text_shows_is_asked_for_once():
+    analysis = _analysis("(b) The plan pays 3 persons for 30 days.", MASSACHUSETTS)
+    assert sorted(analysis.source_numeric_occurrence_values) == [3, 30]
+
+
+def test_a_number_of_a_worked_example_does_not_come_back():
+    source = (
+        "1\nThe authority must pay $41.\nExample\nSection 5 Part 9 pays 61 dollars.\n"
+    )
+    analysis = _analysis(source, "nz/statute/act/2007/97/ml/3")
+    assert 61 not in analysis.source_numeric_occurrence_values
+
+
 def test_the_number_is_located_for_the_repair():
     source = "(b) Part B income shall be taxed at the rate of 5.3 per cent."
     (issue,) = [
