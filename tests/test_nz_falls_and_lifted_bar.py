@@ -51,6 +51,25 @@ def asks_for_a_pair(text, citation=NZ):
     return any("falls" in branch.text for branch in asked)
 
 
+@pytest.mark.parametrize(
+    "parent,asked",
+    [
+        ("(a) adjusted income is\u2014\n", False),
+        ("adjusted income is\n(a)\n", False),
+        ("a\nadjusted income means\ni\n", False),
+        ("A pilot is not entitled to\n", True),
+        ("A grant is payable only for\n", True),
+        ("(a) adjusted income does not include\n", True),
+    ],
+)
+def test_the_item_is_an_amount_only_under_a_parent_that_says_so(parent, asked):
+    item = (
+        "(i) the amount of the levy for the tax year in which the period falls that is "
+        "attributable to weeks; and"
+    )
+    assert asks_for_a_pair(parent + item) is asked
+
+
 def direction(text, citation=NZ):
     with sc._condition_cue_scope(citation):
         return sc._source_exception_effect_requirement(text)

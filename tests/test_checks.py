@@ -75,6 +75,7 @@ TYPED_ISSUE_FACTORIES = frozenset(
         "_rules_engine_compile_failed_issue",
         "_rules_engine_compile_crashed_issue",
         "_out_of_scope_issue",
+        "_proof_requirement_issue",
         "_source_binding_issue",
         "_nonnegative_floor_issue",
         # reviewed_replacement_pin_cascade: each wraps ValidationIssue with

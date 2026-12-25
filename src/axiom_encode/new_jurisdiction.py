@@ -496,7 +496,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 CONTENT_DIRS = ("statutes", "regulations", "policies", "legislation")
 IGNORED_DIRS = {{".git", ".pytest_cache", ".ruff_cache", ".venv", "__pycache__"}}
-ALLOWED_ROOT_DIRS = {{".axiom", ".github", "bulk", "data", "programs", "tests", "{cc}"}}
+ALLOWED_ROOT_DIRS = {{".axiom", ".github", "bulk", "data", "programs", "tests", "unit-classification", "{cc}"}}
 ALLOWED_ROOT_FILES = {{
     ".gitignore", "CLAUDE.md", "README.md", "corpus-manifest-skeleton.yaml",
     "engine-currency-seed.diff", "known-missing-money-atoms.yaml",

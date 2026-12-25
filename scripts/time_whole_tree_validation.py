@@ -32,8 +32,9 @@ a widely imported unit. Also:
 - the writer also puts a placeholder at the owner manifest's path, which no
   tool reads. The stand-in does not.
 
-The validation is switched off in the encoder. ``measured`` turns it on in this
-process only, as the tests do, and restores it; no constant changes.
+``measured`` sets the validation switch in this process only, as the tests do,
+and restores it, so a run does not depend on the committed value; no constant
+changes.
 
 The report is plain JSON, rewritten whole after every stage and every minute,
 so a run that is stopped by a time limit keeps every finished stage and the
