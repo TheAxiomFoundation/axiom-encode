@@ -303,6 +303,61 @@ def test_one_not_does_not_cover_an_independent_verb(ending):
     )
 
 
+def _named_pair(
+    name, clause, condition, *, path=(), law="", transition=None, interval=None
+):
+    witness = sc._ExceptionWitness(
+        "result",
+        name,
+        active_value=not path,
+        blocks=not path,
+        boolean_effect=True,
+        zeroes=False,
+        numeric_transition=transition,
+    )
+    return names.named_witnesses(
+        {witness},
+        SimpleNamespace(text=clause, path=path),
+        condition_text=condition,
+        numeric_interval=interval,
+        requirement="enable" if path else "exclude",
+        source_text=law,
+        corpus_citation_path="us/statute/7/9999/a",
+        principal_rules={
+            "result": {"name": "result", "versions": [{"formula": f"not {name}"}]}
+        },
+        asserted_by_rule={},
+    )
+
+
+def test_a_short_name_cannot_replace_numeric_evidence():
+    condition = "unless the income is at least 18"
+    name = "income_under_regulation_57"
+    interval = sc._NumericInterval(
+        SimpleNamespace(end=len(condition)), True, None, False
+    )
+    assert _named_pair(name, "", condition)
+    assert not _named_pair(name, "", condition, transition=(17, 18))
+    assert not _named_pair(name, "", condition, interval=interval)
+
+
+def test_only_the_citing_condition_can_borrow_the_sibling_condition():
+    clause = "For a period to which paragraph (1) does not apply, the claim is allowed."
+    law = f"""(a) First group:
+(1) If the person is insured, the days are 60.
+(2) {clause}
+(b) Second group:
+(1) If the person is a veteran, the days are 90.
+(2) {clause}"""
+
+    def shown(path, condition="does not apply"):
+        return _named_pair(VETERAN, clause, condition, path=path, law=law)
+
+    assert shown(("b", "2"))
+    assert not shown(("a", "2"))
+    assert not shown(("b", "2"), "if the person is insured")
+
+
 @pytest.mark.parametrize(
     "effect", ["is eligible for benefits if", "is entitled to benefits when"]
 )
