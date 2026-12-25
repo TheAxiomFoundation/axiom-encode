@@ -164,12 +164,12 @@ def why_no_share(
     def dtype(name: str | float) -> str:
         return str(declared[name].get("dtype")).lower() if name in declared else ""
 
-    def readers(name: str) -> list[str]:
-        return [
-            other
-            for other in rules
-            if any(name in s._formula_read_names(text) for text in formulas[other])
-        ]
+    reads = {
+        name: set().union(*map(s._formula_read_names, formulas[name])) for name in rules
+    }
+
+    def readers(*names: str) -> list[str]:
+        return [other for other in rules if reads[other].intersection(names)]
 
     def rates_with(part: str | float) -> list[str]:
         return [
@@ -184,12 +184,16 @@ def why_no_share(
         )
 
     rates = _reached((n for p in percentages for n in rates_with(p)), rates_with)
+
+    def is_multiplied(name: str) -> bool:
+        """Whether another rule may multiply a rate, or what this rule gives out."""
+        return may_do_more(_reached(readers(name, *rates), readers) - {name})
+
     for name in sorted(rules):
         for parts in filter(None, given[name]):
             if parts & rates and (
                 any(dtype(part) == "money" for part in parts)
-                or dtype(name) == "money"
-                and not may_do_more(_reached(readers(name), readers))
+                or (dtype(name) == "money" and not is_multiplied(name))
             ):
                 return (
                     f" The sentence states a percentage, but `{name}` uses the rate "

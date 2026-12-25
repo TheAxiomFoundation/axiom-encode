@@ -338,6 +338,9 @@ def test_a_rule_that_may_give_a_rate_says_nothing(dtype):
     wrong  paid: if is_so: credit_rate else: 0
     wrong  paid: imported + credit_rate
     wrong  paid: credit_rate; total: paid + 0.5; other: a * b
+    wrong  paid: if is_so: credit_rate else: a * third_rate
+    maybe  paid: a * credit_rate; other: credit_rate
+    maybe  all_rate: credit_rate; paid: a * all_rate; other: credit_rate
     maybe  paid: credit_rate; total: paid * b
     maybe  paid: credit_rate; total: amounts[paid]
     maybe  paid: credit_rate; total: amount_of(paid)

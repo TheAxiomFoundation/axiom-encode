@@ -426,7 +426,8 @@ usual check, two more things are refused, because they can't be the share
 
 - **A printed percentage as an amount.** One result of a rule holds a `Rate` with that
   value and a `Money` name in a sum, a difference or a limit. Or a `Money` rule gives out
-  the rate, and no rule that reads it multiplies, divides, looks up or calls a function.
+  the rate, and no other rule that reads that rule or the rate multiplies, divides, looks
+  up or calls a function.
 - **A proportion in a module that works out none.** The clause says that an amount is
   "treated as consisting of the same proportion of … as … bears to", or "is an amount
   which bears the same ratio to … as … bears to". No rule of the module multiplies,
