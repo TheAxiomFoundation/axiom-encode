@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from axiom_encode import cli
+from axiom_encode import cli, yaml_anchor_limit
 from axiom_encode import reviewed_unit_rows as rows
 from axiom_encode.content_merge_guard import CONTROL_PLANE_ROOT_DIRECTORIES
 from axiom_encode.corpus_resolver import resolve_local_corpus_source
@@ -672,19 +672,60 @@ def test_a_module_that_cannot_be_read_is_refused(tmp_path, monkeypatch, broken):
     assert "cannot be read" in issue
 
 
-@pytest.mark.parametrize("deferring", [True, False])
-def test_the_guard_refuses_merge_keys_before_it_expands_them(
-    tmp_path, monkeypatch, deferring
-):
+def _nested_anchors(level: str) -> str:
     # Sixteen levels: a regression fails here and does not exhaust the memory.
-    bomb = "a0: &a0 {x: 1}\n" + "".join(
-        f"a{level}: &a{level} {{<<: [*a{level - 1}, *a{level - 1}]}}\n"
-        for level in range(1, 17)
-    )
-    text = (MODULE_TEXT if deferring else "") + bomb + "last:\n  <<: *a16\n"
-    (issue,) = _guard(tmp_path, monkeypatch, {PATH: _file(WITHDRAWN)}, {MODULE: text})
+    lines = ["a0: &a0 [x]"] if level != "merge" else ["a0: &a0 {x: 1}"]
+    form = "{{<<: [*a{0}, *a{0}]}}" if level == "merge" else "[*a{0}, *a{0}]"
+    lines += [f"a{n}: &a{n} {form.format(n - 1)}" for n in range(1, 17)]
+    return "\n".join(lines) + "\n"
+
+
+@pytest.mark.parametrize(
+    "module",
+    [
+        _nested_anchors("merge") + MODULE_TEXT + "last:\n  <<: *a16\n",
+        _nested_anchors("list") + MODULE_TEXT + "last:\n  - {? *a16 : 1}\n",
+        _nested_anchors("list") + MODULE_TEXT.replace(UNIT, "*a16", 1),
+    ],
+    ids=["merge-key", "mapping-key", "citation"],
+)
+def test_the_guard_refuses_nested_anchors_before_it_loads_them(
+    tmp_path, monkeypatch, module
+):
+    monkeypatch.setattr(yaml_anchor_limit, "MAX_WRITTEN_OUT_BYTES", 2**17)
+    (issue,) = _guard(tmp_path, monkeypatch, {PATH: _file(WITHDRAWN)}, {MODULE: module})
     assert issue.check == rows.CHECK_MODULE.id
-    assert "merge keys are not permitted" in issue
+    assert "cannot be read" in issue and "YAML anchors" in issue
+    assert len(issue) < 500
+
+
+def test_a_citation_that_is_no_text_is_refused_without_its_value(tmp_path, monkeypatch):
+    module = _nested_anchors("list") + MODULE_TEXT.replace(UNIT, "*a12", 1)
+    (issue,) = _guard(tmp_path, monkeypatch, {PATH: _file(WITHDRAWN)}, {MODULE: module})
+    assert "is not named: list" in issue and len(issue) < 500
+
+
+def test_a_linked_or_too_long_module_is_refused(tmp_path):
+    target = tmp_path / MODULE
+    target.parent.mkdir(parents=True)
+
+    def refusals():
+        return cli._guard_reviewed_row_issues(
+            tmp_path,
+            [MODULE],
+            base_ref=None,
+            head_ref="",
+            roots=("regulations",),
+            local_corpus_release=None,
+            unparsed_modules=[],
+        )
+
+    target.write_text("# " + "x" * yaml_anchor_limit.MAX_WRITTEN_OUT_BYTES)
+    assert "safety limit" in refusals()[0]
+    target.unlink()
+    (tmp_path / "elsewhere.yaml").write_text(MODULE_TEXT)
+    target.symlink_to(tmp_path / "elsewhere.yaml")
+    assert "Could not safely open" in refusals()[0]
 
 
 def test_the_guard_reads_the_text_as_the_validator_does(tmp_path, monkeypatch):

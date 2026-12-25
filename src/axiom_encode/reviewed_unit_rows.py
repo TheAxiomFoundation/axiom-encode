@@ -684,6 +684,11 @@ def module_row_issues(
             ),
         )
 
+    if not isinstance(citation_path, str):
+        # The value may stand for much text, so no message repeats it.
+        kind = type(citation_path).__name__
+        citation_path = ""
+        return [issue(f"the unit of a module with deferrals is not named: {kind}")]
     try:
         # Another spelling of the unit would find no row of it.
         require_canonical_corpus_citation_path(citation_path)
