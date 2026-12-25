@@ -1,1 +1,1 @@
-A date that the unit text prints is a start of a new candidate only where the text says at every such place that something begins (#2941).
+A date with its day that the text of a manual prints supports a start of a new candidate only where every place that prints it has a form that says that something begins, such as "effective" or "on or after" (#2941). The heading, the metadata and a proof text from outside the unit support a start as before, and so does the text of every other document class.

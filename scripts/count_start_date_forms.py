@@ -11,7 +11,7 @@ depth). The script only reads them and prints JSON:
   rows where another number of the same shape stays a date;
 * ``year_ranges`` (#2790): rows whose text prints a range of years, and the
   rows for which only that range closes the snapshot;
-* ``printed_dates`` (#2941): rows whose text prints a date with its day, the
+* ``printed_dates`` (#2941): rows of a manual whose text prints a date with its day, the
   rows in which no such date says at any place that something begins, the rows
   in which none says it at every place (the rule), and how many of these have
   no metadata basis either.
@@ -93,12 +93,15 @@ def row_evidence(row: Mapping[str, Any]) -> sde.StartDateEvidence:
 
 
 def _date_places(text: str) -> dict[date, list[bool]]:
-    """Per printed date with its day: whether each place says that it is a start."""
+    """Per printed date with its day: whether each place says that it is a start.
+
+    The check's own reader decides whether a place prints the date.
+    """
 
     places: dict[date, list[bool]] = {}
     for found in FULL_DATE.finditer(text):
         value = _printed_day(found.group(0))
-        if value is not None:
+        if value is not None and sde.text_prints_date(found.group(0), value):
             places.setdefault(value, []).append(says_start(text, *found.span()))
     return places
 
@@ -132,7 +135,7 @@ def row_findings(row: Mapping[str, Any]) -> set[str]:
     evidence = row_evidence(row)
     blanked = without_manual_numbers(text, evidence.manual_prefixes)
     places = _date_places(blanked)
-    if places:
+    if places and sde.is_manual_citation(evidence.unit_citation_paths[0]):
         found.add("printed_dates.rows")
         other = bool(evidence.metadata_dates)
         for name, says in (("at_any_place", any), ("at_every_place", all)):

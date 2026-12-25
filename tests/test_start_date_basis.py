@@ -237,8 +237,10 @@ def test_a_date_derived_from_a_printed_date_is_not_printed():
     assert found(module("2008-10-01"), evidence(), citation=STATUTE, text=text) == [
         (WITHOUT, "2008-10-01")
     ]
-    # The printed day is the last one before the start, so it is no start either.
-    assert found(module("2008-09-30"), evidence(), citation=STATUTE, text=text) == [
+    statute = evidence(unit_citation_paths=(STATUTE,))
+    assert found(module("2008-09-30"), statute, citation=STATUTE, text=text) == []
+    # In a manual, the last day before the start is no start either (#2941).
+    assert found(module("2008-09-30"), evidence(), text=text) == [
         (WITHOUT, "2008-09-30")
     ]
 
@@ -584,7 +586,7 @@ def test_the_label_in_front_of_a_printed_date_gives_its_kind(line):
     ):
         ev = evidence(unit_citation_paths=paths)
         assert _printed_kind(ev, text) == expected
-        basis = None if text in NO_START else "printed"
+        basis = None if text in NO_START and MANUAL in paths else "printed"
         assert start_basis(ev, date(2024, 10, 1), source_text=text) == basis
 
 
@@ -2690,7 +2692,7 @@ def test_a_day_first_date_with_of_needs_a_four_digit_year(text, value):
 def test_a_day_first_date_prints_its_day(text, value):
     assert sde.text_prints_date(text, value)
     assert sde.excerpt_prints_date(text, value)
-    # In a unit text the day of a payment or a directive is no start (#2941).
+    # In a manual the day of a payment or a directive is no start (#2941).
     expected = [] if text.startswith("Rev.") else [(WITHOUT, value.isoformat())]
     assert found(module(value.isoformat()), evidence(), text=text) == expected
 
@@ -3112,9 +3114,20 @@ def _versions_module(*starts: str) -> dict:
     ("text", "starts", "derived"),
     [
         (
+            "The State was exempt from the requirement 1/01/2009 through 12/31/2018.",
+            ("2009-01-01", "2019-01-01"),
+            "2019-01-01",
+        ),
+        (
             "The State was exempt from the requirement from 1/01/2009 through 12/31/2018.",
             ("2009-01-01", "2019-01-01"),
             "2019-01-01",
+        ),
+        (
+            "The TANF pilot ran 1/1/2025 through 12/31/2025. SNAP households "
+            "receive the allowance.",
+            ("2025-01-01", "2026-01-01"),
+            "2026-01-01",
         ),
         (
             "The TANF pilot ran from 1/1/2025 through 12/31/2025. SNAP households "
@@ -3161,7 +3174,9 @@ def _versions_module(*starts: str) -> dict:
     ],
     ids=[
         "own-period",
+        "own-period-from",
         "other-program",
+        "other-program-from",
         "example",
         "certification-period",
         "negated",

@@ -184,9 +184,10 @@ def test_the_count_reads_a_folder_of_rows(tmp_path):
         row("us/guidance/b/1", "The 2026-27 guide."),
         row("us/guidance/b/2", "The 2026-27 guide of March 1, 2026."),
         row("us/guidance/b/3", "The 2026-27 guide.", expression_date="2026-03-01"),
-        row("us/guidance/b/4", "On 5/16/80. Beginning 5/16/80."),
+        row("us/manual/b/4", "On 5/16/80. Beginning 5/16/80."),
+        row("us/statute/7/4", "On 5/16/80. Beginning 5/16/80."),
         row(
-            "us/guidance/b/6",
+            "us/manual/b/6",
             "Approved March 1, 2026.",
             metadata={"effective_date": "2026-03-01"},
         ),
@@ -196,7 +197,7 @@ def test_the_count_reads_a_folder_of_rows(tmp_path):
     file.parent.mkdir()
     file.write_text("".join(json.dumps(item) + "\n" for item in rows))
     result = report(tmp_path, workers=1)
-    assert result["distinct_rows_with_text"] == 7
+    assert result["distinct_rows_with_text"] == 8
     counts = {k: v["rows"] for k, v in result.items() if isinstance(v, dict)}
     assert counts == {
         "manual_numbers.rows": 2,
@@ -204,9 +205,9 @@ def test_the_count_reads_a_folder_of_rows(tmp_path):
         "manual_numbers.snapshot_opens": 1,
         "year_ranges.rows": 3,
         "year_ranges.snapshot_closes": 1,
-        "printed_dates.rows": 4,
-        "printed_dates.no_start_form_at_any_place": 3,
-        "printed_dates.no_start_form_at_any_place_and_no_other_basis": 2,
-        "printed_dates.no_start_form_at_every_place": 4,
-        "printed_dates.no_start_form_at_every_place_and_no_other_basis": 3,
+        "printed_dates.rows": 3,
+        "printed_dates.no_start_form_at_any_place": 2,
+        "printed_dates.no_start_form_at_any_place_and_no_other_basis": 1,
+        "printed_dates.no_start_form_at_every_place": 3,
+        "printed_dates.no_start_form_at_every_place_and_no_other_basis": 2,
     }

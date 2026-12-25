@@ -76,9 +76,9 @@ only when one of five bases holds, computed by code from
 :class:`StartDateEvidence`, never written by the model
 (:func:`start_basis`):
 
-* ``printed``: the unit text prints the date as a day on which something
-  begins (``text_start_forms``), or the start-date proof evidence of the same
-  rule prints it;
+* ``printed``: the unit text, or the start-date proof evidence of the same
+  rule, prints the date; the text of a manual only as a day on which something
+  begins (``text_start_forms``);
 * ``heading``: the unit's witnessed publisher heading states it in the
   effective-label shape;
 * ``metadata``: the corpus row metadata states it (:data:`STATED_DATE_FIELDS`),
@@ -3076,8 +3076,9 @@ def start_basis(
     First, a revision date of the row metadata is ``revision``, also when the
     page prints it, and has no basis when an effective date overrides it: the
     record then tells a revision date from an effective date. After that, in
-    order: ``printed`` (the unit text prints the date and says at every such
-    place that something begins, :func:`text_prints_start`, or a start-date
+    order: ``printed`` (the unit text prints the date, a manual's text with a
+    form at every such place that says that something begins,
+    :func:`text_prints_start`, or a start-date
     proof text of the same rule from outside the unit body, whose atom cites
     this unit's requested path, prints it: :func:`start_date_proof_texts`,
     :func:`excerpt_prints_date`),
@@ -3096,7 +3097,11 @@ def start_basis(
         return START_BASIS_REVISION if start in evidence.metadata_dates else None
     prefixes = evidence.manual_prefixes
     unit_text = without_manual_numbers(source_text, prefixes)
-    if text_prints_start(unit_text, start, text_prints_date) or any(
+    if any(map(is_manual_citation, evidence.unit_citation_paths)):
+        printed = text_prints_start(unit_text, start, text_prints_date)
+    else:
+        printed = text_prints_date(unit_text, start)
+    if printed or any(
         excerpt_prints_date(without_manual_numbers(text, prefixes), start)
         for text in proof_texts
     ):
@@ -3245,8 +3250,8 @@ def available_start_bases_text(evidence: StartDateEvidence, source_text: str) ->
     """The bases this unit offers, as the issue and its `expected` name them."""
 
     parts = [
-        "`printed`: a date that the unit text prints only as a start (`effective`, "
-        "`on or after`), or a date printed in the evidence text of "
+        "`printed`: a date printed in the unit text (of a manual only as a start, "
+        "such as `effective` or `on or after`) or in the evidence text of "
         f"an `{START_DATE_PROOF_KIND}` proof atom of the same rule"
     ]
     heading_start = heading_effective_date(evidence.publisher_heading)
@@ -3384,8 +3389,8 @@ def start_basis_issues(
                 "effective date: the effective date dates the text"
                 if overridden
                 else f"{where}: {what} with no basis in this unit's evidence. It "
-                "is not printed in the unit text as a day on which something "
-                "begins, or in an "
+                "is not printed in the unit text (of a manual: not at every place "
+                "as a day on which something begins) or in an "
                 f"`{START_DATE_PROOF_KIND}` proof atom of the same rule that "
                 "cites this unit, it "
                 "is not the heading's start, the corpus metadata does not "

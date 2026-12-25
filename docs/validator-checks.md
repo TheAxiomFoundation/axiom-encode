@@ -495,9 +495,9 @@ The rule is one positive structural test. Code computes a basis for each
 distinct `effective_from` (including the `from` alias and rule-level implicit
 versions), in this order (`start_basis`):
 
-- `printed`: the unit text prints the date (`text_prints_date`) and says at
-  every such place that something begins (`text_start_forms.py`, #2941; see the
-  limits below), or the
+- `printed`: the unit text prints the date (`text_prints_date`; the text of a
+  manual must also say at every such place that something begins,
+  `text_start_forms.py`, #2941; see the limits below), or the
   evidence text of an `effective_period` proof atom of the same rule whose
   `source.corpus_citation_path` is the unit's requested path prints it, and
   that text lies outside the unit text (`start_date_proof_texts`, such as a
@@ -792,7 +792,10 @@ Known limits of the rule:
   (`us-in/manual/dfr/snap-tanf-program-policy-manual/page-240` and `page-271`).
   Limit: a dating phrase with no listed word beside an accepted form is not seen
   (`approved`, `implemented`).
-- A date with its day in the unit text is a start only in a positive form.
+- In a manual, a date with its day in the unit text is a start only in a positive
+  form. In every other document class it needs none, because statutes and
+  regulations often give a right start without one ("to $2,400 on January 1, 1985,
+  to $2,550 on January 1, 1986"; "before January 1, 2020, 30 percent").
   Directly in front of it stands "effective", "operative", "takes effect",
   "comes into force" (or "effect", "operation"), "with effect from", "has effect
   from", "in force from", "beginning", "starting", "commencing", "on or after",
@@ -801,21 +804,23 @@ Known limits of the rule:
   "cannot" or "ceases to" up to two words before; or a stamp ("Revised", "Rev.",
   "Updated", "Issued") that opens its line or clause. Or directly behind it stands
   the end of a period ("October 1, 2025 through September 30, 2026") or "and
-  after", where the date opens that period; a word in capitals, such as the title
-  of a table, can stand in front of it there. Or the date is the end of a period
+  after", unless a word in front of the date makes it an end itself ("before",
+  "prior to", "through", "until", "after"). Or the date is the end of a period
   behind "but before", and the same sentence opens that period with "beginning" or
   "on or after": the next state begins there, so in "beginning on and after January
-  1, 2025 but before January 1, 2027" both dates are starts. Every place that
-  prints the date must have such a form. So "entered on 5/16/80 ... beginning
-  5/16/80" and "prior to July 1, 2004 ... on or after July 1, 2004" give no start.
-  The cost: a right start in another form (`[Eff and comp 11/19/05]`, `NMAC - N,
-  07/01/2004`, `(08/01/2024, 23-28)`, `the rule 1/1/2025 through 12/31/2025`
-  without "from", the end of a period behind "and before" or "but prior to", or
-  "Effective upon enactment, July 4, 2025"), or one that the text also prints
-  another way, needs another basis. Limits on the other side: "repealed effective
-  July 1, 2024", the benefit period of an example person ("from 3/1/2021 through
-  2/28/2022", also with "but before") and another beginning than that of the rule
-  still count. A date in an `effective_period` proof text from outside the unit
+  1, 2025 but before January 1, 2027" both dates are starts. A line break can stand
+  between the words of a form. Every place that prints the date must have such a
+  form. So "entered on 5/16/80 ... beginning 5/16/80" and "prior to July 1, 2004 ...
+  on or after July 1, 2004" give no start. The cost: a right start in another form
+  (`(08/01/2024, 23-28)`, "increased to $50 on July 1, 2024", the end of a period
+  behind "and before" or "but prior to", or "Effective upon enactment, July 4,
+  2025"), or one that the text also prints another way, needs another basis.
+  Limits on the other side, where the date still counts as before: "repealed
+  effective July 1, 2024"; the benefit period of an example person ("from 3/1/2021
+  through 2/28/2022", also with "but before"); a range of birth dates in a table
+  ("1/2/57 thru 1/1/58"); a period whose end is no date or lies before its start; a
+  "beginning" elsewhere in a sentence with "but before"; and another beginning than
+  that of the rule. A date in an `effective_period` proof text from outside the unit
   text needs no form.
 - A manual number has the shape of a date (`WAG 06-20-00`, `PM 03-02-00`). It
   is read as a number, so it bars no snapshot and supports no start, only where

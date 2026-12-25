@@ -12,7 +12,17 @@ import pytest
 
 from axiom_encode.harness import start_date_evidence as sde
 from axiom_encode.harness.text_start_forms import FULL_DATE, text_prints_start
-from tests.test_start_date_basis import WITHOUT, evidence, found, module
+from scripts.count_start_date_forms import _date_places
+from tests.test_start_date_basis import (
+    MANUAL,
+    POLICY,
+    REGULATION,
+    STATUTE,
+    WITHOUT,
+    evidence,
+    found,
+    module,
+)
 
 DAY = date(2024, 7, 1)
 REPLAY = Path(__file__).parent / "fixtures" / "us_replay_benchmark"
@@ -82,6 +92,29 @@ def test_every_form_of_a_date_is_judged(printed):
         "July 1, 2024, or later",
         "from July 1, 2024 onward",
         "Effective July 1, 2024. The limit begins on July 1, 2024.",
+        "The rate took effect on July 1, 2024.",
+        "Updated: July 1, 2024",
+        "Start Date: 07/01/2024",
+        "Beginning Date: 07/01/2024",
+        "Households not living in Alaska effective July 1, 2024",
+        "from July 1, 2024 forward",
+        "paid July 1, 2024 and thereafter",
+        "The rate is 5 percent July 1, 2024 until July 1, 2025.",
+        # Stored text wraps: a line break can stand between any two words.
+        "The rule takes\neffect on July 1, 2024.",
+        "This Order comes\ninto\nforce on July 1, 2024.",
+        "The amount is in\nforce\nfrom July 1, 2024.",
+        "for quarters beginning on or\nafter July 1, 2024.",
+        "effective as\nof the\nJuly 1, 2024",
+        "the period July 1, 2024\nthrough June 30, 2025",
+        "for months of July 1, 2024\nand\nafter",
+        # A period opens behind any word that doesn't end one.
+        "exempt from the rule July 1, 2024 through June 30, 2025",
+        "the 6-month periods July 1, 2024 through December 31, 2024 and January 1, "
+        "2025 through June 30, 2025",
+        "(A) July 1, 2024, through June 30, 2025, shall be 3.25 percent",
+        "The pilot ran 7/1/2024 thru 6/30/2025.",
+        "applies to July 1, 2024 through June 30, 2025",
         # Plain words of commencement.
         "This section shall become operative on July 1, 2024.",
         "Operative date: July 1, 2024",
@@ -146,8 +179,18 @@ def test_a_text_that_says_start(text):
         "(prior to July 1, 2024 or after June 30, 2025)",
         "entered before 7/1/2024 - 9/30/2025",
         "On July 1, 2024 and after June 30, 2025",
-        # A known cost: a period directly behind another word.
-        "exempt from the rule July 1, 2024 through June 30, 2025",
+        "from July 1, 2023 to July 1, 2024 - June 30, 2025",
+        "until July 1, 2024 - June 30, 2025",
+        "prior to July 1, 2024 - June 30, 2025",
+        "7/1/2023 thru 7/1/2024 - 6/30/2025",
+        "after July 1, 2024 through June 30, 2025",
+        "pay it by July 1, 2024 and thereafter once a year",
+        "no later than July 1, 2024 and thereafter once a year",
+        # A line break in a negation.
+        "The rule is not\neffective July 1, 2024.",
+        "The rule is no\nlonger effective July 1, 2024.",
+        "It may not\nbecome\neffective July 1, 2024.",
+        "The rule ceases\nto be effective July 1, 2024.",
         # A list, and no period.
         "Born 7/1/2024\n- 8/1/2025 review",
         # Another event.
@@ -201,6 +244,7 @@ def test_a_text_that_does_not(text):
     ],
 )
 def test_the_text_of_a_replay_fixture(fixture, start, expected):
+    # Judged by the forms, as a manual, whatever document the text is from.
     text = (REPLAY / fixture / "source.txt").read_text(encoding="utf-8")
     candidate = (REPLAY / fixture / "candidate.yaml").read_text(encoding="utf-8")
     assert f"effective_from: '{start}'" in candidate
@@ -208,11 +252,53 @@ def test_the_text_of_a_replay_fixture(fixture, start, expected):
     assert basis(text, date.fromisoformat(start)) == expected
 
 
+@pytest.mark.parametrize(
+    ("path", "text", "day"),
+    [
+        # Words of 42 U.S.C. 1382(a)(3), 26 U.S.C. 25D and 47 CFR 54.403.
+        (STATUTE, "to $2,400 on January 1, 1985, to $2,550", date(1985, 1, 1)),
+        (STATUTE, "and before January 1, 2020, 30 percent,", date(2020, 1, 1)),
+        (REGULATION, "(iv) On December 1, 2021, standalone", date(2021, 12, 1)),
+        (POLICY, "Effective upon enactment, July 4, 2025", date(2025, 7, 4)),
+    ],
+)
+def test_only_the_text_of_a_manual_needs_a_form(path, text, day):
+    for paths, expected in (
+        ((path,), "printed"),
+        ((MANUAL,), None),
+        ((path, MANUAL), None),
+    ):
+        unit = evidence(unit_citation_paths=paths)
+        assert sde.start_basis(unit, day, source_text=text) == expected
+
+
 def test_a_cut_window_opens_no_clause():
     # Exactly at the cut, the stamp seems to stand at the start of the text.
     for length in range(30, 60):
         assert basis("a" * length + " revised July 1, 2024") is None
     assert basis("as" + " " * 395 + "revised July 1, 2024") is None
+    assert basis("\n" + " " * 395 + "revised July 1, 2024") is None
+    assert basis("\n" + " " * 380 + "revised July 1, 2024") == "printed"
+
+
+def test_the_count_reads_the_dates_of_the_check():
+    for printed in PRINTS:
+        assert _date_places(f"Effective {printed}.") == {DAY: [True]}
+    assert _date_places("Beginning 5/16/80.") == {date(1980, 5, 16): [True]}
+    # Neither of them reads a month in small letters.
+    mixed = "Effective July 1, 2024. Paid july 1, 2024."
+    assert basis(mixed) == "printed"
+    assert _date_places(mixed) == {DAY: [True]}
+    assert basis("Effective july 1, 2024.") is None
+    assert _date_places("Effective july 1, 2024.") == {}
+    judged = 0
+    for file in sorted(REPLAY.glob("*/source.txt")):
+        text = file.read_text(encoding="utf-8")
+        for value, places in _date_places(text).items():
+            judged += 1
+            says = text_prints_start(text, value, sde.text_prints_date)
+            assert says == all(places), (file.parent.name, value)
+    assert judged > 50
 
 
 def test_a_month_with_a_year_keeps_its_own_form():
@@ -245,5 +331,5 @@ def test_the_message_says_what_is_missing():
         corpus_citation_path="us-zz/manual/agency/snap/block-3",
         evidence=unit,
     )
-    assert "not printed in the unit text as a day on which something begins" in issue
-    assert "a date that the unit text prints only as a start" in issue
+    assert "not at every place as a day on which something begins" in issue
+    assert "a date printed in the unit text (of a manual only as a start" in issue
