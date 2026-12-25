@@ -965,6 +965,90 @@ then. It signs nothing and changes no file of the checkout. The three public key
 verification-only local encode; without them the reviewer gets the scrubbed
 environment of a protected run, which is not made for a subscription CLI.
 
+**A record from the encode itself.** Step 1 is a second reviewer call for
+bytes that a plain `encode` has already reviewed. To keep that first review
+instead, give the encode a file name:
+
+```bash
+uv run axiom-encode encode <citation> ... --write-candidate-review-record records/<unit>.json
+```
+
+The run then writes the same two files as `create` (the record, and
+`<file>.raw.txt` with the raw reviewer output), with the same builder, and
+prints one line:
+
+```text
+candidate_review_record=written status=<status> advisory_findings=<N> file=<file>
+candidate_review_record=not_written status=<status> advisory_findings=<N> reason=<reason>
+```
+
+**Only `written status=passed` admits a candidate.** Then commit the module
+and its companion test unchanged and go on with step 2. Any other written
+record is at the same path and admits nothing. It exists so that the verdict
+stays known, and no candidate goes into a train with it. The option adds no
+model call, changes no prompt, and never changes the result of the encode.
+
+| `status` | Meaning | File |
+|---|---|---|
+| `passed` | The review passed. | Only for a clean candidate, and only when the check of the signing run admits the record for the exact bytes on disk. |
+| `failed`, `partial` | The review did not pass. | `failed` also for a candidate that is not clean. |
+| `error` | The review did not pass, and its findings are withheld (a local detail, or more than 64 findings). The field `error` says why, without finding text. | Yes. |
+| `unavailable` | The review came to no verdict for the bytes on disk. | No. |
+| `unbound` | A review ran, but the module can have no record (for example zero rules). | No. |
+| `none` | No reviewer ran on the final candidate. | No. |
+
+The line can also say `not_written` with a status that has a verdict. For
+`passed`, the candidate is not clean, or the findings cannot be recorded (a
+local detail, or more than 64 findings). For any verdict, the module or its
+companion test changed after the review, or the write failed. The field
+`reason` says which. Nothing can be handed over then: a runner treats a
+`not_written status=failed` as a review that did not pass.
+
+**A second review of the same bytes.** Only the publisher refuses one: a later
+record for the same bytes is refused by `scripts/publish_candidate_review.py`,
+and only when the first record was given to it. The check of the signing run
+reads no ledger, and `create` reads none either. So for a train that an owner
+dispatches, the rule for the runner is the only guard: a runner that has a
+record that did not pass must not review the same bytes again, and must not
+use a later pass for them.
+
+The publisher searches no directory. Hand a record over with `--record <file>`
+and the ledger of the review machine: one file for each call, in the order in
+which the reviews were made. The review is then in the ledger, also when
+nobody is enrolled and nothing is published. The publisher takes at most three
+versions of one module (`MAX_REVIEWS_PER_MODULE`), and each record it was
+given counts, also one of a failed encode. The recommended rule is therefore:
+hand over the record of each candidate that passed validation, whether its
+review passed or not. Keep the record of a candidate that is not clean with
+its attempt.
+
+Limits and conditions:
+
+- A repair or a retry makes a new review. The record is the last one's, for
+  the last bytes. A failed review of bytes that a repair or a retry replaced
+  leaves no record; only `run.attempt`, which counts the reviews of that run,
+  shows that there was one.
+- `reviewed.commit` is null, because the candidate is in no commit yet. The
+  two file digests bind the review. `encoder.commit` is the commit at the
+  start of the run.
+- The reviewer inside `encode` also reads the advisory validator findings of
+  the run; `create` has none to show. `advisory_findings` in the output line
+  counts all of them; the prompt shows at most 10 and gives the number of the
+  others. The v1 record has no field for them, only the digest of the prompt
+  really sent; a v2 schema should add one. The signing run compares neither.
+  It takes the record in the pull request body, and refuses the unit when the
+  body holds two.
+- No finding text with a machine-local path, an e-mail address, or the login
+  name in a path or before an `@` is written: a passed review with such a
+  finding leaves no record, any other an `error` record. The whole finding is
+  searched, also the part that the record cuts off. A login name alone in
+  a sentence is not found and is written, because it can be an ordinary word.
+  The raw output is not searched: keep it local.
+- The file must not exist, its directory must, and it must be outside the
+  RuleSpec checkout. This is checked before the first model call. The option
+  is refused with `--apply`, with `--skip-reviewers` and for a replacement,
+  which still needs `create --replacement-base`.
+
 `render` writes one block per record. The block starts and ends with a marker
 line, holds a readable part (status, hashes, reviewer, every finding with its
 mark) and ends with one fenced `json` block that carries the record on one
