@@ -58,7 +58,7 @@ def _plain_condition(text: str) -> str:
     text = re.sub(r"^\s*(?:\([a-z0-9]+\)\s*)+", "", text, flags=re.I).strip()
     if re.search(r"[.;:]\s*\S", text) or re.search(
         r"\b(?:unless|except|other|not|no|neither|nor|without|lacks?|cannot|ceas\w+|"
-        r"where|in the case of|provided)\b",
+        r"where|in the case of|provided|otherwise|else|instead|rather)\b",
         text,
         re.I,
     ):
@@ -71,6 +71,8 @@ def _plain_condition(text: str) -> str:
         found[0].end() == len(text)
         and text.count(",") == 1
         and text[: found[0].start()].rstrip().endswith(",")
+        # In "90 or 120, if ..." the condition may govern only the second part.
+        and not re.search(r"\b(?:or|and)\b", text[: found[0].start()], re.I)
     )
     return found[0][0].rstrip(".;:") if opens or ends else ""
 
@@ -120,6 +122,9 @@ def named_witnesses(
     clause = sc._collapse_text(branch.text)
     part = exception_part(branch.text, requirement=requirement)
     if part is not None and part[1] != (requirement == "exclude"):
+        return set()
+    if re.search(r"\bbut\s+not\s+(?:if|when|where)\b", clause, re.I):
+        # The later check of the direction doesn't read these words.
         return set()
     cited = _CITED_CONDITION.search(clause)
     cited_words, cited_requirement = "", requirement

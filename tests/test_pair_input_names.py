@@ -1,5 +1,6 @@
 """True names of the switched fact that the pair check missed (#2968, #2944)."""
 
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -83,6 +84,18 @@ VETERAN = "person_is_veteran"
         ("The days are 90, increased to 120, if the person is a veteran.", "allowed", f"not {VETERAN}", False),
         ("The days are 90 for an illness, if the person is a veteran.", "allowed", f"not {VETERAN}", True),
         ("The days are 90. The insurer is told, if the person is a veteran.", "allowed", f"not {VETERAN}", False),
+        # Paragraph (1) also gives something to everyone else.
+        ("If the person is a veteran, the days are 120, otherwise 90.", "allowed", f"not {VETERAN}", False),
+        ("If the person is a veteran, the days are 120, or else 90.", "allowed", f"not {VETERAN}", False),
+        ("If the person is a veteran, the days are 120, and 90 for everyone else.", "allowed", f"not {VETERAN}", False),
+        ("If the person is a veteran, the days are 120, instead of 90.", "allowed", f"not {VETERAN}", False),
+        ("If the person is a veteran, the days are 120 rather than 90.", "allowed", f"not {VETERAN}", False),
+        ("The rate is 90 or 120 a week, if the person is a veteran.", "allowed", f"not {VETERAN}", False),
+        ("The days are 90 and increase to 120, if the person is a veteran.", "allowed", f"not {VETERAN}", False),
+        ("The days are 90, if the person is a veteran.", "allowed", f"not {VETERAN}", True),
+        ("If the person is a veteran, the days are 90.", "allowed", f"not {VETERAN}", True),
+        # The only comma stands elsewhere.
+        ("For an illness, the days are 90 if the person is a veteran.", "allowed", f"not {VETERAN}", False),
         ("If the person is a veteran, the days are 90.", "no claim is allowed", f"not {VETERAN}", False),
         ("If the person is a veteran, the days are 90.", "refused", VETERAN, False),
     ],
@@ -129,6 +142,8 @@ def test_one_not_is_no_neither_for_a_second_clause():
     assert active("if the person is neither registered nor resident", name)
     assert not active("if the person is not registered or is a resident", name)
     assert not active("if the person is not registered or lives as a resident", name)
+    for joined in ("and insured or resident", "but insured or resident"):
+        assert not active(f"if the person is not registered {joined}", name)
 
 
 REFUSED = "employer_refused_to_conform_to_agreement"
@@ -294,7 +309,8 @@ def test_a_pointer_cannot_take_the_licence_pair(table, pointer_first):
 
 
 @pytest.mark.parametrize(
-    "ending", ["lived abroad", "can work", "insured or lives abroad"]
+    "ending",
+    ["lived abroad", "had lived abroad", "can work", "insured or lives abroad"],
 )
 def test_one_not_does_not_cover_an_independent_verb(ending):
     name = "neither_registered_nor_" + ending.replace(" ", "_")
@@ -339,6 +355,72 @@ def test_a_short_name_cannot_replace_numeric_evidence():
     assert _named_pair(name, "", condition)
     assert not _named_pair(name, "", condition, transition=(17, 18))
     assert not _named_pair(name, "", condition, interval=interval)
+
+
+def test_a_short_name_cannot_state_an_age():
+    [witness] = _named_pair(BENEFICIARY, "", UNLESS)
+    shown = [
+        names.named_witnesses(
+            {replace(witness, calendar_attainment_age=age)},
+            SimpleNamespace(text="", path=()),
+            condition_text=UNLESS,
+            numeric_interval=None,
+            requirement="exclude",
+            source_text="",
+            corpus_citation_path="",
+            principal_rules={"result": {"name": "result"}},
+            asserted_by_rule={},
+        )
+        for age in (None, 65)
+    ]
+    assert [len(pairs) for pairs in shown] == [1, 0]
+
+
+def test_a_cited_label_that_stands_twice_lends_no_condition(monkeypatch):
+    clause = "For a period to which paragraph (1) does not apply, the claim is allowed."
+    parts = [
+        SimpleNamespace(path=("a", "1"), text=f"(1) If the person is {who}, it is 90.")
+        for who in ("a veteran", "insured")
+    ]
+    for structure, found in ((parts[:1], 1), (parts, 0)):
+        monkeypatch.setattr(
+            names.sc, "recognize_source_structure", lambda *_, s=structure, **__: s
+        )
+        pairs = _named_pair(VETERAN, clause, "does not apply", path=("a", "2"))
+        assert len(pairs) == found
+
+
+@pytest.mark.parametrize("word", ["if", "when"])
+@pytest.mark.parametrize(
+    "lead",
+    [
+        "The supplement is payable to a resident",
+        "A resident may receive the supplement",
+        "A person who is a resident is eligible",
+        "A resident is exempt",
+        "A resident qualifies for the supplement",
+        "The supplement shall be paid to a resident",
+        "A resident may claim the supplement",
+    ],
+)
+def test_but_not_if_cannot_let_a_reversed_rule_through(lead, word):
+    law = f"{lead}, but not {word} the person is a beneficiary."
+    cases = [
+        ("2021", {"is_resident": r, BENEFICIARY: b}, {"supplement_payable": r and b})
+        for r in (False, True)
+        for b in (False, True)
+    ]
+    rules = {"supplement_payable": f"is_resident and {BENEFICIARY}"}
+    assert pair_finding(law, rules, cases)
+
+
+@pytest.mark.parametrize("word", ["if", "when", "where"])
+def test_a_clause_with_but_not_if_gets_no_new_match(word):
+    ending = f"{word} the person is a beneficiary."
+    assert _named_pair(BENEFICIARY, f"A resident is exempt, except {ending}", UNLESS)
+    assert not _named_pair(
+        BENEFICIARY, f"A resident is exempt, but not {ending}", UNLESS
+    )
 
 
 def test_only_the_citing_condition_can_borrow_the_sibling_condition():
