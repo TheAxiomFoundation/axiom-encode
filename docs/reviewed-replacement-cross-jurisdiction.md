@@ -555,6 +555,28 @@ reloads the corpus each time, so 134 programs on two trees cost
 2 × 134 × 55 s ≈ **4.1 hours** serial through the launcher, against about 2
 minutes when the corpus loads once.
 
+`.github/workflows/whole-tree-validation-timing.yml` measures the hosted
+runner: by dispatch only, for the fixed unit `us/statutes/42/1397ff/e.yaml`,
+on the runner class of the signing job, with no secret, no signature and no
+write. `scripts/time_whole_tree_validation.py` turns the validation on inside
+its own process; every committed switch stays off. Its candidate is the base
+tree with one trailing comment line in the replaced module, so **a run
+measures time, not correctness**. No other module imports this unit, so two
+stages are at their floor: only the unit's own companion test and the test of
+every composition that a program serves run, and the determinism recheck has no
+changed unit. A replaced module with importers adds the companion test of every module that reaches it,
+and its real changes add rechecks. So **a run inside the job limit does not
+show that the lane fits that limit for a widely imported unit**; the compile
+stages are the part that carries over. The report gives the selected and the
+skipped tests and the units that hold the replaced module, by kind. When tests
+were refused without a run (for example because the composer failed on one
+program), or when every selected test ended with a file error, the result is
+`refused-incomplete` and the job fails: the test stage is then not measured.
+Some tests end with a file error in a normal run, so the report counts the
+selected tests by the stage of that error; many of them mean that the run is
+not a full measurement. The report is a JSON artifact that keeps every finished
+stage if the time limit stops the run.
+
 ## 9. Attack analysis
 
 Each finding of the five review rounds of slices 3–4, and what makes it
@@ -784,6 +806,11 @@ recorded rewrites equals the signed digest), requires the receipt at the
 primary's owner path to list the pinner with the same digests, and checks the
 pinner's owner census at installation and that no other owner layout names
 the pinner afterwards.
+
+**Publication.** The hosted run publishes exactly the paths that the signed
+receipt names, in every jurisdiction and owner layout, and refuses any other
+change of the checkout or of the candidate (`verify_publication`; the table is
+in `docs/reviewed-pr-promotion.md`, "Pin cascade publication").
 
 **Owner class (owner decision, switched off).** A pin-refresh manifest is
 its own owner kind, never a generator owner: it re-encoded nothing. Each

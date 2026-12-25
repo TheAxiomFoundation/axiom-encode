@@ -411,6 +411,51 @@ def test_engine_detail_is_bounded_and_has_no_machine_paths():
     )
 
 
+def test_bounded_engine_detail_keeps_the_error_after_long_warnings(tmp_path):
+    warnings = "\n".join(
+        f"warning[unknown_key]: RuleSpec file `a.yaml`: {index} " + "w" * 200
+        for index in range(4)
+    )
+    error = "failed to load RuleSpec module `us:a`: invalid field"
+    assert len(warnings) > guard.MAX_ENGINE_DETAIL_CHARS
+
+    module = tmp_path / "m.yaml"
+    module.write_text(PARENT)
+    verdict = guard.probe_module_loads(
+        module,
+        engine_identity="warnings",
+        roots=(tmp_path,),
+        compile_module=lambda path: (1, f"{warnings}\n{error}\n"),
+    )
+    assert verdict == guard.LoadProbe(False, error)
+
+    # The printed line and the repair manifest hold the same bounded text.
+    issue = f"Axiom rules engine compile failed: {warnings}\n{error}"
+    assert cli._eval_compile_issue_lines(_failed_result([issue])) == [
+        f"Axiom rules engine compile failed: {error}"
+    ]
+
+
+@pytest.mark.parametrize(
+    "output",
+    [
+        "",
+        "invalid formula",
+        "invalid formula\n",
+        "a line that names warning[x]: is not a warning",
+        "warning[a]: one\nwarning[b]: two\n",
+        "Axiom rules engine compile failed: warning[a]: one\nwarning[b]: two",
+    ],
+)
+def test_output_without_a_warning_or_without_an_error_is_unchanged(output):
+    assert guard.without_engine_warnings(output) == output
+
+
+def test_warnings_after_the_error_are_left_out_too():
+    output = "warning[a]: one\n\ninvalid formula\nwarning[b]: two\nsecond line\n"
+    assert guard.without_engine_warnings(output) == "invalid formula\nsecond line"
+
+
 def test_excluded_import_note_lists_reasons_and_names():
     descriptions = guard.exported_rule_descriptions(_module("us/x", "alpha"))
     assert descriptions == ["alpha (entity Person, dtype Judgment, period Month)"]
