@@ -39,7 +39,6 @@ from axiom_encode.harness import (
     amendment_start_evidence,
     start_date_evidence,
     text_number_forms,
-    text_start_forms,
 )
 from axiom_encode.harness.amendment_start_evidence import (
     amendment_starts,
@@ -215,7 +214,6 @@ def basis_code() -> dict[str, str]:
         start_date_evidence,
         amendment_start_evidence,
         text_number_forms,
-        text_start_forms,
     ):
         digest.update(Path(module.__file__).read_bytes())
     return {"folded_with": __version__, "rule_sha256": digest.hexdigest()}

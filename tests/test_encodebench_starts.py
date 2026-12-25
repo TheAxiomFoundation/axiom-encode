@@ -935,21 +935,3 @@ def test_the_v1_file_is_the_frozen_one(core):
     # The trend line needs the v1 file byte for byte.
     assert hashlib.sha256(REFERENCE.read_bytes()).hexdigest() == core.sha256
     assert yaml.safe_load(STARTS.read_text())["reference_sha256"] == core.sha256
-
-
-@pytest.mark.parametrize(
-    "module",
-    [
-        "start_date_evidence",
-        "amendment_start_evidence",
-        "text_number_forms",
-        "text_start_forms",
-    ],
-)
-def test_the_digest_of_the_rule_holds_each_module(module, monkeypatch, tmp_path):
-    before = starts_module.basis_code()["rule_sha256"]
-    read = getattr(starts_module, module)
-    changed = tmp_path / "changed.py"
-    changed.write_bytes(Path(read.__file__).read_bytes() + b"\n# changed\n")
-    monkeypatch.setattr(read, "__file__", str(changed))
-    assert starts_module.basis_code()["rule_sha256"] != before

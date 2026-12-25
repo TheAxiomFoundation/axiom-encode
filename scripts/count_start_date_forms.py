@@ -10,10 +10,7 @@ depth). The script only reads them and prints JSON:
   prefix that the row names, the rows for which the snapshot opens, and the
   rows where another number of the same shape stays a date;
 * ``year_ranges`` (#2790): rows whose text prints a range of years, and the
-  rows for which only that range closes the snapshot;
-* ``printed_dates`` (#2941): rows of a manual whose text prints a date with its
-  day, the rows that print such a date without any basis for a start, and the
-  rows in which no such date has one.
+  rows for which only that range closes the snapshot.
 
 Each row is judged alone, as a unit of its own, with the readers of the start
 check. The witnessed heading is not computed: the recorded one bars the
@@ -43,14 +40,7 @@ from axiom_encode.harness.text_number_forms import (
     prints_year_range,
     without_manual_numbers,
 )
-from axiom_encode.harness.text_start_forms import FULL_DATE
 
-_MONTHS = {
-    name: index
-    for index, name in enumerate(
-        "jan feb mar apr may jun jul aug sep oct nov dec".split(), 1
-    )
-}
 _SHAPE = re.compile(r"(?<![\d/-])\d{2}-\d{2}-\d{2}(?![\d/-])")
 
 
@@ -91,49 +81,16 @@ def row_evidence(row: Mapping[str, Any]) -> sde.StartDateEvidence:
     )
 
 
-def _printed_days(text: str) -> set[date]:
-    """The dates with their day that the check itself finds printed in ``text``."""
-
-    days = {_printed_day(found.group(0)) for found in FULL_DATE.finditer(text)}
-    return {day for day in days if day and sde.text_prints_date(text, day)}
-
-
-def _printed_day(printed: str) -> date | None:
-    numbers = [int(number) for number in re.findall(r"\d+", printed)]
-    words = re.findall(r"[A-Za-z]{3,}", printed)
-    month = next((w for w in words if w[:3].lower() in _MONTHS), None)
-    if month is not None:
-        day, year, number = numbers[0], numbers[1], _MONTHS[month[:3].lower()]
-    elif numbers[0] > 999:
-        year, number, day = numbers
-    else:
-        number, day, year = numbers
-    if year < 100:
-        year += 2000 if year < 50 else 1900
-    try:
-        return date(year, number, day)
-    except ValueError:
-        return None
-
-
 def row_findings(row: Mapping[str, Any]) -> set[str]:
     """What holds for one row; the names are the keys of the report."""
 
     text = row["body"]
     found: set[str] = set()
     ranged = prints_year_range(text)
-    if not ranged and not FULL_DATE.search(text):
+    if not ranged and _SHAPE.search(text) is None:
         return found
     evidence = row_evidence(row)
     blanked = without_manual_numbers(text, evidence.manual_prefixes)
-    days = _printed_days(blanked)
-    if days and sde.is_manual_citation(evidence.unit_citation_paths[0]):
-        found.add("printed_dates.rows")
-        bases = [sde.start_basis(evidence, day, source_text=text) for day in days]
-        if None in bases:
-            found.add("printed_dates.a_date_without_a_basis")
-        if not any(bases):
-            found.add("printed_dates.no_date_with_a_basis")
     if blanked != text:
         found.add("manual_numbers.rows")
         if _SHAPE.search(blanked):

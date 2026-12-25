@@ -1,0 +1,172 @@
+"""In a manual, the words in front of a printed date can deny a start on it (#2941)."""
+
+from __future__ import annotations
+
+from datetime import date
+
+import pytest
+
+from axiom_encode.harness import start_date_evidence as sde
+from tests.test_start_date_basis import (
+    MANUAL,
+    POLICY,
+    REGULATION,
+    STATUTE,
+    WITHOUT,
+    evidence,
+    found,
+    module,
+)
+
+DAY = date(2024, 7, 1)
+
+
+def basis(text, day=DAY, **kwargs):
+    return sde.start_basis(evidence(), day, source_text=text, **kwargs)
+
+
+# Words of three pages of the SSA manual: SI 00502.108, 01130.455 and 01130.680.
+PERSON = (
+    "For example, if an alien entered the U.S. on 5/16/80 in one of the categories, "
+    "they are a qualified alien, beginning 5/16/80."
+)
+OLD_RULE = "For benefits payable prior to June 1, 2004, count any portion of grants."
+TWO_RULES = (
+    "Prior to July 1, 2004, interest earned is countable income. For SSI benefits "
+    "payable on or after July 1, 2004, interest earned is excluded."
+)
+
+
+@pytest.mark.parametrize(
+    ("text", "start"),
+    [(PERSON, "1980-05-16"), (OLD_RULE, "2004-06-01"), (TWO_RULES, "2004-07-01")],
+)
+def test_the_three_pages_of_the_issue(text, start):
+    day = date.fromisoformat(start)
+    assert sde.text_prints_date(text, day)
+    assert found(module(start), evidence(), text=text) == [(WITHOUT, start)]
+    # The metadata still states a start, and so does a text from outside the page.
+    stated = sde.MetadataStartDates((("effective_date", day),))
+    unit = evidence(stated_metadata=stated)
+    assert sde.start_basis(unit, day, source_text=text) == "metadata"
+    assert basis("The rule.", day, proof_texts=(text,)) == "printed"
+    # Only a manual is read this way; a unit with a manual page is one.
+    for path in (STATUTE, REGULATION, POLICY, "us/guidance/usda/fns/cola"):
+        for paths, expected in (((path,), "printed"), ((path, MANUAL), None)):
+            unit = evidence(unit_citation_paths=paths)
+            assert sde.start_basis(unit, day, source_text=text) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "start"),
+    [
+        # Page stamps of state manuals: Tennessee (with the ligature of the stored
+        # text), North Carolina, Missouri, Pennsylvania, Alabama and Arizona.
+        ("E\ufb00ective Date: 12/01/2022 Date of Next Review", "2022-12-01"),
+        ("Section 220 Change #02-2024 October 01, 2024", "2024-10-01"),
+        ("IM-103 October 4, 2004", "2004-10-04"),
+        ("Reissued March 1, 2012, replacing March 13, 2007", "2012-03-01"),
+        ("[1] Revised 3-13-12", "2012-03-13"),
+        ("Prior Policy\n\nlast revised 04/06/2026", "2026-04-06"),
+        # The stamp or the word "effective" beside the old rule (North Carolina).
+        (
+            "Section 227 Change #1-2026 February 1, 2026\nApplication filed prior to "
+            "02/01/2026 and pending as of 2/1/2026",
+            "2026-02-01",
+        ),
+        (
+            "Effective February 1, 2026, apply the new criteria. For applications "
+            "received before February 1, 2026 but processed on or after February 1, "
+            "2026, decide each month alone.",
+            "2026-02-01",
+        ),
+        # A period that begins, beside the time before it (North Carolina).
+        (
+            "requested during the period of October 1, 2022, through September 30, "
+            "2024. Loss requested prior to October 1, 2022 is not eligible.",
+            "2022-10-01",
+        ),
+        # The last day before the start is the only date of such a page.
+        ("For months beginning after September 30, 2008, it is $10.", "2008-09-30"),
+        ("Beginning January 1, 1997, count none after January 1, 1997.", "1997-01-01"),
+        # Known limits: nothing denies the start, whatever the date is for.
+        ("Paid July 1, 2024.", "2024-07-01"),
+        ("The person entered on July 1, 2024.", "2024-07-01"),
+    ],
+)
+def test_a_date_that_no_word_denies_counts_as_before(text, start):
+    assert basis(text, date.fromisoformat(start)) == "printed"
+
+
+@pytest.mark.parametrize(
+    "front",
+    [
+        "before",
+        "before the",
+        "prior to",
+        "until",
+        "through",
+        "thru",
+        "by",
+        "no later than",
+        "1/1/2024 to",
+        "January 1, 2024, to",
+        "no longer effective",
+        "not effective on",
+        "It does not begin on",
+        "It may not become operative",
+        "It never took effect",
+        "This cannot start",
+        "It ceases to be in force",
+        "The rule did not come into force on",
+    ],
+)
+def test_an_end_or_a_negated_beginning_denies_the_start(front):
+    assert basis(f"{front} July 1, 2024") is None
+    # Stored text wraps, but a blank line ends the sentence.
+    assert basis(f"{front}\nJuly 1, 2024".replace(" ", "\n", 1)) is None
+    assert basis(f"{front}\n\nJuly 1, 2024") == "printed"
+    # A place in another form keeps the date, and a point in time does not.
+    assert basis(f"{front} July 1, 2024. Effective July 1, 2024") == "printed"
+    assert basis(f"{front} July 1, 2024. Starting July 1, 2024") is None
+
+
+@pytest.mark.parametrize("point", ["beginning", "starting", "commencing", "after"])
+def test_an_event_beside_a_point_in_time_denies_the_start(point):
+    assert basis(f"Limits {point} July 1, 2024") == "printed"
+    assert basis(f"Paid on July 1, 2024, due {point} July 1, 2024") is None
+    assert basis(f"Paid on July 1, 2024, due {point} with the 1 July 2024") == (
+        "printed" if point == "after" else None
+    )
+
+
+@pytest.mark.parametrize(
+    "word",
+    [
+        "effective",
+        "operative",
+        "in effect",
+        "takes effect",
+        "in force",
+        "came into force",
+        "begins",
+        "began",
+        "started",
+        "commenced",
+    ],
+)
+def test_a_beginning_on_the_day_is_no_event(word):
+    text = f"It {word} on July 1, 2024, and beginning July 1, 2024 it is $10."
+    assert basis(text) == "printed"
+
+
+def test_the_message_names_the_words():
+    issues = sde.start_basis_issues(
+        module("2004-06-01"),
+        OLD_RULE,
+        corpus_citation_path=MANUAL,
+        evidence=evidence(),
+    )
+    [issue] = map(str, issues)
+    assert "with words that deny a start, such as `prior to`" in issue
+    assert "in a manual none that only ends something" in issue

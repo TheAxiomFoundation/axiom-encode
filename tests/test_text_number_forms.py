@@ -71,11 +71,8 @@ def test_a_manual_number_is_no_date(text):
 def test_a_manual_number_supports_no_start():
     text = "WAG 06-20-00 gives the steps."
     unit = evidence(manual_prefixes=PREFIXES)
+    assert sde.start_basis(evidence(), MEMO_DAY, source_text=text) == "printed"
     assert sde.start_basis(unit, MEMO_DAY, source_text=text) is None
-    # Beside a real start on the same day, the number is no second print of it.
-    both = "WAG 06-20-00. Effective 06-20-00."
-    assert sde.start_basis(evidence(), MEMO_DAY, source_text=both) is None
-    assert sde.start_basis(unit, MEMO_DAY, source_text=both) == "printed"
     proof = {"source_text": "The rule applies.", "proof_texts": [text]}
     assert sde.start_basis(evidence(), MEMO_DAY, **proof) == "printed"
     assert sde.start_basis(unit, MEMO_DAY, **proof) is None
@@ -100,6 +97,7 @@ def test_a_manual_number_supports_no_start():
         # The next block is not directly behind the prefix.
         "WAG\n\n06-20-00",
         # A number next to a real date.
+        "WAG 06-20-00. Effective 06-20-00.",
         "WAG 03-02-00, revised June 20, 2000",
     ],
 )
@@ -184,20 +182,14 @@ def test_the_count_reads_a_folder_of_rows(tmp_path):
         row("us/guidance/b/1", "The 2026-27 guide."),
         row("us/guidance/b/2", "The 2026-27 guide of March 1, 2026."),
         row("us/guidance/b/3", "The 2026-27 guide.", expression_date="2026-03-01"),
-        row("us/manual/b/4", "On 5/16/80. Beginning 5/16/80."),
-        row("us/statute/7/4", "On 5/16/80. Beginning 5/16/80."),
-        row(
-            "us/manual/b/6",
-            "Approved March 1, 2026.",
-            metadata={"effective_date": "2026-03-01"},
-        ),
+        row("us/guidance/b/4", "No number."),
         row("us/guidance/b/5", None),
     ]
     file = tmp_path / "us" / "rows.jsonl"
     file.parent.mkdir()
     file.write_text("".join(json.dumps(item) + "\n" for item in rows))
     result = report(tmp_path, workers=1)
-    assert result["distinct_rows_with_text"] == 8
+    assert result["distinct_rows_with_text"] == 6
     counts = {k: v["rows"] for k, v in result.items() if isinstance(v, dict)}
     assert counts == {
         "manual_numbers.rows": 2,
@@ -205,7 +197,4 @@ def test_the_count_reads_a_folder_of_rows(tmp_path):
         "manual_numbers.snapshot_opens": 1,
         "year_ranges.rows": 3,
         "year_ranges.snapshot_closes": 1,
-        "printed_dates.rows": 3,
-        "printed_dates.a_date_without_a_basis": 2,
-        "printed_dates.no_date_with_a_basis": 2,
     }

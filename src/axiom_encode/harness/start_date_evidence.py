@@ -77,8 +77,8 @@ only when one of five bases holds, computed by code from
 (:func:`start_basis`):
 
 * ``printed``: the unit text, or the start-date proof evidence of the same
-  rule, prints the date; the text of a manual only as a day on which something
-  begins (``text_start_forms``);
+  rule, prints the date; not in a manual whose words around the date speak
+  against a start on it (:func:`_words_deny_start`);
 * ``heading``: the unit's witnessed publisher heading states it in the
   effective-label shape;
 * ``metadata``: the corpus row metadata states it (:data:`STATED_DATE_FIELDS`),
@@ -126,7 +126,6 @@ from axiom_encode.harness.text_number_forms import (
     prints_year_range,
     without_manual_numbers,
 )
-from axiom_encode.harness.text_start_forms import text_prints_start
 
 SCAFFOLD_START = date(1, 1, 1)
 MANUAL_DOCUMENT_CLASS = "manual"
@@ -1393,6 +1392,48 @@ def _printed_date_starts(text: str, value: date) -> Iterator[int]:
         for match in re.finditer(pattern, text):
             if _month_level_lead(text, match.start()):
                 yield match.start()
+
+
+# What stands directly in front of a date in a manual, as far as it says that no
+# rule of the page starts there (#2941): the end of a period or of a rule, also as
+# a beginning that the text negates (`end`), a point in time that a new rule and
+# the status of a person share (`since`), or the day of an event (`event`). "Takes
+# effect on" is none of them. On folded text, as below: a blank line ends the
+# sentence, and a single line break is a wrap.
+_START_WORD = (
+    r"(?:effective|operative|(?:in|takes?|took|into) effect|in force"
+    r"|into (?:force|operation)|beg(?:ins?|an)|start(?:s|ed)?|commence[sd]?)"
+)
+_FRONT_OF_DAY = re.compile(
+    r"(?:(?P<end>\b(?:before|prior to|until|through|thru|by|later than)|\d,? to"
+    r"|\b(?:no longer|not|never|cannot|ceases? to)(?: (?:yet|again|be|become|come|go))*"
+    rf" {_START_WORD}(?: on)?)"
+    r"|(?P<since>\b(?:(?:beginning|starting|commencing)(?: (?:on|with|from))?|after))"
+    rf"|\b{_START_WORD} on|(?P<event>\bon)) (?:the )?\Z",
+    re.IGNORECASE,
+)
+
+
+def _words_deny_start(text: str, places: Iterable[int]) -> bool:
+    """Whether the words in front of a date, printed at ``places``, deny a start.
+
+    They deny it only where each place can be read: one of them is an end ("prior
+    to July 1, 2004, count it; on or after July 1, 2004, do not"), or an event
+    stands beside a point in time ("entered on 5/16/80 ... beginning 5/16/80").
+    One place in any other form, such as "effective" or the stamp of a page,
+    keeps the date.
+    """
+
+    kinds = set()
+    for place in places:
+        before = re.sub(
+            r"\s+",
+            lambda run: "\n" if run[0].count("\n") > 1 else " ",
+            text[max(0, place - _LABEL_WINDOW) : place],
+        )
+        found = _FRONT_OF_DAY.search(before)
+        kinds.add(found and found.lastgroup)
+    return None not in kinds and ("end" in kinds or kinds == {"since", "event"})
 
 
 # The label directly in front of a printed date that says what kind of date it
@@ -3081,9 +3122,8 @@ def start_basis(
     First, a revision date of the row metadata is ``revision``, also when the
     page prints it, and has no basis when an effective date overrides it: the
     record then tells a revision date from an effective date. After that, in
-    order: ``printed`` (the unit text prints the date, a manual's text with a
-    form at every such place that says that something begins,
-    :func:`text_prints_start`, or a start-date
+    order: ``printed`` (the unit text prints the date, and in a manual its words
+    do not deny a start there, :func:`_words_deny_start`, or a start-date
     proof text of the same rule from outside the unit body, whose atom cites
     this unit's requested path, prints it: :func:`start_date_proof_texts`,
     :func:`excerpt_prints_date`),
@@ -3102,10 +3142,9 @@ def start_basis(
         return START_BASIS_REVISION if start in evidence.metadata_dates else None
     prefixes = evidence.manual_prefixes
     unit_text = without_manual_numbers(source_text, prefixes)
-    if any(map(is_manual_citation, evidence.unit_citation_paths)):
-        printed = text_prints_start(unit_text, start, text_prints_date)
-    else:
-        printed = text_prints_date(unit_text, start)
+    places = list(_printed_date_starts(unit_text, start))
+    manual = any(map(is_manual_citation, evidence.unit_citation_paths))
+    printed = places and not (manual and _words_deny_start(unit_text, places))
     if printed or any(
         excerpt_prints_date(without_manual_numbers(text, prefixes), start)
         for text in proof_texts
@@ -3255,8 +3294,8 @@ def available_start_bases_text(evidence: StartDateEvidence, source_text: str) ->
     """The bases this unit offers, as the issue and its `expected` name them."""
 
     parts = [
-        "`printed`: a date printed in the unit text (of a manual only as a start, "
-        "such as `effective` or `on or after`) or in the evidence text of "
+        "`printed`: a date printed in the unit text (in a manual none that only "
+        "ends something, such as `prior to` a date) or in the evidence text of "
         f"an `{START_DATE_PROOF_KIND}` proof atom of the same rule"
     ]
     heading_start = heading_effective_date(evidence.publisher_heading)
@@ -3399,8 +3438,8 @@ def start_basis_issues(
                 "effective date: the effective date dates the text"
                 if overridden
                 else f"{where}: {what} with no basis in this unit's evidence. It "
-                "is not printed in the unit text (of a manual: not at every place "
-                "as a day on which something begins) or in an "
+                "is not printed in the unit text (or, in a manual, only with "
+                "words that deny a start, such as `prior to`) or in an "
                 f"`{START_DATE_PROOF_KIND}` proof atom of the same rule that "
                 "cites this unit, it "
                 "is not the heading's start, the corpus metadata does not "

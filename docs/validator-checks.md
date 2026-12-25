@@ -532,9 +532,8 @@ The rule is one positive structural test. Code computes a basis for each
 distinct `effective_from` (including the `from` alias and rule-level implicit
 versions), in this order (`start_basis`):
 
-- `printed`: the unit text prints the date (`text_prints_date`; the text of a
-  manual must also say at every such place that something begins,
-  `text_start_forms.py`, #2941; see the limits below), or the
+- `printed`: the unit text prints the date (`text_prints_date`; in a manual, not
+  where the words around it deny a start, see the limits below), or the
   evidence text of an `effective_period` proof atom of the same rule whose
   `source.corpus_citation_path` is the unit's requested path prints it, and
   that text lies outside the unit text (`start_date_proof_texts`, such as a
@@ -829,43 +828,20 @@ Known limits of the rule:
   (`us-in/manual/dfr/snap-tanf-program-policy-manual/page-240` and `page-271`).
   Limit: a dating phrase with no listed word beside an accepted form is not seen
   (`approved`, `implemented`).
-- In a manual, a date with its day in the unit text is a start only in a positive
-  form. In every other document class it needs none, because statutes and
-  regulations often give a right start without one ("to $2,400 on January 1, 1985,
-  to $2,550 on January 1, 1986"; "before January 1, 2020, 30 percent").
-  Directly in front of it stands "effective", "operative", "takes effect",
-  "comes into force" (or "effect", "operation"), "with effect from", "has effect
-  from", "in force from", "beginning", "starting", "commencing", "on or after",
-  "from and after" or a date label ("Effective Date", "Issue Date", "Revision
-  Date", "Release Date", "Start Date"); or a stamp ("Revised", "Rev.", "Updated",
-  "Issued") that opens its line or clause. A small letter behind a line break goes on
-  with a sentence, so "The notice was / issued July 1, 2024" has no stamp. A negation
-  of the beginning itself takes the form away: "not effective", "no longer be
-  effective", "does not begin", "ceases to be effective". A negation of anything else
-  doesn't, because a prohibition or an exception begins on its day, too: "does not
-  apply on or after July 1, 2023", "do not count income beginning July 1, 2024", "not
-  lawfully present beginning 10/15/2001". Or directly behind the date stands
-  the end of a period ("October 1, 2025 through September 30, 2026") or "and
-  after", unless a word in front of the date makes it an end itself ("before",
-  "prior to", "through", "until", "after"). Or the date is the end of a period
-  behind "but before", and the same sentence opens that period with "beginning" or
-  "on or after": the next state begins there, so in "beginning on and after January
-  1, 2025 but before January 1, 2027" both dates are starts. A line break can stand
-  between the words of a form. Every place that prints the date must have such a
-  form. So "entered on 5/16/80 ... beginning 5/16/80" and "prior to July 1, 2004 ...
-  on or after July 1, 2004" give no start. The cost: a right start in another form
-  (`(08/01/2024, 23-28)`, "increased to $50 on July 1, 2024", the end of a period
-  behind "and before" or "but prior to", "no longer applies from July 1, 2024", or
-  "Effective upon enactment, July 4, 2025"), or one that the text also prints another
-  way, needs another basis.
-  Limits on the other side, where the date still counts as before: "repealed effective
-  July 1, 2024" and "not effective on or after July 1, 2024"; a wrapped sentence with a
-  capital stamp ("The notice was / Issued"); the benefit period of an example person
-  ("from 3/1/2021 through 2/28/2022", also with "but before"); a range of birth dates in
-  a table ("1/2/57 thru 1/1/58"); a period whose end is no date or lies before its
-  start; a "beginning" elsewhere in a sentence with "but before"; and another beginning
-  than that of the rule. A date in an `effective_period` proof text from outside the
-  unit text needs no form.
+- In a manual, the words directly in front of a printed date can deny a start on it
+  (`_words_deny_start`, #2941). Code has to read every place that prints the date.
+  Either one of them is an end: "before", "prior to", "until", "through", "by",
+  "later than", "1/1/2024 to", or a negated beginning ("no longer effective", "does
+  not begin"). So "prior to July 1, 2004 ... on or after July 1, 2004" gives no
+  start: the page holds two rules, and code cannot tell which one the start belongs
+  to. Or an event stands beside a point in time: "entered on 5/16/80 ... beginning
+  5/16/80" tells of one person. One place in any other form keeps the date, such as
+  "effective", the stamp of a page ("Change #1-2026 February 1, 2026") or the first
+  day of a period. A single line break is a wrap, and a blank line ends the sentence.
+  Limits: a date that no word denies counts whatever it is for ("Paid July 1, 2024",
+  a birth date, "after December 31, 1996"). A right start is refused where the page
+  prints it only as the border between two rules, or only as the end of the old one.
+  It then needs another basis. Every other document class is read without this rule.
 - A manual number has the shape of a date (`WAG 06-20-00`, `PM 03-02-00`). It
   is read as a number, so it bars no snapshot and supports no start, only where
   the unit's row names the prefix (`text_number_forms.py`, #2781): a metadata key
