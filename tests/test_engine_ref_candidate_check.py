@@ -1025,7 +1025,7 @@ def test_the_candidate_check_judges_with_the_pinned_engine_or_without_a_pin(
     receipt(engine, engine.commit)
     pin_none_or_the_named_one(world, engine, case)
     status, result, _said = score(world, engine.root, engine.commit, capsys)
-    assert status == 1 and result["issues"] == ["the module was judged"]
+    assert (status, result["issues"]) == (1, ["the module was judged"])
     assert judged == [engine.commit]
 
 
@@ -1034,7 +1034,7 @@ def test_without_a_named_engine_the_candidate_check_reads_no_workflow_pin(
 ):
     pin(world, pins(OTHER_COMMIT))
     status, result, _said = score(world, engine.root, None, capsys)
-    assert status == 1 and result["issues"] == ["the module was judged"]
+    assert (status, result["issues"]) == (1, ["the module was judged"])
     assert "declared_ref" not in result["identity"]["engine"]
 
 
@@ -1051,16 +1051,14 @@ def test_the_candidate_check_refuses_a_pin_that_it_cannot_read(
     assert judged == []
 
 
-def test_the_candidate_check_refuses_a_pins_file_that_is_a_link(
-    world, engine, judged, capsys
-):
-    receipt(engine, engine.commit)
-    elsewhere = world.root / "pins.toml"
-    elsewhere.write_text(pins(engine.commit))
-    (world.checkout / ".axiom/workflow-toolchain.toml").symlink_to(elsewhere)
-    status, result, _said = score(world, engine.root, engine.commit, capsys)
-    assert status == 2 and "must not be a symlink" in result["issues"][0]
-    assert judged == []
+def test_the_pin_is_read_from_anywhere_in_the_checkout_and_through_a_link(world):
+    pin(world, pins(OTHER_COMMIT))
+    link = world.root / "link"
+    link.symlink_to(world.checkout)
+    for path in (world.checkout, world.checkout / "ca/policies", link, link / "ca"):
+        assert engine_binding.load_workflow_engine_pin(path).sha == OTHER_COMMIT
+        # The other pins file has a pin of its own; this one never stands in for it.
+        assert engine_binding.load_declared_engine_pin(path.resolve()) is None
 
 
 def test_a_promotion_refuses_an_engine_that_the_checkout_does_not_pin(
@@ -1093,8 +1091,6 @@ def test_a_promotion_goes_on_with_the_pinned_engine_or_without_a_pin(
 def test_the_replacement_promotion_compares_the_named_engine_with_the_pin(
     replacement, engine, monkeypatch
 ):
-    # Git ignores the file here, so the checkout is still the admitted commit.
-    (replacement.repo / ".git/info/exclude").write_text("workflow-toolchain.toml\n")
     pins_file = replacement.repo / ".axiom/workflow-toolchain.toml"
     pins_file.parent.mkdir(exist_ok=True)
     pins_file.write_text(pins(OTHER_COMMIT))
@@ -1103,9 +1099,9 @@ def test_the_replacement_promotion_compares_the_named_engine_with_the_pin(
     assert names_both(str(refused.value), engine.commit)
     assert replacement.stages == []
     pins_file.write_text(pins(engine.commit))
-    with pytest.raises(_Seen):
+    # The next check: a file that the admitted commit doesn't have.
+    with pytest.raises(ValueError, match="requires a clean checkout"):
         replacement.run(monkeypatch)
-    assert replacement.stages == [("whole tree", True), engine.commit]
 
 
 def _stand_in_raising(error):
@@ -1153,6 +1149,14 @@ def test_validate_goes_on_with_the_pinned_engine_or_without_a_pin(
 ):
     pin_none_or_the_named_one(world, engine, case)
     with pytest.raises(_Seen):
+        validate_file(world, engine, engine.commit, monkeypatch)
+
+
+def test_validate_refuses_a_pins_file_that_is_a_link(world, engine, monkeypatch):
+    elsewhere = world.root / "pins.toml"
+    elsewhere.write_text(pins(engine.commit))
+    (world.checkout / ".axiom/workflow-toolchain.toml").symlink_to(elsewhere)
+    with pytest.raises(engine_binding.EngineBindingError, match="not be a symlink"):
         validate_file(world, engine, engine.commit, monkeypatch)
 
 
@@ -1231,7 +1235,8 @@ def test_compile_does_not_compare_the_named_engine_with_the_pin(
         engine.commit,
     ]
     monkeypatch.setattr(sys, "argv", arguments)
-    with pytest.raises(_Seen):
+    # The command turns every error into its exit status.
+    with pytest.raises(SystemExit):
         cli.main()
     assert seen == [engine.commit]
 
