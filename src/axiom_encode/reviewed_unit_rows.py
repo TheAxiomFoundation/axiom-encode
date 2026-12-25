@@ -46,6 +46,8 @@ from datetime import date
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from yaml import YAMLError
+
 from axiom_encode.checks import IssueSubject, ValidationIssue, declare_check
 from axiom_encode.corpus_resolver import require_canonical_corpus_citation_path
 from axiom_encode.unit_classification import EXCLUDED, SCHEMA
@@ -638,6 +640,9 @@ def unreadable_module_issue(module: str, error: Exception) -> ValidationIssue:
     """A changed module whose deferrals cannot be compared with the rows."""
 
     reason = " ".join(str(error).split())
+    if isinstance(error, YAMLError):
+        # The generated-change guard uses these words for the same fault.
+        reason = f"it is not valid YAML: {reason}"
     return ValidationIssue(
         f"{module}: the module cannot be read: {reason}",
         check=CHECK_MODULE,

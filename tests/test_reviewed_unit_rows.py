@@ -423,8 +423,8 @@ def _guard(root, monkeypatch, base_files, head_files, *, source=SOURCE, base=Tru
     real = cli._guard_reviewed_row_issues
 
     def rows_check(*arguments, **options):
-        judged.append(real(*arguments, **options))
-        return judged[-1]
+        judged.append((real(*arguments, **options), options["unparsed_modules"]))
+        return judged[-1][0]
 
     monkeypatch.setattr(cli, "_guard_reviewed_row_issues", rows_check)
     issues = cli._guard_generated_change_issues(
@@ -433,10 +433,12 @@ def _guard(root, monkeypatch, base_files, head_files, *, source=SOURCE, base=Tru
         base_ref=_git(root, "rev-parse", "HEAD~1") if base else None,
         changed_files=sorted(head_files),
     )
-    (found,) = judged
-    # A finding ends the guard; without one the later checks run.
-    assert not found or issues == found
-    return found
+    ((found, unparsed),) = judged
+    # A finding ends the guard; without one the later checks run. A module that
+    # is no YAML is refused beside their findings.
+    assert issues[: len(unparsed)] == unparsed
+    assert not found or issues == [*unparsed, *found]
+    return [*unparsed, *found]
 
 
 def test_the_guard_admits_a_module_with_its_row_on_the_base(tmp_path, monkeypatch):

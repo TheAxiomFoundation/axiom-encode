@@ -31413,10 +31413,21 @@ def _open_guard_attestation_carry(
         return inactive(f"cannot inspect the change: {type(exc).__name__}: {exc}")
 
 
-def _guard_generated_change_issues(
+def _guard_generated_change_issues(repo_path: Path, **kwargs: Any) -> list[str]:
+    """The guard's issues, and each changed module that is not valid YAML."""
+
+    unparsed: list[str] = []
+    issues = _ordered_guard_change_issues(
+        repo_path, unparsed_modules=unparsed, **kwargs
+    )
+    return [*unparsed, *issues]
+
+
+def _ordered_guard_change_issues(
     repo_path: Path,
     *,
     corpus_path: Path,
+    unparsed_modules: list[str],
     base_ref: str | None = None,
     head_ref: str = "HEAD",
     roots: tuple[str, ...] = tuple(sorted(RULESPEC_ATOMIC_MODULE_ROOTS)),
@@ -31562,6 +31573,7 @@ def _guard_generated_change_issues(
         head_ref=head_ref,
         roots=roots,
         local_corpus_release=local_corpus_release,
+        unparsed_modules=unparsed_modules,
     )
     if reviewed_row_issues:
         return reviewed_row_issues
@@ -35466,6 +35478,7 @@ def _guard_reviewed_row_issues(
     head_ref: str,
     roots: tuple[str, ...],
     local_corpus_release: LocalCorpusRelease,
+    unparsed_modules: list[str],
 ) -> list[str]:
     """Judge changed classification files, and changed modules against the rows.
 
@@ -35474,6 +35487,9 @@ def _guard_reviewed_row_issues(
     the rows it was validated against; a row is therefore never deleted, and a
     module that still defers a branch whose decision was withdrawn is refused
     here, also when it was signed before the withdrawal.
+
+    A module that is not valid YAML goes to ``unparsed_modules``: the caller
+    refuses it beside the later findings of the guard.
     """
 
     from axiom_encode import reviewed_unit_rows as reviewed
@@ -35495,7 +35511,10 @@ def _guard_reviewed_row_issues(
         except (KeyError, TypeError):
             # No single source unit: such a module cannot be promoted.
             continue
-        except (OSError, ValueError, RecursionError, yaml.YAMLError) as exc:
+        except yaml.YAMLError as exc:
+            unparsed_modules.append(reviewed.unreadable_module_issue(relative, exc))
+            continue
+        except (OSError, ValueError, RecursionError) as exc:
             unreadable.append(reviewed.unreadable_module_issue(relative, exc))
             continue
         if module.get("deferred_outputs"):
