@@ -771,6 +771,8 @@ def test_the_issue_names_what_the_documents_can_support():
     )
     assert "the `commencement_date` `2026-03-01`" in issue
     assert "versions[N].effective_from" in issue
+    assert "complete commencement sentence" in issue
+    assert "numbered provision" in issue
 
 
 def test_the_pipeline_reads_pages_of_the_bound_release_only(monkeypatch):

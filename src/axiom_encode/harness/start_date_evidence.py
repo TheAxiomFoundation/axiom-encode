@@ -2172,15 +2172,15 @@ CHECK_START_WITHOUT_BASIS = declare_check(
         f"implicit versions) has a code-computed basis: {_BASIS_REQUIRES}. "
         "The `0001-01-01` scaffold and a date copied from a context or "
         "imported module have no basis. With amendment or commencement "
-        "context a start without a basis passes only when it is the "
-        "`commencement_date` of a bound document that targets the unit, or "
-        "when an `effective_period` proof atom of the same version quotes a "
-        "bound document, or another manual page of the same publisher, and "
-        "the quote and that page both state the date after `effective` at "
-        "the start of a statement, or, for a bound document that is required "
-        "for the unit, both state that the text comes into force on it "
-        "(`comes into force on`, `takes effect on`, `tritt am ... in Kraft`, "
-        "`træder i kraft den`). A reviewed repair of a signed "
+        "context, a start without another basis needs a required bound "
+        "document whose own provision targets include the unit by citation "
+        "and whose `commencement_date` gives that start, or an "
+        "`effective_period` proof atom of the same version. The quote and "
+        "the bound document or same-publisher manual page must both state "
+        "the effective date (month-only evidence supports day one). A proof "
+        "may instead quote a complete, unquoted commencement sentence in a "
+        "required bound document, including its final stop. For multiple "
+        "starts the subject must be a numbered provision. A reviewed repair of a signed "
         "module may keep a start without a basis only at a site where the "
         "signed predecessor writes the same start scalar, at the same rule "
         "index and label, version and start key, in files where no two rules "
@@ -3287,9 +3287,10 @@ def available_start_bases_text(evidence: StartDateEvidence, source_text: str) ->
             "amendment document, or from another manual page of the same "
             "publisher, where the text that states the start opens with "
             '"Effective" and the date (or prints "is effective" and the date); '
-            "in an amendment document that is required for this unit also "
-            '"comes into force on", "takes effect on", "tritt am ... in Kraft" or '
-            '"træder i kraft den" with the date'
+            "or quote a complete commencement sentence through its full stop "
+            "as it appears outside quotation marks in a required bound document "
+            '("comes into force on", "takes effect on", "tritt am ... in Kraft" '
+            'or "træder i kraft den"). For several starts, name the numbered provision'
         )
     return "; ".join(parts)
 

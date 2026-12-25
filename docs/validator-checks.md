@@ -469,28 +469,44 @@ reclassified, and generated candidates are not manually rewritten to fit it.
 issue #2212, strict option A) check every start date of a new candidate: a
 run that supplies the encoder's resolver attestation (an encode, a
 reviewed-candidate promotion, an EncodeBench case). They cover every corpus
-document class (statute, regulation, manual, policy, guidance). A run with
-amendment or commencement context accepts a start without a basis only when it
-is the `commencement_date` of a bound document that targets the unit by its
-citation, or when an `effective_period` proof atom of the same version quotes a
-bound document, or another manual page of the same publisher, and both the quote
-and that page print "effective" directly before the date (or, for the first of a
-month, `effective 03/2026` or `benefit month of 03/2026 and ongoing`;
-`harness/amendment_start_evidence.py`). The word must open its statement: with a
-capital at the start of a paragraph or after `.`, `;`, `:`, a bracket, a table
-bar or a list mark, or after "is", "becomes" or "shall be"; after "last revised
-03/23/2026" a small letter counts too. So "updated as of 03/23/2026", "no longer
-effective 06/30/2024" and also "Income Limits Effective October 1, 2025" are not
-read. A bound document that is required for the unit may instead state the date
-at its own verb: "comes into force on 1 January 2026", "takes effect on", "tritt
-(vorbehaltlich des Absatzes 2) am 1. Januar 2025 in Kraft" or "træder i kraft den
-1. januar 2026". A condition ("wenn", "hvis", "if"), a negation, "außer Kraft" and
-a date that only another paragraph sets are not read, nor is a date in quotation
-marks, the start of another law ("der træder i kraft den") or an act that applies
-from another day ("har virkning fra"). When the act has several starts, the quote
-must name what starts. Limit: the code sees that
-the page dates something by that day, not that the day belongs to this rule or is
-a start.
+document class (statute, regulation, manual, policy, guidance).
+
+When a candidate binds amendment documents, a start with no other basis needs
+one of the following kinds of evidence.
+
+- A required bound document gives the date in `commencement_date` and its own
+  provision targets match the requested citation. Discovery compares whole
+  path segments and accepts the unit, its ancestors and its descendants. A
+  required commencement section targeting only another unit can supply text
+  for a proof. Its metadata cannot date this unit.
+- An `effective_period` atom for that version quotes a bound document or
+  another manual page of the same publisher. Both the quote and page state
+  the effective date. “Effective” can open a statement, follow a list mark,
+  bracket or table bar, or appear in “is effective” or “shall be effective”.
+  A lower-case “effective” can follow “last revised 03/23/2026”. Numeric US
+  dates here are month first. “Effective 03/2026” and “For benefit month
+  03/2026 and ongoing” support only 1 March.
+- The same kind of atom quotes a complete commencement sentence in a required
+  bound document. The reader normalizes Unicode and whitespace, then matches
+  the quote at an unquoted occurrence through the final full stop. A leading
+  paragraph number may be included or omitted. The subject must be the act
+  or a numbered provision. If the document has several commencement verbs,
+  only a numbered provision qualifies.
+
+Examples for a single start include “Dieses Gesetz tritt vorbehaltlich des
+Absatzes 2 am 1. Januar 2025 in Kraft.”, “Loven træder i kraft den 1. januar
+2026.” and “This Act takes effect subject to section 9 on 1 January 2026.”
+A named subject such as “Die Artikel 2, 4 und 6 treten am 1. Januar 2026 in
+Kraft.” or “Section 9 comes into force on 1 January 2026.” also works for
+multiple starts. English dates may use ISO order. A reference between verb
+and date needs a provision number.
+
+The reader deliberately refuses longer sentences, including “This Act takes
+effect on 1 January 2026 and applies to all claims.” A separate sentence
+about application does not change the result. The check cannot establish
+which rule a named provision governs. The proof exposes that choice for review.
+See [the evidence reader](../src/axiom_encode/harness/amendment_start_evidence.py).
+
 `validate` of an
 existing module supplies no attestation and keeps the manual-only check of the
 next section, so landed modules are not affected. A statute or regulation row
