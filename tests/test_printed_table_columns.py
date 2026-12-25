@@ -1,9 +1,10 @@
-"""Synthetic household-size lookups and their companion evidence."""
+"""Synthetic outputs by household size, compared with the printed columns."""
 
 import re
 
 import pytest
 
+from axiom_encode.harness.printed_table_columns import _said
 from tests.test_printed_table_heading_star import (
     CITATION,
     COLUMNS,
@@ -62,15 +63,6 @@ def _quote(module, name, *labels, page=CITATION):
     )
 
 
-def _other_order(module):
-    """The same lookups with the sizes above the last row first."""
-    return re.sub(
-        rf"if household_size <= {LARGEST}: (.*) else: (.*)",
-        rf"if household_size > {LARGEST}: \2 else: \1",
-        module,
-    )
-
-
 def _derived(name, formula):
     return f"""  - name: {name}
     kind: derived
@@ -109,7 +101,43 @@ def _six(
     )
 
 
-both_orders = pytest.mark.parametrize("order", [str, _other_order])
+# How a module may go on above the last row. Rule files write the second one most.
+SIZE = "household_size"
+FORMS = {
+    "plain": f"if {SIZE} <= {LARGEST}: TABLE[{SIZE}] else: TABLE[{LARGEST}] + STEP",
+    "parentheses": f"if {SIZE} <= {LARGEST}: TABLE[{SIZE}] "
+    f"else: TABLE[{LARGEST}] + (STEP)",
+    "reversed": f"if {LARGEST} >= {SIZE}: TABLE[{SIZE}] else: TABLE[{LARGEST}] + STEP",
+    "other order": f"if {SIZE} > {LARGEST}: TABLE[{LARGEST}] + STEP "
+    f"else: TABLE[{SIZE}]",
+    "capped": f"if {SIZE} > {LARGEST}: TABLE[{LARGEST}] + STEP "
+    f"else: TABLE[min({SIZE}, {LARGEST})]",
+}
+EACH = f"({SIZE} - {LARGEST}) * MORE"
+
+
+def _written(module, form, step=EACH, only=r"\w+"):
+    """The module with its lookups in another form, or with another step."""
+    written, count = re.subn(
+        rf"if {SIZE} <= {LARGEST}: ({only})_table\[.*",
+        lambda m: (
+            form.replace("STEP", step)
+            .replace("TABLE", f"{m[1]}_table")
+            .replace("MORE", f"{m[1]}_each_further_member")
+        ),
+        module,
+    )
+    assert count == (4 if only == r"\w+" else 1)
+    return written
+
+
+def _asserted(cases, name, amounts):
+    for case, amount in zip(cases, amounts, strict=False):
+        case["output"][f"{PREFIX}#{name}"] = amount
+    return cases
+
+
+every_form = pytest.mark.parametrize("form", FORMS.values(), ids=list(FORMS))
 
 
 # --- what a quotation or a name says about the column ------------------------
@@ -121,29 +149,34 @@ def test_quote_overrides_even_a_matching_name(owner):
     assert any(NET in issue and GROSS in issue for issue in issues)
 
 
-@both_orders
+def test_a_right_quotation_of_the_output_excuses_no_wrong_one_of_its_table():
+    module = _quote(_module(), "net_income_limit", NET)
+    module = _quote(module, "net_income_limit_table", GROSS)
+    issues = _issues(module, _cases())
+    assert ["net_income_limit_table quotes" in issue for issue in issues] == [True]
+
+
 @pytest.mark.parametrize(
     "names",
     [["food_plan_amount"], COLUMNS, [f"{name}_table" for name in COLUMNS]],
     ids=["one output", "all outputs", "the tables"],
 )
-def test_a_quotation_of_the_whole_heading_leaves_a_right_module_alone(names, order):
+def test_a_quotation_of_the_whole_heading_leaves_a_right_module_alone(names):
     module = _module()
     for name in names:
         module = _quote(module, name, HEADINGS)
-    assert not _issues(order(module), _cases())
+    assert not _issues(module, _cases())
 
 
-@both_orders
 @pytest.mark.parametrize(
     "labels", [[HEADINGS], [NET, GROSS], ["100% FPIG", "130% FPIG"]]
 )
-def test_a_quotation_of_several_columns_settles_nothing(labels, order):
+def test_a_quotation_of_several_columns_settles_nothing(labels):
     module = _module(SWAPPED)
     for name in ("net_income_limit", "gross_income_limit"):
         module = _quote(module, name, *labels)
-    issues = _issues(order(module), _cases(SWAPPED))
-    assert any("names Maximum Net" in issue for issue in issues)
+    issues = _issues(module, _cases(SWAPPED))
+    assert any("net_income_limit reads 130% FPIG" in issue for issue in issues)
 
 
 def test_a_percentage_beside_another_label_names_two_columns():
@@ -158,16 +191,14 @@ def test_a_quotation_of_another_page_says_nothing_about_the_column():
     assert not _issues(module, _cases())
 
 
-@both_orders
 @pytest.mark.parametrize("excerpt", ["4 $2,130 $2,437 $2,939 $641", "$2,130", "2,130"])
-def test_an_amount_is_no_percentage(excerpt, order):
+def test_an_amount_is_no_percentage(excerpt):
     columns = {**COLUMNS, "net_income_limit": ((911, 1207, 1533, 2130), 349)}
     module = _quote(_module(columns), "net_income_limit", excerpt)
     page = TABLE.replace("$1,871", "$2,130")
-    assert not _issues(order(module), _cases(columns), page)
+    assert not _issues(module, _cases(columns), page)
 
 
-@both_orders
 @pytest.mark.parametrize(
     ("names", "excerpt"),
     [
@@ -181,20 +212,11 @@ def test_an_amount_is_no_percentage(excerpt, order):
         (("elderly_gross_income_limit", "gross_income_limit_200"), "200% FPIG"),
     ],
 )
-def test_a_column_with_only_a_percentage_may_be_called_gross(names, excerpt, order):
+def test_a_column_with_only_a_percentage_may_be_called_gross(names, excerpt):
     module, cases, page = _six(*names)
     if excerpt:
         module = _quote(module, names[1], excerpt)
-    assert not _issues(order(module), cases, page)
-
-
-@pytest.mark.parametrize(
-    ("name", "label"),
-    [("other_net_income_limit", NET), ("thrifty_amount", "Maximum Thrifty Food Plan")],
-)
-def test_a_column_with_only_a_percentage_has_no_other_label(name, label):
-    issues = _issues(*_six(name))
-    assert any(f"{name} names {label}" in i and "reads 165% FPIG" in i for i in issues)
+    assert not _issues(module, cases, page)
 
 
 @pytest.mark.parametrize(
@@ -202,13 +224,71 @@ def test_a_column_with_only_a_percentage_has_no_other_label(name, label):
     [
         # "Food" is in the name of the programme too, and a State has a plan.
         {"first": "food_assistance_elderly_limit"},
-        {"first": "state_plan_elderly_limit"},
+        {"first": "food_assistance_state_plan_limit"},
+        {"first": "safety_net_income_limit"},
+        {"first": "other_net_income_limit", "second": "thrifty_amount"},
         {"food": "thrifty_food_plan_100_percent"},
         {"food": "maximum_allotment"},
     ],
 )
-def test_a_name_that_says_no_other_column_is_left_alone(names):
+def test_one_odd_name_is_left_alone(names):
     assert not _issues(*_six(**names))
+
+
+def test_food_and_plan_apart_are_no_food_plan():
+    labels = [NET, "Maximum Thrifty Food Plan"]
+    assert _said("food_plan_amount", labels) == (set(), {1})
+    assert _said("food_assistance_state_plan_limit", labels) == (set(), set())
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        ("net_income_limit", "gross_income_limit"),
+        ("net_income_limit", "food_plan_amount"),
+        ("net_income_limit", "thrifty_amount"),
+        ("food_plan_amount", "gross_income_limit"),
+        ("monthly_130_percent_gross_income_limit", "gross_limit_at_160_percent"),
+    ],
+)
+def test_two_names_that_each_say_the_column_of_the_other(first, second):
+    own = {
+        "net_income_limit": "net_income_limit",
+        "gross_income_limit": "gross_income_limit",
+        "monthly_130_percent_gross_income_limit": "gross_income_limit",
+        "gross_limit_at_160_percent": "wider_income_limit",
+    }
+    a, b = own.get(first, "food_plan_amount"), own.get(second, "food_plan_amount")
+    rename = {a: first, b: second}
+    right = {rename.get(name, name): cells for name, cells in COLUMNS.items()}
+    assert not _issues(_module(right), _cases(right))
+    wrong = {**right, first: right[second], second: right[first]}
+    issues = _issues(_module(wrong), _cases(wrong))
+    assert len(issues) == 2
+    assert all(f"{first} reads" in i and f"{second} reads" in i for i in issues)
+
+
+def test_a_quotation_of_the_column_that_was_read_excuses_no_swap():
+    module = _quote(_module(SWAPPED), "net_income_limit", "130% FPIG")
+    module = _quote(module, "gross_income_limit", NET)
+    assert len(_issues(module, _cases(SWAPPED))) == 2
+
+
+def test_a_table_by_two_sizes_is_left_alone():
+    two = "indexed_by: [household_size, adults]"
+    module = _module().replace("indexed_by: household_size", two)
+    assert two in module
+    assert not _issues(module, _cases())
+
+
+def test_the_names_of_the_tables_alone_say_nothing():
+    module = _module(SWAPPED)
+    for old, new in (("net", "x"), ("gross", "net"), ("x", "gross")):
+        module = module.replace(
+            f"- name: {old}_income_limit\n", f"- name: {new}_income_limit\n"
+        )
+    assert "- name: gross_income_limit_table" in module
+    assert not _issues(module, _cases())
 
 
 def test_renamed_outputs_and_reordered_columns():
@@ -299,140 +379,148 @@ def test_outputs_that_use_only_one_column_keep_their_names():
     assert any(NET in issue and GROSS in issue for issue in issues)
 
 
-@pytest.mark.parametrize("name", ["monthly_net", "monthlyNet"])
-def test_clear_short_names_say_the_column(name):
-    columns = {
-        name: COLUMNS["gross_income_limit"],
-        "alpha": COLUMNS["net_income_limit"],
-    }
-    issues = _issues(
-        _module(columns, further=False),
-        _cases(columns, range(1, 5)),
-        f"Household Size {GROSS} {NET} {_rows(columns)}",
-    )
-    assert any(f"{name} names {NET} but reads {GROSS}." in issue for issue in issues)
+# --- how an output goes on above the last printed row ------------------------
 
 
-def test_the_name_of_the_table_speaks_for_a_name_without_a_label():
-    module = _module(SWAPPED)
-    for old, new in (
-        ("net_income_limit\n", "alpha\n"),
-        ("gross_income_limit\n", "beta\n"),
-    ):
-        module = module.replace(f"name: {old}", f"name: {new}")
-    cases = _cases(
-        {
-            "alpha": COLUMNS["gross_income_limit"],
-            "beta": COLUMNS["net_income_limit"],
-            **dict(list(COLUMNS.items())[2:]),
-        }
-    )
-    assert any("alpha names Maximum Net" in issue for issue in _issues(module, cases))
+@every_form
+def test_a_right_module_in_any_form_has_no_finding(form):
+    assert not _issues(_written(_module(), form), _cases())
 
 
-def test_percentage_distinguishes_the_gross_columns():
-    issues = _issues(
-        _quote(_module(), "gross_income_limit", f"{GROSS}* 160% FPIG"), _cases()
-    )
-    assert any("130% FPIG" in issue and "160% FPIG" in issue for issue in issues)
+@every_form
+def test_swapped_columns_in_any_form(form):
+    issues = _issues(_written(_module(SWAPPED), form), _cases(SWAPPED))
+    assert len(issues) == 2
 
 
-# --- what the cases show above the last printed row --------------------------
-
-
-@both_orders
-@pytest.mark.parametrize("above", [(5,), (6,), (7,), (5, 7)])
-def test_any_size_above_the_last_row_counts(above, order):
-    assert not _issues(order(_module()), _cases(sizes=(1, 2, 3, 4, *above)))
-
-
-@both_orders
-def test_a_size_above_the_last_row_is_asked_for(order):
-    issues = _issues(order(_module()), _cases(sizes=range(1, 5)))
-    assert sum("2569 for household_size = 6" in issue for issue in issues) == 1
-
-
-@both_orders
+@every_form
 @pytest.mark.parametrize("star", ["*", ""])
-@pytest.mark.parametrize("size", [5, 6, 7])
-def test_each_size_above_the_last_row_follows_the_printed_step(size, star, order):
-    cases = _cases(sizes=range(1, 8))
-    cases[size - 1]["output"][f"{PREFIX}#net_income_limit"] += 1
-    issues = _issues(order(_module()), cases, TABLE.replace("*", star))
+def test_a_step_that_is_added_once_in_any_form(form, star):
+    module = _written(_module(), form, step="MORE", only="net_income_limit")
+    issues = _issues(module, _cases(), TABLE.replace("*", star))
     assert [str(issue) for issue in issues] == [
-        "[complete-source-unit:tests] Assert net_income_limit = "
-        f"{1871 + (size - 4) * 349} for household_size = {size} "
-        f"({size - 4} further member{'s' if size > 5 else ''} at 349 each)."
+        "[complete-source-unit:structure] net_income_limit gives 2220 for a household "
+        f"of 6. {NET} (100% FPIG) prints 1871 for 4 and 349 for each additional member."
     ]
 
 
-@both_orders
-def test_one_size_above_does_not_show_an_amount_added_once(order):
-    module = order(_module().replace(ONCE, ""))
-    issues = _issues(module, _cases(sizes=range(1, 6)))
-    assert sum("2569 for household_size = 6" in issue for issue in issues) == 1
+@pytest.mark.parametrize(
+    ("step", "size", "amount"),
+    [
+        ("349", 6, 2220),
+        (f"({SIZE} - {LARGEST} + 1) * MORE", 5, 2569),
+        (f"({SIZE} - {LARGEST}) * gross_income_limit_each_further_member", 5, 2328),
+        (f"MORE * ({SIZE} - {LARGEST})", None, None),
+    ],
+)
+def test_the_amount_above_the_last_row(step, size, amount):
+    module = _written(_module(), FORMS["plain"], step=step, only="net_income_limit")
+    issues = _issues(module, _cases())
+    said = f"net_income_limit gives {amount} for a household of {size}."
+    assert [said in issue for issue in issues] == ([True] if size else [])
 
 
-def test_the_step_may_be_multiplied_in_a_rule_of_its_own():
-    product = f"{ONCE}net_income_limit_each_further_member"
-    module = _module().replace(product, "net_income_limit_for_further_members")
-    module += _derived("net_income_limit_for_further_members", product)
-    cases = _cases(sizes=range(1, 6))
-    for case in cases[4:]:
-        case["output"][f"{PREFIX}#net_income_limit_for_further_members"] = 349
-    assert not _issues(module, cases)
-
-
-@pytest.mark.parametrize("columns", [COLUMNS, SWAPPED], ids=["right", "swapped"])
-def test_the_step_may_stand_before_the_number_of_members(columns):
-    members = ONCE.removesuffix(" * ")
-    module = re.sub(rf"{re.escape(ONCE)}(\w+)", rf"\1 * {members}", _module(columns))
-    assert f"net_income_limit_each_further_member * {members}" in module
-    issues = _issues(module, _cases(columns, sizes=range(1, 6)))
-    assert bool(issues) == (columns is SWAPPED)
-
-
-def _with_tabulated_amount(module):
-    """`net_income_limit` in two rules: the printed rows, and the rest."""
-    lookup = "net_income_limit_table[household_size]"
-    module = module.replace(lookup, "tabulated_net_income_limit")
-    return module + _derived("tabulated_net_income_limit", lookup)
-
-
-def test_another_rule_may_add_the_further_members():
-    module = _with_tabulated_amount(_module())
-    cases = _cases()
-    for case, amount in zip(cases, COLUMNS["net_income_limit"][0], strict=False):
-        case["output"][f"{PREFIX}#tabulated_net_income_limit"] = amount
-    assert not _issues(module, cases)
+def test_an_increment_under_another_name():
+    module = _written(_module(), FORMS["plain"], "net_step", only="net_income_limit")
+    module += _derived("net_step", "net_income_limit_each_further_member")
+    issues = _issues(module, _asserted(_cases(), "net_step", [349]))
+    assert ["net_income_limit gives 2220" in issue for issue in issues] == [True]
 
 
 @pytest.mark.parametrize(
-    ("name", "formula", "amount"),
+    "part",
     [
-        # It reads the amount and adds nothing for a further member.
-        ("twice_the_limit", "net_income_limit + net_income_limit", 1871 * 2),
-        # It works out what to add, and nothing adds it.
-        (
-            "net_income_limit_for_further_members",
-            f"{ONCE}net_income_limit_each_further_member",
-            0,
-        ),
+        f"TABLE[{SIZE}]",
+        f"TABLE[min({SIZE}, {LARGEST})]",
+        f"if {SIZE} <= {LARGEST}: TABLE[{SIZE}] else: 0",
     ],
 )
-def test_a_rule_beside_the_lookup_that_does_not_go_on_from_it(name, formula, amount):
-    whole = (
-        f"if household_size <= {LARGEST}: net_income_limit_table[household_size] "
-        f"else: net_income_limit_table[{LARGEST}] + {ONCE}"
-        "net_income_limit_each_further_member"
+@pytest.mark.parametrize(("step", "wrong"), [(EACH, False), ("MORE", True)])
+def test_two_rules_in_place_of_one(part, step, wrong):
+    name = "net_income_limit"
+    whole = FORMS["plain"].replace(f": TABLE[{SIZE}]", ": printed_rows_of_net_income")
+    module = _written(_module(), whole, step, only=name)
+    module += _derived(
+        "printed_rows_of_net_income", part.replace("TABLE", f"{name}_table")
     )
+    issues = _issues(
+        module, _asserted(_cases(), "printed_rows_of_net_income", COLUMNS[name][0])
+    )
+    assert ["net_income_limit gives 2220" in i for i in issues] == [True] * wrong
+
+
+def test_a_table_with_an_earlier_edition():
+    start = "    versions:\n      - effective_from: '2025-10-01'\n        "
+    earlier = start.replace("2025", "2024")
     module = _module()
-    assert whole in module
-    module = module.replace(whole, "net_income_limit_table[household_size]")
-    cases = _cases(sizes=range(1, 5))
-    cases[-1]["output"][f"{PREFIX}#{name}"] = amount
-    issues = _issues(module + _derived(name, formula), cases)
-    assert any("net_income_limit = 2569" in issue for issue in issues)
+    for name, old in (
+        ("net_income_limit_table", "values:\n          1: 901\n          2: 902\n"),
+        ("net_income_limit_each_further_member", "formula: |-\n          903\n"),
+    ):
+        head, rest = module.split(f"  - name: {name}\n")
+        rest = rest.replace(start, earlier + old + start.split("\n", 1)[1], 1)
+        module = f"{head}  - name: {name}\n{rest}"
+    assert module.count("2024-10-01") == 2
+    assert not _issues(module, _cases())
+    once = _written(module, FORMS["plain"], step="MORE", only="net_income_limit")
+    issues = _issues(once, _cases())
+    assert ["net_income_limit gives 2220" in issue for issue in issues] == [True]
+
+
+def test_a_contradicted_column_gets_no_advice_about_its_step():
+    module = _written(_module(SWAPPED), FORMS["plain"], step="MORE")
+    issues = _issues(module, _cases(SWAPPED))
+    assert len(issues) == 4
+    assert not any("net_income_limit gives" in issue for issue in issues)
+    module = _written(_module(), FORMS["plain"], step="MORE", only="net_income_limit")
+    issues = _issues(_quote(module, "net_income_limit", GROSS), _cases())
+    assert ["net_income_limit quotes" in issue for issue in issues] == [True]
+
+
+@pytest.mark.parametrize(
+    "form",
+    [
+        # Nothing for a further member: the amount stays, or there is none.
+        f"TABLE[{SIZE}]",
+        f"TABLE[min({SIZE}, {LARGEST})]",
+        # A calculation that also needs another input.
+        f"if household_is_elderly: 0 else: TABLE[min({SIZE}, {LARGEST})] + MORE",
+    ],
+)
+def test_what_cannot_be_read_for_certain_passes_as_before(form):
+    module = _written(_module(), form, only="net_income_limit").replace(
+        "inputs:\n",
+        "inputs:\n  - name: household_is_elderly\n    entity: Household\n"
+        "    dtype: Judgment\n    period: Month\n",
+    )
+    cases = _cases()
+    for case in cases:
+        case["input"][f"{PREFIX}#input.household_is_elderly"] = "not_holds"
+    assert not _issues(module, cases)
+
+
+# --- the module is read, and not its cases ------------------------------------
+
+
+@pytest.mark.parametrize("size", ["NaN", "Infinity", 2.5, None])
+def test_a_household_size_that_is_no_number(size):
+    cases = _cases()
+    cases[-1]["input"][f"{PREFIX}#input.household_size"] = size
+    assert not _issues(_module(), cases)
+
+
+def test_an_amount_of_another_jurisdiction_shows_nothing():
+    cases = _cases()
+    foreign = {"us-ny:other#net_income_limit": 2220}
+    cases[-1]["output"] = {**foreign, **cases[-1]["output"]}
+    assert not _issues(_module(), cases)
+    once = _written(_module(), FORMS["plain"], step="MORE", only="net_income_limit")
+    cases[-1]["output"] = {**cases[-1]["output"], "us-ny:other#net_income_limit": 2569}
+    assert len(_issues(once, cases)) == 1
+
+
+def test_no_case_above_the_last_row_is_asked_for():
+    assert not _issues(_module(), _cases(sizes=range(1, 5)))
 
 
 def _with_a_computed_size(cases, said=range(1, 7)):
@@ -456,22 +544,17 @@ def _with_a_computed_size(cases, said=range(1, 7)):
     return module, cases
 
 
-@pytest.mark.parametrize("said", [range(1, 7), range(1, 5)])
-def test_a_size_that_the_module_works_out(said):
-    assert not _issues(*_with_a_computed_size(_cases(), said))
-
-
-def test_a_wrong_amount_for_a_size_that_the_module_works_out():
+def test_a_size_that_the_module_works_out():
     module, cases = _with_a_computed_size(_cases())
-    cases[-1]["output"][f"{PREFIX}#net_income_limit"] = 2220
-    issues = _issues(module, cases)
-    assert any("2569 for household_size = 6" in issue for issue in issues)
+    assert not _issues(module, cases)
+    once = _written(module, FORMS["plain"], step="MORE", only="net_income_limit")
+    issues = _issues(once, cases)
+    assert ["net_income_limit gives 2220" in issue for issue in issues] == [True]
 
 
-def test_the_further_member_is_asked_for_even_with_one_column():
+def test_the_step_is_checked_even_with_one_column():
     columns = {"alpha": COLUMNS["net_income_limit"]}
     source = f"Household Size {NET} {_rows(columns)} Each additional member $349"
-    cases = _cases(columns)
-    assert not _issues(_module(columns), cases, source)
-    issues = _issues(_module(columns), cases[:4], source)
-    assert any("2569" in issue for issue in issues)
+    assert not _issues(_module(columns), _cases(columns), source)
+    once = _module(columns).replace(ONCE, "")
+    assert len(_issues(once, _cases(columns), source)) == 1

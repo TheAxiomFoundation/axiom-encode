@@ -10682,9 +10682,7 @@ def analyze_complete_source_unit(
                     analysis,
                     issues=(
                         *analysis.issues,
-                        *printed_table_issues(
-                            payload, test_cases, corpus_citation_path
-                        ),
+                        *printed_table_issues(payload, corpus_citation_path),
                     ),
                 )
             empty_claim_issues, non_computational = non_computational_unit_issues(

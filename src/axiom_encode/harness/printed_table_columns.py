@@ -1,4 +1,9 @@
-"""Check direct lookups against the columns of a proven household-size table."""
+"""Compare outputs by household size with the columns of a proven printed table.
+
+The module's own formulas are worked out for each printed size and for two sizes
+above the last row. A formula that can't be worked out from the household size
+and one table alone is left alone.
+"""
 
 from __future__ import annotations
 
@@ -9,22 +14,6 @@ from axiom_encode.checks import ValidationIssue
 
 from . import source_completeness as sc
 
-# The amount for each further member: once for each of them, or only once.
-_MORE = r"(?P<more>\((?P=size)-(?P=largest)\)\*\w+|\w+\*\((?P=size)-(?P=largest)\)|\w+)"
-# Formulas that read one column by household size, without white space.
-_LOOKUPS = tuple(
-    map(
-        re.compile,
-        (
-            r"(?P<table>\w+)\[(?P<size>\w+)\]",
-            r"if(?P<size>\w+)<=(?P<largest>\w+):(?P<table>\w+)\[(?P=size)\]"
-            rf"else:(?P=table)\[(?P=largest)\]\+{_MORE}",
-            r"if(?P<size>\w+)>(?P<largest>\w+):(?P<table>\w+)\[(?P=largest)\]"
-            rf"\+{_MORE}else:(?P=table)\[(?P=size)\]",
-        ),
-    )
-)
-
 
 def _amounts(row):
     return tuple(
@@ -33,192 +22,132 @@ def _amounts(row):
     )
 
 
-def _links(text, labels):
-    """The columns that a quotation or a name may mean."""
-    text = re.sub(r"([a-z])([A-Z])", r"\1 \2", text)
+def _said(text, labels):
+    """The columns that a text may mean: by a percentage, and by a word."""
     # A number is read whole: the 130 of `$2,130` is no percentage.
-    tokens = set(re.findall(r"[a-z]+|\d+(?:[.,]\d+)*", text.lower()))
-    rates = [
-        {
-            i
-            for i, label in enumerate(labels)
-            if token in re.findall(r"(\d+(?:\.\d+)?)%", label)
-        }
-        for token in tokens
-    ]
-    said = {
+    tokens = re.findall(r"[a-z]+|\d+(?:[.,]\d+)*", text.lower())
+    words = {
         "Net": "net" in tokens,
         "Gross": "gross" in tokens,
         # The programme has the word "food" in its name too, and a State a plan.
-        "Thrifty": "thrifty" in tokens or {"food", "plan"} <= tokens,
+        "Thrifty": "thrifty" in tokens or "food plan" in " ".join(tokens),
     }
-    kinds = [
-        {
-            i
-            for i, label in enumerate(labels)
-            # The heading of the gross columns may stand over further ones, of which
-            # only the percentage is printed.
-            if kind in label or (kind == "Gross" and "Maximum" not in label)
-        }
-        for kind in said
-        if said[kind]
-    ]
-    rated, named = set().union(*rates), set().union(*kinds)
-    if len([rate for rate in rates if rate]) == len(kinds) == 1 and rated & named:
-        # One percentage tells the columns of one label apart.
-        return rated & named
-    return rated | named
+    rated, named = set(), set()
+    for column, label in enumerate(labels):
+        if set(tokens) & set(re.findall(r"(\d+(?:\.\d+)?)%", label)):
+            rated.add(column)
+        # The heading of the gross columns may stand over further ones, of which
+        # only the percentage is printed.
+        if any(
+            said and (word in label or (word == "Gross" and "Maximum" not in label))
+            for word, said in words.items()
+        ):
+            named.add(column)
+    return rated, named
 
 
-def _column_problem(rule, parameter, column, labels, compare_names, citation):
-    """What a quotation or the name says, where it says another column."""
-    name = rule["name"]
-    for owner in (rule, parameter):
-        quoted = {
-            i
-            for path, excerpt in sc._rule_source_excerpts(owner)
-            if path == citation
-            for i in _links(excerpt, labels)
-        }
-        if quoted and column not in quoted:
-            return f"{name} quotes {' or '.join(labels[i] for i in sorted(quoted))} but reads {labels[column]}."
-        if len(quoted) == 1:
-            return None
-        # A quotation of several headings leaves it to the name.
-    named = compare_names and (
-        _links(name, labels) or _links(parameter["name"], labels)
-    )
-    if named and column not in named:
-        return f"{name} names {' or '.join(labels[i] for i in sorted(named))} but reads {labels[column]}."
-    return None
+def _readings(payload, columns):
+    """Each table that holds a printed column, and each output that gives it.
 
-
-def _lookups(rules, columns, steps):
-    """Bind only a single direct lookup, optionally extended above the last row.
-
-    The last value is the number of further members from which on a case shows
-    that the module adds the printed step for each of them.
+    Yields the rule, the column and, for an output, its amounts for one and two
+    members above the last printed row.
     """
-    rules = [rule for rule in rules if isinstance(rule.get("name"), str)]
-    tables, constants, read = {}, {}, {}
-    for rule in rules:
-        versions = sc._rule_version_mappings(rule)
-        if rule.get("kind") == "parameter" and len(versions) == 1:
-            constants[rule["name"]] = sc._rule_version_scalar(versions[0])
-            values = sc._rule_version_size_table(versions[0])
-            if values in columns:
-                tables[rule["name"]] = (rule, columns.index(values))
-        elif rule.get("kind") == "derived":
-            read[rule["name"]] = {
-                word
-                for version in versions
-                for word in re.findall(r"\w+", str(version.get("formula", "")))
-            }
-    for rule in rules:
-        versions = sc._rule_version_mappings(rule)
-        if rule.get("kind") != "derived" or len(versions) != 1:
+    rules = [rule for rule in payload["rules"] if isinstance(rule.get("name"), str)]
+    constants = sc._constant_rule_environment(payload)
+    for table in rules:
+        size = table.get("indexed_by")
+        if not isinstance(size, str):
             continue
-        formula = "".join(str(versions[0].get("formula", "")).split())
-        match = next(filter(None, (p.fullmatch(formula) for p in _LOOKUPS)), None)
-        if not match or match["table"] not in tables:
-            continue
-        parameter, index = tables[match["table"]]
-        if parameter.get("indexed_by") != match["size"]:
-            continue
-        more = match.groupdict().get("more")
-        # An amount that is added only once is right for one further member.
-        shown_from = 2 if more is None or more in constants else 1
-        if more is None and steps:
-            step = {name for name, value in constants.items() if value == steps[index]}
-            if any(
-                {rule["name"], match["table"]} & words
-                for name, words in read.items()
-                if name != rule["name"]
-            ) and any(step & words for words in read.values()):
-                # Another rule goes on from here above the last row.
-                shown_from = None
-        yield rule, parameter, index, match["size"], shown_from
-
-
-def _further_problem(rule, size, shown_from, cases, last, amount, step):
-    """What a case has to assert above the last printed row."""
-    shown, wrong = False, None
-    for case in cases or ():
-        if not isinstance(case, dict):
-            continue
-        asserted = sc._case_named_value(case.get("output"), rule["name"])
-        if asserted is None:
-            continue
-        # The size is an input, or a result that the case asserts.
-        members = next(
-            (
-                value
-                for values, key in (
-                    ("input", f"input.{size}"),
-                    ("input", size),
-                    ("output", size),
+        # A household size that the module works out is given like an input.
+        others = {rule["name"]: rule for rule in rules if rule["name"] != size}
+        for version in sc._rule_version_mappings(table):
+            values = sc._rule_version_size_table(version)
+            if values not in columns:
+                continue
+            column = columns.index(values)
+            yield table, column, ()
+            # No other table is given, so what also reads another one has no value.
+            environment = {**constants, table["name"]: dict(enumerate(values, 1))}
+            period = sc._rule_version_start(version)
+            given = [
+                sc._case_dependency_environment(
+                    others,
+                    {"period": period, "input": {size: members}},
+                    formula_environment=environment,
+                    require_asserted_value=False,
                 )
-                if (value := sc._case_named_value(case.get(values), key)) is not None
-            ),
-            None,
+                for members in range(1, len(values) + 3)
+            ]
+            for name, rule in others.items():
+                amounts = tuple(
+                    sc._rulespec_runtime_decimal(outputs.get(name)) for outputs in given
+                )
+                if amounts[:-2] == values:
+                    yield rule, column, amounts[-2:]
+
+
+def _problems(payload, citation, labels, columns, steps):
+    readings = []
+    for rule, column, above in _readings(payload, columns):
+        rated, named = _said(rule["name"], labels)
+        # In a name a percentage says more than a word: `gross_income_limit_130`.
+        says = rated or named
+        # The name of a table shows nothing about what an output gives.
+        other = says if above and column not in says else set()
+        readings.append((rule, column, above, other))
+    for rule, column, above, other in readings:
+        name, label = rule["name"], labels[column]
+        quoted = set().union(
+            *(
+                said
+                for path, excerpt in sc._rule_source_excerpts(rule)
+                if path == citation
+                for said in _said(excerpt, labels)
+            )
         )
-        if members is None:
-            # Nothing is asked where a case doesn't say its size.
-            shown = True
-        elif members > last and asserted != amount + (members - last) * step:
-            wrong = members
-        elif members >= last + shown_from:
-            shown = True
-    if shown and wrong is None:
-        return None
-    members = wrong or last + 2
-    more = members - last
-    return (
-        f"Assert {rule['name']} = {amount + more * step} for {size} = {members} "
-        f"({more} further member{'s' if more > 1 else ''} at {step} each)."
-    )
+        # One name can be odd. Two that each say the other's column can't.
+        swapped = [
+            f"{second['name']} reads {labels[i]}"
+            for second, i, _, says in readings
+            if i in other and column in says
+        ]
+        if quoted and column not in quoted:
+            said = " or ".join(labels[i] for i in sorted(quoted))
+            yield f"{name} quotes {said} but reads {label}."
+        elif swapped:
+            yield (
+                f"{name} reads {label} and {swapped[0]}, and each names the column "
+                "of the other."
+            )
+        elif steps:
+            last, step, size = columns[column][-1], steps[column], len(columns[column])
+            for more, amount in enumerate(above, 1):
+                # Up to the last amount it may be a part that another rule adds to.
+                if amount is not None and last < amount != last + more * step:
+                    yield (
+                        f"{name} gives {amount:f} for a household of {size + more}. "
+                        f"{label} prints {last} for {size} and {step} for each "
+                        "additional member."
+                    )
+                    break
 
 
-def printed_table_issues(payload, cases, citation):
+def printed_table_issues(payload, citation):
     """Use the same page, row and amount proofs as heading-star recognition."""
     for text in sorted(sc._PROVEN_PRINTED_SIZE_TABLES.get()):
         table = sc._PRINTED_SIZE_TABLE.fullmatch(text)
-        readings = [
+        readings = (
             re.findall(pattern, table["headings"])
             for pattern in sc._PRINTED_SIZE_TABLE_LABEL_READINGS
-        ]
-        if any(len(set(labels)) != len(labels) for labels in readings):
-            continue
+        )
         labels = [
             " / ".join(dict.fromkeys(pair)) for pair in zip(*readings, strict=True)
         ]
         rows = re.split(r"\s+(?=\d)", table["rows"])[1:]
         columns = list(zip(*map(_amounts, rows), strict=True))
         steps = _amounts(table["further"] or "")
-        lookups = list(_lookups(payload.get("rules", []), columns, steps))
-        compare_names = len({index for _, _, index, *_ in lookups}) > 1
-        for rule, parameter, index, size, shown_from in lookups:
-            problem = _column_problem(
-                rule, parameter, index, labels, compare_names, citation
+        for problem in _problems(payload, citation, labels, columns, steps):
+            yield ValidationIssue(
+                f"[complete-source-unit:structure] {problem}",
+                check=sc.CHECK_STRUCTURE_BRANCH_UNENCODED,
             )
-            if problem:
-                yield ValidationIssue(
-                    f"[complete-source-unit:structure] {problem}",
-                    check=sc.CHECK_STRUCTURE_BRANCH_UNENCODED,
-                )
-            if not steps or shown_from is None:
-                continue
-            problem = _further_problem(
-                rule,
-                size,
-                shown_from,
-                cases,
-                len(rows),
-                columns[index][-1],
-                steps[index],
-            )
-            if problem:
-                yield ValidationIssue(
-                    f"[complete-source-unit:tests] {problem}",
-                    check=sc.CHECK_TESTS_FORMULA_BRANCH_UNWITNESSED,
-                )

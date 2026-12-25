@@ -1343,36 +1343,30 @@ whether an import is the reason.
 
 ## Printed columns by household size
 
-On a page of complete household-size income tables, the whole-source check
-matches each direct lookup to a column by its full sequence of dollar amounts.
-It compares that column with the proof and with the name:
+On a page that holds only complete income tables by household size, the
+whole-source check works out what each output gives for every printed size and for
+two sizes above the last row. It uses the module's own formulas. An output whose
+amounts are those of one printed column reads that column. There are three
+`complete-source-unit:structure/branch-unencoded` findings:
 
-- A proof excerpt that names other columns only gives a
-  `complete-source-unit:structure/branch-unencoded` finding with both columns.
-- An excerpt that names exactly this column settles it, whatever the output is
-  called.
-- An excerpt that names several columns, such as the whole heading line, settles
-  nothing. Then the output name decides, or else the name of its table, where
-  the lookups use different columns of the table. A name that says no printed
-  label is left alone.
+- **Quotation:** a proof excerpt of the output, or of the table with the column's
+  amounts, names other columns only. An excerpt that names several, such as the
+  whole heading line, is no evidence against any of them.
+- **Names:** two outputs each say the column that the other one reads, such as a
+  `net_income_limit` with the gross amounts and a `gross_income_limit` with the
+  net amounts. One odd name alone is left alone, and so are the names of tables.
+- **Further members:** for one or two members above the last row, the output gives
+  more than the last printed amount, but not that amount plus the printed step for
+  each of them. With $1,871 at size four and a step of $349, size six is $2,569.
 
-A percentage can distinguish adjacent income limits. "Gross" may also mean a
-column of which only the percentage is printed. A dollar amount in an excerpt is
-no percentage: `$2,130` doesn't name the 130% column.
+"Gross" may also mean a column of which only the percentage is printed. A dollar
+amount is no percentage: `$2,130` doesn't name the 130% column.
 
-For a printed step per additional member, assert the output for a size above the
-final row. If the last amount is $1,871 at size four and the step is $349, size
-six must give $2,569. Any size above the final row counts, except that a formula
-that adds the step only once needs one at least two sizes above. Each asserted
-amount above the final row must follow the printed step. The size may be an input
-or an output that the case asserts, and where a case doesn't give it, nothing is
-asked. A missing or incorrect assertion gives
-`complete-source-unit:tests/formula-branch-unwitnessed`.
-
-A lookup may name the printed rows or the further members first. This reading
-uses the same table proof with or without a heading star. It leaves merged
-headings, shared amounts, multi-version lookups and formulas combining columns
-to the existing checks.
+The check says nothing about an output that it can't work out from the household
+size and one table alone: one that needs another input or an import, or that
+combines two tables. It also says nothing about an output that stays at the last
+printed amount above the last row, or gives nothing there, since another rule may
+add the rest. It doesn't read the companion cases.
 
 ## Counts of weeks
 
