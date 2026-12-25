@@ -201,6 +201,11 @@ def test_the_own_list_of_an_ancestor_is_given(tmp_path):
         "Benefits continue. 006.02(G)(1) FIRST. The household asks.",
         "Benefits continue\n006.02 (G) (1) FIRST. The household asks.",
         "006.02(G)(1) FIRST. The household asks.",
+        "006.02(G)(1) the household asks.",
+        "Benefits continue\n006.02(G)(1) the household asks.",
+        # Before a heading, after text without a closing mark.
+        "Household composition 006.02(G)(1) FIRST. The household asks.",
+        "Benefits. 5 DE Reg. 894 (10/01/01) 006.02(G)(1)(a) First. It asks.",
     ],
 )
 def test_text_that_can_hold_a_paragraph_without_a_row_is_not_given(tmp_path, text):
@@ -219,10 +224,11 @@ def test_the_same_number_in_another_chapter_is_not_below_the_ancestor(tmp_path):
     assert context.ancestors[-1].pieces == (OWN_LIST,)
 
 
-def test_a_list_beside_path_children_is_not_given(tmp_path):
+@pytest.mark.parametrize("text", [OWN_LIST, "It continues 006.02(G)(1) FIRST. A."])
+def test_a_list_beside_path_children_is_not_given(tmp_path, text):
     """A path child prints its marker in any style: the style proves nothing."""
 
-    rows = _rows(parent=f"{OWN_LIST}\n\nAn item.")
+    rows = _rows(parent=f"{text}\n\nAn item.")
     context = _context(tmp_path, [*rows, _row(f"{PARENT}/x", None, "An item.")])
     assert [(item.citation_path, item.reason) for item in context.unproven] == [
         (PARENT, sc.MARKER_WITHOUT_ROW)
@@ -244,7 +250,12 @@ def test_a_row_that_prints_an_unsplit_paragraph_with_a_dot_is_not_given(tmp_path
     [
         # Rows below print their full number, so a bare "1." is an own list.
         "A household is entitled when: 1. It has no income. 2. It has no cash.",
+        "A household is entitled when: (1) It has no income; (2) It has no cash.",
         "Benefits stop, except as DSSM 9034.3 or 9034.4 states.",
+        "Benefits stop, except under DSSM 9034.3. The household asks.",
+        "Benefits stop under DSSM 19034.1 The household asks.",
+        # Delaware 9068: a reference, then a register note.
+        "Benefits stop, except in DSSM 9034.3. 13 DE Reg. 1086 (02/01/10)",
         "Each member(s) counts under 7 CFR 273.2(d).",
     ],
 )

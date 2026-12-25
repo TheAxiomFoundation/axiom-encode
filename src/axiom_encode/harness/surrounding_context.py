@@ -44,11 +44,11 @@ part, so it has no ancestor here.
 
 An ancestor can print a list of its own: "(1) ...; (2) ..." in 004.07(D), whose
 rows below are (i) and (ii). That list is given. The text is not given when it
-can hold a paragraph that has no row: it prints the ancestor's number with one
-more step where a sentence or a line opens ("9034. 1 Evidence" in 9034), or a
-marker in parentheses in the style (digits, capitals, small letters) of the
-steps to the rows below. It is not given either when it prints the text of a
-row below it.
+shows a sign of a paragraph that has no row: the ancestor's number with one more
+step where a sentence or a line opens or before a heading ("9034. 1 Evidence" in
+9034), or a marker in the style (digits, capitals, small letters) of the steps
+to the rows below, in parentheses or at the start of a line. It is not given
+either when it prints the text of a row below it.
 
 **The other blocks of a manual page.** A manual page is stored as one row per
 heading (``<page>/block-N``). One block often limits the whole page ("for
@@ -429,16 +429,20 @@ def _marker_style(token: str) -> str:
 def _can_print_a_row_below(
     piece: str, row: ActiveCorpusBodyRow, below: Sequence[ActiveCorpusBodyRow]
 ) -> bool:
-    """``piece`` can hold a numbered paragraph that has no row of its own.
+    """``piece`` shows a sign of a numbered paragraph that has no row of its own.
 
-    Such a paragraph prints its full number ("9034. 1 Evidence", "006.02(G)(i)")
-    where a sentence or a line opens, or its last step ("(i)") anywhere.
+    The signs: the row's number with one more step where a sentence or a line
+    opens, or before a heading ("9034. 1 Evidence", "006.02(G)(i) FIRST"); and a
+    marker in the style of the steps to the rows below ("(i)").
     """
 
     number = _printed_number(row)
     full = r"\s*".join(re.escape(character) for character in number)
+    step = r"\s*(?:\.\s*[0-9]+|\(\s*[0-9A-Za-z]+\s*\))"
+    more = r"(?:\.[0-9]+|\s*\(\s*[0-9A-Za-z]+\s*\))"
     if re.search(
-        rf"(?:\A|\n|[.;:!?—–][\"”’')\]]*)\s*{full}\s*(?:\.\s*[0-9]|\(\s*[0-9A-Za-z])",
+        rf"(?:\A|\n|[.;:!?—–][\"”’')\]]*)\s*{full}{step}"
+        rf"|(?<![0-9.]){full}{step}{more}*[\s\"“]+[A-Z]",
         piece,
     ):
         return True
@@ -446,7 +450,7 @@ def _can_print_a_row_below(
         _NUMBER_STEP_PATTERN.match(_printed_number(lower), len(number))
         for lower in below
     ]
-    styles = {_marker_style(step.group(1)) for step in steps if step and step.group(1)}
+    styles = {_marker_style(at.group(1)) for at in steps if at and at.group(1)}
     printed = [
         token
         for run in _DETACHED_MARKERS.finditer(piece)
@@ -720,10 +724,8 @@ def _own_text(
             continue
         if span.reason:
             reasons.append(span.reason)
-        elif (
-            _opens_paragraph(piece)
-            if children
-            else _can_print_a_row_below(piece, row, below)
+        elif (children and _opens_paragraph(piece)) or (
+            below and _can_print_a_row_below(piece, row, below)
         ):
             reasons.append(MARKER_WITHOUT_ROW)
         else:
