@@ -1490,9 +1490,20 @@ whether the rule is the amount that the clause names, and whether a factor with 
 fitting name is the right one. The same is true when the number of rows is an
 input.
 
-It also reads only the clause itself. A condition that ends with a semicolon before
-the clause ("If the kite is red; the share is ..."), or a sentence after it, isn't
-seen here, as with a number of days that is an input.
+The product must appear at the clause's position in the source. A recorded
+count cannot show that a condition just before the product holds. If the
+preceding clause ends in a semicolon and starts with “if”, “where”, “when”,
+“in the case of”, “for a”, “for an”, “for any” or “provided that”, the check
+refuses the record. A label such as “(a)” or “1.” before the condition
+leaves it in force. A share with its own label such as “(b)” starts a separate
+item. A full stop followed by whitespace ends the sentence, even after a
+number or a single letter. A number on a line of its own separates a heading
+from the text below it.
+
+The check reads only the last clause before the product. It misses other
+openings and can mistake a list item for a condition. It does not read a
+sentence after the product.
+A formula that takes the number of days as an input is unchanged.
 
 ## Names that hold "family"
 
@@ -1505,6 +1516,13 @@ household. If not, the excerpt counts as unclear, never as one about a person. T
 includes "the family scheme income of the household", since "the scheme income of the
 household" doesn't say whom a rule is for either. Rules about a family, a household
 or a tax unit read the excerpt as it stands.
+
+## Roman numerals in U.S. Code units
+
+For `complete-source-unit:structure/branch-unencoded`, a clause ending in
+“this clause (ii), or” can refer to itself. The reader continues to (iii).
+It still treats “clause (i), (ii), or” at the end of (ii) as a possible list
+of references split across lines.
 
 ## Numbered subsections from the publisher's marks in New Zealand
 
@@ -1585,6 +1603,13 @@ every other jurisdiction, is read as before. In a marked row a formula can
 satisfy more clauses than before and none fewer, but each result that a test case
 asserts still counts for one clause only. So a finding can disappear, and it can
 also move to another clause of the row.
+
+**Numbers in conditions.** The check follows an asserted yes-or-no rule that
+decides a formula branch and quotes the clause, even if it quotes only words.
+It counts the numbers from that rule’s own tests when the rule or a parameter
+it reads quotes a number in the clause. A rule it calls can supply its own
+evidence. Quoting “long period” here and “70 days” elsewhere cannot account
+for a missing 70 dollars.
 
 **Formula and rounding clauses.** `complete-source-unit:tests/formula-branch-unwitnessed`
 and `complete-source-unit:tests/rounding-unwitnessed` read a clause as printed
