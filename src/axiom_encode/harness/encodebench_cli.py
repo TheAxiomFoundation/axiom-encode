@@ -96,8 +96,8 @@ from axiom_encode.harness.encodebench_report import (
     stage_shares,
 )
 from axiom_encode.harness.encodebench_reviewer_replay import (
-    kit_records,
     load_cases,
+    read_kit,
     summarize,
 )
 from axiom_encode.harness.encodebench_starts import (
@@ -332,38 +332,30 @@ def cmd_encoder_track(args: argparse.Namespace) -> int:
 
 def _reviewer_kit_records(args: argparse.Namespace) -> int:
     """The records of a kit that replays the reviewer on known cases."""
+    if args.arm or args.run:
+        raise ValueError("--arm and --run are for a kit of the encoder")
+    if not (args.check or args.out_dir):
+        raise ValueError("--reviewer-cases needs --out-dir (or --check)")
     cases = load_cases(args.reviewer_cases)
-    files = sorted((args.kit / "results").glob("*.jsonl"))
-    if not files:
+    backends = sorted(path.stem for path in (args.kit / "results").glob("*.jsonl"))
+    if not backends:
         raise ValueError("the kit has no results")
-    out_dir = args.out_dir or args.kit / "records"
-    for path in files:
-        records, left_out = kit_records(
-            args.kit,
-            path.stem,
-            cases,
-            reason_column=args.reason_column,
-            cli_version=args.cli_version,
-            cli_sha256=args.cli_sha256,
-        )
-        name = f"reviewer-{path.stem}.jsonl"
+    options = {
+        "reason_column": args.reason_column,
+        "cli_version": args.cli_version,
+        "cli_sha256": args.cli_sha256,
+    }
+    # Every backend is read before the first file is written.
+    runs = {name: read_kit(args.kit, name, cases, **options) for name in backends}
+    for name, run in runs.items():
         if not args.check:
-            out_dir.mkdir(parents=True, exist_ok=True)
-            (out_dir / name).write_text(
-                "".join(json.dumps(r, sort_keys=True) + "\n" for r in records),
+            args.out_dir.mkdir(parents=True, exist_ok=True)
+            (args.out_dir / f"reviewer-{name}.jsonl").write_text(
+                "".join(json.dumps(r, sort_keys=True) + "\n" for r in run.records),
                 encoding="utf-8",
             )
-        print(
-            json.dumps(
-                {
-                    "file": name,
-                    "written": not args.check,
-                    "units_without_a_case": left_out,
-                    **summarize(records),
-                },
-                sort_keys=True,
-            )
-        )
+        line = {"backend": name, "written": not args.check, **summarize(run)}
+        print(json.dumps(line, sort_keys=True))
     return 0
 
 
@@ -800,7 +792,11 @@ def build_parser() -> argparse.ArgumentParser:
     kit.add_argument("--arm", help="only this arm (default: every arm)")
     kit.add_argument("--run", help="only this run, r1, r2, ... (default: every run)")
     kit.add_argument("--runner-name", default="sol", help="runner.name of the records")
-    kit.add_argument("--out-dir", type=Path, help="default <kit>/records")
+    kit.add_argument(
+        "--out-dir",
+        type=Path,
+        help="default <kit>/records; required with --reviewer-cases",
+    )
     kit.add_argument(
         "--check",
         action="store_true",

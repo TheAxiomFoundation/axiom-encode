@@ -867,14 +867,14 @@ The record form is `axiom-encode/encodebench-reviewer-replay/v1`, one line per c
 | Field | Content |
 |---|---|
 | `case` | id, citation, `known_bad` or `known_good`, how it was found, its readers |
-| `inputs` | digests of the module, tests, source and surrounding text; was the view cut off? |
-| `reviewer` | backend, model, digest of the kit's source list, digest of the prompt that was sent, CLI version and digest |
+| `inputs` | digests of the module, tests and source, of the stored surrounding text, and of the part of it that this arm showed; was the view cut off? |
+| `reviewer` | backend, model, the kit's digest of the reviewer's source, digest of the prompt that was sent, CLI version and digest |
 | `run_id`, `arm`, `rep`, `attempt` | the kit and backend, and the call |
 | `verdict` | `yes`, `no`, `error` or `void` (a cut-off view), and the score |
-| `reason_match` | for a `no` on a known-bad case: does it name the known fault? |
+| `reason_match` | for a `no` on a known-bad case: does it name the known fault? `true`, `false`, `unclear`, or null while nobody read it |
 | `tokens`, `timing` | tokens can be null: the first kits did not keep them |
 
-The prompt template is code, so the digest of the kit's source list
+The prompt template is code, so the kit's digest of the reviewer's source
 (`src.sha256`) stands for it.
 
 ```bash
@@ -886,9 +886,12 @@ python -m axiom_encode.harness.encodebench_cli kit-records --kit <folder> \
 It reads the form of the heading kits and prints, for each arm, the known-bad cases
 refused, those refused for the right reason, and the known-good cases refused, with
 their intervals. A case counts once: it is refused when more than half of its answers
-say `no`. A repeated call counts with its last attempt. An error or a void view is no
-answer. While one `no` on a known-bad case has no read reason, the rate of right
-reasons stays empty. With two arms it also lists the cases that only one arm refuses.
+say `no`. Only an error can be repeated, and the last attempt counts. An error or a
+void view is no answer; a planned case without an answer is listed and stands in no
+rate. An `unclear` reason is not the right reason. While one `no` on a known-bad case
+has no read reason, the rate of right reasons stays empty. With two arms it also lists
+the cases that only one arm refuses. The verdicts on units that are no case are shown,
+so nothing drops out unseen.
 
 **First cases: 98 modules, 28 known-bad and 70 known-good.**
 
@@ -900,7 +903,9 @@ reasons stays empty. With two arms it also lists the cases that only one arm ref
 
 Left out: 17 modules of the weekly read with a right rule and a wrong start, 6 modules
 that are units of a kit without a posted result, and one stored fault with an open
-question. The cases of the second heading kit follow when its result is posted, and the landed
+question. Two units of the first heading kit have a disputed label in that kit: on one
+of them two readers say `RIGHT`, and the reviewer that sees the heading refuses it 3 of
+3 times. The cases of the second heading kit follow when its result is posted, and the landed
 modules with a formula fault follow too.
 
 **All of them were found behind a reviewer yes** (`found_by: reviewer_answer`). They

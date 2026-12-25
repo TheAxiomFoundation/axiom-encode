@@ -5,15 +5,16 @@ A replay makes no encoder attempt, so it has its own record, one per call
 index by digest (``axiom-encode/encodebench-reviewer-cases/v1``); the modules and
 texts stay in the kit. A finished reviewer kit is this folder::
 
-    units.jsonl                      unit, citation, sha256 of the files, incomplete
-    src.sha256                       the source list of the reviewer that ran
+    units.jsonl                      unit, citation, reps, digests of its files
+    units/<unit>/surrounding.json    read when units.jsonl does not say "incomplete"
+    src.sha256                       digest (or list of digests) of the reviewer's source
     results/<backend>.jsonl          one line per call
     reader/KEY-<backend>.json        line id -> [unit, arm, rep]
     reader/<backend>/SCORES.tsv      blind reading of each "no": the known fault?
 
 A unit of the kit is a case when its module, tests and source are those of the
-case. The surrounding text belongs to the call: another reviewer may see more. Nothing
-here calls a model, and nothing is written into the kit.
+case. The surrounding text belongs to the call: another reviewer may see more.
+Nothing here calls a model.
 """
 
 from __future__ import annotations
@@ -23,7 +24,7 @@ import hashlib
 import json
 import re
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Mapping, Sequence
@@ -50,6 +51,9 @@ _FILES = {
 #: stands in the record and not in the case.
 _SURROUNDING = "surrounding.json"
 _HEX64 = re.compile(r"[0-9a-f]{64}")
+#: What the blind reader said about the reason of a "no" on a known-bad case.
+UNCLEAR = "unclear"
+_REASONS = {"true": True, "false": False, UNCLEAR: UNCLEAR}
 
 
 class ReplayError(ValueError):
@@ -64,6 +68,17 @@ class ReviewerCase:
     found_by: str
     label_source: Mapping[str, Any]
     digests: Mapping[str, str]
+
+
+@dataclass
+class KitRun:
+    """One backend of a kit, on the known cases."""
+
+    records: list[dict[str, Any]]
+    #: arm -> case id -> the calls that the kit planned
+    planned: dict[str, dict[str, int]]
+    #: unit without a case -> arm -> verdicts, so that nothing drops out unseen
+    left_out: dict[str, dict[str, Counter]] = field(default_factory=dict)
 
 
 def _need(condition: Any, where: str, message: str) -> None:
@@ -98,9 +113,14 @@ def _amount(value: Any) -> bool:
 
 
 def _check_label_source(value: Any, where: str) -> None:
-    value = _keys(value, {"from", "readers", "read_on"}, where)
+    value = _keys(value, {"from", "readers", "agree", "read_on"}, where)
     _need(value["from"] == "readers", where, "from: readers")
     _need(_count(value["readers"]) and value["readers"] >= 2, where, "two readers")
+    _need(
+        _count(value["agree"]) and 2 <= value["agree"] <= value["readers"],
+        where,
+        "agree: two readers or more, and not more than all",
+    )
     _need(is_calendar_date(value["read_on"]), where, "read_on: a date")
 
 
@@ -174,11 +194,12 @@ def validate_record(record: Any) -> None:
         record["case"], {"id", "citation", "label", "found_by", "labels"}, where
     )
     _check_case(case, where)
-    names = {*_FILES, "surrounding_sha256", "context_incomplete"}
+    views = ("surrounding_sha256", "guidance_sha256")
+    names = {*_FILES, *views, "context_incomplete"}
     inputs = _keys(record["inputs"], names, where)
     _need(all(_sha(inputs[name]) for name in _FILES), where, "inputs: three sha256")
-    surrounding = inputs["surrounding_sha256"]
-    _need(surrounding is None or _sha(surrounding), where, "surrounding: a sha256")
+    for name in views:
+        _need(inputs[name] is None or _sha(inputs[name]), where, f"{name}: a sha256")
     _need(isinstance(inputs["context_incomplete"], bool), where, "context_incomplete")
     reviewer = _keys(
         record["reviewer"],
@@ -215,10 +236,14 @@ def validate_record(record: Any) -> None:
         )
         _need(not inputs["context_incomplete"], where, "a cut-off view is void")
     _need(score is None or _amount(score), where, "score: a number")
-    may_match = verdict == NO and case["label"] == KNOWN_BAD
+    reason = record["reason_match"]
     _need(
-        record["reason_match"] is None
-        or (may_match and isinstance(record["reason_match"], bool)),
+        reason is None or isinstance(reason, bool) or reason == UNCLEAR,
+        where,
+        "reason_match: true, false, unclear or null",
+    )
+    _need(
+        reason is None or (verdict == NO and case["label"] == KNOWN_BAD),
         where,
         "reason_match: only for a no on a known-bad case",
     )
@@ -240,29 +265,104 @@ def _lines(path: Path) -> list[dict[str, Any]]:
         return [json.loads(line) for line in handle if line.strip()]
 
 
-def _reasons(kit: Path, backend: str, column: str) -> dict[tuple, bool]:
+def _reasons(kit: Path, backend: str, column: str) -> dict[tuple, bool | str]:
     """(unit, arm, rep) -> did the reader find the known fault in this "no"?"""
     key = json.loads((kit / "reader" / f"KEY-{backend}.json").read_text("utf-8"))
     path = kit / "reader" / backend / "SCORES.tsv"
-    answers = {"true": True, "false": False}
-    out = {}
+    out: dict[tuple, bool | str] = {}
     with path.open(encoding="utf-8", newline="") as handle:
         for row in csv.DictReader(handle, delimiter="\t"):
-            _need(column in row, path.name, f"no column {column}")
+            _need(row.get(column) is not None, path.name, f"no column {column}")
             _need(row["id"] in key, path.name, f"the key has no line {row['id']}")
-            _need(row[column] in answers, path.name, f"{row['id']}: true or false")
+            answer = row[column].strip().lower()
+            _need(answer in _REASONS, path.name, f"{row['id']}: true, false or unclear")
             cell = tuple(key[row["id"]])
             _need(cell not in out, path.name, f"{row['id']} stands twice")
-            out[cell] = answers[row[column]]
+            out[cell] = _REASONS[answer]
     return out
 
 
-def _zone(value: str) -> str:
+def _code_digest(kit: Path) -> str:
+    """The kit's own digest of the reviewer's source, or the digest of its list."""
+    raw = (kit / "src.sha256").read_bytes()
+    text = raw.decode("utf-8").strip()
+    return text if _sha(text) else hashlib.sha256(raw).hexdigest()
+
+
+def _incomplete(kit: Path, unit: Mapping[str, Any]) -> bool:
+    """Was the view cut off? From the unit's line, else from its stored view."""
+    if "incomplete" in unit:
+        return bool(unit["incomplete"])
+    path = kit / "units" / unit["unit"] / _SURROUNDING
+    where = f"unit {unit['unit']}"
+    _need(path.is_file(), where, "nothing says whether its view was cut off")
+    raw = path.read_bytes()
+    _need(
+        hashlib.sha256(raw).hexdigest() == unit["sha256"].get(_SURROUNDING),
+        where,
+        f"{_SURROUNDING} is another file than the kit names",
+    )
+    view = json.loads(raw)
+    _need("incomplete" in view, where, "nothing says whether its view was cut off")
+    return bool(view["incomplete"])
+
+
+def _zone(value: Any) -> Any:
     """``+0100`` as ``+01:00``, the form that every reader of ISO times takes."""
+    if not isinstance(value, str):
+        return value
     return re.sub(r"([+-]\d{2})(\d{2})$", r"\1:\2", value)
 
 
-def kit_records(
+def _planned(unit: Mapping[str, Any], arm: str) -> int:
+    """The calls that the kit planned; a kit that does not say it planned one."""
+    reps = unit.get("reps", 1)
+    return reps.get(arm, 0) if isinstance(reps, Mapping) else reps
+
+
+_ROW = {
+    "unit",
+    "arm",
+    "rep",
+    "attempt",
+    "score",
+    "verdict",
+    "prompt_sha256",
+    "backend",
+    "model",
+    "seconds",
+    "ended",
+}
+
+
+def _results(kit: Path, backend: str) -> list[dict[str, Any]]:
+    """The calls in the order of their attempts; only an error is repeated."""
+    rows = _lines(kit / "results" / f"{backend}.jsonl")
+    for number, row in enumerate(rows, start=1):
+        missing = sorted(_ROW - set(row))
+        _need(not missing, "results", f"line {number} lacks {missing}")
+        _need(_count(row["attempt"]), "results", f"line {number}: attempt")
+    rows.sort(key=lambda row: row["attempt"])
+    last: dict[tuple, dict[str, Any]] = {}
+    for row in rows:
+        cell = (row["unit"], row["arm"], row["rep"])
+        before = last.get(cell)
+        if before is not None:
+            _need(
+                before["attempt"] != row["attempt"],
+                "results",
+                f"the call {cell} stands twice",
+            )
+            _need(
+                before["verdict"] == ERROR,
+                "results",
+                f"the call {cell} was repeated after an answer",
+            )
+        last[cell] = row
+    return rows
+
+
+def read_kit(
     kit: Path,
     backend: str,
     cases: Sequence[ReviewerCase],
@@ -270,43 +370,45 @@ def kit_records(
     reason_column: str | None = None,
     cli_version: str | None = None,
     cli_sha256: str | None = None,
-) -> tuple[list[dict[str, Any]], list[str]]:
-    """The records of the known cases, and the kit's units that are no case."""
+) -> KitRun:
+    """The records of the known cases, the plan, and what the kit's other units gave."""
     kit = Path(kit)
     by_files = {tuple(sorted(c.digests.items())): c for c in cases}
-    units, left_out = {}, []
-    for unit in _lines(kit / "units.jsonl"):
-        digests = {name: unit["sha256"].get(file) for name, file in _FILES.items()}
+    rows = _results(kit, backend)
+    units = {unit["unit"]: unit for unit in _lines(kit / "units.jsonl")}
+    known: dict[str, tuple[ReviewerCase, bool]] = {}
+    run = KitRun([], {arm: {} for arm in sorted({row["arm"] for row in rows})})
+    for name, unit in units.items():
+        digests = {key: unit["sha256"].get(file) for key, file in _FILES.items()}
         case = by_files.get(tuple(sorted(digests.items())))
         if case is None:
-            left_out.append(unit["unit"])
+            run.left_out[name] = {}
             continue
         _need(unit["citation"] == case.citation, case.case_id, "another citation")
-        units[unit["unit"]] = (
-            case,
-            {
-                "surrounding_sha256": unit["sha256"].get(_SURROUNDING),
-                "context_incomplete": bool(unit.get("incomplete", False)),
-            },
+        _need(
+            all(case != other for other, _cut in known.values()),
+            case.case_id,
+            "two units of the kit are this case",
         )
+        known[name] = (case, _incomplete(kit, unit))
+        for arm, plan in run.planned.items():
+            plan[case.case_id] = _planned(unit, arm)
     reasons = _reasons(kit, backend, reason_column) if reason_column else {}
-    code = hashlib.sha256((kit / "src.sha256").read_bytes()).hexdigest()
-    seen: set[tuple] = set()
-    records = []
-    for row in _lines(kit / "results" / f"{backend}.jsonl"):
-        if row["unit"] not in units:
-            _need(row["unit"] in left_out, "results", f"unknown unit {row['unit']}")
+    code = _code_digest(kit)
+    for row in rows:
+        name, arm = row["unit"], row["arm"]
+        _need(name in units, "results", f"unknown unit {name}")
+        if name not in known:
+            verdicts = run.left_out[name].setdefault(arm, Counter())
+            verdicts[row["verdict"]] += 1
             continue
-        call = (row["unit"], row["arm"], row["rep"], row["attempt"])
-        _need(call not in seen, "results", f"the call {call} stands twice")
-        seen.add(call)
-        case, view = units[row["unit"]]
+        case, incomplete = known[name]
         verdict = row["verdict"]
-        if view["context_incomplete"] and verdict != ERROR:
+        if incomplete and verdict != ERROR:
             verdict = VOID
         reason = None
         if verdict == NO and case.label == KNOWN_BAD:
-            reason = reasons.get((row["unit"], row["arm"], row["rep"]))
+            reason = reasons.get((name, arm, row["rep"]))
         record = {
             "schema": RECORD_SCHEMA,
             "case": {
@@ -316,7 +418,12 @@ def kit_records(
                 "found_by": case.found_by,
                 "labels": dict(case.label_source),
             },
-            "inputs": {**case.digests, **view},
+            "inputs": {
+                **case.digests,
+                "surrounding_sha256": units[name]["sha256"].get(_SURROUNDING),
+                "guidance_sha256": (units[name].get("guidance_sha256") or {}).get(arm),
+                "context_incomplete": incomplete,
+            },
             "reviewer": {
                 "backend": row["backend"],
                 "model": row["model"],
@@ -326,7 +433,7 @@ def kit_records(
                 "cli_sha256": cli_sha256,
             },
             "run_id": f"{kit.resolve().name}/{backend}",
-            "arm": row["arm"],
+            "arm": arm,
             "rep": row["rep"],
             "attempt": row["attempt"],
             "verdict": verdict,
@@ -336,9 +443,9 @@ def kit_records(
             "timing": {"ended_at": _zone(row["ended"]), "wall_seconds": row["seconds"]},
         }
         validate_record(record)
-        records.append(record)
-    _need(records, str(backend), "no call of the kit is on a known case")
-    return records, left_out
+        run.records.append(record)
+    _need(run.records, backend, "no call of the kit is on a known case")
+    return run
 
 
 def _rate(hits: int, total: int) -> dict[str, Any]:
@@ -354,13 +461,24 @@ def _rate(hits: int, total: int) -> dict[str, Any]:
 
 
 def _arm_summary(
-    by_case: Mapping[str, Sequence[Mapping[str, Any]]],
+    records: Sequence[Mapping[str, Any]], planned: Mapping[str, int]
 ) -> tuple[dict[str, Any], dict[str, bool]]:
+    last: dict[tuple, Mapping[str, Any]] = {}
+    for record in sorted(records, key=lambda r: r["attempt"]):
+        last[(record["case"]["id"], record["rep"])] = record
+    by_case: dict[str, list[Mapping[str, Any]]] = {
+        case_id: [] for case_id, calls in planned.items() if calls
+    }
+    for (case_id, _rep), record in last.items():
+        by_case.setdefault(case_id, []).append(record)
+
     bad, right, good, unanswered = [], [], [], []
     refused: dict[str, bool] = {}
-    unread = 0
+    reasons: Counter = Counter()
+    answered = 0
     for case_id, group in sorted(by_case.items()):
         answers = [r for r in group if r["verdict"] in (YES, NO)]
+        answered += len(answers)
         if not answers:
             unanswered.append(case_id)
             continue
@@ -372,45 +490,46 @@ def _arm_summary(
         bad.append(refused[case_id])
         named = sum(r["reason_match"] is True for r in noes)
         right.append(2 * named > len(answers))
-        unread += sum(r["reason_match"] is None for r in noes)
-    calls = Counter(r["verdict"] for group in by_case.values() for r in group)
+        reasons.update(str(r["reason_match"]) for r in noes)
+    unread = reasons["None"]
     return {
-        "calls": dict(calls),
+        "calls": dict(Counter(r["verdict"] for r in last.values())),
+        "calls_planned": sum(planned.values()),
+        "calls_answered": answered,
+        "repeated_errors": len(records) - len(last),
         "known_bad_refused": _rate(sum(bad), len(bad)),
         "known_bad_refused_for_the_right_reason": (
             None if unread else _rate(sum(right), len(right))
         ),
         "noes_without_a_read_reason": unread,
+        "noes_with_an_unclear_reason": reasons[UNCLEAR],
         "known_good_refused": _rate(sum(good), len(good)),
         "unanswered": unanswered,
     }, refused
 
 
-def summarize(records: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+def summarize(run: KitRun) -> dict[str, Any]:
     """One result per case and arm: refused when more than half of its answers say no.
 
     A repeated call counts once, with its last attempt. An error or a void view is no
-    answer. A case without an answer stands in ``unanswered`` and in no rate.
+    answer. A planned case without an answer stands in ``unanswered`` and in no rate.
     """
-    last: dict[tuple, Mapping[str, Any]] = {}
-    for record in sorted(records, key=lambda r: r["attempt"]):
-        last[(record["arm"], record["case"]["id"], record["rep"])] = record
-    cells: dict[str, dict[str, list[Mapping[str, Any]]]] = {}
-    for (arm, case_id, _rep), record in last.items():
-        cells.setdefault(arm, {}).setdefault(case_id, []).append(record)
-
     arms, refused = {}, {}
-    for arm, by_case in sorted(cells.items()):
-        arms[arm], refused[arm] = _arm_summary(by_case)
+    for arm, planned in run.planned.items():
+        records = [r for r in run.records if r["arm"] == arm]
+        arms[arm], refused[arm] = _arm_summary(records, planned)
     out: dict[str, Any] = {
-        "run_ids": sorted({r["run_id"] for r in records}),
         "arms": arms,
+        "units_without_a_case": {
+            unit: {arm: dict(verdicts) for arm, verdicts in by_arm.items()}
+            for unit, by_arm in run.left_out.items()
+        },
         "rates_describe_the_reviewer": all(
-            r["case"]["found_by"] == INDEPENDENT for r in records
+            r["case"]["found_by"] == INDEPENDENT for r in run.records
         ),
     }
     if len(refused) == 2:
-        labels = {r["case"]["id"]: r["case"]["label"] for r in records}
+        labels = {r["case"]["id"]: r["case"]["label"] for r in run.records}
         out["paired"] = {
             label: _paired(refused, [c for c in labels if labels[c] == label])
             for label in (KNOWN_BAD, KNOWN_GOOD)
