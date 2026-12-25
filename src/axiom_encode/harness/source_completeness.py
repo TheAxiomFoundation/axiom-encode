@@ -39314,15 +39314,17 @@ def _used_evidence_feedback(
     if len(holders) > 3:
         holders[3:] = [f"{len(holders) - 3} more"]
     counts = (
-        "each case of a rule counts for one clause only, and these cases are"
+        "each case of a rule counts for one clause only. Each case that fits"
         if any(key.startswith("case:") for _, key in needed_for)
         else "a branch counts for one clause only, however many cases reach it, while a "
-        "rule without `if` or `match` counts in each case. This branch is"
+        "rule without `if` or `match` counts in each case with a result other than zero. "
+        "Each branch that fits"
     )
     return (
-        f" A formula of {rules} fits this clause, but {counts} needed for "
-        f"{', '.join(holders)}. Add a case in which this clause applies and gives a "
-        "result other than zero, and check what the module gives there."
+        f" A formula of {rules} fits this clause, but {counts} is needed for another "
+        f"clause: {', '.join(holders)}. Add a case in which this clause applies, with "
+        "the amount that you work out from the text, other than zero, and check what "
+        "the module gives there."
     )
 
 

@@ -132,11 +132,12 @@ def test_a_branch_counts_for_one_clause():
     assert (
         " A formula of `credit` fits this clause, but a branch counts for one clause "
         "only, however many cases reach it, while a rule without `if` or `match` counts "
-        "in each case. This branch is needed for `1 The kite credit"
+        "in each case with a result other than zero. Each branch that fits is needed for "
+        "another clause: `1 The kite credit"
     ) in finding
     assert (
-        "Add a case in which this clause applies and gives a result other than zero, and "
-        "check what the module gives there."
+        "Add a case in which this clause applies, with the amount that you work out from "
+        "the text, other than zero, and check what the module gives there."
     ) in finding
     # The same amounts from a rule without `if`, which the rule with the condition reads.
     rules = {"full_credit": CREDIT, "credit": FLYING.format("full_credit")}
@@ -151,8 +152,10 @@ def test_a_branch_counts_for_one_clause():
 def test_a_rule_without_branches_gives_evidence_in_each_case():
     (finding,) = _missing(KITES, {"credit": CREDIT}, _kites(26, credit=15000))
     assert finding.found == USED
-    assert "but each case of a rule counts for one clause only, and these" in finding
-    assert "Add a case in which this clause applies and gives a result other" in finding
+    assert (
+        "but each case of a rule counts for one clause only. Each case that fits is "
+        "needed for another clause: `1 The kite credit"
+    ) in finding
     # A result of zero shows nothing.
     zero = [_kites(26, credit=15000), _kites(0, credit=0)]
     assert _missing(KITES, {"credit": CREDIT}, *zero)
@@ -198,7 +201,7 @@ def test_only_the_clauses_that_hold_the_evidence_are_named():
         quotes={"income": clauses[1:2]},
     )
     # `income` shows the second clause, so only the first one needs `family_income`.
-    assert "needed for `1 The family income for a year is the sum" in finding
+    assert "another clause: `1 The family income for a year is the sum" in finding
     assert "`2 The income for a year" not in finding
 
 
@@ -210,6 +213,6 @@ def _clause(number):
 def test_the_words_name_at_most_three_clauses():
     needed_for = {("tax", f"leaf:{n}"): _clause(n) for n in reversed(range(5))}
     words = sc._used_evidence_feedback(needed_for)
-    assert "needed for `Clause 0 is one plus two. Clause 0" in words
+    assert "another clause: `Clause 0 is one plus two. Clause 0" in words
     assert "Clause 2 is" in words and "Clause 3 is" not in words
     assert ", 2 more. Add a case" in words

@@ -1412,10 +1412,10 @@ A formula that fits isn't proof: the clause may be meant for a branch that is mi
 wrong or untested.
 
 A list of items can be read as a clause of its own, such as "In the formula, … net income
-is …, calculated using the formula in section ME 3". A right module with one branch that
-isn't zero lacks evidence for it. Once a case tests every alternative and limit of the
-list, the printed formula can stand in a rule without branches that quotes the formula
-and the list, and the rule with the condition reads that rule.
+is …, calculated using the formula in section ME 3". A right module whose only fitting
+formula stands in one branch lacks evidence for it. Once a case tests every alternative
+and limit of the list, the printed formula can stand in a rule without branches that
+quotes the formula and the list, and the rule with the condition reads that rule.
 
 ## Counts of rows
 
