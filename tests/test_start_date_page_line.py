@@ -568,6 +568,21 @@ def test_a_printed_revision_date_of_the_row_is_no_basis_beside_the_line(
     assert checked(tmp_path / "a", rows, rules("2026-04-13"), unit) == NO_BASIS
 
 
+@pytest.mark.parametrize("start", ["2026-04-13", START])
+@pytest.mark.parametrize("footer", [LINE, "last revised 04/13/2026 eff. 03/01/2026"])
+def test_the_issue_names_the_line_that_overrides_the_revision_date(
+    tmp_path, start, footer
+):
+    rows = page(footer, metadata={"manual_revision_date": start})
+    _release, _attestation, body, evidence = _candidate(tmp_path, rows, UNIT)
+    [issue] = sde.start_basis_issues(
+        rules(start), body, corpus_citation_path=UNIT, evidence=evidence
+    )
+    assert f"no basis here: {evidence.page_line.barrier}" in str(issue)
+    assert "the unit text prints an effective date" not in str(issue)
+    assert "the metadata also states an effective date" not in str(issue)
+
+
 def test_no_start_is_carried_on_a_page_with_the_line(tmp_path):
     _release, _attestation, body, evidence = _candidate(tmp_path, page(LINE), UNIT)
     payload = rules("2025-10-01", atom())

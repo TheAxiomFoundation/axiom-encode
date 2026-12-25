@@ -4499,7 +4499,10 @@ def start_basis_issues(
                 "basis while the unit text prints an effective date ("
                 + ", ".join(f"`{p}`" for p in evidence.effective_phrases[:5])
                 + "): that date dates the rule that it stands with"
-                if printed_effective
+                if printed_effective and evidence.effective_phrases
+                else f"{where}: a revision date of the corpus metadata, which is no "
+                f"basis here: {evidence.page_line.barrier}"
+                if evidence.page_line is not None and (printed_effective or overridden)
                 else f"{where}: a revision or current-through date of the corpus "
                 "metadata, which is no basis while the metadata also states an "
                 "effective date: the effective date dates the text"
