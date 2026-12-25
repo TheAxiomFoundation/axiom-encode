@@ -13,8 +13,9 @@ A read is one folder outside Git::
     cases/<id>.txt              the rendered text of each case
     readers/<packet>-<reader>/  prompt.txt, later verdicts.jsonl and reader.json
 
-The production sample is a systematic random draw: the candidates stand in
-stratum order (random inside a stratum) and every ``N/n``-th is taken. So every
+The production sample is a systematic random draw: the candidates stand in the
+order of their group of demanded numbers and their stratum (random inside a
+stratum) and every ``N/n``-th is taken. So every
 candidate has the same chance, and each stratum gets its share without a
 minimum. A small stratum gets its cases over several weeks.
 """
@@ -123,16 +124,17 @@ def source_kind(citation: str) -> str:
 
 
 #: The queue holds units back by the count of numbers that a module must ground, so
-#: a week can hold mostly units of one group. Rates of the groups are not pooled.
+#: a week can hold mostly units of one group. A rate over all of them moves with it.
 NUMBER_GROUPS = ("no demanded number", "1 or 2", "3 or more")
 NOT_COUNTED = "not counted"
 
 
-def number_group(citation: str, numbers: Mapping[str, Sequence[Any]]) -> str:
+def number_group(citation: str, numbers: Mapping[str, Sequence[Any] | None]) -> str:
     """The group of a unit, from its list of demanded numbers."""
-    if citation not in numbers:
+    listed = numbers.get(citation)
+    if listed is None:
         return NOT_COUNTED
-    count = len(numbers[citation])
+    count = len(listed)
     return NUMBER_GROUPS[0 if count == 0 else 1 if count <= 2 else 2]
 
 
@@ -150,7 +152,7 @@ def draw(
     seed: int,
     reviewer_model: str,
     programs: Mapping[str, str] | None = None,
-    numbers: Mapping[str, Sequence[Any]] | None = None,
+    numbers: Mapping[str, Sequence[Any] | None] | None = None,
 ) -> dict[str, Any]:
     """The production stream: a seeded draw from the reviewed passes of a window.
 
@@ -158,8 +160,9 @@ def draw(
     including, ``end_day`` (UTC), by the end of the attempt. The population is
     the newest gate pass with a reviewer yes of each unit. ``programs`` maps a
     citation to its program; a unit without one is ``not named``, never guessed.
-    ``numbers`` maps a citation to the list of its demanded numbers. With it, each
-    group of units gets its share of the cases and stands apart in the row.
+    ``numbers`` maps every unit that ran to the list of its demanded numbers, or to
+    null when nobody could count. With it, each group of units gets its share of the
+    cases and stands apart in the row.
     """
     if end_day <= first_day:
         raise ContentReadError("the window ends before it begins")
@@ -186,6 +189,14 @@ def draw(
             key = (ended, str(record.get("run_name")), record)
             if citation not in newest or key[:2] > newest[citation][:2]:
                 newest[citation] = key
+
+    unnamed = ran - set(numbers) if numbers is not None else set()
+    if unnamed:
+        # The units without a count would be a selection of their own.
+        raise ContentReadError(
+            f"{len(unnamed)} of {len(ran)} units that ran have no entry in the files "
+            f"of demanded numbers, for example {min(unnamed)}"
+        )
 
     def stratum(citation: str) -> str:
         return f"{programs.get(citation, NO_PROGRAM)}|{source_kind(citation)}"
@@ -229,7 +240,9 @@ def draw(
         "population": len(order),
         "strata": dict(sorted(Counter(map(stratum, order)).items())),
         "queue": dict(sorted(queue.items())),
-        "number_groups": {
+        "number_groups": {}
+        if numbers is None
+        else {
             name: {"population": in_group[name], "queue": units}
             for name, units in sorted(grouped.items())
         },

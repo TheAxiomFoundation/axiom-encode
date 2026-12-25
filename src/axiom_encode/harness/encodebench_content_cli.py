@@ -29,6 +29,7 @@ from axiom_encode.harness.encodebench_content_packets import (
     load_controls,
     load_stream,
     run_cases,
+    sha256,
     write_json,
 )
 from axiom_encode.harness.encodebench_content_read import (
@@ -56,19 +57,30 @@ def _write_stream(out: Path, stream: dict) -> None:
     print(json.dumps({"stream": stream["stream"], "cases": len(stream["cases"])}))
 
 
+def read_number_files(paths) -> tuple[dict[str, list | None] | None, list[str]]:
+    """The demanded numbers of each unit, and the digest of each file."""
+    if not paths:
+        return None, []
+    numbers: dict[str, list | None] = {}
+    files = []
+    for path in paths:
+        data = path.read_bytes()
+        files.append(sha256(data))
+        table = json.loads(data)
+        if not isinstance(table, dict) or not all(
+            isinstance(listed, list | None) for listed in table.values()
+        ):
+            raise ContentReadError(f"{path}: expected a list or null for each citation")
+        numbers = table | numbers
+    return numbers, files
+
+
 def cmd_sample(args: argparse.Namespace) -> int:
     programs = json.loads(args.programs.read_text("utf-8")) if args.programs else {}
     unknown = set(programs.values()) - set(READER_PROGRAMS)
     if unknown:
         raise ContentReadError(f"unknown programs: {sorted(unknown)}")
-    numbers: dict[str, list] = {}
-    for path in args.demanded_numbers or ():
-        for citation, listed in json.loads(path.read_text("utf-8")).items():
-            if not isinstance(listed, list | None):
-                raise ContentReadError(f"{path}: {citation}: expected a list or null")
-            # Null: the unit had no text to count in.
-            if listed is not None:
-                numbers.setdefault(citation, listed)
+    numbers, files = read_number_files(args.demanded_numbers or ())
     stream = draw(
         read_queue_records(args.queue_results),
         first_day=args.first_day,
@@ -79,6 +91,8 @@ def cmd_sample(args: argparse.Namespace) -> int:
         programs=programs,
         numbers=numbers,
     )
+    if numbers is not None:
+        stream["number_files"] = files
     _write_stream(args.out, stream)
     return 0
 
@@ -144,7 +158,11 @@ def cmd_fold(args: argparse.Namespace) -> int:
     (args.folder / "results.jsonl").write_text(results, encoding="utf-8")
     write_json(args.folder / "row.json", row)
     counts = {
-        name: {k: v for k, v in block.items() if k not in ("cells", "units")}
+        name: {
+            k: v
+            for k, v in block.items()
+            if k not in ("cells", "units", "number_groups")
+        }
         for name, block in row["streams"].items()
     }
     print(json.dumps({**row, "streams": counts}, sort_keys=True))
@@ -180,8 +198,9 @@ def add_content_read(sub: argparse._SubParsersAction) -> None:
         "--demanded-numbers",
         nargs="+",
         type=Path,
-        help="JSON objects: citation to the list of its demanded numbers; "
-        "the first file that names a citation counts",
+        help="JSON objects: citation to the list of its demanded numbers, or null; "
+        "together they name every unit that ran in the window; the first file "
+        "that names a unit counts",
     )
     sample.add_argument("--out", type=Path, required=True)
 

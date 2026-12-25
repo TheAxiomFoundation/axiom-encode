@@ -86,6 +86,7 @@ def test_each_group_of_demanded_numbers_gets_its_share():
     units = [f"us/statute/7/{n}" for n in range(82)]
     numbers = {u: [] for u in units[:60]} | {u: [1.0] for u in units[60:65]}
     numbers |= {u: [1.0, 2.0, 3.0] for u in units[65:80]}
+    numbers |= dict.fromkeys([*units[80:], "us/statute/8/1"])
     records = [_attempt(u) for u in units]
     records.append(_attempt("us/statute/8/1", outcome="refused", review="absent"))
     for seed in range(20):
@@ -109,7 +110,7 @@ def test_each_group_of_demanded_numbers_gets_its_share():
 
 
 def test_two_demanded_numbers_are_the_middle_group():
-    numbers = {"a": [], "b": [1], "c": [1, 2], "d": [1, 2, 3]}
+    numbers = {"a": [], "b": [1], "c": [1, 2], "d": [1, 2, 3], "e": None}
     names = [number_group(unit, numbers) for unit in "abcde"]
     assert names == [
         "no demanded number",
@@ -137,9 +138,16 @@ def test_the_sample_command_reads_the_number_files(tmp_path, capsys):
     assert {c["citation"]: c["number_group"] for c in cases} == dict(
         zip(units, ("no demanded number", "1 or 2", "not counted"), strict=True)
     )
-    second.write_text(json.dumps({units[1]: 1}))
+    stream = json.loads(out.read_text())
+    assert stream["number_files"] == [sha256(p.read_bytes()) for p in (first, second)]
+    for table in ({units[1]: 1}, [units[1]]):
+        second.write_text(json.dumps(table))
+        assert encodebench_cli.main(command) == 2
+        assert "expected a list or null" in capsys.readouterr().err
+    # A file of some units only: the others would look like a group.
+    second.write_text(json.dumps({units[0]: [1]}))
     assert encodebench_cli.main(command) == 2
-    assert "expected a list or null" in capsys.readouterr().err
+    assert "1 of 3 units that ran have no entry" in capsys.readouterr().err
 
 
 def test_the_population_is_the_newest_reviewed_pass_of_the_window():
@@ -978,7 +986,7 @@ def _grouped(row, *groups):
 def test_the_report_keeps_the_groups_apart(build):
     old = _finished(build, "w1", (10, 17), 4)
     new = _finished(build, "w2", (17, 24), 2)
-    assert set(new["streams"]["production"]["number_groups"]) == {"not counted"}
+    assert new["streams"]["production"]["number_groups"] == {}
     assert "Demanded numbers" not in report([old, new])
 
     del old["streams"]["production"]["number_groups"]  # a row from before
@@ -990,12 +998,55 @@ def test_the_report_keeps_the_groups_apart(build):
         "| **All, as run**",
         "| Demanded numbers: no demanded number",
         "| Demanded numbers: 3 or more",
-        "| Demanded numbers: not counted",
+        "| Demanded numbers: read without groups",
     ]
     assert "of 40 | 5% (1% to 24%) | 1 of 20 |" in lines[2]
     assert "of 4 | fewer than 20 cases | 1 of 2 |" in lines[3]
     assert "| 4 of 22 |" in lines[4]
-    assert "inside a group only" in text
+    assert "only inside one of the three counted groups" in text
+    # Another weight of a case changes the rate over two reads.
+    twice = _grouped(new, ("no demanded number", 20, 10, 40))
+    twice = {**twice, "read_id": "w3", "read_on": "2026-12-31"}
+    twice["streams"]["production"]["case_weight"] = 99
+    alone = report([new]).split("no demanded number | ")[1].split("\n")[0]
+    both = report([new, twice]).split("no demanded number | ")[1].split("\n")[0]
+    assert "5% (" in alone and "11 of 40" in both and "28% (" not in both
+
+
+def test_a_read_counts_the_faults_of_each_group(build, capsys):
+    folder, key = build(24, folder="groups")
+    names = ["no demanded number", "3 or more"]
+    cases = [i for i, c in key["cases"].items() if c["stream"] == "production"]
+    for place, case in enumerate(cases):
+        key["cases"][case]["number_group"] = names[place % 2]
+    (about,) = key["streams"]
+    zero = {"passed": [], "not_passed": [], "no_rules": []}
+    about["number_groups"] = {n: {"population": 12, "queue": zero} for n in names}
+    about["number_files"] = ["f" * 64]
+    (folder / "key.json").write_text(json.dumps(key))
+    _answer(folder, lambda case, reader: F if case == cases[0] else None)
+    _add(folder, "decisions.jsonl", _same(cases[0], "AB"))
+    block = fold_read(folder, read_on=date(2026, 12, 24))["streams"]["production"]
+    assert {
+        n: (g["read"], g["fault"], g["population"])
+        for n, g in block["number_groups"].items()
+    } == {names[0]: (12, 1, 12), names[1]: (12, 0, 12)}
+    assert block["number_files"] == ["f" * 64]
+    prompts = "".join(p.read_text() for p in folder.glob("readers/*/prompt.txt"))
+    assert not any(name in prompts for name in names)
+
+
+def test_a_stream_from_before_the_groups_is_folded(build):
+    folder, key = build(4, folder="before")
+    (about,) = key["streams"]
+    del about["number_groups"]
+    for case in key["cases"].values():
+        case.pop("number_group", None)
+    (folder / "key.json").write_text(json.dumps(key))
+    _answer(folder, lambda case, reader: None)
+    row = fold_read(folder, read_on=date(2026, 12, 24))
+    assert row["streams"]["production"]["number_groups"] == {}
+    assert "| **All** |" in report([row])
 
 
 def test_a_small_cell_shows_no_rate(build):

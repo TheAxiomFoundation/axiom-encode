@@ -301,16 +301,19 @@ line.
 
 - The production sample is a seeded random draw from the gate passes with a
   reviewer yes of the last seven days, newest per unit, in proportion to the
-  size of each stratum: the candidates stand in stratum order, random inside a
+  size of each stratum: the candidates stand in the order of their group of demanded
+  numbers (below) and stratum, random inside a
   stratum, and the draw takes every n-th. Each one has the same chance. Small strata get no extra cases: they reach 20 over
   more weeks. The report gives the weighted rate and its effective sample.
 - **The queue does not run a random mix.** Since 2026-12-24 it runs lists chosen by
   a rule ("no demanded number") and holds units that demand a number, so a week can
   hold mostly easy units. `--demanded-numbers` names files with the numbers that the
-  source check demands from each unit. The sample then gives each group its share: no
+  source check demands from each unit that ran, or null when it has no text to count in.
+  A unit that ran and stands in no file stops the draw: such units are not a random part. The sample then gives each group its share: no
   number, 1 or 2, 3 or more, and not counted. The report shows a pass rate and a fault
-  rate for each group. Two reads compare inside a group only; the first row is the mix
-  that the queue ran.
+  rate for each group. Two reads compare inside one of the three counted groups only; the first row
+  and the program rows are the mix that the queue ran. The row names the digest of each
+  file, because another way to count moves units between the groups.
 - Core passes are the reviewer-yes passes of run 1 of the weekly point. A pair
   counts only when the unit passes in both weeks. The report says how many
   units dropped out, because the rest are the easier ones.

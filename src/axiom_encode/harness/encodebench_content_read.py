@@ -141,6 +141,8 @@ _TOKENS = {
 }
 ENGINE_RESULTS = ("shown", "not_shown", "not_mapped")
 MIN_CELL = 20
+#: A row that was drawn without the counts of demanded numbers.
+WITHOUT_GROUPS = "read without groups"
 
 RIGHT, FAULT, UNSETTLED, OPEN = "right", "fault", "unsettled", "open"
 
@@ -721,6 +723,7 @@ def fold_read(folder: Path, *, read_on: date) -> dict[str, Any]:
                     }
                     for name in sorted(about["queue"])
                 },
+                "number_files": about.get("number_files", []),
                 "number_groups": {
                     name: {
                         **about_group,
@@ -869,12 +872,11 @@ def report(rows: Sequence[Mapping[str, Any]], reads: int = 4) -> str:
             for name, cell in block["cells"].items():
                 cells[name].append((weight, cell))
                 if not block.get("number_groups"):
-                    # A row from before the groups.
-                    groups[NOT_COUNTED].append((weight, cell))
+                    groups[WITHOUT_GROUPS].append((weight, cell))
             for name, cell in block.get("number_groups", {}).items():
                 groups[name].append((weight, cell))
         # With groups, the first row is the mix that the queue happened to run.
-        mixed = set(groups) != {NOT_COUNTED}
+        mixed = set(groups) != {WITHOUT_GROUPS}
         everything = [item for items in cells.values() for item in items]
 
         def table_row(name: str, items: Sequence[tuple[float, Mapping[str, int]]]):
@@ -900,7 +902,7 @@ def report(rows: Sequence[Mapping[str, Any]], reads: int = 4) -> str:
             table_row("**All, as run**" if mixed else "**All**", everything),
             *(
                 table_row(f"Demanded numbers: {name}", groups[name])
-                for name in (*NUMBER_GROUPS, NOT_COUNTED)
+                for name in (*NUMBER_GROUPS, NOT_COUNTED, WITHOUT_GROUPS)
                 if mixed and name in groups
             ),
             *(
@@ -910,14 +912,15 @@ def report(rows: Sequence[Mapping[str, Any]], reads: int = 4) -> str:
             "",
             "Pass rate: units with a gate pass and a reviewer yes, of the units that "
             "the queue ran in the same days, without the units that have no rule. A "
-            "unit counts once. "
+            "unit counts once in each row. "
             "Fault rate: weighted, 95% interval, a lower bound.",
             "",
         ]
         if mixed:
             out += [
                 "The queue selects units by their count of demanded numbers. Compare "
-                "two reads inside a group only, not by the first row.",
+                "two reads only inside one of the three counted groups, not by the "
+                "first row or by a program row.",
                 "",
             ]
         blocks = [row["streams"][PRODUCTION] for row in used]
