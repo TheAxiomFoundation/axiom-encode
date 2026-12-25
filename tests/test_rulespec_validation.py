@@ -142,7 +142,6 @@ from axiom_encode.harness.validator_pipeline import (
     find_unused_import_issues,
     find_unused_modifier_parameter_issues,
     find_upstream_placement_issues,
-    find_versioned_derived_formula_issues,
     find_zero_branch_test_coverage_issues,
     hebrew_ambiguous_reading_groups,
     numeric_value_is_grounded,
@@ -2869,36 +2868,6 @@ rules:
         "inside a formula. Add that target to `imports:` and reference the "
         "imported rule by bare local name in formula text."
     ]
-
-
-def test_versioned_derived_formula_allows_multiple_formula_versions():
-    content = """format: rulespec/v1
-rules:
-  - name: savers_credit_gross_contributions
-    kind: derived
-    entity: TaxUnit
-    dtype: Money
-    period: Year
-    unit: USD
-    versions:
-      - effective_from: '2026-01-01'
-        formula: qualified_retirement_contributions
-      - effective_from: '2027-01-01'
-        formula: able_account_contributions
-  - name: inflation_adjusted_threshold
-    kind: parameter
-    dtype: Money
-    unit: USD
-    versions:
-      - effective_from: '2026-01-01'
-        formula: '50000'
-      - effective_from: '2027-01-01'
-        formula: '52000'
-"""
-
-    issues = find_versioned_derived_formula_issues(content)
-
-    assert issues == []
 
 
 def test_unbounded_derived_cannot_outlive_direct_finite_local_dependency():

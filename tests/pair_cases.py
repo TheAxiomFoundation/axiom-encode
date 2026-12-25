@@ -5,6 +5,7 @@ import yaml
 from scripts.replay_us_failure_bundles import ReplayCase, replay_case
 
 CITATION = "us/statute/7/9999/a"
+MODULE = "us:statutes/7/9999/a"
 COMMON = {"entity": "Person", "period": "Year"}
 
 
@@ -33,7 +34,7 @@ def pair_finding(
     imports=None,
     context=None,
     table=False,
-    citation=CITATION,
+    citation=None,
 ):
     """The finding or ``None``.
 
@@ -42,8 +43,12 @@ def pair_finding(
     gives each rule's imported outputs. ``table`` writes the cases as rows.
     """
 
-    prefix, statute = citation.split("/statute/")
-    module_id = f"{prefix}:statutes/{statute}"
+    if citation is None:
+        citation, module_id = CITATION, MODULE
+        prefix, statute = "us", "7/9999/a"
+    else:
+        prefix, statute = citation.split("/statute/")
+        module_id = f"{prefix}:statutes/{statute}"
     facts = {
         name: value for _day, given, _out in cases for name, value in given.items()
     }

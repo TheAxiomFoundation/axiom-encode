@@ -1786,7 +1786,7 @@ def test_uv_is_installed_in_three_tries():
         for step in steps
         if step.get("id") == "uv-try-1"
     }
-    assert len(conditions) == 19
+    assert len(conditions) == 20
     assert {where: value for where, value in conditions.items() if value} == {
         "snap-dispatch-queue.yml:queue": "env.ACTION == 'build'",
         "validate-snap-queue-activation.yml:validate": (

@@ -83,6 +83,7 @@ EXPECTED_CONSUMERS = {
     ("marked_list_witness", "_shown_facts"): 1,
     ("measurement_role_evidence", "evidence"): 1,
     ("measurement_role_evidence", "_current_evidence"): 1,
+    ("pair_imported_value", "gives_the_results"): 1,
     ("pair_input_names", "_switched_input"): 1,
     ("source_completeness", "_annual_source_evidence"): 1,
     ("source_completeness", "_annual_form_source_evidence"): 1,
