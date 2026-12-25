@@ -136,11 +136,27 @@ def test_no_token_with_an_end_mark_is_a_footer(end):
     assert page_body(pages, 2) == f"Heat stands {end}"
 
 
-@pytest.mark.parametrize("mark", ["•", "2.", "(b)", "iv)"])
+@pytest.mark.parametrize("mark", ["•", "2.", "b)", "iv)"])
 def test_a_list_marker_is_never_a_header(mark):
     # Known bad: near pages start with the same marker below their header.
     items = [f"{mark} {word} is a cost." for word in ("Rent", "Heat", "Fuel")]
     assert page_body(_paper(*items), 2) == items[1]
+
+
+@pytest.mark.parametrize("label", ["MS 5420 ({})", "Term Definition Chapter(s) (s)"])
+def test_a_header_can_end_in_brackets(label):
+    """Known bad: a section page number "(3)" read as the item after "(2)"."""
+
+    bodies = ["Rent counts.", "Enter", "this income as rent.", "Heat (a) counts."]
+    pages = {
+        number: f"{label.format(number)} {body}"
+        for number, body in enumerate(bodies, start=1)
+    }
+    assert [page_body(pages, number) for number in pages] == bodies
+    assert break_state(page_body(pages, 2), page_body(pages, 3)) == OPEN
+    pages[2] = f"{label.format(2)} Rent counts (1) once, (2) in full."
+    pages[3] = f"{label.format(3)} Heat counts."
+    assert break_state(page_body(pages, 2), page_body(pages, 3)) == CLOSED
 
 
 def test_a_document_of_two_pages_has_no_proven_header():

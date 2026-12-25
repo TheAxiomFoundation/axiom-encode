@@ -9,7 +9,7 @@ alone. It has no list of words, and it never judges what the text means.
 are the tokens at the edge that a page has in common with at least two of the
 four nearest pages, digits aside. A header that only one of them shares stays.
 A footer holds no token with an end mark ("income.", "$25."), and a header does not
-end in a bullet or a list marker: near pages can end and start with the same words,
+end in a bullet or a list marker ("2.", "b)"): near pages can end and start with the same words,
 and these characters decide the state.
 
 **Open** (:data:`OPEN`) needs a positive sign:
@@ -56,7 +56,8 @@ _MARKER = re.compile(
 
 # A page number of front matter ("xii Chapter 18"); a list marker has a point.
 _ROMAN_PAGE_NUMBER = re.compile(r"(?=[ivx])x{0,3}(?:ix|iv|v?i{0,3})(?=\s)")
-_MARKER_TOKEN = re.compile(rf"\((?:{_STEP})\)|(?:{_STEP})[.)]")
+# Not "(2)": some manuals print the page of a section like that in the header.
+_MARKER_TOKEN = re.compile(rf"(?:{_STEP})[.)]")
 # A token that can close a sentence.
 _ENDED_TOKEN = re.compile(r"[\w)%\]][.!?][\"”’')\]]*\Z")
 
