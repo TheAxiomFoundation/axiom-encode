@@ -109,6 +109,10 @@ the first one. These findings come first, and the other findings of the try
 stay. No reviewer runs, so the file has no review result (`null`). A run that
 asked for no reviewers keeps its placeholder, a pass without a score.
 
+A draft whose anchors stand for more than about 10 MiB of text, each alias
+written out, never gets this far. Staging refuses it before any step loads it:
+no file is written, and the reason is the error of the run.
+
 When `encode` ranks its tries, such a finding counts like any other one. A try
 that also didn't compile ranks behind the compiled tries. The next try gets the
 findings of the best-ranked try, up to the limit on feedback items, these ones
@@ -1387,6 +1391,14 @@ limit that a bare purpose hides ("applies for the purposes of calculating the
 levy for every company with more than 100 kites"). Any other heading with a
 condition word ("When not fringe benefit"), and a heading above a later
 subsection, still count as conditions.
+
+**A pair beside an imported value.** A rule such as `imported and not exception` has
+no value that the check can compute. For `complete-source-unit:tests/exception-pair-missing`
+its pair counts (`harness/pair_imported_value.py`) when the other module provably
+doesn't read the input that differs, so the import is the same in both cases, and only
+one yes or no for the import gives both asserted results. This covers formulas of
+`and`, `or` and `not` with a `Judgment` result. An import that may differ, or that
+either value would fit, stays refused.
 
 ## The heading of a tax form
 

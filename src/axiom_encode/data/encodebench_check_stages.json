@@ -141,6 +141,7 @@
     "tests:scoped-refusal/context-unbound": "tests",
     "tests:table-cell/unevaluable": "tests",
     "tests:value/not-scalar": "tests",
+    "tests:version-coverage/untested": "tests",
     "validation-waivers:corpus-release-repin/invalid-consumption": "out_of_encoder",
     "validation-waivers:corpus-release-repin/invalid-ledger": "out_of_encoder",
     "validation-waivers:corpus-release-repin/invalid-removal": "out_of_encoder",

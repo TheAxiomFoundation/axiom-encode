@@ -39,7 +39,12 @@ from tests.test_execution_overlay_origin import (
     replacement_contract,
     staged,
 )
-from tests.test_reviewed_replacement_promotion import PRIMARY, Writer, git
+from tests.test_reviewed_replacement_promotion import (
+    PRIMARY,
+    Writer,
+    _claimed_review,
+    git,
+)
 from tests.test_reviewed_replacement_promotion import module as reviewed_module
 
 __all__ = ["run_encode_apply", "staged"]
@@ -443,6 +448,8 @@ def test_the_reviewed_replacement_writer_still_keeps_relations(tmp_path, monkeyp
     base = yaml.safe_load(strict)
     base["rules"].append(RELATION)
     run = reviewed_writer(tmp_path, yaml.safe_dump(base).encode(), strict)
+    # The local review step refuses these bytes too, so the review is claimed.
+    _claimed_review(run, tmp_path)
 
     with pytest.raises(ValueError, match="dropped existing source_relation") as refused:
         run.run(monkeypatch)
