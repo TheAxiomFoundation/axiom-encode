@@ -195,13 +195,14 @@ def promotion_start_basis(
 
     The evidence is the validator's (:func:`candidate_start_date_evidence`).
     ``None`` for a unit with amendment context or with the publisher's
-    amendment notes on its row (both out of the rule). Raises
+    amendment notes on its row: neither gets a label. Raises
     ``ValueError`` when a start has no basis: such a module is not signed
     with a label. ``replaced_module`` is the module that a reviewed
     replacement replaces; only then can a start be ``carried``. A replacement
     with amendment context also raises for the starts of
     :func:`~axiom_encode.harness.start_date_evidence.unsupported_replacement_starts`:
-    no label would show them.
+    no label would show them. Whether a bound document supports any other start
+    of such a unit is the validator's check, not this function's.
     """
 
     if amendment_context and replaced_module is None:

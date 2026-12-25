@@ -175,6 +175,10 @@ def test_amendment_documents_do_not_replace_the_statement(monkeypatch):
     unit = {"text": SILENT, **documents(START, "2009-10-01")}
     [(check, message)] = refused(**unit, path=UNDECIDED)
     assert check == WITHOUT and START in message
+    # The message names the missing statement and offers the other date only.
+    assert f"no reviewed record states that `{RULE}` was in force on it" in message
+    assert "the `commencement_date` `2009-10-01`" in message
+    assert f"the `commencement_date` `{START}`" not in message
     # Another date needs the document only.
     assert refused(**unit, path=UNDECIDED, start="2009-10-01") == []
     for path in sde.IN_FORCE_DECIDED_MODULES:
@@ -563,7 +567,11 @@ def test_a_default_date_is_refused_beside_an_amendment_document(start):
         "text": "A child.",
         **documents(start, "2009-04-01"),
     }
-    assert [check for check, _ in refused(path=path, **dated)] == [WITHOUT]
+    [(check, message)] = refused(path=path, **dated)
+    assert check == WITHOUT
+    assert "An amendment document does not support this start" in message
+    assert "the `commencement_date` `2009-04-01`" in message
+    assert f"the `commencement_date` `{start}`" not in message
     # As before: a new module, and another date that the document states.
     assert len(refused(replaced=False, **dated)) == (start == "0001-01-01")
     assert refused(path=path, **dated | {"start": "2009-04-01"}) == []
@@ -590,7 +598,11 @@ def test_a_listed_module_keeps_no_start_beside_an_amendment_document():
             raw_content=module(new),
         )
 
-    assert [issue.found for issue in refusals(START)] == [START]
+    [issue] = refusals(START)
+    assert issue.found == START
+    assert f"the replaced module already had `{START}`" in str(issue)
+    assert f"the `commencement_date` `{START}`" not in issue.expected
+    assert "the `commencement_date` `2009-04-01`" in issue.expected
     # A new date that the document states passes; one that it does not state fails.
     assert refusals("2009-04-01") == []
     assert [i.found for i in refusals("2009-04-01", stated=())] == ["2009-04-01"]

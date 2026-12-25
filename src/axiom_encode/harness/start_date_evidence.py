@@ -3106,6 +3106,45 @@ def replacement_carry_refusal(
     return None
 
 
+def replacement_start_bar(
+    evidence: StartDateEvidence, source_text: str, rule_name: str, start: str
+) -> str | None:
+    """Why a replacement never writes this start without a basis of its own.
+
+    ``None`` for a new module and for a repair, and for every other start. The
+    scaffold, a default date of earlier encodes, a start that a module on the
+    list of known unsupported starts already had, and a date that needs a
+    statement that nobody made (:func:`_lacks_in_force_statement`) came from
+    the replaced module. An amendment document that states the same date does
+    not change that.
+    """
+
+    replaced = evidence.replaced_module
+    if replaced is None or not _ISO_DATE.fullmatch(start):
+        return None
+    try:
+        value = date.fromisoformat(start)
+    except ValueError:
+        return None
+    if value == SCAFFOLD_START:
+        return "the `0001-01-01` scaffold is no date"
+    if value in NEVER_CARRIED_STARTS:
+        return f"earlier encodes wrote `{start}` by default"
+    if replaced.path in doubtful_start_modules() and value in _starts_of(
+        replaced.content
+    ):
+        return (
+            f"the replaced module already had `{start}`, and it is on the list of "
+            "doubtful starts"
+        )
+    if _lacks_in_force_statement(evidence, source_text, rule_name, value):
+        return (
+            f"earlier encodes also wrote `{start}` by default, and no reviewed "
+            f"record states that `{rule_name}` was in force on it"
+        )
+    return None
+
+
 def unsupported_replacement_starts(
     records: Sequence[StartBasisRecord],
     evidence: StartDateEvidence,
@@ -3113,33 +3152,19 @@ def unsupported_replacement_starts(
 ) -> list[StartBasisRecord]:
     """The starts that a replacement never writes, also with amendment documents.
 
-    Such a unit is out of the start-basis rule, because a commencement
-    document can date it. But a start without a basis of its own that is the
-    scaffold or a default date of earlier encodes, or that the replaced module
-    writes and that module is on the list of known unsupported starts, came
-    from the replaced module and not from a document. So does a date that needs
-    a statement that nobody made (:func:`_lacks_in_force_statement`). Empty for
-    a new module and for a repair.
+    In such a unit a bound document can support a start that has no basis of its
+    own (:func:`amendment_start_supported`). It never supports the starts of
+    :func:`replacement_start_bar`. Empty for a new module and for a repair.
     """
 
-    replaced = evidence.replaced_module
-    if replaced is None:
-        return []
-    never = {item.isoformat() for item in NEVER_CARRIED_STARTS}
-    if replaced.path in doubtful_start_modules():
-        never |= {item.isoformat() for item in _starts_of(replaced.content)}
     return [
         record
         for record in records
         if record.basis is None
-        and (
-            record.effective_from in never
-            or any(
-                record.effective_from == start.isoformat()
-                and _lacks_in_force_statement(evidence, source_text, record.rule, start)
-                for start in IN_FORCE_STATEMENT_STARTS
-            )
+        and replacement_start_bar(
+            evidence, source_text, record.rule, record.effective_from
         )
+        is not None
     ]
 
 
@@ -3757,8 +3782,14 @@ def refused_revision_dates_text(dates: Sequence[date]) -> str:
     )
 
 
-def available_start_bases_text(evidence: StartDateEvidence, source_text: str) -> str:
-    """The bases this unit offers, as the issue and its `expected` name them."""
+def available_start_bases_text(
+    evidence: StartDateEvidence, source_text: str, rule_names: Sequence[str] = ()
+) -> str:
+    """The bases this unit offers, as the issue and its `expected` name them.
+
+    A commencement date that a replacement never writes for one of
+    ``rule_names`` (:func:`replacement_start_bar`) is not offered.
+    """
 
     parts = [
         "`printed`: a date printed in the unit text or in the evidence text of "
@@ -3798,6 +3829,10 @@ def available_start_bases_text(evidence: StartDateEvidence, source_text: str) ->
             + "".join(
                 f"the `commencement_date` `{value}`, or "
                 for value in (starts.commencement_dates if starts else ())
+                if not any(
+                    replacement_start_bar(evidence, source_text, name, str(value))
+                    for name in rule_names
+                )
             )
             + f"a date that an `{START_DATE_PROOF_KIND}` proof atom of the same "
             "version (`path: versions[N].effective_from`) quotes from a bound "
@@ -3865,10 +3900,11 @@ def start_basis_issues(
         refused.setdefault((snapshot, record.effective_from), []).append(record)
     if not refused:
         return []
-    available = available_start_bases_text(evidence, source_text)
     issues: list[ValidationIssue] = []
     for (snapshot, start), sites in sorted(refused.items()):
         first = sites[0]
+        rule_names = sorted({site.rule for site in sites})
+        available = available_start_bases_text(evidence, source_text, rule_names)
         named = ", ".join(f"`{site.rule}`" for site in sites[:5])
         more = f" and {len(sites) - 5} more" if len(sites) > 5 else ""
         where = f"`{_START_FIELD}` is `{start}` in {len(sites)} version(s) (rules {named}{more})"
@@ -3921,6 +3957,16 @@ def start_basis_issues(
             reason += ". The start of the replaced module is not carried: " + "; ".join(
                 not_carried
             )
+        if evidence.amendment_context:
+            barred = {
+                replacement_start_bar(evidence, source_text, name, start)
+                for name in rule_names
+            } - {None}
+            if barred:
+                reason += (
+                    ". An amendment document does not support this start in a "
+                    "replacement: " + "; ".join(sorted(barred))
+                )
         issues.append(
             ValidationIssue(
                 "[complete-source-unit:effective-date] "
