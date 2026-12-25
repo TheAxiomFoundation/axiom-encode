@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import sqlite3
 import subprocess
 from pathlib import Path
 
@@ -311,6 +312,33 @@ def test_corpus_clone_must_be_at_the_frozen_commit(kit, tmp_path):
     subprocess.run(["git", "init", "-q", str(corpus)], check=True)
     with pytest.raises(KitError, match="frozen commit"):
         encodebench_kit.corpus_texts(load_kit(kit.root), lambda _p, _c: {})
+
+
+def test_a_stop_before_a_model_call_is_no_attempt(kit, reference, tmp_path):
+    kit.attempt(infra=1)
+    folder = kit.attempt(crash=True)
+    finding = {"check": "context_incomplete", "enforce": True, "reason": "too long"}
+    gate = {"status": "pre_encode_blocked", "pre_encode_gate": {"findings": [finding]}}
+    with sqlite3.connect(folder / "encodings.db") as connection:
+        connection.execute(
+            "create table encoding_runs "
+            "(citation text, generation_attempt_count integer, outcome_json text)"
+        )
+        connection.execute(
+            "insert into encoding_runs values (?, 0, ?)", (PASSING, json.dumps(gate))
+        )
+    loaded = load_kit(kit.root)
+    run = build_kit_run(loaded, "A", "r1", kit.texts())
+    assert run.by_status()["context_incomplete"] == run.by_status()["infra"] == 1
+    assert "error" not in run.by_status()
+    outcomes = encodebench_kit.reference_outcomes(run, reference, kit.texts())
+    (outcome,) = [o for o in outcomes if o.citation == PASSING]
+    assert (outcome.status, outcome.attempts) == ("context_incomplete", 0)
+    assert outcome.infra_attempts == 1 and not outcome.measured
+    write_kit_run(loaded, run, tmp_path)
+    folder.rename(tmp_path / "gone")
+    with pytest.raises(KitError, match="the file is kept"):
+        write_kit_run(loaded, build_kit_run(loaded, "A", "r1", kit.texts()), tmp_path)
 
 
 def test_a_repeat_never_loses_attempts(kit, tmp_path):

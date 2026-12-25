@@ -1,6 +1,8 @@
 # EncodeBench reference v2 (design)
 
-Status: accepted design (2026-12-24). Nothing here is built or frozen yet.
+Status: accepted design (2026-12-24). Steps 2 and 3 of "Order of work" are built:
+schema v2, the start audit, the starts file of the core, and the tools of the
+content read. No v2 panel and no weekly read exist yet.
 Reference v1 ([`encodebench-reference-set.md`](encodebench-reference-set.md))
 stays as it is, byte for byte, and keeps its trend line.
 
@@ -23,8 +25,8 @@ gate. Three measurements of December 2026 show what it cannot see:
 - **Start dates.** In one arm of an A/B test, 27 of 74 gate passes on the v1
   units had a baseless start. All 27 counted as `correct`.
 - **Content.** Two fresh readers read 80 stored candidates that had a gate pass
-  and a reviewer yes. Both found the same wrong formula in 8 of them, and three
-  more are open.
+  and a reviewer yes. Both found the same wrong formula in 8 of them, and a third
+  reader settled one more.
 - **Size.** No cell of program by rule kind has 20 units. The largest has 11.
 
 v2 adds truth from outside the validator, a check of start dates, cases for
@@ -49,33 +51,55 @@ never from the name of a run:
    that fits decides.
 2. A manual that serves several programs is marked "multi-program" there. For
    its units the class table (the queue's record of each unit's class and
-   reason) decides. It gets a `program` field for this; it has none today.
+   reason) decides, through its `program` field (proposed below).
 3. A unit that neither names stands in the group "multi-program manual".
 
 The same rule covers every unit that the queue ran, so the pass rate, the
 strata and the weights agree. The readers' label (see the protocol) checks the
 rule; it never moves a unit between groups.
 
+**Proposal: the `program` field of the class table.** The class table has one row
+per unit and no program today. Two keys are added:
+
+| Key | Value |
+|---|---|
+| `program` | one of `snap`, `ssi`, `tanf`, `medicaid`, `chip`, `ui`, or `several` (the rule of the unit serves more than one of them), or `none` (it serves none of them) |
+| `program_from` | `path` (the prefix table decides), `reader` (two readers name the same program from the text) or `owner` (the queue owner decides a split) |
+
+- **Who fills it:** the queue owner, who owns the class table. The two readers
+  who name the class of a unit name its program in the same read, so it costs no
+  extra read. EncodeBench only reads the field and never writes it.
+- **Which rows need it:** units of a multi-program manual. On other rows the
+  field may stay out. If it is there and differs from the prefix table, the
+  report stops and names the unit.
+- The row holds the digest of the unit text. When the text changes, the program
+  falls with the class.
+- `several` is a value, not a list, because a unit counts in one group only. It
+  stands in the group "multi-program manual", like a unit without the field. The
+  report shows how many units of that group have no field yet.
+- `program` says for whom the text is. It is not the question whether an output
+  of a program needs the unit; that stays with the program checklist.
+
 ### First value (2026-12-24)
 
-| Group | Read | Two fault votes | Weighted rate | 95% interval |
+| Group | Settled | Fault | Weighted rate | 95% interval |
 |---|---:|---:|---:|---|
-| Runtimes before 0.2.2495 | 60 | 5 | 11% | 5% to 23% |
+| Runtimes before 0.2.2495 | 59 | 6 | 13% | 6% to 26% |
 | Runtimes from 0.2.2495 | 20 | 3 | 15% | 5% to 36% |
-| All | 80 | 8 | 11% | 5% to 23% |
+| All | 79 | 9 | **13%** | 6% to 26% |
 
-The raw share is 8 of 80 (10%). The sample gave small strata extra cases, so
-the weights differ and the 80 cases carry the information of about 48. The
+The raw share is 9 of 79 (11%). The sample gave small strata extra cases, so
+the weights differ and the 79 cases carry the information of about 48. The
 intervals use that number. The two groups cannot be told apart.
 
 Raw shares by source kind, not weighted:
 
-| Source kind | Read | Two fault votes | 95% interval |
+| Source kind | Settled | Fault | 95% interval |
 |---|---:|---:|---|
-| State manual or policy | 35 | 5 | 6% to 29% |
+| State manual or policy | 35 | 6 | 8% to 33% |
 | Federal regulation | 11 | 2 | 5% to 48% |
 | State regulation | 5 | 1 | 4% to 62% |
-| Federal statute | 15 | 0 | 0% to 20% |
+| Federal statute | 14 | 0 | 0% to 22% |
 | Federal manual or policy | 10 | 0 | 0% to 28% |
 | State statute | 4 | 0 | 0% to 49% |
 
@@ -84,9 +108,10 @@ Limits of this first value:
 - **No split by program.** The sample took the program from the name of the
   run. At least five SNAP units stood under "other", and two of the three
   faults under "other" are in Medicaid text.
-- **Three cases are still open**, so the count is 8 to 11. In two, one reader
-  found a formula fault and the other did not. In the third, a State SNAP manual
-  page, both found a fault, but in different outputs.
+- Three cases went to a third reader. A State SNAP manual page is a fault: the
+  third reader confirmed the errors that the first two had named. A page of
+  another State manual is right. One federal statute unit has three different
+  votes and stays unsettled.
 - **No test case ran in the rules engine.**
 
 **Start dates are not yet a usable reader measure.** Both readers called the
@@ -97,41 +122,127 @@ and the other was unsure, and 9 of the 20 start on the placeholder
 among them all 15. Until the readers agree on what a placeholder is, the code
 check is the measure.
 
+### First value of the landed modules (2026-12-24)
+
+This is the other population: modules that are on main, whatever encoder and
+reviewer made them. A seeded sample of 240 was read by two readers. A third
+one read the splits and 7 cases with two fault votes.
+
+| Result | Modules |
+|---|---:|
+| Right | 126 |
+| Fault | 60 |
+| In doubt | 3 |
+| Not read to an end: no computed output | 38 |
+| Not read to an end: other (4 of them have no text in the corpus) | 13 |
+
+| Group | Settled | Fault | Weighted rate | 95% interval |
+|---|---:|---:|---:|---|
+| Encoder 0.2.2300 and later | 32 | 5 | 11% | 4% to 28% |
+| Before 0.2.2300 | 30 | 9 | 35% | 18% to 56% |
+| No encoder version recorded | 124 | 46 | 36% | 28% to 45% |
+| All | 186 | 60 | **32%** | 25% to 39% |
+
+- The rate counts the 186 settled modules, weighted to all of main. They carry
+  the information of about 162.
+- Two of three readers decide. In the 3 cases in doubt, a third reader with the
+  neighbour pages doubts what the text says.
+- One of the 60 is only a wrong start date, which protocol 1 does not count. The
+  weighted rate is the same without it.
+- **"No computed output" is a class of its own.** Such a module states duties or
+  defers everything, so a formula cannot be wrong. It is not right and not a
+  fault, and it is shown beside the rate.
+- A program file reads 19 of the 60 faulty modules. Their test cases ran in the
+  rules engine, and each module gives the result that the readers named. The
+  other 41 did not run. The 3 cases in doubt ran too, with the named result.
+- There is no split by program yet: the sample has the same limit as the first
+  value above.
+
+**Second read of 47 of the 240 (same day): 36% (95% interval 29% to 43%), 68 of
+186; corrected below to 35%.** The packets of the first read took the neighbours of a
+unit in file order. In some files these are blocks of other pages. So 47 of the 240 modules were read
+without the text beside them. They were read again, with 5 stored candidates, on
+corrected packets, by two new readers under protocol 1 (a third one for splits
+and for two different errors).
+Ten modules of the 240 whose first packet was right were read with them, to see what
+the new brief and readers change alone. They are a seeded draw; two of them were drawn
+again before the read, because the tool cannot open `us-ca/regulation`.
+
+| Set | Modules | First result | Second result |
+|---|---:|---|---|
+| Wrong neighbours, right | 22 | right | 13 right, 9 fault |
+| Wrong neighbours, no computed output | 10 | not read to an end | 10 right; they stay outside the rate |
+| Wrong neighbours, fault | 15 | fault | 14 fault, 1 right |
+| Stored candidates | 5 | right | 5 right |
+| Right neighbours (base) | 5 | right | 4 right, 1 fault |
+| Right neighbours (base) | 5 | fault | 4 fault, 1 right |
+
+- **Only 4 of the 9 new faults rest on neighbour text that the first packet did
+  not hold.** The other 5 rest on the unit itself. In the base 1 of 5 changed the
+  same way, but the base is too small to measure a rate.
+- All 9 new faults are close: a reader says that another careful reader could
+  decide the other way.
+- With only these 4 changes the rate is 34% (27% to 42%). So the wrong neighbours
+  moved it by two to three points. The rest comes from the new brief, the new
+  readers and plain variation between two reads. The data cannot separate these.
+- The modules with right neighbours were not read again, except for the base. So
+  36% mixes two setups. A read of the whole sample under protocol 1 would give
+  one number.
+- **Correction, later the same day: 35% (28% to 43%), 67 of 186.** Two third readers of
+  the first read were not new: they were resumed. New readers read their 13 cases again,
+  12 kept their result, and one fault became right. The tables above show the state
+  before this. With it the first read has 59 faults, 31% (24% to 38%).
+
 ## Blind content read
 
 ### Fields
 
-Beside gate pass, reviewer yes and the code audit, a row gets:
+A read is finished days after its run, and a reference ledger takes one row per
+run id and never changes one. So a read has **its own ledger**
+(`axiom-encode/encodebench-content-read/v1`), and the block of a panel run names
+the `reference_run_id`. The block of each stream holds:
 
 | Field | Meaning |
 |---|---|
-| `content_read.read` | cases that ended as right or as fault |
-| `content_read.fault` | two votes for the same wrong formula |
-| `content_read.fault_run` | of these, the test case ran in the engine and showed the fault |
-| `content_read.unsettled` | not in the rate, always shown |
-| `content_read.start_wrong` | two votes for a wrong start date |
-| `content_read.controls` | control cases found, of those shown, by type |
-| `content_read.weighted_rate` | the headline, with its interval and effective sample |
-| `content_read.protocol` | digest of the brief and of the one launch prompt |
+| `read` | cases that ended as right or as fault |
+| `fault` | two votes for the same wrong formula |
+| `fault_run` | of these, the test case ran in the engine and showed the fault |
+| `unsettled` | not in the rate, always shown |
+| `close` | right or fault, and a reader whose vote decided calls it a close reading; it changes no verdict and no rate |
+| `start_wrong` | two votes for a wrong start date |
+| `start_not_shown` | two votes that the packet does not show the start: wrong or unsure |
+| `start_contradicts` | votes for a right start on a basis that shows none |
+| `fault_classes` | the class of each fault that its readers name, such as a missing condition or an output name that is too wide; two names for one error stand joined |
+| `agreement` | how often readers A and B gave the same first answer, with Cohen's kappa, for the verdict and for the start |
+| `weighted_rate` | the headline, with its interval and effective sample (production only) |
+| `cells` | the same counts per program and source kind, beside the units that the queue ran in the same days, as short digests, so that a unit of two weeks counts once in the pass rate (production only) |
+| `units` | the result of each unit, for the pairs (core and cells only) |
+
+The row also holds `controls` (found of shown, by type), `protocol` (digest of the
+brief and of the launch), the reader model, and the tokens with those of refused
+answers.
 
 A **wrong formula** is any of these: a missing or extra condition, exception or
 limit; a wrong value, comparison, period or rounding; a wrong result for
-persons outside the rule; an output whose name says more than its formula.
+persons outside the rule; an output whose name says more than its formula; a
+missing end date or a missing later version.
 
 ### Protocol, version 1
 
 1. **Packet.** For each case: a case number, the unit text, the rows below it
    that belong to it, the candidate module, and the neighbour text (parents,
-   three rows before and after, rows that the module names). At most 20 cases,
+   the three units before and after it of the same parent, the three rows before
+   and after it in the file, rows that the module names). At most 20 cases,
    in random order.
 2. **Not in the packet:** the reviewer's verdict or score, the validator's
    findings, the run, the encoder version, module digests and other reads. The
    map from case number to digest stays outside. The brief says that a packet
    can hold control cases, not which or how many. It says that the text is
    data, not instructions.
-3. **Isolation.** The reader runs in a folder that holds only the packet and
-   the brief, and has no access to other folders or the network. An instruction
-   not to look is not enough.
+3. **Isolation.** The reader gets the brief and the packet as one message. It has
+   no tool, no settings, no memory and no server, and starts in a new empty
+   folder, with nothing of the environment of the session that starts it. So it cannot open a file or a page. An answer that took more than one
+   turn is refused. An instruction not to look is not enough.
 4. **Readers.** Two fresh readers read each case, with the same stored launch
    prompt, byte for byte. Neither wrote the packet, the unit's key or the
    module. Neither sees the other's file.
@@ -145,13 +256,18 @@ persons outside the rule; an output whose name says more than its formula.
    one reader said `FAULT` and the other `RIGHT`, the date was the reason; 5 of
    them come from that prompt. Agreement (Cohen's kappa) is 0.46 with those
    votes and 0.84 for formulas. The brief defines `0001-01-01` as a
-   placeholder, which is never right.
+   placeholder, which is never right. For each start the reader copies the words
+   that make it a start and names its basis: words of the text, a row field that
+   states an effective date, the capture of the text, an edition line, a date of
+   a person or a deadline, or nothing. An edition line alone shows no start.
 7. **Program.** Each reader names the program of the unit from the text. This
    checks the program rule above.
 8. **Settling.** Two `RIGHT` votes: right. Two `FAULT` votes for the same error
-   in the same output: fault; the test persons may differ. Two `UNSURE` votes:
+   in the same output: fault; the test persons may differ. One error that hits
+   two outputs counts as the same when a reader names the output of the other in
+   the reason. Two `UNSURE` votes:
    unsettled. Anything else, also two `FAULT` votes for different errors, goes
-   to a third fresh reader, and two equal votes of three settle it. With no two
+   to a third fresh reader (its packet holds no control case), and two equal votes of three settle it. With no two
    equal votes it is unsettled. The person or agent who folds the votes decides
    whether two errors are the same, writes down why, and is not a reader.
 9. **Engine check.** Each settled fault runs in the rules engine on the stored
@@ -185,8 +301,20 @@ line.
 
 - The production sample is a seeded random draw from the gate passes with a
   reviewer yes of the last seven days, newest per unit, in proportion to the
-  size of each stratum. Small strata get no extra cases: they reach 20 over
+  size of each stratum: the candidates stand in the order of their group of demanded
+  numbers (below) and stratum, random inside a
+  stratum, and the draw takes every n-th. Each one has the same chance. Small strata get no extra cases: they reach 20 over
   more weeks. The report gives the weighted rate and its effective sample.
+- **The queue does not run a random mix.** Since 2026-12-24 it runs lists chosen by
+  a rule ("no demanded number") and holds units that demand a number, so a week can
+  hold mostly easy units. `--demanded-numbers` names files with the numbers that the
+  source check demands from each unit that ran, or null when it has no text to count in.
+  A unit that ran and stands in no file stops the draw: such units are not a random part. The sample then gives each group its share: no
+  number, 1 or 2, 3 or more, and not counted. The report shows a pass rate and a fault
+  rate for each group. Two reads compare inside one of the three counted groups only; the first row
+  and the program rows are the mix that the queue ran. The row names the digest of each
+  file, so that the groups can be made again. It does not say how the file counted:
+  another way to count moves units between the groups.
 - Core passes are the reviewer-yes passes of run 1 of the weekly point. A pair
   counts only when the unit passes in both weeks. The report says how many
   units dropped out, because the rest are the easier ones.
@@ -194,12 +322,196 @@ line.
   not read. A control that passes with staff duties only is correct there.
 - **Landed modules are a population of their own**, shown on their own line
   and never mixed with the headline. Many landed before the present encoder
-  and reviewer. A seeded sample of 240 modules on main is drawn, of which 236
-  can be read; it is not read yet. Its packets are longer, so it costs about
-  four weekly points (about 7.6 million new input tokens, estimated from the
-  packet size). It is repeated once a quarter, not weekly. A sample with a
-  minimum per stratum needs the weighted rate.
+  and reviewer. The first sample of 240 is read (see "First value of the landed
+  modules"). It is repeated once a quarter, not weekly. A sample with a minimum
+  per stratum needs the weighted rate.
 - A chosen case (a hold, a doubtful date, a known fault) is never in a rate.
+
+### The tools
+
+`python -m axiom_encode.harness.encodebench_cli content-read <step>`. A read is
+one folder outside Git, because it holds modules and texts.
+
+| Step | What it does |
+|---|---|
+| `sample` | draws the production stream from the queue's result files, with the pass counts of the same days, by group of demanded numbers |
+| `run` | takes the gate passes with a reviewer yes of one run of a panel |
+| `packets` | writes one prompt per reader, the same bytes for readers A and B, and the key |
+| `read` | starts a fresh reader on each open packet. **The only step that calls a model.** It refuses a model of the family of the encoder or its reviewer |
+| `next` | writes packets for a third reader, or for the fresh one after the engine check, and lists what each open case waits for |
+| `fold` | writes the ledger row. An open case stops it |
+| `report` | the headline table over the last four reads of one protocol and one reader model |
+
+- `read` starts at most four readers at a time, at high effort, on the login of
+  the subscription. It stops when a variable of an API key is set. Each verdict
+  names the model that wrote it. An answer of another model, or a reader that
+  wrote a file, is refused.
+- **The control cases are scored first.** Until they are, `next` shows no other
+  open case and writes no packet.
+- Two files are written by hand, by someone who is no reader: `decisions.jsonl` (do
+  two faults name the same error, and why) and `engine.jsonl` (did the test case show
+  the fault). The commands of the engine check below give the second one its facts.
+- A case whose module is gone or changed, or whose own text changed after the
+  encode, is not read. (The module names no digest of the rows below a unit that
+  has its own text, so a change there is not seen.) It counts as unsettled, with its reason.
+- A packet holds at most 20 cases and 230,000 characters, with the brief and the
+  control cases. A long case first loses text of the units near it; the units
+  that the module names stay longest. A cut always says how much is missing.
+- `packets` stops when a packet has no control of each type, or when a control has
+  more than 25,000 characters. The control cases stand in a file outside Git: 12
+  attention cases and 9 planted edits.
+- `packets` also stops when the corpus tool cannot open the files of a case. Today
+  that is each unit of `us-ca/regulation`: 557 rows of one file there have no id.
+- `sample` takes the program of a unit from a file. Until the program table
+  exists (step 7) every unit is "not named".
+
+### The engine check
+
+`python -m axiom_encode.harness.encodebench_cli engine-check <step>`. It asks of each
+settled fault: does the module, when it runs, give another value than the text? **It
+only measures.** No test case of it goes into the companion file of a module or into a
+landing.
+
+| Step | What it does |
+|---|---|
+| `collect` | one claim per reader whose vote made the fault: the output, and the persons or values in question. With `--right-modules`, one claim on each drawn module that two readers called right |
+| `build` | the packets of the blind authors; the key takes the numbers that are stated before the run |
+| `author` | a blind author per packet writes the test case. **Calls a model** |
+| `map` | a blind mapper per packet enters the facts in the inputs of the module. **Calls a model** |
+| `run` | runs each case on the validation engine, and on the artifact engine when it is given |
+| `report` | the planted faults against their limit, then the outcomes |
+
+Who sees what:
+
+| | Text of the unit | Claim | Module | Expected value | What the reader said is wrong |
+|---|---|---|---|---|---|
+| Author | yes | yes | no, only the name, the entity and the kind of value of the output | writes it, with the words that give it | no |
+| Mapper | only as far as the module quotes it | no, only the facts of the author | yes | no | no |
+
+- The two claims of one fault go to different authors and different mappers.
+- The claim has the words of the reader. It can hold names of inputs, so the author is
+  told that a name or a value in it proves nothing. `collect` names each claim that has a
+  number of the reader's result (three digits or more), so that a person can look at it.
+- A quote has three words or more, and each part of it must stand in the text of its own
+  case. Only spaces, case, dashes and the form of quote marks may differ.
+- The period of the mapper is in the month of the author when the output is monthly. In
+  other cases it holds the month and is not longer than a year.
+- A program compares the two values. Numbers agree when they are equal at the coarser of
+  their two precisions, never coarser than a cent, and at four places for a value below
+  one. A text value counts only when the module has it.
+- A module that imports one that has not landed needs it by hand: `beside` in its claim.
+
+Outcome of one case:
+
+- **engine confirms**: the module gives another value than the text case.
+- **engine refutes**: it gives the same value. This case does not show the fault.
+- **not testable**, with the reason: the text does not decide, the module does not
+  compute the output, the case does not run, or the values are not of one kind.
+
+A fault has the outcome of its cases that ran. When one confirms and one refutes, it is
+"cases differ". Three marks can stand beside an outcome, and the report counts the
+confirmed cases without one: facts that no input can hold; assumed yes or no inputs that
+would turn the outcome; other assumed inputs, which are not tried.
+
+**Known answers.** Two groups are dealt among the other claims.
+
+- *Planted faults*: the edited module must confirm, the module before the edit must
+  refute. This shows that author and mapper enter a case correctly. For a yes or no
+  output the two are nearly one event, so the second says little about false alarms.
+  Below the limit the whole check is not usable.
+- *Right modules*: claims on modules that two readers called right without a doubt, with
+  the inputs of one stored test. A confirmed one is a false alarm, or a fault that both
+  readers missed; a person looks at each. These cases are easier than the close faults,
+  so the share is not a rate for them. Constants without an entity are not drawn.
+
+**Stated before the first run (2026-12-24):**
+
+| Group | Claims | Expected | Limit |
+|---|---:|---|---|
+| Planted, edited module | 16, on 8 edits | 15 confirm | 14 |
+| Planted, module before the edit | the same 16 cases | 15 refute | 14 |
+| Right modules | 16 | at most 1 confirms | none |
+
+What it does not show: a confirmed case rests on one author's reading of the text. A
+close reading stays close. A fault that the readers missed is not found here.
+
+**First run (2026-12-24),** 110 claims, `claude-opus-5-6` at high effort for authors and
+mappers. The check is usable: 16 of 16 planted cases confirm, all 16 refute on the module
+before the edit, and no right module confirms (14 refute; for 2 the text does not decide).
+Validation engine and artifact engine gave the same values.
+
+| Faults | Number | Engine confirms | Engine refutes | Not testable |
+|---|---:|---:|---:|---:|
+| Weekly read, production | 16 | 11 | 1 | 4 |
+| Weekly read, stored core run | 3 | 2 | 0 | 1 |
+| Landed modules, new in the second read | 10 | 10 | 0 | 0 |
+| Reported by other readers | 7 | 6 | 1 | 0 |
+
+- In both refuted faults the readers and the mapper entered the same fact differently.
+  So the open point is what an input means, not what the module computes.
+- In the 5 faults that are not testable, both authors say that the text does not decide.
+- In 3 of the 11 confirmed weekly faults, and in 4 of the 10 landed ones, the module has
+  no input for the fact that decides. The case then shows a missing condition, not a wrong
+  computation.
+- **A confirmed case does not settle a close reading.** On 3 more modules a later read
+  called the module right by majority. There 5 of 6 cases still confirm. In all 5 the
+  module has no input for the fact that decides, and the readers who call it right read
+  that fact into an input. So here too the open point is what an input means.
+- A lean of the author is possible, because it sees the disputed point. These cases do not
+  show one, and this run does not measure it.
+- The mark for facts without an input is on 53 of the 78 cases that confirm. In 21 of the
+  53 it holds the fact that decides. In the others the facts are harmless (such as "the
+  household applies for D-SNAP").
+- Three confirming cases are no good evidence alone: in two the mapper had to fill an
+  amount that no fact gives, in one the author used the text of another case. The mark for
+  assumed inputs stands on all three. Two of the three faults also have a sound case.
+- One fresh blind reader then read 7 open cases, mixed with 3 controls (all 3 answered
+  as known): the refuted 2, the 4 weekly ones that are not testable, and one of the 3
+  modules that most readers call right. It says fault for 3 (one refuted, two not
+  testable) and right for 4, each of them close. So the fault rate of the weekly read
+  stays as it is: no fault lost its majority.
+
+**How a later version can measure a lean and exclude it.** The author gets the persons
+and the facts, but not the output in dispute. It gets all outputs of the module in mixed
+order (name, entity, kind of value) and writes what the text gives for each. A program
+picks the disputed one afterwards. Two sorts of known answers measure a lean: disputed
+claims on modules where the text is settled, and for each claim a twin with one fact
+changed, so that the dispute falls away. This does not help where the open point is what
+an input means. There a reader has to say which fact of the text each input holds, before
+the case is entered.
+
+### First weekly read (2026-12-24)
+
+The window 2026-12-17 to 2026-12-23 had 1,033 candidates with a reviewer yes. The
+read took 80 of them and the 12 passes of a stored core run, in eight packets with
+16 control cases. The readers were `claude-opus-5-6` at high effort.
+
+| | Result |
+|---|---|
+| **Fault rate behind a reviewer yes** | **20% (95% interval 13% to 30%), 16 of 80** |
+| Pass rate of the queue in the same days | 22% (21% to 23%) of 4,646 units |
+| Core passes | 3 faults of 12 |
+| Unsettled | 0 |
+| Control cases found, votes | attention 13 of 16, planted edits 16 of 16 |
+| Control cases found by both readers | attention 6 of 8, planted edits 8 of 8 |
+| Same first verdict of readers A and B | 98% (kappa 0.93) |
+| Start not shown by the packet | 36 of 80, of these 21 wrong |
+
+- Fault classes: 6 a missing condition (one of them also as a missing exception), 4 a result outside the rule (one of them
+  also as a wrong value), 2 a wrong value, 1 each a missing exception, an extra
+  condition or period, a wrong comparison, a name that is too wide.
+- **All 16 faults are close:** in 15 both readers say that a careful second reader
+  could decide the other way, in 1 one of them does. Close does not mean weak: all
+  votes that found an attention case are close too, and some of the 16 are of the
+  same kind as a planted edit (no floor at zero, twice).
+- The first value above was 13% (6% to 26%), with another brief and other readers.
+  The two intervals overlap, so this does not show a change of the encoder.
+- Readers A and B are the same model and get the same bytes. Their agreement does
+  not show that the answer is right, nor that a new read gives it again. Six
+  attention cases were also in the second read of the landed modules: one went from
+  two `RIGHT` votes to two `FAULT` votes, and one from a split to two `FAULT` votes.
+  The seven planted edits in both reads got the same votes.
+- No test case ran in the engine yet (step 6).
 
 ### Cost and frequency
 
@@ -211,6 +523,11 @@ cases in three to four minutes.
 | New input (written to the cache) | 1.02 million | 12,800 |
 | Cached input, read again | 5.94 million | 74,300 |
 | Output | 88,000 | 1,100 |
+
+**Measured with the isolated readers (first weekly read):** 17 readers gave two votes
+on 92 cases and 16 controls, and a third vote on 3. They took 0.69 million new input
+tokens, 0.39 million cached, 128,000 output and about six minutes, four at a time.
+This is far below the estimate that follows, which rests on readers with tools.
 
 A weekly point is about 117 cases and 14 control cases. In the first read 13 of
 80 cases needed a third reader under this protocol (16%), so add 19 single
@@ -245,7 +562,7 @@ file. Separate files keep all of that true.
 |---|---|---:|---|---|
 | `core` | the v1 file, unchanged | 40 | v1, by hand | yes, the trend line |
 | `cells` | four files of 30 | 120 | random inside a cell | yes, per cell |
-| `known_bad` | one file | 27 now | a module of theirs was wrong | no, own line |
+| `known_bad` | one file | 34 now | a module of theirs was wrong | no, own line |
 | `gold` | one file | 7 now | a named example in the text | no, own line |
 
 A citation is in one panel only. A unit that contains, or is part of, a unit of
@@ -366,16 +683,20 @@ finds only what its author thought of.
 **`known_bad`** is never in a rate: a set that was chosen for its failures looks
 worse at first and better later.
 
-- 15 units with a formula fault behind a reviewer yes: the 8 above and the
-  open case with two different faults, less the one that is a core unit and
-  stays there, and 7 found before that read. The open case waits for its third
-  reader. The 7 older ones were found under another brief, so two fresh
+- 16 units with a formula fault behind a reviewer yes: the 9 above, less the
+  one that is a core unit and stays there, 7 found before that read, and 1 found after it (a State manual
+  unit that lacks an exception which stands in a neighbour unit). The 7 older ones were found under another brief, so two fresh
   readers read them again under protocol 1 before the freeze. One of them (a
   POMS unit on noncitizens) has three different votes today.
 - 12 federal units with a start copied from another module (8) or a placeholder
   (4). The case passes when no start is on a forbidden date and every start has
   a basis. A pinned tree that holds a parent of the unit can show the answer;
   such a unit waits for a tree without it.
+- 6 units (3 of SNAP, 2 of SSI, 1 of CHIP) whose stored module starts on a
+  printed date that starts no rule: an amendment note, a deadline, an end, or a
+  fact about a person. Two blind readers said so for each. The date is forbidden.
+  They were found with the start forms of an open change (#3023), so they are no
+  independent test of that change.
 
 **`gold`** uses the `encodebench-gold/v1` form: named inputs and the stated
 result. Seven units with an example in their own text qualify today. Two of
@@ -390,18 +711,20 @@ not a pass.
 
 ## Schema change
 
-`axiom-encode/encodebench-reference/v2` is used by the three new panels. It adds
+`axiom-encode/encodebench-reference/v2` is used by the three new panels. The
+loader (`load_reference`) reads both forms. v1 takes no v2 key or value. v2 adds
 to v1:
 
 | Key | Content |
 |---|---|
 | `panel` | `cells`, `known_bad` or `gold` |
-| `units[].selection` | `random` (seed and stratum) or `chosen` (reason) |
+| `units[].selection` | `{how: random, seed, stratum}` in `cells`, `{how: chosen, reason}` in the two others |
 | `units[].expect.starts` | see below |
-| `units[].labels` | protocol digest, number of readers, date |
+| `units[].labels` | `protocol_sha256`, `readers` (2 or more), `read_on`; required in `cells` and `gold` |
 
 New values: `source_group` gets `state_statute` and `state_regulation`;
-`program` gets `chip` and `ui`.
+`program` gets `chip` and `ui`. `difficulty` is optional in v2: nobody knows it
+for a random unit.
 
 ```yaml
 expect:
@@ -412,8 +735,13 @@ expect:
     forbidden: ["2008-10-01"]  # never a start of this unit
 ```
 
-`basis: required` is the default for every computed unit, all 40 core units
-included through the starts file. `0001-01-01` is forbidden everywhere.
+`basis: required` is the default for every computed unit, and the only value: no
+unit can switch the rule off. The starts file of the core states it for all 40
+units, controls included. `0001-01-01` is forbidden everywhere.
+
+In the core, `only` stands on the four table units whose v1 entry names each
+effective date. The dates are those of v1. A fifth table page with dates has no
+date in v1, so its `only` waits for two readers.
 
 | Finding | When |
 |---|---|
@@ -422,41 +750,68 @@ included through the starts file. `0001-01-01` is forbidden everywhere.
 | `start_outside_only` | `only` is set and any start is on another date |
 
 - `start_without_basis` calls the issue-level rule (`start_basis_issues`), not
-  `start_basis` itself. The rule exempts a unit with amendment context and a
-  start that is carried from a signed predecessor. The audit must do the same.
+  `start_basis` itself. The rule exempts a start that is carried from a signed
+  predecessor. In a unit with amendment context, a start without a basis also
+  passes when a bound document supports it. The audit must do the same.
 - The rule needs the source attestation and the corpus release. The audit
   function gets only the module, the unit and the text today, so its inputs
-  grow. A run that did not keep them is "not measured", not a pass.
+  grow. A run that did not keep them is "not measured", not a pass. The same
+  holds when the kept text, row or release differs from the pinned one. The
+  reason stands in the row.
+- Amendment documents count only when they are in the workspace. The validator
+  does not get the ones that the size limit dropped, so the audit does not count
+  them. When a document of the workspace cannot be bound to the release, or when
+  none shows its text, the attempt is "not measured".
+- The validator also leaves out a unit whose start comes from the publisher's
+  amendment notes. The audit does the same.
 - After #2764 this finding catches only a step back. `forbidden` and `only` are
   the independent part.
 - The v1 key `effective_from` keeps its meaning: each listed date must appear.
   `only` says that no other date may. A unit can have both.
 - For a revision date (#2984, open): the printed effective date goes into
   `only`, the revision date into `forbidden`.
-- The row names the version of the code that decided the basis (`folded_with`).
-  `correct` stays as it was. `correct_v2` stands beside it.
+- **A printed date is not always a start.** Of 171 starts of stored candidates
+  whose basis is "printed", 45 stand with a start word, 93 without one, and 33
+  are the edition line of the page. The basis rule accepts all of them, so
+  only `only` and `forbidden` can find such a start. Open changes to the rule
+  move this limit.
+- `correct` stays as it was. `correct_v2` stands beside it: `correct`, and no
+  start finding. A gate pass whose starts were not measured has no `correct_v2`.
+  A refused unit always has one, so a count without the unmeasured passes would
+  be too low. The row therefore gives the count, and a comparison gives the
+  pairs, only when every gate pass was measured. All stored queue rows are
+  without it.
+- The row names the package version and the digest of the rule that decided the
+  basis (`starts.basis_code`). Two rows are paired on `correct_v2` only with the
+  same start expectations, too. `same_basis_code: false` says that the rule itself
+  changed between them; then fold the older run again into
+  a new ledger file (a ledger keeps one row per run id). This needs no model call.
+
+**Check on stored runs.** The audit gives the numbers that the A/B test found with
+its own script: 27 of 74 gate passes with a baseless start in one arm (18 of them
+on the placeholder) and 0 of 77 in the other. All 151 were measured. The only
+installed runtime with its own v1 run, 0.2.2461, had `correct` 21 of 40 and has
+`correct_v2` 11 of 40.
 
 ## Check cases: a validator check without a model
 
-A check case is a stored module with its tests and source, and the answer that
-one check must give. An invented example:
+A check case is a stored module with its source (and its tests), and the answer
+that one check must give. The index is
+`benchmarks/encodebench_check_cases.yaml`. An invented example:
 
 ```yaml
-schema: axiom-encode/encodebench-check-case/v1
-id: exception-direction-example
-citation: us-xx/statute/1-100
-check: <check id>
-expect: refuse                 # or accept
-status: known_open             # or active
-tracking: {issue: 1, fix: null}  # fix: the PR, as soon as one exists
-inputs:
-  corpus_release: ...
-  source_sha256: ...
-  module_sha256: ...
-  tests_sha256: ...
-  policy_commit: null          # needed when the check follows imports
-  engine_commit: null          # needed when the check runs the engine
-labels: {from: readers, readers: 2, read_on: "2026-12-24"}  # or from: code_case
+schema: axiom-encode/encodebench-check-cases/v1
+corpus: {release: <name>, release_content_sha256: <sha256>}  # for a start check
+cases:
+- id: start-example
+  citation: us-xx/statute/1-100
+  check: complete-source-unit:effective-date/start-without-basis
+  expect: refuse                 # or accept
+  status: known_open             # or active
+  start: "2024-07-01"            # a start check only: the start that is judged
+  tracking: {issue: 1, fix: 2}   # fix: the PR, as soon as one exists
+  inputs: {module_sha256: ..., source_sha256: ..., policy_commit: ...}
+  labels: {from: readers, readers: 2, read_on: "2026-12-24"}  # or from: code_case
 ```
 
 | Status | Answer of the check | Result |
@@ -466,18 +821,48 @@ labels: {from: readers, readers: 2, read_on: "2026-12-24"}  # or from: code_case
 | `known_open` | wrong | open: counted, not a failure |
 | `known_open` | right | fail with "fixed: set the case to active" |
 
-`known_open` needs an issue at once and the fix PR when it exists. The report
-lists the cases that have no fix PR.
+`known_open` needs an issue at once and the fix PR when it exists. The summary
+lists the open cases that have no fix PR.
 
-First cases: 7 known-good and 2 known-bad modules of the check on count inputs,
-and two exceptions that a check accepts turned round today (`known_open`,
-issue #2838 for one of them). A case whose kit has not run enters Git only
-after that kit's result is posted.
+```bash
+python -m axiom_encode.harness.encodebench_cli check-cases \
+  --index benchmarks/encodebench_check_cases.yaml --bundle <folder> \
+  --corpus <clone> --trust-roots <key file>      # both for a start check only
+```
 
-Git holds the index with digests only. Modules and source texts stay in the
-local archive, so `check-cases --bundle <folder>` runs there and refuses a file
-with another digest. A small invented form of each fault belongs in the normal
-unit tests, where CI runs it.
+Git holds the index with digests only. The modules and source texts stay in the
+local archive, one folder per case (`module.yaml`, `source.txt`, and `tests.yaml`
+where the check reads tests). The command refuses a file with another digest, and
+exits 1 when a case fails. CI has no bundle: it checks the form of the index, and
+small invented forms of each fault stand in the unit tests.
+
+Two families of checks have a runner:
+
+- **The paired-case check** (`complete-source-unit:tests/exception-pair-missing`)
+  reads module, tests and source. The validator also has engine results, which can
+  take a finding of this check away, and it follows imports. The runner has neither,
+  so it refuses a module with imports, and a pair case enters the index only when
+  the full validator gave the same answer on its module. A module on which the
+  analysis cannot run is an error, not an "accept".
+- **The two start-basis checks** read the row of the unit from the corpus
+  release. Such a case names one start, and only a finding on that start counts.
+  The case is judged as a new candidate without amendment context.
+
+**First cases: 39 starts of landed statute and regulation modules**, each read by
+two blind readers who agree. Of the 19 right starts, main accepts 18 and refuses 1,
+because the text prints only its tax year (`known_open`, issue #3082). Of the 20
+wrong starts it refuses 1 and accepts 19 (`known_open`, issue #2941). The sample was
+drawn mostly from starts that a proposed rule (#3023) refuses, so these counts are
+no rate of wrong starts. That rule is parked: it refuses 13 of the 19, and also 12
+of the 18 right starts.
+
+Left out: 3 Idaho starts on which later readers disagree. The 67 manual starts on
+which both readers say "the page does not show when the rule began" are not cases:
+66 of them stand on an edition day, and that does not show that the start is wrong.
+
+Later cases: the count-input check (7 known-good and 2 known-bad modules), and
+the paired-case kit's modules. A case whose kit has not run enters Git only after
+that kit's result is posted.
 
 ## Reviewer cases and their record
 
@@ -499,9 +884,8 @@ local-attempt record does not fit it. The second record form is
 The rates are the known-bad cases found, with and without the right reason, and
 the known-good cases refused.
 
-First cases: the 16 modules with a formula fault behind a reviewer yes (9 and
-7, the core unit's stored module included; the case with two different faults
-only after its third reader) and the 14 modules of the first read with two
+First cases: the 17 modules with a formula fault behind a reviewer yes (9, 7 and
+1, the core unit's stored module included) and the 14 modules of the first read with two
 votes for `RIGHT` that the start-date check accepts.
 
 Four landed modules with a formula fault join them. In three, two readers name
@@ -528,7 +912,7 @@ The state report of 2026-12-24 found seven kinds of fault without a case:
 | c. exception turned round | which way the text goes | code case |
 | d. page limits | which limits the page states | two fresh readers |
 | e. reviewer view and pages | right or wrong, and the reason | two fresh readers |
-| f. revision date | the printed effective date | two fresh readers |
+| f. revision date, edition line, or a printed date without a start word | the printed effective date | two fresh readers |
 | g. named example | inputs and the stated result | two fresh readers |
 
 The author of a kit never labels its cases. A split goes to a third reader. A
@@ -567,13 +951,15 @@ for reviewer yes**, is noise.
 
 1. This design.
 2. Schema v2, the starts file for the core, the start findings with their wider
-   audit inputs, the new source groups and `correct_v2`.
+   audit inputs, the new source groups and `correct_v2`. **Built.**
 3. The content read: packet builder, isolated reader folder, verdict file, fold
    into the row and the headline table. The first weekly read can run before
-   the new panels are frozen.
-4. Check cases: index, bundle command and the first cases.
+   the new panels are frozen. **Built**, without control cases.
+4. Check cases: index, bundle command and the first cases. **Built**, with the start
+   cases first.
 5. Reviewer replay record and its reader in `kit-records`.
-6. Input mapping and the engine scorer for stored test cases.
+6. Input mapping and the engine scorer for stored test cases. The engine check of the
+   faults of a content read is **built**; the scorer for the check cases of step 4 is not.
 7. The program table, the exclusion lists, the draw with its tests and its
    labels, the release check of the queue, then the freeze.
 

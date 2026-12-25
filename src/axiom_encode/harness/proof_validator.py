@@ -44,10 +44,14 @@ from .amendment_timing import (
     normalize_proof_location,
 )
 from .leaf_paragraph_roman import (
+    LeafRomanItem,
     leaf_paragraph_roman_items,
     leaf_paragraph_unit_chain,
     rule_source_unit_scope,
+    rule_source_us_code_chains,
+    us_code_unit_chain,
 )
+from .unique_key_yaml import safe_load_unique_keys_with_position
 
 
 @dataclass(frozen=True)
@@ -83,6 +87,9 @@ POLICY_RULE_KINDS = frozenset({"derived", "derived_relation", "parameter"})
 #: the cited corpus provision.
 PROOF_SOURCE_EVIDENCE_FIELDS = ("excerpt", "quote")
 _MISSING_INTERPRETATION_ID = object()
+#: What `yaml.safe_load` raises: a YAML error, or a plain Python error for a value
+#: that does not fit its explicit tag, such as `!!bool tru`.
+YAML_LOAD_ERRORS = (yaml.YAMLError, ValueError, KeyError, IndexError, AttributeError)
 
 
 def find_plural_corpus_citation_path_issues(payload: object) -> list[str]:
@@ -176,8 +183,8 @@ def proof_source_citation_paths(content: str) -> tuple[str, ...]:
     """
 
     try:
-        payload = yaml.safe_load(content)
-    except (yaml.YAMLError, ValueError):
+        payload = safe_load_unique_keys_with_position(content)
+    except yaml.YAMLError:
         return ()
     if not isinstance(payload, dict):
         return ()
@@ -240,15 +247,18 @@ def validate_rulespec_proofs(
     When strict mode is off, any proof blocks that are present are still checked.
     """
     try:
-        payload = yaml.safe_load(content)
-    except (yaml.YAMLError, ValueError) as exc:
+        payload = safe_load_unique_keys_with_position(content)
+    except yaml.YAMLError as exc:
         interpretation_yaml_issues = []
         with contextlib.suppress(yaml.YAMLError, ValueError):
             interpretation_yaml_issues = find_interpretation_yaml_issues(content)
         return ProofValidationResult(
             passed=False,
-            issues=interpretation_yaml_issues
-            or [f"RuleSpec proof YAML parse failed: {exc}"],
+            issues=[
+                *interpretation_yaml_issues,
+                *_unread_requirement_issues(content, exc),
+                f"RuleSpec proof YAML parse failed: {exc}",
+            ],
             atoms_checked=0,
             proof_required=False,
         )
@@ -269,6 +279,7 @@ def validate_rulespec_proofs(
         else ([], set())
     )
     issues = [
+        *_proof_requirement_issues(module),
         *find_plural_corpus_citation_path_issues(payload),
         *find_noncanonical_corpus_citation_path_issues(payload),
         *interpretation_yaml_issues,
@@ -750,6 +761,117 @@ def _validate_module_interpretations(
                         f"{affect_label} must name a rule defined in this module."
                     )
     return issues
+
+
+CHECK_PROOF_REQUIREMENT_MALFORMED = declare_check(
+    "proof:requirement/malformed",
+    title="Proof requirement is not a real true or false",
+    requires=(
+        "`module.proof_validation`, when written, is a mapping that is empty or "
+        "holds only the key `required`, once, with a YAML true or false."
+    ),
+    why=(
+        "Only a real true makes a module ask for a proof on each policy rule. "
+        "Another value, a mistyped key or a repeated key can turn that off "
+        "without an error."
+    ),
+    fix="Write `required: true` under `module.proof_validation`, once.",
+    cause="encoder_output",
+    gate="ci",
+    site="axiom_encode/harness/proof_validator.py:_proof_requirement_issues",
+)
+
+
+def _proof_requirement_issue(
+    field: str, message: str, found: str | None = None
+) -> ValidationIssue:
+    return ValidationIssue(
+        f"Proof requirement malformed: `{field}` {message}",
+        check=CHECK_PROOF_REQUIREMENT_MALFORMED,
+        subject=IssueSubject(field=field),
+        expected="true or false",
+        found=found,
+    )
+
+
+def _proof_requirement_issues(module: Any) -> list[ValidationIssue]:
+    """Refuse a written proof requirement that is not a real true or false."""
+    if not isinstance(module, dict) or "proof_validation" not in module:
+        return []
+    block = module["proof_validation"]
+    field = "module.proof_validation"
+    if not isinstance(block, dict):
+        found = _written_value(block)
+        return [
+            _proof_requirement_issue(
+                field,
+                "must be a mapping with `required: true` or `required: false`, "
+                f"not {found}.",
+                found,
+            )
+        ]
+    issues = [
+        # Such as `require: true`, or `{required:true}`, which YAML reads as one key.
+        _proof_requirement_issue(
+            field,
+            f"has the unknown key {_written_value(key)}. Its only key is `required`.",
+            _written_value(key),
+        )
+        for key in block
+        if key != "required"
+    ]
+    if "required" in block and not isinstance(block["required"], bool):
+        found = _written_value(block["required"])
+        issues.append(
+            _proof_requirement_issue(
+                f"{field}.required",
+                f"must be a YAML true or false, not {found}.",
+                found,
+            )
+        )
+    return issues
+
+
+def _unread_requirement_issues(
+    content: str, error: yaml.YAMLError
+) -> list[ValidationIssue]:
+    """Name the requirement beside a parse error when its line shows the field."""
+    mark = getattr(error, "problem_mark", None)
+    lines = content.splitlines()
+    if mark is None or mark.line >= len(lines):
+        return []
+    line = lines[mark.line]
+    indent = len(line) - len(line.lstrip())
+    parent = next(
+        (
+            above
+            for above in reversed(lines[: mark.line])
+            if above.strip() and len(above) - len(above.lstrip()) < indent
+        ),
+        "",
+    )
+    block = re.compile(r"\bproof_validation[\"']?\s*:")
+    if re.search(r"\brequired[\"']?\s*:", line) and (
+        block.search(line) or block.search(parent)
+    ):
+        field = "module.proof_validation.required"
+    elif block.search(line):
+        field = "module.proof_validation"
+    else:
+        return []
+    return [_proof_requirement_issue(field, "cannot be read: see the parse error.")]
+
+
+def _written_value(value: Any) -> str:
+    """A short text for the value: its type and, for a scalar, at most 40 characters."""
+    kind = "null" if value is None else type(value).__name__
+    # Python refuses to print a very large integer, also inside a container.
+    if not isinstance(value, (str, int, float, date)) or (
+        isinstance(value, int) and value.bit_length() > 64
+    ):
+        return kind
+    text = str(value)
+    return f"{kind} {text[:40]!r}" + (" (cut)" if len(text) > 40 else "")
 
 
 def _module_requires_proofs(module: Any) -> bool:
@@ -2756,11 +2878,17 @@ def _proof_excerpt_subsection_scope_issues(
     """Reject an explicit excerpt marker outside the rule citation."""
     if not isinstance(rule_source, str):
         return []
-    if _leaf_paragraph_roman_excerpt_is_in_scope(
-        source_text=source_text,
-        evidence_text=evidence_text,
-        rule_source=rule_source,
-        corpus_citation_path=corpus_citation_path,
+    if any(
+        in_scope(
+            source_text=source_text,
+            evidence_text=evidence_text,
+            rule_source=rule_source,
+            corpus_citation_path=corpus_citation_path,
+        )
+        for in_scope in (
+            _leaf_paragraph_roman_excerpt_is_in_scope,
+            _us_code_unit_excerpt_is_in_scope,
+        )
     ):
         return []
     scope = _rule_source_subsection_scope(rule_source)
@@ -2975,30 +3103,20 @@ def _proof_excerpt_subsection_scope_issues(
     ]
 
 
-def _leaf_paragraph_roman_excerpt_owner(
+def _leaf_run_of_excerpt(
     *,
     source_text: str,
     evidence_text: str,
     corpus_citation_path: str,
-) -> tuple[tuple[str, ...], str, bool] | None:
-    """Return the owner chain, roman label and child flag of a roman excerpt.
+) -> tuple[tuple[LeafRomanItem, ...], int, int] | None:
+    """Return a leaf unit's run, the index of the item that the excerpt opens
+    with, and the excerpt's end.
 
-    The flag says whether the excerpt runs into one of the item's own
-    uppercase children.
-
-    The excerpt's own ``corpus_citation_path`` names a leaf CFR paragraph unit
-    ``.../<letter>/<number>``, and the excerpt starts at an item of the roman
-    run under that unit's root (``leaf_paragraph_roman``). The excerpt must
-    occur exactly once, as a bounded span, and the run is read only inside the
-    evidence record that holds it, so another record never lends it an owner.
+    The excerpt must occur exactly once, as a bounded span, and the run is read
+    only inside the evidence record that holds it, so another record never
+    lends it an owner.
     """
 
-    chain = leaf_paragraph_unit_chain(corpus_citation_path)
-    if chain is None:
-        return None
-    opening = re.match(r"^\s*\((?P<marker>[ivxlcdm]+)\)(?:\s|$)", evidence_text)
-    if opening is None:
-        return None
     words = re.split(r"\s+", evidence_text.strip())
     evidence_pattern = r"\s+".join(re.escape(word) for word in words)
     evidence_matches = [
@@ -3014,7 +3132,6 @@ def _leaf_paragraph_roman_excerpt_owner(
     if len(evidence_matches) != 1:
         return None
     evidence_start = evidence_matches[0].start()
-    evidence_end = evidence_matches[0].end()
     record_start = source_text.rfind(
         PROOF_EVIDENCE_SEGMENT_SEPARATOR, 0, evidence_start
     )
@@ -3029,31 +3146,99 @@ def _leaf_paragraph_roman_excerpt_owner(
         start=record_start,
         end=record_end,
     )
+    evidence_end = evidence_matches[0].end()
+    if evidence_end > record_end:
+        return None
     for index, item in enumerate(items):
-        if (
-            item.marker_start == evidence_start
-            and len(item.path) == 1
-            and item.label == opening.group("marker")
-        ):
-            # The excerpt stays inside its item and the item's own children:
-            # it ends before the next roman item of the run.
-            item_end = next(
-                (
-                    later.line_start
-                    for later in items[index + 1 :]
-                    if len(later.path) == 1
-                ),
-                record_end,
-            )
-            if evidence_end > item_end:
-                return None
-            holds_child = any(
-                len(later.path) == 2 and later.line_start < evidence_end
-                for later in items[index + 1 :]
-                if later.line_start < item_end
-            )
-            return chain, item.label, holds_child
+        if item.marker_start == evidence_start:
+            return items, index, evidence_end
     return None
+
+
+def _leaf_paragraph_roman_excerpt_owner(
+    *,
+    source_text: str,
+    evidence_text: str,
+    corpus_citation_path: str,
+) -> tuple[tuple[str, ...], str, bool] | None:
+    """Return the owner chain, roman label and child flag of a roman excerpt.
+
+    The flag says whether the excerpt runs into one of the item's own
+    uppercase children.
+
+    The excerpt's own ``corpus_citation_path`` names a leaf CFR paragraph unit
+    ``.../<letter>/<number>``, and the excerpt starts at an item of the roman
+    run under that unit's root (``leaf_paragraph_roman``), as
+    :func:`_leaf_run_of_excerpt` locates it.
+    """
+
+    chain = leaf_paragraph_unit_chain(corpus_citation_path)
+    if chain is None:
+        return None
+    opening = re.match(r"^\s*\((?P<marker>[ivxlcdm]+)\)(?:\s|$)", evidence_text)
+    if opening is None:
+        return None
+    located = _leaf_run_of_excerpt(
+        source_text=source_text,
+        evidence_text=evidence_text,
+        corpus_citation_path=corpus_citation_path,
+    )
+    if located is None:
+        return None
+    items, index, evidence_end = located
+    item = items[index]
+    if len(item.path) != 1 or item.label != opening.group("marker"):
+        return None
+    # The excerpt stays inside its item and the item's own children: it ends
+    # before the next roman item of the run.
+    reached = [later for later in items[index + 1 :] if later.line_start < evidence_end]
+    if any(len(later.path) == 1 for later in reached):
+        return None
+    return chain, item.label, bool(reached)
+
+
+def _us_code_unit_excerpt_is_in_scope(
+    *,
+    source_text: str,
+    evidence_text: str,
+    rule_source: str,
+    corpus_citation_path: str,
+) -> bool:
+    """Admit a U.S. Code unit's list excerpt that the rule's own source covers.
+
+    The unit's address gives the excerpt's item its full chain, such as
+    ``(z)(1)(E)(ii)``. The rule's ``source`` must be one citation of the unit's
+    section (`rule_source_us_code_chains`) that names the unit or an ancestor,
+    the item, or a level under the item. The excerpt must end inside the cited
+    item. A citation of a listed item below it covers its lead text only: a
+    child that the run does not hold may stand inside that text.
+    """
+
+    unit_chain = us_code_unit_chain(corpus_citation_path)
+    chains = rule_source_us_code_chains(rule_source, corpus_citation_path)
+    if unit_chain is None or not chains:
+        return False
+    located = _leaf_run_of_excerpt(
+        source_text=source_text,
+        evidence_text=evidence_text,
+        corpus_citation_path=corpus_citation_path,
+    )
+    if located is None:
+        return False
+    items, index, evidence_end = located
+    unit = tuple(level.lower() for level in unit_chain)
+    owner = (*unit, *items[index].path)
+    listed = {(*unit, *item.path) for item in items}
+    reached = [
+        (*unit, *later.path)
+        for later in items[index + 1 :]
+        if later.line_start < evidence_end
+    ]
+    return any(
+        all(path[: len(cited)] == cited for path in (owner, *reached))
+        or (cited[: len(owner)] == owner and cited in listed and not reached)
+        for cited in chains
+    )
 
 
 def _leaf_paragraph_roman_excerpt_is_in_scope(
@@ -4990,7 +5175,7 @@ def find_missing_money_proof_atoms(content: str) -> MoneyAtomReport:
     """
     try:
         payload = yaml.safe_load(content)
-    except (yaml.YAMLError, ValueError):
+    except YAML_LOAD_ERRORS:
         return MoneyAtomReport()
 
     if not isinstance(payload, dict) or payload.get("format") != "rulespec/v1":

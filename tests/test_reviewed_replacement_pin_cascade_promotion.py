@@ -1,4 +1,4 @@
-"""The pin cascade through the replacement writer, end to end (switched off).
+"""The pin cascade through the replacement writer, end to end (writer off).
 
 A synthetic tree: the primary ``f``, a pinner ``g`` (depth 1, a v1 owner in
 the jurisdiction layout), a pinner of the pinner ``h`` (depth 2, no owner)
@@ -458,12 +458,12 @@ def test_the_receipt_must_list_each_installed_pin_refresh(tmp_path, monkeypatch,
 # --- Owner decision (PIN_REFRESH_MAY_SUPERSEDE_MANUAL_OWNER) -----------------------
 
 
-def test_the_owner_decision_is_off_and_pinned():
+def test_the_owner_decision_is_on_and_pinned():
     from pathlib import Path
 
     source = Path(pc.__file__).read_text(encoding="utf-8")
-    assert pc.PIN_REFRESH_MAY_SUPERSEDE_MANUAL_OWNER is False
-    assert "\nPIN_REFRESH_MAY_SUPERSEDE_MANUAL_OWNER: Final[bool] = False\n" in source
+    assert pc.PIN_REFRESH_MAY_SUPERSEDE_MANUAL_OWNER is True
+    assert "\nPIN_REFRESH_MAY_SUPERSEDE_MANUAL_OWNER: Final[bool] = True\n" in source
 
 
 @pytest.mark.parametrize("owner", ["manual", "generated"])

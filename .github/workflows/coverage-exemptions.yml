@@ -61,7 +61,7 @@ jobs:
           base="$(uv run --locked --no-sync python -c 'from axiom_encode.ci_parity import DEFAULT_RELEASE_BASE_URL; print(DEFAULT_RELEASE_BASE_URL)')"
           release_dir="$CORPUS_ROOT/releases/$RELEASE_NAME"
           mkdir -p "$release_dir"
-          curl --fail --silent --show-error --connect-timeout 10 --max-time 45 --max-filesize 67108864 --output "$release_dir/$RELEASE_SHA256.json" "$base/releases/$RELEASE_NAME/$RELEASE_SHA256.json"
+          curl --fail --silent --show-error --retry 5 --connect-timeout 10 --max-time 45 --max-filesize 67108864 --output "$release_dir/$RELEASE_SHA256.json" "$base/releases/$RELEASE_NAME/$RELEASE_SHA256.json"
       - name: Fetch the registry's corpus artifacts
         env:
           CORPUS_ROOT: ${{ runner.temp }}/coverage-exemption-corpus
@@ -85,7 +85,7 @@ jobs:
               destination = root / artifact.path
               destination.parent.mkdir(parents=True, exist_ok=True)
               subprocess.run([
-                  "curl", "--fail", "--silent", "--show-error",
+                  "curl", "--fail", "--silent", "--show-error", "--retry", "5",
                   "--connect-timeout", "10", "--max-time", "45",
                   "--max-filesize", str(artifact.byte_count),
                   "--output", str(destination),

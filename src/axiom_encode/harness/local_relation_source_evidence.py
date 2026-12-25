@@ -7,12 +7,13 @@ Its token exists only while the normal source-analysis call holds this scope.
 from __future__ import annotations
 
 import json
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from decimal import Decimal, DecimalException
 from typing import Any, Iterator
 
 from . import local_compile_custody as custody
+from .actual_local_relation_evidence import recorded_row_counts, row_count_rules
 from .local_case_custody import _live_seal, _Record, _request, _typed
 from .local_ir_replay import check_compiled_replay
 
@@ -101,8 +102,30 @@ class _Bound:
 
 
 _contexts: dict[object, _Bound] = {}
+# Records of a module that counts rows. Only the formula-clause check reads them.
+_row_count_contexts: dict[object, _Bound] = {}
 # Opaque operation replacements live only within the owning source invocation.
 _site_replacements: dict[object, tuple[object, Any, tuple, tuple]] = {}
+
+
+def _with_shown_counts(observations: list) -> list:
+    """Keep a count if a case of the same period has a row that it leaves out.
+
+    Else it can be the number of all rows under the law of that period.
+    """
+    periods = [
+        _typed(request["queries"][0]["period"]) for _, request, *_ in observations
+    ]
+    shown = {
+        (period, name)
+        for period, (*_, counts) in zip(periods, observations, strict=True)
+        for name, (number, rows) in counts.items()
+        if number < rows
+    }
+    return [
+        (*record, {n: counts[n][0] for n in counts if (period, n) in shown})
+        for period, (*record, counts) in zip(periods, observations, strict=True)
+    ]
 
 
 @contextmanager
@@ -154,6 +177,7 @@ def local_relation_source_scope(
         if type(original_cases) is not list or _typed(original_cases) != _typed(cases):
             raise ValueError("different companion cases")
         policy = _safe_load_unique_keys(content)
+        row_counts = row_count_rules(policy)
         normalized_policy, normalized_cases = _normalized_source_inputs(
             policy, original_cases
         )
@@ -184,7 +208,11 @@ def local_relation_source_scope(
             )
             if expected.get(record.ordinal) != _typed(request):
                 raise ValueError("record belongs to another companion case")
-            values = check_compiled_replay(artifact, policy, request, response)
+            values = (
+                recorded_row_counts(policy, request, response)
+                if row_counts
+                else check_compiled_replay(artifact, policy, request, response)
+            )
             observations.append(
                 (
                     frozenset(
@@ -200,6 +228,8 @@ def local_relation_source_scope(
             )
         if ordinals != set(expected):
             raise ValueError("incomplete ordinary suite")
+        if row_counts:
+            observations = _with_shown_counts(observations)
         bound = _Bound(
             owner,
             owner.generation,
@@ -217,7 +247,7 @@ def local_relation_source_scope(
         if not bound.fresh():
             raise ValueError("expired source invocation")
         token = object()
-        _contexts[token] = bound
+        (_row_count_contexts if row_counts else _contexts)[token] = bound
     except _DECLINE:
         token = None
     try:
@@ -225,9 +255,37 @@ def local_relation_source_scope(
     finally:
         if token is not None:
             _contexts.pop(token, None)
+            _row_count_contexts.pop(token, None)
             for replacement, (context, _, _, _) in tuple(_site_replacements.items()):
                 if context is token:
                     _site_replacements.pop(replacement, None)
+
+
+def _case_observation(
+    bound: _Bound,
+    *,
+    content: str,
+    case: dict,
+    source_text: str,
+    citation: str,
+    principal_rules: dict,
+) -> tuple[frozenset[tuple], dict, dict, dict]:
+    """Give the one record of this very case, for the recorded file and source.
+
+    The caller checks that the record is still live.
+    """
+    if content != bound.content:
+        raise ValueError("record of another file")
+    if bound.sources[citation].strip() != source_text:
+        raise ValueError("record of another source")
+    declarations = {r["name"]: r for r in bound.policy["rules"]}
+    if any(
+        _source_key(rule) != _source_key(declarations[name])
+        for name, rule in principal_rules.items()
+    ):
+        raise ValueError("record of other rules")
+    (observation,) = (o for o in bound.observations if _source_key(case) in o[0])
+    return observation
 
 
 def observed_dependencies(
@@ -243,21 +301,16 @@ def observed_dependencies(
     """Return a copy of reached ROOT values only; never flatten provider IDs."""
     try:
         bound = _contexts.get(token)
-        if bound is None or not bound.fresh() or content != bound.content:
+        if bound is None or not bound.fresh():
             return None
-        body = bound.sources.get(citation)
-        if not isinstance(body, str) or body.strip() != source_text:
-            return None
-        declarations = {r["name"]: r for r in bound.policy["rules"]}
-        if any(
-            _source_key(rule) != _source_key(declarations[name])
-            for name, rule in principal_rules.items()
-        ):
-            return None
-        matches = [o for o in bound.observations if _source_key(case) in o[0]]
-        if len(matches) != 1:
-            return None
-        _, request, response, values = matches[0]
+        _, request, response, values = _case_observation(
+            bound,
+            content=content,
+            case=case,
+            source_text=source_text,
+            citation=citation,
+            principal_rules=principal_rules,
+        )
         query = request["queries"][0]
         root = query["entity_id"]
         trace = response["results"][0]["trace"]
@@ -500,6 +553,113 @@ def apply_operation_replacements(
             candidates.add(new)
 
 
+def _row_count_witnesses(
+    bound: _Bound, branch: Any, **kwargs: Any
+) -> set[tuple[str, str]]:
+    """Let the engine's numbers of rows stand for the counts in a formula clause.
+
+    Every rule for the clause must be the product that it prints, and nothing more,
+    or be read by such a rule.
+    Each version of such a rule, and of the rules that it reads, needs a case of its
+    own with a usable record. A case that can't be evaluated shows nothing.
+    """
+    from .printed_product import printed_product
+    from .source_completeness import _selected_rule_formula_version_index
+
+    found = set()
+    rules = {rule["name"]: rule for rule in bound.policy["rules"]}
+    products = {
+        name: product
+        for name in sorted(kwargs["rule_names"])
+        if (
+            product := printed_product(
+                branch.computation_text, rules[name], [*rules.values()]
+            )
+        )
+    }
+    # The rules of the same section are for this clause too, by their place alone.
+    if set(kwargs["rule_names"]) - set().union(*(r for _, r in products.values())):
+        return set()
+    for name, (count, reached) in products.items():
+        missing = {
+            (n, index)
+            for n in reached
+            for index, _ in enumerate(rules[n].get("versions") or ())
+        }
+        for case in kwargs["asserted_by_rule"].get(name, ()):
+            with suppress(*_DECLINE):
+                if witnesses := _row_count_case_witnesses(
+                    bound, branch, name, count, case, **kwargs
+                ):
+                    found |= witnesses
+                    missing -= {
+                        (n, _selected_rule_formula_version_index(rules[n], case))
+                        for n in reached
+                    }
+        if missing:
+            return set()
+    return found if bound.fresh() else set()
+
+
+def _row_count_case_witnesses(
+    bound: _Bound,
+    branch: Any,
+    name: str,
+    count: str,
+    case: dict,
+    *,
+    content: str,
+    **kwargs: Any,
+) -> set[tuple[str, str]]:
+    """Judge one case, whose record gives the count and nothing else.
+
+    With the recorded count the formula must give the amount that the engine gave
+    in this case.
+    """
+    from . import source_completeness as source
+    from .actual_local_relation_evidence import _wire_value
+
+    principal_rules = kwargs["principal_rules"]
+    _, request, response, counts = _case_observation(
+        bound,
+        content=content,
+        case=case,
+        source_text=kwargs["source_text"],
+        citation=kwargs["corpus_citation_path"],
+        principal_rules=principal_rules,
+    )
+    recorded = {count: counts[count]}
+    dependencies = (
+        source._case_asserted_dependency_environment(
+            principal_rules, case, formula_environment=kwargs["formula_environment"]
+        )
+        | recorded
+    )
+    execution = source._case_formula_execution(
+        principal_rules[name],
+        case,
+        formula_environment=kwargs["formula_environment"],
+        dependency_environment=dependencies,
+    )
+    module = request["queries"][0]["outputs"][0].split("#", 1)[0]
+    node = response["results"][0]["trace"][f"{module}#{name}"]
+    if not source._formula_runtime_values_equal(
+        source._formula_execution_runtime_value(execution), _wire_value(node["value"])
+    ):
+        return set()
+    return source._formula_branch_test_witnesses(
+        branch,
+        **{
+            **kwargs,
+            "rule_names": {name},
+            "asserted_by_rule": {name: [case]},
+            "dependency_cache": {id(case): dependencies},
+            "execution_cache": {(name, id(case)): execution},
+            "recorded_counts": recorded,
+        },
+    )
+
+
 def formula_witnesses(
     context: object, branch: Any, **kwargs: Any
 ) -> set[tuple[str, str]]:
@@ -508,6 +668,10 @@ def formula_witnesses(
 
     content = kwargs.pop("content")
     replacement_tokens = kwargs.pop("_replacement_tokens", None)
+    if context in _row_count_contexts:
+        return _row_count_witnesses(
+            _row_count_contexts[context], branch, content=content, **kwargs
+        )
     result = set()
     principal_rules = kwargs["principal_rules"]
     for name in sorted(kwargs["rule_names"]):
