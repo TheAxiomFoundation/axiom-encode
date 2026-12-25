@@ -65,6 +65,7 @@ _FINITE_VERB = re.compile(
     r"means?|equals?|appl(?:y|ies)|includes?|receives?)\b",
     re.IGNORECASE,
 )
+_RELATIVE_CLAUSE = re.compile(r"\b(?:that|which|who)\b[^,;.]*", re.IGNORECASE)
 _SENTENCE_END = re.compile("[.!?][\"'\u201d\u2019)\\]]*$")
 _ABBREVIATION_END = re.compile(
     r"\b(?:[A-Z]|[Ss]ecs?|[Nn]os?|[Aa]rts?|[Pp]ars?|[Pp]ub|[Ss]tat|[Rr]egs?|[Rr]ev|"
@@ -92,7 +93,12 @@ def sentence_spans(
             first = _LABEL_NAME.findall(label.group())[0]
             while open_lists and not re.fullmatch(open_lists[-1][0], first):
                 open_lists.pop()
-        if label and open_lists and not (closed and _FINITE_VERB.search(piece)):
+        # "Tips that the worker receives" is an item, not a sentence.
+        if (
+            label
+            and open_lists
+            and not (closed and _FINITE_VERB.search(_RELATIVE_CLAUSE.sub(" ", piece)))
+        ):
             opener = open_lists[-1][1]
             sentences[opener:] = [(sentences[opener][0], end)]
         elif closed:
@@ -131,6 +137,10 @@ _OWN_RULE = re.compile(
     r"\b(?:if|unless|when|whenever|provided\s+that|only\s+where)\b|"
     r"[$£€]|\b\d[\d,.]*\s*(?:%|percent\b|dollars?\b)",
     re.IGNORECASE,
+)
+# "The amount determined under this subsection" isn't known without the rest of it.
+_DETERMINED = re.compile(
+    r"\b(?:determined|computed|calculated)\s+under\s*$", re.IGNORECASE
 )
 _POINTS_BACK = re.compile(
     r"\bso\s+(?:determined|computed|calculated|obtained|adjusted)\b|"
@@ -183,18 +193,22 @@ def _reads(text: str) -> tuple[bool, set[str], bool, list[str], list[str]]:
                 and not (
                     reference["unit"].lower() in {"section", "subsection"}
                     and _OWN_RULE.search(text)
+                    and not _DETERMINED.search(text, 0, reference.start())
                 )
             )
-    points_back = _POINTS_BACK.search(text) is not None or any(
-        such.group(1).lower().rstrip("s") not in text[: such.start()].lower()
-        for such in _SUCH.finditer(text)
-    )
+    # "Such worker" after "if a worker" means the worker of its own sentence.
+    such = [
+        match[1]
+        for match in _SUCH.finditer(text)
+        if match[1].lower().rstrip("s") not in text[: match.start()].lower()
+    ]
+    points_back = _POINTS_BACK.search(text) is not None or bool(such)
     used = [
         match.group(1)
         for match in _USED_QUANTITY.finditer(text)
         if " " in match.group(1) or not _OWN_MEANING.match(text, match.end())
     ]
-    used.extend(match[1] for match in _SUCH.finditer(text))
+    used.extend(such)
     set_ = [quantity or term for quantity, term in _SET_QUANTITY.findall(text)]
     return this_unit, labels, points_back, used, [name for name in set_ if " " in name]
 

@@ -513,3 +513,88 @@ def test_every_blocker_still_needs_branch_evidence(missing):
         blocked_by=["us:statutes/26/8888#supplement", "us:statutes/26/7777#bonus"],
     )
     assert issues and not covered
+
+
+UNDER_THIS = "amount determined under this subsection shall be"
+NEAREST = "rounded to the nearest one-hundredth of one percent"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        f"{SUPPLEMENT} The {UNDER_THIS} reduced by $90.",
+        f"{SUPPLEMENT} Any {UNDER_THIS} rounded to the nearest $10.",
+        f"(1) In general {SUPPLEMENT} (2) Reduction The {UNDER_THIS} reduced by $90.",
+        f"{SUPPLEMENT} However, the rate determined under this subsection shall be {NEAREST}.",
+        f"{SUPPLEMENT} Any amount computed under this section is halved if it exceeds $90.",
+        f"{SUPPLEMENT} Any amount calculated under this section is halved if it exceeds $90.",
+    ],
+)
+def test_an_amount_determined_here_waits_with_the_deferral(body):
+    assert _owed(body) == []
+    source = f"(a) Credit {CREDIT}\n\n(b) Veterans {body}"
+    numbers = [
+        _rule(f"number_{n}", n, body, "(b)", kind="parameter")
+        for n in ("90", "10", "0.0001")
+        if n in body or (n == "0.0001" and NEAREST in body)
+    ]
+    assert _analyze([RATE, BASE_CREDIT, *numbers], DEFER_B, source=source) == ()
+
+
+@pytest.mark.parametrize(
+    "tips",
+    [
+        "the tips that the worker receives",
+        "the tips which the worker receives",
+        "the tips that are paid to the worker",
+        "the tips of a worker who is a veteran",
+        "the tips of the worker",
+    ],
+)
+def test_a_relative_clause_does_not_make_an_item_a_sentence(tips):
+    body = f"The supplement is the sum of: (1) The {CITED}. (2) 20 percent of {tips}."
+    assert _owed(body) == []
+
+
+@pytest.mark.parametrize("such", ["such worker", "said worker", "that worker"])
+def test_such_worker_of_its_own_sentence_does_not_reach_back(such):
+    trained = SUPPLEMENT.replace("The", "If a worker trains, the", 1)
+    credit = f"If a worker is a veteran, the credit of {such} is increased by $500."
+    assert _owed(f"{trained} {credit}") == [credit]
+
+
+@pytest.mark.parametrize("name", ["taxable year", "individual"])
+def test_other_such_words_of_their_own_sentence_stay_owed(name):
+    trained = SUPPLEMENT.replace("The", f"For any {name}, the", 1)
+    credit = f"If the {name} is exempt, the credit for such {name} is $500."
+    assert _owed(f"{trained} {credit}") == [credit]
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "label"),
+    # Neither the (4) of "8888(c)(4)" nor the (s) of "worker(s)" is a paragraph here.
+    [("8888(c)", "8888(c)(4)", "4"), ("The", "For the worker(s), the", "s")],
+)
+def test_labels_inside_the_words_do_not_label_the_sentence(old, new, label):
+    bonus = f"The bonus under paragraph ({label}) is $500."
+    body = f"{SUPPLEMENT.replace(old, new, 1)} {bonus}"
+    assert _owed(body, REASON.replace(old, new)) == [bonus]
+
+
+def test_a_percentage_under_this_subsection_is_a_rule_of_its_own():
+    rule = "The bonus under this subsection is 20 percent of wages."
+    assert _owed(f"{SUPPLEMENT} {rule}") == [rule]
+
+
+def test_a_rule_under_this_paragraph_waits_with_it():
+    assert _owed(f"{SUPPLEMENT} The bonus under this paragraph is $500.") == []
+
+
+def test_section_numbers_in_other_forms():
+    def awaited(reason):
+        return scope.awaited_sections(reason, corpus_citation_path=UNIT)
+
+    assert awaited("us:statutes/26/7777#bonus isn't encoded.") == {"7777"}
+    # These follow the word "section" and are no section.
+    assert awaited("The section 7777 percent rule isn't encoded.") == set()
+    assert awaited("Section 7777 U.S.C. isn't encoded.") == set()
