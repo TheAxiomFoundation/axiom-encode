@@ -137,6 +137,7 @@ def test_a_year_range_bars_the_snapshot(text):
         "2026-2024",
         "7 U.S.C. 2011-2036",
         "42 U.S.C. \u00a7\u00a7 2000-2001",
+        "sections 1911-1920 and sections 1941-1954",
         "Public Law 260-2013-14",
         "Form 12-2026-27",
         "$2024-2025",

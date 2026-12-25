@@ -701,8 +701,8 @@ Known limits of the rule:
 - A range of years is a stated date and bars the snapshot (#2790): two full
   years, the later one last (`2006-2008`), or a year and the last two digits of
   the next one (`2026-27`, `2024/25`). It supports no start. `2025-39` and
-  `2010-02` are no range, and neither are sections behind `U.S.C.`; a range of
-  section numbers in another form (`sections 2011-2036`) is read as years.
+  `2010-02` are no range, and neither is a range directly behind `U.S.C.` or
+  `sections`. An ID range in another form is read as years.
 - A year behind a hyphen (`As added by P.L.260-2013`, the Indiana form) is not
   read, so a statute with no other date is date-silent and gets the snapshot.
 - The unit text also reads these as dates, so they bar the snapshot: an

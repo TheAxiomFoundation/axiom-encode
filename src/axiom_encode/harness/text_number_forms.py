@@ -55,9 +55,10 @@ _YEAR_RANGE = re.compile(
     r"[-/\u2010-\u2014](?P<last>(?:19|20)\d{2}|\d{2})"
     r"(?![\w/\u2010-\u2014-]|[.,]\d|\s*%)"
 )
-# "7 U.S.C. 2011-2036": sections of the U.S. Code.
-_US_CODE_SECTIONS = re.compile(
-    r"\d\s+U\.?\s?S\.?\s?C\.?(?:\s?A\.?)?\s+(?:§{1,2}\s*)?\Z"
+# "7 U.S.C. 2011-2036" and "sections 1911-1920": a range of sections.
+_BEFORE_SECTIONS = re.compile(
+    r"(?:\d\s+U\.?\s?S\.?\s?C\.?(?:\s?A\.?)?\s+(?:§{1,2}\s*)?"
+    r"|\b[Ss]ections\s+)\Z"
 )
 
 
@@ -66,8 +67,8 @@ def prints_year_range(text: str) -> bool:
 
     Either two full years, the later one last (``2006-2008``), or a year and
     the last two digits of the next one (``2026-27``, ``1999-00``). A number
-    such as ``2025-39`` or ``2010-02`` is no range, and neither are sections
-    behind "U.S.C.".
+    such as ``2025-39`` or ``2010-02`` is no range, and neither is a range
+    directly behind "U.S.C." or "sections".
     """
 
     for found in _YEAR_RANGE.finditer(text):
@@ -76,7 +77,7 @@ def prints_year_range(text: str) -> bool:
             continue
         if len(last) == 4 and int(last) <= first:
             continue
-        if _US_CODE_SECTIONS.search(text[max(0, found.start() - 20) : found.start()]):
+        if _BEFORE_SECTIONS.search(text[max(0, found.start() - 20) : found.start()]):
             continue
         return True
     return False
