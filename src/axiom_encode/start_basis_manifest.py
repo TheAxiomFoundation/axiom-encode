@@ -3,9 +3,9 @@
 A reviewed-candidate promotion manifest (``applied-rulespec/v5``) can carry
 ``start_basis``: one entry per stated start of the promoted module, with the
 rule, the start field, the ``effective_from`` date and its basis
-(``printed``, ``heading``, ``metadata``, ``revision`` or ``snapshot``; in the
-manifest of a reviewed replacement also ``carried``, the start of the replaced
-module), and the kind of that date (#2782: ``effective``, ``version``,
+(``printed``, ``heading``, ``metadata``, ``page_line``, ``revision`` or
+``snapshot``; in the manifest of a reviewed replacement also ``carried``, the
+start of the replaced module), and the kind of that date (#2782: ``effective``, ``version``,
 ``snapshot`` or ``unclear``). Code computes both from the unit's corpus evidence
 (:func:`axiom_encode.harness.start_date_evidence.start_basis` and
 :func:`~axiom_encode.harness.start_date_evidence.start_kind`); the model
@@ -42,6 +42,7 @@ from axiom_encode.harness.start_date_evidence import (
     REPLACEMENT_START_BASES,
     START_BASES,
     START_BASIS_CARRIED,
+    START_BASIS_PAGE_LINE,
     START_KINDS_OF_BASIS,
     ReplacedModule,
     StartDateEvidence,
@@ -76,17 +77,19 @@ CHECK_START_BASIS_SHAPE = declare_check(
         "with exactly `rule`, `field` (`versions[N].effective_from`, "
         "`versions[N].from` or a rule-level `effective_from`/`from`), "
         "`effective_from` (a real `YYYY-MM-DD` calendar date), `basis` "
-        "(`printed`, `heading`, `metadata`, `revision` or `snapshot`; `carried` "
-        "only in the manifest of a reviewed replacement, and never for `0001-01-01`, "
+        "(`printed`, `heading`, `metadata`, `page_line`, `revision` or "
+        "`snapshot`; `carried` only in the manifest of a reviewed replacement; neither "
+        "`page_line` nor `carried` for `0001-01-01`, "
         "`1974-01-01`, `1990-01-01` or `2024-01-01`) and, on "
         "every entry or on none, `kind` (`effective` for `heading`, `version` "
-        "for `revision`, `snapshot` for `snapshot`, `unclear` for `carried`, "
-        "else `effective`, `version` or `unclear`), one per stated "
+        "for `revision`, `snapshot` for `snapshot`, `unclear` for `page_line` "
+        "and `carried`, else `effective`, `version` or `unclear`), one per stated "
         "start of the promoted module: no `(rule, field)` pair twice."
     ),
     why=(
         "The start basis tells a reader of a landed module whether its start "
-        "is printed, headed, metadata-stated or the snapshot floor. A "
+        "is printed, headed, metadata-stated, printed in the last line of "
+        "its manual page or the snapshot floor. A "
         "malformed label would sign a basis that no code computed."
     ),
     fix=(
@@ -142,10 +145,13 @@ def shape_problems(value: object, *, replacement: bool = False) -> list[str]:
         if entry["basis"] not in admitted:
             problems.append(f"{where}.basis must be one of {list(admitted)}")
             continue
-        if entry["basis"] == START_BASIS_CARRIED and start in [
+        if entry["basis"] in (
+            START_BASIS_CARRIED,
+            START_BASIS_PAGE_LINE,
+        ) and start in [
             item.isoformat() for item in NEVER_CARRIED_STARTS
         ]:  # A list: a malformed start can be unhashable.
-            problems.append(f"{where}: the start {start} is never `carried`")
+            problems.append(f"{where}: the start {start} is never `{entry['basis']}`")
         if KIND_FIELD in fields:
             kinds = START_KINDS_OF_BASIS[entry["basis"]]
             if entry[KIND_FIELD] not in kinds:

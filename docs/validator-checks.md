@@ -505,8 +505,8 @@ versions), in this order (`start_basis`):
   read alone, without a month with a year or a day-first date at its very
   start, which may have lost its day number (`excerpt_prints_date`). An atom
   that cites another unit, the stored parent of a slice, or no unit, is no
-  support. Month names are read with their capital (capitalized or in
-  capitals; May only as `May`, because "may" is a verb), and a day-first
+  support (`page_line` below is the one exception). Month names are read with
+  their capital (capitalized or in capitals; May only as `May`, because "may" is a verb), and a day-first
   date reads with `of` and a four-digit year (`the 15th day of March, 2026`
   prints the 15th, not the first of March). A month with a year (`March 2026`,
   `03/2026`) prints the first of that month only directly after an explicit
@@ -536,6 +536,8 @@ versions), in this order (`start_basis`):
   while an `EFFECTIVE_DATE_FIELDS` field states a date, readable or not, or
   a note in `EFFECTIVE_DATE_NOTE_FIELDS` prints one: the effective date
   dates the text (`start-without-basis` names this case).
+- `page_line`: the last line of the unit's Arizona manual page states it (see
+  "The last line of an Arizona manual page" below).
 - `revision`: it is the row's `manual_revision_date`, and no other field
   of the lists above, heading label or "effective" text states the same date. This is read
   first, also when the page prints the date, so the record tells a revision
@@ -609,6 +611,64 @@ the snapshot.
 The validator, the encoder prompt and the promotion manifest writer build the
 evidence with the same function (`candidate_start_date_evidence`).
 
+**The last line of an Arizona manual page** (owner decision 2026-12-24). The last
+block of a page of the Arizona DES manual can print `last revised MM/DD/YYYY
+effective MM/DD/YYYY`, with or without `;` before `effective`. That date is a
+start for a rule of another block of the page (`corpus_page_line`,
+`StartDateEvidence.page_line_refusal`, `_cites_page_line`) when all of these
+hold:
+
+- The unit is one whole block `us-az/manual/des/faa<number>/<page>/block-<N>`. No
+  other State, manual or document class has this basis.
+- The page is read from the bound release, as the unit's metadata is: the unit is
+  the attested row, every block of the page stands in the unit's provisions file
+  (same file and digest), and the blocks are numbered 1 to N without a gap, with
+  N as the `block_count` of each row.
+- `last revised` stands once on the page, and the last nonblank line of block N is
+  exactly the line above, with two real dates.
+- No other text of the page (each block, the unit too, and the headings of the
+  blocks and of the page) prints a start word with a date: `effective`, `begin`,
+  `start`, `commence`, `as of`, `on and after`, or `On or after` with a capital,
+  before a full date, a month and day without a year, a year, a month name,
+  a fiscal year or the COLA; `effective` also after the date. The reader stops at a
+  semicolon, at a period before a capitalized word, and after 80 characters (40 when
+  the date stands first). Such a text can state another start, so no block of
+  the page gets a start from the line. A date without a start word (the year of an
+  Act, a tax that is due each October) refuses nothing in the other blocks.
+- The effective date is not after `source_as_of`. The rule uses no clock: a later
+  date is a future start for the captured text.
+- The date is not `0001-01-01`, `1974-01-01`, `1990-01-01` or `2024-01-01`.
+- The unit's own text prints no date and no words that date a start (the wide
+  reader `carry_date_spans`), and no heading on its row dates it. A date of the
+  block goes first. The last block prints the line itself, so there the date is
+  `printed`.
+- An `effective_period` proof atom of the same rule cites block N and quotes the
+  whole line. The quote is compared as proof validation compares it (equal up to
+  whitespace). A text that stands in block N gives no start when an atom quotes it
+  under the unit's own path. An invented or altered quote there can still name a
+  `printed` start: this check does not compare an own-path quote with the unit
+  text, and proof validation refuses that quote.
+
+The line is also a barrier. While a page prints it, the snapshot, the
+`expression_date` (there the revision date) and a `manual_revision_date` of the row
+are no basis, and a replacement carries no start. This is also so when the line gives no start: two lines, a
+second start date, another form, a line in another place, a future date, or a page
+that is not whole. Another form is any block that prints `revised`, `revision`,
+`rev.` or `updated` with a date and `effective` (also `eff.`, `effect`) with a date, in any order. The
+words without a date (`was last revised to be effective`) are no barrier. A page
+with only `last revised <date>` stays as it was. In the pinned corpus 7 pages with
+89 blocks print the line; 81 blocks get a start from it, the 7 last blocks print it
+themselves, and one block names the year of an Act, so the line gives it no start.
+
+Only the prompt of a unit on such a page changes: it names the date, the path of
+block N and the exact quote. A unit with amendment documents gets the same
+sentence, after the commencement date that those documents give; a start there
+passes with the line or with the documents. `validate` of a landed module never reads the line. The shape
+check of a promotion manifest reads no citation, so it admits `page_line` for any
+module; only the candidate check above ties it to an Arizona page. The kind of
+the date is always `unclear`: the line dates a version of the page and does not
+show when a rule began.
+
 Anything else has no basis: the `0001-01-01` scaffold, a date that equals a
 start of a context, precedent or imported module (the match adds nothing),
 and a start that is not a readable date. Every unproven case is no basis:
@@ -621,7 +681,8 @@ their dates, and the reasons the snapshot is barred.
 
 The encoder gets the same rule in its prompt for the same units, with the
 bases computed by the same code. It prefers a printed date, then the
-heading's date, then a stated metadata date, then the floor. Of the stated
+heading's date, then a stated metadata date, then the date of the page's last
+line, then the floor. Of the stated
 metadata dates it names the effective-date fields first and the revision or
 current-through fields only when no effective-date field states a date; when
 the fields of that group disagree, it names no single date (each stated date
@@ -845,10 +906,18 @@ it. So the kind of a carried start is always `unclear`.
 Known limits of the rule:
 
 - A date in the surrounding text (`surrounding-context.txt`: the parent's own
-  text or the other blocks of a manual page) is neither a basis nor a barrier. A
+  text or the other blocks of a manual page) is neither a basis nor a barrier,
+  except the last line of an Arizona manual page (`page_line` above). Any other
   page that states "effective 09/02/2025" in another block gives its date-silent
   blocks no start from that date: they start at the snapshot or at a metadata
   date, which can be later than the true start. The prompt says the same.
+- The reader of a second start date on an Arizona manual page knows the start words
+  above only. A date without one of them in another block is not seen as a second
+  start: "Implementation date: 05/01/2026", "10/01/2025 - 09/30/2026", "This rule
+  applies 05/01/2026", "Applications filed on or after 05/01/2026", "from 5/1",
+  "until 9/30". In the unit's own text each full date refuses the line.
+- A revision date in one block and an effective date in another block are not seen
+  as another form of the line, so they do not bar the snapshot.
 - `created_date` is a capture field only on US Code rows (an http(s) URL on
   the host `uscode.house.gov`). On every other row it stays a stated date, because the
   P.L. 119-21 ingest writes the enactment date of the law under that name; a

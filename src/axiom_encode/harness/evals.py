@@ -209,6 +209,7 @@ from .eval_evidence import (
 )
 from .eval_prompt_surface import (
     render_date_silent_scaffold_guidance,
+    render_page_line_with_amendment_guidance,
     render_publisher_history_notes_section,
     render_single_amount_row_guidance,
     render_start_basis_guidance,
@@ -15170,6 +15171,16 @@ def _build_rulespec_eval_prompt(
         and not workspace.amendment_documents
         and not workspace.publisher_history_notes_text
     )
+    # The start that the last line of the unit's Arizona manual page gives.
+    page_line = (
+        None
+        if workspace.publisher_history_notes_text
+        else _page_line_guidance(workspace.start_date_evidence, source_text)
+    )
+    surrounding_context_section = _surrounding_context.encoder_guidance(
+        workspace.surrounding_context,
+        page_line=page_line[1:] if page_line else None,
+    )
     # A unit whose row carries the publisher's amendment notes takes its start
     # from them; every other corpus unit gets the start-basis text (#2212).
     history_notes_text = (
@@ -15876,6 +15887,7 @@ Preferred principal output:
                         else None
                     )
                 ),
+                page_line=page_line,
             )
         )
     elif (
@@ -15891,6 +15903,8 @@ Preferred principal output:
             "- Never write the `0001-01-01` scaffold as a start date: it has "
             "no basis in this unit's evidence, and the validator refuses it."
         )
+        if page_line is not None:
+            guidance_parts.append(render_page_line_with_amendment_guidance(page_line))
     elif (
         not re.search(r"\b\d{4}-\d{2}-\d{2}\b", source_text)
         and not workspace.amendment_documents
@@ -16139,7 +16153,7 @@ Primary legal authority:
 - `./source.txt` contains the complete source text for this target source unit.
 {legal_authority_instruction}
 {corpus_source_section.rstrip()}
-{inline_source}{_surrounding_context.encoder_guidance(workspace.surrounding_context)}
+{inline_source}{surrounding_context_section}
 {source_metadata_section}{provision_metadata_section}{publisher_history_notes_section}{amendment_section}{context_section}{_format_excluded_import_guidance(workspace.excluded_import_text)}{missing_cited_source_section}{mandatory_review_findings_section}{required_deferred_output_contract_section}{required_test_case_contract_section}{required_import_section}
 {backend_section}
 {canonical_concept_section}{complete_source_unit_section}
@@ -17067,6 +17081,17 @@ def _workspace_start_date_evidence(
         local_corpus_release,
         amendment_context=amendment_context,
     )
+
+
+def _page_line_guidance(
+    evidence: StartDateEvidence | None, source_text: str
+) -> tuple[date, str, str] | None:
+    """``(start, last block's path, line)`` when the page's line gives the start."""
+
+    start = None if evidence is None else evidence.page_line_start(source_text)
+    if start is None:
+        return None
+    return start, evidence.page_line.citation_path, evidence.page_line.text
 
 
 def _workspace_corpus_citation_path(workspace: EvalWorkspace) -> str | None:

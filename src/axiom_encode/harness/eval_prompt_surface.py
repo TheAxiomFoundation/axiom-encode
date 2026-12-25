@@ -199,6 +199,36 @@ def render_date_silent_scaffold_guidance() -> str:
 """
 
 
+def _page_line_atom(page_line: tuple[date, str, str]) -> str:
+    """The proof atom that a start from the page's last line needs."""
+
+    _start, path, line = page_line
+    return (
+        "`path: versions[0].effective_from`, `kind: effective_period`, "
+        f"`source.corpus_citation_path: {path}` and "
+        f"`source.excerpt: {json.dumps(line, ensure_ascii=False)}`. Copy "
+        "the whole line character by character, and never put it under this "
+        "unit's own path"
+    )
+
+
+def render_page_line_with_amendment_guidance(page_line: tuple[date, str, str]) -> str:
+    """The page's last line for a unit that also has amendment documents.
+
+    A commencement date of the amendment context goes first, and the line
+    dates every other rule.
+    """
+
+    start = page_line[0].isoformat()
+    return (
+        f"- The last line of this unit's manual page prints the effective date "
+        f"`{start}`, which dates every block of the page. A commencement date that "
+        "the amendment context gives for a rule goes first. Every other rule "
+        f"starts on `{start}` and needs its own proof atom with "
+        f"{_page_line_atom(page_line)}."
+    )
+
+
 def render_start_basis_guidance(
     *,
     source_as_of: date | None,
@@ -208,6 +238,7 @@ def render_start_basis_guidance(
     heading_start: date | None = None,
     snapshot_barriers: Sequence[str] = (),
     preferred_start: date | None = None,
+    page_line: tuple[date, str, str] | None = None,
     refused_dates_note: str | None = None,
 ) -> str:
     """Return the start-basis rule for every corpus unit of a new candidate (#2212).
@@ -220,8 +251,10 @@ def render_start_basis_guidance(
     ``metadata_dates`` are ``(date, field names)`` pairs. ``heading_start``
     is named only when the heading states it in the effective-label shape.
     ``preferred_start`` is the metadata date to prefer, or the floor when the
-    snapshot is a basis, or ``None``. ``refused_dates_note`` names the
-    revision dates that are no basis
+    snapshot is a basis, or ``None``. ``page_line`` is ``(date, corpus path of
+    the page's last block, line)`` when the last line of the unit's Arizona
+    manual page gives its start; without it the text is what it was.
+    ``refused_dates_note`` names the revision dates that are no basis
     (``start_date_evidence.refused_revision_dates_text``), if any.
     """
 
@@ -235,6 +268,7 @@ def render_start_basis_guidance(
         "year or fiscal year) is not printed. A date quoted by any other "
         "proof atom (another kind, an atom of another rule, or an atom that "
         "cites another unit or no unit) is not support"
+        + (", except the atom of the `page_line` basis below" if page_line else "")
     ]
     if publisher_heading is not None and heading_start is not None:
         bases.append(
@@ -250,6 +284,13 @@ def render_start_basis_guidance(
         )
         bases.append(
             f"`metadata`: a date the corpus metadata states for this unit: {listed}"
+        )
+    if page_line is not None:
+        bases.append(
+            f"`page_line`: `{page_line[0].isoformat()}`, the effective date that the "
+            "last line of this unit's manual page prints. The line dates every "
+            "block of the page. Each rule with this start needs its own proof atom "
+            f"with {_page_line_atom(page_line)}"
         )
     if (
         source_as_of is not None
@@ -275,7 +316,13 @@ def render_start_basis_guidance(
         snapshot_note = ""
     if refused_dates_note:
         snapshot_note += f"\n  {refused_dates_note[0].upper()}{refused_dates_note[1:]}."
-    if preferred_start is not None:
+    if page_line is not None and preferred_start is None:
+        preference = (
+            "Code reads no date and no dated start words in this unit's own text "
+            "and heading. Use "
+            f"`{page_line[0].isoformat()}` with the `page_line` atom."
+        )
+    elif preferred_start is not None:
         preference = (
             "Prefer a printed date, then the heading's date, then a metadata "
             f"date. Without a printed or heading date, use `{preferred_start.isoformat()}`."
@@ -288,7 +335,7 @@ def render_start_basis_guidance(
             "start-date evidence."
         )
     return f"""
-- Start date (`effective_from`) of every rule: the validator computes a basis for each start you write from this source unit's own evidence, and refuses a start without one. A start must be printed, headed, metadata-stated, or the snapshot floor when nothing else states a date. The bases for this unit are:
+- Start date (`effective_from`) of every rule: the validator computes a basis for each start you write from this source unit's own evidence, and refuses a start without one. A start must be printed, headed, metadata-stated, {"the date of the page's last line, " if page_line else ""}or the snapshot floor when nothing else states a date. The bases for this unit are:
 {numbered}{snapshot_note}
   {preference}
 - Never write the `0001-01-01` scaffold. A date copied from a precedent, sibling or imported module is not support, also when that module encodes the same document or program: a date that equals another module's start gets no basis from that match.
