@@ -811,7 +811,8 @@ APPLIED_ENCODING_MODEL_TOOL = "axiom-encode encode --apply"
 APPLIED_ENCODING_REVIEWED_CANDIDATE_TOOL = "axiom-encode promote-reviewed-candidate"
 # The owner manifest of one pinner whose proof-import pins a reviewed
 # replacement refreshed (reviewed_replacement_pin_cascade). Read only while
-# the pin cascade switch and the three replacement switches are on.
+# the pin cascade switch and the receipt switch are on; written only while the
+# three replacement switches are on too.
 APPLIED_ENCODING_PIN_REFRESH_TOOL = (
     "axiom-encode promote-reviewed-candidate pin-refresh"
 )
@@ -13253,6 +13254,7 @@ def _cmd_promote_reviewed_replacement(args) -> None:
     """
 
     from . import reviewed_replacement_admission as replacement_admission
+    from . import reviewed_replacement_review as _replacement_review
     from .prepare_signed_backfill import citation_rulespec_path
     from .replacement_check import ReplacementCheckError, check_replacement
 
@@ -13942,12 +13944,14 @@ def _cmd_promote_reviewed_replacement(args) -> None:
                         replacement_check_report_sha256=(
                             _replacement_receipt.canonical_json_sha256(report)
                         ),
+                        # In the form of the review binding, which escapes
+                        # four more characters: a reader compares the two
+                        # digests (``receipt_problems``), and it holds no
+                        # record to compute them from.
                         declared_changes_sha256=(
                             None
                             if behavior_record is None
-                            else _replacement_receipt.canonical_json_sha256(
-                                behavior_record
-                            )
+                            else _replacement_review.canonical_sha256(behavior_record)
                         ),
                         removed_exports=report["exports"]["removed"],
                         added_exports=report["exports"]["added"],
@@ -28373,8 +28377,8 @@ def _retired_source_metadata_prior_owners(
     ``legacy``: at the canonical position, at an old-layout position that the
     migration deletes, or both), a file with no owner record at all (kind
     ``absent``), and a file whose owner is the verified manifest of an earlier
-    migration with one of these kinds (kind ``migrated``). The kind is bound
-    in the receipt and the signed manifest.
+    migration with one of these kinds, or of a landed pin refresh (kind
+    ``migrated``). The kind is bound in the receipt and the signed manifest.
 
     Inspect parsed claims from every manifest, including non-v5 and invalid
     owners: an invalid second claim must not disappear during verification.
@@ -28481,12 +28485,15 @@ def _retired_source_metadata_prior_owners(
             # The verified manifest of an earlier migration of this module (a
             # cascade importer of two plans, for example) that itself has a
             # non-generator kind: the lineage continues, still not generated.
-            migrated = (
-                non_generator_admitted
-                and payload.get("tool") == RETIRED_SOURCE_METADATA_TOOL
+            # So does the verified manifest of a pin refresh, which is never a
+            # generator owner either (the loader proved it at the plan's base).
+            migrated = non_generator_admitted and (
+                payload.get("tool") == RETIRED_SOURCE_METADATA_TOOL
                 and isinstance(earlier, dict)
                 and earlier.get("kind")
                 in RETIRED_SOURCE_METADATA_NON_GENERATOR_OWNER_KINDS
+                or payload.get("tool") == APPLIED_ENCODING_PIN_REFRESH_TOOL
+                and _pin_cascade.readers_enabled()
             )
             if not migrated and not _applied_manifest_counts_as_generated(payload):
                 raise RetiredSourceMetadataError(
@@ -32331,18 +32338,25 @@ def _pin_refresh_manifest_issues(
     *,
     manifest_bytes: bytes,
     manifest_label: str,
+    base_commit: str | None = None,
 ) -> list[str]:
-    """The verified loader's checks of one pin-refresh manifest.
+    """One pin-refresh manifest's own proof.
 
     Only called while the pin cascade switch is on. Strict JSON, then
     ``reviewed_replacement_pin_cascade.pin_refresh_issues``: the binding is
     exact, at the pinner's canonical owner path, its applied files are the
-    pinner and its companion, the replacement receipt in the head lists the
-    pinner with the same digests and rewrites, and the pinner's bytes at the
-    recorded base replay through the rewrites to the signed digest.
+    pinner and its companion, and the pinner's bytes at the recorded base
+    replay through the rewrites to the signed digest, which the pinner still
+    has.
+
+    With ``base_commit`` the manifest is the owner in that commit, not in the
+    working tree: the pinner is read there, and the owners that the refresh
+    superseded must be the ones at its recorded base
+    (``pin_refresh_base_issues``, for the head a check of the installation).
     """
     repo_root = Path(repo_path)
     issues: list[str] = []
+    base_trees: dict[str, _GuardBaseReceiptTree] = {}
     try:
         _replacement_receipt.strict_loads(manifest_bytes)
     except (UnicodeError, ValueError, RecursionError) as exc:
@@ -32353,7 +32367,18 @@ def _pin_refresh_manifest_issues(
             )
         )
 
+    def read_recorded_base(commit: str, path: str) -> tuple[bytes | None, list[str]]:
+        return _guard_base_receipt_bytes(
+            repo_root,
+            commit,
+            Path(path),
+            base_tree_cache=base_trees,
+            max_bytes=10 * 1024 * 1024,
+        )
+
     def read_head(path: str) -> tuple[bytes | None, list[str]]:
+        if base_commit is not None:
+            return read_recorded_base(base_commit, path)
         relative = Path(path)
         if _is_unambiguously_absent_repo_path(repo_root, relative):
             return None, []
@@ -32370,11 +32395,6 @@ def _pin_refresh_manifest_issues(
         except (OSError, UnsafeCorpusPathError):
             return None, [f"cannot read {path} in the head safely"]
 
-    def read_recorded_base(commit: str, path: str) -> tuple[bytes | None, list[str]]:
-        return _guard_base_receipt_bytes(
-            repo_root, commit, Path(path), max_bytes=10 * 1024 * 1024
-        )
-
     issues.extend(
         _pin_cascade.pin_refresh_issues(
             payload,
@@ -32384,6 +32404,15 @@ def _pin_refresh_manifest_issues(
             read_recorded_base=read_recorded_base,
         )
     )
+    if base_commit is not None and not issues:
+        binding = payload[_pin_cascade.PIN_REFRESH_FIELD]
+        issues.extend(
+            _pin_cascade.pin_refresh_base_issues(
+                binding,
+                manifest_label=manifest_label,
+                read_base=lambda path: read_recorded_base(binding["base_commit"], path),
+            )
+        )
     return issues
 
 
@@ -33030,6 +33059,121 @@ def _retired_source_metadata_locked_base_issue(
     return None
 
 
+def _pin_refresh_in_lineage(raw: bytes) -> dict[str, Any] | None:
+    """The pin refresh that a base owner is, or that its migrations carry."""
+
+    try:
+        payload = json.loads(raw.decode("utf-8"))
+    except (UnicodeError, json.JSONDecodeError, RecursionError):
+        return None
+    for _ in range(64):
+        if not isinstance(payload, dict):
+            return None
+        if payload.get("tool") == APPLIED_ENCODING_PIN_REFRESH_TOOL:
+            return payload
+        prior = payload.get("prior_manifest")
+        if (
+            payload.get("tool") != RETIRED_SOURCE_METADATA_TOOL
+            or not isinstance(prior, dict)
+            or prior.get("kind") != RETIRED_SOURCE_METADATA_OWNER_MIGRATED
+        ):
+            return None
+        payload = prior.get("manifest")
+    return None
+
+
+def _base_owner_lock_issue(
+    raw: bytes,
+    *,
+    repo_path: Path,
+    manifest_path: str,
+    historical_head_ref: str,
+    retrospective: bool,
+    roots: tuple[str, ...],
+    signing_broker: SigningBroker | Ed25519PublicKey,
+) -> str | None:
+    """The reason an ordinary head manifest may not displace this base owner.
+
+    A metadata migration and a pin refresh change no rule, so neither changes
+    who may change the module next (owner decision B2 above).
+    """
+
+    if _pin_cascade.readers_enabled():
+        refresh = _pin_refresh_in_lineage(raw)
+        if refresh is not None:
+            return _pin_refresh_lock_issue(
+                refresh,
+                repo_path=repo_path,
+                manifest_path=manifest_path,
+                historical_head_ref=historical_head_ref,
+                retrospective=retrospective,
+                roots=roots,
+                signing_broker=signing_broker,
+            )
+    return _retired_source_metadata_locked_base_issue(raw, manifest_path=manifest_path)
+
+
+def _pin_refresh_lock_issue(
+    refresh: Mapping[str, Any],
+    *,
+    repo_path: Path,
+    manifest_path: str,
+    historical_head_ref: str,
+    retrospective: bool,
+    roots: tuple[str, ...],
+    signing_broker: SigningBroker | Ed25519PublicKey,
+) -> str | None:
+    """The lock that a module kept through a pin refresh, or None.
+
+    The canonical owner that the refresh superseded is read at the refresh's
+    recorded base with the readers of a base owner. A module whose owner they
+    refuse there (a v1 owner) or whose owner was locked stays locked: only a
+    metadata migration or a lane that supersedes the owner, each by its exact
+    base bytes, may displace the refresh. A module with a verified owner, with
+    old-layout records only or with no owner was free before, and stays free.
+    """
+
+    locked = (
+        f"{manifest_path} at the immutable base is the owner record of a pin "
+        "refresh of a module that a plain re-encode could not change before the "
+        "refresh; only a metadata migration or a lane that replaces a v1 owner "
+        "may displace it"
+    )
+    binding = refresh.get(_PIN_REFRESH_FIELD_NAME)
+    if (
+        _pin_cascade.pin_refresh_shape_issues(binding)
+        or _applied_encoding_manifest_path(Path(binding["pinner_path"])).as_posix()
+        != manifest_path
+    ):
+        return locked
+    recorded = [
+        owner["sha256"]
+        for owner in binding["superseded_manifests"]
+        if owner["path"] == manifest_path
+    ]
+    if not recorded:
+        return None
+    earlier, faults = _guard_base_receipt_bytes(
+        repo_path, binding["base_commit"], Path(manifest_path)
+    )
+    if faults or earlier is None or [hashlib.sha256(earlier).hexdigest()] != recorded:
+        return locked
+    readers = {
+        "repo_path": repo_path,
+        "manifest_path": manifest_path,
+        "historical_head_ref": historical_head_ref,
+        "retrospective": retrospective,
+        "roots": roots,
+        "signing_broker": signing_broker,
+    }
+    _claims, issues = _guard_base_manifest_claims(
+        earlier, snapshot_commit=binding["base_commit"], **readers
+    )
+    if issues or _base_owner_lock_issue(earlier, **readers) is not None:
+        return locked
+    return None
+
+
 def _guard_base_manifest_claims(
     raw: bytes,
     *,
@@ -33076,6 +33220,12 @@ def _guard_base_manifest_claims(
             # of a v1 owner.
             RETIRED_SOURCE_METADATA_TOOL,
         }
+        # The owner a landed pin refresh wrote, only while its own proof holds
+        # (below). ``_base_owner_lock_issue`` decides which head manifest may
+        # displace it.
+        or backend is None
+        and tool == APPLIED_ENCODING_PIN_REFRESH_TOOL
+        and _pin_cascade.readers_enabled()
     ):
         return set(), [f"{label} has no allowlisted tool/backend contract"]
     try:
@@ -33118,6 +33268,18 @@ def _guard_base_manifest_claims(
                 base_ref=payload.get("base_commit"),
                 roots=roots,
                 proof_cache=proof_cache,
+            )
+        )
+    if tool == APPLIED_ENCODING_PIN_REFRESH_TOOL and _pin_cascade.readers_enabled():
+        if snapshot_commit is None:
+            return set(), [*issues, f"{label} has no base commit to replay it in"]
+        issues.extend(
+            _pin_refresh_manifest_issues(
+                repo_path,
+                payload,
+                manifest_bytes=raw,
+                manifest_label=manifest_path,
+                base_commit=snapshot_commit,
             )
         )
     root_prefix = _applied_encoding_manifest_root_prefix(
@@ -33324,8 +33486,14 @@ def _guard_changed_manifest_coverage_issues(
             proof_cache=path_migration_receipt_proof_cache,
         )
         if not receipt_issues:
-            locked = _retired_source_metadata_locked_base_issue(
-                raw, manifest_path=manifest_path
+            locked = _base_owner_lock_issue(
+                raw,
+                repo_path=repo_path,
+                manifest_path=manifest_path,
+                historical_head_ref=historical_head_ref,
+                retrospective=retrospective,
+                roots=roots,
+                signing_broker=signing_broker,
             )
             if locked is not None:
                 # Like an unverifiable v1 owner: only a head manifest that
@@ -33503,8 +33671,8 @@ def _guard_changed_manifest_coverage_issues(
             # and that it bound the exact base bytes of the files it covers.
             #
             # Kind ``migrated``: the base owner is the manifest of an earlier
-            # metadata migration with a non-generator kind. That manifest is
-            # locked (``_retired_source_metadata_locked_base_issue``), so no
+            # metadata migration with a non-generator kind or of a pin refresh.
+            # That manifest is locked (``_base_owner_lock_issue``), so no
             # ordinary head manifest can take its place: a plain re-encode or
             # a manifest swap is refused, as for a v1 owner. Only another
             # metadata migration that names its exact base bytes, or a lane
@@ -36518,9 +36686,10 @@ def _applied_manifest_owner_kind(payload: dict, *, depth: int = 0) -> str | None
     tool = payload.get("tool")
     if tool == APPLIED_ENCODING_PIN_REFRESH_TOOL or _PIN_REFRESH_FIELD_NAME in payload:
         # A pin refresh is its own owner kind, never a generator owner: it
-        # re-encoded nothing. Gates that need a generator owner (the
-        # retired-source-metadata and path migrations, the census) refuse
-        # it; the protected-content gate reads it through
+        # re-encoded nothing. Gates that need a generator owner (the path
+        # migration, the census, a metadata migration under plan v1 or v2)
+        # refuse it; plan v3 takes it as an owner of kind ``migrated``; the
+        # protected-content gate reads it through
         # ``_pin_refresh_owner_satisfies_provenance``.
         return None
     if tool == APPLIED_ENCODING_LEGACY_RETAINED_SUCCESSOR_TOOL:
@@ -37834,13 +38003,16 @@ def _applied_manifest_tool_execution_issues(
     return issues
 
 
-def _replacement_review_shape_problems(payload: Mapping[str, object]) -> list[str]:
-    """Shape of a signed replacement manifest's review binding.
+def _replacement_review_problems(
+    payload: Mapping[str, object], receipt: object
+) -> list[str]:
+    """A signed replacement manifest's review binding, against its receipt.
 
-    Exactly the binding fields with the binding schema. The values are
-    checked by the writer against the bytes it signed
-    (``reviewed_replacement_review.binding_problems``); a reader here
-    refuses an absent, empty, ``null`` or foreign member.
+    Exactly the binding fields with the binding schema, and every value that
+    ``receipt``, the ``reviewed_replacement`` field of the same manifest, also
+    states (``reviewed_replacement_review.receipt_problems``). The writer
+    checked the values against the bytes it signed (``binding_problems``); a
+    reader holds only the manifest.
     """
 
     if REPLACEMENT_REVIEW_FIELD not in payload:
@@ -37857,7 +38029,10 @@ def _replacement_review_shape_problems(payload: Mapping[str, object]) -> list[st
             f"{REPLACEMENT_REVIEW_FIELD} is not an exact "
             f"{_replacement_review.BINDING_SCHEMA} binding"
         ]
-    return []
+    return [
+        f"{REPLACEMENT_REVIEW_FIELD} {problem}"
+        for problem in _replacement_review.receipt_problems(binding, receipt)
+    ]
 
 
 def _applied_manifest_exact_schema_issues(
@@ -38003,7 +38178,9 @@ def _applied_manifest_exact_schema_issues(
                 f"{manifest_label} {problem}",
                 check=_replacement_receipt.CHECK_RECEIPT_SHAPE,
             )
-            for problem in _replacement_review_shape_problems(payload)
+            for problem in _replacement_review_problems(
+                payload, payload[_replacement_receipt.BINDING_FIELD]
+            )
         )
     if (
         contract == "reviewed candidate promotion"
@@ -41719,6 +41896,7 @@ def _load_verified_applied_encoding_manifest_payload(
                 payload,
                 manifest_bytes=manifest_bytes,
                 manifest_label=manifest_label,
+                base_commit=base_commit,
             )
         )
     if expected_encoder_identity is None:
