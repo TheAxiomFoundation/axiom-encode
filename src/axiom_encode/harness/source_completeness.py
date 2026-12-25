@@ -5255,7 +5255,10 @@ def _taiwan_source_structure(source_text: str) -> tuple[SourceStructureBranch, .
 
 
 def recognize_source_structure(
-    source_text: str, *, corpus_citation_path: str = ""
+    source_text: str,
+    *,
+    corpus_citation_path: str = "",
+    publisher_spans: PublisherSpans | None = None,
 ) -> tuple[SourceStructureBranch, ...]:
     """Recognize paragraph, list, letter, and glued German sentence markers.
 
@@ -5267,6 +5270,9 @@ def recognize_source_structure(
     A Taiwanese article (citation path `tw/...`) has its own reader: its
     paragraphs (項) are unlabelled lines numbered by position, with 款 and 目
     lists below them. No other jurisdiction reaches that reader.
+
+    With ``publisher_spans``, the marks of a New Zealand row, the 80 of "section
+    80KW" is no sentence marker (`_cited_section_numbers`).
     """
 
     if _is_taiwan_citation_path(corpus_citation_path):
@@ -5360,6 +5366,12 @@ def recognize_source_structure(
                 leaf_roman_items=leaf_paragraph_roman_items(
                     source_text, corpus_citation_path
                 ),
+                cited_sections=(
+                    _cited_section_numbers(source_text, publisher_spans)
+                    if publisher_spans is not None
+                    and corpus_citation_path.startswith("nz/")
+                    else frozenset()
+                ),
             )
         )
     # The view has the offsets of `source_text`, so each excerpt is taken from
@@ -5378,6 +5390,7 @@ def _recognize_source_structure(
     sentence_markers: bool,
     qualified_markers: Sequence[_OutlineMarker] | None = None,
     leaf_roman_items: Sequence[LeafRomanItem] = (),
+    cited_sections: frozenset[int] = frozenset(),
 ) -> tuple[SourceStructureBranch, ...]:
     printed = recognize_printed_rows(source_text, allow_multipage=True)
     note_markers = () if printed is None else printed.note_marker_spans
@@ -5650,6 +5663,7 @@ def _recognize_source_structure(
                     key=lambda item: item.start(),
                 )
                 if owner_paths.get(paragraph_start + match.start()) == paragraph_path
+                and paragraph_start + match.start() not in cited_sections
             ]
             if sentence_markers
             else []
@@ -10926,7 +10940,9 @@ def _analyze_rulespec_payload(
 
     payload = _bind_currency_rounding_rules(payload)
     branches = recognize_source_structure(
-        source_text, corpus_citation_path=corpus_citation_path
+        source_text,
+        corpus_citation_path=corpus_citation_path,
+        publisher_spans=publisher_spans,
     )
     (
         all_covered_paths,
@@ -12549,6 +12565,14 @@ _SECTION_NUMBERS_BEFORE = re.compile(
     r"\b(?:[Ss]ections?|[Ss]ubsections?|ss?) \(?"
     r"(?:[0-9]+[A-Z]*\)?(?:, (?:and |or )?| (?:and|or|to) |[-\u2013])\(?){0,20}\Z"
 )
+# A cited section with the list or range behind it, in which each white space can be
+# a line break or a no-break space. The "s" of "pilot's" and of "5s" is no word.
+_SECTION_REFERENCE = r"(?:[0-9]+[A-Z]*(?![^\W_])|\([0-9A-Za-z]+\))(?:\([0-9A-Za-z]+\))*"
+_CITED_SECTIONS = re.compile(
+    r"(?<!['\u2019\u0300-\u036f])(?:(?<![^\W\d_])[Ss]ections?|(?<!\w)ss?)\s+"
+    rf"{_SECTION_REFERENCE}(?:(?:,\s+(?:(?:and|or)\s+)?|\s+(?:and|or|to)\s+|[-\u2013])"
+    rf"{_SECTION_REFERENCE})*"
+)
 # A line with one of these can state law. A heading has none of them.
 _NOT_A_HEADING_LINE = re.compile(
     r"[.;:?!\u2012-\u2015]|[,-]\s*$|"
@@ -12816,6 +12840,24 @@ def _own_words_end(unlabelled: str, start: int, end: int) -> int:
             return start + len(body)
         end = start + line
     return start
+
+
+def _cited_section_numbers(source_text: str, marks: PublisherSpans) -> frozenset[int]:
+    """Where numbers like 80KW stand that belong to a cited section.
+
+    Two or more capitals end such a number, and "section" stands before it or before
+    the list or range that it is in. "1Pay.2ACC must pay." has no such word. A label
+    is none either: paragraph (s) prints an "s" alone on its line.
+    """
+
+    labels = {start for start, _ in marks.labels}
+    return frozenset(
+        number.start()
+        for cited in _CITED_SECTIONS.finditer(source_text)
+        if cited.start() not in labels
+        for number in _SECTION_NUMBER.finditer(source_text, *cited.span())
+        if number.start() not in labels
+    )
 
 
 def _is_section_number(
@@ -49808,6 +49850,7 @@ def _unwitnessed_exception_branches(
             asserted_by_rule=asserted_by_rule,
             toggled_exception_selectors=toggled_exception_selectors,
             extract_numeric_occurrences=extract_numeric_occurrences,
+            publisher_spans=publisher_spans,
         )
         witnesses = well_named(witnesses, branch, asserted_by_rule)
         affected_outputs = _bare_definition_condition_outputs(
@@ -49902,6 +49945,7 @@ def _unwitnessed_exception_branches(
                 asserted_by_rule=row_allocation.assertions,
                 toggled_exception_selectors=row_allocation.witnesses,
                 extract_numeric_occurrences=extract_numeric_occurrences,
+                publisher_spans=publisher_spans,
             )
             witnesses = well_named(witnesses, branch, row_allocation.assertions)
             resources.update(
@@ -51419,6 +51463,7 @@ def _source_owned_greater_alternative_witness(
     asserted_cases: Sequence[dict[str, Any]],
     source_text: str,
     corpus_citation_path: str,
+    publisher_spans: PublisherSpans | None = None,
 ) -> bool:
     """Bind an operand switch to one clause on the exercised principal formula."""
 
@@ -51434,7 +51479,9 @@ def _source_owned_greater_alternative_witness(
     ):
         return False
     branches = recognize_source_structure(
-        source_text, corpus_citation_path=corpus_citation_path
+        source_text,
+        corpus_citation_path=corpus_citation_path,
+        publisher_spans=publisher_spans,
     )
     citation = corpus_citation_path.strip("/").casefold()
     condition_clauses: set[_SourceConditionClause] = set()
@@ -51903,6 +51950,7 @@ def _exception_witnesses_for_branch(
     asserted_by_rule: dict[str, list[dict[str, Any]]],
     toggled_exception_selectors: set[_ExceptionWitness],
     extract_numeric_occurrences: NumericOccurrenceExtractor,
+    publisher_spans: PublisherSpans | None = None,
 ) -> set[_ExceptionWitness]:
     # Neither a numeric operand switch nor a named Judgment selector proves
     # an independent condition combined with the greater-alternative clause.
@@ -51943,6 +51991,7 @@ def _exception_witnesses_for_branch(
                 asserted_cases=asserted_by_rule.get(witness.rule_name, ()),
                 source_text=source_text,
                 corpus_citation_path=corpus_citation_path,
+                publisher_spans=publisher_spans,
             )
         }
     requirement = _source_exception_effect_requirement(branch.text)

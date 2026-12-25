@@ -767,7 +767,8 @@ def _recognized_in_analysis(text, citation: str = _XX_CITATION) -> list:
     read = []
     recognize = completeness_module.recognize_source_structure
 
-    def record(source_text, *, corpus_citation_path=""):
+    def record(source_text, *, corpus_citation_path="", publisher_spans=None):
+        assert publisher_spans is None
         branches = recognize(source_text, corpus_citation_path=corpus_citation_path)
         read.append((source_text, ["/".join(branch.path) for branch in branches]))
         return branches
@@ -799,7 +800,8 @@ def _recognitions_in_analysis(text, citation=_XX_CITATION) -> list[tuple]:
     comparing = []
     recognize = completeness_module.recognize_source_structure
 
-    def record(source_text, *, corpus_citation_path=""):
+    def record(source_text, *, corpus_citation_path="", publisher_spans=None):
+        assert publisher_spans is None
         branches = recognize(source_text, corpus_citation_path=corpus_citation_path)
         if not comparing:
             comparing.append(True)

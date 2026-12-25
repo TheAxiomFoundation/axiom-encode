@@ -723,8 +723,8 @@ def test_both_false_sentences_of_section_me_1_go(above):
     body = f"{above}1\nThe levy is due.\n{HEADING}\n2\n{OVERRIDE}\n"
     marks = marks_of(body)
     rules = [rule("The levy is due.")] if not above else []
-    before, after = _before_and_after(body, rules, marks)
-    assert sentences(before)
+    after = analyze(body, rules, marks)
+    assert sentences(analyze(body, rules))
     assert sentences(after) == []
     # What the false sentence asked for by accident (#2892), (2) now asks for.
     assert "2" in asked(after)
@@ -732,13 +732,15 @@ def test_both_false_sentences_of_section_me_1_go(above):
     assert asked(analyze(body, encoded, marks)) == []
 
 
-def test_a_false_sentence_stays_where_nothing_else_asks_for_subsection_2():
+def test_a_false_sentence_goes_wherever_the_row_has_marks():
     body = f"1\nThe levy is due.\nSee section 80KI of the Kites Act.\n2\n{SECOND}\n"
     rules = [rule("The levy is due.")]
-    # Without marks, and with marks that give no outline, it is the only demand.
+    # Without marks, it is the only demand.
     assert asked(analyze(body, rules)) == ["satz-80"]
+    # With marks that give no outline, the advisory finding says so instead.
     broken = body + "2\nStop.\n"
-    assert asked(analyze(broken, rules, marks_of(broken))) == ["satz-80"]
+    analysis = analyze(broken, rules, marks_of(broken))
+    assert asked(analysis) == [] and len(found(analysis, UNREAD)) == 1
     assert asked(analyze(body, rules, marks_of(body))) == ["2"]
 
 
@@ -770,9 +772,8 @@ def test_glued_sentences_stay(first, second):
 )
 def test_only_the_number_of_a_section_is_a_false_sentence(words, stays):
     body = f"1\nGo.\n2\n{words}\n"
-    before, after = _before_and_after(body, [], marks_of(body))
-    assert "satz-80" in asked(before)
-    assert ("satz-80" in asked(after)) == stays
+    assert "satz-80" in asked(analyze(body, []))
+    assert ("satz-80" in asked(analyze(body, [], marks_of(body)))) == stays
     at = body.index("80KW")
     marked = marks_of(body, extra=[[at, at + 4, "intref"]])
     if words.count("80K") == 1:
@@ -782,9 +783,8 @@ def test_only_the_number_of_a_section_is_a_false_sentence(words, stays):
 def test_a_sentence_by_name_stays():
     body = "1\nSatz 1: Pay.\nSatz 2: Carry a receipt.\n2\nFile under section 80KW.\n"
     rules = [rule("Pay.", source=f"{NZ}(2)")]
-    before, after = _before_and_after(body, rules, marks_of(body))
-    assert sentences(before) == ["satz-2", "satz-80"]
-    assert sentences(after) == ["satz-2"]
+    assert sentences(analyze(body, rules)) == ["satz-2", "satz-80"]
+    assert sentences(analyze(body, rules, marks_of(body))) == ["satz-2"]
 
 
 @pytest.mark.parametrize(
@@ -802,32 +802,42 @@ def test_a_sentence_by_name_stays():
         "Relationship with section 80KW of the Kites Act that must be paid",
     ],
 )
-def test_a_false_sentence_in_a_lead_in_stays(above):
+def test_a_false_sentence_in_a_lead_in_goes(above):
+    # As with "80 KW": no check asks for the text above the first label by itself.
     body = f"{above}\n1\nThe levy is due.\n2\nStop.\n"
-    before, after = _before_and_after(body, [], marks_of(body))
-    assert sentences(before) == sentences(after) == ["satz-80"]
+    assert sentences(analyze(body, [])) == ["satz-80"]
+    apart = body.replace("80KW", "80 KW")
+    assert asked(analyze(body, [], marks_of(body))) == ["1", "2"]
+    assert asked(analyze(apart, [], marks_of(apart))) == ["1", "2"]
 
 
-def test_a_sentence_above_the_heading_stays():
-    body = f"Every pilot under section 70KI pays\n{HEADING}\n1\nGo.\n2\nStop.\n"
-    before, after = _before_and_after(body, [], marks_of(body))
-    assert sentences(before) == ["satz-70", "satz-80"]
-    assert sentences(after) == ["satz-70"]
+def with_a_marked_number(body, number):
+    at = body.index(number)
+    return marks_of(body, extra=[[at, at + len(number), "intref"]])
 
 
-def test_a_sentence_in_a_repealed_part_stays_unless_it_is_a_heading():
-    law = "Every pilot under section 80KW pays the levy"
+def test_a_marked_sentence_above_the_heading_stays():
+    # "clause 70KI" is no section, so only the mark shows that it is a reference.
+    body = f"Every pilot under clause 70KI pays\n{HEADING}\n1\nGo.\n2\nStop.\n"
+    marks = with_a_marked_number(body, "70KI")
+    assert sentences(analyze(body, [])) == ["satz-70", "satz-80"]
+    assert sentences(analyze(body, [], marks)) == ["satz-70"]
+
+
+def test_a_marked_sentence_in_a_repealed_part_stays_unless_it_is_a_heading():
+    law = "Every pilot under clause 80KW pays the levy"
     for line, end, missing in (
         (law, "", ["2", "3"]),
         (law, "4\nFly.\n", ["2", "4", "satz-80"]),
-        (HEADING, "4\nFly.\n", ["2", "4"]),
+        ("Relationship with section YA 1 or 80KW", "4\nFly.\n", ["2", "4"]),
     ):
         body = f"1\nGo.\n2\nStop.\n3\n[Repealed]\n{line}\n{end}"
-        analysis = analyze(body, [rule("Go.")], marks_of(body))
+        analysis = analyze(body, [rule("Go.")], with_a_marked_number(body, "80KW"))
         assert sorted(asked(analysis)) == missing
     # A sentence in a live part goes, whatever is repealed elsewhere.
     body = f"1\nGo.\n2\n{law}\n3\n[Repealed]\n4\nFly.\n"
-    assert asked(analyze(body, [rule("Go.")], marks_of(body))) == ["2", "4"]
+    marks = with_a_marked_number(body, "80KW")
+    assert asked(analyze(body, [rule("Go.")], marks)) == ["2", "4"]
 
 
 def test_a_boundary_under_a_false_sentence_is_asked_for_by_itself():
@@ -954,7 +964,8 @@ def test_only_false_sentences_go():
         if not outline.parts:
             assert {key[0] for key in new} <= {UNREAD}
     assert seen["before"] > 1500 and seen["outlines"] > 60
-    assert seen["gone"] > 20 and seen["new"] > 100
+    # Those that only the marks show. The text's reading leaves out the others.
+    assert seen["gone"] > 10 and seen["new"] > 100
 
 
 # --- time --------------------------------------------------------------------
