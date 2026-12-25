@@ -3,7 +3,7 @@
 State plan pages print a bare page counter between two footer labels. The
 sibling-page witness releases that counter and nothing else of the line, and
 only where the whole line is such a footer. All page text here is synthetic; the
-footer forms and the three titles are those of the stored CHIP plan pages.
+footer forms and the two titles are those of the stored CHIP plan pages.
 """
 
 import pytest
@@ -21,16 +21,12 @@ BODY = (
     "The agency reviews the case."
 )
 LINE = "Effective Date: March 1, 2020 {n} Approval Date: June 30, 2020"
+TITLE = "State Plan for the Idaho State Children's Health Insurance Program"
 RULE = "running-header/date-label-page-counter"
 
 
 def page(line, n, body=BODY):
-    """A page with its footer line; a footer without its date stands on top."""
-
-    text = line.format(n=n)
-    if line.startswith("Effective Date: {n}"):
-        return f"{text}\n\n{body}"
-    return f"{body}\n\n{text}"
+    return f"{body}\n\n{line.format(n=n)}"
 
 
 def siblings(line, pages=range(1, 10), offset=0):
@@ -52,7 +48,6 @@ def released(source, citation, pages):
     "line",
     [
         LINE,
-        "Effective Date: {n} Approval Date:",
         "Effective Date: 3/1/2020 {n} Approval Date: 6/30/2020",
         "Effective Date: 3-1-2020 {n} Approval Date: ____________",
         "Effective Date: Mar. 1, 2020 {n} Approval Date:____",
@@ -62,7 +57,6 @@ def released(source, citation, pages):
         "Effective Date: March 13th, 2020 {n} Approval Date: June 21st, 2020",
         "Effective Date: March 22nd, 2020 {n} Approval Date: June 23rd, 2020",
         "Effective Date: February 29, 2020 {n} Approval Date:",
-        "Effective Date: {n} Approval Date: Oklahoma Title XXI Revised",
         "Effective Date: March 1, 2020 {n} Approval Date: Model Application "
         "Template for the State Children's Health Insurance Program",
         "Effective Date: March 1, 2020 {n} Approval Date: June 30, 2020 State Plan "
@@ -96,29 +90,29 @@ KEPT = {
     "counter-is-the-day": "Effective Date: March {n}, 2020 Approval Date:",
     "counter-ends-a-date": "Effective Date: March 1, {n} Approval Date:",
     "counter-in-a-numeric-date": "Effective Date: 3/{n}/2020 Approval Date:",
-    "day-of-month-before": "Day of month - Effective Date: {n} Approval Date: 30",
-    "day-of-month-blank-after": "Day of month - Effective Date: {n} Approval Date:",
-    "year-before": "Year (YY) Effective Date: {n} Approval Date: 18",
-    "number-alone-after": "Effective Date: {n} Approval Date: 30",
-    "plan-number-before": "SPA # ZZ-20-0001 Effective Date: {n} Approval Date:",
-    "word-joined-before": "Non-Effective Date: {n} Approval Date:",
-    "text-after": "Effective Date: {n} Approval Date: the limit is 30 days",
-    "money": "Effective Date: {n} Approval Date: fee $25",
+    "day-of-month-before": "Day of month - Effective Date: March 1, 2020 {n} Approval Date: 30",
+    "day-of-month-blank-after": "Day of month - Effective Date: March 1, 2020 {n} Approval Date:",
+    "year-before": "Year (YY) Effective Date: March 1, 2020 {n} Approval Date: 18",
+    "number-alone-after": "Effective Date: March 1, 2020 {n} Approval Date: 30",
+    "plan-number-before": "SPA # ZZ-20-0001 Effective Date: March 1, 2020 {n} Approval Date:",
+    "word-joined-before": "Non-Effective Date: March 1, 2020 {n} Approval Date:",
+    "text-after": "Effective Date: March 1, 2020 {n} Approval Date: the limit is 30 days",
+    "money": "Effective Date: March 1, 2020 {n} Approval Date: fee $25",
     "decimal": "Effective Date: 1.{n} Approval Date:",
     "pair-twice": (
-        "Effective Date: {n} Approval Date: Effective Date: 7 Approval Date:"
+        "Effective Date: March 1, 2020 {n} Approval Date: Effective Date: 7 Approval Date:"
     ),
     "first-label-twice": (
-        "Effective Date: {n} Approval Date: June 30, 2020 Effective Date: May 1, 2020"
+        "Effective Date: March 1, 2020 {n} Approval Date: June 30, 2020 Effective Date: May 1, 2020"
     ),
     "second-label-twice": (
         "Effective Date: March 1, 2020 {n} Approval Date: June 30, 2020 "
         "Approval Date: July 1, 2020"
     ),
-    "other-case": "EFFECTIVE DATE: {n} APPROVAL DATE:",
-    "no-first-colon": "Effective Date {n} Approval Date:",
-    "no-second-colon": "Effective Date: {n} Approval Date",
-    "joined-to-the-second-label": "Effective Date: {n}Approval Date:",
+    "other-case": "EFFECTIVE DATE: March 1, 2020 {n} APPROVAL DATE:",
+    "no-first-colon": "Effective Date March 1, 2020 {n} Approval Date:",
+    "no-second-colon": "Effective Date: March 1, 2020 {n} Approval Date",
+    "joined-to-the-second-label": "Effective Date: March 1, 2020 {n}Approval Date:",
     "impossible-date": "Effective Date: 2/30/2020 {n} Approval Date:",
     "impossible-month": "Effective Date: 13/1/2020 {n} Approval Date:",
     "impossible-named-date": "Effective Date: February 30, 2020 {n} Approval Date:",
@@ -128,30 +122,30 @@ KEPT = {
     "named-day-zero": "Effective Date: March 0, 2020 {n} Approval Date:",
     "year-zero": "Effective Date: 2/29/0000 {n} Approval Date:",
     "named-year-zero": "Effective Date: February 29, 0000 {n} Approval Date:",
-    "approval-year-zero": "Effective Date: {n} Approval Date: 2/29/0000",
+    "approval-year-zero": "Effective Date: March 1, 2020 {n} Approval Date: 2/29/0000",
     "ordinal-1th": "Effective Date: March 1th, 2020 {n} Approval Date:",
     "ordinal-11st": "Effective Date: March 11st, 2020 {n} Approval Date:",
     "ordinal-12nd": "Effective Date: March 12nd, 2020 {n} Approval Date:",
     "ordinal-13rd": "Effective Date: March 13rd, 2020 {n} Approval Date:",
     "ordinal-22th": "Effective Date: March 22th, 2020 {n} Approval Date:",
-    "approval-ordinal-2st": "Effective Date: {n} Approval Date: June 2st, 2020",
-    "title-twice": (
-        "Effective Date: {n} Approval Date: Oklahoma Title XXI Revised "
-        "Oklahoma Title XXI Revised"
-    ),
-    "one-underscore": "Effective Date: {n} Approval Date: _",
-    "one-underscore-joined": "Effective Date: {n} Approval Date:_",
+    "approval-ordinal-2st": "Effective Date: March 1, 2020 {n} Approval Date: June 2st, 2020",
+    "title-twice": f"Effective Date: March 1, 2020 {{n}} Approval Date: {TITLE} {TITLE}",
+    "one-underscore": "Effective Date: March 1, 2020 {n} Approval Date: _",
+    "one-underscore-joined": "Effective Date: March 1, 2020 {n} Approval Date:_",
     "joined-to-the-first-label": "Effective Date:{n} Approval Date:",
     "joined-to-the-date": "Effective Date: March 1, 2020{n} Approval Date:",
     "date-joined-to-the-first-label": "Effective Date:3/1/2020 {n} Approval Date:",
-    "date-joined-to-the-second-label": "Effective Date: {n} Approval Date:6/30/2020",
+    "date-joined-to-the-second-label": "Effective Date: March 1, 2020 {n} Approval Date:6/30/2020",
     "title-joined-to-the-label": (
-        "Effective Date: {n} Approval Date:Oklahoma Title XXI Revised"
+        f"Effective Date: March 1, 2020 {{n}} Approval Date:{TITLE}"
     ),
     "title-joined-to-the-date": (
-        "Effective Date: {n} Approval Date: 6/30/2020Oklahoma Title XXI Revised"
+        f"Effective Date: March 1, 2020 {{n}} Approval Date: 6/30/2020{TITLE}"
     ),
-    "impossible-approval-date": "Effective Date: {n} Approval Date: June 31, 2020",
+    "unknown-title": (
+        "Effective Date: March 1, 2020 {n} Approval Date: Oklahoma Title XXI Revised"
+    ),
+    "impossible-approval-date": "Effective Date: March 1, 2020 {n} Approval Date: June 31, 2020",
     "advancing-approval-day": (
         "Effective Date: March 1, 2020 5 Approval Date: June {n}, 2020"
     ),
@@ -159,6 +153,15 @@ KEPT = {
         "Effective Date: March 1, 2020 {n} Approval Date: June {n}, 2020"
     ),
     "page-word-beside-a-date": "Effective Date: March 1, 2020 Page {n}",
+    "year-zero-other-day": "Effective Date: 3/1/0000 {n} Approval Date:",
+    "named-year-zero-other-day": "Effective Date: March 1, 0000 {n} Approval Date:",
+    "no-date": "Effective Date: {n} Approval Date:",
+    "no-date-but-an-approval-date": "Effective Date: {n} Approval Date: June 30, 2020",
+    "no-date-with-a-title": (
+        "Effective Date: {n} Approval Date: Oklahoma Title XXI Revised"
+    ),
+    "no-date-blank-to-fill-in": "Effective Date: {n} Approval Date: ________",
+    "month-and-year-only": "Effective Date: March 2020 {n} Approval Date:",
 }
 
 
@@ -186,34 +189,41 @@ def test_a_number_after_an_incomplete_date_keeps_its_demand(date):
     assert released(page(line, 20), _page(DOC, 6), pages) == []
 
 
-@pytest.mark.parametrize(
-    ("above", "offset"),
-    [
-        ("Year (YY)", 14),
-        ("Day of month", 10),
-        ("Year (YY)\n", 14),
-        ("Any other text", 0),
-        ("Any other text", 14),
-    ],
-)
-@pytest.mark.parametrize("bottom", [True, False])
-def test_a_blank_date_below_other_text_keeps_every_demand(above, offset, bottom):
-    """The line above can ask for a part of the date that the label lacks."""
+def test_a_part_of_the_date_keeps_its_demand_whatever_explains_it():
+    """The three outside-review pages: the text above or below names the year."""
 
-    def with_line_above(n, body):
-        footer = f"{above}\nEffective Date: {n} Approval Date:"
-        return f"{body}\n\n{footer}" if bottom else f"{footer}\n\n{body}"
+    footer = "Effective Date: {n} Approval Date:"
+    below = "The Effective Date above is the last two digits of the year."
+    citation = _page(DOC, 6)
+    alone = {m: f"{footer.format(n=m + 14)}\n{BODY}" for m in range(1, 6)}
+    above = {m: f"Year (YY)\n{text}" for m, text in alone.items()}
+    explained = {m: f"{footer.format(n=m + 14)}\n{below}\n{BODY}" for m in range(1, 10)}
+    for source, pages in (
+        (f"{footer.format(n=20)}\n{below}\n{BODY}", explained),
+        (f"{footer.format(n=20)}\n{BODY}", above),
+        (f"Year (YY)\n{footer.format(n=20)}\n{BODY}", above),
+    ):
+        assert released(source, citation, pages) == []
+        assert _readings(source, citation, pages) == _readings(source, citation, None)
 
-    pages = {m: with_line_above(m + offset, f"{BODY}\nBody {m}.") for m in range(1, 10)}
-    source, citation = with_line_above(6 + offset, BODY), _page(DOC, 6)
-    assert released(source, citation, pages) == []
-    assert _readings(source, citation, pages) == _readings(source, citation, None)
+
+def test_an_ordinary_header_stands_with_a_counter_at_the_bottom():
+    title = "SAMPLE PLAN {n} of 9"
+    pages = {
+        m: f"{title.format(n=m)}\n\n{page(LINE, m, f'{BODY} {m}')}"
+        for m in range(1, 10)
+    }
+    source = f"{title.format(n=6)}\n\n{page(LINE, 6)}"
+    assert released(source, _page(DOC, 6), pages) == [
+        (labels.RULE_SIBLING_PAGE_HEADER, "6"),
+        (labels.RULE_SIBLING_PAGE_HEADER, "9"),
+        (RULE, "6"),
+    ]
 
 
 def test_a_year_is_never_a_counter():
-    line = "Effective Date: {n} Approval Date:"
-    pages = siblings(line, offset=2015)
-    assert released(page(line, 2021), _page(DOC, 6), pages) == []
+    pages = siblings(LINE, offset=2015)
+    assert released(page(LINE, 2021), _page(DOC, 6), pages) == []
 
 
 @pytest.mark.parametrize(

@@ -53,14 +53,16 @@ February 13, 2026``, ``Rev. Mar 2020``) proves nothing even with a page
 counter: its date can be the start date of the rules on the page, so each of
 its numbers keeps its demand. One form is an exception (`KIND_DATE_LABELS`):
 the bare page counter of a CMS state plan footer, ``Effective Date: March 1,
-2020 5 Approval Date: ...`` or ``Effective Date: 5 Approval Date: ...``. The
-whole line must be that footer as the stored plan pages print it
-(`_PLAN_FOOTER`): nothing before the first label, each label once, and every
-date a day that exists. The form without an effective date must also be the
-first line with text of the page. The labels take the place of the page word of 2; 1 and
-3-5 hold as they are. Only the counter is released, never a year. The dates and
-every other number keep their demand, and the arithmetic reading of the line
-does not change. Such an item yields to another proven item at its edge. A head token on such a line is judged alone, and
+2020 5 Approval Date: ...``. The whole line must be that footer as the stored
+plan pages print it (`_PLAN_FOOTER`): nothing before the first label, a whole
+effective date, each label once, and every date a day that exists. A number
+where the effective date is missing keeps its demand: it can be a part of the
+date. For this form, 1 holds except that the item has a month name and the word
+"effective"; the two labels take the place of the page word of 2; 3 and 4 hold
+as they are; and 5 holds except that the item yields to an ordinary proven item
+at its edge, which keeps its proof. Only the counter is released, never a year.
+The dates and every other number keep their demand, and the arithmetic reading
+of the line does not change. A head token on such a line is judged alone, and
 the rest of the line keeps its reading. A numeric date (``5-1-2026``) does not
 block the proof, but none of its runs is released.
 
@@ -142,17 +144,16 @@ _FOOTER_DATE = (
 )
 #: What the stored state plan pages print after the approval date.
 _FOOTER_TITLES = (
-    "Oklahoma Title XXI Revised",
     "Model Application Template for the State Children's Health Insurance Program",
     "State Plan for the Idaho State Children's Health Insurance Program",
 )
 #: The whole footer line of a CMS state plan page with a bare page counter, as
-#: the stored CHIP plan pages print it: ``Effective Date:``, the date or
-#: nothing, the counter, ``Approval Date:``, then a date, a blank to fill in or
-#: nothing, and at most one of the titles above. Each label stands once, and
+#: the stored CHIP plan pages print it: ``Effective Date:``, a whole date, the
+#: counter, ``Approval Date:``, then a date, a blank to fill in or nothing, and
+#: at most one of the titles above. Each label stands once, and
 #: nothing stands before the first one.
 _PLAN_FOOTER = re.compile(
-    rf"Effective Date:(?:[ \t]+(?P<effective>{_FOOTER_DATE}))?"
+    rf"Effective Date:[ \t]+(?P<effective>{_FOOTER_DATE})"
     r"[ \t]+(?P<counter>[0-9]{1,3})[ \t]+"
     rf"Approval Date:(?:[ \t]+(?P<approval>{_FOOTER_DATE})|[ \t]*_{{2,}})?"
     r"(?:[ \t]+(?:"
@@ -547,14 +548,6 @@ def _proven_items(
                 # `_shapes` gave this line only the counter between its labels.
                 kind = KIND_DATE_LABELS
                 runs = ((run_start, run_end),)
-                footer = _PLAN_FOOTER.fullmatch(item.text)
-                dated = footer is not None and footer.group("effective") is not None
-                first_line = not text[: item.span[0]].strip()
-                if not dated and not first_line:
-                    # Without its date the first label can ask for a part of
-                    # one, and a line above can say which (``Year (YY)``). The
-                    # stored pages print that form as their first line only.
-                    runs = None
             else:
                 runs = _released_runs(
                     item.text, run_start, run_end, path_numbers, designators
