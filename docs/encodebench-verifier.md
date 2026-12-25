@@ -15,13 +15,9 @@ calibration harness (`judges/calibration.py`) labels historical generations
 good or bad by the recorded apply outcome (`apply_applied` versus
 `apply_blocked_validation`). Those labels are compile and CI outcomes that a
 reader of provision plus artifact cannot see, so they cannot validate a
-fidelity judge. The 2026-09-17 pilot (`_axiom-runs/jev-judge-pilot-2026-09-17`)
-showed both the Haiku referee and TypeSafe's Jev near chance on those labels
-(Haiku flagged 31 of 40 known-good and passed 16 of 40 known-bad; Jev 25 and
-19), while on planted single-edit defects Jev's kind-specific probability rose
-in 30 of 30 changed amounts and 30 of 30 flipped boundaries, and 21 of 30
-dropped conjuncts. Ground truth by construction is the only label a fidelity
-judge can be measured against, and that is what this track supplies.
+fidelity judge. A judge has to be measured on known defects: ones that the
+benchmark planted itself, or ones that a later fix corrected. This track
+supplies both.
 
 ## What it is
 
@@ -71,8 +67,8 @@ one canonical dumper. Consequences:
   that changes more than one (a YAML alias can make one assignment change
   two paths), and tests assert it for every kind and for 150 generated
   artifacts;
-- the defective artifact is always well-formed YAML (a line-splice mutator,
-  which the pilot used, can cut a quoted multi-line formula in half);
+- the defective artifact is always well-formed YAML (a mutator that splices
+  lines can cut a quoted multi-line formula in half);
 - formatting is normalised for both members, so the judged text is not
   byte-identical to what the encoder emitted. The control is the encoder's
   content, not its bytes.
@@ -192,9 +188,9 @@ unrankable (§) and shown last. The mean AUC that ranks judges is only
 computed when every kind in the suite has an AUC, so a judge is never ranked
 on a five-kind mean against six-kind means; a native-only mean is reported
 beside it in the JSON output. The ceiling is there because a judge that
-flags everything has perfect recall and no use; the pilot found both
-incumbents flagging most clean originals at the verdict level, which is
-exactly the fact the headline must not hide. The ceiling is applied only
+flags everything has perfect recall and no use; every judge on the committed
+board flags more clean controls than the ceiling allows, which is exactly the
+fact the headline must not hide. The ceiling is applied only
 when the suite's controls are gate-verified; on a real-defects suite, whose
 controls are post-fix artifacts not proven clean, the board says so and
 unranks no one for flagging them. Defect kinds outside the synthetic

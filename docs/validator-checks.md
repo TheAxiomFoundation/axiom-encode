@@ -109,6 +109,10 @@ the first one. These findings come first, and the other findings of the try
 stay. No reviewer runs, so the file has no review result (`null`). A run that
 asked for no reviewers keeps its placeholder, a pass without a score.
 
+A draft whose anchors stand for more than about 10 MiB of text, each alias
+written out, never gets this far. Staging refuses it before any step loads it:
+no file is written, and the reason is the error of the run.
+
 When `encode` ranks its tries, such a finding counts like any other one. A try
 that also didn't compile ranks behind the compiled tries. The next try gets the
 findings of the best-ranked try, up to the limit on feedback items, these ones
@@ -156,11 +160,12 @@ Rules (each has a test in `tests/test_check_enforcement.py`):
   blocks.
 - `declare_check` refuses a second declaration of a check id with another
   `enforcement`.
-- Two checks are advisory:
+- Three checks are advisory:
   `complete-source-unit:source-explicit-conditions/gates-collapsed` (issue
-  #2300) and `program:entity/cross-entity-read` (a report-only check of a
-  compiled program, `axiom-encode program-entity-reads`; no validation path
-  calls it). A test pins that list.
+  #2300), `complete-source-unit:structure/marked-labels-unread` (issue #2904)
+  and `program:entity/cross-entity-read` (a report-only check of a compiled
+  program, `axiom-encode program-entity-reads`; no validation path calls it).
+  A test pins that list.
 
 `checks.partition_by_enforcement(issues)` gives `(blocking, advisory)`. The CI
 step of the validator pipeline calls it once, where it builds its result:
@@ -1387,6 +1392,76 @@ includes "the family scheme income of the household", since "the scheme income o
 household" doesn't say whom a rule is for either. Rules about a family, a household
 or a tax unit read the excerpt as it stands.
 
+## Numbered subsections from the publisher's marks in New Zealand
+
+New Zealand rows print a subsection's number alone on its line. The text alone
+doesn't prove that such a number is a label, but the publisher's marks do. With
+them, `complete-source-unit:structure/branch-unencoded` asks for each part as for
+one in brackets: `(2)`, `(3)(a)`, `(3)(a)(i)`. `marked_outline` in
+`harness/publisher_spans.py` reads the parts. Only this check uses them.
+
+**What counts as an outline.** A marked number, with capitals after it for an
+inserted one, is a subsection. Marked small letters below it are its paragraphs,
+and marked small roman numerals below a paragraph are its subparagraphs. Text
+above the first label is no part. The first number is 1. An inserted label adds a
+letter to the one before it, A or B first (2, 2A, 2AA, 2B or 2, 2B, 2BA, 2C).
+
+The whole row gives no parts if one label
+
+- is repeated, leaves a gap or goes back (so 1AA before 1 gives none either),
+- shares its line with other text while another label stands alone,
+- lies outside the row's text,
+- fits two levels, such as i after paragraph h,
+- is anything else, such as a capital letter, or
+- has an inserted label below it that stands alone on its line without a mark: any
+  one of its number below a subsection (2A or 2D below 2), the next one below a
+  paragraph or subparagraph.
+
+A row with fewer than two numbered labels has no parts either: one number can be
+the row's own. If a row has two or more and gives no parts, the advisory check
+`complete-source-unit:structure/marked-labels-unread` says which label is the
+reason, and the row keeps the reading of its text.
+
+**What covers a part.** A rule's citation, a verbatim excerpt from inside the part,
+or a precise deferral. A label by itself is no excerpt. An excerpt that runs over
+two subsections counts for both, if its share of each has a whole word; in a row with
+brackets it counts for neither. Lines without a stop at the end of a subsection are
+no share of it, since they can be the headings of the next one. A part that only
+says "[Repealed]" or "[Revoked]" isn't asked for, with or without the heading of the
+next part or a note of the publisher ("Compare: ...", "Section 8(2): repealed, on ...")
+below it, also one that runs over several lines. The paragraphs of a repealed subsection
+are read by themselves. That heading is one line that
+doesn't read like law, or whatever the publisher marks as a heading. A parent
+that prints only its label and a marked heading isn't asked for either.
+
+An excerpt has to hold a whole word of the part. A citation counts whole or not at
+all, and it has to name this unit: "8(2)xyz", "8(2)/a", "x/.../8(2)", the range
+"8(2)–(3)", "§ 8(2)" and "§ 9 Absatz 2" of another law cover nothing.
+
+A marked label without any text below it is still asked for, since the row may have
+lost that text. Only a citation covers it.
+
+**What still goes unseen.** As with brackets, a short quote that the row prints in
+two parts counts for the shorter one (if the quote holds a label, for none), and a
+quote of a heading alone counts for the part above it. If the publisher leaves out the mark of a plain number, letter or
+numeral that ends its list, the text of that label belongs to the part before it.
+
+**A deferral still gets a finding.** This check accepts a precise deferral of a part.
+But `complete-source-unit:deferral/reason-imprecise` reads the text without the marks.
+It finds no subsection (2) there and refuses every deferral of one, a precise one too.
+So a file has to encode or cite each subsection: neither silence nor a deferral passes.
+
+**German sentences.** The reader of the text takes "section 80KW" for a German
+sentence 80. With an outline, the check doesn't ask for such a sentence if two things
+hold. Its number is shown to be a section's: the publisher marks it, as a label or in
+a reference, or two or more capitals end it and "section" or "s" stands before it. And
+the sentence starts at or after the first label, where the parts cover the same words,
+or in a heading right above the first label that names another section, as in
+"Relationship with section 80KW of the Tax Administration Act 1994", with no stop,
+colon, semicolon or dash and no such word as "must", "is" or "applies". In a repealed
+part that isn't asked for, only such a heading counts too. Any other sentence keeps its
+demand, such as "2Carry a receipt" in "1Pay.2Carry a receipt."
+
 ## Publisher marks in New Zealand formula and condition clauses
 
 A New Zealand corpus row can carry the publisher's marks for its labels and
@@ -1490,6 +1565,14 @@ limit that a bare purpose hides ("applies for the purposes of calculating the
 levy for every company with more than 100 kites"). Any other heading with a
 condition word ("When not fringe benefit"), and a heading above a later
 subsection, still count as conditions.
+
+**A pair beside an imported value.** A rule such as `imported and not exception` has
+no value that the check can compute. For `complete-source-unit:tests/exception-pair-missing`
+its pair counts (`harness/pair_imported_value.py`) when the other module provably
+doesn't read the input that differs, so the import is the same in both cases, and only
+one yes or no for the import gives both asserted results. This covers formulas of
+`and`, `or` and `not` with a `Judgment` result. An import that may differ, or that
+either value would fit, stays refused.
 
 ## The heading of a tax form
 
