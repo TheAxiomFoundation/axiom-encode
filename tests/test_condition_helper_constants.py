@@ -190,12 +190,45 @@ def test_a_number_of_another_clause_does_not_stand_in(
     assert _unwitnessed(rules, outputs, text=text, **facts)
 
 
+@pytest.mark.parametrize("quote", ["has a long period", "long period"])
+def test_a_quote_without_a_number_cannot_supply_the_missing_amount(quote):
+    first = (
+        "If the person has a long period, the credit is 20 percent of the "
+        "base amount, increased by 70 dollars."
+    )
+    second = "A long period is a period of 70 days or more."
+    helper = _rule("long_period", "Judgment", "period_days >= 70", quote)
+    if quote == "has a long period":
+        helper["metadata"]["proof"]["atoms"] += _rule("", "", "", second)["metadata"][
+            "proof"
+        ]["atoms"]
+    credit = _rule(
+        "credit", "Money", "if long_period: 0.20 * base_amount else: 0", first
+    )
+    outputs = {"long_period": "holds", "credit": 200}
+    [finding] = _unwitnessed(
+        [helper, credit], outputs, text=f"(a) {first}\n(b) {second}"
+    )
+    assert "formula branch (a)" in finding
+
+
 TWO = (
     "(a) If the person has a 70-day period that crosses 2 tax years, the credit is "
     "the base amount multiplied by 0.20.\n"
     "(b) If the person has a 70-day period that crosses 2 tax years, the bonus is "
     "the other amount multiplied by 0.20."
 )
+
+
+def test_a_condition_can_supply_numbers_to_both_clauses_it_quotes():
+    first, second = (line[4:] for line in TWO.splitlines())
+    rules = _module(quote=first)
+    rules[0]["metadata"]["proof"]["atoms"] += _rule("", "", "", second)["metadata"][
+        "proof"
+    ]["atoms"]
+    rules[1] = _rule("credit", "Money", CREDIT, first)
+    rules.append(_rule("bonus", "Money", CREDIT.replace("base", "other"), second))
+    assert not _unwitnessed(rules, {**BOTH, "bonus": 100}, text=TWO, other_amount=500)
 
 
 def test_the_repair_hint_names_no_rule_of_another_subsection():

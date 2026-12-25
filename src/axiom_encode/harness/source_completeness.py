@@ -39002,6 +39002,7 @@ def _formula_execution_is_source_branch_witness(
                 # there can't stand in for 70 dollars that the result lacks.
                 if any(
                     _formula_source_excerpt_matches(branch, excerpt)
+                    and extract_numeric_occurrences(excerpt)
                     for _citation, excerpt in _rule_formula_source_excerpts(dependency)
                 )
             },

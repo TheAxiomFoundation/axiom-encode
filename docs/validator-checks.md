@@ -1533,6 +1533,12 @@ satisfy more clauses than before and none fewer, but each result that a test cas
 asserts still counts for one clause only. So a finding can disappear, and it can
 also move to another clause of the row.
 
+**Numbers in conditions.** A yes-or-no rule that decides a formula branch
+can supply numbers to that branch only if at least one of its quotes matches
+the clause and contains a number. Quoting “long period” here and “70 days”
+elsewhere cannot account for a missing 70 dollars. Once a quote qualifies,
+the check still counts all numbers from the condition it ran.
+
 **Formula and rounding clauses.** `complete-source-unit:tests/formula-branch-unwitnessed`
 and `complete-source-unit:tests/rounding-unwitnessed` read a clause as printed
 and then, where a mark in it holds a digit, once more without the marked
