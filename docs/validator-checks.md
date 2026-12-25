@@ -1471,6 +1471,16 @@ one yes or no for the import gives both asserted results. This covers formulas o
 `and`, `or` and `not` with a `Judgment` result. An import that may differ, or that
 either value would fit, stays refused.
 
+**A derived relation that a rule counts.** No companion test can assert a
+`derived_relation`. It needs no assertion of its own when a case asserts a rule that
+counts or sums over it (`len`, `count_where`, `sum`, `sum_where`), directly or through
+other rules of the module. Only the formulas in force on the day of that case count,
+and the case must put at least one row into the relation that is filtered. A count that
+never runs, as in `if false: len(members) else: size`, still passes, and so does a
+filter that is always true when every row of the tests belongs. A relation that filters
+another derived relation, and one that is used only as the entity of a rule, are still
+reported.
+
 ## The heading of a tax form
 
 In the marking "Protected B when completed" on a form of the Canada Revenue

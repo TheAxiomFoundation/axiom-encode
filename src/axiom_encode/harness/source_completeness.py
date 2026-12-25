@@ -33089,75 +33089,101 @@ _RELATION_ARGUMENTS = {
 }
 
 
-def _relation_formula_reads(rule: dict[str, Any]) -> tuple[set[str], set[str]]:
-    """Separate scalar reads from relation operands in executable formulas."""
+def _relation_formula_reads(
+    rule: dict[str, Any], case: dict[str, Any]
+) -> tuple[set[str], set[str]]:
+    """Separate scalar reads from relation operands in the case's formula."""
     reads: set[str] = set()
     operands: set[str] = set()
-    for version in rule.get("versions") or ():
-        if not isinstance(version, dict):
+    formula = _rule_formula_text_for_case(rule, case)
+    tokens = _rulespec_formula_tokens(formula or "") or ()
+    for i, (kind, value, _, _) in enumerate(tokens):
+        if kind != "IDENT" or (i and tokens[i - 1][0] == "DOT"):
             continue
-        tokens = _rulespec_formula_tokens(str(version.get("formula") or "")) or ()
-        for i, (kind, value, _, _) in enumerate(tokens):
-            if kind != "IDENT" or (i and tokens[i - 1][0] == "DOT"):
-                continue
-            if tokens[i + 1][0] != "LPAREN":
-                if tokens[i + 1][0] != "DOT":
-                    reads.add(value)
-                continue
-            shape = _RELATION_ARGUMENTS.get(value)
-            if not shape:
-                continue
-            args = tokens[i + 2 : i + 2 + len(shape)]
-            if tuple(token[0] for token in args) == shape:
-                operands.add(args[0][1])
-                if value == "sum":
-                    reads.add(args[2][1])
+        if tokens[i + 1][0] != "LPAREN":
+            if tokens[i + 1][0] != "DOT":
+                reads.add(value)
+            continue
+        shape = _RELATION_ARGUMENTS.get(value)
+        if not shape:
+            continue
+        args = tokens[i + 2 : i + 2 + len(shape)]
+        if tuple(token[0] for token in args) == shape:
+            operands.add(args[0][1])
+            if value == "sum":
+                reads.add(args[2][1])
     return reads, operands
+
+
+def _case_fills_relation(case: dict[str, Any], relation: object) -> bool:
+    """The case puts at least one row into a relation."""
+    tables = case.get("tables")
+    rows = [
+        row
+        for table in (tables.values() if isinstance(tables, dict) else ())
+        for row in (table if isinstance(table, list) else ())
+    ]
+    name = str(relation).rsplit("#", 1)[-1].removeprefix("relation.")
+    return any(
+        isinstance(members, list) and bool(members)
+        for given in (case.get("input"), *rows)
+        if isinstance(given, dict)
+        for key, members in given.items()
+        if str(key).rsplit("#", 1)[-1] == f"relation.{name}"
+    )
 
 
 def _relations_used_by_asserted_rules(
     rules: dict[str, dict[str, Any]],
-    asserted: set[str],
+    cases: Sequence[dict[str, Any]],
     paths: dict[str, set[tuple[str, ...]]],
     deferred_paths: set[tuple[str, ...]],
 ) -> set[str]:
-    """Follow local formula reads without excusing intermediate scalar outputs."""
+    """The derived relations that a case reaches from a rule it asserts.
+
+    Follows the formulas in force on the case's day, without excusing the
+    intermediate scalar outputs. An empty relation shows nothing of its filter,
+    so the case must give a row to the relation that it filters.
+    """
+    # In the module's order: two relations can share a member name.
     relations = {
-        name
+        name: rule.get("derived_relation")
         for name, rule in rules.items()
         if str(rule.get("kind")).strip().lower() == "derived_relation"
     }
-    if not relations:
-        return set()
-
     # A filtered entity can expose its relation under a member name shared
     # with another entity. Resolve that name only on the declaring entity.
-    members = {}
-    for name in relations:
-        spec = rules[name].get("derived_relation")
-        if (
-            isinstance(spec, dict)
-            and spec.get("entity")
-            and spec.get("member_relation")
-        ):
-            members[str(spec["entity"]), str(spec["member_relation"])] = name
+    members = {
+        (str(spec["entity"]), str(spec["member_relation"])): name
+        for name, spec in relations.items()
+        if isinstance(spec, dict) and spec.get("entity") and spec.get("member_relation")
+    }
 
-    used = set()
-    seen = set()
-    pending = asserted - relations
-    while pending:
-        name = pending.pop()
-        seen.add(name)
-        if paths.get(name) and all(
-            _path_is_deferred(p, deferred_paths) for p in paths[name]
-        ):
-            continue
-        rule = rules[name]
-        reads, operands = _relation_formula_reads(rule)
-        pending.update((reads & rules.keys()) - relations - seen)
-        for operand in operands:
-            used.add(members.get((str(rule.get("entity")), operand), operand))
-    return used & relations
+    covered: set[str] = set()
+    for case in cases if relations else ():
+        filled = {
+            name
+            for name, spec in relations.items()
+            if isinstance(spec, dict)
+            and _case_fills_relation(case, spec.get("source_relation"))
+        }
+        used: set[str] = set()
+        seen: set[str] = set()
+        pending = (_test_case_output_names(case) & rules.keys()) - relations.keys()
+        while pending:
+            name = pending.pop()
+            seen.add(name)
+            if paths.get(name) and all(
+                _path_is_deferred(p, deferred_paths) for p in paths[name]
+            ):
+                continue
+            rule = rules[name]
+            reads, operands = _relation_formula_reads(rule, case)
+            pending.update((reads & rules.keys()) - relations.keys() - seen)
+            for operand in operands:
+                used.add(members.get((str(rule.get("entity")), operand), operand))
+        covered |= used & filled
+    return covered
 
 
 def _companion_test_issues(
@@ -33328,7 +33354,7 @@ def _companion_test_issues(
     )
     used_relations = _relations_used_by_asserted_rules(
         principal_rules,
-        {name for name, cases_for_rule in asserted_by_rule.items() if cases_for_rule},
+        cases,
         principal_rule_paths,
         deferred_paths,
     )

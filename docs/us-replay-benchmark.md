@@ -8,7 +8,7 @@ snapshot and guards clean fixtures against regressions.
 ## What it measures
 
 `scripts/replay_us_failure_bundles.py` runs `analyze_complete_source_unit`
-(the `[complete-source-unit:*]` checks in the CI validator) over 80 fixtures in
+(the `[complete-source-unit:*]` checks in the CI validator) over 81 fixtures in
 `tests/fixtures/us_replay_benchmark/`. It supplies the citation's numeric
 profile, companion test cases, imported symbol contents, resolved deferral
 providers and same-act aliases from source metadata, as
@@ -154,6 +154,12 @@ companion preserves the public JSON
 origin, JSON pointer and hashes. Offline replay retains findings that require
 live execution evidence.
 
+`local-made-up-club-size-20261225` is made up: no encoder wrote its candidate,
+and it states no real law. Its rule counts over a derived relation of the module,
+which no test can assert. The draft that showed this fault isn't public. The
+analyzer at `encoder_commit` reported the relation as never asserted, and the
+current one reports nothing.
+
 ### Advisory findings
 
 A finding of a check declared `enforcement="advisory"`
@@ -243,13 +249,13 @@ grant no full release-bound proof authentication.
 
 ### Snapshot and fixture size
 
-The fixture inventory covers 65 distinct citations, including federal
+The fixture inventory covers 66 distinct citations, including federal
 statutes, CFR regulations, IRS and FNS guidance, state statutes, manuals,
-Canadian guidance and forms, and one Israeli statute. Its 80 fixtures include
-one Arizona control whose candidate passed validation before a provenance
+Canadian guidance and forms, and one Israeli statute. Its 81 fixtures include
+one unit with a made-up law and one Arizona control whose candidate passed validation before a provenance
 guard refused the run.
 
-The snapshot pins 26 clean fixtures and 54 refused fixtures, with 2,760
+The snapshot pins 27 clean fixtures and 54 refused fixtures, with 2,759
 blocking findings, 15 advisory findings, no replay errors and no regression
 allowances.
 
