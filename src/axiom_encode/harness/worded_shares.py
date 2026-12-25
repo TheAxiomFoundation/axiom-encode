@@ -187,7 +187,7 @@ def why_no_share(
 
     def is_multiplied(name: str) -> bool:
         """Whether another rule may multiply a rate, or what this rule gives out."""
-        return may_do_more(_reached(readers(name, *rates), readers) - {name})
+        return may_do_more(_reached(readers(*rates), readers) - {name})
 
     for name in sorted(rules):
         for parts in filter(None, given[name]):
