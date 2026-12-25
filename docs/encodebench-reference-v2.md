@@ -301,9 +301,20 @@ line.
 
 - The production sample is a seeded random draw from the gate passes with a
   reviewer yes of the last seven days, newest per unit, in proportion to the
-  size of each stratum: the candidates stand in stratum order, random inside a
+  size of each stratum: the candidates stand in the order of their group of demanded
+  numbers (below) and stratum, random inside a
   stratum, and the draw takes every n-th. Each one has the same chance. Small strata get no extra cases: they reach 20 over
   more weeks. The report gives the weighted rate and its effective sample.
+- **The queue does not run a random mix.** Since 2026-12-24 it runs lists chosen by
+  a rule ("no demanded number") and holds units that demand a number, so a week can
+  hold mostly easy units. `--demanded-numbers` names files with the numbers that the
+  source check demands from each unit that ran, or null when it has no text to count in.
+  A unit that ran and stands in no file stops the draw: such units are not a random part. The sample then gives each group its share: no
+  number, 1 or 2, 3 or more, and not counted. The report shows a pass rate and a fault
+  rate for each group. Two reads compare inside one of the three counted groups only; the first row
+  and the program rows are the mix that the queue ran. The row names the digest of each
+  file, so that the groups can be made again. It does not say how the file counted:
+  another way to count moves units between the groups.
 - Core passes are the reviewer-yes passes of run 1 of the weekly point. A pair
   counts only when the unit passes in both weeks. The report says how many
   units dropped out, because the rest are the easier ones.
@@ -323,7 +334,7 @@ one folder outside Git, because it holds modules and texts.
 
 | Step | What it does |
 |---|---|
-| `sample` | draws the production stream from the queue's result files, with the pass counts of the same days |
+| `sample` | draws the production stream from the queue's result files, with the pass counts of the same days, by group of demanded numbers |
 | `run` | takes the gate passes with a reviewer yes of one run of a panel |
 | `packets` | writes one prompt per reader, the same bytes for readers A and B, and the key |
 | `read` | starts a fresh reader on each open packet. **The only step that calls a model.** It refuses a model of the family of the encoder or its reviewer |
@@ -784,25 +795,23 @@ installed runtime with its own v1 run, 0.2.2461, had `correct` 21 of 40 and has
 
 ## Check cases: a validator check without a model
 
-A check case is a stored module with its tests and source, and the answer that
-one check must give. An invented example:
+A check case is a stored module with its source (and its tests), and the answer
+that one check must give. The index is
+`benchmarks/encodebench_check_cases.yaml`. An invented example:
 
 ```yaml
-schema: axiom-encode/encodebench-check-case/v1
-id: exception-direction-example
-citation: us-xx/statute/1-100
-check: <check id>
-expect: refuse                 # or accept
-status: known_open             # or active
-tracking: {issue: 1, fix: null}  # fix: the PR, as soon as one exists
-inputs:
-  corpus_release: ...
-  source_sha256: ...
-  module_sha256: ...
-  tests_sha256: ...
-  policy_commit: null          # needed when the check follows imports
-  engine_commit: null          # needed when the check runs the engine
-labels: {from: readers, readers: 2, read_on: "2026-12-24"}  # or from: code_case
+schema: axiom-encode/encodebench-check-cases/v1
+corpus: {release: <name>, release_content_sha256: <sha256>}  # for a start check
+cases:
+- id: start-example
+  citation: us-xx/statute/1-100
+  check: complete-source-unit:effective-date/start-without-basis
+  expect: refuse                 # or accept
+  status: known_open             # or active
+  start: "2024-07-01"            # a start check only: the start that is judged
+  tracking: {issue: 1, fix: 2}   # fix: the PR, as soon as one exists
+  inputs: {module_sha256: ..., source_sha256: ..., policy_commit: ...}
+  labels: {from: readers, readers: 2, read_on: "2026-12-24"}  # or from: code_case
 ```
 
 | Status | Answer of the check | Result |
@@ -812,24 +821,48 @@ labels: {from: readers, readers: 2, read_on: "2026-12-24"}  # or from: code_case
 | `known_open` | wrong | open: counted, not a failure |
 | `known_open` | right | fail with "fixed: set the case to active" |
 
-`known_open` needs an issue at once and the fix PR when it exists. The report
-lists the cases that have no fix PR.
+`known_open` needs an issue at once and the fix PR when it exists. The summary
+lists the open cases that have no fix PR.
 
-First cases: 7 known-good and 2 known-bad modules of the check on count inputs,
-and two exceptions that a check accepts turned round today (`known_open`,
-issue #2838 for one of them). A case whose kit has not run enters Git only
-after that kit's result is posted.
+```bash
+python -m axiom_encode.harness.encodebench_cli check-cases \
+  --index benchmarks/encodebench_check_cases.yaml --bundle <folder> \
+  --corpus <clone> --trust-roots <key file>      # both for a start check only
+```
 
-Git holds the index with digests only. Modules and source texts stay in the
-local archive, so `check-cases --bundle <folder>` runs there and refuses a file
-with another digest. A small invented form of each fault belongs in the normal
-unit tests, where CI runs it.
+Git holds the index with digests only. The modules and source texts stay in the
+local archive, one folder per case (`module.yaml`, `source.txt`, and `tests.yaml`
+where the check reads tests). The command refuses a file with another digest, and
+exits 1 when a case fails. CI has no bundle: it checks the form of the index, and
+small invented forms of each fault stand in the unit tests.
 
-More cases wait for the start-basis check: 23 landed modules whose start is wrong
-for both of two blind readers, and 20 with a right start as their twins. They are
-check cases only, because their modules are on main. 67 manual starts on which
-both readers say "the page does not show when the rule began" are not cases: 66 of
-them stand on an edition day, and that does not show that the start is wrong.
+Two families of checks have a runner:
+
+- **The paired-case check** (`complete-source-unit:tests/exception-pair-missing`)
+  reads module, tests and source. The validator also has engine results, which can
+  take a finding of this check away, and it follows imports. The runner has neither,
+  so it refuses a module with imports, and a pair case enters the index only when
+  the full validator gave the same answer on its module. A module on which the
+  analysis cannot run is an error, not an "accept".
+- **The two start-basis checks** read the row of the unit from the corpus
+  release. Such a case names one start, and only a finding on that start counts.
+  The case is judged as a new candidate without amendment context.
+
+**First cases: 39 starts of landed statute and regulation modules**, each read by
+two blind readers who agree. Of the 19 right starts, main accepts 18 and refuses 1,
+because the text prints only its tax year (`known_open`, issue #3082). Of the 20
+wrong starts it refuses 1 and accepts 19 (`known_open`, issue #2941). The sample was
+drawn mostly from starts that a proposed rule (#3023) refuses, so these counts are
+no rate of wrong starts. That rule is parked: it refuses 13 of the 19, and also 12
+of the 18 right starts.
+
+Left out: 3 Idaho starts on which later readers disagree. The 67 manual starts on
+which both readers say "the page does not show when the rule began" are not cases:
+66 of them stand on an edition day, and that does not show that the start is wrong.
+
+Later cases: the count-input check (7 known-good and 2 known-bad modules), and
+the paired-case kit's modules. A case whose kit has not run enters Git only after
+that kit's result is posted.
 
 ## Reviewer cases and their record
 
@@ -922,7 +955,8 @@ for reviewer yes**, is noise.
 3. The content read: packet builder, isolated reader folder, verdict file, fold
    into the row and the headline table. The first weekly read can run before
    the new panels are frozen. **Built**, without control cases.
-4. Check cases: index, bundle command and the first cases.
+4. Check cases: index, bundle command and the first cases. **Built**, with the start
+   cases first.
 5. Reviewer replay record and its reader in `kit-records`.
 6. Input mapping and the engine scorer for stored test cases. The engine check of the
    faults of a content read is **built**; the scorer for the check cases of step 4 is not.

@@ -1,3 +1,17 @@
+## 0.2.2538
+
+- Keep the rates that a mask hides from typed recall (#3058)
+- Name the imported value that hides an exception pair (#2920)
+- Refuse a start that no bound amendment document supports (#3017)
+- Ask for the quote when a proof names a unit above the module's (#3055)
+- Give a flat-list regulation paragraph the text of the paragraphs above it (#3062)
+- Record the hosted batch canary and pin what the engine reads (#3048)
+- Share one record of attempts between machine 1 and the central queue (#3045)
+- Check the build commit of the contributor runtime, not only its version (#3043)
+- Check the faults of a content read in the rules engine (#3042)
+- Nest (I) and (II) under their letter in four Colorado sections (#2921)
+- Read a leaf paragraph's list whose first item stands on its own line (#3041)
+
 ## 0.2.2537
 
 - Accept a reviewed reading for a fact that a law fixes for every covered year (#2883)
