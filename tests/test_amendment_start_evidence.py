@@ -311,6 +311,7 @@ def test_the_issue_names_what_the_documents_can_support():
 
 
 def test_the_pipeline_reads_pages_of_the_bound_release_only(monkeypatch):
+    from axiom_encode.harness import amendment_start_evidence as reader
     from axiom_encode.harness import validator_pipeline as vp
 
     pipeline = object.__new__(vp.ValidatorPipeline)
@@ -320,7 +321,7 @@ def test_the_pipeline_reads_pages_of_the_bound_release_only(monkeypatch):
     class Release:
         pass
 
-    monkeypatch.setattr(vp, "LocalCorpusRelease", Release)
+    monkeypatch.setattr(reader, "LocalCorpusRelease", Release)
     pipeline.local_corpus_release = Release()
 
     def resolve(path, release):
@@ -329,7 +330,7 @@ def test_the_pipeline_reads_pages_of_the_bound_release_only(monkeypatch):
             raise vp.CorpusResolutionError("no such row")
         return SimpleNamespace(body=TEXTS[OLD_PAGE])
 
-    monkeypatch.setattr(vp, "resolve_local_corpus_source", resolve)
+    monkeypatch.setattr(reader, "resolve_local_corpus_source", resolve)
     assert pipeline._release_page_text(OLD_PAGE) == TEXTS[OLD_PAGE]
     assert pipeline._release_page_text(NEW_PAGE) is None
 

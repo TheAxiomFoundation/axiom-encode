@@ -31,15 +31,21 @@ from axiom_encode.harness.encodebench_starts import (
     StartAudit,
     StartExpectation,
     StartsError,
+    _workspace,
     audit_starts,
     bind_release,
     parse_starts,
+)
+from axiom_encode.harness.evals import (
+    _render_amendment_document,
+    resolve_corpus_source_unit,
 )
 
 REPO = Path(__file__).resolve().parents[1]
 REFERENCE = REPO / "benchmarks" / "encodebench_reference_v1.expect.yaml"
 STARTS = REPO / "benchmarks" / "encodebench_reference_v1.starts.yaml"
 STATUTE = "us-xx/statute/1-100"
+ACT = "us-xx/statute/act-7"
 SILENT = "A household of two may keep $500."
 PRINTED = "Effective July 1, 2024, a household of two may keep $500."
 REQUIRED = StartExpectation(basis_required=True)
@@ -258,7 +264,7 @@ def attempt(tmp_path):
     """Write one attempt as the encoder keeps it; returns (module, text, release)."""
     from tests.test_evals import _write_test_corpus_release
 
-    def write(*starts, body=SILENT, manifest=None, metadata=None):
+    def write(*starts, body=SILENT, manifest=None, metadata=None, others=()):
         row = {
             "citation_path": STATUTE,
             "body": body,
@@ -266,7 +272,7 @@ def attempt(tmp_path):
             "expression_date": "2026-07-17",
             "metadata": metadata or {},
         }
-        release = _write_test_corpus_release(tmp_path / "corpus", [row])
+        release = _write_test_corpus_release(tmp_path / "corpus", [row, *others])
         resolved = resolve_local_corpus_source(STATUTE, release)
         folder = tmp_path / "attempt"
         slug = STATUTE.replace("/", "-")
@@ -346,13 +352,72 @@ def test_listed_dates_judge_a_printed_start(attempt):
     }
 
 
-def test_amendment_context_is_exempt_as_in_the_validator(attempt):
-    manifest = {"context_files": [{"kind": "corpus_amendment_act"}]}
-    written = attempt("2008-10-01", SCAFFOLD, body=PRINTED, manifest=manifest)
-    assert _ids(_audit(written)) == {
+def _with_act(attempt, *starts):
+    """An attempt whose workspace holds an act that targets the unit."""
+    section = {"source_path": "sources/us-xx/act.pdf"}
+    acts = [
+        {
+            **section,
+            "citation_path": f"{ACT}/section-1",
+            "body": "Section 1-100 is changed.",
+            "metadata": {
+                "document_type": "amendment act",
+                "amendment_target": STATUTE,
+                "commencement_date": "2008-10-01",
+                "commencement_citation_path": f"{ACT}/section-2",
+            },
+        },
+        {
+            **section,
+            "citation_path": f"{ACT}/section-2",
+            "body": "This act takes effect on October 1, 2008.",
+            "metadata": {"document_type": "amendment act"},
+        },
+    ]
+    items = [
+        {
+            "kind": "corpus_amendment_act",
+            "citation_path": act["citation_path"],
+            "workspace_path": f"context/amendment-act-{n}.txt",
+        }
+        for n, act in enumerate(acts)
+    ]
+    written = attempt(
+        *starts, body=PRINTED, manifest={"context_files": items}, others=acts
+    )
+    unit = resolve_corpus_source_unit(STATUTE, written[2])
+    documents = {d.citation_path: d for d in unit.amendment_documents}
+    context = _workspace(written[0]) / "context"
+    context.mkdir()
+    for n, act in enumerate(acts):
+        text = _render_amendment_document(documents[act["citation_path"]])
+        (context / f"amendment-act-{n}.txt").write_text(text + "\n")
+    return written, context / "amendment-act-0.txt"
+
+
+def test_a_bound_amendment_dates_a_start_as_in_the_validator(attempt):
+    # The act states 2008-10-01. No document supports the two other starts.
+    written, _ = _with_act(attempt, "2008-10-01", "2009-10-01", SCAFFOLD)
+    audit = _audit(written)
+    assert audit.not_measured is None
+    assert _ids(audit) == {
         f"start_forbidden:{SCAFFOLD}",
         f"start_without_basis:{SCAFFOLD}",
+        "start_without_basis:2009-10-01",
     }
+
+
+@pytest.mark.parametrize("fault", ["no citation", "other text", "no file"])
+def test_an_amendment_that_cannot_be_bound_is_not_measured(attempt, fault):
+    if fault == "no citation":
+        manifest = {"context_files": [{"kind": "corpus_amendment_act"}]}
+        written = attempt("2008-10-01", body=PRINTED, manifest=manifest)
+    else:
+        written, text = _with_act(attempt, "2008-10-01")
+        text.write_text("Another act.\n") if fault == "other text" else text.unlink()
+    audit = _audit(written)
+    assert audit.findings == []
+    assert audit.not_measured.startswith("the basis rule failed: ")
 
 
 def test_a_dropped_amendment_document_exempts_nothing(attempt):

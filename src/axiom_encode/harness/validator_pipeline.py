@@ -163,7 +163,10 @@ from axiom_encode.generalist_review_record import (
     empty_deferred_companion_test,
     review_evidence_digests,
 )
-from axiom_encode.harness.amendment_start_evidence import amendment_starts
+from axiom_encode.harness.amendment_start_evidence import (
+    amendment_starts,
+    release_page_text,
+)
 from axiom_encode.harness.amendment_timing import amendment_timing_issues
 from axiom_encode.harness.coverage_exemptions import (
     CoverageDemand,
@@ -40087,14 +40090,7 @@ class ValidatorPipeline:
     def _release_page_text(self, citation_path: str) -> str | None:
         """The text of one page of the bound corpus release, or ``None``."""
 
-        if not isinstance(self.local_corpus_release, LocalCorpusRelease):
-            return None
-        try:
-            return resolve_local_corpus_source(
-                citation_path, self.local_corpus_release
-            ).body
-        except (CorpusResolutionError, OSError, TypeError, ValueError):
-            return None
+        return release_page_text(self.local_corpus_release, citation_path)
 
     def _with_publisher_heading(
         self,

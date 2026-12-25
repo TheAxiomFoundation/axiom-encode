@@ -25,8 +25,9 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Mapping, Sequence
 
@@ -35,6 +36,10 @@ import yaml
 from axiom_encode import __version__
 from axiom_encode.corpus_resolver import CorpusResolutionError, LocalCorpusRelease
 from axiom_encode.harness import start_date_evidence
+from axiom_encode.harness.amendment_start_evidence import (
+    amendment_starts,
+    release_page_text,
+)
 from axiom_encode.harness.publisher_history_notes import corpus_publisher_history_notes
 
 if TYPE_CHECKING:
@@ -207,14 +212,29 @@ def basis_code() -> dict[str, str]:
     }
 
 
-def _amendment_context(manifest: Mapping[str, Any]) -> bool:
-    """Whether the validator had amendment documents, as the manifest records it.
+def _amendment_documents(
+    workspace: Path, citation: str, release: LocalCorpusRelease
+) -> tuple[Any, ...]:
+    """The amendment documents that the validator had, bound as it binds them.
 
     Only the documents in the workspace count. The validator does not get the
-    ones that the size limit dropped (``dropped_amendment_documents``).
+    ones that the size limit dropped (``dropped_amendment_documents``). A
+    document that the release or the workspace does not confirm raises
+    ``ValueError``: the audit is then not measured.
     """
-    return any(
-        item["kind"] == "corpus_amendment_act" for item in manifest["context_files"]
+    from axiom_encode.harness import evals
+
+    path = workspace / "context-manifest.json"
+    raw = path.read_bytes()
+    if not any(
+        item["kind"] == "corpus_amendment_act"
+        for item in json.loads(raw)["context_files"]
+    ):
+        return ()
+    return evals._amendment_documents_visible_in_context_manifest(
+        evals.resolve_corpus_source_unit(citation, release).amendment_documents,
+        path,
+        expected_manifest_sha256=hashlib.sha256(raw).hexdigest(),
     )
 
 
@@ -247,15 +267,20 @@ def _basis_findings(
     metadata = json.loads(
         (workspace / "source-metadata.json").read_text(encoding="utf-8")
     )
-    manifest = json.loads(
-        (workspace / "context-manifest.json").read_text(encoding="utf-8")
-    )
+    documents = _amendment_documents(workspace, citation, release)
     text = (workspace / "source.txt").read_text(encoding="utf-8").strip()
     if text != source.strip():
         return [], "the encode saw another source text"
     evidence = start_date_evidence.candidate_start_date_evidence(
-        citation, metadata, release, amendment_context=_amendment_context(manifest)
+        citation, metadata, release, amendment_context=bool(documents)
     )
+    if documents:
+        evidence = replace(
+            evidence,
+            amendment_starts=amendment_starts(
+                documents, {}, partial(release_page_text, release)
+            ),
+        )
     if evidence.stated_metadata is None:
         # The rule would refuse a start that the unread row metadata supports.
         return [], "the attested row is not in the bound release"
