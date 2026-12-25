@@ -47836,6 +47836,21 @@ _ITEM_TURN = re.compile(
 )
 
 
+def _holds_own_label(before: str, item: str) -> bool:
+    """Whether the text before an item already prints the item's own label."""
+
+    label = re.match(r"\s*\([A-Za-z0-9]+\)", item)
+    return label is not None and any(
+        not re.search(
+            r"(?:clauses?|paragraphs?|sections?|items?|\(\s*\w{1,5}\s*\)|\d[A-Za-z]*)"
+            r"(?:\s+(?:and|or|to|through)|,)?\s*$",
+            before[: found.start()],
+            re.I,
+        )
+        for found in re.finditer(re.escape(label.group().strip()) + r"\s", before)
+    )
+
+
 def _listed_item_starts(
     branches: Sequence[SourceStructureBranch], owner: SourceStructureBranch, start: int
 ) -> set[int]:
@@ -47856,6 +47871,7 @@ def _listed_item_starts(
         label = branch.path[-1]
         if items and (
             re.search(r"\n[ \t]*\n[ \t]*[^\s(]", items[-1].text)
+            or _holds_own_label(items[-1].text, branch.text)
             or not any(
                 _parenthesized_outline_label_follows(items[-1].path[-1], label, kind)
                 for kind in _parenthesized_legal_outline_categories(label)

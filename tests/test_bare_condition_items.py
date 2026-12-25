@@ -105,6 +105,44 @@ def test_a_definition_is_not_an_item():
     assert sc._listed_item_starts((root, item, term), root, 10) == {20}
 
 
+@pytest.mark.parametrize(
+    ("first", "starts"),
+    [
+        # Ten stored rows of federal law print their paragraphs in one line: item (i)
+        # holds the real (ii), and the "(ii)" that is recognized stands in a later
+        # paragraph.
+        (
+            "(i) the license is current, and (ii) the fee is paid. "
+            "(B) Permits (i) In general A permit lasts one year. ",
+            {20},
+        ),
+        (
+            "(i) the fee is due (or, if later, was so described), (ii) the fee is "
+            "paid. (C) Presence (i) In general ",
+            {20},
+        ),
+        # A reference that prints the next label is no item.
+        ("(i) the account in paragraph (1)(A)(ii) is open; or ", {20, 400}),
+        (
+            "(i) the account in section 410( l )(ii) of this title is open; or ",
+            {20, 400},
+        ),
+        ("(i) the account in clause (i) or (ii) is open; or ", {20, 400}),
+        ("(i) the license is current; and ", {20, 400}),
+    ],
+)
+def test_a_list_ends_when_an_item_prints_the_next_label(first, starts):
+    root, item, later = (
+        sc.SourceStructureBranch(path, "", "", text, start, 900)
+        for path, text, start in (
+            ((), "text", 0),
+            (("i",), first, 20),
+            (("ii",), "(ii) Renewal The permit is valid.", 400),
+        )
+    )
+    assert sc._listed_item_starts((root, item, later), root, 10) == starts
+
+
 def test_a_deferred_first_item_leaves_the_other():
     branches = sc.recognize_source_structure(SOURCE)
     (clause,) = sc._source_exception_branches(
