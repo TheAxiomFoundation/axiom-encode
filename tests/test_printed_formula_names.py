@@ -540,3 +540,127 @@ def test_many_stated_constants_take_one_comparison(monkeypatch):
     assert len(calls) < 200
     constants["amount_c"] = 7
     assert not sc._formula_has_printed_arithmetic_shape(rule, constants, **options)
+
+
+# The second outside review.
+@pytest.mark.parametrize(
+    "text,formula",
+    [
+        ("The pay is annual salary ÷ 52.", "annual_salary[grade] / 52"),
+        ("The pay is annual salary ÷ 52.", "pay_scale[grade] / 52"),
+        (LEVY, "full_levy[band] * weeks_flown / 52"),
+    ],
+)
+def test_table_lookup_counts_as_its_operand(text, formula):
+    assert matches(text, formula)
+    assert not matches(text, formula.replace("/ 52", "* 52"))
+    assert not matches(text, f"{formula} * 2")
+    # Two rows of a table are two operands.
+    row = formula.split("]")[0] + "]"
+    assert not matches(text, f"{formula} + {row.replace('[', '[other_')} - {row}")
+
+
+@pytest.mark.parametrize(
+    "printed,other",
+    [
+        ("weekly_periods", "weekly_periods_2025"),
+        ("children", "children_18"),
+        ("amount_b", "amount_b_2020"),
+        ("amount_b", "amount_2_b"),
+    ],
+)
+def test_number_in_a_name_counts(printed, other):
+    assert not matches(PLAIN, RIGHT.replace(printed, other))
+
+
+def test_two_names_for_one_operand():
+    text = "The levy is rate × days + days ÷ 52."
+    assert matches(text, "rate * days + days / 52")
+    assert not matches(text, "rate * days + number_of_days / 52")
+    assert not matches(PLAIN, RIGHT.replace("3)", "3 + number_of_children - children)"))
+
+
+def test_exact_name_comes_first():
+    text = "The levy is A × (B − C) ÷ 52, where B is the C total."
+    names = {"rate": "", "days": "the number of rates"}
+    assert sc._linked_printed_names(names, ["rate"]) == {"rate": "rate"}
+    assert sc._whole_printed_formula(text) is None
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        " * (children - 3) / (children - 3)",
+        " * (3 - children) / (3 - children)",
+        " * amount_a / amount_a",
+        " / (1 / weekly_periods) / weekly_periods",
+        " * (children - children) / (children - children)",
+    ],
+)
+def test_new_divisor_could_be_zero(extra):
+    assert not matches(PLAIN, RIGHT + extra)
+
+
+def test_divisor_that_the_text_prints_stays_free():
+    text = "The levy is A × (B − C) ÷ (D × E)."
+    assert matches(text, "a / d * (b - c) / e")
+    assert matches(text, "a * (b - c) / (e * d)")
+    assert not matches(text, "a * (b - c) / (d * e) * b / b")
+    # A constant that isn't zero can't make a new gap.
+    assert matches(LEVY, "full_levy * weeks_flown / year", {"year": 52})
+
+
+@pytest.mark.parametrize(
+    "sentence,right",
+    [
+        ("The kite levy must be rounded up to the complete dollar.", True),
+        ("The kite levy for a season is rounded up to the next dollar.", True),
+        ("The result must be rounded up to the nearest whole dollar.", True),
+        ("The season must be rounded up to a whole week.", False),
+        ("The season must be rounded up to a whole number.", False),
+        ("The result must be rounded up to the nearest ten dollars.", False),
+        ("The kite levy must be rounded up to the nearest 5 cents.", False),
+        ("The kite levy must be rounded up.", False),
+        ("The kite levy must be rounded up to a dollar if it is low.", False),
+        ("The late fee is rounded up to a dollar.", False),
+        ("The late fee is $5. The result is rounded up to a dollar.", False),
+    ],
+)
+def test_rounding_sentence_belongs_to_this_result(sentence, right):
+    text = f"The kite levy for a season is {PRINTED}."
+    assert (
+        sc._formula_has_printed_arithmetic_shape(
+            f"ceil({RIGHT})",
+            {},
+            printed_text=text,
+            raw_text=text,
+            source_text=f"{text}\n{sentence}",
+        )
+        is right
+    )
+
+
+FACTORS = ("basic rate", "paid hours", "loading factor", "zone factor", "daily units")
+
+
+def test_five_names_that_match_nothing_are_still_compared():
+    text = f"The levy is {' × '.join(FACTORS)} ÷ 52."
+    assert matches(text, "v * w * x * y * z / 52")
+    for wrong in ("v*w*x*y*z*52", "v*w*x*y/z/52", "v*w*x*y*z/52*2", "v*w*x*y/52"):
+        assert not matches(text, wrong)
+    assert not matches(text, "u * v * w * x * y * z / 52")
+
+
+def test_search_that_gets_too_large_does_what_it_did_before(monkeypatch):
+    text = f"The levy is {' × '.join(FACTORS)} ÷ 52."
+    monkeypatch.setattr(sc, "_PRINTED_BINDING_LIMIT", 100)
+    assert matches(text, "v * w * x * y * z * 52")
+    # Names that match leave little to search.
+    named = " * ".join(name.replace(" ", "_") for name in FACTORS)
+    assert not matches(text, f"{named} * 52")
+
+
+def test_piece_that_the_older_reader_takes_from_elsewhere_keeps_its_demand():
+    formula = "the levy is amount A × (B − C) ÷ 52."
+    assert sc._whole_printed_formula(f"Under rule 9, {formula}") is not None
+    assert sc._whole_printed_formula(f"Under rule 40-18-2, {formula}") is None

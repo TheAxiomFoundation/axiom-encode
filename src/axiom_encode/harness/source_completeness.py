@@ -39807,9 +39807,12 @@ def _whole_printed_formula(text: str) -> _PrintedFormula | None:
 
 
 def _name_words(text: str) -> frozenset[str]:
-    """The words that make a name, without fillers, "number of" and a plural s."""
+    """The words that make a name, without fillers, "number of" and a plural s.
 
-    words = re.findall(r"[^\W\d_]+", text.casefold())
+    A number counts as a word: ``children_18`` is not ``children``.
+    """
+
+    words = re.findall(r"[^\W\d_]+|\d+", text.casefold())
     fillers = _AROUND_PRINTED_FORMULA | {"number", "count", "person", "s"}
     return frozenset(
         {"children": "child"}.get(word, word.removesuffix("s"))
@@ -39894,29 +39897,122 @@ def _arithmetic_value(node: ast.expr, symbols: Mapping[str, int]) -> Fraction | 
     return None
 
 
-_ROUNDED_RESULT = re.compile(
-    r"(?:\A|[.;\n])\s*(?:\(?\w{1,4}\)?\s+)??[Tt]he\s+(?P<subject>[^,.;:=—\n]+?)\s+"
-    r"(?:must|shall|is|is\s+to)\s+(?:be\s+)?(?=round)(?P<rounding>[^.;\n]*)"
+def _arithmetic_divisors(
+    node: ast.expr, symbols: Mapping[str, int], nonzero: Collection[str]
+) -> set[Fraction | None]:
+    """The factors that an expression divides by and that could be zero."""
+
+    def factors(item: ast.expr) -> Iterator[ast.expr]:
+        if isinstance(item, ast.UnaryOp):
+            yield from factors(item.operand)
+        elif isinstance(item, ast.BinOp) and isinstance(item.op, (ast.Mult, ast.Div)):
+            yield from factors(item.left)
+            # A divisor inside a divisor is met on its own.
+            if isinstance(item.op, ast.Mult):
+                yield from factors(item.right)
+        else:
+            yield item
+
+    found: set[Fraction | None] = set()
+    for division in ast.walk(node):
+        if not isinstance(division, ast.BinOp) or not isinstance(division.op, ast.Div):
+            continue
+        for factor in factors(division.right):
+            names = {n.id for n in ast.walk(factor) if isinstance(n, ast.Name)}
+            if isinstance(factor, ast.Name) and factor.id in nonzero:
+                continue
+            if names or not isinstance(factor, ast.Constant):
+                value = _arithmetic_value(factor, symbols)
+                found.add(None if value is None else abs(value))
+    return found
+
+
+class _LookupOperands(ast.NodeTransformer):
+    """Replace each table lookup (``salary[grade]``) by a name for its operand."""
+
+    def __init__(self, environment: dict[str, Any]) -> None:
+        self.environment = environment
+        self.slices: dict[str, str] = {}
+        self.values: dict[str, Any] = {}
+
+    def visit_Subscript(self, node: ast.Subscript) -> ast.expr:
+        if not isinstance(node.value, ast.Name):
+            return node
+        table = node.value.id
+        index = ast.unparse(node.slice)
+        # Two rows of one table are two operands.
+        name = table if self.slices.setdefault(table, index) == index else None
+        name = name or f"{table}[{index}]"
+        self.values[name] = _known_numeric_formula_value(node, self.environment)
+        return ast.copy_location(ast.Name(id=name, ctx=ast.Load()), node)
+
+
+_ROUNDED_TO_A_UNIT = (
+    r"(?:must|shall|is|is\s+to)\s+(?:be\s+)?"
+    r"rounded\s+(?P<direction>up|down)(?:wards?)?\s+to\s+(?:the|an?)\s+"
+    r"(?:(?:nearest|next)\s+)?(?:(?:higher|lower)\s+)?"
+    r"(?:(?:whole|complete|full)\s+)?(?:dollar|euro|pound|number)\s*(?:[.;]|\Z)"
+)
+_PRINTED_RESULT_NAME = re.compile(
+    r"[^A-Za-z]*(?:\([a-z]+\)\s*)?(?:Under\s[^,]*,\s*)?[Tt]he\s+"
+    r"(?P<name>[\w\s'’-]+?)(?P<rest>\s+(?:for|of|in)\s[\w\s'’-]+?)?\s+"
+    r"(?:is|are|equals)\b"
 )
 
 
-def _source_rounds_the_result(source_text: str, lead: str, function: str) -> bool:
-    """Whether a sentence rounds what the formula gives, in this direction."""
+def _source_rounds_the_result(
+    source_text: str, lead: str, printed: str, function: str
+) -> bool:
+    """Whether a sentence rounds this formula's result to a whole unit.
 
-    direction = {"ceil": "upward", "floor": "downward"}[function]
-    return any(
-        (
-            sentence["subject"].casefold() == "result"
-            or re.search(rf"\b{re.escape(sentence['subject'])}\b", lead)
+    Its subject is what the lead sentence defines ("the kite levy"), or "the
+    result" in the sentence right after the formula.
+    """
+
+    direction = {"ceil": "up", "floor": "down"}[function]
+    label = r"\s*(?:\(?\w{1,4}\)?\s+)?"
+    patterns = [
+        rf"{re.escape(printed.strip())}\s*[.;]{label}The\s+result\s+{_ROUNDED_TO_A_UNIT}"
+    ]
+    defined = _PRINTED_RESULT_NAME.match(lead)
+    if defined is not None:
+        name = r"\s+".join(map(re.escape, defined["name"].split()))
+        rest = r"\s+".join(map(re.escape, (defined["rest"] or "").split()))
+        patterns.append(
+            rf"(?:\A|[.;\n]){label}[Tt]he\s+{name}(?:\s+{rest})?\s+"
+            rf"{_ROUNDED_TO_A_UNIT}"
         )
-        and _rounding_only_direction(sentence["rounding"]) == direction
-        and _rounding_direction_at(sentence["rounding"], 0, len(sentence["rounding"]))
-        for sentence in _ROUNDED_RESULT.finditer(source_text)
+    return any(
+        match["direction"] == direction
+        for pattern in patterns
+        for match in re.finditer(pattern, source_text)
     )
 
 
-# Beyond this many ways to bind the names of a rule, the older check decides.
+# After this many ways to bind the names of a rule, the older check decides.
 _PRINTED_BINDING_LIMIT = 720
+
+
+def _printed_bindings(
+    options: Sequence[Sequence[tuple[str | None, int]]],
+) -> Iterator[tuple[tuple[str | None, int], ...]]:
+    """Each way to give every name an option, with no printed place used twice."""
+
+    def extend(
+        chosen: tuple[tuple[str | None, int], ...],
+    ) -> Iterator[tuple[tuple[str | None, int], ...]]:
+        if len(chosen) == len(options):
+            yield chosen
+            return
+        taken = {place for place, _symbol in chosen if place is not None}
+        for option in options[len(chosen)]:
+            if option[0] not in taken:
+                yield from extend((*chosen, option))
+
+    places = {place for names in options for place, _symbol in names if place}
+    needed = sum(all(place for place, _symbol in names) for names in options)
+    # More names than places: no binding exists, and none needs a search.
+    return extend(()) if needed <= len(places) else iter(())
 
 
 def _formula_has_printed_arithmetic_shape(
@@ -39939,7 +40035,8 @@ def _formula_has_printed_arithmetic_shape(
     new demand is strict: each name of the rule must state its printed name, a
     named constant needs its value in the source, and rounding needs a sentence
     that rounds the result. Where it demanded nothing, a name that states no
-    printed name may stand for any that is left, as before.
+    printed name may stand for any that is left, as before, and a table lookup
+    counts as its operand.
     """
 
     printed = _whole_printed_formula(printed_text)
@@ -39961,12 +40058,20 @@ def _formula_has_printed_arithmetic_shape(
         and not (
             inner is rule.args[0]
             and _source_rounds_the_result(
-                source_text, printed_text.partition(printed.printed)[0], rule.func.id
+                source_text,
+                printed_text.partition(printed.printed)[0],
+                printed.printed,
+                rule.func.id,
             )
         )
     ):
         return False
     rule = inner
+    if not strict:
+        # The text prints no index. The strict check has always refused a lookup.
+        lookups = _LookupOperands(environment)
+        rule = lookups.visit(rule)
+        environment = environment | lookups.values
 
     expression = ast.parse(printed.expression, mode="eval").body
     # Definitions count only when the whole source is this formula and them:
@@ -40013,21 +40118,26 @@ def _formula_has_printed_arithmetic_shape(
                 if name not in constants or place not in stated
             )
         choices.append(options)
-    if math.prod(map(len, choices)) > _PRINTED_BINDING_LIMIT:
-        return not strict
-    for choice in itertools.product(*choices):
-        taken = [place for place, _symbol in choice if place is not None]
-        if len(set(taken)) != len(taken):
-            continue
+    nonzero = {name for name, value in constants.items() if value != 0}
+    for tried, choice in enumerate(_printed_bindings(choices)):
+        if tried == _PRINTED_BINDING_LIMIT:
+            return True
+        taken = {place for place, _symbol in choice if place is not None}
         # A place that no name of the rule takes can hold its stated value.
         values = places | {
             place: _number_symbol(stated[place])
-            for place in (open_places & stated.keys()) - set(taken)
+            for place in (open_places & stated.keys()) - taken
         }
-        symbols = [symbol for _place, symbol in choice]
+        symbols = bound | {
+            name: symbol for name, (_place, symbol) in zip(free, choice, strict=True)
+        }
         expected = _arithmetic_value(expression, values)
-        if expected is not None and expected == _arithmetic_value(
-            rule, bound | dict(zip(free, symbols, strict=True))
+        if (
+            expected is not None
+            and expected == _arithmetic_value(rule, symbols)
+            # A new divisor could be zero where the printed formula has a value.
+            and _arithmetic_divisors(rule, symbols, nonzero)
+            <= _arithmetic_divisors(expression, values, ())
         ):
             return True
     return False
