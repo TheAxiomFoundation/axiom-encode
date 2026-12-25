@@ -11145,9 +11145,10 @@ def _analyze_rulespec_payload(
         branches, source_text, all_covered_paths, deferred_paths
     )
     # In a row with a habit, the text alone can prove a part too, and its deferral.
-    # The marks don't ask for that very part again.
+    # The marks don't ask for that very part again. The text's part starts with its line.
+    blanks = re.compile(r"\s*")
     deferred_in_the_text = {
-        (branch.start, *branch.path)
+        (blanks.match(source_text, branch.start).end(), *branch.path)
         for branch in branches
         if marked.has_a_habit and _path_is_deferred(branch.path, deferred_paths)
     }

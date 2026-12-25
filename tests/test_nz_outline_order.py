@@ -72,7 +72,7 @@ def read(row, newline="\n"):
         ("1 aa ab a b 2 a aa b", "1 1/aa 1/ab 1/a 1/b 2 2/a 2/aa 2/b"),
         ("1 1AA 1B 2", "1 1AA 1B 2"),
         # Capitals below a small roman numeral.
-        ("1 a- i- A B ii b 2", "1 1/a 1/a/i 1/a/i/A 1/a/i/B 1/a/ii 1/b 2"),
+        ("1 a- i- A AA B ii 2", "1 1/a 1/a/i 1/a/i/A 1/a/i/AA 1/a/i/B 1/a/ii 2"),
     ],
 )
 def test_the_habits(row, parts):
@@ -100,6 +100,7 @@ def test_the_habits(row, parts):
             f"h i j {K_TO_U} v v/i v/ii v/iii v/iv v/v 2",
         ),
         (f"{TO_H} i j: i 2", "h i j j/i 2"),
+        (f"{TO_H}- i: ii: i: i: ii: j 2", "h h/i h/ii i i/i i/ii j 2"),
         (f"{TO_H} i j- i ii l 2", "h i j j/i j/ii l 2"),
         (f"{TO_H}; ~and_is_liable— i; j 2", "h i j 2"),
         # The words above i and the label below it don't agree, or one says nothing.
@@ -117,7 +118,8 @@ def test_the_habits(row, parts):
         (f"{TO_H} i ia 2", None),
         (f"{TO_H}- i- A ii 2", None),
         (f"{TO_H} i", None),
-        # Closing words behind (h) open the list, or (i) itself opens it.
+        # Closing words open the list, or (i) itself opens it.
+        (f"{TO_H} i j; ~and_is_liable— i; ii 2", None),
         (f"{TO_H}; ~and_is_liable— i; ii 2", None),
         (f"{TO_H}, ~and_is_liable— i; ii 2", None),
         (f"{TO_H}! ~[Repealed] i ii 2", None),
@@ -218,8 +220,8 @@ def test_a_second_reading_counts_only_beside_a_habit(row):
         ),
         (
             "1 a{} c 2",
-            "b (b) b. (b)_now b_now b_$10 ba (ba)_now ba_now bb bc bd",
-            "be bad a d 2",
+            "b (b) b. b) (b)_now b_now b_$10 ba (ba)_now ba_now bd (bh)",
+            "be bad (bad a d 2",
         ),
         ("1 a-{} i{} iii 2 4", "ii (ii)_now ii_now iia iid", "is i iii iv v"),
     ],
@@ -245,10 +247,12 @@ After section 9(4), add the following:
 After subsection (4), insert/the text of the Schedule\u2014
 In section 9, the following is added:
 Replace section 12 with:/Levies
+by replacing paragraph (a) with this:
 Subsection (4) is replaced by the following:
 by substituting for that amount:
 Section 9 applies as if it contained the following new subsection:
-Section 9 is amended by this\u2014
+In section 9, the following new paragraphs are added\u2014
+Section 9 has the following schedule:
 Section 9 is amended as follows:
 Section 9 is amended to say:
 Section 9 is modified to read as follows:
@@ -262,7 +266,11 @@ Examples: two kites
 Example 1\u2014Kites"""
 OWN_TEXT = """The levy is found by adding these amounts:
 In addition to the duties of section 9,\u2014
-The board may amend an assessment if\u2014
+The following sections do not apply to a kite school:
+In this section, the following definitions apply:
+A levy may be paid in substitution for another levy if\u2014
+A levy may be amended by the board if\u2014
+The levy on a replacement kite is found by this:
 The board may insert a date./It must do this:
 The board may insert a date;/or do this:
 The levy is added to this:/the rate of section 9:
@@ -306,6 +314,8 @@ def test_capitals_and_words_of_two_parts_beside_other_text():
 def test_only_the_next_level_stands_below_words_that_open_a_list():
     for row in ("1 2: 4", "1 2 ~It_says— ~Levies 4", "1 a- c 2", "1 1AA- 1A 2"):
         assert read(row).endswith(OPENS)
+    for row in ("1 a; ~It_says— ~Levies c 2", "1 a- i; ~It_says— ~Levies iii 2"):
+        assert read(row).endswith(OPENS)
     for row in ("1 3- 4", "1 3 ~It_says— 4", "1 a- i- A- B 2"):
         assert read(row).endswith(OPENS)
     # Items can end with a colon, and a row without a habit reads as before.
@@ -318,14 +328,17 @@ def test_only_the_next_level_stands_below_words_that_open_a_list():
 
 
 def test_each_inserted_label_needs_its_mark_beside_a_habit():
-    for row, label in (("1 3 ~3A_This_is_new. 4", "3A"), ("1 a b ~bc c 2 4", "bc")):
+    for row, label in (
+        ("1 3 ~3A_This_is_new. 4", "3A"),
+        ("1 a b ~bc c 2 4", "bc"),
+        ("1 a b ~(bh)_or_this c 2 4", "bh"),
+        ("1 a- i; ~ia_or_this ii 2 4", "ia"),
+        ("1 a- i- A; ~AA B 2", "AA"),
+        ("1 a- i- A; ~AH_or_this B 2", "AH"),
+    ):
         assert read(row).endswith(f"comes before `{label}`, which has no mark")
+    assert read("1 a- i- A; ~A_kite_or ~AM_radio B 2").endswith("i/A 1/a/i/B 2")
     assert read("1 2 ~2A_This_is_new. 3") == "1 2 3"
-
-
-def test_an_inserted_capital_needs_its_mark():
-    assert read("1 a- i- A ~AA B 2") == "`AA` below label `A` has no mark"
-    assert read("1 a- i- A AA B 2") == "1 1/a 1/a/i 1/a/i/A 1/a/i/AA 1/a/i/B 2"
 
 
 LEAVE_OUT = "Carry a receipt."

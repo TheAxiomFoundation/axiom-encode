@@ -1523,7 +1523,7 @@ The whole row gives no parts if one label
 - is anything else, such as a capital letter below a paragraph, or
 - has an inserted label below it that stands alone on its line without a mark: any
   one of its number below a subsection (2A or 2D below 2), the next one below a
-  paragraph, subparagraph or capital.
+  paragraph or subparagraph.
 
 A row with fewer than two numbered labels has no parts either: one number can be
 the row's own. If a row has two or more and gives no parts, the advisory check
@@ -1554,10 +1554,10 @@ two parts counts for the deeper one, or the shorter of two at one depth (if the 
 holds a label, for none), and a
 quote of a heading alone counts for the part above it. If the publisher leaves out the mark of a plain number, letter or
 numeral that ends its list, the text of that label belongs to the part before it. So
-does the text of a capital that ends its list, and of aa ahead of a. The closing words of
-a subsection, and a definition below its paragraphs, belong to its last paragraph, also
-where that one is repealed. If all of the list below (h) but (i) is repealed, that (i)
-can read as paragraph (i). And no list of the lines that quote other law is complete.
+does the text of a capital that ends its list. The closing words of a subsection, and a
+definition below its paragraphs, belong to its last paragraph, also where that one is
+repealed. If all of the list below (h) but (i) is repealed, that (i) can read as
+paragraph (i). And no list of the lines that quote other law is complete.
 
 **A deferral still gets a finding.** This check accepts a precise deferral of a part.
 But `complete-source-unit:deferral/reason-imprecise` reads the text without the marks.

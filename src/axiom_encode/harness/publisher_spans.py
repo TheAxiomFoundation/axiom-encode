@@ -31,18 +31,20 @@ _APPLICATION_HEADING = re.compile(
 _MARKED_NUMBER = re.compile(r"([1-9][0-9]{0,3})([A-Z]*)")
 _MARKED_LETTERS = re.compile(r"[a-z]+")
 _MARKED_CAPITALS = re.compile(r"[A-Z]+")
-# The label that a line without a mark starts with: "2", "(2)", "2 Fly.", "ba" or "b: now",
-# but not "2.5", "2,000" or "be". An inserted one ends in a to d, since "of" is a word.
+# The label that a line without a mark starts with: "2", "(2)", "2 Fly.", "ba", "(be)" or
+# "AA", but not "2.5", "2,000", "be" or "A", which can be words.
 _LABEL_OF_A_LINE = re.compile(
-    r"\(?([0-9]+[A-Z]*|[ivx]{2,}[a-d]?|[a-z][a-d]?)(?=\)|[.:]?(?:\s|\Z))"
+    r"\(([0-9A-Za-z]{1,5})\)"
+    r"|([0-9]+[A-Z]*|[ivx]{2,}[a-d]?|[a-z][a-d]?|[A-Z][A-H])[).:]?(?:\s|\Z)"
 )
 # Labels below such a line aren't those of the row: "After section 9(4), insert:" or
 # "applies as if it read:", but not "is found by adding these amounts:".
 _LAW_WORD = r"(?:section|paragraph|clause|part|schedule|definition)s?\b"
 _QUOTES_LAW = re.compile(
-    r"\b(?:insert|substitut|amended (?:by|as|to)\b|replac.*\b(?:with|by)\b"
-    rf"|add(?:s|ed|ing)?\b.*{_LAW_WORD}|following (?:new )?(?:sub)?{_LAW_WORD}"
-    r"|(?:add(?: the following)?|is added|read(?:s|ing)?(?: as follows)?)\W*\Z)",
+    r"\b(?:insert|substitut(?:e[sd]?|ing)\b|replac(?:e[sd]?|ing)\b.*\b(?:with|by)\b"
+    rf"|amended (?:as|to)\b|add(?:s|ed|ing)?\b.*{_LAW_WORD}"
+    rf"|(?:following (?:new )?(?:sub)?{_LAW_WORD}|add(?: the following)?"
+    r"|(?:is|are) added|read(?:s|ing)?(?: as follows)?)\W*\Z)",
     re.IGNORECASE,
 )
 _EXAMPLE = re.compile(r"(?:Worked e|E)xamples?(?: [0-9]+\b.*|[:\u2014].*)?")
@@ -301,7 +303,7 @@ class _Habits:
                 continue
             words = line.group().rstrip().replace("\u2013", _DASH)
             if found := _LABEL_OF_A_LINE.match(words):
-                unmarked.add(found[1])
+                unmarked.add(found[found.lastindex])
             # A lead-in can run over two lines. Its last 300 characters are enough.
             sentence = f"{sentence} {words}"[-300:]
             quotes = words.endswith((":", _DASH)) and _QUOTES_LAW.search(sentence)
@@ -319,7 +321,7 @@ class _Habits:
         # The labels that lines hold without a mark, in the order of each level.
         self._unmarked = [
             sorted((at, label) for label in unmarked if (at := _order(level, label)))
-            for level in range(3)
+            for level in range(4)
         ]
 
     def doubt(self, index: int, level: int, numeral: tuple[int, str] | None) -> str:
@@ -330,16 +332,14 @@ class _Habits:
             # The letters of a list can go on below its closing words.
             if level == 0 or above.opening == _DASH:
                 return _BELOW_AN_OPENING
-        place = _order(level, token) if level < 3 else None
+        place = _order(level, token)
         if place and (held := self._held(level, place, (place[0] + 1, ""))):
             return f"comes before `{held}`, which has no mark"
         if token == "v":
             # Below t and numerals up to iv, v is the next one, or u is missing.
             two_levels = numeral is not None and "t" <= self.last[1] < "v"
         else:
-            # Below g, i is the first numeral, or h is missing.
-            is_first = level == 2 and token == "i" > self.last[1]
-            two_levels = is_first and self._level_of_i(index) != 2
+            two_levels = level == 2 and token == "i" and self._level_of_i(index) != 2
         return _TWO_LEVELS if two_levels else ""
 
     def level(
@@ -391,11 +391,13 @@ class _Habits:
     def _level_of_i(self, index: int) -> int | None:
         """2 for the first numeral below a letter, 1 for the letter after h, or None.
 
-        The next label and the words above have to agree, and no line may hold a
-        label between without its mark.
+        Below g it can be the letter too, if h is missing. The next label and the words
+        above have to agree, and no line may hold a label between without its mark.
         """
 
         letter, opening = self.last[1], self._above[index].opening
+        if letter >= "i":
+            return None if opening == ";" else 2
         below = "".join(self._tokens[index + 1 : index + 2])
         if letter >= "g" and opening == ":" == self._above[index - 1].opening:
             # The items above end with a colon too, so it opens no list.
@@ -439,7 +441,7 @@ def _order(level: int, token: str) -> tuple[int, str] | None:
 
     if (found := _PLACES[level].fullmatch(token)) is None:
         return None
-    value = (int, ord, _NUMERALS.get)[level](found[1])
+    value = (int, ord, _NUMERALS.get, ord)[level](found[1])
     return None if value is None else (value, found[2])
 
 
@@ -482,11 +484,12 @@ def _roman(value: int) -> str:
     return numeral
 
 
-# Numbers, letters and numerals, each with the letters of an inserted label.
+# Numbers, letters, numerals and capitals, with the letters of an inserted label.
 _PLACES = (
     _MARKED_NUMBER,
     re.compile(r"([a-z])([a-h]*)"),
     re.compile(r"([ivx]+)([a-h]*)"),
+    re.compile(r"([A-Z])([A-H]*)"),
 )
 _NUMERALS = {_roman(value): value for value in range(1, 40)}
 
@@ -529,12 +532,11 @@ def _is_insertion_after(part: MarkedPart, token: str) -> bool:
     if len(part.path) == 1:
         found, current = map(_MARKED_NUMBER.fullmatch, (token, label))
         return found is not None and found[2] != "" and found[1] == current[1]
-    if len(part.path) in (2, 4):
-        kind = _MARKED_LETTERS if len(part.path) == 2 else _MARKED_CAPITALS
+    if len(part.path) == 2:
         return (
             len(token) > 1
-            and kind.fullmatch(token) is not None
-            and _suffix_follows(label, token, "a" if len(part.path) == 2 else "A")
+            and _MARKED_LETTERS.fullmatch(token) is not None
+            and _suffix_follows(label, token, "a")
         )
     following = _next_roman(part.numeral, token)
     return following is not None and following[1] != ""
