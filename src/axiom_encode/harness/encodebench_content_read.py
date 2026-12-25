@@ -38,7 +38,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from itertools import combinations
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import Any, Callable, Mapping, Sequence
 
 from axiom_encode import __version__
 from axiom_encode.harness.encodebench_content_packets import (
@@ -232,19 +232,13 @@ def run_readers(
     """
     folder = Path(folder)
     key = load_key(folder)
-    keys = sorted(k for k, v in os.environ.items() if v and _KEY_VARIABLE.fullmatch(k))
-    if keys:
-        raise ContentReadError(f"unset {', '.join(keys)}: a reader uses the login only")
-    if not model.startswith("claude-"):
-        raise ContentReadError(f"{model!r} is not the full name of a Claude model")
+    check_launch(model, parallel)
     makers = {c.get("encoder_model") for c in key["cases"].values()} - {None}
     makers |= {s["reviewer_model"] for s in key["streams"]}
     if any(not m or _CLAUDE_NAME.search(m) for m in makers):
         raise ContentReadError(
             f"a reader is of the family of the encoder or its reviewer ({sorted(makers)})"
         )
-    if not 1 <= parallel <= MAX_PARALLEL:
-        raise ContentReadError(f"1 to {MAX_PARALLEL} readers run at a time")
     unknown = set(only) - {r["folder"] for r in key["readers"]}
     if unknown:
         raise ContentReadError(f"no such reader folder: {sorted(unknown)}")
@@ -260,8 +254,15 @@ def run_readers(
             raise ContentReadError(f"{reader['folder']}: the prompt was changed")
 
     def start(reader: Mapping[str, Any]) -> str:
-        target = folder / "readers" / reader["folder"]
-        return _run_reader(target, len(reader["cases"]), model, command, timeout)
+        cases = len(reader["cases"])
+        return run_reader(
+            folder / "readers" / reader["folder"],
+            lambda text: parse_verdicts(text, cases),
+            model=model,
+            command=command,
+            timeout=timeout,
+            protocol=protocol_sha256(),
+        )
 
     counts: Counter[str] = Counter(answered=0, rejected=0)
     with ThreadPoolExecutor(max_workers=parallel) as pool:
@@ -269,8 +270,25 @@ def run_readers(
     return dict(counts)
 
 
-def _run_reader(
-    target: Path, cases: int, model: str, command: Sequence[str], timeout: float
+def check_launch(model: str, parallel: int) -> None:
+    """What holds for each model call: the login, a full model name, a few at a time."""
+    keys = sorted(k for k, v in os.environ.items() if v and _KEY_VARIABLE.fullmatch(k))
+    if keys:
+        raise ContentReadError(f"unset {', '.join(keys)}: a reader uses the login only")
+    if not model.startswith("claude-"):
+        raise ContentReadError(f"{model!r} is not the full name of a Claude model")
+    if not 1 <= parallel <= MAX_PARALLEL:
+        raise ContentReadError(f"1 to {MAX_PARALLEL} readers run at a time")
+
+
+def run_reader(
+    target: Path,
+    parse: Callable[[str], list[dict[str, Any]]],
+    *,
+    model: str,
+    command: Sequence[str],
+    timeout: float,
+    protocol: str,
 ) -> str:
     """One fresh reader; returns ``answered`` or ``rejected``."""
     environment = {k: os.environ[k] for k in _ENVIRONMENT if k in os.environ}
@@ -307,7 +325,7 @@ def _run_reader(
         wrote = max(models, key=lambda m: models[m].get("outputTokens", 0), default="")
         if not re.fullmatch(re.escape(model) + r"(-\d{8})?(\[\w+\])?", wrote):
             raise ContentReadError(f"{wrote or 'no model'} answered, not {model}")
-        verdicts = parse_verdicts(str(answer.get("result")), cases)
+        verdicts = parse(str(answer.get("result")))
     except (
         ContentReadError,
         json.JSONDecodeError,
@@ -326,7 +344,7 @@ def _run_reader(
         {
             "model": wrote,
             "all_models": sorted(models),
-            "protocol_sha256": protocol_sha256(),
+            "protocol_sha256": protocol,
             "seconds": round(time.monotonic() - started, 1),
             "tokens": tokens,
         },

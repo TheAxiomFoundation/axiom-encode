@@ -339,8 +339,7 @@ one folder outside Git, because it holds modules and texts.
   open case and writes no packet.
 - Two files are written by hand, by someone who is no reader: `decisions.jsonl` (do
   two faults name the same error, and why) and `engine.jsonl` (did the test case show
-  the fault). The engine check itself is step 6. Until then a fault counts as
-  not run.
+  the fault). The commands of the engine check below give the second one its facts.
 - A case whose module is gone or changed, or whose own text changed after the
   encode, is not read. (The module names no digest of the rows below a unit that
   has its own text, so a change there is not seen.) It counts as unsettled, with its reason.
@@ -354,6 +353,121 @@ one folder outside Git, because it holds modules and texts.
   that is each unit of `us-ca/regulation`: 557 rows of one file there have no id.
 - `sample` takes the program of a unit from a file. Until the program table
   exists (step 7) every unit is "not named".
+
+### The engine check
+
+`python -m axiom_encode.harness.encodebench_cli engine-check <step>`. It asks of each
+settled fault: does the module, when it runs, give another value than the text? **It
+only measures.** No test case of it goes into the companion file of a module or into a
+landing.
+
+| Step | What it does |
+|---|---|
+| `collect` | one claim per reader whose vote made the fault: the output, and the persons or values in question. With `--right-modules`, one claim on each drawn module that two readers called right |
+| `build` | the packets of the blind authors; the key takes the numbers that are stated before the run |
+| `author` | a blind author per packet writes the test case. **Calls a model** |
+| `map` | a blind mapper per packet enters the facts in the inputs of the module. **Calls a model** |
+| `run` | runs each case on the validation engine, and on the artifact engine when it is given |
+| `report` | the planted faults against their limit, then the outcomes |
+
+Who sees what:
+
+| | Text of the unit | Claim | Module | Expected value | What the reader said is wrong |
+|---|---|---|---|---|---|
+| Author | yes | yes | no, only the name, the entity and the kind of value of the output | writes it, with the words that give it | no |
+| Mapper | only as far as the module quotes it | no, only the facts of the author | yes | no | no |
+
+- The two claims of one fault go to different authors and different mappers.
+- The claim has the words of the reader. It can hold names of inputs, so the author is
+  told that a name or a value in it proves nothing. `collect` names each claim that has a
+  number of the reader's result (three digits or more), so that a person can look at it.
+- A quote has three words or more, and each part of it must stand in the text of its own
+  case. Only spaces, case, dashes and the form of quote marks may differ.
+- The period of the mapper is in the month of the author when the output is monthly. In
+  other cases it holds the month and is not longer than a year.
+- A program compares the two values. Numbers agree when they are equal at the coarser of
+  their two precisions, never coarser than a cent, and at four places for a value below
+  one. A text value counts only when the module has it.
+- A module that imports one that has not landed needs it by hand: `beside` in its claim.
+
+Outcome of one case:
+
+- **engine confirms**: the module gives another value than the text case.
+- **engine refutes**: it gives the same value. This case does not show the fault.
+- **not testable**, with the reason: the text does not decide, the module does not
+  compute the output, the case does not run, or the values are not of one kind.
+
+A fault has the outcome of its cases that ran. When one confirms and one refutes, it is
+"cases differ". Three marks can stand beside an outcome, and the report counts the
+confirmed cases without one: facts that no input can hold; assumed yes or no inputs that
+would turn the outcome; other assumed inputs, which are not tried.
+
+**Known answers.** Two groups are dealt among the other claims.
+
+- *Planted faults*: the edited module must confirm, the module before the edit must
+  refute. This shows that author and mapper enter a case correctly. For a yes or no
+  output the two are nearly one event, so the second says little about false alarms.
+  Below the limit the whole check is not usable.
+- *Right modules*: claims on modules that two readers called right without a doubt, with
+  the inputs of one stored test. A confirmed one is a false alarm, or a fault that both
+  readers missed; a person looks at each. These cases are easier than the close faults,
+  so the share is not a rate for them. Constants without an entity are not drawn.
+
+**Stated before the first run (2026-12-24):**
+
+| Group | Claims | Expected | Limit |
+|---|---:|---|---|
+| Planted, edited module | 16, on 8 edits | 15 confirm | 14 |
+| Planted, module before the edit | the same 16 cases | 15 refute | 14 |
+| Right modules | 16 | at most 1 confirms | none |
+
+What it does not show: a confirmed case rests on one author's reading of the text. A
+close reading stays close. A fault that the readers missed is not found here.
+
+**First run (2026-12-24),** 110 claims, `claude-opus-5-6` at high effort for authors and
+mappers. The check is usable: 16 of 16 planted cases confirm, all 16 refute on the module
+before the edit, and no right module confirms (14 refute; for 2 the text does not decide).
+Validation engine and artifact engine gave the same values.
+
+| Faults | Number | Engine confirms | Engine refutes | Not testable |
+|---|---:|---:|---:|---:|
+| Weekly read, production | 16 | 11 | 1 | 4 |
+| Weekly read, stored core run | 3 | 2 | 0 | 1 |
+| Landed modules, new in the second read | 10 | 10 | 0 | 0 |
+| Reported by other readers | 7 | 6 | 1 | 0 |
+
+- In both refuted faults the readers and the mapper entered the same fact differently.
+  So the open point is what an input means, not what the module computes.
+- In the 5 faults that are not testable, both authors say that the text does not decide.
+- In 3 of the 11 confirmed weekly faults, and in 4 of the 10 landed ones, the module has
+  no input for the fact that decides. The case then shows a missing condition, not a wrong
+  computation.
+- **A confirmed case does not settle a close reading.** On 3 more modules a later read
+  called the module right by majority. There 5 of 6 cases still confirm. In all 5 the
+  module has no input for the fact that decides, and the readers who call it right read
+  that fact into an input. So here too the open point is what an input means.
+- A lean of the author is possible, because it sees the disputed point. These cases do not
+  show one, and this run does not measure it.
+- The mark for facts without an input is on 53 of the 78 cases that confirm. In 21 of the
+  53 it holds the fact that decides. In the others the facts are harmless (such as "the
+  household applies for D-SNAP").
+- Three confirming cases are no good evidence alone: in two the mapper had to fill an
+  amount that no fact gives, in one the author used the text of another case. The mark for
+  assumed inputs stands on all three. Two of the three faults also have a sound case.
+- One fresh blind reader then read 7 open cases, mixed with 3 controls (all 3 answered
+  as known): the refuted 2, the 4 weekly ones that are not testable, and one of the 3
+  modules that most readers call right. It says fault for 3 (one refuted, two not
+  testable) and right for 4, each of them close. So the fault rate of the weekly read
+  stays as it is: no fault lost its majority.
+
+**How a later version can measure a lean and exclude it.** The author gets the persons
+and the facts, but not the output in dispute. It gets all outputs of the module in mixed
+order (name, entity, kind of value) and writes what the text gives for each. A program
+picks the disputed one afterwards. Two sorts of known answers measure a lean: disputed
+claims on modules where the text is settled, and for each claim a twin with one fact
+changed, so that the dispute falls away. This does not help where the open point is what
+an input means. There a reader has to say which fact of the text each input holds, before
+the case is entered.
 
 ### First weekly read (2026-12-24)
 
@@ -808,7 +922,8 @@ for reviewer yes**, is noise.
    the new panels are frozen. **Built**, without control cases.
 4. Check cases: index, bundle command and the first cases.
 5. Reviewer replay record and its reader in `kit-records`.
-6. Input mapping and the engine scorer for stored test cases.
+6. Input mapping and the engine scorer for stored test cases. The engine check of the
+   faults of a content read is **built**; the scorer for the check cases of step 4 is not.
 7. The program table, the exclusion lists, the draw with its tests and its
    labels, the release check of the queue, then the freeze.
 
