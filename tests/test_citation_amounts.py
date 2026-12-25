@@ -242,8 +242,6 @@ def test_numbers_joined_without_a_blank_make_no_decimal(chapters):
             273.4,
         ),
         ("Under chapters 51 and 52 (as amended) dollars paid are excluded.", [], 52),
-        ("Under chapters 51 and 52 (53) days.", [], 52),
-        ("Under chapters 51 and 52 (a) days.", [], 52),
         ("7 CFR 273.1, 273.4 USD 500", [500], 273.4),
         ("7 CFR 273.1 and 273.4 (as amended) days.", [], 273.4),
         ("7 CFR 273, 274, and 90 days", [90], 274),

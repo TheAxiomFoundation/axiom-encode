@@ -175,8 +175,8 @@ def further_numbers(
         """A further number of the list, unless an amount or a series begins there."""
         guard = ""
         if amount != _SERIES_AMOUNT:
-            section = rf"(?=\d+[a-z]*\.\d){item}|" if sections else ""
-            guard = rf"(?!(?:{section}{before}(?<=\))){joiner}{_SERIES_AMOUNT})"
+            if sections:
+                guard = rf"(?!(?=\d+[a-z]*\.\d){item}{joiner}{_SERIES_AMOUNT})"
         return rf"{guard}{before}{joiner}(?!{amount}){after}"
 
     # Within a run, only a completed section starts another series check.
