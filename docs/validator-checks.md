@@ -1466,6 +1466,24 @@ colon, semicolon or dash and no such word as "must", "is" or "applies". In a rep
 part that isn't asked for, only such a heading counts too. Any other sentence keeps its
 demand, such as "2Carry a receipt" in "1Pay.2Carry a receipt."
 
+## Colons between the paragraphs of a New Zealand list
+
+The checks cut the law into clauses at a semicolon or a full stop. New Zealand ends the
+paragraphs of some lists with a colon, so a computation in paragraph (b) was one clause
+with all of paragraph (c), and its formula was asked for the numbers of (c) too.
+
+In a New Zealand row, with or without publisher's marks, a colon now ends a clause as a
+semicolon does, if the next line is the label that comes next in the list: b after a, ab
+after a, iii after ii, or c after the last item of a list inside (b). A colon before `a`
+or `i` opens a list and ends nothing. `i` after (h) is paragraph (i), unless `ii` comes
+next. A label out of order, and the number of the next subsection, end nothing. Each
+label has to stand alone on its line. [`nz_list_colons.py`](../src/axiom_encode/harness/nz_list_colons.py)
+reads this, and the formula, output, condition and rounding checks use it.
+
+So a list with colons gives the clauses that it gives with semicolons, and the checks ask
+as much and as little of it. For instance, in "(i) the rate; plus (ii) the credit
+(divided by 52):" each item is a clause, and `(rate + credit) / 52` passes.
+
 ## Publisher marks in New Zealand formula and condition clauses
 
 A New Zealand corpus row can carry the publisher's marks for its labels and

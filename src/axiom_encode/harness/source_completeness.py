@@ -125,6 +125,7 @@ from axiom_encode.harness.numeric_recall_structural_labels import (
     running_header_discharges,
     structural_label_discharges,
 )
+from axiom_encode.harness.nz_list_colons import nz_list_colons
 from axiom_encode.harness.partnership_reporting_evidence import (
     certify_partnership_reporting,
 )
@@ -35314,8 +35315,11 @@ def _source_formula_branches(
         previous_end = deferred_end
     active_pieces.append(bare_display_text[previous_end:])
     bare_active_text = "".join(active_pieces)
+    list_colons = nz_list_colons(source_text, corpus_citation_path)
     bare_punctuation_clauses = (
-        tuple(_source_clause_spans(bare_active_text, branches=()))
+        tuple(
+            _source_clause_spans(bare_active_text, branches=(), list_colons=list_colons)
+        )
         if bare_labels
         else ()
     )
@@ -35421,12 +35425,15 @@ def _source_formula_branches(
             in {"and", "or", "but", "und", "oder", "aber"}
         ):
             continue
-        if _formula_clause_has_nonnumeric_inline_following_operands(
-            clause,
-            end=end,
-            owner=owner,
-            branches=branches,
-            source_text=source_text,
+        if (
+            end not in list_colons
+            and _formula_clause_has_nonnumeric_inline_following_operands(
+                clause,
+                end=end,
+                owner=owner,
+                branches=branches,
+                source_text=source_text,
+            )
         ):
             continue
         if _formula_clause_is_structural_chapeau(
@@ -35512,6 +35519,7 @@ def _source_formula_branches(
             obligations=obligations,
             deferred_intervals=deferred_intervals,
             worksheet_labels=worksheet_labels,
+            list_colons=list_colons,
         )
     return tuple(obligations)
 
@@ -35524,6 +35532,7 @@ def _retain_bare_punctuation_computations(
     obligations: Sequence[SourceStructureBranch],
     deferred_intervals: Sequence[tuple[int, int]],
     worksheet_labels: Sequence[tuple[int, int]],
+    list_colons: frozenset[int] = frozenset(),
 ) -> list[SourceStructureBranch]:
     """Keep the former full computation when outline boundaries split its text.
 
@@ -35537,7 +35546,8 @@ def _retain_bare_punctuation_computations(
     retained = list(obligations)
     connectives = {"and", "or", "but", "und", "oder", "aber"}
     for clause_index, (start, end, text) in enumerate(
-        _source_clause_spans(source_text, branches=()), start=1
+        _source_clause_spans(source_text, branches=(), list_colons=list_colons),
+        start=1,
     ):
         if not source_states_explicit_computation(classification_text[start:end]):
             continue
@@ -35950,9 +35960,22 @@ def _source_clause_spans(
     branches: Sequence[SourceStructureBranch],
     corpus_citation_path: str = "",
     schedule_rows: dict | None = None,
+    list_colons: frozenset[int] = frozenset(),
 ) -> Iterable[tuple[int, int, str]]:
-    """Yield offset-preserving clauses split at punctuation and structure."""
+    """Yield offset-preserving clauses split at punctuation and structure.
 
+    ``list_colons`` is for a caller that has blanked the labels of a New Zealand
+    list: the ends that `nz_list_colons` finds in the text with its labels.
+    """
+
+    # The colon behind a paragraph of a New Zealand list is read as a semicolon
+    # wherever a clause may end. The clause itself keeps it.
+    printed_text = source_text
+    if ends := list_colons | nz_list_colons(source_text, corpus_citation_path):
+        characters = list(source_text)
+        for end in ends:
+            characters[end - 1] = ";"
+        source_text = "".join(characters)
     # Mask only authenticated structural labels, preserving offsets. The
     # resulting excerpts retain every operative character of the source.
     printed_rows = _unconflicted_printed_rows(
@@ -35967,8 +35990,10 @@ def _source_clause_spans(
     bare_labels = (
         bare_outline(source_text, corpus_citation_path=corpus_citation_path) or ()
     )
-    display_text = mask_bare_labels(source_text, bare_labels)
-    boundary_text = _mask_spaced_german_sentence_labels(display_text)
+    display_text = mask_bare_labels(printed_text, bare_labels)
+    boundary_text = _mask_spaced_german_sentence_labels(
+        mask_bare_labels(source_text, bare_labels)
+    )
     boundary = re.compile(
         r";|:(?=\s*(?i:provided)\s*,?\s*(?i:that)\b)|"
         r"[.!?](?=(?:[ \t]+[A-ZÄÖÜ(]|\s*$))",
