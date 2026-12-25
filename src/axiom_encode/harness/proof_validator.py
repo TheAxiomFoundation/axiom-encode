@@ -51,6 +51,7 @@ from .leaf_paragraph_roman import (
     rule_source_us_code_chains,
     us_code_unit_chain,
 )
+from .unique_key_yaml import safe_load_unique_keys_with_position
 
 
 @dataclass(frozen=True)
@@ -86,6 +87,9 @@ POLICY_RULE_KINDS = frozenset({"derived", "derived_relation", "parameter"})
 #: the cited corpus provision.
 PROOF_SOURCE_EVIDENCE_FIELDS = ("excerpt", "quote")
 _MISSING_INTERPRETATION_ID = object()
+#: What `yaml.safe_load` raises: a YAML error, or a plain Python error for a value
+#: that does not fit its explicit tag, such as `!!bool tru`.
+YAML_LOAD_ERRORS = (yaml.YAMLError, ValueError, KeyError, IndexError, AttributeError)
 
 
 def find_plural_corpus_citation_path_issues(payload: object) -> list[str]:
@@ -179,8 +183,8 @@ def proof_source_citation_paths(content: str) -> tuple[str, ...]:
     """
 
     try:
-        payload = yaml.safe_load(content)
-    except (yaml.YAMLError, ValueError):
+        payload = safe_load_unique_keys_with_position(content)
+    except yaml.YAMLError:
         return ()
     if not isinstance(payload, dict):
         return ()
@@ -243,15 +247,18 @@ def validate_rulespec_proofs(
     When strict mode is off, any proof blocks that are present are still checked.
     """
     try:
-        payload = yaml.safe_load(content)
-    except (yaml.YAMLError, ValueError) as exc:
+        payload = safe_load_unique_keys_with_position(content)
+    except yaml.YAMLError as exc:
         interpretation_yaml_issues = []
         with contextlib.suppress(yaml.YAMLError, ValueError):
             interpretation_yaml_issues = find_interpretation_yaml_issues(content)
         return ProofValidationResult(
             passed=False,
-            issues=interpretation_yaml_issues
-            or [f"RuleSpec proof YAML parse failed: {exc}"],
+            issues=[
+                *interpretation_yaml_issues,
+                *_unread_requirement_issues(content, exc),
+                f"RuleSpec proof YAML parse failed: {exc}",
+            ],
             atoms_checked=0,
             proof_required=False,
         )
@@ -272,6 +279,7 @@ def validate_rulespec_proofs(
         else ([], set())
     )
     issues = [
+        *_proof_requirement_issues(module),
         *find_plural_corpus_citation_path_issues(payload),
         *find_noncanonical_corpus_citation_path_issues(payload),
         *interpretation_yaml_issues,
@@ -753,6 +761,117 @@ def _validate_module_interpretations(
                         f"{affect_label} must name a rule defined in this module."
                     )
     return issues
+
+
+CHECK_PROOF_REQUIREMENT_MALFORMED = declare_check(
+    "proof:requirement/malformed",
+    title="Proof requirement is not a real true or false",
+    requires=(
+        "`module.proof_validation`, when written, is a mapping that is empty or "
+        "holds only the key `required`, once, with a YAML true or false."
+    ),
+    why=(
+        "Only a real true makes a module ask for a proof on each policy rule. "
+        "Another value, a mistyped key or a repeated key can turn that off "
+        "without an error."
+    ),
+    fix="Write `required: true` under `module.proof_validation`, once.",
+    cause="encoder_output",
+    gate="ci",
+    site="axiom_encode/harness/proof_validator.py:_proof_requirement_issues",
+)
+
+
+def _proof_requirement_issue(
+    field: str, message: str, found: str | None = None
+) -> ValidationIssue:
+    return ValidationIssue(
+        f"Proof requirement malformed: `{field}` {message}",
+        check=CHECK_PROOF_REQUIREMENT_MALFORMED,
+        subject=IssueSubject(field=field),
+        expected="true or false",
+        found=found,
+    )
+
+
+def _proof_requirement_issues(module: Any) -> list[ValidationIssue]:
+    """Refuse a written proof requirement that is not a real true or false."""
+    if not isinstance(module, dict) or "proof_validation" not in module:
+        return []
+    block = module["proof_validation"]
+    field = "module.proof_validation"
+    if not isinstance(block, dict):
+        found = _written_value(block)
+        return [
+            _proof_requirement_issue(
+                field,
+                "must be a mapping with `required: true` or `required: false`, "
+                f"not {found}.",
+                found,
+            )
+        ]
+    issues = [
+        # Such as `require: true`, or `{required:true}`, which YAML reads as one key.
+        _proof_requirement_issue(
+            field,
+            f"has the unknown key {_written_value(key)}. Its only key is `required`.",
+            _written_value(key),
+        )
+        for key in block
+        if key != "required"
+    ]
+    if "required" in block and not isinstance(block["required"], bool):
+        found = _written_value(block["required"])
+        issues.append(
+            _proof_requirement_issue(
+                f"{field}.required",
+                f"must be a YAML true or false, not {found}.",
+                found,
+            )
+        )
+    return issues
+
+
+def _unread_requirement_issues(
+    content: str, error: yaml.YAMLError
+) -> list[ValidationIssue]:
+    """Name the requirement beside a parse error when its line shows the field."""
+    mark = getattr(error, "problem_mark", None)
+    lines = content.splitlines()
+    if mark is None or mark.line >= len(lines):
+        return []
+    line = lines[mark.line]
+    indent = len(line) - len(line.lstrip())
+    parent = next(
+        (
+            above
+            for above in reversed(lines[: mark.line])
+            if above.strip() and len(above) - len(above.lstrip()) < indent
+        ),
+        "",
+    )
+    block = re.compile(r"\bproof_validation[\"']?\s*:")
+    if re.search(r"\brequired[\"']?\s*:", line) and (
+        block.search(line) or block.search(parent)
+    ):
+        field = "module.proof_validation.required"
+    elif block.search(line):
+        field = "module.proof_validation"
+    else:
+        return []
+    return [_proof_requirement_issue(field, "cannot be read: see the parse error.")]
+
+
+def _written_value(value: Any) -> str:
+    """A short text for the value: its type and, for a scalar, at most 40 characters."""
+    kind = "null" if value is None else type(value).__name__
+    # Python refuses to print a very large integer, also inside a container.
+    if not isinstance(value, (str, int, float, date)) or (
+        isinstance(value, int) and value.bit_length() > 64
+    ):
+        return kind
+    text = str(value)
+    return f"{kind} {text[:40]!r}" + (" (cut)" if len(text) > 40 else "")
 
 
 def _module_requires_proofs(module: Any) -> bool:
@@ -5056,7 +5175,7 @@ def find_missing_money_proof_atoms(content: str) -> MoneyAtomReport:
     """
     try:
         payload = yaml.safe_load(content)
-    except (yaml.YAMLError, ValueError):
+    except YAML_LOAD_ERRORS:
         return MoneyAtomReport()
 
     if not isinstance(payload, dict) or payload.get("format") != "rulespec/v1":

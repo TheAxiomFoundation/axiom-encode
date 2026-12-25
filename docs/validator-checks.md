@@ -470,8 +470,19 @@ issue #2212, strict option A) check every start date of a new candidate: a
 run that supplies the encoder's resolver attestation (an encode, a
 reviewed-candidate promotion, an EncodeBench case). They cover every corpus
 document class (statute, regulation, manual, policy, guidance). A run with
-amendment or commencement context can date the text by an authenticated
-commencement date, so there only the scaffold is refused. `validate` of an
+amendment or commencement context accepts a start without a basis only when it
+is the `commencement_date` of a bound document that targets the unit by its
+citation, or when an `effective_period` proof atom of the same version quotes a
+bound document, or another manual page of the same publisher, and both the quote
+and that page print "effective" directly before the date (or, for the first of a
+month, `effective 03/2026` or `benefit month of 03/2026 and ongoing`;
+`harness/amendment_start_evidence.py`). The word must open its statement: with a
+capital at the start of a paragraph or after `.`, `;`, `:` or a round or square
+bullet, or after "is", "becomes" or "shall be". So "updated as of 03/23/2026", "no longer effective
+06/30/2024" and also "Income Limits Effective October 1, 2025" are not read, nor
+are "takes effect" and "comes into force". Limit: the code sees that the page
+dates something by that day, not that the day belongs to this rule or is a start.
+`validate` of an
 existing module supplies no attestation and keeps the manual-only check of the
 next section, so landed modules are not affected. A statute or regulation row
 that carries the publisher's amendment notes (`publisher_history_notes`, so far
@@ -622,14 +633,104 @@ date is never offered as a start, in any document class.
 
 The basis is also a signed record. A reviewed-candidate promotion manifest can
 carry `start_basis`, one entry per stated start (`rule`, `field`,
-`effective_from`, `basis`), computed by
+`effective_from`, `basis`, `kind`), computed by
 [`start_basis_manifest.py`](../src/axiom_encode/start_basis_manifest.py) from
 the validator's evidence. The module bytes do not carry it. The verifier
 admits the field and checks its shape (`manifest:start-basis/shape`: a real
 calendar date, a start field of the form `versions[N].effective_from`,
-`versions[N].from` or a rule-level `effective_from`/`from`, and no
-`(rule, field)` pair twice); the writer is off until the RuleSpec repositories
-pin an encoder whose verifier admits it.
+`versions[N].from` or a rule-level `effective_from`/`from`, a `kind` that the
+basis can have, and no `(rule, field)` pair twice); the writer is off until the
+RuleSpec repositories pin an encoder whose verifier admits it. The verifier
+still admits a record without any `kind`, from before the field existed (#2782).
+
+The basis says where the date stands. The `kind` says what the date is
+(`start_kind`). It decides nothing: the same starts pass and fail without it.
+
+- `effective`: a stated effective date. `Effective`, `Effective Date` or `eff.`
+  stands directly in front of the printed date, or the witnessed heading states
+  it, or the metadata field `effective_date` or `effective_start` does on a row
+  that is one instrument: a `policy`, `guidance` or `rulemaking` row, such as a
+  memorandum, a notice or a plan amendment. On a manual row the label
+  `Effective Date` doesn't count, because it is mostly the stamp of the current
+  page version (Montana, Connecticut, Georgia, Louisiana). `Effective October 1,
+  2025` counts there too. A row with the `document_subtype` `state_plan` or
+  `qc_technical_documentation` isn't an instrument: there the field holds the
+  first day of the plan year or of the data year.
+- `version`: the date of this version of the text, which does not show when the
+  rule began. `Issue Date`, `Revision Date`, `Last revised` or `Last updated`
+  stands directly in front of it, a field in `CURRENCY_DATE_FIELDS` states it
+  (also a current-through date), or the basis is `revision`.
+- `snapshot`: the basis is `snapshot`.
+- `unclear`: nothing above shows the kind. This is the kind of an
+  `expression_date` alone, because the corpus writes printed effective dates,
+  revision and publication dates and even file dates there, and has no typed
+  field that says which.
+
+Every other metadata field with an effective date gives `unclear`, because it
+dates a page version or a whole book, and the corpus copies it to each row of the
+document. `effective_date_printed` is the start of the current version of a POMS
+section, `rule_effective_date` that of a whole Colorado rule,
+`regulation_effective_date` that of a whole Rhode Island part;
+`source_document_effective_date` and `manual_effective_date` date an edition of a
+manual, and `latest_register_effective_date` the latest change anywhere in
+Delaware's chapter 9000. `effective_date` and `effective_start` give `unclear` on
+a statute, regulation or manual row, where they date the current text of a
+section or of a whole chapter (Nebraska, Utah).
+
+A label counts only when it opens its clause. It does not count:
+
+- in a sentence: `the change is effective July 1, 2024` can be an example;
+- behind another label without a date (`Issue Date: Effective Date: 8/1/2020
+  9/1/2020`), or behind any other word with a colon (`Published: Effective:`),
+  except `Note:` and `as follows:`, which open a rule;
+- behind `supersedes` or `superseded` in the same sentence, because the date can be
+  that of the older document (`Supersedes Chapter 7 of the SNAP Manual, Effective
+  7/13/2017`);
+- behind a negation (`not (yet) effective`) or an end, also over a full stop
+  (`repealed, effective`, `Repealed. Effective`), and behind a repeal also with
+  its law in between (`Repealed. 1991, No. 186, s. 8(b), eff. May 7, 1992`);
+- for `effective`, behind the number or date of a revision, version, release or
+  transmittal, because the label then dates the page version: `Revision 25-4;
+  Effective Oct. 1, 2025` (the Texas handbooks), `Release Date: 04/04/2022
+  Effective Date: 04/04/2022` (the Wisconsin handbooks);
+- for `effective`, in front of a period that is still open, which dates the
+  current version: `Effective Dates: 08/08/2023 - Present` (the header of a POMS
+  section);
+- where the text in front is cut off, at the start of an outside proof text or of
+  the 64 characters that are read, unless a word stands in front of the label: the
+  cut may have removed `no longer`.
+
+A date with both labels is `effective`, except on a manual row, where `Effective
+Date` doesn't count. The label does not show that the date
+belongs to this rule: a labelled date of another document that the page names
+counts too.
+
+Known limits of the kind. The check reads the few words in front of the label
+from lists (`_LABEL_NOT_OF_DATE`, `_REVISION_STAMP`), so these still give
+`effective`:
+
+- a page header or section stamp that is labelled `Effective Date` and names no
+  revision (`EFFECTIVE DATE: 10/01/2024 PAGE 3`), on a row that isn't a manual row:
+  the date can be that of the page version;
+- a proof text that is cut inside a word or behind the end that matters (`ed,
+  effective October 1, 2024` out of `Repealed`, or `by Laws 2024, c. 5, eff. October
+  1, 2024` behind `Repealed`): any letter in front of the label counts as a word;
+- a stamp in other words, without a number, or behind the date (`TN 74,
+  effective`, `Change 5, effective`, `Revision A, effective`, `Effective
+  10/1/2024 (Rev. 24-4)`);
+- an older version, a draft or another word that the lists don't name (`Previous
+  rate, effective October 1, 2024`, `Draft, effective October 1, 2024`);
+- an end that the list doesn't name (`No longer in force, effective October 1,
+  2024`), or that stands farther from the label (`Ended for all households,
+  effective October 1, 2024`; a repeal more than 64 characters before the date);
+- dates in front of their labels (`11/1/2024 Effective Date 10/1/2024 Issue
+  Date`): each date gets the label of the date before it.
+
+The other way round, a true effective date can read `unclear`, for example behind
+a colon (`Income limits: Effective October 1, 2024`), behind `Effective Date` on a
+manual row that states the policy's own date (`Effective Date: 10/01/2016 Revised:
+10/06/2025` in Georgia's child care manual), behind a sentence that
+closes with an end, or in the metadata of a session law, which is a statute row.
 
 Migration and re-sign do not reach this rule. The retired-source-metadata
 migration measures each module with `static_ci_findings`, and the waiver audit
@@ -712,18 +813,20 @@ Known limits of the rule:
 - A basis names the place of a date, not its kind. `printed` and `metadata` say
   where the date was found; they do not say that it is an effective date. A
   version date (the issue or revision date of this version of the section) gets
-  the same basis as a stated effective date, and the record does not tell them
-  apart ([#2782](https://github.com/TheAxiomFoundation/axiom-encode/issues/2782)).
-  Cases: the issue stamps of the Minnesota Combined Manual (`printed`), and
-  `us-az/manual/des/faa3/arizona-residency/block-3` and
-  `us-md/manual/dhs/snap/210-income/block-3` (`metadata`; the row's own notes
-  name the date a revision date).
+  the same basis as a stated effective date. The `kind` in the signed record
+  tells them apart where a label or a metadata field shows it
+  ([#2782](https://github.com/TheAxiomFoundation/axiom-encode/issues/2782)). The
+  issue stamps of the Minnesota Combined Manual are `printed` and `version`. The
+  dates of `us-az/manual/des/faa3/arizona-residency/block-3` and
+  `us-md/manual/dhs/snap/210-income/block-3` are `metadata` and `unclear`: they
+  stand only in the `expression_date`, and the row's own notes name them revision
+  dates.
 - The issue date on a Minnesota Combined Manual page (`ISSUE DATE 08/2020`) is
-  the date of that version of the section; the rule itself can be older. A
-  reader of 20 sampled pages found no page that states another start for its
-  rules (19 of 20; one is a fragment and unclear), and no page (0 of 20) that
-  shows that its rules began on the issue date. 2,781 corpus rows carry the
-  stamp.
+  the date of that version of the section (its `kind` is `version`); the rule
+  itself can be older. A reader of 20 sampled pages found no page that states
+  another start for its rules (19 of 20; one is a fragment and unclear), and no
+  page (0 of 20) that shows that its rules began on the issue date. 2,781 corpus
+  rows carry the stamp.
 - A printed date is accepted without a check of its role. The EncodeBench
   window has two known wrong passes: the date of an example person
   (`us/manual/ssa/poms/si/00502.108/block-2`), and the end date of a rule used
@@ -1218,6 +1321,10 @@ ground may also start with "excluded_by" or "excluded_under", or end with "appli
 The finding names the items that still lack a pair, or says that no rule is the list
 yet.
 
+When a rule reads imported values in a condition or as a plain result, the finding also
+names them as a possible reason, since a test case can't set such a value directly. It doesn't work out
+whether an import is the reason.
+
 ## Counts of weeks
 
 The number reader turns a printed "26 weeks" into 182 days, and it also reads
@@ -1276,6 +1383,63 @@ Limits:
 - "twenty-six weeks" is read as six weeks when a line break splits the number.
 - Months have no such check. The number reader takes "26 months" as 26 only, so a
   constant of 26 days meets it.
+
+## Counts of rows
+
+A rule can count related rows, for example the days on which something holds:
+`count_where(day_of_person, day_counted)`. The formula check
+(`complete-source-unit:tests/formula-branch-unwitnessed`) can't count rows
+itself. Without more help it refuses a formula that uses such a number, however
+many test cases assert it.
+
+If the engine commit is named, the check takes the number from the engine's
+record of the same case. All of this must hold:
+
+- The file has no imports, and every test case passes in the engine.
+- The number is an `Integer` rule of its own, in every version exactly
+  `count_where(<relation>, <rule>)`. The relation has two slots: first the entity of
+  the row, then the entity that counts. The rule that picks the rows is a `Judgment`
+  of the row's entity.
+- The number is the number of the case's own rows for which the engine says that the
+  row rule holds. A case of the same period has a row that isn't counted. Otherwise
+  the number could be the count of all rows.
+- The clause names its result, prints one product with signs, ends with a full stop
+  and says nothing more: "The credit for a year is calculated using the formula:
+  yearly amount × days ÷ 365." A factor in words can't be a divisor.
+- The rule for the amount has no `rounding`, and in every version its formula is
+  exactly that product: each printed factor once, joined by `*` and `/`, without
+  brackets, conditions or anything else. The order, white space and comments don't
+  matter. A number has the printed digits: `365.0` isn't 365. A rule that is the
+  same number in all its versions can stand for it.
+- Exactly one factor is the count that the engine's record names, the same rule in
+  every version. No other factor reads a count or related rows, in any version and
+  in any part, whether or not a case reaches it.
+- The names of the rule and of its factors have all the words that the clause prints
+  for them. "Amount", "for the year", "of a person" and the like don't count for the
+  result: `yearly_share` fits "the share for the year".
+- Each version of the rule, and of every rule that it reads, has a case of its own
+  that asserts the amount and has such a record. If one version has none, the clause
+  stays refused. This also holds for an old version of a number like 365.
+- Every rule for the clause, also a rule that only shares its section, meets all this
+  or is read by a rule that does. No rule in the file
+  has a `source_relation`, because one of the type `sets` swaps the formula of another
+  rule. Each rule that the amount reads has its formulas in `versions`, without `values`.
+- With the recorded number, the formula gives the amount that the engine gave.
+
+No other check reads the number. A right file can stay refused, for example with
+`len(<relation>)` (it counts all rows, as a file would that drops the law's test for a
+row), a product of two counts, signs in words ("multiplied by"), brackets, a limit, a
+comma, percent or currency sign at a number, words such as "from" or "less" in a
+factor, `tables` in a test case, or YAML anchors.
+
+What the check can't judge: whether the row rule is the test that the law gives,
+whether the rule is the amount that the clause names, and whether a factor with a
+fitting name is the right one. The same is true when the number of rows is an
+input.
+
+It also reads only the clause itself. A condition that ends with a semicolon before
+the clause ("If the kite is red; the share is ..."), or a sentence after it, isn't
+seen here, as with a number of days that is an input.
 
 ## Names that hold "family"
 
@@ -1447,6 +1611,33 @@ What still passes:
 - A label's number, where the first reading counts it as an operand: under a
   subsection (2), `ceil(x * 2)` passes for "rounded up", as it did before.
 
+**Which names state a condition.** The pair check compares the switched fact's name
+with the condition's words. For ordinary cases, `harness/pair_input_names.py` can
+also match a yes-or-no fact through a helper, drop a defining place such as
+"under regulation 57" when the condition names no place, or read the condition
+of a cited sibling paragraph. These matches cannot take a table row pair or
+override a conflict between the main clause and the direction of an exception.
+
+For "to which paragraph (1) does not apply", a closing "if" or "when" must
+follow the only comma in the cited sentence. In "90, or 120 a week, if …",
+the condition may govern only the second rate. Nor may "or" or "and" stand before
+it, and "otherwise", "else", "instead" or "rather" anywhere in the cited paragraph
+ends the match, since it then also gives something to everyone else. No list of
+words is complete: "the days rise from 90 to 120" and "30 days are added to the 90
+days that everyone gets" still count as if the paragraph gave nothing to others.
+
+A single "not" can cover a list in a "neither … nor" name. An alternative with its
+own verb, such as "can work", "lived abroad" or "had lived abroad", breaks that
+reading. Other verbs in the past, as in "not registered or worked abroad" or "or
+moved abroad", are still read as part of the list. An amount given in place of
+another has no direction.
+
+A clause with "but not if", "but not when" or "but not where" gets none of these
+matches. After "but not if" and "but not when" a right rule with such a name
+therefore stays refused; "but not where" asks for no pair at all. After "is not
+disqualified if …, unless …" a reversed rule with such a name still passes, and
+the right one is refused.
+
 **A heading that only says when the provision applies.** In a heading such as
 "When this section applies" directly above the first numbered label, "when" is
 no condition, so by itself it asks for no positive and blocking case pair
@@ -1487,10 +1678,19 @@ either value would fit, stays refused.
 counts or sums over it (`len`, `count_where`, `sum`, `sum_where`), directly or through
 other rules of the module. Only the formulas in force on the day of that case count,
 and the case must put at least one row into the relation that is filtered. A count that
-never runs, as in `if false: len(members) else: size`, still passes, and so does a
-filter that is always true when every row of the tests belongs. A relation that filters
-another derived relation, and one that is used only as the entity of a rule, are still
+never runs, as in `if false: len(members) else: size`, still passes. So does a filter
+that is always true or always false when the tests hold only one kind of row. A relation
+that filters another derived relation, and one that is used only as the entity of a rule, are still
 reported.
+
+## The page counter in a state plan footer
+
+In the footer of a CMS state plan page, `Effective Date: March 1, 2020 6 Approval Date: June 30, 2020`,
+numeric recall takes the number before `Approval Date:` for the page counter when at least four
+other pages print the same line at the same edge and the number rises by one with each page, and it
+does so even where the text of that page or of the other pages says that the number means something
+else, such as "The number immediately before Approval Date is the maximum household size eligible
+for benefits."
 
 ## The heading of a tax form
 

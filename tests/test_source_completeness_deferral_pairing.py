@@ -23,6 +23,7 @@ from axiom_encode.harness.validator_pipeline import (
     extract_typed_numeric_occurrences_from_text,
     numeric_value_is_grounded,
 )
+from tests.reviewed_row_fixtures import duty_rows
 
 CFR = "us/regulation/7/273/4"
 SOURCE = """\
@@ -34,7 +35,9 @@ SOURCE = """\
 """
 
 
-def _analyze(content: str, source: str = SOURCE, citation: str = CFR):
+def _analyze(
+    content: str, source: str = SOURCE, citation: str = CFR, reviewed_duty_rows=None
+):
     return analyze_complete_source_unit(
         content,
         source,
@@ -47,6 +50,7 @@ def _analyze(content: str, source: str = SOURCE, citation: str = CFR):
             extract_typed_numeric_occurrences_from_text, profile="en-US"
         ),
         extract_named_scalars=extract_named_scalar_occurrences,
+        reviewed_duty_rows=reviewed_duty_rows,
         numeric_value_is_grounded=numeric_value_is_grounded,
     )
 
@@ -167,7 +171,12 @@ def test_a_precise_deferral_covers_the_branches_it_listed():
     )
 
     rejected = _analyze(imprecise, source, "us-la/statute/47:295")
-    accepted = _analyze(precise, source, "us-la/statute/47:295")
+    accepted = _analyze(
+        precise,
+        source,
+        "us-la/statute/47:295",
+        duty_rows("us-la/statute/47:295", source, ("c",)),
+    )
 
     _own, pending = completeness.split_imprecise_deferral_branches(
         _findings(rejected, "deferral")[0]
