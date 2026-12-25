@@ -426,28 +426,32 @@ usual check, two more things are refused, because they can't be the share
 
 - **A printed percentage as an amount.** One result of a rule holds a `Rate` with that
   value and a `Money` name in a sum, a difference or a limit. Or a `Money` rule gives out
-  the rate, and no other rule that reads that rule or the rate multiplies, divides, looks
-  up or calls a function.
+  the rate, and no other rule that reads the rate or that rule, directly or through other
+  rules, multiplies, divides, looks up or calls a function.
 - **A proportion in a module that works out none.** The clause says that an amount is
   "treated as consisting of the same proportion of … as … bears to", or "is an amount
   which bears the same ratio to … as … bears to". No rule of the module multiplies,
   divides, looks up or calls a function, not even in a condition.
 
+`min`, `max` and roundings don't count as functions here.
+
 The check runs no formula, so it doesn't matter whether a case reaches the right rule or
 an import has a value. It says nothing where it can't be sure:
 
 - The source also prints the percentage's value as a plain number, such as $0.05.
-- An "if", "which", "not", "before" or a similar word stands before the proportion in its
-  sentence.
-- For a proportion, some formula reads an import or a constant, also in a comparison, or
-  some rule gives a rate, which may be for an amount in another module.
+- An "if", "which", "not", "before", "must" or a similar word stands before the proportion
+  in its sentence, or in the words that open its list.
+- For a proportion, some formula reads an import or a parameter, also in a comparison, or
+  a fact whose name says that it is a share, such as `partner_share_of_partnership_tax`.
+  Or some rule gives a rate, which may be for an amount in another module.
 
 These still pass: a wrong product or quotient, a rate that isn't declared as `Rate` or is
 written as `1 / 3`, any other wording of a proportion, such as "in the same proportion as"
-or one that is cut into list items, and any formula with the right numbers for a sum or a
-difference in words that the check doesn't read, such as "reduced by" or "the excess of".
-So does every formula for a sentence that isn't read as a computation at all. "The credit
-is an amount which bears the same ratio to …" needs a word such as "computed" for that.
+or one with list items on lines of their own, and any formula with the right numbers for a
+sum or a difference in words that the check doesn't read, such as "reduced by" or "the
+excess of". So does every formula for a sentence that isn't read as a computation at all.
+"The credit is an amount which bears the same ratio to …" needs a word such as "computed"
+for that.
 
 ## Bounded physical allowance alternatives
 

@@ -32,7 +32,7 @@ _SAME_SHARE = re.compile(
 # With one of these words before it, the form can be part of a condition or a fact.
 _ASIDE = re.compile(
     r"\b(?:if|unless|whether|when(?:ever)?|where(?:ver)?|while|until|once|long|extent"
-    r"|event|condition|in\s+case|provided|insofar|should|which|that|who(?:se|m)?|not?"
+    r"|event|conditions?|in\s+case|provided|insofar|should|which|that|who(?:se|m)?|not?"
     r"|nor|neither|never|nothing|before|after|prior|must|requir\w*|qualif\w*)\b",
     re.IGNORECASE,
 )
@@ -42,7 +42,12 @@ _ASIDE = re.compile(
 _SENTENCE_END = re.compile(
     r"\b[a-z][a-z-]{2,}\.[\"”’)]*\s+(?=(?:\(\w{1,4}\)\s+)*[\"“]?[A-Z][a-z])"
 )
+_LABEL = re.compile(r"\((\w{1,4})\)\s")
 _LEAD = 10_000
+# A fact with such a name may be the share itself: `partner_share_of_partnership_tax`.
+_NAMES_A_SHARE = re.compile(
+    r"(?:\A|_)(?:(?:pro)?portion|alloca|apportion|attribut|prorat|(?:shares?|rata)(?:_|\Z))"
+)
 _LIMITS = frozenset(("min", "max", "ceil", "floor", "round"))
 # A product, a quotient, a table, an attribute or a function that is no limit.
 _MAY_DO_MORE = re.compile(
@@ -51,18 +56,34 @@ _MAY_DO_MORE = re.compile(
 )
 
 
+def _in_a_condition(text: str) -> bool:
+    """Whether the sentence that a text ends in can be part of a condition or a fact.
+
+    The words that open its list count too: "A fund for which: (1) The fee is due. (2)
+    The tax" is one condition.
+    """
+    for _ in range(20):
+        sentence = _SENTENCE_END.split(text[-_LEAD:])[-1]
+        if len(sentence) >= _LEAD or _ASIDE.search(sentence):
+            return True
+        text, label = text[: len(text) - len(sentence)], _LABEL.match(sentence)
+        if not label or not text.strip():
+            return False
+        first = "i" if label[1][0] in "ivxIVX" else "1" if label[1].isdigit() else "a"
+        first = first.upper() if label[1].isupper() else first
+        # Its list opens with "(a) The fee", and not with the "(a)" of "paragraph (a) is".
+        opens = [*re.finditer(rf"\({first}\)\s+(?:\(\w+\)\s+)*[\"“]?[A-Z]", text)]
+        if not opens:
+            return True
+        text = text[: opens[-1].start()]
+    return True
+
+
 def _states_a_proportion(clause: str, before: str) -> bool:
     """Whether a clause surely says that an amount is as large a part as A is of B."""
-
-    def lead(end: int) -> str:
-        """The sentence up to there. It can begin in an earlier clause."""
-        text = (before[-_LEAD:] + clause[:end])[-_LEAD:]
-        sentence = _SENTENCE_END.split(text)[-1]
-        return sentence if len(sentence) < _LEAD else "if"
-
     return any(
         re.search(r"\bas\b", words["first"] or words["second"] or "")
-        and not _ASIDE.search(lead(words.start()))
+        and not _in_a_condition(before + clause[: words.start()])
         for words in _SAME_SHARE.finditer(clause)
     )
 
@@ -210,8 +231,9 @@ def why_no_share(
                 )
 
     # Only a module of facts and rules surely has the share nowhere. An import or a
-    # constant can be the share, also where a rule compares an amount with it. Without
-    # imports, a name that the module doesn't declare is a fact that the cases give.
+    # constant can be the share, also where a rule compares an amount with it, and so can
+    # a fact that is named so. Without imports, a name that the module doesn't declare is
+    # a fact that the cases give.
     used = set().union(
         *reads.values(), *(x or () for name in rules for x in given[name])
     )
@@ -221,6 +243,7 @@ def why_no_share(
     if (
         not proportion
         or others
+        or any(_NAMES_A_SHARE.search(str(part)) for part in used - rules.keys())
         or any(
             declared[part].get("kind") == "parameter" for part in used & declared.keys()
         )
