@@ -2801,7 +2801,7 @@ def _source_reference_range(plural: bool | None = None) -> str:
 
 
 _SOURCE_REFERENCE_SEQUENCE_PATTERN = _source_reference_sequence()
-_SOURCE_REFERENCE_PATTERNS = (
+_REFERENCE_LISTS = (
     re.compile(
         r"\b(?:section|paragraph|regulation|part|chapter|schedule|article|"
         r"subparagraph|sub-paragraph|subsection)"
@@ -2817,6 +2817,8 @@ _SOURCE_REFERENCE_PATTERNS = (
         r"(?:\s*(?:,\s*)?(?:above|below))?",
         re.IGNORECASE,
     ),
+)
+_OTHER_REFERENCES = (
     re.compile(
         r"(?<!\.)\b(?:\d+\s+(?:U\.?\s*S\.?\s*C\.?|USC|C\.?\s*F\.?\s*R\.?|CFR|CCR)\s+)?"
         r"\d+[A-Za-z0-9./-]*(?:\([A-Za-z0-9ivxlcdmIVXLCDM]+\))+",
@@ -2838,6 +2840,7 @@ _SOURCE_REFERENCE_PATTERNS = (
     ),
     re.compile(r"\b(?:Act|Order|Regulations?)\s+\d{4}\b"),
 )
+_SOURCE_REFERENCE_PATTERNS = _REFERENCE_LISTS + _OTHER_REFERENCES
 _DIRECT_SCALAR_VALUE_PATTERN = re.compile(r"-?[\d,]+(?:\.\d+)?")
 _MONTH_NAME_BODY = (
     r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|"
@@ -15212,10 +15215,13 @@ def _clean_source_text_for_numeric_extraction_tracked(
         _restate_schedule_size_cap_in_place,
     )
     tracked = tracked.sub(_TABLE_KEY_ASSIGNMENT_PATTERN, _blank_match)
-    for pattern in _SOURCE_REFERENCE_PATTERNS:
+    # Keep (a) and (53) visible to lists such as "chapters 51 and 52 (a) days".
+    # Later references such as "CFR (c)(5) 04" need those markers blanked.
+    for pattern in _REFERENCE_LISTS:
         tracked = tracked.sub(pattern, _blank_match)
-    # Keep (a) and (53) visible while reading "chapters 51 and 52 (a) days".
     tracked = tracked.sub(_STRUCTURAL_SOURCE_SUBDIVISION_MARKER_PATTERN, _blank_match)
+    for pattern in _OTHER_REFERENCES:
+        tracked = tracked.sub(pattern, _blank_match)
     return _blank_orphaned_digit_joiners(tracked, text)
 
 
