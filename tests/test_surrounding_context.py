@@ -1215,7 +1215,8 @@ def test_the_reviewer_gets_the_heading_that_the_encoder_input_shows(
     assert LIMIT_HEADING not in review.text
     assert LIMIT_HEADING not in context.text
     assert _heading_line(LIMIT_HEADING) in review.context_after
-    assert "BLOCKING: the heading limits the program" in review.context_after
+    assert "does the heading state a condition or a scope" in review.context_after
+    assert "BLOCKING only when your issue gives all three" in review.context_after
     assert SCOPE_BLOCK in review.context_after
 
     workspace, prompt, _result = _run(
