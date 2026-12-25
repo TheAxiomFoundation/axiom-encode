@@ -768,12 +768,12 @@ _NEIGHBOUR_PAGE_USE = """\
 - A page ends where the paper ends, not where the text ends. For each rule of this
   unit, look on the neighbour pages for text about that same rule: the other part
   of a cut sentence, the lead-in of a cut list (its items: see the line on lists
-  below), the lead-in of a section that goes on here, or a
-  sentence of its own that states a condition, an exception, a direction or when
-  the rule stops ("all of the following", "any of", "unless", "except"). It counts
-  also under another heading or section number, and also when it names a group that
-  the rule must leave out. The rule must carry it. Use an input that names the
-  real fact, and quote each page that you use in a proof atom of its own.
+  below), the lead-in of a section that goes on here, or a sentence of its own that
+  states a condition, an exception, a direction or when the rule stops ("all of the
+  following", "any of", "unless", "except"). It counts also under another heading or
+  section number, and also when it names a group that the rule must leave out. The
+  rule must carry it. Use an input that names the real fact, and quote each page
+  that you use in a proof atom of its own.
 - What a neighbour page says about another benefit or another rule limits nothing
   here.
 - When this unit prints only a part of a list, a rule over the whole list is wrong
