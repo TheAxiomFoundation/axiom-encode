@@ -74,11 +74,25 @@ _OTHER_UNIT = (
     r")\b"
 )
 # What repeats the number in parentheses: `30 (thirty) days`.
-_REPEATED = rf"(?:\([^()\n]{{1,24}}\){_BLANKS})?"
+_SMALL = "one two three four five six seven eight nine ten eleven twelve".split()
+_TENS = "twenty thirty forty fifty sixty seventy eighty ninety".split()
+# Keep the two readings paired. A qualifier or a different number in
+# parentheses does not connect the preceding number to the unit.
+_REPEATED = "|".join(
+    rf"{number}{_BLANKS}\((?:{number}|{word})\)"
+    for number, word in [
+        *enumerate(_SMALL, 1),
+        *((10 * i, word) for i, word in enumerate(_TENS, 2)),
+        (100, "one hundred"),
+    ]
+)
+_REPEATED += "|" + "|".join(
+    rf"{word}{_BLANKS}\({number}\)" for number, word in enumerate(_SMALL, 1)
+)
 #: A number and its unit of time, money or rate.
 _MEASURED_AMOUNT = (
-    rf"(?:(?:{_NUMBER}|{_NUMBER_WORD}){_GAP}{_REPEATED}(?:{_ENGLISH_UNIT}|{_OTHER_UNIT})"
-    rf"|{_DECIMAL_COMMA}{_GAP}{_REPEATED}(?:{_OTHER_UNIT}))"
+    rf"(?:(?:{_NUMBER}|{_NUMBER_WORD}|{_REPEATED}){_GAP}(?:{_ENGLISH_UNIT}|{_OTHER_UNIT})"
+    rf"|{_DECIMAL_COMMA}{_GAP}(?:{_OTHER_UNIT}))"
 )
 _COUNTED_PEOPLE = rf"(?:{_WHOLE_NUMBER}|{_NUMBER_WORD}){_GAP}{_PEOPLE}"
 _AMOUNT = rf"(?:{_MEASURED_AMOUNT}|{_COUNTED_PEOPLE})"
