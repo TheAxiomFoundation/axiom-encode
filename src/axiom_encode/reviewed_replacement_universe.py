@@ -594,8 +594,14 @@ def _labelled(text: str, tree: Path, work: Path) -> str:
 
 
 def _normalize(text: str, tree: Path, work: Path) -> str:
-    """The first line of the labelled diagnostic, for people (bounded)."""
-    return (_labelled(text, tree, work).splitlines() or [""])[0][:1000]
+    """The first line of the labelled diagnostic, for people (bounded).
+
+    The engine's warnings are passed over when an error follows them.
+    """
+    from .harness.import_load_guard import without_engine_warnings
+
+    error = without_engine_warnings(_labelled(text, tree, work))
+    return (error.splitlines() or [""])[0][:1000]
 
 
 def _failure(prefix: str, text: str, tree: Path, work: Path) -> "UnitResult":

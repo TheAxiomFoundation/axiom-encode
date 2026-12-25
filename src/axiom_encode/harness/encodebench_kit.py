@@ -49,8 +49,10 @@ from axiom_encode.harness.encodebench_reference import (
     attempt_record,
     generation_context_digest,
     outcome_from_local_records,
+    start_check,
     write_records,
 )
+from axiom_encode.harness.encodebench_starts import NO_RELEASE, BoundRelease
 
 KIT_RECORDS_SCHEMA = "axiom-encode/encodebench-kit-records/v1"
 RUN_LABEL = re.compile(r"^r([1-9]\d*)$")
@@ -570,9 +572,16 @@ def reference_deviations(kit: Kit, arm: str, reference: Reference) -> list[str]:
 
 
 def reference_outcomes(
-    run: KitRun, reference: Reference, texts: Mapping[str, str]
+    run: KitRun,
+    reference: Reference,
+    texts: Mapping[str, str],
+    release: BoundRelease = NO_RELEASE,
 ) -> list[UnitOutcome]:
-    """Outcomes of the reference units in a kit run, in reference order."""
+    """Outcomes of the reference units in a kit run, in reference order.
+
+    ``release`` is the bound corpus release for the start audit.
+    """
+    starts = start_check(reference, release)
     by_unit: dict[str, list[dict[str, Any]]] = {}
     for record in run.records:
         by_unit.setdefault(record["unit"]["citation"], []).append(record)
@@ -588,6 +597,7 @@ def reference_outcomes(
             by_unit[unit["citation"]],
             run.module_paths.get(unit["citation"]),
             texts[unit["citation"]],
+            starts,
         )
         for unit in reference.units
     ]

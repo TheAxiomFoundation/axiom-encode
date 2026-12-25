@@ -375,6 +375,7 @@ from .harness.source_completeness import (
     recognize_source_structure,
     split_imprecise_deferral_branches,
 )
+from .harness.start_date_evidence import version_bound
 from .harness.validator_pipeline import (
     _SNAP_UTILITY_ALLOWANCE_SETTING_TARGETS,
     _US_TAX_JOINT_ONLY_ANY_OTHER_CASE_TEXT_PATTERN,
@@ -43654,6 +43655,124 @@ def _capture_validation_retry_candidate(
     )
 
 
+def _oversize_rejected_candidate_files(
+    result: Any,
+    *,
+    output_root: Path,
+) -> list[dict[str, Any]]:
+    """Describe each generated file too large to be captured; never raises."""
+
+    limit = VALIDATION_RETRY_CANDIDATE_MAX_FILE_BYTES
+    found: list[dict[str, Any]] = []
+    try:
+        root, module, relative_output = _validation_retry_candidate_location(
+            result, output_root=output_root
+        )
+        for path, relative in (
+            (module, relative_output),
+            (_rulespec_test_path(module), _rulespec_test_path(relative_output)),
+        ):
+            try:
+                metadata = path.lstat()
+            except OSError:
+                continue
+            if not stat.S_ISREG(metadata.st_mode) or metadata.st_size <= limit:
+                continue
+            record: dict[str, Any] = {
+                "file": relative.as_posix(),
+                "bytes": metadata.st_size,
+                "limit_bytes": limit,
+            }
+            # Listed before the count, so a file that can't be counted stays.
+            found.append(record)
+            if path != module:
+                cases = _oversize_companion_case_count(root, path)
+                if cases is not None:
+                    record["cases"] = cases
+    except Exception as exc:  # noqa: BLE001 - a report never replaces the verdict
+        print(f"  rejected_candidate_oversize=failed:{type(exc).__name__}")
+    return found
+
+
+def _oversize_companion_case_count(root: Path, test_file: Path) -> int | None:
+    """Count an over-size companion's cases, or None if it can't be read.
+
+    Reads parser events and builds no nodes: libyaml's node builder recurses in
+    C, so a deeply nested file would end the process. Its parser slows with
+    depth, so a file nested deeper than any real companion is not counted.
+    """
+
+    cases: int | None = None
+    depth = 0
+    root_mapping: bool | None = None
+    root_children = 0
+    list_depth = None
+    after_cases_key = False
+    try:
+        raw = read_bounded_regular_file(
+            root,
+            test_file,
+            label="over-size companion tests",
+            max_bytes=8 * VALIDATION_RETRY_CANDIDATE_MAX_FILE_BYTES,
+        )
+        for event in yaml.parse(
+            raw, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+        ):
+            if isinstance(event, yaml.CollectionEndEvent):
+                depth -= 1
+                if depth + 1 == list_depth:
+                    list_depth = None
+                continue
+            if not isinstance(event, yaml.NodeEvent):
+                continue
+            starts_list = isinstance(event, yaml.SequenceStartEvent)
+            if depth == 0:
+                if root_mapping is not None:
+                    return None  # a second document
+                root_mapping = isinstance(event, yaml.MappingStartEvent)
+                if starts_list:
+                    cases, list_depth = 0, 1
+            elif depth == list_depth and cases is not None:
+                cases += 1
+            elif depth == 1 and root_mapping:
+                # Keys and values alternate.
+                if after_cases_key and starts_list:
+                    cases, list_depth = 0, 2
+                elif cases is not None and getattr(event, "value", None) == "cases":
+                    return None  # maybe a second list
+                root_children += 1
+                after_cases_key = (
+                    root_children % 2 == 1 and getattr(event, "value", None) == "cases"
+                )
+            if isinstance(event, yaml.CollectionStartEvent):
+                depth += 1
+                if depth > 100:
+                    return None
+    except (OSError, RecursionError, ValueError, yaml.YAMLError):
+        return None
+    return cases
+
+
+def _record_oversize_rejected_candidate(
+    result: Any,
+    outcome: dict[str, Any],
+    *,
+    output_root: Path,
+) -> None:
+    """Name the over-size files of a rejected candidate beside its findings."""
+
+    files = _oversize_rejected_candidate_files(result, output_root=output_root)
+    if not files:
+        return
+    outcome["rejected_candidate_oversize"] = files
+    for record in files:
+        cases = f" cases={record['cases']}" if "cases" in record else ""
+        print(
+            f"  rejected_candidate_oversize={record['file']} "
+            f"bytes={record['bytes']} limit={record['limit_bytes']}{cases}"
+        )
+
+
 def _resolve_final_rejected_candidate_destination(raw_destination: object) -> Path:
     """Resolve a fresh absolute output directory without symlinked ancestors."""
 
@@ -47907,41 +48026,68 @@ def _run_encode_attempts_with_retries(
             execution.result,
             outcome,
         )
+        if final_validator_rejected:
+            _record_oversize_rejected_candidate(
+                execution.result, outcome, output_root=args.output
+            )
         if emit_destination is not None and final_validator_rejected:
             final_issues = execution.validation_issues or (
                 _encode_outcome_issue(execution.result, outcome),
             )
-            terminal_candidate = _capture_validation_retry_candidate(
-                execution.result,
-                output_root=args.output,
-            )
-            terminal_failure = _FailedEncodeAttempt(
-                result=execution.result,
-                error=_encode_outcome_issue(execution.result, outcome),
-                candidate=terminal_candidate,
-                validation_issues=execution.validation_retry_issues,
-                validation_issue_count=len(final_issues),
-                full_validation_issues=final_issues,
-            )
-            selected_failure = _best_validation_retry_attempt(
-                (*failed_attempts, terminal_failure)
-            )
-            assert selected_failure is not None
-            selected_issues = (
-                selected_failure.full_validation_issues
-                or selected_failure.validation_issues
-                or (selected_failure.error,)
-            )
-            emitted_candidate = _emit_final_rejected_candidate(
-                execution.result,
-                output_root=args.output,
-                destination=emit_destination,
-                citation=str(args.citation),
-                validation_issues=selected_issues,
-                attempt_count=len(failed_attempts) + 1,
-                candidate_override=selected_failure.candidate,
-            )
-            print(f"  final_rejected_candidate={emitted_candidate}")
+            # The verdict and its findings are already in ``outcome``. A pair that
+            # can't be read back costs the bundle, never the recorded refusal.
+            emittable = failed_attempts
+            try:
+                terminal_candidate = _capture_validation_retry_candidate(
+                    execution.result,
+                    output_root=args.output,
+                )
+            except (OSError, UnicodeError, ValueError, RuntimeError) as exc:
+                outcome["final_rejected_candidate_blocked"] = {
+                    "reason": type(exc).__name__,
+                    "message": "The last rejected candidate could not be captured",
+                }
+                print(f"  final_rejected_candidate_blocked={type(exc).__name__}")
+            else:
+                emittable = (
+                    *failed_attempts,
+                    _FailedEncodeAttempt(
+                        result=execution.result,
+                        error=_encode_outcome_issue(execution.result, outcome),
+                        candidate=terminal_candidate,
+                        validation_issues=execution.validation_retry_issues,
+                        validation_issue_count=len(final_issues),
+                        full_validation_issues=final_issues,
+                    ),
+                )
+            selected_failure = _best_validation_retry_attempt(emittable)
+            if selected_failure is not None:
+                selected_issues = (
+                    selected_failure.full_validation_issues
+                    or selected_failure.validation_issues
+                    or (selected_failure.error,)
+                )
+                try:
+                    emitted_candidate = _emit_final_rejected_candidate(
+                        execution.result,
+                        output_root=args.output,
+                        destination=emit_destination,
+                        citation=str(args.citation),
+                        validation_issues=selected_issues,
+                        attempt_count=len(failed_attempts) + 1,
+                        candidate_override=selected_failure.candidate,
+                    )
+                except (OSError, UnicodeError, ValueError, RuntimeError) as exc:
+                    outcome.setdefault(
+                        "final_rejected_candidate_blocked",
+                        {
+                            "reason": type(exc).__name__,
+                            "message": "The rejected candidate could not be written",
+                        },
+                    )
+                    print(f"  final_rejected_candidate_blocked={type(exc).__name__}")
+                else:
+                    print(f"  final_rejected_candidate={emitted_candidate}")
         escalated = (
             current_model == config.escalation_model
             and config.escalation_model != config.initial_model
@@ -48644,7 +48790,6 @@ def _run_encode_attempt(
     extra_context_paths = [Path(path) for path in args.allow_context]
     if replacement_target is not None:
         extra_context_paths.extend(replacement_target.context_paths)
-    extra_context_paths.extend(required_import_paths)
     validation_retry_feedback, validation_retry_candidate = (
         _encode_validation_retry_context(
             prior_attempts,
@@ -48727,6 +48872,7 @@ def _run_encode_attempt(
             else ()
         ),
         required_import_targets=required_import_targets,
+        required_import_paths=required_import_paths,
         legacy_replacement=(
             replacement_target.legacy_replacement
             if replacement_target is not None
@@ -49420,34 +49566,6 @@ def _run_encode_attempt(
                             "  apply=auto_repaired_module_rules:"
                             + ",".join(repaired_module_rules)
                         )
-                    can_apply, apply_issues, supplemental_files = (
-                        _validate_generated_encoding_in_policy_overlay(
-                            result,
-                            output_root=args.output,
-                            policy_repo_path=policy_repo_path,
-                            axiom_rules_path=axiom_rules_path,
-                            validate_dependents=not bool(
-                                getattr(args, "apply_target_only", False)
-                            ),
-                        )
-                    )
-                    outcome["overlay_validation_success"] = bool(can_apply)
-            if not can_apply:
-                repaired_versioned_derived = (
-                    _try_repair_generated_versioned_derived_formulas_for_apply(
-                        result,
-                        output_root=args.output,
-                        issues=apply_issues,
-                    )
-                )
-                if repaired_versioned_derived:
-                    outcome["auto_repaired_versioned_derived_formulas"] = (
-                        repaired_versioned_derived
-                    )
-                    print(
-                        "  apply=auto_repaired_versioned_derived_formulas:"
-                        + ",".join(repaired_versioned_derived)
-                    )
                     can_apply, apply_issues, supplemental_files = (
                         _validate_generated_encoding_in_policy_overlay(
                             result,
@@ -51815,25 +51933,6 @@ def _can_attempt_apply(result) -> bool:
         "Generated RuleSpec failed compile validation",
         "Generated RuleSpec failed CI validation",
     }
-
-
-def _try_repair_generated_versioned_derived_formulas_for_apply(
-    result,
-    *,
-    output_root: Path,
-    issues: list[str],
-) -> list[str]:
-    """Collapse simple additive versioned derived formulas before apply."""
-    if not any(_issue_mentions_versioned_derived_formula(issue) for issue in issues):
-        return []
-    try:
-        _relative_generated_output_path(result, output_root=output_root)
-    except RuntimeError:
-        return []
-
-    rules_file = Path(str(getattr(result, "output_file", "") or ""))
-    test_file = _rulespec_test_path(rules_file)
-    return _collapse_additive_versioned_derived_formulas(rules_file, test_file)
 
 
 def _try_repair_generated_boolean_comparison_predicates_for_apply(
@@ -54927,13 +55026,6 @@ def _issue_mentions_missing_source_relation_delegation(issue: str) -> bool:
 def _issue_mentions_unknown_source_relation_type(issue: str) -> bool:
     normalized = str(issue).lower()
     return "source_relation.type" in normalized and "unknown variant" in normalized
-
-
-def _issue_mentions_versioned_derived_formula(issue: str) -> bool:
-    text = str(issue)
-    return "multiple formula versions" in text and (
-        "derived variable" in text or "Versioned derived formula unsupported" in text
-    )
 
 
 def _issue_mentions_boolean_comparison_in_scalar_position(issue: str) -> bool:
@@ -74874,6 +74966,10 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
             amendment_source_texts=amendment_source_texts,
             amendment_documents=amendment_documents,
             require_complete_source_unit=require_complete_source_unit,
+            # A refresh keeps the module and its cases byte for byte.
+            require_version_coverage=(
+                vars(result).get(_MANIFEST_ONLY_REFRESH_ATTR) is not True
+            ),
             **(
                 {"repair_predecessor_rulespec": repair_predecessor_rulespec}
                 if repair_predecessor_rulespec is not None
@@ -77020,8 +77116,8 @@ def _latest_earliest_parameter_effective_date(
         for version in versions:
             if not isinstance(version, dict):
                 continue
-            parsed = _parse_iso_date(version.get("effective_from"))
-            if parsed is not None:
+            parsed = version_bound(version, "from")
+            if isinstance(parsed, date):
                 rule_dates.append(parsed)
         if rule_dates:
             effective_dates.append(min(rule_dates))
@@ -77038,8 +77134,8 @@ def _earliest_rule_effective_date(rule: dict[str, Any] | None) -> date | None:
         parsed
         for version in versions
         if isinstance(version, dict)
-        for parsed in [_parse_iso_date(version.get("effective_from"))]
-        if parsed is not None
+        for parsed in [version_bound(version, "from")]
+        if isinstance(parsed, date)
     ]
     return min(dates) if dates else None
 
