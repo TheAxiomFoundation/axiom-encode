@@ -54,9 +54,7 @@ The tests below pin these invariants:
   compares as its float does and as the test runner compares it; an integer
   runtime value against an integer assertion stays exact.
 
-test_known_gap_limbs_with_no_cue_of_their_own pins a known gap. Regulation
-14(3)(b) states a condition in wording no cue reads, so a model that drops it
-passes this gate. test_danish_and_german_extractors_keep_a_mixed_percentages_parts
+test_danish_and_german_extractors_keep_a_mixed_percentages_parts
 pins a known limit: in corpora under de/ and dk/ the numeric extractor reads
 `2 6/7 %` as separate numbers, so the gate keeps them while it reads no division.
 test_a_numeral_with_a_fraction_slash_has_no_parts pins another: the extractor
@@ -1365,10 +1363,67 @@ def test_the_gate_still_demands_the_conditions_its_cues_read(
         assert anchor not in issues[0]
 
 
-def test_known_gap_limbs_with_no_cue_of_their_own() -> None:
-    # No cue reads "is not a person to whom", and regulation 14(3)(b) carried a
-    # demand only through "subject to" in the title of regulation 19, so dropping
-    # (3)(b) passes the gate. Issue 2153 tracks a cue for that wording.
+def branch_cues(text: str, citation: str) -> list[tuple[int, int, str]]:
+    with sc._condition_cue_scope(citation):
+        matches = sc._source_exception_or_applicability_matches(
+            text, branch_openers=True
+        )
+    return [(m.start(), m.end(), m.group().lower()) for m in matches]
+
+
+@pytest.mark.parametrize("citation", UK_CORPORA)
+@pytest.mark.parametrize(
+    ("prefix", "cue"),
+    [
+        ("", "Where"),
+        ("A grant is due; ", "where"),
+        ("A grant is due. (9) ", "Where"),
+        ("(a)(ii) ", "where"),
+        ("(d) ", "is not a person who"),
+        ("The claimant ", "is not a person to whom"),
+    ],
+)
+def test_uk_condition_cues(citation: str, prefix: str, cue: str) -> None:
+    text = prefix + cue + " the rule applies."
+    assert branch_cues(text, citation) == [
+        (len(prefix), len(prefix + cue), cue.lower())
+    ]
+    for other in (*OTHER_ENGLISH_CORPORA, "ukraine/act/1", ""):
+        assert branch_cues(text, other) == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "The address where the person lives.",
+        "The address\nwhere the person lives.",
+        "The address in paragraph (2) where the person lives.",
+        "See regulation 5 (a claimant is not a person who pays rent).",
+        "(a) Wherever the person lives.",
+        "A person is not a person whose rent is due.",
+    ],
+)
+def test_uk_condition_cues_ignore_non_conditions(text: str) -> None:
+    assert branch_cues(text, CITATION) == []
+
+
+def test_regulation_14_condition_branches() -> None:
+    branches = sc.recognize_source_structure(
+        REGULATION_14, corpus_citation_path=CITATION
+    )
+    conditions = sc._source_exception_branches(
+        REGULATION_14,
+        branches=branches,
+        active_branches=branches,
+        deferred_paths=set(),
+        corpus_citation_path=CITATION,
+    )
+    assert len(conditions) == 6
+    assert any(b.text.startswith("Where a relevant person") for b in conditions)
+    assert any(b.text.startswith("is not a person to whom") for b in conditions)
+
+
+def test_the_gate_demands_paragraph_3_b() -> None:
     without_paragraph_3_b = PARAGRAPH_LIMBS
     for limb in (
         "and not regulation_15_applies",
@@ -1388,4 +1443,6 @@ def test_known_gap_limbs_with_no_cue_of_their_own() -> None:
         for test_case in (*SIX_CASES, LIMB_B_PAIR, LIMB_C_PAIR)
     )
 
-    assert analyze(cases_without_paragraph_3_b, without_paragraph_3_b) == []
+    [issue] = analyze(cases_without_paragraph_3_b, without_paragraph_3_b)
+    assert "require paired positive/blocking cases" in issue
+    assert "is not a person to whom" in issue

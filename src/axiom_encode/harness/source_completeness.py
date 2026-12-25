@@ -47850,7 +47850,7 @@ def _source_exception_branches(
     ] = {}
     with _condition_cue_scope(corpus_citation_path):
         condition_cues = _source_exception_or_applicability_matches(
-            source_text, raw_source_text=raw_source_text
+            source_text, raw_source_text=raw_source_text, branch_openers=True
         )
     for match in condition_cues:
         if any(
@@ -47991,8 +47991,13 @@ def _source_exception_or_applicability_matches(
     source_text: str,
     *,
     raw_source_text: str | None = None,
+    branch_openers: bool = False,
 ) -> tuple[re.Match[str], ...]:
-    """Return ordered, de-duplicated negative and positive condition cues."""
+    """Return ordered, de-duplicated negative and positive condition cues.
+
+    Only branch discovery has the original clause boundaries. A selector or
+    consequence excerpt can begin mid-clause, even at a locative "where".
+    """
 
     raw_source = source_text if raw_source_text is None else raw_source_text
     header_cue = None
@@ -48009,6 +48014,7 @@ def _source_exception_or_applicability_matches(
         for match in (
             *_EXCEPTION_LANGUAGE.finditer(source_text),
             *_APPLICABILITY_LANGUAGE.finditer(source_text),
+            *(_uk_condition_cues(source_text) if branch_openers else ()),
         )
         if match.span() != header_cue
         and not _is_concessive_condition_cue(source_text, match)
@@ -48031,6 +48037,27 @@ def _source_exception_or_applicability_matches(
             for match in sorted(matches, key=lambda item: (item.start(), item.end()))
         }.values()
     )
+
+
+_UK_CONDITION = re.compile(
+    r"\b(?:where|is\s+not\s+a\s+person\s+(?:who|to\s+whom))\b", re.IGNORECASE
+)
+# A wrapped line can continue a place name. Require punctuation or a structural
+# label, so a cross-reference in "paragraph (2) where ..." cannot open a clause.
+_UK_CLAUSE_START = re.compile(
+    r"(?:\A|[.;:!?—–]|(?<=\n)(?=[ \t]*\())\s*"
+    r"(?:\((?:\d+[a-z]?|[a-z]{1,2}|[ivxlcdm]+)\)\s*)*\Z",
+    re.IGNORECASE,
+)
+
+
+def _uk_condition_cues(source_text: str) -> Iterator[re.Match[str]]:
+    if _condition_cues_read_uk_text():
+        for match in _UK_CONDITION.finditer(source_text):
+            if match.group().lower() != "where" or _UK_CLAUSE_START.search(
+                source_text, 0, match.start()
+            ):
+                yield match
 
 
 def _condition_cues_read_uk_text() -> bool:
@@ -52473,6 +52500,30 @@ def _exception_witnesses_for_branch(
         _source_has_greater_alternative_condition(branch.text)
     ):
         return set()
+    # In a UK exclusion by a list of regulations, a toggle explicitly naming
+    # a different regulation cannot witness the list just by sharing "applies".
+    if _condition_cues_read_uk_text():
+        clause = _strip_source_clause_marker(branch.text)
+        lead = re.match(
+            r"is\s+not\s+a\s+person\s+to\s+whom\s+(?=regulation\b)", clause, re.I
+        )
+        if lead and (
+            references := _ENGLISH_TITLED_REFERENCE_LIST.match(clause, lead.end())
+        ):
+            numbers = {
+                item["number"].lower()
+                for item in _ENGLISH_TITLED_REFERENCE_ITEM_TITLE.finditer(
+                    references.group()
+                )
+            }
+            toggled_exception_selectors = {
+                witness
+                for witness in toggled_exception_selectors
+                if not (
+                    ref := re.match(r"regulation_(\d+[a-z]*)_", witness.selector_name)
+                )
+                or ref[1] in numbers
+            }
     # Pairs proven only by the module's reads bind through the clause-owned
     # comparison route below, never through the name or cue routes.
     candidate_selectors = toggled_exception_selectors
