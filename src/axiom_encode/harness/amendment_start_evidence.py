@@ -100,7 +100,8 @@ _DANISH_COMMENCEMENT = re.compile(
 _ENGLISH_COMMENCEMENT = re.compile(r"\b(?:comes? into force|takes? effect) on ")
 # What takes the date away: before the verb in the same sentence a condition, a
 # negation at the verb or of the subject, or the end of a rule as the subject;
-# directly after the date a condition or another day. "Unless otherwise provided"
+# directly after the date a condition or another day, or in the same sentence
+# another day from which the rule applies. "Unless otherwise provided"
 # is no condition: the sentence states the day.
 _REFERRED = (
     r"(?:(?:des|der|den|dem|von|the|provisions|of) )*(?:Abs|Art|Nummer|Nr|Satz"
@@ -108,7 +109,9 @@ _REFERRED = (
 )
 _NO_COMMENCEMENT_BEFORE = re.compile(
     r"\b(?:if|unless|whether|when|once|upon|provided that|in the event"
-    r"|wenn|falls|sofern|hvis|s\u00e5fremt|medmindre|forudsat)\b"
+    r"|wenn|falls|sofern|sobald|solange|es sei denn|hvis|s\u00e5fremt|medmindre|forudsat)\b"
+    r"|\b(?:day on which|until|before|after|kan (?:bestemme|fasts\u00e6tte))\b"
+    r"|\b(?:der|som|which|that)\s*$"
     r"|\bom (?:loven|\u00a7[^,]*)\s*$"
     r"|(?:\b(?:not|never|no longer|cannot|would|may|might|could|ikke|aldrig)"
     r"|n['\u2019]t)(?: \w+)?\s*$"
@@ -116,7 +119,7 @@ _NO_COMMENCEMENT_BEFORE = re.compile(
     r"|hverken)\b"
     r"|(?<!and )(?<!and the )\b(?:repeal|revocation|abolition|expiry|expiration"
     r"|termination|cessation)s? (?:of|by|made)\b"
-    r"|(?<!und )(?<!und die )\bAufhebung(?:en)? (?:des|der|von)\b"
+    r"|(?<!und )(?<!und die )\b(?:Aufhebung|Streichung|Wegfall|Au\u00dferkrafttreten)(?:en)? (?:des|der|von)\b"
     r"|(?<!og )\boph\u00e6velsen? af\b"
     r"|^\W*(?:the |die )?(?:repeals?|revocations?|Aufhebung(?:en)?"
     r"|oph\u00e6velser?n?e?)\s*$"
@@ -132,15 +135,23 @@ _NO_COMMENCEMENT_AFTER = re.compile(
     r"|falls|oder|es sei denn|vorausgesetzt|fr\u00fchestens|sp\u00e4testens"
     r"|hvis|s\u00e5fremt|eller|forudsat|tidligst|senest)\b"
     rf"|(?:vorbehaltlich|subject to) (?!{_REFERRED}))"
-    r"|[^.;]*\bwhichever\b",
+    r"|.*\b(?:whichever|appl(?:y|ies)|ha(?:s|ve) effect|har (?:\w+ )?virkning"
+    r"|finder (?:\w+ )?anvendelse|anzuwenden|anwendbar)\b",
     re.IGNORECASE,
 )
 # A sentence ends at a line of its own or before a capital, but not after an
 # abbreviation ("U.S. Secretary", "Nr. 5") and not at a colon or a list mark.
 _SENTENCE_BREAK = re.compile(
-    r"\n|(?:(?<!\b[A-Z])(?<!\b(?i:nr|no))(?<!\b(?i:art|abs|stk|pkt))\.|[;!?]) "
+    r"\n|(?:(?<!\b[A-Z])(?<!\b\d)(?<!\b\d\d)(?<!\b(?i:nr|no))(?<!\b(?i:art|abs|stk|pkt))\.|[;!?]) "
     r"(?=[^\W\d_a-z\u00df-\u00ff]|[\u00a7\u201e])"
 )
+# Words in quotation marks are text that the act changes, not its own start.
+_QUOTED = re.compile(
+    r"\u201e[^\u201e\u201c\u201d]*(?:[\u201c\u201d]|$)"
+    r"|\u201c[^\u201c\u201d]*(?:\u201d|$)|\u00bb[^\u00bb\u00ab]*(?:\u00ab|$)"
+    r"|\"[^\"]*(?:\"|$)"
+)
+_NAMES_SUBJECT = re.compile(r"[^\W\d_]{2,}|\u00a7")
 _COMMENCEMENT_VERB = re.compile(
     r"\b(?:comes? into force|takes? effect|in Kraft|i kraft)\b"
 )
@@ -278,12 +289,13 @@ def prints_effective_date(text: str, value: date) -> bool:
     return False
 
 
-def prints_commencement(text: str, value: date) -> bool:
+def prints_commencement(text: str, value: date, *, named: bool = False) -> bool:
     """Whether ``text`` states that something comes into force on ``value``.
 
     Reads the English, German and Danish verb with its own full date. A date
     that only another sentence or paragraph sets is not read, nor is a numeric
-    date (its order differs between countries).
+    date (its order differs between countries). With ``named`` the words before the
+    verb must say what starts.
     """
 
     from axiom_encode.harness import start_date_evidence as dates
@@ -316,11 +328,18 @@ def prints_commencement(text: str, value: date) -> bool:
         ):
             end = folded.index(phrase.group()[len("effective ") :], match.end())
             ends.append((match.start(), end + len(phrase.group()) - len("effective ")))
-    return any(
-        _NO_COMMENCEMENT_BEFORE.search(_statement_before(folded, start)) is None
-        and _NO_COMMENCEMENT_AFTER.match(folded[end : end + _AFTER]) is None
-        for start, end in ends
-    )
+    quoted = [match.span() for match in _QUOTED.finditer(folded)] if ends else []
+    for start, end in ends:
+        before = _statement_before(folded, start)
+        after = _SENTENCE_BREAK.split(folded[end : end + _AFTER])[0]
+        if (
+            _NO_COMMENCEMENT_BEFORE.search(before) is None
+            and _NO_COMMENCEMENT_AFTER.match(after) is None
+            and not any(opens < start < closes for opens, closes in quoted)
+            and (not named or _NAMES_SUBJECT.search(before) is not None)
+        ):
+            return True
+    return False
 
 
 def _statement_before(text: str, start: int) -> str:
@@ -394,13 +413,17 @@ def amendment_start_supported(
         if page is None:
             continue
         quotes = [text for _name, text in proof_source_evidence_texts(source)]
-        readers = [prints_effective_date]
-        if path in starts.required_paths:
-            readers.append(prints_commencement)
         # The page itself too: a quote can cut "no longer" or "if" away.
-        if any(
-            reads(page, value) and any(reads(quote, value) for quote in quotes)
-            for reads in readers
+        if prints_effective_date(page, value) and any(
+            prints_effective_date(quote, value) for quote in quotes
+        ):
+            return True
+        # An act with several starts: the quote must show the reader which one.
+        named = len(_COMMENCEMENT_VERB.findall(page)) > 1
+        if (
+            path in starts.required_paths
+            and prints_commencement(page, value)
+            and any(prints_commencement(quote, value, named=named) for quote in quotes)
         ):
             return True
     return False

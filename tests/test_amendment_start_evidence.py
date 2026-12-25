@@ -277,6 +277,20 @@ def test_the_danish_commencement_section_dates_the_start():
         ]
 
 
+def test_a_quote_names_what_starts_when_the_act_has_several_starts():
+    article = "Artikel 3 Nummer 2 tritt am 1. Januar 2026 in Kraft"
+    act = bound(
+        path=ACT,
+        body=f"Dieses Gesetz tritt am Tag nach der Verk\u00fcndung in Kraft.\n\n{article}.",
+    )
+    bare = "tritt am 1. Januar 2026 in Kraft"
+    assert refused(("2026-01-01", ACT, bare), documents=act) == ["2026-01-01"]
+    assert refused(("2026-01-01", ACT, article), documents=act) == []
+    # With one start there is nothing to mix up.
+    single = bound(path=ACT, body=f"{article}.")
+    assert refused(("2026-01-01", ACT, bare), documents=single) == []
+
+
 def test_only_a_document_that_is_required_for_the_unit_commences_it():
     start = ("2026-01-01", ACT, GERMAN_SECOND)
     for document in (
@@ -359,6 +373,9 @@ def test_a_conditional_or_moved_date_supports_no_start(body, quote):
         "Dieses Gesetz tritt am 1. M\u00e4rz 2026 in Kraft, soweit sich aus Absatz 2 nichts Abweichendes ergibt.",
         "Subject to section 9, this Act comes into force on 1 March 2026.",
         "Section 2 and the repeal of section 4 take effect on March 1, 2026.",
+        "Das Gesetz \u201eKinderzeit\u201c tritt am 1. M\u00e4rz 2026 in Kraft.",
+        "In \u00a7 9 wird \u201ealt\u201c durch \u201eneu\u201c ersetzt. Dieses Gesetz tritt am 1. M\u00e4rz 2026 in Kraft.",
+        "Loven tr\u00e6der i kraft den 1. marts 2026. Loven har virkning fra indkomst\u00e5ret 2027.",
     ],
 )
 def test_the_commencement_forms_that_are_read(text):
@@ -428,6 +445,28 @@ def test_the_commencement_forms_that_are_read(text):
         "Sofern der Rat zustimmt, gilt: Artikel 2 tritt am 1. M\u00e4rz 2026 in Kraft.",
         "Wenn der Rat zustimmt, gilt: Artikel 2 tritt am 1. M\u00e4rz 2026 in Kraft.",
         "The repeals made by section 3 take effect on March 1, 2026.",
+        "In \u00a7 9 wird die Angabe \u201etritt am 1. M\u00e4rz 2026 in Kraft\u201c durch die Angabe \u201etritt am 1. Juli 2026 in Kraft\u201c ersetzt. Dieses Gesetz tritt am Tag nach der Verk\u00fcndung in Kraft.",
+        "Die Wörter \u201etritt am 1. M\u00e4rz 2026 in Kraft\u201c werden gestrichen.",
+        "I lov nr. 5 \u00e6ndres \u00bbtr\u00e6der i kraft den 1. marts 2026\u00ab til: \u00bbtr\u00e6der i kraft den 1. juli 2026\u00ab.",
+        "In section 9, for \u201ccomes into force on 1 March 2026\u201d substitute \u201ccomes into force on 1 July 2026\u201d.",
+        'In section 9, strike "takes effect on March 1, 2026" and insert "takes effect on July 1, 2026".',
+        "Es wird angef\u00fcgt: \u201e\u00a7 9\n\n(1) Dieses Gesetz tritt am 1. M\u00e4rz 2026 in Kraft.\u201c",
+        "Loven tr\u00e6der i kraft samtidig med lov om skat, der tr\u00e6der i kraft den 1. marts 2026.",
+        "Loven g\u00e6lder sammen med den lov, som tr\u00e6der i kraft den 1. marts 2026.",
+        "This Act comes into force on the day on which the Tax Act comes into force on 1 March 2026.",
+        "This Act replaces the Tax Act, which comes into force on 1 March 2026.",
+        "The old rate applies until section 4 comes into force on 1 March 2026.",
+        "Loven tr\u00e6der i kraft den 1. marts 2026 og har virkning fra og med indkomst\u00e5ret 2027.",
+        "Loven tr\u00e6der i kraft den 1. marts 2026, men har f\u00f8rst virkning fra den 1. juli 2026.",
+        "Loven tr\u00e6der i kraft den 1. marts 2026 og finder anvendelse fra den 1. juli 2026.",
+        "Dieses Gesetz tritt am 1. M\u00e4rz 2026 in Kraft und ist erstmals ab dem 1. Juli 2026 anzuwenden.",
+        "This Act comes into force on 1 March 2026 and applies to tax years beginning in 2027.",
+        "Sobald der Rat zustimmt, tritt am 1. M\u00e4rz 2026 in Kraft: Artikel 2.",
+        "Es sei denn, der Rat widerspricht, treten am 1. M\u00e4rz 2026 in Kraft: Artikel 2.",
+        "Ministeren kan bestemme, at loven tr\u00e6der i kraft den 1. marts 2026.",
+        "Ministeren kan fasts\u00e6tte, at loven tr\u00e6der i kraft den 1. marts 2026.",
+        "Die Streichung des \u00a7 3 tritt am 1. M\u00e4rz 2026 in Kraft.",
+        "Der Wegfall des Zuschlags tritt am 1. M\u00e4rz 2026 in Kraft.",
         "The repeal by this Act of section 4 takes effect on March 1, 2026.",
         "Die Aufhebung tritt am 1. M\u00e4rz 2026 in Kraft.",
         "Oph\u00e6velsen tr\u00e6der i kraft den 1. marts 2026.",

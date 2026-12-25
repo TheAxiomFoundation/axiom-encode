@@ -270,6 +270,12 @@ def _basis_findings(
         evidence=evidence,
         raw_content=raw,
     )
+    reason = None
+    if evidence.amendment_context and any(issue.found != SCAFFOLD for issue in issues):
+        # The amendment documents can support these starts, and the audit does
+        # not read them. The placeholder has no support in any document.
+        issues = [issue for issue in issues if issue.found == SCAFFOLD]
+        reason = "a start may rest on an amendment document that the audit cannot read"
     return [
         {
             "check": CHECK_WITHOUT_BASIS,
@@ -277,7 +283,7 @@ def _basis_findings(
             "detail": str(issue.check),
         }
         for issue in issues
-    ], None
+    ], reason
 
 
 def audit_starts(

@@ -353,6 +353,14 @@ def test_amendment_context_is_exempt_as_in_the_validator(attempt):
         f"start_forbidden:{SCAFFOLD}",
         f"start_without_basis:{SCAFFOLD}",
     }
+    # The audit has no amendment document to read, so it does not pass the start.
+    assert "amendment document" in _audit(written).not_measured
+
+
+def test_a_printed_start_is_measured_with_amendment_context(attempt):
+    manifest = {"context_files": [{"kind": "corpus_amendment_act"}]}
+    written = attempt("2024-07-01", body=PRINTED, manifest=manifest)
+    assert _audit(written) == StartAudit()
 
 
 def test_a_dropped_amendment_document_exempts_nothing(attempt):

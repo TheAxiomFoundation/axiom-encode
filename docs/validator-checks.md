@@ -480,7 +480,10 @@ read. A bound document that is required for the unit may instead state the date
 at its own verb: "comes into force on 1 January 2026", "takes effect on", "tritt
 (vorbehaltlich des Absatzes 2) am 1. Januar 2025 in Kraft" or "træder i kraft den
 1. januar 2026". A condition ("wenn", "hvis", "if"), a negation, "außer Kraft" and
-a date that only another paragraph sets are not read. Limit: the code sees that
+a date that only another paragraph sets are not read, nor is a date in quotation
+marks, the start of another law ("der træder i kraft den") or an act that applies
+from another day ("har virkning fra"). When the act has several starts, the quote
+must name what starts. Limit: the code sees that
 the page dates something by that day, not that the day belongs to this rule or is
 a start.
 `validate` of an
