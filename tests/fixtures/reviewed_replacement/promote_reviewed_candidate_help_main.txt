@@ -26,7 +26,10 @@ options:
                         Full 40-hex commit of the engine checkout. The checkout must be at this
                         commit and its binary must have a receipt for it; nothing is built. With
                         the same binary the verdict stays the one without this option: no check
-                        accepts the engine's record of a test case here
+                        accepts the engine's record of a test case here. Naming a commit does not
+                        approve it: where the RuleSpec checkout pins an engine
+                        (workflow_toolchain.axiom_rules_engine_ref in .axiom/workflow-
+                        toolchain.toml), any other commit is refused
   --axiom-compose-path AXIOM_COMPOSE_PATH
                         Explicit axiom-compose executable for composition modules
   --require-review      Run the generalist model reviewer on the exact candidate bytes after
