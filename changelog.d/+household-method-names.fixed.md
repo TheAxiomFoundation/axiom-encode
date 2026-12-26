@@ -1,0 +1,1 @@
+The source-scope check no longer refuses a `Person` rule because the name of a counting method or a number ("household composition rules", "household size", "household income methodology", "modified adjusted gross income household") stands in a sentence whose subject is a person. A sentence that states a household test is still refused.

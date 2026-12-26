@@ -235,6 +235,7 @@ from .dependency_stubs import (
 from .encoding_db import EncodingDB, ReviewResult, ReviewResults
 from .engine_read_keys import find_engine_unread_key_issues
 from .eval_evidence import scrub_attestation_signing_keys
+from .household_method_names import household_words_only_name_a_method
 from .importer_interface import (
     ImporterInterface,
     RemovalRecord,
@@ -25987,7 +25988,8 @@ def _classify_cited_source_scope(
 
     For a rule about a person, a New Zealand term's name states no unit. The
     names only take a unit reading away: they never turn a text into one about
-    a person. Rules about a unit read the text as it stands.
+    a person. Rules about a unit read the text as it stands. "Household" in the
+    name of a counting method, in a sentence about a person, is no unit either.
     """
     scope = _classify_source_scope(text)
     if (
@@ -25995,6 +25997,14 @@ def _classify_cited_source_scope(
         and str(rule.get("entity") or "").strip().lower() == "person"
         and (citation_path or "").startswith("nz/")
         and _classify_source_scope(_NZ_FAMILY_NAME_PATTERN.sub(" ", text)) != scope
+    ):
+        return None
+    if (
+        scope == _SOURCE_SCOPE_UNIT
+        and str(rule.get("entity") or "").strip().lower() == "person"
+        and household_words_only_name_a_method(
+            _mask_household_filing_statuses(text), _ANY_UNIT_NOUN_PATTERN
+        )
     ):
         return None
     return scope
