@@ -47,6 +47,7 @@ def _issues(
     rates=(("133%", 1.33),),
     guideline: float = 1000,
     extra_inputs: dict[str, object] | None = None,
+    quoted: str | None = None,
 ) -> str:
     extra_inputs = extra_inputs or {}
 
@@ -80,7 +81,7 @@ def _issues(
     content += (
         "  - name: person_eligible\n    kind: derived\n    dtype: Judgment\n"
         "    entity: Person\n    period: Month\n"
-        + proof(source, "formula")
+        + proof(quoted or source, "formula")
         + "    versions:\n      - effective_from: '2026-01-01'\n"
         f"        formula: '{formula}'\n"
     )
@@ -288,7 +289,28 @@ SHARE = "133% of the federal poverty guideline"
                 "the federal poverty guideline and the state supplement",
             )
         ),
-        # Another condition or another amount.
+        *(
+            PERSON + change + " may enroll."
+            for change in (
+                " increased by the standard deduction",
+                " in addition to the medical deduction",
+                " multiplied by the household size",
+            )
+        ),
+        SOURCE.replace("the federal", "the need standard instead of the federal"),
+        # Another condition, another benefit or another amount.
+        *(
+            PERSON + " is eligible for " + rest
+            for rest in (
+                "coverage upon payment of a premium.",
+                "medical assistance so long as the person remains a resident.",
+                "medical assistance throughout pregnancy.",
+                "termination of coverage.",
+            )
+        ),
+        f"An individual is eligible for assistance during pregnancy if income is at or "
+        f"below {SHARE}.",
+        SOURCE.replace("income", "income in combination with assets"),
         PERSON + " and who is a citizen may enroll.",
         PERSON + " may enroll, other than a minor.",
         PERSON + " may enroll unless the person is a minor.",
@@ -309,7 +331,7 @@ def test_a_sentence_that_grants_less_is_judged_as_before(source):
     [
         SOURCE.replace(" may", "\nmay"),
         "(1) " + SOURCE,
-        f"Individuals with countable income not more than {SHARE} are eligible for "
+        f"Individuals with income not more than {SHARE} are eligible for "
         "medical assistance.",
         f"The household's income for the month must not exceed {SHARE}.",
         f"To be eligible, income must be at or below {SHARE} for the family size.",
@@ -337,12 +359,79 @@ def test_an_income_near_zero_still_passes():
     assert _issues(SOURCE, RIGHT, _at_or_below, incomes=(0, *AROUND)) == ""
 
 
+@pytest.mark.parametrize(
+    "more",
+    [
+        " This does not apply to a person who is a minor.",
+        " The person must be a resident.",
+        " Minors may not enroll.",
+        "\nThis paragraph does not apply to a noncitizen.",
+        "\n\nThis paragraph does not apply to a noncitizen.",
+        "\n\nHowever, a noncitizen may not enroll.",
+    ],
+)
+def test_a_sentence_about_the_same_people_is_not_passed_over(more):
+    assert UNWITNESSED in _issues(SOURCE + more, RIGHT, _at_or_below, quoted=SOURCE)
+    assert not _within(500, 1331, after=more)
+
+
+def test_the_text_before_the_sentence_counts_too():
+    assert _within(500, 1331, before="Income limits\n\n", after="\n\nOther pages.")
+    assert not _within(500, 1331, before="This does not apply to:\n\n")
+    assert not _within(500, 1331, before="A minor may not enroll. ")
+
+
+@pytest.mark.parametrize(
+    ("printed", "name", "same"),
+    [
+        ("income", "income", True),
+        ("income", "monthly_income", True),
+        ("monthly income", "monthly_income", True),
+        ("household income", "household_income", True),
+        ("the person's countable income", "countable_income", True),
+        ("gross income", "gross_income", True),
+        ("gross income", "net_income", False),
+        ("gross income", "income", False),
+        ("annual income", "monthly_income", False),
+        ("family income", "spouse_income", False),
+        ("countable income", "excluded_income", False),
+        ("income", "income_tax", False),
+    ],
+)
+def test_the_formula_tests_the_printed_amount(printed, name, same):
+    options = {
+        "source": SOURCE.replace("income", printed).replace("whose the", "whose"),
+        "leaf": RIGHT.replace("income", name),
+        "amount": name,
+    }
+    if printed.startswith("the "):
+        options["source"] = f"A person is eligible if {printed} is at or below {SHARE}."
+    assert _within(500, 1331, **options) is same
+
+
+def test_the_formula_uses_the_printed_base_alone():
+    base = "federal_poverty_guideline_for_two"
+    assert not _within(500, 1331, leaf=f"income <= {base} * rate_0", base=base)
+    base = "federal_poverty_guideline_amount"
+    assert _within(500, 1331, leaf=f"income <= {base} * rate_0", base=base)
+
+
 def test_the_lower_end_of_a_printed_range_may_not_be_left_out():
     source = SOURCE.replace("at or below 133%", "between 100% and 133%")
     assert UNWITNESSED in _issues(source, RIGHT, _at_or_below)
 
 
-def _within(income, *others, trace=(), source=SOURCE, leaf=RIGHT) -> bool:
+def _within(
+    income,
+    *others,
+    trace=(),
+    source=SOURCE,
+    leaf=RIGHT,
+    amount="income",
+    base=BASE,
+    before="",
+    after="",
+) -> bool:
     """The new reading alone, for one case and the other cases of its rule."""
 
     interval = sc._formula_interval_from_text(
@@ -352,14 +441,17 @@ def _within(income, *others, trace=(), source=SOURCE, leaf=RIGHT) -> bool:
         ),
     )
     assert interval is not None
-    case, *rest = ({"input": {"income": x, BASE: 1000}} for x in (income, *others))
+    case, *rest = ({"input": {amount: x, base: 1000}} for x in (income, *others))
     return sc._case_amount_reaches_printed_share(
         case,
         SimpleNamespace(leaf=leaf, trace=trace, constant_environment={"rate_0": 1.33}),
         interval,
         rule_cases=(case, *rest),
-        selector_names={"income", BASE},
-        branch_text=source,
+        selector_names={amount, base},
+        branch=sc.SourceStructureBranch(
+            (), "formula-clause", "", source, len(before), len(before) + len(source)
+        ),
+        unit_text=before + source + after,
         numeric_value_is_grounded=numeric_value_is_grounded,
     )
 
@@ -391,6 +483,11 @@ def test_a_formula_with_branches_is_judged_as_before():
         f"{RIGHT} and resident",
         f"not {RIGHT.replace('<=', '>')}",
         f"0 <= income <= {BASE} * rate_0",
+        f"{RIGHT} <= 5000",
+        f"income * 1 <= {BASE} * rate_0",
+        f"income <= {BASE} * rate_0 * assets",
+        "income <= 1000 * rate_0",
+        f"1000 <= {BASE} * rate_0",
         f"{RIGHT} and assets <= 50000",
     ],
 )

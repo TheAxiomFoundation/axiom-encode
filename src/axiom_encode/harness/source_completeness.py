@@ -39380,7 +39380,8 @@ def _formula_execution_is_source_branch_witness(
         interval,
         rule_cases=rule_cases,
         selector_names=_rule_numeric_selector_names(rule),
-        branch_text=branch.text,
+        branch=branch,
+        unit_text=source_text,
         numeric_value_is_grounded=numeric_value_is_grounded,
     )
 
@@ -39392,7 +39393,8 @@ def _case_amount_reaches_printed_share(
     *,
     rule_cases: Sequence[dict[str, Any]],
     selector_names: set[str],
-    branch_text: str,
+    branch: SourceStructureBranch,
+    unit_text: str,
     numeric_value_is_grounded: NumericGroundingPredicate,
 ) -> bool:
     """Whether a case's amount is within "up to 133% of the guideline".
@@ -39414,7 +39416,32 @@ def _case_amount_reaches_printed_share(
     ):
         return False
     # The text that `_formula_branch_interval` reads the range from.
-    source_text = authoritative_numeric_recall_text(branch_text.splitlines()[0])
+    source_text = authoritative_numeric_recall_text(branch.text.splitlines()[0])
+
+    amount_names, base_names = (
+        [
+            name
+            for side in (comparison.left, comparison.comparators[0])
+            if isinstance(side, kind)
+            for name in {
+                node.id for node in ast.walk(side) if isinstance(node, ast.Name)
+            }
+            - execution.constant_environment.keys()
+        ]
+        for kind in (ast.Name, ast.BinOp)
+    )
+    if (
+        len(amount_names) != 1
+        or len(base_names) != 1
+        or not grants_up_to_share_of(
+            unit_text,
+            branch.start,
+            branch.end,
+            amount_name=amount_names[0],
+            base_name=base_names[0],
+        )
+    ):
+        return False
 
     def within_limit(tested_case: dict[str, Any]) -> bool | None:
         evidence = _case_scaled_percentage_boundary_evidence(
@@ -39430,9 +39457,7 @@ def _case_amount_reaches_printed_share(
         )
         if not evidence:
             return None
-        _key, names, amount, _held, scaled_interval, _polarity = evidence[0]
-        if not all(grants_up_to_share_of(branch_text, name) for name in names):
-            return None
+        _key, _names, amount, _held, scaled_interval, _polarity = evidence[0]
         limit = float(scaled_interval.upper.value)
         if math.isclose(amount, limit, rel_tol=1e-9, abs_tol=1e-9):
             return interval.upper_inclusive
