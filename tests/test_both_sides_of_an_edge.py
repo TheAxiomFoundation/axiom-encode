@@ -237,21 +237,40 @@ def test_an_edge_without_a_case_is_only_reported_once():
     assert not _of(issues, CHECK)
 
 
-def _missing(name, value, *others, above=False, percentage=None):
+def _missing(name, value, *others, words="at least", formula=None, **rules):
+    """The neighbour that is missing if the cases give ``value`` and ``others``."""
+
+    number = str(value).lstrip("$").rstrip("%")
+    limit = str(float(number) / 100) if str(value).endswith("%") else number
+    sign = {"at least": ">=", "more than": ">", "not more than": "<="}[words]
+    text = f"Aid is due if the amount is {words} {value} in all."
+    rules["tested"] = {
+        "versions": [
+            {
+                "effective_from": "2026-01-01",
+                "formula": formula or f"if {name} {sign} {limit}: 90 else: 0",
+            }
+        ]
+    }
+    cases = [
+        {"name": f"case {given}", "period": "2026-01", "input": {name: given}}
+        for given in (float(limit), *others)
+    ]
     return sides.missing_neighbour(
-        "tested",
-        at_edge=[("at", name, value)],
-        given={name: [value, *others]},
-        above=above,
-        printed_percentage=percentage,
+        text,
+        text.index(number),
+        float(limit),
+        at_edge=[("tested", cases[0])],
+        cases=cases,
+        rules=rules,
+        key_names=lambda key: {key},
+        day_of=lambda _case: "2026-01-01",
     )
 
 
 @pytest.mark.parametrize(
     ("name", "value"),
     [
-        ("monthly_income", 0),
-        ("months_worked", 0),
         ("household_size", 1),
         ("family_size", 1),
         ("household_member_count", 1),
@@ -259,9 +278,26 @@ def _missing(name, value, *others, above=False, percentage=None):
         ("size_of_the_assistance_unit", 1),
     ],
 )
-def test_no_case_below_zero_and_no_household_of_nobody(name, value):
+def test_no_household_of_nobody(name, value):
     assert _missing(name, value) is None
-    assert _missing(name, value, above=True)
+    assert _missing(name, value, words="more than")
+
+
+@pytest.mark.parametrize(
+    ("name", "value", "words"),
+    [
+        ("monthly_income", 0, "at least"),
+        ("ownership_share", "100%", "not more than"),
+        ("months_of_residence", 12, "not more than"),
+        ("days_in_month", 31, "not more than"),
+        ("hours_of_care", 24, "not more than"),
+        ("months_of_residence", 12, "more than"),
+        ("tax_year", 1986, "at least"),
+        ("birth_year", 1986, "more than"),
+    ],
+)
+def test_a_value_that_may_not_exist_is_not_asked(name, value, words):
+    assert _missing(name, value, words=words) is None
 
 
 @pytest.mark.parametrize(
@@ -271,61 +307,121 @@ def test_no_case_below_zero_and_no_household_of_nobody(name, value):
         ("child_count", 1),
         ("number_of_children_in_household", 1),
         ("months_worked", 1),
+        ("months_worked", 12),
     ],
 )
-def test_one_person_less_can_exist(name, value):
+def test_one_less_can_exist(name, value):
     assert _missing(name, value).suggestion("Count") == str(value - 1)
     assert _missing(name, value, value - 1) is None
 
 
+def test_a_value_that_is_no_number_is_no_neighbour():
+    others = (float("inf"), float("nan"), True, "501", None)
+    assert _missing("amount", "$500", *others, words="more than")
+
+
 @pytest.mark.parametrize(
-    ("value", "other", "above", "percentage", "near"),
+    ("value", "other", "words", "near"),
     [
-        (500, 501, True, None, True),
-        (500, 501.01, True, None, False),
-        (500, 499, True, None, False),
-        (500, 499, False, None, True),
-        (0.25, 0.26, True, 0.25, True),
-        (0.25, 0.2501, True, 0.25, True),
-        (0.25, 0.27, True, 0.25, False),
-        # A percentage given in points, or an amount that isn't one.
-        (25, 26, True, 0.25, True),
-        (0.25, 1, True, None, True),
+        ("$500", 501, "more than", True),
+        ("$500", 500.01, "not more than", True),
+        ("$500", 501.01, "more than", False),
+        ("$500", 499, "more than", False),
+        ("$500", 499, "at least", True),
+        ("25%", 0.26, "more than", True),
+        ("25%", 0.2501, "more than", True),
+        ("25%", 0.27, "more than", False),
+        ("25%", 0.24, "at least", True),
     ],
 )
-def test_just_across_is_at_most_one_unit(value, other, above, percentage, near):
-    found = _missing("tested", value, other, above=above, percentage=percentage)
-    assert (found is None) is near
+def test_just_across_is_at_most_one_unit(value, other, words, near):
+    assert (_missing("tested_amount", value, other, words=words) is None) is near
 
 
 @pytest.mark.parametrize(
-    ("dtype", "percentage", "text"),
-    [("Rate", 0.25, "0.2501"), ("Money", None, "0.26 or 1.25"), ("", None, "1.25")],
+    ("value", "dtype", "text"),
+    [
+        ("25%", "Rate", "0.2501"),
+        ("$500", "Money", "500.01 or 501"),
+        ("500", "", "501"),
+    ],
 )
-def test_the_suggested_value_suits_the_input(dtype, percentage, text):
-    found = _missing("tested", 0.25, above=True, percentage=percentage)
-    assert found.suggestion(dtype) == text
+def test_the_suggested_value_suits_the_input(value, dtype, text):
+    assert _missing("tested_amount", value, words="more than").suggestion(dtype) == text
 
 
-def test_one_of_two_inputs_at_the_edge_is_enough():
-    found = sides.missing_neighbour(
-        "tested",
-        at_edge=[("at", "earned", 500), ("at", "unearned", 500)],
-        given={"earned": [500], "unearned": [500, 501]},
-        above=True,
-        printed_percentage=None,
+LIMIT = {
+    "kind": "parameter",
+    "versions": [{"effective_from": "2026-01-01", "formula": "500"}],
+}
+
+
+@pytest.mark.parametrize(
+    ("formula", "asked"),
+    [
+        ("if amount > limit: 90 else: 0", True),
+        ("amount > limit and resident", True),
+        ("not limit >= amount", True),
+        # Another form: silent.
+        ("if amount + 1 > limit: 90 else: 0", False),
+        ("if amount > limit * 2: 90 else: 0", False),
+        ("if amount > limit and amount < 900: 90 else: 0", False),
+        ("if amount > limit or rent > limit: 90 else: 0", False),
+        ("if amount > other_limit: 90 else: 0", False),
+        ("max(amount - limit, 0)", False),
+    ],
+)
+def test_only_one_plain_comparison_is_asked(formula, asked):
+    other = {
+        "kind": "parameter",
+        "versions": [{"effective_from": "2026-01-01", "formula": "499"}],
+    }
+    found = _missing(
+        "amount",
+        "$500",
+        words="more than",
+        formula=formula,
+        limit=LIMIT,
+        other_limit=other,
     )
-    assert found is None
-    assert (
-        sides.missing_neighbour(
-            "tested", at_edge=[], given={}, above=True, printed_percentage=None
+    assert (found is not None) is asked
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "The aid is due over $500.",
+        "The aid is due between $500 and $600.",
+        "The limit is $500.",
+        "The aid is due for more than $500 or equal.",
+    ],
+)
+def test_other_words_are_silent(text):
+    case = {"name": "at", "period": "2026-01", "input": {"amount": 500}}
+    rule = {
+        "versions": [
+            {"effective_from": "2026-01-01", "formula": "if amount > 500: 90 else: 0"}
+        ]
+    }
+
+    def ask(words):
+        return sides.missing_neighbour(
+            words,
+            words.index("500"),
+            500.0,
+            at_edge=[("tested", case)],
+            cases=[case],
+            rules={"tested": rule},
+            key_names=lambda key: {key},
+            day_of=lambda _case: "2026-01-01",
         )
-        is None
-    )
+
+    assert ask(text) is None
+    assert ask("The aid is due for more than $500.")
 
 
 def test_a_long_list_is_cut():
-    one = _missing("income", 500, above=True)
+    one = _missing("income", "$500", words="more than")
     text = sides.finding_text([(f"({n})=500", one) for n in range(5)], {}, limit=2)
     assert text.count("has `income` = 500") == 2
     assert "3 more edge(s)" in text
