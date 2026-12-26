@@ -1519,7 +1519,8 @@ branches. So the words are the same in each run.
 If no case has this clause apply yet, the finding asks for one, with a result other than
 zero if the text of the law permits that. A formula that fits isn't proof: the clause may be
 meant for a branch that is missing, wrong or untested. One more case can show such an
-error, but it needn't. Where the law makes the result zero, no case can give the evidence.
+error, but it needn't. A case that returns zero cannot normally supply this
+evidence. Another case may satisfy the check without showing that the clause applies.
 
 A list of items can be read as a clause of its own, such as "In the formula, … net income
 is …, calculated using the formula in section ME 3". A right module whose only fitting

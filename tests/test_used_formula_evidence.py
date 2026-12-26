@@ -181,6 +181,23 @@ def test_a_rule_without_branches_gives_evidence_in_each_case():
     assert not _missing(KITES, {"credit": CREDIT}, *cases)
 
 
+def test_another_case_can_count_without_meeting_the_equality_condition():
+    clauses = (
+        "The net income of a person is the receipts minus the expenses.",
+        "If the receipts equal the expenses, the net income is the receipts minus the "
+        "expenses.",
+    )
+    rules = {"net_income": "receipts - expenses"}
+    cases = [
+        ({"receipts": 900, "expenses": 200}, {"net_income": 700}),
+        ({"receipts": 200, "expenses": 200}, {"net_income": 0}),
+        ({"receipts": 800, "expenses": 200}, {"net_income": 600}),
+    ]
+    (finding,) = _missing(clauses, rules, *cases[:2])
+    assert "2 If the receipts equal the expenses" in finding
+    assert not _missing(clauses, rules, *cases)
+
+
 def test_the_case_that_is_asked_for_shows_an_untested_branch():
     # A tenant pays 5,000 − 300 = 4,700 and an owner 7,000 − 300 = 6,700. No case has a
     # lodger, whose branch is wrong: 2,000 + 300 = 2,300 instead of 1,700.
