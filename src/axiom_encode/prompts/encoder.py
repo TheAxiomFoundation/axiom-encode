@@ -8,7 +8,7 @@ pinned by tests and guard encoding-benchmark regressions. Restructure freely;
 reword guarded content only with a benchmark run.
 """
 
-__version__ = 11
+__version__ = 12
 
 SOURCE_SCOPE_PROTOCOL = """Source-scope protocol:
 - Match each executable rule's `entity:` to the legal subject stated by the
@@ -290,6 +290,39 @@ INTERPRETATIONS_PROTOCOL = """Interpretations:
 - Interpretation texts document the reading; they do not count as proof atoms
   or source coverage. A publisher-contradicted reading must be repaired: move
   the old reading into `alternatives` and set the new reading's status."""
+
+REQUIREMENT_MARK_PROTOCOL = """Requirement marks:
+- If the page says that nobody gets a benefit without passing a test, write one
+  yes/no rule that holds for whoever passes, and mark it in its own `metadata`,
+  beside `proof`:
+    metadata:
+      requirement:
+        benefit: snap
+        puts_out: household
+        quote: "<the sentence>"
+- `puts_out` is `household` or `person`, as the sentence says. The marked rule is
+  `kind: derived`, `dtype: Judgment` and about that same entity (`Household` or
+  `Person`); a rule that holds for whoever is barred is not that rule. `quote` is
+  the sentence of this page, word for word. The only `benefit` is `snap`, the
+  Supplemental Nutrition Assistance Program under whatever name a State gives it;
+  a page on anything else gets no mark and no extra rule for one.
+- Don't mark a rule that only defines or verifies, or that a State may adopt but
+  need not. An exception on the page belongs in the rule; one from elsewhere is
+  imported or deferred.
+"""
+
+
+def requirement_mark_guidance(citation_path: str | None) -> str:
+    """The instruction on requirement marks for a U.S. page, else ``""``.
+
+    The only benefit that a mark can name is a U.S. one, so no other prompt
+    changes.
+    """
+    jurisdiction = (citation_path or "").strip().strip("/").split("/", 1)[0]
+    if jurisdiction != "us" and not jurisdiction.startswith("us-"):
+        return ""
+    return REQUIREMENT_MARK_PROTOCOL
+
 
 _REPOSITORY_CONTEXT = """
 Repository context:
@@ -1937,6 +1970,8 @@ affected executable surface.
         corpus_section += f"""
 {_COMPLETE_SOURCE_UNIT_PROTOCOL.strip()}
 """
+    if marks := requirement_mark_guidance(corpus_citation_path or citation):
+        corpus_section += f"\n{marks}"
 
     return f"""{ENCODER_PROMPT}
 

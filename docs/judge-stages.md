@@ -31,6 +31,28 @@ pre-classifier and an insufficient-record disposition, have no judge model.
 An error event always records its cause and records the model only when one
 responded.
 
+## Statutory-fidelity referee: marks and imports
+
+Beside its four questions on branches, clauses, boundaries and amounts, the
+referee (`judges/statutory_fidelity.py`) gets three more:
+
+- Is each [requirement mark](validator-checks.md#requirement-marks) right? A
+  wrong one is a `requirement_mark_wrong` finding.
+- Is a mark missing? The finding is `requirement_mark_missing` and names the
+  sentence. The validator never asks for a mark, so this finding is where a
+  reader learns of it.
+- Does the provision speak of every result that the artifact imports? If not, the
+  finding is `untraceable_branch`.
+
+The findings are advisory: they set the `needs-review` label and refuse nothing.
+The referee runs only when somebody starts `judge-fidelity`. The reviewer that
+runs in each encode (`GENERALIST_REVIEWER_PROMPT` in
+`harness/validator_pipeline.py`) gets the two questions on marks as well and
+reports them as non-blocking issues.
+
+The screen below isn't asked about marks. In cascade mode a screen that skips the
+referee also skips these questions.
+
 ## Statutory-fidelity screen
 
 The screen (`judges/statutory_fidelity_screen.py`) runs before the

@@ -2368,6 +2368,54 @@
       "why": "Without the flag the test-input check skips the module, and its own repository no longer asks for a proof on each policy rule."
     },
     {
+      "category": "rulespec:requirement-mark",
+      "cause": "encoder_output",
+      "fix": "Write the benefit as the list spells it. A requirement for any other benefit takes no mark. If the page states no requirement for the benefit, write `requirement: null`: a repair that only leaves the mark out keeps it.",
+      "gate": "ci",
+      "id": "rulespec:requirement-mark/benefit",
+      "requires": "`metadata.requirement.benefit` is one of: `snap`.",
+      "severity": "important",
+      "site": "axiom_encode/harness/requirement_marks.py:find_requirement_mark_issues",
+      "title": "A requirement mark names an unknown benefit",
+      "why": "A program joins the marked rules and answers no when one of them fails. A wrong mark refuses a household or a person that the law lets in."
+    },
+    {
+      "category": "rulespec:requirement-mark",
+      "cause": "encoder_output",
+      "fix": "Copy the sentence that states the requirement word for word from this page, without an ellipsis. A requirement that only another page states takes no mark here. If the page states no requirement for the benefit, write `requirement: null`: a repair that only leaves the mark out keeps it.",
+      "gate": "ci",
+      "id": "rulespec:requirement-mark/quote",
+      "requires": "`metadata.requirement.quote` stands word for word in the text of the module's own `corpus_citation_path`.",
+      "severity": "important",
+      "site": "axiom_encode/harness/requirement_marks.py:find_requirement_mark_issues",
+      "title": "The quote of a requirement mark is not on the page",
+      "why": "A program joins the marked rules and answers no when one of them fails. A wrong mark refuses a household or a person that the law lets in."
+    },
+    {
+      "category": "rulespec:requirement-mark",
+      "cause": "encoder_output",
+      "fix": "Move the mark to the yes/no rule that holds for whoever passes the test; write that rule if there is none. Make `puts_out` and the rule's `entity` agree with the sentence. If the page states no requirement for the benefit, write `requirement: null`: a repair that only leaves the mark out keeps it.",
+      "gate": "ci",
+      "id": "rulespec:requirement-mark/rule",
+      "requires": "A marked rule is `kind: derived` with `dtype: Judgment`, and its `entity` is the one that the mark puts out: `Household` for `puts_out: household`, `Person` for `puts_out: person`.",
+      "severity": "important",
+      "site": "axiom_encode/harness/requirement_marks.py:find_requirement_mark_issues",
+      "title": "A requirement mark stands on a rule that can't put anybody out",
+      "why": "A program joins the marked rules and answers no when one of them fails. A wrong mark refuses a household or a person that the law lets in."
+    },
+    {
+      "category": "rulespec:requirement-mark",
+      "cause": "encoder_output",
+      "fix": "Write the mark as `requirement:` with the three keys `benefit`, `puts_out` and `quote`, each a text, and `puts_out` as `household` or `person`. One rule takes one mark; a second requirement is a second rule. If the page states no requirement for the benefit, write `requirement: null`: a repair that only leaves the mark out keeps it.",
+      "gate": "ci",
+      "id": "rulespec:requirement-mark/shape",
+      "requires": "`metadata.requirement` is one mapping with exactly `benefit`, `puts_out` (`household` or `person`) and `quote`.",
+      "severity": "important",
+      "site": "axiom_encode/harness/requirement_marks.py:find_requirement_mark_issues",
+      "title": "A requirement mark is not written in its one form",
+      "why": "A program joins the marked rules and answers no when one of them fails. A wrong mark refuses a household or a person that the law lets in."
+    },
+    {
       "category": "rulespec:unread-input",
       "cause": "encoder_output",
       "fix": "If no rule should read an input, remove it with an item containing only name: <input> and repair_remove: true, and remove or rewrite any companion case that sets it. If a rule should read the input, make that rule read it.",

@@ -112,6 +112,7 @@ from axiom_encode.producer_review_guidance import (
 from axiom_encode.prompts.encoder import (
     INTERPRETATIONS_PROTOCOL,
     SOURCE_SCOPE_PROTOCOL,
+    requirement_mark_guidance,
 )
 from axiom_encode.repair_candidate_contract import (
     VALIDATION_RETRY_CANDIDATE_MAX_FILE_BYTES,
@@ -265,6 +266,7 @@ from .publisher_history_notes import (
     publisher_history_notes,
 )
 from .publisher_spans import corpus_publisher_spans
+from .requirement_marks import MARK_KEY, keep_requirement_marks, requirement_mark
 from .source_completeness import (
     _deferral_anchor_bases,
     _rulespec_target_base,
@@ -15253,6 +15255,7 @@ Existing canonical replacement baseline (not a rejected generated candidate):
   dates, proof atoms and expectations unless the requested repair requires it.
 - A retained `module.proof_validation.required: true` is preserved when omitted
   and cannot be disabled by the replacement.
+{_requirement_mark_repair_note(candidate.rulespec)}\
 - Do not regenerate a shortened substitute. All normal source, proof, runtime,
   completeness and signature requirements still apply. Existing validity never
   skips generation or validates the repaired result.
@@ -15327,6 +15330,8 @@ companion test file required by the task and deterministic validation.
             "prose or patch syntax.\n"
         )
     )
+    if not tests_only:
+        repair_instruction += _requirement_mark_repair_note(candidate.rulespec)
     if candidate.prompt_tests is not None:
         repair_instruction = (
             f"{repair_instruction.rstrip()}\n{_SHORT_COMPANION_TESTS_NOTE}"
@@ -16409,7 +16414,7 @@ Primary legal authority:
 {backend_section}
 {canonical_concept_section}{complete_source_unit_section}
 {INTERPRETATIONS_PROTOCOL}
-RuleSpec requirements:
+{requirement_mark_guidance(corpus_citation_path or citation)}RuleSpec requirements:
 - The RuleSpec file must begin with `format: rulespec/v1`.
 - Include `module.summary: |-` with a concise exact audit excerpt, not the full source text when the source is more than a short paragraph. Corpus-backed validation reads the authoritative source from `corpus.provisions`; use the summary only to orient reviewers to the encoded provisions.
 - Do not emit `source_url`; RuleSpec source verification reads `corpus.provisions`, not raw PDFs or web pages.
@@ -24707,6 +24712,29 @@ def _repair_overlay_candidate_base_issue(
     return None
 
 
+def _requirement_mark_repair_note(rulespec: str) -> str:
+    """Say how a repair keeps or removes a mark; empty for a file without one."""
+    try:
+        payload = yaml.safe_load(rulespec)
+    except (yaml.YAMLError, ValueError, RecursionError):
+        return ""
+    rules = payload.get("rules") if isinstance(payload, dict) else None
+    marked = [
+        str(rule.get("name"))
+        for rule in (rules if isinstance(rules, list) else ())
+        if requirement_mark(rule) is not None
+    ]
+    if not marked:
+        return ""
+    return (
+        f"- These rules carry a mark under `metadata.{MARK_KEY}`: "
+        + ", ".join(f"`{name}`" for name in marked)
+        + ". A rule that you send again without its mark keeps it. To take a mark "
+        f"away, send the rule with `{MARK_KEY}: null`. A rule under a new name "
+        "needs its mark written again.\n"
+    )
+
+
 def _preserve_repair_proof_requirement(
     generated: dict, preserved: dict
 ) -> tuple[str, ...]:
@@ -25071,6 +25099,7 @@ def _overlay_validation_retry_candidate(
         allowed_missing_removals=candidate.allowed_missing_rule_removals,
     )
     generated["rules"] = rules
+    repairs.extend(keep_requirement_marks(rules, preserved.get("rules")))
     generated_rule_names = {
         item["name"]
         for item in rules

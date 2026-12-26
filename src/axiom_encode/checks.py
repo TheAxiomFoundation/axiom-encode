@@ -100,6 +100,7 @@ CHECK_MODULES: tuple[str, ...] = (
     "axiom_encode.harness.companion_period_start",
     "axiom_encode.harness.list_lead_in_join",
     "axiom_encode.harness.non_computational",
+    "axiom_encode.harness.requirement_marks",
     "axiom_encode.harness.source_statement_checks",
     "axiom_encode.harness.validator_pipeline",
     "axiom_encode.corpus_attestation_carry",

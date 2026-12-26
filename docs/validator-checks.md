@@ -2306,6 +2306,57 @@ with the refused shape compiles to the same artifact as the module without it.
   gets a pending validation fingerprint until its re-encode, or a generated
   migration.
 
+## Requirement marks
+
+A page can state a requirement: "A household must live in the State in which it
+files an application." The rule says who passes. The mark says that nobody gets
+the benefit without passing, so that a tool that joins rules into a program can
+tell a requirement from a definition:
+
+```yaml
+rules:
+  - name: household_lives_in_state
+    kind: derived
+    entity: Household
+    dtype: Judgment
+    metadata:
+      requirement:
+        benefit: snap
+        puts_out: household
+        quote: "A household must live in the State in which it files an application."
+```
+
+- `benefit` is one of a closed list, today only `snap`.
+- `puts_out` is `household` or `person`: whom a failed test puts out.
+- `quote` is the sentence of the module's own page.
+
+The encoder's prompt asks for the mark on a U.S. page. Four blocking checks of
+the CI step ([`requirement_marks.py`](../src/axiom_encode/harness/requirement_marks.py))
+refuse a wrong one:
+
+| Check | Refuses |
+| --- | --- |
+| `rulespec:requirement-mark/shape` | a mark that isn't one mapping with exactly the three keys, each a text; a `puts_out` other than the two; a mark under `requirements` |
+| `rulespec:requirement-mark/benefit` | a benefit that isn't on the list |
+| `rulespec:requirement-mark/rule` | a mark on anything but a `derived` rule of dtype `Judgment` about the entity that it puts out (`Household` or `Person`) |
+| `rulespec:requirement-mark/quote` | a quote that doesn't stand word for word in the text of the module's `corpus_citation_path`, by the test that proof excerpts pass; also every mark when that text can't be read |
+
+- No check asks for a mark. The validator can't know whether a sentence states a
+  requirement, whether the rule holds for whoever passes, or whether a mark is
+  missing. The reviewer of each encode and the statutory-fidelity referee are
+  asked ([judge-stages.md](judge-stages.md)); neither blocks on it.
+- `requirement: null` is no mark. In a repair it takes an earlier mark away. A
+  rule that a repair sends again without its mark keeps the mark, because the
+  new rule replaces the earlier one whole. A rule under a new name needs its mark
+  written again.
+- The rules engine reads over a rule's `metadata`: a marked module compiles to
+  the same artifact as the module without the mark.
+- `replacement-check` counts the mark as part of a rule's interface. A
+  replacement that adds, changes or drops one has to declare it, and is refused
+  while another file reads that rule.
+- The joined copy of a dated rule series keeps the `metadata` of the first
+  period's rule only. Read marks from the modules, not from that copy.
+
 ## Publish the registry
 
 - `axiom-encode checks` lists the checks; `axiom-encode checks --json` prints
