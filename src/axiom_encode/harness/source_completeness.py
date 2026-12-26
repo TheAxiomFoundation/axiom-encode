@@ -11202,30 +11202,16 @@ def _analyze_rulespec_payload(
     text_reading = _StructureReading(
         branches, source_text, all_covered_paths, deferred_paths
     )
-    # In a row with a habit, the text alone can prove a part too, and its deferral.
-    # The marks don't ask for that very part again. The text's part starts with its line.
-    blanks = re.compile(r"\s*")
-    deferred_in_the_text = {
-        (blanks.match(source_text, branch.start).end(), *branch.path)
-        for branch in branches
-        if marked.has_a_habit and _path_is_deferred(branch.path, deferred_paths)
-    }
-    deferred_marks = {
-        branch.path
-        for branch in marked.branches
-        if (branch.start, *branch.path) in deferred_in_the_text
-    }
     demanded_branches = [
         (text_reading, branch)
         for branch in branches
-        if not (marked.branches and _is_false_sentence(branch, marked, source_text))
-        # A row with a habit had this demand before it was readable.
-        or (marked.has_a_habit and _sentence_is_unquoted(branch, marked, source_text))
+        # A row with one of the `_Habits` keeps each demand that it had unread.
+        if marked.has_a_habit
+        or not (marked.branches and _is_false_sentence(branch, marked, source_text))
     ] + [
         (marked, branch)
         for branch in marked.branches
         if branch.path not in marked.repealed
-        and not _path_is_deferred(branch.path, deferred_marks)
     ]
     for reading, branch in demanded_branches:
         if reading.covers(branch):
@@ -12595,10 +12581,8 @@ class _StructureReading:
     own_words: dict[tuple[str, ...], str] = dataclass_field(default_factory=dict)
     # Why a New Zealand row with numbered label marks has no parts here.
     refusal: str = ""
-    # Whether a label needed one of the `_Habits`. ``unquoted`` is such a
-    # row with blanks for what its labels and the excerpts hold.
+    # Whether a label needed one of the `_Habits` of the marks' reader.
     has_a_habit: bool = False
-    unquoted: str = ""
 
     def covers(self, branch: SourceStructureBranch) -> bool:
         return _path_covered(
@@ -12683,10 +12667,6 @@ def _marked_structure(
     )
     # Without the marked headings too: what is left can state law.
     unlabelled_law = _without_headings(unlabelled, publisher_spans)
-    repealed = _repealed_parts(branches, unlabelled_law)
-    if outline.has_a_habit:
-        if refusal := _words_behind_a_repeal(branches, unlabelled_law, repealed):
-            return _StructureReading(refusal=refusal)
     encoded_paths = {
         path
         for rule in payload.get("rules") or ()
@@ -12695,18 +12675,6 @@ def _marked_structure(
             str(rule.get("source") or ""), corpus_citation_path
         )
     }
-    unquoted = ""
-    if outline.has_a_habit:
-        quotes = map(
-            _collapse_text, _excerpts_of_the_unit(payload, corpus_citation_path)
-        )
-        characters = list(source_text)
-        for start, end in (
-            *publisher_spans.labels,
-            *_places_of_quotes(quotes, source_text),
-        ):
-            characters[start:end] = " " * (end - start)
-        unquoted = "".join(characters)
     encoded_paths |= _marked_parts_of_excerpts(
         payload,
         parts=outline.parts,
@@ -12747,10 +12715,9 @@ def _marked_structure(
         encoded_paths,
         deferred_paths,
         own_words=own_words,
-        repealed=repealed,
+        repealed=_repealed_parts(branches, unlabelled_law),
         marks=publisher_spans,
         has_a_habit=outline.has_a_habit,
-        unquoted=unquoted,
     )
 
 
@@ -12924,13 +12891,6 @@ def _without_notes(text: str) -> str:
     return "".join(lines)
 
 
-_REPEALED = ("[Repealed]", "[Revoked]")
-# Any form of these, to find a repealed part with other words behind it.
-_TOMBSTONE = re.compile(
-    r"[\[(](?:repealed|revoked|expired|spent|omitted)\b[^\])\n]*[\])]", re.IGNORECASE
-)
-
-
 def _repealed_parts(
     branches: Sequence[SourceStructureBranch], unlabelled_law: str
 ) -> dict[tuple[str, ...], tuple[int, int]]:
@@ -12952,7 +12912,7 @@ def _repealed_parts(
         ]
         if (
             lines
-            and lines[0] in _REPEALED
+            and lines[0] in ("[Repealed]", "[Revoked]")
             and (
                 len(lines) == 1
                 or len(lines) == 2
@@ -12962,33 +12922,6 @@ def _repealed_parts(
         ):
             repealed[branch.path] = branch.start, end
     return repealed
-
-
-def _words_behind_a_repeal(
-    branches: Sequence[SourceStructureBranch],
-    unlabelled_law: str,
-    repealed: Collection[tuple[str, ...]],
-) -> str:
-    """Which repealed part has more words, so that nobody can tell whose they are.
-
-    They can be the closing words of a whole list. Only behind a repealed subsection
-    can a line be the heading of the next one.
-    """
-
-    text = _without_notes(unlabelled_law)
-    for branch, following in zip(branches, (*branches[1:], None), strict=True):
-        end = branch.end if following is None else following.start
-        words = text[branch.start : end].replace("\0", " ").strip()
-        if (
-            (tombstone := _TOMBSTONE.match(words))
-            and tombstone[0] != words
-            and (len(branch.path) > 1 or branch.path not in repealed)
-        ):
-            return (
-                f"label `{branch.label[1:-1]}` at character {branch.start} is "
-                "repealed, but other words stand behind it"
-            )
-    return ""
 
 
 def _last_line_start(text: str) -> int:
@@ -13069,56 +13002,6 @@ def _is_false_sentence(
     )
 
 
-def _sentence_is_unquoted(
-    branch: SourceStructureBranch, marked: _StructureReading, source_text: str
-) -> bool:
-    """Whether any words around the section number, or behind it, remain unquoted.
-
-    They run from the last stop ahead of the number to the end of its subsection. The
-    text reader's piece goes on behind the sentence, with duties that nothing else asks
-    for. The marks ask for each later subsection by itself.
-    """
-
-    start, end = 0, marked.branches[0].start
-    for part in marked.branches:
-        if len(part.path) == 1 and part.start <= branch.start:
-            start, end = part.start, part.end
-    for stop in _HISTORY_STOP.finditer(source_text, start, end):
-        if stop.end() > branch.start:
-            break
-        start = stop.end()
-    return any(map(str.isalnum, marked.unquoted[start:end]))
-
-
-def _excerpts_of_the_unit(
-    payload: dict[str, Any], corpus_citation_path: str
-) -> set[str]:
-    return {
-        excerpt
-        for rule in payload.get("rules") or ()
-        if isinstance(rule, dict)
-        for citation, excerpt in _rule_source_excerpts(rule)
-        if citation.strip("/").lower() == corpus_citation_path.strip("/").lower()
-    }
-
-
-def _places_of_quotes(
-    quotes: Iterable[str], source_text: str
-) -> Iterator[tuple[int, int]]:
-    """Where the row prints each quote. One that it prints twice names no place."""
-
-    characters: list[str] = []
-    offsets: list[int] = []
-    for match in re.finditer(r"\s+|\S", source_text):
-        characters.append(" " if match.group().isspace() else match.group())
-        offsets.append(match.start())
-    collapsed = "".join(characters)
-    for wanted in quotes:
-        at = collapsed.find(wanted)
-        if at >= 0 and collapsed.find(wanted, at + 1) < 0:
-            yield offsets[at], offsets[at + len(wanted) - 1] + 1
-
-
 def _marked_parts_of_excerpts(
     payload: dict[str, Any],
     *,
@@ -13144,7 +13027,13 @@ def _marked_parts_of_excerpts(
         if len(part.path) == 1:
             subsections.append([])
         subsections[-1].append(part)
-    excerpts = _excerpts_of_the_unit(payload, corpus_citation_path)
+    excerpts = {
+        excerpt
+        for rule in payload.get("rules") or ()
+        if isinstance(rule, dict)
+        for citation, excerpt in _rule_source_excerpts(rule)
+        if citation.strip("/").lower() == corpus_citation_path.strip("/").lower()
+    }
     paths: set[tuple[str, ...]] = set()
     collapsed_parts = [_collapse_text(branch.text) for branch in unlabelled_branches]
     wider: list[str] = []
@@ -13166,7 +13055,17 @@ def _marked_parts_of_excerpts(
             paths.add(holder.path)
     if not wider:
         return paths
-    for start, end in _places_of_quotes(wider, source_text):
+    characters: list[str] = []
+    offsets: list[int] = []
+    for match in re.finditer(r"\s+|\S", source_text):
+        characters.append(" " if match.group().isspace() else match.group())
+        offsets.append(match.start())
+    collapsed = "".join(characters)
+    for wanted in wider:
+        at = collapsed.find(wanted)
+        if at < 0 or collapsed.find(wanted, at + 1) >= 0:
+            continue
+        start, end = offsets[at], offsets[at + len(wanted) - 1] + 1
         for group in subsections:
             share = max(start, group[0].start), min(end, group[0].end)
             own_end = min(share[1], _own_words_end(law, group[0].start, group[0].end))

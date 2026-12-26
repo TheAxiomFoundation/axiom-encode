@@ -95,9 +95,7 @@ CASES = (
 )
 
 
-def analyze(
-    body, rules=(), marks=None, deferred=(), citation=NZ, cases=CASES, **options
-):
+def analyze(body, rules=(), marks=None, deferred=(), citation=NZ, cases=CASES):
     content = yaml.safe_dump(
         {
             "format": "rulespec/v1",
@@ -117,7 +115,6 @@ def analyze(
         ),
         extract_named_scalars=vp.extract_named_scalar_occurrences,
         numeric_value_is_grounded=vp.numeric_value_is_grounded,
-        **options,
     )
 
 

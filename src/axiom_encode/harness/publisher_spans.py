@@ -37,54 +37,21 @@ _LABEL_OF_A_LINE = re.compile(
     r"\(([0-9A-Za-z]{1,5})\)"
     r"|([0-9]+[A-Z]*|[ivx]{2,}[a-d]?|[a-z][a-d]?|[A-Z][A-H])[).:]?(?:\s|\Z)"
 )
-# Labels below such a line aren't those of the row: "After section 9(4), insert:" or
-# "applies as if it read:", but not "is found by adding these amounts:".
-_LAW_WORD = r"(?:section|paragraph|clause|part|schedule|definition)s?\b"
-_NAMED_PROVISION = (
-    r"(?:(?:sub)?(?:section|paragraph|clause|part)|schedule|regulation|rule|article)s? "
-    r"\(?(?:[0-9]|(?-i:[A-Z]{1,3}\b)|[a-z]{1,3}\))"
-)
-_QUOTES_LAW = re.compile(
-    r"\b(?:insert|substitut(?:e[sd]?|ing)\b|replac(?:e[sd]?|ing)\b.*\b(?:with|by)\b"
-    rf"|amended (?:as|to)\b|add(?:s|ed|ing)?\b.*{_LAW_WORD}"
-    # An example, or wording that is read into another provision.
-    rf"|(?<!\bfor )examples?\b|worded\b|as if (?:it|{_NAMED_PROVISION}\S*)"
-    r" (?:were written|provided|said|stated|required)\b"
-    r"|as if the following\b|the following (?:in place|instead) of\b"
-    rf"|{_NAMED_PROVISION}.* as follows\W*\Z"
-    r"|(?:following|these) (?:words?|wording|text)\W*\Z"
-    rf"|(?:following (?:new )?(?:sub)?{_LAW_WORD}|add(?: the following)?"
-    r"|(?:is|are) added|read(?:s|ing)?(?: as follows)?)\W*\Z)",
+# With one of these anywhere in a row, a label can belong to quoted or amended law, an
+# example, a formula or a table. An apostrophe behind a letter is no quotation mark.
+_DOUBTFUL = re.compile(
+    r"[\"`\[\]\u00ab\u00bb\u2018\u201a-\u201f\u2039\u203a\uff02]"
+    r"|(?<![^\W_])['\u2019]"
+    r"|\b(?:example|formula|illustrat|insert|omi(?:t|ss)|replac|substitut)"
+    r"|\b(?:in\s+which|tables?|where"
+    r"|add(?:s|ed|ing)?|(?:is|are)\s+(?:amended|modified)|as\s+(?:follows|if)"
+    r"|read(?:s|ing)?|set\s+out\s+below|text|word(?:s|ed|ing)?"
+    r"|the\s+following\s+(?:in\s+place|instead)\s+of)\b",
     re.IGNORECASE,
 )
-# The start of the quoted words behind the colon: "by the following: \u201cThe notice".
-_OPENS_A_QUOTATION = re.compile(r"([:\u2014])\s*[\"'\u2018\u201c][^\"\u201d]*\Z")
-# These need no colon or dash at the end of the line.
-_ANNOUNCES_LAW = re.compile(
-    rf"\b(?:following|new) (?:sub)?{_LAW_WORD}.* (?:is|are) "
-    r"(?:inserted|substituted|added)\b.*[.]\Z"
-    r"|\breplaced (?:with|by) (?:this|these|the following)\b"
-    rf"|{_NAMED_PROVISION}.* (?:as follows[.]\Z|(?:is|are) set out below\W*\Z)",
-    re.IGNORECASE,
-)
-# "Example", "Example 1\u2014Kites", "This example shows" or "For example, a claim\u2014".
-_EXAMPLE = re.compile(
-    r"\A(?:(?:worked|an|this|the following) )?(?:example|illustration)s?\b"
-    r"|\bis an (?:example|illustration) of\b"
-    r"|(?:\A|[.] )(?:for|by way of) (?:example|illustration)\b.*[:\u2014]\Z",
-    re.IGNORECASE,
-)
-# A letter below a formula or a column heading may name a variable or a row.
-_FORMULA_OR_TABLE = re.compile(
-    r"\b(?:where|in which)[\s:,—-]*\Z|\bformula\s*[:,—-]?\Z"
-    r"|\b[a-z]\s*[-+×÷*/=−]\s*(?:\(|[a-z]\b|\d)"
-    r"|\btable\b|^\w[^.;:—]*(?:\t|  |\|)\s*\w[^.;:—]*\Z"
-    r"|^(?:item|description|class|type|licence|category)\b.*\b(?:fee|amount|rate)\b"
-    r"|^(?:fee|amount|rate)(?:\s*\([^)]*\))?\Z",
-    re.IGNORECASE,
-)
-_ENDS_AN_ITEM = re.compile(r"(?:[;.\]]|[;,] (?:and|or|but))\Z")
+_ENDS_AN_ITEM = re.compile(r"(?:[;.]|[;,] (?:and|or|but))\Z")
 _DASH, _TWO_LEVELS = "\u2014", "can be read at two levels"
+_OPENS = (",", ":", _DASH)
 _BELOW_AN_OPENING = "stands below words that open another list or a quotation"
 _ROMAN_DIGITS = (
     (1000, "m"),
@@ -238,7 +205,7 @@ def marked_outline(marks: PublisherSpans) -> MarkedOutline:
     last, seen = habits.last, habits.seen
     numeral: tuple[int, str] | None = None
     placed: list[tuple[tuple[str, ...], int, int, tuple[int, str] | None]] = []
-    needs_a_habit, doubt = False, habits.other_text
+    needs_a_habit, doubt = False, habits.doubtful
     for index, (start, end) in enumerate(marks.labels):
         token = text[start:end]
         # The refusal is shown to people and to the reviewer: keep it short.
@@ -316,8 +283,9 @@ class _Habits:
 
     A repealed label is missing (1, 3, 3A), one ahead of the first has two letters
     (1, 1AA, 1A), i follows h, and capitals stand below a numeral. A row that needs
-    one of them gets no outline if any of its labels has a second reading, or can
-    belong to quoted law or an example. Any other row reads as it did before.
+    one of them gets no outline if anything in it is doubtful: a label with a second
+    reading or without its mark, a line above a label that doesn't end like law, or one
+    of the `_DOUBTFUL` signs. Any other row reads as it did before.
     """
 
     def __init__(self, text: str, labels: Sequence[tuple[int, int]]) -> None:
@@ -326,48 +294,37 @@ class _Habits:
         # The reader keeps the path of the label above and all paths so far here.
         self.last: list[str] = []
         self.seen: set[tuple[str, ...]] = set()
-        self.other_text = ""
+        self.doubtful = ""
+        if sign := _DOUBTFUL.search(text):
+            self.doubtful = (
+                f"`{sign[0]}` at character {sign.start()} can mean that a label "
+                "belongs to other law, an example, a formula or a table"
+            )
         marked, unmarked = {*self._starts}, set()
-        opening = stop = end = sentence = words = ""
-        possible_data = ""
+        opening = stop = end = words = ""
         above: dict[int, _Words] = {}
         for line in re.finditer(r"\S[^\r\n]*", text):
             if line.start() in marked:
-                label = line.group().strip()
-                # Lead-ins and items end with a stop, column headings don't.
-                if label in ("a", "A") and end not in (":", ",", _DASH):
-                    if not _ENDS_AN_ITEM.search(words):
-                        possible_data = words[-40:]
-                if possible_data and re.fullmatch(r"[a-zA-Z]", label):
-                    self.other_text = (
-                        f"labels below `{possible_data}` can be of other text"
+                # A heading or a cell of a table has no stop.
+                if words and end not in _OPENS and not _ENDS_AN_ITEM.search(words):
+                    self.doubtful = self.doubtful or (
+                        f"the line `{words[-40:]}` above label `{line.group().strip()}` "
+                        "has no stop"
                     )
-                possible_data = ""
                 # A label without words of its own opens the list below it.
                 above[line.start()] = _Words(opening or _DASH, stop, end)
-                opening = stop = end = sentence = words = ""
+                opening = stop = end = words = ""
                 continue
             words = line.group().rstrip().replace("\u2013", _DASH)
-            if _FORMULA_OR_TABLE.search(words[-300:]):
-                possible_data = words[-40:]
+            if any(place.fullmatch(words) for place in _PLACES):
+                self.doubtful = self.doubtful or f"the line `{words[:20]}` has no mark"
             if found := _LABEL_OF_A_LINE.match(words):
                 unmarked.add(found[found.lastindex])
-            # A lead-in can run over two lines. Its last 300 characters are enough.
-            sentence = f"{sentence} {words}"[-300:]
-            lead_in, opens = sentence, (":", _DASH)
-            if not lead_in.endswith(opens):
-                lead_in = _OPENS_A_QUOTATION.sub(r"\1", lead_in)
-            quotes = lead_in.endswith(opens) and _QUOTES_LAW.search(lead_in)
-            if quotes or _EXAMPLE.search(words) or _ANNOUNCES_LAW.search(words[-300:]):
-                if line.start() < self._starts[-1]:
-                    self.other_text = (
-                        f"labels below `{words[-40:]}` can be of other text"
-                    )
             # Only the first line below a label can open a list of its own.
             end = words[-1]
             opening = ";" if opening or _ENDS_AN_ITEM.search(words) else end
             if end in (".", ";", ":", _DASH):
-                stop, sentence = end, ""
+                stop = end
         self._above = [above.get(start, _Words("", "", "")) for start in self._starts]
         # The labels that lines hold without a mark, in the order of each level.
         self._unmarked = [
@@ -386,9 +343,11 @@ class _Habits:
         place = _order(level, token)
         if place and (held := self._held(level, place, (place[0] + 1, ""))):
             return f"comes before `{held}`, which has no mark"
-        if token == "v":
-            # Below t and numerals up to iv, v is the next one, or u is missing.
-            two_levels = numeral is not None and "t" <= self.last[1] < "v"
+        if token in ("v", "x"):
+            # Below t and numerals up to iv, v is the next one, or u is missing. So is x
+            # below v and numerals up to ix, or w is missing.
+            after = chr(ord(token) - 2)
+            two_levels = numeral is not None and after <= self.last[1] < token
         else:
             two_levels = level == 2 and token == "i" and self._level_of_i(index) != 2
         return _TWO_LEVELS if two_levels else ""

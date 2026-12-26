@@ -1586,74 +1586,50 @@ of references split across lines.
 New Zealand rows print a subsection's number alone on its line. The text alone
 doesn't prove that such a number is a label, but the publisher's marks do. With
 them, `complete-source-unit:structure/branch-unencoded` asks for each part as for
-one in brackets: `(2)`, `(3)(a)`, `(3)(a)(i)`,
-`(3)(a)(i)(A)`. `marked_outline` in
+one in brackets: `(2)`, `(3)(a)`, `(3)(a)(i)`. `marked_outline` in
 `harness/publisher_spans.py` reads the parts. This check uses them, and
 `complete-source-unit:deferral/reason-imprecise` for a deferral of a part.
 
 **What counts as an outline.** A marked number, with capitals after it for an
 inserted one, is a subsection. Marked small letters below it are its paragraphs,
 and marked small roman numerals below a paragraph are its subparagraphs. Text
-above the first label is no part. A list starts with 1, a, i or A. An inserted label
-adds a letter to the one before it, A or B first (2, 2A, 2AA, 2B or 2, 2B, 2BA, 2C).
+above the first label is no part. A list starts with 1, a, i or A. An inserted label adds
+a letter to the one before it, A or B first (2, 2A, 2AA, 2B or 2, 2B, 2BA, 2C).
 
 Four more habits of New Zealand's labels are read:
 
 - **Gaps.** A repealed part is taken out of the text, so labels run 1, 3, 3A, 4 or a, c.
-  A number, letter or numeral may skip others, unless a line without a mark starts with
-  one of them ("2", "(2)" or "2 Fly."), a marked numeral can be one (i below g), or the
-  words above it open a list or a quotation ("It says—", above a number also "It says:").
 - **1AA before 1A.** A label inserted ahead of the first one gets two letters: 1, 1AA,
   1AB, 1A and aa, ab, a.
 - **i after h.** Before ii it is subparagraph (i) of (h). Before j or the next subsection
-  it is paragraph (i). The words above it must not say the opposite: that (h) has ended
-  ("; or"), or that a list begins ("—", and before a subsection also ":").
+  it is paragraph (i). The words above it must not say the opposite.
 - **Capitals** below a small roman numeral are a fourth level. They may skip none.
 
-A row that needs one of them gives no parts either if something speaks against the place
-of any label in it:
+A row that needs one of them is read only if nothing in it is doubtful. Any one of these
+signs, wherever it stands in the row, leaves the row without parts:
 
-- It is i below g, without a dash above it or ii below it. It can be paragraph (i) with
-  (h) repealed.
-- It starts a list of numerals or capitals where the item above has ended ("; or"), or
-  below a second line of its words. So closing words such as "and is liable on
-  conviction—" open no list of the last item.
-- It stands right below a dash and isn't of the next level. Only a list of letters,
-  numerals or capitals may go on below closing words that end with a dash.
-- It stands below a line that opens an example ("Example of a late claim", "This example
-  shows", "Illustration", "The following is an illustration of the discretion",
-  or a sentence that starts with "For example" and ends with a colon or a dash), or below a
-  lead-in with a colon or a dash that names one, but for "for example" inside a clause.
-- It is a single letter, and one of these lines stands between it and the label above:
-  a printed formula ("a + b"), a line that ends with "formula—", "where—" or "in which—",
-  or a table heading. The letter can name an operand or a row. The known headings are a
-  line with the word "table", two columns on one line ("Licence | Levy"), "Fee", "Amount"
-  or "Rate" alone or with a unit in brackets, and a line that starts with "Item",
-  "Description", "Class", "Type", "Licence" or "Category" and names a fee, an amount or a
-  rate. So real paragraphs below "A tax year in which—" or "Licence holders must pay the
-  fee if—" stay unread. Those below "In the formula,—" are read.
-- It is a or A, and the line right above it ends without a stop, comma, colon or dash, and
-  not with "; or". That is how column headings end, such as "Offence" and "Penalty".
-  Words that open a list don't.
-- It stands below a lead-in that quotes other law ("After section 8(2), insert:") or
-  reads wording into it ("Section 9 applies as if subsection (2) were worded as
-  follows:"), also with the start of the quotation behind it, or below a sentence such as
-  "The following subsections are inserted after section 9(3)."
-- It is a paragraph or deeper part that is repealed, and other words stand behind it,
-  such as the closing words of the list. The same holds for a repealed subsection, unless
-  the words are one line that can be the heading of the next one.
-- A line without a mark starts with an inserted label that comes after it ("3A This is
-  new.").
+- a quotation mark of any kind or a square bracket (an apostrophe behind a letter is none),
+- a form of insert, substitute, replace, omit, example, illustrate or formula,
+- one of the words where, in which, as if, table, add, read, text, word, "as follows", "is
+  amended", "is modified", "set out below" and "the following in place of",
+- a line right above a label that ends without a stop, comma, semicolon, colon or dash
+  ("; or" counts as an end), so also a heading above the first label,
+- a line that holds only a label and has no mark (bh, baa, 3A),
+- a line without a mark that starts with a label of the gap ("2 Fly.", "(2)"),
+- a label with two readings: i below g or h, v below t or u, x below v or w,
+- a gap in the numerals that goes beyond xxxix,
+- a label right below a dash that isn't of the next level, or a list of numerals or
+  capitals below an item that has ended ("; or").
 
-A row that needs none of the habits is read without these questions. In a row that needs
-one, a deferral that the text alone proves counts for that part too.
+So many real lists stay unread, such as "The board must insert an entry if—". A row that
+needs none of the habits is read without these questions.
 
 The whole row gives no parts if one label
 
 - is repeated or goes back (so 1AA before 1 gives none either),
 - shares its line with other text while another label stands alone,
 - lies outside the row's text,
-- fits two levels, such as i between h and k, or v after h, i, ii, iii,
+- fits two levels, such as i between h and k,
 - is anything else, such as a capital letter below a paragraph, or
 - has an inserted label below it that stands alone on its line without a mark: any
   one of its number below a subsection (2A or 2D below 2), the next one below a
@@ -1702,13 +1678,11 @@ A marked label without any text below it is still asked for, since the row may h
 lost that text. Only a citation covers it.
 
 **What still goes unseen.** As with brackets, a short quote that the row prints in
-two parts counts for the deeper one, or the shorter of two at one depth (if the quote
-holds a label, for none), and a
+two parts counts for the shorter one (if the quote holds a label, for none), and a
 quote of a heading alone counts for the part above it. If the publisher leaves out the mark of a plain number, letter or
-numeral that ends its list, the text of that label belongs to the part before it. So
-does the text of a capital that ends its list. The closing words of a subsection, and a
-definition below its paragraphs, belong to its last paragraph. If all of the list below (h) but (i) is repealed, that (i) can read as
-paragraph (i). And no list of the lines that quote other law is complete.
+numeral that ends its list, the text of that label belongs to the part before it.
+The closing words of a subsection belong to its last paragraph. And the list of signs
+above can't be complete: a quotation or a table in other words can give wrong parts.
 
 **A deferral of a part.** `complete-source-unit:deferral/reason-imprecise` accepts it
 if the reason cites the part in full, such as `nz/statute/.../8(2)`, and is precise for
@@ -1731,14 +1705,7 @@ colon, semicolon or dash and no such word as "must", "is" or "applies". In a rep
 part that isn't asked for, only such a heading counts too. Any other sentence keeps its
 demand, such as "2Carry a receipt" in "1Pay.2Carry a receipt."
 
-In a row that needs one of the four habits, the check keeps the text reader's
-demand for an unquoted reference, including one in a heading or publisher's note.
-Evidence that satisfies the text reader still counts. So do excerpts that cover the
-entire sentence around the reference and everything behind it in the same subsection.
-So the demand stays if a module quotes "A claim is made under section 80KW." and leaves
-out a duty, a deadline or an amount in the next sentence. A publisher's note or a
-heading there has to be quoted too. Each later subsection is asked for by itself.
-Nothing asks for a sentence of the same subsection ahead of the one with the reference.
+A row that needs one of the four habits keeps every such demand, also for "section 80KW".
 
 ## Publisher marks in New Zealand formula and condition clauses
 
