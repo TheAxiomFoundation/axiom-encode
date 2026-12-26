@@ -478,6 +478,70 @@ def test_a_sentence_without_a_percentage_is_judged_as_before(monkeypatch):
     assert _refused(rules, _cases(_level), sentence)
 
 
-def test_words_above_the_sentence_leave_it_unread():
-    source = f"Each amount below is multiplied by the number of members:\n(a) {HUNDRED}"
-    assert _refused([_share(), _limit("level * share")], _cases(_level), source)
+def _net_limit_refused(rules: list[dict], cases, source: str) -> bool:
+    return any(
+        issue.check == UNWITNESSED and "The net" in issue
+        for issue in _issues(rules, cases, source)
+    )
+
+
+@pytest.mark.parametrize("label", ("", "(a) ", "• "))
+@pytest.mark.parametrize(
+    ("above", "refused"),
+    (
+        ("Each amount below is multiplied by the number of members:\n", True),
+        ("Add the disregard to each amount below:\n", True),
+        ("These limits apply:\n", False),
+    ),
+)
+def test_a_step_above_the_sentence_leaves_it_unread(above, refused, label):
+    rules = [_share(), _limit("level * share")]
+    source = f"{above}{label}{HUNDRED}"
+    assert _net_limit_refused(rules, _cases(_level), source) is refused
+
+
+def test_a_step_above_an_earlier_item_of_the_list():
+    first = "(a) The asset limit is the amount in the table.\n"
+    rules = [_share(), _limit("level * share")]
+    for above, refused in (("Double each amount:\n", True), ("Limits:\n", False)):
+        source = f"{above}{first}(b) {HUNDRED}"
+        assert _net_limit_refused(rules, _cases(_level), source) is refused
+
+
+def test_a_step_for_something_else_further_up():
+    source = (
+        "Subtract all deductions from these:\n\n"
+        f"Gross income is counted in full.\n\n{HUNDRED}"
+    )
+    rules = [_share(), _limit("level * share")]
+    assert not _net_limit_refused(rules, _cases(_level), source)
+
+
+@pytest.mark.parametrize("net_percent", (130, 100))
+def test_a_page_with_one_standard_after_the_other(net_percent: int):
+    """The form of New York's page: numbered sentences, each divided by 12."""
+
+    sentence = (
+        "The {} income standard is {}% of the yearly poverty level divided by 12."
+    )
+    gross, net = sentence.format("gross", 200), sentence.format("net", net_percent)
+    source = f"Section 12: Standards A. Income 1. {gross} 2. {net}"
+    rate = net_percent / 100
+    rules = [
+        _share("2.00", gross, "gross_share"),
+        _share(str(rate), net),
+        _share("12", net, "months", "Count"),
+        _limit("level * gross_share / months", gross, "gross_income_limit"),
+        _limit("level * share / months", net),
+    ]
+    cases = [
+        (
+            row,
+            {
+                "gross_income_limit": row["level"] * 2 / 12,
+                "net_income_limit": row["level"] * rate / 12,
+            },
+        )
+        for row, _out in _cases(_level)
+    ]
+    assert not _net_limit_refused(rules, cases, source)

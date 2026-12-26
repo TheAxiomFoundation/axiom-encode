@@ -62,9 +62,17 @@ _IN_DOUBT = re.compile(
     r"|lesser|higher|lower|smaller|larger|whichever|either"
     r"|may|might|can|could|should|would|optional\w*|options?"
     r"|approximately|about|around|nearly|almost|roughly|estimated"
-    r"|first|single|half|halves|quarters?|twice|double|dozen)\b",
+    r"|first|single)\b",
     re.IGNORECASE,
 )
+# Multiples that the check's own list of operations leaves out.
+_MULTIPLE = re.compile(
+    r"\b(?:half|halves|quarters?|twice|double|triple|dozen|times)\b", re.IGNORECASE
+)
+
+_BULLETS = "•●○▪■◦*"
+_LABEL_ABOVE = re.compile(rf"(?:\A|\n)\s*(?:\(?\w{{1,5}}[.)]|[{_BULLETS}–-])\s*\Z")
+_ANY_SHARE_OF = re.compile(r"\d\s*(?:%|per\s?cent)\s+of\b", re.IGNORECASE)
 
 
 def whole_share_divisor(text: str) -> int | None:
@@ -75,7 +83,7 @@ def whole_share_divisor(text: str) -> int | None:
 
     from . import source_completeness as sc
 
-    text = sc._strip_source_clause_marker(text)
+    text = sc._strip_source_clause_marker(text.strip().lstrip(f"{_BULLETS} "))
     share = _SHARE_OF.search(text)
     if share is None or not _prints_only_100_percent(text):
         return None
@@ -102,10 +110,7 @@ def whole_share_divisor(text: str) -> int | None:
             rest,
             re.IGNORECASE,
         )
-        or sc._UNREAD_OPERATION.search(rest)
-        or any(sign.search(rest) for sign in sc._MARKED_CLAUSE_OPERATIONS.values())
-        or sc._formula_operation_kinds(rest)
-        or sc._ROUNDING_LANGUAGE.search(rest)
+        or _states_a_step(rest)
     ):
         return None
     return 1 if amount == after else 12
@@ -119,6 +124,7 @@ def whole_share_formula(
     declarations: Mapping[str, dict[str, Any]],
     case: Mapping[str, Any],
     citation: str,
+    source_text: str,
 ) -> str | None:
     """The formula with its share, if it computes what the sentence says.
 
@@ -127,8 +133,11 @@ def whole_share_formula(
 
     from . import source_completeness as sc
 
-    # Words from above the sentence can add a step to it.
-    if branch.computation_chapeaux or sc._captioned_poverty_income_tables(branch.text):
+    if (
+        branch.computation_chapeaux
+        or sc._captioned_poverty_income_tables(branch.text)
+        or _is_introduced_by_a_step(branch, source_text)
+    ):
         return None
     expression = sc._parse_formula_expression(leaf)
     if not isinstance(expression, ast.BinOp):
@@ -156,6 +165,41 @@ def whole_share_formula(
     if divisors != {1: [], 12: [12]}.get(whole_share_divisor(branch.text)):
         return None
     return ast.unparse(expression)
+
+
+def _is_introduced_by_a_step(branch: SourceStructureBranch, source_text: str) -> bool:
+    """Whether "Each of these is multiplied by ...:" stands over the sentence.
+
+    That can be the line above, or the line over the list that the sentence is in.
+    """
+
+    from . import source_completeness as sc
+
+    above = source_text[: branch.start]
+    own = branch.text.lstrip()
+    in_list = (
+        bool(branch.path)
+        or own.startswith(tuple(_BULLETS))
+        or sc._strip_source_clause_marker(own) != own
+        or _LABEL_ABOVE.search(above) is not None
+    )
+    colon = max(above.rfind(":"), above.rfind("—"))
+    if colon < 0 or not (in_list or not above[colon + 1 :].strip()):
+        return False
+    words = re.split(r";|\n\s*\n|\.(?!\d)", above[:colon])[-1]
+    return _states_a_step(_ANY_SHARE_OF.sub(" # ", words))
+
+
+def _states_a_step(words: str) -> bool:
+    from . import source_completeness as sc
+
+    return bool(
+        _MULTIPLE.search(words)
+        or sc._UNREAD_OPERATION.search(words)
+        or any(sign.search(words) for sign in sc._MARKED_CLAUSE_OPERATIONS.values())
+        or sc._formula_operation_kinds(words)
+        or sc._ROUNDING_LANGUAGE.search(words)
+    )
 
 
 def _quotes_whole_share(

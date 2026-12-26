@@ -40699,6 +40699,7 @@ def _formula_execution_matches_source_branch(
                 declarations=operand_declarations,
                 case=case,
                 citation=corpus_citation_path,
+                source_text=source_text,
             )
         )
         is not None
