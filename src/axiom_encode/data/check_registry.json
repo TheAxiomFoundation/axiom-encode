@@ -361,6 +361,18 @@
       "why": "A number the source states but the module does not name is either dropped law or hidden inside a formula, where it cannot be grounded or updated."
     },
     {
+      "category": "complete-source-unit:restated-amount",
+      "cause": "encoder_output",
+      "fix": "Quote the place as it is printed and name the sizes and the date. If the page prints another amount than the rule, encode it as a rule of this module and remove the entry.",
+      "gate": "ci",
+      "id": "complete-source-unit:restated-amount/not-confirmed",
+      "requires": "Each `verification.printed` entry of a `restates` record quotes a place where the source prints amounts of the target rule, and each amount there equals the rule's amount for that size and date.",
+      "severity": "important",
+      "site": "axiom_encode/harness/restated_amounts.py:read_restated_amounts",
+      "title": "A quoted amount is not the amount of the rule that the record names",
+      "why": "The record owns the printed amount in place of a rule of this module. A wrong column, year or size, or a rounded or multiplied amount, would hide an amount that the page sets itself."
+    },
+    {
       "category": "complete-source-unit:schedule-n-evidence",
       "cause": "encoder_output",
       "fix": "Correct the complete companion and source-bound module, then rerun ordinary validation with the authenticated release and pinned engine. Preserve the source conditions and their positive and refusal witnesses.",

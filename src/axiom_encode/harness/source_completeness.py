@@ -187,6 +187,7 @@ from axiom_encode.taiwan_article_structure import (
 from .allocation_sentence import allocation_subject, allocation_witness
 from .physical_allowance_conditions import read_physical_allowance_condition
 from .printed_product import row_count_advice
+from .restated_amounts import SignedRuleReader, read_restated_amounts
 from .same_case_execution import SameCaseEvidence, formula_witnesses
 from .signed_condition_paths import signed_granting_paths
 from .week_counts import missing_week_count_note, read_week_counts_as_printed
@@ -362,6 +363,9 @@ class CompleteSourceUnitAnalysis:
     # (`numeric_recall_structural_labels`): rule id, number span, grammar
     # match, in source order.
     numeric_recall_discharges: tuple[dict[str, Any], ...] = ()
+    # The places whose amounts `restates` records own (`restated_amounts`), in
+    # the stripped source text.
+    restated_amount_spans: tuple[tuple[int, int], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -10590,6 +10594,7 @@ def analyze_complete_source_unit(
     unit_heading: str | None = None,
     sibling_headings: SiblingHeadings = None,
     reviewed_duty_rows: UnitDutyRows | None = None,
+    read_restated_rule: SignedRuleReader | None = None,
 ) -> CompleteSourceUnitAnalysis:
     """Analyze one artifact against its authoritative, resolver-owned body.
 
@@ -10616,6 +10621,8 @@ def analyze_complete_source_unit(
     ``reviewed_duty_rows`` are the reviewed duty rows of this unit text
     (`reviewed_unit_rows.load_unit_duty_rows`). Without them no deferral is
     accepted as an agency or staff duty.
+    ``read_restated_rule`` finds the signed rule that a `restates` record names;
+    without it no amount is credited to such a record (`restated_amounts`).
     """
 
     with _unit_reading_scopes(corpus_citation_path, authoritative_source_text):
@@ -10648,6 +10655,13 @@ def analyze_complete_source_unit(
                 source_text=source_text,
                 named_scalars=extract_named_scalars(content),
                 named_values=artifact_numeric_values or (),
+            )
+            restated = read_restated_amounts(
+                payload,
+                source_text,
+                corpus_citation_path=corpus_citation_path,
+                read_rule=read_restated_rule,
+                corpus_date=start_date_evidence and start_date_evidence.expression_date,
             )
             extract_numbers = extract_numeric_occurrences
             extract_grounding = (
@@ -10690,6 +10704,7 @@ def analyze_complete_source_unit(
                     resolved_dependency_outputs=resolved_dependency_outputs,
                     reviewed_duty_rows=reviewed_duty_rows,
                     source_context=source_context,
+                    restated_amount_spans=restated.spans,
                 )
                 analysis = None
                 if brackets.schedules(source_text):
@@ -10700,6 +10715,12 @@ def analyze_complete_source_unit(
                         analysis = read()
                 if analysis is None or partition_by_enforcement(analysis.issues)[0]:
                     analysis = read()
+            if restated.spans or restated.issues:
+                analysis = replace(
+                    analysis,
+                    issues=(*analysis.issues, *restated.issues),
+                    restated_amount_spans=restated.spans,
+                )
             if (
                 _PROVEN_PRINTED_SIZE_TABLES.get()
                 and not partition_by_enforcement(analysis.issues)[0]
@@ -10916,6 +10937,7 @@ def _analyze_rulespec_payload(
     execution_evidence: SameCaseEvidence | None = None,
     local_relation_context: object | None = None,
     referral_context: Any = None,
+    restated_amount_spans: Sequence[tuple[int, int]] = (),
 ) -> CompleteSourceUnitAnalysis:
     example_spans = nz_example_spans(
         source_text, corpus_citation_path=corpus_citation_path
@@ -11981,6 +12003,12 @@ def _analyze_rulespec_payload(
         label_discharge = discharge_covering(label_discharges, raw_span)
         if label_discharge is not None:
             applied_discharges.append(label_discharge)
+            covered_source_values += 1
+            continue
+        if raw_span is not None and any(
+            start <= raw_span[0] and raw_span[1] <= end
+            for start, end in restated_amount_spans
+        ):
             covered_source_values += 1
             continue
         if local_relation_context is not None:

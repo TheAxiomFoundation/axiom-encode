@@ -263,6 +263,7 @@ from .proof_validator import (
 )
 from .publisher_history_notes import corpus_publisher_history_notes
 from .publisher_spans import corpus_publisher_spans
+from .restated_amounts import SignedRule, signed_rule
 from .same_case_execution import (
     ExecutionCapture,
     ExecutionOverlayOrigin,
@@ -38719,6 +38720,30 @@ def _resolve_rulespec_target_file(
     return None
 
 
+def signed_rule_in_checkout(
+    target: str,
+    *,
+    policy_repo_path: Path | None,
+    rulespec_dependency_roots: Iterable[Path] | None = None,
+) -> SignedRule | str:
+    """The signed rule that a `restates` record names, or why there is none."""
+
+    reference = _parse_rulespec_target(target)
+    if reference is None or reference.symbol is None:
+        return "it names no rule of a file"
+    try:
+        path = _resolve_rulespec_target_file(
+            reference,
+            policy_repo_path,
+            rulespec_dependency_roots=rulespec_dependency_roots,
+        )
+    except (OSError, ValueError):
+        path = None
+    if path is None:
+        return "its file isn't in this checkout"
+    return signed_rule(path, reference.relative_path, reference.symbol)
+
+
 def _rulespec_target_file_candidates(
     target_ref: _RuleSpecTargetRef,
     policy_repo_path: Path | None,
@@ -40040,6 +40065,7 @@ class ValidatorPipeline:
     ) -> list[str]:
         """Apply opt-in completeness checks to the resolver-owned corpus body."""
 
+        self._restated_amount_spans = ()
         completeness = self._complete_source_unit_analysis(
             content,
             validation_source_texts=validation_source_texts,
@@ -40067,6 +40093,7 @@ class ValidatorPipeline:
         if isinstance(discharges, tuple) and discharges:
             # Each number a structural label rule discharged, for audit.
             self._complete_source_unit_discharges = [dict(item) for item in discharges]
+        self._restated_amount_spans = getattr(completeness, "restated_amount_spans", ())
         return list(completeness.issues)
 
     def _complete_source_unit_analysis(
@@ -40188,6 +40215,11 @@ class ValidatorPipeline:
                 corpus_sibling_headings,
                 corpus_citation_path,
                 self.local_corpus_release,
+            ),
+            read_restated_rule=functools.partial(
+                signed_rule_in_checkout,
+                policy_repo_path=self.policy_repo_path,
+                rulespec_dependency_roots=self.rulespec_dependency_roots,
             ),
         )
         return completeness
@@ -43540,6 +43572,15 @@ class ValidatorPipeline:
                 error=issues[0] if issues else None,
                 raw_output=raw_output,
                 details={
+                    **(
+                        {"restated_amount_spans": list(restated_spans)}
+                        if (
+                            restated_spans := getattr(
+                                self, "_restated_amount_spans", ()
+                            )
+                        )
+                        else {}
+                    ),
                     **(
                         {"proof_anchor_notes": proof_anchor_notes}
                         if proof_anchor_notes

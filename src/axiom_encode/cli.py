@@ -377,6 +377,7 @@ from .harness.proof_validator import (
     proof_source_citation_paths,
     validate_rulespec_proofs,
 )
+from .harness.restated_amounts import quoted_amounts_gap
 from .harness.same_case_execution import (
     UNUSED_RECORD_ATTR,
     bind_execution_overlay_origin,
@@ -14258,7 +14259,10 @@ def _validate_reviewed_candidate_unit(
     verdict is the one without a named commit. Each pass says so on standard error.
     """
 
-    refusal = zero_rule_admission_refusal(before[rulespec_relative])
+    refusal = zero_rule_admission_refusal(
+        before[rulespec_relative],
+        page_gap=_restated_page_gap(citation, repo_path, lambda: local_corpus_release),
+    )
     if refusal is not None:
         # Before any validation, review or signature: a module with zero
         # rules (non_computational, deferred_only or only pointers) never
@@ -16653,13 +16657,17 @@ def _bind_source_verification_in_checkout(args) -> int:
 
 
 def _review_record_unit_bytes(
-    repo_path: Path, citation: str
+    repo_path: Path, citation: str, *, corpus_path: Path | None = None
 ) -> tuple[str, Path, bytes, bytes, str]:
     """Return a unit's citation, module path, committed bytes and HEAD.
 
     The bytes are the files as committed at HEAD, and the working files must
     equal them: the record binds what the candidate branch holds, never an
     uncommitted edit.
+
+    With ``corpus_path`` a module that only points to other rules is compared with
+    its page. The check of a record has no corpus: there the records of such a
+    module must quote amounts, and the promotion compares them.
     """
 
     from .corpus_resolver import require_canonical_corpus_citation_path
@@ -16702,7 +16710,16 @@ def _review_record_unit_bytes(
             "the module and its companion test must be regular files committed "
             f"at HEAD: {relative.as_posix()}"
         ) from exc
-    refusal = zero_rule_admission_refusal(members[0])
+    refusal = zero_rule_admission_refusal(
+        members[0],
+        page_gap=quoted_amounts_gap
+        if corpus_path is None
+        else _restated_page_gap(
+            citation,
+            repo_path,
+            lambda: load_rulespec_local_corpus_release(repo_path, corpus_path),
+        ),
+    )
     if refusal is not None:
         # A review record admits a unit for landing; a module with zero rules
         # is never one, so neither a record nor a verification is made for it.
@@ -16789,7 +16806,7 @@ def _create_review_record(args) -> int:
     ):
         raise ValueError(f"the binding file already exists: {binding_out.name}")
     citation, relative, rulespec, companion, head = _review_record_unit_bytes(
-        repo_path, args.citation
+        repo_path, args.citation, corpus_path=corpus_path
     )
     problems = review_content_issues(relative, rulespec, companion)
     if problems:
@@ -52374,7 +52391,13 @@ def _run_encode_attempt(
                     # nothing is never applied, in every mode (with or without
                     # the complete-source gate), after every apply repair.
                     empty_refusal = _encode_apply_non_computational_refusal(
-                        result, planned=planned_bytes.get(planned_module)
+                        result,
+                        planned=planned_bytes.get(planned_module),
+                        page_gap=_restated_page_gap(
+                            str(result.citation),
+                            policy_repo_path,
+                            lambda: corpus_release,
+                        ),
                     )
                     if empty_refusal is not None:
                         can_apply = False
@@ -80715,14 +80738,46 @@ def _encode_result_non_computational(result) -> dict[str, object] | None:
     return dict(record) if isinstance(record, dict) else None
 
 
+def _restated_page_gap(
+    citation: str, repo_path: Path, load_release: Callable[[], LocalCorpusRelease]
+) -> Callable[[str | bytes], str | None]:
+    """For `zero_rule_admission_refusal`: compare a module of pointers with its page."""
+
+    jurisdiction = citation.partition("/")[0]
+    repo_path = Path(repo_path)
+
+    def gap(rulespec: str | bytes) -> str | None:
+        from .harness.restated_page import restated_page_gap
+
+        try:
+            return restated_page_gap(
+                rulespec,
+                citation=citation,
+                policy_repo_path=(
+                    repo_path
+                    if repo_path.name == jurisdiction
+                    else repo_path / jurisdiction
+                ),
+                release=load_release(),
+            )
+        except Exception as exc:  # noqa: BLE001 - an unread page is never a pass
+            return f"its page can't be compared ({type(exc).__name__})"
+
+    return gap
+
+
 def _encode_apply_non_computational_refusal(
-    result, *, planned: bytes | None = None
+    result,
+    *,
+    planned: bytes | None = None,
+    page_gap: Callable[[str | bytes], str | None] | None = None,
 ) -> str | None:
-    """The apply refusal of an empty module, read from the candidate bytes.
+    """The apply refusal of an empty module, read from the bytes to be signed.
 
     ``planned`` are the module's bytes in the final apply plan. A repair in the
     validation overlay changes these and not the candidate file: it can turn
     copies of rules that exist upstream into records that only point to them.
+    Without a plan the candidate file is read.
 
     Independent of the eval verdict: an empty module is refused whether or
     not the complete-source gate ran. A candidate file that cannot be read is
@@ -80732,8 +80787,8 @@ def _encode_apply_non_computational_refusal(
         return non_computational_admission_refusal(
             Path(str(getattr(result, "output_file", "") or "")).read_bytes()
         ) or str(NON_COMPUTATIONAL_ERROR)
-    if planned is not None and (refusal := zero_rule_admission_refusal(planned)):
-        return refusal
+    if planned is not None:
+        return zero_rule_admission_refusal(planned, page_gap=page_gap)
     output_file = str(getattr(result, "output_file", "") or "")
     if not output_file:
         return None

@@ -62,7 +62,8 @@ at reviewed-candidate promotion and in a review record.
 :func:`zero_rule_admission_refusal` refuses, at the same points, every module
 with zero rules: an empty claim, a ``deferred_only`` module (owner decision
 2026-12-09: no new zero-rule module lands), and a module that holds only
-pointers to other rules (:func:`holds_only_pointers`, #3182). Modules already on
+pointers to other rules (:func:`holds_only_pointers`, #3182), unless its records
+cover a whole page of repeated amounts (:mod:`.restated_page`). Modules already on
 the base branch stay until they are re-encoded.
 """
 
@@ -909,7 +910,11 @@ def _pointer_targets(payload: Mapping[str, Any]) -> str:
     return f" ({shown}{more})" if shown else ""
 
 
-def zero_rule_admission_refusal(rulespec: str | bytes) -> str | None:
+def zero_rule_admission_refusal(
+    rulespec: str | bytes,
+    *,
+    page_gap: Callable[[str | bytes], str | None] | None = None,
+) -> str | None:
     """The landing refusal of a module with zero rules, or None.
 
     An empty claim keeps its own reason
@@ -919,6 +924,10 @@ def zero_rule_admission_refusal(rulespec: str | bytes) -> str | None:
     to other rules, with or without a deferral, gets
     :data:`CHECK_ZERO_RULE_POINTERS_ONLY_ADMISSION`. Called on the exact bytes
     to be signed, so it never reads a module that the landing does not write.
+
+    ``page_gap`` compares a module that only points to other rules with its page
+    (:func:`.restated_page.restated_page_gap`). ``None`` from it admits the module;
+    without it such a module is refused.
     """
 
     refusal = non_computational_admission_refusal(rulespec)
@@ -934,15 +943,21 @@ def zero_rule_admission_refusal(rulespec: str | bytes) -> str | None:
     if not is_deferred_only_module(payload):
         if not holds_only_pointers(payload):
             return None
+        gap = page_gap(rulespec) if page_gap is not None else ""
+        if gap is None:
+            return None
+        because = f", because {gap}" if gap else ""
         return (
             f"[{CHECK_ZERO_RULE_POINTERS_ONLY_ADMISSION.id}] Every entry of `rules` "
             "is a `source_relation` record that points to another rule"
             f"{_pointer_targets(payload)}, so the module states no rule of its own "
-            "and cannot be applied, promoted or signed. If this text is a part of "
+            f"and cannot be applied, promoted or signed{because}. "
+            "If this text is a part of "
             "a section, page or letter, request the whole one: its module holds "
             "the text's own rules beside these records. A page that only repeats "
-            "amounts of such a rule has to quote each amount at its place, so that "
-            "each one is compared with the rule. A text that only refers to other "
+            "amounts of such a rule has to quote each amount at its place "
+            "(`verification.printed` of a `restates` record), so that each one is "
+            "compared with the rule. A text that only refers to other "
             "law needs no module."
         )
     return (

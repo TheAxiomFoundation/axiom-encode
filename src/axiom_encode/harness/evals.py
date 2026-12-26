@@ -253,6 +253,7 @@ from .publisher_history_notes import (
     publisher_history_notes,
 )
 from .publisher_spans import corpus_publisher_spans
+from .restated_amounts import restated_amounts_guidance
 from .source_completeness import (
     _deferral_anchor_bases,
     _rulespec_target_base,
@@ -11672,6 +11673,12 @@ def _evaluate_artifact_in_scope(
     )
     numeric_occurrence_discharges: list[dict[str, Any]] = []
     counted_numeric_source_text = evaluation_source_text or ""
+    # The CI step read the same body, stripped.
+    lead = len(counted_numeric_source_text) - len(counted_numeric_source_text.lstrip())
+    restated_amount_spans = [
+        (start + lead, end + lead)
+        for start, end in (ci_result.details or {}).get("restated_amount_spans") or ()
+    ]
     if require_complete_source_unit:
         # Count the source numbers positionally (#1801): the source inventory
         # minus the occurrences that the numeric-recall reading removes in
@@ -11686,9 +11693,14 @@ def _evaluate_artifact_in_scope(
                     profile=numeric_profile,
                 ),
                 exempt_source_spans=(
-                    source_backed_half_up_increment_spans(evaluation_source_text or "")
-                    if half_up_helper_count
-                    else ()
+                    *(
+                        source_backed_half_up_increment_spans(
+                            evaluation_source_text or ""
+                        )
+                        if half_up_helper_count
+                        else ()
+                    ),
+                    *restated_amount_spans,
                 ),
                 publisher_spans=publisher_spans,
                 discharge_records=numeric_occurrence_discharges,
@@ -15958,6 +15970,10 @@ Preferred principal output:
             resolved_text_sha256=_workspace_resolved_text_sha256(workspace),
         )
     )
+    if require_complete_source_unit:
+        guidance_parts.append(
+            restated_amounts_guidance(source_text, corpus_citation_path)
+        )
     if _source_identifier_requests_percentage_rate_boundary(citation, source_text):
         guidance_parts.append(render_rate_only_source_boundary_guidance())
     if _is_single_amount_table_slice(source_text):

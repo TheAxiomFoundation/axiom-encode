@@ -1908,6 +1908,64 @@ does so even where the text of that page or of the other pages says that the num
 else, such as "The number immediately before Approval Date is the maximum household size eligible
 for benefits."
 
+## Amounts that a page repeats from a signed rule
+
+A State's letter often repeats amounts that a federal rule sets. The module then points
+to the rule with a `source_relation` record of type `restates`, and the record quotes
+each place where the page prints the rule's amounts
+([`restated_amounts.py`](../src/axiom_encode/harness/restated_amounts.py)). The names and
+amounts here are made up:
+
+```yaml
+- name: restates_family_grant
+  kind: source_relation
+  source_relation:
+    type: restates
+    target: us:policies/example-agency/2031-amounts#family_grant_table
+  verification:
+    effective: '2030-10-01'
+    printed:
+      - excerpt: |-
+          1 to 3 persons $411
+          4 persons $426
+          5 or more persons $470
+        keys: [[1, 2, 3], 4, 5]
+```
+
+`keys` has one item for each dollar amount of the excerpt, in printed order: the sizes of
+the rule's table, `this` for a rule without a table, or `other` for an amount of another
+rule. The amount itself is never written. The check compares each one with the rule's
+version of that date. What agrees needs no rule of this module, and only at that place.
+Anything else is `complete-source-unit:restated-amount/not-confirmed`, and the numbers of
+that entry stay without an owner.
+
+| Part | What the check asks |
+|---|---|
+| The rule | a parameter in US dollars of the page's country, in a file of the checkout whose manifest names its exact bytes. The signature isn't verified here |
+| `effective` | a date that the page prints as a start (`effective October 1, 2030`, `October 1, 2030, through ...`), or the date of its corpus row. If the page prints a later start for which the rule has another amount or none, the excerpt has to print `effective` itself |
+| `excerpt` | stands on the page exactly once, spaces aside, and leaves out no amount directly beside it |
+| Sizes | each amount has one printed size (`4`, `1 to 3`, `9-17`, `18+`, `6 or more`): before it, behind it, or in one line above all of them, and it is the size in `keys` |
+| `columns` | the printed headings, in order, from the start of the excerpt. The page shows where each one begins. The heading of the rule's amount shares a word with the rule's name, if it has a word of its own, and no other heading does so instead |
+| "from $400 to $411" | the first amount is compared on the day before `effective`, the second on `effective` |
+| The amount | equal, not rounded and not multiplied |
+
+What it doesn't decide:
+
+- whether the page means that rule. A reviewer reads the excerpt and the rule;
+- a condition that the page adds to the amount. That is a rule of its own;
+- an imported amount: a module that imports a rule and uses it still owns the rule's
+  numbers wherever an equal number stands;
+- a table whose stored text has lost the order of its columns, amounts without a dollar
+  sign, and sizes in words. These entries are refused.
+
+**A module of pointers alone** lands only for a page or letter that does nothing but repeat
+such amounts ([`restated_page.py`](../src/axiom_encode/harness/restated_page.py)). It has to
+be the module of the whole page, section or letter and not of a part; each `restates`
+record has to be confirmed; and no dollar amount and no other number that numeric recall
+asks for may be left. Otherwise apply, the promotions and `review-record create` refuse it
+with `admission:zero-rule-module/pointers-only` and name what is missing.
+`review-record verify` has no corpus. It checks that the records quote amounts.
+
 ## Numbers that only name something
 
 Section numbers, act and form numbers, the year of a date, footnote marks and the count of
