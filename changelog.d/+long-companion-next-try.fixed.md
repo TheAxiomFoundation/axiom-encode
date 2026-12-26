@@ -1,0 +1,1 @@
+Start the next try of an encode when the companion test is over 512 KiB because its cases repeat equal rows, such as 360 monthly payments. The prompt shows a short form with a YAML alias for each repeated row, and a case that the answer leaves out comes back from the checked file. Such a run used to end after its first try.

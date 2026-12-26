@@ -1,0 +1,195 @@
+"""The stops of an assembled program: no answer about people whom nobody stated.
+
+The engine counts the people that somebody stated. Asked about a household of
+which nobody is stated, it counts zero, and a zero can look like an answer:
+nobody is barred, nobody has income. The rule here is closed. For each relation
+of people that an answer counts, whatever its formulas do with the count, the
+checkout names the list that fills it (``program_facts``), and the program stops
+unless that list was stated.
+
+The entries below are the script's own. They connect no page with another and
+say nothing about the law. The engine has no message of its own for a stop. So a
+stop is a number that has no value before the year 9999, and its name is the
+sentence that the engine prints. For a list ``people`` they are
+
+* ``person_is_stated``: true for everybody;
+* ``stated_in_people``: the people that somebody stated in its relation;
+* ``people_is_stated``: 1, or a stop. A list of everybody stops when nobody is
+  stated: a household has at least one person. A list of some people, such as
+  strikers, may be empty, and then the household has to say so with the fact that
+  the list names. It stops when nobody is stated and that fact is no, and also when
+  somebody is stated and the fact is yes. The engine itself stops when the fact is
+  missing;
+* ``people_is_one_list``: only if the list fills several relations of the program:
+  1, or a stop when they don't hold the same number of people;
+* ``answer_<output>``: the page's answer, once every list is stated.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import Any
+
+PERSON = "Person"
+#: The names under which a program gives its answers.
+ANSWER = "answer_"
+#: What the head of a program file says about them.
+HEADER = (
+    "# Ask this program for its answer_... outputs. A page's own rule can still be\n"
+    "# asked by its full address, but then nothing stops an answer about a household\n"
+    "# of which nobody is stated.\n"
+)
+SOURCE = "axiom-encode programs assemble"
+_A_STOP = f"{SOURCE}: a stop, no rule of law"
+
+_ALWAYS = "1900-01-01"
+_NEVER = "9999-12-31"
+_STATED = "person_is_stated"
+
+
+@dataclass(frozen=True)
+class People:
+    """A list of people, and the relations of the program that it fills."""
+
+    name: str
+    #: Who has the people: a household, a tax unit.
+    holder: str
+    relations: tuple[str, ...]
+    #: The fact that says that nobody is on the list; ``None``: it holds everybody.
+    nobody: str | None = None
+
+    @property
+    def checks(self) -> tuple[str, ...]:
+        one = (f"{self.name}_is_one_list",) if len(self.relations) > 1 else ()
+        return (f"{self.name}_is_stated", *one)
+
+
+@dataclass(frozen=True)
+class Answer:
+    """An output of a page, and the people that the way to it counts."""
+
+    name: str
+    #: The page's rule, with the address of its file.
+    ref: str
+    entity: str
+    dtype: str
+    period: str
+    unit: str | None
+    #: ``yes``: a judgment; ``truth``: a boolean value; ``number``: any amount.
+    kind: str
+    people: tuple[People, ...]
+
+
+def _words(entity: str) -> str:
+    return re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", entity).lower()
+
+
+def _entry(name: str, answer: Answer, dtype: str, formula: str, **more: Any) -> dict:
+    return {
+        "pattern": "derived_formula",
+        "name": name,
+        "effective_from": _ALWAYS,
+        "entity": answer.entity,
+        "dtype": dtype,
+        "period": answer.period,
+        "source": _A_STOP,
+        "formula": formula,
+        **more,
+    }
+
+
+def _never(name: str, answer: Answer) -> dict:
+    """The number without a value whose name says why the program stops."""
+
+    return _entry(name, answer, "Integer", "0", effective_from=_NEVER)
+
+
+def _stops(people: People, answer: Answer) -> list[dict]:
+    """The entries that check one list."""
+
+    several = len(people.relations) > 1
+    stated = [
+        f"stated_in_{people.name}{f'_{index}' if several else ''}"
+        for index, _ in enumerate(people.relations, 1)
+    ]
+    entries = [
+        {
+            "pattern": "derived_relation",
+            "name": name,
+            "arity": 2,
+            "source_relation": relation,
+            "entity": people.holder,
+            "member_relation": f"people_{name}",
+            "predicate": _STATED,
+            "slot_entities": [PERSON, people.holder],
+            "effective_from": _ALWAYS,
+            "source": _A_STOP,
+        }
+        for name, relation in zip(stated, people.relations, strict=True)
+    ]
+
+    def number(name: str, condition: str, then: str, otherwise: str) -> dict:
+        formula = f"if {condition}: {then} else: {otherwise}"
+        return _entry(name, answer, "Integer", formula)
+
+    checked = f"{people.name}_is_stated"
+    somebody = f"len({stated[0]}) > 0"
+    if people.nobody is None:
+        stop = (
+            f"state_the_people_of_this_{_words(people.holder)}"
+            "_also_if_there_are_no_children"
+        )
+        entries += [_never(stop, answer), number(checked, somebody, "1", stop)]
+    else:
+        who = f"state_who_is_in_{people.name}_or_that_{people.nobody}"
+        both = f"somebody_is_stated_in_{people.name}_although_{people.nobody}"
+        some, none = f"{people.name}_has_somebody", f"{people.name}_has_nobody"
+        entries += [
+            _never(who, answer),
+            _never(both, answer),
+            number(some, people.nobody, both, "1"),
+            number(none, people.nobody, "1", who),
+            number(checked, somebody, some, none),
+        ]
+    if several:
+        stop = f"state_the_same_people_in_every_relation_of_{people.name}"
+        same = " and ".join(f"len({stated[0]}) == len({name})" for name in stated[1:])
+        one = f"{people.name}_is_one_list"
+        entries += [_never(stop, answer), number(one, same, "1", stop)]
+    return entries
+
+
+def _answer(answer: Answer) -> dict:
+    checks = " and ".join(
+        f"{check} == 1" for people in answer.people for check in people.checks
+    )
+    formula = answer.name
+    if checks and answer.kind == "yes":
+        formula = f"{checks} and {answer.name}"
+    elif checks:
+        nothing = "false" if answer.kind == "truth" else "0"
+        formula = f"if {checks}: {answer.name} else: {nothing}"
+    unit = {"unit": answer.unit} if answer.unit else {}
+    source = f"{SOURCE}: the answer of {answer.ref}"
+    return _entry(
+        f"{ANSWER}{answer.name}", answer, answer.dtype, formula, source=source, **unit
+    )
+
+
+def program_entries(answers: Sequence[Answer]) -> list[dict[str, Any]]:
+    """The entries of a program file: its stops, then its answers."""
+
+    first: dict[People, Answer] = {}
+    for answer in answers:
+        for people in answer.people:
+            first.setdefault(people, answer)
+    ordered = sorted(first, key=lambda people: people.name)
+    entries = []
+    if ordered:
+        everybody = _entry(_STATED, first[ordered[0]], "Judgment", "true")
+        entries.append({**everybody, "entity": PERSON})
+    for people in ordered:
+        entries += _stops(people, first[people])
+    return entries + [_answer(answer) for answer in answers]

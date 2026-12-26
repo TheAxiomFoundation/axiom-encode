@@ -1,3 +1,170 @@
+## 0.2.2558
+
+- Compare a State's own amount with the federal rule that it repeats (#3270)
+- Don't read "third party" as the number 3 (#3224)
+
+## 0.2.2557
+
+- Connect the rules of a program file only through what the files say (#3238)
+- Admit candidate files over 1 MB by their Git blob ID (#3248)
+
+## 0.2.2556
+
+- Refuse to land a module that only points to other rules (#3187)
+- Write a right source hash or path again when only its form is wrong (#3219)
+- Refuse a printed percentage that a formula uses as an amount of money (#3112)
+- Add a condition cue for "is not a person who / to whom" in UK law (#3135)
+- Take a short answer for a rule whose start alone changes (#3164)
+- Default the Claude encoder backends to Opus 5.6 and price the 5.6 models (#3212)
+- Keep named numbers out of typed recall, and tie a hint to its rule (#3113)
+- Test the conditions of the check on dated poverty shares (#3185)
+
+## 0.2.2555
+
+- Say when a clause's evidence is needed for another clause (#3108)
+- Let the whole-tree trial take a real corrected file (#3166)
+
+## 0.2.2554
+
+- Read one sentence on a duty and its breach (#3178)
+
+## 0.2.2553
+
+- Show a deferral reason in the retry message that the check accepts (#3192)
+
+## 0.2.2552
+
+- Bind the short form of a long companion test to its file (#3202)
+- Give the real-engine job 75 minutes (#3205)
+- Read "133% FPG" and "133% FPL" as a percentage of the poverty amount (#3168)
+- Add an end date to named rules of a signed file (#3153)
+- Refuse a file that becomes a symlink while a validation overlay is made (#3189)
+- Guard: refuse links in protected folders and tell file kinds by the end of the name (#3171)
+- Give the Claude CLI encoder whole context files (#3130)
+- Start the next try when a companion test with long histories is over 512 KiB (#3175)
+
+## 0.2.2551
+
+- Numeric recall: page counter in a state plan footer without an effective date (#3115)
+- Read a parameter only inside its dates in companion tests (#3147)
+- Let a dated sentence on a share of the poverty level be witnessed (#3133)
+- Clone files on macOS when a validation overlay is made (#3180)
+
+## 0.2.2550
+
+- Name section 2(a) as what Rev. Proc. 2026-35, section 3.15(3) waits for (#3184)
+- Say what counts as a whole source document (#3144)
+
+## 0.2.2549
+
+- Release numbers that only name something from numeric recall (#3146)
+- Let a deferral in IRS guidance name the Code section its paragraph cites (#3159)
+- Read five more forms of numbered New Zealand rows (#3096)
+- Month grounding skips calendar-month names with `insured` or `required` before `month` (#3127)
+- Take the two "(or, if greater, earned income)" definitions of Rev. Proc. 2026-35, 3.06, as shown (#3160)
+- List proof excerpts that look scan-damaged (#3120)
+- Numeric extractor reads `per centimetre` and `percentile` as `per cent` and `percent` (#3117)
+- Read the dash in a yearly memo's subject line as typography (#3165)
+
+## 0.2.2548
+
+- Read "equal to or less than X" as a limit that includes X (#3154)
+- Leave the snapshot start alone where the page was last saved before it (#3158)
+- Publish a replacement whose old owner manifest is in an older folder (#3137)
+- Flag proof atoms on a 0001-01-01 start or on a field their version lacks (#3121)
+- Compile a deferral's citation patterns once for each branch (#3123)
+- Keep the dotted file name for a dated edition of a Colorado rule (#3156)
+- Keep the text of two findings that waivers hold (#3149)
+
+## 0.2.2547
+
+- Join State pages by date, as rulespec-us now does (#3140)
+- Refuse a printed date of a manual only where its words deny a start (#3088)
+- Flat Roman ancestry drops an uppercase level: (b)(1)(A)(i) is owned as (b)(1)(i) (#3126)
+- A precise deferral of a New Zealand subsection is refused as imprecise (#3114)
+
+## 0.2.2546
+
+- Compare a replacement's review with its receipt, and read a landed pin refresh as an owner (#3139)
+- Slicer runs 7 CFR 273.18(c) past (d) and can't isolate (d) or (e) (#3116)
+- Let review findings change a repair candidate that already passes (#3106)
+- Ask that amounts of a printed table by household size come from the column they name (#3095)
+
+## 0.2.2545
+
+- Read a condition that ends with a semicolon before a counted share (#3099)
+- Repair three small points from earlier reviews (#3098)
+
+## 0.2.2544
+
+- Read German and Danish commencement dates of a bound act (#3072)
+- Compare both corpus pins for signed manifests that do not carry (#3111)
+
+## 0.2.2543
+
+- Property test has a real counterexample on main: table row 1800 is not recalled as a quantity (#3122)
+- Ask for a pair when a cited paragraph also gives everyone an allowance (#3102)
+
+## 0.2.2542
+
+- Refuse a named engine commit that the law checkout does not pin (#3103)
+- Read a printed formula whole with names of several words and "÷" (#2976)
+- Number check: release lists of two, long lists and repeats of a named form code (#3063)
+
+## 0.2.2541
+
+- Name the test period to use when a case begins before its rule starts (#3086)
+- Read two phrases of 26 USC 1(h)(1)(A) as the law means them (#3037)
+- Read "in which the period falls" and "should not be used … except" in New Zealand law as they are meant (#3047)
+- Read manual numbers as numbers and year ranges as dates in the start checks (#3087)
+- Try a download again in the coverage exemption check (#3097)
+
+## 0.2.2540
+
+- Read "28-percent rate gain" as a class of gain, not a rate (#3031)
+- Count an old pair only while the last version shows its effect (#3013)
+
+## 0.2.2539
+
+- Accept a derived relation that an asserted rule counts over (#3059)
+- Connect more true input names with the exception they state (#3010)
+- Refuse a proof requirement that is not a real true or false (#2917)
+- Keep units apart by their count of demanded numbers in the content read (#3083)
+- Accept a duty deferral only through a reviewed unit-classification row (#2961)
+- Add EncodeBench check cases: stored modules with the answer a check must give (#3080)
+- Release a page counter between the two date labels of a state plan page (#2924)
+- Read a count of rows from the engine's record in the formula check (#2891)
+- Bind a Schedule form only on a real true proof requirement (#3025)
+- Keep failure diagnostics when the guard reports the attestation carry (#3071)
+
+## 0.2.2538
+
+- Keep the rates that a mask hides from typed recall (#3058)
+- Name the imported value that hides an exception pair (#2920)
+- Refuse a start that no bound amendment document supports (#3017)
+- Ask for the quote when a proof names a unit above the module's (#3055)
+- Give a flat-list regulation paragraph the text of the paragraphs above it (#3062)
+- Record the hosted batch canary and pin what the engine reads (#3048)
+- Share one record of attempts between machine 1 and the central queue (#3045)
+- Check the build commit of the contributor runtime, not only its version (#3043)
+- Check the faults of a content read in the rules engine (#3042)
+- Nest (I) and (II) under their letter in four Colorado sections (#2921)
+- Read a leaf paragraph's list whose first item stands on its own line (#3041)
+
+## 0.2.2537
+
+- Accept a reviewed reading for a fact that a law fixes for every covered year (#2883)
+- Turn on the readers of the reviewed replacement lane (writer stays off) (#2982)
+- Say what kind of date a start rests on in the start basis record (#3028)
+- Let the candidate check and the promotion name the engine commit (#2884)
+- Refuse a pair on one shared word beside a better named fact (#3012)
+- Keep a context_incomplete stop out of the EncodeBench reference rates (#3026)
+- Ask for New Zealand's numbered subsections from the publisher's marks (#2932)
+- Read a footnote star in a printed table's headings as a footnote mark (#2930)
+- Write out YAML anchors in a generated draft (#2928)
+- Let a plain encode keep its own review as a candidate review record (#3022)
+- Add the tools of the blind content read to EncodeBench (#3039)
+
 ## 0.2.2536
 
 - Count a long corpus row as covered only when a unit holds its text (#3024)

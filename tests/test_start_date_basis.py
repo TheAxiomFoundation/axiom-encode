@@ -541,6 +541,11 @@ unclear | Effective 10/01/2024 -~Present
 unclear | Revision of manual 24-4; Effective 10/1/2024
 effective | Revision of the manual 24-4; Effective 10/1/2024
 """
+_DENIED = {
+    "This is no longer effective October 1, 2024.",
+    "Effective through October 1, 2024",
+    "Effective 7/1/2024 to 10/1/2024",
+}
 _OTHER_LABELS = (
     "date dates effective eff eff. issue issued revised revision rev rev. version"
     " versions updated not never longer"
@@ -566,7 +571,11 @@ def test_the_label_in_front_of_a_printed_date_gives_its_kind(line):
         ((REGULATION,), other),
     ):
         ev = evidence(unit_citation_paths=paths)
-        assert _kind("2024-10-01", ev, text) == ("printed", expected)
+        basis = start_basis(ev, date(2024, 10, 1), source_text=text)
+        # The words of three lines deny a start, which counts in a manual (#2941).
+        assert basis == (None if MANUAL in paths and text in _DENIED else "printed")
+        kind = sde.start_kind(ev, date(2024, 10, 1), "printed", source_text=text)
+        assert kind == expected
 
 
 @pytest.mark.parametrize(
@@ -587,10 +596,11 @@ def test_a_word_in_front_takes_the_label_from_the_date(front):
 
 def test_the_window_in_front_of_the_date_can_cut_the_word():
     # The label is seen in the last 64 characters: every place of the cut.
+    policy = evidence(unit_citation_paths=(POLICY,))
     for front in ("This is no longer effective", "Repealed, effective"):
         for gap in range(70):
             text = f"{front}{' ' * gap} 10/1/2024"
-            assert _kind("2024-10-01", evidence(), text) == ("printed", "unclear")
+            assert _kind("2024-10-01", policy, text) == ("printed", "unclear")
 
 
 def test_a_joined_word_or_a_long_gap_gives_no_kind():
@@ -1913,6 +1923,79 @@ def test_capture_dates_and_the_snapshot_date_leave_the_snapshot(metadata):
     read = metadata_start_dates(metadata, source_as_of=SNAPSHOT)
     assert read == MetadataStartDates()
     assert found(module("2026-08-01"), evidence(stated_metadata=read)) == []
+
+
+# TOUCHED_BEFORE is a value of Missouri's SNAP manual: 463 of its stored sections
+# were last saved before the snapshot. 76 come from a web archive's copy of the
+# snapshot day and were saved again later; ARCHIVED is one of them, moved to the
+# snapshot of this file.
+TOUCHED_BEFORE = {"sitemap_lastmod": "2025-02-24T08:49:42-06:00"}
+ARCHIVED = {
+    "sitemap_lastmod": "2026-08-02T15:42:42-06:00",
+    "archive_timestamp": "20260717082733",
+}
+
+
+@pytest.mark.parametrize(
+    "metadata",
+    [
+        TOUCHED_BEFORE,
+        {"sitemap_lastmod": "2025-02-24"},
+        {"sitemap_lastmod": "2026-07-17T23:59:59Z"},
+    ],
+)
+def test_a_page_last_saved_before_the_snapshot_leaves_it(metadata):
+    read = metadata_start_dates(metadata, source_as_of=SNAPSHOT)
+    assert read == MetadataStartDates()
+    ev = evidence(stated_metadata=read)
+    assert _basis(SNAPSHOT, ev) == "snapshot"
+    assert found(module("2026-08-01"), ev) == []
+    # The date itself is no start, and another stated date still bars.
+    assert _basis(date(2025, 2, 24), ev) is None
+    both = metadata_start_dates(
+        {**metadata, "created_date": "2026-04-17"}, source_as_of=SNAPSHOT
+    )
+    assert both.unreadable_fields == ("created_date",)
+    stated = metadata_start_dates(
+        {**metadata, "effective_date": "2025-10-01"}, source_as_of=SNAPSHOT
+    )
+    assert stated.dates == (("effective_date", date(2025, 10, 1)),)
+    # A page that prints a date keeps the snapshot barred.
+    printed = "Rates effective October 1, 2025."
+    assert _basis(SNAPSHOT, ev, printed) is None
+
+
+@pytest.mark.parametrize(
+    "metadata",
+    [
+        {"sitemap_lastmod": "2026-07-18T00:00:01Z"},
+        ARCHIVED,
+        # Every copy from a web archive bars, whenever the page was saved: here
+        # before the copy, after it on the same day, and with a copy of a day
+        # before the last change.
+        {**TOUCHED_BEFORE, "archive_timestamp": "20260717082733"},
+        {**ARCHIVED, "sitemap_lastmod": "2026-07-17T15:42:42-06:00"},
+        {**TOUCHED_BEFORE, "archive_timestamp": "20240101000000"},
+        {**TOUCHED_BEFORE, "archive_timestamp": None},
+        # Not the form of a sitemap, no calendar date, or not a top-level key.
+        {"sitemap_lastmod": "2025-02-24, for rules from 2025-10-01"},
+        {"sitemap_lastmod": "2025-02-30"},
+        {"sitemap_lastmod": ["2025-02-24"]},
+        {"page": TOUCHED_BEFORE},
+    ],
+)
+def test_a_later_day_or_an_archived_copy_bars_the_snapshot(metadata):
+    read = metadata_start_dates(metadata, source_as_of=SNAPSHOT)
+    assert read.unreadable_fields == (next(iter(metadata)),)
+    assert _basis(SNAPSHOT, evidence(stated_metadata=read)) is None
+
+
+def test_without_a_snapshot_day_the_day_of_saving_bars():
+    assert metadata_start_dates(TOUCHED_BEFORE).unreadable_fields == (
+        "sitemap_lastmod",
+    )
+    echoed = {**TOUCHED_BEFORE, "source_as_of": "2026-07-17"}
+    assert metadata_start_dates(echoed) == MetadataStartDates()
 
 
 def test_a_file_creation_date_without_a_source_url_bars_the_snapshot():
