@@ -1621,7 +1621,7 @@ of any label in it:
 - It stands right below a dash and isn't of the next level. Only a list of letters,
   numerals or capitals may go on below closing words that end with a dash.
 - It stands below a line that opens an example ("Example of a late claim", "This example
-  shows", "Illustration", or a sentence that starts with "For example"), or below a
+  shows", "Illustration", or a sentence that starts with "For example" and ends with a colon or a dash), or below a
   lead-in with a colon or a dash that names one, but for "for example" inside a clause.
 - It stands below a lead-in that quotes other law ("After section 8(2), insert:") or
   reads wording into it ("Section 9 applies as if subsection (2) were worded as
@@ -1724,7 +1724,7 @@ can limit a rule: "Section 80KW overrides this subsection", "despite", "instead"
 "prevails", "is subject to", "does not apply", "no", "not", "only", "limits", "modifies"
 and the like. The words count from stop to stop within one subsection. A quote from
 inside the German sentence answers the demand as before, also a short one. So do quotes
-that hold the sentence from the first such word or the number up to its stop. The lists are `_OVERRIDE_LANGUAGE` and
+that together hold the whole sentence. The lists are `_OVERRIDE_LANGUAGE` and
 `_EXCEPTION_LANGUAGE`; an override in other words goes unseen.
 
 ## Publisher marks in New Zealand formula and condition clauses

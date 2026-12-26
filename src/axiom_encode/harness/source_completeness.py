@@ -13071,7 +13071,7 @@ def _is_an_unstated_override(
 
     The sentence runs from stop to stop within one subsection, so the lead-in of a
     list belongs to the sentence of each item. The module states it if its excerpts
-    hold the sentence from the first such word or the number on.
+    hold the whole sentence.
     """
 
     start, end = 0, marked.branches[0].start
@@ -13083,13 +13083,10 @@ def _is_an_unstated_override(
             end = stop.end()
             break
         start = stop.end()
-    limits = [
-        found.start()
+    return any(
+        words.search(source_text, start, end)
         for words in (_OVERRIDE_LANGUAGE, _EXCEPTION_LANGUAGE)
-        for found in words.finditer(source_text, start, end)
-    ]
-    unquoted = marked.unquoted[min(*limits, branch.start) : end] if limits else ""
-    return any(map(str.isalnum, unquoted))
+    ) and any(map(str.isalnum, marked.unquoted[start:end]))
 
 
 def _excerpts_of_the_unit(

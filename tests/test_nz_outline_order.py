@@ -287,6 +287,9 @@ Section 9 is replaced by the following: \u201cThe notice must be
 Section 9 is replaced by the following:\u201cThe notice must be\u2014
 Subsection (2) of section 9 is replaced with this wording.
 The following subsections are inserted after section 9(3).
+In section 9(2): \u2018kite\u2019 is replaced by the following:
+Section 9(2) is replaced by the following: a notice is valid if it is
+Section 9 applies as if it were worded as follows.
 A new section is substituted.
 A new section is added.
 Articles 4 and 5 of the treaty are set out below.
@@ -335,7 +338,13 @@ Section 9 applies as if\u2014
 The levy is \u201cadded\u201d to these amounts:
 The board may insert a notice: \u201cStop\u201d with the date.
 Section 9 applies as if the person were required to\u2014
-The levy is added to the fee."""
+The levy is added to the fee.
+The late fee is added to the levy under section 9.
+The interest worked out under section 9 is added to the levy.
+The fee in part 2 of the form is replaced each year.
+The kinds of kite are set out below:
+The board may refund a fee. For example, it may refund a late fee.
+The board must keep an example of each kite."""
 
 
 @pytest.mark.parametrize(
@@ -509,6 +518,7 @@ def test_long_lists_are_fast_and_do_not_fail():
     lines = " ".join(f"~{number}" for number in range(8000, 9999))
     start = time.perf_counter()
     assert len(read(f"{gaps} {lines}").split()) == 4000
+    assert read("1 ~" + "The_new_section_is_added_to_it,_" * 9000 + " 3") == "1 3"
     assert time.perf_counter() - start < 1
     numerals = " ".join(_roman(value) for value in range(1, 42) if value != 38)
     assert read(f"1 a- {numerals} 2").endswith(" 1/a/xxxix 1/a/xl 1/a/xli 2")
@@ -573,12 +583,15 @@ def test_an_override_by_another_section_keeps_its_demand(override):
 
 
 def test_each_word_of_an_override_has_to_be_quoted():
-    body = CREDIT.format("Unless it is late, section 80KW overrides this subsection.")
+    body = CREDIT.format(
+        "For a kite that is late, section 80KW overrides this subsection."
+    )
     for quote, missing in (
         ("section 80KW overrides this subsection.", ["satz-80"]),
-        ("Unless it is late, section 80KW", ["satz-80"]),
-        ("Unless it is late, section 80KW overrides", ["satz-80"]),
-        ("Unless it is late, section 80KW overrides this subsection.", []),
+        ("late, section 80KW overrides this subsection.", ["satz-80"]),
+        ("For a kite that is late, section 80KW", ["satz-80"]),
+        ("For a kite that is late, section 80KW overrides", ["satz-80"]),
+        ("For a kite that is late, section 80KW overrides this subsection.", []),
     ):
         rules = [rule("The board must allow the credit.", quote)]
         assert asked(analyze(body, rules, marks_of(body))) == missing
@@ -610,6 +623,16 @@ def test_a_reference_without_an_override_is_no_sentence_of_its_own(words):
     body = CREDIT.format(words)
     quotes = "The board must allow the credit.", "The credit is refundable."
     assert asked(analyze(body, [rule(*quotes)], marks_of(body))) == []
+
+
+def test_each_section_of_an_override_has_to_be_quoted():
+    body = CREDIT.format("Section 80KW and section 90AB do not apply to it.")
+    for quote, missing in (
+        ("90AB do not apply to it.", ["satz-80"]),
+        ("Section 80KW and section 90AB do not apply to it.", []),
+    ):
+        rules = [rule("The board must allow the credit.", quote)]
+        assert asked(analyze(body, rules, marks_of(body))) == missing
 
 
 def test_the_sentence_of_an_override_ends_with_its_subsection():
