@@ -8857,6 +8857,47 @@ def _natural_file_name_key(name: str) -> tuple[tuple[int, int, str], ...]:
     )
 
 
+# `under the State law`, `the applicable State law`, `the State's UC law`,
+# `the law of the State`.
+_STATE_LAW_MENTION = re.compile(
+    r"\bState(?:['’]s)?\s+(?:UC\s+|unemployment\s+(?:compensation\s+)?)?laws?\b"
+    r"|\blaws?\s+of\s+(?:the|a|any|such|that|each)\s+State\b"
+)
+_STATE_LAW_INPUT_INSTRUCTION = """
+- This federal source reads State law. When a condition, an amount, a period or
+  the meaning of a term that the source uses comes from State law ("under the
+  State law", "as defined under the State law", "the maximum amount under the
+  applicable State law"), encode the rule that the source states and read the
+  part that State law supplies from one declared input. Name that input after
+  the source words and end the name with `_under_state_law`. Give it the entity,
+  dtype and unit of the thing that State law supplies. The State encodings fill
+  it later, so do not defer that output only because the State law is not
+  encoded, and do not leave only a `source_relation.type: delegates` record in
+  place of the rule.
+- That rule is not a pure pass-through, also when the State input is its whole
+  formula, if the source gives the value a federal effect of its own ("the
+  maximum amount payable under this part is the maximum amount under the State
+  law"). Encode every other condition, limit or addition of the same sentence in
+  the same rule, and never put a condition that the federal source itself states
+  inside the State input.
+- These two bullets do not apply to a sentence that only tells a State or an
+  agency what to do, such as a notice, a record, a report or a filing procedure.
+  Do not declare an input for whether an agency did its duty.
+"""
+
+
+def _state_law_input_instruction(
+    source_text: str, corpus_citation_path: str | None
+) -> str:
+    """The rule for a federal unit that reads State law; else no text."""
+
+    if not (corpus_citation_path or "").startswith("us/"):
+        return ""
+    if _STATE_LAW_MENTION.search(source_text) is None:
+        return ""
+    return _STATE_LAW_INPUT_INSTRUCTION
+
+
 def _program_slots_for_prompt(
     target_rel: Path | None,
     policy_root: Path,
@@ -16295,6 +16336,10 @@ Preferred principal output:
   blocker rather than using a neutral date or guessing a rate.
 """
 
+    state_law_input_instruction = _state_law_input_instruction(
+        source_text, corpus_citation_path
+    )
+
     mandatory_review_findings_section = _format_mandatory_review_findings(workspace)
     deferral_anchor = _complete_source_deferral_anchor(corpus_citation_path)
     validation_retry_feedback_section = _format_validation_retry_feedback(
@@ -16561,7 +16606,7 @@ RuleSpec requirements:
   that entity with a `kind: derived_relation` rule or import a RuleSpec file
   that declares it. Filtered entities have no structural existence without that
   dependency.
-{SOURCE_SCOPE_PROTOCOL}{dated_parameter_instruction}
+{SOURCE_SCOPE_PROTOCOL}{dated_parameter_instruction}{state_law_input_instruction}
 - If `./source.txt` is a broad application, furnishing, administrative duty, or purpose clause without a computable policy condition, preserve it in `module.summary` but do not create an executable derived output just to paraphrase it. Encode only the concrete conditions, exceptions, parameters, and relations that affect computation.
 - Do not create an output for administrative clauses like "assistance shall be furnished to all eligible households who make application." Unless the source defines a calculable benefit, amount, condition, or exception, keep that text documentary in `module.summary`.
 - Do not encode a pure pass-through rule whose formula is only one local fact. If the source only names a preexisting fact without changing it, reference the upstream rule when available or leave the phrase documentary.
