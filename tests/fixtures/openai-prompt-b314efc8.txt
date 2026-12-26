@@ -763,16 +763,6 @@ Source-scope protocol:
       kind: currency
       minor_units: 2
 - Put each rule's formulas under `versions: - effective_from: 'YYYY-MM-DD'` and `formula: |-`.
-- Last day: write `effective_to: 'YYYY-MM-DD'` when the source expressly bounds
-  the time for which a rule or amount applies, with a last calendar day
-  ("through September 30, 2026", "for calendar year 2026", the tax year that a
-  tax form prints). That day is inclusive and never before `effective_from`. The
-  year in which something begins, a payment period and the year of an edition
-  are no end; never infer one from a later edition. The versions of a derived
-  rule lie inside the time in which its own sentence of law applies and every
-  local amount that it uses has a version: an amount that returns after a gap
-  never starts the rule again by itself. A case starts inside a version of every
-  rule that it asserts.
 - A formula that holds `: ` (every `if condition: value else: other`) must be a `formula: |-` block scalar: put the whole expression on the next line, indented deeper than `formula:`. Written on the `formula:` line itself, the `: ` is read as a nested YAML mapping and the file does not parse.
 - Do not encode legal effective dates as `dtype: String` parameters or date
   literal formulas such as `2025-01-01`. Axiom formulas have no date literal type.
@@ -789,7 +779,7 @@ Source-scope protocol:
   formula uses a date-valued fact name, rename that fact consistently to a
   semantic date-window predicate in formulas and tests.
 - Give a `kind: derived` rule one `versions:` entry. The engine's explain mode, which runs the companion tests, picks the version in force on the first day of the case's period, but its dense mode refuses a derived rule with more than one version. Use a single source-faithful conditional formula when the provision itself defines a temporal branch, or encode only the currently applicable provision after resolving the source context. When a derived result changes only because a base rate, threshold, cap, or additive adjustment changes over time, put the dated changes on named `parameter` or helper rules and keep the consuming `kind: derived` rule to one formula, such as `base_rate + temporary_adjustment + later_adjustment`.
-  One exception: when a law replaces the whole computation from a stated date, so that dated parameters cannot express the change, give the derived rule one version for each computation, dated from the source, and write a companion case for each version whose period starts inside it. The other: when its own sentence of law applies on both sides of a gap in the local amounts that it uses, give it one version for each side, with the same formula and a companion case for each.
+  The only exception: when a law replaces the whole computation from a stated date, so that dated parameters cannot express the change, give the derived rule one version for each computation, dated from the source, and write a companion case for each version whose period starts inside it.
 - Formula strings use Axiom formula syntax: `if condition: value else: other`, `==` for equality, `and`/`or` for booleans, decimal ratios for percentages, and no Python inline ternary syntax.
   Do not write `else if` or `elif`; chain branches as `if condition: value else: if next_condition: next_value else: fallback`.
 - Function calls in formulas are expression syntax, not Python syntax. Do not

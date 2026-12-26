@@ -112,7 +112,6 @@ from axiom_encode.producer_review_guidance import (
 )
 from axiom_encode.prompts.encoder import (
     INTERPRETATIONS_PROTOCOL,
-    LAST_DAY_RULE,
     OPEN_POINT_RULE,
     PARAMETER_CASES_RULE,
     SOURCE_SCOPE_PROTOCOL,
@@ -15011,19 +15010,6 @@ def _format_completeness_repair_guidance(
 {deferral_rules}"""
 
 
-#: Advice that a check gives in words older than this prompt's rules. The bytes of a
-#: finding are part of waiver fingerprints, so only the text for the next try changes.
-_PROMPT_RULE_FIXES = {
-    "temporal-dependency-coverage": (
-        "Align the interval of the derived rule with the rules that it reads, or "
-        "extend those rules with authoritative coverage. Add another version to the "
-        "derived rule only when a law replaces the whole computation from a stated "
-        "date, or when its own sentence of law applies on both sides of a gap in the "
-        "local amounts that it uses, and date that version from the source."
-    ),
-}
-
-
 def _format_validation_retry_feedback(
     feedback: Sequence[str],
     *,
@@ -15138,13 +15124,12 @@ Deterministic validation feedback for the rejected candidate below:
 """
         + _format_check_fix_feedback(
             typed_items,
-            fix_overrides=_PROMPT_RULE_FIXES
-            | (
+            fix_overrides=(
                 _MANUAL_OR_FORM_UNIT_ENCODE_FIRST_FIXES
                 if completeness_repair and manual_or_form_unit
                 else _COMPLETENESS_ENCODE_FIRST_FIXES
                 if completeness_repair_guidance
-                else {}
+                else None
             ),
         )
         + optional_section
@@ -15915,10 +15900,16 @@ Import and context rules:
         policyengine_rule_hint
     )
     # A case that asserts only parameters has no place where every case must assert
-    # one named output, or where a test contract lists the cases that may be added.
+    # one named output, or in a repair that may change only the tests or only what
+    # the findings name.
     parameter_cases_rule, parameter_cases_check = (
         _PARAMETERS_THROUGH_OUTPUTS
-        if policyengine_rule_hint or repair_candidate_tests_only
+        if policyengine_rule_hint
+        or repair_candidate_tests_only
+        or (
+            validation_retry_candidate is not None
+            and validation_retry_candidate.context_role == "passing"
+        )
         else _PARAMETERS_BY_NAME
     )
     if include_tests:
@@ -16992,7 +16983,6 @@ RuleSpec requirements:
       kind: currency
       minor_units: 2
 - Put each rule's formulas under `versions: - effective_from: 'YYYY-MM-DD'` and `formula: |-`.
-{LAST_DAY_RULE}
 - A formula that holds `: ` (every `if condition: value else: other`) must be a `formula: |-` block scalar: put the whole expression on the next line, indented deeper than `formula:`. Written on the `formula:` line itself, the `: ` is read as a nested YAML mapping and the file does not parse.
 - Do not encode legal effective dates as `dtype: String` parameters or date
   literal formulas such as `2025-01-01`. Axiom formulas have no date literal type.
@@ -17009,7 +16999,7 @@ RuleSpec requirements:
   formula uses a date-valued fact name, rename that fact consistently to a
   semantic date-window predicate in formulas and tests.
 - Give a `kind: derived` rule one `versions:` entry. The engine's explain mode, which runs the companion tests, picks the version in force on the first day of the case's period, but its dense mode refuses a derived rule with more than one version. Use a single source-faithful conditional formula when the provision itself defines a temporal branch, or encode only the currently applicable provision after resolving the source context. When a derived result changes only because a base rate, threshold, cap, or additive adjustment changes over time, put the dated changes on named `parameter` or helper rules and keep the consuming `kind: derived` rule to one formula, such as `base_rate + temporary_adjustment + later_adjustment`.
-  One exception: when a law replaces the whole computation from a stated date, so that dated parameters cannot express the change, give the derived rule one version for each computation, dated from the source, and write a companion case for each version whose period starts inside it. The other: when its own sentence of law applies on both sides of a gap in the local amounts that it uses, give it one version for each side, with the same formula and a companion case for each.
+  The only exception: when a law replaces the whole computation from a stated date, so that dated parameters cannot express the change, give the derived rule one version for each computation, dated from the source, and write a companion case for each version whose period starts inside it.
 - Formula strings use Axiom formula syntax: `if condition: value else: other`, `==` for equality, `and`/`or` for booleans, decimal ratios for percentages, and no Python inline ternary syntax.
   Do not write `else if` or `elif`; chain branches as `if condition: value else: if next_condition: next_value else: fallback`.
 - Function calls in formulas are expression syntax, not Python syntax. Do not

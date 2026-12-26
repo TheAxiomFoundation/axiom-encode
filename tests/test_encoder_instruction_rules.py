@@ -1,9 +1,9 @@
-"""Six instructions of the encoder, in every copy of its prompt.
+"""Five instructions of the encoder, in every copy of its prompt.
 
 Two kinds of test. The wording tests say that a rule stands once in every prompt that
 it belongs to and that no sentence of a known kind says the opposite; they can't prove
-that no other sentence does. The behaviour tests call the check or the test runner that a rule
-names, with what the rule asks for and with what it rules out.
+that no other sentence does. The behaviour tests call the check or the test runner
+that a rule names, with what the rule asks for and with what it rules out.
 """
 
 import functools
@@ -102,17 +102,6 @@ _OPPOSITES = {
     ),
     "a cell that a table lacks": (r"\bone cell of each table with that index\b",),
     "a column is a table of its own": (r"\beach (?:printed|source) column\b",),
-    "an end without a last day": (
-        r"\bprints the year, period or last day\b",
-        r"\bends when an amount that it uses ends\b",
-        r"\bclose the replaced version\b",
-    ),
-    "a printed end is left out": (r"\bhas no `effective_to`",),
-    "one version in spite of a gap": (
-        r"\bThe only exception: when a law replaces\b",
-        r"\bonly when a law replaces the whole computation from a stated date, and\b",
-    ),
-    "an amount starts a rule again": (r"\bstarts again after a gap\b",),
     "a zero that no sentence states": (
         r"\btypically with [^.;]*`(?:if [^`]*)?else: 0`"
         r"(?! when a sentence of the source states or restricts that outcome\b)",
@@ -145,8 +134,9 @@ def _opposites(prompt: str) -> set[str]:
     }
 
 
-# Where the prompt names an output that every case must assert, and in a repair that a
-# test contract binds, parameters go through derived outputs, in the words from before.
+# Where the prompt names an output that every case must assert, and in a repair that may
+# change only the tests or only what the findings name, parameters go through derived
+# outputs, in the words from before.
 THROUGH_OUTPUTS = {
     "a parameter is not asserted",
     "a parameter case needs every fact",
@@ -190,20 +180,6 @@ def test_no_sentence_says_the_opposite_of_a_rule(prompts):
             "Use one `kind: parameter` table for each printed column",
         ),
         (
-            "an end without a last day",
-            "when the source prints the year, period or last day for which an amount "
-            "holds, end that version",
-        ),
-        (
-            "an end without a last day",
-            "A local derived rule ends when an amount that it uses ends",
-        ),
-        (
-            "an end without a last day",
-            "If a replacement has an end, close the replaced version on the day before "
-            "the replacement begins",
-        ),
-        (
             "a zero that no sentence states",
             "Bind it to the branch applicability, typically with `if *_applies: "
             "average else: 0`, so the artifact",
@@ -219,25 +195,6 @@ def test_no_sentence_says_the_opposite_of_a_rule(prompts):
         (
             "a gap in free words",
             "in neutral words, such as `minimum age unspecified in the source`",
-        ),
-        (
-            "a printed end is left out",
-            "The exception: a module of income limits has no `effective_to`, even for "
-            "a row that prints its last day",
-        ),
-        (
-            "one version in spite of a gap",
-            "The only exception: when a law replaces the whole computation",
-        ),
-        (
-            "one version in spite of a gap",
-            "Add another version to the derived rule only when a law replaces the whole "
-            "computation from a stated date, and date that version from the source.",
-        ),
-        (
-            "an amount starts a rule again",
-            "it runs on where the next version of an amount follows at once, ends where "
-            "they stop, and starts again after a gap.",
         ),
         ("a fraction with too few digits", "or its value with 16 digits if none does"),
         (
@@ -261,13 +218,9 @@ def test_the_search_finds_a_sentence_of_each_kind(kind, sentence):
 
 RULES = {
     "summary": encoder.SUMMARY_RULE,
-    "last day": encoder.LAST_DAY_RULE,
     "open point": encoder.OPEN_POINT_RULE,
     "parameter cases": encoder.PARAMETER_CASES_RULE,
     "tables": "Use one indexed `kind: parameter` table for each numeric result in scope,",
-    "a gap": "The other: when its own sentence of law applies on both sides of a gap in "
-    "the local amounts that it uses, give it one version for each side, with the same "
-    "formula and a companion case for each.",
     "reasons": "rest on the law's own words, never on a note, a finding, a review or an",
 }
 
@@ -280,7 +233,8 @@ def _unit_prompt(root: Path, citation: str, body: str, **options) -> str:
     return _flat(_workspace_prompt_for_source_unit(root, unit, **options)[1])
 
 
-CANDIDATE = evals.ValidationRetryCandidate(
+CANDIDATE = functools.partial(
+    evals.ValidationRetryCandidate,
     rulespec="format: rulespec/v1\nrules: []\n",
     tests="- name: existing\n  period: 2026-01\n  input: {}\n  output:\n    x: 1\n",
 )
@@ -292,128 +246,53 @@ LIMIT = (
 
 
 @pytest.mark.parametrize(
-    ("citation", "body", "options"),
+    ("citation", "body", "options", "through_outputs"),
     [
-        ("us/regulation/7/273/9", "The grant is 40 dollars for 2026.", {}),
-        ("uk/statute/2020/1/section/1", "The amount payable is 40 pounds.", {}),
-        ("nz/statute/2018/32/section/5", "The rate payable is 40 dollars.", {}),
-        ("de/statute/estg/32a", "Der Freibetrag beträgt 259 Euro.", {}),
-        ("us/statute/26/1401/a/rate", "The rate is 12.4 percent.", {}),
+        ("us/regulation/7/273/9", "The grant is 40 dollars for 2026.", {}, False),
+        ("uk/statute/2020/1/section/1", "The amount payable is 40 pounds.", {}, False),
+        ("nz/statute/2018/32/section/5", "The rate payable is 40 dollars.", {}, False),
+        ("de/statute/estg/32a", "Der Freibetrag beträgt 259 Euro.", {}, False),
+        ("us/statute/26/1401/a/rate", "The rate is 12.4 percent.", {}, False),
         (
             "us/regulation/7/273/9",
             "The grant is 40 dollars for 2026.",
             {
-                "validation_retry_candidate": CANDIDATE,
+                "validation_retry_candidate": CANDIDATE(),
                 "repair_candidate_tests_only": True,
             },
+            True,
+        ),
+        (
+            "us/regulation/7/273/9",
+            "The grant is 40 dollars for 2026.",
+            {"validation_retry_candidate": CANDIDATE(context_role="passing")},
+            True,
+        ),
+        # The next try after a refused draft goes on with the cases of the first one.
+        (
+            "us/regulation/7/273/9",
+            "The grant is 40 dollars for 2026.",
+            {"validation_retry_candidate": CANDIDATE()},
+            False,
         ),
     ],
-    ids=["us", "uk", "nz", "de", "rate", "bound-repair"],
+    ids=["us", "uk", "nz", "de", "rate", "tests-only", "passing", "refused"],
 )
 def test_the_prompt_of_a_stored_unit_holds_each_rule_once(
-    tmp_path, citation, body, options
+    tmp_path, citation, body, options, through_outputs
 ):
     prompt = _unit_prompt(tmp_path, citation, body, **options)
-    bound = bool(options)
     assert {name: prompt.count(_flat(rule)) for name, rule in RULES.items()} == {
-        name: 0 if bound and name == "parameter cases" else 1 for name in RULES
+        name: 0 if through_outputs and name == "parameter cases" else 1
+        for name in RULES
     }
-    assert _opposites(prompt) == (THROUGH_OUTPUTS if bound else set())
+    assert _opposites(prompt) == (THROUGH_OUTPUTS if through_outputs else set())
     # A repair that is bound to a list of allowed changes gets no new demand.
-    assert prompt.count(LIMIT) == bound
+    assert prompt.count(LIMIT) == ("repair_candidate_tests_only" in options)
     assert "beside that output" not in prompt
 
 
-def test_the_advice_for_the_next_try_agrees_with_the_rules():
-    """The findings keep their bytes. Only the text for the model changes."""
-
-    [gap] = vp.find_local_dependency_temporal_coverage_issues(
-        _dated("2026-01-01..2026-06-30 2026-09-01", "2026-01-01")
-    )
-    [rates] = _louisiana_findings("Cannot be computed until R.S. 47:999 is encoded.")
-    feedback = _flat(evals._format_validation_retry_feedback([gap, rates]))
-    assert _flat(gap) in feedback
-    assert "rates is supplied in the available context`; do not repeat" in feedback
-    assert "or when its own sentence of law applies on both sides of a gap" in feedback
-    assert _opposites(feedback) == set()
-
-
-# 1. The last day
-
-
-def test_an_end_needs_a_bounded_time_with_a_last_day(prompts):
-    _once(
-        prompts,
-        "write `effective_to: 'YYYY-MM-DD'` when the source expressly bounds the time "
-        "for which a rule or amount applies, with a last calendar day (",
-        "the tax year that a tax form prints).",
-        "That day is inclusive and never before `effective_from`.",
-        "The year in which something begins, a payment period and the year of an "
-        "edition are no end; never infer one from a later edition.",
-    )
-
-
-def _dated(rate: str, fee: str) -> str:
-    def versions(spans: str, formula: str) -> str:
-        lines = ""
-        for span in spans.split():
-            start, _, end = span.partition("..")
-            lines += f"      - effective_from: '{start}'\n"
-            lines += f"        effective_to: '{end}'\n" if end else ""
-            lines += f"        formula: {formula}\n"
-        return lines
-
-    return (
-        "format: rulespec/v1\nrules:\n  - name: rate\n    kind: parameter\n"
-        f"    versions:\n{versions(rate, '5')}"
-        "  - name: fee\n    kind: derived\n"
-        f"    versions:\n{versions(fee, 'rate')}"
-    )
-
-
-@pytest.mark.parametrize(
-    ("rate", "fee", "accepted"),
-    [
-        ("2025-01-01..2025-12-31", "2025-01-01..2025-12-31", True),
-        ("2025-01-01..2025-12-31", "2025-01-01", False),
-        # The next version follows at once: the derived rule runs on.
-        ("2025-01-01..2025-12-31 2026-01-01", "2025-01-01", True),
-        # A gap of one year between the two versions.
-        ("2025-01-01..2025-12-31 2027-01-01", "2025-01-01", False),
-        (
-            "2025-01-01..2025-12-31 2027-01-01",
-            "2025-01-01..2025-12-31 2027-01-01",
-            True,
-        ),
-    ],
-)
-def test_a_derived_rule_stays_inside_the_versions_of_its_amounts(
-    prompts, rate, fee, accepted
-):
-    _once(
-        prompts,
-        "The versions of a derived rule lie inside the time in which its own sentence of "
-        "law applies and every local amount that it uses has a version: an amount that "
-        "returns after a gap never starts the rule again by itself.",
-        "The other: when its own sentence of law applies on both sides of a gap in the "
-        "local amounts that it uses, give it one version for each side, with the same "
-        "formula and a companion case for each.",
-        "A case starts inside a version of every rule that it asserts.",
-    )
-    issues = vp.find_local_dependency_temporal_coverage_issues(_dated(rate, fee))
-    assert (issues == []) is accepted
-
-
-def test_the_check_takes_a_wrong_restart_so_the_words_must_rule_it_out():
-    """ "During 2025 only, the rebate is twice the fee": 20 in 2025, 30 from 2027."""
-
-    find = vp.find_local_dependency_temporal_coverage_issues
-    fee = "2025-01-01..2025-12-31 2027-01-01"
-    assert find(_dated(fee, "2025-01-01..2025-12-31")) == []
-    assert find(_dated(fee, "2025-01-01..2025-12-31 2027-01-01")) == []
-
-
-# 2. One table for each numeric result
+# 1. One table for each numeric result
 
 
 def test_each_numeric_result_in_scope_is_one_table(prompts):
@@ -436,15 +315,12 @@ def test_a_new_version_needs_the_rows_that_still_hold(july, accepted):
 
     table = _parameter("grant", {"1": "110"}, ["household_size"])
     later = _parameter("grant", july)["versions"][0] | {"effective_from": "2026-07-01"}
-    table["versions"] = [
-        table["versions"][0] | {"effective_to": "2026-06-30"},
-        later,
-    ]
+    table["versions"] = [table["versions"][0], later]
     issues = _run_case(_size(1), {"us:t#grant": 110}, "2026-08", more=[table])
     assert (issues == []) is accepted
 
 
-# 3. What the source leaves open
+# 2. What the source leaves open
 
 
 def test_an_open_point_is_described_and_not_settled(prompts):
@@ -553,7 +429,7 @@ def test_free_words_turn_the_reader_of_the_output():
     assert _reads_as_negative("fee_payable", gap)
 
 
-# 4. Every printed amount by its own name
+# 3. Every printed amount by its own name
 
 
 def test_every_parameter_is_asserted_by_its_own_name(prompts):
@@ -585,7 +461,7 @@ def _parameter(name, values, indexed_by=()):
         "versions": [
             {
                 "effective_from": "2026-01-01",
-                "effective_to": "2026-12-31",
+                "effective_to": None,
                 "values": {
                     key: {"kind": "decimal", "value": value}
                     for key, value in values.items()
@@ -656,7 +532,6 @@ def test_the_runner_takes_the_cases_that_the_rule_asks_for(inputs, output):
         (_size(2), {"us:t#supplement": 31}, {}, "has no scalar value"),
         (_size(1), {"us:t#two_indexes": 5}, {}, "unsupported multi-index"),
         ({"us:t#band": 1}, {"us:t#by_band": 7}, {}, "assigns computed RuleSpec"),
-        ({}, {"us:t#rate": 0.12}, {"period": "2027-01"}, "it ended on 2026-12-31"),
         ({}, {"us:t#rate": 0.12}, {"hint": "benefit"}, "must assert benefit."),
     ],
 )
@@ -711,7 +586,7 @@ def test_a_rate_only_unit_asks_for_no_derived_rule():
     assert _opposites(guidance) == set()
 
 
-# 5. The summary
+# 4. The summary
 
 
 def test_the_summary_holds_the_rule_and_what_ends_it(prompts):
@@ -773,7 +648,7 @@ def test_a_table_needs_its_header_and_rows_in_the_summary():
     assert [len(issues) for issues in found] == [0, 1]
 
 
-# 6. Reasons rest on the law's own words
+# 5. Reasons rest on the law's own words
 
 
 def test_a_reading_rests_on_the_words_of_the_law(prompts):

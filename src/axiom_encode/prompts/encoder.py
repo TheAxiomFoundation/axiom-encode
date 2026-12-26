@@ -12,23 +12,12 @@ __version__ = 12
 
 # The rules below stand once and go into both prompts: this one and the eval
 # prompt of `harness/evals.py`. Put a rule that both need here, not in two copies.
-# The eval prompt leaves the last one out where it names one output for every case.
+# The eval prompt leaves the last one out in some forms: `_build_rulespec_eval_prompt`.
 SUMMARY_RULE = """- Write `module.summary: |-` as a few whole sentences and lines copied from the
   source: the main rule, every exclusion or condition that ends it, the header
   and first rows of each table that you encode, and the line of each fraction
   that a parameter keeps as its formula (`5 / 8`). Never cut a sentence off. Some
   checks read this text as the source."""
-
-LAST_DAY_RULE = """- Last day: write `effective_to: 'YYYY-MM-DD'` when the source expressly bounds
-  the time for which a rule or amount applies, with a last calendar day
-  ("through September 30, 2026", "for calendar year 2026", the tax year that a
-  tax form prints). That day is inclusive and never before `effective_from`. The
-  year in which something begins, a payment period and the year of an edition
-  are no end; never infer one from a later edition. The versions of a derived
-  rule lie inside the time in which its own sentence of law applies and every
-  local amount that it uses has a version: an amount that returns after a gap
-  never starts the rule again by itself. A case starts inside a version of every
-  rule that it asserts."""
 
 OPEN_POINT_RULE = """- Encode every condition that the source states, and leave open what it leaves
   open (a bound, a zero outcome, a missing condition or case): never settle it
@@ -1325,7 +1314,6 @@ _TESTS_PROTOCOL = f"""- Emit only RuleSpec YAML; use `.test.yaml` companions whe
 """
 
 _FORMULA_PROTOCOL = f"""- Put formulas under `versions: - effective_from: 'YYYY-MM-DD'` and `formula: |-`.
-{LAST_DAY_RULE}
 - A formula that holds `: ` (every `if condition: value else: other`) must be a
   `formula: |-` block scalar: put the whole expression on the next line,
   indented deeper than `formula:`. Written on the `formula:` line itself, the
@@ -1355,13 +1343,10 @@ _FORMULA_PROTOCOL = f"""- Put formulas under `versions: - effective_from: 'YYYY-
   additive adjustment changes over time, put the dated changes on named
   `parameter` or helper rules and keep the consuming `kind: derived` rule to
   one formula, such as `base_rate + temporary_adjustment + later_adjustment`.
-  One exception: when a law replaces the whole computation from a stated
+  The only exception: when a law replaces the whole computation from a stated
   date, so that dated parameters cannot express the change, give the derived
   rule one version for each computation, dated from the source, and write
-  a companion case for each version whose period starts inside it. The other:
-  when its own sentence of law applies on both sides of a gap in the local
-  amounts that it uses, give it one version for each side, with the same formula
-  and a companion case for each.
+  a companion case for each version whose period starts inside it.
 - Formula strings use Axiom formula syntax: `if condition: value else: other`, `==`, `and`, and `or`.
   Do not write `else if` or `elif`; chain branches as
   `if condition: value else: if next_condition: next_value else: fallback`.
