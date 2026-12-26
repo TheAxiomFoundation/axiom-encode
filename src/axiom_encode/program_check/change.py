@@ -6,8 +6,10 @@ runs anything that the change brings.
 
 from __future__ import annotations
 
+import os
 import subprocess
-from collections.abc import Iterable
+import tempfile
+from collections.abc import Iterable, Mapping
 from functools import cached_property
 from pathlib import Path
 from typing import NamedTuple
@@ -23,13 +25,18 @@ class CheckError(ValueError):
 
 
 def git(
-    root: Path, *args: str, data: bytes | None = None, ok: tuple[int, ...] = (0,)
+    root: Path,
+    *args: str,
+    data: bytes | None = None,
+    ok: tuple[int, ...] = (0,),
+    env: Mapping[str, str] | None = None,
 ) -> bytes:
     ran = subprocess.run(
         ["git", "--no-replace-objects", "--literal-pathspecs", "-C", str(root), *args],
         input=data,
         capture_output=True,
         check=False,
+        env={**os.environ, **(env or {})},
     )
     if ran.returncode not in ok:
         said = ran.stderr.decode(errors="replace").strip()
@@ -102,59 +109,95 @@ class Commit:
 
 
 class Change:
-    """From ``main`` to ``head``.
+    """One step from ``before`` to ``after``. ``main`` is where scripts come from."""
 
-    ``main`` is the newest commit on main's own line, first parents only, that
-    ``head`` contains. Git's merge base would not do: it can name a commit of a
-    merged branch, whose files never stood on main.
-    """
-
-    def __init__(self, root: Path, head: str, main_ref: str = MAIN) -> None:
-        if git(root, "rev-parse", "--is-shallow-repository").strip() != b"false":
-            raise CheckError("the history isn't complete, so main can't be found")
-        name = git(root, "rev-parse", "--verify", f"{head}^{{commit}}").decode().strip()
-        line = git(root, "rev-list", "--first-parent", main_ref, "--").decode().split()
-        behind = set(git(root, "rev-list", name, "--").decode().split())
-        self.line = line[
-            next((i for i, c in enumerate(line) if c in behind), len(line)) :
-        ]
-        if not self.line:
-            raise CheckError(f"{name} contains no commit of main")
-        self.root = root
-        self.main, self.head = Commit(root, self.line[0]), Commit(root, name)
+    def __init__(self, before: Commit, after: Commit, main: Commit) -> None:
+        self.before, self.after, self.main = before, after, main
+        self.root = main.root
 
     @cached_property
     def changed(self) -> list[str]:
         """Paths whose mode or content differs. A rename is two of them."""
-        old, new = self.main.entries, self.head.entries
+        old, new = self.before.entries, self.after.entries
         return sorted(
             path for path in old.keys() | new if old.get(path) != new.get(path)
         )
 
     def stood_on_main(self, *paths: str) -> bool:
         """Whether these files stood on main together, just as they are in the change."""
-        now = {
-            path: self.head.entries[path] for path in paths if path in self.head.entries
-        }
-        touched = git(
-            self.root,
-            "log",
-            "--first-parent",
-            "--format=%H",
-            self.main.name,
-            "--",
-            *paths,
-        )
+        entries = self.after.entries
+        now = {path: entries[path] for path in paths if path in entries}
+        log = ("log", "--first-parent", "--format=%H", self.before.name, "--", *paths)
         return any(
             Commit(self.root, commit).only(paths) == now
-            for commit in touched.decode().split()
+            for commit in git(self.root, *log).decode().split()
         )
+
+    def last_with(self, path: str) -> Commit | None:
+        """Main just before it lost this file; None if it never had it."""
+        log = ("log", "--first-parent", "-n", "1", "--format=%H", self.before.name)
+        gone = git(self.root, *log, "--", path).decode().strip()
+        return Commit(self.root, f"{gone}^1") if gone else None
 
     @cached_property
     def restores_main(self) -> bool:
         """Whether the change puts back, file for file, one of main's last commits."""
-        trees = [
-            git(self.root, "rev-parse", f"{commit}^{{tree}}")
-            for commit in [self.head.name, *self.line[: EARLIER_COMMITS + 1]]
-        ]
-        return trees[0] in trees[1:]
+        log = ("log", "--first-parent", "--format=%T", "-n")
+        now = git(self.root, *log, "1", self.after.name, "--")
+        last = git(self.root, *log, str(EARLIER_COMMITS + 1), self.before.name, "--")
+        return now.strip() in last.split()
+
+    def settled(self, paths: Iterable[str]) -> str:
+        """A commit like ``before`` that has these files as ``after`` has them.
+
+        Compared with it, the change lacks what is already allowed. The commit is
+        written into the clone and belongs to no branch.
+        """
+        lines = []
+        for path in paths:
+            mode, oid = self.after.entries.get(path, Entry("0", "0" * 40))
+            lines.append(f"{mode} {oid}\t{path}".encode(errors="surrogateescape"))
+        with tempfile.TemporaryDirectory() as folder:
+            index = {"GIT_INDEX_FILE": str(Path(folder, "index"))}
+            git(self.root, "read-tree", self.before.name, env=index)
+            update = ("update-index", "-z", "--index-info")
+            git(
+                self.root,
+                *update,
+                data=b"".join(line + b"\0" for line in lines),
+                env=index,
+            )
+            tree = git(self.root, "write-tree", env=index).decode().strip()
+        who = {
+            f"GIT_{role}_{part}": "program-check"
+            for role in ("AUTHOR", "COMMITTER")
+            for part in ("NAME", "EMAIL")
+        }
+        commit = ("commit-tree", tree, "-p", self.before.name, "-m", "allowed already")
+        return git(self.root, *commit, env=who).decode().strip()
+
+
+def changes(root: Path, head: str, main_ref: str = MAIN) -> list[Change]:
+    """The steps from main to ``head``: one for each pull request in it.
+
+    GitHub merges a pull request into main, and a merge group one after the other,
+    so each commit on ``head``'s own line, first parents only, is one step.
+
+    Main is the newest commit on its own line that ``head`` contains. Git's merge
+    base would not do: it can name a commit of a merged branch, whose files never
+    stood on main.
+    """
+    if git(root, "rev-parse", "--is-shallow-repository").strip() != b"false":
+        raise CheckError("the history isn't complete, so main can't be found")
+    name = git(root, "rev-parse", "--verify", f"{head}^{{commit}}").decode().strip()
+    line = git(root, "rev-list", "--first-parent", main_ref, "--").decode().split()
+    behind = set(git(root, "rev-list", name, "--").decode().split())
+    main = next((commit for commit in line if commit in behind), None)
+    if main is None:
+        raise CheckError(f"{name} contains no commit of main")
+    steps = ("rev-list", "--first-parent", "--reverse", name, f"^{main}", "--")
+    commits = [Commit(root, c) for c in (main, *git(root, *steps).decode().split())]
+    return [
+        Change(before, after, commits[0])
+        for before, after in zip(commits, commits[1:], strict=False)
+    ]

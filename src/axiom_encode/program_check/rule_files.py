@@ -4,14 +4,14 @@
    ``legislation``, ``policies``, ``regulations`` or ``statutes``, where the guard
    looks. Another folder name would otherwise lead around it.
 2. **Record.** A changed or new file in these folders needs a signed record that
-   names its path and its sha256 and goes back to a run of the encoder. A record
-   that says ``manual_exception``, or one that only renews such a record, doesn't
-   count.
+   names its path and its sha256, and the record has to be one that the guard takes:
+   from a run of the encoder, a reviewed repair, a migration, or a pin refresh of
+   such a file. A record that says ``manual_exception`` doesn't count.
 
 What a valid record is stands elsewhere, once: ``program_assemble.signing_evidence``
-reads the records and verifies their signatures, and the guard's own
-``_applied_manifest_counts_as_generated`` says whether one goes back to a run. The
-corpus release, the waivers and the encoder's version stay with the guard.
+reads the records and verifies their signatures, and the guard's own functions say
+what a record goes back to. The corpus release, the waivers, the encoder's version
+and the replay of a migration stay with the guard.
 
 Files that a change leaves alone are never looked at.
 """
@@ -33,12 +33,21 @@ from cryptography.hazmat.primitives.serialization import (
     load_pem_public_key,
 )
 
-from axiom_encode import cli, program_assemble
+from axiom_encode import cli, program_assemble, reviewed_replacement_pin_cascade
 from axiom_encode.constants import RULESPEC_ATOMIC_MODULE_ROOTS
-from axiom_encode.program_check.change import REGULAR, Change, CheckError
-from axiom_encode.program_check.programs import is_program_path, is_yaml, load_yaml
+from axiom_encode.program_check.change import REGULAR, Change, CheckError, Commit
+from axiom_encode.program_check.programs import (
+    CHAPTER_RULES,
+    is_program_path,
+    is_yaml,
+    load_yaml,
+)
 
 RECORDS = ".axiom/encoding-manifests"
+FROM_THE_ENCODER = (
+    reviewed_replacement_pin_cascade.OWNER_GENERATED,
+    reviewed_replacement_pin_cascade.OWNER_PIN_REFRESH_OF_GENERATED,
+)
 ROOTS = tuple(sorted(RULESPEC_ATOMIC_MODULE_ROOTS))
 FOLDERS = f"{', '.join(ROOTS[:-1])} or {ROOTS[-1]}"
 
@@ -52,8 +61,18 @@ def _guarded(path: str) -> bool:
     return cli._is_protected_rulespec_yaml_path(Path(path), roots=ROOTS)
 
 
+def stands_at_the_root(main: Commit) -> bool:
+    """``policies/x.yaml`` instead of ``us/policies/x.yaml``, in the whole repository.
+
+    Main decides this, not the change, and one file in a folder for a jurisdiction is
+    enough to say no. So a pull request can't switch the check off with it.
+    """
+    guarded = [path for path in main.entries if _guarded(path)]
+    return bool(guarded) and all(path.split("/")[0] in ROOTS for path in guarded)
+
+
 def _present(change: Change) -> list[str]:
-    return [path for path in change.changed if path in change.head.entries]
+    return [path for path in change.changed if path in change.after.entries]
 
 
 # --- place ------------------------------------------------------------------
@@ -74,10 +93,10 @@ def misplaced(change: Change) -> Iterator[str]:
         for path in _present(change)
         if is_yaml(path) and not _guarded(path) and not is_program_path(path)
     ]
-    change.head.fetch(paths)
+    change.after.fetch(paths)
     for path in paths:
         try:
-            found = holds_rules(load_yaml(change.head.read(path) or b""))
+            found = holds_rules(load_yaml(change.after.read(path) or b""))
         except yaml.YAMLError:
             yield f"{path}: not readable as YAML, so it can't be told whether it holds rules"
             continue
@@ -106,8 +125,8 @@ def _records(change: Change, digests: list[str]) -> list[str]:
     """The records that mention one of these sha256."""
     return [
         path
-        for path in change.head.mentioning(digests, RECORDS)
-        if path.endswith(".json") and change.head.entries[path].mode == REGULAR
+        for path in change.after.mentioning(digests, RECORDS)
+        if path.endswith(".json") and change.after.entries[path].mode == REGULAR
     ]
 
 
@@ -116,9 +135,9 @@ def unsigned(change: Change, public_key: str | None) -> list[str]:
     if not paths:
         return []
     verifier = _verifier(public_key)
-    change.head.fetch(paths)
+    change.after.fetch(paths)
     wanted = {
-        path: hashlib.sha256(change.head.read(path) or b"").hexdigest()
+        path: hashlib.sha256(change.after.read(path) or b"").hexdigest()
         for path in paths
     }
     records = _records(change, list(wanted.values()))
@@ -127,25 +146,64 @@ def unsigned(change: Change, public_key: str | None) -> list[str]:
         for path in records:
             file = folder / path
             file.parent.mkdir(parents=True, exist_ok=True)
-            file.write_bytes(change.head.read(path) or b"")
+            file.write_bytes(change.after.read(path) or b"")
         evidence = program_assemble.signing_evidence(folder, wanted, verifier)
     if evidence.failures:
         raise CheckError("; ".join(evidence.failures))
     found = []
     for path, digest in wanted.items():
         signed = evidence.signed.get((path, digest), [])
-        if any(_from_a_run(change, record) for record in signed):
+        reasons = [_not_taken(change, record) for record in signed]
+        if None in reasons:
             continue
-        if signed:
-            reason = f"{signed[0]} only renews a record that no run of the encoder made"
-        elif weak := evidence.weak.get((path, digest)):
+        weak = evidence.weak.get((path, digest))
+        if reasons:
+            reason = reasons[0]
+        elif weak:
             reason = f"no signed record; {weak[0]}"
         else:
             reason = "no signed record names it with this content"
+        if path.startswith(f"{CHAPTER_RULES}/"):
+            reason += (
+                "; the tariff generator writes this file, and nobody signs that yet"
+            )
         found.append(f"{path}: {reason}")
     return found
 
 
-def _from_a_run(change: Change, record: str) -> bool:
-    payload = json.loads(change.head.read(record) or b"")
-    return cli._applied_manifest_counts_as_generated(payload)
+def _not_taken(change: Change, record: str) -> str | None:
+    """Why the guard wouldn't take this signed record; None if it would."""
+    payload = json.loads(change.after.read(record) or b"")
+    if cli._applied_manifest_counts_as_generated(payload):
+        return None
+    tool = payload.get("tool")
+    if tool == cli.APPLIED_ENCODING_PIN_REFRESH_TOOL:
+        refresh = payload.get(cli._PIN_REFRESH_FIELD_NAME)
+        prior = refresh.get("prior_owner_class") if isinstance(refresh, dict) else None
+        # The guard's function alone would take one of a handmade file too.
+        if prior in FROM_THE_ENCODER and cli._pin_refresh_owner_satisfies_provenance(
+            {"pin_refresh_prior": prior}
+        ):
+            return None
+        return f"{record} renews a pin, but not in a file that the encoder made"
+    if tool == cli.RETIRED_SOURCE_METADATA_TOOL:
+        if _brings_its_receipt(change, payload.get("retired_source_metadata")):
+            return None
+        return (
+            f"{record} migrates metadata of a file that the encoder didn't make, and "
+            "that counts only in the change that brings the migration's receipt"
+        )
+    return f"{record} is signed, but names nothing that the encoder made"
+
+
+def _brings_its_receipt(change: Change, binding: Any) -> bool:
+    """Whether this change is the migration, not a later one that points to it."""
+    path = binding.get("receipt_path") if isinstance(binding, dict) else None
+    if not isinstance(path, str) or path in change.before.entries:
+        return False
+    if Path(path).parent != Path(cli.RETIRED_SOURCE_METADATA_RECEIPT_DIR):
+        return False
+    receipt = change.after.read(path)
+    if receipt is None:
+        return False
+    return hashlib.sha256(receipt).hexdigest() == binding.get("receipt_sha256")

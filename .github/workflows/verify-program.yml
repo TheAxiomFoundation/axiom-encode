@@ -34,9 +34,8 @@ jobs:
     if: github.repository != 'TheAxiomFoundation/axiom-encode'
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    concurrency:
-      group: verify-program-files-${{ github.event.pull_request.number || github.run_id }}
-      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    # No concurrency group: the ordinary run and the required one would share it, and
+    # one would cancel the other.
     steps:
       - name: Find the commit that this workflow file comes from
         env:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 from pathlib import Path
 
 import pytest
@@ -10,9 +11,12 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from axiom_encode import cli
-from axiom_encode.program_check.change import CheckError
+from axiom_encode.program_check import __main__ as command
+from axiom_encode.program_check import rule_files
+from axiom_encode.program_check.change import CheckError, changes
 from tests.eval_evidence_fixtures import TEST_APPLY_PUBLIC_KEY_B64
 from tests.program_check_repo import (
+    CHAPTER_RULES,
     OLD_PLACE,
     PAGE,
     RulesRepo,
@@ -38,6 +42,32 @@ def repo(tmp_path, first_repo):
 def one(refused: list[str]) -> str:
     assert len(refused) == 1, refused
     return refused[0]
+
+
+RECEIPT = '{"plan": 1}'
+RECEIPT_PATH = f"{cli.RETIRED_SOURCE_METADATA_RECEIPT_DIR}/1.json"
+
+
+def migration(prior: dict, receipt: str = "", path: str = RECEIPT_PATH) -> str:
+    """A signed record of a metadata migration over the record ``prior``."""
+    digest = hashlib.sha256(receipt.encode()).hexdigest()
+    return record(
+        {NEW: TEXT},
+        backend=None,
+        tool=cli.RETIRED_SOURCE_METADATA_TOOL,
+        prior_manifest=prior,
+        retired_source_metadata={"receipt_path": path, "receipt_sha256": digest},
+    )
+
+
+def pin_refresh(prior: str) -> str:
+    """A signed record that renews a pin in a file of which ``prior`` tells the maker."""
+    return record(
+        {NEW: TEXT},
+        backend=None,
+        tool=cli.APPLIED_ENCODING_PIN_REFRESH_TOOL,
+        **{cli._PIN_REFRESH_FIELD_NAME: {"prior_owner_class": prior}},
+    )
 
 
 # --- place ------------------------------------------------------------------
@@ -71,6 +101,25 @@ def test_a_signed_record_doesnt_help_there(repo) -> None:
 def test_the_old_file_in_such_a_place_passes_while_nobody_changes_it(repo) -> None:
     assert repo.refused({"README.md": "x\n"}) == []
     assert OLD_PLACE in one(repo.refused({OLD_PLACE: TEXT}))
+
+
+def test_a_repository_with_its_rule_files_at_the_root_is_known(repo) -> None:
+    repo.git("rm", "-rq", "us", "us-zz")
+    repo.write({"policies/x.yaml": TEXT})
+    repo.commit("all rule files at the root")
+    steps = changes(repo.root, repo.commit("x"), "refs/heads/main~1")
+    assert rule_files.stands_at_the_root(steps[0].before)
+    assert "at its root" in command.nothing_to_compare(steps)
+
+
+def test_a_pull_request_cant_move_the_rule_files_to_the_root(repo) -> None:
+    def move() -> None:
+        repo.git("rm", "-rq", "us", "us-zz")
+        repo.write({"policies/x.yaml": TEXT})
+
+    assert repo.refused(move)
+    steps = changes(repo.root, "HEAD", "refs/heads/main")
+    assert command.nothing_to_compare(steps) is None
 
 
 def test_the_old_file_may_be_deleted(repo) -> None:
@@ -131,15 +180,19 @@ WRONG = {
     ),
     "changed_after_signing": lambda: record({NEW: TEXT}).replace("codex", "claude"),
     "no_run_named": lambda: record({NEW: TEXT}, backend="manual", tool="by hand"),
-    "only_renews": lambda: record(
+    "a_pin_of_a_handmade_file": lambda: pin_refresh("not-generated"),
+    "a_pin_of_nobody_knows_what": lambda: record(
         {NEW: TEXT}, backend=None, tool=cli.APPLIED_ENCODING_PIN_REFRESH_TOOL
     ),
-    "only_renews_a_handmade_one": lambda: record(
-        {NEW: TEXT},
-        backend=None,
-        tool=cli.RETIRED_SOURCE_METADATA_TOOL,
-        prior_manifest={"kind": "legacy", "manifest": {"backend": "codex"}},
-    ),
+    "a_migration_without_a_receipt": lambda: migration({"kind": "legacy"}),
+}
+SAYS = {
+    "another_content": "no signed record names it",
+    "another_path": "no signed record names it",
+    "no_run_named": "names nothing that the encoder made",
+    "a_pin_of_a_handmade_file": "not in a file that the encoder made",
+    "a_pin_of_nobody_knows_what": "not in a file that the encoder made",
+    "a_migration_without_a_receipt": "migrates metadata of a file",
 }
 
 
@@ -147,20 +200,53 @@ WRONG = {
 def test_a_record_that_doesnt_count(repo, which) -> None:
     refused = one(repo.refused({NEW: TEXT, record_path(NEW): WRONG[which]()}))
     assert refused.startswith(f"{NEW}: ")
-    assert ("only renews" in refused) == (
-        which in ("no_run_named", "only_renews", "only_renews_a_handmade_one")
-    )
+    assert SAYS.get(which, "no signed record; ") in refused
 
 
 def test_a_record_that_renews_one_of_a_run_counts(repo) -> None:
     prior = {"manifest": {"backend": "codex", "tool": cli.APPLIED_ENCODING_MODEL_TOOL}}
-    text = record(
-        {NEW: TEXT},
-        backend=None,
-        tool=cli.RETIRED_SOURCE_METADATA_TOOL,
-        prior_manifest=prior,
-    )
-    assert repo.refused({NEW: TEXT, record_path(NEW): text}) == []
+    again = pin_refresh("pin-refresh-of-generated")
+    for text in (migration(prior), pin_refresh("generated"), again):
+        assert repo.refused({NEW: TEXT, record_path(NEW): text}) == []
+        repo.again()
+
+
+@pytest.mark.parametrize("kind", ["legacy", "absent", "old-layout"])
+def test_a_migration_counts_with_its_receipt_and_only_once(repo, kind) -> None:
+    """The guard admits it in the change that brings the receipt, and replays it."""
+    signed = migration({"kind": kind}, RECEIPT)
+    change = {NEW: TEXT, record_path(NEW): signed, RECEIPT_PATH: RECEIPT}
+    assert repo.refused(change) == []
+    repo.again()
+    assert "migrates metadata" in one(repo.refused({**change, RECEIPT_PATH: "{}"}))
+    repo.again()
+    repo.refused({RECEIPT_PATH: RECEIPT})
+    repo.land()
+    assert "migrates metadata" in one(repo.refused(change))
+
+
+def test_a_receipt_in_another_folder_doesnt_count(repo) -> None:
+    signed = migration({"kind": "legacy"}, RECEIPT, "receipts/1.json")
+    change = {NEW: TEXT, record_path(NEW): signed, "receipts/1.json": RECEIPT}
+    assert "migrates metadata" in one(repo.refused(change))
+
+
+def test_an_executable_record_doesnt_count(repo) -> None:
+    repo.git("switch", "-q", "--detach")
+    repo.signed({NEW: TEXT})
+    (repo.root / record_path(NEW)).chmod(0o755)
+    assert "no signed record names it" in one(repo.refused())
+
+
+def test_a_record_that_nobody_can_read_refuses_everything(repo) -> None:
+    broken = record({NEW: TEXT})[:-1]
+    with pytest.raises(CheckError, match="does not parse"):
+        repo.refused({NEW: TEXT, record_path(NEW): broken})
+
+
+def test_a_tariff_rule_file_of_the_generator_needs_a_record_too(repo) -> None:
+    refused = one(repo.refused({CHAPTER_RULES: rules("duty", "more")}))
+    assert "the tariff generator writes this file, and nobody signs that yet" in refused
 
 
 def test_a_record_in_another_folder_doesnt_count(repo) -> None:
@@ -213,7 +299,7 @@ def test_real_records_are_read_as_the_guard_reads_them(repo) -> None:
         if path.is_file()
     }
     assert {RUN, RENEWED, record_path(RUN), record_path(RENEWED)} <= files.keys()
-    reason = f"{record_path(RENEWED)} only renews a record that no run of the encoder"
+    reason = f"{record_path(RENEWED)} migrates metadata of a file that the encoder"
     refused = repo.refused(files, key=REAL_KEY)
     assert [point.split(": ")[0] for point in refused] == [
         RENEWED.replace(".yaml", ".test.yaml"),

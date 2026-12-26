@@ -9,10 +9,11 @@ import subprocess
 import pytest
 
 from axiom_encode.program_check import __main__ as command
-from axiom_encode.program_check import scripts
-from axiom_encode.program_check.change import Change, CheckError
+from axiom_encode.program_check import change, scripts
+from axiom_encode.program_check.change import CheckError, changes
 from tests.eval_evidence_fixtures import TEST_APPLY_PUBLIC_KEY_B64
 from tests.program_check_repo import (
+    AMOUNTS,
     CHAPTER,
     CHAPTER_RULES,
     CHAPTER_SCRIPT,
@@ -47,14 +48,6 @@ def one(refused: list[str]) -> str:
     return refused[0]
 
 
-def later_year(repo, *pairs, commit: str | None = None) -> None:
-    """Write what the script writes, from main or from ``commit``."""
-    main = repo.git("rev-parse", "main")
-    change = Change(repo.root, main, "refs/heads/main")
-    written = scripts.later_years(change, commit or main, [SNAP], list(pairs))
-    repo.write({path: text.decode() for path, text in written.items()})
-
-
 # --- what goes on working ---------------------------------------------------
 
 
@@ -81,14 +74,22 @@ def test_a_deleted_program_may_come_back_as_it_was(repo) -> None:
 
 
 def test_a_later_year_by_the_script_passes(repo) -> None:
-    assert repo.refused(lambda: later_year(repo)) == []
+    assert repo.refused(repo.later_year) == []
     assert "amounts-2027" in repo.read(SNAP)
 
 
-def test_a_new_series_passes_as_the_script_writes_it(repo) -> None:
-    pair = ("us:policies/a", "us:policies/b")
-    assert repo.refused(lambda: later_year(repo, pair)) == []
-    assert "policies/b" in repo.read(SERIES)
+def test_a_new_series_passes_if_the_script_writes_it(repo) -> None:
+    assert repo.refused({SERIES: '{"series": ["right"]}'}) == []
+
+
+def test_a_repair_may_bring_its_own_record(repo) -> None:
+    """The record names a commit of the pull request."""
+    repo.refused(repo.later_year)
+    repo.land()
+    repo.again()
+    repo.signed({AMOUNTS: rules("allotment", "minimum")})
+    repo.commit("the rule file")
+    assert repo.refused(lambda: repo.later_year(commit="HEAD")) == []
 
 
 def test_a_tariff_chapter_by_the_generator_passes(repo) -> None:
@@ -99,11 +100,33 @@ def test_a_tariff_chapter_by_the_generator_passes(repo) -> None:
     assert repo.refused({CHAPTER: text}) == []
 
 
-def test_two_pull_requests_in_one_merge_group_pass_together(repo) -> None:
-    repo.git("switch", "-q", "--detach")
-    later_year(repo)
-    repo.commit("the first")
-    assert repo.refused({TANF: None}) == []
+def test_the_script_isnt_asked_about_what_is_allowed_anyway(repo) -> None:
+    """It knows no deletion, no older version and no tariff chapter."""
+    for name in ("snap", "tanf"):
+        repo.refused(lambda name=name: repo.later_year(name))
+        repo.land()
+    imports = ("us:policies/table", "us:policies/overlay")
+    older = {SNAP: repo.show("main~2", SNAP), RECORD: None}
+    chapter = {CHAPTER: repo.read(CHAPTER) + "  - us:policies/overlay\n"}
+    repo.again()
+    repo.signed({CHAPTER_RULES: rules("duty", imports=imports)})
+    assert repo.refused({**older, **chapter, "tests/conftest.py": "x = 1\n"}) == []
+    assert "tanf" in one(repo.refused({TANF: repo.read(TANF) + "\n"}))
+
+
+def test_each_pull_request_of_a_merge_group_is_one_step(repo) -> None:
+    """The first may change the script, and the second a program."""
+    repo.refused({YEARS_SCRIPT: "raise SystemExit('the script of the queue ran')\n"})
+    first = repo.merged()
+    repo.again()
+    repo.later_year()
+    repo.commit("the second")
+    repo.git("checkout", "-q", first, "--", YEARS_SCRIPT)
+    repo.commit("as in the group")
+    assert repo.check(repo.merged(into=first)) == []
+    repo.write({SNAP: repo.read(SNAP) + "\n"})
+    repo.commit("and one byte more")
+    assert "something else" in one(repo.check(repo.merged(into=first)))
 
 
 def test_putting_main_back_as_it_was_passes(repo) -> None:
@@ -117,6 +140,22 @@ def test_putting_main_back_as_it_was_passes(repo) -> None:
 
     assert repo.refused(back) == []
     assert repo.refused({SNAP: BY_HAND})
+
+
+def test_only_the_last_commits_of_main_count_as_put_back(repo, monkeypatch) -> None:
+    assert change.EARLIER_COMMITS == 20
+    repo.signed({RESIDENCE: rules("lives_here", "more", **MARK)})
+    repo.commit("a signed page takes the place of an unsigned one")
+    repo.write({"README.md": "x\n"})
+    repo.commit("something else")
+
+    def back() -> None:
+        repo.git("rm", "-rq", ".")
+        repo.git("checkout", "-q", "main~2", "--", ".")
+
+    assert repo.refused(back) == []
+    monkeypatch.setattr(change, "EARLIER_COMMITS", 1)
+    assert RESIDENCE in one(repo.check(repo.merged()))
 
 
 # --- a program changed by hand ----------------------------------------------
@@ -134,20 +173,15 @@ CHANGES = {
 def test_a_program_changed_by_hand_is_refused(repo, change) -> None:
     text = CHANGES[change](repo.read(SNAP))
     assert text != repo.read(SNAP)
-    assert "not by a known script" in one(repo.refused({SNAP: text}))
+    assert one(repo.refused({SNAP: text})) == f"{SNAP}: no record"
 
 
-def test_the_check_doesnt_read_itself_from_the_change(repo) -> None:
+def test_the_check_takes_nothing_from_the_change(repo) -> None:
     """The change also brings its own check, pin, workflow and scripts."""
-    lenient = (
-        "import sys, pathlib\n"
-        "out = pathlib.Path(sys.argv[sys.argv.index('--out') + 1])\n"
-        "raise SystemExit('the script of the change ran')\n"
-    )
+    lenient = "print('[]')\n"
     refused = repo.refused(
         {
             SNAP: BY_HAND,
-            RECORD: json.dumps({"main": repo.git("rev-parse", "main")}),
             YEARS_SCRIPT: lenient,
             CHAPTER_SCRIPT: lenient,
             ".github/workflows/checks.yml": "on: push\n",
@@ -157,12 +191,15 @@ def test_the_check_doesnt_read_itself_from_the_change(repo) -> None:
             "yaml.py": "raise SystemExit(0)\n",
         }
     )
-    assert "isn't what tools/extend_program_years.py writes" in one(refused)
+    assert refused == [
+        "tools/ changes together with a program file",
+        f"{SNAP}: no record",
+    ]
 
 
 def test_a_new_program_beside_the_old_ones_is_refused(repo) -> None:
     new = "programs/us-zz/snap-signed/fy-2026.yaml"
-    assert "new; a program file has to come" in one(repo.refused({new: BY_HAND}))
+    assert one(repo.refused({new: BY_HAND})) == f"{new}: no record"
 
 
 @pytest.mark.parametrize(
@@ -179,13 +216,13 @@ def test_nothing_else_comes_under_programs(repo, path) -> None:
 
 def test_the_folder_in_another_case_is_the_same_folder(repo) -> None:
     refused = one(repo.placed("Programs/us-zz/snap/fy-2027.yaml"))
-    assert refused.startswith("Programs/us-zz/snap/fy-2027.yaml: new;")
+    assert refused.startswith("Programs/us-zz/snap/fy-2027.yaml: only program files")
 
 
 def test_a_renamed_program_is_refused(repo) -> None:
     new = SNAP.replace("2026", "2027")
     refused = repo.refused(lambda: repo.git("mv", SNAP, new))
-    assert one(refused).startswith(f"{new}: new;")
+    assert one(refused) == f"{new}: no record"
 
 
 @pytest.mark.parametrize(
@@ -234,10 +271,10 @@ def test_a_version_of_a_merged_branch_never_stood_on_main(repo) -> None:
     repo.commit("and back")
     repo.git("switch", "-q", "main")
     repo.git("merge", "-q", "--no-ff", "-m", "merge", "branch")
-    assert "not by a known script" in one(repo.refused({SNAP: BY_HAND}))
-    # A pull request that starts at the commit of the branch is compared with main.
+    assert SNAP in one(repo.refused({SNAP: BY_HAND}))
+    # A history that starts at the commit of the branch is compared with main too.
     repo.git("switch", "-q", "--detach", by_hand)
-    assert SNAP in one(repo.refused({"README.md": "x\n"}))
+    assert SNAP in one(repo.check(repo.commit("on top")))
 
 
 def test_a_version_of_another_program_is_refused(repo) -> None:
@@ -246,87 +283,119 @@ def test_a_version_of_another_program_is_refused(repo) -> None:
 
 def test_a_file_and_its_record_stood_there_together(repo) -> None:
     old = repo.read(SNAP)
-    repo.refused(lambda: later_year(repo))
+    repo.refused(repo.later_year)
     repo.land()
-    new = repo.read(SNAP)
-    assert "another version" in one(repo.refused({SNAP: new + "\n"}))
-    repo.git("switch", "-q", "--detach", "main")
-    assert "another version" in one(repo.refused({SNAP: old}))
-    repo.git("switch", "-q", "--detach", "main")
-    assert "not by a known script" in one(repo.refused({RECORD: None}))
-    repo.git("switch", "-q", "--detach", "main")
-    assert "its record has to go too" in one(repo.refused({SNAP: None}))
-    repo.git("switch", "-q", "--detach", "main")
+    assert SNAP in one(repo.refused({SNAP: old}))
+    repo.again()
+    assert SNAP in one(repo.refused({RECORD: None}))
+    repo.again()
+    assert "its record" in repo.refused({SNAP: None})[0]
+    repo.again()
     assert repo.refused({SNAP: old, RECORD: None}) == []
+    repo.again()
+    assert repo.refused({SNAP: None, RECORD: None}) == []
 
 
-# --- the scripts of main ----------------------------------------------------
+# --- main's script for later years ------------------------------------------
 
 
-def test_one_byte_beside_the_script_is_refused(repo) -> None:
+def test_a_record_changed_alone_is_refused(repo) -> None:
+    made = {"commit": repo.git("rev-parse", "main"), "amounts": repo.read(AMOUNTS)}
+    assert SNAP in one(repo.refused({RECORD: json.dumps(made)}))
+    repo.again()
+    repo.refused(repo.later_year)
+    repo.land()
+    assert SNAP in one(repo.refused({RECORD: repo.read(RECORD) + "\n"}))
+
+
+def test_a_record_that_no_longer_fits_is_refused(repo) -> None:
+    repo.refused(repo.later_year)
+    repo.land()
+    repo.again()
+    repo.signed({AMOUNTS: rules("allotment", "minimum")})
+    assert "doesn't fit the rule files" in one(repo.refused())
+
+
+@pytest.mark.parametrize("path", [SNAP, RECORD])
+def test_one_byte_beside_the_script_is_refused(repo, path) -> None:
     def edit() -> None:
-        later_year(repo)
-        repo.write({SNAP: repo.read(SNAP) + "\n"})
+        repo.later_year()
+        repo.write({path: repo.read(path) + "\n"})
 
-    assert "isn't what" in one(repo.refused(edit))
+    assert "something else" in one(repo.refused(edit))
 
 
-@pytest.mark.parametrize(
-    ("text", "why"),
-    [
-        ("{}", "names no commit"),
-        ("[", "names no commit"),
-        ('{"main": "main"}', "names no commit"),
-        ('{"main": "--output=x"}', "names no commit"),
-        ('{"main": "' + "f" * 40 + '"}', "which main doesn't have"),
-    ],
-)
-def test_a_record_has_to_name_a_commit_of_main(repo, text, why) -> None:
+def test_a_later_year_from_an_older_main_is_refused_if_main_moved_on(repo) -> None:
+    """Main has changed the page since, and the program is the same as before."""
+    repo.signed({AMOUNTS: rules("allotment", "minimum")})
+    repo.commit("another page")
+    refused = repo.refused(lambda: repo.later_year(commit="main~1"))
+    assert "doesn't fit the rule files" in one(refused)
+
+
+def test_an_executable_record_is_refused(repo) -> None:
     def edit() -> None:
-        later_year(repo)
-        repo.write({RECORD: text})
+        repo.later_year()
+        (repo.root / RECORD).chmod(0o755)
 
-    assert why in one(repo.refused(edit))
+    assert "ordinary files" in one(repo.refused(edit))
+
+
+def test_an_unreadable_record_is_refused(repo) -> None:
+    assert one(repo.refused({SNAP: BY_HAND, RECORD: "["}))
 
 
 def test_a_record_that_names_a_side_commit_is_refused(repo) -> None:
     repo.git("switch", "-q", "-c", "side")
-    side = repo.commit("never on main")
+    repo.commit("never on main")
     repo.git("switch", "-q", "main")
-    refused = repo.refused(lambda: later_year(repo, commit=side))
-    assert "which main doesn't have" in one(refused)
+    refused = repo.refused(lambda: repo.later_year(commit="side"))
+    assert "its commit isn't here" in one(refused)
 
 
-def test_a_later_year_from_an_older_program_is_refused(repo) -> None:
-    refused = repo.refused(
-        lambda: later_year(repo, commit=repo.git("rev-parse", "main~1"))
-    )
-    assert "run the script again" in one(refused)
+@pytest.mark.parametrize("text", ['{"series": [], "more": 1}', "[", None])
+def test_the_yearly_series_isnt_changed_by_hand(repo, text) -> None:
+    assert one(repo.refused({SERIES: text})).startswith(f"{SERIES}: ")
 
 
 def test_without_a_script_on_main_nobody_adds_a_year(repo) -> None:
     repo.write({YEARS_SCRIPT: None})
     repo.commit("no script")
-    record = json.dumps({"main": repo.git("rev-parse", "main")})
-    refused = repo.refused({SNAP: BY_HAND, RECORD: record})
-    assert "main has no tools/extend_program_years.py" in one(refused)
+    repo.refused(repo.later_year)
+    refused = repo.refused({SERIES: "x", YEARS_SCRIPT: "print('[]')\n"})
+    why = "changed, but main has no script that writes it"
+    assert refused == [f"{SNAP}: {why}", f"{SERIES}: {why}"]
 
 
 @pytest.mark.parametrize(
-    "text",
+    ("script", "why"),
     [
-        '{"series": [], "more": 1}',
-        '{"series": [{"id": "x", "periods": []}]}',
-        '{"series": [{"id": "x", "periods": [{"modules": ["--main"]}, {"modules": ["b"]}]}]}',
-        "[",
+        ("raise SystemExit('error: no')\n", "says: error: no"),
+        ("print('fine')\n", "gave no list"),
+        ("print('{}')\n", "gave no list"),
+        ("print('[1]')\n", "gave no list"),
+        ("import time\ntime.sleep(60)\n", "didn't finish"),
+        ("import argparse\nargparse.ArgumentParser().parse_args()\n", "unrecognized"),
     ],
 )
-def test_the_yearly_series_isnt_changed_by_hand(repo, text) -> None:
-    assert one(repo.refused({SERIES: text})).startswith(f"{SERIES}: ")
+def test_a_script_that_gives_no_answer_refuses(repo, monkeypatch, script, why) -> None:
+    monkeypatch.setattr(scripts, "TIMEOUT_SECONDS", 5)
+    repo.write({YEARS_SCRIPT: script})
+    repo.commit("another script")
+    assert why in one(repo.refused({SNAP: BY_HAND}))
 
 
-def test_the_yearly_series_isnt_deleted(repo) -> None:
-    assert SERIES in one(repo.refused({SERIES: None}))
+def test_a_script_gets_nothing_of_the_runs_environment(repo, monkeypatch) -> None:
+    monkeypatch.setenv("GITHUB_TOKEN", "secret")
+    monkeypatch.setenv("PYTHONPATH", str(repo.root))
+    says = "import os\nraise SystemExit(','.join(sorted(os.environ)))\n"
+    repo.write({YEARS_SCRIPT: says})
+    repo.commit("says what it sees")
+    said = one(repo.refused({SNAP: BY_HAND}))
+    assert "PATH" in said and "TOKEN" not in said and "PYTHONPATH" not in said
+
+
+# --- main's generator for tariff chapters -----------------------------------
 
 
 def test_a_chapter_changed_by_hand_is_refused(repo) -> None:
@@ -334,6 +403,7 @@ def test_a_chapter_changed_by_hand_is_refused(repo) -> None:
     assert f"isn't what {CHAPTER_SCRIPT} writes" in one(repo.refused({CHAPTER: text}))
 
 
+@pytest.mark.parametrize("chapter", ["02", "77"])
 @pytest.mark.parametrize("chapter", ["02", "77"])
 def test_a_new_chapter_needs_its_rule_file_and_the_generator(repo, chapter) -> None:
     new = CHAPTER.replace("01", chapter)
@@ -343,15 +413,10 @@ def test_a_new_chapter_needs_its_rule_file_and_the_generator(repo, chapter) -> N
     assert len(repo.refused()) == (chapter == "77")
 
 
-def test_a_script_gets_nothing_of_the_runs_environment(repo, monkeypatch) -> None:
-    monkeypatch.setenv("GITHUB_TOKEN", "secret")
-    monkeypatch.setenv("PYTHONPATH", str(repo.root))
-    says = "import os\nraise SystemExit(','.join(sorted(os.environ)))\n"
-    repo.write({YEARS_SCRIPT: says})
-    main = repo.commit("says what it sees")
-    record = json.dumps({"main": main})
-    said = one(repo.refused({SNAP: BY_HAND, RECORD: record}))
-    assert "PATH" in said and "TOKEN" not in said and "PYTHONPATH" not in said
+def test_a_chapter_with_a_record_isnt_the_generators_alone(repo) -> None:
+    record = ".axiom/program-years/us/us-tariff-schedule/ch01.json"
+    refused = repo.refused({record: '{"commit": "x", "amounts": "x"}'})
+    assert any(point.startswith(f"{CHAPTER}: ") for point in refused)
 
 
 # --- marked tests -----------------------------------------------------------
@@ -366,8 +431,28 @@ def test_a_marked_test_may_not_drop_out(repo) -> None:
     for more in ({}, {"README.md": "x\n"}):
         refused = one(repo.refused({SNAP: program("snap", "poor"), **more}))
         assert "lives_here" in refused and "drops out" in refused
-    repo.git("switch", "-q", "--detach", "main")
+    repo.again()
     assert repo.refused({SNAP: None}) == []
+
+
+def test_a_marked_test_may_not_drop_out_in_two_steps(repo) -> None:
+    """Delete the program, then put back an older version without the test."""
+    repo.write({SNAP: program("snap", "poor")})
+    repo.commit("before the test was there")
+    newest = program("snap", "poor", "lives_here")
+    repo.write({SNAP: newest})
+    repo.commit("with the test")
+    repo.refused({SNAP: None})
+    repo.land()
+    repo.write({"README.md": "x\n"})
+    repo.commit("something else")
+    assert "drops out" in one(repo.refused({SNAP: program("snap", "poor")}))
+    repo.again()
+    assert repo.refused({SNAP: newest}) == []
+    repo.git("switch", "-q", "main")
+    repo.signed({RESIDENCE: rules("lives_here")})
+    repo.commit("the page has no mark any more")
+    assert repo.refused({SNAP: program("snap", "poor")}) == []
 
 
 @pytest.mark.parametrize(
@@ -402,7 +487,7 @@ def test_a_shallow_clone_is_refused(repo, tmp_path) -> None:
     line = ["git", "clone", "-q", "--depth=1", f"file://{repo.root}", str(clone)]
     subprocess.run(line, check=True, capture_output=True)
     with pytest.raises(CheckError, match="history isn't complete"):
-        Change(clone, "HEAD")
+        changes(clone, "HEAD")
 
 
 def test_a_history_of_its_own_is_refused(repo) -> None:
@@ -410,7 +495,7 @@ def test_a_history_of_its_own_is_refused(repo) -> None:
     repo.write({"README.md": "x\n"})
     repo.commit("alone")
     with pytest.raises(CheckError, match="contains no commit of main"):
-        Change(repo.root, "HEAD", "refs/heads/main")
+        changes(repo.root, "HEAD", "refs/heads/main")
 
 
 def test_a_replaced_object_isnt_followed(repo) -> None:
@@ -419,7 +504,7 @@ def test_a_replaced_object_isnt_followed(repo) -> None:
     repo.write({SNAP: BY_HAND})
     head = repo.commit()
     repo.git("replace", head, main)
-    assert Change(repo.root, head, "refs/heads/main").changed == [SNAP]
+    assert changes(repo.root, head, "refs/heads/main")[0].changed == [SNAP]
 
 
 # --- the command ------------------------------------------------------------
@@ -432,6 +517,8 @@ def test_the_command_says_what_it_compared(repo, capsys, monkeypatch) -> None:
     line = ["--repo", str(repo.root), "--head", "HEAD", "--main-ref", "refs/heads/main"]
     assert command.main(line) == 0
     assert main in capsys.readouterr().out
+    assert command.main([*line[:3], main, *line[4:]]) == 0
+    assert "Nothing was compared: the commit is on main" in capsys.readouterr().out
     repo.refused({SNAP: BY_HAND})
     assert command.main(line) == 1
     assert SNAP in capsys.readouterr().err

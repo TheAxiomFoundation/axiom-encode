@@ -41,6 +41,11 @@ def test_no_other_repository_skips_it(workflow) -> None:
     assert condition == "github.repository != 'TheAxiomFoundation/axiom-encode'"
 
 
+def test_the_ordinary_and_the_required_run_dont_cancel_each_other(workflow) -> None:
+    assert "concurrency" not in workflow
+    assert "concurrency" not in workflow["jobs"]["program-files"]
+
+
 def test_the_check_is_the_workflows_own_commit(steps) -> None:
     first, checkout = steps[:2]
     assert (

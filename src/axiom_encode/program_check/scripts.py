@@ -1,7 +1,7 @@
-"""What main's own scripts write: a program's later year, a tariff chapter.
+"""Main's own scripts: what they say about later years, what they write for a chapter.
 
 A script comes from main, never from the change, and runs from an empty folder with
-an environment of its own. It reads the commit that it is given.
+an environment of its own. It reads the commits that it is given.
 """
 
 from __future__ import annotations
@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -20,6 +21,7 @@ from axiom_encode.program_check.change import Change, CheckError
 YEARS_SCRIPT = "tools/extend_program_years.py"
 CHAPTER_SCRIPT = "tools/generate_schedule_compositions.py"
 TIMEOUT_SECONDS = 600
+_TOOL = re.compile(r"tools/.+\.py")
 
 # The generator reads the tables too. Only its text for the program files is
 # needed here, and that depends on the chapter and the imports of its rule file.
@@ -43,67 +45,47 @@ def _run(
     change: Change, script: str, folder: Path, args: Sequence[str], data: str = ""
 ) -> str:
     """Run main's ``script`` with ``args``; ``{script}`` stands for its path."""
-    tools = [
-        p for p in change.main.entries if p.startswith("tools/") and p.endswith(".py")
-    ]
     if change.main.read(script) is None:
         raise CheckError(f"main has no {script}")
-    change.main.fetch(tools)
-    for path in tools:
+    for path in filter(_TOOL.fullmatch, change.main.entries):
         file = folder / "main" / path
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_bytes(change.main.read(path) or b"")
     place = str(folder / "main" / script)
-    ran = subprocess.run(
-        [
-            sys.executable,
-            "-I",
-            "-B",
-            *(place if arg == "{script}" else arg for arg in args),
-        ],
-        input=data,
-        capture_output=True,
-        text=True,
-        cwd=folder,
-        env={
-            "PATH": os.environ.get("PATH", ""),
-            "HOME": str(folder),
-            "LC_ALL": "C.UTF-8",
-        },
-        timeout=TIMEOUT_SECONDS,
-        check=False,
-    )
+    line = [place if arg == "{script}" else arg for arg in args]
+    path = os.environ.get("PATH", "")
+    try:
+        ran = subprocess.run(
+            [sys.executable, "-I", "-B", *line],
+            input=data,
+            capture_output=True,
+            text=True,
+            cwd=folder,
+            env={"PATH": path, "HOME": str(folder), "LC_ALL": "C.UTF-8"},
+            timeout=TIMEOUT_SECONDS,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        raise CheckError(f"{script} didn't finish") from None
     if ran.returncode:
         said = ran.stderr.strip().splitlines() or ["failed"]
         raise CheckError(f"{script} says: {said[-1]}")
     return ran.stdout
 
 
-def later_years(
-    change: Change,
-    commit: str,
-    programs: Sequence[str],
-    pairs: Sequence[tuple[str, str]],
-) -> dict[str, bytes]:
-    """The files that the script for later years writes when it reads ``commit``."""
+def years_check(change: Change, before: str) -> list[str]:
+    """What main's script for later years has against the step from ``before``."""
     with tempfile.TemporaryDirectory() as name:
-        folder = Path(name).resolve()
-        out = folder / "out"
-        joins = [word for pair in pairs for word in ("--join", *pair)]
-        args = [
-            "{script}",
-            *programs,
-            "--main",
-            commit,
-            "--root",
-            str(change.root.resolve()),
-        ]
-        _run(change, YEARS_SCRIPT, folder, [*args, "--out", str(out), *joins])
-        return {
-            file.relative_to(out).as_posix(): file.read_bytes()
-            for file in out.rglob("*")
-            if file.is_file()
-        }
+        root = str(change.root.resolve())
+        args = ["{script}", "--root", root, "--check", before, change.after.name]
+        said = _run(change, YEARS_SCRIPT, Path(name).resolve(), args)
+    try:
+        found = json.loads(said)
+    except ValueError:
+        found = None
+    if not isinstance(found, list) or not all(isinstance(f, str) for f in found):
+        raise CheckError(f"{YEARS_SCRIPT} --check gave no list")
+    return found
 
 
 def chapters(change: Change, imports: Mapping[str, Sequence[str]]) -> dict[str, bytes]:
