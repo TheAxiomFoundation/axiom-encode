@@ -244,7 +244,7 @@ def _flat(text: str) -> str:
     return " ".join(text.split())
 
 
-def test_the_prompts_and_the_coverage_error_agree():
+def test_the_prompts_and_the_coverage_feedback_agree():
     fixture = Path(__file__).parent / "fixtures" / "openai-prompt-b314efc8.txt"
     # The fixture is the text of the eval prompt, byte for byte.
     for text in (encoder._FORMULA_PROTOCOL, fixture.read_text()):
@@ -262,7 +262,21 @@ def test_the_prompts_and_the_coverage_error_agree():
         "  - {name: fee, kind: derived, versions: [{effective_from: '2025-01-01',"
         " formula: rate}]}\n"
     )
-    assert "replaces the whole computation from a stated date" in issue
+    # The text of the finding is part of a waiver's fingerprint, so it stays letter
+    # for letter. The better words go to the next try beside it.
+    assert issue == (
+        "[temporal-dependency-coverage] Derived rule `fee` version 1 covers "
+        "2025-01-01 through unbounded but directly references local rule `rate`, "
+        "whose version intervals (2025-01-01 through 2025-12-31) do not cover that "
+        "entire period. Align the derived interval, extend the dependency with "
+        "authoritative coverage, or add a later derived version."
+    )
+    feedback = evals._format_validation_retry_feedback([issue])
+    assert issue in feedback
+    assert (
+        "Add another version to the derived rule only when a law replaces the whole "
+        "computation from a stated date"
+    ) in feedback
 
 
 def test_the_engine_runs_the_version_that_the_check_names(tmp_path, real_engine):
@@ -388,6 +402,34 @@ def test_a_date_under_both_names_is_not_read():
     )
     assert "        effective_from: '2026-01-01'" in both
     assert [index for index, *_dates in _intervals(both)] == [0]
+
+
+@pytest.mark.parametrize(
+    ("end", "reason"),
+    [
+        ("'2025-02-29'", "2025-02-29"),
+        ("false", "False"),
+        ("'2025-12-31'\n        to: '2025-12-31'", "duplicate effective_to/to fields"),
+    ],
+)
+def test_an_unreadable_end_does_not_make_a_version_open(tmp_path, end, reason):
+    module = TWO_VERSIONS.replace("'2025-12-31'", end)
+    assert _intervals(module) == [(1, date(2026, 1, 1), None)]
+    [issue] = _issues(tmp_path, module, [_case("2025-03-01"), _case("2026-03-01")])
+    assert f"version 1 (2025-01-01 through {reason})" in issue
+
+
+def test_a_timestamp_end_uses_its_calendar_day():
+    module = TWO_VERSIONS.replace("'2025-12-31'", "2025-12-30T23:30:00-05:00")
+    assert _intervals(module)[0] == (0, date(2025, 1, 1), date(2025, 12, 30))
+
+
+def test_the_last_calendar_day_is_a_bounded_end():
+    module = OPEN_THEN_BOUNDED.replace("2026-12-31", "9999-12-31")
+    assert _intervals(module) == [
+        (0, date(2025, 1, 1), date(2025, 12, 31)),
+        (1, date(2026, 1, 1), date.max),
+    ]
 
 
 def test_the_engine_resumes_an_open_version(tmp_path, real_engine):

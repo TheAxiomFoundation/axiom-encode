@@ -270,7 +270,7 @@
       "fix": "Change `rules[].versions[].effective_from` (and the companion test periods that depend on it) to a date with a basis that the issue lists: a printed date, the heading's start, a stated metadata date, or the snapshot floor when nothing states a date. Prefer them in that order. Do not use the `0001-01-01` scaffold, and do not copy or import the start of a context module: a date that equals another module's start gets no support from that match. When no basis gives a start, stop with an unresolved-context blocker that names the missing start-date evidence.",
       "gate": "ci",
       "id": "complete-source-unit:effective-date/start-without-basis",
-      "requires": "In a new candidate of any corpus document class, every `rules[].versions[].effective_from` (including its `from` alias and rule-level implicit versions) has a code-computed basis: the date is printed in the unit text, or in the evidence text of an `effective_period` proof atom of the same rule that cites the unit's requested corpus path and lies outside the unit text (a text inside it, or an atom of the stored parent of a slice, adds nothing; a month or day-first date at the very start of such a text is not read) (`printed`), is the start that the unit's witnessed publisher heading states (`heading`), is a date that the corpus row metadata of the unit or of a component row of a composed unit states, or an `expression_date` of either that differs from its `source_as_of` (`metadata`; a revision or current-through date is no basis while an effective-date field states a date, readable or not, or an effective-date note prints one), or is `source_as_of` or the evidence floor while the unit text, the heading recorded on its row and the metadata state no date (`snapshot`). The `0001-01-01` scaffold and a date copied from a context or imported module have no basis. With amendment or commencement context a start without a basis passes only when it is the `commencement_date` of a bound document that targets the unit, or when an `effective_period` proof atom of the same version quotes a bound document, or another manual page of the same publisher, and the quote and that page both state the date after `effective` at the start of a statement. A reviewed repair of a signed module may keep a start without a basis only at a site where the signed predecessor writes the same start scalar, at the same rule index and label, version and start key, in files where no two rules share a label.",
+      "requires": "In a new candidate of any corpus document class, every `rules[].versions[].effective_from` (including its `from` alias and rule-level implicit versions) has a code-computed basis: the date is printed in the unit text, or in the evidence text of an `effective_period` proof atom of the same rule that cites the unit's requested corpus path and lies outside the unit text (a text inside it, or an atom of the stored parent of a slice, adds nothing; a month or day-first date at the very start of such a text is not read) (`printed`), is the start that the unit's witnessed publisher heading states (`heading`), is a date that the corpus row metadata of the unit or of a component row of a composed unit states, or an `expression_date` of either that differs from its `source_as_of` (`metadata`; a revision or current-through date is no basis while an effective-date field states a date, readable or not, or an effective-date note prints one), or is `source_as_of` or the evidence floor while the unit text, the heading recorded on its row and the metadata state no date (`snapshot`). The `0001-01-01` scaffold and a date copied from a context or imported module have no basis. With amendment or commencement context a start without a basis passes only when it is the `commencement_date` of a bound document that targets the unit, or when an `effective_period` proof atom of the same version quotes a bound document, or another manual page of the same publisher, and the quote and that page both state the date after `effective` at the start of a statement. Such an atom may instead quote a whole commencement sentence, to its full stop, of a bound document that is required for the unit and that no `commencement_date` speaks for: a numbered provision starts on that date, or the act itself when the document holds nothing but that sentence and its heading. A reviewed repair of a signed module may keep a start without a basis only at a site where the signed predecessor writes the same start scalar, at the same rule index and label, version and start key, in files where no two rules share a label.",
       "severity": "important",
       "site": "axiom_encode/harness/start_date_evidence.py:start_basis_issues",
       "title": "Start date of a new candidate has no basis in its unit's evidence",
@@ -601,6 +601,18 @@
       "site": "axiom_encode/cli.py:guard_generated_change_issues",
       "title": "The attestation carry cannot inspect the checkout",
       "why": "A refused or failed Git read leaves the carry undecided; running the guard as if the carry were off would hide that refusal."
+    },
+    {
+      "category": "guard:attestation-carry",
+      "cause": "source_corpus",
+      "fix": "Move the corpus pin in a change of its own, so that the two pins can be compared. When a text differs, pin a release that holds it unchanged.",
+      "gate": "ci",
+      "id": "guard:attestation-carry/pins-differ",
+      "requires": "When the corpus pin moves under the carry switch, a manifest that names neither pin carries to the new pin, or everything it rests on reads the same at both pins: its unit, the instruments that amend the unit, and every text that its files and their imports cite.",
+      "severity": "important",
+      "site": "axiom_encode/corpus_attestation_carry.py:guard_pin_move_issues",
+      "title": "What a signed manifest rests on differs between two corpus pins",
+      "why": "A signed module speaks for the texts it was encoded from. A text that differs at the new pin, or that cannot be compared, leaves the module without that evidence."
     },
     {
       "category": "guard:migration",
@@ -2380,14 +2392,26 @@
       "why": "A candidate is promoted and signed as the bytes it is. Without the attested source pin the protected binding check refuses it, after the signing approval, and a pin that names another source would bind the rule to text it was not encoded from."
     },
     {
+      "category": "temporal-dependency-coverage",
+      "cause": "encoder_output",
+      "fix": "Align the interval of the derived rule with the rules that it reads, or extend those rules with authoritative coverage. Add another version to the derived rule only when a law replaces the whole computation from a stated date, and date that version from the source.",
+      "gate": "ci",
+      "id": "temporal-dependency-coverage",
+      "requires": "Each version of a derived rule applies only in periods in which every local rule that its formula names has a version.",
+      "severity": "important",
+      "site": "axiom_encode/harness/validator_pipeline.py:find_local_dependency_temporal_coverage_issues",
+      "title": "A derived rule outlasts a local rule that it reads",
+      "why": "The engine picks the version of each rule by the date of the case. On a day that the named rule does not cover, the formula has no value to read."
+    },
+    {
       "category": "tests:period",
       "cause": "encoder_output",
-      "fix": "If the issue names a period, set the case's `period` to it. Otherwise, choose a period beginning on or after the stated date when every asserted output is in force. Keep the rule's source-based start date.",
+      "fix": "If the expected value names a period, set the case's `period` to it: it is the first full period after the start. Otherwise, choose a period that begins on or after the stated date, while every asserted output is in force. Keep the rule's source-based start date.",
       "gate": "tests",
       "id": "tests:period/before-start",
       "requires": "The first day of a companion case's period is on or after the first start of every output that the case asserts.",
       "severity": "important",
-      "site": "axiom_encode/harness/companion_period_start.py:period_before_start_issue",
+      "site": "axiom_encode/harness/companion_period_start.py:period_before_start",
       "title": "A companion case begins before the rule that it asserts starts",
       "why": "The engine runs the version in force on the first day of the period. A rule that starts inside a month has no version on the first day of that month, so the case cannot run."
     },
