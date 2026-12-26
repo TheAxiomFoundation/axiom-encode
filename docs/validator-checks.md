@@ -2073,8 +2073,8 @@ printed forms
 |---|---|---|
 | `OMB Control Number: 0938-1148` | both halves | the label, and four digits on each side; without a word for "number" one half needs a leading zero |
 | `Public Act 24-81`, `P.A. 24-81` in a Connecticut or Illinois unit | both halves | the label |
-| `rule 5101:4-5-07` in an Ohio unit, `OAC 340:50-11-111` or `OAC 340-50-7-1` in an Oklahoma unit | the whole number, and each further number of a list that has its own colon | the word `rule`, `chapter` or `division` in Ohio, `OAC` in Oklahoma |
-| `7 § C.F.R. 273.2` | the 7 | the section sign between the title and `C.F.R.` |
+| `rule 5101:4-5-07` in an Ohio unit, `OAC 340:50-11-111` or `OAC 340-50-7-1` in an Oklahoma unit | the whole number, and each further number of a list in the same full form | the word `rule` in Ohio, `OAC` in Oklahoma; no further colon and no unit behind the number |
+| `7 § C.F.R. 273.2` | the 7 | the section sign between the title and `C.F.R.`, a whole section, and the guard of the titles before `CFR §` |
 | `Effective October 1, 2026 $616` | the 2026 | the word `Effective`, then month, day, comma and year directly before the dollar sign, and none of the three signs below that the date decides who gets the amount |
 | `CHANGE #04-2026 OCTOBER 01, 2026 360.01 DEDUCTIONS AND MAXIMUM ...` in a manual | the 360.01 | the citation path names section 360, the page's change notice stands directly before, a title follows that names no rate, factor or size and opens with no amount, and no other section's number stands before a title |
 | `referenced in 220.04 Loss of ...` in a manual or regulation of section 220 | the 220.04 | the citation path names section 220, the words before the number point to a section, and a word with a capital, a subdivision or the end of the sentence follows |

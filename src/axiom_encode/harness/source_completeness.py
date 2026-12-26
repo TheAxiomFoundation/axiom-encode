@@ -26086,7 +26086,10 @@ def _blank_titled_reference_list(match: re.Match[str]) -> str:
 #     `passage <nnnn>.<nn>` and a line that opens with that same number.
 #  5. Form and release designators: `item <n> of [the] <SERIES>-<nnnn>`;
 #     `<L>-<nnn[n]>` before `application` or `form`; `Release Number: NN-NN`;
-#     on the first line, `BPB <yyyy>-<nnn>` and the page date after it.
+#     on the first line, `BPB <yyyy>-<nnn>` and the page date after it; in
+#     Michigan, `RFB <yyyy>-<nnn> <m>-<d>-<yyyy>` where the whole line is the head
+#     of a reference table: page label, `<n> of <m>` with the page of the path, a
+#     title in capitals.
 #  6. Addresses: `Suite <n>` (not before another number, a dash or a
 #     fraction); `<n> <N|S|E|W|North|...> <Name> <Street|Avenue|Square|...>`.
 #  7. Telephone: `1-8XX-NNN-NNNN` or `-LLLL`, and a parenthesised four-digit
@@ -26210,8 +26213,14 @@ _STRUCTURAL_LIST_LABEL = re.compile(
 _STRUCTURAL_PASSAGE = re.compile(
     r"\bpassage[ \t]+(?P<n1>[0-9]{4}\.[0-9]{2,4})(?![0-9])"
 )
+_STRUCTURAL_REFERENCE_HEAD = re.compile(
+    r"[ \t]*[A-Z]{2,5}[ \t]+[0-9]{1,4}[ \t]+(?P<page>[1-9][0-9]{0,3})[ \t]+of[ \t]+"
+    r"(?P<total>[1-9][0-9]{0,3})[ \t]+[A-Z][A-Z&,/()'’-]*(?:[ \t]+[A-Z&,/()'’-]+)*"
+    r"[ \t]+RFB[ \t]+(?P<n1>(?:19|20)[0-9]{2}-[0-9]{3})"
+    r"[ \t]+(?P<n2>(?:0?[1-9]|1[0-2])-(?:0?[1-9]|[12][0-9]|3[01])-(?:19|20)[0-9]{2})\s*"
+)
 _STRUCTURAL_BULLETIN = re.compile(
-    r"\b(?:BPB|RFB)[ \t]+(?P<n1>[0-9]{4}-[0-9]{3})(?:[ \t]+(?P<n2>[0-9]{1,2}-[0-9]{1,2}-[0-9]{4}))?"
+    r"\bBPB[ \t]+(?P<n1>[0-9]{4}-[0-9]{3})(?:[ \t]+(?P<n2>[0-9]{1,2}-[0-9]{1,2}-[0-9]{4}))?"
     r"[ \t]*$"
 )
 
@@ -26521,6 +26530,14 @@ def _us_structural_locator_spans(
         bulletin = _STRUCTURAL_BULLETIN.search(text, 0, first_end)
         if bulletin is not None:
             take_groups(bulletin, ["n1", "n2"])
+        if corpus_citation_path.startswith("us-mi/"):
+            head = _STRUCTURAL_REFERENCE_HEAD.fullmatch(text, 0, first_end)
+            if (
+                head is not None
+                and head["page"] == number
+                and int(head["total"]) >= int(number)
+            ):
+                take_groups(head, ["n1", "n2"])
     found.extend(
         _us_structural_locator_spans_more(
             text, corpus_citation_path=corpus_citation_path

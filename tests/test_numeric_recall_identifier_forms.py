@@ -224,9 +224,8 @@ def test_a_value_beside_a_public_act_stays(without_forms, citation, source, kept
     [
         (OH, "in accordance with rule 5101:4-5-07 of the Administrative Code."),
         (OH, "See rules 5101:4-6-13 and 5101:4-6-15 of the Code."),
-        (OH, "rules 5101:4-3-11.1 , 5101:4-3-19 and\n5101:4-3-09"),
-        (OH, "division 5101:6 of the Administrative Code"),
-        (OH, "Under chapter 5101:4-2, or rule 5101:4-2-07(B)(2)."),
+        (OH, "rules 5101:4-3-11 , 5101:4-3-19 and\n5101:4-3-09"),
+        (OH, "Under rule 5101:4-2-07(B)(2)."),
         (OK, "Refer to OAC 340:50-5-85 through 340:50-5-89."),
         (OK, "as shown in OAC 340:50-9-5(j) and 340:50-7-6"),
         (OK, "as shown in (OAC) 340:50‑5‑7.1"),
@@ -244,6 +243,9 @@ def test_the_number_of_a_state_rule_is_no_value(citation, source):
         (OH, "a ratio of 5101:4 applies; 4 members", {5101.0, 4.0}),
         (OH, "rule 5101:4-5-07 pays $5 for 7 days", {5.0, 7.0}),
         (OH, "Under rule 5101:4-5-07, 35 per cent of earnings", {0.35}),
+        # A ratio behind a rule number is no rule number.
+        (OH, "Under rule 5101:4-5-07, 100:1 is the maximum ratio.", {100.0}),
+        (OK, "Under OAC 340:50-5-89, 120:1 is the staffing ratio.", {120.0}),
         (OK, "a ratio of 340:50 and 11 members", {340.0, 11.0}),
         (OK, "per OAC 340:50-5-89. The limit is $340.", {340.0}),
         (OK, "Under OAC 340:50-5-89 and 100 hours of work", {100.0}),
@@ -251,7 +253,9 @@ def test_the_number_of_a_state_rule_is_no_value(citation, source):
         # Whole or not at all: no shorter number is read out of it.
         (OK, "OAC 340:50-9-5 percent of income", {0.05, 9.0}),
         (OK, "OAC 340:50-9-5 days", {9.0}),
-        (OK, "OAC 340-50 dollars", {50.0}),
+        (OK, "OAC 340-50-9-5 dollars", {50.0, 9.0, 5.0}),
+        (OK, "OAC 340-50-9-5 minutes", {50.0, 9.0, 5.0}),
+        (OK, "OAC 340-50-9-5 seconds", {50.0, 9.0, 5.0}),
         # Another State's page.
         (RULE, "per OAC 340:50-5-85", {5.0, 85.0}),
         (OK, "in accordance with rule 5101:4-5-07 of the Code.", {5.0, 7.0}),
@@ -261,6 +265,46 @@ def test_a_value_beside_a_state_rule_stays(without_forms, citation, source, kept
     _assert_kept(without_forms, source, citation, kept)
 
 
+@pytest.mark.parametrize(
+    ("citation", "source"),
+    [
+        # A chapter, a division, a part of a number, a number with a further part.
+        (OH, "Under chapter 5101:4-2, or division 5101:6."),
+        (OH, "Under rule 5101:4-2."),
+        (OH, "Under rule 5101:4-3-11.1."),
+        (OH, "Under rule 5101:4-3-111."),
+        (OK, "Under OAC 340:50."),
+        (OK, "Under OAC 340:50-9."),
+        (OK, "Under OAC 340-50 dollars."),
+        # A further colon.
+        (OH, "Under rule 5101:4-5-07:1."),
+        (OH, "Under rule 5101:4-5-07 : 1."),
+        (OK, "Under OAC 340:50-5-89:2."),
+        # A unit on a hyphen.
+        *(
+            (OK, f"OAC 340:50-9-5{joint}{unit} of work")
+            for joint in ("-", " ")
+            for unit in ("minute", "seconds", "hour", "days", "month", "percent")
+        ),
+    ],
+)
+def test_only_the_full_form_of_a_state_rule_counts(citation, source):
+    spans = forms.identifier_form_spans(source, corpus_citation_path=citation)
+    assert forms.RULE_STATE_RULE not in {rule for rule, _number, _match in spans}
+
+
+def test_each_number_of_a_long_list_is_its_own_evidence():
+    source = "rules " + ", ".join(["5101:4-5-07"] * 1000)
+    found = [
+        source[slice(*match)]
+        for rule, _number, match in forms.identifier_form_spans(
+            source, corpus_citation_path=OH
+        )
+        if rule == forms.RULE_STATE_RULE
+    ]
+    assert found == ["rules 5101:4-5-07"] + ["5101:4-5-07"] * 999
+
+
 def test_the_title_before_a_section_sign_is_no_value(without_forms):
     source = "Applicants sign the form. (7 § C.F.R. 273.2(j)(2))"
     assert _demanded(source, OK) == set()
@@ -268,7 +312,16 @@ def test_the_title_before_a_section_sign_is_no_value(without_forms):
     for source, kept in (
         ("It pays 7 members (§ C.F.R. 273.2(j)(2))", {7.0}),
         ("It pays $7 § C.F.R. 273.2", {7.0}),
+        ("The fee is $ 7 § C.F.R. 273.2(j)(2).", {7.0}),
+        ("The fee is USD 7 § C.F.R. 273.2(j)(2)", {7.0}),
+        ("USD 75 § C.F.R. 273.2(j)(2)", {75.0}),
+        ("Under 75 § C.F.R. 273.2(j)(2)", {75.0}),
+        ("Children aged 5 to 7 § C.F.R. 273.2(j)(2).", {5.0, 7.0}),
+        ("Children aged 7 § C.F.R. 273.2(j)(2).", {7.0}),
+        ("Children aged" + " " * 90 + "7 § C.F.R. 273.2(j)(2).", {7.0}),
+        ("Within days 7 § C.F.R. 273.2(j)(2).", {7.0}),
         ("It pays 7 § A.B.C. 273.2", {7.0}),
+        ("It pays 7 § C.F.R. 273", {7.0}),
     ):
         _assert_kept(without_forms, source, OK, kept)
 
