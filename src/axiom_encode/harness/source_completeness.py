@@ -2718,7 +2718,7 @@ executable rule. Use the bounded form `<exact branch citation> is repealed.`, op
 adding the exact authenticated history either as `is repealed by <Acts citation>.` or \
 as `is repealed. <Acts citation>.`, and/or adding `and supplies no operative rule`. \
 For Louisiana delegated rates, use `no executable RuleSpec output \
-for those <source-stated modifiers> rates is supplied in the available context`; do \
+for those <source-stated modifiers> rates is encoded`; do \
 not repeat the dependency in that missing object or append a relative clause."""
 
 

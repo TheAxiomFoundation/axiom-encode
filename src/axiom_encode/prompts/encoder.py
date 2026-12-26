@@ -278,6 +278,9 @@ INTERPRETATIONS_PROTOCOL = """Interpretations:
   (`corpus_citation_path` and verbatim `excerpt`), adopted `reading`, non-empty
   `alternatives` (`id`, `reading`, optional `effect`), `basis`, and non-empty `affects`
   naming local `rules[].name`; never name deferred outputs.
+- A `reading`, a `basis`, a deferral's `reason`, `module.summary` and a rule's
+  `description` rest on the law's own words and never name a review finding, a
+  note, an instruction, an earlier attempt, a validator or the supplied context.
 - Every alternative requires a non-blank string `id` matching
   `^[a-z0-9]+(-[a-z0-9]+)*$`, unique within its interpretation. Its only allowed
   keys are `id`, `reading`, and `effect`; all strings must be non-blank.
@@ -1875,9 +1878,9 @@ Complete-source-unit mode is enabled for this request:
   no operative rule`; never qualify, report, or retract the assertion.
 - For a Louisiana branch that computes tax at rates provided in another R.S.
   section, use the bounded missing-export clause `no executable RuleSpec output
-  for those <source-stated modifiers> rates is supplied in the available
-  context`. Do not repeat the dependency inside that missing object or append a
-  `that`/`which` relative clause.
+  for those <source-stated modifiers> rates is encoded`. Do not repeat the
+  dependency inside that missing object or append a `that`/`which` relative
+  clause.
 - Companion tests must execute every source-stated formula branch, boundary,
   exception, and rounding rule with assertions on the affected principal
   output. Each branch needs distinct runtime evidence; descriptive test

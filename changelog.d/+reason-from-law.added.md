@@ -1,0 +1,1 @@
+Refuse a new rule file in which a reading, basis, deferral reason, summary or description names a review finding, a note, an instruction, an earlier attempt, a validator or the supplied context, unless the source text prints those words. Signed files keep their result. The bounded clause for a Louisiana rate in another section now ends in "is encoded".

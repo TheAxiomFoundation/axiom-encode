@@ -132,6 +132,26 @@ The check runs:
 
 `validate` doesn't run it.
 
+## Reasons that rest on the law
+
+`rulespec:reason-not-from-law` blocks a new file in which a field that gives a
+reason names a source that isn't law. The fields are the `reading` (also of an
+alternative) and the `basis` of an interpretation, the `reason` of a deferral,
+`module.summary` and a rule's `description`.
+
+- The check looks for the phrases of one fixed list in
+  `harness/reason_sources.py`, such as "review finding", "per the note", "as
+  instructed", "supplied context", "earlier attempt" and "the validator". It
+  reads no sentences, so another wording for the same thing passes.
+- A phrase doesn't count if the unit's source text prints its words. For "per
+  the note" that word is "note", for "as instructed" it is "instructed".
+- A text that the replaced file already has word for word isn't reported,
+  because some repairs may not change it.
+
+It runs in `encode`, `eval`, `eval-source` and `eval-suite`, and when a suite
+checks a stored result again. `validate` doesn't run it, so a signed file with
+such a phrase keeps its result, and no waiver is needed.
+
 ## Enforcement: blocking and advisory
 
 A check is `blocking` unless its declaration says `enforcement="advisory"`.

@@ -272,6 +272,7 @@ from .publisher_history_notes import (
     publisher_history_notes,
 )
 from .publisher_spans import corpus_publisher_spans
+from .reason_sources import reason_source_issues
 from .repair_answer import (
     REPAIR_START_KEYS,
     RULES_SHARED_TEXT,
@@ -11078,6 +11079,28 @@ def _eval_existing_target_oracle_contract(
     )
 
 
+def _eval_existing_target_text(
+    rulespec_file: Path, policy_repo_root: Path
+) -> str | None:
+    """Return the text of the canonical file that this one would replace.
+
+    None for a file that stands at that place itself: it replaces nothing.
+    """
+
+    relative_target = _relative_rulespec_source_path(rulespec_file)
+    if relative_target is None:
+        return None
+    existing_target = Path(policy_repo_root).resolve() / relative_target
+    if not existing_target.is_file() or existing_target.is_symlink():
+        return None
+    if existing_target == Path(rulespec_file).resolve():
+        return None
+    try:
+        return existing_target.read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        return None
+
+
 def _existing_target_importer_interface(
     policy_root: Path, relative_target: Path
 ) -> ImporterInterface | None:
@@ -11577,6 +11600,15 @@ def _evaluate_artifact_in_scope(
             amendment_documents,
         )
         ci_result = pipeline._run_ci(validation_file)
+        reason_issues = reason_source_issues(
+            rulespec_file.read_text(),
+            source_text=source_text,
+            replaced=_eval_existing_target_text(rulespec_file, policy_repo_root),
+        )
+        if reason_issues:
+            ci_result.passed = False
+            ci_result.issues = [*ci_result.issues, *reason_issues]
+            ci_result.error = ci_result.error or reason_issues[0]
 
         policyengine_result = None
         if oracle == "policyengine":
@@ -16414,9 +16446,9 @@ Complete-source-unit mode is enabled for this request:
   no operative rule`; never qualify, report, or retract the assertion.
 - For a Louisiana branch that computes tax at rates provided in another R.S.
   section, use the bounded missing-export clause `no executable RuleSpec output
-  for those <source-stated modifiers> rates is supplied in the available
-  context`. Do not repeat the dependency inside that missing object or append a
-  `that`/`which` relative clause.
+  for those <source-stated modifiers> rates is encoded`. Do not repeat the
+  dependency inside that missing object or append a `that`/`which` relative
+  clause.
 - Companion tests must execute every source-stated formula branch, boundary,
   exception, and rounding rule with assertions on the affected principal
   output. Each branch needs distinct runtime evidence; descriptive test
