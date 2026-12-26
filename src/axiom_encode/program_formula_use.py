@@ -15,7 +15,8 @@ reading. Callers treat both as "cannot tell", never as "fits".
 from __future__ import annotations
 
 import functools
-from collections.abc import Callable
+import re
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 
 YES_NO = "yes or no"
@@ -127,6 +128,58 @@ def formula_names(formula: str) -> frozenset[str] | None:
             found.add(node.attr)
         nodes.extend(fn.children(node))
     return frozenset(found)
+
+
+_DAY_IN_TEXT = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+
+def formula_numbers(
+    formula: str, codes: Mapping[str, Collection[int]] | None = None
+) -> tuple[str, ...] | None:
+    """Every number and every quoted day of ``formula``, as it writes them.
+
+    ``None``: a part of it can't be read. These are no numbers of the formula, by
+    their place and never by their size:
+
+    * the row that it asks a table for: the keys of a ``match``, and a number that
+      stands alone in brackets;
+    * a 0 inside a larger formula. A 0 that is the whole formula is an amount;
+    * a code: the number that ``==`` or ``!=`` compares with a name of ``codes``, if
+      it is one of the numbers there.
+    """
+
+    from axiom_encode.harness import formula_nodes as fn
+
+    def is_code(node, side, other) -> bool:
+        return (
+            node.ops in (("==",), ("!=",))
+            and isinstance(side, fn.Num)
+            and isinstance(other, fn.Name)
+            and side.value in (codes or {}).get(other.id, ())
+        )
+
+    tree = _tree(formula)
+    if tree is None:
+        return None
+    found: list[str] = []
+    nodes = [tree]
+    while nodes:
+        node = nodes.pop()
+        if isinstance(node, fn.Other):
+            return None
+        if isinstance(node, fn.Num) and (node.value or node is tree):
+            found.append(node.lexeme or str(node.value))
+        elif isinstance(node, fn.Lit) and isinstance(node.value, str):
+            found += _DAY_IN_TEXT.findall(node.value)
+        inside = list(fn.children(node))
+        if isinstance(node, fn.Subscript) and isinstance(node.index, fn.Num):
+            inside = [node.value]
+        elif isinstance(node, fn.Compare):
+            left, *rest = inside
+            if is_code(node, left, rest[0]) or is_code(node, rest[0], left):
+                inside = []
+        nodes.extend(reversed(inside))
+    return tuple(found)
 
 
 def formula_relations(formula: str) -> frozenset[str]:
