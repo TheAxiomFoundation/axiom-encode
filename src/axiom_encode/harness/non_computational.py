@@ -861,19 +861,26 @@ CHECK_ZERO_RULE_POINTERS_ONLY_ADMISSION = declare_check(
     requires=(
         "A module offered for apply, reviewed-candidate promotion (new or "
         "replacement) or a review record has at least one rule beside its "
-        "`source_relation` records. A record of type `sets` counts as a rule."
+        "`source_relation` records. A record of type `sets` counts as a rule. "
+        "The exception is the module of a whole page, section or letter: it needs "
+        "no rule of its own when its `restates` records quote every dollar amount, "
+        "each one is confirmed, and no other number that numeric recall asks for "
+        "is left."
     ),
     why=(
         "A `restates` record names a rule of another module and states none. A "
         "module that holds only such records encodes no law, so its signature "
-        "would count text as encoded that has no rule. Modules already on the "
-        "base branch stay until they are re-encoded; no new one lands, and "
-        "none replaces another module."
+        "would count text as encoded that has no rule. Where every amount of a "
+        "whole page was compared with the signed rule, the signature says just "
+        "that. Modules already on the base branch stay until they are re-encoded; "
+        "any other new one is refused, also as a replacement."
     ),
     fix=(
         "Encode the whole section, page or letter as one module: its own rules "
         "beside the `source_relation` records of the amounts and terms that it "
-        "repeats. A text that has no rule of its own needs no module."
+        "repeats. Quote each repeated dollar amount at its place in "
+        "`verification.printed`. A text that only refers to other law needs no "
+        "module."
     ),
     cause="encoder_output",
     gate="workflow",
@@ -897,11 +904,18 @@ def zero_rule_block(refusal: str) -> str:
     )
 
 
+def quoted(value: object) -> str:
+    """A name or a text of a module on one line, escaped and cut, for a message."""
+
+    text = str(value)
+    return json.dumps(text[:200] + ("..." if len(text) > 200 else ""))
+
+
 def _pointer_targets(payload: Mapping[str, Any]) -> str:
-    """The first targets of the records, escaped and cut, for the refusal."""
+    """The first targets of the records, for the refusal."""
 
     targets = [
-        json.dumps(target[:200])
+        quoted(target)
         for rule in payload["rules"]
         if isinstance(target := rule["source_relation"].get("target"), str)
     ]
@@ -954,10 +968,11 @@ def zero_rule_admission_refusal(
             f"and cannot be applied, promoted or signed{because}. "
             "If this text is a part of "
             "a section, page or letter, request the whole one: its module holds "
-            "the text's own rules beside these records. A page that only repeats "
-            "amounts of such a rule has to quote each amount at its place "
-            "(`verification.printed` of a `restates` record), so that each one is "
-            "compared with the rule. A text that only refers to other "
+            "the text's own rules beside these records. Each amount that the text "
+            "repeats from a named rule has to be quoted at its place "
+            "(`verification.printed` of a `restates` record), also beside rules of "
+            "its own, so that it is compared with that rule. A text that only "
+            "refers to other "
             "law needs no module."
         )
     return (

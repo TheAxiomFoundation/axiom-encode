@@ -3,21 +3,24 @@
 A module whose ``rules`` only point to other rules states no rule of its own, so
 it does not land (:mod:`axiom_encode.harness.non_computational`). There is one
 exception: a page or letter that only repeats amounts of signed rules. Its module
-lands when it is the module of the whole page or letter and every amount that the
-page prints is quoted in a ``restates`` record and equals the rule's amount at that
-place and date (:mod:`axiom_encode.harness.restated_amounts`).
+lands when it is the module of the whole page or letter, every amount that the page
+prints is quoted in a ``restates`` record and confirmed
+(:mod:`axiom_encode.harness.restated_amounts`), and the page has no rule in words.
 
 :func:`restated_page_gap` reads the page in the corpus release and the rules in the
 checkout, and says what is missing. It counts every dollar sign of the page and every
-number that numeric recall asks a module for. Words without a number are for the
-reviewer: a duty that the page adds is a rule of its own.
+number that numeric recall asks a module for. A page with a word of duty, permission,
+condition, exclusion or multiple is refused, also where the word is harmless: its
+module needs a rule or none.
 """
 
 from __future__ import annotations
 
 import functools
+import json
 import re
 from collections.abc import Mapping
+from itertools import islice
 from pathlib import Path
 
 import yaml
@@ -25,16 +28,19 @@ import yaml
 from axiom_encode.corpus_resolver import (
     LocalCorpusRelease,
     ResolvedCorpusSource,
+    _repository_root_for_provisions,
     iter_active_local_corpus_rows,
     resolve_local_corpus_source,
 )
 
 from .restated_amounts import (
     _AMOUNT,
-    _day,
+    DOLLAR_SIGN,
+    NEEDS_A_RULE,
     quoted_amounts_gap,
     read_restated_amounts,
 )
+from .restated_rules import as_day
 from .source_completeness import complete_source_numeric_recall_occurrences
 from .validator_pipeline import (
     _numeric_profile_for_citation_path,
@@ -43,6 +49,24 @@ from .validator_pipeline import (
 )
 
 _SHOWN = 5
+# Words that state a duty, a permission, a condition, an exclusion or a multiple.
+# "May 1" is a month and "No. 3" a number.
+_RULE_WORD = re.compile(
+    r"\b(?:must|shall|should|may(?!\s+\d)|can(?:not)?|requir\w+|entitle\w*"
+    r"|(?:in)?eligible|qualif\w+|if|unless|except|exclud\w+|exempt\w*|without|until"
+    r"|only|not?(?!\.\s*\d)|never|nor|neither|twice|doubl\w+|tripl\w+|half|halves"
+    r"|quarter|prorat\w+|reduc\w+|multipl\w+|round\w*)\b|n['\u2019]t\b",
+    re.IGNORECASE,
+)
+
+
+def _stored_kind(source: ResolvedCorpusSource, release: LocalCorpusRelease) -> object:
+    """The ``kind`` of the row that ``source`` was read from: section, page, block."""
+
+    root = _repository_root_for_provisions(release.provisions_root)
+    with open(root / source.row.provision_file, encoding="utf-8") as rows:
+        line = next(islice(rows, source.row.line_number - 1, None), "{}")
+    return json.loads(line).get("kind")
 
 
 def _larger_unit(
@@ -50,19 +74,17 @@ def _larger_unit(
 ) -> str | None:
     """The stored page, section or letter that ``source`` is only a part of.
 
-    A law's section is a whole unit, and what stands below it, from the first
-    path segment that is a letter, is a part. Any other text is a part when a row
-    above it has a text of its own, or was read from the same document.
+    Of a law only the row of a section is a whole unit. Any other text is a part
+    when a row above it has a text of its own, or was read from the same document.
     """
 
     citation = source.requested
     if source.citation_path != citation:
         return source.citation_path
     parts = citation.split("/")
-    law = parts[1] in {"statute", "regulation"}
-    for index, part in enumerate(parts):
-        if law and index > 2 and re.fullmatch(r"[A-Za-z]{1,2}", part):
-            return "/".join(parts[:index])
+    if parts[1] in {"statute", "regulation"}:
+        whole = _stored_kind(source, release) == "section"
+        return None if whole else "/".join(parts[:-1])
     rows = {
         record.row.citation_path: record
         for record in iter_active_local_corpus_rows(
@@ -75,8 +97,7 @@ def _larger_unit(
     for length in range(len(parts) - 1, 2, -1):
         above = rows.get("/".join(parts[:length]))
         if above is not None and (
-            above.body.strip()
-            or (not law and above.row.source_path == source.row.source_path)
+            above.body.strip() or above.row.source_path == source.row.source_path
         ):
             return above.row.citation_path
     return None
@@ -116,15 +137,15 @@ def restated_page_gap(
         read_rule=functools.partial(
             signed_rule_in_checkout, policy_repo_path=policy_repo_path
         ),
-        corpus_date=_day(source.row.expression_date),
+        corpus_date=as_day(source.row.expression_date),
     )
     if restated.issues:
-        return restated.issues[0].partition("] ")[2].rstrip(".")
+        return restated.issues[0].partition("] ")[2].removesuffix(f". {NEEDS_A_RULE}")
     left: dict[str, float | None] = {}
-    for match in re.finditer(r"\$", text):
+    for match in DOLLAR_SIGN.finditer(text):
         if not any(start <= match.start() < end for start, end in restated.spans):
             amount = _AMOUNT.match(text, match.start())
-            left[amount[0] if amount else "$"] = (
+            left[amount[0] if amount else match[0]] = (
                 float(amount[1].replace(",", "")) if amount else None
             )
     numbers = functools.partial(
@@ -143,8 +164,12 @@ def restated_page_gap(
             printed = text[occurrence.start : occurrence.end]
             read = [float(item.value) for item in numbers(printed)]
             left[printed if read == [value] else f"{value:g}"] = value
-    if not left:
-        return None
-    shown = list(left)
-    more = f" and {len(shown) - _SHOWN} more" if len(shown) > _SHOWN else ""
-    return f"the page also prints {', '.join(shown[:_SHOWN])}{more}"
+    if left:
+        shown = list(left)
+        more = f" and {len(shown) - _SHOWN} more" if len(shown) > _SHOWN else ""
+        return f"the page also prints {', '.join(shown[:_SHOWN])}{more}"
+    if (word := _RULE_WORD.search(text)) is not None:
+        return (
+            f'the page has a rule of its own, or a word that can state one: "{word[0]}"'
+        )
+    return None

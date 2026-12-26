@@ -1913,7 +1913,8 @@ for benefits."
 A State's letter often repeats amounts that a federal rule sets. The module then points
 to the rule with a `source_relation` record of type `restates`, and the record quotes
 each place where the page prints the rule's amounts
-([`restated_amounts.py`](../src/axiom_encode/harness/restated_amounts.py)). The names and
+([`restated_amounts.py`](../src/axiom_encode/harness/restated_amounts.py),
+[`restated_rules.py`](../src/axiom_encode/harness/restated_rules.py)). The names and
 amounts here are made up:
 
 ```yaml
@@ -1926,6 +1927,7 @@ amounts here are made up:
     effective: '2030-10-01'
     printed:
       - excerpt: |-
+          Family grant by household size
           1 to 3 persons $411
           4 persons $426
           5 or more persons $470
@@ -1934,36 +1936,46 @@ amounts here are made up:
 
 `keys` has one item for each dollar amount of the excerpt, in printed order: the sizes of
 the rule's table, `this` for a rule without a table, or `other` for an amount of another
-rule. The amount itself is never written. The check compares each one with the rule's
-version of that date. What agrees needs no rule of this module, and only at that place.
-Anything else is `complete-source-unit:restated-amount/not-confirmed`, and the numbers of
-that entry stay without an owner.
+rule. The amount itself is never written. What is confirmed needs no rule of this module,
+and only at that place. Anything else is
+`complete-source-unit:restated-amount/not-confirmed`, and the numbers of that entry stay
+without an owner. In doubt an entry is refused: the amount then needs a rule of the module.
 
 | Part | What the check asks |
 |---|---|
 | The rule | a parameter in US dollars of the page's country, in a file of the checkout whose manifest names its exact bytes. The signature isn't verified here |
-| `effective` | a date that the page prints as a start (`effective October 1, 2030`, `October 1, 2030, through ...`), or the date of its corpus row. If the page prints a later start for which the rule has another amount or none, the excerpt has to print `effective` itself |
+| `effective` | the day on which a version of the rule starts. The page prints it as a start, in any form that [`start_date_evidence.py`](../src/axiom_encode/harness/start_date_evidence.py) reads, or its corpus row has that date. A page with a later start is refused: last year's rule doesn't count for this year, also when it has no end |
 | `excerpt` | stands on the page exactly once, spaces aside, and leaves out no amount directly beside it |
-| Sizes | each amount has one printed size (`4`, `1 to 3`, `9-17`, `18+`, `6 or more`): before it, behind it, or in one line above all of them, and it is the size in `keys` |
-| `columns` | the printed headings, in order, from the start of the excerpt. The page shows where each one begins. The heading of the rule's amount shares a word with the rule's name, if it has a word of its own, and no other heading does so instead |
-| "from $400 to $411" | the first amount is compared on the day before `effective`, the second on `effective` |
+| Sizes | each amount has one printed size (`4`, `1 to 3`, `1 or 2`, `9-17`, `18+`, `6 persons or more`): before it, behind it, or in one line above all of them. It is the size in `keys`. "More than 4" and "4 or fewer" are refused, and an open size is the last one of the table |
+| Words | the sentence around a single amount, or the heading, the line above and the row of a table, have a word of the rule's name for each other dollar rule of its file that doesn't have it, and no word that only the other one has. A printed number such as 18 stands for the name of the file's rule with that number |
+| Turning words | "without", "other", "no", "not", "except", "unless", "gross" for a net amount, or another area: refused, unless the rule's name or source has the word. Another date or year than that of `effective` is refused too |
+| `columns` | the printed headings from the start of the excerpt, one for each amount, above one row. The page shows where each one begins. The words and dates of a heading count like those of a row |
+| "from $400 to $411" | only the new amount can be confirmed: `[other, this]` |
 | The amount | equal, not rounded and not multiplied |
 
-What it doesn't decide:
+What it doesn't decide, or refuses although the page is right:
 
-- whether the page means that rule. A reviewer reads the excerpt and the rule;
-- a condition that the page adds to the amount. That is a rule of its own;
+- whether the page means that rule. Words can agree by chance, so a reviewer reads the
+  excerpt and the rule;
+- an amount of an earlier year, also in "increased from $400";
+- an amount with a condition of the page ("for households without an elderly member"),
+  which is a rule of its own;
+- a sentence about a table ("the minimum increased to $25", when the rule has it for sizes
+  1 and 2), headings such as "Current" and "New", several rows below headings, a table
+  whose stored text has lost the order of its columns, amounts without a dollar sign, and
+  sizes in words;
 - an imported amount: a module that imports a rule and uses it still owns the rule's
   numbers wherever an equal number stands;
-- a table whose stored text has lost the order of its columns, amounts without a dollar
-  sign, and sizes in words. These entries are refused.
+- a federal rule that is replaced later. Nothing compares the pointers again.
 
 **A module of pointers alone** lands only for a page or letter that does nothing but repeat
 such amounts ([`restated_page.py`](../src/axiom_encode/harness/restated_page.py)). It has to
-be the module of the whole page, section or letter and not of a part; each `restates`
-record has to be confirmed; and no dollar amount and no other number that numeric recall
-asks for may be left. Otherwise apply, the promotions and `review-record create` refuse it
-with `admission:zero-rule-module/pointers-only` and name what is missing.
+be the module of the whole page or letter, or of a section of a law, and not of a part; each
+`restates` record has to be confirmed; no dollar amount and no other number that numeric
+recall asks for may be left; and the page has no word of duty, permission, condition,
+exclusion or multiple ("must", "may", "if", "only", "eligible", "half"). Some harmless pages
+stay out for such a word. Otherwise apply, the promotions and `review-record create` refuse
+the module with `admission:zero-rule-module/pointers-only` and name what is missing.
 `review-record verify` has no corpus. It checks that the records quote amounts.
 
 ## Numbers that only name something

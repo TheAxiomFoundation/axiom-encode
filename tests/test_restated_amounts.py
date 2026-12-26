@@ -23,8 +23,8 @@ from axiom_encode.harness.restated_amounts import (
     read_restated_amounts,
     restated_amounts_guidance,
     signed_rule,
-    start_dates,
 )
+from axiom_encode.harness.restated_rules import later_starts, prints_start
 from tests.test_complete_source_generation_guidance import _prompt
 from tests.test_evals import _write_test_corpus_release
 
@@ -65,13 +65,12 @@ SIZE_COLUMNS = [f"HH SIZE {size}" for size in range(1, 9)] + [
     "Household Size Each Additional Person",
     "HH SIZE 18+",
 ]
-TWO_ROWS = (
-    " ".join(SIZE_COLUMNS) + "\n\n"
-    "Max $306 $562 $808 $1,023 $1,217 $1,463 $1,616 $1,841 $225 $3,887\n\n"
-    "IRT $1,729 $2,345 $2,960 $3,575 $4,191 $4,806 $5,421 $6,037 $616 $12,197"
+ONE_ROW = (
+    "The max allotments are:\n" + " ".join(SIZE_COLUMNS) + "\n\n"
+    "Max $306 $562 $808 $1,023 $1,217 $1,463 $1,616 $1,841 $225 $3,887"
 )
 CHANGE = "The maximum shelter deduction increased from $744 to $769."
-DOUBLED = "Household Size Gross Income\n1 $2,660\n2 $3,608\n3 $4,554"
+DOUBLED = "Household Size Net Income\n1 $2,660\n2 $3,608\n3 $4,554"
 SHELTER = "Maximum Shelter Deduction $769"
 
 THIS_YEAR = "policies/example/amounts-2027"
@@ -100,6 +99,7 @@ FEDERAL = {
         _parameter("maximum_shelter_deduction", 769),
         _parameter("homeless_shelter_deduction", 205.66),
         _parameter("asset_limit_elderly_or_disabled_member", 4750),
+        _parameter("asset_limit_elderly_member_minimum_age", 60, unit=None),
         _parameter("asset_limit_other_households", 3000),
         _parameter("maximum_allotment_table", dict(zip(SIZES, MAXIMUMS, strict=True))),
         _parameter("maximum_allotment_additional_member", 225),
@@ -111,12 +111,18 @@ FEDERAL = {
             "gross_income_limit_table", dict(zip(SIZES, THRESHOLDS, strict=True))
         ),
         _parameter("net_income_limit_table", {1: 1330, 2: 1804, 3: 2277}),
+        _parameter("net_income_limit_additional_member", 474),
+        _parameter("maximum_shelter_deduction_alaska", 1229),
         _parameter("no_amount", "standard_deduction_table[1]"),
         {**_parameter("derived_amount", 769), "kind": "derived"},
     ],
+    # As in the signed files of fiscal year 2026, no version has an end.
     LAST_YEAR: [
-        _parameter(
-            "maximum_shelter_deduction", 744, start="2025-10-01", end="2026-09-30"
+        _parameter(name, amount, start="2025-10-01", end=None)
+        for name, amount in (
+            ("maximum_shelter_deduction", 744),
+            ("asset_limit_elderly_or_disabled_member", 4500),
+            ("standard_deduction_table", {1: 209, 2: 209, 3: 209, 4: 223, 5: 261}),
         )
     ],
 }
@@ -180,11 +186,11 @@ def entry(excerpt, keys=None, columns=None):
     return {key: value for key, value in parts.items() if value is not None}
 
 
-def _read(checkout, text, *records, corpus_date=None):
+def _read(checkout, text, *records, corpus_date=None, page=PAGE):
     result = read_restated_amounts(
         {"rules": list(records)},
         text,
-        corpus_citation_path=PAGE,
+        corpus_citation_path=page,
         read_rule=_reader(checkout),
         corpus_date=corpus_date,
     )
@@ -195,6 +201,12 @@ def _read(checkout, text, *records, corpus_date=None):
 
 
 OTHERS = ["other"] * 8
+NET = (
+    "Household Size Net Income\n1 $1,330\n2 $1,804\n3 $2,277\nEach Additional Member "
+    "+$474"
+)
+NET_ROWS = NET.partition("\n")[2].partition("\nEach")[0]
+ADDITIONAL = ["other", "other", "other", "this"]
 
 
 @pytest.mark.parametrize(
@@ -243,7 +255,7 @@ OTHERS = ["other"] * 8
             id="open-size-that-the-file-holds",
         ),
         pytest.param(
-            ALLOTMENT_LINES,
+            f"FFY 2027 Maximum Allotment by Household Size:\n\n{ALLOTMENT_LINES}",
             pointer(
                 "maximum_allotment_table",
                 entry(ALLOTMENT_LINES, [*SIZES, "other", "other"]),
@@ -278,47 +290,56 @@ OTHERS = ["other"] * 8
             "$3,000",
             id="first-column",
         ),
-        pytest.param(
-            TWO_ROWS,
-            pointer(
-                "gross_income_limit_table",
-                entry(
-                    TWO_ROWS,
-                    [*OTHERS, "other", "other", *SIZES, "other", "other"],
-                    SIZE_COLUMNS,
+        *(
+            pytest.param(
+                ONE_ROW,
+                pointer(rule, entry(ONE_ROW.partition("\n")[2], keys, SIZE_COLUMNS)),
+                owned,
+                id=f"columns-{rule}",
+            )
+            for rule, keys, owned in (
+                (
+                    "maximum_allotment_table",
+                    [*SIZES, "other", "other"],
+                    "1|2|3|4|5|6|7|8|$306|$562|$808|$1,023|$1,217|$1,463|$1,616|$1,841",
                 ),
-            ),
-            "1|2|3|4|5|6|7|8|$1,729|$2,345|$2,960|$3,575|$4,191|$4,806|$5,421|$6,037",
-            id="second-row-below-headings",
+                (
+                    "maximum_allotment_additional_member",
+                    [*OTHERS, "this", "other"],
+                    "$225",
+                ),
+                ("maximum_allotment_cap", [*OTHERS, "other", "this"], "18+|$3,887"),
+            )
         ),
         pytest.param(
-            TWO_ROWS,
+            NET,
+            pointer("net_income_limit_table", entry(NET_ROWS, [1, 2, 3])),
+            "1|$1,330|2|$1,804|3|$2,277",
+            id="heading-in-the-line-above",
+        ),
+        pytest.param(
+            NET,
+            pointer("net_income_limit_additional_member", entry(NET, ADDITIONAL)),
+            "$474",
+            id="row-with-words-in-place-of-a-size",
+        ),
+        pytest.param(
+            "Standard deduction\n1 or 2 $217\n3 $217\n6 persons or more $308",
             pointer(
-                "maximum_allotment_additional_member",
+                "standard_deduction_table",
                 entry(
-                    TWO_ROWS.partition("\n\nIRT")[0],
-                    [*OTHERS, "this", "other"],
-                    SIZE_COLUMNS,
+                    "Standard deduction\n1 or 2 $217\n3 $217\n6 persons or more $308",
+                    [[1, 2], 3, 6],
                 ),
             ),
-            "$225",
-            id="heading-without-a-size",
+            "1 or 2|$217|3|$217|6 persons or more|$308",
+            id="other-forms-of-a-size",
         ),
         pytest.param(
             CHANGE,
             pointer("maximum_shelter_deduction", entry(CHANGE, ["other", "this"])),
             "$769",
             id="new-amount-of-a-change",
-        ),
-        pytest.param(
-            CHANGE,
-            pointer(
-                "maximum_shelter_deduction",
-                entry(CHANGE, ["this", "other"]),
-                file=LAST_YEAR,
-            ),
-            "$744",
-            id="former-amount-of-a-change",
         ),
         pytest.param(
             "The resource limit for households remains at $3,000. The limit where one "
@@ -330,6 +351,18 @@ OTHERS = ["other"] * 8
             "$3,000",
             id="sentence",
         ),
+        pytest.param(
+            "The resource limit for households remains at $3,000. The limit where one "
+            "person is age 60 or older increased to $4,750.",
+            pointer(
+                "asset_limit_elderly_or_disabled_member",
+                entry(
+                    "The limit where one person is age 60 or older increased to $4,750."
+                ),
+            ),
+            "$4,750",
+            id="sentence-behind-another-amount",
+        ),
     ],
 )
 def test_an_amount_that_equals_the_rule_at_its_place_is_owned(
@@ -338,6 +371,278 @@ def test_an_amount_that_equals_the_rule_at_its_place_is_owned(
     spans, issues = _read(checkout, DATED + text, record)
     assert issues == []
     assert sorted(spans) == sorted(owned.split("|"))
+
+
+LAST_ROWS = "1 to 3 persons $209\n4 persons $223\n5 persons $261"
+LIMIT = "The resource limit for households remains at $3,000."
+FLORIDA = (
+    "AG'S Without Elderly or Disabled Member $4,750\n"
+    "AG'S With an Elderly or Disabled Member** $3,000"
+)
+AGED = "Households with a member age 60 or over\nAll other households\n$3,000 $4,750"
+AGED_COLUMNS = AGED.splitlines()[:2]
+ALL_OTHER = "Households\nAll other households\n$3,000 $4,750"
+NEW_YEAR = "10/1/2025 | 10/1/2026\n$769 | $744"
+SIZE_ROW = "1 2 3\nGross $1,330 $1,804 $2,277\nNet $1,729 $2,345 $2,960"
+GROSS = SIZE_ROW.partition("\nNet")[0]
+ELDERLY = "asset_limit_elderly_or_disabled_member"
+OTHER = "asset_limit_other_households"
+DEDUCTIONS = "standard_deduction_table"
+SHELTER_MAXIMUM = "maximum_shelter_deduction"
+
+
+def _size_words(words):
+    text = f"Standard deduction\n1 to 3 persons $217\n{words} $229"
+    return text, entry(text, [[1, 2, 3], 4])
+
+
+# Name, page, rule, entry and reason. The first ones are swapped limits.
+WRONG_WORDS = [
+    (
+        "without",
+        FLORIDA,
+        ELDERLY,
+        entry(FLORIDA.splitlines()[0]),
+        '"without" beside the amount',
+    ),
+    (
+        "cut-behind-without",
+        FLORIDA,
+        ELDERLY,
+        entry("Elderly or Disabled Member $4,750"),
+        '"without" beside the amount',
+    ),
+    (
+        "other-rule-without-its-words",
+        FLORIDA,
+        OTHER,
+        entry(FLORIDA.splitlines()[1]),
+        "no word of `asset_limit_other_households` stands beside",
+    ),
+    (
+        "heading-with-a-size",
+        AGED,
+        OTHER,
+        entry(AGED, ["this", "other"], AGED_COLUMNS),
+        "don't tell `asset_limit_other_households` from `asset_limit_elderly",
+    ),
+    (
+        "other-heading",
+        AGED,
+        ELDERLY,
+        entry(AGED, ["other", "this"], AGED_COLUMNS),
+        '"other" beside the amount',
+    ),
+    (
+        "condition-on-households",
+        "Households with seniors $3,000",
+        OTHER,
+        entry("Households with seniors $3,000"),
+        "don't tell `asset_limit_other_households`",
+    ),
+    (
+        "contraction",
+        "Households that don't rent: maximum shelter deduction $769",
+        SHELTER_MAXIMUM,
+        entry("maximum shelter deduction $769"),
+        '"not" beside the amount',
+    ),
+    (
+        "condition-behind-a-line-break",
+        f"{SHELTER}\nunless the household is homeless",
+        SHELTER_MAXIMUM,
+        entry(SHELTER),
+        '"unless" beside the amount',
+    ),
+    (
+        "row-of-the-opposite",
+        SIZE_ROW,
+        "net_income_limit_table",
+        entry(GROSS, [1, 2, 3], ["1", "2", "3"]),
+        '"gross" beside the amount',
+    ),
+    (
+        "row-label-below-sizes",
+        SIZE_ROW,
+        "net_income_limit_table",
+        entry(GROSS, [1, 2, 3]),
+        "not every amount has one printed household size",
+    ),
+    (
+        "title-of-the-opposite",
+        "Gross Income Limits\n\n1 $1,330\n2 $1,804\n3 $2,277",
+        "net_income_limit_table",
+        entry("1 $1,330\n2 $1,804\n3 $2,277", [1, 2, 3]),
+        '"gross" beside the amount',
+    ),
+    (
+        "heading-of-another-year",
+        f"Maximum shelter deduction\n{NEW_YEAR}",
+        SHELTER_MAXIMUM,
+        entry(NEW_YEAR, ["this", "other"], ["10/1/2025", "10/1/2026"]),
+        "print another date or year than 2026-10-01",
+    ),
+    (
+        "sentence-of-another-year",
+        "In FFY 2026 the maximum shelter deduction is $769.",
+        SHELTER_MAXIMUM,
+        entry("In FFY 2026 the maximum shelter deduction is $769."),
+        "print another date or year than 2026-10-01",
+    ),
+    (
+        "two-rules-in-the-words",
+        "Homeless and maximum shelter deduction $769",
+        SHELTER_MAXIMUM,
+        entry("Homeless and maximum shelter deduction $769"),
+        "don't tell `maximum_shelter_deduction` from `homeless_shelter_deduction`",
+    ),
+    (
+        "amount-without-words",
+        "$769",
+        SHELTER_MAXIMUM,
+        entry("$769"),
+        "no word of `maximum_shelter_deduction` stands beside",
+    ),
+    (
+        "rule-named-by-the-other-heading",
+        ALL_OTHER,
+        OTHER,
+        entry(ALL_OTHER, ["this", "other"], ALL_OTHER.splitlines()[:2]),
+        'the heading "Households" isn.t the one of `asset_limit_other_households`',
+    ),
+    (
+        "heading-of-the-other-rule",
+        LIMITS,
+        ELDERLY,
+        entry(LIMITS, ["this", "other"], LIMIT_COLUMNS),
+        "don't tell `asset_limit_elderly_or_disabled_member` from",
+    ),
+    # Sizes with words that open or limit them, or none.
+    *(
+        (words, text, DEDUCTIONS, quote, reason)
+        for words, reason in (
+            ("4 persons or more", r"the sizes \[4\] aren't those printed"),
+            ("4 persons and over", r"the sizes \[4\] aren't those printed"),
+            ("4 (or more) persons", r"the sizes \[4\] aren't those printed"),
+            ("4 plus persons", r"the sizes \[4\] aren't those printed"),
+            ("More than 4 persons", "words beside the size 4 change it"),
+            ("Fewer than 4 persons", "words beside the size 4 change it"),
+            ("4 or fewer persons", "words beside the size 4 change it"),
+            ("4 to 5 or more", "words beside the size 4 change it"),
+            ("4 or 6", "words beside the size 4 change it"),
+        )
+        for text, quote in [_size_words(words)]
+    ),
+    (
+        "table-without-a-size",
+        CHANGE.replace("shelter", "standard"),
+        DEDUCTIONS,
+        entry(CHANGE.replace("shelter", "standard"), ["other", [1, 2, 3]]),
+        "not every amount has one printed household size",
+    ),
+    (
+        "number-that-is-no-size",
+        "Standard deduction\n4 persons $229\nof 150 percent, 5 persons $268",
+        DEDUCTIONS,
+        entry("4 persons $229\nof 150 percent, 5 persons $268", [4, 5]),
+        "a number that is no household size stands between the amounts",
+    ),
+    # Headings.
+    (
+        "one-heading",
+        LIMITS,
+        ELDERLY,
+        entry(LIMITS, ["other", "this"], [LIMIT_COLUMNS[0]]),
+        "must list two or more printed headings",
+    ),
+    (
+        "two-rows-below-headings",
+        f"{LIMITS}\n\nOld $3,000 $4,500",
+        ELDERLY,
+        entry(
+            f"{LIMITS}\n\nOld $3,000 $4,500",
+            ["other", "this", "other", "other"],
+            LIMIT_COLUMNS,
+        ),
+        "needs one heading for each of the 4 amounts",
+    ),
+    (
+        "two-sizes-in-a-heading",
+        "Size 1 and 2\nSize 3\nStandard deduction $217 $217",
+        DEDUCTIONS,
+        entry(
+            "Size 1 and 2\nSize 3\nStandard deduction $217 $217",
+            [1, 3],
+            ["Size 1 and 2", "Size 3"],
+        ),
+        "a heading of `columns` holds two household sizes",
+    ),
+    (
+        "size-in-the-row-and-the-column",
+        "Size 1\nSize 3\nStandard deduction 4 $217 $217",
+        DEDUCTIONS,
+        entry(
+            "Size 1\nSize 3\nStandard deduction 4 $217 $217",
+            [1, 3],
+            ["Size 1", "Size 3"],
+        ),
+        "other words or numbers stand in the row below the headings",
+    ),
+    (
+        "words-between-the-columns",
+        "Size 1\nSize 3\nStandard deduction $217 up to $217",
+        DEDUCTIONS,
+        entry(
+            "Size 1\nSize 3\nStandard deduction $217 up to $217",
+            [1, 3],
+            ["Size 1", "Size 3"],
+        ),
+        "other words or numbers stand in the row below the headings",
+    ),
+    (
+        "heading-without-a-size",
+        "Standard deduction\nSize 1\nBig\n$217 $217",
+        DEDUCTIONS,
+        entry("Size 1\nBig\n$217 $217", [1, 3], ["Size 1", "Big"]),
+        "no household size is printed for",
+    ),
+    # Keys.
+    (
+        "keys-without-the-rule",
+        DEDUCTION,
+        DEDUCTIONS,
+        entry(DEDUCTION, ["other"] * 4),
+        "`keys` must name the rule's amount",
+    ),
+    (
+        "keys-with-a-word",
+        DEDUCTION,
+        DEDUCTIONS,
+        entry(DEDUCTION, [[1, 2, 3], 4, 5, "this"]),
+        "or the household sizes of the rule's table",
+    ),
+    (
+        "keys-with-a-size-for-a-single-amount",
+        CHANGE,
+        SHELTER_MAXIMUM,
+        entry(CHANGE, ["other", 1]),
+        "is `other`, or `this`",
+    ),
+    (
+        "two-keys-for-a-single-amount",
+        CHANGE,
+        SHELTER_MAXIMUM,
+        entry(CHANGE, ["this", "this"]),
+        "`keys` must name the rule's amount once",
+    ),
+    (
+        "row-cut-in-front",
+        LIMITS,
+        ELDERLY,
+        entry("$4,750"),
+        "another amount stands directly beside the excerpt",
+    ),
+]
 
 
 @pytest.mark.parametrize(
@@ -361,15 +666,6 @@ def test_an_amount_that_equals_the_rule_at_its_place_is_owned(
             id="other-sizes-than-printed",
         ),
         pytest.param(
-            LIMITS,
-            pointer(
-                "asset_limit_elderly_or_disabled_member",
-                entry(LIMITS, ["this", "other"], LIMIT_COLUMNS),
-            ),
-            "the heading `HOUSEHOLD RESOURCE LIMIT` isn't the one of",
-            id="other-column",
-        ),
-        pytest.param(
             SWAPPED_LIMITS,
             pointer(
                 "asset_limit_elderly_or_disabled_member",
@@ -391,7 +687,7 @@ def test_an_amount_that_equals_the_rule_at_its_place_is_owned(
                     ],
                 ),
             ),
-            "must show where each one begins",
+            "page must show where each one begins",
             id="headings-cut-at-another-word",
         ),
         pytest.param(
@@ -403,10 +699,14 @@ def test_an_amount_that_equals_the_rule_at_its_place_is_owned(
             id="row-cut-short",
         ),
         pytest.param(
+            "The limits are $3,000. $4,750 is the higher one.",
+            pointer("asset_limit_other_households", entry("The limits are $3,000")),
+            "another amount stands directly beside the excerpt",
+            id="no-words-behind-the-sentence",
+        ),
+        pytest.param(
             DOUBLED,
-            pointer(
-                "net_income_limit_table", entry(DOUBLED.partition("\n")[2], [1, 2, 3])
-            ),
+            pointer("net_income_limit_table", entry(DOUBLED, [1, 2, 3])),
             r"prints \$2,660 there, and .* has 1330 .* multiplied",
             id="multiple",
         ),
@@ -416,18 +716,31 @@ def test_an_amount_that_equals_the_rule_at_its_place_is_owned(
                 "homeless_shelter_deduction",
                 entry("Homeless Household Shelter Allowance $206"),
             ),
-            r"prints \$206 there, and .* has 205\.66 .* rounded",
+            r"prints \$206 there, and .* has 205\.66 .* [Rr]ounded",
             id="rounded",
         ),
+        # Last year's rule has no end; it doesn't count on this year's page.
         pytest.param(
-            "Maximum Shelter Deduction $744",
+            "The resource limit for an elderly or disabled member is $4,500.",
             pointer(
-                "maximum_shelter_deduction",
-                entry("Maximum Shelter Deduction $744"),
+                "asset_limit_elderly_or_disabled_member",
+                entry(
+                    "The resource limit for an elderly or disabled member is $4,500."
+                ),
                 file=LAST_YEAR,
             ),
-            "has no amount in force on 2026-10-01",
-            id="rule-of-another-year",
+            "the day on which a version of the rule .* starts",
+            id="amount-of-last-year",
+        ),
+        pytest.param(
+            f"Standard deduction\n{LAST_ROWS}",
+            pointer(
+                "standard_deduction_table",
+                entry(f"Standard deduction\n{LAST_ROWS}", [[1, 2, 3], 4, 5]),
+                file=LAST_YEAR,
+            ),
+            "the day on which a version of the rule .* starts",
+            id="table-of-last-year",
         ),
         pytest.param(
             "Maximum Shelter Deduction $744",
@@ -437,25 +750,27 @@ def test_an_amount_that_equals_the_rule_at_its_place_is_owned(
                 file=LAST_YEAR,
                 effective="2025-10-01",
             ),
-            "`effective` must be a date that the page prints as a start",
+            "the page doesn't print `effective`, 2025-10-01, as a start",
             id="date-that-the-page-does-not-print",
         ),
         pytest.param(
-            "The amounts effective October 1, 2025, end. Maximum Shelter Deduction $744",
+            "The maximum shelter deduction, effective October 1, 2025, is $744.",
             pointer(
                 "maximum_shelter_deduction",
-                entry("Maximum Shelter Deduction $744"),
+                entry(
+                    "The maximum shelter deduction, effective October 1, 2025, is $744."
+                ),
                 file=LAST_YEAR,
                 effective="2025-10-01",
             ),
-            "prints a later start, 2026-10-01",
+            "the page has a later start, 2026-10-01",
             id="former-date-of-the-page",
         ),
         pytest.param(
             CHANGE,
             pointer("maximum_shelter_deduction", entry(CHANGE, ["this", "other"])),
-            "has no amount in force on 2026-09-30",
-            id="new-rule-for-the-former-amount",
+            "a former amount isn't compared",
+            id="former-amount-of-a-change",
         ),
         pytest.param(
             CHANGE.replace("$744 to $769", "$769 to $780"),
@@ -463,8 +778,13 @@ def test_an_amount_that_equals_the_rule_at_its_place_is_owned(
                 "maximum_shelter_deduction",
                 entry("The maximum shelter deduction increased from $769"),
             ),
-            "quote the former and the new amount together",
+            "a former amount isn't compared",
             id="former-amount-alone",
+        ),
+        # Amounts at the wrong words.
+        *(
+            pytest.param(text, pointer(rule, quote), reason, id=name)
+            for name, text, rule, quote, reason in WRONG_WORDS
         ),
         pytest.param(
             DEDUCTION,
@@ -493,11 +813,11 @@ def test_an_amount_that_equals_the_rule_at_its_place_is_owned(
             id="no-printed-sizes",
         ),
         pytest.param(
-            "9-17 $225 per additional member of 2 homes or 3 $217",
+            "9-17 $225 per additional member of 2 homes, or 3 $217",
             pointer(
                 "standard_deduction_table",
                 entry(
-                    "9-17 $225 per additional member of 2 homes or 3 $217",
+                    "9-17 $225 per additional member of 2 homes, or 3 $217",
                     ["other", 3],
                 ),
             ),
@@ -525,6 +845,18 @@ def test_an_amount_that_equals_the_rule_at_its_place_is_owned(
             "whole amounts with a dollar sign",
             id="scaled-amount",
         ),
+        *(
+            pytest.param(
+                f"Maximum Shelter Deduction $769{scale}",
+                pointer("maximum_shelter_deduction", quote),
+                "whole amounts with a dollar sign",
+                id=f"amount-with{scale}",
+            )
+            for scale, quote in (
+                ("K", entry("Maximum Shelter Deduction $769K")),
+                (" M", entry("Maximum Shelter Deduction $769")),
+            )
+        ),
         pytest.param(
             "The threshold is 769 dollars.",
             pointer(
@@ -534,9 +866,9 @@ def test_an_amount_that_equals_the_rule_at_its_place_is_owned(
             id="no-dollar-sign",
         ),
         pytest.param(
-            "Household of 7+ $769",
+            "Shelter maximum for 7+ $769",
             pointer("maximum_shelter_deduction", entry("7+ $769")),
-            "has no rule for the household size printed for \\$769",
+            "has no rule for the number 7 beside the amount",
             id="size-that-the-file-lacks",
         ),
         pytest.param(
@@ -564,7 +896,7 @@ def test_an_amount_that_equals_the_rule_at_its_place_is_owned(
         pytest.param(
             SHELTER,
             pointer("no_amount", entry(SHELTER)),
-            "`no_amount` has no amount in force",
+            "a version of the rule with a plain amount or table",
             id="rule-with-a-formula",
         ),
         pytest.param(
@@ -578,27 +910,44 @@ def test_an_amount_that_equals_the_rule_at_its_place_is_owned(
 def test_an_amount_that_is_not_the_rules_is_refused(checkout, text, record, reason):
     spans, [issue] = _read(checkout, DATED + text, record)
     assert spans == []
-    assert issue.startswith("[complete-source-unit:restated-amount] `restates_")
+    assert issue.startswith('[complete-source-unit:restated-amount] "restates_')
     assert re.search(reason, issue), issue
-
-
-def test_an_entry_with_the_former_date_in_it_is_read(checkout):
-    quoted = "Effective October 1, 2025, the maximum shelter deduction was set at $744."
-    record = pointer(
-        "maximum_shelter_deduction",
-        entry(quoted),
-        file=LAST_YEAR,
-        effective="2025-10-01",
-    )
-    assert _read(checkout, DATED + quoted, record) == (["$744"], [])
 
 
 def test_the_corpus_date_can_be_the_start(checkout):
     record = pointer("standard_deduction_table", entry(DEDUCTION_ROWS, DEDUCTION_KEYS))
     _spans, [issue] = _read(checkout, DEDUCTION, record)
-    assert "`effective` must be a date that the page prints as a start" in issue
+    assert "the page doesn't print `effective`, 2026-10-01, as a start" in issue
     spans, issues = _read(checkout, DEDUCTION, record, corpus_date=date(2026, 10, 1))
     assert issues == [] and "$268" in spans
+    # A later corpus date is a later start.
+    text = f"{DATED}{DEDUCTION}"
+    _spans, [issue] = _read(checkout, text, record, corpus_date=date(2027, 10, 1))
+    assert "the page has a later start, 2027-10-01" in issue
+
+
+@pytest.mark.parametrize(
+    ("page", "rule", "text", "reason"),
+    [
+        (PAGE, "maximum_shelter_deduction_alaska", "Shelter $1,229", "another area"),
+        (PAGE, "maximum_shelter_deduction", f"Alaska {SHELTER}", '"alaska" beside'),
+        ("us-ak/manual/snap/1", "maximum_shelter_deduction", SHELTER, "another area"),
+        (
+            "us-ak/manual/snap/1",
+            "maximum_shelter_deduction_alaska",
+            "Alaska maximum shelter deduction $1,229",
+            None,
+        ),
+        # A national rule beside rules of areas.
+        ("us-ak/manual/snap/1", "asset_limit_other_households", LIMIT, None),
+    ],
+)
+def test_a_rule_of_an_area_counts_there_only(checkout, page, rule, text, reason):
+    spans, issues = _read(checkout, DATED + text, pointer(rule, entry(text)), page=page)
+    if reason is None:
+        assert issues == [] and len(spans) == 1
+    else:
+        assert spans == [] and reason in issues[0]
 
 
 @pytest.mark.parametrize("change", ["unsigned", "edited", "no-manifest"])
@@ -615,21 +964,30 @@ def test_only_a_rule_with_a_signed_manifest_counts(tmp_path, change):
 
 
 @pytest.mark.parametrize(
-    ("text", "dates"),
+    ("text", "starts"),
     [
-        ("EFFECTIVE OCTOBER 1, 2026", ["2026-10-01"]),
-        ("the period of October 1, 2026, through September 30, 2027", ["2026-10-01"]),
-        ("Effective Date: 10/1/2026", ["2026-10-01"]),
-        ("from 10/1/2025 to 9/30/2026", ["2025-10-01"]),
-        ("inform all households on or before October 1, 2026, of the amounts", []),
-        ("no later than October 1, 2026.", []),
-        ("no longer effective October 1, 2025", []),
-        ("dated August 28, 2026", []),
-        ("effective February 30, 2026", []),
+        ("EFFECTIVE OCTOBER 1, 2026", True),
+        ("the period of October 1, 2026, through September 30, 2027", True),
+        ("Effective Date: 10/1/2026", True),
+        ("Beginning October 2026, the limit is higher.", True),
+        ("effective 10/1/26", True),
+        ("effective Oct. 1, 2026", True),
+        ("effective October 1st, 2026", True),
+        ("effective 10-1-2026", True),
+        ("the 1st day of October, 2026", True),
+        ("no longer effective October 1, 2026", False),
+        ("from 10/1/2025 to 10/1/2026", False),
+        ("10/1/2025 - 10/1/2026", False),
+        ("households with 10 or 12 members", False),
     ],
 )
-def test_the_dates_that_a_page_prints_as_a_start(text, dates):
-    assert start_dates(text) == {date.fromisoformat(value) for value in dates}
+def test_a_start_is_read_in_every_printed_form(text, starts):
+    day = date(2026, 10, 1)
+    assert prints_start(text, day) is starts
+    assert later_starts(f"Effective October 1, 2025. {text}", date(2025, 10, 1)) == (
+        (day,) if starts else ()
+    )
+    assert later_starts(text, day) == ()
 
 
 # -- numeric recall ------------------------------------------------------------

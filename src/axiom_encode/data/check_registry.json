@@ -27,14 +27,14 @@
     {
       "category": "admission:zero-rule-module",
       "cause": "encoder_output",
-      "fix": "Encode the whole section, page or letter as one module: its own rules beside the `source_relation` records of the amounts and terms that it repeats. A text that has no rule of its own needs no module.",
+      "fix": "Encode the whole section, page or letter as one module: its own rules beside the `source_relation` records of the amounts and terms that it repeats. Quote each repeated dollar amount at its place in `verification.printed`. A text that only refers to other law needs no module.",
       "gate": "workflow",
       "id": "admission:zero-rule-module/pointers-only",
-      "requires": "A module offered for apply, reviewed-candidate promotion (new or replacement) or a review record has at least one rule beside its `source_relation` records. A record of type `sets` counts as a rule.",
+      "requires": "A module offered for apply, reviewed-candidate promotion (new or replacement) or a review record has at least one rule beside its `source_relation` records. A record of type `sets` counts as a rule. The exception is the module of a whole page, section or letter: it needs no rule of its own when its `restates` records quote every dollar amount, each one is confirmed, and no other number that numeric recall asks for is left.",
       "severity": "important",
       "site": "axiom_encode/harness/non_computational.py:zero_rule_admission_refusal",
       "title": "A module that only points to other rules cannot land",
-      "why": "A `restates` record names a rule of another module and states none. A module that holds only such records encodes no law, so its signature would count text as encoded that has no rule. Modules already on the base branch stay until they are re-encoded; no new one lands, and none replaces another module."
+      "why": "A `restates` record names a rule of another module and states none. A module that holds only such records encodes no law, so its signature would count text as encoded that has no rule. Where every amount of a whole page was compared with the signed rule, the signature says just that. Modules already on the base branch stay until they are re-encoded; any other new one is refused, also as a replacement."
     },
     {
       "category": "apply-plan:validation-binding",
@@ -363,10 +363,10 @@
     {
       "category": "complete-source-unit:restated-amount",
       "cause": "encoder_output",
-      "fix": "Quote the place as it is printed and name the sizes and the date. If the page prints another amount than the rule, encode it as a rule of this module and remove the entry.",
+      "fix": "Quote the place as it is printed, with its heading, and name the sizes and the date. If the page prints another amount, or the place can't be compared, encode the amount as a rule of this module and remove the entry.",
       "gate": "ci",
       "id": "complete-source-unit:restated-amount/not-confirmed",
-      "requires": "Each `verification.printed` entry of a `restates` record quotes a place where the source prints amounts of the target rule, and each amount there equals the rule's amount for that size and date.",
+      "requires": "Each `verification.printed` entry of a `restates` record quotes a place where the source prints amounts of the target rule: the words there tell that rule from the others of its file, the rule's version starts on `effective`, and each amount equals the rule's amount for that size.",
       "severity": "important",
       "site": "axiom_encode/harness/restated_amounts.py:read_restated_amounts",
       "title": "A quoted amount is not the amount of the rule that the record names",

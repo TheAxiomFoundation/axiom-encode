@@ -9,6 +9,7 @@ from unittest.mock import patch
 import pytest
 
 from axiom_encode import cli
+from axiom_encode.harness import restated_page
 from axiom_encode.harness.non_computational import (
     CHECK_ZERO_RULE_POINTERS_ONLY_ADMISSION,
     zero_rule_admission_refusal,
@@ -148,19 +149,67 @@ def test_a_page_of_a_manual_is_whole_beside_the_pages_of_other_documents(tmp_pat
     assert _gap(tmp_path, module(TABLE, citation=page), *rows, citation=page) is None
 
 
-def test_a_section_of_a_regulation_is_whole_and_its_subdivision_is_not(tmp_path):
-    section = "us-ca/regulation/example-code/12"
+@pytest.mark.parametrize(
+    ("citation", "kind", "larger"),
+    [
+        ("us-ca/regulation/example-code/12", "section", None),
+        ("us-ca/statute/example-code/12", "section", None),
+        ("us-ca/regulation/example-code/12/a", "subsection", "example-code/12"),
+        ("us-ca/regulation/example-code/12/1", "paragraph", "example-code/12"),
+        ("us-ca/regulation/example-code/12/iii", "clause", "example-code/12"),
+        ("us-ca/regulation/example-order-153/page-1", "page", "example-order-153"),
+        ("us-ca/statute/session-laws/2025/9/page-1", "page", "session-laws/2025/9"),
+        ("us-ca/statute/example-code/12/block-1", "block", "example-code/12"),
+        ("us-ca/statute/example-code/12", None, "example-code"),
+    ],
+)
+def test_of_a_law_only_a_section_is_whole(tmp_path, citation, kind, larger):
     rows = [
-        _row(None, "us-ca/regulation/example-code"),
-        _row(DEDUCTION, section),
-        _row(DEDUCTION, "us-ca/regulation/example-code/13/a"),
+        _row("Another text.", f"{citation.rpartition('/')[0]}/99", kind="section"),
+        _row(DEDUCTION, citation, **({"kind": kind} if kind else {})),
     ]
-    content = module(TABLE, citation=section)
-    assert _gap(tmp_path / "s", content, *rows, citation=section) is None
-    below = "us-ca/regulation/example-code/13/a"
-    content = module(TABLE, citation=below)
-    found = _gap(tmp_path / "a", content, *rows, citation=below)
-    assert found == "its text is only a part of `us-ca/regulation/example-code/13`"
+    found = _gap(tmp_path, module(TABLE, citation=citation), *rows, citation=citation)
+    if larger is None:
+        assert found is None
+    else:
+        parent = citation.rpartition("/")[0]
+        assert parent.endswith(larger)
+        assert found == f"its text is only a part of `{parent}`"
+
+
+@pytest.mark.parametrize(
+    ("words", "found"),
+    [
+        ("The county must send each household a written notice.", "must"),
+        ("Only households that pay rent get the deduction.", "Only"),
+        ("Rural households receive double this amount.", "double"),
+        ("The first month is paid in half.", "half"),
+        ("A household may ask for a review.", "may"),
+        ("This applies if the household rents.", "if"),
+        ("It isn't for students.", "n't"),
+        ("Households without rent are left out.", "without"),
+        ("Eligible households get it each month.", "Eligible"),
+        ("The amounts are effective October 1, 2026.", None),
+    ],
+)
+def test_a_page_with_a_rule_in_words_needs_a_rule(tmp_path, words, found):
+    gap = _gap(tmp_path, module(SHELTER_RECORD), _row(f"{SHELTER}.\n\n{words}"))
+    if found is None:
+        assert gap is None
+    else:
+        assert gap == (
+            f'the page has a rule of its own, or a word that can state one: "{found}"'
+        )
+
+
+def test_every_kind_of_dollar_sign_is_counted(tmp_path):
+    gap = _gap(tmp_path, module(SHELTER_RECORD), _row(f"{SHELTER}\n\nFee \uff0450"))
+    assert gap.startswith("the page also prints \uff04")
+
+
+def test_a_month_and_a_number_are_no_rule_words():
+    assert restated_page._RULE_WORD.search("until") is not None
+    assert restated_page._RULE_WORD.search("The year ends May 31. Table No. 3") is None
 
 
 # -- the landing ---------------------------------------------------------------
@@ -188,6 +237,17 @@ def test_a_record_check_without_the_page_asks_for_quoted_amounts():
     assert quoted_amounts_gap(module(TABLE, CITES)) is None
     assert "quotes no amount" in quoted_amounts_gap(module(TABLE, UNQUOTED))
     assert "quotes no amount" in quoted_amounts_gap(module(CITES).encode())
+
+
+def test_the_gap_prints_a_record_escaped_and_cut(tmp_path):
+    name = "p\nstatus=passed\n" + "x" * 5000
+    found = quoted_amounts_gap(module({**UNQUOTED, "name": name}))
+    assert found.startswith('"p\\nstatus=passed\\nxxx') and '..." quotes' in found
+    assert "\n" not in found and len(found) < 400
+    target = {"type": "restates", "target": "us:a/b#c\nstatus=passed"}
+    records = {**SHELTER_RECORD, "name": name, "source_relation": target}
+    found = _gap(tmp_path, module(records), _row(SHELTER))
+    assert "\n" not in found and '"us:a/b#c\\nstatus=passed"' in found
 
 
 COMPARE = "axiom_encode.harness.restated_page.restated_page_gap"

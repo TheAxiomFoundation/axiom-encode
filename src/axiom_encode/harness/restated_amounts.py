@@ -8,6 +8,7 @@ holds a ``source_relation`` record of type ``restates`` for each such rule. Its
       effective: '2030-10-01'
       printed:
         - excerpt: |-
+            Family grant by household size
             1 to 3 persons $411
             4 persons $426
             5 or more persons $470
@@ -16,42 +17,65 @@ holds a ``source_relation`` record of type ``restates`` for each such rule. Its
 ``keys`` has one item for each dollar amount, in printed order: the household
 sizes that the amount is for in the rule's table, ``this`` for the amount of a
 rule without a table, or ``other`` for an amount of another rule. It never has
-the amount. ``columns`` are the printed headings, when the sizes or the meaning
-stand above the amounts.
+the amount. ``columns`` are the printed headings, when one row of amounts stands
+below them.
 
-:func:`read_restated_amounts` reads the amount at each place and compares it with
-the rule's version of that date. Only what agrees owns its number in numeric
-recall, and only at that place: an equal number elsewhere on the page stays
-without an owner. Nothing is rounded or multiplied. The rule must be one of the
-country, in a file of the checkout whose manifest names its exact bytes; the
-signature itself isn't verified here.
+:func:`read_restated_amounts` reads each amount at its place and compares it with
+the rule's version that starts on ``effective``. Only what agrees owns its number
+in numeric recall, and only at that place. The rule must be one of the country, in
+a file of the checkout whose manifest names its exact bytes; the signature itself
+isn't verified here.
 
-What it doesn't decide is whether the page means that rule. The record names the
-rule, and a reviewer reads both.
+In doubt an entry is refused, and the amount needs a rule of the module:
+
+- The page has to print ``effective`` as a start, or its corpus row has that date,
+  and no later start. A rule without an end can't vouch for a later year.
+- The words beside the amount and in its heading have to tell the rule from every
+  other dollar rule of its file. A word that turns the meaning around ("without",
+  "other") refuses, unless the rule's own name or source has it.
+- The size has to be printed, and as a plain size or range.
+
+A reviewer still reads the excerpt and the rule: words can agree by chance.
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date
 from decimal import Decimal
-from pathlib import Path
 from typing import Any
 
 import yaml
 
 from axiom_encode.checks import IssueSubject, ValidationIssue, declare_check
-from axiom_encode.program_checklist.rulespec import _manifest_binding, manifest_path
+from axiom_encode.harness.non_computational import quoted
+from axiom_encode.harness.restated_rules import (
+    EVERYBODY,
+    NotThatRule,
+    SignedRule,
+    SignedRuleReader,
+    as_day,
+    later_starts,
+    prints_start,
+    refuse_a_turning_word,
+    refuse_another_date,
+    refuse_another_rule,
+    said_words,
+    starting_on,
+)
+from axiom_encode.harness.restated_rules import signed_rule as signed_rule
+from axiom_encode.harness.start_date_evidence import _ANY_DATE
 
 CHECK_RESTATED_AMOUNT_NOT_CONFIRMED = declare_check(
     "complete-source-unit:restated-amount/not-confirmed",
     title="A quoted amount is not the amount of the rule that the record names",
     requires=(
         "Each `verification.printed` entry of a `restates` record quotes a place "
-        "where the source prints amounts of the target rule, and each amount "
-        "there equals the rule's amount for that size and date."
+        "where the source prints amounts of the target rule: the words there tell "
+        "that rule from the others of its file, the rule's version starts on "
+        "`effective`, and each amount equals the rule's amount for that size."
     ),
     why=(
         "The record owns the printed amount in place of a rule of this module. A "
@@ -59,40 +83,40 @@ CHECK_RESTATED_AMOUNT_NOT_CONFIRMED = declare_check(
         "hide an amount that the page sets itself."
     ),
     fix=(
-        "Quote the place as it is printed and name the sizes and the date. If "
-        "the page prints another amount than the rule, encode it as a rule of "
-        "this module and remove the entry."
+        "Quote the place as it is printed, with its heading, and name the sizes "
+        "and the date. If the page prints another amount, or the place can't be "
+        "compared, encode the amount as a rule of this module and remove the entry."
     ),
     cause="encoder_output",
     gate="ci",
     site="axiom_encode/harness/restated_amounts.py:read_restated_amounts",
 )
 
+#: Every dollar sign that a page can print; only "$" is read as an amount.
+DOLLAR_SIGN = re.compile("[$\ufe69\uff04]")
 _AMOUNT = re.compile(r"\$\s?(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)(?!\d|[.,]\d)")
-_SCALED = re.compile(r"\s?(?:%|(?:percent|thousand|million|billion)\b)", re.IGNORECASE)
-# "4", "1 to 3", "9-17", "18+", "6 or more".
+_ANY_AMOUNT = re.compile(f"{_AMOUNT.pattern}|{DOLLAR_SIGN.pattern}")
+_SCALED = re.compile(
+    r"\s?(?:%|(?:[KMB]|percent|thousand|million|billion|[mb]n|mil)\b)", re.IGNORECASE
+)
+# "4", "1 to 3", "1 or 2", "9-17", "18+", "6 or more", "6 persons or more".
 _SIZE = re.compile(
     r"(?<![\w$.,/-])(?P<low>\d{1,2})"
-    r"(?:\s*(?:-|\u2013|to\b|through\b)\s*(?P<high>\d{1,2})"
-    r"|\s*(?P<open>\+|(?:or|and)\s+(?:more|over|above|larger)\b))?"
-    r"(?![\w%]|[.,/]\d)",
+    r"(?:\s*(?:-|\u2013|to\b|through\b|(?P<or>or\b))\s*(?P<high>\d{1,2}))?"
+    r"(?![\w%]|[.,/]\d)"
+    r"(?P<open>\s*\+|\s+plus\b"
+    r"|(?:\s+[a-z]+){0,2}?\s+\(?(?:or|and)\s+"
+    r"(?:more|over|above|up|older|larger|greater)\b\)?)?",
     re.IGNORECASE,
 )
-_MONTHS = (
-    "january february march april may june july august september october november "
-    "december"
-).split()
-_DATE = (
-    rf"(?:(?P<name>{'|'.join(_MONTHS)})\s+(?P<day>\d{{1,2}}),?\s+(?P<year>\d{{4}})"
-    r"|(?P<m>\d{1,2})/(?P<d>\d{1,2})/(?P<y>\d{4}))(?!\d)"
+_LIMIT_BEFORE = re.compile(
+    r"(?:\b(?:more|less|fewer|greater|larger|smaller|other)\s+than|\bup\s+to|\bover"
+    r"|\bunder|\babove|\bbelow|\bbeyond|\bexceed\w*|\bat\s+(?:least|most)"
+    r"|\b(?:maximum|minimum)\s+of)(?:\s+age)?\s*\Z",
+    re.IGNORECASE,
 )
-_START_DATE = re.compile(
-    r"(?<!\bnot\s)(?<!\blonger\s)"
-    r"(?P<lead>\b(?:effective|beginning|begins|starting|starts|commencing|period"
-    r"|from)(?:\s+(?:date|on|as\s+of|with|of))*\s*:?\s*)?"
-    rf"(?<![\w/]){_DATE}"
-    rf"(?P<tail>,?\s*(?:through|thru|to|until|-|\u2013|\u2014)\s*"
-    rf"(?:{'|'.join(_MONTHS)}|\d{{1,2}}/))?",
+_LIMIT_BEHIND = re.compile(
+    r"(?:\s+[a-z]+){0,2}?\s+\(?(?:or|and)\s+(?:fewer|less|under|below|smaller|younger)\b",
     re.IGNORECASE,
 )
 _CHANGE = re.compile(
@@ -102,35 +126,10 @@ _CHANGE = re.compile(
 )
 _CHANGE_TO = re.compile(r"[^.;$\d]{0,60}\bto\s*\Z", re.IGNORECASE)
 _FORMER = re.compile(r"\b(?:from|was|previously|formerly)\s*\(?\Z", re.IGNORECASE)
-_NO_MEANING = frozenset({"the", "and", "for", "with", "per"})
+_SENTENCE_END = re.compile(r"[.;!?](?=\s)|\n[^\S\n]*\n")
 
-
-class _Refused(ValueError):
-    """Why an entry is refused, for the finding."""
-
-
-@dataclass(frozen=True)
-class SignedRule:
-    """A dollar parameter of a file whose manifest names its exact bytes."""
-
-    name: str
-    rule: Mapping[str, Any]
-    module_rules: tuple[Mapping[str, Any], ...]
-
-    @property
-    def is_table(self) -> bool:
-        return any("values" in version for version in self.rule["versions"])
-
-    def on(self, day: date) -> dict[int, Decimal] | Decimal | None:
-        return _in_force(self.rule, day)
-
-    def file_holds(self, number: int, day: date) -> bool:
-        """Whether a rule without a table of the same file is this number."""
-
-        return any(_in_force(rule, day) == number for rule in self.module_rules)
-
-
-SignedRuleReader = Callable[[str], SignedRule | str]
+#: How each finding ends.
+NEEDS_A_RULE = "An amount that can't be compared needs a rule of this module."
 
 
 @dataclass(frozen=True)
@@ -151,108 +150,7 @@ class _Size:
         return sizes == set(range(self.low, self.high + 1))
 
 
-def _day(value: object) -> date | None:
-    if isinstance(value, date):
-        return value
-    try:
-        return date.fromisoformat(value) if isinstance(value, str) else None
-    except ValueError:
-        return None
-
-
-def _number(value: object) -> Decimal | None:
-    text = "" if isinstance(value, bool) else str(value).strip()
-    return Decimal(text) if re.fullmatch(r"\d+(?:\.\d+)?", text) else None
-
-
-def _in_force(
-    rule: Mapping[str, Any], day: date
-) -> dict[int, Decimal] | Decimal | None:
-    """The literal amount or table of the version in force, else ``None``."""
-
-    started = [
-        (start, version)
-        for version in rule.get("versions") or ()
-        if (start := _day(version.get("effective_from"))) is not None and start <= day
-    ]
-    if not started:
-        return None
-    version = max(started, key=lambda item: item[0])[1]
-    if (end := version.get("effective_to")) is not None:
-        last = _day(end)
-        if last is None or last < day:
-            return None
-    values = version.get("values")
-    if not isinstance(values, Mapping):
-        return _number(version.get("formula"))
-    table = {str(key): _number(value) for key, value in values.items()}
-    if not table or None in table.values() or not all(key.isdecimal() for key in table):
-        return None
-    return {int(key): value for key, value in table.items() if value is not None}
-
-
-def _is_printed(
-    printed: Decimal,
-    sizes: frozenset[int],
-    value: dict[int, Decimal] | Decimal | None,
-) -> bool:
-    if isinstance(value, dict):
-        return bool(sizes) and all(value.get(size) == printed for size in sizes)
-    return value == printed
-
-
-def signed_rule(path: Path, relative: Path, name: str) -> SignedRule | str:
-    """The rule of a file that its manifest names, or why it can't be used."""
-
-    root = path.parents[len(relative.parts) - 1]
-    module = f"{root.name}/{relative.as_posix()}"
-    try:
-        raw = path.read_bytes()
-        binding = _manifest_binding(
-            module, raw, (root.parent / manifest_path(module)).read_bytes()
-        )
-        payload = yaml.safe_load(raw)
-    except (OSError, UnicodeError, yaml.YAMLError, ValueError):
-        return "its file can't be read with a manifest"
-    if not (
-        binding
-        and binding["bound"]
-        and str(binding["algorithm"] or "").startswith("ed25519")
-    ):
-        return "its file has no signed manifest for these exact bytes"
-    rules = payload.get("rules") if isinstance(payload, dict) else None
-    rules = tuple(
-        rule
-        for rule in (rules if isinstance(rules, list) else ())
-        if isinstance(rule, dict)
-        and isinstance(rule.get("versions"), list)
-        and all(isinstance(version, dict) for version in rule["versions"])
-    )
-    named = [rule for rule in rules if rule.get("name") == name]
-    if len(named) != 1:
-        return "its file has no such rule with versions"
-    if named[0].get("kind") != "parameter" or named[0].get("unit") != "USD":
-        return "it isn't a parameter in US dollars"
-    return SignedRule(name, named[0], rules)
-
-
-def start_dates(text: str) -> frozenset[date]:
-    """The dates that ``text`` prints as a start or as the first day of a period."""
-
-    found = set()
-    for match in _START_DATE.finditer(text):
-        if not match["lead"] and not match["tail"]:
-            continue
-        if match["name"]:
-            month = _MONTHS.index(match["name"].lower()) + 1
-            day, year = int(match["day"]), int(match["year"])
-        else:
-            month, day, year = int(match["m"]), int(match["d"]), int(match["y"])
-        try:
-            found.add(date(year, month, day))
-        except ValueError:
-            continue
-    return frozenset(found)
+# -- the place -----------------------------------------------------------------
 
 
 def _words(text: str) -> str:
@@ -267,7 +165,7 @@ def _place(excerpt: str, source_text: str) -> tuple[int, int]:
         )
     ]
     if len(found) != 1:
-        raise _Refused(
+        raise NotThatRule(
             f"the excerpt stands {len(found)} times on the page; quote words that "
             "stand there exactly once, as they are printed"
         )
@@ -280,8 +178,8 @@ def _refuse_a_cut_row(
     """Refuse an excerpt that leaves out an amount directly beside its own.
 
     ``first`` and ``last`` are the start of its first amount and the end of its
-    last one. A line break may stand between the excerpt and another amount, but
-    then words have to stand between the two amounts.
+    last one. A line break or the end of a sentence may stand between the excerpt
+    and another amount, but then words have to stand between the two amounts.
     """
 
     around = [match.span() for match in _AMOUNT.finditer(source_text)]
@@ -291,55 +189,107 @@ def _refuse_a_cut_row(
     if after := [begin for begin, _stop in around if begin >= end]:
         pairs.append((source_text[last : after[0]], source_text[end : after[0]]))
     for amounts, edge in pairs:
-        if not re.search(r"\w", amounts) or not re.search(r"\w|\n", edge):
-            raise _Refused(
+        if not re.search(r"\w", amounts) or not re.search(r"\w|\n|\.\s", edge):
+            raise NotThatRule(
                 "another amount stands directly beside the excerpt; quote the "
                 "whole row or table with its headings or sizes"
             )
 
 
-def _sizes(text: str, offset: int, *, only: bool = True) -> list[_Size]:
+def _sentence(source_text: str, first: int, last: int) -> str:
+    """The sentence or line around amounts, as far as it isn't another amount's.
+
+    Read on the page, not in the excerpt: a cut in front of "without" hides nothing.
+    """
+
+    around = [match.span() for match in _ANY_AMOUNT.finditer(source_text)]
+    before = max((stop for _begin, stop in around if stop <= first), default=None)
+    behind = min((begin for begin, _stop in around if begin >= last), default=None)
+    lead, tail = source_text[before or 0 : first], source_text[last:behind]
+    if before is not None and "\n" in lead:
+        lead = lead.partition("\n")[2]
+    if behind is not None and "\n" in tail:
+        tail = tail.rpartition("\n")[0]
+    lead = lead[max((m.end() for m in _SENTENCE_END.finditer(lead)), default=0) :]
+    end = _SENTENCE_END.search(tail)
+    return f"{lead} {tail[: end.start()] if end else tail}"
+
+
+def _above(source_text: str, start: int) -> str:
+    """The line above a table and what its own line has in front of the excerpt.
+
+    Neither is read across an amount.
+    """
+
+    above, _break, own = source_text[:start].rpartition("\n")
+    own = own[max((m.end() for m in _ANY_AMOUNT.finditer(own)), default=0) :]
+    line = above.rstrip().rpartition("\n")[2]
+    return own if DOLLAR_SIGN.search(line) else f"{line}\n{own}"
+
+
+# -- the sizes -----------------------------------------------------------------
+
+
+def _sizes(text: str, offset: int = 0, *, only: bool = True) -> list[_Size]:
     """The household sizes that ``text`` prints; ``only`` refuses other numbers."""
 
     if only and re.search(r"\d", _SIZE.sub(" ", text)):
-        raise _Refused(
+        raise NotThatRule(
             "a number that is no household size stands between the amounts; quote "
             "only the table"
         )
-    return [
-        _Size(
-            int(match["low"]),
-            None if match["open"] else int(match["high"] or match["low"]),
-            (offset + match.start(), offset + match.end()),
+    found = []
+    for match in _SIZE.finditer(text):
+        low, high = int(match["low"]), int(match["high"] or match["low"])
+        if (
+            _LIMIT_BEFORE.search(text[max(0, match.start() - 40) : match.start()])
+            or _LIMIT_BEHIND.match(text, match.end())
+            or (match["open"] and match["high"])
+            or (match["or"] and high != low + 1)
+        ):
+            raise NotThatRule(
+                f"the words beside the size {match['low']} change it; only a plain "
+                'size, a range or "6 or more" can be compared'
+            )
+        span = (offset + match.start(), offset + match.end())
+        found.append(_Size(low, None if match["open"] else high, span))
+    return found
+
+
+def _ends(sizes: Sequence[_Size]) -> set[int]:
+    return {end for size in sizes for end in (size.low, size.high or size.low)}
+
+
+def _rows(
+    gaps: Sequence[tuple[int, str]], wanted: Sequence[frozenset[int] | None]
+) -> list[tuple[_Size | None, str]]:
+    """The size of each amount of a table and the words of its row.
+
+    The sizes stand before the amounts, behind them, or in the line above all of
+    them. A row of a rule without a table may have words in place of a size.
+    """
+
+    offset, lead = gaps[0]
+    last = lead.rstrip().rfind("\n") + 1
+    texts = [(offset + last, lead[last:]), *gaps[1:]]
+    found = [_sizes(text, begin) for begin, text in texts]
+    counts, amounts = [len(sizes) for sizes in found], len(gaps) - 1
+    if amounts > 1 and counts == [amounts] + [0] * amounts:
+        return [(size, "") for size in found[0]]
+    if counts == [0] + [1] * amounts:
+        return [(sizes[0], text) for sizes, (_, text) in zip(found[1:], gaps[1:])]
+    rows: list[tuple[_Size | None, str]] = []
+    for sizes, (_begin, text), own in zip(found, texts, wanted):
+        row = text.partition("\n")[2] if rows and "\n" in text else text
+        if len(sizes) > 1 or not sizes and (own or not re.search(r"[A-Za-z]{3}", row)):
+            break
+        rows.append((sizes[0] if sizes else None, row))
+    if len(rows) < amounts or found[-1]:
+        raise NotThatRule(
+            "not every amount has one printed household size beside it or in the "
+            "line above; quote the table with its sizes, or give `columns`"
         )
-        for match in _SIZE.finditer(text)
-    ]
-
-
-def _printed_sizes(gaps: Sequence[tuple[int, str]]) -> list[_Size]:
-    """One size for each amount: before it, behind it, or in one line above all."""
-
-    found = [_sizes(text, offset) for offset, text in gaps]
-    amounts = len(gaps) - 1
-    counts = [len(sizes) for sizes in found]
-    if counts in (
-        [1] * amounts + [0],
-        [0] + [1] * amounts,
-        [amounts] + [0] * amounts,
-    ):
-        return [size for sizes in found for size in sizes]
-    raise _Refused(
-        "not every amount has one printed household size beside it or in the line "
-        "above; quote the table with its sizes, or give `columns`"
-    )
-
-
-def _heading_words(heading: str) -> set[str]:
-    return {
-        word.rstrip("s")
-        for word in re.findall(r"[a-z]{3,}", heading.lower())
-        if word not in _NO_MEANING
-    }
+    return rows
 
 
 def _break_is_plain(printed: str, left: str, right: str, columns: list[str]) -> bool:
@@ -355,7 +305,7 @@ def _break_is_plain(printed: str, left: str, right: str, columns: list[str]) -> 
 
     if re.search(r"[\n\t|]| {2}", printed):
         return True
-    if any(size.span[1] == len(left.rstrip()) for size in _sizes(left, 0, only=False)):
+    if any(match.end() == len(left.rstrip()) for match in _SIZE.finditer(left)):
         return True
     stems = [without_size(heading) for heading in columns if _SIZE.search(heading)]
     if _SIZE.search(right):
@@ -366,24 +316,25 @@ def _break_is_plain(printed: str, left: str, right: str, columns: list[str]) -> 
     )
 
 
-def _column_sizes(
-    gaps: Sequence[tuple[int, str]],
-    columns: object,
-    wanted: Sequence[frozenset[int] | None],
-    rule: SignedRule,
-) -> list[_Size | None]:
-    """The size of each amount below printed headings, from its column or row."""
+def _columns(
+    gaps: Sequence[tuple[int, str]], columns: object
+) -> tuple[list[tuple[_Size | None, str]], str]:
+    """The size and the heading of each amount below headings, and the row's label."""
 
     if not (
         isinstance(columns, list)
         and len(columns) > 1
         and all(isinstance(item, str) and item.strip() for item in columns)
     ):
-        raise _Refused("`columns` must list two or more printed headings")
-    count, amounts, header = len(columns), len(gaps) - 1, gaps[0][1]
-    if amounts % count:
-        raise _Refused(f"{amounts} amounts don't fill rows of {count} columns")
-    ends, sizes, position = 0, [], 0
+        raise NotThatRule("`columns` must list two or more printed headings")
+    if len(columns) != len(gaps) - 1:
+        raise NotThatRule(
+            f"`columns` needs one heading for each of the {len(gaps) - 1} amounts, "
+            "and they stand in one row"
+        )
+    offset, header = gaps[0]
+    found: list[tuple[_Size | None, str]] = []
+    position = 0
     for index, heading in enumerate(columns):
         match = re.compile(rf"[\s|]*({_words(heading)})(?!\w)").match(header, position)
         if match is None or (
@@ -392,53 +343,22 @@ def _column_sizes(
                 header[position : match.start(1)], columns[index - 1], heading, columns
             )
         ):
-            raise _Refused(
+            raise NotThatRule(
                 "`columns` must be the headings at the start of the excerpt, in "
                 "printed order, and the page must show where each one begins"
             )
-        own = _sizes(match[1], match.start(1), only=False)
-        if len(own) > 1:
-            raise _Refused("a heading of `columns` holds two household sizes")
-        sizes.append(own[0] if own else None)
-        position = ends = match.end()
-    result: list[_Size | None] = []
-    rows = amounts // count
-    for row in range(rows):
-        offset, lead = (ends, header[ends:]) if not row else gaps[row * count]
-        inside = [text for _offset, text in gaps[row * count + 1 : (row + 1) * count]]
-        own = _sizes(lead, offset)
-        if (
-            len(own) > 1
-            or any(re.search(r"\d", text) for text in inside)
-            or rows > 1
-            and (
-                not re.search(r"\w", lead)
-                or any(re.search(r"\w", text) for text in inside)
-            )
-        ):
-            raise _Refused("the rows of the table can't be told apart")
-        for size in sizes:
-            if own and size:
-                raise _Refused("an amount has a household size in its row and column")
-            result.append(own[0] if own else size)
-    _sizes(gaps[-1][1], gaps[-1][0])
-    name = _heading_words(rule.name.replace("_", " "))
-    for index, sizes_wanted in enumerate(wanted):
-        column = index % count
-        if sizes_wanted is None or sizes[column] is not None:
-            continue
-        mine = _heading_words(columns[column])
-        others = {
-            word
-            for place, heading in enumerate(columns)
-            if place != column
-            for word in _heading_words(heading)
-        }
-        if (others - mine) & name or (mine - others and not (mine - others) & name):
-            raise _Refused(
-                f"the heading `{columns[column]}` isn't the one of `{rule.name}`"
-            )
-    return result
+        sizes = _sizes(match[1], offset + match.start(1), only=False)
+        if len(sizes) > 1:
+            raise NotThatRule("a heading of `columns` holds two household sizes")
+        found.append((sizes[0] if sizes else None, heading))
+        position = match.end()
+    label = header[position:]
+    if re.search(r"\d", label) or any(re.search(r"\w", text) for _, text in gaps[1:]):
+        raise NotThatRule("other words or numbers stand in the row below the headings")
+    return found, label
+
+
+# -- the comparison ------------------------------------------------------------
 
 
 def _wanted(keys: object, amounts: int, table: bool) -> list[frozenset[int] | None]:
@@ -447,7 +367,7 @@ def _wanted(keys: object, amounts: int, table: bool) -> list[frozenset[int] | No
     if keys is None and not table and amounts == 1:
         return [frozenset()]
     if not isinstance(keys, list) or len(keys) != amounts:
-        raise _Refused(
+        raise NotThatRule(
             f"the excerpt prints {amounts} amounts; `keys` needs one item for each, "
             "in printed order"
         )
@@ -461,24 +381,20 @@ def _wanted(keys: object, amounts: int, table: bool) -> list[frozenset[int] | No
         elif table and sizes and all(type(size) is int for size in sizes):
             result.append(frozenset(sizes))
         else:
-            raise _Refused(
+            raise NotThatRule(
                 "an item of `keys` is `other`, or "
                 + ("the household sizes of the rule's table" if table else "`this`")
             )
     own = sum(item is not None for item in result)
     if own == 0 or (not table and own > 1):
-        raise _Refused(
+        raise NotThatRule(
             "`keys` must name the rule's amount" + ("" if own == 0 else " once")
         )
     return result
 
 
 def _entry_spans(
-    entry: object,
-    source_text: str,
-    rule: SignedRule,
-    effective: date,
-    starts: frozenset[date],
+    entry: object, source_text: str, rule: SignedRule, effective: date, region: str
 ) -> list[tuple[int, int]]:
     if (
         not isinstance(entry, Mapping)
@@ -486,95 +402,91 @@ def _entry_spans(
         or not isinstance(entry.get("excerpt"), str)
         or not entry["excerpt"].strip()
     ):
-        raise _Refused("an entry has `excerpt`, and `keys` and `columns` where needed")
+        raise NotThatRule(
+            "an entry has `excerpt`, and `keys` and `columns` where needed"
+        )
     start, end = _place(entry["excerpt"], source_text)
     text = source_text[start:end]
     amounts = list(_AMOUNT.finditer(text))
     if (
         not amounts
-        or len(amounts) != text.count("$")
-        or any(_SCALED.match(text, match.end()) for match in amounts)
+        or len(amounts) != len(DOLLAR_SIGN.findall(text))
+        or any(_SCALED.match(source_text, start + item.end()) for item in amounts)
     ):
-        raise _Refused("the excerpt must print whole amounts with a dollar sign")
-    _refuse_a_cut_row(
-        source_text, start, end, start + amounts[0].start(), start + amounts[-1].end()
-    )
+        raise NotThatRule("the excerpt must print whole amounts with a dollar sign")
+    first, last = start + amounts[0].start(), start + amounts[-1].end()
+    _refuse_a_cut_row(source_text, start, end, first, last)
     edges = [0, *(match.end() for match in amounts)]
     stops = [*(match.start() for match in amounts), len(text)]
     gaps = [(edge, text[edge:stop]) for edge, stop in zip(edges, stops, strict=True)]
     table = rule.is_table
     wanted = _wanted(entry.get("keys"), len(amounts), table)
-    former = False
-    texts = [gap for _offset, gap in gaps]
-    sizes: list[_Size | None]
-    if entry.get("columns") is not None:
-        sizes = _column_sizes(gaps, entry["columns"], wanted, rule)
-    elif table:
-        sizes = list(_printed_sizes(gaps))
-    elif len(amounts) == 1:
-        if _FORMER.search(gaps[0][1]):
-            raise _Refused("quote the former and the new amount together")
-        beside = _sizes(gaps[0][1], 0, only=False)[-1:]
-        sizes = [
-            size if gaps[0][1][size.span[1] :].isspace() else None for size in beside
-        ] or [None]
-        if not sizes[0] and not re.search(r"[A-Za-z]{2}", "".join(texts)):
-            raise _Refused("quote the words that say what the amount is")
-    elif (
-        len(amounts) == 2
-        and _CHANGE.search(gaps[0][1])
-        and _CHANGE_TO.fullmatch(gaps[1][1])
-    ):
-        former, sizes = wanted[0] is not None, [None, None]
+    lead = gaps[0][1]
+    change = len(amounts) == 2 and _CHANGE.search(lead) and _CHANGE_TO.match(gaps[1][1])
+    columns = entry.get("columns")
+    numbers: list[_Size] | None = None
+    if columns is not None:
+        rows, label = _columns(gaps, columns)
+        shared = f"{_above(source_text, start)}\n{label}"
+    elif not table and (len(amounts) == 1 or change):
+        if wanted[0] is not None if change else _FORMER.search(lead):
+            raise NotThatRule(
+                "a former amount isn't compared; quote it with the new one"
+            )
+        shared = _sentence(source_text, first, last)
+        beside = _SIZE.search(lead) if len(amounts) == 1 else None
+        rows = [(None, "")] * len(amounts)
+        if beside and lead[beside.end() :].isspace():
+            rows = [(_sizes(lead)[0], "")]
+        numbers = _sizes(_ANY_DATE.sub(" ", shared), only=False)
     else:
-        sizes = list(_printed_sizes(gaps))
+        rows = _rows(gaps, wanted)
+        shared = f"{_above(source_text, start)}\n{lead}"
+        refuse_a_turning_word(rule, "\n".join(gap for _, gap in gaps), region)
 
+    amount = starting_on(rule.rule, effective)
     spans: list[tuple[int, int]] = []
-    for match, size, own in zip(amounts, sizes, wanted, strict=True):
+    for index, (match, own) in enumerate(zip(amounts, wanted, strict=True)):
         if own is None:
             continue
-        day = effective - timedelta(days=1) if former else effective
+        size, words = rows[index]
+        words = f"{shared}\n{words}"
+        refuse_another_date(words, effective)
+        refuse_a_turning_word(rule, words, region)
         printed = Decimal(match[1].replace(",", ""))
-        amount = rule.on(day)
-        if amount is None:
-            raise _Refused(f"`{rule.name}` has no amount in force on {day}")
-        if table:
-            if size is None or not isinstance(amount, dict):
-                raise _Refused(f"no household size is printed for {match[0]}")
+        if isinstance(amount, dict):
+            if size is None:
+                raise NotThatRule(f"no household size is printed for {match[0]}")
             if not size.names(own, amount) or not own <= set(amount):
-                raise _Refused(
+                raise NotThatRule(
                     f"the sizes {sorted(own)} aren't those printed for {match[0]}"
                 )
-        elif size is not None and not all(
-            rule.file_holds(number, day) for number in {size.low, size.high or size.low}
-        ):
-            # A single amount has its own words; otherwise the size names it.
-            if len(amounts) > 1 or not re.search(r"[A-Za-z]{2}", "".join(texts)):
-                raise _Refused(
-                    f"the file of `{rule.name}` has no rule for the household size "
-                    f"printed for {match[0]}"
+            refuse_another_rule(rule, words, set(), effective, region)
+            there = [amount[key] for key in sorted(own)]
+        else:
+            beside = [size] if size else []
+            refuse_another_rule(
+                rule,
+                words,
+                _ends(beside if numbers is None else numbers),
+                effective,
+                region,
+            )
+            there = [amount]
+        if columns is not None:
+            others = said_words(" ".join(columns[:index] + columns[index + 1 :]))
+            if (others - said_words(columns[index])) & said_words(
+                rule.name
+            ) - EVERYBODY:
+                raise NotThatRule(
+                    f"the heading {quoted(columns[index])} isn't the one of `{rule.name}`"
                 )
-            size = None
-
-        if not _is_printed(printed, own, amount):
-            there = (
-                ", ".join(str(amount[key]) for key in sorted(own))
-                if isinstance(amount, dict)
-                else amount
+        if any(value != printed for value in there):
+            raise NotThatRule(
+                f"the page prints {match[0]} there, and `{rule.name}` has "
+                f"{', '.join(map(str, there))} from {effective}. A rounded, multiplied "
+                "or other amount is the page's own"
             )
-            raise _Refused(
-                f"the page prints {match[0]} there, and `{rule.name}` has {there} on "
-                f"{day}. A rounded, multiplied or other amount is the page's own and "
-                "needs a rule of this module"
-            )
-        if not former and effective not in start_dates(text):
-            for later in sorted(starts):
-                if later > effective and not _is_printed(printed, own, rule.on(later)):
-                    raise _Refused(
-                        f"the page prints a later start, {later}, for which "
-                        f"`{rule.name}` has another amount or none; quote the place "
-                        f"with the date {effective}"
-                    )
         spans.append((start + match.start(), start + match.end()))
         if size is not None:
             spans.append((start + size.span[0], start + size.span[1]))
@@ -597,7 +509,7 @@ def quoted_amounts_gap(rulespec: str | bytes) -> str | None:
     for record in records:
         verification = record.get("verification")
         if not isinstance(verification, Mapping) or not verification.get("printed"):
-            return f"`{record.get('name')}` quotes no amount of the page"
+            return f"{quoted(record.get('name'))} quotes no amount of the page"
     return None if records else "it quotes no amount of the page"
 
 
@@ -612,8 +524,8 @@ def read_restated_amounts(
     """The places in ``source_text`` whose amounts are those of a signed rule.
 
     ``read_rule`` finds the target; without it no place is credited and nothing
-    is reported. ``corpus_date`` is the date of the unit's corpus row: with the
-    dates that the page prints as a start, it is what ``effective`` may be.
+    is reported. ``corpus_date`` is the date of the unit's corpus row, which counts
+    as a start that the page prints.
     """
 
     records = [
@@ -625,8 +537,8 @@ def read_restated_amounts(
     ]
     if read_rule is None or not records:
         return RestatedAmounts()
-    country = corpus_citation_path.partition("/")[0].partition("-")[0]
-    starts = start_dates(source_text)
+    region = corpus_citation_path.partition("/")[0]
+    country = region.partition("-")[0]
     spans: list[tuple[int, int]] = []
     issues: list[str] = []
     for record in records:
@@ -634,7 +546,7 @@ def read_restated_amounts(
         relation = record.get("source_relation")
         relation = relation if isinstance(relation, Mapping) else {}
         target = str(relation.get("target") or "").strip()
-        effective = _day(verification.get("effective"))
+        effective = as_day(verification.get("effective"))
         entries = verification["printed"]
         problems: list[str] = []
         found: SignedRule | str = ""
@@ -646,10 +558,24 @@ def read_restated_amounts(
             )
         elif isinstance(found := read_rule(target), str):
             problems.append(f"the rule can't be compared: {found}")
-        elif effective is None or not (effective in starts or effective == corpus_date):
+        elif effective is None or starting_on(found.rule, effective) is None:
             problems.append(
-                "`effective` must be a date that the page prints as a start"
-                + (f", or {corpus_date}" if corpus_date else "")
+                "`effective` must be the day on which a version of the rule with a "
+                "plain amount or table starts"
+            )
+        elif effective != corpus_date and not prints_start(source_text, effective):
+            problems.append(
+                f"the page doesn't print `effective`, {effective}, as a start"
+                + (f"; its corpus row has {corpus_date}" if corpus_date else "")
+            )
+        elif later := [
+            day
+            for day in (corpus_date, *later_starts(source_text, effective))
+            if day and day > effective
+        ]:
+            problems.append(
+                f"the page has a later start, {later[0]}, so the version of "
+                f"{effective} can't vouch for its amounts"
             )
         elif not isinstance(entries, list) or not entries:
             problems.append("`printed` must be a list of entries")
@@ -657,15 +583,16 @@ def read_restated_amounts(
             for number, entry in enumerate(entries, start=1):
                 try:
                     spans.extend(
-                        _entry_spans(entry, source_text, found, effective, starts)
+                        _entry_spans(entry, source_text, found, effective, region)
                     )
-                except _Refused as refusal:
+                except NotThatRule as refusal:
                     problems.append(f"entry {number}: {refusal}")
         name = str(record.get("name") or "a record")
         issues.extend(
             ValidationIssue(
                 "[complete-source-unit:restated-amount] "
-                f"`{name}` points to `{target}`, but {problem}.",
+                f"{quoted(name)} points to {quoted(target)}, but {problem}. "
+                f"{NEEDS_A_RULE}",
                 check=CHECK_RESTATED_AMOUNT_NOT_CONFIRMED,
                 subject=IssueSubject(citation=corpus_citation_path, rule=name),
             )
@@ -701,26 +628,32 @@ Amounts that this page repeats from a rule of the country:
       effective: '2030-10-01'
       printed:
         - excerpt: |-
+            Family grant by household size
             1 to 3 persons $411
             4 persons $426
             5 or more persons $470
           keys: [[1, 2, 3], 4, 5]
   ```
-- `effective` is the start date that the page prints for these amounts.
-- Give `printed` one entry for each place where the page prints amounts of the
-  rule. `excerpt` quotes the place exactly as printed, with every amount of the
-  row or table and the words or sizes beside them.
+- The target is the parameter or the table that holds the amount, not a rule that is
+  computed from it.
+- `effective` is the day on which the rule's version starts. The page has to print it
+  as a start, and no later start.
+- Give `printed` one entry for each place where the page prints amounts of the rule.
+  `excerpt` quotes the place exactly as printed: every amount of the row or table,
+  the sizes beside them, and the heading or the words that say which amounts they are.
 - `keys` has one item for each dollar amount of the excerpt, in printed order: the
   household sizes of the rule's table, `this` for the amount of a rule without a
   table, or `other` for an amount of another rule. Never write the amount itself. An
   excerpt with the one amount of a rule without a table needs no `keys`. For "the
   grant increased from $400 to $411" the new rule has `keys: [other, this]`.
-- When headings above the amounts say what they are, start the excerpt with the
-  headings and list them: `columns: [Grant for a family, Grant for a single person]`.
-- Validation compares each amount with the rule of that date, exactly. If the page
-  prints another amount, also a rounded or a multiplied one, it is the page's own:
-  encode it as a rule. A condition that the page adds needs its own rule too.
+- When one row of amounts stands below headings, start the excerpt with the headings
+  and list them: `columns: [Grant for a family, Grant for a single person]`.
+- Validation compares each amount with the rule, exactly, and the words beside it with
+  the names of the rules in that file. Encode the amount as a rule of this module when
+  the page prints another amount, also a rounded or multiplied one or one of an earlier
+  year, when it adds a condition such as "without" or "except", or when validation
+  can't compare the place.
 - These records do not replace the page's own rules. A module that holds only such
-  records lands only if it covers the whole page or letter and every amount that
-  the page prints is quoted in one of them.
+  records lands only if it covers the whole page or letter, every amount that the page
+  prints is quoted in one of them, and the page states no duty, condition or exception.
 """
