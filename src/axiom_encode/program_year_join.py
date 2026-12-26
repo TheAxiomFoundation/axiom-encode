@@ -92,21 +92,8 @@ def stage_joined_checkout(
 
     modules = _Modules((checkout, *dependency_roots))
     scope = dated_rule_join.import_closure(_spec_targets(spec), _Imports(modules))
-    if not any(
-        sum(not period_modules.isdisjoint(scope) for period_modules in periods) > 1
-        for periods in (
-            [frozenset(period.modules) for period in item.periods] for item in series
-        )
-    ):
-        return None
-
-    _require_same_rule_as_the_build(checkout)
-    _require_every_module_is_read(scope, modules)
-    try:
-        join = dated_rule_join.join_dated_rules(series, scope, modules)
-    except TypeError as error:
-        raise DatedRuleJoinError(f"a module has a malformed rule: {error}") from error
-    if join is None:  # pragma: no cover - two periods are always joined or refused
+    join = _join_scope(checkout, series, scope, modules)
+    if join is None:
         return None
 
     for target in join.payloads:
@@ -139,6 +126,39 @@ def stage_joined_checkout(
         ),
         report=join.report,
     )
+
+
+def join_program_years(
+    checkout: Path, series: Sequence[dated_rule_join.Series], scope: Sequence[str]
+) -> dated_rule_join.Join | None:
+    """The years that ``scope`` joins, for a caller that writes no staged copy.
+
+    It is the join of ``stage_joined_checkout``, with the same refusals.
+    ``scope`` is the import closure of the program.
+    """
+    return _join_scope(checkout, series, scope, _Modules((Path(checkout),)))
+
+
+def _join_scope(
+    checkout: Path,
+    series: Sequence[dated_rule_join.Series],
+    scope: Sequence[str],
+    modules: _Modules,
+) -> dated_rule_join.Join | None:
+    if not any(
+        sum(not period_modules.isdisjoint(scope) for period_modules in periods) > 1
+        for periods in (
+            [frozenset(period.modules) for period in item.periods] for item in series
+        )
+    ):
+        return None
+
+    _require_same_rule_as_the_build(checkout)
+    _require_every_module_is_read(scope, modules)
+    try:
+        return dated_rule_join.join_dated_rules(series, scope, modules)
+    except TypeError as error:
+        raise DatedRuleJoinError(f"a module has a malformed rule: {error}") from error
 
 
 def check_composed_program(joined: JoinedCheckout, composed: Path) -> None:
