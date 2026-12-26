@@ -424,9 +424,11 @@ is 5 percent of the income" means `income * credit_rate`. The check of formula b
 asks for the number, but it reads no operation in "5 percent of". So the sentence was also
 met by `income + credit_rate`, by `max(income, credit_rate)` and by `credit_rate` alone.
 
-A percentage has no unit, so this check reads no words. It asks about a `Rate` whose value
-the source prints as a percentage, with the word or under a heading that says percent, and
-about a `Rate` rule that passes such a value on. It refuses:
+The check compares declared types with numeric candidates from the source. A percent
+sign, words such as “per cent” or a table heading can supply rate context. It matches
+values rounded to six decimal places and follows a `Rate` that passes a percentage on.
+The finding names the rate version, a cell and a matching source occurrence. When the
+lookup is unresolved, the cell is an example. The check flags the following uses.
 
 - a sum, a difference, a limit or a comparison of such a rate with a `Money` value, also
   through `min`, `max`, `sum`, `floor`, `ceil`, `round` and `abs`;
@@ -438,8 +440,14 @@ day. One table can hold 5 percent and $5, and a premium can change from 5 percen
 A right formula that is refused is worse than a wrong one that passes. So the check says
 nothing in these cases:
 
-- The formula doesn't pick the cell with a constant, and a cell of that table and version
-  is no printed percentage.
+- A dynamic index or a missing constant key makes the check examine every cell.
+  If any value lacks percentage evidence or could be money, the check abstains.
+  Currency symbols and recognized currency names count as money. For example,
+  `5¢`, `5 cents` and `$0.05` can all give 0.05. In a table of 3 percent and 5¢,
+  only a constant selecting the 3 percent cell can trigger a finding.
+- A rate version contains zero and an enclosing condition reads the rate or its
+  index. Both `if r[size] == 0: r[size] else: income * r[size]` and the same rule
+  guarded by `size == 1` pass. The check does not prove which arm selects zero.
 - A formula with a choice, such as `if` or `match`, names the rate, and the rate is a
   percentage in one version and an amount in another. This also holds for a `Rate` rule
   that would pass the percentage on. A version of zero counts as an amount only if the
@@ -461,6 +469,20 @@ nothing in these cases:
   doesn't say that the other value is `Money`.
 - The rate stands in another function, such as `sum_where`, `only` or `sum_over_periods`.
 - The product or the quotient is wrong, such as `income / credit_rate`.
+
+Two choices can hide errors. If a `match size` returns `1 => wages / income` and
+`2 => wages`, comparing it with another that returns `2 => r` and `1 => income`
+can miss the comparison of wages with a percentage at size 2. The patterns are in
+different orders. Likewise, with `Rate h = if eligible: r else: 0`, the check can
+miss `if eligible: income + h else: 0` because it does not carry that condition
+between rules.
+
+False positives remain possible. A share per dollar declared as `Money` can make a
+valid sum of shares look wrong. An unfamiliar currency word under a rate heading
+can leave a monetary value looking like a percentage. The check can also flag an
+unreachable arm or a use that is zero for reasons outside the guard it sees.
+Check the cited unit and version before changing a type. A branch known to return
+zero can say `0` explicitly.
 
 ## Bounded physical allowance alternatives
 

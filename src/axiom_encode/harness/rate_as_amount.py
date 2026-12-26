@@ -44,9 +44,8 @@ CHECK_RATE_AS_AMOUNT = declare_check(
         "printed number in it, so it passes for the sentence, but its result is wrong."
     ),
     fix=(
-        "Multiply the amount that the source names by the rate. If the formula is "
-        "right, correct the declared type: `Rate` is for a percentage or a share, also "
-        "for an amount per dollar, and `Money` is for an amount."
+        "Check the selected cell and its source unit. Multiply the base amount by "
+        "a percentage. Return 0 explicitly for a known-zero branch."
     ),
     cause="encoder_output",
     gate="ci",
@@ -110,7 +109,7 @@ class _Units(NamedTuple):
     is_sure_money: Callable[[_Use], bool]
 
 
-def _meeting(one: _Use, other: _Use, units: _Units) -> Iterable[tuple[str, str]]:
+def _meeting(one: _Use, other: _Use, units: _Units) -> Iterable[tuple[_Use, str]]:
     """Each percentage in the one that stands beside an amount of money in the other."""
     if one.choices and one.asks == other.asks:
         # Both ask the same question, so only results of the same answer meet.
@@ -121,7 +120,7 @@ def _meeting(one: _Use, other: _Use, units: _Units) -> Iterable[tuple[str, str]]
         # Else both can have one unit at a time, and a zero fits both.
         for rate in filter(units.is_percentage, _leaves([one])):
             for amount in filter(units.is_money, _leaves([other])):
-                yield rate.name, amount.name
+                yield rate, amount.name
 
 
 @functools.lru_cache(maxsize=4096)
@@ -272,7 +271,8 @@ def _money_marker(text: str, start: int, end: int) -> str:
     for char in before[-1:] + text[start:end] + after[:1]:
         if unicodedata.category(char) == "Sc":
             return char
-    marker = _CURRENCY.search(text[start:end]) or _CURRENCY.match(after)
+    token = re.sub(r"\bper[\s-]+cent\b", "percent", text[start:end], flags=re.I)
+    marker = _CURRENCY.search(token) or _CURRENCY.match(after)
     if not marker:
         marker = _CURRENCY.fullmatch(before.split()[-1]) if before else None
     return marker.group().lower() if marker else ""
@@ -312,6 +312,7 @@ def rate_as_amount_issues(
     # A percentage is read as a hundredth. "A rate of $0.05" is an amount, and it equals 5
     # percent. Zero percent of an amount is zero.
     percentages, amounts, money = set(), {0}, _money_values(source_text)
+    occurrences = {}
     for number in numbers(source_text):
         if _money_marker(source_text, number.start, number.end):
             money.add(round(number.value, 6))
@@ -323,9 +324,12 @@ def rate_as_amount_issues(
         if number.has_rate_context:
             # Under "Percent of wages" a 1 is read as it stands, and means 0.01. This is
             # the reading of `numeric_value_is_grounded`.
-            percentages.add(round(number.value, 6))
+            candidates = {round(number.value, 6)}
             if number.source_value is not None:
-                percentages.add(round(number.source_value / 100, 6))
+                candidates.add(round(number.source_value / 100, 6))
+            for value in candidates:
+                occurrences.setdefault(value, number)
+            percentages.update(candidates)
     printed = percentages - amounts - money
     if not printed:
         return ()
@@ -362,7 +366,7 @@ def rate_as_amount_issues(
         for name, version in at.items():
             where.setdefault((name, id(version)), []).append(place)
             texts[name, id(version)] = str(version.get("formula"))
-    passed_on: set[tuple[int, str]] = set()
+    passed_on: dict[tuple[int, str], _Use] = {}
 
     def is_percentage(place: int, use: _Use) -> bool:
         # Not a `Decimal`: 0.5 is 50 percent, but also what `floor(amount + 0.5)` adds.
@@ -433,22 +437,54 @@ def rate_as_amount_issues(
 
     # A `Rate` that passes a percentage on is one too, such as the rate that applies. One
     # that multiplies it may be money: "75 percent of the hourly rate".
-    while (
-        more := {
-            (place, key[0])
-            for key in where
-            if (rates := percentages_of(key))
-            for place in where[key]
-            if any(
-                _passes_on(part, lambda use: use in rates and is_percentage(place, use))
-                for part in _terms(texts[key])[0]
-            )
-        }
-        - passed_on
-    ):
-        passed_on |= more
+    def origin(place: int, use: _Use) -> _Use:
+        return passed_on.get((place, use.name), use)
 
-    found: dict[tuple[str, str], tuple[str, str]] = {}
+    while True:
+        more = {}
+        for key, places in where.items():
+            if types[key[0]] != "rate" or not (rates := percentages_of(key)):
+                continue
+            for place in places:
+                if (place, key[0]) in passed_on:
+                    continue
+                known = {use for use in rates if is_percentage(place, use)}
+                for part in sorted(_terms(texts[key])[0], key=repr):
+                    if _passes_on(part, known.__contains__):
+                        source = min(known.intersection(_leaves([part])), key=repr)
+                        more[place, key[0]] = origin(place, source)
+                        break
+        if not more:
+            break
+        passed_on.update(more)
+
+    def evidence(place: int, use: _Use) -> str:
+        rate = origin(place, use)
+        version = applies[place][rate.name]
+        value = min(_held(version, rate.cell) & printed)
+        number = occurrences[value]
+        line = source_text.count("\n", 0, number.start) + 1
+        start = version.get("effective_from", "unbounded")
+        cell = f"`{rate.name}`"
+        for field in ("values", "value", "formula"):
+            table = version.get(field)
+            if isinstance(table, Mapping):
+                keys = {str(k) for k in table}
+                if rate.cell in keys:
+                    cell = f"`{rate.name}[{rate.cell}]`"
+                else:
+                    matching = [k for k in keys if value in _held(version, k)]
+                    if not matching:
+                        continue
+                    example = min(matching)
+                    cell += f" (all cells checked, e.g. `{rate.name}[{example}]`)"
+                break
+        return (
+            f"Rate {cell} (version from {start}) matches `{number.raw}` "
+            f"on source line {line} in percentage context."
+        )
+
+    found: dict[tuple[str, str], tuple[str, str, str]] = {}
     for key, places in where.items():
         name, formula = key[0], texts[key]
         if not (rates := percentages_of(key)):
@@ -482,22 +518,26 @@ def rate_as_amount_issues(
                 begins = days[place]
             ends = days[place + 1] if place + 1 < len(days) else None
             if _holds_a_period(begins, ends, period):
-                found[name, formula] = min(
-                    pairs, key=lambda pair: (pair[0], pair[1] == name, pair[1])
+                used, amount = min(
+                    pairs,
+                    key=lambda p: (p[0].name, p[1] == name, p[1], repr(p[0])),
                 )
+                found[name, formula] = used.name, amount, evidence(place, used)
                 break
 
     issues = []
-    for (name, formula), (used, amount) in found.items():
+    for (name, formula), (used, amount, detail) in found.items():
         issues.append(
             ValidationIssue(
                 f"[complete-source-unit:formula] `{name}` uses the rate `{used}` as "
                 "an amount of money"
                 + (f", together with `{amount}`" if amount != name else "")
-                + f": `{' '.join(formula.split())}`. The rate comes from a percentage "
-                "that the source prints. A percentage can multiply an amount, but it "
-                "can't be added to one, taken off, limit one, be compared with one or "
-                "be one. Multiply by the rate, or correct a wrong declared type.",
+                + f": `{' '.join(formula.split())}`. {detail} "
+                "Check the printed unit and the declared types. This check skips "
+                "mixed tables unless a constant selects a percentage-only cell. "
+                "It skips rates containing zero under guards that read the rate "
+                "or its index. Return 0 explicitly for a known-zero "
+                "branch. For a percentage, multiply the base amount by the rate.",
                 check=CHECK_RATE_AS_AMOUNT,
                 subject=IssueSubject(citation=corpus_citation_path or None, rule=name),
                 expected="an amount multiplied by the rate",

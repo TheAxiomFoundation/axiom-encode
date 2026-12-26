@@ -301,6 +301,30 @@ def test_the_unit_belongs_to_the_cell(verdict, rules):
     assert len(_asked(rules, MIXED)) == (verdict == "refused")
 
 
+@pytest.mark.parametrize("via", ["", "now_rate: fee_rate[1]; "])
+def test_finding_traces_the_selected_cell(via):
+    rate = "now_rate" if via else "fee_rate[1]"
+    (issue,) = _asked(f"{via}paid: income + {rate}", MIXED)
+    assert "Rate `fee_rate[1]` (version from 2020-01-01)" in issue
+    assert "`5 percent` on source line 4" in issue
+    assert "Return 0 explicitly" in issue
+
+
+def test_absent_key_checks_the_whole_percentage_table():
+    (issue,) = _asked("paid: income + sized_rate[3]", "3 percent and 5 percent")
+    assert "all cells checked, e.g. `sized_rate[2]`" in issue
+    assert "`3 percent`" in issue
+
+
+def test_without_a_rate_the_numeric_reader_is_unused():
+    def unexpected(_):
+        pytest.fail("read numbers without a Rate")
+
+    assert not rate_as_amount_issues(
+        _module("paid: income"), TEXT, corpus_citation_path=ROW, numbers=unexpected
+    )
+
+
 @pytest.mark.parametrize("amount", ["5¢", "5 cents", "$0.05", "5¢ per page"])
 @pytest.mark.parametrize(
     ("formula", "refused"),
