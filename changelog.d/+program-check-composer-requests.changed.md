@@ -1,0 +1,1 @@
+The check of program files (`python -m axiom_encode.program_check`) takes the composer's request files below `.axiom/composer/`, in exactly the form that `programs assemble` reads.\n
