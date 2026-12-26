@@ -1,0 +1,1 @@
+Add `python -m axiom_encode.harness.encode_speed`: encoder wall time per provision from local bulk-runner attempt records, by complexity band (from the source text only), jurisdiction level and source type, with first-pass and final acceptance rates, retry share and mean concurrency. No model call.
