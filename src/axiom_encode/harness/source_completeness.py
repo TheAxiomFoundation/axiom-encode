@@ -1953,42 +1953,23 @@ _CFR_SECTION_SIGN_CITATION = re.compile(
     + _CFR_CITATION_END
     + _CFR_NO_OTHER_INSTRUMENT
 )
-# The one deferral of an IRS guidance paragraph that a bare Code section can
-# carry. IRS guidance cites title 26 as a bare `§ 63(f)`; the publisher in the
-# citation path is the proof of the title. Reason and paragraph are each read
-# whole, so another word in either keeps the deferral refused. The paragraph
-# states one amount under the cited section and a second one for a filing status:
-# `the additional standard deduction amount under § 63(f) for the aged or the blind
-# is $1,700. The additional standard deduction amount is increased to $2,100 if the
-# individual is also unmarried and not a surviving spouse.`
-_IRS_GUIDANCE_PATH_PREFIX = "us/guidance/irs/"
-_CODE_SECTION = (
-    r"(?P<section>\d+[A-Za-z]*(?:-\d+)?)(?P<tail>(?:\s*\(\s*[A-Za-z0-9]+\s*\))*)"
+# One paragraph whose choice of amount may be deferred on a bare Code section:
+# Rev. Proc. 2026-35, section 3.15(3), for the 2027 standard deduction. It prints
+# `§ 63(f)` without its title, and which amount applies turns on a filing status,
+# which a module may not declare as an input. The route is bound to this place and
+# to this wording. Only the two dollar amounts are free.
+_AGED_OR_BLIND_UNIT = "us/guidance/irs/rev-proc-2026-35/section-3.15"
+_AGED_OR_BLIND_PATH = ("3",)
+_AGED_OR_BLIND_PARAGRAPH = re.compile(
+    r"\(3\) Aged or blind\. For taxable years beginning in 2027, the additional "
+    r"standard deduction amount under § 63\(f\) for the aged or the blind is "
+    r"\$(?P<amount>\d{1,3}(?:,\d{3})*)\. The additional standard deduction amount is "
+    r"increased to \$(?P<higher>\d{1,3}(?:,\d{3})*) if the individual is also "
+    r"unmarried and not a surviving spouse\."
 )
-_IRS_CODE_SECTION_REASON = re.compile(
-    r"\s*(?:paragraph\s+\((?P<label>[A-Za-z0-9]+)\)\s+)?cannot\s+be\s+computed\s+until\s+"
-    r"(?:26\s+U\.?\s?S\.?\s?C\.?\s*(?:§\s*)?|§\s*|section\s+)"
-    + _CODE_SECTION
-    + r"\s+is\s+encoded\s*\.?\s*",
-    flags=re.IGNORECASE,
-)
-# A module may not declare a filing status as an input
-# (`find_tax_status_component_local_input_issues` in `validator_pipeline`).
-_FILING_STATUS = (
-    r"(?:not\s+)?(?:(?:un)?married|"
-    r"(?:an?\s+)?(?:surviving\s+spouse|head\s+of\s+(?:a\s+)?household))"
-)
-_PRINTED_DOLLARS = r"\$\d[\d,]*(?:\.\d+)?"
-_IRS_FILING_STATUS_AMOUNT_PARAGRAPH = re.compile(
-    r"\s*\([A-Za-z0-9]+\)\s+(?:[A-Z][A-Za-z ]*\.\s+)?"
-    r"(?:For\s+taxable\s+years\s+beginning\s+in\s+\d{4},\s+)?"
-    r"the\s+(?P<term>[a-z]+(?:\s+[a-z]+)*?)\s+under\s+§\s*"
-    + _CODE_SECTION
-    + rf"(?:\s+for\s+the\s+[a-z]+(?:\s+or\s+the\s+[a-z]+)?)?\s+is\s+{_PRINTED_DOLLARS}\."
-    rf"\s+The\s+(?P=term)\s+is\s+increased\s+to\s+{_PRINTED_DOLLARS}\s+if\s+the\s+"
-    rf"(?:individual|taxpayer)\s+is\s+(?:also\s+)?{_FILING_STATUS}"
-    rf"(?:\s+(?:and|or)\s+{_FILING_STATUS})*\.\s*",
-    flags=re.IGNORECASE,
+_AGED_OR_BLIND_REASON = re.compile(
+    r"(?:Paragraph \(3\) cannot|Cannot) be computed until "
+    r"(?:26 U\.S\.C\. |§ |section )63\(f\) is encoded\."
 )
 # Any title reads the section-sign form where only a citation's span is used.
 _CFR_SPAN_ONLY_TITLE = "0"
@@ -14550,6 +14531,13 @@ def _deferred_coverage(
                     path=candidate_path,
                     authenticated_same_act_aliases=authenticated_same_act_aliases,
                 )
+                or _aged_or_blind_paragraph_waits_on_code_section(
+                    reason,
+                    candidate_path,
+                    corpus_citation_path=corpus_citation_path,
+                    source_text=source_text,
+                    branches=branches,
+                )
                 or _reviewed_duty_covers_branch(
                     candidate_path,
                     branches=branches,
@@ -17247,34 +17235,6 @@ def _qualified_usc_dependencies(text: str) -> tuple[re.Match[str], ...]:
     )
 
 
-def _irs_paragraph_waits_on_code_section(
-    reason: str,
-    paragraph: str,
-    *,
-    corpus_citation_path: str,
-    path: tuple[str, ...] | None,
-) -> bool:
-    """Whether the reason names the Code section of a filing-status paragraph.
-
-    Read only for a paragraph of its own (``path``) of an IRS guidance unit, never
-    for the unit as a whole. The reason names one Code section as the thing that
-    is missing, and the paragraph states its amounts under the same section, with
-    the same subsections. The amounts themselves stay due in the file.
-    """
-
-    if not path or not corpus_citation_path.startswith(_IRS_GUIDANCE_PATH_PREFIX):
-        return False
-    named = _IRS_CODE_SECTION_REASON.fullmatch(reason)
-    cited = _IRS_FILING_STATUS_AMOUNT_PARAGRAPH.fullmatch(paragraph)
-    return bool(
-        named
-        and cited
-        and (named.group("label") or path[-1]).lower() == path[-1].lower()
-        and named.group("section").lower() == cited.group("section").lower()
-        and _usc_dependency_fragments(named) == _usc_dependency_fragments(cited)
-    )
-
-
 def _qualified_louisiana_rs_dependencies(text: str) -> tuple[re.Match[str], ...]:
     """Return exact R.S. citations, excluding natural fragment continuations."""
 
@@ -17412,14 +17372,6 @@ def _reason_dependency_is_source_bound(
         corpus_citation_path=corpus_citation_path,
         path=path,
         authenticated_same_act_aliases=authenticated_same_act_aliases,
-    ):
-        return True
-
-    if _irs_paragraph_waits_on_code_section(
-        reason,
-        source_scope_text,
-        corpus_citation_path=corpus_citation_path,
-        path=path,
     ):
         return True
 
@@ -21152,6 +21104,38 @@ def _prose_dependency_is_external(
     return not (
         normalized.rstrip("/").endswith(f"/{current_section}") and "#" not in normalized
     )
+
+
+def _aged_or_blind_paragraph_waits_on_code_section(
+    reason: str,
+    path: tuple[str, ...],
+    *,
+    corpus_citation_path: str,
+    source_text: str,
+    branches: Sequence[SourceStructureBranch],
+) -> bool:
+    """Whether Rev. Proc. 2026-35, section 3.15(3) is deferred on 26 U.S.C. 63(f).
+
+    The paragraph must stand once on the page, because a deferral covers every
+    branch with its path: two such branches joined don't fit the wording, and no
+    other text may print the number. The second amount must be the higher one. Both
+    amounts stay due in the file.
+    """
+
+    if corpus_citation_path != _AGED_OR_BLIND_UNIT or path != _AGED_OR_BLIND_PATH:
+        return False
+    own = " ".join(branch.text for branch in branches if branch.path == path)
+    paragraph = _AGED_OR_BLIND_PARAGRAPH.fullmatch(" ".join(own.split()))
+    if (
+        paragraph is None
+        or source_text.count("(3)") != 1
+        or not _AGED_OR_BLIND_REASON.fullmatch(reason)
+    ):
+        return False
+    amount, higher = (
+        int(paragraph.group(name).replace(",", "")) for name in ("amount", "higher")
+    )
+    return higher > amount
 
 
 def _reviewed_duty_covers_branch(
