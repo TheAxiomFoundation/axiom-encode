@@ -49,7 +49,7 @@ GATES = "complete-source-unit:source-explicit-conditions/gates-collapsed"
 PROGRAM_READS = "program:entity/cross-entity-read"
 # New Zealand rows whose label marks form no outline (axiom-encode#2904).
 MARKED_LABELS = "complete-source-unit:structure/marked-labels-unread"
-# U.S. paragraphs that the outline leaves out (axiom-encode#3216).
+# Places in U.S. units that the outline leaves out (axiom-encode#3216).
 LEFT_OUT = "complete-source-unit:structure/paragraph-after-reference"
 ADVISORY_IDS = (GATES, MARKED_LABELS, LEFT_OUT, PROGRAM_READS)
 OTHER = "complete-source-unit:tests/output-unasserted"
@@ -1407,7 +1407,7 @@ REPLAY_FIXTURES = replay.DEFAULT_FIXTURE_ROOT
 ONLY_GATES_FIXTURE = "36596173514"
 GATES_AND_MORE_FIXTURE = "local-t2036-country-case-selection-20261113"
 GATES_CATEGORY = "[complete-source-unit:source-explicit-conditions]"
-LEFT_OUT_WORDS = "that the outline leaves out and that no rule cites"
+LEFT_OUT_WORDS = "couldn't tell whether a rule covers these places"
 TESTS_FINDING = "[complete-source-unit:tests] missing paired case"
 
 

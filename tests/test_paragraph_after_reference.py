@@ -1,4 +1,4 @@
-"""Paragraphs after a finished sentence on the same line (#3216)."""
+"""Places after a finished sentence where a paragraph may begin (#3216)."""
 
 import itertools
 import random
@@ -52,6 +52,23 @@ def _records(issues):
     return [checks.issue_record(issue, gate="ci") for issue in issues]
 
 
+def _analyzed(content, source, unit):
+    """The analysis, and a proof that it called the step: "no finding" needs one."""
+
+    calls = []
+    real = step.paragraph_after_reference_issues
+
+    def spy(*args, **kwargs):
+        calls.append(real(*args, **kwargs))
+        return calls[-1]
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(step, "paragraph_after_reference_issues", spy)
+        result = _analyze(content, source, unit)
+    assert len(calls) == 1
+    return result
+
+
 def _findings(source, cited=(), unit=UNIT, deferral="", excerpts=()):
     """Main's structure findings and the lines of the new one.
 
@@ -64,7 +81,7 @@ def _findings(source, cited=(), unit=UNIT, deferral="", excerpts=()):
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(step, "paragraph_after_reference_issues", lambda *a, **k: ())
         before = _analyze(content, source, unit)
-    after = _analyze(content, source, unit)
+    after = _analyzed(content, source, unit)
     new = [issue for issue in after.issues if getattr(issue, "check", None) == CHECK]
     assert _records(issue for issue in after.issues if issue not in new) == _records(
         before.issues
@@ -97,16 +114,37 @@ NESTED = (
 REASON = "Cannot be computed until 7 U.S.C. 2014(e) is encoded."
 
 
+def test_a_step_that_fails_changes_nothing(monkeypatch):
+    source = "(a) Pay under this section. (b) File.\n(c) Sign."
+    content = _content(UNIT, ["(a)"])
+    monkeypatch.setattr(step, "paragraph_after_reference_issues", lambda *a, **k: ())
+    without = _analyze(content, source, UNIT)
+    calls = []
+
+    def fail(*args, **kwargs):
+        calls.append(args)
+        raise ValueError(
+            "Exceeds the limit (4300 digits) for integer string conversion"
+        )
+
+    monkeypatch.setattr(step, "paragraph_after_reference_issues", fail)
+    result = _analyze(content, source, UNIT)
+    assert calls
+    assert _records(result.issues) == _records(without.issues)
+    assert result.branches == without.branches
+    assert "Source branch (c)" in _structure_issues(result)[0]
+
+
 def test_the_finding_refuses_nothing():
     source = "(a) Pay under this section. (b) File."
-    result = _analyze(_content(UNIT, ["(a)"]), source, UNIT)
+    result = _analyzed(_content(UNIT, ["(a)"]), source, UNIT)
     (issue,) = [i for i in result.issues if getattr(i, "check", None) == CHECK]
     assert checks.issue_is_advisory(issue)
     assert issue == (
-        "[complete-source-unit:structure] us/regulation/7/273/4 has 1 paragraph that "
-        "the outline leaves out and that no rule cites by this address or quotes. "
-        "Above its last label an address can differ from the law's.\n"
-        "- paragraph (b) of us/regulation/7/273/4 (characters 28:37): `(b) File.`"
+        "[complete-source-unit:structure] The check couldn't tell whether a rule covers "
+        "these places in us/regulation/7/273/4. Please look:\n"
+        "- characters 28:37, perhaps paragraph (b) of us/regulation/7/273/4: "
+        "`(b) File.`"
     )
 
 
@@ -206,7 +244,7 @@ def _missing(label, place, cite=""):
 def test_the_outline_and_its_findings_are_pinned(
     unit, source, cited, deferral, outline, missing, suite, added
 ):
-    result = _analyze(_content(unit, [cited], deferral), source, unit)
+    result = _analyzed(_content(unit, [cited], deferral), source, unit)
     assert [(b.path, b.start, b.end) for b in result.branches] == outline
     found = [(i.check, i.fingerprint, str(i)) for i in result.issues]
     assert found[:2] == [
@@ -224,7 +262,7 @@ def test_a_deferral_that_does_not_name_the_paragraph_stands_beside_it():
     assert len(main) == 1 and "Source branch (3)" in main[0]
     assert len(new) == 1 and "provision (2)(A)(2) of" in new[0]
     assert new[0].endswith(
-        "`(2) Fees.` Deferral around it: `us:statutes/7/2020/2#expenses`."
+        "`(2) Fees.` Nearest citation: `us:statutes/7/2020/2#expenses`."
     )
 
 
@@ -233,7 +271,7 @@ def test_a_deferral_of_the_whole_unit_stands_beside_it():
     main, new = _findings(source, ["(a)"], STATUTE, _deferral("#expenses", REASON))
     assert main == []
     assert len(new) == 1
-    assert new[0].endswith("Deferral around it: `us:statutes/7/2020#expenses`.")
+    assert new[0].endswith("Nearest citation: `us:statutes/7/2020#expenses`.")
     for words, count in (
         (" See 7 U.S.C. 2020(b).", 0),
         (" See 7 U.S.C. 2020(b)(1).", 1),
@@ -247,7 +285,7 @@ def test_the_nearest_deferral_stands_beside_the_paragraph():
     both = whole + part.removeprefix("  deferred_outputs:\n")
     _main, new = _findings(NESTED, ["(1)", "(3)"], STATUTE, both)
     assert len(new) == 1
-    assert new[0].endswith("Deferral around it: `us:statutes/7/2020/2#expenses`.")
+    assert new[0].endswith("Nearest citation: `us:statutes/7/2020/2#expenses`.")
 
 
 @pytest.mark.parametrize(
@@ -278,7 +316,7 @@ def test_the_reason_of_another_part_does_not_count():
     deferral = _deferral("/3#citizens", REASON + " See 7 U.S.C. 2020(2)(A)(2).")
     _main, new = _findings(NESTED, KNOWN[:4], STATUTE, deferral)
     assert len(new) == 1
-    assert "Deferral" not in new[0]
+    assert "us:statutes/7/2020/3#citizens" not in new[0]
 
 
 @pytest.mark.parametrize(
@@ -291,6 +329,8 @@ def test_the_reason_of_another_part_does_not_count():
         ("7 U.S.C. § 2020(2)(A)(1), (2); 7 U.S.C. § 2014(e)", True),
         ("7 U.S.C. § 2020(3); 7 U.S.C. § 2020(2)(A)(2)", True),
         ("(2)(A)(2)(B)", False),
+        ("(2)(A)(2) (B)", False),
+        ("(2)(A)(1), (2) (B)", False),
         ("8 U.S.C. § 2020(2)(A)(2)", False),
         ("7 U.S.C. § 2020(3); 8 U.S.C. § 2020(2)(A)(2)", False),
     ],
@@ -309,6 +349,18 @@ def test_a_section_sign_in_a_state_unit():
     assert len(_findings(source, [known, "7 U.S.C. § 40-18-19(b)"], unit)[1]) == 1
 
 
+@pytest.mark.parametrize(
+    "cited",
+    ["7 CFR § 273.4(b)", "7 U.S.C. § 2020(b)", "7 CFR 273.4(b) (1)"],
+)
+def test_the_nearest_citation_stands_beside_the_place(cited):
+    # The step doesn't read these as a citation of (b), so the reader sees them.
+    source = "(a) Pay under this section. (b) File."
+    _main, new = _findings(source, ["(a)", cited])
+    assert len(new) == 1
+    assert new[0].endswith(f"`(b) File.` Nearest citation: `{cited}`.")
+
+
 def test_a_citation_of_a_descendant_does_not_count():
     source = (
         "(a) File under this section. (b) Exclude the following: (1) Cash, "
@@ -316,7 +368,7 @@ def test_a_citation_of_a_descendant_does_not_count():
     )
     for below in ("(b)(1)(A)", "(b)(1)(B)"):
         _main, new = _findings(source, ["(a)", below])
-        assert len(new) == 1 and "- paragraph (b) of" in new[0]
+        assert len(new) == 1 and "perhaps paragraph (b) of" in new[0]
 
 
 @pytest.mark.parametrize(
@@ -344,23 +396,31 @@ def test_a_quote_that_is_printed_twice_names_no_place():
     assert len(_findings(source, ["(a)", "(c)"], excerpts=["Pay $5"])[1]) == 1
 
 
+@pytest.mark.parametrize("words", ["Omitted.", "Reserved."])
+def test_a_paragraph_that_states_nothing_is_left_out(words):
+    source = f"(a) Pay under this section. (b) {words}"
+    assert _listed(source) == ["b"]
+    assert _findings(source, ["(a)"]) == ([], [])
+
+
 @pytest.mark.parametrize(
     "words",
     [
         "Repealed.",
-        "Repealed;",
         "Repealed by Acts 2020, No. 12, § 1.",
-        "Omitted.",
-        "Reserved.",
+        # The reader of repeal histories can't convert this number.
+        f"Repealed by Acts 2020, {'1' * 4301}th Ex. Sess., No. 12, § 1.",
     ],
 )
-def test_a_paragraph_that_states_nothing_is_left_out(words):
+def test_a_repealed_paragraph_is_listed(words):
     source = f"(a) Pay under this section. (b) {words}"
-    assert _listed(source) == ["b"]
-    unit = "us-la/statute/47/12"
-    assert _findings(source, [f"{unit}(a)"], unit) == ([], [])
-    source = source.replace(words, "Repealed rules stay in force.")
-    assert len(_findings(source, [f"{unit}(a)"], unit)[1]) == 1
+    branches = completeness.recognize_source_structure(
+        source, corpus_citation_path=UNIT
+    )
+    (issue,) = step.paragraph_after_reference_issues(
+        {}, source, corpus_citation_path=UNIT, branches=branches
+    )
+    assert "`(b) Repealed" in issue
 
 
 def test_a_quoted_sample_holds_no_paragraph():
@@ -368,6 +428,9 @@ def test_a_quoted_sample_holds_no_paragraph():
     source = f"(a) Print the following sample: “{sample}”"
     assert _findings(source, ["(a)"]) == ([], [])
     assert _listed(source.replace("“", "").replace("”", "")) != []
+    # Single marks can be apostrophes, so this sample is listed as a perhaps.
+    _main, new = _findings(source.replace("“", "‘").replace("”", "’"), ["(a)"])
+    assert len(new) == 1 and "perhaps paragraph (b) of" in new[0]
     # A quotation that never ends doesn't show what it holds.
     assert _listed(f"(a) Print “this. {sample[4:]}") == []
 
@@ -458,6 +521,7 @@ def test_a_time_of_day_is_left_as_it_is():
         "(a) File under the Act. (b)(1) Notify.",
         "(a) File under the Act. (c) Notify.",
         "(a) File under the Act. (B) Notify.",
+        "(1) File under the Act. (02) Notify.",
         "(a) File under the Act. (b) “Notice” is a letter.",
         "File under the Act. (b) Notify.",
     ],
@@ -561,7 +625,7 @@ def test_other_countries_keep_their_findings():
     source = "(1) One applies under this section. (2) File."
     assert completeness.recognize_source_structure(source) != ()
     content = _content("uk/statute/ukpga/2007/3/4", ["(1)"])
-    result = _analyze(content, source, "uk/statute/ukpga/2007/3/4")
+    result = _analyzed(content, source, "uk/statute/ukpga/2007/3/4")
     assert CHECK not in {getattr(issue, "check", None) for issue in result.issues}
 
 
@@ -570,7 +634,7 @@ def test_an_excerpt_of_another_unit_does_not_count():
     content = _content(UNIT, ["(a)"], excerpts=["(b) File."])
     assert CHECK not in {
         getattr(issue, "check", None)
-        for issue in _analyze(content, source, UNIT).issues
+        for issue in _analyzed(content, source, UNIT).issues
     }
     other = content.replace(
         f"            corpus_citation_path: {UNIT}\n",
@@ -588,7 +652,7 @@ def test_a_record_of_who_may_set_a_value_does_not_count():
         "  - name: authority\n    kind: source_relation\n    source: 7 CFR 273.4(b)\n"
         "    source_relation:\n      type: delegates\n"
     )
-    result = _analyze(_content(UNIT, ["(a)"]) + record, source, UNIT)
+    result = _analyzed(_content(UNIT, ["(a)"]) + record, source, UNIT)
     assert CHECK in {getattr(issue, "check", None) for issue in result.issues}
 
 
@@ -637,10 +701,10 @@ QUIT = (
 def test_the_page_of_the_issue():
     unit = "us-ma/regulation/106-cmr/362/340"
     main, new = _findings(QUIT, ["(A)"], unit)
-    assert [line.split(" of ")[0] for line in new] == [
-        "- provision (A)(2)",
-        "- provision (C)",
-        "- provision (H)",
+    assert [line.split("perhaps ")[1].split(" of ")[0] for line in new] == [
+        "provision (A)(2)",
+        "provision (C)",
+        "provision (H)",
     ]
     assert len(main) > 5
 

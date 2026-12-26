@@ -426,14 +426,14 @@
       "category": "complete-source-unit:structure",
       "cause": "encoder_output",
       "enforcement": "advisory",
-      "fix": "Compare the module with each listed paragraph. Encode one that states a rule, and cite its address in the rule's `source:` or quote its words in a proof excerpt.",
+      "fix": "Look at each place. If a paragraph begins there that states a rule, and the module doesn't have the rule, encode it.",
       "gate": "ci",
       "id": "complete-source-unit:structure/paragraph-after-reference",
-      "requires": "A rule cites or quotes each paragraph that begins inside a line after a finished sentence and that the unit's outline doesn't have.",
+      "requires": "The module covers each place where a paragraph may begin inside a line after a finished sentence and that the unit's outline doesn't have.",
       "severity": "important",
       "site": "axiom_encode/harness/paragraph_after_reference.py:paragraph_after_reference_issues",
-      "title": "The outline leaves a paragraph out and no rule cites it",
-      "why": "The outline leaves such a paragraph out when a reference stands shortly before it. Then no other finding asks for it, and a deferral of the part around it can cover a duty that it never names."
+      "title": "The check couldn't tell whether a rule covers a place in the source",
+      "why": "The outline leaves a paragraph out when a reference stands shortly before it, so no other finding asks for it. This check reads few forms of citation, and the place can be no paragraph at all."
     },
     {
       "category": "complete-source-unit:t1170-evidence",

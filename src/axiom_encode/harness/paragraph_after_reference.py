@@ -1,13 +1,12 @@
-"""List paragraphs that begin inside a line after a finished sentence.
+"""List places where a paragraph may begin inside a line after a finished sentence.
 
 `recognize_source_structure` leaves out a label inside a line when words of a
 reference stand shortly before it: in "(a) Rent under this section. (b) Fees."
 it reads (a) alone. So no check asks for (b).
 
-This step stands beside that outline and never changes it. It lists such
-beginnings by one closed form; what isn't clear isn't listed. Its finding is
-advisory: a reader compares the listed paragraphs with the module, and nothing
-is refused.
+This step stands beside that outline and never changes it. It finds such places by
+one closed form and can be wrong: a quoted sample can have the same form. It reads
+few forms of citation. So its finding is advisory and only asks a reader to look.
 """
 
 from __future__ import annotations
@@ -24,20 +23,19 @@ from . import source_completeness as sc
 
 CHECK_PARAGRAPH_AFTER_REFERENCE = declare_check(
     "complete-source-unit:structure/paragraph-after-reference",
-    title="The outline leaves a paragraph out and no rule cites it",
+    title="The check couldn't tell whether a rule covers a place in the source",
     requires=(
-        "A rule cites or quotes each paragraph that begins inside a line after a "
-        "finished sentence and that the unit's outline doesn't have."
+        "The module covers each place where a paragraph may begin inside a line "
+        "after a finished sentence and that the unit's outline doesn't have."
     ),
     why=(
-        "The outline leaves such a paragraph out when a reference stands shortly "
-        "before it. Then no other finding asks for it, and a deferral of the part "
-        "around it can cover a duty that it never names."
+        "The outline leaves a paragraph out when a reference stands shortly before "
+        "it, so no other finding asks for it. This check reads few forms of citation, "
+        "and the place can be no paragraph at all."
     ),
     fix=(
-        "Compare the module with each listed paragraph. Encode one that states a "
-        "rule, and cite its address in the rule's `source:` or quote its words in a "
-        "proof excerpt."
+        "Look at each place. If a paragraph begins there that states a rule, and the "
+        "module doesn't have the rule, encode it."
     ),
     cause="encoder_output",
     gate="ci",
@@ -48,7 +46,7 @@ CHECK_PARAGRAPH_AFTER_REFERENCE = declare_check(
     enforcement="advisory",
 )
 
-# The finding prints so many paragraphs and counts the rest.
+# The finding prints so many places and counts the rest.
 MAX_LISTED_PARAGRAPHS = 20
 
 _BEGINNING = re.compile(r"\. (?P<mark>\((?P<label>[A-Za-z0-9]{1,6})\)) (?=[A-Z])")
@@ -281,11 +279,10 @@ def paragraph_beginnings(
 
 
 def _states_nothing(paragraph: str) -> bool:
-    """Whether a paragraph, with its label, is repealed, omitted or reserved."""
+    """Whether a paragraph, with its label, is omitted or reserved."""
 
     return (
-        sc._source_branch_is_explicit_repeal_tombstone(paragraph)
-        or sc._is_editorial_omission(paragraph)
+        sc._is_editorial_omission(paragraph)
         or _RESERVED.fullmatch(sc._strip_source_clause_marker(paragraph)) is not None
     )
 
@@ -319,8 +316,9 @@ def _cited_paths(
     section = corpus_citation_path.rstrip("/").rsplit("/", 1)[-1]
     paths: set[tuple[str, ...]] = set()
     for rule, source in _rule_sources(payload):
-        # "§ 2020" can also stand in a citation of another title.
-        if all(
+        # "(b) (1)" would be read as (b). "§ 2020" can also stand in a citation of
+        # another title.
+        if re.search(r"\)\s+\(", source) is None and all(
             _sign_names_this_unit(source[: sign.start()], corpus_citation_path)
             for sign in re.finditer(rf"§+\s*{re.escape(section)}", source)
         ):
@@ -382,7 +380,7 @@ def paragraph_after_reference_issues(
     corpus_citation_path: str,
     branches: Sequence[sc.SourceStructureBranch],
 ) -> tuple[ValidationIssue, ...]:
-    """One advisory finding for the listed paragraphs of a U.S. unit."""
+    """One advisory finding for the places of a U.S. unit that a reader has to see."""
 
     if sc._US_CORPUS_CITATION_PATH.match(corpus_citation_path) is None:
         return ()
@@ -446,10 +444,15 @@ def paragraph_after_reference_issues(
             ),
         )
         lines.append(
-            f"- {address} (characters {item.start}:{item.end}): "
+            f"- characters {item.start}:{item.end}, perhaps {address}: "
             f"`{sc._bounded_source_feedback_excerpt(text, limit=120)}`"
-            + (f" Deferral around it: `{around[0][0]}`." if around else "")
         )
+        # A `source:` that prints the label, else the deferral around the place.
+        near = [source for source in sources if f"({item.labels[-1]})" in source]
+        near = near or [output for output, _reason in around]
+        if near:
+            citation = sc._bounded_source_feedback_excerpt(near[0], limit=120)
+            lines[-1] += f" Nearest citation: `{citation}`."
     if not lines:
         return ()
     count, rest = len(lines), len(lines) - MAX_LISTED_PARAGRAPHS
@@ -457,13 +460,12 @@ def paragraph_after_reference_issues(
         lines = [*lines[:MAX_LISTED_PARAGRAPHS], f"- and {rest} more."]
     return (
         ValidationIssue(
-            f"[complete-source-unit:structure] {corpus_citation_path} has {count} "
-            f"paragraph{'s' if count > 1 else ''} that the outline leaves out and that "
-            "no rule cites by this address or quotes. Above its last label an address "
-            "can differ from the law's.\n" + "\n".join(lines),
+            "[complete-source-unit:structure] The check couldn't tell whether a rule "
+            f"covers these places in {corpus_citation_path}. Please look:\n"
+            + "\n".join(lines),
             check=CHECK_PARAGRAPH_AFTER_REFERENCE,
             subject=IssueSubject(citation=corpus_citation_path),
-            expected="a rule that cites or quotes each paragraph",
-            found=f"{count} not cited",
+            expected="a reader's look at each place",
+            found=f"{count} not settled",
         ),
     )
