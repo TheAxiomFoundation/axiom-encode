@@ -239,19 +239,87 @@ def test_a_refused_clone_is_copied(source, tmp_path, monkeypatch):
     assert _state(tmp_path / "overlay") == _state(source)
 
 
-def test_without_clonefile_the_copy_function_is_copy2(monkeypatch):
-    def unexpected(name):
-        raise AssertionError("no library is loaded off macOS")
+def _not_loaded(name):
+    raise AssertionError("no library is loaded off macOS")
 
-    _use_library(monkeypatch, "linux", unexpected)
-    assert evals._overlay_copy_function() is shutil.copy2
 
-    def missing_library(name):
-        raise OSError("no such library")
+def _missing_library(name):
+    raise OSError("no such library")
 
-    for load in (lambda name: SimpleNamespace(), missing_library):
-        _use_library(monkeypatch, "darwin", load)
-        assert evals._overlay_copy_function() is shutil.copy2
+
+@pytest.fixture(
+    params=[
+        ("linux", _not_loaded),
+        ("darwin", _missing_library),
+        ("darwin", lambda name: SimpleNamespace()),
+    ],
+    ids=["not macOS", "no library", "no clonefile"],
+)
+def without_clones(request, monkeypatch) -> None:
+    _use_library(monkeypatch, *request.param)
+
+
+def test_without_clonefile_copy2_copies_every_file(
+    source, tmp_path, monkeypatch, without_clones
+):
+    copied = []
+
+    def recording_copy2(source, destination, **options):
+        copied.append(os.path.basename(source))
+        return _COPY2(source, destination, **options)
+
+    monkeypatch.setattr(shutil, "copy2", recording_copy2)
+    evals._copy_validation_overlay_tree(source, tmp_path / "overlay")
+
+    assert sorted(copied) == ["a.yaml", "b.yaml", "run.sh"]
+    assert _state(tmp_path / "overlay") == _state(source)
+
+
+def test_copy2_refuses_a_file_that_became_a_symlink(source, tmp_path, without_clones):
+    outside = tmp_path / "outside.yaml"
+    outside.write_text("outside\n")
+
+    def replace_after_listing(directory, names):
+        if "a.yaml" in names:
+            (source / "a.yaml").unlink()
+            (source / "a.yaml").symlink_to(outside)
+        return set()
+
+    overlay = tmp_path / "overlay"
+    with pytest.raises(
+        UnsafeRulespecContextPath, match=r"no longer a regular file: .*/a\.yaml$"
+    ):
+        evals._copy_validation_overlay_tree(
+            source, overlay, ignore=replace_after_listing
+        )
+    assert (overlay / "a.yaml").is_symlink()
+
+
+def test_a_symlink_put_there_during_a_refused_clone_is_refused(
+    source, tmp_path, monkeypatch
+):
+    outside = tmp_path / "outside.yaml"
+    outside.write_text("outside\n")
+
+    class ReplacedMeanwhile(_StandInClonefile):
+        """The source goes away during the call, and a symlink takes its place."""
+
+        def __call__(self, source, destination, flags):
+            if not source.endswith(b"/a.yaml"):
+                return super().__call__(source, destination, flags)
+            os.unlink(source)
+            os.symlink(outside, source)
+            return -1
+
+    library = SimpleNamespace(clonefile=ReplacedMeanwhile())
+    _use_library(monkeypatch, "darwin", lambda name: library)
+
+    overlay = tmp_path / "overlay"
+    with pytest.raises(
+        UnsafeRulespecContextPath, match=r"no longer a regular file: .*/a\.yaml$"
+    ):
+        evals._copy_validation_overlay_tree(source, overlay)
+    assert (overlay / "a.yaml").is_symlink()
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="file flags of macOS")

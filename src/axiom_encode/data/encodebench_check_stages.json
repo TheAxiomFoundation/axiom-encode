@@ -79,6 +79,7 @@
     "deferred-outputs/target-not-absolute": "structure",
     "guard:attestation-carry/cannot-inspect": "out_of_encoder",
     "guard:attestation-carry/pins-differ": "out_of_encoder",
+    "guard:files/regular-only": "out_of_encoder",
     "guard:migration/retired-source-metadata-receipt": "out_of_encoder",
     "guard:owner/legacy-v1-shape": "out_of_encoder",
     "guard:owner/old-layout": "out_of_encoder",

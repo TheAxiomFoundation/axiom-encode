@@ -1,0 +1,63 @@
+- name: income 0
+  period: 2026-01
+  input:
+    us-mn:manual/dhs/chip/epm-2-2-3-3/block-6#input.income: 0
+    us-mn:manual/dhs/chip/epm-2-2-3-3/block-6#input.federal_poverty_guideline: 1000
+  output:
+    us-mn:manual/dhs/chip/epm-2-2-3-3/block-6#person_eligible: not_holds
+- name: income 500
+  period: 2026-01
+  input:
+    us-mn:manual/dhs/chip/epm-2-2-3-3/block-6#input.income: 500
+    us-mn:manual/dhs/chip/epm-2-2-3-3/block-6#input.federal_poverty_guideline: 1000
+  output:
+    us-mn:manual/dhs/chip/epm-2-2-3-3/block-6#person_eligible: not_holds
+- name: income 999
+  period: 2026-01
+  input:
+    us-mn:manual/dhs/chip/epm-2-2-3-3/block-6#input.income: 999
+    us-mn:manual/dhs/chip/epm-2-2-3-3/block-6#input.federal_poverty_guideline: 1000
+  output:
+    us-mn:manual/dhs/chip/epm-2-2-3-3/block-6#person_eligible: not_holds
+- name: income 1000
+  period: 2026-01
+  input:
+    us-mn:manual/dhs/chip/epm-2-2-3-3/block-6#input.income: 1000
+    us-mn:manual/dhs/chip/epm-2-2-3-3/block-6#input.federal_poverty_guideline: 1000
+  output:
+    us-mn:manual/dhs/chip/epm-2-2-3-3/block-6#person_eligible: holds
+- name: income 1001
+  period: 2026-01
+  input:
+    us-mn:manual/dhs/chip/epm-2-2-3-3/block-6#input.income: 1001
+    us-mn:manual/dhs/chip/epm-2-2-3-3/block-6#input.federal_poverty_guideline: 1000
+  output:
+    us-mn:manual/dhs/chip/epm-2-2-3-3/block-6#person_eligible: holds
+- name: income 1329
+  period: 2026-01
+  input:
+    us-mn:manual/dhs/chip/epm-2-2-3-3/block-6#input.income: 1329
+    us-mn:manual/dhs/chip/epm-2-2-3-3/block-6#input.federal_poverty_guideline: 1000
+  output:
+    us-mn:manual/dhs/chip/epm-2-2-3-3/block-6#person_eligible: holds
+- name: income 1330
+  period: 2026-01
+  input:
+    us-mn:manual/dhs/chip/epm-2-2-3-3/block-6#input.income: 1330
+    us-mn:manual/dhs/chip/epm-2-2-3-3/block-6#input.federal_poverty_guideline: 1000
+  output:
+    us-mn:manual/dhs/chip/epm-2-2-3-3/block-6#person_eligible: holds
+- name: income 1331
+  period: 2026-01
+  input:
+    us-mn:manual/dhs/chip/epm-2-2-3-3/block-6#input.income: 1331
+    us-mn:manual/dhs/chip/epm-2-2-3-3/block-6#input.federal_poverty_guideline: 1000
+  output:
+    us-mn:manual/dhs/chip/epm-2-2-3-3/block-6#person_eligible: not_holds
+- name: income 9000
+  period: 2026-01
+  input:
+    us-mn:manual/dhs/chip/epm-2-2-3-3/block-6#input.income: 9000
+    us-mn:manual/dhs/chip/epm-2-2-3-3/block-6#input.federal_poverty_guideline: 1000
+  output:
+    us-mn:manual/dhs/chip/epm-2-2-3-3/block-6#person_eligible: not_holds
