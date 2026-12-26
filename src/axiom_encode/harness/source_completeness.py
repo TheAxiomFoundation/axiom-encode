@@ -77,7 +77,6 @@ from axiom_encode.harness.bound_form_operands import (
 )
 from axiom_encode.harness.bound_schedule_execution import observe_schedule
 from axiom_encode.harness.bound_schedule_operands import ScheduleBinding, bind_schedule
-from axiom_encode.harness.case_opening import opening_condition
 from axiom_encode.harness.dated_heading_sequence import dated_heading_sequence_spans
 from axiom_encode.harness.imported_export_evidence import ResolvedImportedExport
 from axiom_encode.harness.imported_judgment_resolution import (
@@ -52955,6 +52954,7 @@ def _exception_witnesses_for_branch(
     )
     # Recognized but unresolved residence statements cannot escape through a
     # generic/composite semantic shortcut below.
+    from .case_opening import opening_pairs
     from .pair_input_names import named_witnesses
 
     return (
@@ -53064,6 +53064,12 @@ def _exception_witnesses_for_branch(
             requirement=requirement,
             source_text=source_text,
             corpus_citation_path=corpus_citation_path,
+            principal_rules=principal_rules,
+            asserted_by_rule=asserted_by_rule,
+        )
+        | opening_pairs(
+            toggled_exception_selectors,
+            branch,
             principal_rules=principal_rules,
             asserted_by_rule=asserted_by_rule,
         )
@@ -54396,10 +54402,6 @@ def _source_exception_condition_text(text: str) -> str:
         None,
     )
     if condition_cue is not None:
-        if condition_cue.group().lower() == "when":
-            opening = opening_condition(clause, marker.start() + condition_cue.start())
-            if opening is not None:
-                return opening
         return suffix[condition_cue.start() :]
     prefix = clause[: marker.start()]
     preposed_since = re.match(

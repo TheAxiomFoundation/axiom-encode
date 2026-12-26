@@ -1857,12 +1857,33 @@ excuse a drop even in a citation such as "Public Law 117-169, 2022". Numbers
 immediately after "section", "Act" or "Act," do not count. A correct last version
 that quotes both the old sentence and the one that repeals it is refused.
 
-**A clause that opens "In the case of a member who ...".** The condition is this
-opening, up to the comma before the result, if the first "when" stands in the result
-([`harness/case_opening.py`](../src/axiom_encode/harness/case_opening.py)). In "the
-dues shall be the rate in force when the farm was sold" the "when" only dates the
-rate. A later "if" is still read as the condition, because it often is one: "this
-section shall apply only if a joint return is filed".
+**A duty and its breach, "In the case of a member who is required to ..., and who does
+not ...".** For `complete-source-unit:tests/exception-pair-missing` the first "when" or
+"if" of a clause is its condition. In one form that "when" only dates an amount: "In the
+case of a member who is required by the Board to report the harvest, and who does not
+report such harvest, the yearly dues of the member shall be the late dues, based on the
+balance of the account when such account entered the register." No right module has a
+case for it. There a pair on the opening counts as well
+([`harness/case_opening.py`](../src/axiom_encode/harness/case_opening.py)), if all of
+this holds:
+
+- The clause has exactly this form. The second part is the breach of the first ("does
+  not report such ..." or "does not comply with such requirement"), the result is "the
+  ... of the member shall be the ...", and the "when" follows "based on the balance" (or
+  "principal") "of" or "due on" the same thing that "entered" something. Another condition,
+  proviso or second result anywhere in it leaves the clause as it was.
+- The output has the name that the clause gives it (`yearly_dues`). Its formula is one
+  `if` on two facts and gives the stated result only when the duty exists and isn't done.
+  The stated result is one name with a word from the clause ("late"), nothing behind it
+  has a further condition, and the other result has no such word.
+- Every word of both facts' names stands in the opening. One says "required", the other
+  has the duty's verb or "comply".
+- Three cases assert this output: one with the breach, and one more for each part, in
+  which only that fact differs and the output changes.
+
+Nothing is refused that was accepted before, so a rule that asks whether the account
+entered the register still passes. Nor does this check ask whether the late dues
+themselves are worked out rightly.
 
 **A pair beside an imported value.** A rule such as `imported and not exception` has
 no value that the check can compute. For `complete-source-unit:tests/exception-pair-missing`
