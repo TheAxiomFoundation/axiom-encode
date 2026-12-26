@@ -8,7 +8,7 @@ snapshot and guards clean fixtures against regressions.
 ## What it measures
 
 `scripts/replay_us_failure_bundles.py` runs `analyze_complete_source_unit`
-(the `[complete-source-unit:*]` checks in the CI validator) over 82 fixtures in
+(the `[complete-source-unit:*]` checks in the CI validator) over 81 fixtures in
 `tests/fixtures/us_replay_benchmark/`. It supplies the citation's numeric
 profile, companion test cases, imported symbol contents, resolved deferral
 providers and same-act aliases from source metadata, as
@@ -249,13 +249,13 @@ grant no full release-bound proof authentication.
 
 ### Snapshot and fixture size
 
-The fixture inventory covers 67 distinct citations, including federal
+The fixture inventory covers 66 distinct citations, including federal
 statutes, CFR regulations, IRS and FNS guidance, state statutes, manuals,
-Canadian guidance and forms, and one Israeli statute. Its 82 fixtures include
-two units with a made-up law and one Arizona control whose candidate passed validation before a provenance
+Canadian guidance and forms, and one Israeli statute. Its 81 fixtures include
+one unit with a made-up law and one Arizona control whose candidate passed validation before a provenance
 guard refused the run.
 
-The snapshot pins 28 clean fixtures and 54 refused fixtures, with 2,799
+The snapshot pins 27 clean fixtures and 54 refused fixtures, with 2,799
 blocking findings, 15 advisory findings, no replay errors and no regression
 allowances.
 
@@ -296,7 +296,6 @@ separately:
 | `local-usda-snap-fy2027-cola-asset-limit-existence-20261222` | 20,327 | 65,536 |
 | `local-irs-rev-proc-2021-45-page-9-page-number-20261222` | 29,773 | 65,536 |
 | `local-usc-26-661-imported-gate-20261222` | 92,801 | 131,072 |
-| `local-percent-of-base-dollars-3170` | 5,549 | 65,536 |
 | `local-rev-proc-2026-35-page-6-tax-tables-20261222` | 56,285 | 65,536 |
 
 The Schedule N allowance rounds its unchanged diagnostic up to four 64 KiB
