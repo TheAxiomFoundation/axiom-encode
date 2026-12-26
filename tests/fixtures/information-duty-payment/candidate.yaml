@@ -1,0 +1,69 @@
+# Made up for a test, with a made-up law. No encoder wrote it, and it states no real law.
+format: rulespec/v1
+module:
+  summary: A member who had to provide information and didn't pays the standard payment (made up).
+  source_verification:
+    corpus_citation_path: us/statute/7/9998
+inputs:
+- name: board_requires_information
+  entity: Person
+  dtype: Boolean
+  period: Month
+- name: member_has_provided_information
+  entity: Person
+  dtype: Boolean
+  period: Month
+- name: standard_monthly_payment
+  entity: Person
+  dtype: Money
+  unit: USD
+  period: Month
+- name: ordinary_payment
+  entity: Person
+  dtype: Money
+  unit: USD
+  period: Month
+rules:
+- name: applicable_monthly_payment
+  kind: derived
+  entity: Person
+  dtype: Money
+  unit: USD
+  period: Month
+  source: us/statute/7/9998/vi
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].formula
+        kind: condition
+        source:
+          corpus_citation_path: us/statute/7/9998
+          excerpt: "In the case of a member who is required by the Board to provide information to the Board to determine the applicable monthly payment of the member under this subparagraph, and who does not comply with such requirement, the applicable monthly payment of the member shall be—"
+      - path: versions[0].formula
+        kind: formula
+        source:
+          corpus_citation_path: us/statute/7/9998
+          excerpt: "(I) the sum of the monthly payment amounts the member would have paid for each of the member’s advances made under this part under a standard repayment plan with a fixed monthly repayment amount, paid over a period of 5 years, based on the outstanding principal due on such advance when such advance entered repayment;"
+      - path: versions[0].formula
+        kind: condition
+        source:
+          corpus_citation_path: us/statute/7/9998
+          excerpt: "(II) determined pursuant to this clause until the date on which the member provides such information to the Board."
+  versions:
+  - effective_from: '0001-01-01'
+    formula: "if board_requires_information and not member_has_provided_information: standard_monthly_payment\nelse: ordinary_payment"
+- name: standard_plan_years
+  kind: parameter
+  dtype: Integer
+  source: us/statute/7/9998/vi
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].formula
+        kind: parameter
+        source:
+          corpus_citation_path: us/statute/7/9998
+          excerpt: "(I) the sum of the monthly payment amounts the member would have paid for each of the member’s advances made under this part under a standard repayment plan with a fixed monthly repayment amount, paid over a period of 5 years, based on the outstanding principal due on such advance when such advance entered repayment;"
+  versions:
+  - effective_from: '0001-01-01'
+    formula: '5'
