@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -128,12 +129,16 @@ def _tree(root: Path, *, order=None) -> None:
 
 
 def write_facts(
-    root: Path, facts: dict[str, tuple[str, str]], lists: list[dict] | None = None
+    root: Path,
+    facts: dict[str, tuple[str, str]],
+    lists: list[dict] | None = None,
+    fills: dict[str, list[str] | None] | None = None,
 ) -> None:
     """The facts: each name with whom it is about and its kind.
 
     Without ``lists`` the ones that the file has stay in it. The fact that nobody
-    is on a list is added to the facts.
+    is on a list is added to the facts. A name in several files fills all of them,
+    unless ``fills`` says something else about it (``None``: nothing).
     """
 
     path = root.joinpath(*FACTS_FILE)
@@ -145,10 +150,19 @@ def write_facts(
         if "nobody" in item
     }
     path.parent.mkdir(parents=True, exist_ok=True)
-    entries = [
-        {"name": name, "about": about, "kind": kind}
-        for name, (about, kind) in {**nobody, **facts}.items()
-    ]
+    entries = []
+    for name, (about, kind) in {**nobody, **facts}.items():
+        entry = {"name": name, "about": about, "kind": kind}
+        inputs = [
+            f"{file.parts[0]}:{file.relative_to(file.parts[0]).with_suffix('')}"
+            f"#input.{name}"
+            for file in sorted(
+                file.relative_to(root) for file in root.glob("us*/**/*.yaml")
+            )
+            if re.search(rf"\b{name}\b", (root / file).read_text())
+        ]
+        said = (fills or {}).get(name, inputs if len(inputs) > 1 else None)
+        entries.append(entry if said is None else {**entry, "fills": said})
     path.write_text(
         json.dumps({"schema": FACTS_SCHEMA, "facts": entries, "lists": lists})
     )

@@ -280,7 +280,10 @@ def test_a_count_on_somebody_elses_record_is_refused(program: Program) -> None:
     program.map()
     [reason] = program.reasons()
     assert reason.startswith(f"people child_of: {MANUAL}/root#parent counts the people")
-    assert reason.endswith("so the program has no place for its stop")
+    assert reason.endswith(
+        "so the program has no place for its stop: ask for parent in a program about a "
+        "Person, or let the page count in a relation of the Household"
+    )
 
 
 def test_an_answer_without_a_stop_for_its_kind_is_refused(program: Program) -> None:

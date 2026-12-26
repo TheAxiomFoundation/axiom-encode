@@ -14,7 +14,8 @@ import pytest
 
 from axiom_encode import program_assemble as pa
 from axiom_encode.program_facts import FACTS_FILE, FactsError, load_lists
-from tests.test_program_assemble import write_facts
+from tests.test_program_assemble import STATE, write_facts
+from tests.test_program_assemble_check import COMMIT
 from tests.test_program_assemble_joins import (
     FACTS,
     MANUAL,
@@ -30,6 +31,11 @@ HOME = f"{MANUAL}/root#relation.member_of_home"
 KIN = f"{MANUAL}/kin#relation.member_of_home"
 STRIKE = _of("striker_of_home", "Person", "Household")
 STRIKERS = f"{MANUAL}/root#relation.striker_of_home"
+
+
+@pytest.fixture(autouse=True)
+def _running(monkeypatch) -> None:
+    monkeypatch.setattr(pa, "running_commit", lambda: COMMIT)
 
 
 @pytest.fixture
@@ -127,6 +133,25 @@ def test_a_list_of_some_people_asks_whether_nobody_is_on_it(program: Program) ->
     ]
 
 
+def test_two_entries_of_the_script_have_two_names(program: Program) -> None:
+    others = [_of(name, "Person", "Household") for name in ("resident", "child")]
+    out = _yes("out", "len(member_of_home) + len(resident) > len(child)")
+    program.file("root", RELATION, *others, out)
+    program.map()
+    resident, child = (
+        f"{MANUAL}/root#relation.{name}" for name in ("resident", "child")
+    )
+    lists = [
+        stated_list("people", HOME, resident),
+        stated_list("people_1", child, nobody="no_child"),
+    ]
+    write_facts(program.root, FACTS, lists)
+    assert program.reasons() == [
+        "scope stated_in_people_1: is a name that two entries of the script's own would "
+        "get: a list needs another name"
+    ]
+
+
 # --- a person's household -----------------------------------------------------------
 
 
@@ -140,7 +165,8 @@ def test_a_persons_answer_that_rests_on_the_household_is_refused(
     assert program.reasons() == [
         f"people member_of_home: {MANUAL}/root#out asks for the Household of a Person, "
         "the engine finds none if nobody states one, and the program has no stop for "
-        "that"
+        "that: ask about the Household instead, with a rule that counts the Person in "
+        f"{MANUAL}/root#member_of_home"
     ]
 
 
@@ -152,6 +178,13 @@ def test_somebody_who_was_counted_in_a_household_has_one(program: Program) -> No
     write_facts(program.root, {"barred": ("Household", "yes or no")})
     assert program.reasons() == []
 
+    # Also when another rule about the same person asks for the household.
+    deep = _yes("deep", "passes", entity="Person")
+    out = _yes("out", "count_where(member_of_home, deep) > 0")
+    program.file("root", RELATION, asks, deep, out)
+    assert program.reasons() == []
+
+    out = _yes("out", "count_where(member_of_home, passes) > 0")
     # Nobody can tell in which of two relations the person was counted.
     guest = _of("guest_of_home", "Person", "Household")
     both = _yes("out", "count_where(member_of_home, passes) > len(guest_of_home)")
@@ -198,6 +231,9 @@ def test_people_under_another_word_have_no_stop(program: Program) -> None:
     program.map()
     [reason] = program.reasons()
     assert "asks for the Individual of a Household" in reason
+    assert reason.endswith(
+        "if Individual means a person, the page has to call it Person"
+    )
 
 
 def test_a_count_in_a_relation_of_somebody_else_is_refused(program: Program) -> None:
@@ -236,6 +272,103 @@ def test_a_page_outside_the_pool_that_works_a_fact_out_is_named(
     argv = ["assemble", "--root", str(program.root), "--slot-map", str(program.slots)]
     assert pa.run_programs([*argv, "--dry-run"]) == 0
     assert f"note: {note}\n" in capsys.readouterr().out
+
+
+def test_an_unreadable_file_outside_the_pool_stops_nothing(program: Program) -> None:
+    program.file("root", _usd("out", "asked + 1"))
+    program.map()
+    away = program.root / "us-xx/regulations/part.yaml"
+    away.parent.mkdir(parents=True)
+    away.write_text("rules:\n  - name: asked\n  broken: [\n")
+    assert program.check() == []
+    assert program.assemble().report["notes"] == [
+        "asked is asked as a fact, and outside the slot map's pool "
+        "us-xx:regulations/part can't be read, so it may work it out"
+    ]
+
+
+# --- one fact for several inputs --------------------------------------------------------
+
+
+@pytest.fixture
+def pay_and_rent(program: Program) -> Program:
+    """Two files that read one name. In one it is the rent, in the other the pay."""
+
+    program.file("cash", _usd("cash_help", "max(0, 500 - countable_amount)"))
+    program.file("rent", _usd("rent_help", "min(100, countable_amount)"))
+    program.map(roots=("cash", "rent"), outputs=("cash_help", "rent_help"))
+    return program
+
+
+AMOUNT = {"countable_amount": ("Household", "amount")}
+CASH, RENT = (f"{MANUAL}/{file}#input.countable_amount" for file in ("cash", "rent"))
+
+
+def _line(program: Program, file: str, name: str) -> int:
+    text = (program.root / STATE / f"{file}.yaml").read_text().splitlines()
+    return text.index(f"- name: {name}") + 1
+
+
+def test_one_name_in_two_files_is_refused_until_the_fact_names_both(
+    pay_and_rent: Program, capsys
+) -> None:
+    program = pay_and_rent
+    cash = f"{MANUAL}/cash#cash_help (line {_line(program, 'cash', 'cash_help')})"
+    rent = f"{MANUAL}/rent#rent_help (line {_line(program, 'rent', 'rent_help')})"
+    write_facts(program.root, AMOUNT, fills={"countable_amount": None})
+    [failure] = program.check()
+    assert failure.endswith(
+        f"and nothing answers it: {cash} and {rent} read an input of this name, the "
+        "engine gives them one value, and .axiom/composer/facts.yaml doesn't say that "
+        f"they mean the same. If they do, write under the fact: fills: [{CASH}, "
+        f"{RENT}]. If not, one page needs another name"
+    )
+
+    write_facts(program.root, AMOUNT, fills={"countable_amount": [CASH]})
+    [failure] = program.check()
+    assert failure.endswith(
+        f"{rent} reads an input of this name that the fact in "
+        f".axiom/composer/facts.yaml doesn't fill, beside {cash}. If it means the same, "
+        f"add under fills: {RENT}. If not, its page needs another name"
+    )
+
+    write_facts(program.root, AMOUNT, fills={"countable_amount": [RENT, CASH]})
+    assert program.check() == []
+    assert program.assemble().report["facts"] == {"countable_amount": [CASH, RENT]}
+    argv = ["assemble", "--root", str(program.root), "--slot-map", str(program.slots)]
+    assert pa.run_programs([*argv, "--dry-run"]) == 0
+    assert f"fact countable_amount fills {CASH}, {RENT}\n" in capsys.readouterr().out
+
+
+def test_a_loaded_file_counts_also_where_no_answer_reads_it(program: Program) -> None:
+    # The engine asks for one value of the name in the whole program.
+    program.file("root", _usd("out", "countable_amount"), imports=("part",))
+    program.file("part", _usd("aside", "countable_amount"))
+    program.map()
+    write_facts(program.root, AMOUNT, fills={"countable_amount": None})
+    [reason] = program.reasons()
+    assert f"{MANUAL}/part#aside (line " in reason
+
+
+def test_a_fact_for_one_file_needs_no_more_words(program: Program) -> None:
+    program.file("root", _usd("out", "countable_amount"), _usd("b", "countable_amount"))
+    program.file("other", _usd("other", "countable_amount"))  # not loaded
+    program.map(outputs=("out", "b"))
+    write_facts(program.root, AMOUNT, fills={"countable_amount": None})
+    assert program.reasons() == []
+    # Said, and wrong.
+    write_facts(program.root, AMOUNT, fills={"countable_amount": [CASH]})
+    [reason] = program.reasons()
+    assert f"add under fills: {MANUAL}/root#input.countable_amount" in reason
+
+
+@pytest.mark.parametrize(
+    "fills", [[], CASH, [CASH, CASH], [f"{MANUAL}/cash#countable_amount"], [1], ["a"]]
+)
+def test_a_wrong_fill_of_a_fact_is_none(tmp_path: Path, fills) -> None:
+    write_facts(tmp_path, AMOUNT, [], fills={"countable_amount": fills})
+    with pytest.raises(FactsError, match="fills a list of different inputs"):
+        pa.load_facts(tmp_path)
 
 
 # --- the file --------------------------------------------------------------------------

@@ -8,6 +8,12 @@
       - name: household_lives_in_state
         about: Household
         kind: yes or no
+      - name: countable_pay
+        about: Household
+        kind: amount
+        fills:
+          - us-xx:policies/agency/manual/cash#input.countable_pay
+          - us-xx:policies/agency/manual/food#input.countable_pay
       - name: nobody_of_the_household_strikes
         about: Household
         kind: yes or no
@@ -26,7 +32,11 @@
         fills:
           - us-xx:policies/agency/manual/strike#relation.striker_of_home
 
-Each fact has the name that the rules read, whom it is about and its kind.
+Each fact has the name that the rules read, whom it is about and its kind. The
+engine gives one value to every input of that name, also where two files mean
+something else by it. So a fact that several files of a program read also names
+the inputs that it ``fills``. If one of them means something else, its page needs
+another name.
 
 A list is what somebody states once, such as the people of a household, with every
 relation that it fills. It ``holds`` everybody or only some of the people. That is
@@ -70,6 +80,9 @@ class Fact:
     name: str
     about: str
     kind: str
+    #: The inputs that it fills, by their full address. ``None``: not said, which
+    #: is enough for a fact that one file reads.
+    fills: tuple[str, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -116,14 +129,29 @@ def load_facts(root: Path) -> dict[str, Fact]:
     for entry in entries:
         if (
             not isinstance(entry, Mapping)
-            or set(entry) != set(_FACT_KEYS)
+            or set(entry) - {"fills"} != set(_FACT_KEYS)
             or not all(isinstance(entry[key], str) and entry[key] for key in _FACT_KEYS)
         ):
             raise FactsError(
-                f"{label}: a fact has a name, whom it is about and its kind, and "
-                f"nothing else: {entry!r}"
+                f"{label}: a fact has a name, whom it is about and its kind, perhaps "
+                f"the inputs that it fills, and nothing else: {entry!r}"
             )
-        fact = Fact(*(entry[key] for key in _FACT_KEYS))
+        fills = entry.get("fills")
+        if "fills" in entry and not (
+            isinstance(fills, list)
+            and fills
+            and all(isinstance(ref, str) for ref in fills)
+            and all(ref.partition("#")[2] == f"input.{entry['name']}" for ref in fills)
+            and len(set(fills)) == len(fills)
+        ):
+            raise FactsError(
+                f"{label}: fact {entry['name']} fills a list of different inputs, each "
+                f"written <file>#input.{entry['name']}, and not {fills!r}"
+            )
+        fact = Fact(
+            *(entry[key] for key in _FACT_KEYS),
+            fills=tuple(fills) if fills is not None else None,
+        )
         if fact.kind not in FACT_KINDS:
             raise FactsError(
                 f"{label}: fact {fact.name} has the kind {fact.kind!r}, which is none "

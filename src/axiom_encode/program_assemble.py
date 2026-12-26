@@ -789,9 +789,10 @@ def _relation_of(
     """The relation that the engine gives ``reader`` under ``name``.
 
     That is the one of the reader's own file. Without one the answer depends on the
-    engine: the one that this encoder is tested with counts nobody, a newer one
-    takes the relation of an imported file. So there is none here, which is right
-    for both. A derived relation filters the one that its file names with its
+    engine. The one that this encoder is tested with looks in an imported file only
+    if the counted value is a rule of an imported file, and counts nobody otherwise.
+    A newer one always takes the relation of an imported file. So there is none
+    here, which is right for both. A derived relation filters the one that its file names with its
     address, or one of its own file.
     """
 
@@ -1208,6 +1209,9 @@ def _scope_mapping(program: str, targets: Iterable[str]) -> dict[str, list[str]]
     return ordered
 
 
+_TWICE = "is a name that two entries of the script's own would get"
+
+
 def _duplicate_names(
     scope_targets: Sequence[str],
     modules: Mapping[str, Module],
@@ -1353,14 +1357,22 @@ def _count_misfit(
         # Somebody who is counted in this relation has at least that household.
         if member in _THINGS or through == base:
             return None
+        way_out = (
+            f"ask about the {member} instead, with a rule that counts the {own} in "
+            f"{base.ref}"
+            if own == PERSON
+            else f"if {member} means a person, the page has to call it {PERSON}"
+        )
         return (
             f"{reader.ref} asks for the {member} of a {own}, the engine finds none if "
-            "nobody states one, and the program has no stop for that"
+            f"nobody states one, and the program has no stop for that: {way_out}"
         )
     if own != output.entity:
         return (
             f"{reader.ref} counts the people of a {own}, and {output.ref} is about a "
-            f"{output.entity}, so the program has no place for its stop"
+            f"{output.entity}, so the program has no place for its stop: ask for "
+            f"{reader.name} in a program about a {own}, or let the page count in a "
+            f"relation of the {output.entity}"
         )
     if base.members[0] != PERSON:
         return (
@@ -1589,8 +1601,48 @@ def _near(name: str, result: Walk) -> str:
     return f" ({'; '.join(near)})" if near else ""
 
 
+def _inputs_of(name: str, loaded: Iterable[Module]) -> dict[str, Rule]:
+    """The first rule of each loaded file that reads ``name``, by the input's address."""
+
+    return {
+        f"{module.target}#input.{name}": rule
+        for module in loaded
+        for rule in reversed(module.rules)
+        if name in rule.reads
+    }
+
+
+def _not_filled(fact: Fact, inputs: Mapping[str, Rule]) -> str | None:
+    """Why the checkout doesn't say that all ``inputs`` of this name are the fact."""
+
+    if fact.fills is None and len(inputs) < 2:
+        return None
+    missing = [ref for ref in inputs if ref not in (fact.fills or ())]
+    if not missing:
+        return None
+    where = {ref: f"{rule.ref} (line {rule.line})" for ref, rule in inputs.items()}
+    label = "/".join(FACTS_FILE)
+    if fact.fills is None:
+        return (
+            f"{' and '.join(where.values())} read an input of this name, the engine "
+            f"gives them one value, and {label} doesn't say that they mean the same. "
+            f"If they do, write under the fact: fills: [{', '.join(inputs)}]. If not, "
+            "one page needs another name"
+        )
+    others = " and ".join(where[ref] for ref in inputs if ref not in missing)
+    beside = f", beside {others}" if others else ""
+    return (
+        f"{' and '.join(where[ref] for ref in missing)} reads an input of this name "
+        f"that the fact in {label} doesn't fill{beside}. If it means the same, add "
+        f"under fills: {', '.join(missing)}. If not, its page needs another name"
+    )
+
+
 def _open_names(
-    outputs: Sequence[str], result: Walk, facts: Mapping[str, Fact]
+    outputs: Sequence[str],
+    result: Walk,
+    facts: Mapping[str, Fact],
+    loaded: Sequence[Module],
 ) -> list[Refusal]:
     """Each name that nothing answers, unless a listed fact stands for it."""
 
@@ -1620,7 +1672,9 @@ def _open_names(
             )
         else:
             need = _need(name, readers, result.known(), result.relations)
-            why = _fact_misfit(facts[name], need)
+            why = _fact_misfit(facts[name], need) or _not_filled(
+                facts[name], _inputs_of(name, loaded)
+            )
         if why is not None:
             refusals.append(
                 Refusal(name, "open", f"read by {asked}, and nothing answers it: {why}")
@@ -1712,8 +1766,12 @@ def assemble(
     stated = sorted(
         {people for item in answers for people in item.people}, key=lambda p: p.name
     )
-    kept = {entry["name"] for entry in entries}
-    kept |= {people.nobody for people in stated if people.nobody is not None}
+    nobody = {people.nobody for people in stated if people.nobody is not None}
+    kept = [*(entry["name"] for entry in entries), *sorted(nobody)]
+    refusals.extend(
+        Refusal(name, "scope", f"{_TWICE}: a list needs another name")
+        for name in sorted({name for name in kept if kept.count(name) > 1})
+    )
     refusals.extend(
         item
         for item in _duplicate_names(scope_targets, modules, kept)
@@ -1729,7 +1787,13 @@ def assemble(
         if target in modules and modules[target].kind == "composition"
     )
     refusals.extend(_name_bindings(modules, final))
-    refusals.extend(_open_names(slot_map.outputs, final, facts or {}))
+    facts = facts or {}
+    loaded = [
+        modules[target]
+        for target in sorted(_import_closure(scope_targets, modules))
+        if target in modules
+    ]
+    refusals.extend(_open_names(slot_map.outputs, final, facts, loaded))
     spec: dict[str, Any] = {
         "program": slot_map.program,
         "period": slot_map.period,
@@ -1804,6 +1868,12 @@ def assemble(
             | ({"nobody": item.nobody} if item.nobody is not None else {})
             for item in stated
         ],
+        # Each fact that is asked: the inputs of the program that it fills.
+        "facts": {
+            name: sorted(_inputs_of(name, loaded))
+            for name in sorted(final.slots)
+            if name in facts
+        },
         "notes": [
             f"{name} is asked as a fact; the pool has the name too{near}"
             for name in sorted(final.slots)
@@ -1811,7 +1881,7 @@ def assemble(
         ]
         + [
             f"{name} is asked as a fact, and outside the slot map's pool "
-            f"{' and '.join(found)} works it out"
+            f"{' and '.join(found)}"
             for name in sorted(final.slots)
             if (found := (elsewhere or {}).get(name))
         ],
@@ -2431,6 +2501,9 @@ def _print_report(
         print(f"REFUSED {item['op']} {item['slot']}: {item['reason']}")
     for item in report["lists"]:
         print(f"list {item['name']} fills {', '.join(item['fills'])}")
+    for name, inputs in report["facts"].items():
+        if len(inputs) > 1:
+            print(f"fact {name} fills {', '.join(inputs)}")
     for note in report["notes"]:
         print(f"note: {note}")
     declared = [item for item in report["unfilled_slots"] if "unit" in item]
@@ -2468,13 +2541,17 @@ _JURISDICTION = re.compile(r"[a-z]{2}(-[a-z0-9]+)*")
 def _worked_out_elsewhere(
     root: Path, names: Iterable[str], modules: Mapping[str, Module]
 ) -> dict[str, list[str]]:
-    """The files that define one of ``names`` and that ``modules`` doesn't have."""
+    """What the files that ``modules`` doesn't have say about each of ``names``.
+
+    Such a file is no part of the program. One that can't be read is named and
+    stops nothing.
+    """
 
     wanted = set(names)
     if not wanted:
         return {}
     words = "|".join(re.escape(name) for name in sorted(wanted)).encode()
-    defines = re.compile(rb"\bname:\s*[\"']?(?:" + words + rb")\b")
+    defines = re.compile(rb"\bname:\s*[\"']?(" + words + rb")\b")
     found: dict[str, list[str]] = {}
     for base in sorted(root.iterdir()):
         if not _JURISDICTION.fullmatch(base.name) or not base.is_dir():
@@ -2484,11 +2561,18 @@ def _worked_out_elsewhere(
             target = target[: -len(RULESPEC_FILE_SUFFIX)]
             if path.name.endswith(RULESPEC_TEST_FILE_SUFFIX) or target in modules:
                 continue
-            if not defines.search(path.read_bytes()):
+            named = {match[1].decode() for match in defines.finditer(path.read_bytes())}
+            if not named:
                 continue
-            for rule in _read_module(root, path, target, {}).value_rules():
-                if rule.name in wanted:
-                    found.setdefault(rule.name, []).append(target)
+            try:
+                rules = _read_module(root, path, target, {}).value_rules()
+            except (AssembleError, RecursionError, ValueError):
+                says = f"{target} can't be read, so it may work it out"
+            else:
+                named &= {rule.name for rule in rules}
+                says = f"{target} works it out"
+            for name in sorted(named):
+                found.setdefault(name, []).append(says)
     return found
 
 
