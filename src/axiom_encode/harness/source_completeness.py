@@ -33851,6 +33851,8 @@ def _companion_test_issues(
         module_payload,
         principal_rules,
         formula_environment,
+        module=local_module,
+        source=source_text,
         exports=floor_imported_exports,
         run_cases=execution_test_cases,
         cases=test_cases,

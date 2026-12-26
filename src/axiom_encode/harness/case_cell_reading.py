@@ -20,17 +20,20 @@ import ast
 import contextlib
 import contextvars
 import math
-import re
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from types import SimpleNamespace
 from typing import Any
 
 from . import source_completeness as sc
-from .asserted_import_amounts import imported_amounts, with_asserted_amounts
+from .asserted_import_amounts import exact_case, imported_amounts
+from .stated_result import StatedResult, clauses, shared_words, stated_result
 
 _ENGINE_PASSED_CASES: contextvars.ContextVar[frozenset[int]] = contextvars.ContextVar(
     "engine_passed_cases", default=frozenset()
 )
+
+_MONEY = ("Money", "Decimal")
 
 
 @contextlib.contextmanager
@@ -58,39 +61,31 @@ def note_passed(
 
 @dataclass
 class CaseCellReading:
+    module: str
+    source: str
     rules: dict[str, dict[str, Any]]
+    declared: Mapping[str, dict[str, Any]]  # every rule and input by its name
     environment: dict[str, Any]
     selectors: Mapping[str, str]  # table name -> its band selector
     passed: Collection[int]
     imports: Mapping[str, str]  # name -> exact target of an imported amount
     _runs: dict[tuple[str, int], tuple | None] = field(default_factory=dict)
-    _views: dict[int, tuple[dict[str, Any], dict[str, Any]]] = field(
-        default_factory=dict
-    )
 
     def run(self, name: str, case: dict[str, Any]) -> tuple | None:
-        """``(case view, asserted dependencies, execution)`` of one proven run."""
+        """``(exact case, asserted dependencies, execution)`` of one proven run."""
 
         key = (name, id(case))
         if key not in self._runs:
             self._runs[key] = self._run(name, case) if id(case) in self.passed else None
         return self._runs[key]
 
-    def _view(self, case: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
-        """The case as this reading sees it, and its asserted dependencies."""
-
-        if id(case) not in self._views:
-            view = with_asserted_amounts(case, self.imports)
-            self._views[id(case)] = (
-                view,
-                sc._case_asserted_dependency_environment(
-                    self.rules, view, formula_environment=self.environment
-                ),
-            )
-        return self._views[id(case)]
-
     def _run(self, name: str, case: dict[str, Any]) -> tuple | None:
-        view, dependencies = self._view(case)
+        view = exact_case(case, self.module, self.imports)
+        if view is None:
+            return None
+        dependencies = sc._case_asserted_dependency_environment(
+            self.rules, view, formula_environment=self.environment
+        )
         execution = sc._case_formula_execution(
             self.rules[name],
             view,
@@ -100,26 +95,81 @@ class CaseCellReading:
         if execution is None:
             return None
         value = sc._formula_execution_runtime_value(execution)
-        # One listed result makes the engine read a row for every result.
-        expected = sc._test_case_asserted_output_value(
-            case, name, principal_rules=self.rules
-        )
         if (
             value is sc._UNRESOLVED_CONDITION_VALUE
             or not sc._asserted_formula_runtime_values_equal(
-                self.rules[name], value, expected
+                self.rules[name], value, sc._test_case_asserted_output_value(view, name)
             )
         ):
             return None
 
-        def cell(table: str, index: str) -> str | None:
-            band = dependencies.get(index)
-            return _cell_name(table, band) if type(band) is int else None
-
-        leaf = _replace_cells(execution.leaf, self.selectors, cell)
+        leaf = _replace_cells(
+            execution.leaf,
+            self.selectors,
+            lambda table, index: _cell_name(table, dependencies.get(index)),
+        )
         if leaf is None:
             return None
         return view, dependencies, replace(execution, leaf=leaf)
+
+    def _amount(self, name: str, run: tuple, stated: StatedResult) -> Any:
+        """The one amount of a run in the stated form: its value, True for a flat
+        result, None if the reached formula has another form."""
+
+        view, dependencies, execution = run
+        expression = sc._parse_formula_expression(execution.leaf)
+        # A band number is no amount, even where it equals a printed one.
+        if expression is None or self.rules[name].get("dtype") not in _MONEY:
+            return None
+
+        def constant(node: ast.expr) -> float | None:
+            if not isinstance(node, (ast.Name, ast.Constant)):
+                return None
+            value = sc._known_numeric_formula_value(
+                node, execution.constant_environment
+            )
+            return None if value is None else float(value)
+
+        amount = stated.amount(expression, constant, self._named, self._counts)
+        if not amount:
+            return None if amount is None else True
+        given = sc._case_input_formula_environment(view) or {}
+        value = given.get(amount, dependencies.get(amount))
+        return None if type(value) is bool else value
+
+    def _named(self, name: str, words: str) -> bool:
+        """Whether two words of the name are printed, more than of any other amount."""
+
+        shared = {
+            other: shared_words(other, words)
+            for other in {*self.declared, *self.imports}
+            if other in self.imports or self.declared[other].get("dtype") in _MONEY
+        }
+        own = shared.pop(name, 0)
+        return own >= 2 and own > max(shared.values(), default=0)
+
+    def _counts(self, name: str, noun: str) -> bool:
+        dtype = self.declared.get(name, {}).get("dtype")
+        return dtype in ("Count", "Integer") and shared_words(name, noun) == 1
+
+    def _every_version(self, name: str, cases: Iterable[dict[str, Any]]) -> bool:
+        """Whether the cases run every version of each rule behind the result."""
+
+        behind, found = [name], set()
+        while behind:
+            rule = self.declared.get(behind.pop())
+            if rule is None or rule["name"] in found:
+                continue
+            found.add(rule["name"])
+            behind += sc._FORMULA_IDENTIFIER.findall(sc._rule_formula_text(rule))
+            versions = rule.get("versions")
+            if not isinstance(versions, list) or len(versions) < 2:
+                continue
+            dated = _dated(versions, range(len(versions)))
+            chosen = {sc._selected_temporal_version_indexes(dated, c) for c in cases}
+            if chosen != {(index,) for index in range(len(versions))}:
+                return False
+        return True
 
     def formula_witnesses(
         self,
@@ -131,52 +181,38 @@ class CaseCellReading:
     ) -> set[tuple[str, str]]:
         """Witnesses of one source formula, under the original case's identity."""
 
-        # The split of one item among classes has an owner with its own evidence.
-        if sc.allocation_subject(branch.text):
+        stated = stated_result(self.source, branch.start, branch.end)
+        if stated is None:
             return set()
-        extract = reading["extract_numeric_occurrences"]
-        printed = sc._formula_branch_computation_occurrences(
-            branch,
-            interval=sc._formula_branch_interval(
-                branch, extract_numeric_occurrences=extract
-            ),
-            extract_numeric_occurrences=extract,
+        interval = sc._formula_branch_interval(
+            branch, extract_numeric_occurrences=reading["extract_numeric_occurrences"]
         )
-        rates = {float(o.value) for o in printed if o.has_rate_context}
-        numbers: list[set[float]] = []
-        end = -1
-        # Without a percentage, a limit such as "less than $10" may be the result.
-        for o in sorted(
-            printed if rates else extract(branch.text), key=lambda o: (o.start, -o.end)
-        ):
-            if o.start >= end:
-                numbers.append(set())
-            numbers[-1].add(float(o.value))
-            end = max(end, o.end)
         found: set[tuple[str, str]] = set()
         for name in rule_names:
+            shown = []
             for case in asserted_by_rule.get(name, ()):
                 run = self.run(name, case)
-                if run is None:
-                    continue
-                view, dependencies, execution = run
-                if not _is_printed_arithmetic(
-                    execution, branch.computation_text, rates, list(numbers)
+                amount = run and self._amount(name, run, stated)
+                if amount is None or (
+                    stated.kind in ("rate", "excess")
+                    and interval is not None
+                    and not sc._interval_contains(interval, float(amount))
                 ):
                     continue
-                found.update(
-                    (rule, witness.replace(f"case:{id(view)}", f"case:{id(case)}"))
-                    for rule, witness in sc._formula_branch_test_witnesses(
-                        branch,
-                        principal_rules=self.rules,
-                        rule_names={name},
-                        asserted_by_rule={name: [view]},
-                        formula_environment=self.environment,
-                        dependency_cache={id(view): dependencies},
-                        execution_cache={(name, id(view)): execution},
-                        **reading,
-                    )
-                )
+                view, dependencies, execution = run
+                if sc._formula_branch_test_witnesses(
+                    branch,
+                    principal_rules=self.rules,
+                    rule_names={name},
+                    asserted_by_rule={name: [view]},
+                    formula_environment=self.environment,
+                    dependency_cache={id(view): dependencies},
+                    execution_cache={(name, id(view)): execution},
+                    **reading,
+                ):
+                    shown.append(case)
+            if self._every_version(name, shown):
+                found |= {(name, f"case:{id(case)}") for case in shown}
         return found
 
     def shows_boundary(
@@ -188,64 +224,69 @@ class CaseCellReading:
         principal_rule_paths: dict[str, set[tuple[str, ...]]],
         **reading: Any,
     ) -> bool:
-        """Whether a proven run stands on the boundary and turns on it."""
+        """Whether a run on the edge has the form of the clause that holds the edge."""
 
-        views = {
-            name: [
-                run[0]
+        edge = float(boundary.value)
+        stated = self._owner(edge, reading["extract_numeric_occurrences"])
+        if stated is None:
+            return False
+        for name in sc._rules_covering_branch(branch, principal_rule_paths):
+            # The amount shows the edge of a printed minimum only in a rule that
+            # gives this minimum in another case.
+            if stated.kind == "edge" and not any(
+                self._amount(name, run, StatedResult("flat", stated.numbers))
                 for case in asserted_by_rule.get(name, ())
                 if (run := self.run(name, case))
-            ]
-            for name in sc._rules_covering_branch(branch, principal_rule_paths)
-        }
-        return any(views.values()) and bool(
-            sc._branch_boundary_test_witnesses(
-                branch,
-                boundary,
-                principal_rules=self.rules,
-                principal_rule_paths=principal_rule_paths,
-                asserted_by_rule=views,
-                formula_environment=self.environment,
-                **reading,
-            )
-        )
-
-
-def _is_printed_arithmetic(
-    execution: Any, text: str, rates: set[float], numbers: list[set[float]]
-) -> bool:
-    """Whether the reached result holds nothing that the clause doesn't print.
-
-    Each number stands in the clause, as often as it is used, and an addition or
-    a division is named there. A percentage is a factor of one amount, used once.
-    ``numbers`` holds the readings of each printed number.
-    """
-
-    leaf, constants = execution.leaf, execution.constant_environment
-    expression = sc._parse_formula_expression(leaf)
-    if expression is None:
+            ):
+                continue
+            shown = []
+            for case in asserted_by_rule.get(name, ()):
+                run = self.run(name, case)
+                amount = run and self._amount(name, run, stated)
+                if (
+                    amount is not None
+                    and (amount is True or math.isclose(float(amount), edge))
+                    and sc._branch_boundary_test_witnesses(
+                        branch,
+                        boundary,
+                        principal_rules=self.rules,
+                        principal_rule_paths=principal_rule_paths,
+                        asserted_by_rule={name: [run[0]]},
+                        formula_environment=self.environment,
+                        **reading,
+                    )
+                ):
+                    shown.append(case)
+            if shown and self._every_version(name, shown):
+                return True
         return False
-    called = {id(n.func) for n in ast.walk(expression) if isinstance(n, ast.Call)}
-    amounts = 0
-    for node in ast.walk(expression):
-        if not isinstance(node, (ast.Name, ast.Constant)) or id(node) in called:
-            continue
-        value = sc._known_numeric_formula_value(node, constants)
-        if value is None:
-            amounts += 1
-        elif value != 0:
-            same = [n for n in numbers if any(math.isclose(v, value) for v in n)]
-            if not same:
-                return False
-            numbers.remove(same[0])
-    named = sc._formula_operation_kinds(text) | {"multiply"}
-    if re.search(r"\bexcess\b", text, flags=re.IGNORECASE):
-        named.add("subtract")
-    return sc._formula_ast_operation_kinds(leaf) <= named and (
-        not rates
-        or amounts == 1
-        and all(sc._formula_has_numeric_factor(leaf, constants, r) for r in rates)
-    )
+
+    def _owner(self, edge: float, extract: Any) -> StatedResult | None:
+        """What the one clause that holds the edge states."""
+
+        held, beside = [], []
+        for start, end in clauses(self.source):
+            text = self.source[start:end].strip()
+            interval = sc._formula_branch_interval(
+                SimpleNamespace(text=text), extract_numeric_occurrences=extract
+            )
+            if interval is None:
+                continue
+            for bound, holds in (
+                (interval.lower, interval.lower_inclusive),
+                (interval.upper, interval.upper_inclusive),
+            ):
+                if bound is not None and math.isclose(float(bound.value), edge):
+                    (held if holds else beside).append((start, end))
+        if len(held) == 1:
+            return stated_result(self.source, *held[0])
+        # "If the dues are less than $10, the dues shall be $10": on the edge the
+        # amount itself is the result.
+        if not held and len(beside) == 1:
+            flat = stated_result(self.source, *beside[0])
+            if flat is not None and (flat.kind, flat.numbers) == ("flat", (edge,)):
+                return StatedResult("edge", flat.numbers)
+        return None
 
 
 def _replace_cells(
@@ -295,23 +336,24 @@ def _dated_values(rule: Mapping[str, Any]) -> dict[int | None, Any] | None:
     ):
         return None
 
-    def dated(read: Callable[[dict[int, Any]], Any]) -> Any:
-        return sc._TemporalFormulaValue(
-            tuple(
-                (
-                    str(version.get("effective_from") or "").strip(),
-                    str(version.get("effective_to") or "").strip(),
-                    read(version["values"]),
-                )
-                for version in versions
-            ),
-            tuple(() for _ in versions),
-        )
-
-    return {None: dated(dict)} | {
-        band: dated(lambda values, band=band: values[band])
+    return {None: _dated(versions, [dict(v["values"]) for v in versions])} | {
+        band: _dated(versions, [v["values"][band] for v in versions])
         for band in versions[0]["values"]
     }
+
+
+def _dated(versions: Sequence[Mapping[str, Any]], values: Iterable[Any]) -> Any:
+    return sc._TemporalFormulaValue(
+        tuple(
+            (
+                str(version.get("effective_from") or "").strip(),
+                str(version.get("effective_to") or "").strip(),
+                value,
+            )
+            for version, value in zip(versions, values)
+        ),
+        tuple(() for _ in versions),
+    )
 
 
 def case_cell_reading(
@@ -319,6 +361,8 @@ def case_cell_reading(
     principal_rules: Mapping[str, dict[str, Any]],
     formula_environment: Mapping[str, Any],
     *,
+    module: str | None,
+    source: str,
     exports: Iterable[Any] = (),
     run_cases: Sequence[Any] | None,
     cases: Sequence[Any] | None,
@@ -334,19 +378,22 @@ def case_cell_reading(
         for run, case in zip(run_cases or (), cases or ())
         if id(run) in engine_passed
     }
-    if not passed or not payload:
+    if not passed or not payload or not module:
         return None
     declared = [
         item
         for kind in ("rules", "inputs")
         for item in payload.get(kind) or ()
-        if isinstance(item, dict)
+        if isinstance(item, dict) and isinstance(item.get("name"), str)
     ]
-    names = [item.get("name") for item in declared]
+    names = [item["name"] for item in declared]
     selectors, constants = {}, {}
     for rule in declared:
-        table, band = rule.get("name"), rule.get("indexed_by")
-        values = _dated_values(rule) if band in principal_rules else None
+        table, band = rule["name"], rule.get("indexed_by")
+        if isinstance(band, list) and len(band) == 1:
+            band = band[0]
+        known = isinstance(band, str) and band in principal_rules
+        values = _dated_values(rule) if known else None
         if values is not None and names.count(table) == 1:
             selectors[table] = band
             constants[table] = values.pop(None)
@@ -372,4 +419,9 @@ def case_cell_reading(
             versions.append(version if text is None else {**version, "formula": text})
         rules[name] = {**rule, "versions": versions} if versions else rule
     environment = {**formula_environment, **constants}
-    return CaseCellReading(rules, environment, selectors, passed, imports)
+    by_name = {
+        item["name"]: item for item in declared if names.count(item["name"]) == 1
+    }
+    return CaseCellReading(
+        module, source, rules, by_name, environment, selectors, passed, imports
+    )

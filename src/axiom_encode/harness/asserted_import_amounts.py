@@ -19,20 +19,44 @@ from . import source_completeness as sc
 _AMOUNT_DTYPES = frozenset({"Money", "Decimal", "Rate", "Count", "Integer"})
 
 
-def with_asserted_amounts(
-    case: dict[str, Any], imports: Mapping[str, str]
-) -> dict[str, Any]:
-    """A copy of the case in which each asserted imported amount is an input."""
+def exact_case(
+    case: dict[str, Any], module: str, imports: Mapping[str, str]
+) -> dict[str, Any] | None:
+    """The case with nothing but the module's own targets and its imported amounts.
 
-    given = sc._case_input_formula_environment(case)
-    if given is None:
-        return dict(case)
-    asserted = {
-        target: case["output"][target]
-        for name, target in imports.items()
-        if name not in given and type(case["output"].get(target)) in (int, float)
+    Names alone can't tell a local input from another module's input or result, so
+    every other target goes out. An amount that is both an own input and an import
+    can't be told apart, and a case that lists results reads its inputs from rows;
+    neither is read at all.
+    """
+
+    given, asserted = case.get("input"), case.get("output")
+    if (
+        not isinstance(given, dict)
+        or not isinstance(asserted, dict)
+        or case.get("tables") is not None
+        or any(isinstance(value, list) for value in asserted.values())
+    ):
+        return None
+    own = {
+        str(key): value
+        for key, value in given.items()
+        if str(key).startswith(f"{module}#input.")
     }
-    return {**case, "input": {**case["input"], **asserted}}
+    names = {key.rpartition("#input.")[2] for key in own}
+    amounts = {
+        target: asserted[target]
+        for target in imports.values()
+        if type(asserted.get(target)) in (int, float)
+    }
+    if names & {target.rpartition("#")[2] for target in amounts}:
+        return None
+    results = {
+        key: value
+        for key, value in asserted.items()
+        if str(key).startswith(f"{module}#")
+    }
+    return {**case, "input": {**own, **amounts}, "output": results}
 
 
 def imported_amounts(

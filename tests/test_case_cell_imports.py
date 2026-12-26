@@ -10,13 +10,14 @@ import copy
 import hashlib
 import json
 import os
+from dataclasses import replace
 
 import pytest
 import yaml
 
 from axiom_encode.harness.asserted_import_amounts import (
+    exact_case,
     imported_amounts,
-    with_asserted_amounts,
 )
 from axiom_encode.harness.imported_export_evidence import ResolvedImportedExport
 from axiom_encode.harness.validator_pipeline import ValidatorPipeline
@@ -184,8 +185,9 @@ def test_which_imports_are_amounts():
 def test_the_case_itself_is_not_changed():
     case = cases(provider=True)[0]
     before = copy.deepcopy(case)
-    view = with_asserted_amounts(case, {"farm_income": INCOME})
-    assert view["input"][INCOME] == 3000
+    view = exact_case(case, LOCAL, {"farm_income": INCOME})
+    assert view["input"] == {INCOME: 3000}
+    assert set(view["output"]) == {f"{LOCAL}#dues_band", f"{LOCAL}#yearly_dues"}
     assert case == before
 
 
@@ -193,15 +195,38 @@ def test_the_case_itself_is_not_changed():
 def test_only_a_plain_number_is_an_amount(value):
     case = cases(provider=True)[0]
     case["output"][INCOME] = value
-    view = with_asserted_amounts(case, {"farm_income": INCOME})
-    assert INCOME not in view["input"]
+    view = exact_case(case, LOCAL, {"farm_income": INCOME})
+    assert view is None or view["input"] == {}
 
 
-def test_an_input_of_that_name_keeps_its_value():
-    case = cases(provider=True)[0]
-    case["input"][f"{LOCAL}#input.farm_income"] = 12
-    view = with_asserted_amounts(case, {"farm_income": INCOME})
-    assert view["input"] == case["input"]
+def test_an_own_input_and_an_import_of_one_name_cannot_be_told_apart():
+    tests = cases(provider=True)
+    for case in tests:
+        case["input"][f"{LOCAL}#input.farm_income"] = case["output"][INCOME]
+    assert exact_case(tests[0], LOCAL, {"farm_income": INCOME}) is None
+    assert findings(tests=tests) == ALL
+
+
+def test_an_edge_of_another_modules_input_shows_nothing():
+    # The other module takes $1,000 of costs off $9,000. The rule here gets $8,000,
+    # so no case stands on the edge, whatever that module calls its own input.
+    tests = cases(provider=True)
+    for case in tests:
+        if case["name"] == "income 9000":
+            case["input"] = {
+                f"{PROVIDER}#input.farm_income": 9000,
+                f"{PROVIDER}#input.farm_costs": 1000,
+            }
+            case["output"][INCOME] = 8000
+            case["output"][f"{LOCAL}#yearly_dues"] = 240
+    assert findings(tests=tests) == (set(), {9000})
+
+
+def test_the_target_must_be_the_canonical_one():
+    moved = replace(
+        export(provider()), canonical_target="us:statutes/77/7/a#farm_income"
+    )
+    assert findings(exports=[moved]) == ALL
 
 
 def test_the_engine_checks_the_asserted_amount(real_engine, tmp_path):

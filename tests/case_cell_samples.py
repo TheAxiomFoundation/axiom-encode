@@ -151,11 +151,13 @@ def cases(
     return made
 
 
-def findings(payload, tests, *, passed=None, exports=()):
+def findings(
+    payload, tests, *, passed=None, exports=(), source=SOURCE, citation=CITATION
+):
     """The formula clauses and the edges that the tests don't show."""
 
     content = yaml.safe_dump(payload, sort_keys=False, allow_unicode=True)
-    profile = vp._numeric_profile_for_citation_path(CITATION)
+    profile = vp._numeric_profile_for_citation_path(citation)
     bindings = vp.collect_artifact_numeric_bindings(
         content,
         extract_named_scalars=vp.extract_named_scalar_occurrences,
@@ -164,8 +166,8 @@ def findings(payload, tests, *, passed=None, exports=()):
     with engine_passed_cases(tests if passed is None else passed):
         analysis = sc.analyze_complete_source_unit(
             content,
-            SOURCE,
-            corpus_citation_path=CITATION,
+            source,
+            corpus_citation_path=citation,
             test_cases=tests,
             extract_numeric_occurrences=functools.partial(
                 vp.extract_typed_numeric_inventory_occurrences_from_text,

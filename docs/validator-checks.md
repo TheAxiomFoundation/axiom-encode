@@ -2135,29 +2135,50 @@ within a version of every asserted output, here `2026-05`. Nothing rewrites the 
 ## Rates in a table
 
 The encoder writes the rates of income bands as a table and reads them by a band
-number: `income * rate[band]`. For the formula and the boundary finding the check
-reads the cell that a test case's own band selects, and the cell of a fixed index
-such as `top[3]`
+number: `income * rate[band]`. For the formula and the boundary finding a second
+reading takes the cell that a test case's own band selects, and the cell of a fixed
+index such as `top[3]`
 ([`harness/case_cell_reading.py`](../src/axiom_encode/harness/case_cell_reading.py)).
-It reads a case this way only if all of this holds:
+It only adds evidence, and only where it can show it exactly. Whatever else a module
+or a clause holds stays refused, as without this reading.
 
-- The engine ran the case without a finding, and the asserted result equals the one
-  that the check works out from the cell. A case that lists a result reads its inputs
-  from a row, so its plain inputs count only if its one row repeats them.
-- The band is a rule of the module that the case asserts, and the table prints the
-  same whole-number bands in every version.
-- The reached formula holds only numbers that the clause prints, each as often as it
-  is printed, and an addition or a division only if the clause names one. A
-  percentage is multiplied by one amount. So `income * rate[band] + 1` stays refused.
+**The clause** states its result in one of these forms
+([`harness/stated_result.py`](../src/axiom_encode/harness/stated_result.py)), and the
+reached formula is that form:
 
-This reading only adds evidence. It takes no other index, such as `rate[band + 1]`.
+| The clause prints | The formula |
+| --- | --- |
+| "is 3 percent of such income" | `income * rate` |
+| "is $40" | `flat` |
+| "is $40 plus 3 percent of the amount of income above $5,000" | `flat + rate * (income - edge)` |
+| "the yearly dues, divided by 4; minus $6 for each helper" | `dues / 4 - 6 * helpers`, in one rule |
+| "shall be the unpaid balance of the farm debt" | that amount alone |
 
-A case can't set an amount that another module works out, but it can assert it. Such
-an asserted amount counts as the amount of that one case
-([`harness/asserted_import_amounts.py`](../src/axiom_encode/harness/asserted_import_amounts.py)),
-under the same conditions. The assertion must name the exact target that the module
-imports, and that target must be a derived rule about the same entity. A case that
-doesn't assert the amount still has none.
+- A sign, a rounding, `max`, `floor` or one more term in the formula is refused. So is
+  a clause that prints an operation beside its form.
+- In the last two forms the amount's name must share two words with the printed
+  amount, more than any other amount of the module does. In the fourth, the count's
+  name must hold the word after "each".
+- `if amount < minimum: minimum else: amount` shows a printed minimum and its edge.
+
+**The case**
+
+- The engine ran it without a finding, and its asserted result equals the one that the
+  check works out.
+- Only targets of the module itself count, plus an amount that the case asserts under
+  the exact target that the module imports
+  ([`harness/asserted_import_amounts.py`](../src/axiom_encode/harness/asserted_import_amounts.py)).
+  Another module's input or result never does, whatever its name. A case that lists a
+  result, or that gives an own input the name of an import, isn't read.
+- The income of the case lies in the clause's range.
+- On an edge the case must stand on the edge, and its result must have the form and
+  the rate of the one clause that holds the edge. The right band alone shows nothing.
+
+**Versions.** Each version of each rule behind the result needs its own case. A case
+of one year never covers the rate of another.
+
+A table is read by one rule of the module, named as `band` or `[band]`. Any other
+`indexed_by` leaves the table unread.
 
 ## The engine's record of a test case
 

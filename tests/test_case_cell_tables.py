@@ -7,18 +7,26 @@ after a run of the engine without a finding.
 
 from __future__ import annotations
 
+import copy
+import dataclasses
+import functools
+import math
 from types import SimpleNamespace
 
 import pytest
+import yaml
 
 from axiom_encode.harness import case_cell_reading as cells
-from axiom_encode.harness.allocation_sentence import allocation_subject
-from axiom_encode.harness.source_completeness import SourceStructureBranch
+from axiom_encode.harness import validator_pipeline as vp
 from axiom_encode.harness.validator_pipeline import ValidatorPipeline
 from tests.case_cell_samples import (
+    AMOUNT,
+    CITATION,
     DUES,
     LOCAL,
     RATES,
+    SOURCE,
+    TOPS,
     cases,
     derived,
     findings,
@@ -38,29 +46,136 @@ def test_a_right_table_is_read(dues):
     assert findings(module(dues=dues), cases()) == NONE
 
 
-def test_a_table_without_a_condition_is_read():
-    # No `if` in the rule itself: only the band says which income it is.
+def test_the_flat_band_needs_its_flat_amount():
+    # Without an `if`, a zero rate stands for the $40 of the first band. The three
+    # printed rates are shown, but no case on $5,000 gives the $40.
     rates = {0: 0.0, **RATES}
+    tests = cases(rates=rates)
+    for case in tests:
+        if case["output"][f"{LOCAL}#dues_band"] == 0:
+            case["output"][f"{LOCAL}#yearly_dues"] = 0
     payload = module(dues="farm_income * dues_rate[dues_band]", rates=rates)
-    tests = cases(incomes=(5001, 7000, 9000, 9001, 12000, 15000, 15001, 20000))
-    assert findings(payload, tests)[0] == set()
+    assert findings(payload, tests) == (set(), {5000})
 
 
 def test_nothing_changes_without_a_passed_engine_run():
     assert findings(module(), cases(), passed=()) == ALL
 
 
-@pytest.mark.parametrize(("step", "missing"), [(0, NONE), (1, ALL)])
-def test_the_result_of_another_row_shows_nothing(step, missing):
-    # One listed result makes the engine read the row for every result, so the
-    # plain input counts only if the row repeats it.
+@pytest.mark.parametrize("step", [0, 1, None])
+def test_a_case_that_lists_a_result_shows_nothing(step):
+    # One listed result makes the engine read a row for every result.
     tests = cases()
     for case in tests:
         ((income, amount),) = case["input"].items()
-        case["tables"] = {"Person": [{income: amount + step}]}
-        dues = f"{LOCAL}#yearly_dues"
-        case["output"][dues] = [case["output"][dues]]
-    assert findings(module(), tests) == missing
+        if step is not None:
+            case["tables"] = {"Person": [{income: amount + step}]}
+        if step != 0:
+            band = f"{LOCAL}#dues_band"
+            case["output"][f"{LOCAL}#other_dues"] = [case["output"][band]]
+    assert findings(module(), tests) == ALL
+
+
+def test_the_rate_must_stand_on_the_income_of_the_band():
+    payload = module(
+        dues="if dues_band == 0: flat_dues\nelse: town_income * dues_rate[dues_band]"
+    )
+    payload["inputs"].append({"name": "town_income", **AMOUNT})
+    tests = cases(lambda income, band, rate: 1000 * rate)
+    for case in tests:
+        case["input"][f"{LOCAL}#input.town_income"] = 1000
+    assert findings(payload, tests) == ({2, 3, 4}, {9000, 15000})
+
+
+def test_a_rule_that_rounds_its_result_is_not_read():
+    payload = module()
+    payload["units"] = [{"name": "USD", "kind": "currency", "minor_units": 2}]
+    payload["rules"][0]["rounding"] = "half_up"
+    assert findings(payload, cases()) == ALL
+
+
+def test_a_band_number_is_no_amount():
+    # The law prints $0 for the first band, whose number is 0. The rule gives $40.
+    free = SOURCE.replace("is $40;", "is $0;")
+    assert findings(module(), cases(), source=free) == (set(), {5000})
+
+
+def test_only_the_modules_own_targets_count():
+    other = "us:statutes/77/7/a"
+    tests = cases()
+    for case in tests:
+        ((_income, amount),) = case["input"].items()
+        case["input"] = {f"{other}#input.farm_income": amount}
+    assert findings(module(), tests) == ALL
+    tests = cases()
+    for case in tests:
+        case["output"][f"{other}#dues_band"] = case["output"].pop(f"{LOCAL}#dues_band")
+    assert findings(module(), tests) == ALL
+
+
+@pytest.mark.parametrize("top", ["15000", "dues_top[2]"])
+def test_an_edge_needs_the_rate_of_its_own_clause(top):
+    # $15,000 belongs to the clause with 5 percent. The band of that case is right,
+    # and $12,000 shows the 5 percent, but on the edge the rule takes 7.
+    dues = (
+        f"if dues_band == 0: flat_dues\nelse: if farm_income >= {top}: "
+        "farm_income * dues_rate[3]\nelse: farm_income * dues_rate[dues_band]"
+    )
+    tests = cases()
+    for case in tests:
+        if case["name"] == "income 15000":
+            case["output"][f"{LOCAL}#yearly_dues"] = 1050
+    assert findings(module(dues=dues), tests) == (set(), {15000})
+
+
+def two_years(second, years=(2025, 2026)):
+    payload = module()
+    rate = next(rule for rule in payload["rules"] if rule["name"] == "dues_rate")
+    rate["versions"] = [
+        {
+            "effective_from": "2025-01-01",
+            "effective_to": "2025-12-31",
+            "values": dict(RATES),
+        },
+        {"effective_from": "2026-01-01", "values": dict(second)},
+    ]
+    tests = []
+    for year in years:
+        for case in cases(rates=RATES if year == 2025 else second):
+            case["name"] += f" in {year}"
+            case["period"] |= {"start": f"{year}-01-01", "end": f"{year}-12-31"}
+            tests.append(case)
+    return payload, tests
+
+
+def test_each_version_needs_its_own_case():
+    wrong = {**RATES, 2: 0.07}
+    assert findings(*two_years(RATES)) == NONE
+    # The right rate of 2025 doesn't cover the wrong one of 2026.
+    assert findings(*two_years(wrong)) == ({3}, {15000})
+    assert findings(*two_years(wrong, years=(2025,))) == ALL
+    assert findings(*two_years(RATES, years=(2026,))) == ALL
+    payload, tests = two_years(RATES)
+    tests = [case for case in tests if case["name"] != "income 9000 in 2025"]
+    assert findings(payload, tests) == (set(), {9000})
+
+
+@pytest.mark.parametrize(
+    ("shape", "missing"),
+    [
+        (["dues_band"], NONE),
+        (["dues_band", "year"], ALL),
+        ([], ALL),
+        ({"name": "dues_band"}, ALL),
+        ([["dues_band"]], ALL),
+    ],
+)
+def test_the_shapes_of_an_index(shape, missing):
+    payload = module()
+    for rule in payload["rules"]:
+        if "indexed_by" in rule:
+            rule["indexed_by"] = copy.deepcopy(shape)
+    assert findings(payload, cases()) == missing
 
 
 def test_a_case_that_the_engine_refused_shows_nothing():
@@ -82,7 +197,9 @@ def test_a_case_that_the_engine_refused_shows_nothing():
     ],
 )
 def test_a_wrong_cell_stays_refused(rates, clauses):
-    assert findings(module(rates=rates), cases(rates=rates))[0] == clauses
+    missing = findings(module(rates=rates), cases(rates=rates))
+    # The edge that belongs to a wrong clause stays open too.
+    assert missing == (clauses, {TOPS[c - 1] for c in clauses if c - 1 in TOPS})
 
 
 def test_a_missing_cell_stays_refused():
@@ -90,9 +207,9 @@ def test_a_missing_cell_stays_refused():
     rates = {1: 0.03, 2: 0.05}
     tests = cases(rates=rates)
     passed = [c for c in tests if c["output"][f"{LOCAL}#dues_band"] != 3]
-    assert findings(module(rates=rates), tests, passed=passed)[0] == {4}
+    assert findings(module(rates=rates), tests, passed=passed) == ({4}, set())
     # Nor would the reading find a rate if they were said to pass.
-    assert findings(module(rates=rates), tests)[0] == {4}
+    assert findings(module(rates=rates), tests) == ({4}, set())
 
 
 @pytest.mark.parametrize(
@@ -120,18 +237,31 @@ def test_a_wrong_band_stays_refused(changed, expected):
             lambda i, b, r: i * r * r,
         ),
         ("farm_income * farm_income * dues_rate[dues_band]", lambda i, b, r: i * i * r),
+        ("-(farm_income * dues_rate[dues_band])", lambda i, b, r: -i * r),
+        (
+            "floor(farm_income * dues_rate[dues_band])",
+            lambda i, b, r: math.floor(i * r),
+        ),
+        ("ceil(farm_income * dues_rate[dues_band])", lambda i, b, r: math.ceil(i * r)),
+        ("max(0, farm_income * dues_rate[dues_band])", lambda i, b, r: i * r),
+        ("max(0, farm_income) * dues_rate[dues_band]", lambda i, b, r: i * r),
+        (
+            "(farm_income + flat_dues) * dues_rate[dues_band]",
+            lambda i, b, r: (i + 40) * r,
+        ),
     ],
 )
 def test_another_calculation_with_the_right_rate_stays_refused(result, amount):
     payload = module(dues=f"if dues_band == 0: flat_dues\nelse: {result}")
-    assert findings(payload, cases(amount))[0] == {2, 3, 4}
+    # Only $5,000 belongs to the flat band, which the rule has right.
+    assert findings(payload, cases(amount)) == ({2, 3, 4}, {9000, 15000})
 
 
 def test_one_cell_for_every_band_stays_refused():
     payload = module(
         dues="if dues_band == 0: flat_dues\nelse: farm_income * dues_rate[2]"
     )
-    assert findings(payload, cases(lambda i, b, r: i * 0.05))[0] == {2, 4}
+    assert findings(payload, cases(lambda i, b, r: i * 0.05)) == ({2, 4}, {9000})
 
 
 def test_missing_cases_stay_missing():
@@ -145,7 +275,8 @@ def test_missing_cases_stay_missing():
 
 def test_an_expected_result_that_the_table_does_not_give_shows_nothing():
     # Such a case fails in the engine; the reading compares the result as well.
-    assert findings(module(), cases(lambda i, b, r: i * r + 0.5))[0] == {2, 3, 4}
+    wrong = cases(lambda i, b, r: i * r + 0.5)
+    assert findings(module(), wrong) == ({2, 3, 4}, {9000, 15000})
 
 
 def reading(**changed):
@@ -157,9 +288,38 @@ def reading(**changed):
             {"rules": [band, rule]},
             {"dues_band": band},
             {},
+            module=LOCAL,
+            source=SOURCE,
             run_cases=[case],
             cases=[case],
         )
+
+
+@pytest.mark.parametrize(
+    ("source", "edge", "holder"),
+    [
+        (SOURCE, 5000, ("flat", (40,))),
+        (SOURCE, 9000, ("rate", (0.03,))),
+        (SOURCE, 7000, None),
+        # The same edge in two schedules.
+        (f"{SOURCE} (c) Town dues (1) not more than $5,000, is $70;", 5000, None),
+        ("If the dues are less than $10, the dues shall be $10.", 10, ("edge", (10,))),
+        ("If the dues are less than $10, the dues shall be $12.", 10, None),
+        (
+            "If the dues are not more than $10, the dues shall be $12.",
+            10,
+            ("flat", (12,)),
+        ),
+    ],
+)
+def test_which_clause_holds_an_edge(source, edge, holder):
+    extract = functools.partial(
+        vp.extract_typed_numeric_inventory_occurrences_from_text,
+        profile=vp._numeric_profile_for_citation_path(CITATION),
+    )
+    read = dataclasses.replace(reading(), source=source)
+    stated = read._owner(edge, extract)
+    assert (stated and (stated.kind, stated.numbers)) == holder
 
 
 def test_which_tables_are_read():
@@ -168,6 +328,8 @@ def test_which_tables_are_read():
     for changed in (
         {"indexed_by": "household_size"},  # no rule of the module
         {"indexed_by": None},
+        {"indexed_by": ["dues_band", "year"]},
+        {"indexed_by": {"name": "dues_band"}},
         {"kind": "derived"},
         {"rounding": {"to": 1}},
         {"versions": []},
@@ -186,19 +348,6 @@ def test_which_tables_are_read():
         assert reading(**changed) is None, changed
 
 
-def test_an_allocation_sentence_keeps_its_own_check():
-    # Its owner asks for more than a reached formula (`allocation_sentence`).
-    sentence = (
-        "The expenses shall be allocated among the classes of income in accordance "
-        "with regulations prescribed by the Secretary."
-    )
-    branch = SourceStructureBranch((), "formula-clause", "", sentence, 0, len(sentence))
-    assert allocation_subject(sentence)
-    assert (
-        reading().formula_witnesses(branch, rule_names=(), asserted_by_rule={}) == set()
-    )
-
-
 def test_a_cell_never_takes_a_name_that_exists():
     rate, band = table("dues_rate", RATES, "Rate"), derived("dues_band", "1", "Integer")
     case = {"name": "one", "period": "2026", "input": {}, "output": {}}
@@ -209,6 +358,8 @@ def test_a_cell_never_takes_a_name_that_exists():
                     {"rules": [band, rate, other]},
                     {"dues_band": band},
                     {},
+                    module=LOCAL,
+                    source=SOURCE,
                     run_cases=[case],
                     cases=[case],
                 )
@@ -225,39 +376,14 @@ def test_a_fixed_index_is_named_and_the_band_waits_for_its_case():
             {"rules": [band, table("dues_rate", RATES, "Rate")]},
             {"dues_band": band},
             {},
+            module=LOCAL,
+            source=SOURCE,
             run_cases=[case],
             cases=[case],
         )
     assert read.rules["dues_band"]["versions"][0]["formula"] == (
         "if income <= dues_rate__1: 0 else: income * dues_rate[dues_band]"
     )
-
-
-@pytest.mark.parametrize(
-    ("leaf", "text", "rates", "numbers", "printed"),
-    [
-        ("a * r", "3 percent of a", {0.03}, [{0.03}], True),
-        ("max(a, r)", "3 percent of a", {0.03}, [{0.03}], False),
-        ("a * r * b", "3 percent of a", {0.03}, [{0.03}], False),
-        ("a + b", "the sum of a and b", set(), [], True),
-        ("a + b", "the greater of a and b", set(), [], False),
-        (
-            "(a - 40) * r",
-            "3 percent of a in excess of 40",
-            {0.03},
-            [{40}, {0.03}],
-            True,
-        ),
-        ("(a - 40) * r", "3 percent of a over 40", {0.03}, [{40}, {0.03}], False),
-        ("max(0, a)", "the amount a", set(), [], True),
-        ("max(1, a)", "the amount a", set(), [], False),
-    ],
-)
-def test_the_result_holds_only_what_the_clause_prints(
-    leaf, text, rates, numbers, printed
-):
-    run = SimpleNamespace(leaf=leaf, constant_environment={"r": 0.03})
-    assert cells._is_printed_arithmetic(run, text, rates, numbers) is printed
 
 
 def test_only_a_plain_index_is_replaced():
@@ -311,3 +437,44 @@ def test_the_pipeline_notes_the_cases_that_pass(tmp_path):
     assert not any("`good`" in issue for issue in issues)
     assert any("`wrong`" in issue for issue in issues)
     assert [id(c) for c in pipeline._passed_companion_cases] == [id(good)]
+
+
+def test_the_pipeline_hands_the_passed_cases_to_the_check(tmp_path):
+    root = tmp_path / "rulespec-us" / "us"
+    rules_file = root / "statutes/99/9998/b.yaml"
+    rules_file.parent.mkdir(parents=True)
+    payload = module()
+    del payload["module"]  # No law text is looked up here.
+    rules_file.write_text(yaml.safe_dump(payload, sort_keys=False))
+    rules_file.with_suffix(".test.yaml").write_text(yaml.safe_dump(cases()))
+    pipeline = ValidatorPipeline(
+        policy_repo_path=root,
+        axiom_rules_path=tmp_path / "missing-rules-engine",
+        enable_oracles=False,
+        local_corpus_release=None,
+        require_complete_source_unit=True,
+        source_text=SOURCE,
+        source_citation_path=CITATION,
+    )
+    compiled = SimpleNamespace(returncode=0, stdout="", stderr="")
+    pipeline._compile_rulespec_to_artifact = lambda *_args: (compiled, {"program": {}})
+    for texts in ("_source", "_numeric_source", "_proof_source"):
+        setattr(pipeline, f"{texts}_texts_for_rulespec_content", lambda *_a, **_k: {})
+    pipeline._companion_test_payload_issues = lambda *_args, **_kwargs: []
+    seen = []
+
+    def run(*, cases, **_kwargs):
+        pipeline._passed_companion_cases = cases[1:]
+        return []
+
+    def check(_content, *, test_cases, **_kwargs):
+        seen.append((test_cases, cells._ENGINE_PASSED_CASES.get()))
+        return []
+
+    pipeline._run_rulespec_test_cases = run
+    pipeline._complete_source_unit_issues = check
+    pipeline._run_rulespec_ci_impl(rules_file)
+    ((tests, passed),) = seen
+    assert len(tests) == 10
+    assert passed == {id(case) for case in tests[1:]}
+    assert not cells._ENGINE_PASSED_CASES.get()

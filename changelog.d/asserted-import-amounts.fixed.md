@@ -1,1 +1,1 @@
-In the formula and boundary checks, a test case that asserts an amount imported from another module has that amount. It counts only in that case, only under the exact imported target, and only after the engine passed the case.
+In the same reading, a test case that asserts an amount imported from another module has that amount, under the exact imported target and in that case only. An input or result of another module with the same name doesn't count.
