@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 import bisect
 import contextlib
+import copy
 import ctypes
 import functools
 import hashlib
@@ -252,6 +253,8 @@ from .proof_validator import (
     _rule_proof,
     find_interpretation_yaml_issues,
     is_typographic_excerpt_alignment,
+    proof_source_evidence_texts,
+    rule_proof_atoms,
 )
 from .publisher_history_notes import (
     HISTORY_METADATA_KEYS,
@@ -263,6 +266,7 @@ from .repair_answer import (
     REPAIR_START_KEYS,
     repair_answer_issue,
     repair_start_day_issue,
+    rules_share_text,
 )
 from .source_completeness import (
     _deferral_anchor_bases,
@@ -285,6 +289,7 @@ from .start_date_evidence import (
     publisher_heading_in_records,
     refused_revision_dates_text,
     start_date_evidence_from_metadata,
+    version_bound,
 )
 from .validator_pipeline import (
     ExistingTargetOracleContract,
@@ -12435,6 +12440,8 @@ def _apply_generated_eval_repairs(
         repairs.extend(
             f"proof_excerpt:{reference}" for reference in reanchored_excerpts
         )
+        if reanchored_excerpts:
+            _record_corrected_repair_start_quotes(rulespec_file)
         changes.step("proof_excerpt", len(reanchored_excerpts))
         if attempted_refs:
             repair_log = ",".join(reanchored_excerpts)
@@ -13089,7 +13096,7 @@ def _run_prompt_eval_with_empty_artifact_retry(
     artifact_root: Path | None = None,
     repair_candidate: ValidationRetryCandidate | None = None,
     required_test_case_contracts: Sequence[Mapping[str, object]] = (),
-    repair_starts: bool = False,
+    repair_base: str | None = None,
 ) -> tuple[EvalPromptResponse, bool, int, frozenset[Path]]:
     """Run an eval within the execution-identity-bound artifact attempt limit."""
 
@@ -13127,7 +13134,7 @@ def _run_prompt_eval_with_empty_artifact_retry(
                 repair_candidate=repair_candidate,
                 required_test_case_contracts=required_test_case_contracts,
                 workspace_artifacts=response.workspace_artifacts,
-                repair_starts=repair_starts,
+                repair_base=repair_base,
             )
         if _discard_artifacts_after_case_budget(
             response,
@@ -13181,7 +13188,7 @@ def _run_prompt_eval_with_empty_artifact_retry(
                     repair_candidate=repair_candidate,
                     required_test_case_contracts=required_test_case_contracts,
                     workspace_artifacts=retry_response.workspace_artifacts,
-                    repair_starts=repair_starts,
+                    repair_base=repair_base,
                 )
             if _discard_artifacts_after_case_budget(
                 response,
@@ -13692,7 +13699,15 @@ def _run_single_eval_once(
                     validation_retry_candidate if repair_candidate_tests_only else None
                 ),
                 required_test_case_contracts=required_test_case_contracts,
-                **repair_starts,
+                **(
+                    {
+                        "repair_base": (
+                            validation_retry_candidate or generate_from_candidate
+                        ).rulespec
+                    }
+                    if generate_from_candidate is not None
+                    else {}
+                ),
             )
         )
     mark_encode_phase(PHASE_STAGE_CANDIDATE)
@@ -22864,7 +22879,7 @@ def _normalize_main_eval_content(
     target_path: Path,
     single_amount_table_slice: bool,
     source_text: str | None = None,
-    repair_starts: bool = False,
+    repair_base: str | None = None,
 ) -> str:
     """Normalize generated main artifacts according to their format."""
     check_written_out_size(_clean_generated_file_content(content), target_path.name)
@@ -22874,7 +22889,7 @@ def _normalize_main_eval_content(
             target_path=target_path,
             single_amount_table_slice=single_amount_table_slice,
             source_text=source_text,
-            repair_starts=repair_starts,
+            repair_base=repair_base,
         )
 
 
@@ -22884,12 +22899,12 @@ def _normalize_main_eval_content_steps(
     target_path: Path,
     single_amount_table_slice: bool,
     source_text: str | None = None,
-    repair_starts: bool = False,
+    repair_base: str | None = None,
 ) -> str:
     if target_path.suffix != RULESPEC_FILE_SUFFIX:
         raise ValueError("RuleSpec artifacts must use canonical .yaml paths")
     content = _clean_generated_file_content(content, record_target=target_path)
-    if _refused_repair_answer(content, repair_starts):
+    if _refused_repair_answer(content, repair_base):
         # No step loads and writes such an answer. The step that would lay it over
         # the candidate reads the same text and refuses it with the reason.
         return content
@@ -23069,8 +23084,7 @@ def _generated_file_bundle_sections(llm_response: str) -> dict[str, str]:
     if not llm_response or "=== FILE:" not in llm_response:
         return {}
 
-    pattern = re.compile(r"^=== FILE:\s*(?P<name>.+?)\s*===\s*$", re.MULTILINE)
-    matches = list(pattern.finditer(llm_response))
+    matches = list(_FILE_SECTION.finditer(llm_response))
     if not matches:
         return {}
 
@@ -23086,6 +23100,21 @@ def _generated_file_bundle_sections(llm_response: str) -> dict[str, str]:
         if content:
             files[match.group("name").strip()] = content
     return files
+
+
+_FILE_SECTION = re.compile(r"^=== FILE:\s*(?P<name>.+?)\s*===\s*$", re.MULTILINE)
+
+
+def _repeated_file_section(llm_response: str) -> str | None:
+    """The file name that two sections of one answer have, if any."""
+
+    seen: set[str] = set()
+    for match in _FILE_SECTION.finditer(llm_response or ""):
+        name = Path(match["name"].strip()).name
+        if name in seen:
+            return name
+        seen.add(name)
+    return None
 
 
 def _record_generated_file_cleaning(
@@ -23444,6 +23473,35 @@ def _local_test_key_rule_name(key: object, module_path: str | None) -> str | Non
     return None
 
 
+def _typed_with_repair_base(
+    rulespec_content: str | None, repair_base: str | None
+) -> str | None:
+    """The rules of an answer with the type that the candidate gives each of them.
+
+    A short answer names no type, and an answer leaves out the rules that stay.
+    Only the reader of string outputs gets this text; no file does.
+    """
+
+    if repair_base is None or not rulespec_content:
+        return rulespec_content
+    try:
+        answer = yaml.safe_load(rulespec_content)
+        base = yaml.safe_load(repair_base)
+    except (yaml.YAMLError, ValueError):
+        return rulespec_content
+    types: dict[str, object] = {}
+    for payload in (base, answer):
+        rules = payload.get("rules") if isinstance(payload, dict) else None
+        for rule in rules if isinstance(rules, list) else ():
+            if not isinstance(rule, dict) or not isinstance(rule.get("name"), str):
+                continue
+            if REPAIR_START_KEYS.isdisjoint(rule) or rule["name"] not in types:
+                types[rule["name"]] = rule.get("dtype")
+    return safe_dump_yaml(
+        {"rules": [{"name": name, "dtype": kind} for name, kind in types.items()]}
+    )
+
+
 def _rulespec_string_rule_names(rulespec_content: str | None) -> frozenset[str]:
     """Names of the module's rules with `dtype: String` (their values stay as written)."""
     if not rulespec_content:
@@ -23602,6 +23660,7 @@ def _normalize_test_periods_to_effective_dates(
     rulespec_content: str | None = None,
     source_text: str | None = None,
     rulespec_path: Path | None = None,
+    typed_rulespec: str | None = None,
 ) -> str:
     """Normalize generated test values; keep every case and period as written.
 
@@ -23611,7 +23670,7 @@ def _normalize_test_periods_to_effective_dates(
     """
     del source_text
     normalized = _normalize_comma_numeric_literals(content)
-    string_outputs = _rulespec_string_rule_names(rulespec_content)
+    string_outputs = _rulespec_string_rule_names(typed_rulespec or rulespec_content)
     module_path = _rulespec_module_path(rulespec_path)
     # The comma step works on text, so it also changes a String output such as
     # "1,000". The model's own scalars of local String outputs are read from
@@ -23961,10 +24020,12 @@ def _complete_oracle_hint_test_outputs(
     return safe_dump_yaml(normalized_cases, sort_keys=False).strip() + "\n"
 
 
-def _refused_repair_answer(content: str | None, repair_starts: bool) -> bool:
+def _refused_repair_answer(content: str | None, repair_base: str | None) -> bool:
     """Whether the overlay refuses this answer, so that no test step may load it."""
 
-    return bool(repair_starts and content and repair_answer_issue(content) is not None)
+    return bool(
+        repair_base is not None and content and repair_answer_issue(content) is not None
+    )
 
 
 def _stage_companion_test_content(
@@ -23977,6 +24038,7 @@ def _stage_companion_test_content(
     source_text: str | None,
     policyengine_rule_hint: str | None,
     stripped_test_output_names: set[str],
+    repair_base: str | None = None,
 ) -> str:
     """Run the staging steps on a companion test file and record each change."""
 
@@ -24007,6 +24069,7 @@ def _stage_companion_test_content(
                 rulespec_content=rulespec_content,
                 source_text=source_text,
                 rulespec_path=rulespec_path,
+                typed_rulespec=_typed_with_repair_base(rulespec_content, repair_base),
             ),
         )
         run(
@@ -24044,7 +24107,7 @@ def _materialize_eval_artifact(
     repair_candidate: ValidationRetryCandidate | None = None,
     required_test_case_contracts: Sequence[Mapping[str, object]] = (),
     workspace_artifacts: Mapping[str, str | None] | None = None,
-    repair_starts: bool = False,
+    repair_base: str | None = None,
 ) -> bool:
     """Write an eval artifact and optional companion test file from model output."""
     records = _PIPELINE_REPAIRS.get()
@@ -24083,10 +24146,18 @@ def _materialize_eval_artifact(
             artifact_root=artifact_root,
             materialized_paths=materialized_paths,
             workspace_artifacts=workspace_artifacts,
-            repair_starts=repair_starts,
+            repair_base=repair_base,
         )
         if wrote_from_workspace:
             return True
+
+    if repair_base is not None and _repeated_file_section(llm_response) is not None:
+        # Reading the sections would keep the last one. The whole answer is staged
+        # as it is; the step that would lay it over the candidate refuses it.
+        _write_eval_artifact_text(expected_path, llm_response, artifact_root)
+        if materialized_paths is not None:
+            materialized_paths.add(expected_path)
+        return True
 
     bundle = _extract_generated_file_bundle(llm_response)
     if bundle:
@@ -24132,7 +24203,7 @@ def _materialize_eval_artifact(
                         target_path=expected_path,
                         single_amount_table_slice=single_amount_table_slice,
                         source_text=source_text,
-                        repair_starts=repair_starts,
+                        repair_base=repair_base,
                     )
                 stripped_test_output_names = _removed_rulespec_rule_names(
                     raw_main_content,
@@ -24163,15 +24234,14 @@ def _materialize_eval_artifact(
                     rulespec_path=expected_path,
                     rulespec_content=(
                         None
-                        if _refused_repair_answer(
-                            normalized_main_content, repair_starts
-                        )
+                        if _refused_repair_answer(normalized_main_content, repair_base)
                         else normalized_main_content or raw_main_content
                     ),
                     single_amount_table_slice=single_amount_table_slice,
                     source_text=source_text,
                     policyengine_rule_hint=policyengine_rule_hint,
                     stripped_test_output_names=stripped_test_output_names,
+                    repair_base=repair_base,
                 )
             _write_eval_artifact_text(target_path, content, artifact_root)
             if materialized_paths is not None:
@@ -24190,7 +24260,7 @@ def _materialize_eval_artifact(
             target_path=expected_path,
             single_amount_table_slice=single_amount_table_slice,
             source_text=source_text,
-            repair_starts=repair_starts,
+            repair_base=repair_base,
         )
     except ValueError:
         return False
@@ -24722,31 +24792,30 @@ def _repair_start_items(rules: object) -> list[dict]:
     ]
 
 
-def _repair_start_quote_of(source: Mapping[str, object]) -> tuple[str, str]:
-    """The document and the quote of a proof or of a recorded move."""
+def _repair_start_atom(source: Mapping[str, object]) -> dict[str, object]:
+    """The proof entry that a short answer adds, for its proof or its record."""
 
-    return (
-        str(source.get("corpus_citation_path") or "").strip(),
-        " ".join(str(source.get("excerpt") or "").split()),
-    )
-
-
-def _repair_start_quote(atom: object) -> tuple[str, str] | None:
-    """The quote of a proof atom that dates the first version, if it is one."""
-
-    if not isinstance(atom, dict) or atom.get("path") != _REPAIR_START_PROOF_PATH:
-        return None
-    source = atom.get("source")
-    return _repair_start_quote_of(source) if isinstance(source, dict) else None
+    return {
+        "path": _REPAIR_START_PROOF_PATH,
+        "kind": _REPAIR_START_PROOF_KIND,
+        "source": {
+            "corpus_citation_path": source["corpus_citation_path"],
+            "excerpt": source["excerpt"],
+        },
+    }
 
 
-def _same_repair_start_quote(left: tuple[str, str], right: tuple[str, str]) -> bool:
-    """Whether both quote the same words of one document.
+def _repair_start_quotes(rule: dict) -> list[tuple[str, str]]:
+    """The document and each quote of the proof entries that date the start."""
 
-    The encoder itself may give a staged quote the printed quotation marks.
-    """
-
-    return left[0] == right[0] and is_typographic_excerpt_alignment(left[1], right[1])
+    return [
+        (str(source.get("corpus_citation_path") or "").strip(), text)
+        for atom in rule_proof_atoms(rule)
+        # The engine reads `from` as `effective_from`.
+        if atom.get("path") in {_REPAIR_START_PROOF_PATH, "versions[0].from"}
+        and isinstance(source := atom.get("source"), dict)
+        for _field, text in proof_source_evidence_texts(source)
+    ]
 
 
 def _kept_repair_start(rule: dict, earlier: Mapping[str, str]) -> dict[str, str]:
@@ -24764,28 +24833,103 @@ def _kept_repair_start(rule: dict, earlier: Mapping[str, str]) -> dict[str, str]
     }
     versions = rule.get("versions")
     starts = [
-        str(version.get("effective_from") or "")
+        str(version_bound(version, "from") or "")
         for version in (versions if isinstance(versions, list) else ())
         if isinstance(version, dict)
     ]
     if starts != [move["new"]]:
         move["start_now"] = ", ".join(starts)
-    atoms = (_rule_proof(rule) or {}).get("atoms")
-    quotes = [
-        quote
-        for atom in (atoms if isinstance(atoms, list) else ())
-        if (quote := _repair_start_quote(atom)) is not None
-    ]
-    recorded = _repair_start_quote_of(move)
-    if not any(_same_repair_start_quote(recorded, quote) for quote in quotes):
+    quotes = _repair_start_quotes(rule)
+    if not any(
+        path == move["corpus_citation_path"].strip()
+        and is_typographic_excerpt_alignment(move["excerpt"], text)
+        for path, text in quotes
+    ):
         move["quote_now"] = "; ".join(f"{path}: {text}" for path, text in quotes)
     return move
 
 
+def _record_corrected_repair_start_quotes(rulespec_file: Path) -> None:
+    """Give the record the quote that the encoder's own correction left in the file.
+
+    The correction changes typography alone. The record has to name the entry as it
+    stands, because a later short answer removes no other one.
+    """
+
+    records = _PIPELINE_REPAIRS.get() or ()
+    if not any(record.get("repair_starts") for record in records):
+        return
+    try:
+        payload = yaml.safe_load(rulespec_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError, yaml.YAMLError):
+        return
+    rules = {
+        rule["name"]: rule
+        for rule in (payload.get("rules") if isinstance(payload, dict) else None) or ()
+        if isinstance(rule, dict) and isinstance(rule.get("name"), str)
+    }
+
+    def corrected(move: dict[str, str]) -> dict[str, str]:
+        rule = rules.get(move["rule"], {})
+        for atom in rule_proof_atoms(rule):
+            source = atom.get("source")
+            text = source.get("excerpt") if isinstance(source, dict) else None
+            if (
+                isinstance(text, str)
+                and is_typographic_excerpt_alignment(move["excerpt"], text)
+                and same_data(atom, _repair_start_atom({**move, "excerpt": text}))
+            ):
+                return {**move, "excerpt": text}
+        return move
+
+    for record in records:
+        if record.get("repair_starts"):
+            record["repair_starts"] = [
+                corrected(move) for move in record["repair_starts"]
+            ]
+
+
+def _without_repair_start(document: object, name: str) -> object:
+    """A copy of ``document`` without the start and the proof of the rule ``name``."""
+
+    rest = copy.deepcopy(document)
+    for rule in rest["rules"]:
+        if isinstance(rule, dict) and rule.get("name") == name:
+            del rule["versions"][0]["effective_from"]
+            rule.pop("proof", None)
+            if isinstance(rule.get("metadata"), dict):
+                rule["metadata"].pop("proof", None)
+            if not rule.get("metadata"):
+                rule.pop("metadata", None)
+    return rest
+
+
+def _with_moved_rule(document: dict, name: str, moved: dict) -> dict:
+    """``document`` with the rule ``name`` replaced, or a refusal if more differs."""
+
+    after = {
+        **document,
+        "rules": [
+            moved if isinstance(rule, dict) and rule.get("name") == name else rule
+            for rule in document["rules"]
+        ],
+    }
+    if not same_data(
+        _without_repair_start(document, name), _without_repair_start(after, name)
+    ):
+        raise ValueError(
+            f"rule `{name}`: `repair_start` would change more than the start and the "
+            "proof of this rule; write the whole rule"
+        )
+    return after
+
+
 def _whole_repair_start_rules(
     generated: object,
-    preserved: object,
+    preserved: dict,
     earlier: Mapping[str, Mapping[str, str]],
+    *,
+    shared: bool = False,
 ) -> list[dict[str, str]]:
     """Write out each short answer in ``generated`` as the whole rule.
 
@@ -24793,7 +24937,9 @@ def _whole_repair_start_rules(
     word of the candidate; its one version gets the new start, and its proof the
     quote. Returns the moves for the run's record. ``earlier`` has those of the
     try that wrote the candidate: a new answer replaces that quote, and the old
-    day stays the one from before it.
+    day stays the one from before it. ``preserved`` is the whole candidate and stays
+    as it is: each rule moves in a copy. With ``shared`` its rules hold an anchor, an
+    alias or a merge key, so one line can belong to several rules.
 
     No code sees whether the quote dates this rule's paragraph. The proof check
     reads the quote in the cited document, and the start check its day.
@@ -24824,10 +24970,18 @@ def _whole_repair_start_rules(
                 + "`repair_start_proof` must hold `corpus_citation_path` and `excerpt`, "
                 "both with text, and nothing else"
             )
+        if shared:
+            raise ValueError(
+                where
+                + "the rules of the repair candidate hold an anchor, an alias or a "
+                "merge key, so `repair_start` could move another rule too; write the "
+                "whole rule"
+            )
+        rules = preserved.get("rules")
         rule = next(
             (
-                rule
-                for rule in (preserved if isinstance(preserved, list) else ())
+                copy.deepcopy(rule)
+                for rule in (rules if isinstance(rules, list) else ())
                 if isinstance(rule, dict) and rule.get("name") == name
             ),
             None,
@@ -24863,24 +25017,17 @@ def _whole_repair_start_rules(
         old = versions[0]["effective_from"]
         moved = earlier.get(name)
         if moved is not None:
-            # Only the quote of the earlier short answer goes, no other proof.
+            # Only the entry that the program wrote goes, no other proof.
+            written = _repair_start_atom(moved)
             for index in reversed(range(len(atoms))):
-                quote = _repair_start_quote(atoms[index])
-                if quote is not None and _same_repair_start_quote(
-                    _repair_start_quote_of(moved), quote
-                ):
+                if same_data(atoms[index], written):
                     del atoms[index]
                     break
         versions[0]["effective_from"] = (
             date.fromisoformat(day) if isinstance(old, date) else day
         )
-        atoms.append(
-            {
-                "path": _REPAIR_START_PROOF_PATH,
-                "kind": _REPAIR_START_PROOF_KIND,
-                "source": dict(source),
-            }
-        )
+        atoms.append(_repair_start_atom(source))
+        _with_moved_rule(preserved, name, rule)
         item.clear()
         item.update(rule)
         moves.append(
@@ -24910,7 +25057,13 @@ def _recorded_retry_candidate_overlay(
     if keep_omitted:
         # Before anything loads the answer: a later step would keep one value of a
         # repeated key and lose the other.
-        issue = repair_answer_issue(rulespec_file.read_bytes().decode("utf-8"))
+        answer = rulespec_file.read_bytes().decode("utf-8")
+        if (repeated := _repeated_file_section(answer)) is not None:
+            raise ValueError(
+                f"the answer has two sections for the file `{repeated}`; write each "
+                "file once"
+            )
+        issue = repair_answer_issue(answer)
         if issue is not None:
             raise ValueError(issue)
     repair_starts: list[dict[str, str]] = []
@@ -25076,7 +25229,10 @@ def _overlay_validation_retry_candidate(
     }
     if keep_omitted:
         moves = _whole_repair_start_rules(
-            generated_rules, preserved.get("rules"), earlier_starts
+            generated_rules,
+            preserved,
+            earlier_starts,
+            shared=rules_share_text(candidate.rulespec),
         )
     elif short := _repair_start_items(generated_rules):
         raise ValueError(
@@ -25647,7 +25803,7 @@ def _materialize_workspace_artifacts(
     artifact_root: Path | None = None,
     materialized_paths: set[Path] | None = None,
     workspace_artifacts: Mapping[str, str | None] | None = None,
-    repair_starts: bool = False,
+    repair_base: str | None = None,
 ) -> bool:
     """Salvage eval artifacts that a model wrote directly into the workspace."""
     workspace_main = workspace_root / expected_path.name
@@ -25667,7 +25823,7 @@ def _materialize_workspace_artifacts(
             target_path=expected_path,
             single_amount_table_slice=single_amount_table_slice,
             source_text=source_text,
-            repair_starts=repair_starts,
+            repair_base=repair_base,
         )
     except ValueError:
         return False
@@ -25691,13 +25847,14 @@ def _materialize_workspace_artifacts(
             rulespec_path=expected_path,
             rulespec_content=(
                 None
-                if _refused_repair_answer(main_content, repair_starts)
+                if _refused_repair_answer(main_content, repair_base)
                 else main_content
             ),
             single_amount_table_slice=single_amount_table_slice,
             source_text=source_text,
             policyengine_rule_hint=policyengine_rule_hint,
             stripped_test_output_names=stripped_test_output_names,
+            repair_base=repair_base,
         )
         _write_eval_artifact_text(expected_test_path, test_content, artifact_root)
         if materialized_paths is not None:

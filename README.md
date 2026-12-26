@@ -344,19 +344,27 @@ included. It sets the start of the rule's one version and adds the quote as an
 `effective_period` proof, which the proof check then reads in the cited
 document. A rule that the answer does not name keeps its start. The encoder
 refuses the answer, and names the rule, when the rule has more than one version
-or is not in the candidate, when the proof or a real day is missing, when
-the answer says anything else about the rule, and when `repair_start` comes in
-any other run. In such a run it also refuses every answer whose module writes a
-key twice in one mapping, and names the key and both values. In a short answer a
-key that a merge (`<<`) brings in counts too.
+or is not in the candidate, when the proof is missing, when the day is not a real
+one written as `YYYY-MM-DD`, when the answer says anything else about the rule,
+and when `repair_start` comes in any other run.
+
+A short answer is also refused when the `rules` of the candidate hold a YAML
+anchor, an alias or a merge key (`<<`), because one line can then belong to
+several rules. Write the whole rule in that case.
+
+In such a run the encoder refuses every answer that has two sections for one
+file, and every answer whose module writes a key twice in one mapping; for the key
+it names both values. In a short answer a key that a merge brings in counts too.
+Repeated keys in the companion test file are not looked for here.
 
 The log (`repair_start:first_rate:2024-01-01->2025-04-01`) and `repair_starts` in
 the run's `pipeline_repairs` record name each rule that a short answer moved. A
 rule written whole with another start is not among them. When a later try writes
-a moved rule whole, its entry stays (a rule that a try removes loses it); `start_now` or `quote_now` in it says what
-stands there if the start or the quote is no longer the recorded one. No check
-proves that the quote dates the rule's own paragraph: read that for each moved
-rule.
+a moved rule whole, its entry stays; `start_now` or `quote_now` in it says what
+stands there if the start or the quote is no longer the recorded one. A rule that a
+try removes loses its entry. A new short answer for the same rule removes the proof
+entry of the earlier one only if nobody changed it. No check proves that the quote
+dates the rule's own paragraph: read that for each moved rule.
 
 ## Run telemetry and repair manifests
 

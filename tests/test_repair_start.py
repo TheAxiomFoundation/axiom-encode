@@ -20,6 +20,7 @@ from axiom_encode.harness.amendment_start_evidence import amendment_starts
 from axiom_encode.harness.engine_read_keys import find_engine_unread_key_issues
 from axiom_encode.harness.evals import ValidationRetryCandidate
 from axiom_encode.harness.proof_validator import find_rulespec_proof_issues
+from axiom_encode.harness.repair_answer import rules_share_text
 from axiom_encode.harness.start_date_evidence import (
     StartDateEvidence,
     start_basis_issues,
@@ -517,6 +518,12 @@ TWO_STARTS = _short(day="'2025-01-01'", quote=JANUARY_QUOTE).replace(
             "rule `first_rate`: the key `[a]`",
             "`1`|`2`",
         ),
+        # Two merge keys that bring nothing in are written twice all the same.
+        (
+            _short(day="!!timestamp '2025-4-1'") + "  <<: {}\n  <<: {}\n",
+            "rule `first_rate`: the key `<<`",
+            "`{}` and `{}`",
+        ),
         # A merge key brings the other start in.
         (
             _short() + "  <<: {repair_start: '2025-07-01'}\n",
@@ -586,7 +593,7 @@ def test_a_file_that_the_model_wrote_itself_is_read_the_same_way(
         target,
         workspace_root=tmp_path,
         workspace_artifacts={"2.yaml": answer, "2.test.yaml": TESTS},
-        repair_starts=True,
+        repair_base=MODULE,
     )
     assert target.read_text() == answer
     with pytest.raises(ValueError, match=message):
@@ -596,6 +603,186 @@ def test_a_file_that_the_model_wrote_itself_is_read_the_same_way(
             candidate=ValidationRetryCandidate(MODULE, TESTS),
             keep_omitted=True,
         )
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        _rules(_short(day="'2025-07-01'")),
+        _rules(FIRST).replace("FILE: 2.yaml", "FILE: statutes/26/1/j/2.yaml"),
+        f"=== FILE: 2.test.yaml ===\n{TESTS}",
+        "=== FILE: 2.yaml ===\n",
+    ],
+)
+def test_an_answer_with_two_sections_for_one_file_is_refused(
+    tmp_path, monkeypatch, other
+):
+    records = _records(monkeypatch)
+    _code, prompts, staged = _encode(
+        _args(tmp_path, module=MODULE), [_rules(_short()) + other, _answer(CHANGED)]
+    )
+    assert staged[0] == (MODULE, TESTS)
+    assert records[0] == []
+    assert "the answer has two sections for the file `2." in prompts[1]
+
+
+def test_another_run_reads_the_last_of_two_sections_as_before(tmp_path):
+    target = tmp_path / "2.yaml"
+    answer = _rules(FIRST) + _rules(SECOND)
+    assert evals._materialize_eval_artifact(answer, target)
+    assert target.read_text() == "format: rulespec/v1\nrules:\n" + SECOND
+
+
+# A rule that nobody named
+
+JULY = "Effective July 1, 2025, the employer contribution is 3 percent."
+EMPLOYEE = _rule("employee_rate", "2025-01-01", "0.03", "is 3 percent.")
+EMPLOYER = _rule("employer_rate", "2025-01-01", "0.03", "is 3 percent.")
+
+
+def test_a_short_answer_moves_no_rule_that_shares_text_with_the_named_one(tmp_path):
+    target = tmp_path / "2.yaml"
+    # The source pin refuses a module with anchors, and the next try builds on it.
+    merged = EMPLOYEE.replace("- name", "- &employee\n  name", 1) + (
+        "- <<: *employee\n  name: employer_rate\n"
+    )
+
+    def lay(answer: str, candidate: str) -> str:
+        target.write_text("format: rulespec/v1\nrules:\n" + answer)
+        evals._recorded_retry_candidate_overlay(
+            target,
+            artifact_root=tmp_path,
+            candidate=ValidationRetryCandidate(candidate),
+            keep_omitted=True,
+        )
+        return target.read_text()
+
+    refused = lay(merged, HEAD + EMPLOYEE + EMPLOYER)
+    july = _short("employer_rate", "'2025-07-01'", SECOND_ACT, JULY)
+    for candidate in (refused, HEAD + merged):
+        with pytest.raises(ValueError) as stopped:
+            lay(july, candidate)
+        message = str(stopped.value)
+        assert message.startswith("rule `employer_rate`: the rules of the repair")
+        assert message.endswith("write the whole rule")
+        # The whole rule moves alone.
+        whole = EMPLOYER.replace("2025-01-01", "2025-07-01")
+        rules = _staged_rules(lay(whole, candidate))
+        assert {
+            name: rule["versions"][0]["effective_from"] for name, rule in rules.items()
+        } == {"employee_rate": "2025-01-01", "employer_rate": "2025-07-01"}
+    # The candidate of two plain rules takes the short answer.
+    rules = _staged_rules(lay(july, HEAD + EMPLOYEE + EMPLOYER))
+    assert rules["employee_rate"]["versions"][0]["effective_from"] == "2025-01-01"
+    assert rules["employer_rate"]["versions"][0]["effective_from"] == "2025-07-01"
+
+
+@pytest.mark.parametrize(
+    ("module", "shared"),
+    [
+        (MODULE, False),
+        (HEAD.replace("Made-up", "&text Made-up") + FIRST, False),
+        (HEAD + "- {name: '<<', note: '&a *a'}\n", False),
+        ("x: {<<: {a: 1}}\n" + HEAD + FIRST + "y: {<<: {a: 1}}\n", False),
+        (HEAD + FIRST.replace("3 percent.", "&q 3 percent.", 1), False),
+        (HEAD + FIRST.replace("kind: parameter", "kind: &k parameter", 1), True),
+        ("a: &a 1\n" + HEAD + FIRST.replace("Rate", "*a", 1), True),
+        (HEAD + FIRST + "  <<: {}\n", True),
+        (HEAD + FIRST + "  !!merge x: {}\n", True),
+        ("a: &a []\nrules: *a\n", True),
+        ("<<: {rules: []}\n" + HEAD + FIRST, True),
+        ("? [a]\n: 1\n" + HEAD + FIRST, True),
+        ("rules: &all\n" + FIRST, True),
+        ("a: [1, {b: 2}]\n'rules':\n" + FIRST + "- &a b\n", True),
+    ],
+)
+def test_which_rules_share_text(module, shared):
+    assert rules_share_text(module) is shared
+
+
+def test_a_move_that_changes_more_than_the_start_and_the_proof_is_refused():
+    document = yaml.safe_load(MODULE)
+    first, second = document["rules"]
+    moved = yaml.safe_load(MOVED)[0]
+    assert evals._with_moved_rule(document, "first_rate", moved)["rules"] == [
+        moved,
+        second,
+    ]
+    for change in (
+        {"dtype": "Money"},
+        {"metadata": {"proof": moved["metadata"]["proof"]}},
+        {"versions": [{**moved["versions"][0], "formula": 0.03}]},
+    ):
+        with pytest.raises(ValueError, match="rule `first_rate`: .* write the whole"):
+            evals._with_moved_rule(document, "first_rate", {**moved, **change})
+
+
+def test_the_candidate_itself_stays_as_it_is_when_a_rule_moves():
+    document = yaml.safe_load(MODULE)
+    answer = yaml.safe_load(_short())
+    assert evals._whole_repair_start_rules(answer, document, {})
+    assert document == yaml.safe_load(MODULE)
+    assert answer[0]["versions"][0]["effective_from"] == "2025-04-01"
+
+
+# The type of an expected value
+
+NOTICE = "Effective April 1, 2026, enter notice code 03 for a missed interview."
+CODE = _rule("notice_code", "2024-01-01", '"03"', NOTICE).replace("Rate", "String")
+CODE_TESTS = """\
+- name: a missed interview
+  period: 2026-05
+  input: {}
+  output:
+    us:statutes/26/1/j/2#notice_code: '03'
+"""
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        CODE.replace("2024-01-01", "2026-04-01"),
+        _short("notice_code", "'2026-04-01'", SECOND_ACT, NOTICE),
+        SECOND_SHORT,  # which leaves the code out
+    ],
+)
+@pytest.mark.parametrize("direct", [False, True])
+def test_the_text_of_an_expected_value_stays_text(tmp_path, answer, direct):
+    module = HEAD + CODE + SECOND
+    answer = "format: rulespec/v1\nrules:\n" + answer
+    if direct:  # files that the model wrote itself
+        target = tmp_path / "statutes/26/1/j/2.yaml"
+        target.parent.mkdir(parents=True)
+        assert evals._materialize_eval_artifact(
+            "",
+            target,
+            workspace_root=tmp_path,
+            workspace_artifacts={"2.yaml": answer, "2.test.yaml": CODE_TESTS},
+            repair_base=module,
+        )
+        tests = target.with_suffix(".test.yaml").read_text()
+    else:
+        _code, _prompts, staged = _encode(
+            _args(tmp_path, module=module, tests=CODE_TESTS),
+            [_answer(answer, CODE_TESTS)],
+        )
+        tests = staged[0][1]
+    [case] = yaml.safe_load(tests)
+    assert case["output"] == {"us:statutes/26/1/j/2#notice_code": "03"}
+
+
+def test_the_answer_decides_the_type_of_a_rule_that_it_writes_whole():
+    base = HEAD + CODE + SECOND
+    whole = "rules:\n" + CODE.replace("String", "Integer")
+    for answer, names in (
+        (whole, set()),
+        ("rules:\n" + CODE.replace("  dtype: String\n", ""), set()),
+        ("rules:\n" + SECOND.replace("Rate", "String"), {"notice_code", "second_rate"}),
+        ("rules:\n" + _short("notice_code"), {"notice_code"}),
+    ):
+        typed = evals._typed_with_repair_base(answer, base)
+        assert evals._rulespec_string_rule_names(typed) == names
+    assert evals._typed_with_repair_base(whole, None) == whole
 
 
 # The value of `repair_start`, and no other text
@@ -614,7 +801,7 @@ def test_text_that_looks_like_a_start_stays_as_it_is(tmp_path, mode, line):
             module,
             target_path=tmp_path / "2.yaml",
             single_amount_table_slice=False,
-            **({"repair_starts": True} if mode else {}),
+            **({"repair_base": MODULE} if mode else {}),
         )
         == module
     )
@@ -643,6 +830,8 @@ def test_no_other_run_rewrites_a_start(tmp_path, day):
         _short(day="&day 2025-02-30"),
         _short(day="&day 2025-02-30") + _short("second_rate", "*day"),
         _short(day="2025-02-30 10:00:00"),
+        _short(day="!!timestamp '2025-4-1'"),
+        _short(day="!!timestamp '2025-04-01 10:00:00'"),
         _short(day="!!timestamp '2025-02-30'"),
         "- {name: first_rate, repair_start: 2025-02-30}\n",
         SECOND_SHORT + _short(day="2025-13-01 # a comment"),
@@ -785,17 +974,29 @@ def test_a_new_quote_replaces_only_the_one_that_a_short_answer_brought(
     ]
 
 
-def test_a_quote_that_the_encoder_gave_its_printed_marks_is_the_same_quote(
-    tmp_path, monkeypatch
-):
-    typed = "Effective April 1, 2025, the 'first rate' is 3 percent."
-    printed = typed.replace(" '", " \u2018").replace("' ", "\u2019 ")
+def test_the_record_names_the_quote_as_the_encoder_corrected_it(tmp_path, monkeypatch):
+    printed = "Effective April 1, 2025, the \u2018first rate\u2019 is 3 percent."
+    typed = printed.replace("\u2018", "'").replace("\u2019", "'")
+    body = f"SECTION 1. {printed}"
+    row = {"citation_path": FIRST_ACT, "body": body}
+    release = _write_test_corpus_release(tmp_path / "corpus", [row])
     records = _records(monkeypatch)
 
     def corrected(file):
-        # As the encoder's own repair of a proof excerpt does.
-        assert typed in file.read_text()
-        file.write_text(file.read_text().replace(typed, printed))
+        issues = [
+            str(issue)
+            for issue in find_rulespec_proof_issues(
+                file.read_text(), source_texts={**TEXTS, FIRST_ACT: body}
+            )
+        ]
+        repairs = evals._apply_generated_eval_repairs(
+            rulespec_file=file,
+            policy_repo_root=tmp_path,
+            axiom_rules_path=tmp_path,
+            issues=issues,
+            local_corpus_release=release,
+        )
+        assert repairs == ["proof_excerpt:first_rate[1]"]
         return ("something is wrong",)
 
     _code, _prompts, staged = _encode(
@@ -803,10 +1004,57 @@ def test_a_quote_that_the_encoder_gave_its_printed_marks_is_the_same_quote(
         [_rules(_short(quote=typed)), _rules(SECOND_SHORT), _rules(_short())],
         [corrected, ("something is wrong",)],
     )
-    first = [move for move in records[1] if move["rule"] == "first_rate"]
-    assert first == [{**MOVE, "excerpt": typed}]
+    for moves in records[:2]:
+        first = [move for move in moves if move["rule"] == "first_rate"]
+        assert first == [{**MOVE, "excerpt": printed}]
     assert _start_quotes(_staged_rules(staged[1][0])["first_rate"]) == [printed]
     assert _start_quotes(_staged_rules(staged[2][0])["first_rate"]) == [FIRST_QUOTE]
+
+
+def test_an_entry_that_the_model_extended_stays(tmp_path, monkeypatch):
+    extended = MOVED.replace(
+        f"          excerpt: {FIRST_QUOTE}\n",
+        f"          excerpt: {FIRST_QUOTE}\n          quote: The model's own words.\n",
+    )
+    later = "Effective April 1, 2025"
+    records, rule = _tries(
+        tmp_path,
+        monkeypatch,
+        _rules(_short()),
+        _rules(extended),
+        _rules(_short(quote=later)),
+    )
+    assert records == [[MOVE], [MOVE], [{**MOVE, "excerpt": later}]]
+    sources = [
+        atom["source"]
+        for atom in rule["metadata"]["proof"]["atoms"]
+        if atom["path"] == "versions[0].effective_from"
+    ]
+    assert [source.get("quote") for source in sources] == [
+        "The model's own words.",
+        None,
+    ]
+
+
+@pytest.mark.parametrize(
+    ("day", "words", "now"),
+    [
+        ("2025-04-01", FIRST_QUOTE, {}),
+        ("2025-07-01", FIRST_QUOTE, {"start_now": "2025-07-01"}),
+        ("2025-04-01", "Other.", {"quote_now": f"{FIRST_ACT}: Other."}),
+    ],
+)
+def test_the_record_reads_the_other_spellings_of_a_start_and_a_quote(
+    tmp_path, monkeypatch, day, words, now
+):
+    whole = (
+        MOVED.replace("effective_from: '2025-04-01'", f"from: '{day}'")
+        .replace("versions[0].effective_from", "versions[0].from")
+        .replace(f"excerpt: {FIRST_QUOTE}", f"quote: {words}")
+    )
+    assert "effective_from" not in whole
+    records, _rule_now = _tries(tmp_path, monkeypatch, _rules(_short()), _rules(whole))
+    assert records == [[MOVE], [{**MOVE, **now}]]
 
 
 def test_the_record_stays_when_the_overlay_changes_no_byte(tmp_path, monkeypatch):
@@ -887,6 +1135,10 @@ def test_the_start_check_judges_a_short_answer_like_a_whole_rule(
         _args(tmp_path, module=HEAD + FIRST), [_rules(short)]
     )
     whole = MOVED.replace("2025-04-01", day).replace(FIRST_QUOTE, f"'{text}'")
+    # The short answer did move the start; the check doesn't judge the old one.
+    rule = _staged_rules(staged[0][0])["first_rate"]
+    assert rule["versions"][0]["effective_from"] == day != "2024-01-01"
+    assert _start_quotes(rule) == [text]
     found = _start_check(staged[0][0], act)
     assert found == _start_check(HEAD + whole, act)
     assert (found == []) is passes

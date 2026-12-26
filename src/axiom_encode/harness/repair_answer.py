@@ -8,6 +8,7 @@ and written again more than once, so both are looked for in its text first.
 from __future__ import annotations
 
 import os
+import re
 
 import yaml
 
@@ -16,6 +17,7 @@ from .unique_key_yaml import UniqueKeySafeLoader
 REPAIR_START_KEYS = frozenset({"repair_start", "repair_start_proof"})
 _MERGE_TAG = "tag:yaml.org,2002:merge"
 _SHOWN_CHARACTERS = 80
+_DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 # What PyYAML raises for a value that does not fit its type (`!!bool tru`).
 _UNREADABLE = (
     yaml.YAMLError,
@@ -161,13 +163,21 @@ def _repeated_key_issue(
             children = node.value
         else:
             found: dict[object, yaml.Node] = {}
-            for key, value in _entries(node) if strict else node.value:
+            # The keys as written first: `_entries` replaces each `<<` by what it
+            # brings in, which can be nothing.
+            written = [(key, value, False) for key, value in node.value]
+            merged_in = [
+                (key, value, True)
+                for key, value in (_entries(node) if strict else ())
+                if not any(key is own for own, _value in node.value)
+            ]
+            for key, value, brought in (*written, *merged_in):
                 built = _key(loader, key)
                 if built in found:
                     pair = _shown_pair(
                         _text(content, found[built]), _text(content, value)
                     )
-                    merged = " (a merge `<<` counts)" if strict else ""
+                    merged = " (a merge `<<` counts)" if brought else ""
                     return (
                         f"{where}the key {_shown(_text(content, key))} is there twice "
                         f"in one mapping{merged}, with {pair}; write it once"
@@ -188,8 +198,48 @@ def _start_issue(
         for key, value in entries:
             if _key(loader, key) != "repair_start":
                 continue
+            # The spelling, before a date is built: YAML also reads 2025-4-1.
+            spelled = isinstance(value, yaml.ScalarNode) and _DAY.fullmatch(value.value)
             try:
                 loader.construct_object(value, deep=True)
             except _UNREADABLE:
-                return repair_start_day_issue(label, _text(content, value))
+                spelled = None
+            if not spelled:
+                return repair_start_day_issue(label, _text(content, value) or None)
     return None
+
+
+def rules_share_text(content: str) -> bool:
+    """Whether the rules of a module hold an anchor, an alias or a merge key.
+
+    A merge key or an alias at the top level can bring rules in, so it counts too.
+    """
+
+    depth = 0
+    # At the top level: whether the next node is a key, and the key before a value.
+    at_key, in_rules = True, False
+    for event in yaml.parse(content, Loader=yaml.SafeLoader):
+        if isinstance(event, yaml.CollectionEndEvent):
+            depth -= 1
+            if depth == 1:
+                at_key = True
+            continue
+        if not isinstance(event, yaml.NodeEvent):
+            continue
+        key = depth == 1 and at_key
+        merge = isinstance(event, yaml.ScalarEvent) and (
+            event.tag == _MERGE_TAG or (event.value == "<<" and event.implicit[0])
+        )
+        if key:
+            if merge or not isinstance(event, yaml.ScalarEvent):
+                return True
+            in_rules = event.value == "rules"
+        elif in_rules and (merge or event.anchor is not None):
+            return True
+        if isinstance(event, yaml.CollectionStartEvent):
+            depth += 1
+        elif depth == 1:
+            at_key = not at_key
+        if key:
+            at_key = False
+    return False
