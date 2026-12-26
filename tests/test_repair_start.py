@@ -6,12 +6,15 @@ whole command with made-up text; a stand-in answers, and no test starts a model.
 
 from __future__ import annotations
 
+import re
+import subprocess
 from datetime import date
 from types import SimpleNamespace
 
 import pytest
 import yaml
 
+from axiom_encode.corpus_resolver import resolve_local_corpus_source
 from axiom_encode.harness import evals
 from axiom_encode.harness.amendment_start_evidence import amendment_starts
 from axiom_encode.harness.engine_read_keys import find_engine_unread_key_issues
@@ -22,6 +25,10 @@ from axiom_encode.harness.start_date_evidence import (
     start_basis_issues,
 )
 from axiom_encode.yaml_serialization import safe_dump_yaml
+from tests.test_evals import (
+    _canonical_rulespec_content_root,
+    _write_test_corpus_release,
+)
 from tests.test_generate_from_repair_candidate import (
     CHANGED,
     MODULE_HEAD,
@@ -121,11 +128,12 @@ def _proof_check(rulespec_file) -> list[str]:
     ]
 
 
-def _bound_act(path: str, day: str) -> SimpleNamespace:
+def _bound_act(path: str, day: str | None, body: str = "") -> SimpleNamespace:
     return SimpleNamespace(
         citation_path=path,
-        body=TEXTS[path],
-        metadata={"commencement_date": day},
+        body=body or TEXTS[path],
+        # A row that knows no commencement has no such field.
+        metadata={} if day is None else {"commencement_date": day},
         required_for_target=True,
         match_tier="citation",
     )
@@ -222,9 +230,9 @@ def test_a_start_without_quotes_and_a_rule_without_a_proof(tmp_path):
     module = MODULE.replace(
         "effective_from: '2024-01-01'", "effective_from: 2024-01-01"
     )
-    module = module.replace("  metadata:", "  other:").replace(
-        "dtype: Rate", "dtype: Money"
-    )
+    module = re.sub(r"  metadata:\n(    .*\n)+", "", module)
+    module = module.replace("dtype: Rate", "dtype: Money")
+    assert "metadata" not in module and find_engine_unread_key_issues(module) == []
     shared = _short(day="&day 2025-04-01") + _short("second_rate", "*day")
     code, _prompts, staged = _encode(
         _args(tmp_path, module=module), [_rules(shared)], [_proof_check]
@@ -258,6 +266,7 @@ def test_only_the_named_rules_of_a_long_module_move(tmp_path, capsys):
     }
     assert after.keys() == set(names)
     assert moved == {"rate_3", *names[10:]}
+    # `rate_3` came whole: the log and the record name short answers only.
     log = capsys.readouterr().out
     assert log.count("->2025-04-01") == 16
     assert "repair_start:rate_3:" not in log
@@ -320,7 +329,7 @@ def test_a_rule_that_no_answer_names_keeps_its_start_and_its_refusal(tmp_path):
 
 def test_the_start_check_reads_the_added_proof(tmp_path):
     # The bound act's row states no day: only the quote gives the start a basis.
-    act = _bound_act(FIRST_ACT, "")
+    act = _bound_act(FIRST_ACT, None)
     module = HEAD + FIRST
     code, _prompts, staged = _encode(
         _args(tmp_path, module=module),
@@ -421,7 +430,9 @@ def test_a_run_without_a_candidate_refuses_the_key(tmp_path):
 
 
 def test_every_prompt_of_such_a_run_explains_the_short_form(tmp_path):
+    # Whole: an answer without the `format` line isn't staged.
     example = """\
+  format: rulespec/v1
   rules:
   - name: first_rate
     repair_start: '2025-04-01'
@@ -449,3 +460,482 @@ def test_no_other_prompt_names_the_short_form():
             target_file_name="2.yaml",
         )
         assert "repair_start" not in prompt
+
+
+# A repeated key
+
+JANUARY_QUOTE = "Effective January 1, 2025, the employee contribution is 3 percent."
+TWO_STARTS = _short(day="'2025-01-01'", quote=JANUARY_QUOTE).replace(
+    "  repair_start_proof:",
+    "  repair_start: '2025-07-01'\n  repair_start_proof:",
+)
+
+
+@pytest.mark.parametrize(
+    ("answer", "where", "values"),
+    [
+        (TWO_STARTS, "rule `first_rate`: the key `repair_start`", "01-01|07-01"),
+        # An anchor makes a step write the answer again before the overlay.
+        (
+            TWO_STARTS + _short("second_rate", "&day 2025-04-01") + "- *day\n",
+            "rule `first_rate`: the key `repair_start`",
+            "01-01|07-01",
+        ),
+        (
+            _short() + "    excerpt: another\n",
+            "rule `first_rate`: the key `excerpt`",
+            f"{FIRST_QUOTE}|another",
+        ),
+        (
+            _short() + f"    corpus_citation_path: {SECOND_ACT}\n",
+            "rule `first_rate`: the key `corpus_citation_path`",
+            f"{FIRST_ACT}|{SECOND_ACT}",
+        ),
+        (
+            _short() + "  repair_start_proof: {excerpt: another}\n",
+            "rule `first_rate`: the key `repair_start_proof`",
+            "corpus_citation_path: us|{excerpt: another}",
+        ),
+        (
+            _short() + "  name: second_rate\n",
+            "rules[0]`: the key `name`",
+            "first_rate|second_rate",
+        ),
+        # A merge key brings the other start in.
+        (
+            _short() + "  <<: {repair_start: '2025-07-01'}\n",
+            "rule `first_rate`: the key `repair_start`",
+            "2025-04-01|2025-07-01",
+        ),
+        (
+            FIRST + "    formula: '0.04'\n",
+            "rule `first_rate`: the key `formula`",
+            "`0.03`|`0.04`",
+        ),
+        (
+            _short() + "rules: []\n",
+            "the answer: the key `rules`",
+            "- name: first_rate|`[]`",
+        ),
+        (
+            _short() + "module: {summary: One., summary: Two.}\n",
+            "the answer: the key `summary`",
+            "`One.`|`Two.`",
+        ),
+    ],
+)
+def test_a_repeated_key_of_the_answer_is_refused_with_both_values(
+    tmp_path, monkeypatch, answer, where, values
+):
+    records = _records(monkeypatch)
+    _code, prompts, staged = _encode(
+        _args(tmp_path, module=MODULE), [_rules(answer), _answer(CHANGED)]
+    )
+    assert staged[0] == (MODULE, TESTS)
+    assert records[0] == []
+    refusal = " ".join(prompts[1].split("REASONS FOR THE REFUSAL")[1].split())
+    assert f"{where} is there twice in one mapping, with " in refusal
+    for value in values.split("|"):
+        assert value in refusal
+
+
+def test_a_key_that_wins_over_a_merged_one_is_no_repeated_key(tmp_path):
+    # YAML defines this, and the rule isn't a short answer.
+    second = SECOND.replace("- name: second_rate", "- <<: *first\n  name: second_rate")
+    answer = FIRST.replace("- name:", "- &first\n  name:") + second
+    code, _prompts, staged = _encode(
+        _args(tmp_path, module=MODULE), [_rules(answer.replace("0.03", "0.04"))]
+    )
+    assert code == 0
+    assert _staged_rules(staged[0][0])["second_rate"]["versions"][0]["formula"] == (
+        "0.05"
+    )
+
+
+def test_a_file_that_the_model_wrote_itself_is_read_the_same_way(tmp_path):
+    target = tmp_path / "out" / "2.yaml"
+    target.parent.mkdir()
+    answer = "format: rulespec/v1\nrules:\n" + TWO_STARTS + "x: &a 1\ny: *a\n"
+    assert evals._materialize_eval_artifact(
+        "",
+        target,
+        workspace_root=tmp_path,
+        workspace_artifacts={"2.yaml": answer, "2.test.yaml": TESTS},
+        repair_starts=True,
+    )
+    assert target.read_text() == answer
+    with pytest.raises(ValueError, match="`repair_start` is there twice"):
+        evals._recorded_retry_candidate_overlay(
+            target,
+            artifact_root=tmp_path,
+            candidate=ValidationRetryCandidate(MODULE, TESTS),
+            keep_omitted=True,
+        )
+
+
+# The value of `repair_start`, and no other text
+
+PROSE = "Enter repair_start: 2025-04-01, followed by the contractor number."
+
+
+@pytest.mark.parametrize("mode", [False, True])
+@pytest.mark.parametrize(
+    "line", [f"'{PROSE}'", f'"{PROSE}"', "|\n    repair_start: 2025-04-01"]
+)
+def test_text_that_looks_like_a_start_stays_as_it_is(tmp_path, mode, line):
+    module = HEAD + FIRST.replace("  kind:", f"  description: {line}\n  kind:")
+    assert (
+        evals._normalize_main_eval_content(
+            module,
+            target_path=tmp_path / "2.yaml",
+            single_amount_table_slice=False,
+            repair_starts=mode,
+        )
+        == module
+    )
+
+
+@pytest.mark.parametrize("day", ["2025-02-30", "2025-04-01"])
+def test_no_other_run_rewrites_a_start(tmp_path, day):
+    short = "format: rulespec/v1\nrules:\n" + _short(day=day)
+    target = tmp_path / "2.yaml"
+
+    def staged():
+        return evals._normalize_main_eval_content(
+            short, target_path=target, single_amount_table_slice=False
+        )
+
+    if day == "2025-04-01":
+        assert staged() == short
+    else:
+        with pytest.raises(ValueError, match="day is out of range"):
+            staged()
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        _short(day="&day 2025-02-30"),
+        _short(day="&day 2025-02-30") + _short("second_rate", "*day"),
+        _short(day="2025-02-30 10:00:00"),
+        _short(day="!!timestamp '2025-02-30'"),
+        "- {name: first_rate, repair_start: 2025-02-30}\n",
+        SECOND_SHORT + _short(day="2025-13-01 # a comment"),
+    ],
+)
+def test_every_day_that_yaml_cannot_build_gets_the_named_message(tmp_path, answer):
+    _code, prompts, staged = _encode(
+        _args(tmp_path, module=MODULE), [_rules(answer), _answer(CHANGED)]
+    )
+    assert staged[0] == (MODULE, TESTS)
+    refusal = " ".join(prompts[1].split("REASONS FOR THE REFUSAL")[1].split())
+    assert "rule `first_rate`: `repair_start` must be a day in the form" in refusal
+    assert "YYYY-MM-DD, not `2025-" in refusal
+
+
+def test_a_day_that_another_value_shares_stays_a_date_there(tmp_path):
+    whole = SECOND.replace("'2024-01-01'", "&day 2025-04-01")
+    code, _prompts, staged = _encode(
+        _args(tmp_path, module=MODULE), [_rules(whole, _short(day="*day"))]
+    )
+    assert code == 0
+    after = _staged_rules(staged[0][0])
+    assert after["second_rate"]["versions"][0]["effective_from"] == date(2025, 4, 1)
+    assert after["first_rate"]["versions"][0]["effective_from"] == "2025-04-01"
+
+
+# The record of a move, when a later try writes the rule whole
+
+MOVE = {
+    "rule": "first_rate",
+    "old": "2024-01-01",
+    "new": "2025-04-01",
+    "corpus_citation_path": FIRST_ACT,
+    "excerpt": FIRST_QUOTE,
+}
+START_ATOM = f"""\
+      - path: versions[0].effective_from
+        kind: effective_period
+        source:
+          corpus_citation_path: {FIRST_ACT}
+          excerpt: {FIRST_QUOTE}
+"""
+MOVED = FIRST.replace("2024-01-01", "2025-04-01").replace(
+    "  versions:", START_ATOM + "  versions:"
+)
+
+
+def _tries(tmp_path, monkeypatch, *answers) -> tuple[list[list[dict]], dict]:
+    """The record of each try, and the first rule as the last one staged it."""
+
+    records = _records(monkeypatch)
+    _code, _prompts, staged = _encode(
+        _args(tmp_path, module=MODULE),
+        list(answers),
+        [("something is wrong",)] * (len(answers) - 1),
+    )
+    return records, _staged_rules(staged[-1][0])["first_rate"]
+
+
+def _start_quotes(rule: dict) -> list[str]:
+    return [
+        atom["source"]["excerpt"]
+        for atom in rule["metadata"]["proof"]["atoms"]
+        if atom["path"] == "versions[0].effective_from"
+    ]
+
+
+def test_the_record_stays_when_a_later_answer_repeats_the_moved_rule(
+    tmp_path, monkeypatch
+):
+    better = f"SECTION 1. {FIRST_QUOTE}"
+    second = SECOND.replace("0.05", "0.06")
+    records, rule = _tries(
+        tmp_path,
+        monkeypatch,
+        _rules(_short()),
+        _rules(MOVED, second),
+        _rules(_short(quote=better)),
+    )
+    # The later short answer replaces the earlier quote; the old day stays.
+    assert records == [[MOVE], [MOVE], [{**MOVE, "excerpt": better}]]
+    assert _start_quotes(rule) == [better]
+
+
+@pytest.mark.parametrize(
+    ("whole", "now"),
+    [
+        (MOVED.replace("2025-04-01", "2025-07-01"), {"start_now": "2025-07-01"}),
+        (
+            MOVED.replace(FIRST_QUOTE, "Another quote."),
+            {"quote_now": f"{FIRST_ACT}: Another quote."},
+        ),
+        (
+            MOVED.replace(FIRST_ACT, SECOND_ACT),
+            {"quote_now": f"{SECOND_ACT}: {FIRST_QUOTE}"},
+        ),
+        (
+            FIRST.replace("0.03", "0.04"),
+            {"start_now": "2024-01-01", "quote_now": ""},
+        ),
+        (
+            MOVED + "  - effective_from: '2026-01-01'\n    formula: '0.04'\n",
+            {"start_now": "2025-04-01, 2026-01-01"},
+        ),
+    ],
+)
+def test_the_record_says_what_a_whole_rule_changed(tmp_path, monkeypatch, whole, now):
+    records, _rule_now = _tries(
+        tmp_path,
+        monkeypatch,
+        _rules(_short()),
+        _rules(whole),
+        _rules(SECOND_SHORT),  # the changed rule only stays
+        _rules(MOVED),  # and is put back
+    )
+    assert records[0] == [MOVE]
+    assert records[1] == [{**MOVE, **now}]
+    second = {"second_rate"}
+    assert [move for move in records[2] if move["rule"] not in second] == records[1]
+    assert [move for move in records[3] if move["rule"] not in second] == [MOVE]
+
+
+def test_a_new_quote_replaces_only_the_one_that_a_short_answer_brought(
+    tmp_path, monkeypatch
+):
+    own = MOVED.replace(FIRST_QUOTE, "The words that the whole rule quotes.")
+    records, rule = _tries(
+        tmp_path, monkeypatch, _rules(_short()), _rules(own), _rules(_short())
+    )
+    assert records[-1] == [MOVE]
+    assert _start_quotes(rule) == [
+        "The words that the whole rule quotes.",
+        FIRST_QUOTE,
+    ]
+
+
+def test_the_record_stays_when_the_overlay_changes_no_byte(tmp_path, monkeypatch):
+    # The second answer is the whole module, just as the encoder writes it.
+    _code, _prompts, staged = _encode(
+        _args(tmp_path / "one", module=MODULE), [_rules(_short())]
+    )
+    whole, tests = staged[0]
+    records, _rule_now = _tries(
+        tmp_path / "two", monkeypatch, _rules(_short()), _answer(whole, tests)
+    )
+    assert records == [[MOVE], [MOVE]]
+
+
+# The proof that the candidate has
+
+
+def test_an_older_proof_of_the_start_stays(tmp_path):
+    older = START_ATOM.replace(FIRST_QUOTE, "The words for the old start.")
+    first = FIRST.replace("  versions:", older + "  versions:")
+    _code, _prompts, staged = _encode(
+        _args(tmp_path, module=HEAD + first), [_rules(_short())]
+    )
+    rule = _staged_rules(staged[0][0])["first_rate"]
+    assert _start_quotes(rule) == ["The words for the old start.", FIRST_QUOTE]
+
+
+def test_a_proof_beside_the_metadata_takes_the_quote(tmp_path):
+    first = FIRST.replace(
+        "  metadata:\n    note: 'Keep: these \"words\", and 0.030.'\n    proof:\n",
+        "  proof:\n",
+    )
+    assert "metadata" not in first
+    _code, _prompts, staged = _encode(
+        _args(tmp_path, module=HEAD + first), [_rules(_short())]
+    )
+    rule = _staged_rules(staged[0][0])["first_rate"]
+    assert "metadata" not in rule
+    assert [atom["path"] for atom in rule["proof"]["atoms"]] == [
+        "versions[0].formula",
+        "versions[0].effective_from",
+    ]
+
+
+# What the start check says of a quote, as for a rule written whole
+
+
+@pytest.mark.parametrize(
+    ("text", "day", "passes"),
+    [
+        ("Effective October 1, 2025, the allotment is $298.", "2025-10-01", True),
+        (
+            "The exclusion shall be effective March 1, 2026.",
+            "2026-03-01",
+            True,
+        ),
+        (
+            "For the benefit month of 04/2026 and ongoing, disregard $50.",
+            "2026-04-01",
+            True,
+        ),
+        ("This Act takes effect on July 1, 2025.", "2025-07-01", True),
+        ("The waiver is no longer effective May 1, 2025.", "2025-05-01", False),
+        (
+            "For taxable years beginning after December 31, 2024.",
+            "2025-01-01",
+            False,
+        ),
+    ],
+)
+def test_the_start_check_judges_a_short_answer_like_a_whole_rule(
+    tmp_path, text, day, passes
+):
+    act = _bound_act(FIRST_ACT, None, text)
+    # Quoted: `$298.` and a colon are plain text here.
+    short = _short(day=f"'{day}'", quote=f"'{text}'")
+    _code, _prompts, staged = _encode(
+        _args(tmp_path, module=HEAD + FIRST), [_rules(short)]
+    )
+    whole = MOVED.replace("2025-04-01", day).replace(FIRST_QUOTE, f"'{text}'")
+    found = _start_check(staged[0][0], act)
+    assert found == _start_check(HEAD + whole, act)
+    assert (found == []) is passes
+
+
+# Every check of a normal run at once
+
+
+def _validated(tmp_path, monkeypatch, answer: str, *, stated: bool = True) -> list[str]:
+    """What the normal validation says of the staged answer.
+
+    Only the call of the rules engine is replaced; it is not installed here.
+    """
+
+    rows = [
+        {
+            "citation_path": path,
+            "body": body,
+            "source_as_of": "2026-12-01",
+            "expression_date": "2026-12-01",
+        }
+        for path, body in TEXTS.items()
+    ]
+    release = _write_test_corpus_release(tmp_path / "corpus", rows)
+    source = resolve_local_corpus_source(UNIT, release)
+    policy = _canonical_rulespec_content_root(tmp_path / "policy", "us")
+    monkeypatch.setattr(
+        evals.ValidatorPipeline,
+        "_compile_rulespec_to_artifact",
+        lambda *_args: (
+            subprocess.CompletedProcess(["axiom-rules-engine"], 0, "", ""),
+            {"program": {"parameters": [], "derived": [], "relations": []}},
+        ),
+    )
+    found: list[str] = []
+
+    def validate(staged_file):
+        target = policy / "statutes/26/1/j/2.yaml"
+        target.parent.mkdir(parents=True)
+        for suffix in (".yaml", ".test.yaml"):
+            target.with_suffix(suffix).write_text(
+                staged_file.with_suffix(suffix).read_text()
+            )
+        metrics = evals.evaluate_artifact(
+            rulespec_file=target,
+            policy_repo_root=policy,
+            axiom_rules_path=tmp_path / "axiom-rules-engine",
+            source_text=source.body,
+            local_corpus_release=release,
+            source_metadata={"source_attestation": source.to_attestation()},
+            source_citation_path=UNIT,
+            require_complete_source_unit=True,
+            amendment_documents=[
+                evals.CorpusAmendmentDocument(
+                    citation_path=path,
+                    title=path,
+                    expression_date="2026-12-01",
+                    metadata={"commencement_date": day} if stated else {},
+                    body=TEXTS[path],
+                    match_tier="structured",
+                    required_for_target=True,
+                )
+                for path, day in (
+                    (FIRST_ACT, "2025-04-01"),
+                    (SECOND_ACT, "2026-04-01"),
+                )
+            ],
+            skip_reviewers=True,
+        )
+        found.extend((*metrics.compile_issues, *metrics.ci_issues))
+        return ()
+
+    _encode(
+        _args(tmp_path, module=MODULE, tests="[]\n"),
+        [_answer("format: rulespec/v1\nrules:\n" + answer, "[]\n")],
+        [validate],
+    )
+    return found
+
+
+@pytest.mark.parametrize("stated", [True, False])
+def test_the_whole_validation_passes_a_right_short_answer(
+    tmp_path, monkeypatch, stated
+):
+    # Also when the row of the bound act states no commencement.
+    found = _validated(tmp_path, monkeypatch, _short() + SECOND_SHORT, stated=stated)
+    assert found == []
+
+
+@pytest.mark.parametrize(
+    ("first", "message"),
+    [
+        (_short(day="'2025-03-01'"), "Amendment timing: rule `first_rate`"),
+        (_short(day="'2025-03-01'"), "`2025-03-01` in 1 version(s) (rules `first_ra"),
+        (
+            _short(quote="Effective April 1, 2025, both rates change."),
+            "Proof source evidence not found: rule `first_rate`",
+        ),
+        (FIRST.replace("0.03", "0.030"), "`2024-01-01` in 1 version(s) (rules `first"),
+    ],
+)
+def test_the_whole_validation_refuses_a_wrong_short_answer(
+    tmp_path, monkeypatch, first, message
+):
+    found = _validated(tmp_path, monkeypatch, first + SECOND_SHORT)
+    assert any(message in issue for issue in found)
+    assert not any("second_rate" in issue for issue in found)
