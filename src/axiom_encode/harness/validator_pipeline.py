@@ -2410,7 +2410,7 @@ def _is_source_backed_simple_fraction_parameter(
     normalized_source = re.sub(r"\s*/\s*", "/", source_text)
     return bool(
         re.search(
-            rf"(?<![\d./-]){re.escape(fraction_text)}(?![\d./])",
+            rf"(?<![\d./-]){re.escape(fraction_text)}(?![\d/]|\.\d)",
             normalized_source,
         )
     )

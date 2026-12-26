@@ -2124,6 +2124,14 @@ meaning, so a module isn't asked for the value in made-up texts like these:
   `Under 18 U.S.C. Sec. 921`;
 - two rates in force inside the amended provision itself, one of them in brackets.
 
+## Fractions at the end of a sentence
+
+The embedded scalar check accepts a parameter formula such as `5 / 8`
+when the summary says “The share is 5/8.” A point followed by a digit
+still blocks a match, as does another slash. Thus neither `5/8.5` nor
+`5/8/2026` supports the formula. A short date such as “due 1/5.” has
+the same numeric form as a fraction and can support `1 / 5`.
+
 ## Printed dates on poverty tables
 
 For `complete-source-unit:tests/formula-branch-unwitnessed`, a rate above a
