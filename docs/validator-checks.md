@@ -2120,6 +2120,13 @@ within a version of every asserted output, here `2026-05`. Nothing rewrites the 
   into the `fix`, `expected` and `found` of the typed finding, which only the
   feedback shows. Tests pin the texts of this finding and of
   `temporal-dependency-coverage`.
+- A case that asserts a parameter itself never reaches the engine: the runner
+  reads the amount from the compiled program. It takes the version that the
+  engine would take
+  ([`parameter_version.py`](../src/axiom_encode/harness/parameter_version.py),
+  issue #3138). In a gap, and after an `effective_to` that no version follows,
+  the case fails with "has no version at" the day. `axiom-encode test` and
+  `validate` use the same function.
 - The search follows days, weeks, whole months and years. It preserves custom
   names as YAML text. If the interval is irregular, a version is unreadable or
   no common period fits, the advice gives only the earliest known date.
