@@ -55113,12 +55113,28 @@ _COUNTERFACTUAL_IF_END = re.compile(
     r"\s(?=(?:is|are|was|shall|must|may|will|does|do|has|have)\b)",
     flags=re.IGNORECASE,
 )
+# A rounding instruction's own "if necessary": "the results rounded upward if
+# necessary." The "if" directly follows a form of the verb "round" (with an
+# optional "up"/"down" direction) and is followed by the single word
+# "necessary" and the end of the phrase. The phrase says to round only a value
+# that is not already whole; it states no condition on the case, and the
+# rounding checks own that obligation. Any other word after "if" ("if the
+# household ...", "if necessary to ...") or any other word before it keeps the
+# cue.
+_ROUNDING_IF_NECESSARY_LEAD = re.compile(
+    r"\bround(?:s|ed|ing)?(?:\s+(?:up|down)(?:wards?)?)?\s*,?\s*$",
+    flags=re.IGNORECASE,
+)
+_ROUNDING_IF_NECESSARY_TAIL = re.compile(
+    r"\s+necessary(?=\s*(?:[.,;:)]|$))",
+    flags=re.IGNORECASE,
+)
 
 
 def _non_conditional_if_spans(text: str) -> tuple[tuple[int, int], ...]:
     """Spans of English "if" cues in ``text`` that state no condition.
 
-    Two closed grammatical forms qualify:
+    Three closed grammatical forms qualify:
 
     - an elliptical alternative, ``or, if earlier, <alternative>``: the "if"
       picks between two stated values (as ``(or, if greater, ...)`` does).
@@ -55128,7 +55144,11 @@ def _non_conditional_if_spans(text: str) -> tuple[tuple[int, int], ...]:
       to the end of the hypothetical's own clause (the next comma, sentence
       or clause end, or condition cue), so a cue inside it ("if they were not
       subject to the limit") is not a condition either, and a real condition
-      after it keeps its cue.
+      after it keeps its cue;
+    - a rounding instruction's ``rounded upward if necessary``: the "if"
+      directly follows a form of "round" and is followed only by
+      "necessary" and the end of the phrase. Its span is the cue and
+      "necessary".
 
     The unparenthesized "or, if greater," reads the whole clause as its
     region; only the parenthesized form binds a witness to the operand
@@ -55146,6 +55166,10 @@ def _non_conditional_if_spans(text: str) -> tuple[tuple[int, int], ...]:
         elliptical = _ELLIPTICAL_ALTERNATIVE_IF.match(tail)
         if elliptical is not None and _ELLIPTICAL_ALTERNATIVE_IF_LEAD.search(lead):
             spans.append((cue.start(), cue.end() + elliptical.end("word")))
+            continue
+        rounding = _ROUNDING_IF_NECESSARY_TAIL.match(tail)
+        if rounding is not None and _ROUNDING_IF_NECESSARY_LEAD.search(lead):
+            spans.append((cue.start(), cue.end() + rounding.end()))
             continue
         counterfactual = _COUNTERFACTUAL_IF_TAIL.match(tail)
         if counterfactual is not None and _COUNTERFACTUAL_IF_LEAD.search(lead):
