@@ -275,6 +275,7 @@ from .source_completeness import (
     _LINE_BREAK_CHARS,
     CompleteSourceUnitAnalysis,
     _case_runtime_period_start,
+    _is_published_amount,
     _is_us_manual_citation_path,
     _nested_outline_marker_spans,
     _qualified_parenthesized_legal_outline_markers,
@@ -28705,10 +28706,12 @@ def find_unused_modifier_parameter_issues(content: str) -> list[str]:
         if not name:
             continue
         source_context = "\n".join(
-            [
+            text
+            for text in (
                 *_source_field_texts(rule.get("source")),
                 *_rule_proof_source_texts(rule),
-            ]
+            )
+            if not _is_published_amount(text)
         )
         if _MODIFIER_PARAMETER_SOURCE_PATTERN.search(source_context):
             modifier_parameters.append(name)

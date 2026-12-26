@@ -1,0 +1,210 @@
+"""A published dollar amount, a change by an amount and a rounding instruction."""
+
+import functools
+
+import pytest
+import yaml
+
+from axiom_encode.harness.source_completeness import analyze_complete_source_unit
+from axiom_encode.harness.validator_pipeline import (
+    extract_named_scalar_occurrences,
+    extract_typed_numeric_inventory_occurrences_from_text,
+    extract_typed_numeric_occurrences_from_text,
+    find_unused_modifier_parameter_issues,
+    numeric_value_is_grounded,
+)
+
+GUIDANCE = "us-ma/guidance/dta/policy-online/snap-cola/2025-10-01"
+ALLOWANCES = (
+    "Heating/Cooling SUA increase to $914\n\nNon-heating SUA increase to $556\n\n"
+    "Phone SUA increase to $64\n\nBay State CAP SUA increase to $914"
+)
+DEDUCTION = (
+    "The Homeless Shelter/Utility Deduction will increase to $198.99 "
+    "(which BEACON will round to $199)."
+)
+
+
+# Companion rounding checks run only when there is a principal output.
+PRINCIPAL = """\
+format: rulespec/v1
+module:
+  summary: probe
+rules:
+- name: amount
+  kind: derived
+  entity: Household
+  dtype: Money
+  period: Month
+  unit: USD
+  versions:
+  - effective_from: '2025-10-01'
+    formula: '199'
+"""
+
+
+def _issues(source, citation=GUIDANCE, *, principal=False):
+    return analyze_complete_source_unit(
+        PRINCIPAL
+        if principal
+        else "format: rulespec/v1\nmodule:\n  summary: probe\nrules: []\n",
+        source,
+        corpus_citation_path=citation,
+        test_cases=[{"period": "2025-10", "input": {}, "output": {"amount": 199}}],
+        extract_numeric_occurrences=functools.partial(
+            extract_typed_numeric_inventory_occurrences_from_text, profile="legacy"
+        ),
+        extract_numeric_grounding_occurrences=functools.partial(
+            extract_typed_numeric_occurrences_from_text, profile="legacy"
+        ),
+        extract_named_scalars=extract_named_scalar_occurrences,
+        numeric_value_is_grounded=numeric_value_is_grounded,
+    ).issues
+
+
+def _modifiers(source, excerpt=""):
+    rule = {
+        "kind": "parameter",
+        "name": "allowance",
+        "source": source,
+        "metadata": {"proof": {"atoms": [{"source": {"excerpt": excerpt}}]}},
+    }
+    return find_unused_modifier_parameter_issues(
+        yaml.safe_dump({"format": "rulespec/v1", "rules": [rule]})
+    )
+
+
+@pytest.mark.parametrize(
+    "source",
+    (
+        *ALLOWANCES.split("\n\n"),
+        ALLOWANCES,
+        DEDUCTION,
+        "The allowance increases to $950.",
+        "The maximum allotment for a family of four in Hawaii will decrease to $1,655.",
+        "The shelter cap value will increase to $769 for the 48 States and D.C.",
+        "The benefit is increased to $1,250.",
+        "The deduction will decrease to $198.99.",
+        "The maximum allotment decreases to $1,655.",
+        "The payment decreased to $35.",
+        "The allowance will increase from $712 to $744.",
+        "The allowance decreased from $744 to $712.",
+        "The minimum benefit for the 48 States and D.C. will increase to $25.",
+        "The minimum SNAP benefit level for eligible one- and two-person households "
+        "will increase to $24.",
+        "The maximum shelter deduction (for households without an elderly or "
+        "disabled member) will increase from $712 to $744.",
+    ),
+)
+def test_published_values_need_no_affected_output(source):
+    assert not _modifiers("Annual adjustments", source)
+    assert not _modifiers(source)
+
+
+@pytest.mark.parametrize("verb", ("increase", "decrease"))
+@pytest.mark.parametrize(
+    "source",
+    (
+        "The allowance will {verb} by $15.",
+        "The allowance will {verb} to $5,00.",
+        "The allowance will {verb} to $50.00 + $5.",
+        "If rent rises,\n\nthe allowance will {verb} to $550.",
+        "The allowance is {verb}d by 3.5 percent.",
+        "The allowance is {verb}d to 150 percent of the standard.",
+        "The allowance shall be {verb}d to the next higher multiple of $5.",
+        "The allowance will {verb} to $500 if the household moves.",
+        "If heating costs change, the allowance {verb}s to $500.",
+        "The allowance is {verb}d to $500 for households with children.",
+        "For elderly households, {verb} the allowance to $500 instead of $400.",
+        "The allowance will {verb} to $500 plus the excess shelter costs.",
+        "The allowance will {verb} to $500 per additional member.",
+        "An {verb} of $20 over the standard applies.",
+        "The allowance will {verb} from $400 to $500 only if income falls.",
+        "If approved, the allowance will {verb} from $400 to $500.",
+        "The allowance will {verb} from $400 to $500 minus countable income.",
+        "The allowance will {verb} from $400 to $500 in lieu of $450 for couples.",
+    ),
+)
+def test_changes_still_need_an_affected_output(verb, source):
+    assert _modifiers(source.format(verb=verb))
+
+
+def test_a_published_amount_cannot_hide_a_different_modifier():
+    assert _modifiers("The allowance increases to $914.", "Replace $914 with $950.")
+    assert _modifiers("Substitute $950 for $914.", "The allowance increases to $914.")
+    assert _modifiers("The allowance increases to $914. Increase it by $5 per child.")
+
+
+@pytest.mark.parametrize(
+    "source",
+    (
+        ALLOWANCES,
+        DEDUCTION,
+        "Heating/Cooling SUA will rise to $914.",
+        "Heating/Cooling SUA will remain at $914.",
+        "The Shelter/Utility Deduction will go from $190 to $199.",
+    ),
+)
+def test_allowance_names_are_not_division(source):
+    assert not any("formula-output" in i for i in _issues(source))
+    assert any("formula-output" in i for i in _issues(source, "us/statute/7/2014"))
+
+
+@pytest.mark.parametrize(
+    "source",
+    (
+        "Heating/Cooling SUA will rise to $914 if income / 2 exceeds $500.",
+        "Heating/Cooling SUA will rise to 150 percent of the standard.",
+        "Heating/Cooling SUA will rise to $914 minus the rent.",
+        "Heating/Cooling SUA will remain at 20 percent of the total.",
+        "Heating/Cooling SUA will remain at $914 plus the supplement.",
+        "Heating/Cooling SUA will go from $700 to 30 percent of the rent.",
+        "Heating/Cooling SUA will go from $700 to $914 less the copayment.",
+        "Heating/Cooling SUA will remain at $914 less half the premium.",
+        "Heating/Cooling SUA will go from $700 to $914 plus the credit.",
+        "The amount is reduced to the amount of the excess.",
+        "The allowance is increased to 150 percent of the standard.",
+        "The allowance is increased by 3.5 percent.",
+        "The Income/Expenses ratio increases to $20.",
+        "Heating/Cooling = $914.",
+        "Heating/Cooling SUA increase to $914 plus income / 2.",
+        "Shelter/Utility is the ratio of two costs, now $199.",
+        "Shelter/Utility Deduction will increase to $199 minus income / 2.",
+        DEDUCTION + " Divide income by 12.",
+    ),
+)
+def test_computation_still_needs_a_formula(source):
+    assert any("formula-output" in i for i in _issues(source))
+
+
+@pytest.mark.parametrize(
+    "source",
+    (
+        DEDUCTION,
+        "BEACON will round to $199.",
+        "The deduction is $198.99 (which BEACON will round to $199).",
+        "The allowance will increase to $198.99 (which the system will round to $199).",
+    ),
+)
+def test_reported_rounding_result_needs_no_rounding_formula(source):
+    assert not any("rounding rule" in i for i in _issues(source, principal=True))
+
+
+@pytest.mark.parametrize(
+    "source",
+    (
+        "BEACON will round to $0.01 before subtracting expenses.",
+        "BEACON will round to $199 if the deduction exceeds $198.50.",
+        "BEACON will round to $0.01.",
+        "Round to $5.",
+        "The system will round to the nearest dollar.",
+        "The system will round to $5 increments.",
+        "The allowance will increase to $198.99 (which BEACON will round up to $199).",
+        "The allowance will increase to $198.99 (which BEACON will round to $199 "
+        "if the household qualifies).",
+        "The allowance is 30 percent of income (which BEACON will round to $199).",
+        DEDUCTION + " Round the deduction down to the nearest dollar.",
+    ),
+)
+def test_rounding_operation_still_needs_a_formula(source):
+    assert any("rounding rule" in i for i in _issues(source, principal=True))

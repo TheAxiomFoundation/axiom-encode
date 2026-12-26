@@ -1,0 +1,1 @@
+Accept printed dollar amounts in benefit notices such as “will increase to $199”. Recognize the Heating/Cooling SUA and Shelter/Utility Deduction labels and reported whole-dollar rounding results without requiring invented formulas.

@@ -1759,6 +1759,43 @@ _STATED_CONVERSION_DATE = re.compile(
     rf")",
     flags=re.IGNORECASE,
 )
+# A notice can print an old and a new amount and the result of rounding.
+# Keep both ends closed: a condition before the label or an operation
+# after the amount must still reach the usual checks.
+_NOTICE_DOLLARS = r"\$(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{2})?"
+_NOTICE_LABEL = (
+    r"(?:the )?(?:heating/cooling sua|(?:homeless )?shelter/utility deduction|"
+    r"(?:(?:maximum|minimum|standard|monthly|annual|new|basic|homeless|shelter|"
+    r"utility|snap|phone|non-heating|bay state cap) ){0,5}"
+    r"(?:sua|allowance|allotment|amount|benefit(?: level)?|cap(?: value)?|"
+    r"credit|deduction|limit|payment|threshold|rate)s?) "
+    r"(?:for the 48 states and d\.c\. |for a family of four in hawaii |"
+    r"for eligible one- and two-person households |"
+    r"\(for households without an elderly or disabled member\) )?"
+)
+_NOTICE_CHANGE = (
+    r"(?:(?:will |is |are |was |were |will be )?(?:in|de)crease[sd]? "
+    rf"(?:from {_NOTICE_DOLLARS} )?to |(?:will )?(?:rise to |remain at |"
+    rf"go from {_NOTICE_DOLLARS} to )|is )"
+)
+_REPORTED_ROUNDING = r"(?:BEACON|the system) will round to \$[1-9]\d*(?:,\d{3})*"
+_PUBLISHED_AMOUNT = re.compile(
+    rf"(?:{_REPORTED_ROUNDING}|"
+    rf"(?:{_NOTICE_LABEL})?{_NOTICE_CHANGE}{_NOTICE_DOLLARS}"
+    rf"(?: \(which {_REPORTED_ROUNDING}\)| for the 48 states and d\.c\.)?)\.?",
+    re.IGNORECASE,
+)
+
+
+def _is_published_amount(text: str) -> bool:
+    """Each paragraph of a list must itself be a complete announcement."""
+
+    return "$" in text and all(
+        _PUBLISHED_AMOUNT.fullmatch(" ".join(part.split()))
+        for part in re.split(r"\n[ \t]*\n", text.strip())
+    )
+
+
 _ROUNDING_LANGUAGE = re.compile(
     r"\b(?:"
     r"abgerundet(?:e|en|er|es)?|abzurunden|aufgerundet(?:e|en|er|es)?|"
@@ -10039,6 +10076,10 @@ def _without_manual_typography_operators(source_text: str) -> str:
                 match.end("dash") - match.start("dash")
             )
     if _US_ADMINISTRATIVE_PROSE_SCOPE.get() and not states_formula:
+        # The only slashes admitted in a notice join the words of a label.
+        if "/" in source_text and _is_published_amount(source_text):
+            for match in re.finditer("/", source_text):
+                masked[match.start()] = _TYPOGRAPHY_MASK
         for match in (
             *_US_PROSE_DESIGNATOR_TITLE_DASH.finditer(source_text),
             *_US_PROSE_FISCAL_YEAR_TITLE_DASH.finditer(source_text),
@@ -50449,6 +50490,8 @@ def _source_rounding_obligations(
             ),
             (match.start(), match.end(), match.group(0)),
         )
+        if _is_published_amount(clause_text):
+            continue
         matched_language = match.group(0)
         nearest_lower_suffix = re.match(
             r"\s+lower\b",
