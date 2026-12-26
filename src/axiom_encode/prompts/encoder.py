@@ -315,9 +315,10 @@ REQUIREMENT_MARK_PROTOCOL = """Requirement marks:
 
 #: The pages on SNAP, by corpus path: 7 U.S.C. 2011 to 2036, 7 CFR part 273 and the
 #: States' SNAP manuals. North Carolina, Vermont and Wisconsin have other names for
-#: the program. A manual on several programs is not on the list.
+#: the program. A manual on several programs is on the list only if its name in the
+#: path begins with `snap`, as Indiana's does.
 _SNAP_PAGE = re.compile(
-    r"(?:us/statute/7/20(?:1[1-9]|2\d|3[0-6])"
+    r"(?:us/statute/7/20(?:(?:1[1-9]|2\d|3[0-5])[a-z]?|36)"
     r"|us/regulation/7/273"
     r"|us-[a-z]{2}/manual/[^/]+/snap(?:-[^/]+)?"
     r"|us-nc/manual/dhhs/fns|us-vt/manual/dcf/3squaresvt|us-wi/manual/dhs/foodshare)"

@@ -2511,7 +2511,8 @@ rules:
 The encoder's prompt asks for the mark only on a page on SNAP: 7 U.S.C. 2011 to
 2036, 7 CFR part 273, and the States' SNAP manuals by their corpus path
 (`_SNAP_PAGE` in [`encoder.py`](../src/axiom_encode/prompts/encoder.py)). A manual on
-several programs isn't on that list.
+several programs is on that list only if its name in the path begins with `snap`,
+as Indiana's does.
 
 `rulespec:requirement-mark/invalid`
 ([`requirement_marks.py`](../src/axiom_encode/harness/requirement_marks.py)) refuses a

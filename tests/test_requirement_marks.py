@@ -295,6 +295,10 @@ def test_the_page_comes_from_the_release_and_not_from_the_caller(ci, handed_in):
     assert refused(right.replace("corpus_citation_path", "memo"))
 
 
+def test_without_a_law_release_there_is_no_page_and_no_error():
+    assert vp._cited_page_text(_module(_rule(_mark()))) is None
+
+
 # --- what stays as it is -------------------------------------------------------
 
 
@@ -365,17 +369,20 @@ def _encoder_prompt(_tmp_path: Path, citation: str) -> str:
 SNAP_PAGES = (
     "us/statute/7/2011",
     "us/statute/7/2015/d/2",
+    "us/statute/7/2016a",
     "us/statute/7/2036",
     "us/regulation/7/273",
     "us/regulation/7/273/4/a",
     "us-sc/manual/dss/snap-policy-manual/page-77",
     "us-tn/manual/dhs/snap/page-7",
+    "us-in/manual/dfr/snap-tanf-program-policy-manual/page-7",
     "us-nc/manual/dhhs/fns/200",
     "us-vt/manual/dcf/3squaresvt/page-7",
     "us-wi/manual/dhs/foodshare/1.1",
 )
 OTHER_PAGES = (
     "us/statute/7/2010",
+    "us/statute/7/2036a",
     "us/statute/7/2037",
     "us/statute/7/20155",
     "us/statute/26/9999",
