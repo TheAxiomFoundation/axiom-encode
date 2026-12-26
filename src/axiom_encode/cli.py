@@ -587,6 +587,7 @@ from .owner_checks import (
     OWNER_ROLLBACK_CHECK as _OWNER_ROLLBACK_CHECK,
 )
 from .owner_checks import (
+    REGULAR_FILES_CHECK,
     RETIRED_SOURCE_METADATA_RECEIPT_CHECK,
     UNVERIFIED_OWNER_CHECK,
 )
@@ -35160,8 +35161,12 @@ def _guard_provenance_inventory_git_issues(
                     and _is_in_protected_folder(path, roots=roots)
                 ):
                     issues.append(
-                        f"{label} is a {_GUARD_LINK_MODES[mode]} in the {location}; "
-                        "protected folders must hold regular files only"
+                        ValidationIssue(
+                            f"{label} is a {_GUARD_LINK_MODES[mode]} in the "
+                            f"{location}; protected folders must hold regular files "
+                            "only",
+                            check=REGULAR_FILES_CHECK,
+                        )
                     )
                     continue
                 if not _overlaps_provenance_inventory(path):

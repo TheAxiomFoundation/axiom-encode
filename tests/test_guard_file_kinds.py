@@ -109,6 +109,7 @@ def test_a_staged_link_or_submodule_is_refused(repo, kind):
         f"us/policies/part is a {KINDS[kind]} in the index; "
         "protected folders must hold regular files only"
     ]
+    assert [issue.check for issue in issues] == ["guard:files/regular-only"]
 
 
 @pytest.mark.parametrize("kind", KINDS)

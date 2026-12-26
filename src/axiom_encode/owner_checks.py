@@ -65,6 +65,26 @@ UNVERIFIED_OWNER_CHECK = declare_check(
     site="axiom_encode/cli.py:_guard_generated_change_issues",
 )
 
+REGULAR_FILES_CHECK = declare_check(
+    "guard:files/regular-only",
+    title="Protected folders hold regular files only",
+    requires=(
+        "No symbolic link and no submodule at a jurisdiction folder, at a "
+        "protected root or anywhere below one, in the head and in the index."
+    ),
+    why=(
+        "The guard compares the bytes of each protected file with the manifest "
+        "that lists it. A link or a submodule entry holds no such bytes of its own."
+    ),
+    fix=(
+        "Replace the link or submodule with the regular files themselves, each "
+        "listed in its own encoder manifest, or move it out of the protected folder."
+    ),
+    cause="encoder_output",
+    gate="guard-generated",
+    site="axiom_encode/cli.py:_guard_provenance_inventory_git_issues",
+)
+
 OLD_LAYOUT_OWNER_CHECK = declare_check(
     "guard:owner/old-layout",
     title="No stale old-layout owner beside a module the change touches",
