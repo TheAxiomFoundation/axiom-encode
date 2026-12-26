@@ -1,3 +1,7 @@
+## 0.2.2554
+
+- Read one sentence on a duty and its breach (#3178)
+
 ## 0.2.2553
 
 - Show a deferral reason in the retry message that the check accepts (#3192)
