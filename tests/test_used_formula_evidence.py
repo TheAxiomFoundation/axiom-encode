@@ -483,10 +483,15 @@ def test_the_words_are_the_same_in_every_process():
         "import sys, runpy; "
         "sys.stdout.write(runpy.run_path(sys.argv[1])['words_of_this_process']())"
     )
+    search_path = os.pathsep.join(filter(None, sys.path))
     for seed in ("1", "2"):
         other = subprocess.run(
             [sys.executable, "-c", script, str(Path(__file__).resolve())],
-            env={**os.environ, "PYTHONHASHSEED": seed, "PYTHONIOENCODING": "utf-8"},
+            env={
+                "PYTHONHASHSEED": seed,
+                "PYTHONIOENCODING": "utf-8",
+                "PYTHONPATH": search_path,
+            },
             capture_output=True,
             encoding="utf-8",
             check=True,
