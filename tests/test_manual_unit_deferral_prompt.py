@@ -8,7 +8,10 @@ roots. The generation prompt still told such a unit to defer an unmarked
 paragraph at the module target with its sentence quoted in `reason`, so an
 encoder that followed it was refused. The prompt now offers no deferral for
 these units and names the encoded forms instead; these tests pin the prompt
-and the validator together. All source texts are synthetic.
+and the validator together. A duty of the agency or the worker is not an output:
+it is quoted in a proof excerpt of the rule whose condition it governs or in
+`module.summary`, so a unit that states only such a duty
+ends unproven instead of clean. All source texts are synthetic.
 """
 
 from __future__ import annotations
@@ -55,6 +58,12 @@ USC_SOURCE = "The amount is determined under 26 U.S.C. 152(c)."
 USC_REASON = "Cannot be computed until 26 U.S.C. 152(c) is encoded."
 
 NO_CREDIT = "no `module.deferred_outputs` entry gets coverage credit"
+# What the earlier note asked for a duty to verify.
+OLD_DUTY_TEXTS = (
+    "`<object>_verification_required`",
+    "a duty to verify something when conditions that the source states occur",
+    "do not apply to such a duty",
+)
 
 # The instruction the earlier note gave, and the reason it asked for.
 OLD_NOTE_INSTRUCTION = "Defer its output at the module's own target"
@@ -144,6 +153,10 @@ def test_manual_and_form_prompts_offer_no_deferral(tmp_path, citation):
     prompt = _flat(_eval_prompt(tmp_path, citation))
     assert OLD_NOTE_INSTRUCTION not in prompt
     assert "quote its source sentence and missing value" not in prompt
+    # The verification-duty output and its override of the administrative-text
+    # rules are gone.
+    for old in OLD_DUTY_TEXTS:
+        assert old not in prompt
     # The encode-or-defer plan is encode-only and names no deferral target.
     assert "- DEFER a branch only when" not in prompt
     assert "<marker>/<marker>#<name>" not in prompt
@@ -151,16 +164,47 @@ def test_manual_and_form_prompts_offer_no_deferral(tmp_path, citation):
     for text in (
         f"In a manual or form unit, {NO_CREDIT}, at any target or with any `reason`",
         "This replaces every DEFER ground and deferral alternative elsewhere",
-        "including the deferral form of the cross-reference rules",
+        "including the deferral form of the cross-reference rules. Use these "
+        "forms instead:",
+        "A branch that states only a duty of the agency or the worker is covered "
+        "by an additional proof atom whose excerpt quotes it word for word, in "
+        "the rule whose condition it governs; when it governs no rule, quote it in "
+        "`module.summary`",
         "a value or determination that the source text names but does not "
         "state, and takes from another section, page, or chart",
         "otherwise declare it as a local input of the rule that uses it, named "
         "for what the source calls it. A number, rate, or date that this unit "
         "prints is a `kind: parameter` rule with that value, never a local "
-        "input, even when the unit also points elsewhere for it",
-        "a `dtype: Judgment` rule `<object>_verification_required` whose formula "
-        "combines those conditions as local inputs, also when the source states "
-        "only one condition",
+        "input, even when the unit also points elsewhere for it. This holds "
+        "also for a number inside a question, a flow chart, or a worker "
+        "instruction. When the source tests a value against that number, compare "
+        "a numeric input with the parameter; never fold the number into a Boolean "
+        "input name such as `younger_than_18`",
+        "a duty of the agency or the worker, such as to verify, document, "
+        "contact, record, post, request, refer, notify, or monitor: it is not an "
+        "entitlement rule",
+        "As for any administrative duty, do not make it an output. Quote its sentence word for word in the "
+        "excerpt of an additional proof atom of the rule whose condition it "
+        "governs; when it governs no rule, quote it in `module.summary`. A "
+        "`source:` locator alone does not state the duty",
+        "A number that the duty states, such as a deadline in days, is still a "
+        "`kind: parameter` rule with that value; no formula needs to read it",
+        "inside a worker instruction: it is still a rule. Such instructions "
+        "include to count, exclude, deduct, or budget an amount, to deny, "
+        "approve, or close, to determine that a reduction applies, and to "
+        "compute an amount or a share when stated conditions hold",
+        "When the source makes verification, or its absence, change eligibility "
+        "or an amount (for example, an expense that is not verified is not "
+        "allowed), that consequence is a rule",
+        "the facts of a worked example, such as a named or sample person and "
+        "the example's own amounts: test material for the companion tests, "
+        "never a rule or an input that a formula reads",
+        "A method of computation that the example shows, and that the unit "
+        "states nowhere else, is still a rule: encode it with inputs",
+        "Name each number of the example in a `kind: parameter` that states one "
+        "value, whose name starts with `example_`, and that no formula reads; "
+        "give it only a short `source:` locator, with no excerpt that quotes the "
+        "example's sentence",
         "(such as `See X for ...`) and states no condition, value, or "
         "computation: no output and no deferral; when it has a printed marker, "
         "cite that branch in the `source:` of the rule it relates to",
@@ -462,34 +506,40 @@ def _module(inputs, rule):
     )
 
 
-_VERIFICATION_MODULE = _module(
+# A substantive rule beside a staff duty: the duty is no output of its own. The
+# validator accepts a `source:` citation; the prompt asks for a quote as well.
+ALLOWANCE_SENTENCE = (
+    "The budgetary unit is eligible for the energy allowance when it receives "
+    "energy assistance."
+)
+_DUTY_CITED_MODULE = _module(
     [("receives_energy_assistance", "Boolean")],
     {
-        "name": "energy_assistance_amount_verification_required",
+        "name": "energy_allowance_eligible",
         "dtype": "Judgment",
         "versions": [
             {"effective_from": "2026-08-01", "formula": "receives_energy_assistance"}
         ],
     },
 )
-_VERIFICATION_CASES = [
+_DUTY_CITED_CASES = [
     {
         "name": name,
         "period": "2026-08",
         "input": {"receives_energy_assistance": value},
-        "output": {"energy_assistance_amount_verification_required": expected},
+        "output": {"energy_allowance_eligible": expected},
     }
     for name, value, expected in (
         ("receives", True, "holds"),
         ("does_not_receive", False, "not_holds"),
     )
 ]
-# The pointer branch has a printed marker, so the rule it relates to cites it.
-_MARKED_VERIFICATION_MODULE = _VERIFICATION_MODULE.replace(
+# With printed markers, the rule cites the duty branch and the pointer branch.
+_MARKED_DUTY_CITED_MODULE = _DUTY_CITED_MODULE.replace(
     "source: Arizona DES FAA5, block 20",
-    f"source: {MANUAL}(a); {MANUAL}(b)",
+    f"source: {MANUAL}(a); {MANUAL}(b); {MANUAL}(c)",
 )
-assert _MARKED_VERIFICATION_MODULE != _VERIFICATION_MODULE
+assert _MARKED_DUTY_CITED_MODULE != _DUTY_CITED_MODULE
 _REFERRED_VALUE_MODULE = _module(
     [
         ("one_person_maximum_allotment", "Money"),
@@ -524,24 +574,28 @@ _REFERRED_VALUE_CASES = [
 @pytest.mark.parametrize(
     ("candidate", "source", "cases"),
     [
-        (_VERIFICATION_MODULE, VERIFY_SOURCE, _VERIFICATION_CASES),
         (
-            _VERIFICATION_MODULE,
-            f"{VERIFY_SOURCE} {POINTER_SENTENCE}",
-            _VERIFICATION_CASES,
+            _DUTY_CITED_MODULE,
+            f"{ALLOWANCE_SENTENCE} {VERIFY_SOURCE}",
+            _DUTY_CITED_CASES,
+        ),
+        (
+            _DUTY_CITED_MODULE,
+            f"{ALLOWANCE_SENTENCE} {VERIFY_SOURCE} {POINTER_SENTENCE}",
+            _DUTY_CITED_CASES,
         ),
         (_REFERRED_VALUE_MODULE, REFERRED_VALUE_SOURCE, _REFERRED_VALUE_CASES),
         (
-            _MARKED_VERIFICATION_MODULE,
-            f"(a) {VERIFY_SOURCE}\n(b) {POINTER_SENTENCE}",
-            _VERIFICATION_CASES,
+            _MARKED_DUTY_CITED_MODULE,
+            f"(a) {ALLOWANCE_SENTENCE}\n(b) {VERIFY_SOURCE}\n(c) {POINTER_SENTENCE}",
+            _DUTY_CITED_CASES,
         ),
     ],
     ids=[
-        "verification-duty",
+        "duty-cited-in-governed-rule",
         "pointer-sentence-without-output",
         "referred-value",
-        "marked-pointer-cited-in-source",
+        "marked-duty-and-pointer-cited-in-source",
     ],
 )
 def test_each_encoded_form_the_prompt_offers_passes_completeness(
@@ -606,3 +660,245 @@ def test_a_statute_retry_with_deferral_findings_is_unchanged_by_the_flag():
     ) == evals._format_validation_retry_feedback(
         findings, deferral_anchor="us:statutes/26/24/c", manual_or_form_unit=False
     )
+
+
+# Staff duties and worked examples.
+
+REGULATION = "us/regulation/7/273/10"
+NEW_DUTY_TEXTS = (
+    "a duty of the agency or the worker",
+    "is still a rule",
+    "the facts of a worked example",
+    "starts with `example_`",
+    evals._MANUAL_OR_FORM_UNIT_DUTY_NOT_OUTPUT,
+)
+
+
+@pytest.mark.parametrize("citation", [STATUTE, REGULATION])
+def test_statute_and_regulation_prompts_carry_no_staff_duty_text(tmp_path, citation):
+    prompt = _eval_prompt(tmp_path, citation)
+    assert evals._manual_or_form_unit_deferral_note(citation) == ""
+    for text in (*NEW_DUTY_TEXTS, *OLD_DUTY_TEXTS):
+        assert text not in prompt
+        assert text not in _flat(prompt)
+
+
+def test_the_note_keeps_the_administrative_text_rules(tmp_path):
+    """The older summary-only and pass-through rules are in the same manual
+    prompt, and the note no longer overrides them."""
+
+    prompt = _flat(_eval_prompt(tmp_path, MANUAL))
+    assert (
+        "If `./source.txt` is a broad application, furnishing, administrative "
+        "duty, or purpose clause without a computable policy condition, "
+        "preserve it in `module.summary`" in prompt
+    )
+    assert "Do not encode a pure pass-through rule" in prompt
+    note = _flat(evals._manual_or_form_unit_deferral_note(MANUAL))
+    assert "As for any administrative duty" in note
+    assert "summary-only" not in note
+    assert "pass-through" not in note
+    assert "_verification_required" not in note
+
+
+def test_the_manual_retry_guidance_says_a_duty_is_no_output():
+    issue = _imprecise_manual_finding()
+    retry = _flat(
+        evals._format_validation_retry_feedback(
+            (issue,), deferral_anchor=MANUAL_TARGET, manual_or_form_unit=True
+        )
+    )
+    assert (
+        "A branch that states only a duty of the agency or the worker is "
+        "covered by an additional proof atom whose excerpt quotes it word for "
+        "word, in the rule whose condition it governs; when it governs no rule, quote it in "
+        "`module.summary`. Do not make the duty an output." in retry
+    )
+    assert "that a worker instruction states is still a rule to encode" in retry
+    assert "A number that the duty states is still a `kind: parameter` rule" in retry
+    assert "a consequence of verification, or its absence" in retry
+    statute = evals._format_completeness_repair_guidance("us:statutes/26/24/c")
+    assert "duty of the agency or the worker" not in statute
+
+
+def test_a_duty_only_unit_ends_unproven_and_its_retry_says_why():
+    """The expected outcome for a unit that states only a staff duty: the
+    empty module is refused as unproven, and the retry does not ask for the
+    duty as an output."""
+
+    empty = yaml.safe_dump(
+        {
+            "format": "rulespec/v1",
+            "module": {
+                "summary": "s",
+                "source_verification": {"corpus_citation_path": MANUAL},
+            },
+            "rules": [],
+        }
+    )
+    issues = _complete_source_issues(empty, VERIFY_SOURCE, [])
+    assert [issue.check for issue in issues] == [
+        "complete-source-unit:non-computational/unproven"
+    ]
+    fix = evals._MANUAL_OR_FORM_UNIT_ENCODE_FIRST_FIXES[issues[0].check]
+    assert evals._MANUAL_OR_FORM_UNIT_DUTY_NOT_OUTPUT in fix
+    assert fix.endswith(evals._MANUAL_OR_FORM_UNIT_NO_CREDIT)
+    retry = evals._format_validation_retry_feedback(
+        tuple(issues), deferral_anchor=MANUAL_TARGET, manual_or_form_unit=True
+    )
+    assert f"Fix: {fix}" in retry
+
+
+EXAMPLE_SOURCE = (
+    "Deduct $50 from earned income. Example: Ms. J earns $400 a month. Her "
+    "countable earned income is $350."
+)
+
+
+def _parameter(name, value):
+    return {
+        "name": name,
+        "kind": "parameter",
+        "dtype": "Money",
+        "unit": "USD",
+        "source": "Arizona DES FAA5, block 20",
+        "versions": [{"effective_from": "2026-08-01", "formula": str(value)}],
+    }
+
+
+def _example_module(example_parameters):
+    payload = yaml.safe_load(
+        _module(
+            [("earned_income", "Money")],
+            {
+                "name": "countable_earned_income",
+                "dtype": "Money",
+                "versions": [
+                    {
+                        "effective_from": "2026-08-01",
+                        "formula": "max(earned_income - earned_income_deduction, 0)",
+                    }
+                ],
+            },
+        )
+    )
+    payload["rules"][:0] = [
+        _parameter("earned_income_deduction", 50),
+        *(_parameter(name, value) for name, value in example_parameters),
+    ]
+    return yaml.safe_dump(payload, sort_keys=False)
+
+
+_EXAMPLE_CASES = [
+    {
+        "name": "worked_example",
+        "period": "2026-08",
+        "input": {"earned_income": 400},
+        "output": {"countable_earned_income": 350},
+    },
+    {
+        "name": "below_deduction",
+        "period": "2026-08",
+        "input": {"earned_income": 30},
+        "output": {"countable_earned_income": 0},
+    },
+]
+
+
+@pytest.mark.parametrize("quoted", [False, True])
+def test_a_proof_excerpt_of_the_duty_covers_its_marked_branch(quoted):
+    """The form the prompt asks for clears the validator's branch check."""
+
+    duty = "The worker must verify earned income with a pay stub."
+    payload = yaml.safe_load(_example_module([]))
+    rule = payload["rules"][-1]
+    atoms = [_excerpt_atom("Deduct $50 from earned income.")]
+    if quoted:
+        atoms.append(_excerpt_atom(duty))
+    rule["metadata"] = {"proof": {"atoms": atoms}}
+    issues = _complete_source_issues(
+        yaml.safe_dump(payload, sort_keys=False),
+        f"(1) Deduct $50 from earned income.\n(2) {duty}",
+        _EXAMPLE_CASES,
+    )
+    unencoded = [
+        issue
+        for issue in issues
+        if issue.check == "complete-source-unit:structure/branch-unencoded"
+    ]
+    assert len(unencoded) == (0 if quoted else 1), issues
+    assert all("(2)" in str(issue) or "/2" in str(issue) for issue in unencoded)
+
+
+def _excerpt_atom(excerpt):
+    return {
+        "path": "versions[0].formula",
+        "kind": "condition",
+        "source": {"corpus_citation_path": MANUAL, "excerpt": excerpt},
+    }
+
+
+def test_a_worked_example_goes_in_tests_and_unread_example_parameters():
+    """The form the note names passes: the general rule, the example as a
+    companion case, and its numbers in `example_` parameters that no formula
+    reads. Numeric recall still asks for those numbers, which is why the note
+    names the parameters."""
+
+    with_examples = _example_module(
+        (("example_earned_income", 400), ("example_countable_earned_income", 350))
+    )
+    assert _complete_source_issues(with_examples, EXAMPLE_SOURCE, _EXAMPLE_CASES) == []
+    without = _example_module(())
+    checks = [
+        issue.check
+        for issue in _complete_source_issues(without, EXAMPLE_SOURCE, _EXAMPLE_CASES)
+    ]
+    assert checks == ["complete-source-unit:numeric-recall/value-unnamed"] * 2
+
+
+DEADLINE_DUTY_SOURCE = (
+    "When the budgetary unit reports a change, the worker must verify the "
+    "change within 10 days."
+)
+
+
+def test_a_number_in_a_duty_stays_a_parameter():
+    """A duty that prints a number: an empty module fails numeric recall, and
+    the form the note names (a parameter for the number, no output for the
+    duty) passes."""
+
+    empty = yaml.safe_dump(
+        {
+            "format": "rulespec/v1",
+            "module": {
+                "summary": "s",
+                "source_verification": {"corpus_citation_path": MANUAL},
+            },
+            "rules": [],
+        }
+    )
+    checks = [
+        issue.check
+        for issue in _complete_source_issues(empty, DEADLINE_DUTY_SOURCE, [])
+    ]
+    assert "complete-source-unit:numeric-recall/value-unnamed" in checks
+    parameter_only = yaml.safe_dump(
+        {
+            "format": "rulespec/v1",
+            "module": {
+                "summary": "s",
+                "source_verification": {"corpus_citation_path": MANUAL},
+            },
+            "rules": [
+                {
+                    "name": "change_verification_deadline_days",
+                    "kind": "parameter",
+                    "dtype": "Integer",
+                    "source": "Arizona DES FAA5, block 20",
+                    "versions": [{"effective_from": "2026-08-01", "formula": "10"}],
+                }
+            ],
+        },
+        sort_keys=False,
+    )
+    assert _complete_source_issues(parameter_only, DEADLINE_DUTY_SOURCE, []) == []
