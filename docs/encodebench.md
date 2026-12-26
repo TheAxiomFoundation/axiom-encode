@@ -83,11 +83,16 @@ authentication. A `claude:<model>` encoder gets the same user prompt, with every
 context file whole: the CLI runs without tools, so it can't open a file that the
 prompt only names. The system prompts differ: the Messages route sends its own
 system message and the CLI adds its own. The prompt goes to the CLI on standard
-input, which has no argument length limit. Both routes check each context copy
-against the digest recorded when the workspace was prepared, and a missing,
-linked or changed copy stops the run. A CLI run counts as answered only with a
-completed result of one turn: a refusal, a cut-off answer, a full context window
-or output that is not JSON is an error, and its text is not scored.
+input, which has no argument length limit; CLI 2.1.332 refuses a prompt of more
+than 10,485,760 UTF-16 code units there. Both routes read each context copy once,
+check it against the digest recorded when the workspace was prepared, and make
+every section of the prompt from that reading. This holds for amendments,
+interface views, review findings and files withheld by the context budget too. A
+missing, linked or changed copy stops the run. Context files keep their exact
+whitespace; review findings lose blanks and line breaks at their end. A CLI run
+counts as answered only with a completed result of one turn: a refusal, a cut-off
+or interrupted answer, a full context window, or output that is not valid JSON or
+repeats a key is an error, and its text is not scored.
 
 Two things changed for Claude CLI encoders, so don't compare older runs with
 newer ones without allowing for both:
@@ -96,7 +101,9 @@ newer ones without allowing for both:
   the model has no file access. Every prompt changed, also in a case without
   context.
 - **Tokens.** Input tokens now include cached input. Older records left it out,
-  so their token totals and estimated costs are lower for the same work.
+  so their token totals are lower for the same work. Their estimated costs did
+  charge the cached input, but the estimator takes it off the recorded input
+  tokens, so they could charge too little for uncached input.
 
 A known limit of both Claude routes: context files are separated by the same
 `=== FILE: ... ===` lines that the answer must use, and nothing marks their text

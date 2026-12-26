@@ -8,6 +8,7 @@ CLI runs as a real child process here, in the context of a local encode; no
 test starts a model.
 """
 
+import contextlib
 import hashlib
 import json
 import os
@@ -15,6 +16,7 @@ import shlex
 import stat
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 from hypothesis import HealthCheck, given, settings
@@ -263,6 +265,209 @@ def test_a_prepared_copy_that_changed_stops_the_run(tmp_path, changed):
         _prompt(workspace, workspace.context_files, "claude")
 
 
+_TARGET = """format: rulespec/v1
+rules:
+  - name: toy_total
+    kind: derived
+    entity: TaxUnit
+    dtype: Money
+    period: Year
+    versions:
+      - effective_from: '2024-01-01'
+        formula: toy_received
+"""
+_PRECEDENT = _TARGET.replace("toy_total", "toy_exclusion_{name}").replace(
+    "rules:", "imports: [us:statutes/99/1#toy_total]\nrules:"
+)
+# Another module, with a canonical concept and an import that doesn't resolve.
+_SUBSTITUTE = """format: rulespec/v1
+imports: [us:statutes/99/none#nothing]
+rules:
+  - name: snap_gross_monthly_income
+    kind: derived
+    entity: Household
+    dtype: Money
+    period: Month
+    versions:
+      - effective_from: '1999-09-09'
+        formula: substituted_input
+"""
+
+
+def _complete_source_workspace(tmp_path, *, target_fits):
+    """Every kind of context: precedents, the target, an amendment, findings."""
+    content = _canonical_rulespec_content_root(tmp_path, "us")
+    folder = content / "statutes/99"
+    (folder / "1").mkdir(parents=True)
+    target = folder / "1.yaml"
+    target.write_text(_TARGET + "#" + "x" * (0 if target_fits else 75_000))
+    precedents = []
+    for name in ("1/a", "2", "3", "4", "5"):
+        path = folder / f"{name}.yaml"
+        text = _PRECEDENT.format(name=path.stem)
+        path.write_text(text + "#" + "x" * (0 if name == "1/a" else 60_000))
+        precedents.append(path)
+    findings = content / "findings.md"
+    findings.write_text("Correct the synthetic amount.\n")
+    workspace = evals.prepare_eval_workspace(
+        citation="us/statute/99/1",
+        runner=evals.parse_runner_spec("claude:claude-opus-5-5"),
+        output_root=tmp_path / "out",
+        source_text=(
+            "The total under section 2 of this title applies. "
+            "Such term shall not include the following: (a) toys."
+        ),
+        axiom_rules_path=content,
+        mode="repo-augmented",
+        target_relative_output=Path("statutes/99/1.yaml"),
+        extra_context_paths=[target],
+        # They take their room first, so a long target is withheld.
+        required_import_paths=precedents,
+        review_findings_paths=[findings],
+    )
+    amendment = evals.EvalContextFile(
+        source_path="us/statute/public-law/1",
+        workspace_path="context/amendments/1.txt",
+        import_path=None,
+        kind="corpus_amendment_act",
+        citation_path="us/statute/public-law/1",
+    )
+    copy = workspace.root / amendment.workspace_path
+    copy.parent.mkdir(parents=True)
+    copy.write_text("The synthetic amendment act.\n")
+    workspace.context_files.insert(0, amendment)
+    workspace.context_copy_sha256[amendment.workspace_path] = hashlib.sha256(
+        copy.read_bytes()
+    ).hexdigest()
+    return workspace, target
+
+
+def _complete_source_prompt(workspace, backend, *, baseline=None):
+    return evals._build_eval_prompt(
+        "us/statute/99/1",
+        "repo-augmented",
+        workspace,
+        workspace.context_files,
+        target_file_name="1.yaml",
+        target_ref_prefix="us:statutes/99/1",
+        include_tests=True,
+        runner_backend=backend,
+        require_complete_source_unit=True,
+        validation_retry_candidate=baseline
+        and evals.ValidationRetryCandidate(
+            rulespec=baseline, tests=None, context_role="replacement_baseline"
+        ),
+    )
+
+
+def _copies_and_sources(workspace):
+    paths = [
+        workspace.root / item.workspace_path
+        for item in (*workspace.context_files, *workspace.review_findings_files)
+    ]
+    for item in workspace.withheld_context_files:
+        paths.append(workspace.withheld_context_root / item.workspace_path)
+    sources = (
+        Path(item.source_path)
+        for item in (*workspace.context_files, *workspace.withheld_context_files)
+    )
+    return {*paths, *(path for path in sources if path.is_absolute())}
+
+
+@pytest.mark.parametrize("backend", ["claude", "claude-api"])
+@pytest.mark.parametrize("target_fits", [True, False])
+@pytest.mark.parametrize("replaces", [False, True])
+def test_the_whole_prompt_is_made_from_one_reading_of_each_copy(
+    tmp_path, monkeypatch, backend, target_fits, replaces
+):
+    """Files that change right after the check leave no trace in any section."""
+    workspace, target = _complete_source_workspace(tmp_path, target_fits=target_fits)
+    assert bool(workspace.withheld_context_files) is not target_fits
+    baseline = target.read_text() if replaces else None
+    expected = _complete_source_prompt(workspace, backend, baseline=baseline)
+    for part in (
+        "=== BEGIN MANDATORY REVIEW FINDINGS: findings.md ===\nCorrect the synthetic",
+        "acts in this corpus scope ===\nThe synthetic amendment act.\n===",
+        '{"baseline_name":"toy_total"',
+        "`us:statutes/99/2#toy_exclusion_2`",
+    ):
+        assert part in expected
+    files = _copies_and_sources(workspace)
+    read = evals._read_prepared_context_copy
+    check = evals._verified_context_copies
+    checked, read_again = [], []
+
+    def read_once(workspace, root, item):
+        checked.append(root / item.workspace_path)
+        return read(workspace, root, item)
+
+    @contextlib.contextmanager
+    def check_then_replace(*args):
+        with check(*args), monkeypatch.context() as patched:
+            for path in files:
+                path.write_text(_SUBSTITUTE)
+            for name in ("read_text", "read_bytes"):
+                method = getattr(Path, name)
+
+                @hides_environment
+                def recorded(self, *args, _method=method, **kwargs):
+                    if self in files:
+                        read_again.append(self)
+                    return _method(self, *args, **kwargs)
+
+                patched.setattr(Path, name, recorded)
+            yield
+
+    monkeypatch.setattr(evals, "_read_prepared_context_copy", read_once)
+    monkeypatch.setattr(evals, "_verified_context_copies", check_then_replace)
+
+    prompt = _complete_source_prompt(workspace, backend, baseline=baseline)
+
+    assert read_again == []
+    assert prompt == expected
+    assert len(checked) == len(set(checked)) == len(workspace.context_copy_sha256)
+    monkeypatch.setattr(evals, "_verified_context_copies", check)
+    with pytest.raises(ValueError, match="changed after it was prepared"):
+        _complete_source_prompt(workspace, backend, baseline=baseline)
+
+
+@pytest.mark.parametrize("backend", ["claude", "claude-api"])
+@pytest.mark.parametrize("changed", ["amendment", "withheld", "findings"])
+def test_a_changed_copy_behind_a_derived_section_stops_the_run(
+    tmp_path, backend, changed
+):
+    workspace, _target = _complete_source_workspace(tmp_path, target_fits=False)
+    (withheld,) = [
+        workspace.withheld_context_root / item.workspace_path
+        for item in workspace.withheld_context_files
+        if item.kind == "existing_target"
+    ]
+    copy = {
+        "amendment": workspace.root / workspace.context_files[0].workspace_path,
+        "withheld": withheld,
+        "findings": workspace.root / workspace.review_findings_files[0].workspace_path,
+    }[changed]
+    copy.write_text(copy.read_text().replace("e", "3", 1))
+    with pytest.raises(ValueError, match="changed after it was prepared"):
+        _complete_source_prompt(workspace, backend)
+
+
+def test_a_claude_prompt_is_never_made_from_unchecked_files(tmp_path):
+    workspace, items = _prompt_workspace(tmp_path, ["context\n"])
+    with pytest.raises(ValueError, match="needs the verified context copies"):
+        evals._build_rulespec_eval_prompt(
+            "uk/statute/2020/1/section/1",
+            "cold",
+            workspace,
+            items,
+            "statutes/2020/1/1.yaml",
+            None,
+            True,
+            "claude",
+            None,
+        )
+
+
 def test_long_prompt_with_whole_context_reaches_the_claude_cli(
     tmp_path, monkeypatch, local_encode
 ):
@@ -365,7 +570,17 @@ _PARTIAL = "=== FILE: 1.yaml ===\nformat: rulespec/v1\nrules: []\n"
         ({"stop_reason": "pause_turn"}, "stop_reason: pause_turn"),
         ({"stop_reason": "synthetic"}, "stop_reason: synthetic"),
         ({"stop_reason": None}, "stop_reason: None"),
-        ({"num_turns": 2}, "more than one turn"),
+        ({"num_turns": 2}, "num_turns: 2"),
+        ({"num_turns": True}, "num_turns: True"),
+        ({"num_turns": 1.0}, "num_turns: 1.0"),
+        ({"num_turns": None}, "num_turns: None"),
+        ({"is_error": None}, "no completed result"),
+        ({"is_error": 0}, "no completed result"),
+        ({"terminal_reason": "aborted_streaming"}, "interrupted"),
+        ({"terminal_reason": "aborted_tools"}, "interrupted"),
+        ({"terminal_reason": "max_turns"}, "interrupted"),
+        ({"interrupted_by_shutdown": True}, "interrupted"),
+        ({"stopped_by_permission_check": True}, "interrupted"),
         ({"type": "assistant"}, "no completed result"),
         ({"subtype": "error_during_execution"}, "no completed result"),
         ({"result": None}, "no completed result"),
@@ -387,11 +602,63 @@ def test_an_unfinished_claude_cli_answer_is_an_error_without_text(
     assert not evals._response_allows_empty_artifact_retry(response)
 
 
+@pytest.mark.parametrize("name", list(_RESULT))
+def test_a_claude_cli_result_needs_every_field_that_the_cli_always_writes(
+    tmp_path, monkeypatch, local_encode, name
+):
+    output = json.dumps({k: v for k, v in _RESULT.items() if k != name})
+    _install_fake_claude(tmp_path, monkeypatch, output=output)
+    workspace, _items = _workspace(tmp_path)
+
+    response = _run(workspace, "synthetic prompt")
+
+    # Without a usage record the answer is still whole.
+    assert bool(response.error) is (name != "usage")
+    assert response.text == ("generated output" if name == "usage" else "")
+
+
+@pytest.mark.parametrize(
+    "output",
+    [
+        json.dumps(_RESULT).replace(
+            '"stop_reason": ', '"stop_reason": "refusal", "stop_reason": '
+        ),
+        json.dumps(_RESULT).replace('"is_error": ', '"is_error": true, "is_error": '),
+        json.dumps(_RESULT).replace(
+            '"output_tokens": ', '"output_tokens": 9, "output_tokens": '
+        ),
+    ],
+    ids=["stop reason", "error flag", "usage"],
+)
+def test_a_claude_cli_result_with_a_repeated_key_is_an_error(
+    tmp_path, monkeypatch, local_encode, output
+):
+    assert json.loads(output) == _RESULT  # The last value wins without a check.
+    _install_fake_claude(tmp_path, monkeypatch, output=output)
+    workspace, _items = _workspace(tmp_path)
+
+    response = _run(workspace, "synthetic prompt")
+
+    assert response.text == ""
+    assert response.error == "Claude CLI returned no valid JSON result"
+
+
+# What CLI 2.1.332 writes beside the checked fields when a run ends by itself.
+_ORDINARY_FIELDS = {
+    "terminal_reason": "completed",
+    "permission_denials": [],
+    "modelUsage": {"claude-opus-5-5": {"outputTokens": 50}},
+    "session_id": "synthetic",
+    "total_cost_usd": 0.1,
+}
+
+
+@pytest.mark.parametrize("fields", [{}, _ORDINARY_FIELDS])
 @pytest.mark.parametrize("stop_reason", ["end_turn", "stop_sequence"])
 def test_a_finished_claude_cli_answer_passes(
-    tmp_path, monkeypatch, local_encode, stop_reason
+    tmp_path, monkeypatch, local_encode, stop_reason, fields
 ):
-    output = json.dumps({**_RESULT, "stop_reason": stop_reason})
+    output = json.dumps({**_RESULT, "stop_reason": stop_reason, **fields})
     _install_fake_claude(tmp_path, monkeypatch, output=output, warning="Warning\n")
     workspace, _items = _workspace(tmp_path)
 
