@@ -218,7 +218,9 @@ and in the signed manifest (`prior_manifest.kind`):
 - `absent`: no manifest at any owner position names the module.
 - `migrated`: the owner is the verified manifest of an earlier migration that
   itself has one of these kinds (an importer that two plans rewrite, for
-  example). The lineage continues and stays outside generator ownership.
+  example), or the verified manifest of a pin refresh (the owner of a module
+  whose `hash:` pins a reviewed replacement refreshed). The lineage continues
+  and stays outside generator ownership.
 
 Old-layout owner records (`<jurisdiction>/.axiom/encoding-manifests/...` and
 the historical-root position `.axiom/encoding-manifests/<path without
@@ -247,9 +249,10 @@ of such a file needs a generator owner like any other file.
 
 Still refused: two canonical-directory manifests that name one file, a v1
 owner whose hashes differ from the base, a verified v5 owner that is neither a
-generator owner nor an earlier migration with a kind (a pin refresh or a
-manual v5 manifest, for example), a verified v5 owner beside an old-layout
-record, and every non-generator state under plans v1 and v2.
+generator owner nor an earlier migration with a kind nor a pin refresh (a
+manual v5 manifest, for example), a pin refresh whose own proof fails at the
+base, a verified v5 owner beside an old-layout record, and every non-generator
+state under plans v1 and v2.
 
 ### What may change a migrated module (owner decision of 2026-12-16)
 
@@ -279,6 +282,11 @@ record) and stays admitted after it. A chain of migrations (kind `migrated`)
 takes the answer of its first owner state. The choice is one constant,
 `RETIRED_SOURCE_METADATA_LOCKED_FIRST_OWNER_KINDS` in `cli.py`; tests cover
 this value and the value that locks all three states.
+
+A pin refresh changes no rule either, so the same holds for it
+(`_base_owner_lock_issue`): the canonical owner that it superseded is read at
+its recorded base, and a module that was locked there stays locked, also after
+a migration of the refreshed module.
 
 The legacy replacement lane finds the owner of a migrated module: after the
 migration exactly one owner record exists, at the canonical position. That

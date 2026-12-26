@@ -532,7 +532,8 @@ The rule is one positive structural test. Code computes a basis for each
 distinct `effective_from` (including the `from` alias and rule-level implicit
 versions), in this order (`start_basis`):
 
-- `printed`: the unit text prints the date (`text_prints_date`), or the
+- `printed`: the unit text prints the date (`text_prints_date`; in a manual, not
+  where the words around it deny a start, see the limits below), or the
   evidence text of an `effective_period` proof atom of the same rule whose
   `source.corpus_citation_path` is the unit's requested path prints it, and
   that text lies outside the unit text (`start_date_proof_texts`, such as a
@@ -606,9 +607,14 @@ versions), in this order (`start_basis`):
   does not count); only the capture
   fields in
   `MECHANICAL_DATE_FIELDS`, a value that is exactly the ISO `source_as_of`,
-  on a US Code row the top-level `created_date`, a capture note and the row's
-  own section number are exempt), and the `expression_date` equals
+  on a US Code row the top-level `created_date`, the day the page was last saved
+  (`sitemap_lastmod`), a capture note and the row's own section number are exempt), and the `expression_date` equals
   `source_as_of`.
+
+`sitemap_lastmod`, a top-level key, is the day on which the publisher last saved
+the page, from the site's sitemap. It is exempt where the date is `source_as_of` or earlier
+and the row has no `archive_timestamp`. A later date bars. So does every copy from a web
+archive: the page can have been saved again after the copy was made, on the same day too.
 
 A capture note is a top-level `discovered_via` or `access_note` string: how the
 corpus found or fetched the document. An ISO date directly after a lead that the
@@ -827,6 +833,23 @@ Known limits of the rule:
   (`us-in/manual/dfr/snap-tanf-program-policy-manual/page-240` and `page-271`).
   Limit: a dating phrase with no listed word beside an accepted form is not seen
   (`approved`, `implemented`).
+- In a manual, the words directly in front of a printed date can deny a start on it
+  (`_words_deny_start`, #2941). Code has to read every place that prints the date.
+  Either one of them is an end: "before", "prior to", "until", "through", "by", "no
+  later than", "1/1/2024 to", or a negated beginning ("no longer effective", "does not
+  begin"). "Shall not begin prior to August 1, 2016" is no end, and neither is a day
+  with "effective date" right behind it: both name the first day. So "prior to July 1,
+  2004 ... on or after July 1, 2004" gives no start: the page holds two rules, and
+  code cannot tell which one the start belongs to. Or the places tell of one person:
+  "entered on 5/16/80 ... beginning 5/16/80", both inside a sentence. One place in any
+  other form keeps the date, such as "effective", "Beginning January 1, 2011, we", the
+  stamp of a page ("Change #1-2026 February 1, 2026") or the first day of a period. A
+  single line break is a wrap, and a blank line ends the sentence.
+  Limits: a date that no word denies counts whatever it is for ("Paid July 1, 2024", a
+  birth date, "after December 31, 1996", "not eligible until January 3, 2000"). A
+  right start is refused where the page prints it only as the border between two
+  rules, or only as the end of the old one. It then needs another basis. Every other
+  document class is read without this rule.
 - A manual number has the shape of a date (`WAG 06-20-00`, `PM 03-02-00`). It
   is read as a number, so it bars no snapshot and supports no start, only where
   the unit's row names the prefix (`text_number_forms.py`, #2781): a metadata key
@@ -1378,6 +1401,40 @@ When a rule reads imported values in a condition or as a plain result, the findi
 names them as a possible reason, since a test case can't set such a value directly. It doesn't work out
 whether an import is the reason.
 
+## Printed columns by household size
+
+On a page that holds only complete income tables by household size, the
+whole-source check works out what each output gives for every printed size and for
+two sizes above the last row. It uses the module's own formulas, as they stand on
+the date from which the module's table has the printed amounts. An output whose
+amounts are those of one printed column reads that column. There are three
+`complete-source-unit:structure/branch-unencoded` findings:
+
+- **Quotation:** the proof excerpts that a rule takes from this page, all its
+  versions together, name other columns only. The rule is the output, or the table
+  with the column's amounts. An excerpt that names several columns, such as the
+  whole heading line, is no evidence against any of them. A wrong excerpt beside a
+  right one of the same rule isn't found.
+- **Names:** two outputs each say the column that the other one reads, such as a
+  `net_income_limit` with the gross amounts and a `gross_income_limit` with the
+  net amounts. One odd name alone is left alone, and so are the names of tables.
+- **Further members:** for one or two members above the last row, the output gives
+  more than the last printed amount, but not that amount plus the printed step for
+  each of them. With $1,871 at size four and a step of $349, size six is $2,569.
+  Only an output that no other formula of the module names is asked for this. What
+  another rule goes on with may be a part of the calculation.
+
+"Gross" may also mean a column of which only the percentage is printed. A dollar
+amount is no percentage: `$2,130` doesn't name the 130% column.
+
+The check says nothing about an output that it can't work out from the household
+size and one table alone: one that needs another input or an import, or that
+combines two tables. It doesn't look at a formula version that starts after the
+table's. An output that stays at the last printed amount above the last row, or
+gives nothing there, gets no finding about further members. The other two findings
+still apply to it. The check doesn't read the companion cases, and it adds nothing
+where the checks before it already refuse the module.
+
 ## Counts of weeks
 
 The number reader turns a printed "26 weeks" into 182 days, and it also reads
@@ -1490,9 +1547,20 @@ whether the rule is the amount that the clause names, and whether a factor with 
 fitting name is the right one. The same is true when the number of rows is an
 input.
 
-It also reads only the clause itself. A condition that ends with a semicolon before
-the clause ("If the kite is red; the share is ..."), or a sentence after it, isn't
-seen here, as with a number of days that is an input.
+The product must appear at the clause's position in the source. A recorded
+count cannot show that a condition just before the product holds. If the
+preceding clause ends in a semicolon and starts with “if”, “where”, “when”,
+“in the case of”, “for a”, “for an”, “for any” or “provided that”, the check
+refuses the record. A label such as “(a)” or “1.” before the condition
+leaves it in force. A share with its own label such as “(b)” starts a separate
+item. A full stop followed by whitespace ends the sentence, even after a
+number or a single letter. A number on a line of its own separates a heading
+from the text below it.
+
+The check reads only the last clause before the product. It misses other
+openings and can mistake a list item for a condition. It does not read a
+sentence after the product.
+A formula that takes the number of days as an input is unchanged.
 
 ## Names that hold "family"
 
@@ -1506,13 +1574,21 @@ includes "the family scheme income of the household", since "the scheme income o
 household" doesn't say whom a rule is for either. Rules about a family, a household
 or a tax unit read the excerpt as it stands.
 
+## Roman numerals in U.S. Code units
+
+For `complete-source-unit:structure/branch-unencoded`, a clause ending in
+“this clause (ii), or” can refer to itself. The reader continues to (iii).
+It still treats “clause (i), (ii), or” at the end of (ii) as a possible list
+of references split across lines.
+
 ## Numbered subsections from the publisher's marks in New Zealand
 
 New Zealand rows print a subsection's number alone on its line. The text alone
 doesn't prove that such a number is a label, but the publisher's marks do. With
 them, `complete-source-unit:structure/branch-unencoded` asks for each part as for
 one in brackets: `(2)`, `(3)(a)`, `(3)(a)(i)`. `marked_outline` in
-`harness/publisher_spans.py` reads the parts. Only this check uses them.
+`harness/publisher_spans.py` reads the parts. This check uses them, and
+`complete-source-unit:deferral/reason-imprecise` for a deferral of a part.
 
 **What counts as an outline.** A marked number, with capitals after it for an
 inserted one, is a subsection. Marked small letters below it are its paragraphs,
@@ -1560,10 +1636,15 @@ two parts counts for the shorter one (if the quote holds a label, for none), and
 quote of a heading alone counts for the part above it. If the publisher leaves out the mark of a plain number, letter or
 numeral that ends its list, the text of that label belongs to the part before it.
 
-**A deferral still gets a finding.** This check accepts a precise deferral of a part.
-But `complete-source-unit:deferral/reason-imprecise` reads the text without the marks.
-It finds no subsection (2) there and refuses every deferral of one, a precise one too.
-So a file has to encode or cite each subsection: neither silence nor a deferral passes.
+**A deferral of a part.** `complete-source-unit:deferral/reason-imprecise` accepts it
+if the reason cites the part in full, such as `nz/statute/.../8(2)`, and is precise for
+the part's own words: "`nz/statute/.../8(2)` cannot be encoded until section 9 is
+encoded" needs section 9 in subsection (2). A marked heading at the end of a part is
+none of its words, nor are lines there without a stop, such as an unmarked heading or
+the last lines of a table. Where the text alone shows the part, its deferral is read as
+before, and the reason needs no citation. The formula and condition checks read the
+text alone, so they keep their demands on a deferred part. A reviewed duty row doesn't
+count for a part that only the marks show.
 
 **German sentences.** The reader of the text takes "section 80KW" for a German
 sentence 80. With an outline, the check doesn't ask for such a sentence if two things
@@ -1585,6 +1666,13 @@ every other jurisdiction, is read as before. In a marked row a formula can
 satisfy more clauses than before and none fewer, but each result that a test case
 asserts still counts for one clause only. So a finding can disappear, and it can
 also move to another clause of the row.
+
+**Numbers in conditions.** The check follows an asserted yes-or-no rule that
+decides a formula branch and quotes the clause, even if it quotes only words.
+It counts the numbers from that rule’s own tests when the rule or a parameter
+it reads quotes a number in the clause. A rule it calls can supply its own
+evidence. Quoting “long period” here and “70 days” elsewhere cannot account
+for a missing 70 dollars.
 
 **Formula and rounding clauses.** `complete-source-unit:tests/formula-branch-unwitnessed`
 and `complete-source-unit:tests/rounding-unwitnessed` read a clause as printed
@@ -1866,25 +1954,25 @@ The engine runs the version in force on the first day of a case's period. A
 rule that starts on 2026-04-02 has no version on 2026-04-01, so a case with
 `period: 2026-04` cannot run. The check `tests:period/before-start`
 ([`companion_period_start.py`](../src/axiom_encode/harness/companion_period_start.py),
-issue #2940) finds this before the engine runs the case. When possible, it
-names the first full period of the same kind and length whose first day falls
-within a version of every asserted output, here `2026-05`. The case still fails, and nothing
-rewrites it.
+issue #2940) recognizes this. The case runs and fails with the engine's words, as
+before. Beside them, the feedback for the next try gets the start date and, when
+possible, the first full period of the same kind and length whose first day falls
+within a version of every asserted output, here `2026-05`. Nothing rewrites the case.
 
-- It reports only a case in which an asserted output has no version yet. Such a
-  case can't pass: the engine refuses a late derived output, and the runner a
-  late parameter. The other outputs of the case are still judged when no derived
-  output is late, and its parameters always. A gap between two versions, a day after
-  the last version, and a rule that the asserted output only reads stay with
-  the engine and its own message.
-- A missing output keeps its own finding unless its late start explains the
-  omission. Replay counts both parameter-only and derived period findings as
-  `tests:execution-failed`.
+- It speaks only about a case in which an asserted output has no version yet. Such
+  a case can't pass: the engine refuses a late derived output, and the runner a
+  late parameter. A gap between two versions, a day after the last version, and a
+  rule that the asserted output only reads get no advice.
+- **A finding's text stays as it is.** It is part of the fingerprint of every waiver
+  that holds the finding, so new words change all of those waivers, and the verifier
+  of a rules repository can then not move on. A better hint for the encoder goes
+  into the `fix`, `expected` and `found` of the typed finding, which only the
+  feedback shows. Tests pin the texts of this finding and of
+  `temporal-dependency-coverage`.
 - The search follows days, weeks, whole months and years. It preserves custom
   names as YAML text. If the interval is irregular, a version is unreadable or
-  no common period fits, the finding gives only the earliest known date.
+  no common period fits, the advice gives only the earliest known date.
   Check each output's versions before choosing a period.
-- The runner of `axiom-encode test` still shows the engine's message.
 
 ## The engine's record of a test case
 

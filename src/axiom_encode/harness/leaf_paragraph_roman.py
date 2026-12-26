@@ -99,7 +99,7 @@ _REFERENCE_BEFORE_LABEL = re.compile(
 # The same for a list of labels that wrapped before its last one, as in "clause
 # (i), (ii), or" / "(iii) who is not a parent".
 _REFERENCE_LIST_BEFORE_LABEL = re.compile(
-    r"\b(?:(?:sub)?clause|(?:sub)?item)s?\s+"
+    r"\b(?P<this>this\s+)?(?:(?:sub)?clause|(?:sub)?item)s?\s+"
     r"(?:\([A-Za-z0-9]+\)(?:\s*,|\s+(?:and|or|to|through)\b)+\s*)*"
     r"\((?P<label>[A-Za-z0-9]+)\)(?:\s*,|\s+(?:and|or|to|through)\b)+\s*\Z",
     flags=re.IGNORECASE,
@@ -476,12 +476,16 @@ def _us_code_unit_items(
     for item in items:
         before = previous.get(item.path[:-1])
         if before is not None:
-            # "clause (i), or" may end item (ii). "clause (i), (ii), or" can't:
-            # no item refers to itself, so the next label belongs to that list.
+            # In (ii), "clause (i), (ii), or" suggests a wrapped list of
+            # references. "This clause (ii), or" names the item itself.
             wrapped = _REFERENCE_LIST_BEFORE_LABEL.search(
                 text, before.marker_end, item.line_start
             )
-            if wrapped is not None and wrapped.group("label") == before.label:
+            if (
+                wrapped is not None
+                and not wrapped.group("this")
+                and wrapped.group("label") == before.label
+            ):
                 return ()
         previous[item.path[:-1]] = item
     return items
