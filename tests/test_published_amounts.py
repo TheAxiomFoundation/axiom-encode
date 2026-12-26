@@ -133,7 +133,7 @@ def _notice_uses(notice, old, new, amount, condition, dtype):
     payload = {"rules": rules}
     if amount is None:
         payload["module"] = {
-            "deferred_outputs": [{"source_values": ["us:guidance/notice#new"]}]
+            "deferred_outputs": [{"source_values": ["us:policies/notice#new"]}]
         }
     else:
         rules.append(
