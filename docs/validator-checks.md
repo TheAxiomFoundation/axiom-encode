@@ -2124,6 +2124,35 @@ meaning, so a module isn't asked for the value in made-up texts like these:
   `Under 18 U.S.C. Sec. 921`;
 - two rates in force inside the amended provision itself, one of them in brackets.
 
+## Numbers that a formula clause asks for
+
+The formula check (`complete-source-unit:tests/formula-branch-unwitnessed`) asks a formula
+for the numbers that its clause prints. In two phrases the ordinal isn't a number:
+
+- "third" or "a third" before "party" or "parties", with a space or a hyphen between them,
+  also at the end of a line, unless the unit also speaks of a first or a second party;
+- "second" before "opinion" or "opinions".
+
+Other ordinals and fractions are read as before, so the check asks for the number in "a third
+of the limit", "the third month", "the third child" and "the third person", and also in "second
+party", "3rd party", "second-opinion" and "a second medical opinion".
+
+A text can count its parties: "First party: 100 percent ...; second party: 75 percent ...;
+third party: 50 percent ...". So "first party", "second parties", "1st party", "2nd party" or
+"the first and third parties" anywhere in the unit, before or after the clause, keeps the 3 of
+"third party", also with one word between, as in "the first contracting party". That also holds
+where the word means something else, as in "second-party review". Parties counted in other
+words, such as "party A", don't keep it.
+
+If no formula has one of the numbers, the finding names the first such number and quotes the
+words around it. It names no number if
+
+- a formula that was tried was refused before its numbers were compared,
+- no test case of one of the clause's rules got that far,
+- a formula or a table of values anywhere in the module prints the number, or
+- a formula fits, but the evidence is assigned to other clauses
+  ("Evidence that another clause needs").
+
 ## Printed last days in poverty tables
 
 `complete-source-unit:tests/formula-branch-unwitnessed` takes a rate in a
