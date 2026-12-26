@@ -1,0 +1,1 @@
+`guard-generated` refuses tracked symbolic links and submodules at a jurisdiction folder, at a protected root or anywhere below one, in every mode, and it decides by the end of a file's name whether a file is a rule module or a manifest.

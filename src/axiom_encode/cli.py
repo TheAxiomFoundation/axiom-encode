@@ -162,6 +162,7 @@ from .concepts import (
 )
 from .concepts.jurisdiction import jurisdiction_prefix as _repo_jurisdiction_prefix
 from .constants import (
+    CLAUDE_BACKENDS,
     DEFAULT_MODEL,
     DEFAULT_OPENAI_ESCALATE_AFTER,
     DEFAULT_OPENAI_ESCALATION_MODEL,
@@ -344,6 +345,7 @@ from .harness.non_computational import (
     non_computational_admission_refusal,
     zero_rule_admission_refusal,
 )
+from .harness.parameter_version import version_in_force
 from .harness.policyengine_runtime import (
     PolicyEngineRuntime,
     PolicyEngineRuntimeError,
@@ -589,6 +591,7 @@ from .owner_checks import (
     OWNER_ROLLBACK_CHECK as _OWNER_ROLLBACK_CHECK,
 )
 from .owner_checks import (
+    REGULAR_FILES_CHECK,
     RETIRED_SOURCE_METADATA_RECEIPT_CHECK,
     UNVERIFIED_OWNER_CHECK,
 )
@@ -4209,7 +4212,7 @@ def main():
         default=None,
         help=(
             f"Model to use for encoding (default: {DEFAULT_OPENAI_MODEL}; "
-            f"claude-api: {DEFAULT_MODEL})"
+            f"claude and claude-api: {DEFAULT_MODEL})"
         ),
     )
     encode_parser.add_argument(
@@ -4218,7 +4221,7 @@ def main():
         help=(
             "Model for the final validator-failure retry "
             f"(default: {DEFAULT_OPENAI_ESCALATION_MODEL}; "
-            f"claude-api: {DEFAULT_MODEL})"
+            f"claude and claude-api: {DEFAULT_MODEL})"
         ),
     )
     encode_parser.add_argument(
@@ -5156,7 +5159,7 @@ def main():
     if args.command == "encode" and args.escalation_model is None:
         args.escalation_model = (
             DEFAULT_MODEL
-            if args.backend == "claude-api"
+            if args.backend in CLAUDE_BACKENDS
             else DEFAULT_OPENAI_ESCALATION_MODEL
         )
 
@@ -9051,18 +9054,7 @@ def _rulespec_scalar_value(value) -> dict:
 def _rulespec_parameter_value(
     parameter: dict, case_inputs: dict[str, object], period_start: str
 ) -> dict:
-    versions = sorted(
-        parameter.get("versions") or [], key=lambda item: str(item["effective_from"])
-    )
-    chosen = None
-    for version in versions:
-        if str(version["effective_from"]) <= period_start:
-            chosen = version
-    if chosen is None:
-        if not versions:
-            raise KeyError("no parameter versions")
-        chosen = versions[0]
-    values = chosen.get("values") or {}
+    values = version_in_force(parameter, period_start).get("values") or {}
     key = "0"
     indexed_by = parameter.get("indexed_by")
     if indexed_by:
@@ -15303,7 +15295,7 @@ def _legacy_destination_manifest_claimants_at_base(
             or size < 0
         ):
             raise RuntimeError("Legacy ownership inventory contains an unsafe entry")
-        if candidate.suffix != ".json":
+        if not _name_ends_with(candidate, ".json"):
             continue
         if len(relative.parts) < 2 or size > 4 * 1024 * 1024:
             raise RuntimeError("Legacy ownership manifest exceeds shape or size limits")
@@ -31517,7 +31509,7 @@ def _ordered_guard_change_issues(
     # another one, as discovery and receipt admission do.
     with _rulespec_migration_clean_ambient_git():
         inventory_issues = _guard_provenance_inventory_git_issues(
-            repo_path, base_ref=base_ref, head_ref=head_ref
+            repo_path, base_ref=base_ref, head_ref=head_ref, roots=roots
         )
     if inventory_issues:
         return inventory_issues
@@ -31547,6 +31539,7 @@ def _ordered_guard_change_issues(
                 repo_path,
                 base_ref=base_ref,
                 head_ref=head_ref,
+                roots=roots,
             )
         except RuntimeError as exc:
             return [str(exc)]
@@ -31744,7 +31737,9 @@ def _ordered_guard_change_issues(
     if all_files and base_ref is None and (repo_path / ".git").exists():
         try:
             retirement_changed_paths.update(
-                _git_guard_changed_files(repo_path, base_ref=None, head_ref=head_ref)
+                _git_guard_changed_files(
+                    repo_path, base_ref=None, head_ref=head_ref, roots=roots
+                )
             )
         except RuntimeError as exc:
             return [str(exc)]
@@ -32867,7 +32862,7 @@ def _unreceipted_retirement_base_issues(
                     f"{path.as_posix()} {location} is a receipt inventory symlink"
                 )
                 continue
-            if path.suffix != ".json":
+            if not _name_ends_with(path, ".json"):
                 continue
             raw, faults = _guard_base_receipt_bytes(
                 repo_path,
@@ -32958,7 +32953,7 @@ def _unreceipted_retirement_current_ownership_issues(
                                 f"{manifest_label} cannot establish unreceipted ownership: {child.relative_to(repo_path).as_posix()} is not a regular receipt directory"
                             )
                     for name in names:
-                        if Path(name).suffix != ".json":
+                        if not _name_ends_with(Path(name), ".json"):
                             continue
                         path = Path(current) / name
                         try:
@@ -33802,7 +33797,9 @@ def _guard_changed_manifest_coverage_issues(
     claimants = sorted(set(claimants))
     try:
         retirement_changed_paths = set(changed) | set(
-            _git_guard_changed_files(repo_path, base_ref=base_ref, head_ref=head_ref)
+            _git_guard_changed_files(
+                repo_path, base_ref=base_ref, head_ref=head_ref, roots=roots
+            )
         )
     except RuntimeError as exc:
         return [str(exc)]
@@ -34959,7 +34956,7 @@ def _is_unambiguously_absent_repo_path(repo_path: Path, relative: Path) -> bool:
 def _is_auxiliary_provenance_receipt_path(path: Path) -> bool:
     """Recognize changed receipts even when their layout is noncanonical."""
 
-    return path.suffix == ".json" and any(
+    return _name_ends_with(path, ".json") and any(
         path.parts[: len(directory.parts)] == directory.parts
         for directory in (
             APPLIED_ENCODING_PATH_MIGRATION_RECEIPT_DIR,
@@ -35001,8 +34998,7 @@ def _guard_provenance_path_case_issue(path: Path) -> str | None:
             f"expected {Path(*prefix).as_posix()} with canonical case"
         )
     for part in path.parts[len(prefix) :]:
-        suffix = Path(part).suffix
-        if suffix.casefold() == ".json" and suffix != ".json":
+        if part.casefold().endswith(".json") and not part.endswith(".json"):
             return (
                 f"{path.as_posix()} uses a noncanonical receipt suffix; "
                 "expected .json with canonical case"
@@ -35066,17 +35062,25 @@ def _guard_changed_provenance_container_issues(
     return issues
 
 
+# Git's modes for tracked entries that aren't regular files or folders.
+_GUARD_LINK_MODES = {"120000": "symbolic link", "160000": "submodule"}
+
+
 def _guard_provenance_inventory_git_issues(
     repo_path: Path,
     *,
     base_ref: str | None,
     head_ref: str,
+    roots: tuple[str, ...] = tuple(sorted(RULESPEC_ATOMIC_MODULE_ROOTS)),
 ) -> list[str]:
     """Refuse opaque or case-aliased inventories before classifying receipts.
 
     Git reports a submodule pointer or directory symlink as one path, without
     the receipt filenames beneath it. Inspect both immutable trees and every
     index stage, including when callers supply their own changed-file list.
+
+    The head and the index may also hold no symbolic link and no submodule at
+    or below a protected root or a jurisdiction folder.
     """
 
     # Explicit-file verification also supports not-yet-initialized checkouts.
@@ -35143,9 +35147,23 @@ def _guard_provenance_inventory_git_issues(
                 if case_issue is not None:
                     issues.append(f"{case_issue} in the {location}")
                     continue
+                label = path.as_posix()
+                if (
+                    mode in _GUARD_LINK_MODES
+                    and location != "immutable base"
+                    and _is_in_protected_folder(path, roots=roots)
+                ):
+                    issues.append(
+                        ValidationIssue(
+                            f"{label} is a {_GUARD_LINK_MODES[mode]} in the "
+                            f"{location}; protected folders must hold regular files "
+                            "only",
+                            check=REGULAR_FILES_CHECK,
+                        )
+                    )
+                    continue
                 if not _overlaps_provenance_inventory(path):
                     continue
-                label = path.as_posix()
                 if mode == "160000":
                     issues.append(
                         f"{label} is a gitlink in the {location}; provenance "
@@ -35160,7 +35178,7 @@ def _guard_provenance_inventory_git_issues(
                     )
                 elif (
                     mode == "100755"
-                    and path.suffix == ".json"
+                    and _name_ends_with(path, ".json")
                     and location != "immutable base"
                 ):
                     issues.append(
@@ -36571,6 +36589,7 @@ def _git_guard_changed_files(
     *,
     base_ref: str | None,
     head_ref: str,
+    roots: tuple[str, ...] = tuple(sorted(RULESPEC_ATOMIC_MODULE_ROOTS)),
 ) -> list[str]:
     """Union reviewed-base commits with uncommitted and untracked changes."""
 
@@ -36578,7 +36597,7 @@ def _git_guard_changed_files(
     # when the calling process carries Git authority for a different checkout.
     with _rulespec_migration_clean_ambient_git():
         inventory_issues = _guard_provenance_inventory_git_issues(
-            repo_path, base_ref=base_ref, head_ref=head_ref
+            repo_path, base_ref=base_ref, head_ref=head_ref, roots=roots
         )
         if inventory_issues:
             raise RuntimeError("\n".join(inventory_issues))
@@ -36612,22 +36631,39 @@ def _protected_rulespec_root_index(path: Path, *, roots: tuple[str, ...]) -> int
     return 0
 
 
+def _is_in_protected_folder(path: Path, *, roots: tuple[str, ...]) -> bool:
+    """A protected root, a jurisdiction folder, or any path below one."""
+
+    first = path.parts[0] if path.parts else ""
+    return first in roots or _OWNER_LAYOUT_JURISDICTION.fullmatch(first) is not None
+
+
+def _name_ends_with(path: Path, ending: str) -> bool:
+    """Decide what kind of file a path names, by the end of its name.
+
+    The listings by folder match ``*<ending>``, so a check of a single path
+    that uses this function counts the same files as they do.
+    """
+
+    return path.name.endswith(ending)
+
+
 def _is_protected_rulespec_yaml_path(path: Path, *, roots: tuple[str, ...]) -> bool:
     return (
-        path.suffix == RULESPEC_FILE_SUFFIX
+        _name_ends_with(path, RULESPEC_FILE_SUFFIX)
         and _protected_rulespec_root_index(path, roots=roots) is not None
     )
 
 
 def _is_noncanonical_rulespec_yml_path(path: Path, *, roots: tuple[str, ...]) -> bool:
     return (
-        path.suffix == ".yml"
+        _name_ends_with(path, ".yml")
         and _protected_rulespec_root_index(path, roots=roots) is not None
     )
 
 
 def _is_applied_encoding_manifest_path(path: Path, *, roots: tuple[str, ...]) -> bool:
-    if path.suffix != ".json":
+    if not _name_ends_with(path, ".json"):
         return False
     return _applied_encoding_manifest_root_prefix(path, roots=roots) is not None
 
@@ -48278,14 +48314,14 @@ def _resolve_encode_replacement_target(
 
 def _resolve_encode_escalation_config(args) -> _EncodeEscalationConfig:
     """Resolve and validate the per-section validator retry policy."""
-    uses_claude_api = getattr(args, "backend", None) == "claude-api"
+    uses_claude = getattr(args, "backend", None) in CLAUDE_BACKENDS
     initial_model = getattr(args, "model", None) or (
-        DEFAULT_MODEL if uses_claude_api else DEFAULT_OPENAI_MODEL
+        DEFAULT_MODEL if uses_claude else DEFAULT_OPENAI_MODEL
     )
     escalation_model = getattr(
         args,
         "escalation_model",
-        DEFAULT_MODEL if uses_claude_api else DEFAULT_OPENAI_ESCALATION_MODEL,
+        DEFAULT_MODEL if uses_claude else DEFAULT_OPENAI_ESCALATION_MODEL,
     )
     if (
         not isinstance(escalation_model, str)
@@ -48357,7 +48393,7 @@ def _next_encode_attempt_model(
 
 def _require_compatible_encode_retry_model(*, backend: str, model: str) -> None:
     """Reject a known cross-provider retry before invoking the wrong CLI."""
-    if backend in {"claude", "claude-api"} and model.startswith("gpt-"):
+    if backend in CLAUDE_BACKENDS and model.startswith("gpt-"):
         raise ValueError(
             f"encode cannot use a GPT escalation model with --backend {backend}; "
             "pass a Claude-compatible --escalation-model or --no-escalation"
