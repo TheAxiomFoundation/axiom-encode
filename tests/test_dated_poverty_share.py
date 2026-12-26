@@ -483,7 +483,21 @@ def test_the_words_after_the_colon_are_the_sentence_s_own():
 
 @pytest.mark.parametrize(
     "end",
-    (":", "", "—", ":\n● ", "\n● ", "\n\n", "\n", " ● ", " • ", "— ", "– ", "–\n"),
+    (
+        ":",
+        "",
+        "—",
+        ":\n● ",
+        "\n● ",
+        "\n\n",
+        "\n",
+        ": ",
+        " ● ",
+        " • ",
+        "— ",
+        "– ",
+        "–\n",
+    ),
 )
 def test_no_rule_that_quotes_the_opening_covers_a_wrong_first_rule(end: str):
     # The opening and the first entry are one clause, however the list is printed.
@@ -729,6 +743,7 @@ def test_the_version_that_the_case_ran_quotes_its_words():
     rule["metadata"]["proof"]["atoms"][-1]["source"]["excerpt"] = FIRST
     assert _verdict(draft, later) == "passes"
     # Without a period nobody knows which version ran, so no quotation counts.
+    assert not sc._quotes_dated_entry(rule, {}, FIRST, SOURCE, CITATION)
     for case in (cases := _cases(1500)):
         del case["period"]
     assert _verdict(draft, cases) == "refused"
