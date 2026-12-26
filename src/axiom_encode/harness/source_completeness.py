@@ -826,7 +826,7 @@ _SLASH_SENTENCE_OPERATION = re.compile(
 # ("income/months worked").
 _SLASH_DIVISOR = re.compile(
     r"(?:the\s+)?(?:total|(?:average\s+|total\s+)?numbers?\s+of|"
-    r"(?:hours|days|weeks|months)\s+in|"
+    r"aantal|Anzahl|nombre\s+d|n[úu]mero\s+de|(?:hours|days|weeks|months)\s+in|"
     r"(?:(?:household|family|unit|group|assistance|filing|budget)\s+){0,3}size)\b",
     flags=re.IGNORECASE,
 )
@@ -846,9 +846,9 @@ _SLASH_SAME_QUANTITY_NAME = re.compile(
     r"(?:percent|percentage|number|name|type|household|family|unit|group)s?",
     flags=re.IGNORECASE,
 )
-# One-letter names in lower case may be a formula's ("a/b"); these are words.
+# One-letter names are a formula's ("equal to U/D"), except in these words.
 _SLASH_ABBREVIATION = re.compile(
-    r"(?<![\w/])(?:n/a|c/o|w/o|d/b/a)(?![\w/])", flags=re.IGNORECASE
+    r"(?<![\w/])(?:n/a|y/n|c/o|w/o|d/b/a)(?![\w/])", flags=re.IGNORECASE
 )
 _ONE_LETTER_DEFINITION = re.compile(
     r"\bwhere\b\W{0,4}[A-Za-z]\s+(?:is|are|means|equals?)\b", flags=re.IGNORECASE
@@ -10097,15 +10097,12 @@ def _slash_states_division(text: str, start: int, end: int) -> bool:
     if "_" in before or "_" in after:
         return True
     if len(before) == len(after) == 1:
-        if any(
+        return not any(
             match.start() < start < match.end()
             for match in _SLASH_ABBREVIATION.finditer(
                 text, max(0, start - 8), min(len(text), end + 8)
             )
-        ):
-            return False
-        if (before + after).islower():
-            return True
+        )
     if 1 in (len(before), len(after)) and _ONE_LETTER_DEFINITION.search(sentence):
         return True
     if _SLASH_DIVISOR.match(following):

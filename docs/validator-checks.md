@@ -1456,11 +1456,13 @@ In doubt a slash divides. It stays a division
   operation ("ratio", "divided", "multiply", "plus", "added");
 - before a total, a number, a size or the time in a period: "excess/Total excess",
   "payments/number of paid weeks", "income/household size", "benefit days/days in
-  the month". "Percentage/number of rebates" and "Household/Family Size" give one
-  thing two names and are none;
+  the month". The Dutch, German, French and Spanish words for "number of" count too.
+  "Percentage/number of rebates" and "Household/Family Size" give one thing two
+  names and are none;
 - behind an amount and before several people or periods: "income/months worked";
-- between one-letter names in lower case ("a/b"), in capitals where the sentence says
-  what a letter is ("A/B, where A is the rent"), and between names with "_";
+- between one-letter names ("equal to U/D"), except "N/A", "Y/N", "c/o", "w/o" and
+  "d/b/a"; before or behind one letter that the sentence explains ("income/n, where n
+  is the number of members"); and between names with "_";
 - beside a bare number ("income/12", "945/month") and with a space beside it
   ("income / household size"). A U.S. manual, and U.S. guidance or policy that
   states no money and no percentage, is read more freely: there every slash between

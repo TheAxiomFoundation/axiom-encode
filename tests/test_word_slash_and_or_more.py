@@ -67,6 +67,7 @@ JOINED = (
     "The medical/surgical limit is $500.",
     "Each applicant/recipient pays $5 and signs the form him/herself.",
     "The premium is N/A for a child, and $30 for an adult.",
+    "Enter Y/N for each member.",
     "A provider d/b/a Harbor Care receives $90.",
     # A number or a size of the same thing is a second name, not a divisor.
     "The fee depends on the percentage/number of rebates issued.",
@@ -112,12 +113,13 @@ DIVISIONS = (
     "The amount is income/number of members.",
     "The average is payments/number of paid weeks.",
     "The share is benefit days/days in the month.",
+    "Het bedrag per dag is de toelage/aantal dagen.",
     "The share is the deficit/total deficit of the group.",
     "The average is income/months worked.",
     "The share is rent_paid/months_counted.",
     # One-letter names.
     "The share is a/b.",
-    "The share is A/B, where A is the rent.",
+    "The full tax is due if T/A is greater than 0.90.",
     "The share is income/n, where n is the number of members.",
     # The sentence prints an operator or names an operation.
     "Net = income/size of the unit",
