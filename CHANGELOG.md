@@ -1,3 +1,14 @@
+## 0.2.2552
+
+- Bind the short form of a long companion test to its file (#3202)
+- Give the real-engine job 75 minutes (#3205)
+- Read "133% FPG" and "133% FPL" as a percentage of the poverty amount (#3168)
+- Add an end date to named rules of a signed file (#3153)
+- Refuse a file that becomes a symlink while a validation overlay is made (#3189)
+- Guard: refuse links in protected folders and tell file kinds by the end of the name (#3171)
+- Give the Claude CLI encoder whole context files (#3130)
+- Start the next try when a companion test with long histories is over 512 KiB (#3175)
+
 ## 0.2.2551
 
 - Numeric recall: page counter in a state plan footer without an effective date (#3115)
