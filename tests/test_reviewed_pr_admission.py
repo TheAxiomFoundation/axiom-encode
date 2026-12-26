@@ -1302,6 +1302,7 @@ def test_the_admission_module_stays_standard_library_only():
     source = inspect.getsource(admission_module)
     assert "import yaml" not in source
     assert "from axiom_encode" not in source and "from ." not in source
+    assert "__import__" not in source and "importlib" not in source
 
 
 # --- the reader agrees with a YAML parser or refuses (review round 1) ---
