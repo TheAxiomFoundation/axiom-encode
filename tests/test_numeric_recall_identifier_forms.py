@@ -28,6 +28,7 @@ RULE = "us-zz/regulation/agency/chapter-9/block-4"
 PLAN = "us-zz/policy/cms/state-plan/approval-document/page-14"
 CT = "us-ct/guidance/dss/parents/block-1"
 IL = "us-il/statute/305/5/1"
+COUNTY = "us-ca/guidance/cdss/acin-2026-i-40-26/subject-and-reference"
 NC = "us-nc/manual/dhhs/fns/fns-360-benefit-levels--edition-2026-10/page-1"
 OWN = "us-zz/manual/agency/snap/106-time-limits--edition-2026-08/page-1"
 RUN = "us-zz/manual/agency/snap/600-standards--edition-2026-10/page-1"
@@ -211,6 +212,61 @@ def test_the_number_of_a_public_act_is_no_value(citation, source):
     ],
 )
 def test_a_value_beside_a_public_act_stays(without_forms, citation, source, kept):
+    _assert_kept(without_forms, source, citation, kept)
+
+
+# -- a California letter to all counties, and its manual ---------------------------
+
+# The reference line of California's ACIN I-40-26, shortened.
+COUNTY_REFERENCE = (
+    "REFERENCE: ALL COUNTY LETTER (ACL) NO. 19-38; ACL NO. 15-42; MANUAL OF POLICY "
+    "AND PROCEDURES (MPP) 63-504.39; APPROVAL OF THE ALLOWANCES"
+)
+
+
+@pytest.mark.parametrize(
+    ("source", "rules"),
+    [
+        (COUNTY_REFERENCE, {forms.RULE_COUNTY_LETTER, forms.RULE_COUNTY_MANUAL}),
+        ("As stated in ACL No. 15-42, issued in April,", {forms.RULE_COUNTY_LETTER}),
+        ("and a local contact number. See ACL 22-56.", {forms.RULE_COUNTY_LETTER}),
+        ("Please refer to ACL No. 21-117E released later", {forms.RULE_COUNTY_LETTER}),
+        ("All County Letter 24‐59 applies.", {forms.RULE_COUNTY_LETTER}),
+        ("All County Information Notice No. I-40-26", {forms.RULE_COUNTY_LETTER}),
+        ("See ACIN I-40-26.", {forms.RULE_COUNTY_LETTER}),
+        ("Per MPP 21-115.2, forms are translated.", {forms.RULE_COUNTY_MANUAL}),
+    ],
+)
+def test_the_number_of_a_county_letter_or_section_is_no_value(source, rules):
+    assert _demanded(source, COUNTY) == set()
+    assert _rules(source, COUNTY) == rules
+
+
+@pytest.mark.parametrize(
+    ("citation", "source", "kept"),
+    [
+        (COUNTY, "ACL 22-56 pays $22 at age 56.", {22.0, 56.0}),
+        # Only the first number of a list goes: what follows can be a range.
+        (COUNTY, "ACL 22-56 and 18-64 as the ages", {18.0, 64.0}),
+        (COUNTY, "See ACL 22-56. The limit is 18-64.", {18.0, 64.0}),
+        # A count behind the number, and a number without its label. (The first number
+        # behind a word in capitals is a reference on main.)
+        (COUNTY, "ACL NO. 15-42 percent", {15.0, 0.42}),
+        (COUNTY, "Under the ACL 18-64 year olds pay.", {64.0}),
+        (COUNTY, "Under the letter 18-64 pay.", {18.0, 64.0}),
+        (COUNTY, "each county letter 18-64 pays", {18.0, 64.0}),
+        (COUNTY, "MPP 21-115 days", {115.0}),
+        (COUNTY, "MPP pays 21-115 a day.", {21.0, 115.0}),
+        (COUNTY, "MPP 63-504.39 and 40.5 hours", {40.5}),
+        # A longer or a shorter number is no letter and no section.
+        (COUNTY, "ACL 22-5600", {5600.0}),
+        (COUNTY, "MPP 63-50", {50.0}),
+        # Another State has no such letters.
+        (RULE, "See ACL 22-56 now.", {56.0}),
+        (RULE, "Per MPP 21-115.2, forms are translated.", {115.2}),
+    ],
+)
+def test_a_value_beside_a_county_letter_stays(without_forms, citation, source, kept):
     _assert_kept(without_forms, source, citation, kept)
 
 

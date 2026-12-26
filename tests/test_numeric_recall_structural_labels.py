@@ -206,6 +206,8 @@ def test_every_rule_is_registered():
         "address/state-zip",
         "form-code/omb-control-number",
         "citation/public-act-number",
+        "citation/county-letter-number",
+        "citation/county-manual-section",
         "date/year-before-amount",
         "heading/own-section-number",
         "reference/own-section-number",

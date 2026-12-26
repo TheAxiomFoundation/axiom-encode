@@ -18,6 +18,14 @@ registers and applies these rules.
     One number ``Public Act <year or General Assembly>-<n>`` (also ``P.A.``, ``Public
     Acts``, ``No.``) in a unit of Connecticut or Illinois, whose acts are numbered so. A
     second number of a list keeps its demand: ``24-81 and 24-82, 30-60 minutes``.
+``citation/county-letter-number``
+    One number of an All County Letter or an All County Information Notice in a
+    California unit, behind the name, the abbreviation or both: ``ACL 22-56``, ``ALL
+    COUNTY LETTER (ACL) NO. 19-38``, ``ACIN I-40-26``. An erratum has an ``E`` behind
+    the number. A second number of a list keeps its demand.
+``citation/county-manual-section``
+    One section of California's Manual of Policies and Procedures behind its
+    abbreviation: ``(MPP) 63-504.39``, ``MPP Section 21-115.2``.
 ``date/year-before-amount``
     ``Effective <Month> <day>, <year>`` directly before a currency sign and its digits
     (``Effective October 1, 2026 $616``): the year. The number reader takes the
@@ -67,6 +75,8 @@ from collections.abc import Iterator
 
 RULE_OMB_NUMBER = "form-code/omb-control-number"
 RULE_PUBLIC_ACT = "citation/public-act-number"
+RULE_COUNTY_LETTER = "citation/county-letter-number"
+RULE_COUNTY_MANUAL = "citation/county-manual-section"
 RULE_DATE_YEAR = "date/year-before-amount"
 RULE_OWN_SECTION_HEADING = "heading/own-section-number"
 RULE_OWN_SECTION_REFERENCE = "reference/own-section-number"
@@ -79,6 +89,8 @@ RULE_SIGNATURE_ZONE = "date/signature-time-zone"
 IDENTIFIER_FORM_RULES = {
     RULE_OMB_NUMBER: "an OMB control number behind its label",
     RULE_PUBLIC_ACT: "the number of a Public Act of Connecticut or Illinois",
+    RULE_COUNTY_LETTER: "the number of a California letter or notice to all counties",
+    RULE_COUNTY_MANUAL: "a section of California's Manual of Policies and Procedures",
     RULE_DATE_YEAR: "the year of an effective date that stands before a dollar amount",
     RULE_OWN_SECTION_HEADING: "a section of the unit's own path behind its page header",
     RULE_OWN_SECTION_REFERENCE: "a section of the unit's own document in a reference",
@@ -114,6 +126,21 @@ _PUBLIC_ACT = re.compile(
     rf"(?P<number>{_ACT_NUMBER}){_END}"
 )
 _PUBLIC_ACT_STATES = ("us-ct/", "us-il/")
+# A California letter is numbered by the year and its place in it, a notice with an `I`
+# before both. The Manual of Policies and Procedures numbers a section by its division.
+_NUMBER_WORD = r"(?:(?i:nos?\.?|numbers?)\s+)?"
+_COUNTY_LETTER = re.compile(
+    r"(?<![\w-])(?:"
+    r"(?:ACLs?|(?i:all\s+county\s+letters?)(?:\s+\(ACLs?\))?)\s+"
+    rf"{_NUMBER_WORD}(?P<letter>[0-9]{{2}}[-‐‑–][0-9]{{2,3}}E?)"
+    r"|(?:ACINs?|(?i:all\s+county\s+information\s+notices?)(?:\s+\(ACINs?\))?)\s+"
+    rf"{_NUMBER_WORD}(?P<notice>I[-‐‑–][0-9]{{2}}[-‐‑–][0-9]{{2,3}}E?)"
+    rf"){_END}"
+)
+_COUNTY_MANUAL = re.compile(
+    r"(?<![\w-])(?:MPP|\(MPP\))\s+(?:(?i:sections?)\s+|§{1,2}\s*)?"
+    rf"(?P<number>[0-9]{{2}}[-‐‑–][0-9]{{3}}(?:\.[0-9]{{1,4}})*){_END}"
+)
 _MONTH = (
     r"(?i:jan(?:uary|\.)?|feb(?:ruary|\.)?|mar(?:ch|\.)?|apr(?:il|\.)?|may"
     r"|june?\.?|july?\.?|aug(?:ust|\.)?|sept?(?:ember|\.)?|oct(?:ober|\.)?"
@@ -588,6 +615,14 @@ def identifier_form_spans(
         for match in _PUBLIC_ACT.finditer(text):
             if not _value_follows(text, match.end()):
                 yield RULE_PUBLIC_ACT, match.span("number"), match.span()
+    if corpus_citation_path.startswith("us-ca/"):
+        for match in _COUNTY_LETTER.finditer(text):
+            if not _value_follows(text, match.end()):
+                number = match.span("letter" if match["letter"] else "notice")
+                yield RULE_COUNTY_LETTER, number, match.span()
+        for match in _COUNTY_MANUAL.finditer(text):
+            if not _value_follows(text, match.end()):
+                yield RULE_COUNTY_MANUAL, match.span("number"), match.span()
     dates = list(_DATE_BEFORE_AMOUNT.finditer(text))
     # Another date of the text can decide who gets the amount.
     if dates and len(set(_date_values(text))) > 1:

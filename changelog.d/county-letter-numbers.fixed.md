@@ -1,0 +1,1 @@
+Numeric recall no longer asks a California unit for the number of an All County Letter or Notice (`ACL NO. 15-42`, `ACIN I-40-26`) or of a section of the Manual of Policies and Procedures (`(MPP) 63-504.39`), and no unit for the year behind a label with three initials (`Federal Fiscal Year (FFY) 2027`).

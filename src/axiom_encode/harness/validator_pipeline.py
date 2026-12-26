@@ -9051,10 +9051,11 @@ _TEMPORAL_YEAR_CUE_PATTERN = re.compile(
 # (`(a)`, `(XY)`, `(2)`, an amount) leaves the number to the other rules.
 # The class `[A-Z]{2}` only states the shape: the initials check below accepts
 # two capitals and nothing else, so a wider class reads the same texts. The
-# noun may be plural (`Fiscal Years (FY) 2026`); its initial is the same.
+# noun may be plural (`Fiscal Years (FY) 2026`); its initial is the same. Three
+# capitals take the word before the qualifier too: `Federal Fiscal Year (FFY) 2027`.
 _TEMPORAL_YEAR_LABEL_INITIALISM_PATTERN = re.compile(
-    rf"(?<![\w-])(?P<qualifier>[A-Za-z]+)[ \t]+(?P<noun>[Yy]ears?)[ \t]+"
-    rf"\((?P<initialism>[A-Z]{{2}})\)[ \t]+"
+    rf"(?<![\w-])(?:(?P<first>[A-Za-z]+)[ \t]+)?(?P<qualifier>[A-Za-z]+)[ \t]+"
+    rf"(?P<noun>[Yy]ears?)[ \t]+\((?P<initialism>[A-Z]{{2,3}})\)[ \t]+"
     rf"(?P<year>{_TEMPORAL_YEAR_BODY}){_TEMPORAL_YEAR_END}"
 )
 _TEMPORAL_YEAR_RANGE_PATTERN = re.compile(
@@ -17847,8 +17848,9 @@ def _temporal_numeric_component_spans(
             )
         )
     for match in _TEMPORAL_YEAR_LABEL_INITIALISM_PATTERN.finditer(text):
-        initials = match["qualifier"][0].upper() + match["noun"][0].upper()
-        if match["initialism"] == initials:
+        words = (match["first"] or "", match["qualifier"], match["noun"])
+        initials = "".join(word[:1].upper() for word in words)
+        if match["initialism"] in (initials, initials[-2:]):
             spans.add(match.span("year"))
     spans.update(span for span, _value in _iter_hebrew_gregorian_month_matches(text))
     return tuple(sorted(spans))

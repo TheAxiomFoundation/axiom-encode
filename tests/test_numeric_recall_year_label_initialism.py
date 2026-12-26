@@ -5,7 +5,8 @@ them is no policy value. A document title often writes the label with its
 initialism, `Fiscal Year (FY) 2026`; the parenthetical broke the label, and
 numeric recall demanded a named scalar for the year. The year is released
 only when the two capitals in the parentheses are the initials of the
-qualifier and of `Year`. Any other parenthetical, and any number that is not
+qualifier and of `Year`, or three capitals also that of the word before them:
+`Federal Fiscal Year (FFY) 2027`. Any other parenthetical, and any number that is not
 a whole year directly after it, keeps its demand.
 
 All source text here is synthetic.
@@ -111,6 +112,17 @@ RELEASED = [
         2026.0,
         id="label-in-small-letters",
     ),
+    pytest.param(
+        "This notice releases the Federal Fiscal Year (FFY) 2027 Cost-of-Living "
+        "Adjustments. The limit is $750.",
+        2027.0,
+        id="three-words-and-their-initials",
+    ),
+    pytest.param(
+        "The Federal Fiscal Year (FY) 2026 standards follow. The limit is $750.",
+        2026.0,
+        id="initials-of-the-last-two-words",
+    ),
     # The plural noun has the same initial, so `Fiscal Years (FY)` is the same
     # label: the year directly after it is released.
     pytest.param(
@@ -138,6 +150,17 @@ KEPT = [
     pytest.param("Fiscal Year (YF) 2026 units are paid.", id="initials-in-reverse"),
     pytest.param("Fiscal Year (fy) 2026 units are paid.", id="initialism-not-capital"),
     pytest.param("Fiscal Year (FYE) 2026 units are paid.", id="three-capitals"),
+    pytest.param(
+        "State Fiscal Year (FFY) 2026 units are paid.", id="initial-of-another-word"
+    ),
+    pytest.param(
+        "non-Federal Fiscal Year (FFY) 2026 units are paid.",
+        id="hyphen-before-three-words",
+    ),
+    pytest.param(
+        "Federal\nFiscal Year (FFY) 2026 units are paid.",
+        id="line-break-behind-the-first-word",
+    ),
     pytest.param("Fiscal Year (a) 2026 units are paid.", id="outline-label"),
     pytest.param("Fiscal Year(FY) 2026 units are paid.", id="no-blank-after-label"),
     pytest.param("Fiscal Year (2) 2026 units are paid.", id="numbered-item"),
