@@ -25,6 +25,7 @@ EXTRA = {
     "joint_condition": "pair",
     "replaced_wording": "replaced_by",
     "fixed_by_law": "fixed_by",
+    "joined_words": "pairs",
 }
 
 
@@ -147,6 +148,42 @@ def names_the_fact_alone(row):
     )
 
 
+_JOINED = {"heating/cooling", "elderly/disabled", "emergency/proposed"}
+_DOLLARS = r"\$(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]{2})?"
+_STATED = re.compile(rf"\bis\s+(?:\[{_DOLLARS}\]\s+)?{_DOLLARS}[;.](?=\s|$)", re.I)
+_LABEL_OR_DATE = re.compile(
+    r"\([0-9]+\)|§ 387\.12\b|\bTitle 18\b|\bFFY 2026\b|"
+    r"\bOctober 1, (?:2025|\[2025\] 2026)\b"
+)
+
+
+def joined_slashes(text):
+    """Read both sides of every slash, including overlapping pairs in a chain."""
+    for match in re.finditer(r"(?<=[^\W\d_])/(?:\r?\n)?(?=[^\W\d_])", text):
+        a, b = match.span()
+        left, right = a, b
+        while left and text[left - 1].isalpha():
+            left -= 1
+        while right < len(text) and text[right].isalpha():
+            right += 1
+        pair = text[left:a] + "/" + text[b:right]
+        require(not text.startswith("/", right))
+        if pair.lower() != "and/or":
+            require(pair.lower() in _JOINED)
+            yield a, pair
+
+
+def validate_joined(row):
+    text = row["text"]
+    require(isinstance(text, str) and text.strip())
+    printed = [pair for _, pair in joined_slashes(text)]
+    require(printed and printed == row["pairs"])
+    require(not re.search(r"%|per\s*cent", text, re.I))
+    rest, count = _STATED.subn(" ", text)
+    require(count <= 1 and "$" not in rest)
+    require(not re.search(r"\d", _LABEL_OR_DATE.sub(" ", rest)))
+
+
 def parse(raw):
     entries = {}
     for line in raw.splitlines():
@@ -161,8 +198,16 @@ def parse(raw):
             and row["reading"] in EXTRA
         )
         extra = EXTRA[row["reading"]]
-        require(set(row) == FIELDS | ({extra} if extra else set()))
-        for key in ("citation_path", "text", "review_evidence"):
+        fields = FIELDS | ({extra} if extra else set())
+        if extra == "pairs":
+            require(set(row) == fields - {"operand_words"})
+            validate_joined(row)
+        else:
+            require(set(row) == fields)
+            registry._literal(row["text"], "text")
+            require(row["text"].strip())
+            words(row["operand_words"])
+        for key in ("citation_path", "review_evidence"):
             registry._literal(row[key], key)
             require(row[key].strip())
         registry._digest(row["source_text_sha256"], "digest")
@@ -200,7 +245,6 @@ def parse(raw):
                 registry._review_date(registry._one_line(row["reviewed_at"], "date"))
                 <= date.today()
             )
-        words(row["operand_words"])
         if extra == "pair":
             pair = row[extra]
             require(
@@ -241,19 +285,28 @@ def load():
     )
 
 
+def matching(cite, text, *, joined=False):
+    try:
+        digest = None
+        rows = []
+        for r in load():
+            if not cite or cite != r["citation_path"]:
+                continue
+            if (r["reading"] == "joined_words") != joined:
+                continue
+            digest = digest or text_sha256(text)
+            if digest == r["source_text_sha256"] and text.startswith(
+                r["text"], r["physical_start"]
+            ):
+                rows.append(r)
+        return tuple(rows)
+    except (OSError, ValueError, TypeError, RecursionError, RuntimeError):
+        return ()
+
+
 def lookup(cite, text):
     """The reviewed entries for this text, then the readings its words prove."""
-    try:
-        reviewed = tuple(
-            r
-            for r in load()
-            if cite
-            and cite == r["citation_path"]
-            and text_sha256(text) == r["source_text_sha256"]
-            and text.startswith(r["text"], r["physical_start"])
-        )
-    except (OSError, ValueError, TypeError, RecursionError, RuntimeError):
-        reviewed = ()
+    reviewed = matching(cite, text)
     taken = [span(r) for r in reviewed]
     return reviewed + tuple(
         r

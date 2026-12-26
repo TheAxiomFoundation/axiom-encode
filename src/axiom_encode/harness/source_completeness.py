@@ -11379,8 +11379,10 @@ def _analyze_rulespec_payload(
         if execution_evidence is not None
         else None,
     )
+    joined_positions: set[int] = set()
     all_formula_branches = _source_formula_branches(
         source_text,
+        joined_positions=joined_positions,
         printed_operations=printed_operations,
         corpus_citation_path=corpus_citation_path,
         branches=branches,
@@ -11479,7 +11481,8 @@ def _analyze_rulespec_payload(
             )
         )
     source_has_computation = source_states_explicit_computation(
-        source_text, corpus_citation_path=corpus_citation_path
+        _mask_joined(source_text, joined_positions),
+        corpus_citation_path=corpus_citation_path,
     )
     # A computation with no bound principal output is reported once, here.
     # Companion-test evidence for it is demanded after an output exists.
@@ -35881,6 +35884,26 @@ def _unconflicted_printed_rows(
     return evidence
 
 
+def _clause_computes(text, start, end, printed_rows, bare_chapeau):
+    return (
+        source_states_explicit_computation(text)
+        or (
+            printed_rows is not None
+            and any(start <= a < b <= end for a, b in printed_rows.additions)
+        )
+        or (bare_chapeau and bool(_formula_operation_kinds(text)))
+    )
+
+
+def _mask_joined(text: str, positions: set[int]) -> str:
+    if not positions:
+        return text
+    chars = list(text)
+    for i in positions:
+        chars[i] = _TYPOGRAPHY_MASK
+    return "".join(chars)
+
+
 def _source_formula_branches(
     source_text: str,
     *,
@@ -35889,6 +35912,7 @@ def _source_formula_branches(
     active_branches: Sequence[SourceStructureBranch],
     deferred_paths: set[tuple[str, ...]],
     printed_operations: _PrintedOperationContext | None = None,
+    joined_positions: set[int] | None = None,
 ) -> tuple[SourceStructureBranch, ...]:
     """Return every explicit computation clause with its structural owner."""
 
@@ -35961,6 +35985,16 @@ def _source_formula_branches(
     )
     obligations: list[SourceStructureBranch] = []
     inherited_chapeaux: list[tuple[tuple[str, ...], int, tuple[int, int, str]]] = []
+    # Bind on the structural cut only. The punctuation pass uses other boundaries.
+    offset = len(source_text) - len(source_text.lstrip())
+    joined = {
+        (a + offset, b + offset): row
+        for row in reviewed_readings.matching(
+            corpus_citation_path, source_text.strip(), joined=True
+        )
+        for a, b in (reviewed_readings.span(row),)
+    }
+    masked: set[int] = set()
     schedule_rows = {}
     for clause_index, (start, end, clause) in enumerate(
         _source_clause_spans(
@@ -36044,17 +36078,17 @@ def _source_formula_branches(
         classification_clause = classification_text[start:end]
         if schedule_rows.get((start, end)) is False:
             classification_clause = brackets.masked_title(classification_clause)
-        explicit_computation = (
-            source_states_explicit_computation(classification_clause)
-            or (
-                printed_rows is not None
-                and any(start <= a < b <= end for a, b in printed_rows.additions)
-            )
-            or (
-                authenticated_bare_chapeau
-                and bool(_formula_operation_kinds(classification_clause))
-            )
+        explicit_computation = _clause_computes(
+            classification_clause, start, end, printed_rows, authenticated_bare_chapeau
         )
+        if explicit_computation and (row := joined.get((start, end))):
+            local = {i for i, _ in reviewed_readings.joined_slashes(row["text"])}
+            candidate = _mask_joined(classification_clause, local)
+            if not _clause_computes(
+                candidate, start, end, printed_rows, authenticated_bare_chapeau
+            ):
+                masked.update(start + i for i in local)
+                explicit_computation = False
         if not explicit_computation and (
             not computation_chapeaux
             or _collapse_text(clause).lower()
@@ -36144,7 +36178,10 @@ def _source_formula_branches(
         ):
             continue
         obligations.append(obligation)
+    if joined_positions is not None:
+        joined_positions.update(masked)
     if bare_labels:
+        classification_text = _mask_joined(classification_text, masked)
         obligations = _retain_bare_punctuation_computations(
             bare_display_text,
             classification_text=mask_bare_labels(classification_text, bare_labels),
