@@ -228,7 +228,7 @@ def paragraph_run_labels(
 
 # -- citations, form codes and addresses ---------------------------------------
 
-_PUBLIC_LAW = r"(?:P\.[ \t]?L\.|Pub\.[ \t]?L\.|Public[ \t]+Law)(?:[ \t]*No\.)?"
+_PUBLIC_LAW = r"(?:P\.[ \t]?L\.|Pub\.?[ \t]?L\.|Public[ \t]+Law)(?:[ \t]*No\.)?"
 _LAW_NUMBER = r"[1-9][0-9]{0,2}[ \t]?[-–][ \t]?[1-9][0-9]{0,3}"
 # A further number of a list has no `P.L.` of its own: its Congress is 60 or
 # later, so that a range of ages or days (`18-49`) is not one.
@@ -379,12 +379,32 @@ _STATE = (
     r"(?:A[KLRSZ]|C[AOT]|D[CE]|D\.[ \t]?C\.(?=[ \t]+20[0-9]{3})|FL|G[AU]|HI|I[ADLN]|K[SY]|LA|"
     r"M[ADEINOPST]|N[CDEHJMVY]|O[HKR]|P[AR]|RI|S[CD]|T[NX]|UT|V[AIT]|W[AIVY])"
 )
+# A state name in full proves less than its code (`in Salem, Oregon 12000 people`),
+# so that the end of the address must stand behind the ZIP code.
+_STATE_NAME = (
+    r"(?:Alabama|Alaska|Arizona|Arkansas|California|Colorado|Connecticut|Delaware"
+    r"|Florida|Georgia|Hawaii|Idaho|Illinois|Indiana|Iowa|Kansas|Kentucky|Louisiana"
+    r"|Maine|Maryland|Massachusetts|Michigan|Minnesota|Mississippi|Missouri|Montana"
+    r"|Nebraska|Nevada|New[ \t]+(?:Hampshire|Jersey|Mexico|York)"
+    r"|(?:North|South)[ \t]+(?:Carolina|Dakota)|Ohio|Oklahoma|Oregon|Pennsylvania"
+    r"|Rhode[ \t]+Island|Tennessee|Texas|Utah|Vermont|(?:West[ \t]+)?Virginia"
+    r"|Washington|Wisconsin|Wyoming)"
+)
+_ADDRESS_ENDS = (
+    r"(?=[ \t]*(?:\Z|\r?\n|[.;)](?!\d)|\(?(?:Phone|Telephone|Tel|Fax|TTY)\b))"
+)
+_ADDRESS_CUE = re.compile(
+    r"\b(?:(?:P\.?[ \t]?O\.?|Post[ \t]+Office)[ \t]+Box|Room|Suite)[ \t]+[0-9]{1,6}[A-Z]?"
+    r"[ \t]*(?:,|\r?\n)?\s*\Z"
+)
 # A word of a place name. Only initials and a short abbreviation end in a full
 # stop (`N.W.`, `St.`); another word before one ends a sentence.
 _NAME = r"(?:(?:[A-Z]\.){1,3}|[A-Z][a-z]{1,2}\.|[A-Z][A-Za-z'’-]*(?![A-Za-z'’.-]))"
 _CITY_STATE_ZIP = (
-    rf"{_NAME}(?:[ \t]+{_NAME}){{0,3}},\s*{_STATE}[ \t]+"
+    rf"{_NAME}(?:[ \t]+{_NAME}){{0,3}},\s*"
+    rf"(?:{_STATE}|(?P<named>{_STATE_NAME}))[ \t]+"
     r"(?P<zip>[0-9]{5}(?:-[0-9]{4})?)(?![\w-])(?![.,][0-9])"
+    rf"(?(named){_ADDRESS_ENDS})"
 )
 _CITY_ZIP = re.compile(rf"(?<![\w.'’-]){_CITY_STATE_ZIP}")
 _STREET_ADDRESS = re.compile(
@@ -458,6 +478,15 @@ def citation_and_address_spans(
             if _is_free(text, match.start(), match.end()):
                 yield RULE_VIRGINIA_FORM, match.span(), match.span()
     for match in _CITY_ZIP.finditer(text):
+        # A row of an area table looks the same (`Portland, Oregon 45000`), so
+        # behind a full State name the box or the room must stand directly before
+        # the city. `_STREET_ADDRESS` reads the address with its street.
+        if (
+            match["named"]
+            and "-" not in match["zip"]
+            and not _ADDRESS_CUE.search(text, max(0, match.start() - 40), match.start())
+        ):
+            continue
         if _is_free(text, match.start("zip"), match.end()):
             yield RULE_STATE_ZIP, match.span("zip"), match.span()
     for match in _STREET_ADDRESS.finditer(text):

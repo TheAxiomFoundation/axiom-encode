@@ -223,7 +223,8 @@ Rules (``STRUCTURAL_LABEL_RULES``):
     ``source_completeness``.
 
 The closed forms of citations, form codes and addresses, the paragraph lists
-and the English article are in ``numeric_recall_closed_forms``.
+and the English article are in ``numeric_recall_closed_forms``. The numbers that
+only point to something are in ``numeric_recall_reference_numbers``.
 
 No rule is a list of words near which numbers are ignored: each matches the
 whole label, and a number that the grammar does not cover keeps its demand.
@@ -244,6 +245,10 @@ from axiom_encode.harness.numeric_recall_closed_forms import (
     citation_and_address_spans,
     english_article_spans,
     paragraph_run_labels,
+)
+from axiom_encode.harness.numeric_recall_reference_numbers import (
+    REFERENCE_NUMBER_RULES,
+    reference_number_spans,
 )
 from axiom_encode.harness.running_header_witness import (
     EDGE_BOTTOM,
@@ -323,6 +328,7 @@ STRUCTURAL_LABEL_RULES: Mapping[str, str] = {
     RULE_FORM_SPLIT_TOKEN: "the number of a form code split after its dash",
     RULE_LABELLED_FORM_REPEAT: "the number of a code that the unit names as a form",
     **CLOSED_FORM_RULES,
+    **REFERENCE_NUMBER_RULES,
 }
 
 
@@ -2474,6 +2480,12 @@ def structural_label_discharges(
         *(
             StructuralLabelDischarge(rule, span, matched)
             for rule, span, matched in citation_and_address_spans(
+                source_text, corpus_citation_path=corpus_citation_path
+            )
+        ),
+        *(
+            StructuralLabelDischarge(rule, span, matched)
+            for rule, span, matched in reference_number_spans(
                 source_text, corpus_citation_path=corpus_citation_path
             )
         ),
