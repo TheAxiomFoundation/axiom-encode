@@ -1,0 +1,450 @@
+"""An amount that is one sum over rows or one table cell takes its asserted value.
+
+The case evaluator can't read rows or tables (#3284). The rules and the manual's
+sentences here are made up.
+"""
+
+import copy
+import json
+import os
+from decimal import Decimal
+
+import pytest
+import yaml
+
+from axiom_encode.harness.validator_pipeline import ValidatorPipeline
+from axiom_encode.rules_engine_compat import run_rulespec_compile
+from scripts.replay_us_failure_bundles import ReplayCase, replay_case
+
+CITATION = "us/manual/fns/synthetic-handbook/page-9"
+MODULE = "policies/fns/synthetic-handbook/page-9"
+PREFIX = f"us:{MODULE}"
+AMOUNT = "household_net_income"
+SUM = "sum_where(member_of_household, person_income, person_is_elderly)"
+CELL = "income_by_size[household_size]"
+
+INCOME = "The household's net income is the income of its elderly members."
+LIMIT = INCOME, "A household whose net income is more than $35 gets $175."
+SHARE = (
+    INCOME,
+    (
+        "The household's monthly allotment is $1000 reduced by 30 percent of the "
+        "household's net income."
+    ),
+)
+ROUNDED = (
+    *SHARE,
+    (
+        "If 30 percent of the household's net income ends in cents, the Agency will "
+        "round the allotment down to the nearest lower dollar."
+    ),
+)
+DENIAL = (
+    INCOME,
+    (
+        "For a household with three or more members which has no net income, except in "
+        "an initial month, the Agency will deny the household's application."
+    ),
+)
+MONTHLY = {"entity": "Household", "period": "Month"}
+FORMULA = "complete-source-unit:tests/formula-branch-unwitnessed"
+PAIR = "complete-source-unit:tests/exception-pair-missing"
+BOUNDARY = "complete-source-unit:tests/boundary-unexercised"
+ROUNDING = "complete-source-unit:tests/rounding-unwitnessed"
+
+
+def typed(dtype):
+    return {"dtype": dtype, **({"unit": "USD"} if dtype == "Money" else {})}
+
+
+def rule(name, dtype, formula, sentences, *, kind="derived", **extra):
+    atoms = [
+        {
+            "path": "versions[0].formula",
+            "kind": "formula",
+            "source": {"corpus_citation_path": CITATION, "excerpt": sentence},
+        }
+        for sentence in sentences
+    ]
+    return {
+        "name": name,
+        "kind": kind,
+        **(MONTHLY if kind == "derived" else {}),
+        **typed(dtype),
+        "source": "synthetic",
+        "metadata": {"proof": {"atoms": atoms}},
+        "versions": [{"effective_from": "2026-01-01", "formula": formula}],
+        **extra,
+    }
+
+
+def module(source, amount, constants, results, incomes, *, facts=(), more=()):
+    """A file whose amount has the formula ``amount``, and one table for ``incomes``."""
+    inputs = [
+        {"name": "person_income", "entity": "Person", "period": "Month"}
+        | typed("Money"),
+        {"name": "person_is_elderly", "entity": "Person", "period": "Month"}
+        | typed("Boolean"),
+    ] + [{"name": name, **MONTHLY, **typed(dtype)} for name, dtype in facts]
+    return {
+        "format": "rulespec/v1",
+        "module": {
+            "summary": "Synthetic test.",
+            "source_verification": {"corpus_citation_path": CITATION},
+        },
+        "inputs": inputs,
+        "rules": [
+            {
+                "name": "member_of_household",
+                "kind": "data_relation",
+                "data_relation": {
+                    "predicate": "member_of_household",
+                    "arity": 2,
+                    "arguments": ["Person", "Household"],
+                },
+            },
+            {
+                "name": "income_by_size",
+                "kind": "parameter",
+                **typed("Money"),
+                "indexed_by": "household_size",
+                "source": "synthetic",
+                "versions": [
+                    {
+                        "effective_from": "2026-01-01",
+                        "values": dict(enumerate(incomes, start=1)),
+                    }
+                ],
+            },
+            *(
+                rule(name, dtype, str(value), source, kind="parameter")
+                for name, dtype, value in constants
+            ),
+            rule(AMOUNT, "Money", amount, source[:1]),
+            *more,
+            *(rule(name, dtype, text, source[1:]) for name, dtype, text in results),
+        ],
+    }
+
+
+def income_inputs(amount, income, size):
+    """The facts for an income: a household size for a table, rows for a sum."""
+    row = f"{PREFIX}#input."
+    if "income_by_size" in amount:
+        return {f"{row}household_size": size}
+    return {
+        f"{PREFIX}#relation.member_of_household": [
+            {f"{row}person_income": income, f"{row}person_is_elderly": True},
+            {f"{row}person_income": 7, f"{row}person_is_elderly": False},
+        ]
+    }
+
+
+def case(name, given, result):
+    said = {True: "holds", False: "not_holds"}
+    return {
+        "name": name,
+        "period": "2026-05",
+        "input": {
+            key if "#" in key else f"{PREFIX}#input.{key}": value
+            for key, value in given.items()
+        },
+        "output": {
+            f"{PREFIX}#{key}": said[value] if isinstance(value, bool) else value
+            for key, value in result.items()
+        },
+    }
+
+
+SIZE = (("household_size", "Integer"),)
+
+
+def limit(amount, *, wrong=False, **more):
+    incomes = (0, 34, 35, 36, 100)
+    sign = ">=" if wrong else ">"
+    return (
+        LIMIT,
+        module(
+            LIMIT,
+            amount,
+            [("income_limit", "Money", 35), ("standard_deduction", "Money", 175)],
+            [
+                (
+                    "deduction",
+                    "Money",
+                    f"if {AMOUNT} {sign} income_limit: standard_deduction else: 0",
+                )
+            ],
+            incomes,
+            facts=SIZE,
+            **more,
+        ),
+        [
+            case(
+                f"income {income}",
+                income_inputs(amount, income, size),
+                {
+                    AMOUNT: income,
+                    "deduction": 175 if income > 35 or (wrong and income == 35) else 0,
+                },
+            )
+            for size, income in enumerate(incomes, start=1)
+        ],
+    )
+
+
+def allotment(amount, *, source=SHARE, wrong=False, facts=(), **more):
+    """1000 less 30 percent of the income, rounded down if the source says so."""
+    incomes = (0, 100, 501, 903, 555)
+    rounded = source == ROUNDED
+    text = f"maximum - income_share * {AMOUNT}"
+    if rounded and not wrong:
+        text = f"floor({text})"
+    if wrong and not rounded:
+        text = f"maximum - {AMOUNT}"
+    cases = []
+    for size, income in enumerate(incomes, start=1):
+        share = Decimal(1) if wrong and not rounded else Decimal("0.3")
+        value = 1000 - share * income
+        cases.append(
+            case(
+                f"income {income}",
+                income_inputs(amount, income, size),
+                {
+                    AMOUNT: income,
+                    "allotment": int(value) if rounded and not wrong else float(value),
+                },
+            )
+        )
+    return (
+        source,
+        module(
+            source,
+            amount,
+            [("maximum", "Money", 1000), ("income_share", "Rate", 0.3)],
+            [("allotment", "Money", text)],
+            incomes,
+            facts=(*SIZE, *facts),
+            **more,
+        ),
+        cases,
+    )
+
+
+def rounded(amount, **more):
+    return allotment(amount, source=ROUNDED, **more)
+
+
+def denial(amount, *, wrong=False, **more):
+    incomes = (0, 50, 100)
+    initial = "" if wrong else "not "
+    return (
+        DENIAL,
+        module(
+            DENIAL,
+            amount,
+            [("smallest_size", "Integer", 3)],
+            [
+                (
+                    "application_is_denied",
+                    "Judgment",
+                    f"{initial}initial_month and members >= smallest_size "
+                    f"and {AMOUNT} <= 0",
+                )
+            ],
+            incomes,
+            facts=(*SIZE, ("members", "Integer"), ("initial_month", "Boolean")),
+            **more,
+        ),
+        [
+            case(
+                f"{members} members, income {income}, initial {first}",
+                income_inputs(amount, income, size)
+                | {"members": members, "initial_month": first},
+                {
+                    AMOUNT: income,
+                    "application_is_denied": first == wrong
+                    and members > 2
+                    and not income,
+                },
+            )
+            for members in (2, 3, 4)
+            for size, income in enumerate(incomes, start=1)
+            for first in (True, False)
+        ],
+    )
+
+
+def findings(source, payload, cases):
+    result = replay_case(
+        ReplayCase(
+            case_id="opaque-amounts",
+            run_id="synthetic",
+            citation=CITATION,
+            module_path=f"{MODULE}.yaml",
+            candidate=yaml.safe_dump(payload, sort_keys=False),
+            tests=yaml.safe_dump(cases, sort_keys=False),
+            source=" ".join(source),
+            source_metadata=None,
+            policy_prefix="us",
+        )
+    )
+    assert result["error"] is None, result
+    return sorted(
+        {
+            issue.check
+            for issue in result["issues"]
+            if issue.check.startswith("complete-source-unit:tests/")
+        }
+    )
+
+
+@pytest.mark.parametrize(
+    ("build", "amount"),
+    [
+        (allotment, SUM),
+        (denial, SUM),
+        (allotment, CELL),
+        (rounded, CELL),
+        (denial, CELL),
+        (allotment, f"  {CELL}\n"),
+    ],
+)
+def test_the_right_rule_takes_the_asserted_amount(build, amount):
+    assert findings(*build(amount)) == []
+
+
+@pytest.mark.parametrize("amount", [SUM, CELL])
+@pytest.mark.parametrize(
+    ("build", "finding"),
+    [
+        (limit, BOUNDARY),  # ">=" for "more than"
+        (allotment, FORMULA),  # no 30 percent
+        (rounded, "complete-source-unit:tests/rounding-formula-absent"),
+        (denial, PAIR),  # denied only in an initial month
+    ],
+)
+def test_a_wrong_rule_stays_refused(build, finding, amount):
+    assert findings(*build(amount, wrong=True)) == [finding]
+
+
+def test_a_count_of_rows_takes_its_asserted_value():
+    count = "count_where(member_of_household, person_is_elderly)"
+    source, payload, cases = denial(count)
+    amount = next(item for item in payload["rules"] if item["name"] == AMOUNT)
+    amount["dtype"] = "Count"
+    del amount["unit"]
+    rows = f"{PREFIX}#relation.member_of_household"
+    for item in cases:
+        elderly = item["output"][f"{PREFIX}#{AMOUNT}"] // 50
+        item["output"][f"{PREFIX}#{AMOUNT}"] = elderly
+        item["input"][rows] = [
+            {**item["input"][rows][0], f"{PREFIX}#input.person_is_elderly": known}
+            for known in [True] * elderly + [False]
+        ]
+    assert findings(source, payload, cases) == []
+
+
+@pytest.mark.parametrize(
+    "amount",
+    [
+        f"{SUM} + other_income",
+        f"max({SUM}, 0)",
+        f"{SUM} * 1",
+        f"if other_income == 0: {SUM} else: other_income",
+        f"{SUM} + {CELL}",
+        f"{CELL} + other_income",
+        "income_by_size[household_size + other_size]",
+        "sum_where(member_of_household, person_income, not person_is_elderly)",
+    ],
+)
+def test_a_sum_or_cell_with_anything_else_stays_refused(amount):
+    facts = (("other_income", "Money"), ("other_size", "Integer"))
+    source, payload, cases = allotment(amount, facts=facts)
+    for size, item in enumerate(cases, start=1):
+        item["input"].update(
+            income_inputs(SUM, item["output"][f"{PREFIX}#{AMOUNT}"], size)
+            | income_inputs(CELL, 0, size)
+            | {f"{PREFIX}#input.{name}": 0 for name, _dtype in facts}
+        )
+    assert findings(source, payload, cases) == [FORMULA]
+
+
+@pytest.mark.parametrize("amount", [SUM, CELL])
+def test_a_field_that_changes_the_value_stays_refused(amount):
+    source, payload, cases = allotment(amount)
+    changed = next(item for item in payload["rules"] if item["name"] == AMOUNT)
+    changed["rounding"] = "floor"
+    assert FORMULA in findings(source, payload, cases)
+
+
+@pytest.mark.parametrize("amount", [SUM, CELL])
+def test_a_case_without_the_assertion_stays_refused(amount):
+    source, payload, cases = allotment(amount)
+    asserted = copy.deepcopy(cases[0])
+    del asserted["output"][f"{PREFIX}#allotment"]
+    asserted["name"] = "the amount alone"
+    for item in cases:
+        del item["output"][f"{PREFIX}#{AMOUNT}"]
+    assert findings(source, payload, [*cases, asserted]) == [FORMULA]
+
+
+@pytest.mark.parametrize("known", [True, False])
+def test_the_key_of_a_cell_needs_a_value_of_its_own(known):
+    source, payload, cases = allotment("income_by_size[counted_size]")
+    payload["rules"].insert(
+        -1, rule("counted_size", "Integer", "household_size", source[:1])
+    )
+    sized = copy.deepcopy(cases[0])
+    for size, item in enumerate(cases, start=1):
+        if known:
+            item["output"][f"{PREFIX}#counted_size"] = size
+    sized["name"] = "the size alone"
+    sized["output"] = {f"{PREFIX}#counted_size": 1}
+    assert findings(source, payload, [*cases, sized]) == ([] if known else [FORMULA])
+
+
+@pytest.mark.parametrize("amount", [SUM, CELL])
+def test_the_engine_refuses_a_wrong_asserted_amount(tmp_path, real_engine, amount):
+    """The one thing that the asserted value rests on: the engine works it out."""
+    source, payload, cases = allotment(amount)
+    wrong = copy.deepcopy(cases)
+    for item in wrong:
+        item["output"][f"{PREFIX}#{AMOUNT}"] += 10
+    # The source check alone can't tell.
+    assert findings(source, payload, wrong) == []
+
+    root = tmp_path / "rulespec-us"
+    path = root / "us" / f"{MODULE}.yaml"
+    path.parent.mkdir(parents=True)
+    path.write_text(yaml.safe_dump(payload, sort_keys=False))
+    artifact = tmp_path / "compiled.json"
+    built = run_rulespec_compile(
+        binary=real_engine.binary,
+        program=path,
+        rulespec_roots=[root],
+        output=artifact,
+        cwd=real_engine.root,
+        env={"PATH": os.environ.get("PATH", "")},
+    )
+    assert built.returncode == 0, built.stderr or built.stdout
+    pipeline = ValidatorPipeline(
+        policy_repo_path=root / "us",
+        axiom_rules_path=real_engine.root,
+        local_corpus_release=None,
+        enable_oracles=False,
+        enforce_repository_layout=False,
+    )
+
+    def run(tests):
+        return pipeline._run_rulespec_test_cases(
+            rules_file=path,
+            compiled_path=artifact,
+            compiled_payload=json.loads(artifact.read_text()),
+            cases=yaml.safe_load(yaml.safe_dump(tests)),
+        )
+
+    assert run(cases) == []
+    failures = run(wrong)
+    assert len(failures) == len(wrong)
+    assert all(f"#{AMOUNT}`" in str(failure) for failure in failures)
