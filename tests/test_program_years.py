@@ -12,15 +12,16 @@ import subprocess
 from pathlib import Path
 
 import pytest
-import yaml
 
 from axiom_encode import dated_rule_join
 from axiom_encode import program_assemble as pa
 from axiom_encode.program_year_join import CHECKOUT_RULE_PATH, stage_joined_checkout
 from axiom_encode.program_years import Years, load_years
 from tests.process_limits import HANG_TIMEOUT_SECONDS
+from tests.test_program_assemble import write_facts
 from tests.test_program_assemble_check import COMMIT
 from tests.test_program_assemble_joins import (
+    FACTS,
     MANUAL,
     PROGRAM_FILE,
     Program,
@@ -198,6 +199,11 @@ def test_a_page_of_a_later_year_is_tied_by_its_own_import(program: Program) -> N
 def test_the_last_declared_year_alone_loads_no_other(program: Program) -> None:
     _both(program)
     program.file("root", _reader(), imports=("table-two",))
+    assert program.reasons() == [
+        f"rule part: {MANUAL}/table-two#part begins on 2026-10-01, and the program "
+        "begins on 2026-01-01"
+    ]
+    program.map(period="2026-10")
     result = program.assemble()
     assert result.refusals == []
     assert result.report["years"] == []
@@ -284,7 +290,7 @@ def test_the_engine_answers_for_both_years(
         assert made.returncode == 0, made.stderr
 
     def ask(start: str, end: str) -> str:
-        output = f"{MANUAL}/root#out"
+        output = "answer_out"
         request = {
             "mode": "explain",
             "dataset": {"inputs": [], "relations": []},
@@ -304,17 +310,52 @@ def test_the_engine_answers_for_both_years(
             check=False,
             timeout=HANG_TIMEOUT_SECONDS,
         )
-        assert ran.returncode == 0, ran.stderr
+        if ran.returncode:
+            return "stopped: " + ran.stderr
         [answer] = json.loads(ran.stdout)["results"]
-        return str(answer["outputs"][output]["value"]["value"])
+        [value] = answer["outputs"].values()
+        return str(value["value"]["value"])
 
     # The page adds 1 to the amount of the table.
     assert ask("2026-01-01", "2026-01-31") == "13"
     assert ask("2026-10-01", "2026-10-31") == "14"
+    assert "answer_out" in ask("2025-09-01", "2025-09-30")
 
 
-def test_the_program_file_holds_no_rule(program: Program) -> None:
+def test_an_answer_begins_with_the_latest_of_its_rules(program: Program) -> None:
+    # The first table begins later than the page, and the page needs it for some
+    # households only.
     _both(program)
-    assert program.check() == []
-    text = (program.root / PROGRAM_FILE).read_text()
-    assert set(yaml.safe_load(text)) == {"program", "period", "outputs", "scope"}
+    late = _usd("late", "if lives_here: part else: 0")
+    early = _since(_usd("early", "asked"), "1990-01-01")
+    program.file("root", _since(late, "2020-01-01"), early, imports=("table-one",))
+    program.map(outputs=("late", "early"))
+    result = program.assemble()
+    assert result.refusals == []
+    entries = {entry["name"]: entry for entry in result.spec["transformations"]}
+    assert entries["answer_late"]["effective_from"] == FIRST[0]
+    assert entries["answer_early"]["effective_from"] == "1990-01-01"
+    assert result.report["begins"] == {
+        "answer_late": FIRST[0],
+        "answer_early": "1990-01-01",
+    }
+
+
+def test_the_report_says_until_when_the_years_are_declared(program: Program) -> None:
+    _both(program)
+    assert program.assemble().report["notes"] == [
+        f"the years of relief-table are declared until {SECOND[1]}; later months need "
+        "the next year"
+    ]
+
+
+def test_a_fact_that_every_year_reads_is_one_input(program: Program) -> None:
+    # Joined years are one rule, so nobody has to say that they mean the same.
+    _both(program)
+    for file, (start, end) in (("table-one", FIRST), ("table-two", SECOND)):
+        program.file(file, _since(_usd("part", "asked * 2"), start, end))
+    program.map()
+    write_facts(program.root, FACTS, fills={"asked": None})
+    result = program.assemble()
+    assert result.refusals == []
+    assert result.report["facts"] == {"asked": [f"{MANUAL}/table-one#input.asked"]}

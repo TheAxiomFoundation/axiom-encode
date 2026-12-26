@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -14,6 +15,12 @@ from axiom_encode.program_facts import FACTS_FILE, FACTS_SCHEMA
 
 FEDERAL = "us/regulations/7-cfr/999/1.yaml"
 STATE = "us-xx/policies/agency/manual"
+#: What the made-up program asks the household for.
+FACTS = {
+    "income_low": ("Household", "yes or no"),
+    "rent_owed": ("Household", "amount"),
+    "rent_paid": ("Household", "amount"),
+}
 #: The page of the federal rules.
 PAGE = "us/regulation/7/999/1"
 
@@ -121,16 +128,44 @@ def _tree(root: Path, *, order=None) -> None:
     )
 
 
-def write_facts(root: Path, facts: dict[str, tuple[str, str]]) -> None:
-    """The list of facts: each name with whom it is about and its kind."""
+def write_facts(
+    root: Path,
+    facts: dict[str, tuple[str, str]],
+    lists: list[dict] | None = None,
+    fills: dict[str, list[str] | None] | None = None,
+) -> None:
+    """The facts: each name with whom it is about and its kind.
+
+    Without ``lists`` the ones that the file has stay in it. The fact that nobody
+    is on a list is added to the facts. A name in several files fills all of them,
+    unless ``fills`` says something else about it (``None``: nothing).
+    """
 
     path = root.joinpath(*FACTS_FILE)
+    if lists is None:
+        lists = json.loads(path.read_text())["lists"] if path.exists() else []
+    nobody = {
+        item["nobody"]: (item["about"], "yes or no")
+        for item in lists
+        if "nobody" in item
+    }
     path.parent.mkdir(parents=True, exist_ok=True)
-    entries = [
-        {"name": name, "about": about, "kind": kind}
-        for name, (about, kind) in facts.items()
-    ]
-    path.write_text(json.dumps({"schema": FACTS_SCHEMA, "facts": entries}))
+    entries = []
+    for name, (about, kind) in {**nobody, **facts}.items():
+        entry = {"name": name, "about": about, "kind": kind}
+        inputs = [
+            f"{file.parts[0]}:{file.relative_to(file.parts[0]).with_suffix('')}"
+            f"#input.{name}"
+            for file in sorted(
+                file.relative_to(root) for file in root.glob("us*/**/*.yaml")
+            )
+            if re.search(rf"\b{name}\b", (root / file).read_text())
+        ]
+        said = (fills or {}).get(name, inputs if len(inputs) > 1 else None)
+        entries.append(entry if said is None else {**entry, "fills": said})
+    path.write_text(
+        json.dumps({"schema": FACTS_SCHEMA, "facts": entries, "lists": lists})
+    )
 
 
 def _slot_map(path: Path, unfilled=None) -> Path:
@@ -163,6 +198,7 @@ def repo(tmp_path: Path) -> Path:
 
 
 def test_by_name_fills_make_modules_read(repo: Path, tmp_path: Path) -> None:
+    write_facts(repo, FACTS)
     result = _assemble(repo, _slot_map(tmp_path / "slots.yaml"))
 
     assert result.refusals == []
@@ -179,7 +215,11 @@ def test_by_name_fills_make_modules_read(repo: Path, tmp_path: Path) -> None:
         "us-xx:policies/agency/manual/root",
         "us:regulations/7-cfr/999/1",
     ]
-    assert list(result.spec) == ["program", "period", "outputs", "scope"]
+    # Nobody's members are counted, so the answer has no stop.
+    assert result.spec["outputs"] == ["answer_program_benefit"]
+    [entry] = result.spec["transformations"]
+    assert entry["name"] == "answer_program_benefit"
+    assert entry["formula"] == "program_benefit"
     assert sorted(slot["slot"] for slot in report["unfilled_slots"]) == [
         "income_low",
         "rent_paid",
@@ -222,8 +262,8 @@ def test_output_is_byte_reproducible_across_runs_and_checkouts(
 
 def _compare(root: Path, slots: Path) -> dict:
     loaded = pa.load_slot_map(slots)
-    modules, facts, years = pa._load_inputs(root, loaded)
-    result = pa.assemble(loaded, modules, facts, years)
+    modules, *listed, years = pa._load_inputs(root, loaded)
+    result = pa.assemble(loaded, modules, *listed, years)
     return pa.compare(loaded, modules, result, root / loaded.program_file, years)
 
 
@@ -308,6 +348,7 @@ def test_slot_map_schema_is_closed(tmp_path: Path) -> None:
 def test_cli_is_dry_run_only_and_never_writes_into_the_checkout(
     repo: Path, tmp_path: Path, capsys
 ) -> None:
+    write_facts(repo, FACTS)
     slots = _slot_map(tmp_path / "slots.yaml")
     before = {p: p.read_bytes() for p in sorted(repo.rglob("*")) if p.is_file()}
     base = ["assemble", "--root", str(repo), "--slot-map", str(slots)]
@@ -344,6 +385,15 @@ def _second_base_amount(root: Path) -> None:
             ],
         ),
     )
+
+
+def test_cli_exits_1_on_an_open_name(repo: Path, tmp_path: Path, capsys) -> None:
+    slots, out = _slot_map(tmp_path / "slots.yaml"), tmp_path / "generated.yaml"
+    argv = ["assemble", "--root", str(repo), "--slot-map", str(slots), "--dry-run"]
+    assert pa.run_programs([*argv, "--emit", str(out)]) == 1
+    assert "REFUSED open rent_paid: read by" in capsys.readouterr().out
+    write_facts(repo, FACTS)
+    assert pa.run_programs(argv) == 0
 
 
 def test_cli_exits_1_on_a_refusal(repo: Path, tmp_path: Path) -> None:
@@ -391,6 +441,7 @@ def test_a_slot_read_on_two_entities_is_not_filled_by_name(
 def test_a_name_defined_twice_in_the_program_is_refused(
     repo: Path, tmp_path: Path
 ) -> None:
+    write_facts(repo, FACTS)
     _second_base_amount(repo)
     result = _assemble(repo, _slot_map(tmp_path / "slots.yaml"))
 

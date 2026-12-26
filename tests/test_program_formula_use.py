@@ -1,4 +1,4 @@
-"""How a formula uses the names it reads: kind, unit, whose record, direction."""
+"""How a formula uses the names it reads: kind, unit, whose record."""
 
 from __future__ import annotations
 
@@ -7,12 +7,9 @@ import pytest
 from axiom_encode.program_formula_use import (
     MONEY,
     NUMBER,
-    SAME,
-    TURNED,
-    UNCLEAR,
     YES_NO,
     Measure,
-    asks_for_a_member,
+    formula_names,
     formula_uses,
     measure_of,
     misfit,
@@ -81,29 +78,6 @@ def test_whose_record_a_name_is_read_on(formula, members_of) -> None:
     assert _one(formula, None).members_of == members_of
 
 
-@pytest.mark.parametrize(
-    ("formula", "polarity"),
-    [
-        ("x and y", SAME),
-        ("y or x", SAME),
-        ("not x", TURNED),
-        ("not (y and not x)", SAME),
-        ("x == false", TURNED),
-        ("x != true", TURNED),
-        ("count_where(members, x) > 0", SAME),
-        ("count_where(members, x) < 1", TURNED),
-        ("0 == count_where(members, x)", UNCLEAR),
-        ("if x: y else: false", SAME),
-        ("if x: false else: y", TURNED),
-        ("if x: y else: z", UNCLEAR),
-        # A comment and a text are not code.
-        ("x  # not x", SAME),
-    ],
-)
-def test_the_direction_of_a_read(formula, polarity) -> None:
-    assert _one(formula, Measure(YES_NO)).polarity == polarity
-
-
 def test_a_formula_that_does_not_parse_has_no_answer() -> None:
     assert formula_uses("((", USD, KNOWN.get) is None
     assert formula_uses("", USD, KNOWN.get) is None
@@ -138,18 +112,24 @@ def test_the_measure_of_a_declared_type() -> None:
 
 
 @pytest.mark.parametrize(
-    ("formula", "asks"),
+    ("formula", "names"),
     [
-        ("count_where(members, x) > 0", True),
-        ("0 < count_where(members, x)", True),
-        ("len(members) >= 1", True),
-        ("y and count_where(members, x) > 0", True),
-        ("y or count_where(members, x) > 0", False),
-        ("count_where(members, x) == 0", False),
-        ("count_where(members, x) >= 0", False),
-        ("x", False),
-        ("((", False),
+        ("part + 1  # part (see page 3)", {"part"}),
+        ("part + 1  # more (see page 3)", {"part"}),
+        ('part == "more"', {"part"}),
+        ("max(0, part) + max", {"part", "max"}),
+        ("sum(members.pay) + len(others)", {"members", "pay", "others"}),
+        ("count_where(members, passes) > least", {"members", "passes", "least"}),
+        ("if yes: one else: table[two]", {"yes", "one", "table", "two"}),
+        ("((", None),
     ],
 )
-def test_a_formula_that_says_no_about_nobody(formula, asks) -> None:
-    assert asks_for_a_member(formula) is asks
+def test_the_names_that_a_formula_reads(formula, names) -> None:
+    assert formula_names(formula) == names
+
+
+def test_a_formula_with_an_unknown_part_has_no_names() -> None:
+    # A number that is too large for the tree is a part that nobody can read.
+    formula = "asked + 1" + "0" * 400
+    assert formula_names("asked + 1") == {"asked"}
+    assert formula_names(formula) is None

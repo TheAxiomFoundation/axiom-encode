@@ -24,6 +24,7 @@ from tests.eval_evidence_fixtures import (
 )
 from tests.signing_broker_fixtures import SigningBrokerFixture
 from tests.test_program_assemble import (
+    FACTS,
     FEDERAL,
     STATE,
     _assemble,
@@ -40,16 +41,10 @@ PROGRAM_FILE = "programs/us-xx/snap/fy-2026.yaml"
 KEY = ("--apply-public-key", TEST_APPLY_PUBLIC_KEY_B64)
 SLOT_MAP_FILE = "programs/us-xx/snap/fy-2026.slot-map.yaml"
 #: sha256 of the fixture's generated file (slot map digest masked) under
-#: GENERATOR_VERSION 2.
-GOLDEN_V3 = "e04dd2bc58662b542db849bca374d1f7258f5539cf24df0d2b267d0cae8c8f35"
+#: GENERATOR_VERSION 3.
+GOLDEN_V3 = "9d7f8510907b4b44cea43ecb81da9af42c8d3c7f78469e2f11d5522f3264c83f"
 #: The commit that the tests run as, and that the checkouts pin.
 COMMIT = "c" * 40
-#: What the made-up program asks the household for.
-FACTS = {
-    "income_low": ("Household", "yes or no"),
-    "rent_owed": ("Household", "amount"),
-    "rent_paid": ("Household", "amount"),
-}
 BROKER = SigningBrokerFixture(
     apply_private_key=TEST_APPLY_PRIVATE_KEY_B64,
     apply_public_key=TEST_APPLY_PUBLIC_KEY_B64,
@@ -76,6 +71,8 @@ def _manifest(root: Path, applied, **extra) -> dict:
     payload = {
         "schema_version": cli.APPLIED_ENCODING_MANIFEST_SCHEMA,
         "tool": "axiom-encode promote-reviewed-candidate",
+        "run_id": "1",
+        "generated_at": "2026-01-02T00:00:00+00:00",
         "applied_files": applied,
         **extra,
     }
@@ -400,6 +397,92 @@ def test_without_a_trust_root_nothing_is_signed(passing) -> None:
     failures = _check(root, slots, key=None)
     _only(failures, "no apply-manifest trust root")
     _only(failures, "is not signed")
+
+
+@pytest.mark.parametrize(
+    "record",
+    [
+        {"run_id": None},
+        {"tool": cli.APPLIED_ENCODING_REVIEWED_REPAIR_TOOL},
+        {"tool": cli.APPLIED_ENCODING_LEGACY_EXACT_DEPENDENT_TOOL},
+    ],
+)
+def test_only_a_signature_that_names_an_encoder_run_counts(passing, record) -> None:
+    root, slots = passing
+    _sign(root, **record)
+    failures = _check(root, slots)
+    assert len(failures) == 4
+    assert all("it names no encoder run" in failure for failure in failures)
+
+
+def test_the_newest_record_of_a_file_is_the_one_that_counts(passing) -> None:
+    root, slots = passing
+    path = root / STATE / "allowance.yaml"
+    before = path.read_bytes()
+    path.write_bytes(before + b"# another version\n")
+    _sign(root, name="later.json", generated_at="2026-01-03T00:00:00Z")
+    path.write_bytes(before)
+    [failure] = _check(root, slots)
+    assert "later.json is newer and lists another version of the file" in failure
+    # A later record of the same bytes changes nothing.
+    _sign(root, name="later.json", generated_at="2026-01-03T00:00:00Z")
+    assert _check(root, slots) == []
+    _sign(root, name="later.json", generated_at="soon")
+    (root / ".axiom/encoding-manifests/all.json").unlink()
+    _only(_check(root, slots), "it states no time")
+
+
+def test_the_base_may_hold_a_newer_record(tmp_path: Path, capsys) -> None:
+    root = _check_all_tree(tmp_path)
+    path = root / STATE / "allowance.yaml"
+    manifest = root / ".axiom/encoding-manifests/all.json"
+    before, record = path.read_bytes(), manifest.read_bytes()
+    path.write_bytes(before + b"# another version\n")
+    _sign(root, generated_at="2026-01-03T00:00:00Z")
+    _git(root, "init", "-q")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "--no-verify", "-m", "base")
+    path.write_bytes(before)
+    manifest.write_bytes(record)
+
+    argv = ["assemble", "--root", str(root), *KEY]
+    one = ["--check", "--slot-map", str(root / SLOT_MAP_FILE)]
+    assert pa.run_programs([*argv, "--check-all"]) == 0
+    assert pa.run_programs([*argv, *one]) == 0
+    capsys.readouterr()
+    for command in (["--check-all"], one):
+        assert pa.run_programs([*argv, *command, "--base-ref", "HEAD"]) == 1
+        said = capsys.readouterr().err
+        assert "all.json at HEAD is newer and lists another version" in said
+
+
+def test_check_all_names_every_file_that_it_does_not_check(
+    tmp_path: Path, capsys
+) -> None:
+    root = _check_all_tree(tmp_path)
+    folder = root / "programs/us-xx/snap"
+    (folder / "by-hand.yaml").write_text("program: us-xx/snap\n")
+    (folder / "fy-2026.yml").write_bytes((root / PROGRAM_FILE).read_bytes())
+    argv = ["assemble", "--root", str(root), "--check-all", *KEY]
+    assert pa.run_programs(argv) == 0
+    said = capsys.readouterr().out.splitlines()
+    assert [line for line in said if line.startswith("not checked: ")] == [
+        "not checked: programs/us-xx/snap/by-hand.yaml",
+        "not checked: programs/us-xx/snap/fy-2026.yml",
+    ]
+
+
+def test_check_all_prints_the_notes_of_each_program(tmp_path: Path, capsys) -> None:
+    root = _check_all_tree(tmp_path)
+    away = root / "us-xx/regulations/part.yaml"
+    away.parent.mkdir(parents=True)
+    away.write_text("rules:\n  - name: rent_paid\n")
+    argv = ["assemble", "--root", str(root), "--check-all", *KEY]
+    assert pa.run_programs(argv) == 0
+    assert (
+        f"{SLOT_MAP_FILE}: note: rent_paid is asked as a fact, and outside the slot "
+        "map's pool us-xx:regulations/part works it out"
+    ) in capsys.readouterr().out.splitlines()
 
 
 def test_a_module_found_only_by_name_must_be_signed(passing) -> None:
@@ -727,17 +810,17 @@ def test_two_producers_of_one_slot_fail_even_when_signed_and_regenerated(
 ) -> None:
     # Known-bad case from the route-N probe (R2, variant V4): a new module at a
     # new path defines a slot that an older module already defines on the same
-    # entity. The walk leaves the slot unfilled without a refusal; the binding
-    # check must fail on it, also when every input is signed and the committed
-    # file is the generated bytes.
+    # entity. The walk leaves the slot unfilled; the binding check must fail on
+    # it, also when every input is signed and the committed file is the generated
+    # bytes.
     root, slots = passing
     _twin(root)
     _sign(root)
     _commit_generated(root, slots)
     failures = _check(root, slots)
     assert len(failures) == 1, failures
-    failure = _only(failures, "more than one producer")
-    assert "state_allowance" in failure
+    failure = _only(failures, "refused open state_allowance")
+    assert "both work it out" in failure
     assert "us-xx:policies/agency/manual/allowance-twin" in failure
 
 
