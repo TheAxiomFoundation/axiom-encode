@@ -11,7 +11,11 @@ The record for one `fixed_by_law` entry in `src/axiom_encode/harness/data/review
 
 The clause, at character 1541: "(iii) Years when personal exemption amount is zero (I) In general In the case of any taxable year in which the exemption amount under section 151(d) is zero, clause (i) shall be applied by substituting “$4,150” for “the exemption amount under section 151(d)”."
 
-The fixing law: "In the case of a taxable year beginning after December 31, 2017 — (A) Exemption amount The term “exemption amount” means zero."
+The fixing law, with the line breaks of the stored row:
+
+> In the case of a taxable year beginning after December 31, 2017 —
+>
+> (A) Exemption amount The term “exemption amount” means zero.
 
 First date: 2018-01-01. No last date.
 
