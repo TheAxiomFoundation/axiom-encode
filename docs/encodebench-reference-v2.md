@@ -82,6 +82,11 @@ per unit and no program today. Two keys are added:
 
 ### First value (2026-12-24)
 
+> **Read on short packets: probably too low, above all for manual units.** These readers
+> saw at most three units on each side of a unit, each cut at 2,500 characters. A fault
+> that needs another block of the page, or the end of the page before, could not be
+> seen. An exception that stands there could not be seen either.
+
 | Group | Settled | Fault | Weighted rate | 95% interval |
 |---|---:|---:|---:|---|
 | Runtimes before 0.2.2495 | 59 | 6 | 13% | 6% to 26% |
@@ -123,6 +128,12 @@ among them all 15. Until the readers agree on what a placeholder is, the code
 check is the measure.
 
 ### First value of the landed modules (2026-12-24)
+
+> **Read on short packets: probably too low, above all for manual units.** These readers
+> saw at most three units on each side of a unit, each cut at 2,500 characters. A fault
+> that needs another block of the page, or the end of the page before, could not be
+> seen. An exception that stands there could not be seen either.
+> This holds for the 31% to 36% and for the corrected 35% below.
 
 This is the other population: modules that are on main, whatever encoder and
 reviewer made them. A seeded sample of 240 was read by two readers. A third
@@ -354,8 +365,22 @@ one folder outside Git, because it holds modules and texts.
 - A case whose module is gone or changed, or whose own text changed after the
   encode, is not read. (The module names no digest of the rows below a unit that
   has its own text, so a change there is not seen.) It counts as unsettled, with its reason.
+- **A packet shows the text that a unit belongs to** (form `whole-page/2`, since the evening
+  of 2026-12-24):
+
+  | Unit | Shown beside it, up to 40,000 characters |
+  |---|---|
+  | A block of a page | all other blocks of the page |
+  | Another page of a document, or another unit of a manual, a policy or a guidance | the unit before it and the unit after it, because a page break cuts sentences and lists; of a long one its near end |
+  | A part of a section of law | the widest text above it that fits (its section, or else its paragraph); of a longer one the stretch around the unit |
+  | A whole section of law | nothing more: the units beside it are other sections |
+
+  Up to three units on each side, the units above and the units that the module names
+  are shown too, cut at 2,500 characters. A text that does not fit is named with its size, and
+  the brief asks for `UNSURE` when a rule can depend on it. The form stands in the key and in
+  the protocol digest, so a read with another form is never in the same report.
 - A packet holds at most 20 cases and 230,000 characters, with the brief and the
-  control cases. A long case first loses text of the units near it; the units
+  control cases. A long case first loses text of the units near it, then its page or section, and its own text last; the units
   that the module names stay longest. A cut always says how much is missing.
 - `packets` stops when a packet has no control of each type, or when a control has
   more than 25,000 characters. The control cases stand in a file outside Git: 12
@@ -485,6 +510,11 @@ the case is entered.
 The window 2026-12-17 to 2026-12-23 had 1,033 candidates with a reviewer yes. The
 read took 80 of them and the 12 passes of a stored core run, in eight packets with
 16 control cases. The readers were `claude-opus-5-6` at high effort.
+
+> **Read on short packets: probably too low, above all for manual units.** These readers
+> saw at most three units on each side of a unit, each cut at 2,500 characters. A fault
+> that needs another block of the page, or the end of the page before, could not be
+> seen. An exception that stands there could not be seen either.
 
 | | Result |
 |---|---|
