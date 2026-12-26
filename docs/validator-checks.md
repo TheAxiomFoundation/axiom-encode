@@ -424,27 +424,32 @@ is 5 percent of the income" means `income * credit_rate`. The check of formula b
 asks for the number, but it reads no operation in "5 percent of". So the sentence was also
 met by `income + credit_rate`, by `max(income, credit_rate)` and by `credit_rate` alone.
 
-A percentage has no unit, so this check reads no words. It asks about each `Rate` that
-holds a percentage of the source, also in a cell of its table, and about each `Rate` rule
-that passes one on, such as the rate that applies. It refuses:
+A percentage has no unit, so this check reads no words. It asks about a `Rate` whose value
+the source prints as a percentage, with the word or under a heading that says percent, and
+about a `Rate` rule that passes such a value on. It refuses:
 
-- a sum, a difference, a limit or a comparison with such a rate and a `Money` value;
-- a `Money` rule whose result is such a rate, or a sum with one.
+- a sum, a difference, a limit or a comparison of such a rate with a `Money` value, also
+  through `min`, `max`, `sum`, `floor`, `ceil`, `round` and `abs`;
+- a `Money` rule whose result is such a rate.
 
-It says nothing when it can't be sure:
+The unit belongs to the cell that the formula picks, in the version that applies on the
+day. One table can hold 5 percent and $5, and a premium can change from 5 percent to $25.
 
-- The sum or the limit is multiplied or divided. A factor can change the unit, as in
-  `price * (tax_per_dollar + city_rate)`.
-- Another rule multiplies or divides the rate first. Its result can be money, such as 75
-  percent of an hourly wage.
+It says nothing in these cases:
+
+- The formula doesn't pick the cell with a constant, and a cell of that table and version
+  is no printed percentage.
+- A formula with a choice names a rate that is a percentage in one version and an amount
+  in another. Or a `Rate` rule chooses between a percentage and something else.
+- Two choices are compared or added, and neither has one unit in all its results.
+- The sum or the limit is multiplied or divided, as in
+  `price * (tax_per_dollar + city_rate)`, or another rule multiplies the rate first.
 - The source also prints the value as a plain number, such as $0.05, or 2 beside 200
   percent.
-- The rate is a `Decimal`. 0.5 is 50 percent, but also what `floor(amount + 0.5)` adds.
-- The rate is written as `1 / 3` or comes from an import, or the module doesn't say that
-  the other value is `Money`.
-
-A wrong product still passes, such as `income / credit_rate` or 5 percent of the wrong
-amount.
+- The rate is a `Decimal`, is written as `1 / 3` or comes from an import, or the module
+  doesn't say that the other value is `Money`.
+- The rate stands in another function, such as `sum_where`, `only` or `sum_over_periods`.
+- The product or the quotient is wrong, such as `income / credit_rate`.
 
 ## Bounded physical allowance alternatives
 

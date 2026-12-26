@@ -138,6 +138,8 @@ def test_the_whole_check_refuses_a_percentage_as_an_amount(formula, result, refu
         passes   is_poor: sized_rate[wages] > 0
         passes   now_rate: sized_rate[size]; paid: income * now_rate
         refused  now_rate: sized_rate[size]; paid: income + now_rate
+        passes   now_rate: if is_member: 0 else: 1; paid: income + now_rate + 0 * credit_rate
+        passes   now_rate: if is_member: credit_rate else: wages * size + 1; paid: now_rate
         refused  now_rate: credit_rate; low_rate: min(now_rate, 1); paid: income + low_rate
         passes   low_rate: max(0, credit_rate - other_rate * size); paid: income * low_rate
         # This one is a sum of money, whatever its type says.
@@ -175,6 +177,8 @@ def test_the_finding_names_the_rate_and_the_amount():
     assert (issue.subject.rule, issue.subject.citation) == ("paid", ROW)
     (issue,) = _asked("paid: if is_member: wages + credit_rate + income else: 0")
     assert f"`paid` {said}, together with `income`: " in issue
+    (issue,) = _asked("paid: wages + credit_rate")
+    assert f"`paid` {said}, together with `wages`: " in issue
     (issue,) = _asked("paid: credit_rate")
     assert f"`paid` {said}: `credit_rate`." in issue
 
@@ -327,9 +331,11 @@ def test_a_formula_that_asks_for_the_date_itself():
     versions = ("2020-01-01", 0.05), ("2026-01-01", 25)
     right = "if size > 2025: credit_rate else: income * credit_rate"
     assert not _asked(_dated(f"paid: {right}", "credit_rate", *versions), CHANGED)
-    # A percentage in every version is one in every arm, also before it begins.
-    versions = ("2021-01-01", 0.05), ("2026-01-01", 0.05)
-    assert _asked(_dated(f"paid: {right}", "credit_rate", *versions), CHANGED)
+    # A percentage in every version is one in every arm, also before it begins or when
+    # it is zero.
+    for start, value in (("2021-01-01", 0.05), ("2020-01-01", 0)):
+        versions = (start, value), ("2026-01-01", 0.05)
+        assert _asked(_dated(f"paid: {right}", "credit_rate", *versions), CHANGED)
 
 
 def test_a_version_ends_where_it_says_so():
@@ -351,8 +357,17 @@ def test_a_version_ends_where_it_says_so():
 
 @pytest.mark.parametrize("start", [None, "soon", "2026-01-01T00:00:00"])
 def test_a_version_without_a_plain_date_does_not_stop_the_check(start):
-    module = _dated("paid: income + credit_rate", "paid", (start, "income"))
-    assert not _asked(module)
+    twice = (start, "income"), (start, "wages")
+    assert not _asked(_dated("paid: income + credit_rate", "paid", *twice))
+
+
+def test_a_number_without_a_source_value_is_read_as_it_stands():
+    number = vp.NumericOccurrence(0.05, 0, 1, "5", True, requires_rate_context=True)
+    assert number.source_value is None
+    module = _module("paid: income + credit_rate")
+    assert rate_as_amount_issues(
+        module, "", corpus_citation_path=ROW, numbers=lambda _: [number]
+    )
 
 
 @pytest.mark.parametrize(

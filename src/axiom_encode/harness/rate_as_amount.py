@@ -63,10 +63,9 @@ _OTHER = _Use()  # A product, another number, or a function: a unit of its own.
 
 
 def _leaves(uses: Iterable[_Use]) -> Iterable[_Use]:
-    """The names in it, also those of each choice."""
+    """All that is in it, also in each choice."""
     for use in uses:
-        if use.name:
-            yield use
+        yield use
         for choice in use.choices:
             yield from _leaves(choice)
 
@@ -88,12 +87,7 @@ def _side_by_side(
     result, because both can ask the same question.
     """
     for one, other in itertools.permutations(uses, 2):
-        if (
-            one.choices
-            and other.choices
-            and not _always(one, is_percentage)
-            and not _always(other, is_money)
-        ):
+        if not _always(one, is_percentage) and not _always(other, is_money):
             continue
         for rate in filter(is_percentage, _leaves([one])):
             for amount in filter(is_money, _leaves([other])):
@@ -194,7 +188,7 @@ def _bounds(version: Mapping[str, Any]) -> tuple[date, date]:
 
     def day(key: str, otherwise: date) -> date:
         try:
-            return date.fromisoformat(str(version.get(key)).strip()[:10])
+            return date.fromisoformat(str(version.get(key)).strip())
         except ValueError:
             return otherwise
 
@@ -281,14 +275,13 @@ def rate_as_amount_issues(
         while more := {
             name
             for name in formulas.keys() - passed_on
-            if types[name] == "rate"
-            and any(_always(use, is_percentage) for use in _terms(formulas[name])[0])
+            if any(_always(use, is_percentage) for use in _terms(formulas[name])[0])
         }:
             passed_on |= more
         for name, formula in formulas.items():
             result, together = _terms(formula)
-            if types[name] == "money":
-                together = (result | {_Use(name)}, *together)
+            # The result has the unit that the rule declares.
+            together = (result | {_Use(name)}, *together)
             pairs = [
                 pair
                 for uses in together
@@ -300,7 +293,8 @@ def rate_as_amount_issues(
                 pair = min(pairs, key=lambda pair: (pair[0], pair[1] == name, pair[1]))
                 seen.setdefault(key, []).append(pair)
             elif all(
-                applies[use.name]
+                # A version of zero, such as "none before 2022", has no unit to tell.
+                applies[use.name] and _held(applies[use.name], use.cell) != {0}
                 for uses in together
                 for use in _leaves(uses)
                 if versions.get(use.name)
