@@ -141,6 +141,14 @@ def test_whatever_runs_after_the_workspace_asks_git_again(tmp_path, git_calls):
     assert repo_routing._CHECKOUT_IDENTITY_MEMO.get() is None
 
 
+def test_the_scan_cache_switch_turns_the_memory_off(monkeypatch):
+    with evals._workspace_checkout_identity_scope():
+        assert repo_routing._CHECKOUT_IDENTITY_MEMO.get() == {}
+    monkeypatch.setenv(SCAN_CACHE_ENVIRONMENT_VARIABLE, "0")
+    with evals._workspace_checkout_identity_scope():
+        assert repo_routing._CHECKOUT_IDENTITY_MEMO.get() is None
+
+
 @pytest.mark.parametrize("scan_cache", ["1", "0"])
 def test_a_checkout_that_changes_meanwhile_is_seen(tmp_path, monkeypatch, scan_cache):
     """An answer from before the change isn't used after it."""
