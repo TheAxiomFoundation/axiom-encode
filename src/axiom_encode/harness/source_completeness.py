@@ -6111,18 +6111,10 @@ def _qualified_parenthesized_legal_outline_markers(
     all_inline_matches = tuple(
         _INLINE_PARENTHESIZED_OUTLINE_MARKER.finditer(source_text)
     )
-    flattened_root_starts = _flattened_inline_numeric_root_starts(
+    inline_matches, flattened_root_starts = _filter_inline_outline_markers(
         source_text,
         line_matches,
         all_inline_matches,
-    )
-    inline_matches = tuple(
-        match
-        for match in all_inline_matches
-        if (
-            match.start("marker") in flattened_root_starts
-            or not _inline_outline_marker_has_reference_context(source_text, match)
-        )
     )
     inline_marker_starts = {match.start("marker") for match in inline_matches}
     matches = tuple(
@@ -6271,18 +6263,10 @@ def _us_code_outline_readings(
     all_inline_matches = tuple(
         _INLINE_PARENTHESIZED_OUTLINE_MARKER.finditer(source_text)
     )
-    flattened_root_starts = _flattened_inline_numeric_root_starts(
+    inline_matches, flattened_root_starts = _filter_inline_outline_markers(
         source_text,
         line_matches,
         all_inline_matches,
-    )
-    inline_matches = tuple(
-        match
-        for match in all_inline_matches
-        if (
-            match.start("marker") in flattened_root_starts
-            or not _inline_outline_marker_has_reference_context(source_text, match)
-        )
     )
     inline_marker_starts = {match.start("marker") for match in inline_matches}
     matches = tuple(
@@ -6868,11 +6852,75 @@ def _flattened_inline_numeric_root_is_proven(
     return False
 
 
+def _filter_inline_outline_markers(
+    source_text: str,
+    line_matches: Sequence[re.Match[str]],
+    inline_matches: Sequence[re.Match[str]],
+) -> tuple[tuple[re.Match[str], ...], frozenset[int]]:
+    """Only accepted markers can establish a row for a later sibling."""
+    roots = set(
+        _flattened_inline_numeric_root_starts(source_text, line_matches, inline_matches)
+    )
+    accepted = []
+    active: dict[str, str] = {}
+    for match in heapq.merge(
+        line_matches, inline_matches, key=lambda item: item.start("marker")
+    ):
+        labels = re.findall(r"\(([A-Za-z0-9]+)\)", match.group("marker"))
+        start = match.start("marker")
+        if match.re is _INLINE_PARENTHESIZED_OUTLINE_MARKER:
+            category = _parenthesized_legal_outline_categories(labels[0])[0]
+            sibling = (
+                category in active
+                and source_text[match.start() - 1] == "."
+                and _parenthesized_outline_label_follows(
+                    active[category], labels[0], category
+                )
+            )
+            if start not in roots and _inline_outline_marker_has_reference_context(
+                source_text, match, sibling=sibling
+            ):
+                continue
+            if sibling:
+                roots.add(start)
+            accepted.append(match)
+            # A wholly inline numeric outline has its own proof above. Anchor
+            # new rows at a line marker or a first child, never at a gap.
+            if not active:
+                continue
+            if not sibling and (
+                category in active
+                or not _parenthesized_outline_label_is_first(labels[0], category)
+            ):
+                active.pop(category, None)
+                continue
+        for label in labels:
+            category = _parenthesized_legal_outline_categories(label)[0]
+            # Returning to a parent closes the rows beneath it.
+            while category in active:
+                active.popitem()
+            active[category] = label
+    return tuple(accepted), frozenset(roots)
+
+
 def _inline_outline_marker_has_reference_context(
     source_text: str,
     match: re.Match[str],
+    *,
+    sibling: bool = False,
 ) -> bool:
     prefix = source_text[max(0, match.start("marker") - 128) : match.start("marker")]
+    if sibling and not _INLINE_OUTLINE_REFERENCE_CONTEXT.search(prefix):
+        if re.search(
+            r"\b(?:Sec|No|Stat|Mass|cf|(?:[a-z]\.)+[a-z])\.\s*$", prefix, re.I
+        ):
+            return True
+        if re.search(r"(?:\bSec\.|\bsection|§)\s*\d+[\w.-]*\.\s*$", prefix, re.I) and (
+            re.compile(r"\s+of\b", re.I).match(source_text, match.end("marker"))
+            or re.search(r"\bPub\.\s*L\.", prefix, re.I)
+        ):
+            return True
+        return False
     if _INLINE_OUTLINE_STRUCTURAL_CHAPEAU_CONTEXT.search(prefix) and not (
         _INLINE_OUTLINE_CHAPEAU_REFERENCE_LEAD.search(prefix)
     ):

@@ -1581,6 +1581,15 @@ For `complete-source-unit:structure/branch-unencoded`, a clause ending in
 It still treats “clause (i), (ii), or” at the end of (ii) as a possible list
 of references split across lines.
 
+## Paragraphs after references on one line
+
+In `(A) Apply the rule under the act. (B) Count hours.`, the full stop
+ends the reference and `(B)` follows `(A)` in order. The completeness check
+asks for `(B)` to be encoded or precisely deferred. The same applies to
+`(a)` then `(b)` and `(1)` then `(2)`. A jump from `(A)` to `(D)` gives no
+such evidence. Abbreviations such as `Sec.` and citations such as
+`under section 12. (b) of the act` keep their internal periods.
+
 ## Numbered subsections from the publisher's marks in New Zealand
 
 New Zealand rows print a subsection's number alone on its line. The text alone
