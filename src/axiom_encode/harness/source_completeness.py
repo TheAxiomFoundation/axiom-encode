@@ -26270,6 +26270,67 @@ def _structural_number_in_family(number: str, others: Iterable[str]) -> bool:
     return False
 
 
+_CMR_FIRST = re.compile(r"(?<![0-9.$])[0-9]{3}[ \t]+CMR[ \t]+([0-9]{3})\.[0-9]{3}")
+_CMR_GAP = r"[ \t]*(?:\r?\n[ \t]*)?"
+_CMR_NEXT = re.compile(
+    rf"{_CMR_GAP}(?:,(?:{_CMR_GAP}(?:and|or)\b)?|\b(?:and|or|through)\b)"
+    rf"{_CMR_GAP}(?P<section>[0-9]{{3}}\.[0-9]{{3}})"
+)
+_CMR_NAMES = re.compile(
+    r"[ \t]+\([A-Z]{2,6}(?:(?:,[ \t]*(?:(?:and|or)[ \t]+)?|[ \t]+(?:and|or)[ \t]+)"
+    r"[A-Z]{2,6})+ only\)"
+)
+_CMR_SEPARATOR = re.compile(r"[\s,;]+|(?:and|or|plus)\b")
+
+
+def _cmr_end(text: str, pos: int) -> int | None:
+    if names := _CMR_NAMES.match(text, pos):
+        if not re.search(r"[A-Z]{4}", names[0]):
+            return None
+        # The names close nothing by themselves: `(TAFDC and SSI only) a month`.
+        pos = names.end()
+    if text.startswith(")", pos):
+        pos += 1
+    if pos == len(text):
+        return pos
+    if text[pos] == "." and (pos + 1 == len(text) or text[pos + 1].isspace()):
+        return pos + 1
+    if text[pos] != ";":
+        return None
+
+    # A semicolon can still join quantities that share a unit.
+    cursor = pos + 1
+    while separator := _CMR_SEPARATOR.match(text, cursor):
+        cursor = separator.end()
+    if cursor < len(text):
+        char = text[cursor]
+        if char.isdigit() or char == "." or _us_locator_binding_character(char):
+            return None
+    return pos + 1
+
+
+def _cmr_later_digit_spans(text: str) -> Iterator[tuple[int, int]]:
+    """Commit a whole CMR list only after its last section closes it."""
+    for first in _CMR_FIRST.finditer(text):
+        pos = first.end()
+        sections = []
+        while item := _CMR_NEXT.match(text, pos):
+            start, stop = item.span("section")
+            if text.count("\n", pos, start) > 1:
+                break
+            pos = stop
+            if item["section"][:3] != first[1] or _us_locator_is_bound(
+                text, start, pos
+            ):
+                break
+            sections.append((start, pos))
+        else:
+            if sections and (end := _cmr_end(text, pos)) is not None:
+                if not _us_locator_is_bound(text, first.start(), end):
+                    for start, stop in sections:
+                        yield from _structural_digit_spans(text, start, stop)
+
+
 def _us_structural_locator_spans(
     text: str, *, corpus_citation_path: str
 ) -> tuple[tuple[int, int], ...]:
@@ -26277,7 +26338,7 @@ def _us_structural_locator_spans(
 
     if not _US_CORPUS_CITATION_PATH.match(corpus_citation_path):
         return ()
-    found: list[tuple[int, int]] = []
+    found = list(_cmr_later_digit_spans(text))
 
     def take(start: int, end: int) -> None:
         if start < end and not _us_locator_is_bound(text, start, end):
