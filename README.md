@@ -218,7 +218,13 @@ backend authenticates through the Codex CLI's `~/.codex/auth.json`
 overrides the directory and `OPENAI_API_KEY` in the environment also satisfies
 the check. When neither is present `encode` stops with a clear error before
 starting a run. Other backends stay available explicitly with
-`--backend claude` or `--backend openai`.
+`--backend claude`, `--backend claude-api` or `--backend openai`. Without
+`--model` and `--escalation-model`, both Claude backends use `claude-opus-5-5`
+for each. Both put every context file whole in the prompt and stop if a copy
+changed after it was prepared; `--backend claude` runs the Claude CLI without
+tools and sends the prompt on standard input. It ends with a clear error when
+there is no `claude` program on the run's `PATH`, or when the CLI returns no
+completed answer.
 
 `encode` verifies the pinned corpus release before it starts a run. A protected
 run gets the trust roots from its attached signing broker. Without a broker,
@@ -265,7 +271,8 @@ your account home and user name, the per-user `TMPDIR`,
 (relative entries made absolute), so an `#!/usr/bin/env node` launcher finds
 the same `node` as in your shell, followed by the reviewer binary's directory
 and the system directories. API keys and other ambient variables are not
-forwarded. Every
+forwarded. `--backend claude` starts the `claude` CLI in the same environment
+under the same conditions. Every
 other run, including a run under the verification supervisor of #1622, keeps
 the sandboxed reviewer environment unchanged. If no reviewer CLI can start,
 the run prints `generalist_review=error reviewer_unavailable: ...` and records

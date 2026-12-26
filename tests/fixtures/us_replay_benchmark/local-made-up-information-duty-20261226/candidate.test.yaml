@@ -1,0 +1,27 @@
+- name: required_and_not_provided
+  period: 2026-07
+  input:
+    us:statutes/7/9998#input.board_requires_information: true
+    us:statutes/7/9998#input.member_has_provided_information: false
+    us:statutes/7/9998#input.standard_monthly_payment: 90
+    us:statutes/7/9998#input.ordinary_payment: 40
+  output:
+    us:statutes/7/9998#applicable_monthly_payment: 90
+- name: not_required
+  period: 2026-07
+  input:
+    us:statutes/7/9998#input.board_requires_information: false
+    us:statutes/7/9998#input.member_has_provided_information: false
+    us:statutes/7/9998#input.standard_monthly_payment: 90
+    us:statutes/7/9998#input.ordinary_payment: 40
+  output:
+    us:statutes/7/9998#applicable_monthly_payment: 40
+- name: provided
+  period: 2026-07
+  input:
+    us:statutes/7/9998#input.board_requires_information: true
+    us:statutes/7/9998#input.member_has_provided_information: true
+    us:statutes/7/9998#input.standard_monthly_payment: 90
+    us:statutes/7/9998#input.ordinary_payment: 40
+  output:
+    us:statutes/7/9998#applicable_monthly_payment: 40
