@@ -112,7 +112,10 @@ from axiom_encode.producer_review_guidance import (
 )
 from axiom_encode.prompts.encoder import (
     INTERPRETATIONS_PROTOCOL,
+    OPEN_POINT_RULE,
+    PARAMETER_CASES_RULE,
     SOURCE_SCOPE_PROTOCOL,
+    SUMMARY_RULE,
 )
 from axiom_encode.repair_candidate_contract import (
     VALIDATION_RETRY_CANDIDATE_MAX_FILE_BYTES,
@@ -15445,6 +15448,34 @@ Rejected prior candidate repair context:
 {test_section}"""
 
 
+#: How companion cases treat parameters: the rule, and its place in the self-check.
+_PARAMETERS_BY_NAME = (
+    PARAMETER_CASES_RULE,
+    """\
+  2. Test input inventory: for every local factual identifier referenced by a
+     local derived formula, every companion case that asserts a derived rule
+     assigns the corresponding `#input.<fact>` explicitly, including false facts.
+     Do not rely on implicit defaults. The parameters are asserted as the rule on
+     parameter cases says.""",
+)
+_PARAMETERS_THROUGH_OUTPUTS = (
+    """\
+- In modules with executable derived outputs, do not assert raw
+  `kind: parameter` rules directly in companion test `output:` blocks; cover
+  parameters through derived outputs that consume them. If a module contains
+  only parameters, emit one source-period snapshot case that asserts every
+  local parameter output directly.""",
+    """\
+  2. Test input inventory: for every local factual identifier referenced by a
+     local derived formula, every companion test case assigns the corresponding
+     `#input.<fact>` explicitly, including false facts. Do not rely on implicit
+     defaults. Source-boundary artifacts that contain only scalar parameters
+     may assert every canonical parameter output directly in one source-period
+     snapshot case. For other artifacts, do not assert raw `kind: parameter`
+     rules directly; assert derived outputs that consume the parameters instead.""",
+)
+
+
 def _build_rulespec_eval_prompt(
     citation: str,
     mode: EvalMode,
@@ -15799,7 +15830,7 @@ Import and context rules:
   pass-through, conjunction, or disjunction of imported child `Judgment`
   predicates. If a child paragraph already exports the exact predicate and the
   parent source adds no distinct parent-level condition, keep that child text
-  documentary in `module.summary`, import the child predicate only where a real
+  documentary, import the child predicate only where a real
   parent formula consumes it, or defer the parent surface. Compose imported
   child Judgments only when the requested source itself states a new named
   parent condition or result that genuinely combines those child predicates with
@@ -15868,6 +15899,19 @@ Import and context rules:
     policyengine_hint_is_rulespec_identifier = _is_rulespec_local_identifier(
         policyengine_rule_hint
     )
+    # A case that asserts only parameters has no place where every case must assert
+    # one named output, or in a repair that may change only the tests or only what
+    # the findings name.
+    parameter_cases_rule, parameter_cases_check = (
+        _PARAMETERS_THROUGH_OUTPUTS
+        if policyengine_rule_hint
+        or repair_candidate_tests_only
+        or (
+            validation_retry_candidate is not None
+            and validation_retry_candidate.context_role == "passing"
+        )
+        else _PARAMETERS_BY_NAME
+    )
     if include_tests:
         oracle_rule = ""
         if policyengine_rule_hint and policyengine_hint_is_rulespec_identifier:
@@ -15912,7 +15956,8 @@ Import and context rules:
 The RuleSpec `{target_file_name}` is immutable in this repair. Do not emit it.
 Preserve every existing named companion case without changing its period, input,
 or existing expected outputs. New cases and additional expected outputs are
-allowed only when required by the bound test contract."""
+allowed only when required by the bound test contract. That limit comes before
+every rule of this prompt that asks for more cases, table rows or versions."""
             if repair_candidate_tests_only
             else f"""Return exactly this two-file bundle and nothing else:
 === FILE: {target_file_name} ===
@@ -15936,7 +15981,7 @@ Test file rules:
   RuleSpec facts needed under `input:`, keep the legal facts in `input:` and add
   `oracle_inputs.<oracle>` with equivalent oracle-native inputs. Do not put
   oracle-only scenario keys directly in `input:`.
-- Emit 1-4 cases unless a source-driven coverage rule below requires more. If
+- Emit 1-4 cases unless a coverage rule of this prompt requires more. If
   `module.status` is `deferred` or `entity_not_supported`, the test file may be
   empty.
 - Never emit a concrete test case with `output: {{}}` or an empty `output` map.
@@ -16345,8 +16390,7 @@ Protected atomic-composition requirements:
             """
 Complete-source-unit mode is enabled for this request:
 - Treat the entire authoritative `./source.txt` body as the completeness
-  inventory. `module.summary` is only a concise reviewer orientation and
-  contributes nothing to completeness accounting.
+  inventory. `module.summary` contributes nothing to completeness accounting.
 - Every explicit computation stated in the source unit must have a principal
   `kind: derived` or `kind: derived_relation` output. Naming its constants as
   parameters without encoding the stated formula is invalid. Do not defer an
@@ -16482,7 +16526,7 @@ Primary legal authority:
 {INTERPRETATIONS_PROTOCOL}
 RuleSpec requirements:
 - The RuleSpec file must begin with `format: rulespec/v1`.
-- Include `module.summary: |-` with a concise exact audit excerpt, not the full source text when the source is more than a short paragraph. Corpus-backed validation reads the authoritative source from `corpus.provisions`; use the summary only to orient reviewers to the encoded provisions.
+{SUMMARY_RULE}
 - Do not emit `source_url`; RuleSpec source verification reads `corpus.provisions`, not raw PDFs or web pages.
 {corpus_rulespec_requirement.rstrip()}
 - Prefer the most authoritative supplied legal source for each atomic rule. If
@@ -16523,7 +16567,7 @@ RuleSpec requirements:
 - Do not invent schema keys like `namespace:`, `parameter`, `variable`, or `rule:`.
 - Rule kinds are `parameter`, `derived`, `derived_relation`, `data_relation`, or `source_relation`. Use `parameter` for named source scalars when it fits the local schema, `derived` for entity-scoped outputs, `derived_relation` when source text defines a filtered legal membership relation, `data_relation` for runtime predicates, and `source_relation` for non-executable legal/provenance edges. The numeric invariant is the named concept: source-stated amounts, rates, thresholds, caps, limits, and table/grid cells should be named so consuming formulas can reference names instead of embedding literals.
 - This numeric invariant applies in mixed deferred or entity-unsupported provisions too. Defer the unsupported output under `module.deferred_outputs[]`, but keep any independent source-stated scalar legal values as `kind: parameter` rules rather than dropping them into prose.
-- Use `kind: parameter` with `indexed_by` and versioned `values` for source-stated numeric tables/scales keyed by household size, family size, income band, age band, or another row key. Do not encode those cells as `match` arms or numeric literals inside a derived formula. For source tables with interval/range row labels such as "at least / but less than" bands, do not create one scalar parameter per row, bound, or cell with names like `*_row_0_upper_*`, `*_row_3_rate`, or `*_lower_bound_band_9`. Define a source-backed band selector as a `derived` rule, store each substantive output column as a `kind: parameter` with `indexed_by: <band_selector>` and versioned `values`, and have the exported outputs look up the indexed table. Indexed table keys must be integer band ids such as `0`, `1`, and `2`; do not use decimal row thresholds like `1.33`, `2.5`, or strings such as `2_5_to_less_than_3_0` as lookup keys. Store source-stated row bounds as private named bound concepts or private indexed table/grid bound columns, and have the selector reference those names while returning integer band ids. If interpolation or clamping needs the active row bounds before native interval-table support exists, store lower/upper bounds as private indexed parameter columns and reference those names in derived formulas; do not repeat bound literals outside the selector. Preserve source row identity: open lower or upper interval cells are real rows, not defaults and not dropped rows; omit only the open side of the predicate.
+- Use one indexed `kind: parameter` table for each numeric result in scope, with `indexed_by` and versioned `values`, for source-stated numeric tables/scales keyed by household size, family size, income band, age band, or another row key. Keep every row key, category, condition and period that applies to it. A new version replaces the whole table: at each change date, write every row that still holds, also the unchanged ones. Do not encode those cells as `match` arms or numeric literals inside a derived formula. For source tables with interval/range row labels such as "at least / but less than" bands, do not create one scalar parameter per row, bound, or cell with names like `*_row_0_upper_*`, `*_row_3_rate`, or `*_lower_bound_band_9`. Define a source-backed band selector as a `derived` rule, store each substantive output column as a `kind: parameter` with `indexed_by: <band_selector>` and versioned `values`, and have the exported outputs look up the indexed table. Indexed table keys must be integer band ids such as `0`, `1`, and `2`; do not use decimal row thresholds like `1.33`, `2.5`, or strings such as `2_5_to_less_than_3_0` as lookup keys. Store source-stated row bounds as private named bound concepts or private indexed table/grid bound columns, and have the selector reference those names while returning integer band ids. If interpolation or clamping needs the active row bounds before native interval-table support exists, store lower/upper bounds as private indexed parameter columns and reference those names in derived formulas; do not repeat bound literals outside the selector. Preserve source row identity: open lower or upper interval cells are real rows, not defaults and not dropped rows; omit only the open side of the predicate.
 - Indexed parameter `values` keys must be integers. If a source table maps textual labels such as county names, program names, payment codes, provider classes, or other strings to an amount, rate, or numeric classification, do not put those strings under `values:` and do not set `indexed_by` to a text input. Instead encode a `derived` selector/result using string equality or `match` arms over the source-stated text labels, or encode source-stated boolean predicates for listed categories and combine them. Keep the text labels in proof excerpts/tests, not as parameter table keys. Do not use an `indexed_by` table with numeric keys merely to encode rows whose source keys are text labels; integer table keys are for real numeric bands or explicit source row numbers, not invented positions for code pairs like Federal Code/State OS Code.
 - For long source-stated text-label lists, do not emit one giant `or` chain or one giant `match` with every label. Large nested formula trees can exceed the compiled artifact parser's recursion limit. If a category list has more than about 25 text labels, split it into private source-backed `dtype: Judgment` helper predicates for chunks of that category (for example `zone_3_county_group_1`, `zone_3_county_group_2`), keep each helper formula to at most 25 text comparisons, and make the exported selector combine the helpers with a short conditional.
 - Do not treat the final interval row as open-ended unless the source row is actually open-ended. If the last source row has an upper bound, the selector must return an out-of-table sentinel above that bound and the principal output must handle that sentinel. Include a companion test above the final bounded row so the generated artifact cannot silently extend the table.
@@ -16562,8 +16606,8 @@ RuleSpec requirements:
   that declares it. Filtered entities have no structural existence without that
   dependency.
 {SOURCE_SCOPE_PROTOCOL}{dated_parameter_instruction}
-- If `./source.txt` is a broad application, furnishing, administrative duty, or purpose clause without a computable policy condition, preserve it in `module.summary` but do not create an executable derived output just to paraphrase it. Encode only the concrete conditions, exceptions, parameters, and relations that affect computation.
-- Do not create an output for administrative clauses like "assistance shall be furnished to all eligible households who make application." Unless the source defines a calculable benefit, amount, condition, or exception, keep that text documentary in `module.summary`.
+- If `./source.txt` is a broad application, furnishing, administrative duty, or purpose clause without a computable policy condition, do not create an executable derived output just to paraphrase it. Encode only the concrete conditions, exceptions, parameters, and relations that affect computation.
+- Do not create an output for administrative clauses like "assistance shall be furnished to all eligible households who make application." Unless the source defines a calculable benefit, amount, condition, or exception, leave that text documentary.
 - Do not encode a pure pass-through rule whose formula is only one local fact. If the source only names a preexisting fact without changing it, reference the upstream rule when available or leave the phrase documentary.
 - If a copied child-fragment file encodes a limitation, branch, amount, or
   predicate needed by the requested parent provision, import the child output
@@ -16963,6 +17007,7 @@ RuleSpec requirements:
   not write tuple-style expressions.
 - Supported scalar functions are `min(...)`, `max(...)`, `floor(x)`, and `ceil(x)`. Do not use Python-only functions such as `round(...)`; express nearest-multiple rounding as `floor((x / multiple) + 0.5) * multiple` for nonnegative amounts.
 - A `max(0, ...)` floor, any other `min`/`max` bound, and a conditional whose fallback is `0` or `false` are rules too: write one only when a sentence of the source states it (for example "the excess, if any", "but not below zero", "not to exceed", "the lesser of", "no benefits shall be issued", "is not eligible"), and quote that sentence as the `source.excerpt` of an atom of the same rule. When the source states no bound, write no floor or clamp. A rule's name never calls for a floor: a benefit, allotment, credit, deduction, allowance, subsidy or taxable-income amount that the source's arithmetic can make negative stays as computed, e.g. `maximum_allotment - household_contribution`, not `max(0, maximum_allotment - household_contribution)`, unless a sentence states the floor. The same holds for a returned amount, an income base inside `min(...)`, and each branch of a conditional. An `else: 0` is supported by a sentence that states the zero outcome or restricts the amount to the condition's population and shares a word with the condition; quote it on the same version's formula atom, from this unit or a unit this module imports or this unit's text cites (the citation case is the one exception to import-or-defer: the quote is proof evidence only). For example, in the 7 USC 2017(a) module (whose text cites "section 2014(d) and (e) of this title"), `if household_participation_permitted: allotment else: 0` may quote 7 USC 2014(a) "Participation in the supplemental nutrition assistance program shall be limited to those households whose incomes"; whether such a restriction suffices is pending an owner decision. When no sentence states or restricts it, do not write the conditional (the formula syntax requires `else:`); encode the amount and the condition as separate rules, or defer the gated output.
+{OPEN_POINT_RULE}
 - Taxpayer elections such as electing to itemize deductions are legitimate
   election-state inputs to the legal computation. Do not mark a taxable-income
   rule unsupported merely because the taxpayer could optimize that election
@@ -17027,8 +17072,8 @@ RuleSpec requirements:
   adjustment, do not encode the explanatory percentage or index as a standalone
   scalar unless the source also supplies the prior base and the target formula
   uses that calculation. Encode the final effective amount as the operative
-  scalar; keep the explanatory increase text in the summary or proof excerpt
-  rather than as an unused modifier parameter.
+  scalar; keep the explanatory increase text in the proof excerpt rather than as
+  an unused modifier parameter.
 - Supported relation aggregators are `len(relation)`,
   `count_where(relation, predicate_fact)`, `sum(relation.amount_fact_or_derived)`, and
   `sum_where(relation, amount_fact_or_derived, predicate_fact)`. Do not write
@@ -17076,8 +17121,8 @@ RuleSpec requirements:
 - Use concrete ISO calendar dates like `2025-03-21` for day-level tests; do not use ISO week strings like `2025-W13`.
 - Any substantive numeric literal in a formula must either appear in `./source.txt` or be one of -1, 0, 1, 2, or 3.
 - Every substantive numeric occurrence in `./source.txt` must be represented by a named scalar definition in RuleSpec when it is a legal amount, rate, threshold, cap, or limit.
-- If you encode a substantive numeric literal, `module.summary` or the rule's proof excerpt
-  must include the exact source phrase containing that number. Do not omit a
+- If you encode a substantive numeric literal, the rule's proof excerpt must
+  include the exact source phrase containing that number. Do not omit a
   subsection, table row, or clause that grounds an encoded
   numeric amount, rate, threshold, cap, or limit.
 - Represent every substantive source amount, rate, threshold, cap, or limit as a named `parameter` rule, then reference that parameter from derived formulas.
@@ -17119,11 +17164,7 @@ RuleSpec requirements:
 - Every local executable `kind: derived` or `kind: derived_relation` rule must
   appear at least once under an `output:` block in the companion `.test.yaml`;
   do not leave helper derived rules unasserted.
-- In modules with executable derived outputs, do not assert raw
-  `kind: parameter` rules directly in companion test `output:` blocks; cover
-  parameters through derived outputs that consume them. If a module contains
-  only parameters, emit one source-period snapshot case that asserts every
-  local parameter output directly.
+{parameter_cases_rule}
 - Each `.test.yaml` case may assert derived outputs for only one entity type. If
   a module defines outputs on multiple entities, create separate cases for each
   entity pair, such as `Person`/`TaxUnit`, `Person`/`Employer`, or
@@ -17142,7 +17183,7 @@ RuleSpec requirements:
 - When the cost/expense fact only matters after exclusion predicates, exported amount/quantity formulas consumed by dependent modules must guard the exclusions before referencing the branch-specific fact, so excluded cases do not require that fact as an input. For example, the amount should use `if other_allowance_eligible: 0 else: if household_has_telephone_cost: amount else: 0` rather than `if telephone_eligible: amount else: 0` when `telephone_eligible` itself references the branch-specific telephone-cost input.
 - Phrases like `consists of the cost for X` or `available to households with X costs` require a positive fact for that cost/service. For example, a telephone allowance must depend on a fact for the household having or incurring the basic telephone-service cost before applying exclusions for other allowances.
 - In a jurisdiction-specific repo, phrases that merely identify the target jurisdiction usually describe the document's scope, not a new input variable. Do not add a state-residency input unless the provision itself is encoding a residency eligibility test.
-- If an encoded child paragraph depends on an operative parent condition, include the parent condition in `module.summary` only when it is part of the resolver-supplied canonical source unit; otherwise import a separately attested parent RuleSpec or defer the affected executable surface. Emit exactly one `module.source_verification.corpus_citation_path` and never emit `corpus_citation_paths`.
+- If an encoded child paragraph depends on an operative parent condition, quote the parent condition in a proof excerpt only when it is part of the resolver-supplied canonical source unit; otherwise import a separately attested parent RuleSpec or defer the affected executable surface. Emit exactly one `module.source_verification.corpus_citation_path` and never emit `corpus_citation_paths`.
 - Do not create scalar variables for citation numbers, paragraph numbers, branch numbers, or source line labels.
 - Do not invent `dtype: String` variables just to restate the effective date.
 - Do not decompose legal dates into numeric `year`, `month`, or `day` scalar variables.
@@ -17221,13 +17262,7 @@ RuleSpec requirements:
       rule name. If a legal phrase is both a required fact and a desired output,
       rename the output to the conclusion and keep the required fact as a
       distinct local input.
-  2. Test input inventory: for every local factual identifier referenced by a
-     local derived formula, every companion test case assigns the corresponding
-     `#input.<fact>` explicitly, including false facts. Do not rely on implicit
-     defaults. Source-boundary artifacts that contain only scalar parameters
-     may assert every canonical parameter output directly in one source-period
-     snapshot case. For other artifacts, do not assert raw `kind: parameter`
-     rules directly; assert derived outputs that consume the parameters instead.
+{parameter_cases_check}
      A local `#input.<fact>` cannot have the same name as a local derived rule:
      that name resolves to the computed rule, not an independently assignable
      fact. In a `#relation.<name>` row, assign source-grounded factual child
@@ -17269,7 +17304,7 @@ module:
   source_verification:
     corpus_citation_path: <corpus citation path from this prompt>
   summary: |-
-    <concise exact audit excerpt from the source text>
+    <the source's main rule and what ends it, in whole sentences>
 rules:
   - name: example_amount
     kind: parameter
@@ -17297,7 +17332,7 @@ rules:
     versions:
       - effective_from: '2024-01-01'
         formula: |-
-          if example_condition: example_amount else: 0
+          example_amount * example_count
 ```
 
 Derived membership shape:
@@ -19600,8 +19635,8 @@ dependencies. Do not create local facts such as
 If an executable output would depend on any missing target above, emit
 `module.status: deferred` or `module.status: entity_not_supported` for that
 surface, or add a `module.deferred_outputs[]` record for that output when the
-module has independent executable rules. Preserve the source text in
-`module.summary`, use absolute `output` and `blocked_by` targets in deferred
+module has independent executable rules. Use
+absolute `output` and `blocked_by` targets in deferred
 records, and leave any tests for that deferred surface empty. Do not use
 top-level `module.status` merely because some other branch in the same source
 has a missing citation. If an independent output can be encoded using available
