@@ -19,9 +19,11 @@ from axiom_encode.harness.publisher_spans import (
 from axiom_encode.reviewed_unit_rows import UnitDutyRows, text_sha256
 from tests.test_nz_marked_subsections import (
     NZ,
+    UNREAD,
     analyze,
     asked,
     deferral,
+    found,
     marks_of,
     rule,
 )
@@ -265,7 +267,23 @@ by inserting, after section 9 of the Fees Act 1990 and above section 10, the wor
 Example
 Worked example
 Examples: two kites
-Example 1\u2014Kites"""
+Example 1\u2014Kites
+Example of a late claim
+Example of a late claim:
+Examples of late claims
+Example 2 of a late claim
+Example. A kite is late if it lands by night.
+EXAMPLE
+The following is an example of a late claim:
+Section 9 applies as if subsection (2) were worded as follows:
+Section 9 applies as if it were written\u2014
+Section 9 applies as if it provided:
+Section 9 applies as if it contained these words:
+Section 9 has effect as follows:
+Subsection (2) has effect as follows:
+Paragraph (a) has effect as follows:
+Schedule 4 has effect as follows:
+Section 9 has effect with the following text:"""
 OWN_TEXT = """The levy is found by adding these amounts:
 In addition to the duties of section 9,\u2014
 The following sections do not apply to a kite school:
@@ -278,7 +296,10 @@ The board may insert a date;/or do this:
 The levy is added to this:/the rate of section 9:
 The levy is added to this\u2014/the rate of section 9:
 The board may insert a date.
-Examples of kites are gliders."""
+Gliders are examples of kites.
+A kite is, for example, one of these:
+In this section, the rates are as follows:
+Section 9 applies as if\u2014"""
 
 
 @pytest.mark.parametrize(
@@ -457,3 +478,168 @@ def test_long_lists_are_fast_and_do_not_fail():
     assert read(f"1 a- {numerals} 2").endswith(" 1/a/xxxix 1/a/xl 1/a/xli 2")
     letters = " ".join(f"a{chr(97 + n)}" for n in range(26))
     assert read(f"1 a {letters}- i ii 2 4").endswith("1/az/i 1/az/ii 2 4")
+
+
+CREDIT = "1\nThe board must allow the credit.\n3\nThe credit is refundable. {}\n"
+
+
+@pytest.mark.parametrize(
+    "override",
+    [
+        "Section 80KW overrides this subsection.",
+        "This subsection is overridden by section 80KW.",
+        "Section 80KW applies despite this subsection.",
+        "Despite section 80KW, the board pays it.",
+        "Section 80KW applies instead of this subsection.",
+        "Section 80KW applies in place of this subsection.",
+        "If they differ, section 80KW prevails.",
+        "This subsection is subject to section 80KW.",
+        "This subsection does not apply if section 80KW applies.",
+        "Subsections (1) and (3) do not apply to a credit of section 80KW.",
+        "Section 80KW shall not apply to it.",
+        "Notwithstanding section 80KW, the board pays it.",
+        # The words stand behind a stop that ends no sentence, or in a lead-in.
+        "This subsection is subject to s. 80KW.",
+        "The following override this subsection:\na\nthe rules; and\nb\nsection 80KW.",
+    ],
+)
+def test_an_override_by_another_section_keeps_its_demand(override):
+    body = CREDIT.format(override)
+    marks = marks_of(body)
+    assert marked_outline(marks).has_a_habit
+    allowed = "The board must allow the credit.", "The credit is refundable."
+    lines = [line for line in override.splitlines() if len(line) > 1]
+    # The module that leaves the override out, and two that quote only a part of it.
+    for quotes in ((), ("section 80KW",), ("Section 80KW",)):
+        assert "satz-80" in asked(analyze(body, [rule(*allowed, *quotes)], marks))
+    # The module that states it, sentence by sentence and in one quote.
+    assert asked(analyze(body, [rule(*allowed, *lines)], marks)) == []
+    if len(lines) == 1:
+        whole = f"The credit is refundable. {override}"
+        assert asked(analyze(body, [rule(allowed[0], whole)], marks)) == []
+
+
+def test_each_word_of_an_override_has_to_be_quoted():
+    body = CREDIT.format("Unless it is late, section 80KW overrides this subsection.")
+    for quote, missing in (
+        ("section 80KW overrides this subsection.", ["satz-80"]),
+        ("Unless it is late, section 80KW", ["satz-80"]),
+        ("Unless it is late, section 80KW overrides this subsection.", []),
+    ):
+        rules = [rule("The board must allow the credit.", quote)]
+        assert asked(analyze(body, rules, marks_of(body))) == missing
+    # A quote that the row prints twice names no place.
+    twice = body.replace("The credit is refundable.", "Section 80KW overrides it.")
+    twice = twice.replace("Unless it is late, section", "Section")
+    twice = twice.replace("overrides this subsection", "overrides it")
+    rules = [rule("The board must allow the credit.", "Section 80KW overrides it.")]
+    assert "satz-80" in asked(analyze(twice, rules, marks_of(twice)))
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        "The board pays it under section 80KW.",
+        # The override is of another sentence.
+        "The board pays it under section 80KW. It overrides no rule.",
+        "It overrides no rule. The board pays it under section 80KW.",
+    ],
+)
+def test_a_reference_without_an_override_is_no_sentence_of_its_own(words):
+    body = CREDIT.format(words)
+    quotes = "The board must allow the credit.", "The credit is refundable."
+    assert asked(analyze(body, [rule(*quotes)], marks_of(body))) == []
+
+
+def test_an_override_in_a_row_without_a_habit_reads_as_before():
+    body = CREDIT.format("Section 80KW overrides this subsection.")
+    body = body.replace("\n3\n", "\n2\n")
+    quotes = "The board must allow the credit.", "The credit is refundable."
+    assert asked(analyze(body, [rule(*quotes)], marks_of(body))) == []
+
+
+@pytest.mark.parametrize(
+    "body, quotes",
+    [
+        (
+            "1\nA claim must be filed electronically.\n3\nThe Commissioner may accept a "
+            "late claim.\nExample of a late claim\nA claim may be late because—\na\nthe "
+            "applicant was ill; or\nb\nthe applicant was overseas.\n",
+            (
+                "A claim must be filed electronically.",
+                "The Commissioner may accept a late claim.",
+            ),
+        ),
+        (
+            "1\nA notice must be signed.\n3\nSection 9 applies as if subsection (2) were "
+            "worded as follows:\na\nthe notice must be in writing; and\nb\nthe notice "
+            "must be dated.\n",
+            ("A notice must be signed.",),
+        ),
+    ],
+)
+def test_examples_and_quoted_wording_are_no_paragraphs(body, quotes):
+    rules = [rule(*quotes, source=f"{NZ}(1), {NZ}(3)")]
+    analysis = analyze(body, rules, marks_of(body))
+    assert asked(analysis) == []
+    (unread,) = found(analysis, UNREAD)
+    assert "can be of other text" in str(unread)
+
+
+def test_a_repealed_item_with_words_behind_it_gives_no_parts():
+    row = (
+        "1\nA person who—\na\nknowingly makes a false statement; or\nb\n{}\n3\n"
+        "The offence is punishable by a fine.\n"
+    )
+    rules = [rule(source=f"{NZ}(1), {NZ}(1)(a), {NZ}(3)")]
+    for words, refused in (
+        ("[Repealed]\ncommits an offence.", True),
+        ("[Revoked]\ncommits an offence.", True),
+        # Without a stop these words look like a heading.
+        ("[Repealed]\ncommits an offence", True),
+        ("[Repealed] commits an offence.", True),
+        ("[Repealed]", False),
+        ("[Repealed]\nSection 8(1)(b): repealed, on 1 May 2020, by section 4.", False),
+    ):
+        body = row.format(words)
+        analysis = analyze(body, rules, marks_of(body))
+        assert asked(analysis) == []
+        issues = found(analysis, UNREAD)
+        assert len(issues) == refused, words
+        if refused:
+            at = body.index("b\n[")
+            assert f"label `b` at character {at} is repealed, but" in str(issues[0])
+    # The last item of the row, and a whole subsection.
+    for body, label in (
+        ("1\nStop.\n3\nA pilot who—\na\nflies; or\nb\n[Repealed]\npays.\n", "b"),
+        ("1\nStop.\n3\n[Repealed]\nA pilot must pay.\n4\nLand.\n", "3"),
+    ):
+        analysis = analyze(body, [rule(source=NZ + "(1)")], marks_of(body))
+        assert f"label `{label}`" in str(*found(analysis, UNREAD))
+    # A heading of the next subsection can follow a repealed one.
+    body = "1\nStop.\n3\n[Repealed]\nLate kites\n4\nLand.\n"
+    analysis = analyze(body, [rule("Stop.", "Land.")], marks_of(body))
+    assert asked(analysis) == found(analysis, UNREAD) == []
+    # A row without a habit reads as before.
+    body = row.format("[Repealed]\ncommits an offence.").replace("\n3\n", "\n2\n")
+    assert asked(analyze(body, [rule(source=NZ + "(2)")], marks_of(body)))[-1] == "1/b"
+
+
+@pytest.mark.parametrize(
+    "row, label",
+    [("1 1AA 1A 1AA 2", "1AA"), ("1 aa a aa 2", "aa"), ("1 aa aa a 2", "aa")],
+)
+def test_the_second_of_two_equal_labels_is_the_refused_one(row, label):
+    body = "".join(f"{word}\nThe kite flies.\n" for word in row.split())
+    second = body.index(f"\n{label}\n", body.index(f"\n{label}\n") + 1) + 1
+    assert read(row) == f"label `{label}` at character {second} {REPEATED}"
+
+
+def test_a_deferral_in_the_text_counts_with_blanks_ahead_of_its_label():
+    body = (
+        "1\nA pilot must do this:\na\nat night,\u2014\ni\ncarry one of these:\n"
+        "A\na red receipt; or\nB\na blue card; and\nii\nland first.\n"
+        "  2\nThe board must keep a list of kites.\n"
+    )
+    quotes = [x for x in body.splitlines() if len(x) > 3 and "board" not in x]
+    assert deferred(body, "2", [rule(*quotes)]) == []

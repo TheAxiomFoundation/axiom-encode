@@ -40,14 +40,23 @@ _LABEL_OF_A_LINE = re.compile(
 # Labels below such a line aren't those of the row: "After section 9(4), insert:" or
 # "applies as if it read:", but not "is found by adding these amounts:".
 _LAW_WORD = r"(?:section|paragraph|clause|part|schedule|definition)s?\b"
+_NAMED_PROVISION = (
+    r"(?:(?:sub)?(?:section|paragraph|clause|part)|schedule|regulation|rule|article)s? "
+    r"\(?(?:[0-9]|(?-i:[A-Z]{1,3}\b)|[a-z]{1,3}\))"
+)
 _QUOTES_LAW = re.compile(
     r"\b(?:insert|substitut(?:e[sd]?|ing)\b|replac(?:e[sd]?|ing)\b.*\b(?:with|by)\b"
     rf"|amended (?:as|to)\b|add(?:s|ed|ing)?\b.*{_LAW_WORD}"
+    # An example, or wording that is read into another provision.
+    r"|(?<!\bfor )examples?\b|worded\b|as if it (?:were written|provide[sd])\b"
+    rf"|{_NAMED_PROVISION}.* as follows\W*\Z"
+    r"|(?:following|these) (?:words?|wording|text)\W*\Z"
     rf"|(?:following (?:new )?(?:sub)?{_LAW_WORD}|add(?: the following)?"
     r"|(?:is|are) added|read(?:s|ing)?(?: as follows)?)\W*\Z)",
     re.IGNORECASE,
 )
-_EXAMPLE = re.compile(r"(?:Worked e|E)xamples?(?: [0-9]+\b.*|[:\u2014].*)?")
+# "Example", "Example 1\u2014Kites" or "Examples of late claims".
+_EXAMPLE = re.compile(r"(?:worked )?examples?\b", re.IGNORECASE)
 _ENDS_AN_ITEM = re.compile(r"(?:[;.\]]|[;,] (?:and|or|but))\Z")
 _DASH, _TWO_LEVELS = "\u2014", "can be read at two levels"
 _BELOW_AN_OPENING = "stands below words that open another list or a quotation"
@@ -307,7 +316,7 @@ class _Habits:
             # A lead-in can run over two lines. Its last 300 characters are enough.
             sentence = f"{sentence} {words}"[-300:]
             quotes = words.endswith((":", _DASH)) and _QUOTES_LAW.search(sentence)
-            if quotes or _EXAMPLE.fullmatch(words):
+            if quotes or _EXAMPLE.match(words):
                 if line.start() < self._starts[-1]:
                     self.other_text = (
                         f"labels below `{words[-40:]}` can be of other text"
