@@ -36,6 +36,7 @@ The encoder emits RuleSpec YAML artifacts. Source documents are expected to live
 - Use this repository's docs, CLI commands, RuleSpec specs, oracle registry, eval suites, and validation pipeline as the operating procedure for Axiom work.
 - Name generated concepts per the applicable section of the naming contract, `axiom-rules-engine/docs/concept-naming.md` (executable rules, relations, tables/selectors, acronyms). Nothing in `encode --apply` updates the display acronym registries: when a change introduces a new acronym token, the PR author or reviewer flags it per the contract's Acronyms section and closes the flag by updating both registries or linking an owned follow-up.
 - Do not use PolicyEngine workflow skills or PolicyEngine implementation skills for Axiom encoding, RuleSpec, corpus, or oracle-parity tasks. PolicyEngine is an oracle/comparison dependency here, not the workflow owner.
+- Plan to encode a whole section of a statute or regulation, or a complete numbered page or section of an agency manual, including all its parts. Smaller pieces may be drafted separately but may not be signed on their own. Call a manual done only when all of it is encoded. The encoder checks completeness within the unit you request. It doesn't enforce this minimum yet.
 - If a reusable workflow is missing, add or propose an Axiom-specific skill or project instruction instead of borrowing a PolicyEngine skill.
 
 ## PR Discipline
