@@ -1,8 +1,9 @@
-"""The publication of a signed pin cascade (the writer is off on main).
+"""The publication of a signed replacement (the writer is off on main).
 
-What a hosted run may stage, commit and package for a replacement whose
-receipt has a ``pin_cascade``: exactly the owner manifests the receipt names,
-on a candidate that changes exactly the modules it names. A synthetic
+What a hosted run may stage, commit and package for a replacement, with a
+``pin_cascade`` in its receipt and without one: exactly the owner manifests
+the receipt names, on a candidate that changes exactly the modules it names
+(without a cascade also the derived index). A synthetic
 rulespec-us checkout, real Git, throwaway test keys, no engine, no network.
 Every test that needs the lane on sets the switch constants inside the test.
 """
@@ -20,6 +21,8 @@ from pathlib import Path, PurePosixPath
 import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from hypothesis import example, given, settings
+from hypothesis import strategies as st
 
 import axiom_encode.cli as cli
 from axiom_encode import prepare_signed_backfill as helper
@@ -976,9 +979,14 @@ def test_a_receipt_that_names_an_owner_path_for_two_modules_refuses(tmp_path, la
     ]
     with pytest.raises(pc.PinCascadeError, match="contradict each other"):
         pc.publication_set(kept)
-    del kept["pin_cascade"]
+    # Without the field there is no pinner; an empty field is not a cascade.
+    plain = {**landing.receipt[receipt.BINDING_FIELD], "pin_cascade": None}
     with pytest.raises(pc.PinCascadeError, match="holds no pin cascade"):
-        pc.publication_set(kept)
+        pc.publication_set(plain)
+    del plain["pin_cascade"]
+    publication = pc.publication_set(plain)
+    assert publication.installed == {CANONICAL: "M", JURISDICTION: "D"}
+    assert publication.candidate == {PRIMARY: "M", COMPANION: "M"}
 
 
 def _another_broker() -> SigningBrokerFixture:
@@ -1128,15 +1136,425 @@ def test_a_not_generated_pinner_owner_refuses_while_f5_is_off(
     [
         {"tool": "axiom-encode encode --apply", "backend": "openai"},
         {"tool": receipt.TOOL, "reviewed_rulespec_ref": "a" * 40},
-        # A replacement whose primary nothing pins.
-        {"tool": receipt.TOOL, receipt.BINDING_FIELD: {"rulespec_path": PRIMARY}},
     ],
 )
-def test_a_change_without_a_cascade_takes_todays_path(tmp_path, payload):
+def test_a_change_without_a_receipt_takes_todays_path(tmp_path, payload):
     assert (
         helper._authorized_cascade_paths(tmp_path, {PurePosixPath(CANONICAL): payload})
         is None
     )
+
+
+# --- A replacement without a cascade ------------------------------------------------
+#
+# Nothing pins the primary, so its receipt has no ``pin_cascade``. The paths are real
+# files of rulespec-us, one for each set of places where the owner manifest of a signed
+# file stands today; every byte is made up.
+
+COLORADO = "us-co/regulations/10-ccr-2506-1/4.407.5.yaml"
+# Another module, with an owner in each of the three layouts.
+OTHER = "us-co/regulations/10-ccr-2506-1/4.401.yaml"
+OTHER_OWNERS = receipt.owner_layout_paths(OTHER)
+REAL_PLACES = {
+    "canonical": ("us-wa/policies/cms/washington-chip-eligibility.yaml", (0,)),
+    "jurisdiction": (COLORADO, (1,)),
+    "historical-root": ("us/statutes/26/3134/b.yaml", (2,)),
+    "canonical-and-jurisdiction": (
+        "us-in/policies/fssa/medicaid-policy-manual/chapter-5000/5005/05/00.yaml",
+        (0, 1),
+    ),
+    "canonical-and-historical-root": ("us/statutes/26/21.yaml", (0, 2)),
+    "jurisdiction-and-historical-root": ("us/statutes/26/32/c/2.yaml", (1, 2)),
+    "no-owner": ("us/policies/usitc/us-tariff-duty/lines/generated/ch32.yaml", ()),
+}
+
+
+class Plain(receipt_case.Replacement):
+    """A checkout after the signing run installed a replacement that nothing pins.
+
+    The base holds ``module`` with an owner in each of ``layouts``, and ``OTHER``
+    with one in every layout. ``base`` and ``extra`` are further files of the base
+    and of the candidate (None deletes one). The shared receipt fixture reads its
+    module from constants, which are set here for the one test.
+    """
+
+    def __init__(
+        self,
+        tmp_path,
+        monkeypatch,
+        module=COLORADO,
+        layouts=(1,),
+        *,
+        base=None,
+        extra=None,
+    ):
+        self.module, companion = module, receipt.companion_path(module)
+        self.places = receipt.owner_layout_paths(module)
+        for name, value in {
+            "PRIMARY": module,
+            "COMPANION": companion,
+            "CANONICAL": self.places[0],
+        }.items():
+            monkeypatch.setattr(receipt_case, name, value)
+        self.repo = tmp_path / "rulespec-us"
+        self.repo.mkdir()
+        git(self.repo, "init", "-b", "main")
+        git(self.repo, "config", "user.email", "test@example.com")
+        git(self.repo, "config", "user.name", "Test User")
+        self.owners = {
+            self.places[index]: owner(module, "manual", index) for index in layouts
+        }
+        self.old = {module: pc_case.primary(), companion: b"[]  # old\n"}
+        self.new = {module: pc_case.metadata_only(), companion: b"[]  # new\n"}
+        self.files = {
+            **self.old,
+            **self.owners,
+            OTHER: b"format: rulespec/v1\nrules: []\n",
+            **{
+                path: owner(OTHER, "manual", index)
+                for index, path in enumerate(OTHER_OWNERS)
+            },
+            **(base or {}),
+        }
+        self.write_all(self.files)
+        self.base = self.commit("base")
+        self.write_all({**self.new, **(extra or {})})
+        self.candidate = self.commit("candidate")
+
+    def write_all(self, files: dict) -> None:
+        for path, raw in files.items():
+            if raw is None:
+                (self.repo / path).unlink()
+            else:
+                self.write(path, raw)
+
+    def put(self, path: str, payload: dict) -> None:
+        self.write(path, receipt_case.owner_bytes(payload))
+
+    def ordinary(self) -> dict:
+        """The manifest of an ordinary promotion of the same two files."""
+        payload = self.payload()
+        for field in (receipt.BINDING_FIELD, cli.REPLACEMENT_REVIEW_FIELD):
+            del payload[field]
+        return payload
+
+    def installed(self) -> dict[str, str]:
+        """What the receipt lets the signing run change."""
+        others = self.owners.keys() - {self.places[0]}
+        return {
+            self.places[0]: "M" if self.places[0] in self.owners else "A",
+            **dict.fromkeys(others, "D"),
+        }
+
+    staged = Landing.staged
+
+    def refused(self, match: str) -> None:
+        with pytest.raises(ValueError, match=match):
+            helper.stage_authorized_changes(self.repo)
+        assert self.staged() == {}
+
+
+@pytest.mark.parametrize("place", REAL_PLACES)
+def test_a_replacement_publishes_its_owners_in_every_real_place(
+    tmp_path, monkeypatch, lane_on, place
+):
+    module, layouts = REAL_PLACES[place]
+    case = Plain(tmp_path, monkeypatch, module, layouts)
+    case.install(case.payload())
+    # The guard, which runs first, accepts the same checkout.
+    assert case.guard() == []
+    publication = helper.verify_cascade_publication(
+        case.repo,
+        PurePosixPath(case.places[0]),
+        candidate_commit=case.candidate,
+        rulespec_path=module,
+    )
+    assert dict(publication.installed) == case.installed()
+    assert dict(publication.candidate) == dict.fromkeys(case.new, "M")
+    assert dict(publication.owners) == {}
+    helper.stage_authorized_changes(case.repo)
+    assert case.staged() == case.installed()
+
+
+@pytest.mark.parametrize("place", REAL_PLACES)
+def test_any_receipt_refuses_while_a_switch_is_off(
+    tmp_path, monkeypatch, lane_on, place
+):
+    case = Plain(tmp_path, monkeypatch, *REAL_PLACES[place])
+    case.install(case.payload())
+    for switch in SWITCHES:
+        with monkeypatch.context() as off:
+            off.setattr(*switch, False)
+            case.refused("switched off")
+
+
+@pytest.mark.parametrize("layouts", [(0,), (1,)], ids=["canonical", "jurisdiction"])
+def test_two_receipts_refuse(tmp_path, monkeypatch, lane_on, layouts):
+    case = Plain(tmp_path, monkeypatch, layouts=layouts)
+    case.install(case.payload())
+    case.put(OTHER_OWNERS[0], case.payload())
+    case.refused("exactly one replacement receipt")
+
+
+@pytest.mark.parametrize("path", OTHER_OWNERS, ids=receipt.LAYOUTS)
+def test_a_deleted_owner_of_another_module_refuses(
+    tmp_path, monkeypatch, lane_on, path
+):
+    case = Plain(tmp_path, monkeypatch)
+    case.install(case.payload())
+    (case.repo / path).unlink()
+    case.refused(f"the publication has {path} deleted, {UNNAMED}")
+
+
+def test_a_deleted_owner_that_the_receipt_leaves_out_refuses(
+    tmp_path, monkeypatch, lane_on
+):
+    """The receipt names one of the two old owners; the run deleted both."""
+    case = Plain(tmp_path, monkeypatch, layouts=(1, 2))
+    census = case.binding()["predecessor"]["superseded_manifests"]
+    named = [item for item in census if item["path"] == case.places[1]]
+    assert len(census) == 2 and len(named) == 1
+    case.install(case.payload(case.binding(superseded_manifests=named)))
+    case.refused(f"the publication has {case.places[2]} deleted, {UNNAMED}")
+
+
+@pytest.mark.parametrize(
+    "place",
+    [name for name, (_, layouts) in REAL_PLACES.items() if max(layouts, default=0)],
+)
+def test_a_named_owner_that_is_still_there_refuses(
+    tmp_path, monkeypatch, lane_on, place
+):
+    case = Plain(tmp_path, monkeypatch, *REAL_PLACES[place])
+    case.install(case.payload())
+    for path in case.owners.keys() - {case.places[0]}:
+        case.write(path, case.owners[path])
+        case.refused(f"the publication does not have {path} deleted")
+        case.put(path, case.ordinary())
+        case.refused(f"{path} changed, but the signed receipt names it deleted")
+        (case.repo / path).unlink()
+    helper.stage_authorized_changes(case.repo)
+
+
+@pytest.mark.parametrize("path", OTHER_OWNERS, ids=receipt.LAYOUTS)
+def test_a_deleted_owner_next_to_an_ordinary_promotion_refuses(
+    tmp_path, monkeypatch, lane_on, path
+):
+    case = Plain(tmp_path, monkeypatch, layouts=())
+    case.put(case.places[0], case.ordinary())
+    assert helper.authorized_changed_paths(case.repo) == {PurePosixPath(case.places[0])}
+    (case.repo / path).unlink()
+    case.refused("deleted manifests require exactly one receipt-linked legacy")
+
+
+def test_an_ordinary_promotion_next_to_a_replacement_refuses(
+    tmp_path, monkeypatch, lane_on
+):
+    case = Plain(tmp_path, monkeypatch)
+    case.install(case.payload())
+    case.put(OTHER_OWNERS[0], case.ordinary())
+    case.refused(f"the publication has {OTHER_OWNERS[0]} changed, {UNNAMED}")
+
+
+PLAIN_DEFECTS = {
+    "a module is changed": (_write(OTHER, b"rules: []\n"), f"{OTHER} changed"),
+    "a file is added": (_write("notes.txt", b"x\n"), "notes.txt added"),
+    "the primary is edited after signing": (
+        lambda case: case.write(COLORADO, case.read(COLORADO) + b"# edited\n"),
+        f"{COLORADO} changed",
+    ),
+    "the derived index is changed after signing": (
+        _write(INDEX, b'{"a": 1}\n'),
+        f"{INDEX} changed",
+    ),
+}
+
+
+@pytest.mark.parametrize("defect", PLAIN_DEFECTS)
+def test_a_checkout_that_differs_from_a_plain_receipt_refuses(
+    tmp_path, monkeypatch, lane_on, defect
+):
+    change, match = PLAIN_DEFECTS[defect]
+    case = Plain(tmp_path, monkeypatch, base={INDEX: b"{}\n"})
+    case.install(case.payload())
+    change(case)
+    case.refused(f"the publication has {match}, {UNNAMED}")
+
+
+@pytest.mark.parametrize("before", [None, b"{}\n"], ids=["added", "modified"])
+def test_a_candidate_without_a_cascade_may_change_the_derived_index(
+    tmp_path, monkeypatch, lane_on, before
+):
+    """The admission permits it, and the receipt binds the bytes: a refusal here
+    would come only after the signature."""
+    base = {} if before is None else {INDEX: before}
+    case = Plain(tmp_path, monkeypatch, base=base, extra={INDEX: b'{"a": 1}\n'})
+    case.install(case.payload())
+    helper.stage_authorized_changes(case.repo)
+    assert case.staged() == case.installed()
+
+
+@pytest.mark.parametrize(
+    ("extra", "match"),
+    [
+        ({INDEX: None}, f"{INDEX} deleted"),
+        ({OTHER: b"rules: []\n"}, f"{OTHER} changed"),
+        ({OTHER_OWNERS[1]: None}, f"{OTHER_OWNERS[1]} deleted"),
+    ],
+    ids=["deleted-index", "changed-module", "deleted-owner"],
+)
+def test_a_candidate_with_an_unnamed_change_and_a_plain_receipt_refuses(
+    tmp_path, monkeypatch, lane_on, extra, match
+):
+    case = Plain(tmp_path, monkeypatch, base={INDEX: b"{}\n"}, extra=extra)
+    case.install(case.payload())
+    case.refused(f"the candidate has {match}, {UNNAMED}")
+
+
+def test_a_pin_of_the_old_bytes_refuses_a_plain_receipt(tmp_path, monkeypatch, lane_on):
+    pins = [(f"{reference(COLORADO)}#{STALE_NAME}", pc_case.pin(pc_case.primary()))]
+    case = Plain(tmp_path, monkeypatch, base={BYSTANDER: _bystander(pins)})
+    case.install(case.payload())
+    case.refused(f"{BYSTANDER} still pins the old bytes of {COLORADO}")
+
+
+@pytest.mark.parametrize("value", [None, [], {}, {"pin_cascade": None}])
+def test_a_malformed_receipt_never_takes_the_ordinary_path(
+    tmp_path, monkeypatch, lane_on, value
+):
+    case = Plain(tmp_path, monkeypatch, layouts=(0,))
+    case.put(case.places[0], {**case.ordinary(), receipt.BINDING_FIELD: value})
+    case.refused("reviewed_replacement")
+
+
+def test_a_receipt_on_another_tool_refuses(tmp_path, monkeypatch, lane_on):
+    case = Plain(tmp_path, monkeypatch, layouts=(0,))
+    tool = {"tool": helper.MODEL_APPLY_TOOL, "backend": "codex"}
+    case.install({**case.payload(), **tool})
+    case.refused("reviewed_replacement is on another tool")
+
+
+def test_a_plain_receipt_for_another_candidate_commit_refuses(
+    tmp_path, monkeypatch, lane_on
+):
+    case = Plain(tmp_path, monkeypatch)
+    git(case.repo, "commit", "--allow-empty", "-q", "-m", "another head")
+    case.install(case.payload())
+    case.refused("the receipt is for another candidate than")
+
+
+# An ordinary promotion of one module: its manifest, its owners that are deleted and
+# whether it is edited after that.
+ORDINARY_MANIFESTS = {
+    "none": None,
+    "reviewed-candidate": {"tool": helper.REVIEWED_CANDIDATE_TOOL},
+    "another-head": {
+        "tool": helper.REVIEWED_CANDIDATE_TOOL,
+        "reviewed_rulespec_ref": "d" * 40,
+    },
+    "model": {"tool": helper.MODEL_APPLY_TOOL, "backend": "codex"},
+    "unknown-backend": {"tool": helper.MODEL_APPLY_TOOL, "backend": "manual"},
+    "legacy-replacement": {"tool": helper.LEGACY_REPLACEMENT_TOOL},
+    "nested-receipt": {
+        "tool": helper.REVIEWED_CANDIDATE_TOOL,
+        "prior_manifest": {receipt.BINDING_FIELD: {"rulespec_path": PRIMARY}},
+    },
+    "older-schema": {"schema_version": "axiom-encode/applied-rulespec/v1"},
+}
+ORDINARY = st.fixed_dictionaries(
+    {
+        "manifest": st.sampled_from(sorted(ORDINARY_MANIFESTS)),
+        "deleted": st.sets(st.integers(0, 2), max_size=1),
+        "edited": st.booleans(),
+    }
+)
+
+
+@pytest.fixture(scope="module")
+def ordinary_repo(tmp_path_factory):
+    """A checkout of three modules, each with an owner in the two older layouts."""
+    repo = tmp_path_factory.mktemp("ordinary") / "rulespec-us"
+    for module in (COLORADO, OTHER, IMPORTED):
+        for path, raw in {
+            module: b"format: rulespec/v1\nrules: []\n",
+            **{
+                path: owner(module, "manual", index)
+                for index, path in enumerate(receipt.owner_layout_paths(module))
+                if index
+            },
+        }.items():
+            (repo / path).parent.mkdir(parents=True, exist_ok=True)
+            (repo / path).write_bytes(raw)
+    git(repo, "init", "-q", "-b", "main")
+    git(repo, "add", "-A")
+    git(
+        repo,
+        "-c",
+        "user.email=t@example.com",
+        "-c",
+        "user.name=T",
+        "commit",
+        "-qm",
+        "c",
+    )
+    return repo
+
+
+@settings(max_examples=40, deadline=None)
+@given(
+    changes=st.lists(ORDINARY, min_size=1, max_size=3),
+    untracked=st.booleans(),
+    lane=st.booleans(),
+)
+@example(
+    changes=[{"manifest": "reviewed-candidate", "deleted": set(), "edited": False}],
+    untracked=False,
+    lane=True,
+)
+@example(
+    changes=[{"manifest": "model", "deleted": {1}, "edited": True}],
+    untracked=False,
+    lane=True,
+)
+def test_without_a_receipt_nothing_changes(ordinary_repo, changes, untracked, lane):
+    """With and without the receipt check, a change set that holds no receipt and no
+    pin refresh gives the same paths or the same refusal, with the lane on or off."""
+    repo = ordinary_repo
+    git(repo, "reset", "-q", "--hard")
+    git(repo, "clean", "-fdq")
+    head = git(repo, "rev-parse", "HEAD")
+    for module, change in zip((COLORADO, OTHER, IMPORTED), changes, strict=False):
+        places = receipt.owner_layout_paths(module)
+        if change["edited"]:
+            (repo / module).write_bytes(b"format: rulespec/v1\nrules: []\n# new\n")
+        manifest = ORDINARY_MANIFESTS[change["manifest"]]
+        if manifest is not None:
+            applied = {"path": module, "sha256": sha((repo / module).read_bytes())}
+            payload = {
+                "schema_version": cli.APPLIED_ENCODING_MANIFEST_SCHEMA,
+                "reviewed_rulespec_ref": head,
+                "applied_files": [applied],
+                **manifest,
+            }
+            (repo / places[0]).parent.mkdir(parents=True, exist_ok=True)
+            (repo / places[0]).write_bytes(receipt_case.owner_bytes(payload))
+        for index in change["deleted"]:
+            (repo / places[index]).unlink(missing_ok=True)
+    if untracked:
+        (repo / "notes.txt").write_text("x\n")
+
+    def outcome():
+        try:
+            return helper.authorized_changed_paths(repo)
+        except ValueError as refusal:
+            return str(refusal)
+
+    with pytest.MonkeyPatch.context() as patch:
+        for switch in SWITCHES:
+            patch.setattr(*switch, lane)
+        with_check = outcome()
+        patch.setattr(helper, "_authorized_cascade_paths", lambda *_arguments: None)
+        assert with_check == outcome()
 
 
 # --- The writer ------------------------------------------------------------------

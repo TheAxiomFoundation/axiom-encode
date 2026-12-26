@@ -607,9 +607,14 @@ versions), in this order (`start_basis`):
   does not count); only the capture
   fields in
   `MECHANICAL_DATE_FIELDS`, a value that is exactly the ISO `source_as_of`,
-  on a US Code row the top-level `created_date`, a capture note and the row's
-  own section number are exempt), and the `expression_date` equals
+  on a US Code row the top-level `created_date`, the day the page was last saved
+  (`sitemap_lastmod`), a capture note and the row's own section number are exempt), and the `expression_date` equals
   `source_as_of`.
+
+`sitemap_lastmod`, a top-level key, is the day on which the publisher last saved
+the page, from the site's sitemap. It is exempt where the date is `source_as_of` or earlier
+and the row has no `archive_timestamp`. A later date bars. So does every copy from a web
+archive: the page can have been saved again after the copy was made, on the same day too.
 
 A capture note is a top-level `discovered_via` or `access_note` string: how the
 corpus found or fetched the document. An ISO date directly after a lead that the
@@ -1623,6 +1628,24 @@ An excerpt has to hold a whole word of the part. A citation counts whole or not 
 all, and it has to name this unit: "8(2)xyz", "8(2)/a", "x/.../8(2)", the range
 "8(2)–(3)", "§ 8(2)" and "§ 9 Absatz 2" of another law cover nothing.
 
+**How the check reads a designation and a quote.** In a numbered New Zealand
+row, `8(1) [Absatz 1, Buchstabe a]` covers only (1)(a). The two paths must
+agree at every shared level. An unfinished designation, `8(2) [Absatz 3]`
+and the spaced range `8(2) – (3)` cover nothing. A qualifier cannot extend
+a citation past a fragment such as `#receipt`.
+Each explicit part in `8(1) [Absatz 1], 8(2) [Absatz 2]` counts, including
+when “and” joins the citations. Without an explicit part, a qualifier must
+end the citation at a full stop, semicolon, line break or the end of the text.
+A dash before a date or duration, as in `8(2) – 1 April 2026` or
+`8(2) – 52 weeks`, leaves (2) covered.
+
+A quote found only in a publisher's note gives no credit. The same words in
+the law still count. A history note ends at its full stop, even when law
+follows on the same line. The stops in “No. 5”, “St. John” and “2.3” do not
+end it. Two consecutive history notes on one line are both left out.
+An unfinished note stops at the next label. Combining marks belong to the
+word, so a quote ending just before a mark can cut a word short.
+
 A marked label without any text below it is still asked for, since the row may have
 lost that text. Only a citation covers it.
 
@@ -1842,6 +1865,30 @@ one yes or no for the import gives both asserted results. This covers formulas o
 `and`, `or` and `not` with a `Judgment` result. An import that may differ, or that
 either value would fit, stays refused.
 
+**The phaseout definitions of Rev. Proc. 2026-35, section 3.06.** The section says twice
+that an amount is met by "adjusted gross income (or, if greater, earned income)". For
+`complete-source-unit:tests/exception-pair-missing` such a definition counts as shown
+(`harness/printed_phaseout_definitions.py`) only in one form, for joint returns and for all
+other filing statuses:
+
+- `eitc_printed_phaseout_begun_joint` and `..._other`, `eitc_printed_phaseout_complete_joint`
+  and `..._other` are exactly `max(adjusted_gross_income, earned_income)` compared with
+  their own amount, `>` for "above" and `>=` for "at or above";
+- the amount is the table's cell for `min(qualifying_child_count, 3)`, and the table holds
+  the four amounts of its printed row;
+- no income and no number of children is a rule of the module, and only earned income may
+  be imported, from section 32(c)(2) of the Code;
+- two cases differ in one input, and the adjusted gross income never meets the amount. In
+  one case the earned income is the greater one and meets the amount. In the other it
+  doesn't, and a local input for it is below the adjusted gross income.
+
+Any other form is refused, also a right one. An imported earned income has no value in this
+check. There the two results prove only that it meets the amount in one case and not in
+the other. In the other case it may tie with the adjusted gross income or be greater, and
+the check doesn't know whether the changed input belongs to the earned income. So such a
+pair shows less than one with a local input; the form of the formula is as strict as there.
+No other section can use this route: page 14 of Rev. Proc. 2025-32 keeps its own.
+
 **A derived relation that a rule counts.** No companion test can assert a
 `derived_relation`. It needs no assertion of its own when a case asserts a rule that
 counts or sums over it (`len`, `count_where`, `sum`, `sum_where`), directly or through
@@ -1860,6 +1907,68 @@ other pages print the same line at the same edge and the number rises by one wit
 does so even where the text of that page or of the other pages says that the number means something
 else, such as "The number immediately before Approval Date is the maximum household size eligible
 for benefits."
+
+## Numbers that only name something
+
+Section numbers, act and form numbers, the year of a date, footnote marks and the count of
+a printed list mostly name something. Numeric recall doesn't ask a module for them in these
+printed forms
+([`numeric_recall_identifier_forms.py`](../src/axiom_encode/harness/numeric_recall_identifier_forms.py)):
+
+| Text | Not asked for | What has to be there |
+|---|---|---|
+| `OMB Control Number: 0938-1148` | both halves | the label, and four digits on each side; without a word for "number" one half needs a leading zero |
+| `Public Act 24-81`, `P.A. 24-81` in a Connecticut or Illinois unit | both halves | the label |
+| `Effective October 1, 2026 $616` | the 2026 | the word `Effective`, then month, day, comma and year directly before the dollar sign, and none of the three signs below that the date decides who gets the amount |
+| `CHANGE #04-2026 OCTOBER 01, 2026 360.01 DEDUCTIONS AND MAXIMUM ...` in a manual | the 360.01 | the citation path names section 360, the page's change notice stands directly before, a title follows that names no rate, factor or size and opens with no amount, and no other section's number stands before a title |
+| `referenced in 220.04 Loss of ...` in a manual or regulation of section 220 | the 220.04 | the citation path names section 220, the words before the number point to a section, and a word with a capital, a subdivision or the end of the sentence follows |
+| `provided at 364.400 (G)` in a regulation of section 364 | the 364.400 | the subdivision in brackets |
+| `Page 1 1.1 Standards ... 1.2 Formula ...` in a manual | each number of the run | the page's own header directly before, no gap, eight words or more between two numbers, titles that open differently, and no other `1.<n>` on the page |
+| `1 For SNAP purposes, ...` at the start of a line | the 1 | marks from 1 up to this number stand earlier, each glued to a word in small letters (`an elderly1 member`); no second line below starts with this number, no line beside it with the next one, and no numbered note is without its mark; the note opens with a function word and has eight words or more |
+| `four (4) criteria ... all of the following criteria: 1. ... 4. ...` | the four | the noun is requirements, criteria, conditions or tests, `all of the following` names the same noun, exactly four numbered items follow, and the sentences hold no word for a visit, service, treatment, item, unit, period of time, pregnancy, admission, person or amount |
+| `Digitally signed by ... Date: 2026.08.21 ... 10:39:52 -04'00'` | the 04 | the signature and its date stand before the clock time |
+| `(42 U.S.C. Sec. 8621`, `under 42 U.S.C. Sec. 8621` | the 42 | a bracket, a comma or a word like `under` stands before the title, and neither of the two lines above names an age, a limit or a rate |
+
+The number is left out only in that place. When a part is missing, the check goes on asking:
+`October 1, 2026 $616`, `360.01 Basic Grant`, `provided at 360.01 a month`, `four (4) visits
+per year`.
+
+**A date that decides.** The year before an amount stays when
+
+- the text has a second, different date behind `Effective` or directly before a dollar sign,
+  in a row, in a column or alone on its line. A date doesn't count when its sentence goes on
+  in small letters and holds no amount or percentage. So Colorado's 4.407.31, which opens
+  with `Effective October 1, 2008, a four-tiered ... allowance deduction was implemented`,
+  isn't asked for the 2025 of `Effective October 1, 2025 $594`, and the 2008 is read as
+  before;
+- the date's sentence, the sentence it follows or the heading above it has a word of a claim
+  or a comparison: claim, filed, date of service, contract, coverage, balance, born, prior
+  to, before, after, through, until, since, as of, between;
+- the words behind the amount go on with `for`, `if`, `when`, `and`, `or` or `to`.
+
+**Two readings of a page.** In a text without line breaks, a footnote opens behind a full
+stop, a space and a capital letter or a digit. `FNS unit` and `FNS units`, North Carolina's
+name for the household, don't count as the word "unit".
+
+An amending text prints the old amount in brackets: `amended to read as follows: ... is
+[$1,062] $1,100`. Behind these words the number reader drops a bracket that holds one
+dollar amount of 1,000 or more when a new dollar amount follows directly. The words hold up
+to the next heading, appendix, schedule or section. Elsewhere both amounts stay, and so does
+`[1,062]` without the sign, which can be a list of two numbers.
+
+**What these forms can still misread.** They read the text around a number, not its
+meaning, so a module isn't asked for the value in made-up texts like these:
+
+- one single date behind a condition in other words: `Households certified`, then
+  `Effective January 1, 2026 $625`;
+- an amount that equals a number of the page's own section: `360.01 GRANT PER MONTH` behind
+  the change notice of section 360, or `the amount found in 360.01 Basic Grant`;
+- a table of one row under a glued mark: `Number of cars excluded1`, then `1 If the car is
+  used to get to work on every day.`;
+- a number of tests to carry out: `must run four (4) tests`, with the four listed;
+- a value before a citation in a column of another name: `Term in months Authority`, then
+  `Under 18 U.S.C. Sec. 921`;
+- two rates in force inside the amended provision itself, one of them in brackets.
 
 ## The heading of a tax form
 
@@ -1949,25 +2058,25 @@ The engine runs the version in force on the first day of a case's period. A
 rule that starts on 2026-04-02 has no version on 2026-04-01, so a case with
 `period: 2026-04` cannot run. The check `tests:period/before-start`
 ([`companion_period_start.py`](../src/axiom_encode/harness/companion_period_start.py),
-issue #2940) finds this before the engine runs the case. When possible, it
-names the first full period of the same kind and length whose first day falls
-within a version of every asserted output, here `2026-05`. The case still fails, and nothing
-rewrites it.
+issue #2940) recognizes this. The case runs and fails with the engine's words, as
+before. Beside them, the feedback for the next try gets the start date and, when
+possible, the first full period of the same kind and length whose first day falls
+within a version of every asserted output, here `2026-05`. Nothing rewrites the case.
 
-- It reports only a case in which an asserted output has no version yet. Such a
-  case can't pass: the engine refuses a late derived output, and the runner a
-  late parameter. The other outputs of the case are still judged when no derived
-  output is late, and its parameters always. A gap between two versions, a day after
-  the last version, and a rule that the asserted output only reads stay with
-  the engine and its own message.
-- A missing output keeps its own finding unless its late start explains the
-  omission. Replay counts both parameter-only and derived period findings as
-  `tests:execution-failed`.
+- It speaks only about a case in which an asserted output has no version yet. Such
+  a case can't pass: the engine refuses a late derived output, and the runner a
+  late parameter. A gap between two versions, a day after the last version, and a
+  rule that the asserted output only reads get no advice.
+- **A finding's text stays as it is.** It is part of the fingerprint of every waiver
+  that holds the finding, so new words change all of those waivers, and the verifier
+  of a rules repository can then not move on. A better hint for the encoder goes
+  into the `fix`, `expected` and `found` of the typed finding, which only the
+  feedback shows. Tests pin the texts of this finding and of
+  `temporal-dependency-coverage`.
 - The search follows days, weeks, whole months and years. It preserves custom
   names as YAML text. If the interval is irregular, a version is unreadable or
-  no common period fits, the finding gives only the earliest known date.
+  no common period fits, the advice gives only the earliest known date.
   Check each output's versions before choosing a period.
-- The runner of `axiom-encode test` still shows the engine's message.
 
 ## The engine's record of a test case
 

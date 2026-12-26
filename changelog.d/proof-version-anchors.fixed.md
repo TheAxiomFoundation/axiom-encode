@@ -1,0 +1,1 @@
+Newly generated rules fail validation when a proof atom names a missing version field or an `effective_period` atom cites the fallback start `0001-01-01`. Existing modules receive a warning for these findings.

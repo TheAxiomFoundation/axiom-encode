@@ -893,6 +893,14 @@ _US_PROSE_DESIGNATOR_TITLE_DASH = re.compile(
     r"(?=(?:" + _US_PROSE_REFERENCE_DESIGNATOR + r"(?![\w.-])"
     r"|[A-Z][a-z]+(?![\w$])))"
 )
+# The subject line of a yearly memorandum: a program's initials, a spaced dash,
+# then the fiscal year and the next word of the title (`SUBJECT: SNAP – Fiscal
+# Year 2027 Cost-of-Living Adjustments`). Without `SUBJECT:` the same words can
+# be a subtraction (`AGI - FY 2027 Standard Deduction`), so they stay one.
+_US_PROSE_FISCAL_YEAR_TITLE_DASH = re.compile(
+    r"(?<!\w)SUBJECT:[ \t]+[A-Z]{2,}(?P<dash>[ \t]+[-–][ \t]+)"
+    r"(?=(?:Fiscal[ \t]+Year|FY)[ \t]+(?:19|20)\d{2}[ \t]+[A-Z][a-z]+)"
+)
 _US_PROSE_FIELD_LABEL_RANGE = re.compile(
     r"\((?P<label>[A-Z]{1,3})(?P<low>\d{1,3})(?P<dash>[ \t]+[-\u2013][ \t]+)"
     r"(?P=label)(?P<high>\d{1,3})\)"
@@ -1952,6 +1960,24 @@ _CFR_SECTION_SIGN_CITATION = re.compile(
     + _CFR_CITATION_TAIL
     + _CFR_CITATION_END
     + _CFR_NO_OTHER_INSTRUMENT
+)
+# One paragraph whose choice of amount may be deferred on a bare Code section:
+# Rev. Proc. 2026-35, section 3.15(3), for the 2027 standard deduction. It prints
+# `§ 63(f)` without its title, and which amount applies turns on a filing status,
+# which a module may not declare as an input. The route is bound to this place and
+# to this wording. Only the two dollar amounts are free.
+_AGED_OR_BLIND_UNIT = "us/guidance/irs/rev-proc-2026-35/section-3.15"
+_AGED_OR_BLIND_PATH = ("3",)
+_AGED_OR_BLIND_PARAGRAPH = re.compile(
+    r"\(3\) Aged or blind\. For taxable years beginning in 2027, the additional "
+    r"standard deduction amount under § 63\(f\) for the aged or the blind is "
+    r"\$(?P<amount>\d{1,3}(?:,\d{3})*)\. The additional standard deduction amount is "
+    r"increased to \$(?P<higher>\d{1,3}(?:,\d{3})*) if the individual is also "
+    r"unmarried and not a surviving spouse\."
+)
+_AGED_OR_BLIND_REASON = re.compile(
+    r"(?:Paragraph \(3\) cannot|Cannot) be computed until "
+    r"(?:26 U\.S\.C\. |§ |section )63\(f\) is encoded\."
 )
 # Any title reads the section-sign form where only a citation's span is used.
 _CFR_SPAN_ONLY_TITLE = "0"
@@ -10015,6 +10041,7 @@ def _without_manual_typography_operators(source_text: str) -> str:
     if _US_ADMINISTRATIVE_PROSE_SCOPE.get() and not states_formula:
         for match in (
             *_US_PROSE_DESIGNATOR_TITLE_DASH.finditer(source_text),
+            *_US_PROSE_FISCAL_YEAR_TITLE_DASH.finditer(source_text),
             *(
                 label_range
                 for label_range in _US_PROSE_FIELD_LABEL_RANGE.finditer(source_text)
@@ -12613,8 +12640,9 @@ def _marked_structure(
         pieces.append("\0" * (part.marker_end - part.start))
         position = part.marker_end
     unlabelled = "".join((*pieces, source_text[position:]))
+    without_notes = _without_notes(unlabelled)
     unlabelled_branches = tuple(
-        replace(branch, text=unlabelled[branch.start : branch.end])
+        replace(branch, text=without_notes[branch.start : branch.end])
         for branch in branches
     )
     # Without the marked headings too: what is left can state law.
@@ -12686,11 +12714,20 @@ _CITED_PART = re.compile(
 )
 _QUOTATION_MARKS = "\"'`[]\u2018\u2019\u201c\u201d"
 # Main's messages name a part as "[Absatz 2, Nummer a]".
-_GERMAN_QUALIFIER = re.compile(
-    r"\s+\[?(?P<part>Absatz\s+\d+[a-z]*(?:,?\s+(?:Nummer|Buchstabe)\s+[0-9a-z]+)*)"
-    r"\]?\s*(?=$|[;.\r\n])",
-    re.IGNORECASE | re.MULTILINE,
+_MARKED_RANGE = re.compile(
+    r"\s+[-–—]\s*(?:/[A-Za-z0-9]+|\((?:[0-9]+[A-Za-z]*|[A-Za-z]{1,5})\)"
+    r"|[0-9]+[A-Z]*\s*(?=$|[,;.:!?]))"
 )
+_MARKED_QUALIFIER_START = re.compile(
+    r"\s+(?:\[\s*)?(?:Absatz|Nummer|Buchstabe)\b", re.IGNORECASE
+)
+_GERMAN_QUALIFIER = re.compile(
+    r"\s+(?P<bracket>\[)?(?P<part>Absatz\s+\d+[a-z]*"
+    r"(?:,?\s+(?:Nummer|Buchstabe)\s+[0-9a-z]+)*)"
+    r"(?(bracket)\])",
+    re.IGNORECASE,
+)
+_QUALIFIER_END = re.compile(r"\s*(?=$|[;.\r\n])")
 
 
 def _cited_marked_paths(source: str, corpus_citation_path: str) -> set[tuple[str, ...]]:
@@ -12700,7 +12737,8 @@ def _cited_marked_paths(source: str, corpus_citation_path: str) -> set[tuple[str
     qualifier anywhere in the text, so it takes `8(2)xyz`, `x/<unit>(2)` and
     "§ 9 Absatz 2" of another law for subsection (2). Here a citation starts with
     this unit's name and counts whole or not at all, and a qualifier counts only
-    right behind it, with nothing after.
+    right behind it. Only an explicit part with a closed bracketed qualifier
+    can be followed by more text.
     """
 
     units = [
@@ -12714,19 +12752,31 @@ def _cited_marked_paths(source: str, corpus_citation_path: str) -> set[tuple[str
             cited = _CITED_PART.fullmatch(core, len(unit))
             if not core.startswith(unit) or cited is None:
                 continue
-            if cited["part"]:
-                paths.add(tuple(re.findall(r"[a-z0-9-]+", cited["part"])))
-            elif "#" not in core and (
-                qualifier := _GERMAN_QUALIFIER.match(source, chunk.end())
-            ):
-                paths.add(
-                    tuple(
-                        re.findall(
-                            r"(?:absatz|nummer|buchstabe)\s+([0-9a-z]+)",
-                            qualifier["part"].lower(),
-                        )
+            path = tuple(re.findall(r"[a-z0-9-]+", cited["part"] or ""))
+            if _MARKED_RANGE.match(source, chunk.end()):
+                continue
+            if _MARKED_QUALIFIER_START.match(source, chunk.end()):
+                qualifier = _GERMAN_QUALIFIER.match(source, chunk.end())
+                if qualifier is None:
+                    continue
+                if not (path and qualifier["bracket"]) and not _QUALIFIER_END.match(
+                    source, qualifier.end()
+                ):
+                    continue
+                named = tuple(
+                    re.findall(
+                        r"(?:absatz|nummer|buchstabe)\s+([0-9a-z]+)",
+                        qualifier["part"].lower(),
                     )
                 )
+                shared = min(len(path), len(named))
+                if path[:shared] != named[:shared]:
+                    continue
+                if "#" in core and len(named) > len(path):
+                    continue
+                path = max(path, named, key=len)
+            if path:
+                paths.add(path)
     return paths
 
 
@@ -12743,17 +12793,23 @@ def _unwrapped_citation(chunk: str) -> str:
 
 
 # A macron can be a character of its own ("Ma\u0304ori"), and `\w` leaves it out.
-_WORD = re.compile(
-    r"(?:\w|[\u0300-\u036f\u1ab0-\u1aff\u1dc0-\u1dff\u20d0-\u20ff\ufe20-\ufe2f])+"
-)
+@functools.lru_cache(maxsize=1024)
+def _marked_word_character(ch: str) -> bool:
+    return ch.isalnum() or ch == "_" or unicodedata.category(ch) in {"Mn", "Mc", "Me"}
 
 
 def _holds_a_whole_word(text: str, start: int, end: int) -> bool:
-    return any(
-        not (word.start() == start and _WORD.match(text[start - 1 : start]))
-        and not (word.end() == end and _WORD.match(text[end : end + 1]))
-        for word in _WORD.finditer(text, start, end)
-    )
+    at = start
+    while at < end:
+        if not _marked_word_character(text[at]):
+            at += 1
+            continue
+        whole_start = at == 0 or not _marked_word_character(text[at - 1])
+        while at < end and _marked_word_character(text[at]):
+            at += 1
+        if whole_start and (at == len(text) or not _marked_word_character(text[at])):
+            return True
+    return False
 
 
 def _quotes_a_whole_word(quoted: str, text: str) -> bool:
@@ -12768,6 +12824,16 @@ def _quotes_a_whole_word(quoted: str, text: str) -> bool:
 def _bracketed_part_text(branch: SourceStructureBranch, law: str) -> str:
     own = law[branch.start + len(branch.label) - 2 : branch.end].strip()
     return f"{branch.label} {own}"
+
+
+# A number may have a decimal point, and a citation can run through
+# "No. 5", "s. 2" or the initials in "N.Z. Kites Act".
+_HISTORY_STOP = re.compile(
+    r"(?<!\bNo)(?<!\bNos)(?<!\b[A-Za-z])(?<!\bss)(?<!\bcl)(?<!\breg)"
+    r"(?<!\bDr)(?<!\bMr)(?<!\bMrs)(?<!\bLtd)"
+    r"(?<!\bSt)(?<!\bCo)(?<!\bInc)(?<!\bProf)(?<!\bSch)(?<!\bPt)(?<!\bart)"
+    r"(?<!\bApr)\.(?=\s|$)"
+)
 
 
 def _without_notes(text: str) -> str:
@@ -12790,8 +12856,17 @@ def _without_notes(text: str) -> str:
             or compare
             and (not words or _COMPARE_NOTE_GOES_ON.match(words) is not None)
         )
-        lines.append(re.sub(r"[^\r\n]", " ", line) if history or compare else line)
-        history = history and not words.endswith(".")
+        if history or compare:
+            stop = _HISTORY_STOP.search(line) if history else None
+            while stop:
+                following = _HISTORY_NOTE.match(line[stop.end() :].lstrip())
+                if not following or _HISTORY_STOP.search(following[0]):
+                    break
+                stop = _HISTORY_STOP.search(line, stop.end())
+            end = stop.end() if stop else len(line)
+            line = re.sub(r"[^\r\n]", " ", line[:end]) + line[end:]
+            history = history and stop is None
+        lines.append(line)
     return "".join(lines)
 
 
@@ -14357,6 +14432,9 @@ def _deferred_coverage(
     base_target = deferral_anchors[0]
     preferred_anchor = deferral_anchors[-1]
     uncredited_anchor = _manual_or_form_module_target(corpus_citation_path)
+    # A sweep can evict every branch from re's cache before the next record.
+    # Keep the patterns only for this coverage pass.
+    root_patterns = functools.cache(_current_statute_branch_patterns)
     covered: set[tuple[str, ...]] = set()
     issues: list[str] = []
     for index, record in enumerate(records):
@@ -14513,6 +14591,13 @@ def _deferred_coverage(
                     path=candidate_path,
                     authenticated_same_act_aliases=authenticated_same_act_aliases,
                 )
+                or _aged_or_blind_paragraph_waits_on_code_section(
+                    reason,
+                    candidate_path,
+                    corpus_citation_path=corpus_citation_path,
+                    source_text=source_text,
+                    branches=branches,
+                )
                 or _reviewed_duty_covers_branch(
                     candidate_path,
                     branches=branches,
@@ -14536,11 +14621,11 @@ def _deferred_coverage(
                 branch.path
                 for branch in branches
                 if branch.path
-                and _reason_cites_exact_current_statute_branch(
-                    reason,
-                    corpus_citation_path=corpus_citation_path,
-                    path=branch.path,
-                    strict_terminal=True,
+                and any(
+                    pattern.search(reason)
+                    for pattern in root_patterns(
+                        corpus_citation_path, branch.path, strict_terminal=True
+                    )
                 )
             }
             most_specific_cited_branches = {
@@ -21081,6 +21166,38 @@ def _prose_dependency_is_external(
     )
 
 
+def _aged_or_blind_paragraph_waits_on_code_section(
+    reason: str,
+    path: tuple[str, ...],
+    *,
+    corpus_citation_path: str,
+    source_text: str,
+    branches: Sequence[SourceStructureBranch],
+) -> bool:
+    """Whether Rev. Proc. 2026-35, section 3.15(3) is deferred on 26 U.S.C. 63(f).
+
+    The paragraph must stand once on the page, because a deferral covers every
+    branch with its path: two such branches joined don't fit the wording, and no
+    other text may print the number. The second amount must be the higher one. Both
+    amounts stay due in the file.
+    """
+
+    if corpus_citation_path != _AGED_OR_BLIND_UNIT or path != _AGED_OR_BLIND_PATH:
+        return False
+    own = " ".join(branch.text for branch in branches if branch.path == path)
+    paragraph = _AGED_OR_BLIND_PARAGRAPH.fullmatch(" ".join(own.split()))
+    if (
+        paragraph is None
+        or source_text.count("(3)") != 1
+        or not _AGED_OR_BLIND_REASON.fullmatch(reason)
+    ):
+        return False
+    amount, higher = (
+        int(paragraph.group(name).replace(",", "")) for name in ("amount", "higher")
+    )
+    return higher > amount
+
+
 def _reviewed_duty_covers_branch(
     path: tuple[str, ...],
     *,
@@ -21463,6 +21580,26 @@ def _reason_cites_exact_current_statute_branch(
 ) -> bool:
     """Bind a runtime-gap reason to one complete current-source branch."""
 
+    return any(
+        pattern.search(reason)
+        for pattern in _current_statute_branch_patterns(
+            corpus_citation_path,
+            path,
+            strict_terminal=strict_terminal,
+            citation_must_end=citation_must_end,
+            citation_must_start=citation_must_start,
+        )
+    )
+
+
+def _current_statute_branch_patterns(
+    corpus_citation_path: str,
+    path: tuple[str, ...],
+    *,
+    strict_terminal: bool = False,
+    citation_must_end: bool = False,
+    citation_must_start: bool = False,
+) -> tuple[re.Pattern[str], ...]:
     dash_pattern = (
         "[-\\u2010\\u2011\\u2012\\u2013\\u2014\\u2015\\u2212\\ufe58\\ufe63\\uff0d]"
     )
@@ -21486,7 +21623,7 @@ def _reason_cites_exact_current_statute_branch(
         try:
             citation = parse_usc_citation(corpus_citation_path)
         except ValueError:
-            return False
+            return ()
         complete_usc_branch = (*citation.fragments, *path)
         usc_branch_pattern = r"\s*".join(
             rf"\(\s*{re.escape(normalize_rulespec_path_segment(part))}\s*\)"
@@ -21502,15 +21639,14 @@ def _reason_cites_exact_current_statute_branch(
         )
         start_guard = r"^\s*" if citation_must_start else ""
         end_guard = r"\s*$" if citation_must_end else ""
-        return bool(
-            re.search(
+        return (
+            re.compile(
                 rf"{start_guard}\b{re.escape(citation.title)}\s+"
                 rf"U\.?\s*S\.?\s*C\.?\s*"
                 rf"(?:§{{1,2}}\s*)?{section_pattern}\s*{usc_branch_pattern}"
                 rf"{usc_terminal_guard}{end_guard}",
-                reason,
                 flags=re.IGNORECASE,
-            )
+            ),
         )
 
     start_guard = r"^\s*" if citation_must_start else ""
@@ -21521,26 +21657,25 @@ def _reason_cites_exact_current_statute_branch(
         rf"\s*{branch_pattern}{state_branch_terminal_guard}{end_guard}",
         flags=re.IGNORECASE,
     )
-    if canonical_pattern.search(reason):
-        return True
+    canonical = (canonical_pattern,)
 
     citation_parts = [
         part for part in corpus_citation_path.strip("/").split("/") if part
     ]
     if len(citation_parts) < 3 or citation_parts[0].lower() != "us-la":
-        return False
+        return canonical
     statute_tail = citation_parts[2:]
     if not statute_tail:
-        return False
+        return canonical
     if ":" in statute_tail[0]:
         title_section = statute_tail[0].split(":")
         if len(title_section) != 2 or not all(title_section):
-            return False
+            return canonical
         title, section = title_section
         existing_scope = statute_tail[1:]
     else:
         if len(statute_tail) < 2:
-            return False
+            return canonical
         title, section, *existing_scope = statute_tail
     complete_louisiana_branch = (*existing_scope, *path)
     louisiana_branch_pattern = r"\s*".join(
@@ -21554,7 +21689,7 @@ def _reason_cites_exact_current_statute_branch(
         rf"{state_branch_terminal_guard}{end_guard}",
         flags=re.IGNORECASE,
     )
-    return bool(louisiana_rs_pattern.search(reason))
+    return canonical_pattern, louisiana_rs_pattern
 
 
 def _rulespec_target_base(corpus_citation_path: str) -> str:
@@ -34513,6 +34648,16 @@ def _companion_test_issues(
             toggled_exception_selectors=toggled_exception_selectors,
             extract_numeric_occurrences=extract_numeric_occurrences,
             row_allocation=row_allocation,
+        )
+        from .printed_phaseout_definitions import definitions_left
+
+        missing_exception_branches = definitions_left(
+            missing_exception_branches,
+            notes=list_feedback,
+            source_text=source_text,
+            corpus_citation_path=corpus_citation_path,
+            payload=module_payload or {},
+            cases=cases,
         )
         if (
             missing_exception_branches
