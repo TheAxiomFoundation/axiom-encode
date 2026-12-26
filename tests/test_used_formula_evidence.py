@@ -3,6 +3,13 @@
 The Act, the modules and the cases are made up, and the amounts worked out by hand.
 """
 
+import itertools
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
 import yaml
 
 from axiom_encode.harness import source_completeness as sc
@@ -12,7 +19,7 @@ from axiom_encode.harness.publisher_spans import parse_publisher_spans
 OWN = "nz/statute/act/public/1999/0042/section/ke-1"
 MODULE = "nz:statutes/act/public/1999/0042/section/ke-1#"
 IMPORT = "nz:statutes/act/public/1999/0042/section/ke-3#family_net_income"
-USED = "its evidence is needed for other clauses"
+USED = "the evidence that fits is assigned to other clauses"
 # The other section works out the net income, so the list has no computation. The check
 # reads one, and it asks for the $36,000.
 KITES = (
@@ -130,15 +137,18 @@ def test_a_branch_counts_for_one_clause():
     (finding,) = _missing(KITES, {"credit": FLYING.format(CREDIT)}, *cases)
     assert finding.found == USED
     assert (
-        " A formula of `credit` fits this clause, but a branch counts for one clause "
-        "only, however many cases reach it, while a rule without `if` or `match` counts "
-        "in each case with a result other than zero. Each branch that fits is needed for "
-        "another clause: `1 The kite credit"
+        " A formula of `credit` fits this clause, but a computation in a branch of "
+        "`credit` counts for one clause only, however many cases reach it at the same "
+        "rates. A rule without `if` or `match` counts in each case that shows the "
+        "computation with a result other than zero. All evidence that fits is assigned "
+        "to other clauses: `1 The kite credit"
     ) in finding
     assert (
         "Add a case in which this clause applies, with the amount that you work out from "
-        "the text, other than zero, and check what the module gives there."
+        "the text, other than zero if the text of the law permits that, and check what "
+        "the module gives there."
     ) in finding
+    assert "each case of" not in finding
     # The same amounts from a rule without `if`, which the rule with the condition reads.
     rules = {"full_credit": CREDIT, "credit": FLYING.format("full_credit")}
     cases = [
@@ -153,9 +163,10 @@ def test_a_rule_without_branches_gives_evidence_in_each_case():
     (finding,) = _missing(KITES, {"credit": CREDIT}, _kites(26, credit=15000))
     assert finding.found == USED
     assert (
-        "but each case of a rule counts for one clause only. Each case that fits is "
-        "needed for another clause: `1 The kite credit"
+        "but each case of `credit` counts for one clause only. All evidence that fits "
+        "is assigned to other clauses: `1 The kite credit"
     ) in finding
+    assert "a branch of" not in finding
     # A result of zero shows nothing.
     zero = [_kites(26, credit=15000), _kites(0, credit=0)]
     assert _missing(KITES, {"credit": CREDIT}, *zero)
@@ -201,7 +212,7 @@ def test_only_the_clauses_that_hold_the_evidence_are_named():
         quotes={"income": clauses[1:2]},
     )
     # `income` shows the second clause, so only the first one needs `family_income`.
-    assert "another clause: `1 The family income for a year is the sum" in finding
+    assert "other clauses: `1 The family income for a year is the sum" in finding
     assert "`2 The income for a year" not in finding
 
 
@@ -213,6 +224,220 @@ def _clause(number):
 def test_the_words_name_at_most_three_clauses():
     needed_for = {("tax", f"leaf:{n}"): _clause(n) for n in reversed(range(5))}
     words = sc._used_evidence_feedback(needed_for)
-    assert "another clause: `Clause 0 is one plus two. Clause 0" in words
+    assert "other clauses: `Clause 0 is one plus two. Clause 0" in words
     assert "Clause 2 is" in words and "Clause 3 is" not in words
     assert ", 2 more. Add a case" in words
+
+
+def _subsidies():
+    """The parent's case, the guardian's branch, and a foster parent whom both fit."""
+    clauses = [
+        f"The childcare subsidy for a {who} is the fee minus the contribution."
+        for who in ("parent", "guardian", "foster parent")
+    ]
+    computation = "fee - contribution"
+    rules = {
+        "subsidy": computation,
+        "grant": f"if is_guardian: {computation} else: 0",
+    }
+    given = {"is_guardian": "holds", "contribution": 100}
+    # 900 - 100 = 800 in the branchless rule, 700 - 100 = 600 and 500 - 100 = 400.
+    cases = [
+        (given | {"is_guardian": "not_holds", "fee": 900}, {"subsidy": 800}),
+        (given | {"fee": 700}, {"grant": 600}),
+        (given | {"fee": 500}, {"grant": 400}),
+    ]
+    quotes = {"subsidy": clauses[::2], "grant": clauses[1:]}
+    return _missing(clauses, rules, *cases, quotes=quotes)
+
+
+def test_mixed_evidence_is_described_in_both_ways():
+    (finding,) = _subsidies()
+    assert finding.found == USED
+    assert "`3 The childcare subsidy for a foster parent" in finding
+    assert (
+        " A formula of `grant`, `subsidy` fits this clause, but each case of `subsidy` "
+        "counts for one clause only, and a computation in a branch of `grant` counts for "
+        "one clause only, however many cases reach it at the same rates."
+    ) in finding
+    assert (
+        "All evidence that fits is assigned to other clauses: `1 The childcare subsidy "
+        "for a parent is the fee minus the contribution.`, `2 The childcare subsidy for "
+        "a guardian is the fee minus the contribution.`. Add a case"
+    ) in finding
+
+
+def test_a_result_that_the_law_rules_out_is_not_asked_for():
+    # Where the receipts equal the expenses the net income is zero by law.
+    clauses = (
+        "The net income of a person is the receipts minus the expenses.",
+        "If the receipts equal the expenses, the net income is the receipts minus the "
+        "expenses.",
+    )
+    given = {"receipts": 900, "expenses": 200}
+    (finding,) = _missing(
+        clauses, {"net_income": "receipts - expenses"}, (given, {"net_income": 700})
+    )
+    assert "2 If the receipts equal the expenses" in finding
+    assert "other than zero if the text of the law permits that, and check" in finding
+    assert "other than zero," not in finding
+
+
+SUPPLEMENTS = tuple(
+    sc.SourceStructureBranch(
+        ("1",),
+        "formula-clause",
+        "",
+        f"The accommodation supplement for a {who} is the {cost} minus the contribution.",
+        start,
+        start + 90,
+    )
+    for start, (who, cost) in enumerate(
+        (
+            ("tenant", "rent"),
+            ("boarder", "board"),
+            ("homeowner", "mortgage interest"),
+            ("licensee", "licence fee"),
+        )
+    )
+)
+
+
+def _supplements(cases, shows, monkeypatch, rules=("supplement",)):
+    """The words for the clause that stays open. ``shows`` has its candidates."""
+    monkeypatch.setattr(
+        sc,
+        "_formula_branch_test_witnesses",
+        lambda clause, **_: {
+            (name, f"case:{id(cases[place])}{more}")
+            for name, place, more in shows[SUPPLEMENTS.index(clause)]
+        },
+    )
+    used = {}
+    missing = sc._unwitnessed_formula_branches(
+        SUPPLEMENTS[: len(shows)],
+        used_evidence=used,
+        corpus_citation_path=OWN,
+        principal_rules={name: {} for name in rules},
+        principal_formula_clause_rules=dict.fromkeys(SUPPLEMENTS, set(rules)),
+        asserted_by_rule=dict.fromkeys(rules, cases),
+        extract_numeric_occurrences=None,
+        numeric_value_is_grounded=None,
+        formula_environment={},
+        dependency_cache={},
+        execution_cache={},
+    )
+    assert len(missing) == 1
+    return sc._used_evidence_feedback(used[missing[0]])
+
+
+def _copies(count):
+    """The same cases in every order of their objects' ids."""
+    for objects in itertools.permutations(sorted(({} for _ in range(count)), key=id)):
+        for place, case in enumerate(objects):
+            case["name"] = f"case {place}"
+        yield list(objects)
+
+
+@pytest.mark.parametrize("more", ["", "|version:0|site:7|node:a"])
+def test_the_named_clauses_do_not_depend_on_the_ids_of_the_cases(monkeypatch, more):
+    first, last = (
+        [("supplement", place, more) for place in places] for places in ((0, 1), (1, 2))
+    )
+    words = {
+        _supplements(cases, (first, first, last, last), monkeypatch)
+        for cases in _copies(3)
+    }
+    # The tenant gets the first case, then moves to the second for the boarder. The
+    # homeowner has the third one, and the second and the third fit the licensee.
+    assert len(words) == 1
+    assert (
+        "clauses: `The accommodation supplement for a tenant is the rent minus the "
+        "contribution.`, `The accommodation supplement for a homeowner"
+    ) in words.pop()
+
+
+def test_evidence_is_taken_in_the_order_of_the_file(monkeypatch):
+    # The same four clauses, with a rule for each case. The rules stand in the file as
+    # `c`, `b`, `a`. In the order of their names the boarder would hold that of `b`.
+    first, last = ([(name, 0, "") for name in names] for names in ("cb", "ba"))
+    words = _supplements([{}], (first, first, last, last), monkeypatch, ("c", "b", "a"))
+    assert "for a tenant" in words and "for a homeowner" in words
+    assert "for a boarder" not in words
+
+
+def test_the_order_of_the_evidence_has_no_ties():
+    # A case has two sites, and a rule two computations, besides its own place.
+    cases = [{}, {}]
+    first, second = (f"case:{id(case)}" for case in cases)
+    evidence = [
+        ("z", "leaf:x"),
+        ("z", "leaf:y"),
+        ("z", first),
+        ("z", f"{first}|site:1"),
+        ("z", f"{first}|site:2"),
+        ("z", second),
+        ("a", "leaf:x"),
+        ("a", first),
+    ]
+    order = sc._evidence_order({"z": {}, "a": {}}, {"z": cases, "a": cases})
+    assert sorted(evidence, key=order) == evidence
+    assert sorted(reversed(evidence), key=order) == evidence
+
+
+def test_the_named_clauses_stand_in_the_order_of_the_law():
+    by_start = [(n, 100 - n, f"Clause {n}.") for n in range(8)]
+    by_text = [(0, 100, f"Clause {n}.") for n in range(8)]
+    for places in (by_start, by_text):
+        words = sc._used_evidence_feedback(
+            {
+                ("tax", f"leaf:{n}"): sc.SourceStructureBranch(
+                    (), "formula-clause", "", text, start, end
+                )
+                for n, (start, end, text) in reversed(list(enumerate(places)))
+            }
+        )
+        assert "clauses: `Clause 0.`, `Clause 1.`, `Clause 2.`, 5 more." in words
+
+
+def _same_place():
+    """Clauses that start at one character, as a sentence and its first part do."""
+    return {
+        ("tax", f"leaf:{n}"): sc.SourceStructureBranch(
+            (), "formula-clause", "", f"Clause {n}.", 0, 100 - n
+        )
+        for n in range(8)
+    }
+
+
+def words_of_this_process():
+    """What the words are here. The test below asks other processes for the same."""
+    return "\n".join([sc._used_evidence_feedback(_same_place()), *_subsidies()])
+
+
+def test_the_words_are_the_same_in_every_process():
+    words = words_of_this_process()
+    assert "clauses: `Clause 7.`, `Clause 6.`, `Clause 5.`, 5 more." in words
+    script = (
+        "import sys, runpy; "
+        "sys.stdout.write(runpy.run_path(sys.argv[1])['words_of_this_process']())"
+    )
+    for seed in ("1", "2"):
+        other = subprocess.run(
+            [sys.executable, "-c", script, str(Path(__file__).resolve())],
+            env={**os.environ, "PYTHONHASHSEED": seed, "PYTHONIOENCODING": "utf-8"},
+            capture_output=True,
+            encoding="utf-8",
+            check=True,
+        ).stdout
+        assert other == words
+
+
+def test_a_named_clause_is_cut_after_80_characters():
+    for length, cut in ((80, False), (81, True)):
+        text = "The levy is " + "x" * (length - 13) + "."
+        assert len(text) == length
+        clause = sc.SourceStructureBranch((), "formula-clause", "", text, 0, length)
+        words = sc._used_evidence_feedback({("levy", "leaf:x"): clause})
+        assert (f"`{text}`" in words) is not cut
+        assert (" ... " in words) is cut

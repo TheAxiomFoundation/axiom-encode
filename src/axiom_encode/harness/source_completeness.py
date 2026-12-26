@@ -34097,7 +34097,7 @@ def _companion_test_issues(
                 check=CHECK_TESTS_FORMULA_BRANCH_UNWITNESSED,
                 subject=_branch_subject(corpus_citation_path, branch),
                 expected="executed case reaching the branch computation",
-                found="its evidence is needed for other clauses"
+                found="the evidence that fits is assigned to other clauses"
                 if branch in used_evidence
                 else "no executed case reaches it",
                 evidence=source_excerpt,
@@ -36804,14 +36804,43 @@ def _unwitnessed_formula_branches(
                 allocation_gaps[branch] = missing
     holders: dict[tuple[str, str], SourceStructureBranch] = {}
     missing_branches = _unmatched_evidence_obligations(
-        candidate_witnesses, holders=holders
+        candidate_witnesses,
+        holders=holders,
+        order=_evidence_order(principal_rules, asserted_by_rule),
     )
     if used_evidence is not None:
-        # Each piece of evidence that fits a missing clause shows another one.
+        # Each piece of evidence that fits a missing clause is assigned to another one.
         for branch in missing_branches:
             if pieces := candidate_witnesses[branch]:
                 used_evidence[branch] = {piece: holders[piece] for piece in pieces}
     return missing_branches
+
+
+def _evidence_order(
+    principal_rules: Mapping[str, Any],
+    asserted_by_rule: Mapping[str, Sequence[Mapping[str, Any]]],
+) -> Callable[[tuple[str, str]], tuple[Any, ...]]:
+    """Order evidence by the places of its rule and its case in their files.
+
+    A case is known by its object's id, which differs between runs. The order can't
+    change which clauses are left over, but it changes which clause holds what.
+    """
+
+    rules = {name: place for place, name in enumerate(principal_rules)}
+    cases = {
+        (name, f"case:{id(case)}"): place
+        for name, rule_cases in asserted_by_rule.items()
+        for place, case in enumerate(rule_cases)
+    }
+
+    def order(evidence: tuple[str, str]) -> tuple[Any, ...]:
+        name, key = evidence
+        case, _, rest = key.partition("|")
+        if (name, case) in cases:
+            return rules[name], cases[name, case], rest
+        return rules[name], -1, key
+
+    return order
 
 
 def _unmatched_evidence_obligations(
@@ -36819,13 +36848,14 @@ def _unmatched_evidence_obligations(
     *,
     previously_missing: Sequence[Any] = (),
     holders: dict[Any, Any] | None = None,
+    order: Callable[[Any], Any] | None = None,
 ) -> tuple[Any, ...]:
     """Return obligations excluded by a maximum one-witness-per-item match."""
 
     assigned_obligation_by_witness = {} if holders is None else holders
 
     def assign(obligation: Any, visited: set[Any]) -> bool:
-        for witness in sorted(candidate_witnesses[obligation]):
+        for witness in sorted(candidate_witnesses[obligation], key=order):
             if witness in visited:
                 continue
             visited.add(witness)
@@ -39511,36 +39541,53 @@ def _unbound_formula_binding_feedback(
 
 
 def _used_evidence_feedback(
-    needed_for: Mapping[tuple[str, str], SourceStructureBranch],
+    assigned_to: Mapping[tuple[str, str], SourceStructureBranch],
 ) -> str:
-    """Name the clauses that need the evidence which fits a missing clause too.
+    """Name the clauses that hold the evidence which fits a missing clause too.
 
-    ``needed_for`` maps that evidence to the clause that holds it. To fit isn't to be
+    ``assigned_to`` maps that evidence to the clause that holds it. To fit isn't to be
     right: the clause may be meant for a branch that is missing, wrong or untested. So
     the words state facts and ask for a case, and they give no other advice.
     """
 
-    if not needed_for:
+    if not assigned_to:
         return ""
-    rules = _bounded_identifier_feedback([name for name, _ in needed_for])
+    by_case = [name for name, key in assigned_to if key.startswith("case:")]
+    by_branch = [name for name, key in assigned_to if not key.startswith("case:")]
+    counts = []
+    if by_case:
+        counts.append(
+            f"each case of {_bounded_identifier_feedback(by_case)} counts for one "
+            "clause only"
+        )
+    if by_branch:
+        counts.append(
+            f"a computation in a branch of {_bounded_identifier_feedback(by_branch)} "
+            "counts for one clause only, however many cases reach it at the same rates"
+        )
     holders = [
         f"`{_bounded_source_feedback_excerpt(clause.text, limit=80)}`"
-        for clause in sorted(set(needed_for.values()), key=lambda clause: clause.start)
+        for clause in sorted(
+            set(assigned_to.values()),
+            # Clauses can start at the same character, and a set has no fixed order.
+            key=lambda clause: (clause.start, clause.end, clause.text),
+        )
     ]
     if len(holders) > 3:
         holders[3:] = [f"{len(holders) - 3} more"]
-    counts = (
-        "each case of a rule counts for one clause only. Each case that fits"
-        if any(key.startswith("case:") for _, key in needed_for)
-        else "a branch counts for one clause only, however many cases reach it, while a "
-        "rule without `if` or `match` counts in each case with a result other than zero. "
-        "Each branch that fits"
-    )
+    rules = _bounded_identifier_feedback([name for name, _ in assigned_to])
     return (
-        f" A formula of {rules} fits this clause, but {counts} is needed for another "
-        f"clause: {', '.join(holders)}. Add a case in which this clause applies, with "
-        "the amount that you work out from the text, other than zero, and check what "
-        "the module gives there."
+        f" A formula of {rules} fits this clause, but {', and '.join(counts)}. "
+        + (
+            "A rule without `if` or `match` counts in each case that shows the "
+            "computation with a result other than zero. "
+            if by_branch
+            else ""
+        )
+        + f"All evidence that fits is assigned to other clauses: {', '.join(holders)}. "
+        "Add a case in which this clause applies, with the amount that you work out "
+        "from the text, other than zero if the text of the law permits that, and check "
+        "what the module gives there."
     )
 
 

@@ -1497,19 +1497,32 @@ Limits:
 ## Evidence that another clause needs
 
 `complete-source-unit:tests/formula-branch-unwitnessed` wants evidence of its own for each
-computation clause. A rule without `if` or `match` gives it in each case with a result
-other than zero. A rule with branches mostly gives it once for each branch, however many
-cases reach that branch. So a formula can fit a clause and still be needed for another
-one. The finding then doesn't say that no case reaches the clause. It names the rule and
-the clauses that need its evidence, and it asks for a case in which this clause applies.
-A formula that fits isn't proof: the clause may be meant for a branch that is missing,
-wrong or untested.
+computation clause. What counts as one piece of evidence depends on the rule:
+
+- A rule without `if` or `match` gives one in each case that shows the computation with a
+  result other than zero. A clause with a printed range counts cases in any rule.
+- A rule with branches gives one for each different computation, however many cases reach
+  it. Two branches with the same computation give one together. A computation with a rate
+  that changes over time can give one for each rate that the clause prints.
+
+So a formula can fit a clause while all evidence that fits is assigned to other clauses.
+The finding then says that instead of "no executed case reaches it". It names the rules,
+how each kind of evidence counts, and the clauses that hold it, in the order of the law.
+It names three of them at most and gives the number of the others. Which clause holds
+what follows the order of the rules and cases in their files, so the words are the same
+in each run.
+
+The finding asks for a case in which this clause applies, with a result other than zero
+if the text of the law permits that. A formula that fits isn't proof: the clause may be
+meant for a branch that is missing, wrong or untested. One more case can show such an
+error, but it needn't. Where the law makes the result zero, no case can give the evidence.
 
 A list of items can be read as a clause of its own, such as "In the formula, … net income
 is …, calculated using the formula in section ME 3". A right module whose only fitting
 formula stands in one branch lacks evidence for it. Once a case tests every alternative
 and limit of the list, the printed formula can stand in a rule without branches that
-quotes the formula and the list, and the rule with the condition reads that rule.
+quotes the formula and the list, and the rule with the condition reads that rule. It
+still needs a case of its own for each clause that it is evidence for.
 
 ## Counts of rows
 
