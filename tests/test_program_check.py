@@ -9,6 +9,7 @@ import subprocess
 import pytest
 import yaml
 
+from axiom_encode import program_assemble
 from axiom_encode.program_check import __main__ as command
 from axiom_encode.program_check import change, scripts
 from axiom_encode.program_check.change import CheckError, changes
@@ -243,6 +244,49 @@ def test_a_program_moved_out_of_its_folder_is_refused(repo, place) -> None:
 def test_the_content_says_what_a_program_is(repo, path, written) -> None:
     refused = one(repo.refused({path: written(BY_HAND)}))
     assert refused == f"{path}: a program file; they stand under programs/ only"
+
+
+REQUEST = {
+    "schema": program_assemble.SLOT_MAP_SCHEMA,
+    "program": "us-zz/snap",
+    "period": "2026-01",
+    "program_file": SNAP,
+    "outputs": ["snap_benefit"],
+    "roots": ["us-zz:policies/manual/page-1"],
+}
+IN_ITS_FOLDER = ".axiom/composer/us-zz/snap/fy-2026.yaml"
+
+
+def test_a_request_of_the_composer_may_stand_in_its_folder(repo) -> None:
+    text = yaml.safe_dump(REQUEST)
+    assert repo.refused({IN_ITS_FOLDER: text}) == []
+    for path in ("other/fy-2026.yaml", ".axiom/fy-2026.yaml", ".axiom/composer.yaml"):
+        repo.again()
+        assert "a program file; they stand" in one(repo.refused({path: text}))
+
+
+@pytest.mark.parametrize(
+    "document",
+    [
+        yaml.safe_load(BY_HAND),
+        {**yaml.safe_load(BY_HAND), "schema": program_assemble.SLOT_MAP_SCHEMA},
+        {**REQUEST, "scope": {"federal": []}},
+        {**REQUEST, "transformations": []},
+        {**REQUEST, "schema": "x"},
+        {key: value for key, value in REQUEST.items() if key != "roots"},
+    ],
+)
+def test_nothing_else_with_outputs_stands_there(repo, document) -> None:
+    refused = one(repo.refused({IN_ITS_FOLDER: yaml.safe_dump(document)}))
+    assert (
+        refused == f"{IN_ITS_FOLDER}: a program file; they stand under programs/ only"
+    )
+
+
+@pytest.mark.parametrize("text", ["!!bool x", "!!int x", "? [a]\n: 1", "!!timestamp x"])
+def test_a_text_that_yaml_cant_read_stops_nothing_else(repo, text) -> None:
+    assert repo.refused({"notes.txt": text}) == []
+    assert "not readable as YAML" in one(repo.refused({"notes.yaml": text}))
 
 
 def test_other_files_are_no_programs(repo) -> None:

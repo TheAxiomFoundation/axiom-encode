@@ -25,17 +25,23 @@ of a program that uses it, whichever of these ways the change takes (``lost_test
 from __future__ import annotations
 
 import re
+import tempfile
 from collections.abc import Iterator, Mapping
 from functools import lru_cache
+from pathlib import Path
 from typing import Any, NamedTuple
 
 import yaml
 
+from axiom_encode import program_assemble
 from axiom_encode.program_check import scripts
 from axiom_encode.program_check.change import REGULAR, Change, CheckError, Commit
 
 RECORDS = ".axiom/program-years/"
 SERIES = ".axiom/dated-rule-series.json"
+REQUESTS = ".axiom/composer/"
+#: What the YAML loader raises for a text that isn't readable, besides its own error.
+UNREADABLE = (ValueError, RecursionError, LookupError, AttributeError, TypeError)
 CHAPTERS = "programs/us/us-tariff-schedule/"
 CHAPTER_RULES = "us/policies/cbp/us-tariff-schedule/generated"
 
@@ -50,7 +56,7 @@ def load_yaml(content: bytes) -> Any:
     """The document, or a ``yaml.YAMLError``. Nobody may change what it returns."""
     try:
         return yaml.load(content, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
-    except (ValueError, RecursionError) as error:
+    except UNREADABLE as error:
         raise yaml.YAMLError(str(error)) from error
 
 
@@ -198,6 +204,24 @@ def _links(change: Change) -> Iterator[str]:
             yield f"{path}: {kind}; this repository holds ordinary files only"
 
 
+def _is_request(path: str, content: bytes) -> bool:
+    """A request of the composer: in its folder, and in the form that it reads.
+
+    Such a file names the program and its outputs too. The composer's own reader
+    decides, and it takes no key that it doesn't know, so no program passes as one.
+    """
+    if not path.startswith(REQUESTS):
+        return False
+    with tempfile.TemporaryDirectory() as folder:
+        file = Path(folder, "request.yaml")
+        file.write_bytes(content)
+        try:
+            program_assemble.load_slot_map(file)
+        except (yaml.YAMLError, *UNREADABLE):
+            return False
+    return True
+
+
 def _programs_elsewhere(change: Change) -> Iterator[str]:
     """The content says what a program is, not the name of the file."""
     new = change.after.entries
@@ -205,7 +229,11 @@ def _programs_elsewhere(change: Change) -> Iterator[str]:
     change.after.fetch(paths)
     for path in paths:
         document = _document(change.after, path)
-        if isinstance(document, dict) and {"program", "outputs"} <= document.keys():
+        if not isinstance(document, dict) or not {"program", "outputs"} <= set(
+            document
+        ):
+            continue
+        if not _is_request(path, change.after.read(path) or b""):
             yield f"{path}: a program file; they stand under programs/ only"
 
 
