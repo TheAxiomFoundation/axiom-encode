@@ -37735,6 +37735,7 @@ def _formula_branch_test_witnesses(
                 require_corroborated_dependencies=True,
                 local_corroboration=local_corroboration,
                 recorded_counts=recorded_counts,
+                rule_cases=asserted_cases,
                 annual_evidence=annual_evidence,
                 measurement_evidence=measurement_evidence,
                 formula_environment=formula_environment,
@@ -39104,11 +39105,13 @@ def _formula_execution_is_source_branch_witness(
     printed_operations: _PrintedOperationContext | None = None,
     local_corroboration: object | None = None,
     recorded_counts: Mapping[str, int] | None = None,
+    rule_cases: Sequence[dict[str, Any]] = (),
 ) -> bool:
     """Return whether one resolved execution proves the exact source branch.
 
     ``recorded_counts`` holds the numbers of rows that the engine counted in this
     case. The case need not assert them, and their row rules have no one value.
+    ``rule_cases`` holds every case that asserts the rule.
     """
 
     from .local_relation_source_evidence import (
@@ -39368,7 +39371,94 @@ def _formula_execution_is_source_branch_witness(
             selector_names,
             dependency_environment=dependency_environment,
         )
-    return any(_interval_contains(interval, value) for value in selector_values)
+    return any(
+        _interval_contains(interval, value) for value in selector_values
+    ) or _case_amount_reaches_printed_share(
+        case,
+        execution,
+        interval,
+        rule_cases=rule_cases,
+        selector_names=_rule_numeric_selector_names(rule),
+        # The text that `_formula_branch_interval` reads the range from.
+        source_text=authoritative_numeric_recall_text(branch.text.splitlines()[0]),
+        numeric_value_is_grounded=numeric_value_is_grounded,
+    )
+
+
+#: Words that turn "at or below 133% ..." into a bar or an exception. "Must not
+#: exceed" and its like only word the limit itself.
+_PRINTED_SHARE_REVERSED = re.compile(
+    r"\b(?:cannot|unless|except|denied|barred|disqualif\w*|"
+    r"(?:may|shall|must|will|can|is|are|does|do)\s+not)\b"
+    r"(?!\s+(?:exceed|be\s+(?:more|greater|higher|over|above)|"
+    r"more|greater|higher|over|above)\b)",
+    re.IGNORECASE,
+)
+
+
+def _case_amount_reaches_printed_share(
+    case: dict[str, Any],
+    execution: _FormulaExecution,
+    interval: _NumericInterval,
+    *,
+    rule_cases: Sequence[dict[str, Any]],
+    selector_names: set[str],
+    source_text: str,
+    numeric_value_is_grounded: NumericGroundingPredicate,
+) -> bool:
+    """Whether a case's amount is within "up to 133% of the guideline".
+
+    The range is one of shares, and the case holds dollars. The reading of
+    ``amount OP rate * base`` is the one of the boundary check. It counts only if
+    that comparison is the formula's only one, joined to plain names by ``and`` at
+    most, if the sentence doesn't bar the person below the limit, and if another
+    case of the rule lies above the limit.
+    """
+
+    boundary = interval.upper
+    expression = _parse_formula_expression(execution.leaf)
+    if (
+        boundary is None
+        or interval.lower is not None
+        or expression is None
+        or execution.trace
+        or _source_boundary_boolean_polarity(source_text) < 0
+        or _PRINTED_SHARE_REVERSED.search(source_text)
+    ):
+        return False
+    conditions = (
+        expression.values
+        if isinstance(expression, ast.BoolOp) and isinstance(expression.op, ast.And)
+        else [expression]
+    )
+    if [len(node.ops) for node in conditions if isinstance(node, ast.Compare)] != [
+        1
+    ] or not all(isinstance(node, (ast.Compare, ast.Name)) for node in conditions):
+        return False
+
+    def within_limit(tested_case: dict[str, Any]) -> bool | None:
+        evidence = _case_scaled_percentage_boundary_evidence(
+            tested_case,
+            execution,
+            boundary,
+            selector_names=selector_names,
+            source_text=source_text,
+            source_interval=interval,
+            source_boolean_polarity=1,
+            numeric_value_is_grounded=numeric_value_is_grounded,
+            at_boundary=False,
+        )
+        if not evidence:
+            return None
+        _key, _names, amount, _held, scaled_interval, _polarity = evidence[0]
+        limit = float(scaled_interval.upper.value)
+        if math.isclose(amount, limit, rel_tol=1e-9, abs_tol=1e-9):
+            return interval.upper_inclusive
+        return amount < limit
+
+    return within_limit(case) is True and any(
+        within_limit(other) is False for other in rule_cases
+    )
 
 
 def _unbound_matching_formula_rules(
@@ -45446,12 +45536,16 @@ def _case_scaled_percentage_boundary_evidence(
     source_interval: _NumericInterval | None,
     source_boolean_polarity: int,
     numeric_value_is_grounded: NumericGroundingPredicate,
+    at_boundary: bool = True,
 ) -> tuple[tuple[object, set[str], float, bool, _NumericInterval, int], ...]:
     """Find an asserted amount at a source-stated percent-of-base boundary.
 
     A percentage may be supplied by a source-bound imported rate rather than
     as a test input. In that case the tested boundary is ``rate * base`` in
     money, not the rate itself in the input map.
+
+    With ``at_boundary=False`` the amount may lie anywhere: the same reading then
+    gives the printed range in money (`_case_amount_reaches_printed_share`).
     """
     if not boundary.has_rate_context or source_interval is None:
         return ()
@@ -45535,11 +45629,14 @@ def _case_scaled_percentage_boundary_evidence(
                         ):
                             continue
                         _base_key, base = numeric_inputs[base_node.id]
-                        if base <= 0 or not math.isclose(
-                            amount,
-                            float(rate) * base,
-                            rel_tol=1e-9,
-                            abs_tol=1e-9,
+                        if base <= 0 or (
+                            at_boundary
+                            and not math.isclose(
+                                amount,
+                                float(rate) * base,
+                                rel_tol=1e-9,
+                                abs_tol=1e-9,
+                            )
                         ):
                             continue
                         scaled_source_interval = _NumericInterval(

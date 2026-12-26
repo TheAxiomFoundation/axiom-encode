@@ -1,0 +1,1 @@
+The check for a case that runs a sentence's computation reads a case's dollars as a share of the printed base when the sentence is "at or below 133% of the federal poverty guideline" and the formula compares one amount with that percentage times that base. A right rule no longer needs a case with an income near 0.
