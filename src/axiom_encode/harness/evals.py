@@ -172,7 +172,11 @@ from axiom_encode.yaml_anchor_expansion import expand_yaml_anchors, same_data
 from axiom_encode.yaml_serialization import safe_dump_yaml
 
 from ..replacement_check import _load_yaml as load_replacement_record_yaml
-from ..yaml_anchor_limit import OversizedDraftError, check_written_out_size
+from ..yaml_anchor_limit import (
+    MAX_WRITTEN_OUT_BYTES,
+    OversizedDraftError,
+    check_written_out_size,
+)
 from . import import_load_guard as _import_load_guard
 from . import surrounding_context as _surrounding_context
 from .amendment_timing import amendment_timing_issues
@@ -12117,6 +12121,20 @@ class _PipelineFileChanges:
         self.state = current
 
 
+# Review digests require plain YAML. Keep the model's compact companion only
+# for the next prompt, outside the serialized result and repair records.
+@dataclass(frozen=True)
+class RetryCompanion:
+    staged_sha256: str
+    staged_size: int
+    draft: str
+
+
+_RETRY_COMPANION: ContextVar[list[RetryCompanion] | None] = ContextVar(
+    "axiom_encode_retry_companion", default=None
+)
+
+
 def _records_pipeline_repairs(function):
     """Collect the pipeline repair record of one eval invocation into its result."""
 
@@ -12125,12 +12143,17 @@ def _records_pipeline_repairs(function):
         # A nested invocation keeps its own record.
         records: list[dict[str, object]] = []
         token = _PIPELINE_REPAIRS.set(records)
+        companions: list[RetryCompanion] = []
+        companion_token = _RETRY_COMPANION.set(companions)
         try:
             result = function(*args, **kwargs)
         finally:
+            _RETRY_COMPANION.reset(companion_token)
             _PIPELINE_REPAIRS.reset(token)
         if isinstance(result, EvalResult):
             result.pipeline_repairs = list(records)
+            if companions:
+                result._retry_companion = companions[-1]
         return result
 
     return wrapper
@@ -23873,6 +23896,7 @@ def _stage_companion_test_content(
 
     # The steps read the text after the comma step, which can make it parse.
     check_written_out_size(_normalize_comma_numeric_literals(content), test_path.name)
+    draft = content
 
     def run(repair: str, step: Callable[[str], str]) -> None:
         nonlocal content
@@ -23921,6 +23945,23 @@ def _stage_companion_test_content(
             text, rule_names=stripped_test_output_names
         ),
     )
+    companions = _RETRY_COMPANION.get()
+    limit = VALIDATION_RETRY_CANDIDATE_MAX_FILE_BYTES
+    if companions is not None and "*" in draft and len(draft.encode()) <= limit:
+        staged = content.encode()
+        if limit < len(staged) <= MAX_WRITTEN_OUT_BYTES:
+            try:
+                check_written_out_size(draft, test_path.name)
+                if any(
+                    isinstance(event, yaml.AliasEvent) for event in yaml.parse(draft)
+                ):
+                    companions.append(
+                        RetryCompanion(
+                            hashlib.sha256(staged).hexdigest(), len(staged), draft
+                        )
+                    )
+            except (yaml.YAMLError, OversizedDraftError):
+                pass
     return content
 
 
@@ -23937,6 +23978,9 @@ def _materialize_eval_artifact(
     workspace_artifacts: Mapping[str, str | None] | None = None,
 ) -> bool:
     """Write an eval artifact and optional companion test file from model output."""
+    companions = _RETRY_COMPANION.get()
+    if companions is not None:
+        companions.clear()
     records = _PIPELINE_REPAIRS.get()
     if records is not None:
         # The record follows the bytes on disk: a new materialization replaces

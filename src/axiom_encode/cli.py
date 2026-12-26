@@ -291,6 +291,7 @@ from .harness.evals import (
     REPAIR_ANSWER_REFUSED,
     VALIDATION_RETRY_CANDIDATE_MAX_FILE_BYTES,
     CodexLoginLinkError,
+    RetryCompanion,
     ValidationRetryCandidate,
     _amendment_documents_visible_in_context_manifest,
     _bind_eval_result_payload,
@@ -44167,6 +44168,7 @@ def _capture_validation_retry_candidate(
     result: Any,
     *,
     output_root: Path,
+    for_retry: bool = False,
 ) -> ValidationRetryCandidate:
     """Read one generated candidate through contained, bounded file handles."""
 
@@ -44180,16 +44182,27 @@ def _capture_validation_retry_candidate(
         max_bytes=VALIDATION_RETRY_CANDIDATE_MAX_FILE_BYTES,
     ).decode("utf-8", errors="strict")
     test_file = _rulespec_test_path(output_file)
-    tests = (
-        read_bounded_regular_file(
+    tests = None
+    if test_file.exists() or test_file.is_symlink():
+        compact = getattr(result, "_retry_companion", None) if for_retry else None
+        limit = VALIDATION_RETRY_CANDIDATE_MAX_FILE_BYTES
+        if isinstance(compact, RetryCompanion):
+            limit = compact.staged_size
+        raw = read_bounded_regular_file(
             generated_root,
             test_file,
             label="validator-rejected retry companion tests",
-            max_bytes=VALIDATION_RETRY_CANDIDATE_MAX_FILE_BYTES,
-        ).decode("utf-8", errors="strict")
-        if test_file.exists() or test_file.is_symlink()
-        else None
-    )
+            max_bytes=limit,
+        )
+        if (
+            isinstance(compact, RetryCompanion)
+            and len(raw) > VALIDATION_RETRY_CANDIDATE_MAX_FILE_BYTES
+        ):
+            if hashlib.sha256(raw).hexdigest() != compact.staged_sha256:
+                raise UnsafeCorpusPathError("Oversized companion changed after staging")
+            tests = compact.draft
+        else:
+            tests = raw.decode("utf-8", errors="strict")
     records = getattr(result, "pipeline_repairs", None)
     return ValidationRetryCandidate(
         rulespec=rulespec,
@@ -48585,6 +48598,7 @@ def _run_encode_attempts_with_retries(
                 candidate = _capture_validation_retry_candidate(
                     execution.result,
                     output_root=args.output,
+                    for_retry=True,
                 )
             except (OSError, UnicodeError, ValueError, RuntimeError) as exc:
                 execution.outcome["generation_retry_blocked"] = {
