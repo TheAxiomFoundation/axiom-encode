@@ -88,8 +88,15 @@ _FULL_DATES = tuple(
 _NUMERIC_DATE = re.compile(
     r"(?<![\d/-])(?P<m>\d{1,2})[/-](?P<day>\d{1,2})[/-](?P<year>\d{4}|\d{2})(?![\d/-])"
 )
-# "effective January 2024" states the first day of the month.
 _MONTH_AND_YEAR = re.compile(rf"\b{_MONTH},?\s+(?P<year>\d{{4}})(?!\d)", re.IGNORECASE)
+# "effective January 2024" and "for months beginning with January 2024" state the
+# first day of the month. "After January 2024", "the fifteenth day of January, 2024"
+# and "January 2024" alone don't, so the word must stand right before the month.
+_OPENING_MONTH = re.compile(
+    r"(?<![\w-])(?:effective(?:\s+in)?|starting(?:\s+in)?|beginning(?:\s+(?:in|with))?)"
+    rf"\s+{_MONTH},?\s+(?P<year>\d{{4}})(?!\d)",
+    re.IGNORECASE,
+)
 # A bare year; $2,024 and 2024.50 are amounts.
 _YEAR = re.compile(r"(?<![\d$.,])(?:19|20)\d\d(?![\d%]|[.,]\d)")
 _NUMBER = re.compile(
@@ -161,28 +168,32 @@ def _without_dates(text: str) -> str:
     return text
 
 
-def _months(text: str) -> set[date]:
-    """First day of every month that the text prints with a year and no day."""
+def _months(text: str, pattern: re.Pattern[str]) -> set[date]:
+    """First day of every month that the pattern finds with a year and no day."""
 
-    for pattern in _FULL_DATES:
-        text = pattern.sub(" ", text)
+    for full_date in _FULL_DATES:
+        text = full_date.sub("|", text)
     return {
         date(int(match["year"]), _month_number(match["month"]), 1)
-        for match in _MONTH_AND_YEAR.finditer(text)
+        for match in pattern.finditer(text)
         if int(match["year"]) > 0
     }
 
 
 def quote_states_day(quote: str, day: date, *, jurisdiction: str) -> str | None:
-    """Why the quote does not state exactly this day, or ``None``."""
+    """Why the quote does not state exactly this day, or ``None``.
+
+    Only an opening word makes a month the day; any other month still counts as
+    another date in the quote.
+    """
 
     month_first = jurisdiction.split("-", 1)[0] == "us"
-    text = quote if month_first else _NUMERIC_DATE.sub(" ", quote)
-    stated = _full_days(text, month_first=month_first) | _months(text)
-    if day not in stated:
+    text = quote if month_first else _NUMERIC_DATE.sub("|", quote)
+    stated = _full_days(text, month_first=month_first)
+    if day not in stated | _months(text, _OPENING_MONTH):
         return f"does not state {day}, the day after the last valid day"
-    if stated != {day}:
-        return f"also states {min(stated - {day})}; quote only the words of {day}"
+    if others := (stated | _months(text, _MONTH_AND_YEAR)) - {day}:
+        return f"also states {min(others)}; quote only the words of {day}"
     if not re.search(r"[^\W\d_]{3}", _without_dates(text)):
         return "holds nothing but the date; quote the words that say what starts then"
     return None
@@ -539,8 +550,10 @@ def _fields_of(rules: SequenceNode, position: int):
 
 _WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _STRING_OR_COMMENT = re.compile(r"'[^'\n]*'|\"[^\"\n]*\"|#[^\n]*")
-# The path of a file in a reference such as ``us:policies/x/y#name``.
-_REFERENCE = re.compile(r""":\s*([^\s#"']+/[^\s#"']+)""")
+# The path of a file in a reference such as ``us:policies/x/y#name``. Every colon is
+# tried: one can stand before the reference (``target: us:policies/x/y``) or in the
+# path (``us-la:statutes/47:294``).
+_REFERENCE = re.compile(r""":(?=\s*([^\s#"'\[\]{},]+/[^\s#"'\[\]{},]+))""")
 _PREFIX = re.compile(r"[A-Za-z][A-Za-z0-9_-]*\Z")
 # Every escape of a quoted YAML text: it can hide a letter or stick one to a name.
 _ESCAPE = re.compile(
@@ -672,18 +685,15 @@ def _undone(match: re.Match[str]) -> str:
 
 
 class _Files:
-    """The base files of one plan, read once."""
+    """The base files of one plan, read once.
+
+    A rule file is any file but a companion that holds the engine's format mark,
+    wherever it lies: a State manual can have a folder of its own.
+    """
 
     def __init__(self, base_files: Mapping[str, bytes]):
         self.raw = {
-            path: raw
-            for path, raw in base_files.items()
-            if path.endswith(".yaml") and not path.startswith(".")
-        }
-        self.modules = {
-            path
-            for path in self.raw
-            if not path.startswith(PROGRAM_ROOT) and not path.endswith(".test.yaml")
+            path: raw for path, raw in base_files.items() if path.endswith(".yaml")
         }
         self._documents: dict[str, object] = {}
         self._rules: dict[str, dict[str, Mapping[str, Any]]] = {}
@@ -692,6 +702,11 @@ class _Files:
         self._texts: dict[str, str] = {}
         self._holding: dict[str, set[str]] = {}
         self._references: dict[str, set[str]] | None = None
+        self.modules = {
+            path
+            for path in self.raw
+            if not path.endswith(".test.yaml") and "rulespec/v1" in self.text(path)
+        }
 
     def document(self, path: str) -> object:
         if path not in self._documents:
@@ -743,13 +758,36 @@ class _Files:
             self._rules[path] = found
         return self._rules[path]
 
+    def listed_imports(self, path: str) -> list[str]:
+        """The texts under ``imports``, whichever way YAML writes the list.
+
+        The engine takes a list of texts and nothing else. Any other form could
+        hide a file that puts two others together, so it refuses the plan.
+        """
+
+        if "imports" not in self.text(path):
+            return []
+        document = self.document(path)
+        items = document.get("imports") if isinstance(document, dict) else None
+        if items is None:
+            return []
+        if not isinstance(items, list) or not all(
+            isinstance(item, str) for item in items
+        ):
+            raise _refuse(
+                f"cannot read the imports of {path}, which are no list of files"
+            )
+        return items
+
     def _named_by(self) -> dict[str, set[str]]:
-        """For every file, the modules that hold a reference to it anywhere."""
+        """For every file, the modules that import it or hold a reference to it."""
 
         if self._references is None:
             self._references = {}
             files: dict[tuple[str, str], str] = {}
             for path in self.modules:
+                for item in self.listed_imports(path):
+                    self._references.setdefault(_file_of(item), set()).add(path)
                 text = self.text(path)
                 for match in _REFERENCE.finditer(text):
                     prefix = _PREFIX.search(
@@ -757,7 +795,7 @@ class _Files:
                     )
                     if prefix is None:
                         continue
-                    key = prefix[0], match[1].rstrip(",;)]}")
+                    key = prefix[0], match[1].rstrip(";)")
                     if key not in files:
                         files[key] = _file_of(":".join(key))
                     self._references.setdefault(files[key], set()).add(path)
@@ -795,13 +833,9 @@ class _Files:
             seen: set[str] | None = set()
             pending = [path]
             while pending and seen is not None:
-                document = self.document(pending.pop())
-                items = document.get("imports") if isinstance(document, dict) else None
-                for item in items if isinstance(items, list) else [items]:
-                    if item is None:
-                        continue
-                    target = _file_of(str(item))
-                    if not isinstance(item, str) or target not in self.raw:
+                for item in self.listed_imports(pending.pop()):
+                    target = _file_of(item)
+                    if target not in self.raw:
                         seen = None
                         break
                     if target not in seen:
@@ -809,16 +843,6 @@ class _Files:
                         pending.append(target)
             self._imports[path] = seen
         return self._imports[path]
-
-    def gets_from_elsewhere(self, path: str, name: str, source: str) -> bool:
-        """Whether the name comes from an import, and not from the source."""
-
-        imports = self.imports(path)
-        return (
-            imports is not None
-            and source not in imports
-            and any(name in self.rules(target) for target in imports)
-        )
 
     def read_after(self, path: str, last: date) -> dict[str, set[str]]:
         """What each rule of the file can read after the last day."""
@@ -903,9 +927,12 @@ def rules_without_an_answer(
 
     A formula reads a rule of another file by its bare name, and the name can be
     joined by that file's imports, by a third file or by a program. So a rule reads
-    an ended one when it holds the name after the last day, its file neither defines
-    the name nor gets it from somewhere else, and something joins the two files. A
-    file with an unknown import counts as joined.
+    an ended one when it holds the name after the last day and something joins the
+    two files. A file with an unknown import counts as joined.
+
+    The engine puts the rules of joined files into one list. So a rule with the name
+    of an ended one counts as its reader too, and it excuses no other reader: which
+    of the two a formula gets isn't decided here.
 
     A ``sets`` relation hands the value of a rule to a rule of another file, which
     then answers as it does, wherever the ended file is included.
@@ -924,18 +951,13 @@ def rules_without_an_answer(
                 continue
             for name, read in files.read_after(path, last).items():
                 rule = (path, name)
-                if not read & names or (rule in lost and rule not in handed):
+                held = (read | {name}) & names
+                if not held or (rule in lost and rule not in handed):
                     continue
                 sources = {
                     (source, used)
                     for source, used in lost
-                    if used in read
-                    and (source, used) != rule
-                    and (
-                        path == source
-                        or used not in files.rules(path)
-                        and not files.gets_from_elsewhere(path, used, source)
-                    )
+                    if used in held and (source, used) != rule
                 }
                 if sources - handed:
                     lost.add(rule)

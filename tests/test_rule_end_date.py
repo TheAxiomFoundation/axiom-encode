@@ -287,6 +287,8 @@ def test_the_answers_are_compared_day_by_day():
             "also states 2023-10-03",
         ),
         ("in effect 1/1/2024 to 6/30/2024", "also states 2024-06-30"),
+        ("Effective January 2024 through June 2024.", "also states 2024-06-01"),
+        ("The March 2023 notice is effective January 2024.", "also states 2023-03-01"),
         ("January 1, 2024", "holds nothing but the date"),
         ("", "quote must be a text"),
     ],
@@ -303,12 +305,50 @@ def test_the_quote_states_the_day_after_the_last_one(quote, reason):
         "effective 2024-01-01",
         "takes effect on the 1st day of January, 2024",
         "effective Jan. 1, 2024",
-        "Effective Date: January 2024",
+        "Effective January 2024",
+        "are effective in January 2024",
+        "for quarters beginning January 2024",
+        "for quarters beginning in January, 2024",
+        "for months beginning with January 2024",
+        "starting Jan. 2024",
+        "starting in\n  January 2024",
     ],
 )
 def test_other_printed_forms_of_the_day_count(quote):
     first = {"corpus_citation_path": CITATION, "quote": quote}
     assert build(first_new_day=first)[0].files
+
+
+@pytest.mark.parametrize(
+    "quote",
+    [
+        "January 2024",
+        "The new limits apply in January 2024",
+        "applies after January 2024",
+        "before January 2024",
+        "through January 2024",
+        "until January 2024",
+        "by January 2024",
+        "takes effect at the end of January 2024",
+        "takes effect on the fifteenth day of January, 2024",
+        "beginning on the fifteenth day of January, 2024",
+        "Form 12 (January 2024) replaces the table",
+        "Effective Date: January 2024",
+        "effective after January 2024",
+        "ineffective January 2024",
+        "non-effective January 2024",
+        "effective June 30, 2023 January 2024",
+    ],
+)
+def test_a_month_is_a_day_only_right_after_an_opening_word(quote):
+    first = {"corpus_citation_path": CITATION, "quote": quote}
+    assert "quote does not state 2024-01-01" in refusal(first_new_day=first)
+
+
+def test_a_date_that_does_not_count_joins_no_words():
+    quote, day = "effective 4/1/2023 January 2024", date(2024, 1, 1)
+    reason = rule_end_date.quote_states_day(quote, day, jurisdiction="uk")
+    assert "does not state" in reason
 
 
 def test_a_numeric_date_counts_only_where_the_month_comes_first():
@@ -497,6 +537,13 @@ def test_a_file_that_only_names_the_module_is_listed_and_no_reason_to_refuse():
     [primary] = migration.receipt["primaries"]
     assert primary["files_that_name_the_module"] == [READER]
     assert primary["readers_in_other_files"] == []
+    # A proof names it too, on a line of its own or in a pair of braces.
+    for target in ("target: {}\n", "{{target: {}, hash: x}}\n"):
+        proof = target.format("us:policies/example/income-limits#pregnant_limit")
+        text = HEAD + f"rules:\n  - name: overview\n    metadata:\n      {proof}"
+        migration, _ = build(files={PINNER: text})
+        [primary] = migration.receipt["primaries"]
+        assert primary["files_that_name_the_module"] == [PINNER]
 
 
 PROGRAM = "programs/us-xx/medical/fy-2026.yaml"
@@ -576,6 +623,76 @@ def test_every_spelling_that_the_engine_reads_joins_the_files(written):
         f"imports:\n  - {written}\n  - us:policies/example/eligibility\nrules: []\n"
     )
     assert f"{READER} (is_eligible)" in refusal(files={READER: alone, SECOND: third})
+
+
+IMPORTS = "imports:\n  - us:policies/example/income-limits#pregnant_effective_limit\n"
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        "imports: [us:policies/example/income-limits]\n",
+        "imports: [us:policies/example/benefit,us:policies/example/income-limits#a]\n",
+        "imports: ['us:policies/example/income-limits']\n",
+        "imports: [\n  us:policies/example/income-limits,\n]\n",
+        "? imports\n: [us:policies/example/income-limits]\n",
+        '"\\x69mports": [us:policies/example/income-limits]\n',
+    ],
+)
+def test_a_list_of_imports_on_one_line_is_read(written):
+    text = READER_TEXT.replace(IMPORTS, written)
+    assert text != READER_TEXT
+    files = {READER: text, SECOND: HEAD + "rules: []\n"}
+    assert f"{READER} (is_eligible)" in refusal(files=files)
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        "imports: us:policies/example/income-limits\n",
+        "imports: {file: us:policies/example/income-limits}\n",
+        "imports:\n  - [us:policies/example/income-limits]\n",
+        "imports:\n  - us:policies/example/income-limits\n  - 12\n",
+        "imports: 0\n",
+    ],
+)
+def test_imports_that_are_no_list_of_texts_refuse_the_plan(written):
+    # The file holds no ended name, but it could put two others together.
+    text = HEAD + written + "rules: []\n"
+    assert f"cannot read the imports of {SECOND}" in refusal(files={SECOND: text})
+
+
+def test_a_rule_file_without_imports_or_with_an_empty_key_is_read():
+    files = {SECOND: HEAD + "imports:\nrules: []\n", OTHER: HEAD + "imports: []\n"}
+    assert build(files=files)[0].files
+
+
+@pytest.mark.parametrize(
+    "path", ["us/statutes/47:294.yaml", "us/regulations/he-w-700/He-W 704/04.yaml"]
+)
+def test_a_colon_or_a_space_in_a_path_hides_no_import(path):
+    alone = READER_TEXT.replace(IMPORTS, "")
+    first = HEAD + "imports:\n  - us:policies/example/income-limits\nrules: []\n"
+    reference = path.removesuffix(".yaml").replace("/", ":", 1)
+    joins = HEAD + (
+        f"imports:\n  - {reference}\n  - us:policies/example/eligibility\nrules: []\n"
+    )
+    files = {READER: alone, path: first, SECOND: joins}
+    assert f"{READER} (is_eligible)" in refusal(files=files)
+
+
+# As in the Missouri manual: the engine's format in a folder of its own.
+MANUAL = "us-mo/manual/dss/snap/1115-035-25/block-1.yaml"
+
+
+@pytest.mark.parametrize(
+    "path", [MANUAL, "limits.yaml", "programs/us-xx/limits.yaml", ".drafts/limits.yaml"]
+)
+def test_a_rule_file_outside_the_usual_folders_is_searched(path):
+    assert f"{path} (is_eligible)" in refusal(files={path: READER_TEXT})
+    # A file that isn't in the engine's format holds no rule.
+    other = READER_TEXT.replace("format: rulespec/v1\n", "")
+    assert build(files={path: other})[0].files
 
 
 @pytest.mark.parametrize(
@@ -665,30 +782,49 @@ def test_a_reader_that_only_another_file_or_a_program_joins_counts():
     assert build(files={READER: alone})[0].files
 
 
-def test_a_name_that_the_file_has_from_elsewhere_makes_no_reader():
+def test_a_second_rule_with_the_name_in_a_joined_file_excuses_no_reader():
     other = HEAD + (
         "rules:\n  - name: pregnant_effective_limit\n    kind: parameter\n"
         "    dtype: Rate\n    versions:\n      - effective_from: '2020-01-01'\n"
         "        formula: '2.00'\n"
     )
     elsewhere = READER_TEXT.replace("income-limits#", "other-limits#")
-    joins = {PROGRAM: JOINING_PROGRAM}
-    assert build(files={READER: elsewhere, OTHER: other, **joins})[0].files
-    # Its own rule with the name, too.
-    own = (
-        READER_TEXT.replace(
-            "imports:\n  - us:policies/example/income-limits#pregnant_effective_limit\n",
-            "",
-        )
-        + other.split("rules:\n")[1]
+    same = f"{OTHER} (pregnant_effective_limit)"
+    third = HEAD + (
+        "imports:\n  - us:policies/example/eligibility\n"
+        "  - us:policies/example/income-limits\nrules: []\n"
     )
-    assert build(files={READER: own, **joins})[0].files
-    # Without either, the program gives the file the ended rule.
-    none = own.split("  - name: pregnant_effective_limit\n")[0]
-    assert f"{READER} (is_eligible)" in refusal(files={READER: none, **joins})
+    for joins in ({PROGRAM: JOINING_PROGRAM}, {SECOND: third}):
+        text = refusal(files={READER: elsewhere, OTHER: other, **joins})
+        assert f"{READER} (is_eligible)" in text
+        assert same in text
+    # A rule with the name in the reader's own file excuses it no more.
+    own = READER_TEXT.replace(IMPORTS, "") + other.split("rules:\n")[1]
+    text = refusal(files={READER: own, **joins})
+    assert f"{READER} (is_eligible)" in text
+    assert f"{READER} (pregnant_effective_limit)" in text
+    # Nothing puts these files together with the ended one.
+    assert build(files={READER: elsewhere, OTHER: other})[0].files
+    assert build(files={READER: own})[0].files
     # An import that isn't in the tree could bring in anything.
     unknown = elsewhere.replace("rules:", "  - uk:policies/unknown\nrules:")
     assert f"{READER} (is_eligible)" in refusal(files={READER: unknown, OTHER: other})
+
+
+def test_a_case_of_the_same_name_in_a_joined_file_counts_too():
+    companion = OTHER.replace(".yaml", ".test.yaml")
+    cases = (
+        "- name: too late\n  period: 2024-03\n  output:\n"
+        "    us:policies/example/other-limits#pregnant_limit: 1.6\n"
+    )
+    joined = TEXT.replace(
+        "rules:\n", "imports:\n  - us:policies/example/income-limits\nrules:\n"
+    )
+    readers = program_changed(
+        (OTHER, "pregnant_limit"), (OTHER, "pregnant_effective_limit")
+    )
+    files = {OTHER: joined, companion: cases}
+    assert f"{companion} case too late" in refusal(files=files, new_state=readers)
 
 
 FEDERAL = "us/regulations/1-cfr/1/1.yaml"
@@ -1347,9 +1483,22 @@ def test_a_member_of_a_dated_series_is_refused(tmp_path, monkeypatch):
     command_refuses(checkout, "is a member of the dated series limits")
 
 
-def test_the_command_and_the_guard_read_the_programs(tmp_path, monkeypatch, capsys):
+def test_the_command_and_the_guard_read_programs_and_every_rule_file(
+    tmp_path, monkeypatch, capsys
+):
     shown = PROGRAM_TEXT.replace("aged", "pregnant")
-    checkout = make_checkout(tmp_path, monkeypatch, files={PROGRAM: shown})
+    checkout = make_checkout(
+        tmp_path, monkeypatch, files={PROGRAM: shown, MANUAL: READER_TEXT}
+    )
+    command_refuses(checkout, re.escape(f"{MANUAL} (is_eligible)"))
+
+    (checkout.repo / MANUAL).write_text(
+        READER_TEXT.replace("income_share <= pregnant_effective_limit", "1")
+    )
+    git(checkout.repo, "commit", "-am", "the manual reads another rule")
+    checkout.base = git(checkout.repo, "rev-parse", "HEAD")
+    plan = json.loads(checkout.args.plan.read_text())
+    checkout.args.plan.write_text(json.dumps({**plan, "base_commit": checkout.base}))
     command_refuses(checkout, f"the program {PROGRAM} shows pregnant_limit")
 
     (checkout.repo / PROGRAM).write_text(PROGRAM_TEXT)
@@ -1361,6 +1510,7 @@ def test_the_command_and_the_guard_read_the_programs(tmp_path, monkeypatch, caps
     receipt = json.loads((checkout.repo / report["receipt_path"]).read_bytes())
     [primary] = receipt["primaries"]
     assert primary["programs_that_include_the_module"] == [PROGRAM]
+    assert primary["files_that_name_the_module"] == [MANUAL, PINNER]
     assert (
         cli._retired_source_metadata_change_set_issues(
             checkout.repo, changed(report), base_ref=checkout.base
