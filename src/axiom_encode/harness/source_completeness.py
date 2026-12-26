@@ -796,6 +796,73 @@ _FOOTNOTE_ASTERISK = re.compile(
     r"(?:(?<=\s)|^)\*(?=[A-Za-z]{2})"
     r"|(?<=[A-Za-z]{2})\*(?=[ \t]+[A-Za-z]{2}|[ \t]*(?:$|[.,;:)\n]))"
 )
+# A slash directly between two words joins their names ("Heating/Cooling SUA",
+# "medical/surgical", also where the line breaks after it). It is a division only
+# where the text says so (`_slash_states_division`).
+_WORD_SLASH = re.compile(r"(?<=[^\W\d_])(?P<slash>/)(?=(?:[ \t]*\r?\n[ \t]*)?[^\W\d_])")
+# An amount per period, mile or visit ("$40/day", "23.5¢/mile") is a stated rate,
+# like "$40 per day". A bare number ("income/12", "945/month") keeps its slash.
+_AMOUNT_RATE_SLASH = re.compile(
+    r"(?:[$€£][ ]?\d[\d,]*(?:\.\d+)?|(?<![\d.,])\d+(?:\.\d+)?[ ]?¢)(?P<slash>/)"
+    r"(?=(?:hour|hr|day|week|wk|month|mo|quarter|qtr|year|yr|mile|visit)s?\b)",
+    flags=re.IGNORECASE,
+)
+_ROUND_THE_CLOCK_SLASH = re.compile(r"(?<![\w$.,/])24(?P<slash>/)7(?![\d/%]|[.,]\d)")
+# The end of a sentence, as `_source_clause_spans` cuts clauses.
+_SLASH_SENTENCE_END = re.compile(r";|[.!?](?=[ \t]+[A-ZÄÖÜ(]|[ \t]*(?:\r?\n|\Z))")
+_SLASH_SENTENCE_REACH = 600
+# A sentence that prints an operator or names an operation keeps every slash.
+_SLASH_SENTENCE_OPERATION = re.compile(
+    r"[\w)%|][ \t]*=|[×÷]|[\w)][ \t]*\*[ \t]*[\w($]|\bx(?=\s*[$(\d])|"
+    r"\b(?:formula|ratio|quotient|fraction|proportion|numerator|denominator|"
+    r"divid(?:e[ds]?|ing)|multipl(?:y|ied|ies|ying|ication)|"
+    r"times(?=\s+(?:the|an?|\$|\d))|plus|minus|add(?:s|ed|ing)?|"
+    r"subtract(?:s|ed|ing|ion)?|sum|difference|geteilt)\b",
+    flags=re.IGNORECASE,
+)
+# A total, a number or a size behind the slash is a divisor ("ATI excess/Total ATI
+# excess", "payments/number of paid weeks", "income/household size"). So are
+# several people or periods behind an amount ("income/months worked").
+_SLASH_DIVISOR = re.compile(
+    r"(?:the\s+)?(?:total|(?:average\s+|total\s+)?numbers?\s+of|"
+    r"(?:(?:household|family|unit|group|assistance|filing|budget)\s+){0,3}size)\b",
+    flags=re.IGNORECASE,
+)
+_SLASH_AMOUNT_NAME = re.compile(
+    r"(?:income|amount|cost|payment|expense|allowance|benefit|rent|wage|earning|"
+    r"tax|credit|deduction|price|balance|resource|asset|total)s?",
+    flags=re.IGNORECASE,
+)
+_SLASH_COUNTED_DIVISOR = re.compile(
+    r"(?:(?:members|persons|people|individuals|children|participants|recipients|"
+    r"days|weeks|months|quarters|years|periods)\b|hours\s+worked\b)",
+    flags=re.IGNORECASE,
+)
+# Before "number of ..." or "family size" these words name a second reading of the
+# same quantity: "the percentage/number of rebates", "Household/Family Size".
+_SLASH_SAME_QUANTITY_NAME = re.compile(
+    r"(?:percent|percentage|number|name|type|household|family|unit|group)s?",
+    flags=re.IGNORECASE,
+)
+# One-letter names in lower case may be a formula's ("a/b"); these are words.
+_SLASH_ABBREVIATION = re.compile(
+    r"(?<![\w/])(?:n/a|c/o|w/o|d/b/a)(?![\w/])", flags=re.IGNORECASE
+)
+_ONE_LETTER_DEFINITION = re.compile(
+    r"\bwhere\b\W{0,4}[A-Za-z]\s+(?:is|are|means|equals?)\b", flags=re.IGNORECASE
+)
+# "6+ Members", "10+ persons" and "60+ months" mean "or more", not an addition. So
+# does the last label of a size table before a word or an amount of money.
+_COUNT_OR_MORE_PLUS = re.compile(
+    r"(?<![\w.,$€£/+*×÷=−–-])(?P<count>\d{1,3})(?P<plus>\+)"
+    r"(?:(?=\s{0,2}(?:members?|persons?|people|individuals?|children|child|adults?|"
+    r"participants?|recipients?|households?|HHs?|AGs?|"
+    r"years?|quarters?|months?|weeks?|days?|hours?)\b)|"
+    r"(?P<label>(?=\s+(?:[$€£]|[^\W\d_]))))",
+    flags=re.IGNORECASE,
+)
+_SIZE_ROW_CELLS = r"(?:\s+(?:[$€£][ ]?)?\d[\d,]*(?:\.\d+)?)*\s+"
+_SIZE_ROW_REACH = 160
 _LIST_BULLET = "•"
 # Masked typography becomes this sentinel, not a space, so the operand and
 # operator patterns cannot join the words on either side of it.
@@ -816,9 +883,9 @@ _US_ADMINISTRATIVE_PROSE_SCOPE: contextvars.ContextVar[bool] = contextvars.Conte
 )
 # The manual reading of word slashes and spaced word dashes, outside manuals:
 # only in a complete-source analysis of a unit whose whole text states no
-# money and no percent (`per member/per month rate $4,423,918` keeps its
-# slash). The decision is the unit's, so a clause and a proof excerpt of the
-# same unit read alike.
+# money and no percent (`income - expenses, at most $500` keeps its dash). The
+# decision is the unit's, so a clause and a proof excerpt of the same unit read
+# alike. A slash directly between two words needs no scope (`_WORD_SLASH`).
 _US_ADMINISTRATIVE_WORD_PROSE: contextvars.ContextVar[bool] = contextvars.ContextVar(
     "_US_ADMINISTRATIVE_WORD_PROSE", default=False
 )
@@ -10002,6 +10069,93 @@ def _proven_printed_size_table_scope(
         _PROVEN_PRINTED_SIZE_TABLES.reset(token)
 
 
+def _slash_states_division(text: str, start: int, end: int) -> bool:
+    """Whether the slash at ``text[start:end]`` divides rather than joins or rates.
+
+    The caller has recognized its form: two words, a rate or "24/7". The answer
+    comes from the slash's own sentence, so a clause, a proof excerpt that holds
+    the sentence and the whole unit read alike. In doubt it is a division.
+    """
+
+    floor = max(0, start - _SLASH_SENTENCE_REACH)
+    sentence_start = max(
+        (match.end() for match in _SLASH_SENTENCE_END.finditer(text, floor, start)),
+        default=floor,
+    )
+    ceiling = min(len(text), end + _SLASH_SENTENCE_REACH)
+    sentence_end = _SLASH_SENTENCE_END.search(text, end, ceiling)
+    sentence = text[sentence_start : sentence_end.start() if sentence_end else ceiling]
+    if _SLASH_SENTENCE_OPERATION.search(sentence):
+        return True
+    before = re.search(r"\w*\Z", text[max(0, start - 64) : start]).group()
+    following = text[end : end + 96].lstrip()
+    after = re.match(r"\w*", following).group()
+    if before[-1:].isdigit():
+        return False
+    if "_" in before or "_" in after:
+        return True
+    if len(before) == len(after) == 1:
+        if any(
+            match.start() < start < match.end()
+            for match in _SLASH_ABBREVIATION.finditer(
+                text, max(0, start - 8), min(len(text), end + 8)
+            )
+        ):
+            return False
+        if (before + after).islower():
+            return True
+    if 1 in (len(before), len(after)) and _ONE_LETTER_DEFINITION.search(sentence):
+        return True
+    if _SLASH_DIVISOR.match(following):
+        return not _SLASH_SAME_QUANTITY_NAME.fullmatch(before)
+    return bool(
+        _SLASH_AMOUNT_NAME.fullmatch(before) and _SLASH_COUNTED_DIVISOR.match(following)
+    )
+
+
+def _prose_slash_spans(text: str) -> list[tuple[int, int]]:
+    """Spans of the slashes that join two words or state a rate."""
+
+    return [
+        match.span("slash")
+        for pattern in (_WORD_SLASH, _AMOUNT_RATE_SLASH, _ROUND_THE_CLOCK_SLASH)
+        for match in pattern.finditer(text)
+        if not _slash_states_division(text, *match.span("slash"))
+    ]
+
+
+def _size_label_before(text: str, end: int, size: int) -> re.Match[str] | None:
+    """The table label that ends in ``size`` ("5", "4-5"), then only amounts."""
+
+    return re.compile(
+        rf"(?<![\w$€£.,/+-])(?:(?P<low>\d{{1,2}})[ ]?[-–][ ]?)?{size}{_SIZE_ROW_CELLS}\Z"
+    ).search(text, max(0, end - _SIZE_ROW_REACH), end)
+
+
+def _or_more_plus_spans(text: str) -> list[tuple[int, int]]:
+    """Spans of the plus in "6+ Members" and in the last label of a size table.
+
+    A label without a word of its own needs the two labels before it, alone or
+    with their amounts ("4 5 6+", "4 $223 5 $261 6+ $299"), or one range from 1
+    ("1-5 6+").
+    """
+
+    spans: list[tuple[int, int]] = []
+    for match in _COUNT_OR_MORE_PLUS.finditer(text):
+        if match["label"] is not None:
+            size = int(match["count"])
+            last = _size_label_before(text, match.start(), size - 1)
+            if last is None:
+                continue
+            low = last["low"]
+            if low != "1" and not _size_label_before(
+                text, last.start(), int(low or size - 1) - 1
+            ):
+                continue
+        spans.append(match.span("plus"))
+    return spans
+
+
 def _without_manual_typography_operators(source_text: str) -> str:
     """Blank manual typography that only looks like arithmetic, keeping offsets."""
 
@@ -10032,7 +10186,13 @@ def _without_manual_typography_operators(source_text: str) -> str:
         for start, end in other_bullets:
             if _is_list_item_article_bullet(source_text, start, end):
                 masked[start] = _TYPOGRAPHY_MASK
-    states_formula = bool(_MANUAL_FORMULA_SIGNAL.search("".join(masked)))
+    without_typography = "".join(masked)
+    states_formula = bool(_MANUAL_FORMULA_SIGNAL.search(without_typography))
+    for start, end in (
+        *_prose_slash_spans(without_typography),
+        *_or_more_plus_spans(without_typography),
+    ):
+        masked[start:end] = _TYPOGRAPHY_MASK * (end - start)
     if not states_formula:
         for match in _ORDINAL_RANGE_DASH.finditer(source_text):
             masked[match.start("dash") : match.end("dash")] = _TYPOGRAPHY_MASK * (
@@ -34362,6 +34522,17 @@ def _companion_test_issues(
                 found=f"no case at {rendered}",
             )
         )
+    from .open_ended_rows import open_ended_row_issues
+
+    issues.extend(
+        open_ended_row_issues(
+            boundary_branches,
+            branches=branches,
+            asserted_by_rule=asserted_by_rule,
+            declarations=input_declarations or {},
+            corpus_citation_path=corpus_citation_path,
+        )
+    )
 
     exception_branches = _source_exception_branches(
         source_text,

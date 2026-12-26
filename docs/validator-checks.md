@@ -1435,6 +1435,44 @@ gives nothing there, gets no finding about further members. The other two findin
 still apply to it. The check doesn't read the companion cases, and it adds nothing
 where the checks before it already refuse the module.
 
+## Slashes and plus signs that compute nothing
+
+The whole-source check asks for a formula where the text states a computation. It
+finds one by an operator between two words or numbers, among other signs. These
+slashes and plus signs are no operators, in any source:
+
+- **A slash directly between two words** joins them: "Heating/Cooling SUA", "the
+  standard allowance for heating/cooling", "30 hours/week". The line may break after
+  the slash.
+- **A rate:** an amount with its currency sign, directly before a slash and a period,
+  "mile" or "visit": "$40/day", "23.5¢/mile". "24/7" is one too.
+- **"6+ Members":** a count with a plus sign directly before a word for people or
+  time means "or more". So does the last label of a table by size, before a word or
+  an amount, if the two labels before it are there ("4 $223 5 $261 6+ $299").
+
+In doubt a slash divides. It stays a division
+
+- in a sentence that prints "=", "×", "÷" or "x" before a number, or that names an
+  operation ("ratio", "divided", "multiply", "plus", "added");
+- before a total, a number or a size: "excess/Total excess", "payments/number of
+  paid weeks", "income/household size". "Percentage/number of rebates" and
+  "Household/Family Size" give one thing two names and are none;
+- behind an amount and before several people or periods: "income/months worked";
+- between one-letter names in lower case ("a/b"), in capitals where the sentence says
+  what a letter is ("A/B, where A is the rent"), and between names with "_";
+- beside a bare number ("income/12", "945/month") and with a space beside it
+  ("income / household size"). In a U.S. manual a slash with spaces between two
+  words was prose before, and still is.
+
+"$448 + $225 for each additional member" keeps its plus sign.
+
+A row such as "6+ Members $308" stands for every larger household too. So the
+companion cases must hold one above six that asserts $308
+(`complete-source-unit:tests/boundary-unexercised`). If no case asserts the amount
+itself, any case with a larger count is enough. The check reads counts from the
+inputs and from the rows of relations. It leaves a module alone whose cases give
+none, for example because it imports the size.
+
 ## Counts of weeks
 
 The number reader turns a printed "26 weeks" into 182 days, and it also reads
