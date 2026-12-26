@@ -11910,7 +11910,11 @@ def _analyze_rulespec_payload(
             ),
             exempt={i for span in illustrations for i in range(*span)},
         )
-        return asked + hidden
+        return asked + tuple(
+            occurrence
+            for occurrence in hidden
+            if not _temporal_occurrence_is_recall_exempt_preface(occurrence, text)
+        )
 
     source_occurrences = _structural_source_view(
         demanded_occurrences(source_inventory, numeric_recall_text, source_recall_map),

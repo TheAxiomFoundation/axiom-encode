@@ -14,6 +14,7 @@ from types import SimpleNamespace
 import pytest
 
 from axiom_encode.harness import source_completeness as sc
+from axiom_encode.harness.validator_pipeline import NumericOccurrence
 from tests.test_numeric_recall_closed_forms import (
     INVENTORY,
     _demanded,
@@ -244,6 +245,17 @@ def test_a_counted_noun_wins_over_the_name_before_the_number():
 def test_a_number_that_only_names_something_does_not_come_back(words):
     analysis = _analysis(f"(b) Part B {words}", MASSACHUSETTS)
     assert analysis.source_numeric_occurrence_values == ()
+
+
+def test_hidden_preface_year_stays_exempt(monkeypatch):
+    source = "For taxable years beginning after December 31, 2024, pay $50."
+    # The tokenizer normally drops this date before hidden quantities are read.
+    start = source.index("2024")
+    year = NumericOccurrence(2024, start, start + 4, "2024", has_temporal_context=True)
+    monkeypatch.setattr(
+        sc, "_quantities_that_the_recall_text_hides", lambda *args, **kwargs: (year,)
+    )
+    assert _analysis(source, MASSACHUSETTS).source_numeric_occurrence_values == (50,)
 
 
 def test_a_number_that_the_recall_text_shows_is_asked_for_once():
