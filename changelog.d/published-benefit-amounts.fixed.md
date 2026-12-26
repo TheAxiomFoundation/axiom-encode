@@ -1,0 +1,1 @@
+Accept labelled benefit amounts, including California utility allowances, and nearby whole-dollar results in parentheses. Check quoted notices in context and flag formulas that use only a superseded amount.

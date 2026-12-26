@@ -276,8 +276,10 @@ from .source_completeness import (
     _LINE_BREAK_CHARS,
     CompleteSourceUnitAnalysis,
     _case_runtime_period_start,
+    _is_published_amount,
     _is_us_manual_citation_path,
     _nested_outline_marker_spans,
+    _published_amounts,
     _qualified_parenthesized_legal_outline_markers,
     _us_manual_prose_scope,
     analyze_complete_source_unit,
@@ -28742,8 +28744,52 @@ def _deferred_output_source_value_symbols(payload: dict[str, Any]) -> set[str]:
     return symbols
 
 
-def find_unused_modifier_parameter_issues(content: str) -> list[str]:
-    """Reject monetary formulas that ignore source-stated modifier parameters."""
+def _whole_notice_in_source(quote: str, source_texts: Mapping[str, str]) -> bool:
+    """Require sentence or paragraph boundaries and no introductory list heading."""
+    words = r"\s+".join(map(re.escape, quote.split()))
+    pattern = re.compile(r"(?<!\S)" + words + r"(?=\.?(?:\s|$))")
+    for source in source_texts.values():
+        for match in pattern.finditer(source):
+            before, after = source[: match.start()], source[match.end() :]
+            # Whitespace matching must not invent paragraph breaks in the page.
+            if not _is_published_amount(match.group()):
+                continue
+            if before.strip() and not re.search(r"[.!?]\s+$|\n\s*\n\s*$", before):
+                continue
+            if (
+                not quote.endswith(".")
+                and after.strip()
+                and not re.match(r"\.(?:\s|$)|[ \t]*\n\s*\n", after)
+            ):
+                continue
+            # Abbreviations such as D.C. can occur mid-sentence.
+            if before.strip() and not match.group()[0].isupper():
+                continue
+            if re.search(r"\b(?:[A-Z]\.){2,}\s+$", before):
+                continue
+            # A list marker can look like the end of a sentence.
+            lead = re.sub(
+                r"(?<!\S)(?:[-*•]|\(?(?:\d{1,3}|[A-Za-z])[.)])[ \t]+$", "", before
+            )
+            if lead.rstrip(" \t\r\n*_").endswith((":", ",", ";", "–", "—", "-")):
+                continue
+            if quote.lower().endswith("d.c.") and not re.match(
+                r"\s*$|\s+The\b|\s*\n\s*\n", after
+            ):
+                continue
+            if re.match(r"\.?\s+(?!\([Aa]ttachment\b)[^A-Z\d\s]", after):
+                continue
+            # A heading can govern intervening prose and numbered items.
+            if any(line.rstrip(" *_\t").endswith(":") for line in before.splitlines()):
+                continue
+            return True
+    return False
+
+
+def find_unused_modifier_parameter_issues(
+    content: str, *, source_texts: Mapping[str, str] | None = None
+) -> list[str]:
+    """Check numeric modifiers and derived formulas using superseded amounts."""
     payload = _rulespec_payload(content)
     if payload is None:
         return []
@@ -28755,6 +28801,7 @@ def find_unused_modifier_parameter_issues(content: str) -> list[str]:
         return []
 
     modifier_parameters: list[str] = []
+    changes: dict[tuple[Decimal, Decimal], set[str]] = {}
     rules = payload.get("rules")
     if not isinstance(rules, list):
         return []
@@ -28766,27 +28813,50 @@ def find_unused_modifier_parameter_issues(content: str) -> list[str]:
         name = str(rule.get("name") or "").strip()
         if not name:
             continue
-        source_context = "\n".join(
-            [
-                *_source_field_texts(rule.get("source")),
-                *_rule_proof_source_texts(rule),
-            ]
-        )
-        if _MODIFIER_PARAMETER_SOURCE_PATTERN.search(source_context):
+        remaining = []
+        for text in (
+            *_source_field_texts(rule.get("source")),
+            *_rule_proof_source_texts(rule),
+        ):
+            notices = _published_amounts(text)
+            if notices and (
+                source_texts is None or _whole_notice_in_source(text, source_texts)
+            ):
+                for old, new in notices:
+                    if old is not None:
+                        changes.setdefault((old, new), set()).add(name)
+            else:
+                remaining.append(text)
+        if _MODIFIER_PARAMETER_SOURCE_PATTERN.search("\n".join(remaining)):
             modifier_parameters.append(name)
 
-    if not modifier_parameters:
+    if not modifier_parameters and not changes:
         return []
 
     deferred_source_value_symbols = _deferred_output_source_value_symbols(payload)
     numeric_derived_formulas: dict[str, str] = {}
+    numeric_names: set[str] = set()
+    condition_names: set[str] = set()
+    numeric: set[Decimal] = set()
+    conditions: set[Decimal] = set()
+    parameters: list[tuple[str, Decimal]] = []
     for name, kind, formula, _source, rule in _rulespec_rule_formula_rule_records(
         payload
     ):
+        if changes and kind == "parameter" and _numeric_rule_value(formula):
+            parameters.append((name, Decimal(formula.strip().replace(",", ""))))
         if kind != "derived":
             continue
         dtype = str(rule.get("dtype") or "").strip().lower()
-        if dtype in {"bool", "boolean", "judgment"}:
+        is_condition = dtype in {"bool", "boolean", "judgment"}
+        if changes:
+            names = condition_names if is_condition else numeric_names
+            amounts = conditions if is_condition else numeric
+            names.update(_formula_local_identifiers(formula))
+            amounts.update(
+                Decimal(raw) for raw, _ in _formula_numeric_literals(formula)
+            )
+        if is_condition:
             continue
         unit = str(rule.get("unit") or "").strip()
         if (
@@ -28796,7 +28866,36 @@ def find_unused_modifier_parameter_issues(content: str) -> list[str]:
         ):
             numeric_derived_formulas[name] = formula
 
-    issues: list[str] = []
+    deferred: set[Decimal] = set()
+    for name, value in parameters:
+        if name in numeric_names:
+            numeric.add(value)
+        if name in condition_names:
+            conditions.add(value)
+        if name in deferred_source_value_symbols:
+            deferred.add(value)
+
+    # A literal in a condition may be unrelated (e.g. age >= 60). A named
+    # parameter quoting this notice ties the condition to the change.
+    named_conditions = {(n, v) for n, v in parameters if n in condition_names}
+    numeric_reads = numeric | deferred
+    condition_reads = conditions | deferred
+    issues = [
+        "Source-stated modifier parameter is not used by any numeric derived "
+        f"output: a formula uses the old amount ${old} without a corresponding "
+        f"read of the published amount ${new}."
+        for (old, new), sources in sorted(changes.items())
+        if (old in numeric and new not in numeric_reads)
+        or (
+            new not in condition_reads
+            and any((name, old) in named_conditions for name in sources)
+        )
+        or (
+            old in conditions
+            and new not in condition_reads
+            and new not in numeric_reads
+        )
+    ]
     if not numeric_derived_formulas:
         for parameter_name in sorted(set(modifier_parameters)):
             if parameter_name in deferred_source_value_symbols:
@@ -43281,7 +43380,11 @@ class ValidatorPipeline:
             )
         )
         issues.extend(find_tax_status_component_local_input_issues(content))
-        issues.extend(find_unused_modifier_parameter_issues(content))
+        issues.extend(
+            find_unused_modifier_parameter_issues(
+                content, source_texts=validation_source_texts or {}
+            )
+        )
         issues.extend(find_tax_filing_status_enum_representation_issues(content))
         issues.extend(find_tax_filing_status_surviving_spouse_issues(content))
         issues.extend(find_formula_date_literal_issues(content))

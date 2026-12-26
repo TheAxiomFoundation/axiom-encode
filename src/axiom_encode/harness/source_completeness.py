@@ -1768,6 +1768,81 @@ _STATED_CONVERSION_DATE = re.compile(
     rf")",
     flags=re.IGNORECASE,
 )
+# A notice can print an old and a new amount and the result of rounding.
+# Keep both ends closed: a condition before the label or an operation
+# after the amount must still reach the usual checks.
+_NOTICE_DOLLARS = r"\$(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{2})?"
+_SHELTER_GROUP = r"for households without an elderly or disabled member"
+_SHELTER_NOTICE = re.compile(
+    rf"the maximum shelter deduction {_SHELTER_GROUP} "
+    rf"increased from ({_NOTICE_DOLLARS}) to ({_NOTICE_DOLLARS})"
+    r"\.?(?: \(attachment I\))?",
+    re.IGNORECASE,
+)
+_NOTICE_LABEL = (
+    r"(?:the )?(?:heating/cooling sua|(?:homeless )?shelter/utility deduction|"
+    r"(?:sua|lua|tua) amount|lua|tua|minimum benefit allotment amount|"
+    r"maximum resource limit|"
+    r"(?P<shelter>maximum (?:excess )?shelter deduction)|"
+    r"(?P<utility>standard utility allowance \(sua\))|"
+    r"(?:(?:maximum|minimum|standard|monthly|annual|new|basic|homeless|shelter|"
+    r"utility|snap|phone|non-heating|bay state cap) ){0,5}"
+    r"(?:sua|allowance|allotment|amount|benefit(?: level)?|cap(?: value)?|"
+    r"credit|deduction|limit|payment|threshold|rate)s?) "
+    r"(?:for the 48 states and d\.c\. |for a family of four in hawaii |"
+    r"for eligible one- and two-person households |"
+    rf"(?(shelter)\({_SHELTER_GROUP}\) ))?"
+)
+_NOTICE_CHANGE = (
+    r"(?:(?:will |is |are |was |were |will be )?(?:in|de)crease[sd]? "
+    rf"(?:from (?P<old>{_NOTICE_DOLLARS}) )?to |(?:will )?(?:rise to |remain at |"
+    rf"go from (?P<prior>{_NOTICE_DOLLARS}) to )|is )"
+)
+_REPORTED_ROUNDING = (
+    r"(?:BEACON|the system) will round to "
+    r"\$(?P<rounded>[1-9]\d{0,2}(?:,\d{3})+|[1-9]\d*)"
+)
+_PUBLISHED_AMOUNT = re.compile(
+    rf"{_NOTICE_LABEL}(?(utility)of (?P<initial>{_NOTICE_DOLLARS}) )?"
+    rf"{_NOTICE_CHANGE}(?P<amount>{_NOTICE_DOLLARS})"
+    rf"(?: \(which {_REPORTED_ROUNDING}\)| for the 48 states and d\.c\."
+    rf"|(?(shelter) {_SHELTER_GROUP}))?"
+    r"(?: \(attachment (?:I|1)\))?\.?",
+    re.IGNORECASE,
+)
+
+
+def _published_amounts(text: str) -> list[tuple[Decimal | None, Decimal]]:
+    """Return old and current amounts only if every notice is complete."""
+
+    if "$" not in text:
+        return []
+    # The California letter puts the attachment after the sentence stop.
+    if match := _SHELTER_NOTICE.fullmatch(" ".join(text.split())):
+        old, new = (Decimal(value[1:].replace(",", "")) for value in match.groups())
+        return [(old, new)]
+    amounts = []
+    boundaries = r"\n[ \t]*\n|(?<=[\d)]\.)\s+|(?<=d\.c\.)\s+(?=the\b)"
+    for part in re.split(boundaries, text.strip(), flags=re.I):
+        match = _PUBLISHED_AMOUNT.fullmatch(" ".join(part.split()))
+        if not match:
+            return []
+        printed = Decimal(match["amount"][1:].replace(",", ""))
+        if rounded := match["rounded"]:
+            if abs(Decimal(rounded.replace(",", "")) - printed) >= 1:
+                return []
+        old = match["old"] or match["prior"]
+        if old and match["initial"]:
+            return []
+        old = old or match["initial"]
+        amounts.append((Decimal(old[1:].replace(",", "")) if old else None, printed))
+    return amounts
+
+
+def _is_published_amount(text: str) -> bool:
+    return bool(_published_amounts(text))
+
+
 _ROUNDING_LANGUAGE = re.compile(
     r"\b(?:"
     r"abgerundet(?:e|en|er|es)?|abzurunden|aufgerundet(?:e|en|er|es)?|"
@@ -10055,6 +10130,10 @@ def _without_manual_typography_operators(source_text: str) -> str:
                 match.end("dash") - match.start("dash")
             )
     if _US_ADMINISTRATIVE_PROSE_SCOPE.get() and not states_formula:
+        # The only slashes admitted in a notice join the words of a label.
+        if "/" in source_text and _is_published_amount(source_text):
+            for match in re.finditer("/", source_text):
+                masked[match.start()] = _TYPOGRAPHY_MASK
         for match in (
             *_US_PROSE_DESIGNATOR_TITLE_DASH.finditer(source_text),
             *_US_PROSE_FISCAL_YEAR_TITLE_DASH.finditer(source_text),
@@ -50674,6 +50753,8 @@ def _source_rounding_obligations(
             ),
             (match.start(), match.end(), match.group(0)),
         )
+        if _is_published_amount(clause_text):
+            continue
         matched_language = match.group(0)
         nearest_lower_suffix = re.match(
             r"\s+lower\b",
