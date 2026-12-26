@@ -34538,6 +34538,16 @@ def _companion_test_issues(
             extract_numeric_occurrences=extract_numeric_occurrences,
             row_allocation=row_allocation,
         )
+        from .printed_phaseout_definitions import definitions_left
+
+        missing_exception_branches = definitions_left(
+            missing_exception_branches,
+            notes=list_feedback,
+            source_text=source_text,
+            corpus_citation_path=corpus_citation_path,
+            payload=module_payload or {},
+            cases=cases,
+        )
         if (
             missing_exception_branches
             and execution_evidence is not None
