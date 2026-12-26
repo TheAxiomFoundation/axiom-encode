@@ -85,7 +85,15 @@ def _cases(input_name, amounts):
 
 
 def _issues(source, formula, input_name, dtype, amounts, **options):
-    content = _module(source, formula, input_name, dtype)
+    return _analyse(
+        source,
+        _module(source, formula, input_name, dtype),
+        _cases(input_name, amounts),
+        **options,
+    )
+
+
+def _analyse(source, content, cases, **options):
     bindings = sc.collect_artifact_numeric_bindings(
         content,
         extract_named_scalars=vp.extract_named_scalar_occurrences,
@@ -95,7 +103,7 @@ def _issues(source, formula, input_name, dtype, amounts, **options):
         content,
         source,
         corpus_citation_path=CITATION,
-        test_cases=_cases(input_name, amounts),
+        test_cases=cases,
         extract_numeric_occurrences=(
             vp.extract_typed_numeric_inventory_occurrences_from_text
         ),
@@ -197,6 +205,30 @@ def test_a_number_that_is_printed_twice_is_asked_once():
     issues = _issues(source, *MORE_THAN[1:], {500: 0}, both_sides_of_edges=True)
     (issue,) = _of(issues, CHECK)
     assert issue.count("has `monthly_income` = 500") == 1
+
+
+def test_an_input_that_nothing_compares_is_not_the_one_at_the_edge():
+    """The rent is $500 too, and the formula that adds it compares nothing."""
+
+    source, formula, *_ = MORE_THAN
+    module = yaml.safe_load(_module(source, formula, "monthly_income", "Money"))
+    module["inputs"].insert(0, {**module["inputs"][0], "name": "monthly_rent"})
+    module["rules"].append(_rule("aid_and_rent", "grant + monthly_rent", source))
+    cases = _cases("monthly_income", {500: 0})
+    cases[0]["input"] = {f"{PREFIX}input.monthly_rent": 500, **cases[0]["input"]}
+    cases[0]["output"][f"{PREFIX}aid_and_rent"] = 500
+    issues = _analyse(source, yaml.safe_dump(module), cases, both_sides_of_edges=True)
+    (issue,) = _of(issues, CHECK)
+    assert "has `monthly_income` = 500" in issue
+    assert "monthly_rent" not in issue
+    # A rent just above $500 is no case across the edge.
+    across = {**cases[0], "name": "more rent", "input": dict(cases[0]["input"])}
+    across["input"][f"{PREFIX}input.monthly_rent"] = 501
+    across["output"] = {**cases[0]["output"], f"{PREFIX}aid_and_rent": 501}
+    issues = _analyse(
+        source, yaml.safe_dump(module), [*cases, across], both_sides_of_edges=True
+    )
+    assert _of(issues, CHECK)
 
 
 def test_an_edge_without_a_case_is_only_reported_once():

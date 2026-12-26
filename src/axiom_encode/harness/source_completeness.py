@@ -45326,6 +45326,10 @@ def _edge_without_a_case_across(
             for reached in _principal_rule_closure(
                 (rule_name,), principal_rules=principal_rules
             )
+            # A formula that compares nothing would lend all its names.
+            if re.search(
+                r"[<>]|\bmax\s*\(", _rule_formula_text(principal_rules[reached])
+            )
             for name in _rule_numeric_selector_names(principal_rules[reached])
         }
         at_edge: list[tuple[str, str, float]] = []
