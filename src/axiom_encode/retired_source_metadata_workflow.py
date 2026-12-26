@@ -19,6 +19,8 @@ import subprocess
 from pathlib import Path
 from typing import Mapping
 
+from axiom_encode.stated_day import require_shown_citation, shown
+
 PLAN_SCHEMA = "axiom-encode/retired-source-metadata-migration-plan/v1"
 PLAN_SCHEMA_V2 = "axiom-encode/retired-source-metadata-migration-plan/v2"
 PLAN_SCHEMA_V3 = "axiom-encode/retired-source-metadata-migration-plan/v3"
@@ -92,6 +94,9 @@ def resolve_request(
             "retired source metadata migrations cannot mix transaction inputs: "
             + ", ".join(mixed)
         )
+    if payload["schema_version"] == PLAN_SCHEMA_END_DATE:
+        require_shown_citation(payload, environment.get("CITATION", ""))
+        shown(payload)
     return payload
 
 
@@ -243,10 +248,9 @@ def migration_changes(repo: Path, base_ref: str, *, request: Path) -> dict[str, 
         "receipt_path": receipt_path,
         "receipt_sha256": evidence["receipt_sha256"],
         "changes": changes,
-        # The pull request of an end date names the rules, the day and the
-        # quotes: a reader has to confirm that they belong together.
+        # The pull request shows what the run's page showed before the approval.
         **(
-            {END_DATE_KEY: dispatched[END_DATE_KEY]}
+            {END_DATE_KEY: shown(dispatched)}
             if dispatched["schema_version"] == PLAN_SCHEMA_END_DATE
             else {}
         ),

@@ -4,10 +4,12 @@ Nothing here is dispatched. The workflow's own scripts run with stand-ins for
 ``gh`` and ``git``; the key is a test key.
 """
 
+import hashlib
 import json
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -15,6 +17,7 @@ import yaml
 
 import axiom_encode.retired_source_metadata as plans
 import axiom_encode.retired_source_metadata_workflow as signing_run
+from axiom_encode import stated_day
 from axiom_encode.retired_source_metadata import RetiredSourceMetadataError
 from scripts.enforce_attempt_budget import is_retired_source_metadata_plan
 from scripts.expand_source_bundle_input import CompactInputError, compact, expand
@@ -27,12 +30,12 @@ from tests.test_rule_end_date import (
     COMPANION,
     FIRST_DAY,
     MODULE,
-    NEW_AMOUNT,
     NEW_TABLE,
     PINNER,
     PROGRAM_CHANGED,
     READER,
     READER_RULE,
+    day,
     make_checkout,
     new_table,
     payload,
@@ -49,7 +52,7 @@ def resolve(plan, base=BASE, inputs=None):
     return signing_run.resolve_request(
         plan if isinstance(plan, str) else json.dumps(plan),
         base_ref=base,
-        environment=inputs or {},
+        environment={"CITATION": CITATION, **(inputs or {})},
     )
 
 
@@ -101,15 +104,9 @@ def test_no_other_plan_may_carry_an_end_date(schema):
         {"modules": ["../outside.yaml"]},
         {"end_date": None},
         {"end_date": {**section(), "effective_from": "2020-01-01"}},
-        {"end_date": section(first_new_day={"quote": FIRST_DAY})},
-        {
-            "end_date": section(
-                first_new_day={
-                    "corpus_citation_path": CITATION,
-                    "quote": "This amendment takes effect on January 2, 2024.",
-                }
-            )
-        },
+        {"end_date": section(day={"quote": FIRST_DAY})},
+        {"end_date": section(day=day("It takes effect on January 2, 2024."))},
+        {"end_date": section(day=day(claim="last-day"))},
         {"end_date": section(new_state={"kind": "amounts", "amounts": []})},
         {
             "end_date": section(
@@ -176,7 +173,7 @@ def test_the_package_holds_exactly_what_the_command_wrote(
         written | (checkout.before.keys() - after.keys())
     )
     assert {MODULE, PINNER, checkout.report["receipt_path"]} <= written
-    assert changes["end_date"] == section()
+    assert changes["end_date"] == stated_day.shown(payload())
 
     # The run commits these paths and no other.
     package = tmp_path / "changes.json"
@@ -250,7 +247,8 @@ def test_one_plan_ends_several_rules_of_one_file(tmp_path, monkeypatch, capsys):
     assert [rule["versions"][-1]["effective_to"] for rule in rules] == (
         ["2023-12-31"] * 3
     )
-    assert inventory(checkout)["end_date"]["rules"] == changes["rules"]
+    rules = ", ".join(f"`{name}`" for name in changes["rules"])
+    assert f"Rules: {rules}\n" in inventory(checkout)["end_date"]
 
 
 def test_the_run_refuses_a_quote_that_the_corpus_does_not_hold(
@@ -263,6 +261,126 @@ def test_the_run_refuses_a_quote_that_the_corpus_does_not_hold(
     with pytest.raises((SystemExit, RuntimeError), match="stands 0 times"):
         sign(checkout, capsys)
     assert repository_bytes(checkout.repo) == before
+
+
+# --- what a person sees before the approval ------------------------------------------
+
+
+SHOWN = """## End date for named rules
+
+**Last day of the old amount: 2023-12-31. First day of the new one: 2024-01-01.**
+
+File: `us/policies/example/income-limits.yaml`
+
+Rules: `pregnant_limit`, `pregnant_effective_limit`
+
+The sentence, from `us/statute/26/1`:
+
+    This amendment takes effect on January 1, 2024.
+
+The date in it: **2024-01-01**. The plan claims: **the printed day is the first day of the new rule.**
+
+New amount of `pregnant_limit`: `1.85`, from `us/statute/26/1`:
+
+    The limit for pregnant people is 185 percent of the poverty line.
+
+**Read the sentence before you approve.** The tool reads no words. Before the approval it checked only that the sentence prints this date and that the last day fits the claim. After the approval it also checks that every quote stands in the stored law, and this sentence there as a whole. It never sees whether the words say what the plan claims ("until March 31" can mean two days), whether they are about these rules, or what the law says around them. No plan takes an end back.
+"""
+
+
+def show(tmp_path, plan, citation=CITATION, sha256=None):
+    """The step before the approval: the file alone, without the package."""
+
+    raw = plan if isinstance(plan, bytes) else json.dumps(plan).encode()
+    source = tmp_path / "source-bundle-input.json"
+    source.write_bytes(raw)
+    inputs = {
+        "CITATION": citation,
+        "ATOMIC_SOURCE_JSON_FILE": str(source),
+        "ATOMIC_SOURCE_JSON_SHA256": sha256 or hashlib.sha256(raw).hexdigest(),
+    }
+    return subprocess.run(
+        [sys.executable, "-I", stated_day.__file__],
+        capture_output=True,
+        text=True,
+        env=inputs,
+    )
+
+
+def test_the_page_of_the_run_shows_the_sentence_and_the_claim(tmp_path):
+    done = show(tmp_path, payload())
+    assert (done.returncode, done.stderr) == (0, "")
+    assert done.stdout == SHOWN + "\n"
+    # The pull request begins with the same text.
+    assert stated_day.shown(payload()) == SHOWN
+
+
+def test_the_page_says_which_of_two_dates_the_plan_chose():
+    quote = "In force from April 1, 2026 until March 31, 2027."
+    choice = day(quote, "last-day", printed_day="2027-03-31")
+    text = stated_day.shown(payload(day=choice, last_day="2027-03-31"))
+    assert (
+        "Last day of the old amount: 2027-03-31. First day of the new one: 2027-04-01."
+        in text
+    )
+    assert f"    {quote}\n" in text
+    assert (
+        "The date in it: **2027-03-31**. The plan claims: **the printed day is the last day.**"
+        in text
+    )
+    assert "prints 2 dates: 2026-04-01, 2027-03-31. The plan chose this one." in text
+
+
+def test_the_page_shows_every_quote_whole_and_plain():
+    odd = "# heading\n@someone <b>x</b> `y` \u202e " + "many words " * 160 + "end."
+    changed = {**program_changed(READER_RULE), "quote": odd}
+    text = stated_day.shown(payload(new_state=changed))
+    lines = [line for line in text.splitlines() if "@someone" in line or "many" in line]
+    assert all(line.startswith("    ") for line in lines)
+    whole = " ".join(line.strip() for line in lines)
+    assert whole == " ".join(odd.replace("\u202e", "\\u202e").split())
+    assert f"The program changed, from `{CITATION}`:" in text
+    # A reader sees which rules stop.
+    assert f"no answer after 2023-12-31: `{READER}` (`is_eligible`)\n" in text
+    none = stated_day.shown(payload(new_state=PROGRAM_CHANGED))
+    assert "no answer after 2023-12-31: none\n" in none
+    table = stated_day.shown(payload(new_state=new_table()))
+    assert (
+        f"New table of `pregnant_limit`, from `{CITATION}`:\n\n    {NEW_TABLE}" in table
+    )
+
+
+@pytest.mark.parametrize(
+    "plan", [b"", b"[]", b"{", b"3", {"schema_version": plans.PLAN_SCHEMA_V3}]
+)
+def test_any_other_input_shows_nothing(tmp_path, plan):
+    done = show(tmp_path, plan)
+    assert (done.returncode, done.stdout, done.stderr) == (0, "", "")
+
+
+def test_a_plan_that_does_not_fit_uses_no_approval(tmp_path):
+    repeated = json.dumps(payload())[:-1] + ', "modules": []}'
+    for plan, reason in (
+        (payload(day=day(claim="last-day")), "last_day can't be 2023-12-31"),
+        (payload(day=day("Effective January 2024")), "prints no date"),
+        (payload(rules=["`x` <b>"]), "a name that can't be shown"),
+        (payload(new_state={"kind": "other"}), "can't be approved"),
+        (repeated.encode(), "repeats a key"),
+    ):
+        done = show(tmp_path, plan)
+        assert (done.returncode, done.stdout) == (1, "")
+        assert reason in done.stderr
+    # The name of the run shows the citation, so it has to be the plan's.
+    assert "the citation input" in show(tmp_path, payload(), citation="us/a").stderr
+    assert "changed after it was read" in show(tmp_path, payload(), sha256="0").stderr
+
+
+def test_the_request_check_compares_what_was_shown():
+    with pytest.raises(ValueError, match="the citation input"):
+        resolve(payload(), inputs={"CITATION": "us/statute/26/2"})
+    readers = [(READER, f"a_rule_with_a_long_name_{number}") for number in range(1200)]
+    with pytest.raises(ValueError, match="too long to be shown"):
+        resolve(payload(new_state=program_changed(*readers)))
 
 
 # --- the workflow --------------------------------------------------------------------
@@ -285,6 +403,23 @@ def test_the_workflow_has_one_way_for_both_kinds():
     assert command.count("axiom-encode migrate-retired-source-metadata") == 1
     named = re.findall(r"^.*end.date.*$", WORKFLOW.read_text(), re.IGNORECASE | re.M)
     assert not [line for line in named if "secrets." in line or "vars." in line]
+
+
+def test_the_page_is_written_before_the_approval_and_without_a_secret():
+    jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
+    before = jobs["attempt_budget"]
+    assert "environment" not in before
+    assert jobs["encode"]["needs"] == "attempt_budget"
+    [shows] = [item for item in before["steps"] if "stated_day.py" in str(item)]
+    assert shows["run"].endswith('>> "$GITHUB_STEP_SUMMARY"\n')
+    assert "if" not in shows
+    assert shows["env"] == {
+        "CITATION": "${{ inputs.citation }}",
+        "ATOMIC_SOURCE_JSON_FILE": "${{ steps.source_bundle_input.outputs.path }}",
+        "ATOMIC_SOURCE_JSON_SHA256": "${{ steps.source_bundle_input.outputs.sha256 }}",
+    }
+    checks = step("Resolve retired source metadata migration request")
+    assert checks["env"]["CITATION"] == "${{ inputs.citation }}"
 
 
 def published(tmp_path, changes):
@@ -341,48 +476,12 @@ CHANGES = {
 }
 
 
-def test_the_pull_request_shows_what_a_reader_has_to_confirm(tmp_path):
-    request = published(tmp_path, {**CHANGES, "end_date": section()})
+def test_the_pull_request_begins_with_the_text_of_the_page(tmp_path):
+    request = published(tmp_path, {**CHANGES, "end_date": SHOWN})
     assert request["title"] == "Add an end date to named rules"
     assert request["draft"] is True
-    body = request["body"]
-    assert "**To confirm before this draft is marked ready:**" in body
-    assert "Rules: `pregnant_limit`, `pregnant_effective_limit`" in body
-    # The quote gives the day after the last one, or the last one itself.
-    words = f"The words that give this day, from `{CITATION}`:\n\n"
-    quote = f"    {json.dumps(FIRST_DAY)}\n"
-    assert f"Last valid day: 2023-12-31\n\n{words}{quote}" in body
-    assert "New amount of `pregnant_limit`: 1.85" in body
-    assert f"    {json.dumps(NEW_AMOUNT)}\n" in body
-    assert "retired source_verification" not in body
-
-
-def test_a_changed_program_and_a_strange_quote_stay_on_one_code_line(tmp_path):
-    odd = "# heading\n@someone <b>x</b> `y` " + "z" * 400
-    changed = {**program_changed(READER_RULE), "quote": odd}
-    body = published(tmp_path, {**CHANGES, "end_date": section(new_state=changed)})[
-        "body"
-    ]
-    [line] = [line for line in body.splitlines() if "@someone" in line]
-    assert line.startswith('    "# heading\\n@someone')
-    assert line.endswith(' ..."')
-    assert f"The program changed, from `{CITATION}`:" in body
-    # A reader sees which rules stop.
-    assert f"after the last valid day: `{READER}` (`is_eligible`)\n" in body
-
-
-def test_the_pull_request_shows_a_new_table_and_an_empty_list(tmp_path):
-    tables = tmp_path / "tables"
-    changed = tmp_path / "changed"
-    for folder in (tables, changed):
-        folder.mkdir()
-    end_date = section(new_state=new_table())
-    body = published(tables, {**CHANGES, "end_date": end_date})["body"]
-    assert f"New table of `pregnant_limit`, from `{CITATION}`:\n" in body
-    assert f"    {json.dumps(NEW_TABLE)}\n" in body
-    end_date = section(new_state=PROGRAM_CHANGED)
-    body = published(changed, {**CHANGES, "end_date": end_date})["body"]
-    assert "with no answer after the last valid day: none\n" in body
+    assert request["body"].startswith(SHOWN + "\nBase commit: ")
+    assert "retired source_verification" not in request["body"]
 
 
 def test_the_text_of_the_other_migrations_stays(tmp_path):

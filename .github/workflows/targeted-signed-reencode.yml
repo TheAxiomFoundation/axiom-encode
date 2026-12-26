@@ -231,6 +231,19 @@ jobs:
         run: |
           python3 -I "$GITHUB_WORKSPACE/axiom-encode/scripts/check_candidate_source_pin.py"
 
+      # Whoever approves the signature sees this page and not the plan. For an
+      # end date plan, print the whole sentence of the law, the date in it, both
+      # days and what the plan claims, and refuse a plan whose day does not fit
+      # before an approval is used. Every other input prints nothing.
+      - name: Show an end date plan before the approval
+        env:
+          CITATION: ${{ inputs.citation }}
+          ATOMIC_SOURCE_JSON_FILE: ${{ steps.source_bundle_input.outputs.path }}
+          ATOMIC_SOURCE_JSON_SHA256: ${{ steps.source_bundle_input.outputs.sha256 }}
+        run: |
+          python3 -I "$GITHUB_WORKSPACE/axiom-encode/src/axiom_encode/stated_day.py" \
+            >> "$GITHUB_STEP_SUMMARY"
+
       # Before the production-signing gate: a run that cannot fetch its pinned
       # corpus would fail after approval and waste the signing review. Only the
       # presence of the secrets is evaluated here; no step's environment or log
@@ -1303,6 +1316,7 @@ jobs:
           ATOMIC_SOURCE_JSON_FILE: ${{ steps.source_bundle_input.outputs.path }}
           ATOMIC_SOURCE_JSON_SHA256: ${{ steps.source_bundle_input.outputs.sha256 }}
           RULESPEC_REF: ${{ inputs.rulespec_ref }}
+          CITATION: ${{ inputs.citation }}
           DEPENDENT_CITATION: ${{ inputs.dependent_citation }}
           DEPENDENT_REVIEW_FINDING: ${{ inputs.dependent_review_finding }}
           EXISTING_SIGNED_IMPORTS_JSON: ${{ inputs.existing_signed_imports_json }}
@@ -6757,45 +6771,23 @@ jobs:
           branch="$PREPARED_BRANCH"
           # The PR describes the concrete transaction and preserves its
           # history outside the migrated modules; no source fidelity is claimed.
-          # An end date plan gets a text of its own. Its quotes come from the
-          # plan: each is one indented line of JSON, cut at 300 characters, so
-          # no quote can add a mention, a link or a heading.
+          # An end date plan has the text that stood on the run's page before the
+          # approval (axiom_encode.stated_day.shown): its quotes are whole, each
+          # in an indented block, so none can add a mention, a link or a heading.
           title="$(jq -r 'if has("end_date")
             then "Add an end date to named rules"
             else "Migrate retired source verification metadata" end' "$inventory")"
           jq -r \
             --arg base "$RULESPEC_REF" \
             --arg url "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" \
-            'def quoted: "    " + ((if length > 300 then .[:300] + " ..." else . end) | tojson) + "\n";
-             if has("end_date") then
-             ("Add an end date to named rules of one file through the model-free protected signing lane. "
-             + "Every other byte of the file stays the same; proof-import pins are cascaded to a fixed point.\n\n"
-             + "**To confirm before this draft is marked ready:** the quoted day and amount belong to these rules. No check can see that.\n\n"
-             + "Rules: " + (.end_date.rules | map("`" + . + "`") | join(", ")) + "\n"
-             + "Last valid day: " + .end_date.last_day + "\n\n"
-             + "The words that give this day, from `" + .end_date.first_new_day.corpus_citation_path + "`:\n\n"
-             + (.end_date.first_new_day.quote | quoted) + "\n"
-             + (.end_date.new_state | if .kind == "amounts" then
-                 (.amounts | map(
-                   "New amount of `" + .rule + "`: " + .amount + ", from `" + .corpus_citation_path + "`:\n\n"
-                   + (.quote | quoted)) | join("\n"))
-               elif .kind == "tables" then
-                 (.tables | map(
-                   "New table of `" + .rule + "`, from `" + .corpus_citation_path + "`:\n\n"
-                   + (.quote | quoted)) | join("\n"))
-               else
-                 "The program changed, from `" + .corpus_citation_path + "`:\n\n" + (.quote | quoted)
-                 + "\nRules of other files with no answer after the last valid day: "
-                 + (if .readers == [] then "none"
-                    else (.readers | map("`" + .path + "` (`" + .rule + "`)") | join(", ")) end) + "\n"
-               end)
+            'if has("end_date") then
+             .end_date
              + "\nBase commit: `" + $base + "`\n"
              + "Receipt with the whole plan: `" + .receipt_path + "`\n"
              + "Receipt SHA-256: `" + .receipt_sha256 + "`\n"
-             + "File: " + (.modules | join(", ")) + "\n"
              + "Workflow: " + $url + "\n\n"
              + "guard-generated replay and exact receipt change-set checks passed. "
-             + "The manifests attest the deterministic transaction and do not assert source fidelity.")[:60000]
+             + "The manifests attest the deterministic transaction and do not assert source fidelity."
              else
              "Migrate retired source_verification metadata through the model-free protected signing lane. "
              + "The receipt preserves removed values and plural citations; proof-import pins are cascaded to a fixed point.\n\n"

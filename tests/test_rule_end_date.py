@@ -19,6 +19,7 @@ import axiom_encode.cli as cli
 from axiom_encode import (
     reviewed_replacement_pin_cascade,
     rule_end_date,
+    stated_day,
     validation_waiver_migration,
 )
 from axiom_encode.dated_rule_join import SERIES_FORMAT, SERIES_PATH
@@ -164,11 +165,20 @@ PROGRAM_CHANGED = program_changed()
 READER_RULE = (READER, "is_eligible")
 
 
+def day(quote=FIRST_DAY, claim="first-new-day", **choice):
+    return {
+        "corpus_citation_path": CITATION,
+        "quote": quote,
+        "printed_day_is": claim,
+        **choice,
+    }
+
+
 def section(**changes):
     return {
         "rules": ["pregnant_limit", "pregnant_effective_limit"],
         "last_day": "2023-12-31",
-        "first_new_day": {"corpus_citation_path": CITATION, "quote": FIRST_DAY},
+        "day": day(),
         "new_state": {"kind": "amounts", "amounts": [dict(AMOUNT)]},
         **changes,
     }
@@ -273,226 +283,154 @@ def test_the_answers_are_compared_day_by_day():
 # --- each refusal that the issue lists ---------------------------------------------
 
 
+BOTH = "In force from April 1, 2026 until March 31, 2027."
+
+
+@pytest.mark.parametrize(
+    ("quote", "claim", "last_day", "choice"),
+    [
+        ("The limit applies through March 31, 2027.", "last-day", "2027-03-31", {}),
+        # "Until" can mean both days: the plan claims one, and a person confirms it.
+        ("The limit applies until March 31, 2027.", "last-day", "2027-03-31", {}),
+        ("The limit applies until March 31, 2027.", "first-new-day", "2027-03-30", {}),
+        ("Effective April 1, 2027", "first-new-day", "2027-03-31", {}),
+        ("It takes effect on 4/1/2027.", "first-new-day", "2027-03-31", {}),
+        ("Effective 2027-04-01", "first-new-day", "2027-03-31", {}),
+        ("Effective the 1st day of April, 2027", "first-new-day", "2027-03-31", {}),
+        (BOTH, "last-day", "2027-03-31", {"printed_day": "2027-03-31"}),
+        (BOTH, "first-new-day", "2026-03-31", {"printed_day": "2026-04-01"}),
+        # The same date twice is one date.
+        ("April 1, 2027 (4/1/2027) is the start.", "first-new-day", "2027-03-31", {}),
+    ],
+)
+def test_the_last_day_follows_from_the_printed_day_and_the_claim(
+    quote, claim, last_day, choice
+):
+    changes = {"day": day(quote, claim, **choice)}
+    migration, _ = build(last_day=last_day, **changes)
+    [ended, _] = migration.receipt["primaries"][0]["ended_rules"]
+    assert ended["effective_to"] == last_day
+    for wrong in range(-2, 3):
+        other = (date.fromisoformat(last_day) + timedelta(days=wrong)).isoformat()
+        if wrong:
+            assert f"last_day can't be {other}" in refusal(last_day=other, **changes)
+
+
 @pytest.mark.parametrize(
     ("quote", "reason"),
     [
-        (
-            "This amendment takes effect on January 2, 2024.",
-            "does not state 2024-01-01",
-        ),
-        ("This amendment takes effect in 2024.", "does not state 2024-01-01"),
-        (
-            "Approved October 3, 2023. This takes effect on January 1, 2024.",
-            "also states 2023-10-03",
-        ),
-        ("in effect 1/1/2024 to 6/30/2024", "also states 2024-06-30"),
-        ("Effective January 2024 through June 2024.", "also states 2024-06-01"),
-        ("The March 2023 notice is effective January 2024.", "also states 2023-03-01"),
+        (BOTH, "prints 2026-04-01, 2027-03-31; printed_day must say which one counts"),
+        ("Effective January 2024", "prints no date with day, month and year"),
+        ("This amendment takes effect in 2024.", "prints no date with day"),
+        # The day has to be a whole number.
+        ("Section 12.1 January 2024 replaces it.", "prints no date with day"),
+        ("It takes effect on January 32, 2024.", "prints no date with day"),
         ("January 1, 2024", "holds nothing but the date"),
         ("", "quote must be a text"),
     ],
 )
-def test_the_quote_states_the_day_after_the_last_one(quote, reason):
-    first = {"corpus_citation_path": CITATION, "quote": quote}
-    assert reason in refusal(first_new_day=first)
+def test_a_sentence_without_one_full_date_is_refused(quote, reason):
+    assert reason in refusal(day=day(quote))
 
 
 @pytest.mark.parametrize(
-    "quote",
+    ("changes", "reason"),
     [
-        "Effective 1/1/2024",
-        "effective 2024-01-01",
-        "takes effect on the 1st day of January, 2024",
-        "effective Jan. 1, 2024",
-        "Effective January 2024",
-        "are effective in January 2024",
-        "for quarters beginning January 2024",
-        "for quarters beginning in January, 2024",
-        "for months beginning with January 2024",
-        "starting Jan. 2024",
-        "starting in\n  January 2024",
+        ({"printed_day": "2024-01-02"}, "does not print 2024-01-02"),
+        ({"printed_day": "January 1, 2024"}, "printed_day must be a calendar day"),
+        ({"printed_day_is": "until"}, "must be last-day or first-new-day"),
+        ({"printed_day_is": ["last-day"]}, "must be last-day or first-new-day"),
+        ({"words": "takes effect"}, "day must contain exactly"),
     ],
 )
-def test_other_printed_forms_of_the_day_count(quote):
-    first = {"corpus_citation_path": CITATION, "quote": quote}
-    assert build(first_new_day=first)[0].files
+def test_a_choice_and_a_claim_have_one_shape(changes, reason):
+    assert reason in refusal(day={**day(), **changes})
 
 
-@pytest.mark.parametrize(
-    "quote",
-    [
-        "January 2024",
-        "The new limits apply in January 2024",
-        "applies after January 2024",
-        "before January 2024",
-        "through January 2024",
-        "until January 2024",
-        "by January 2024",
-        "takes effect at the end of January 2024",
-        "takes effect on the fifteenth day of January, 2024",
-        "beginning on the fifteenth day of January, 2024",
-        "Form 12 (January 2024) replaces the table",
-        "Effective Date: January 2024",
-        "effective after January 2024",
-        "ineffective January 2024",
-        "non-effective January 2024",
-        "effective June 30, 2023 January 2024",
-    ],
-)
-def test_a_month_is_a_day_only_right_after_an_opening_word(quote):
-    first = {"corpus_citation_path": CITATION, "quote": quote}
-    assert "quote does not state 2024-01-01" in refusal(first_new_day=first)
+def test_a_numeric_date_counts_twice_where_the_day_can_come_first():
+    read = stated_day.printed_days
+    assert read("from 1/4/2024", "us-ny") == {date(2024, 1, 4)}
+    assert read("from 1/4/2024", "uk") == {date(2024, 1, 4), date(2024, 4, 1)}
+    assert read("from 13/4/2024", "uk") == {date(2024, 4, 13)}
 
 
-def test_a_date_that_does_not_count_joins_no_words():
-    quote, last = "effective 4/1/2023 January 2024", date(2023, 12, 31)
-    reason = rule_end_date.quote_states_end(quote, last, jurisdiction="uk")
-    assert "does not state" in reason
+def test_a_last_day_before_the_rule_starts_is_refused():
+    changes = {"day": day("Effective December 1, 2023"), "last_day": "2023-11-30"}
+    assert "starts on 2023-12-01, after the last day" in refusal(**changes)
 
 
-def last_days(quote, jurisdiction="us"):
-    """Every day around the end of September 2026 that the quote gives as the last."""
+def stands(quote, body, **changes):
+    """The refusal of the quote against the stored text, or None."""
 
-    days = [date(2026, 9, 1) + timedelta(days=number) for number in range(70)]
-    return [
-        day.isoformat()[5:]
-        for day in days
-        if rule_end_date.quote_states_end(quote, day, jurisdiction=jurisdiction) is None
-    ]
-
-
-@pytest.mark.parametrize(
-    ("quote", "last"),
-    [
-        ("The limit applies through September 30, 2026.", "09-30"),
-        ("in effect until and including September 30, 2026", "09-30"),
-        ("for the fiscal year ending September 30, 2026", "09-30"),
-        ("for months ending on September 30, 2026", "09-30"),
-        ("This table ends September 30, 2026.", "09-30"),
-        ("These tables end on September 30, 2026.", "09-30"),
-        ("The waiver expires\n  September 30, 2026.", "09-30"),
-        ("The new limit applies after September 30, 2026.", "09-30"),
-        ("The new limit applies after October 1, 2026.", "10-01"),
-        ("for taxable years beginning after September 30, 2026", "09-30"),
-        ("The limit applies through 9/30/2026.", "09-30"),
-        ("effective through the 30th day of September, 2026", "09-30"),
-        ("in effect until October 1, 2026", "09-30"),
-        ("applications filed before October 1, 2026", "09-30"),
-        ("Effective October 1, 2026", "09-30"),
-        ("Effective Date: 10/1/2026", "09-30"),
-        ("with an effective date(s) of October 01, 2026", "09-30"),
-        ("shall take effect on October 1, 2026", "09-30"),
-        ("goes into effect October 1, 2026", "09-30"),
-        ("comes into force on 1 October 2026", "09-30"),
-        ("for periods beginning on October 1, 2026", "09-30"),
-        ("starting October 1, 2026", "09-30"),
-        ("for claims filed on or after October 1, 2026", "09-30"),
-        ("the limits as of October 1, 2026", "09-30"),
-        ("effective October 2026", "09-30"),
-    ],
-)
-def test_the_words_before_the_day_say_which_day_is_the_last_one(quote, last):
-    assert last_days(quote) == [last]
-
-
-@pytest.mark.parametrize(
-    ("quote", "words"),
-    [
-        ("The new limits apply from October 1, 2026.", "new limits apply from"),
-        ("The new limits apply on October 1, 2026.", "new limits apply on"),
-        ("The table dated October 1, 2026 applies.", "The table dated"),
-        ("The new period begins October 1, 2026.", "The new period begins"),
-        ("for claims filed on and after October 1, 2026", "filed on and after"),
-        ("from and after October 1, 2026", "from and after"),
-        ("claims filed on or before October 1, 2026", "filed on or before"),
-        ("It takes effect 30 days after October 1, 2026.", "effect 30 days after"),
-        ("the month after October 1, 2026", "the month after"),
-        ("the Monday after October 1, 2026", "the Monday after"),
-        ("10 days before October 1, 2026", "10 days before"),
-        ("for months before October 1, 2026", "for months before"),
-        ("The limit does not end on October 1, 2026.", "does not end on"),
-        ("It doesn't expire October 1, 2026.", "It doesn't expire"),
-        ("for months beginning after October 1, 2026", "for months beginning after"),
-        ("October 1, 2026: new limits", ""),
-    ],
-)
-def test_any_other_word_before_the_day_is_refused_and_named(quote, words):
-    assert last_days(quote) == []
-    for last in (date(2026, 9, 30), date(2026, 10, 1)):
-        reason = rule_end_date.quote_states_end(quote, last, jurisdiction="us")
-        assert f'{words}", which leaves open whether' in reason
-    # One right word doesn't excuse another one.
-    quote = f"Effective October 1, 2026. {quote}"
-    assert last_days(quote) == []
-
-
-def test_a_quote_with_two_readings_is_refused():
-    both = "Valid until October 1, 2026. The new limit applies after October 1, 2026."
-    month = "Beginning October 2026; the old limit applies through October 1, 2026."
-    for quote in (both, month):
-        assert last_days(quote) == []
-    first = {
-        "corpus_citation_path": CITATION,
-        "quote": "applies through January 1, 2024",
-    }
-    text = refusal(first_new_day=first)
-    assert (
-        '2024-01-01 after "through", which makes it the last valid day itself' in text
-    )
-    before = "applies before December 31, 2023"
-    text = refusal(first_new_day={**first, "quote": before})
-    assert '"before", which makes it the day after the last one' in text
-
-
-@pytest.mark.parametrize(
-    "name", ["Table 1", "Page 1", "Section 12.1", "Form A-1", "§ 1"]
-)
-def test_a_number_that_belongs_to_a_name_is_no_day(name):
-    # The month has no day of its own, so it states none.
-    for quote in (f"{name} October 2026 replaces it", f"effective {name} October 2026"):
-        assert last_days(quote) == []
-        reason = rule_end_date.quote_states_end(
-            quote, date(2026, 9, 30), jurisdiction="us"
+    migration, _ = build(day=day(quote), **changes)
+    try:
+        rule_end_date.require_quotes_in_corpus(
+            migration, {CITATION: f"{body}\n\n{NEW_AMOUNT}"}.get
         )
-        assert reason.startswith("does not state 2026-10-01")
-    # Beside a day it counts as any month: the same first day, or another date.
-    assert last_days(f"{name} October 2026 is effective October 1, 2026") == ["09-30"]
-    assert last_days(f"{name} October 2026 is effective October 5, 2026") == []
-    # What was refused as another day stays refused, and so does another month.
-    assert last_days("Table 5 October 2026 is effective October 1, 2026") == []
-    assert last_days("Table 5 October 2026 is effective October 5, 2026") == []
-    # Only a number before the month can belong to a name.
-    assert last_days("Form 10/1/2026 is effective October 1, 2026") == []
-    # A number of its own is a day.
-    assert last_days("The table is effective 1 October 2026") == ["09-30"]
+    except RetiredSourceMetadataError as error:
+        return str(error)
+    return None
 
 
-def test_a_quote_that_was_refused_passes_only_for_the_last_day_itself():
-    """Every opening with every ending of the date, against the printed day alone."""
-
-    openings = (
-        "through|until and including|after|ends|ending on|expires|until|before|as of|on|"
-        "on or after|on and after|or before|effective|effective on|beginning|starting|"
-        "days after|not after|from|by|Table"
-    ).split("|")
-    itself = {"through", "until and including", "after", "ends", "ending on", "expires"}
-    for opening in openings:
-        for printed in (
-            "October 1, 2026",
-            "1 October 2026",
-            "the 1st day of October 2026",
-        ):
-            if opening == "Table" and not printed.startswith("October"):
-                continue
-            found = last_days(f"The present limit applies {opening} {printed}.")
-            assert found in ([], ["10-01"] if opening in itself else ["09-30"])
-            assert (found == ["10-01"]) == (opening in itself)
+NEW = "The new limit applies from January 1, 2024."
 
 
-def test_a_numeric_date_counts_only_where_the_month_comes_first():
-    last, quote = date(2024, 1, 3), "effective 1/4/2024"
-    assert rule_end_date.quote_states_end(quote, last, jurisdiction="us-ny") is None
-    assert rule_end_date.quote_states_end(quote, last, jurisdiction="uk")
+@pytest.mark.parametrize(
+    ("quote", "body"),
+    [
+        (NEW, NEW),
+        (NEW, f"The State sets a limit. {NEW} It pays monthly."),
+        (NEW, f"SECTION 4. {NEW}\nSECTION 5. Repeal."),
+        (NEW, f"Limits\n\n{NEW}\n\nmore text"),
+        (NEW, NEW.replace("new limit", "new\n  limit")),
+        (f"(b) {NEW}", f"(a) The old one ends. (b) {NEW} (c) It pays monthly."),
+        ("Effective January 1, 2024", "Limits | Effective January 1, 2024 | $5"),
+        (
+            "Revision 2; Effective January 1, 2024",
+            "old\n\nRevision 2; Effective January 1, 2024",
+        ),
+        # Several sentences are whole too.
+        (f"{NEW} It pays monthly.", f"Limits. {NEW} It pays monthly. The end."),
+    ],
+)
+def test_a_whole_sentence_cell_or_paragraph_stands_in_the_stored_text(quote, body):
+    assert stands(quote, body) is None
+
+
+@pytest.mark.parametrize(
+    ("quote", "body"),
+    [
+        ("after January 1, 2024.", "It applies on and after January 1, 2024."),
+        ("after January 1, 2024.", "It applies 30 days after January 1, 2024."),
+        ("take effect on January 1, 2024.", "It does not take effect on January 1, 2024."),
+        ("effective January 1, 2024", "was held ineffective January 1, 2024"),
+        ("It applies from January 1, 2024", "It applies from January 1, 2024 if funded."),
+        ("It applies from January 1, 2024", "It applies from January 1, 2024."),
+        ("It applies from January 1, 2024.", "Nothing says: It applies from January 1, 2024."),
+        # One line break can stand in the middle of a sentence.
+        ("State pays it from January 1, 2024.", "No\nState pays it from January 1, 2024."),
+        ("The limit ends January 1, 2024", "The limit ends January 1, 2024\nunless renewed."),
+        # The stop belongs to an abbreviation.
+        ("State pays it from January 1, 2024.", "No U.S. State pays it from January 1, 2024."),
+        ("Doe begins January 1, 2024.", "Not before Smith v. Doe begins January 1, 2024."),
+        # A page can begin in the middle of a sentence.
+        ("takes effect on January 1, 2024.", "takes effect on January 1, 2024."),
+    ],
+)  # fmt: skip
+def test_a_cut_sentence_is_refused(quote, body):
+    reason = stands(quote, body)
+    assert "is no whole sentence of" in reason or "cuts a word or a number" in reason
+
+
+@pytest.mark.parametrize("cut", ["is 18", "is 185", "is 185 perc"])
+def test_a_quote_cuts_no_number_and_no_word(cut):
+    quote = NEW_AMOUNT[: NEW_AMOUNT.index("is 185")] + cut
+    amount = re.search(r"\d+", cut)[0]
+    state = {
+        "kind": "amounts",
+        "amounts": [{**AMOUNT, "amount": amount, "quote": quote}],
+    }
+    assert "cuts a word or a number" in stands(NEW, NEW, new_state=state)
 
 
 @pytest.mark.parametrize(
@@ -1546,8 +1484,8 @@ def test_the_command_refuses_a_quote_that_the_corpus_does_not_hold(
 def test_the_command_refuses_a_source_that_the_release_does_not_hold(
     tmp_path, monkeypatch
 ):
-    first = {"corpus_citation_path": "us/statute/26/99", "quote": FIRST_DAY}
-    checkout = make_checkout(tmp_path, monkeypatch, first_new_day=first)
+    source = {**day(), "corpus_citation_path": "us/statute/26/99"}
+    checkout = make_checkout(tmp_path, monkeypatch, day=source)
     command_refuses(checkout, "us/statute/26/99")
 
 

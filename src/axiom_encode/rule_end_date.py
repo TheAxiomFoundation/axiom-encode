@@ -13,7 +13,7 @@ edit, and the reasons to refuse it.
 
 ``build_end_dates`` is a function of the plan and the base bytes, so the guard's
 replay repeats it. A landed receipt can't be edited, so its verdict must not
-move: this module reads rules, formulas, days and imports itself and takes
+move: this module reads rules, formulas, dates and imports itself and takes
 nothing from the validator, whose parser changes. **A change here that could
 change a verdict needs a new plan version.** Where the reading is in doubt, it
 finds a reader too many: a refused plan costs a new encoding, a missed reader
@@ -22,17 +22,16 @@ costs an answer.
 Two checks are not part of the replay: ``require_quotes_in_corpus`` reads the
 corpus, and ``require_no_dated_series`` reads a file that a replay doesn't load.
 
-No check here can see whether the quoted day belongs to this rule. A person or
-a second agent has to confirm that.
+No check here reads words. A person has to confirm that the quoted sentence says
+what the plan claims of its day (``stated_day``), and that it is about this rule.
 """
 
 from __future__ import annotations
 
 import posixpath
 import re
-from calendar import monthrange
 from collections.abc import Callable, Mapping, Sequence
-from datetime import date, timedelta
+from datetime import date
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, Final
@@ -51,14 +50,15 @@ from .retired_source_metadata import (
     _node_shape,
     _yaml,
 )
+from .stated_day import DAY, iso_day, stated_day, without_dates
 
 NEW_STATE_AMOUNTS: Final = "amounts"
 NEW_STATE_TABLES: Final = "tables"
 NEW_STATE_PROGRAM_CHANGED: Final = "program-changed"
 READER_CONFIRMATION: Final = (
-    "No check can see whether the quoted day and amount belong to these rules, or "
-    "whether a quote for program-changed really says that the program changed. A "
-    "person or a second agent must confirm it."
+    "The tool reads no words. A person must confirm that the sentence says what "
+    "printed_day_is claims, that the day and the amount belong to these rules, and "
+    "that a quote for program-changed really says that the program changed."
 )
 
 _MAX_TEXT = 2000
@@ -66,70 +66,6 @@ _RULE_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _ISO_DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 _AMOUNT = re.compile(r"(?:0|[1-9][0-9]{0,14})(?:\.[0-9]{1,10})?")
 _ENDED_KINDS = frozenset({"parameter", "derived"})
-_DAY = timedelta(days=1)
-
-_MONTHS = (
-    "january february march april may june july august september october "
-    "november december"
-).split()
-_MONTH = (
-    rf"(?P<month>{'|'.join(f'{name[:3]}(?:{name[3:]})?' for name in _MONTHS)})t?\.?"
-)
-_FULL_DATES = tuple(
-    re.compile(pattern, re.IGNORECASE)
-    for pattern in (
-        r"(?<!\d)(?P<year>\d{4})-(?P<m>\d{1,2})-(?P<day>\d{1,2})(?!\d)",
-        rf"\b{_MONTH}\s+(?P<day>\d{{1,2}})(?:st|nd|rd|th)?,?\s+(?P<year>\d{{4}})(?!\d)",
-        r"(?<!\d)(?P<day>\d{1,2})(?:st|nd|rd|th)?(?:\s+day)?(?:\s+of)?\s+"
-        rf"{_MONTH},?\s+(?P<year>\d{{4}})(?!\d)",
-    )
-)
-# Month first, as United States documents print it. Elsewhere 1/4/2024 can be
-# the first of April, so these forms count only for a United States file.
-_NUMERIC_DATE = re.compile(
-    r"(?<![\d/-])(?P<m>\d{1,2})[/-](?P<day>\d{1,2})[/-](?P<year>\d{4}|\d{2})(?![\d/-])"
-)
-_MONTH_AND_YEAR = re.compile(rf"\b{_MONTH},?\s+(?P<year>\d{{4}})(?!\d)", re.IGNORECASE)
-# "effective January 2024" and "for months beginning with January 2024" state the
-# first day of the month. "After January 2024", "the fifteenth day of January, 2024"
-# and "January 2024" alone don't, so the word must stand right before the month.
-_OPENING_MONTH = re.compile(
-    r"(?<![\w-])(?:effective(?:\s+in)?|starting(?:\s+in)?|beginning(?:\s+(?:in|with))?)"
-    rf"\s+{_MONTH},?\s+(?P<year>\d{{4}})(?!\d)",
-    re.IGNORECASE,
-)
-# The words right before a printed day say which day is the last valid one: the day
-# before it, as in "effective October 1", or that day itself, as in "through
-# September 30". Any other word leaves it open, so it refuses the plan.
-_FIRST_DAY = (
-    r"until|before|on\s+or\s+after|as\s+of|(?:beginning|starting)(?:\s+(?:on|with))?"
-    r"|effective(?:\s+on|\s*:)?|effective\s+dates?(?:\(s\))?(?:\s+(?:of|is)|\s*:)?"
-    r"|(?:takes?|taking|(?:goes|go|comes?)\s+into)\s+(?:effect|force)(?:\s+on)?"
-)
-_LAST_DAY = r"through|until\s+and\s+including|after|(?:ends?|ending|expires?)(?:\s+on)?"
-_PERIOD = r"(?:hour|\w*day|week|month|quarter|year|period)s?"
-_DAY_WORDS = re.compile(
-    rf"(?<![\w-])(?:(?P<first>{_FIRST_DAY})|(?P<last>{_LAST_DAY})"
-    # "On and after", "on or before", "30 days after" and "does not end on" mean
-    # another day than their last word.
-    r"|(?:and|n?or)\s+(?:after|before|until|through|as\s+of)"
-    rf"|{_PERIOD}\s+(?:after|before)"
-    rf"|(?:not|never|\w+n['\u2019]t)\s+(?:{_FIRST_DAY}|{_LAST_DAY})"
-    r")(?:\s+the)?\s*\Z",
-    re.IGNORECASE,
-)
-# A month that begins after October 1 begins on November 1.
-_BEGINS_AFTER = re.compile(
-    rf"\b{_PERIOD}\b[^.;]{{0,40}}\b(?:begin|start|commenc)\w*\s+after(?:\s+the)?\s*\Z",
-    re.IGNORECASE,
-)
-# "Table 1 October 2026" and "Section 12.1 October 2026" print a month and no day.
-_NAME_BEFORE_NUMBER = re.compile(
-    r"(?:[\w./\u2013-]|[#\u00a7]\s*|\b(?:table|page|section|part|chapter|title|form|schedule"
-    r"|appendix|exhibit|attachment|article|rule|item|step|column|row|line|figure|number|no"
-    r"|volume|version|release|revision|paragraph|note|tier|level|group|phase|zone)\.?\s+)\Z",
-    re.IGNORECASE,
-)
 # A bare year; $2,024 and 2024.50 are amounts.
 _YEAR = re.compile(r"(?<![\d$.,])(?:19|20)\d\d(?![\d%]|[.,]\d)")
 _NUMBER = re.compile(
@@ -171,116 +107,6 @@ def _source(value: Mapping[str, Any], where: str) -> tuple[str, str]:
     return citation, _plain_text(value["quote"], f"{where} quote")
 
 
-def _month_number(name: str) -> int:
-    return [month[:3] for month in _MONTHS].index(name.lower()[:3]) + 1
-
-
-def _full_days(text: str, *, month_first: bool) -> list[tuple[date, str, bool]]:
-    """Every whole calendar day that the text prints, with the text before it.
-
-    The last item says that the number belongs to a name, as in Table 1 October 2026.
-    """
-
-    found: list[tuple[date, str, bool]] = []
-    for pattern in (*_FULL_DATES, *((_NUMERIC_DATE,) if month_first else ())):
-        for match in pattern.finditer(text):
-            group = match.groupdict()
-            year = int(group["year"])
-            month = (
-                _month_number(group["month"]) if group.get("month") else int(group["m"])
-            )
-            try:
-                day = date(year if year > 99 else 2000 + year, month, int(group["day"]))
-            except ValueError:
-                continue
-            before = text[: match.start()]
-            day_comes_first = pattern is _FULL_DATES[-1]
-            named = day_comes_first and bool(_NAME_BEFORE_NUMBER.search(before))
-            found.append((day, before, named))
-    return found
-
-
-def _without_dates(text: str) -> str:
-    for pattern in (*_FULL_DATES, _NUMERIC_DATE, _MONTH_AND_YEAR):
-        text = pattern.sub(" ", text)
-    return text
-
-
-def _months(text: str, pattern: re.Pattern[str]) -> set[date]:
-    """First day of every month that the pattern finds with a year and no day."""
-
-    for full_date in _FULL_DATES:
-        text = full_date.sub("|", text)
-    return {
-        date(int(match["year"]), _month_number(match["month"]), 1)
-        for match in pattern.finditer(text)
-        if int(match["year"]) > 0
-    }
-
-
-def _day_words(day: date, before: str) -> tuple[str, bool | None]:
-    """The words before a printed day, and whether they make it the last valid one."""
-
-    words = _DAY_WORDS.search(before)
-    if (
-        words is None
-        or not (words["first"] or words["last"])
-        or (
-            _BEGINS_AFTER.search(before)
-            and day.day != monthrange(day.year, day.month)[1]
-        )
-    ):
-        return " ".join(before.split()[-4:]), None
-    return " ".join(words[0].split()), words["last"] is not None
-
-
-def quote_states_end(quote: str, last: date, *, jurisdiction: str) -> str | None:
-    """Why the quote does not make this the last valid day, or ``None``.
-
-    The quote prints one day: the day after the last one, or the last one itself.
-    The words right before it say which. Only an opening word makes a month a day;
-    any other month still counts as another date in the quote.
-    """
-
-    first = last + _DAY
-    month_first = jurisdiction.split("-", 1)[0] == "us"
-    text = quote if month_first else _NUMERIC_DATE.sub("|", quote)
-    printed = _full_days(text, month_first=month_first)
-    days = {day for day, _before, named in printed if not named}
-    opened = _months(text, _OPENING_MONTH)
-    if first in days | opened:
-        stated = first
-    elif last in days and not opened:
-        stated = last
-    else:
-        return (
-            f"does not state {first}, the day after the last valid day, or {last}, the "
-            "last valid day itself"
-        )
-    # The month of a named number counts as any month without a day.
-    others = {day for day, _before, _named in printed} | _months(text, _MONTH_AND_YEAR)
-    others |= {day.replace(day=1) for day, _before, named in printed if named}
-    if others := others - {stated}:
-        return f"also states {min(others)}; quote only the words of {stated}"
-    if not re.search(r"[^\W\d_]{3}", _without_dates(text)):
-        return "holds nothing but the date; quote the words that say what starts then"
-    for day, before, named in printed:
-        words, is_last = _day_words(day, before)
-        if named or is_last == (stated == last):
-            continue
-        if is_last is None:
-            return (
-                f'prints {day} after "{words}", which leaves open whether that is the '
-                "last valid day or the day after it; right before the day it takes words "
-                'such as "effective", "before", "after" or "through"'
-            )
-        which = "the last valid day itself" if is_last else "the day after the last one"
-        return (
-            f'prints {day} after "{words}", which makes it {which}; last_day is {last}'
-        )
-    return None
-
-
 def _amounts(text: str) -> list[set[Decimal]]:
     """Every number that the text prints; a percentage also as its fraction."""
 
@@ -302,7 +128,7 @@ def load_end_date(payload: Mapping[str, Any], module: Path) -> Mapping[str, Any]
 
     section = _exact_mapping(
         payload[END_DATE_KEY],
-        {"rules", "last_day", "first_new_day", "new_state"},
+        {"rules", "last_day", "day", "new_state"},
         END_DATE_KEY,
     )
     rules = section["rules"]
@@ -316,14 +142,14 @@ def load_end_date(payload: Mapping[str, Any], module: Path) -> Mapping[str, Any]
         or len(set(rules)) != len(rules)
     ):
         raise _refuse(f"{END_DATE_KEY} rules must list 1 to 64 different rule names")
-    last = last_day(section)
-    first = _exact_mapping(
-        section["first_new_day"], {"corpus_citation_path", "quote"}, "first_new_day"
-    )
-    _citation, quote = _source(first, "first_new_day")
-    reason = quote_states_end(quote, last, jurisdiction=module.parts[0])
-    if reason is not None:
-        raise _refuse(f"the first_new_day quote {reason}")
+    day, keys = section["day"], {"corpus_citation_path", "quote", "printed_day_is"}
+    if isinstance(day, dict) and "printed_day" in day:
+        keys.add("printed_day")
+    _source(_exact_mapping(day, keys, "day"), "day")
+    try:
+        stated_day(section, module.parts[0])
+    except ValueError as exc:
+        raise _refuse(str(exc)) from exc
 
     state = section["new_state"]
     kind = state.get("kind") if isinstance(state, dict) else None
@@ -388,15 +214,7 @@ def load_end_date(payload: Mapping[str, Any], module: Path) -> Mapping[str, Any]
 
 
 def last_day(section: Mapping[str, Any]) -> date:
-    raw = section["last_day"]
-    try:
-        if not isinstance(raw, str) or _ISO_DAY.fullmatch(raw) is None:
-            raise ValueError(raw)
-        day = date.fromisoformat(raw)
-        day + _DAY
-    except (ValueError, OverflowError) as exc:
-        raise _refuse("last_day must be a calendar day as YYYY-MM-DD") from exc
-    return day
+    return iso_day(section["last_day"], "last_day")
 
 
 def cited_sources(section: Mapping[str, Any]) -> list[tuple[str, str]]:
@@ -404,7 +222,7 @@ def cited_sources(section: Mapping[str, Any]) -> list[tuple[str, str]]:
 
     state = section["new_state"]
     entries = [
-        section["first_new_day"],
+        section["day"],
         *state.get("amounts", ()),
         *state.get("tables", ()),
         *([state] if state["kind"] == NEW_STATE_PROGRAM_CHANGED else []),
@@ -428,22 +246,80 @@ def require_no_dated_series(repo_path: Path, module: Path) -> None:
             )
 
 
-def _one_space(text: str) -> str:
-    return " ".join(text.split())
+# Where a sentence ends. After one letter, as in U.S., the stop is an abbreviation's.
+_STOP = re.compile(r"(?<![\s.(][^\W\d_])[.!?][\"'\u2019\u201d)\]]*\Z")
+# A blank line, the wall of a table cell or the end of the row. One line break alone can
+# stand in the middle of a sentence.
+_EDGE_BEFORE = re.compile(r"(?:\A|\n[^\S\n]*\n|\|)\s*\Z")
+_EDGE_AFTER = re.compile(r"\s*(?:\Z|\|)|[^\S\n]*\n[^\S\n]*\n")
+# The first letter or digit, after marks such as "(b)" or "2.".
+_FIRST = re.compile(r"[\W_]*(?:\w{1,4}[.)][\W_]*)*(\w)")
+
+
+def _begins(text: str, *, sentence: bool) -> bool:
+    first = _FIRST.match(text)
+    if first is None or first[1].islower():
+        return False
+    return first[1].isalpha() or not sentence
+
+
+def _is_whole(body: str, start: int, end: int) -> bool:
+    """Whether the quote begins and ends where a sentence, a cell or a paragraph does."""
+
+    before, quote, after = body[:start], body[start:end], body[end:]
+    begins = (
+        _begins(quote, sentence=False)
+        if _EDGE_BEFORE.search(before)
+        else before[-1].isspace()
+        and _STOP.search(before.rstrip())
+        and _begins(quote, sentence=True)
+    )
+    return bool(
+        begins
+        and (
+            _EDGE_AFTER.match(after)
+            or _STOP.search(quote)
+            and after[0].isspace()
+            and _begins(after, sentence=True)
+        )
+    )
+
+
+def _cuts_a_word(body: str, start: int, end: int) -> bool:
+    """Whether an end of the quote lies in a word or a number: 18 in 185 percent."""
+
+    return any(
+        match.start() < edge < match.end()
+        for pattern in (re.compile(r"\w+"), _NUMBER)
+        for match in pattern.finditer(body)
+        for edge in (start, end)
+    )
 
 
 def require_quotes_in_corpus(
     migration: Any, source_text: Callable[[str], str | None]
 ) -> None:
-    """Require each quote once, word for word, in the stored row that it cites."""
+    """Require each quote once, word for word, in the stored row that it cites.
 
-    for citation, quote in cited_sources(migration.plan.payload[END_DATE_KEY]):
-        body = source_text(citation)
-        found = _one_space(body or "").count(_one_space(quote))
-        if found != 1:
+    The sentence of the day has to be whole there, so that no cut hides a word.
+    """
+
+    sources = cited_sources(migration.plan.payload[END_DATE_KEY])
+    for index, (citation, quote) in enumerate(sources):
+        body = source_text(citation) or ""
+        words = r"\s+".join(map(re.escape, quote.split()))
+        found = [match.span() for match in re.finditer(words, body)]
+        if len(found) != 1:
             raise _refuse(
-                f"the quote {quote!r} stands {found} times in the stored text of "
+                f"the quote {quote!r} stands {len(found)} times in the stored text of "
                 f"{citation}; it must stand there exactly once"
+            )
+        if _cuts_a_word(body, *found[0]):
+            raise _refuse(f"the quote {quote!r} cuts a word or a number of {citation}")
+        if index == 0 and not _is_whole(body, *found[0]):
+            raise _refuse(
+                f"the quote {quote!r} is no whole sentence of {citation}; it must begin "
+                "and end with a sentence, a table cell or a paragraph of the stored text"
             )
 
 
@@ -591,7 +467,7 @@ def require_same_answers(
     """The same version holds on every day up to the last one, and none later."""
 
     old, new = before["versions"], after["versions"]
-    days = {last, last + _DAY} | _turning_days(old) | _turning_days(new)
+    days = {last, last + DAY} | _turning_days(old) | _turning_days(new)
     if any(
         _in_force(new, day) != (_in_force(old, day) if day <= last else [])
         for day in days
@@ -685,7 +561,7 @@ def _turning_days(versions: Sequence[object]) -> set[date]:
     starts = {_bound(version, "from") for version in versions}
     ends = {_bound(version, "to") for version in versions}
     return {day for day in starts if isinstance(day, date)} | {
-        day + _DAY for day in ends if isinstance(day, date) and day != date.max
+        day + DAY for day in ends if isinstance(day, date) and day != date.max
     }
 
 
@@ -727,7 +603,7 @@ def names_read_after(rule: Mapping[str, Any], last: date) -> set[str]:
     versions = rule.get("versions")
     if not isinstance(versions, list):
         return read | _words(versions)
-    days = {last + _DAY} | {day for day in _turning_days(versions) if day > last}
+    days = {last + DAY} | {day for day in _turning_days(versions) if day > last}
     for index in {index for day in days for index in _in_force(versions, day)}:
         read |= _words(versions[index])
     return read
@@ -1195,7 +1071,7 @@ def _require_new_state(
         if table:
             leaves = " ".join(map(str, _leaves(version.get("values"))))
             present = set().union(*_amounts(leaves))
-            quote = _YEAR.sub(" ", _without_dates(entry["quote"]))
+            quote = _YEAR.sub(" ", without_dates(entry["quote"]))
             if all(forms & present for forms in _amounts(quote)):
                 raise _refuse(
                     f"the quote for the table {name} prints no amount that its present "
