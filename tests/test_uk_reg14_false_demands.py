@@ -75,7 +75,7 @@ import functools
 import itertools
 import math
 import re
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from decimal import Decimal
 from pathlib import Path
 
@@ -1255,17 +1255,19 @@ def analyze(
     cases: tuple[dict[str, object], ...],
     module: str = PARAGRAPH_LIMBS,
     source: str = REGULATION_14,
+    citation: str = CITATION,
 ) -> list[str]:
+    module = module.replace(CITATION, citation)
     bindings = vp.collect_artifact_numeric_bindings(
         module,
         extract_named_scalars=vp.extract_named_scalar_occurrences,
         imported_symbol_contents=(),
     )
-    profile = vp._numeric_profile_for_citation_path(CITATION)
+    profile = vp._numeric_profile_for_citation_path(citation)
     result = sc.analyze_complete_source_unit(
         module,
         source,
-        corpus_citation_path=CITATION,
+        corpus_citation_path=citation,
         test_cases=list(cases),
         extract_numeric_occurrences=functools.partial(
             vp.extract_typed_numeric_inventory_occurrences_from_text, profile=profile
@@ -1467,6 +1469,8 @@ def test_only_branch_discovery_reads_the_exclusion_wording() -> None:
         "excluded_by_regulation_{}",
         # Only its own place, after another word: no other regulation is named.
         "excluded_by_regulation_14_3_b_{}_applies",
+        # Its own place behind the regulation of the list.
+        "regulation_{}_applies_for_regulation_14",
     ],
 )
 def test_an_input_may_name_its_own_place_before_the_regulation(name: str) -> None:
@@ -1480,7 +1484,11 @@ def test_an_input_may_name_its_own_place_before_the_regulation(name: str) -> Non
 
 @pytest.mark.parametrize(
     "name",
-    ["regulation_20_applies", "regulation_14_3_b_excluded_by_regulation_20"],
+    [
+        "regulation_20_applies",
+        "regulation_14_3_b_excluded_by_regulation_20",
+        "regulation_20_applies_for_regulation_14",
+    ],
 )
 def test_a_toggle_named_after_another_regulation_does_not_count(name: str) -> None:
     module = PARAGRAPH_LIMBS
@@ -1492,13 +1500,17 @@ def test_a_toggle_named_after_another_regulation_does_not_count(name: str) -> No
     assert "is not a person to whom" in issue
 
 
-def renamed_exclusions(names: tuple[str, str, str], source: str) -> list[str]:
-    module = PARAGRAPH_LIMBS
+def renamed_exclusions(
+    names: tuple[str, str, str],
+    source: str,
+    module: str = PARAGRAPH_LIMBS,
+    citation: str = CITATION,
+) -> list[str]:
     cases = yaml.safe_dump([*SIX_CASES, LIMB_B_PAIR, LIMB_C_PAIR])
     for number, name in zip((15, 16, 19), names, strict=True):
         old = f"regulation_{number}_applies"
         module, cases = module.replace(old, name), cases.replace(old, name)
-    return analyze(tuple(yaml.safe_load(cases)), module, source)
+    return analyze(tuple(yaml.safe_load(cases)), module, source, citation)
 
 
 def test_owner_prefix_allows_descriptive_exclusions() -> None:
@@ -1508,6 +1520,40 @@ def test_owner_prefix_allows_descriptive_exclusions() -> None:
         "regulation_14_3_b_immigration_control_exclusion_applies",
     )
     assert renamed_exclusions(names, REGULATION_14) == []
+
+
+def named(pattern: str) -> tuple[str, str, str]:
+    return tuple(pattern.format(number) for number in (15, 16, 19))
+
+
+def test_a_listed_regulation_counts_without_an_inputs_block() -> None:
+    # Most UK rule files declare no inputs. The name still says regulation 15.
+    module = yaml.safe_load(PARAGRAPH_LIMBS)
+    del module["inputs"]
+    names = named("regulation_14_3_b_regulation_{}_applies")
+    assert renamed_exclusions(names, REGULATION_14, yaml.safe_dump(module)) == []
+
+
+def test_a_listed_regulation_counts_beside_the_one_it_applies_by() -> None:
+    source = MIXED_LIST.replace(
+        "or regulation 19 applies",
+        "or regulation 19 applies by virtue of regulation 22",
+    )
+    names = named("regulation_{}_applies_by_virtue_of_regulation_22")
+    assert renamed_exclusions(names, source) == []
+
+
+@pytest.mark.parametrize("place", ["schedule/1/paragraph/20", "article/20"])
+def test_only_a_regulation_is_a_units_own_regulation(place: str) -> None:
+    # Paragraph 20 of a Schedule isn't regulation 20, which the list leaves out.
+    citation = f"{CITATION.rsplit('/', 1)[0]}/{place}"
+    names = (
+        "regulation_20_applies",
+        "regulation_20_b_applies",
+        "regulation_20_c_applies",
+    )
+    [issue] = renamed_exclusions(names, REGULATION_14, citation=citation)
+    assert "is not a person to whom" in issue
 
 
 MIXED_LIST = re.sub(r"or 19 \(.*?\) applies", "or regulation 19 applies", REGULATION_14)
@@ -1589,6 +1635,35 @@ def condition_module(formula: str, *inputs: str) -> str:
     )
 
 
+def entitlement_issues(
+    source: str, inputs: tuple[str, ...], formula: str, holds: Callable[..., bool]
+) -> list[str]:
+    """Analyze a one-rule module with a case for every value of its inputs."""
+    cases = tuple(
+        {
+            "name": "_".join(map(str, values)),
+            "period": case("x")["period"],
+            "input": {
+                f"{MODULE}#input.{name}": value
+                for name, value in zip(inputs, values, strict=True)
+            },
+            "output": {
+                f"{MODULE}#person_is_entitled_to_reduction": (
+                    "holds" if holds(*values) else "not_holds"
+                )
+            },
+        }
+        for values in itertools.product((True, False), repeat=len(inputs))
+    )
+    return analyze(cases, condition_module(formula, *inputs), source)
+
+
+LISTED = ("regulation_15_applies", "regulation_16_applies", "regulation_19_applies")
+NOT_LISTED = (
+    "is not a person to whom regulation 15, regulation 16 or regulation 19 applies"
+)
+
+
 @pytest.mark.parametrize(
     ("source", "inputs", "right", "wrong"),
     [
@@ -1618,33 +1693,58 @@ def condition_module(formula: str, *inputs: str) -> str:
                 lambda resident, custody: not resident and not custody,
             ),
         ),
+        # The pair of an "if" may name a regulation that the list leaves out.
+        (
+            "A person is entitled to a reduction if regulation 5 applies to the "
+            f"person and the person {NOT_LISTED}.",
+            ("regulation_5_applies", *LISTED),
+            (
+                f"regulation_5_applies and not ({' or '.join(LISTED)})",
+                lambda applies, *listed: applies and not any(listed),
+            ),
+            (
+                f"not regulation_5_applies and not ({' or '.join(LISTED)})",
+                lambda applies, *listed: not applies and not any(listed),
+            ),
+        ),
+        (
+            "A person is entitled to a reduction if the person has made an "
+            f"application under regulation 5 and {NOT_LISTED}.",
+            ("regulation_5_application_made", *LISTED),
+            (
+                f"regulation_5_application_made and not ({' or '.join(LISTED)})",
+                lambda made, *listed: made and not any(listed),
+            ),
+            (
+                f"not regulation_5_application_made and not ({' or '.join(LISTED)})",
+                lambda made, *listed: not made and not any(listed),
+            ),
+        ),
     ],
 )
 def test_the_exclusion_wording_does_not_cut_an_if_branch(
-    source: str, inputs: tuple[str, str], right: tuple, wrong: tuple
+    source: str, inputs: tuple[str, ...], right: tuple, wrong: tuple
 ) -> None:
-    found = {}
-    for label, (formula, holds) in (("right", right), ("wrong", wrong)):
-        cases = tuple(
-            {
-                "name": f"{first}_{second}",
-                "period": case("x")["period"],
-                "input": {
-                    f"{MODULE}#input.{name}": value
-                    for name, value in zip(inputs, (first, second), strict=True)
-                },
-                "output": {
-                    f"{MODULE}#person_is_entitled_to_reduction": (
-                        "holds" if holds(first, second) else "not_holds"
-                    )
-                },
-            }
-            for first in (True, False)
-            for second in (True, False)
+    assert entitlement_issues(source, inputs, *right) == []
+    issues = entitlement_issues(source, inputs, *wrong)
+    assert any("require paired positive/blocking cases" in issue for issue in issues)
+
+
+def test_a_right_refusal_clears_beside_an_exclusion_list() -> None:
+    source = (
+        "A person is not entitled to a reduction if regulation 5 applies to the "
+        f"person and the person {NOT_LISTED}."
+    )
+    formula = f"not (regulation_5_applies and not ({' or '.join(LISTED)}))"
+    assert (
+        entitlement_issues(
+            source,
+            ("regulation_5_applies", *LISTED),
+            formula,
+            lambda applies, *listed: not (applies and not any(listed)),
         )
-        found[label] = analyze(cases, condition_module(formula, *inputs), source)
-    assert found["right"] == []
-    assert any("require paired positive/blocking cases" in i for i in found["wrong"])
+        == []
+    )
 
 
 def test_regulation_14_condition_branches() -> None:

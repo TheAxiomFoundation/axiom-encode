@@ -53010,11 +53010,15 @@ def _uk_exclusion_regulations(clause: str) -> set[str]:
 
 
 def _matches_exclusion_list(name: str, owner: str, numbers: set[str]) -> bool:
+    """Whether a toggle's name allows it to witness an exclusion by this list.
+
+    A name that begins with a regulation must name one of the list, or none but
+    the unit's own (``owner``), which only says where the condition stands.
+    """
     if not re.match(r"regulation_\d+[a-z]*_", name):
         return True
-    name = name.removeprefix(f"regulation_{owner}_")
-    references = re.findall(r"regulation_(\d+[a-z]*)(?![a-z0-9])", name)
-    return all(number in numbers for number in references)
+    references = set(re.findall(r"regulation_(\d+[a-z]*)(?![a-z0-9])", name))
+    return bool(references & numbers) or references <= {owner}
 
 
 def _exception_witnesses_for_branch(
@@ -53039,12 +53043,21 @@ def _exception_witnesses_for_branch(
         return set()
     # In a UK exclusion by a list of regulations, a toggle explicitly naming
     # a different regulation cannot witness the list just by sharing "applies".
+    # A clause with another condition word is that word's branch, and its pair may
+    # rightly name a regulation outside the list ("if regulation 5 applies and ...").
     if _condition_cues_read_uk_text():
         clause = _strip_source_clause_marker(branch.text)
-        if numbers := _uk_exclusion_regulations(clause):
-            owner = ""
-            if "/regulation/" in corpus_citation_path:
-                owner = corpus_citation_path.rstrip("/").rsplit("/", 1)[-1].lower()
+        if (
+            numbers := _uk_exclusion_regulations(clause)
+        ) and not _source_exception_or_applicability_matches(branch.text):
+            # The unit's own regulation, as in uk/regulation/ssi/2012/319/14. The
+            # last number of schedule/1/paragraph/20 or article/20 is none.
+            unit = re.match(
+                r"[^/]+/regulation/[a-z]+/\d+/\d+/(\d+[a-z]*)(?![^/])",
+                corpus_citation_path,
+                re.I,
+            )
+            owner = unit[1].lower() if unit else ""
             # Only declared inputs may use their owner's prefix. Computed rules
             # for other paragraphs can also end in "applies".
             inputs = input_declarations or {}
