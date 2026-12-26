@@ -34025,9 +34025,14 @@ def _companion_test_issues(
                 missing_boundaries.append((branch, boundary))
                 first_missing_boundary = first_missing_boundary or (branch, boundary)
             continue
+        place_context = (
+            source_text[max(0, branch.start - 256) : branch.start],
+            corpus_citation_path,
+        )
         if _branch_boundary_test_witnesses(
             branch,
             boundary,
+            place_context=place_context,
             principal_rules=principal_rules,
             principal_rule_paths=principal_rule_paths,
             asserted_by_rule=asserted_by_rule,
@@ -34137,6 +34142,7 @@ def _companion_test_issues(
         if row_case_originals and _branch_boundary_test_witnesses(
             branch,
             boundary,
+            place_context=place_context,
             principal_rules=principal_rules,
             principal_rule_paths=principal_rule_paths,
             asserted_by_rule=row_cases_by_rule,
@@ -44963,6 +44969,7 @@ def _branch_boundary_test_witnesses(
     branch: SourceStructureBranch,
     boundary: NumericOccurrenceLike,
     *,
+    place_context: tuple[str, str] = ("", ""),
     principal_rules: dict[str, dict[str, Any]],
     principal_rule_paths: dict[str, set[tuple[str, ...]]],
     asserted_by_rule: dict[str, list[dict[str, Any]]],
@@ -45083,6 +45090,7 @@ def _branch_boundary_test_witnesses(
                         bound_execution,
                         boundary,
                         source_text=authoritative_numeric_recall_text(branch.text),
+                        place_context=place_context,
                         input_names=input_names,
                         formula_environment=bound_execution.constant_environment,
                         evaluation_environment=execution_environment,
@@ -45159,6 +45167,7 @@ def _branch_boundary_test_witnesses(
                                 scaled_execution,
                                 boundary,
                                 selector_names=selector_names,
+                                place_context=place_context,
                                 source_text=authoritative_numeric_recall_text(
                                     branch.text
                                 ),
@@ -45297,6 +45306,7 @@ def _case_scaled_percentage_boundary_evidence(
     boundary: NumericOccurrenceLike,
     *,
     selector_names: set[str],
+    place_context: tuple[str, str] = ("", ""),
     source_text: str,
     source_interval: _NumericInterval | None,
     source_boolean_polarity: int,
@@ -45358,6 +45368,7 @@ def _case_scaled_percentage_boundary_evidence(
                                 source_text,
                                 boundary=boundary,
                                 base_name=base_node.id,
+                                place_context=place_context,
                             )
                         ):
                             continue
@@ -45535,6 +45546,7 @@ def _formula_execution_binds_boundary(
     boundary: NumericOccurrenceLike,
     *,
     source_text: str,
+    place_context: tuple[str, str] = ("", ""),
     input_names: set[str],
     formula_environment: dict[str, Any],
     evaluation_environment: dict[str, Any] | None = None,
@@ -45582,6 +45594,7 @@ def _formula_execution_binds_boundary(
             boundary_names=boundary_names,
             boundary=boundary,
             source_text=source_text,
+            place_context=place_context,
             formula_environment=resolved_environment,
             source_bound_boundary_names=source_bound_boundary_names,
             source_bound_constant_occurrences=source_bound_constant_occurrences,
@@ -45602,6 +45615,7 @@ def _formula_text_has_boundary_comparison(
     boundary_names: set[str],
     boundary: NumericOccurrenceLike,
     source_text: str | None = None,
+    place_context: tuple[str, str] = ("", ""),
     formula_environment: dict[str, Any],
     source_interval: _NumericInterval | None,
     extract_numeric_occurrences: NumericOccurrenceExtractor | None,
@@ -45643,6 +45657,7 @@ def _formula_text_has_boundary_comparison(
                     boundary_names=boundary_names,
                     boundary=boundary,
                     source_text=source_text,
+                    place_context=place_context,
                     formula_environment=formula_environment,
                     extract_numeric_occurrences=extract_numeric_occurrences,
                     numeric_value_is_grounded=numeric_value_is_grounded,
@@ -46072,6 +46087,7 @@ def _formula_node_boundary_value(
     boundary_names: set[str],
     boundary: NumericOccurrenceLike,
     source_text: str | None = None,
+    place_context: tuple[str, str] = ("", ""),
     formula_environment: dict[str, Any],
     extract_numeric_occurrences: NumericOccurrenceExtractor | None,
     numeric_value_is_grounded: NumericGroundingPredicate,
@@ -46105,6 +46121,7 @@ def _formula_node_boundary_value(
                     source_text,
                     boundary=boundary,
                     base_name=base.id,
+                    place_context=place_context,
                 )
             ):
                 boundary_factor = candidate
@@ -46157,11 +46174,80 @@ _POVERTY_ACRONYM_WORDS = {
 }
 
 
+# Postal abbreviations are significant even when ordinary short selector
+# words are ignored. Multiword names must match as a unit.
+_POVERTY_PLACES = dict(
+    entry.split("=")
+    for entry in """
+    al=alabama ak=alaska az=arizona ar=arkansas ca=california co=colorado
+    ct=connecticut de=delaware dc=district_of_columbia fl=florida ga=georgia
+    hi=hawaii id=idaho il=illinois in=indiana ia=iowa ks=kansas ky=kentucky
+    la=louisiana me=maine md=maryland ma=massachusetts mi=michigan mn=minnesota
+    ms=mississippi mo=missouri mt=montana ne=nebraska nv=nevada nh=new_hampshire
+    nj=new_jersey nm=new_mexico ny=new_york nc=north_carolina nd=north_dakota
+    oh=ohio ok=oklahoma or=oregon pa=pennsylvania ri=rhode_island sc=south_carolina
+    sd=south_dakota tn=tennessee tx=texas ut=utah vt=vermont va=virginia
+    wa=washington wv=west_virginia wi=wisconsin wy=wyoming as=american_samoa
+    gu=guam mp=northern_mariana_islands pr=puerto_rico vi=virgin_islands
+    um=minor_outlying_islands contiguous=contiguous lower_48=lower_48
+    """.split()
+)
+_POVERTY_PLACE_CODES = {name: code for code, name in _POVERTY_PLACES.items()}
+_POVERTY_PLACE_PATTERN = re.compile(
+    r"(?:^|_)(?P<place>"
+    + "|".join(
+        sorted(
+            _POVERTY_PLACE_CODES.keys() | _POVERTY_PLACES.keys(), key=len, reverse=True
+        )
+    )
+    + r")(?=_|$)"
+)
+
+
+def _percentage_place_evidence(
+    source_text: str, offset: int, place_context: tuple[str, str]
+) -> tuple[str, str]:
+    preceding, citation = place_context
+    before = source_text[:offset]
+    previous, _, line = (preceding + before).rpartition("\n")
+    heading = previous.rstrip().split("\n")[-1]
+    if not _is_title_case_manual_heading(heading) or re.search(r"[.;!?%]", heading):
+        heading = ""
+    clause_start = re.split(r"[.;!?]", line)[-1]
+    clause_end = re.split(r"[;!?\n]|\.(?!\d)", source_text[offset:], maxsplit=1)[0]
+    return f"{heading} {clause_start}{clause_end}", citation
+
+
+def _percentage_place_named(place: str, evidence: tuple[str, str]) -> bool:
+    text, citation = evidence
+    code = _POVERTY_PLACE_CODES.get(place, place)
+    # Read whole names ("West Virginia" is not Virginia). Codes in prose
+    # must be uppercase so "in" and "or" do not name states.
+    if re.search(rf"\b{code.upper()}\b", text):
+        return True
+    for words, allow_codes in ((text, False), (citation, True)):
+        normalized = re.sub(r"\W+", "_", words.lower())
+        for match in _POVERTY_PLACE_PATTERN.finditer(normalized):
+            found = match["place"]
+            if found == _POVERTY_PLACES[code] or (allow_codes and found == code):
+                return True
+    return False
+
+
+_POVERTY_BASE = re.compile(
+    r"\s*(?:%|percent)?\s*"
+    r"(?P<base>FP[GL]\b(?:\s+for\s+(?:(?:a|the)\s+)?"
+    r"(?:family|household)(?:\s+of\s+(?:the\s+same|that))?\s+size\b)?)",
+    re.IGNORECASE,
+)
+
+
 def _source_percentage_base_matches(
     source_text: str,
     *,
     boundary: NumericOccurrenceLike,
     base_name: str,
+    place_context: tuple[str, str] = ("", ""),
 ) -> bool:
     """Require an explicit ``percent of`` base when the source provides one.
 
@@ -46171,31 +46257,53 @@ def _source_percentage_base_matches(
     """
 
     trailing_text = source_text[boundary.end :]
-    explicit_base = re.match(
-        r"\s*(?:%|percent)?\s*"
-        r"(?P<base>FP[GL]\b(?:\s+for\s+(?:[\w'’-]+\s+){0,4}size\b)?)",
-        trailing_text,
-        flags=re.IGNORECASE,
-    ) or re.match(
+    direct = _POVERTY_BASE.match(trailing_text)
+    explicit_base = direct or re.match(
         r"\s*(?:%|percent)?\s+of\b(?P<base>[^,.;:]{1,160}?)"
-        r"(?=\s+\b(?:after|before|less|minus|plus|subtract\w*|add\w*|"
-        r"reduc\w*|increas\w*)\b|[,.;:]|$)",
+        r"(?=\s+(?:\d+(?:\.\d+)?\s*(?:%|percent\b)|"
+        r"\b(?:at\s+(?:least|most)|above|below|over|under|greater|more|"
+        r"exceed\w*|equal|after|before|less|minus|plus|subtract\w*|add\w*|"
+        r"reduc\w*|increas\w*)\b)|[,.;:]|$)",
         trailing_text,
         flags=re.IGNORECASE,
     )
     if explicit_base is None:
         return False
-    searchable_text = explicit_base.group("base")
+    collapsed = _collapse_text(explicit_base.group("base")).lower()
+    if not direct and re.match(r"(?:the )?fp[gl]\s+for\b", collapsed):
+        # Apply the same size grammar to "of FPG for ..." before matching
+        # short input names that may rely only on the words "family size".
+        short = _POVERTY_BASE.match(collapsed.removeprefix("the "))
+        if short:
+            collapsed = short["base"]
+    normalized = _normalized_selector_name(base_name)
+    places = list(_POVERTY_PLACE_PATTERN.finditer(normalized))
+    if places:
+        evidence = _percentage_place_evidence(
+            source_text, boundary.start, place_context
+        )
+        if not all(_percentage_place_named(m["place"], evidence) for m in places):
+            return False
+        normalized = _POVERTY_PLACE_PATTERN.sub("", normalized).strip("_")
+    selector_tokens = tuple(normalized.split("_"))
+    # Try the original words first. Expanding a short input name can add
+    # requirements absent from a reference such as "the guidelines".
+    if _percentage_tokens_match(collapsed, selector_tokens):
+        return True
     collapsed = re.sub(
         r"\bfp[gl]\b",
         lambda acronym: " ".join(_POVERTY_ACRONYM_WORDS[acronym.group()]),
-        _collapse_text(searchable_text).lower(),
+        collapsed,
     )
     selector_tokens = tuple(
         word
-        for token in _normalized_selector_name(base_name).split("_")
+        for token in selector_tokens
         for word in _POVERTY_ACRONYM_WORDS.get(token, (token,))
     )
+    return _percentage_tokens_match(collapsed, selector_tokens)
+
+
+def _percentage_tokens_match(collapsed: str, selector_tokens: tuple[str, ...]) -> bool:
     concept_tokens = tuple(
         token
         for token in selector_tokens

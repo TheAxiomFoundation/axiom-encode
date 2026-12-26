@@ -14,6 +14,7 @@ import re
 import pytest
 
 from axiom_encode.harness.source_completeness import (
+    _source_percentage_base_matches,
     analyze_complete_source_unit,
     collect_artifact_numeric_bindings,
 )
@@ -207,6 +208,146 @@ def test_another_amount_is_not_the_base(share):
 )
 def test_a_name_from_further_on_is_not_the_base(share, base):
     assert _at_or_below(share, "<=", base) == [1.33]
+
+
+@pytest.mark.parametrize(
+    ("prefix", "matches"),
+    [
+        ("Alaska Income Limits\n", True),
+        ("Alaska uses other limits. ", False),
+        ("Alaska Income Limits\nMinnesota Income Limits\n", False),
+    ],
+)
+def test_only_the_current_heading_can_supply_the_place(prefix, matches):
+    missing = _missing_boundaries(
+        prefix + "A person whose income is at or below 133% FPG may enroll.",
+        (("133% FPG", 1.33),),
+        "<=",
+        base="alaska_fpg",
+        incomes=(0, 1329, 1330, 1331),
+    )
+    assert missing == ([] if matches else [1.33])
+
+
+def test_the_first_percentage_cannot_borrow_the_second_base():
+    assert _missing_boundaries(
+        "A person whose income is at least 100% of state median income but at most "
+        "133% FPG may enroll.",
+        (("100% of state median income", 1.0), ("133% FPG", 1.33)),
+        ">=",
+        "<=",
+        base="fpg",
+        incomes=AROUND_BOTH,
+    ) == [1.0]
+
+
+def test_short_reference_still_matches_without_expanding_the_input():
+    assert (
+        _missing_boundaries(
+            "The federal poverty guidelines (FPG) apply. A person whose income is at "
+            "or below 133% of the guidelines for family size may enroll.",
+            (("133% of the guidelines for family size", 1.33),),
+            "<=",
+            base="family_size_fpg",
+            incomes=(0, 1329, 1330, 1331),
+        )
+        == []
+    )
+
+
+@pytest.mark.parametrize(
+    "base", ["fpg_ak", "alaska_fpg", "fpg_pr", "fpg_contiguous", "lower_48_fpg"]
+)
+def test_a_different_place_cannot_supply_minnesotas_limits(base):
+    assert _missing_boundaries(
+        "People whose PAI is equal to or greater than 100% FPG, but equal to or "
+        "less than 133% FPG using the MinnesotaCare income methodology and "
+        "household composition rules are eligible for MinnesotaCare.",
+        (("100% FPG", 1.0), ("133% FPG", 1.33)),
+        ">=",
+        "<=",
+        base=base,
+        incomes=AROUND_BOTH,
+    ) == [1.0, 1.33]
+
+
+@pytest.mark.parametrize(
+    ("share", "base"),
+    [
+        ("133% fpg", "federal_poverty_guideline"),
+        ("133% FPG for a family of the same size", "family_size_fpg"),
+        ("133% FPG for the family size", "family_size_fpg"),
+        ("133% FPG for a household of that size", "household_size_fpg"),
+        ("133% FPG for family size", "family_size_fpg"),
+        ("133% FPG", "mn_fpg"),
+        ("133% FPG", "xyz_fpg"),
+    ],
+)
+def test_recognized_qualifiers(share, base):
+    assert _at_or_below(share, "<=", base) == []
+
+
+@pytest.mark.parametrize(
+    "middle", ["family 2", "family $50", "family above", "family state median income"]
+)
+def test_size_cannot_swallow_another_amount(middle):
+    assert _at_or_below(f"133% FPG for {middle} size", "<=", "family_size_fpg") == [
+        1.33
+    ]
+
+
+@pytest.mark.parametrize(
+    ("suffix", "base", "matches"),
+    [
+        ("FPGextra", "federal_poverty_guideline", False),
+        ("FPIG", "federal_poverty_guideline", False),
+        ("(FPL)", "federal_poverty_level", False),
+        ("federal poverty level", "federal_poverty_level", False),
+        ("income", "income", False),
+        ("FPG in West Virginia", "va_fpg", False),
+        ("FPG in West Virginia", "wv_fpg", True),
+        ("FPG in New York", "ny_fpg", True),
+        ("of FPG", "fpg_ak", False),
+        ("of the federal poverty guideline", "fpg_ak", False),
+        ("of Alaska FPG", "alaska_fpg", True),
+        ("of FPGextra", "federal_poverty_guideline", False),
+        ("of nonFPG", "poverty_guideline", False),
+        ("of state income 150% FPG", "fpg", False),
+        ("of state income 150 percent FPG", "fpg", False),
+        ("of state income at most FPG", "fpg", False),
+        ("of state income above FPG", "fpg", False),
+        ("of the aboveground FPG", "fpg", True),
+        ("of FPG for family 2 size", "family_size_fpg", False),
+        ("of FPG for family size", "family_size_fpg", True),
+        ("of FPG in Alaska", "fpg_ak", True),
+        ("FPG. Alaska has other rules", "fpg_ak", False),
+        ("FPG", "fpg_oh", False),
+        ("FPG", "fpg_as", False),
+        ("FPG", "fpg_vi", False),
+        ("of the lesser FPG", "fpg", True),
+        ("of family size", "family_size", True),
+        ("of the guidelines", "fpg", False),
+        ("of the federal poverty guideline", "fpg", True),
+        ("FPG", "federal_poverty_guideline", True),
+        ("FPG", "fpg", True),
+        ("in Alaska FPG", "fpg", False),
+        ("FPG in Alaska", "fpg_ak", True),
+        ("FPG in PR", "puerto_rico_fpg", True),
+        ("FPG in the lower 48", "lower_48_fpg", True),
+        ("FPG in contiguous states", "contiguous_fpg", True),
+        ("FPG in the state", "fpg_in", False),
+    ],
+)
+def test_base_at_a_numeric_token(suffix, base, matches):
+    text = f"133 percent {suffix}"
+    boundary = next(
+        iter(extract_typed_numeric_occurrences_from_text(text, profile="en-US"))
+    )
+    assert text[boundary.end :].startswith(" percent")
+    assert (
+        _source_percentage_base_matches(text, boundary=boundary, base_name=base)
+        is matches
+    )
 
 
 def test_a_case_beside_the_limit_does_not_count():
