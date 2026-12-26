@@ -1,0 +1,1 @@
+Added a check of program files for rules repositories (`.github/workflows/verify-program.yml`, `python -m axiom_encode.program_check`). It refuses a program file that no script of main writes, unless it is deleted or put back as it stood on main, and it puts two locks on changed rule files: their folder and their signed record.
