@@ -11203,9 +11203,8 @@ def _analyze_rulespec_payload(
         (text_reading, branch)
         for branch in branches
         if not (marked.branches and _is_false_sentence(branch, marked, source_text))
-        # The row had this demand before a habit made it readable.
-        or marked.has_a_habit
-        and _is_an_unstated_override(branch, marked, source_text)
+        # A row with a habit had this demand before it was readable.
+        or _is_an_unstated_override(branch, marked, source_text)
     ] + [
         (marked, branch)
         for branch in marked.branches
@@ -12580,8 +12579,8 @@ class _StructureReading:
     own_words: dict[tuple[str, ...], str] = dataclass_field(default_factory=dict)
     # Why a New Zealand row with numbered label marks has no parts here.
     refusal: str = ""
-    # Whether a label needed one of the `_Habits`. ``unquoted`` is the row
-    # with blanks for what its labels and the excerpts hold.
+    # Whether a label needed one of the `_Habits`. ``unquoted`` is such a
+    # row with blanks for what its labels and the excerpts hold.
     has_a_habit: bool = False
     unquoted: str = ""
 

@@ -291,6 +291,14 @@ In section 9(2): \u2018kite\u2019 is replaced by the following:
 Section 9(2) is replaced by the following: a notice is valid if it is
 Section 9 applies as if it were worded as follows.
 A new section is substituted.
+In section 9(2): \u2018kite\u2019 is to be worded:
+The board knows these examples of late claims:
+After section 9(4), insert: \u201cThe notice must be
+After section 9(4), insert: \u2018The notice must be
+After section 9(4), insert: "The notice must be
+After section 9(4), insert: 'The notice must be
+Subsection (2) is replaced with these words.
+An example is a claim made by a pilot who was ill.
 A new section is added.
 Articles 4 and 5 of the treaty are set out below.
 Articles 4 and 5 of the treaty are set out below:
