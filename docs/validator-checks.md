@@ -1970,70 +1970,56 @@ amounts here are made up:
 ```
 
 `keys` has one item for each dollar amount of the excerpt, in printed order: the sizes of
-the rule's table, `this` for a rule without a table, or `other` for an amount of another
-rule. The amount itself is never written. What is confirmed needs no rule of this module,
-and only at that place. Anything else is
+the rule's table, `this` for a rule without a table, `former` for the rule's amount before,
+or `other` for an amount of another rule. The amount itself is never written. What is
+confirmed needs no rule of this module, and only at that place. Anything else is
 `complete-source-unit:restated-amount/not-confirmed`, and the numbers of that entry stay
-without an owner. In doubt an entry is refused: the amount then needs a rule of the module.
+without an owner: they need a rule of the module.
 
 | Part | What the check asks |
 |---|---|
 | The rule | a parameter in US dollars of the page's country, in a file of the checkout whose manifest names its exact bytes. The signature isn't verified here |
-| `effective` | the day on which a version of the rule starts. The page prints it as a start, in any form that [`start_date_evidence.py`](../src/axiom_encode/harness/start_date_evidence.py) reads, or its corpus row has that date. A page with a later start is refused: last year's rule doesn't count for this year, also when it has no end |
+| `effective` | the day on which a version of the rule starts. The page prints it as a start, in a form that [`start_date_evidence.py`](../src/axiom_encode/harness/start_date_evidence.py) reads, or its corpus row has that date. A page that prints a later date, month or fiscal year is refused, unless that only ends a period: last year's rule doesn't count for this year, also when it has no end |
 | `excerpt` | stands on the page exactly once, spaces aside, and leaves out no amount directly beside it |
 | Sizes | each amount has one printed size (`4`, `1 to 3`, `1 or 2`, `9-17`, `18+`, `6 persons or more`): before it, behind it, or in one line above all of them. It is the size in `keys`. "More than 4" and "4 or fewer" are refused, and an open size is the last one of the table |
-| Words | the sentence around a single amount, or the heading, the line above and the row of a table, have a word of the rule's name for each other dollar rule of its file that doesn't have it, and no word that only the other one has. A printed number such as 18 stands for the name of the file's rule with that number |
-| Turning words | "without", "other", "no", "not", "except", "unless", "gross" for a net amount, or another area: refused, unless the rule's name or source has the word. Another date or year than that of `effective` is refused too |
+| Words | the sentence around a single amount, or the heading, the line above and the row of a table, have a word of the rule's name. "Household", "member", "person", "maximum", "minimum", "income", "assistance", "benefit", "deduction", "excess", "additional" and "cap" don't count alone. A size directly beside the amount can name the rule too: 18 for the size from which a cap counts. The words also tell the rule from each other dollar rule of its file |
+| In front | a word such as "without", "other", "no", "except", "if", "only", "former", "proposed", "twice" or "half", "gross" for a net amount, a share such as "200%", or another area: refused, unless the rule's name has it |
+| Behind | on the amount's own line only its size or "a month" may follow, until its sentence ends or the next amount stands. Any other word is refused, because it can set a condition ("for", "when", "to renters"). In the next lines of the sentence words such as "if", "only" or "per" are refused |
+| Dates | another day, month or fiscal year beside the amount or in its heading: refused |
+| Area | on a page of Alaska, Hawaii, Guam or the Virgin Islands, a rule that names no area counts only if no file of the country has such a rule for the area |
 | `columns` | the printed headings from the start of the excerpt, one for each amount, above one row. The page shows where each one begins. The words and dates of a heading count like those of a row |
-| "increased from $400 to $411" | only the new amount can be confirmed: `[other, this]`, in either order |
 | The amount | equal, not rounded and not multiplied |
+| `former` | the amount equals the version of the same rule directly before `effective`, in a table for the same sizes (`{former: 4}`). It stands in the same excerpt as the new amount, and the corpus row of the page isn't dated before `effective`: until then the former amount is still in force |
 
-What it doesn't decide, or refuses although the page is right:
+**The words are a first filter.** They don't show that the page means the rule. The
+generalist reviewer gets the quoted places (the first 40) with the rule, its value, its start, and what
+the check doesn't confirm, and is asked to decide whether the page means that rule. The
+same lines stand as non-blocking findings in the review record.
 
-- whether the page means that rule. Words can agree by chance, so a reviewer reads the
-  excerpt and the rule;
-- an amount of an earlier year, also in a table column headed as the old amount;
+What the check doesn't see, or refuses although the page is right:
+
+- a condition in front of the amount in other words than those above ("Renters get"), in
+  another sentence or paragraph, or an amount of another program with a word of the rule's
+  name. These are the reviewer's to find;
+- a later date in a short or open form ("10/26", "Oct 26", "Fall 2026"), and a rule that a
+  file of the country calls by another name for the area;
+- a former amount without such a record, or of a rule whose file has one version only. It is
+  asked for like any other, so a page about a State's own amounts needs a rule with both
+  versions;
+- a right amount with other words behind it ("$225 per additional member", "$4,750 for
+  households with an elderly member"), or whose row or sentence has no word of the rule's
+  name;
 - a page of Alaska, Hawaii, Guam or the Virgin Islands that doesn't name the area beside the
-  amount, when the rule's file has the mainland's amount too;
-- an amount with a condition of the page ("for households without an elderly member"),
-  which is a rule of its own;
+  amount, when the rule's file has other areas too;
 - a sentence about a table ("the minimum increased to $25", when the rule has it for sizes
-  1 and 2), headings such as "Current" and "New", several rows below headings, a table
-  whose stored text has lost the order of its columns, amounts without a dollar sign, and
-  sizes in words;
+  1 and 2), several rows below headings, a table whose stored text has lost the order of its
+  columns, amounts without a dollar sign, and sizes in words;
 - an imported amount: a module that imports a rule and uses it still owns the rule's
   numbers wherever an equal number stands;
-- a federal rule that is replaced later. Nothing compares the pointers again.
+- a federal rule that is replaced later. Nothing compares the records again.
 
-**The former amount of a change** needs no rule once the new one is covered at its place, by
-a confirmed record or by a rule of the module with that amount
-([`amount_changes.py`](../src/axiom_encode/harness/amount_changes.py)). In "The deduction
-increased from $400 to $411." a rule for $411 is enough. This holds for every module, with
-or without a record, and only for the $400 in that sentence: an equal number elsewhere
-still needs a rule, and the former amount is no witness for the new one or for anything
-else. The sentence has to be plain:
-
-- the verb stands directly before the amounts: increased, decreased, rose, risen, changed
-  or adjusted, or "will" with one of them, then "from $400 to $411" or "to $411 from $400".
-  "From $400 to $411" without the verb is a range;
-- nothing in front makes it a condition, an example or an exception ("if", "may", "for a
-  couple", "is increased"), and there is no introduction with a comma, so "Effective
-  October 1, 2030, the deduction increased from $400 to $411" keeps the demand;
-- behind the amounts the sentence ends, or it goes on to the next change. "For households
-  with an infant" or a date keeps the demand, because the former amount can still be in
-  force.
-
-"The allowance of $400 will increase to $411" isn't read.
-
-**A module of pointers alone** lands only for a page or letter that does nothing but repeat
-such amounts ([`restated_page.py`](../src/axiom_encode/harness/restated_page.py)). It has to
-be the module of the whole page or letter, or of a section of a law, and not of a part; each
-`restates` record has to be confirmed; no dollar amount (but the former one of a confirmed change) and
-no other number that numeric recall asks for may be left; and the page has no word of duty, permission, condition,
-exclusion or multiple ("must", "may", "if", "only", "eligible", "half"). Some harmless pages
-stay out for such a word. Otherwise apply, the promotions and `review-record create` refuse
-the module with `admission:zero-rule-module/pointers-only` and name what is missing.
-`review-record verify` has no corpus. It checks that the records quote amounts.
+A module that holds only such records doesn't land
+(`admission:zero-rule-module/pointers-only`): the signed rules have the amounts already.
 
 ## Numbers that only name something
 

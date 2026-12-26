@@ -91,8 +91,7 @@ def test_the_refusal_names_the_rules_and_the_next_step():
     refusal = zero_rule_admission_refusal(POINTERS_ONLY)
     assert f'("{TARGET}")' in refusal
     assert "request the whole one" in refusal and "needs no module" in refusal
-    assert "has to be quoted at its place" in refusal
-    assert "also beside rules of its own" in refusal
+    assert "the signed rule holds them already" in refusal
     refusal = zero_rule_admission_refusal(_module([_pointer()] * 5))
     assert refusal.count(TARGET) == 3 and " and 2 more)" in refusal
     # A record without a target has its own finding elsewhere.
@@ -106,7 +105,6 @@ def test_the_refusal_prints_a_target_escaped_and_cut():
     refusal = zero_rule_admission_refusal(_module([record]))
     assert "\n" not in refusal and len(refusal) < 1500
     assert '"us:a/b#c\\nstatus=passed\\nxxx' in refusal
-    assert 'xxx...")' in refusal
 
 
 def test_a_deferral_beside_the_pointers_is_no_rule_either():

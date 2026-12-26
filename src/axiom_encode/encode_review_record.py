@@ -406,17 +406,7 @@ def _final_candidate(args: Any, result: Any, review: Any) -> dict[str, Any]:
         for member in (generated, cli._rulespec_test_path(generated))
     }
     rulespec, companion = files.values()
-    repo_path = Path(args.policy_repo_path)
-    refusal = cli.zero_rule_admission_refusal(
-        rulespec,
-        page_gap=cli._restated_page_gap(
-            citation,
-            repo_path,
-            lambda: cli.load_rulespec_local_corpus_release(
-                repo_path, Path(args.corpus_path)
-            ),
-        ),
-    )
+    refusal = cli.zero_rule_admission_refusal(rulespec)
     if refusal is not None:
         # As in review-record create: a module with zero rules never lands.
         raise ReviewRecordError(refusal)

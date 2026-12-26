@@ -264,7 +264,13 @@ from .proof_validator import (
 )
 from .publisher_history_notes import corpus_publisher_history_notes
 from .publisher_spans import corpus_publisher_spans
-from .restated_amounts import SignedRule, signed_rule
+from .restated_amounts import (
+    RESTATED_PAIR,
+    RESTATED_PAIRS_QUESTION,
+    SignedRule,
+    restated_pairs,
+    signed_rule,
+)
 from .same_case_execution import (
     ExecutionCapture,
     ExecutionOverlayOrigin,
@@ -39600,6 +39606,21 @@ def _rulespec_declared_relation_slots(
     return slots_by_name
 
 
+def _with_restated_pairs(
+    result: ValidationResult, pairs: Sequence[str]
+) -> ValidationResult:
+    """Keep the places that the reviewer was asked about among its findings.
+
+    They don't change its verdict. A review without a verdict stays as it is.
+    """
+
+    if result.score is not None:
+        result.issues.extend(
+            non_blocking_issue_text(f"{RESTATED_PAIR}{pair}") for pair in pairs
+        )
+    return result
+
+
 class ValidatorPipeline:
     """Runs validators in 3 tiers with session event logging."""
 
@@ -45688,6 +45709,18 @@ class ValidatorPipeline:
                 error=str(e),
             )
 
+        if reviewer_type == GENERALIST_REVIEWER_NAME and review_source is not None:
+            pairs = self._restated_pairs(rulespec_content, review_source.text)
+        else:
+            pairs = []
+        if pairs:
+            question = "\n- ".join([RESTATED_PAIRS_QUESTION, *pairs])
+            review_source = dataclass_replace(
+                review_source,
+                context_after=f"{review_source.context_after}\n\n{question}",
+            )
+            review_context = review_source.single_call_context()
+
         # Build review prompt based on reviewer type
         review_focus = {
             "rulespec-reviewer": "structure, legal citations, imports, entity hierarchy, RuleSpec compliance",
@@ -45736,7 +45769,7 @@ class ValidatorPipeline:
         if reviewer_type == GENERALIST_REVIEWER_NAME and not fits_single_call(
             rulespec_content, test_content, source_text
         ):
-            return self._run_chunked_generalist_review(
+            result = self._run_chunked_generalist_review(
                 rulespec_content=rulespec_content,
                 test_content=test_content,
                 review_source=review_source,
@@ -45745,6 +45778,7 @@ class ValidatorPipeline:
                 review_evidence=review_evidence,
                 start=start,
             )
+            return _with_restated_pairs(result, pairs)
 
         if prompt_template is not None:
             prompt = f"""{prompt_template}
@@ -45806,13 +45840,34 @@ Output ONLY valid JSON:
                 calls_planned=1,
                 calls_made=1,
             )
-        return self._reviewer_call_result(
+        result = self._reviewer_call_result(
             reviewer_type,
             prompt,
             prompt_sha256=prompt_sha256,
             review_evidence=review_evidence,
             start=start,
         )
+        return _with_restated_pairs(result, pairs)
+
+    def _restated_pairs(self, content: str, source_text: str) -> list[str]:
+        """The places that the module quotes as repeated, for the reviewer."""
+
+        if "printed" not in content:
+            return []
+        try:
+            return restated_pairs(
+                yaml.safe_load(content),
+                source_text,
+                functools.partial(
+                    signed_rule_in_checkout,
+                    policy_repo_path=self.policy_repo_path,
+                    rulespec_dependency_roots=getattr(
+                        self, "rulespec_dependency_roots", None
+                    ),
+                ),
+            )
+        except Exception as exc:  # noqa: BLE001 - the reviewer is told, not stopped
+            return [f"the `printed` entries can't be read ({type(exc).__name__})"]
 
     def _reviewer_call_result(
         self,

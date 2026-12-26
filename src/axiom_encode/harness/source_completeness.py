@@ -185,7 +185,6 @@ from axiom_encode.taiwan_article_structure import (
 )
 
 from .allocation_sentence import allocation_subject, allocation_witness
-from .amount_changes import former_amount_spans
 from .dated_poverty_share import (
     ADVICE as DATED_POVERTY_SHARE_ADVICE,
 )
@@ -373,9 +372,8 @@ class CompleteSourceUnitAnalysis:
     # (`numeric_recall_structural_labels`): rule id, number span, grammar
     # match, in source order.
     numeric_recall_discharges: tuple[dict[str, Any], ...] = ()
-    # The places whose amounts `restates` records own (`restated_amounts`), and
-    # former amounts beside a covered new one (`amount_changes`), in the stripped
-    # source text.
+    # The places whose amounts `restates` records own (`restated_amounts`), in the
+    # stripped source text.
     restated_amount_spans: tuple[tuple[int, int], ...] = ()
 
 
@@ -11986,28 +11984,6 @@ def _analyze_rulespec_payload(
             for item in extract_named_scalars(content)
             if hasattr(item, "value")
         )
-    )
-
-    def has_rule(place: tuple[int, int]) -> bool:
-        """Whether a rule of the module has the number that stands at ``place``."""
-
-        return any(
-            (span := recall_map.source_span(occurrence.start, occurrence.end))
-            is not None
-            and place[0] <= span[0]
-            and span[1] <= place[1]
-            and any(
-                numeric_value_is_grounded(named_value, (occurrence,))
-                for named_value in named_values
-            )
-            for occurrence in unrepresented_occurrences
-        )
-
-    # "increased from $744 to $769": once the new amount has an owner at its place,
-    # the former one needs none.
-    restated_amount_spans = (
-        *restated_amount_spans,
-        *former_amount_spans(source_text, restated_amount_spans, has_rule),
     )
     covered_source_values = len(source_occurrences) - len(unrepresented_occurrences)
     # `_publisher_recall_view` has already applied these word lists.

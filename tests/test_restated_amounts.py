@@ -8,6 +8,7 @@ import functools
 import hashlib
 import json
 import re
+import time
 from datetime import date
 from pathlib import Path
 from unittest.mock import patch
@@ -18,13 +19,14 @@ import yaml
 from axiom_encode.harness import evals
 from axiom_encode.harness import source_completeness as sc
 from axiom_encode.harness import validator_pipeline as vp
+from axiom_encode.harness.non_computational import zero_rule_admission_refusal
 from axiom_encode.harness.restated_amounts import (
     CHECK_RESTATED_AMOUNT_NOT_CONFIRMED,
     read_restated_amounts,
     restated_amounts_guidance,
     signed_rule,
 )
-from axiom_encode.harness.restated_rules import later_starts, prints_start
+from axiom_encode.harness.restated_rules import later_start, prints_start
 from tests.test_complete_source_generation_guidance import _prompt
 from tests.test_evals import _write_test_corpus_release
 
@@ -76,6 +78,7 @@ SHELTER = "Maximum Shelter Deduction $769"
 THIS_YEAR = "policies/example/amounts-2027"
 LAST_YEAR = "policies/example/amounts-2026"
 AREAS = "policies/example/amounts-of-areas"
+BOTH_YEARS = "policies/example/grants"
 SIZES = list(range(1, 9))
 MAXIMUMS = [306, 562, 808, 1023, 1217, 1463, 1616, 1841]
 THRESHOLDS = [1729, 2345, 2960, 3575, 4191, 4806, 5421, 6037]
@@ -90,6 +93,15 @@ def _parameter(name, amount, unit="USD", start=START, end="2027-09-30"):
     else:
         version["formula"] = str(amount)
     return {"name": name, "kind": "parameter", "unit": unit, "versions": [version]}
+
+
+def _versions(name, *starts, ends=None):
+    rule = {"name": name, "kind": "parameter", "unit": "USD", "versions": []}
+    for start, amount in starts:
+        rule["versions"] += _parameter(name, amount, start=start, end=None)["versions"]
+    if ends:
+        rule["versions"][0]["effective_to"] = ends
+    return rule
 
 
 FEDERAL = {
@@ -129,6 +141,17 @@ FEDERAL = {
     AREAS: [
         _parameter("shelter_cap_48_states_dc", 769),
         _parameter("shelter_cap_alaska", 1229),
+        _parameter("maximum_allotment_alaska_urban_table", {1: 400, 2: 700}),
+    ],
+    # Rules that keep their former versions.
+    BOTH_YEARS: [
+        _versions("rent_grant", ("2024-10-01", 700), ("2025-10-01", 744), (START, 769)),
+        _versions("heat_grant", ("2024-10-01", 744), (START, 769), ends="2025-09-30"),
+        _versions(
+            "family_grant_table",
+            ("2025-10-01", {1: 209, 2: 209, 3: 223}),
+            (START, {1: 217, 2: 217, 3: 229}),
+        ),
     ],
 }
 
@@ -205,6 +228,10 @@ def _read(checkout, text, *records, corpus_date=None, page=PAGE):
     return [text[start:end] for start, end in result.spans], list(result.issues)
 
 
+ELDERLY = "asset_limit_elderly_or_disabled_member"
+OTHER = "asset_limit_other_households"
+DEDUCTIONS = "standard_deduction_table"
+SHELTER_MAXIMUM = "maximum_shelter_deduction"
 OTHERS = ["other"] * 8
 NET = (
     "Household Size Net Income\n1 $1,330\n2 $1,804\n3 $2,277\nEach Additional Member "
@@ -245,10 +272,10 @@ ADDITIONAL = ["other", "other", "other", "this"]
             id="rows-of-one-table",
         ),
         pytest.param(
-            ALLOTMENTS,
+            "Maximum allotment\n9-17 $225\n18+ $3,887",
             pointer(
                 "maximum_allotment_additional_member",
-                entry("9-17 $225 per additional member"),
+                entry("Maximum allotment\n9-17 $225"),
             ),
             "9-17|$225",
             id="sizes-that-the-file-holds",
@@ -368,6 +395,16 @@ ADDITIONAL = ["other", "other", "other", "this"]
             "$4,750",
             id="sentence-behind-another-amount",
         ),
+        *(
+            pytest.param(
+                text, pointer(SHELTER_MAXIMUM, entry(text)), "$769", id=text[:28]
+            )
+            for text in (
+                "Effective Oct. 1, 2026, the maximum shelter deduction is $769.",
+                "Maximum shelter deduction for October 2026 - September 2027: $769",
+                "FFY 2027 maximum shelter deduction $769",
+            )
+        ),
     ],
 )
 def test_an_amount_that_equals_the_rule_at_its_place_is_owned(
@@ -386,14 +423,9 @@ FLORIDA = (
 )
 AGED = "Households with a member age 60 or over\nAll other households\n$3,000 $4,750"
 AGED_COLUMNS = AGED.splitlines()[:2]
-ALL_OTHER = "Households\nAll other households\n$3,000 $4,750"
 NEW_YEAR = "10/1/2025 | 10/1/2026\n$769 | $744"
 SIZE_ROW = "1 2 3\nGross $1,330 $1,804 $2,277\nNet $1,729 $2,345 $2,960"
 GROSS = SIZE_ROW.partition("\nNet")[0]
-ELDERLY = "asset_limit_elderly_or_disabled_member"
-OTHER = "asset_limit_other_households"
-DEDUCTIONS = "standard_deduction_table"
-SHELTER_MAXIMUM = "maximum_shelter_deduction"
 
 
 def _size_words(words):
@@ -422,7 +454,7 @@ WRONG_WORDS = [
         FLORIDA,
         OTHER,
         entry(FLORIDA.splitlines()[1]),
-        "no word of `asset_limit_other_households` stands beside",
+        "no word that names `asset_limit_other_households` stands beside",
     ),
     (
         "heading-with-a-size",
@@ -443,11 +475,11 @@ WRONG_WORDS = [
         "Households with seniors $3,000",
         OTHER,
         entry("Households with seniors $3,000"),
-        "don't tell `asset_limit_other_households`",
+        "no word that names `asset_limit_other_households` stands beside",
     ),
     (
         "contraction",
-        "Households that don't rent: maximum shelter deduction $769",
+        "For those who don't rent: maximum shelter deduction $769",
         SHELTER_MAXIMUM,
         entry("maximum shelter deduction $769"),
         '"not" beside the amount',
@@ -457,7 +489,7 @@ WRONG_WORDS = [
         f"{SHELTER}\nunless the household is homeless",
         SHELTER_MAXIMUM,
         entry(SHELTER),
-        '"unless" beside the amount',
+        '"unless" behind the amount',
     ),
     (
         "row-of-the-opposite",
@@ -506,14 +538,7 @@ WRONG_WORDS = [
         "$769",
         SHELTER_MAXIMUM,
         entry("$769"),
-        "no word of `maximum_shelter_deduction` stands beside",
-    ),
-    (
-        "rule-named-by-the-other-heading",
-        ALL_OTHER,
-        OTHER,
-        entry(ALL_OTHER, ["this", "other"], ALL_OTHER.splitlines()[:2]),
-        'the heading "Households" isn.t the one of `asset_limit_other_households`',
+        "no word that names `maximum_shelter_deduction` stands beside",
     ),
     (
         "heading-of-the-other-rule",
@@ -768,13 +793,13 @@ WRONG_WORDS = [
                 file=LAST_YEAR,
                 effective="2025-10-01",
             ),
-            "the page has a later start, 2026-10-01",
+            "the page has a later date, 2026-10-01",
             id="former-date-of-the-page",
         ),
         pytest.param(
             CHANGE,
             pointer("maximum_shelter_deduction", entry(CHANGE, ["this", "other"])),
-            "a former amount isn't compared",
+            r"\$744 stands there as the former amount; mark it `former`",
             id="former-amount-of-a-change",
         ),
         pytest.param(
@@ -783,7 +808,7 @@ WRONG_WORDS = [
                 "maximum_shelter_deduction",
                 entry("The maximum shelter deduction increased from $769"),
             ),
-            "a former amount isn't compared",
+            r"\$769 stands there as the former amount",
             id="former-amount-alone",
         ),
         # Amounts at the wrong words.
@@ -928,7 +953,7 @@ def test_the_corpus_date_can_be_the_start(checkout):
     # A later corpus date is a later start.
     text = f"{DATED}{DEDUCTION}"
     _spans, [issue] = _read(checkout, text, record, corpus_date=date(2027, 10, 1))
-    assert "the page has a later start, 2027-10-01" in issue
+    assert "the page has a later date, 2027-10-01" in issue
 
 
 @pytest.mark.parametrize(
@@ -945,6 +970,7 @@ def test_the_corpus_date_can_be_the_start(checkout):
         ),
         # A national rule beside rules of areas.
         ("us-ak/manual/snap/1", "asset_limit_other_households", LIMIT, None),
+        ("us-gu/manual/snap/1", "maximum_shelter_deduction", SHELTER, None),
     ],
 )
 def test_a_rule_of_an_area_counts_there_only(checkout, page, rule, text, reason):
@@ -960,6 +986,7 @@ def test_a_rule_of_an_area_counts_there_only(checkout, page, rule, text, reason)
     [
         # The mainland's rule names its States, and a letter from there doesn't.
         (PAGE, "shelter_cap_48_states_dc", "Shelter cap $769", True),
+        ("us-ak/manual/snap/1", "shelter_cap_48_states_dc", "Shelter cap $769", False),
         # A page of Alaska has to name it, because the file has both rules.
         ("us-ak/manual/snap/1", "shelter_cap_alaska", "Shelter cap $1,229", False),
         (
@@ -977,7 +1004,21 @@ def test_the_words_tell_the_rules_of_two_areas_apart(
     spans, issues = _read(checkout, DATED + text, record, page=page)
     assert (len(spans), issues == []) == (int(confirmed), confirmed)
     if not confirmed:
-        assert "don't tell `shelter_cap_alaska` from" in issues[0]
+        assert re.search("don't tell `shelter_cap_alaska` from|another area", issues[0])
+
+
+def test_the_rule_of_an_area_can_stand_in_another_file(checkout):
+    record = pointer(
+        "maximum_allotment_table", entry(ALLOTMENTS, [*SIZES, *["other"] * 2])
+    )
+    spans, issues = _read(checkout, DATED + ALLOTMENTS, record)
+    assert issues == [] and "$306" in spans
+    spans, [issue] = _read(
+        checkout, DATED + ALLOTMENTS, record, page="us-ak/manual/snap/1"
+    )
+    assert (
+        spans == [] and "`maximum_allotment_table` is a rule of another area" in issue
+    )
 
 
 @pytest.mark.parametrize("change", ["unsigned", "edited", "no-manifest"])
@@ -1014,10 +1055,283 @@ def test_only_a_rule_with_a_signed_manifest_counts(tmp_path, change):
 def test_a_start_is_read_in_every_printed_form(text, starts):
     day = date(2026, 10, 1)
     assert prints_start(text, day) is starts
-    assert later_starts(f"Effective October 1, 2025. {text}", date(2025, 10, 1)) == (
-        (day,) if starts else ()
+    later = later_start(f"Effective October 1, 2025. {text}", date(2025, 10, 1))
+    assert later == (str(day) if starts else None)
+    assert later_start(text, day) is None
+
+
+@pytest.mark.parametrize(
+    ("text", "later"),
+    [
+        ("FFY 2027 amounts", "fiscal year 2027"),
+        ("FY 2026-27 amounts", "fiscal year 2027"),
+        ("FFY 2027 - 12 months", "fiscal year 2027"),
+        ("FY\u201927 amounts", "fiscal year 2027"),
+        ("The 2027 amounts", "2027"),
+        ("October first, 2026", "2026-10-01"),
+        ("October 2026 changes", "2026-10-01"),
+        ("Changes of 11/2026", "2026-11-01"),
+        ("Until September 30, 2026, call us. In FFY 2026 nothing changes.", None),
+        ("Call 2027 of 2,027 people; $2027 or 2027% is no year.", "2027"),
+        ("$2027 or 2027% is no year.", None),
+    ],
+)
+def test_a_later_year_is_a_later_date(text, later):
+    dated = f"Effective October 1, 2025. {text}"
+    assert later_start(dated, date(2025, 10, 1)) == later
+
+
+def test_the_search_for_later_dates_reads_the_page_once():
+    text = "\n".join(
+        f"Call by {month}/{day}/{year}."
+        for year in range(2030, 2036)
+        for month in range(1, 13)
+        for day in range(1, 13)
     )
-    assert later_starts(text, day) == ()
+    assert len(text) > 15_000
+    began = time.process_time()
+    assert later_start(text, date(2026, 10, 1)) is None
+    assert time.process_time() - began < 3
+
+
+GRANT = "The rent grant increased from $744 to $769."
+OCTOBER = date(2026, 10, 1)
+
+
+@pytest.mark.parametrize(
+    ("text", "rule", "keys", "columns", "owned"),
+    [
+        (GRANT, "rent_grant", ["former", "this"], None, ["$744", "$769"]),
+        (
+            "The rent grant is $769 from $744.",
+            "rent_grant",
+            ["this", "former"],
+            None,
+            ["$744", "$769"],
+        ),
+        (
+            "Rent grant $769\nRent grant before $744",
+            "rent_grant",
+            ["this", "former"],
+            None,
+            ["$744", "$769"],
+        ),
+        (
+            "Family grant\nOld: 1 to 2 persons\nNew: 1 to 2 persons\n$209 $217",
+            "family_grant_table",
+            [{"former": [1, 2]}, [1, 2]],
+            ["Old: 1 to 2 persons", "New: 1 to 2 persons"],
+            ["$209", "$217", "1 to 2", "1 to 2"],
+        ),
+    ],
+)
+def test_a_marked_former_amount_is_the_version_directly_before(
+    checkout, text, rule, keys, columns, owned
+):
+    quote = text if columns is None else text.partition("\n")[2]
+    record = pointer(rule, entry(quote, keys, columns), file=BOTH_YEARS)
+    spans, issues = _read(checkout, text, record, corpus_date=OCTOBER)
+    assert issues == [] and sorted(spans) == sorted(owned)
+
+
+@pytest.mark.parametrize(
+    ("text", "rule", "keys", "dated", "reason"),
+    [
+        # Before the new version starts, the former amount is still in force.
+        (
+            GRANT,
+            "rent_grant",
+            ["former", "this"],
+            date(2026, 8, 31),
+            "is dated 2026-08-31",
+        ),
+        (GRANT, "rent_grant", ["former", "this"], None, "has no date"),
+        # Another amount than the version directly before.
+        (
+            GRANT.replace("744", "700"),
+            "rent_grant",
+            ["former", "this"],
+            OCTOBER,
+            "has 744 directly before",
+        ),
+        (
+            GRANT.replace("744", "745"),
+            "rent_grant",
+            ["former", "this"],
+            OCTOBER,
+            "has 744 directly before",
+        ),
+        (
+            GRANT.replace("769", "770"),
+            "rent_grant",
+            ["former", "this"],
+            OCTOBER,
+            "has 769 from",
+        ),
+        # The version before ended a year earlier, or there is none.
+        (
+            GRANT.replace("rent", "heat"),
+            "heat_grant",
+            ["former", "this"],
+            OCTOBER,
+            "no plain amount for it directly before",
+        ),
+        (
+            CHANGE,
+            SHELTER_MAXIMUM,
+            ["former", "this"],
+            OCTOBER,
+            "no plain amount for it directly before",
+        ),
+        # It needs the new amount beside it, for the same sizes.
+        (
+            GRANT,
+            "rent_grant",
+            ["former", "other"],
+            OCTOBER,
+            "must name the rule's amount",
+        ),
+        (
+            "Family grant\n1 person $209\n2 persons $217\n3 persons $229",
+            "family_grant_table",
+            [{"former": 1}, 2, 3],
+            OCTOBER,
+            "needs the new one of its sizes beside it",
+        ),
+        (
+            "Family grant\n1 person $209\n3 persons $223\n1 person $217\n3 persons $229",
+            "family_grant_table",
+            [{"former": 3}, {"former": 1}, 1, 3],
+            OCTOBER,
+            r"the sizes \[3\] aren't those printed for \$209",
+        ),
+        (GRANT, "rent_grant", [{"former": 1}, "this"], OCTOBER, "`this` or `former`"),
+        # A range that begins with the rule's amount.
+        (
+            "The rent grant is $769 to $900.",
+            "rent_grant",
+            ["this", "other"],
+            OCTOBER,
+            '"to" behind the amount',
+        ),
+    ],
+)
+def test_any_other_former_amount_stays_asked(checkout, text, rule, keys, dated, reason):
+    file = THIS_YEAR if rule == SHELTER_MAXIMUM else BOTH_YEARS
+    record = pointer(rule, entry(text, keys), file=file)
+    spans, [issue] = _read(checkout, DATED + text, record, corpus_date=dated)
+    assert spans == [] and re.search(reason, issue), issue
+
+
+# The examples of the reviews of this check, each beside the date of the rule.
+CONFIRMED_BY_CHANCE = [
+    (
+        "Households are required to report if any member of the FNS unit receives "
+        "lottery/gambling winnings of $4,750 or more.",
+        ELDERLY,
+        "$4,750",
+    ),
+    ("The county pays $3,000 per household for burial costs.", OTHER, "$3,000"),
+    (
+        "The state supplement is $225 per member.",
+        "maximum_allotment_additional_member",
+        "$225",
+    ),
+    ("Maximum utility allowance $769", SHELTER_MAXIMUM, "$769"),
+    ("Maximum child care deduction $769", SHELTER_MAXIMUM, "$769"),
+    ("Maximum income $769", SHELTER_MAXIMUM, "$769"),
+    ("Cap on burial costs $3,887", "maximum_allotment_cap", "$3,887"),
+    ("Additional child $225", "maximum_allotment_additional_member", "$225"),
+    ("Report within 60 days. Winnings within 60 days: $4,750", ELDERLY, "$4,750"),
+]
+WITH_A_CONDITION = [
+    f"The maximum shelter deduction is $769 {condition}."
+    for condition in (
+        "for households that pay rent",
+        "when the household pays rent",
+        "if the household pays rent",
+        "that renters get",
+        "\nfor renters",
+        "per week",
+        "a week",
+        "each quarter",
+        "to renters",
+        "once the household pays rent",
+        "plus utilities",
+        "or more",
+        "*",
+        "(only renters)",
+    )
+] + [
+    "Twice the maximum shelter deduction: $769",
+    "200% of the maximum shelter deduction: $769",
+    "1/2 of the maximum shelter deduction: $769",
+    "Last maximum shelter deduction: $769",
+    "Half of the maximum shelter deduction is $769.",
+    "If the household pays rent, the maximum shelter deduction is $769.",
+    "The maximum shelter deduction is $769 for U.S. Citizens.",
+    "Households without U.S. Citizens: maximum shelter deduction $769",
+]
+OF_ANOTHER_YEAR = [
+    "Maximum shelter deduction FFY 2026\n$769",
+    "Maximum shelter deduction 2026\n$769",
+    "October 1, 2026: maximum shelter deduction FY2025-26 $769",
+    "On October 1, 2026, the maximum shelter deduction of October 2025 is $769.",
+]
+
+
+@pytest.mark.parametrize(
+    ("text", "rule", "amount"),
+    [
+        *CONFIRMED_BY_CHANCE,
+        *(
+            (text, SHELTER_MAXIMUM, "$769")
+            for text in WITH_A_CONDITION + OF_ANOTHER_YEAR
+        ),
+    ],
+)
+def test_the_examples_of_the_reviews_are_refused_and_asked_for(
+    checkout, text, rule, amount
+):
+    quotes = {
+        text,
+        text.partition("\n")[2] or text,
+        text[: text.index(amount)] + amount,
+    }
+    for quote in sorted(quotes):
+        record = pointer(rule, entry(quote))
+        analysis = _analysis(module(OWN, record), DATED + text, _reader(checkout))
+        assert analysis.restated_amount_spans == ()
+        assert float(amount[1:].replace(",", "")) in _missing(analysis)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Beginning January 2030 the limit will increase from $500 to $1,000.",
+        "On January 1 2030 the limit will increase from $500 to $1,000.",
+        "Next year the limit will increase from $500 to $1,000.",
+        "On approval by the department the grant is automatically increased from $500 "
+        "to $1,000.",
+        "Provided the State agrees the grant increased from $500 to $1,000.",
+        "The grant is hereby increased from $500 to $1,000.",
+        "If both spouses apply:\n(a) the limit increased from $500 to $1,000; and",
+        "For couples:\n\n- the limit increased from $500 to $1,000.",
+        "The limit increased from $500 to $1,000 (Table 3, couples only).",
+        "The limit increased from $500 to $1,000.",
+    ],
+)
+def test_every_former_amount_without_a_record_is_asked_for(checkout, text):
+    analysis = _analysis(module(_parameter("limit", 1000)), text, _reader(checkout))
+    assert _missing(analysis) & {500.0, 1000.0} == {500.0}
+
+
+def test_a_module_of_confirmed_pointers_alone_does_not_land(checkout):
+    record = pointer(SHELTER_MAXIMUM, entry(SHELTER))
+    assert _read(checkout, DATED + SHELTER, record) == (["$769"], [])
+    refusal = zero_rule_admission_refusal(module(record))
+    assert "[admission:zero-rule-module/pointers-only]" in refusal
+    assert zero_rule_admission_refusal(module(OWN, record)) is None
 
 
 # -- numeric recall ------------------------------------------------------------

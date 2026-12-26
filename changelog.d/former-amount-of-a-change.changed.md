@@ -1,1 +1,0 @@
-Numeric recall no longer asks for the former amount in a plain sentence of change ("The deduction increased from $400 to $411.") once the new amount is covered at its place, by a rule of the module with that amount or by a confirmed `restates` record. Without the verb, with a condition, a date or an example, or at any other place, the amount keeps its demand.
