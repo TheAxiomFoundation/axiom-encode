@@ -853,9 +853,9 @@ def test_one_value_stays_one_value_in_a_test_file(
 def test_a_test_file_is_written_out_once(tmp_path, monkeypatch):
     calls = []
 
-    def counted(text):
+    def counted(text, **options):
         calls.append(text)
-        return expand_yaml_anchors(text)
+        return expand_yaml_anchors(text, **options)
 
     monkeypatch.setattr(evals, "expand_yaml_anchors", counted)
     _stage(tmp_path, _table_draft(2))
