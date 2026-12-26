@@ -15010,6 +15010,25 @@ def _format_completeness_repair_guidance(
 {deferral_rules}"""
 
 
+#: Advice that a check gives in words older than this prompt's rules. The bytes of a
+#: finding are part of waiver fingerprints, so only the text for the next try changes.
+_LOUISIANA_RATE_ADVICE = (
+    "use `no executable RuleSpec output for those <source-stated modifiers> rates is "
+    "supplied in the available context`; do not repeat the dependency in that missing "
+    "object or append a relative clause.",
+    "use the same form: `Cannot be computed until <R.S. section> is encoded.`",
+)
+_PROMPT_RULE_FIXES = {
+    "temporal-dependency-coverage": (
+        "Align the interval of the derived rule with the rules that it reads, or "
+        "extend those rules with authoritative coverage. Add another version to the "
+        "derived rule only when a law replaces the whole computation from a stated "
+        "date, or when its own sentence of law applies on both sides of a gap in the "
+        "local amounts that it uses, and date that version from the source."
+    ),
+}
+
+
 def _format_validation_retry_feedback(
     feedback: Sequence[str],
     *,
@@ -15046,7 +15065,9 @@ def _format_validation_retry_feedback(
             continue
         seen.add(item)
         typed_items.append(item)
-        rendered = f"- {json.dumps(item, ensure_ascii=False)}"
+        rendered = f"- {json.dumps(item, ensure_ascii=False)}".replace(
+            *_LOUISIANA_RATE_ADVICE
+        )
         if item.startswith("[non-blocking] Manual outcome advisory:"):
             optional_items.append(rendered)
         else:
@@ -15124,12 +15145,13 @@ Deterministic validation feedback for the rejected candidate below:
 """
         + _format_check_fix_feedback(
             typed_items,
-            fix_overrides=(
+            fix_overrides=_PROMPT_RULE_FIXES
+            | (
                 _MANUAL_OR_FORM_UNIT_ENCODE_FIRST_FIXES
                 if completeness_repair and manual_or_form_unit
                 else _COMPLETENESS_ENCODE_FIRST_FIXES
                 if completeness_repair_guidance
-                else None
+                else {}
             ),
         )
         + optional_section
@@ -15915,7 +15937,8 @@ Import and context rules:
 The RuleSpec `{target_file_name}` is immutable in this repair. Do not emit it.
 Preserve every existing named companion case without changing its period, input,
 or existing expected outputs. New cases and additional expected outputs are
-allowed only when required by the bound test contract."""
+allowed only when required by the bound test contract. That limit comes before
+every rule of this prompt that asks for more cases, table rows or versions."""
             if repair_candidate_tests_only
             else f"""Return exactly this two-file bundle and nothing else:
 === FILE: {target_file_name} ===
@@ -16953,7 +16976,7 @@ RuleSpec requirements:
   formula uses a date-valued fact name, rename that fact consistently to a
   semantic date-window predicate in formulas and tests.
 - Give a `kind: derived` rule one `versions:` entry. The engine's explain mode, which runs the companion tests, picks the version in force on the first day of the case's period, but its dense mode refuses a derived rule with more than one version. Use a single source-faithful conditional formula when the provision itself defines a temporal branch, or encode only the currently applicable provision after resolving the source context. When a derived result changes only because a base rate, threshold, cap, or additive adjustment changes over time, put the dated changes on named `parameter` or helper rules and keep the consuming `kind: derived` rule to one formula, such as `base_rate + temporary_adjustment + later_adjustment`.
-  One exception: when a law replaces the whole computation from a stated date, so that dated parameters cannot express the change, give the derived rule one version for each computation, dated from the source, and write a companion case for each version whose period starts inside it. The other: when the local amounts that it uses leave a gap, give it one version for each uninterrupted stretch, with the same formula and a companion case for each.
+  One exception: when a law replaces the whole computation from a stated date, so that dated parameters cannot express the change, give the derived rule one version for each computation, dated from the source, and write a companion case for each version whose period starts inside it. The other: when its own sentence of law applies on both sides of a gap in the local amounts that it uses, give it one version for each side, with the same formula and a companion case for each.
 - Formula strings use Axiom formula syntax: `if condition: value else: other`, `==` for equality, `and`/`or` for booleans, decimal ratios for percentages, and no Python inline ternary syntax.
   Do not write `else if` or `elif`; chain branches as `if condition: value else: if next_condition: next_value else: fallback`.
 - Function calls in formulas are expression syntax, not Python syntax. Do not

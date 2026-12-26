@@ -12,30 +12,33 @@ __version__ = 12
 
 # The rules below stand once and go into both prompts: this one and the eval
 # prompt of `harness/evals.py`. Put a rule that both need here, not in two copies.
-SUMMARY_RULE = """- Write `module.summary: |-` as a few whole sentences copied from the source: the
-  main rule, every exclusion or condition that ends it, and the sentence of each
-  fraction that a parameter keeps as its formula (`5 / 8`). For a page without
-  sentences, copy its title and each table's header and first rows as printed.
-  Never cut a sentence off. Some checks read this text as the source."""
+SUMMARY_RULE = """- Write `module.summary: |-` as a few whole sentences and lines copied from the
+  source: the main rule, every exclusion or condition that ends it, the header
+  and first rows of each table that you encode, and the line of each fraction
+  that a parameter keeps as its formula (`5 / 8`). Never cut a sentence off. Some
+  checks read this text as the source."""
 
 LAST_DAY_RULE = """- Last day: write `effective_to: 'YYYY-MM-DD'` when the source expressly bounds
   the time for which a rule or amount applies, with a last calendar day
   ("through September 30, 2026", "for calendar year 2026", the tax year that a
-  tax form prints), and only then. That day is inclusive and never before
-  `effective_from`. The year in which something begins, a payment period and the
-  year of an edition are no end; never infer one from a later edition. A derived
-  rule has one version for each uninterrupted stretch in which every local
-  amount that it uses has a version: it runs on where the next version of an
-  amount follows at once, ends where they stop, and starts again after a gap. A
-  case starts inside a version of every rule that it asserts."""
+  tax form prints). That day is inclusive and never before `effective_from`. The
+  year in which something begins, a payment period and the year of an edition
+  are no end; never infer one from a later edition. If a replacement has an end,
+  close the replaced version on the day before the replacement begins, unless
+  the source says that the old amount comes back. The versions of a derived rule
+  lie inside the time in which its own sentence of law applies and every local
+  amount that it uses has a version: an amount that returns after a gap never
+  starts the rule again by itself. Write no other end. A case starts inside a
+  version of every rule that it asserts."""
 
 OPEN_POINT_RULE = """- Encode every condition that the source states, and leave open what it leaves
   open (a bound, a zero outcome, a missing condition or case): never settle it
-  with a condition, floor or zero of your own. Add one fixed sentence for it to
-  the rule's `description:`, and nothing else about it: `Open in the source:
-  <kind>.` The kind is `minimum`, `maximum`, `amount`, `rate`, `date`,
-  `rounding`, `condition` or `remaining cases`. Checks read other words there as
-  the rule's own meaning."""
+  with a condition, floor or zero of your own. Say so only with one fixed
+  sentence at the very end of the rule's `description:`, which is then a quoted
+  or block scalar: `Open in the source: <kind>.` The kind is `minimum`,
+  `maximum`, `amount`, `rate`, `date`, `rounding`, `condition` or
+  `remaining cases`. Checks read other words, or another place, as the rule's own
+  meaning."""
 
 PARAMETER_CASES_RULE = """- Assert every local `kind: parameter` rule by its own name, in companion cases
   that assert only parameters: one case for each dated version, and for a table
@@ -46,7 +49,8 @@ PARAMETER_CASES_RULE = """- Assert every local `kind: parameter` rule by its own
   - When this prompt names an output that every case must assert, assert the
     parameters beside that output.
   - Never assert a table with two indexes, or one whose index is itself a rule.
-    Assert a derived rule that uses it instead.
+    Assert a derived rule that uses it instead, and nothing if none does (rates
+    by size and region that no rule reads).
   - For a fraction without a finite decimal (`1 / 3`), assert a derived rule that
     uses it, or its value with 17 significant digits if none does.
   - In a module without a derived rule, never add one only for a test."""
@@ -1359,8 +1363,9 @@ _FORMULA_PROTOCOL = f"""- Put formulas under `versions: - effective_from: 'YYYY-
   date, so that dated parameters cannot express the change, give the derived
   rule one version for each computation, dated from the source, and write
   a companion case for each version whose period starts inside it. The other:
-  when the local amounts that it uses leave a gap, give it one version for each
-  uninterrupted stretch, with the same formula and a companion case for each.
+  when its own sentence of law applies on both sides of a gap in the local
+  amounts that it uses, give it one version for each side, with the same formula
+  and a companion case for each.
 - Formula strings use Axiom formula syntax: `if condition: value else: other`, `==`, `and`, and `or`.
   Do not write `else if` or `elif`; chain branches as
   `if condition: value else: if next_condition: next_value else: fallback`.

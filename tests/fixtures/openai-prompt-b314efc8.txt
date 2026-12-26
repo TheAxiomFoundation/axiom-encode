@@ -137,11 +137,11 @@ Interpretations:
   instruction, the context or what was supplied as the reason.
 RuleSpec requirements:
 - The RuleSpec file must begin with `format: rulespec/v1`.
-- Write `module.summary: |-` as a few whole sentences copied from the source: the
-  main rule, every exclusion or condition that ends it, and the sentence of each
-  fraction that a parameter keeps as its formula (`5 / 8`). For a page without
-  sentences, copy its title and each table's header and first rows as printed.
-  Never cut a sentence off. Some checks read this text as the source.
+- Write `module.summary: |-` as a few whole sentences and lines copied from the
+  source: the main rule, every exclusion or condition that ends it, the header
+  and first rows of each table that you encode, and the line of each fraction
+  that a parameter keeps as its formula (`5 / 8`). Never cut a sentence off. Some
+  checks read this text as the source.
 - Do not emit `source_url`; RuleSpec source verification reads `corpus.provisions`, not raw PDFs or web pages.
 
 - Prefer the most authoritative supplied legal source for each atomic rule. If
@@ -767,13 +767,15 @@ Source-scope protocol:
 - Last day: write `effective_to: 'YYYY-MM-DD'` when the source expressly bounds
   the time for which a rule or amount applies, with a last calendar day
   ("through September 30, 2026", "for calendar year 2026", the tax year that a
-  tax form prints), and only then. That day is inclusive and never before
-  `effective_from`. The year in which something begins, a payment period and the
-  year of an edition are no end; never infer one from a later edition. A derived
-  rule has one version for each uninterrupted stretch in which every local
-  amount that it uses has a version: it runs on where the next version of an
-  amount follows at once, ends where they stop, and starts again after a gap. A
-  case starts inside a version of every rule that it asserts.
+  tax form prints). That day is inclusive and never before `effective_from`. The
+  year in which something begins, a payment period and the year of an edition
+  are no end; never infer one from a later edition. If a replacement has an end,
+  close the replaced version on the day before the replacement begins, unless
+  the source says that the old amount comes back. The versions of a derived rule
+  lie inside the time in which its own sentence of law applies and every local
+  amount that it uses has a version: an amount that returns after a gap never
+  starts the rule again by itself. Write no other end. A case starts inside a
+  version of every rule that it asserts.
 - A formula that holds `: ` (every `if condition: value else: other`) must be a `formula: |-` block scalar: put the whole expression on the next line, indented deeper than `formula:`. Written on the `formula:` line itself, the `: ` is read as a nested YAML mapping and the file does not parse.
 - Do not encode legal effective dates as `dtype: String` parameters or date
   literal formulas such as `2025-01-01`. Axiom formulas have no date literal type.
@@ -790,7 +792,7 @@ Source-scope protocol:
   formula uses a date-valued fact name, rename that fact consistently to a
   semantic date-window predicate in formulas and tests.
 - Give a `kind: derived` rule one `versions:` entry. The engine's explain mode, which runs the companion tests, picks the version in force on the first day of the case's period, but its dense mode refuses a derived rule with more than one version. Use a single source-faithful conditional formula when the provision itself defines a temporal branch, or encode only the currently applicable provision after resolving the source context. When a derived result changes only because a base rate, threshold, cap, or additive adjustment changes over time, put the dated changes on named `parameter` or helper rules and keep the consuming `kind: derived` rule to one formula, such as `base_rate + temporary_adjustment + later_adjustment`.
-  One exception: when a law replaces the whole computation from a stated date, so that dated parameters cannot express the change, give the derived rule one version for each computation, dated from the source, and write a companion case for each version whose period starts inside it. The other: when the local amounts that it uses leave a gap, give it one version for each uninterrupted stretch, with the same formula and a companion case for each.
+  One exception: when a law replaces the whole computation from a stated date, so that dated parameters cannot express the change, give the derived rule one version for each computation, dated from the source, and write a companion case for each version whose period starts inside it. The other: when its own sentence of law applies on both sides of a gap in the local amounts that it uses, give it one version for each side, with the same formula and a companion case for each.
 - Formula strings use Axiom formula syntax: `if condition: value else: other`, `==` for equality, `and`/`or` for booleans, decimal ratios for percentages, and no Python inline ternary syntax.
   Do not write `else if` or `elif`; chain branches as `if condition: value else: if next_condition: next_value else: fallback`.
 - Function calls in formulas are expression syntax, not Python syntax. Do not
@@ -800,11 +802,12 @@ Source-scope protocol:
 - A `max(0, ...)` floor, any other `min`/`max` bound, and a conditional whose fallback is `0` or `false` are rules too: write one only when a sentence of the source states it (for example "the excess, if any", "but not below zero", "not to exceed", "the lesser of", "no benefits shall be issued", "is not eligible"), and quote that sentence as the `source.excerpt` of an atom of the same rule. When the source states no bound, write no floor or clamp. A rule's name never calls for a floor: a benefit, allotment, credit, deduction, allowance, subsidy or taxable-income amount that the source's arithmetic can make negative stays as computed, e.g. `maximum_allotment - household_contribution`, not `max(0, maximum_allotment - household_contribution)`, unless a sentence states the floor. The same holds for a returned amount, an income base inside `min(...)`, and each branch of a conditional. An `else: 0` is supported by a sentence that states the zero outcome or restricts the amount to the condition's population and shares a word with the condition; quote it on the same version's formula atom, from this unit or a unit this module imports or this unit's text cites (the citation case is the one exception to import-or-defer: the quote is proof evidence only). For example, in the 7 USC 2017(a) module (whose text cites "section 2014(d) and (e) of this title"), `if household_participation_permitted: allotment else: 0` may quote 7 USC 2014(a) "Participation in the supplemental nutrition assistance program shall be limited to those households whose incomes"; whether such a restriction suffices is pending an owner decision. When no sentence states or restricts it, do not write the conditional (the formula syntax requires `else:`); encode the amount and the condition as separate rules, or defer the gated output.
 - Encode every condition that the source states, and leave open what it leaves
   open (a bound, a zero outcome, a missing condition or case): never settle it
-  with a condition, floor or zero of your own. Add one fixed sentence for it to
-  the rule's `description:`, and nothing else about it: `Open in the source:
-  <kind>.` The kind is `minimum`, `maximum`, `amount`, `rate`, `date`,
-  `rounding`, `condition` or `remaining cases`. Checks read other words there as
-  the rule's own meaning.
+  with a condition, floor or zero of your own. Say so only with one fixed
+  sentence at the very end of the rule's `description:`, which is then a quoted
+  or block scalar: `Open in the source: <kind>.` The kind is `minimum`,
+  `maximum`, `amount`, `rate`, `date`, `rounding`, `condition` or
+  `remaining cases`. Checks read other words, or another place, as the rule's own
+  meaning.
 - Taxpayer elections such as electing to itemize deductions are legitimate
   election-state inputs to the legal computation. Do not mark a taxable-income
   rule unsupported merely because the taxpayer could optimize that election
@@ -970,7 +973,8 @@ Source-scope protocol:
   - When this prompt names an output that every case must assert, assert the
     parameters beside that output.
   - Never assert a table with two indexes, or one whose index is itself a rule.
-    Assert a derived rule that uses it instead.
+    Assert a derived rule that uses it instead, and nothing if none does (rates
+    by size and region that no rule reads).
   - For a fraction without a finite decimal (`1 / 3`), assert a derived rule that
     uses it, or its value with 17 significant digits if none does.
   - In a module without a derived rule, never add one only for a test.
@@ -1186,9 +1190,9 @@ Additional encoding guidance:
 - When a `by reference to` determination limb qualifies its averaging basis with operative parenthetical text, preserve that qualification in the modeled basis itself rather than collapsing it into an unqualified average input.
 - For example, if the source says the complete cycle average includes periods in which the claimant does no work but disregards other absences, reflect those inclusion/disregard rules in the branch-specific basis helper or its supporting facts; do not replace the qualified basis with a generic `average_weekly_income_*` input that loses the legal treatment of no-work periods and absences.
 - For residual determination limbs phrased like `such other payments as may ... enable the claimant's average weekly income to be determined more accurately`, the money-valued basis only operates when both the residual case and the source-stated accuracy condition apply.
-- In those `such other payments` residual limbs, bind the branch money output to the branch applicability, typically with `if *_applies: average else: 0` when a sentence of the source states or restricts that outcome, so the artifact does not yield a legal branch amount when the source condition is false. When no sentence does, the output stays equal to the input average, without a condition, and a separate `*_applies` rule carries the branch test.
-- For determination limbs that literally compute `the amount to be included` or another branch-specific included amount, do not leave that money output unconditional when the limb's own applicability can be false and a sentence of the source states or restricts the zero outcome.
-- In those amount-included determination limbs, make the branch-specific money output depend on the limb applicability, typically with an explicit `else: 0` when a sentence of the source states or restricts that outcome, so the file does not emit a legally operative included amount when paragraph-level exceptions or a different payment period displace the limb. When no sentence does, that output has no condition, and a separate `*_applies` rule carries the branch test.
+- In those `such other payments` residual limbs, do not leave the branch money output unconditionally equal to the input average. Bind it to the branch applicability, typically with `if *_applies: average else: 0`, so the artifact does not yield a legal branch amount when the source condition is false.
+- For determination limbs that literally compute `the amount to be included` or another branch-specific included amount, do not leave that money output unconditional when the limb's own applicability can be false.
+- In those amount-included determination limbs, make the branch-specific money output depend on the limb applicability, typically with an explicit `else: 0`, so the file does not emit a legally operative included amount when paragraph-level exceptions or a different payment period displace the limb.
 - For analogous determination limbs whose branch-specific output is a `Count` or other non-Boolean basis selector, it is acceptable for that branch-specific output to remain unconditional while a separate `_applies` boolean carries the branch test.
 - In those branch-specific count or basis-selector outputs, do not write an inline conditional without `else` just to avoid a sibling fallback. Either keep the output unconditional and rely on the `_applies` boolean, or use a fully valid RuleSpec conditional with an explicit `else`.
 - For those branch-specific count or basis-selector outputs, negative tests should usually assert only the `_applies` boolean and omit the count output, rather than asserting that the limb still legally operates with `2`, `4`, or another branch-specific count when the branch is false.

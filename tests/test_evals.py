@@ -16648,7 +16648,7 @@ class TestEvalPrompt:
             "Do not respond with summaries, markdown prose, or file-write confirmations"
             in prompt
         )
-        assert "as a few whole sentences copied from the source" in prompt
+        assert "as a few whole sentences and lines copied from the" in prompt
         assert "concise exact audit excerpt" not in prompt
         assert (
             "do not use inline assignment syntax like `:=` inside formula blocks"
@@ -16823,7 +16823,10 @@ class TestEvalPrompt:
             "`such other payments as may ... enable the claimant's average weekly income to be determined more accurately`"
             in prompt
         )
-        assert "bind the branch money output to the branch applicability" in prompt
+        assert (
+            "do not leave the branch money output unconditionally equal to the input average"
+            in prompt
+        )
         assert (
             "do not reuse the parent provision's generic final-amount phrase" in prompt
         )
