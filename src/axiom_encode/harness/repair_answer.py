@@ -74,10 +74,14 @@ def _key(loader: yaml.SafeLoader, node: yaml.Node) -> object:
 def _entries(node: yaml.MappingNode) -> list[_Entry]:
     """The entries of a mapping, with those that its merge keys bring in."""
 
+    written = [entry for entry in node.value if entry[0].tag != _MERGE_TAG]
+    return [*written, *_merged_entries(node)]
+
+
+def _merged_entries(node: yaml.MappingNode) -> list[_Entry]:
     entries: list[_Entry] = []
     for key, value in node.value:
         if key.tag != _MERGE_TAG:
-            entries.append((key, value))
             continue
         merged = value.value if isinstance(value, yaml.SequenceNode) else [value]
         for source in merged:
@@ -168,8 +172,7 @@ def _repeated_key_issue(
             written = [(key, value, False) for key, value in node.value]
             merged_in = [
                 (key, value, True)
-                for key, value in (_entries(node) if strict else ())
-                if not any(key is own for own, _value in node.value)
+                for key, value in (_merged_entries(node) if strict else ())
             ]
             for key, value, brought in (*written, *merged_in):
                 built = _key(loader, key)

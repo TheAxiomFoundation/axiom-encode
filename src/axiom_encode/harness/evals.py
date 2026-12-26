@@ -24135,6 +24135,14 @@ def _materialize_eval_artifact(
             workspace_artifacts=workspace_artifacts,
         )
 
+    if repair_base is not None and _repeated_file_section(llm_response) is not None:
+        # Reading the sections would keep the last one. The whole answer is staged
+        # as it is; the step that would lay it over the candidate refuses it.
+        _write_eval_artifact_text(expected_path, llm_response, artifact_root)
+        if materialized_paths is not None:
+            materialized_paths.add(expected_path)
+        return True
+
     if workspace_root is not None:
         wrote_from_workspace = _materialize_workspace_artifacts(
             expected_path=expected_path,
@@ -24150,14 +24158,6 @@ def _materialize_eval_artifact(
         )
         if wrote_from_workspace:
             return True
-
-    if repair_base is not None and _repeated_file_section(llm_response) is not None:
-        # Reading the sections would keep the last one. The whole answer is staged
-        # as it is; the step that would lay it over the candidate refuses it.
-        _write_eval_artifact_text(expected_path, llm_response, artifact_root)
-        if materialized_paths is not None:
-            materialized_paths.add(expected_path)
-        return True
 
     bundle = _extract_generated_file_bundle(llm_response)
     if bundle:
@@ -24812,7 +24812,7 @@ def _repair_start_quotes(rule: dict) -> list[tuple[str, str]]:
         (str(source.get("corpus_citation_path") or "").strip(), text)
         for atom in rule_proof_atoms(rule)
         # The engine reads `from` as `effective_from`.
-        if atom.get("path") in {_REPAIR_START_PROOF_PATH, "versions[0].from"}
+        if atom.get("path") in (_REPAIR_START_PROOF_PATH, "versions[0].from")
         and isinstance(source := atom.get("source"), dict)
         for _field, text in proof_source_evidence_texts(source)
     ]

@@ -524,6 +524,18 @@ TWO_STARTS = _short(day="'2025-01-01'", quote=JANUARY_QUOTE).replace(
             "rule `first_rate`: the key `<<`",
             "`{}` and `{}`",
         ),
+        # The merge brings the other value in under the very same key.
+        (
+            _short().replace("repair_start:", "&k repair_start:")
+            + "  <<: {*k : '2025-07-01'}\n",
+            "rule `first_rate`: the key `repair_start`",
+            "2025-04-01|2025-07-01",
+        ),
+        (
+            _short().replace("excerpt:", "&e excerpt:") + "    <<: {*e : other}\n",
+            "rule `first_rate`: the key `excerpt`",
+            f"{FIRST_QUOTE}|`other`",
+        ),
         # A merge key brings the other start in.
         (
             _short() + "  <<: {repair_start: '2025-07-01'}\n",
@@ -624,6 +636,25 @@ def test_an_answer_with_two_sections_for_one_file_is_refused(
     assert staged[0] == (MODULE, TESTS)
     assert records[0] == []
     assert "the answer has two sections for the file `2." in prompts[1]
+
+
+def test_two_sections_are_refused_also_beside_a_file_that_the_model_wrote(tmp_path):
+    target = tmp_path / "out" / "2.yaml"
+    target.parent.mkdir()
+    assert evals._materialize_eval_artifact(
+        _rules(_short()) + _rules(_short(day="'2025-07-01'")),
+        target,
+        workspace_root=tmp_path,
+        workspace_artifacts={"2.yaml": "format: rulespec/v1\nrules:\n" + _short()},
+        repair_base=MODULE,
+    )
+    with pytest.raises(ValueError, match="two sections for the file `2.yaml`"):
+        evals._recorded_retry_candidate_overlay(
+            target,
+            artifact_root=tmp_path,
+            candidate=ValidationRetryCandidate(MODULE, TESTS),
+            keep_omitted=True,
+        )
 
 
 def test_another_run_reads_the_last_of_two_sections_as_before(tmp_path):
@@ -1063,6 +1094,15 @@ def test_the_record_reads_the_other_spellings_of_a_start_and_a_quote(
     assert "effective_from" not in whole
     records, _rule_now = _tries(tmp_path, monkeypatch, _rules(_short()), _rules(whole))
     assert records == [[MOVE], [{**MOVE, **now}]]
+
+
+@pytest.mark.parametrize("path", ["[versions, 0]", "{versions: 0}"])
+def test_a_proof_path_that_is_no_text_is_no_quote_of_the_start(
+    tmp_path, monkeypatch, path
+):
+    whole = MOVED.replace("path: versions[0].effective_from", f"path: {path}")
+    records, _rule_now = _tries(tmp_path, monkeypatch, _rules(_short()), _rules(whole))
+    assert records == [[MOVE], [{**MOVE, "quote_now": ""}]]
 
 
 def test_the_record_stays_when_the_overlay_changes_no_byte(tmp_path, monkeypatch):
