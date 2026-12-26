@@ -34278,18 +34278,31 @@ def _companion_test_issues(
                     extract_numeric_occurrences=extract_numeric_occurrences,
                 )
             )
+            count_of_one = _is_count_of_one_threshold(branch, boundary)
+            same_value_readings = [
+                occurrence
+                for occurrence in extract_numeric_occurrences(branch.text)
+                if float(occurrence.value) == float(boundary.value)
+            ]
             if count_where_witnesses(
                 float(boundary.value),
                 count_source[0],
                 source_polarity=count_source[1],
                 boundary_value_is_unique=(
-                    sum(
-                        1
-                        for occurrence in extract_numeric_occurrences(branch.text)
-                        if float(occurrence.value) == float(boundary.value)
+                    len(same_value_readings) == 1
+                    # For a count of one, an ordinal reading ("First" in a
+                    # program name) is not a second statement of the number.
+                    or (
+                        count_of_one
+                        and sum(
+                            1
+                            for occurrence in same_value_readings
+                            if not _ORDINAL_NUMERAL.fullmatch(occurrence.raw.strip())
+                        )
+                        == 1
                     )
-                    == 1
                 ),
+                compound=count_of_one,
                 declared_input_names=frozenset(declared_input_names),
                 covering_rule_names=tuple(
                     sorted(_rules_covering_branch(branch, principal_rule_paths))
@@ -60022,6 +60035,63 @@ def _balanced_call_operands(text: str, function_name: str) -> Iterable[str]:
             cursor += 1
         if depth == 0:
             yield text[open_index + 1 : cursor - 1]
+
+
+_ORDINAL_NUMERAL = re.compile(
+    rf"\d+(?:st|nd|rd|th)|"
+    rf"(?:(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)[-\s]+)?"
+    rf"(?:first|{_ENGLISH_ORDINAL_WORD})",
+    flags=re.IGNORECASE,
+)
+_COUNT_OF_ONE_COMPARATOR = re.compile(
+    r"\b(?:more\s+than|at\s+least)\s+$", flags=re.IGNORECASE
+)
+# Narrows the count-of-one shape only (strict direction): the shape holds
+# only when the branch text before the comparator has no negation or
+# exception cue at all, since such a cue can turn the side of the count around
+# ("no more than one", "neither ... nor more than one", "unless it has more
+# than one", "other than a household with more than one", "if it does not
+# have:\nmore than one", "lacks more than one", "fails to have more than one").
+_NEGATION_OR_EXCEPTION_CUE = re.compile(
+    r"\b(?:no|nor|neither|never|none|nothing|unless|except|excepting|excluding|"
+    r"without|other\s+than|lack(?:s|ed|ing)?|fail(?:s|ed|ing)?\s+to)\b"
+    r"|not\b|n't\b",
+    flags=re.IGNORECASE,
+)
+_COUNTED_NOUN_AFTER = re.compile(r"\s+(?!of\b)[A-Za-z]", flags=re.IGNORECASE)
+
+
+def _is_count_of_one_threshold(
+    branch: SourceStructureBranch, boundary: NumericOccurrenceLike
+) -> bool:
+    """The boundary is a count of one: "more than one X" or "at least one X".
+
+    The number is the cardinal `one` (or `1`) at its own position in the
+    branch text, right after `more than` or `at least` (with no negation
+    or exception cue anywhere before it in the branch) and right before a word
+    other than `of`. A duration ("more than one month") can match; that is
+    harmless, because the only route this shape opens is a `count_where`
+    over relation members.
+    Anything else, a position that does not map back to the branch text
+    included, is not this shape.
+    """
+
+    if float(boundary.value) != 1.0 or boundary.has_rate_context:
+        return False
+    text = branch.text or ""
+    start, end = boundary.start, boundary.end
+    if not (0 <= start < end <= len(text)):
+        return False
+    if text[start:end].lower() not in {"one", "1"} or text[start:end] != boundary.raw:
+        return False
+    comparator = _COUNT_OF_ONE_COMPARATOR.search(text, 0, start)
+    if comparator is None:
+        return False
+    return bool(
+        not _NEGATION_OR_EXCEPTION_CUE.search(text, 0, comparator.start())
+        # A noun follows; "one of the following" selects, it does not count.
+        and _COUNTED_NOUN_AFTER.match(text, end)
+    )
 
 
 def _source_boundary_obligations(
