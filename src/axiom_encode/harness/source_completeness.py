@@ -53112,6 +53112,14 @@ def _exception_witnesses_for_branch(
         _source_has_greater_alternative_condition(branch.text)
     ):
         return set()
+    if _exception_limit_effect(_collapse_text(branch.text)) is not None:
+        # Crossing a fixed limit changes the result without switching which
+        # limit applies. Only a change in the exception selector can show that.
+        toggled_exception_selectors = {
+            witness
+            for witness in toggled_exception_selectors
+            if witness.numeric_transition is None
+        }
     # Pairs proven only by the module's reads bind through the clause-owned
     # comparison route below, never through the name or cue routes.
     candidate_selectors = toggled_exception_selectors
@@ -54979,7 +54987,75 @@ def _source_exception_effect_requirement(text: str) -> str:
     return requirement
 
 
+_OWN_LIMIT = re.compile(
+    r"\b(?:(?P<maximum>(?:will|shall|may|must|can) not exceed|"
+    r"(?:is|are|must be|may be) (?:no|not) more than)|"
+    r"(?:is|are|must be) (?:at least|(?:no|not) less than))\b"
+)
+_LIMIT_NUMBER = r"(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?"
+_LIMIT_MONEY = re.compile(
+    rf"(?:(?P<prefix>[$£€]|usd|gbp|eur) *(?P<amount>{_LIMIT_NUMBER})|"
+    rf"(?P<number>{_LIMIT_NUMBER}) *(?P<suffix>usd|gbp|eur))"
+    r"(?P<basis>(?: (?:a|an|per|each) [a-z]+| (?:daily|weekly|monthly|quarterly|yearly|annually))*)"
+)
+_LIMIT_QUALIFIER = re.compile(
+    r"\b(?:(?:per|each)[ -][a-z]+|(?:a|an) (?:day|week|month|quarter|year)|"
+    r"annual(?:ly)?|daily|weekly|monthly|quarterly|yearly|hourly)\b"
+)
+
+
+def _exception_limit_effect(text: str) -> str | None:
+    """Compare only two like bounds in a single English exception."""
+    sentence = text.lower().removesuffix(".")
+    if ", except" not in sentence:
+        return None
+    parts = re.split(r", except(?: that)?\b", sentence)
+    if (
+        len(parts) != 2
+        or len(re.findall(r"\bexcept\b", sentence)) != 1
+        or re.search(r"\b(?:greater of|lesser of|whichever|unless)\b", sentence)
+    ):
+        return None
+
+    bounds = []
+    for part in parts:
+        limits = list(_OWN_LIMIT.finditer(part))
+        if len(limits) != 1:
+            return None
+        limit = limits[0]
+        subject = part[: limit.start()].strip()
+        # Restrict the lead-in too. Extra numbers, brackets, fractions and
+        # sentence boundaries must not disappear when extracting the subject.
+        if not re.fullmatch(r"[a-z ,'’-]*[a-z]", subject):
+            return None
+        if bounds and re.search(r"\b(?:or|and)\b", subject):
+            return None
+        if re.search(
+            r"\b(?:half|halves|thirds?|quarters?|fourths?|fifths?|sixths?|sevenths?|"
+            r"eighths?|ninths?|tenths?|hundredths?)\b",
+            subject,
+        ):
+            return None
+        money = _LIMIT_MONEY.fullmatch(part[limit.end() :].strip())
+        if not money:
+            return None
+        maximum = limit["maximum"] is not None
+        currency = money["prefix"] or money["suffix"]
+        currency = {"$": "usd", "£": "gbp", "€": "eur"}.get(currency, currency)
+        basis = (_LIMIT_QUALIFIER.findall(subject), money["basis"])
+        amount = Decimal((money["amount"] or money["number"]).replace(",", ""))
+        bounds.append((maximum, subject.split()[-1], currency, basis, amount))
+
+    (maximum, *main_basis, main), (other_maximum, *other_basis, special) = bounds
+    if maximum != other_maximum or main_basis != other_basis or main == special:
+        return None
+    return "enable" if (special > main) == maximum else "exclude"
+
+
 def _clause_effect_requirement(collapsed: str) -> str:
+    direction = _exception_limit_effect(collapsed)
+    if direction is not None:
+        return direction
     if _source_has_greater_alternative_condition(collapsed):
         # Selecting the greater amount is an arithmetic condition.  The
         # principal predicate can change in either direction, depending on

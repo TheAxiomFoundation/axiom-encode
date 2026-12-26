@@ -1374,6 +1374,19 @@ like one with an unlocated excerpt. A gate with an excerpt that is not located,
 or one that also cites text after the last item, is not read as a gate, because
 the local reading may not reach all of its items.
 
+When a sentence gives an ordinary limit and then a second one after ", except"
+or ", except that", the exception pair must switch which limit applies. For
+example, if resources may not exceed $3,000 generally but may reach $4,500 for
+a household with a disabled member, holding resources at $3,500 and adding
+that member must turn a no into a yes. Changing resources alone cannot show
+this. A lower maximum reverses the direction. For minimums the reverse holds.
+
+This comparison requires one English limit phrase and one money amount on
+each side, both minimums or both maximums, with the same word immediately
+before each phrase. The currency, period and unit must agree. Equal amounts,
+percentages, fractions, competing alternatives and nested exceptions leave
+the usual reading of the clause in place.
+
 For `complete-source-unit:tests/exception-pair-missing`, an opening line such as
 "A person is entitled to a supplement if—" states no fact of its own, so no pair
 of cases can switch it. In a New Zealand row with publisher labels, the list below
