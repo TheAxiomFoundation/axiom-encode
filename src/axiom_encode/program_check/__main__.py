@@ -49,6 +49,9 @@ def main(argv: list[str] | None = None) -> int:
         for change in steps:
             print(f"From {change.before.name} to {change.after.name}")
             found += refusals(change, os.environ.get(KEY))
+            for note in change.notes:
+                said = " ".join(note.split())
+                print(f"::notice title=Program files::On main already: {said}")
     except CheckError as error:
         print(
             f"This change can't be checked, so it is refused: {error}", file=sys.stderr

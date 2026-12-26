@@ -17,11 +17,11 @@ These paths count: everything under `programs/` or `<jurisdiction>/programs/`, t
 
 Everything else is refused: a new or renamed program, another order of lines, a comment, another file mode. A program that the composer writes can't be written again here yet, so for now it is refused too.
 
-**Later years.** The check runs main's copy of the script, never the one of the pull request. The script decides about programs, records and the series, and what a record has to look like stands only there. It also asks whether every record still fits the rule files. A change that makes a record too old has to bring a new one. The script refuses a program that changes together with the script or its tests. It knows no deletion, no older version and no tariff chapter, so the check takes these out before it asks again.
+**Later years.** The check runs main's copy of the script, never the one of the pull request. The script decides about programs, records and the series, and what a record has to look like stands only there. It also asks whether every record still fits the rule files. A change that makes a record too old has to bring a new one. If a record doesn't fit on main already, that is a note on the run. It is refused only if the change touches the record, its program or a file that the message names. The script refuses a program that changes together with the script or its tests. It knows no deletion, no older version and no tariff chapter, so the check takes these out before it asks again.
 
-These are refused anywhere in the repository, because a path could lead around the check: a symlink, a submodule, a program in a `.yaml` or `.yml` file in another folder, and an exact copy of one of main's program files under any name. Another program in a file of another type passes. Nothing on main reads a program from there.
+These are refused anywhere in the repository, because a path could lead around the check: a symlink, a submodule, and a program file in another folder. The content says what a program file is: a document with `program` and `outputs` at its top, whatever the file is called.
 
-**Marked tests.** A page can mark a rule as a requirement (`metadata.requirement`). If a program on main names a marked rule, the program after the change has to name it too, and the rule has to keep its mark. This also holds for a version that is put back and for a file that a script writes. A program that was deleted and comes back is compared with its last version on main. If a mark is wrong, delete the program, correct the page, and put the program back.
+**Marked tests.** A page can mark a rule as a requirement (`metadata.requirement`). The check parses the page to find its marks. If a program on main names a marked rule, the program after the change has to name it too, and the rule has to keep its mark. This also holds for a version that is put back and for a file that a script writes. A program that was deleted and comes back is compared with its last version on main. If a mark is wrong, delete the program, correct the page, and put the program back.
 
 ## Rule files
 
@@ -32,9 +32,19 @@ The second lock reads records with `program_assemble.signing_evidence` and asks 
 
 - a run of the encoder, a reviewed candidate, a reviewed repair, or a legacy migration,
 - a pin refresh of a file that the encoder made,
-- a metadata migration of an older file, in the change that brings the migration's receipt.
+- a pin refresh of any other file, under the conditions below,
+- a migration that corrects the metadata of an older file or gives its rules an end date, in the change that brings the migration's receipt.
 
-A record with `manual_exception` doesn't count, nor does a pin refresh of a handmade file, which the guard takes. The guard also replays a migration and compares the corpus release, the waivers and the encoder's version. This check doesn't.
+A record with `manual_exception` doesn't count. The guard also replays a migration and compares the corpus release, the waivers and the encoder's version. This check doesn't.
+
+**New pins in a file that the encoder didn't make.** A signed replacement changes a file, and other files pin that file by its sha256. Those pins have to change with it. A file without a record of the encoder may take them if all of this holds:
+
+- Main's file with the recorded pins replaced is the file of the change, byte for byte.
+- The replacement comes in the same change and is signed.
+- The replacement's record lists this file with the old and the new pins.
+- Each old pin is the sha256 of the pinned file on main, and each new one its sha256 after the change.
+
+Anything more is refused, a changed companion test included. The functions that prove it are the encoder's own (`reviewed_replacement_pin_cascade`).
 
 **What stays stopped.** A new edition of the tariff schedule can't pass yet. Its generator writes the rule file of a chapter as well as the program file, and nobody signs that rule file. The guard refuses it too. A change to a chapter's program file alone passes if the generator writes it.
 

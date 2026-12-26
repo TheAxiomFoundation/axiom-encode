@@ -10,11 +10,12 @@ under ``.axiom/program-years/``. The two are one unit. A changed unit passes if
 
 Main's copy of that script (``tools/extend_program_years.py --check``) also judges the
 declared yearly series, asks whether every record still fits the rule files, and
-refuses a program that changes together with the script or its tests.
+refuses a program that changes together with the script or its tests. A record that
+doesn't fit on main already is a note, unless the change touches what it is about.
 
 Everything else is refused, also a new program: the composer's own files can't be
-written again here yet. No program file and no copy of one may stand in another
-folder, and no symlink or submodule may come in anywhere, because a path could then
+written again here yet. No program file may stand in another folder, whatever its
+name, and no symlink or submodule may come in anywhere, because a path could then
 lead around this.
 
 A test that a page marks as a requirement (``metadata.requirement``) may not drop out
@@ -41,8 +42,6 @@ CHAPTER_RULES = "us/policies/cbp/us-tariff-schedule/generated"
 _JURISDICTION = re.compile(r"[a-z]{2}(?:-[a-z0-9_]+)*")
 _CHAPTER = re.compile(re.escape(CHAPTERS) + r"ch([0-9a-z]+)\.yaml")
 _NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
-#: ``requirement`` as a key, with quotes or without.
-_MARK_KEYS = ("requirement:", 'requirement":', "requirement':")
 _NOT_AN_IMPORT = {"jurisdictions", "include", "exclude"}
 
 
@@ -53,6 +52,14 @@ def load_yaml(content: bytes) -> Any:
         return yaml.load(content, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
     except (ValueError, RecursionError) as error:
         raise yaml.YAMLError(str(error)) from error
+
+
+def _document(commit: Commit, path: str) -> Any:
+    """The document in a file of a commit; None if nobody can read one there."""
+    try:
+        return load_yaml(commit.read(path) or b"")
+    except yaml.YAMLError:
+        return None
 
 
 def is_yaml(path: str) -> bool:
@@ -138,21 +145,32 @@ def _later_years(change: Change, asked: list[str], allowed: list[str]) -> list[s
     """What main's script for later years says; it judges every unit in ``asked``."""
     series = SERIES in change.changed
     if change.main.read(scripts.YEARS_SCRIPT) is None:
-        units = [*asked, *([SERIES] if series else [])]
-        return [
-            f"{unit}: changed, but main has no script that writes it" for unit in units
-        ]
+        why = "changed, but main has no script that writes it. Leave it as main has it"
+        other = ", put back an earlier version of main, or delete it with its record"
+        found = [f"{unit}: {why}{other}" for unit in asked]
+        return [*found, *([f"{SERIES}: {why}"] if series else [])]
     records = any(path.startswith(RECORDS) for path in change.after.entries)
     if not (asked or series or (records and any(map(is_yaml, change.changed)))):
         return []
+    before, after = change.before.name, change.after.name
     try:
-        found = scripts.years_check(change, change.before.name)
+        found = scripts.years_check(change, before, after)
         if found and allowed:
             # The script knows no deletion, no older version and no tariff chapter.
-            found = scripts.years_check(change, change.settled(allowed))
-        return found
+            found = scripts.years_check(change, change.settled(allowed), after)
+        known = scripts.years_check(change, before, before) if found else []
     except CheckError as error:
         return [str(error)]
+    touched = {p for p in change.changed if is_yaml(p) or p.startswith(RECORDS)}
+    touched |= {record for unit in asked if (record := _record(unit))}
+    refused = []
+    for point in found:
+        # Main has this already, and it names no file of the change.
+        if point in known and not any(path in point for path in touched):
+            change.notes.append(point)
+        else:
+            refused.append(point)
+    return refused
 
 
 def _chapter_problem(change: Change, program: str, chapter: str) -> str | None:
@@ -181,27 +199,14 @@ def _links(change: Change) -> Iterator[str]:
 
 
 def _programs_elsewhere(change: Change) -> Iterator[str]:
-    programs = {
-        entry.oid
-        for path, entry in change.before.entries.items()
-        if is_program_path(path)
-    }
-    paths = [
-        p
-        for p in change.changed
-        if p in change.after.entries and not is_program_path(p)
-    ]
-    change.after.fetch(filter(is_yaml, paths))
+    """The content says what a program is, not the name of the file."""
+    new = change.after.entries
+    paths = [p for p in change.changed if p in new and not is_program_path(p)]
+    change.after.fetch(paths)
     for path in paths:
-        if change.after.entries[path].oid in programs:
-            yield f"{path}: a copy of a program file; they stand under programs/ only"
-        elif is_yaml(path):
-            try:
-                document = load_yaml(change.after.read(path) or b"")
-            except yaml.YAMLError:
-                continue  # rule_files.py refuses what it can't read.
-            if isinstance(document, dict) and {"program", "outputs"} <= document.keys():
-                yield f"{path}: a program file; they stand under programs/ only"
+        document = _document(change.after, path)
+        if isinstance(document, dict) and {"program", "outputs"} <= document.keys():
+            yield f"{path}: a program file; they stand under programs/ only"
 
 
 # --- marked tests -----------------------------------------------------------
@@ -259,7 +264,7 @@ def _names(value: Any) -> Iterator[str]:
 
 def _program(commit: Commit, path: str) -> tuple[dict[str, Any], set[str]]:
     """A program and the names that its outputs and joins use."""
-    document = load_yaml(commit.read(path) or b"")
+    document = _document(commit, path)
     if not isinstance(document, dict):
         return {}, set()
     parts = (document.get("outputs"), document.get("transformations"))
@@ -277,7 +282,7 @@ def marked_tests(commit: Commit, program: str) -> set[Mark]:
         seen |= files
         following: set[str] = set()
         for path in files:
-            rules = load_yaml(commit.read(path) or b"")
+            rules = _document(commit, path)
             found.update(mark for mark in _marks(path, rules) if mark.rule in names)
             following |= {_file(str(target)) for target in _items(rules, "imports")}
         files = following - seen
@@ -293,28 +298,21 @@ def lost_tests(change: Change) -> list[str]:
     """
     if not any(map(is_yaml, change.changed)):
         return []
-    try:
-        marked = {
-            mark
-            for path in change.before.mentioning(_MARK_KEYS)
-            if path.endswith(".yaml") and not is_program_path(path)
-            for mark in _marks(path, load_yaml(change.before.read(path) or b""))
-        }
-        rules = {mark.rule for mark in marked}
-        found = []
-        for program in filter(is_program_path, change.after.entries) if marked else ():
-            if not program.endswith(".yaml"):
-                continue
-            known = program in change.before.entries
-            old = change.before if known else change.last_with(program)
-            if old is None or rules.isdisjoint(_program(old, program)[1]):
-                continue
-            had = marked_tests(old, program) & marked
-            for mark in sorted(had - marked_tests(change.after, program)):
+    found = []
+    for program in filter(is_program_path, change.after.entries):
+        if not program.endswith(".yaml"):
+            continue
+        known = program in change.before.entries
+        old = change.before if known else change.last_with(program)
+        lost = marked_tests(old, program) if old else set()
+        if lost:
+            lost -= marked_tests(change.after, program)
+        for mark in sorted(lost):
+            if mark in _marks(mark.file, _document(change.before, mark.file)):
                 found.append(
                     f"{program}: {mark.rule} ({mark.file}) is marked as a requirement "
-                    f"for {mark.benefit} and drops out"
+                    f"for {mark.benefit} and drops out. Keep it in the program. If the "
+                    "mark is wrong, delete the program, correct the page, and put the "
+                    "program back, one change after the other"
                 )
-        return found
-    except yaml.YAMLError as error:
-        raise CheckError(f"the marked tests can't be read: {error}") from None
+    return found

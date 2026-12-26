@@ -98,7 +98,8 @@ if SERIES in changed and text(head, SERIES) != '{"series": ["right"]}':
     found.append(f"{SERIES}: the script writes something else")
 for record in git("ls-tree", "-r", "--name-only", head, RECORDS).split():
     if json.loads(text(head, record))["amounts"] != text(head, AMOUNTS):
-        found.append(f"{record}: doesn't fit the rule files")
+        moved = f"(changed since the record: {AMOUNTS})"
+        found.append(f"{record}: doesn't fit the rule files {moved}")
 print(json.dumps(found))
 """
 

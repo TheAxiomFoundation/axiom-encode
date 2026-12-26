@@ -5,8 +5,8 @@
    looks. Another folder name would otherwise lead around it.
 2. **Record.** A changed or new file in these folders needs a signed record that
    names its path and its sha256, and the record has to be one that the guard takes:
-   from a run of the encoder, a reviewed repair, a migration, or a pin refresh of
-   such a file. A record that says ``manual_exception`` doesn't count.
+   from a run of the encoder, a reviewed repair, a migration, or a pin refresh. A
+   record that says ``manual_exception`` doesn't count.
 
 What a valid record is stands elsewhere, once: ``program_assemble.signing_evidence``
 reads the records and verifies their signatures, and the guard's own functions say
@@ -22,7 +22,7 @@ import hashlib
 import json
 import tempfile
 from base64 import b64encode
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -33,7 +33,9 @@ from cryptography.hazmat.primitives.serialization import (
     load_pem_public_key,
 )
 
-from axiom_encode import cli, program_assemble, reviewed_replacement_pin_cascade
+from axiom_encode import cli, program_assemble
+from axiom_encode import reviewed_replacement_pin_cascade as cascade
+from axiom_encode import reviewed_replacement_receipt as receipts
 from axiom_encode.constants import RULESPEC_ATOMIC_MODULE_ROOTS
 from axiom_encode.program_check.change import REGULAR, Change, CheckError, Commit
 from axiom_encode.program_check.programs import (
@@ -45,9 +47,11 @@ from axiom_encode.program_check.programs import (
 
 RECORDS = ".axiom/encoding-manifests"
 FROM_THE_ENCODER = (
-    reviewed_replacement_pin_cascade.OWNER_GENERATED,
-    reviewed_replacement_pin_cascade.OWNER_PIN_REFRESH_OF_GENERATED,
+    cascade.OWNER_GENERATED,
+    cascade.OWNER_PIN_REFRESH_OF_GENERATED,
 )
+#: ``(path, sha256)`` -> the signed records that name this file with this content.
+Signed = Mapping[tuple[str, str], list[str]]
 ROOTS = tuple(sorted(RULESPEC_ATOMIC_MODULE_ROOTS))
 FOLDERS = f"{', '.join(ROOTS[:-1])} or {ROOTS[-1]}"
 
@@ -130,16 +134,17 @@ def _records(change: Change, digests: list[str]) -> list[str]:
     ]
 
 
+def _sha256(commit: Commit, path: str) -> str:
+    return hashlib.sha256(commit.read(path) or b"").hexdigest()
+
+
 def unsigned(change: Change, public_key: str | None) -> list[str]:
     paths = [path for path in _present(change) if _guarded(path)]
     if not paths:
         return []
     verifier = _verifier(public_key)
     change.after.fetch(paths)
-    wanted = {
-        path: hashlib.sha256(change.after.read(path) or b"").hexdigest()
-        for path in paths
-    }
+    wanted = {path: _sha256(change.after, path) for path in paths}
     records = _records(change, list(wanted.values()))
     with tempfile.TemporaryDirectory() as name:
         folder = Path(name).resolve()
@@ -152,8 +157,8 @@ def unsigned(change: Change, public_key: str | None) -> list[str]:
         raise CheckError("; ".join(evidence.failures))
     found = []
     for path, digest in wanted.items():
-        signed = evidence.signed.get((path, digest), [])
-        reasons = [_not_taken(change, record) for record in signed]
+        records = evidence.signed.get((path, digest), [])
+        reasons = [_not_taken(change, path, r, evidence.signed) for r in records]
         if None in reasons:
             continue
         weak = evidence.weak.get((path, digest))
@@ -167,11 +172,16 @@ def unsigned(change: Change, public_key: str | None) -> list[str]:
             reason += (
                 "; the tariff generator writes this file, and nobody signs that yet"
             )
+        elif not reasons:
+            reason += (
+                ". The encoder writes this file and signs its record: "
+                "axiom-encode encode CITATION --apply"
+            )
         found.append(f"{path}: {reason}")
     return found
 
 
-def _not_taken(change: Change, record: str) -> str | None:
+def _not_taken(change: Change, path: str, record: str, signed: Signed) -> str | None:
     """Why the guard wouldn't take this signed record; None if it would."""
     payload = json.loads(change.after.read(record) or b"")
     if cli._applied_manifest_counts_as_generated(payload):
@@ -180,12 +190,18 @@ def _not_taken(change: Change, record: str) -> str | None:
     if tool == cli.APPLIED_ENCODING_PIN_REFRESH_TOOL:
         refresh = payload.get(cli._PIN_REFRESH_FIELD_NAME)
         prior = refresh.get("prior_owner_class") if isinstance(refresh, dict) else None
-        # The guard's function alone would take one of a handmade file too.
-        if prior in FROM_THE_ENCODER and cli._pin_refresh_owner_satisfies_provenance(
+        if not cli._pin_refresh_owner_satisfies_provenance(
             {"pin_refresh_prior": prior}
         ):
+            return f"{record} renews pins, but doesn't say who made the file"
+        if prior in FROM_THE_ENCODER:
             return None
-        return f"{record} renews a pin, but not in a file that the encoder made"
+        if why := _not_the_pins_alone(change, path, record, payload, signed):
+            return (
+                "the encoder didn't make this file, so only its import pins may "
+                f"change, and only with the replacement of a file that it pins: {why}"
+            )
+        return None
     if tool == cli.RETIRED_SOURCE_METADATA_TOOL:
         if _brings_its_receipt(change, payload.get("retired_source_metadata")):
             return None
@@ -194,6 +210,47 @@ def _not_taken(change: Change, record: str) -> str | None:
             "that counts only in the change that brings the migration's receipt"
         )
     return f"{record} is signed, but names nothing that the encoder made"
+
+
+def _not_the_pins_alone(
+    change: Change, path: str, record: str, payload: dict[str, Any], signed: Signed
+) -> str | None:
+    """Why a pin refresh isn't main's file with new pins from this very replacement.
+
+    The encoder's functions prove it: main's bytes with the recorded pins replaced are
+    the bytes of the change, and the signed record of the replacement lists this file
+    with the same pins.
+    """
+    issues = cascade.pin_refresh_issues(
+        payload,
+        manifest_label=record,
+        manifest_path=record,
+        read_head=lambda name: (change.after.read(name), []),
+        # Main itself, whatever commit the record names.
+        read_recorded_base=lambda _commit, name: (change.before.read(name), []),
+    )
+    if issues:
+        return issues[0]
+    refresh = payload[cli._PIN_REFRESH_FIELD_NAME]
+    if path != refresh["pinner_path"]:
+        return f"{record} renews pins in {refresh['pinner_path']} only"
+    replaced, receipt = refresh["replacement_path"], refresh["replacement_receipt_path"]
+    if receipt not in signed.get((replaced, _sha256(change.after, replaced)), ()):
+        return f"this change brings no signed replacement of {replaced}"
+    for pin in refresh["rewrites"]:
+        target = pin["target_path"]
+        now = [f"sha256:{_sha256(c, target)}" for c in (change.before, change.after)]
+        if now != [pin["old_hash"], pin["new_hash"]]:
+            return f"the pin in line {pin['line']} isn't the one of {target}"
+    replacement = json.loads(change.after.read(receipt) or b"")
+    issues = receipts.binding_issues(
+        replacement, manifest_label=receipt, manifest_path=receipt
+    ) or cascade.pin_refresh_receipt_issues(
+        refresh,
+        manifest_label=record,
+        read_receipt_binding=lambda _path: replacement[receipts.BINDING_FIELD],
+    )
+    return issues[0] if issues else None
 
 
 def _brings_its_receipt(change: Change, binding: Any) -> bool:

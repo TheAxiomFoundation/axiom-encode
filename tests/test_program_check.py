@@ -7,6 +7,7 @@ import os
 import subprocess
 
 import pytest
+import yaml
 
 from axiom_encode.program_check import __main__ as command
 from axiom_encode.program_check import change, scripts
@@ -31,6 +32,7 @@ from tests.program_check_repo import (
 )
 
 BY_HAND = program("snap", "poor", "lives_here")
+RESIDENCE_TARGET = "us:regulations/7-cfr/273/3"
 
 
 @pytest.fixture(scope="module")
@@ -230,12 +232,30 @@ def test_a_renamed_program_is_refused(repo) -> None:
 )
 def test_a_program_moved_out_of_its_folder_is_refused(repo, place) -> None:
     (repo.root / place).parent.mkdir(parents=True, exist_ok=True)
-    refused = repo.refused(lambda: repo.git("mv", SNAP, place))
-    assert "copy of a program file" in one(refused)
+    refused = one(repo.refused(lambda: repo.git("mv", SNAP, place)))
+    assert refused == f"{place}: a program file; they stand under programs/ only"
 
 
-def test_a_new_program_in_another_folder_is_refused(repo) -> None:
-    assert "a program file; they stand" in one(repo.refused({"other/p.yaml": BY_HAND}))
+@pytest.mark.parametrize(
+    "path", ["other/p.yaml", "p.yml", "docs/p.md", "other/p.json", "p.txt", "program"]
+)
+@pytest.mark.parametrize("written", [str, lambda t: json.dumps(yaml.safe_load(t))])
+def test_the_content_says_what_a_program_is(repo, path, written) -> None:
+    refused = one(repo.refused({path: written(BY_HAND)}))
+    assert refused == f"{path}: a program file; they stand under programs/ only"
+
+
+def test_other_files_are_no_programs(repo) -> None:
+    files = {
+        "a.json": '{"program": "us-zz/snap"}',
+        "b.json": '[{"program": "us-zz/snap", "outputs": []}]',
+        "c.md": "# program\n\noutputs: [x\n",
+        "d.py": 'program = {"outputs": 1}\n',
+        "e.txt": "",
+    }
+    assert repo.refused(files) == []
+    (repo.root / "f.bin").write_bytes(bytes(range(256)))
+    assert repo.refused() == []
 
 
 @pytest.mark.parametrize("path", [SNAP, "programs/us-yy", "us-yy"])
@@ -316,6 +336,42 @@ def test_a_record_that_no_longer_fits_is_refused(repo) -> None:
     assert "doesn't fit the rule files" in one(repo.refused())
 
 
+@pytest.fixture
+def stale(repo):
+    """Main has a record of a later year that no longer fits its rule files."""
+    repo.refused(repo.later_year)
+    repo.land()
+    repo.signed({AMOUNTS: rules("allotment", "minimum")})
+    repo.commit("the amounts are read again")
+    repo.again()
+    return repo
+
+
+def test_a_stale_record_on_main_is_a_note_for_other_changes(
+    stale, capsys, monkeypatch
+) -> None:
+    monkeypatch.setitem(os.environ, command.KEY, TEST_APPLY_PUBLIC_KEY_B64)
+    stale.signed({PAGE: rules("poor", "more", imports=(RESIDENCE_TARGET,))})
+    assert stale.refused() == []
+    line = ["--repo", str(stale.root), "--main-ref", "refs/heads/main", "--head"]
+    assert command.main([*line, stale.merged()]) == 0
+    said = capsys.readouterr().out
+    assert f"::notice title=Program files::On main already: {RECORD}: " in said
+
+
+def test_a_stale_record_is_refused_if_the_change_touches_what_it_is_about(
+    stale,
+) -> None:
+    stale.signed({AMOUNTS: rules("allotment", "minimum", "maximum")})
+    assert RECORD in one(stale.refused())
+    stale.again()
+    assert stale.refused({RECORD: stale.read(RECORD) + "\n"})
+    stale.again()
+    assert stale.refused(stale.later_year) == []
+    stale.again()
+    assert stale.refused({SNAP: None, RECORD: None}) == []
+
+
 @pytest.mark.parametrize("path", [SNAP, RECORD])
 def test_one_byte_beside_the_script_is_refused(repo, path) -> None:
     def edit() -> None:
@@ -363,8 +419,9 @@ def test_without_a_script_on_main_nobody_adds_a_year(repo) -> None:
     repo.commit("no script")
     repo.refused(repo.later_year)
     refused = repo.refused({SERIES: "x", YEARS_SCRIPT: "print('[]')\n"})
-    why = "changed, but main has no script that writes it"
-    assert refused == [f"{SNAP}: {why}", f"{SERIES}: {why}"]
+    why = "changed, but main has no script that writes it. Leave it as main has it"
+    other = ", put back an earlier version of main, or delete it with its record"
+    assert refused == [f"{SNAP}: {why}{other}", f"{SERIES}: {why}"]
 
 
 @pytest.mark.parametrize(
@@ -429,7 +486,7 @@ def test_a_marked_test_may_not_drop_out(repo) -> None:
     repo.commit("with the test")
     for more in ({}, {"README.md": "x\n"}):
         refused = one(repo.refused({SNAP: program("snap", "poor"), **more}))
-        assert "lives_here" in refused and "drops out" in refused
+        assert "lives_here" in refused and "drops out. Keep it in" in refused
     repo.again()
     assert repo.refused({SNAP: None}) == []
 
@@ -461,6 +518,29 @@ def test_a_mark_may_not_change_under_a_program(repo, metadata) -> None:
     repo.git("switch", "-q", "--detach")
     repo.signed({RESIDENCE: rules("lives_here", **metadata)})
     assert "lives_here" in one(repo.refused())
+
+
+@pytest.mark.parametrize(
+    "key",
+    ["requirement :", '"requirement":', "'requirement' :", "? requirement\n      :"],
+)
+def test_a_mark_counts_however_it_is_written(repo, key) -> None:
+    text = rules("lives_here", **MARK)
+    marked = text.replace("requirement:", key)
+    assert yaml.safe_load(marked) == yaml.safe_load(text)
+    repo.write({RESIDENCE: marked})
+    repo.commit("written in another way")
+    repo.git("switch", "-q", "--detach")
+    repo.signed({RESIDENCE: rules("lives_here")})
+    assert "drops out" in one(repo.refused())
+
+
+def test_a_page_of_main_that_nobody_can_read_stops_no_other_change(repo) -> None:
+    repo.write({PAGE: "a: ["})
+    repo.commit("not readable")
+    repo.git("switch", "-q", "--detach")
+    repo.signed({AMOUNTS: rules("allotment", "minimum")})
+    assert repo.refused() == []
 
 
 def test_a_page_may_change_while_its_mark_stays(repo) -> None:
