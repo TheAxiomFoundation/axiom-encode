@@ -159,6 +159,10 @@ TAX_TABLES_FIXTURE_ALLOWANCE = 64 * 1024
 # the slashes of `Effective 03/01/2026` as a division.
 SLASH_DATE_FIXTURE = "local-us-az-snap-200-percent-fpl-slash-date-20261225"
 SLASH_DATE_FIXTURE_ALLOWANCE = 64 * 1024
+# A made-up law whose condition is a duty and its breach. The exception-pair check
+# took the "when" that dates an amount for the condition.
+INFORMATION_DUTY_FIXTURE = "local-made-up-information-duty-20261226"
+INFORMATION_DUTY_FIXTURE_ALLOWANCE = 64 * 1024
 MAX_FIXTURE_BYTES = (
     BASE_MAX_FIXTURE_BYTES
     + RAW_MERGE_FIXTURE_ALLOWANCE
@@ -179,6 +183,7 @@ MAX_FIXTURE_BYTES = (
     + IMPORTED_GATE_FIXTURE_ALLOWANCE
     + TAX_TABLES_FIXTURE_ALLOWANCE
     + SLASH_DATE_FIXTURE_ALLOWANCE
+    + INFORMATION_DUTY_FIXTURE_ALLOWANCE
 )
 LABEL_KEYS = ("expected_class", "expected_subclass", "class_evidence", "class_source")
 # Private corpus: never committed (see docs/us-replay-benchmark.md).
@@ -529,6 +534,15 @@ def test_fixtures_carry_provenance_and_stay_small():
     assert SLASH_DATE_FIXTURE_ALLOWANCE == (
         (slash_date_bytes + 64 * 1024 - 1) // (64 * 1024)
     ) * (64 * 1024)
+    information_duty_bytes = sum(
+        path.stat().st_size
+        for path in (FIXTURES / INFORMATION_DUTY_FIXTURE).rglob("*")
+        if path.is_file()
+    )
+    assert 0 < information_duty_bytes <= INFORMATION_DUTY_FIXTURE_ALLOWANCE
+    assert INFORMATION_DUTY_FIXTURE_ALLOWANCE == (
+        (information_duty_bytes + 64 * 1024 - 1) // (64 * 1024)
+    ) * (64 * 1024)
     assert (
         total
         - raw_merge_bytes
@@ -549,6 +563,7 @@ def test_fixtures_carry_provenance_and_stay_small():
         - imported_gate_bytes
         - tax_tables_bytes
         - slash_date_bytes
+        - information_duty_bytes
         <= BASE_MAX_FIXTURE_BYTES
     )
 
