@@ -1815,10 +1815,18 @@ formula is read for certain: plain numbers and rates times one amount whose name
 that it is the monthly poverty level.
 
 - If the numbers come to the printed percentage, the date asks for no division. The rest
-  of the check goes on as if the date weren't printed. The rule must quote words of this
-  clause that the page prints only once. If the clause has a colon, only the words after
-  it count, since the words before it can open a list with other entries.
+  of the check goes on as if the date weren't printed. The formula version used by the
+  case must quote words printed once on the cited page, wholly inside this entry
+  after any opening colon. No part of the opening or another entry may appear in
+  that quotation. If the version is unclear, each formula version needs such a quote.
 - If the numbers come to a twelfth of the percentage, the formula is refused.
+
+Both decisions apply only when the date accounts for the division. A division
+instruction or fraction left after blanking dates keeps the ordinary check. So does
+a second percent sign, “percent” or “per cent”, even with a repeated or unrecognized
+number. The words “year”, “years”, “annual”, “annually”, “annum” and “yearly”
+also keep the ordinary check. The standalone “Previous Years” heading is outside
+the sentence.
 
 | Formula of the reached rule, for 200% | Result |
 |---|---|
@@ -1831,7 +1839,9 @@ that it is the monthly poverty level.
 The name says so if it holds `monthly` directly before or after `poverty_level`,
 `poverty_guideline`, `poverty_line`, `fpl`, `fpg`, `fpil` or `fpig`. Between them can stand
 `current`, `federal` or `income`; after them `amount` and a tail with `for` or `by`. It can
-also be the name of a table that the formula looks up.
+also be the name of a table that the formula looks up. Only `current`, `federal`,
+`the` and US jurisdiction names or codes may prefix the name. For example,
+`az_current_monthly_federal_poverty_level` qualifies and `half_monthly_fpl` does not.
 
 Limits: names are trusted. A right rule stays refused if it compares, limits or rounds the
 product in place, or builds the level from a first amount and an addition for each person;

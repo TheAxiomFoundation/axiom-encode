@@ -8,7 +8,7 @@ level.
 
 This module reads one form for certain: plain numbers times one amount whose name says
 that it is the monthly poverty level. If the numbers come to the printed percentage,
-the date asks for nothing. If they come to a twelfth of it, the formula is wrong. That
+the date alone asks for nothing. An unexplained twelfth is wrong. That
 check decides about every other formula and every other sentence as if this module
 didn't exist.
 """
@@ -35,10 +35,29 @@ _PERCENTAGE = re.compile(
     r"(?:poverty\s+(?:level|guideline|line)s?|fpi?[lg])\b)?",
     re.IGNORECASE,
 )
-_YEARLY = re.compile(r"annual|yearly|\b(?:a|per|each)\s+year\b", re.IGNORECASE)
+_YEARLY = re.compile(r"\b(?:years?|annum)\b|annual|yearly", re.IGNORECASE)
+_PERCENT_MARK = re.compile(r"%|per\s*cent\b", re.IGNORECASE)
+_DIVISION = re.compile(
+    r"[/÷⁄∕¼½¾⅐-⅞↉]|\b(?:divid(?:e[ds]?|ing)|division|over|fraction|twelfths?)\b",
+    re.IGNORECASE,
+)
+_JURISDICTION = (
+    r"us|united_states|al|ak|az|ar|ca|co|ct|de|dc|fl|ga|hi|id|il|in|ia|ks|ky|la|"
+    r"me|md|ma|mi|mn|ms|mo|mt|ne|nv|nh|nj|nm|ny|nc|nd|oh|ok|or|pa|ri|sc|sd|tn|"
+    r"tx|ut|vt|va|wa|wv|wi|wy|pr|gu|vi|as|mp|alabama|alaska|arizona|arkansas|"
+    r"california|colorado|connecticut|delaware|district_of_columbia|florida|"
+    r"georgia|hawaii|idaho|illinois|indiana|iowa|kansas|kentucky|louisiana|"
+    r"maine|maryland|massachusetts|michigan|minnesota|mississippi|missouri|"
+    r"montana|nebraska|nevada|new_hampshire|new_jersey|new_mexico|new_york|"
+    r"north_carolina|north_dakota|ohio|oklahoma|oregon|pennsylvania|rhode_island|"
+    r"south_carolina|south_dakota|tennessee|texas|utah|vermont|virginia|"
+    r"washington|west_virginia|wisconsin|wyoming|puerto_rico|guam|virgin_islands|"
+    r"american_samoa|northern_mariana_islands"
+)
 _LEVEL = r"(?:poverty_(?:level|guideline|line)s?|fpi?[lg])"
 _MONTHLY_LEVEL = re.compile(
-    rf"(?:\w+_)?(?:monthly_(?:(?:current|federal|income)_)*{_LEVEL}|{_LEVEL}_monthly)"
+    rf"(?:(?:current|federal|the|{_JURISDICTION})_)*"
+    rf"(?:monthly_(?:(?:current|federal|income)_)*{_LEVEL}|{_LEVEL}_monthly)"
     r"(?:_amount)?(?:_(?:for|by)_\w+)?"
 )
 ADVICE = (
@@ -46,7 +65,7 @@ ADVICE = (
     "rule of its own: the rate times one amount named as the monthly poverty level, "
     "such as `monthly_federal_poverty_level`, or times a yearly level divided by 12, "
     "and nothing else. For its formula, quote words of this sentence that the page "
-    "prints only once, after its colon if it has one."
+    "prints only once. Include nothing before the colon or from another entry."
 )
 
 
@@ -56,15 +75,22 @@ def dated_poverty_share(text: str) -> float | None:
     Another percentage beside it, or a yearly amount, leaves the sentence unread.
     """
 
-    percentages = _PERCENTAGE.findall(text)
-    if (
-        len(set(percentages)) != 1
-        or not percentages[0][1]
-        or _YEARLY.search(text)
-        or not _SLASH_DATE.search(text)
+    # The Arizona page's navigation heading is outside the first sentence.
+    text = text.removeprefix("Previous Years\n\n")
+    if not _SLASH_DATE.search(text) or _YEARLY.search(text):
+        return None
+    percentage = _PERCENTAGE.search(text)
+    if not percentage or not percentage[2] or len(_PERCENT_MARK.findall(text)) != 1:
+        return None
+
+    from . import source_completeness as sc
+
+    remaining = without_slash_dates(text)
+    if _DIVISION.search(remaining) or re.search(
+        rf"\b{sc._ENGLISH_FRACTION_PHRASE}\b", remaining, re.IGNORECASE
     ):
         return None
-    return float(percentages[0][0]) / 100
+    return float(percentage[1]) / 100
 
 
 def without_slash_dates(text: str) -> str:
@@ -109,10 +135,10 @@ def quotes_own_words(quotes: Iterable[str], text: str, page: str) -> bool:
     The words before a colon can open a list, so only those after it count.
     """
 
-    own = _one_line(re.split(r":(?=\s+\S)", text)[-1])
+    own = _one_line(re.split(r":(?=\s*\S)", text)[-1])
     whole = _one_line(page)
     return any(
-        (quote in own or own in quote) and whole.count(quote) == 1
+        quote in own and 0 <= whole.find(quote) == whole.rfind(quote)
         for quote in map(_one_line, quotes)
     )
 

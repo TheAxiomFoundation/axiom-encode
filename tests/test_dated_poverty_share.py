@@ -6,8 +6,8 @@ monthly income of ...". The formula check took the slashes of the date for a div
 that a draft has to do. It refused a right draft in every try, and the same draft with
 a wrong "/ 12" passed.
 
-The page and the drafts here are made up in that form. They are not policy text and
-not encoder outputs. The refused Arizona draft itself is the replay fixture
+Most tests use made-up pages and drafts. The Arizona regression tests also read
+the original draft from the replay fixture
 `local-us-az-snap-200-percent-fpl-slash-date-20261225`.
 """
 
@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import copy
 import functools
+from pathlib import Path
 
 import pytest
 import yaml
@@ -128,15 +129,16 @@ def _cases(unit: float, report: float | None = 1500) -> list[dict]:
 
 
 def _issues(draft: dict, cases: list[dict], source: str = SOURCE):
+    citation = draft["module"]["source_verification"]["corpus_citation_path"]
     content = yaml.safe_dump(draft, sort_keys=False, allow_unicode=True)
-    profile = _numeric_profile_for_citation_path(CITATION)
+    profile = _numeric_profile_for_citation_path(citation)
     bindings = sc.collect_artifact_numeric_bindings(
         content, extract_named_scalars=extract_named_scalar_occurrences
     )
     return sc.analyze_complete_source_unit(
         content,
         source,
-        corpus_citation_path=CITATION,
+        corpus_citation_path=citation,
         test_cases=cases,
         extract_numeric_occurrences=functools.partial(
             extract_typed_numeric_inventory_occurrences_from_text, profile=profile
@@ -285,7 +287,7 @@ def test_a_rule_for_another_use_does_not_stand_in(draft, value, quotes):
     (
         (FIRST, "passes"),
         ("gross monthly income of sample units", "passes"),
-        (f"{OPENING}\n\n● {FIRST}\n\n● {SECOND}", "passes"),
+        (f"{OPENING}\n\n● {FIRST}\n\n● {SECOND}", "refused"),
         # Both uses print these words, or the opening does.
         ("Effective 03/01/2026, the maximum gross monthly income", "refused"),
         (OPENING, "refused"),
@@ -388,7 +390,7 @@ def test_a_sentence_without_a_date_is_judged_as_before():
         ("Effective 1/1/2026, 133% of FPL", 1.33),
         ("120.5 per cent of the federal income poverty guidelines (1/1/2026)", 1.205),
         ("From 1/1/2026 133 percent of the current federal poverty line", 1.33),
-        ("130% of FPG, that is 130% of FPG, from 1/1/2026", 1.3),
+        ("130% of FPG, that is 130% of FPG, from 1/1/2026", None),
         ("133% of FPL from January 1, 2026", None),
         ("Effective 1/1/2026, the Federal Poverty Level", None),
         ("Effective 1/1/2026, 20% of earned income", None),
@@ -462,7 +464,8 @@ def test_the_words_after_the_colon_are_the_sentence_s_own():
     text = f"{OPENING}\n\n● {FIRST}"
     page = f"{text}\n\n● {SECOND}"
     assert quotes_own_words([OPENING, FIRST], text, page)
-    assert quotes_own_words([text], text, page)
+    assert quotes_own_words([FIRST], text, page.replace(" gross", "\n gross"))
+    assert not quotes_own_words([text], text, page)
     assert quotes_own_words([FIRST.replace(" gross", "\n gross")], text, page)
     assert not quotes_own_words([OPENING], text, page)
     assert not quotes_own_words([SECOND], text, page)
@@ -475,3 +478,142 @@ def test_the_words_after_the_colon_are_the_sentence_s_own():
     # A colon with nothing after it opens nothing.
     assert quotes_own_words(["133% of FPL"], f"{sentence}: ", f"{page} {sentence}")
     assert not quotes_own_words([SECOND], f"{sentence}: ", f"{page} {sentence}")
+
+
+def _future_quote(rule, quote):
+    rule["versions"].append({**rule["versions"][0], "effective_from": "2027-01-01"})
+    atom = copy.deepcopy(rule["metadata"]["proof"]["atoms"][1])
+    atom["path"] = "versions[1].formula"
+    atom["source"]["excerpt"] = quote
+    rule["metadata"]["proof"]["atoms"].append(atom)
+
+
+def test_future_formula_cannot_witness_this_year():
+    draft = _draft(unit_rate="1.85")
+    _future_quote(draft["rules"][-1], FIRST)
+    assert _verdict(draft, _cases(1850)) == "refused"
+    right = _draft()
+    _future_quote(right["rules"][-1], FIRST)
+    assert not _issues(right, _cases(1500))
+
+
+@pytest.mark.parametrize("proof", ["original", "spanning", "future"])
+def test_arizona_reporting_cannot_witness_double_the_standard(proof):
+    folder = (
+        Path(__file__).parent
+        / "fixtures/us_replay_benchmark/local-us-az-snap-200-percent-fpl-slash-date-20261225"
+    )
+    draft = yaml.safe_load((folder / "candidate.yaml").read_text())
+    cases = yaml.safe_load((folder / "candidate.test.yaml").read_text())
+    page = (folder / "source.txt").read_text()
+    if proof == "original":
+        assert not _issues(draft, cases, page)
+        return
+
+    standard, comparison, reporting = draft["rules"][:3]
+    standard["versions"][0]["formula"] += " * 2"
+    for case in cases:
+        for key in case["output"]:
+            if key.endswith("#" + standard["name"]):
+                case["output"][key] *= 2
+            if key.endswith("#" + comparison["name"]):
+                case["output"][key] = "holds"
+    if proof == "spanning":
+        atoms = reporting["metadata"]["proof"]["atoms"]
+        atoms[1]["source"]["excerpt"] = "\n\n".join(page.split("\n\n")[1:4])
+    else:
+        _future_quote(reporting, page.split("●")[1].split(" (See")[0].strip())
+    assert _verdict(draft, cases, page) == "refused"
+
+
+def test_printed_division_still_counts():
+    sentence = (
+        "Effective 03/01/2026, the maximum monthly grant is 150% of the federal "
+        "poverty level (monthly amount) divided by 12."
+    )
+    formula = "{}_fpl_rate * monthly_poverty_level / installment_count"
+    draft = _draft(formula.format("unit"), formula.format("report"))
+    draft["rules"].append(_rule("installment_count", "parameter", FIRST, "12"))
+    draft = _requoted(_requoted(draft, OPENING, sentence), FIRST, sentence)
+    assert not _issues(draft, _cases(125, 125), sentence)
+
+
+@pytest.mark.parametrize(
+    "division", ["one-twelfth", "two-thirds", "1/12", "÷ 12", "½", "divide by 12"]
+)
+def test_another_division_leaves_the_sentence_unread(division):
+    assert dated_poverty_share(f"1/1/26 150% of FPL {division}") is None
+
+
+@pytest.mark.parametrize(
+    "period",
+    [
+        "per calendar year",
+        "per annum",
+        "each taxable year",
+        "per fiscal year",
+        "in two years",
+        "annually",
+        "yearly",
+        "annual",
+    ],
+)
+@pytest.mark.parametrize(
+    "suffix, value, verdict", [("", 1500, "refused"), (" / 12", 125, "passes")]
+)
+def test_yearly_language_leaves_both_products_alone(period, suffix, value, verdict):
+    sentence = f"Effective 03/01/2026, the maximum grant for sample units {period}."
+    draft = _requoted(
+        _draft("unit_fpl_rate * monthly_poverty_level" + suffix), FIRST, sentence
+    )
+    issues = _issues(draft, _cases(value), SOURCE.replace(FIRST, sentence))
+    assert not any(ADVICE in issue for issue in issues)
+    # Main also requires evidence for the number in "two years".
+    refused = period == "in two years" or verdict == "refused"
+    assert any(issue.check == UNWITNESSED for issue in issues) == refused
+
+
+@pytest.mark.parametrize(
+    "prefix", ["half", "twice", "excess_over", "non", "other", "az_half"]
+)
+def test_transformed_level_is_unread(prefix):
+    assert is_monthly_share(f"rate * {prefix}_monthly_fpl", 1.5, {"rate": 1.5}) is None
+
+
+@pytest.mark.parametrize("prefix", ["arizona", "the_current", "new_york", "us_az"])
+def test_jurisdiction_or_plain_prefix(prefix):
+    assert is_monthly_share(f"rate * {prefix}_monthly_fpl", 1.5, {"rate": 1.5})
+
+
+@pytest.mark.parametrize(
+    "extra", ["1,000%", "1,000 percent", "ten per cent", "100%", "%"]
+)
+def test_count_even_unparsed_percentages(extra):
+    assert dated_poverty_share(f"1/1/26 100% of FPL plus {extra} of FPL") is None
+
+
+def test_ambiguous_period_needs_evidence_for_each_version():
+    rule = _draft()["rules"][-1]
+    _future_quote(rule, FIRST)
+    assert not sc._quotes_dated_entry(rule, {}, SECOND, SOURCE, CITATION)
+    assert sc._quotes_dated_entry(rule, {"period": "2027-03"}, FIRST, SOURCE, CITATION)
+    rule["metadata"]["proof"]["atoms"][-1]["source"]["excerpt"] = SECOND
+    assert sc._quotes_dated_entry(rule, {}, SECOND, SOURCE, CITATION)
+
+
+def test_only_formula_atoms_and_entry_words_count():
+    draft = _quoting(_draft(), "unit_income_limit", OPENING)
+    assert _verdict(draft, _cases(1500)) == "refused"
+    assert not quotes_own_words(["Opening:Entry"], "Opening:Entry", "Opening:Entry")
+    assert not quotes_own_words(["aba"], "ababa", "ababa")
+    assert not quotes_own_words([FIRST], FIRST, SECOND)
+    assert not quotes_own_words(["monthly income"], FIRST, SOURCE.replace(" ", "  "))
+    assert "nothing before the colon" in ADVICE
+    assert "another entry" in ADVICE
+
+
+@pytest.mark.parametrize(
+    "word", ["years", "annual", "annually", "yearly", "annum", "year"]
+)
+def test_year_words_alone_suffice(word):
+    assert dated_poverty_share(f"1/1/26 100% of FPL ({word})") is None

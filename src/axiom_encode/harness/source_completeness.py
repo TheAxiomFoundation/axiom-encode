@@ -40350,6 +40350,34 @@ def _reached_constant_comparison_values(
     return tuple(values)
 
 
+def _quotes_dated_entry(
+    rule: Mapping[str, Any],
+    case: Mapping[str, Any] | None,
+    text: str,
+    page: str,
+    citation: str,
+) -> bool:
+    selected = _selected_rule_formula_version_index(rule, case or {})
+    required = {
+        index
+        for index, version in enumerate(rule.get("versions") or ())
+        if isinstance(version, dict)
+        and version.get("formula") is not None
+        and (selected is None or index == selected)
+    }
+    for path, source, excerpt in _rule_source_excerpt_atoms(rule):
+        index = _formula_proof_version_index(path)
+        if (
+            index in required
+            and source.strip("/").casefold() == citation.strip("/").casefold()
+            and quotes_own_words((excerpt,), text, page)
+        ):
+            required.remove(index)
+            if not required:
+                return True
+    return False
+
+
 def _dated_poverty_share(branch: SourceStructureBranch) -> float | None:
     # Under the caption of a table the printed amounts are the rule.
     if _captioned_poverty_income_tables(branch.text):
@@ -40456,15 +40484,12 @@ def _formula_execution_matches_source_branch(
         product = is_monthly_share(operative_leaf, poverty_share, binding_environment)
         if product is False:
             return False
-        if product and quotes_own_words(
-            (
-                excerpt
-                for path, excerpt in _rule_formula_source_excerpts(source_rule)
-                if path.strip("/").casefold()
-                == corpus_citation_path.strip("/").casefold()
-            ),
+        if product and _quotes_dated_entry(
+            source_rule,
+            case,
             branch.computation_text,
             source_text,
+            corpus_citation_path,
         ):
             # The slashes of its date ask for no division.
             operation_text = without_slash_dates(operation_text)
