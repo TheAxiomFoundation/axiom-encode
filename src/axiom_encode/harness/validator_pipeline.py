@@ -28700,15 +28700,15 @@ def _whole_notice_in_source(quote: str, source_texts: Mapping[str, str]) -> bool
                 and not re.match(r"\.(?:\s|$)|[ \t]*\n\s*\n", after)
             ):
                 continue
-            # A heading can govern several consecutive notice paragraphs.
-            for block in reversed(re.split(r"\n\s*\n", before.strip())):
-                if any(line.rstrip().endswith(":") for line in block.splitlines()):
-                    break
-                if _is_published_amount(block) or re.match(r"[-*•]\s", block):
-                    continue
-                return True
-            else:
-                return True
+            # Abbreviations such as D.C. can occur mid-sentence.
+            if before.strip() and not match.group()[0].isupper():
+                continue
+            if re.match(r"\.?\s+[a-z]", after):
+                continue
+            # A heading can govern intervening prose and numbered items.
+            if any(line.rstrip().endswith(":") for line in before.splitlines()):
+                continue
+            return True
     return False
 
 

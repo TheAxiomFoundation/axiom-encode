@@ -1,12 +1,15 @@
 """A published dollar amount, a change by an amount and a rounding instruction."""
 
 import functools
+from unittest.mock import Mock
 
 import pytest
 import yaml
 
+from axiom_encode.corpus_resolver import LocalCorpusRelease
 from axiom_encode.harness.source_completeness import analyze_complete_source_unit
 from axiom_encode.harness.validator_pipeline import (
+    _StaticCiPipeline,
     extract_named_scalar_occurrences,
     extract_typed_numeric_inventory_occurrences_from_text,
     extract_typed_numeric_occurrences_from_text,
@@ -115,6 +118,62 @@ def test_eligibility_cannot_use_only_the_old_limit(dtype):
     assert any("old amount $2750" in issue and "$3000" in issue for issue in issues)
     version["formula"] = "resources <= new_limit"
     assert not find_unused_modifier_parameter_issues(yaml.safe_dump({"rules": rules}))
+
+
+_NOTICE = "The allowance is increased to $500."
+
+
+@pytest.mark.parametrize(
+    ("prefix", "quote", "suffix"),
+    [
+        ("For elderly households:\n\nDetails follow.\n\n", _NOTICE, ""),
+        ("For elderly households:\n\n1. ", _NOTICE, ""),
+        ("In Washington, D.C. ", _NOTICE.lower(), ""),
+        ("In the U.S. ", _NOTICE.lower(), ""),
+        (
+            "",
+            "The allowance is increased to $500 for the 48 states and D.C.",
+            " for elderly households.",
+        ),
+        ("For elderly households, ", _NOTICE.lower(), ""),
+        ("For elderly households, ", "Heating/Cooling SUA increases to $914.", ""),
+    ],
+)
+def test_notice_cannot_drop_context(prefix, quote, suffix):
+    pages = {"page": prefix + quote + suffix}
+    assert _modifiers("Notice", quote, source_texts=pages)
+    assert _modifiers(quote, source_texts=pages)
+
+
+def test_ci_checks_notice_against_source_page(tmp_path, monkeypatch):
+    quote = "the allowance is increased to $500."
+    root = tmp_path / "rulespec-us" / "us-ma"
+    root.mkdir(parents=True)
+    rules_file = root / "notice.yaml"
+    assert not rules_file.exists()
+    rules_file.write_text(
+        yaml.safe_dump(
+            {
+                "format": "rulespec/v1",
+                "module": {"summary": "Notice"},
+                "rules": [{"kind": "parameter", "name": "allowance", "source": quote}],
+            }
+        )
+    )
+    pipeline = _StaticCiPipeline(
+        policy_repo_path=root,
+        axiom_rules_path=tmp_path,
+        local_corpus_release=Mock(spec=LocalCorpusRelease),
+        enable_oracles=False,
+        enforce_repository_layout=False,
+    )
+    pages = {GUIDANCE: "For elderly households, " + quote}
+    monkeypatch.setattr(pipeline, "_source_texts_for_rulespec_content", lambda _: pages)
+    result = pipeline._run_ci(rules_file)
+    assert any("Source-stated modifier parameter" in issue for issue in result.issues)
+    pages[GUIDANCE] = quote
+    result = pipeline._run_ci(rules_file)
+    assert not any("Source-stated modifier parameter" in issue for issue in result.issues)
 
 
 def test_quote_cannot_insert_a_paragraph_boundary():
