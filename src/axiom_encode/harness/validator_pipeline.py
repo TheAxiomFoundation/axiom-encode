@@ -43080,7 +43080,7 @@ class ValidatorPipeline:
         issues.extend(
             self._check_embedded_scalar_literals(
                 rules_file,
-                source_texts=(
+                month_source_texts=(
                     validation_source_text,
                     *numeric_source_texts.values(),
                 ),
@@ -45163,11 +45163,10 @@ class ValidatorPipeline:
         self,
         rulespec_file: Path,
         *,
-        source_texts: Iterable[str | None] = (),
+        month_source_texts: Iterable[str | None] = (),
     ) -> list[str]:
         """Flag substantive scalar literals embedded inside formulas."""
         issues: list[str] = []
-        source_texts = tuple(text for text in source_texts if text)
         content = rulespec_file.read_text()
         imported_parameter_scalar_values = (
             self._imported_source_backed_parameter_scalar_values(
@@ -45179,8 +45178,8 @@ class ValidatorPipeline:
         # Lifted to a parameter, it would lose the comparison that grounds it.
         inline_months = frozenset(
             value
-            for text in source_texts
-            for _, value in _iter_hebrew_gregorian_month_matches(text)
+            for text in month_source_texts
+            for _, value in _iter_hebrew_gregorian_month_matches(text or "")
         )
         for (
             line_number,
@@ -45191,7 +45190,6 @@ class ValidatorPipeline:
             content,
             imported_parameter_scalar_values=imported_parameter_scalar_values,
             inline_months=inline_months,
-            source_texts=source_texts,
         ):
             issues.append(
                 "Embedded scalar literal: "
@@ -45299,7 +45297,6 @@ class ValidatorPipeline:
         *,
         imported_parameter_scalar_values: dict[str, set[str]] | None = None,
         inline_months: frozenset[float] = frozenset(),
-        source_texts: tuple[str, ...] = (),
     ) -> list[tuple[int, str, str, str]]:
         """Return embedded substantive scalar literals found in RuleSpec formulas."""
         issues: list[tuple[int, str, str, str]] = []
@@ -45313,8 +45310,7 @@ class ValidatorPipeline:
         index_selectors = _rulespec_index_selectors(
             payload["rules"], selector_table_keys
         )
-        # The summary can leave out the sentence that states a fraction.
-        fraction_texts = (extract_embedded_source_text(content), *source_texts)
+        source_text = extract_embedded_source_text(content) or ""
         parameter_scalar_values = _source_backed_parameter_scalar_values(
             payload["rules"],
         )
@@ -45339,11 +45335,10 @@ class ValidatorPipeline:
                 stripped_formula = formula.strip()
                 if self._is_direct_scalar_expression(stripped_formula):
                     continue
-                if any(
-                    _is_source_backed_simple_fraction_parameter(
-                        rule, stripped_formula, text
-                    )
-                    for text in fraction_texts
+                if _is_source_backed_simple_fraction_parameter(
+                    rule,
+                    stripped_formula,
+                    source_text,
                 ):
                     continue
                 structural_selector_keys = (

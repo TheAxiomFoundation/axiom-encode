@@ -16823,10 +16823,7 @@ class TestEvalPrompt:
             "`such other payments as may ... enable the claimant's average weekly income to be determined more accurately`"
             in prompt
         )
-        assert (
-            "do not leave the branch money output unconditionally equal to the input average"
-            in prompt
-        )
+        assert "bind the branch money output to the branch applicability" in prompt
         assert (
             "do not reuse the parent provision's generic final-amount phrase" in prompt
         )

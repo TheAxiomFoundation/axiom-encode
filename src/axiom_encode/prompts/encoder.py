@@ -13,29 +13,29 @@ __version__ = 12
 # The rules below stand once and go into both prompts: this one and the eval
 # prompt of `harness/evals.py`. Put a rule that both need here, not in two copies.
 SUMMARY_RULE = """- Write `module.summary: |-` as a few whole sentences copied from the source: the
-  main rule, and every exclusion or condition that ends it (for a page without
-  sentences, its title). Never cut a sentence off. Some checks read this text as
-  the source."""
+  main rule, every exclusion or condition that ends it, and the sentence of each
+  fraction that a parameter keeps as its formula (`5 / 8`). For a page without
+  sentences, copy its title and each table's header and first rows as printed.
+  Never cut a sentence off. Some checks read this text as the source."""
 
-LAST_DAY_RULE = """- Last day: write `effective_to: 'YYYY-MM-DD'` only when the source expressly
-  bounds the time for which a rule or amount applies, with a last calendar day
+LAST_DAY_RULE = """- Last day: write `effective_to: 'YYYY-MM-DD'` when the source expressly bounds
+  the time for which a rule or amount applies, with a last calendar day
   ("through September 30, 2026", "for calendar year 2026", the tax year that a
-  tax form prints). That day is inclusive and never before `effective_from`. The
-  year in which something begins, a payment period and the year of an edition
-  are no end; never infer one from a later edition. A derived rule also ends
-  where the versions of a local amount that it uses stop or leave a gap; where
-  the next version follows at once, it runs on. A case starts inside a version
-  of every rule that it asserts. The exception: a module of income limits by
-  household size under a percent-of-poverty caption ("130% of the Federal
-  Poverty Level") has no `effective_to`, even for a row that prints its last
-  day, because a check refuses it there."""
+  tax form prints), and only then. That day is inclusive and never before
+  `effective_from`. The year in which something begins, a payment period and the
+  year of an edition are no end; never infer one from a later edition. A derived
+  rule has one version for each uninterrupted stretch in which every local
+  amount that it uses has a version: it runs on where the next version of an
+  amount follows at once, ends where they stop, and starts again after a gap. A
+  case starts inside a version of every rule that it asserts."""
 
 OPEN_POINT_RULE = """- Encode every condition that the source states, and leave open what it leaves
   open (a bound, a zero outcome, a missing condition or case): never settle it
-  with a condition, floor or zero of your own. Name the missing point in the
-  rule's `description:` in neutral words, such as `minimum age unspecified in the
-  source`. Keep `no`, `not`, `limit`, `other`, `except` and `ineligible` out of
-  that phrase: checks read them as the rule's own meaning."""
+  with a condition, floor or zero of your own. Add one fixed sentence for it to
+  the rule's `description:`, and nothing else about it: `Open in the source:
+  <kind>.` The kind is `minimum`, `maximum`, `amount`, `rate`, `date`,
+  `rounding`, `condition` or `remaining cases`. Checks read other words there as
+  the rule's own meaning."""
 
 PARAMETER_CASES_RULE = """- Assert every local `kind: parameter` rule by its own name, in companion cases
   that assert only parameters: one case for each dated version, and for a table
@@ -48,7 +48,7 @@ PARAMETER_CASES_RULE = """- Assert every local `kind: parameter` rule by its own
   - Never assert a table with two indexes, or one whose index is itself a rule.
     Assert a derived rule that uses it instead.
   - For a fraction without a finite decimal (`1 / 3`), assert a derived rule that
-    uses it, or its value with 16 digits if none does.
+    uses it, or its value with 17 significant digits if none does.
   - In a module without a derived rule, never add one only for a test."""
 
 SOURCE_SCOPE_PROTOCOL = """Source-scope protocol:
@@ -356,9 +356,10 @@ Repository context:
 _TABLES_PROTOCOL = """- Use one indexed `kind: parameter` table for each numeric result in scope, with
   `indexed_by` and versioned `values`, for source-stated numeric tables/scales
   keyed by household size, family size, income band, age band, or another row
-  key. Keep every row key, category, condition and period that applies to it. Do
-  not encode those cells as `match` arms or numeric literals inside a derived
-  formula.
+  key. Keep every row key, category, condition and period that applies to it. A
+  new version replaces the whole table: at each change date, write every row that
+  still holds, also the unchanged ones. Do not encode those cells as `match`
+  arms or numeric literals inside a derived formula.
 - In a state-specific RuleSpec repository, if the source is a multi-state or
   multi-jurisdiction table, encode only the row(s) for the target repository's
   jurisdiction. Do not invent a fake `State` entity, row-index input, or
@@ -1354,10 +1355,12 @@ _FORMULA_PROTOCOL = f"""- Put formulas under `versions: - effective_from: 'YYYY-
   additive adjustment changes over time, put the dated changes on named
   `parameter` or helper rules and keep the consuming `kind: derived` rule to
   one formula, such as `base_rate + temporary_adjustment + later_adjustment`.
-  The only exception: when a law replaces the whole computation from a stated
+  One exception: when a law replaces the whole computation from a stated
   date, so that dated parameters cannot express the change, give the derived
   rule one version for each computation, dated from the source, and write
-  a companion case for each version whose period starts inside it.
+  a companion case for each version whose period starts inside it. The other:
+  when the local amounts that it uses leave a gap, give it one version for each
+  uninterrupted stretch, with the same formula and a companion case for each.
 - Formula strings use Axiom formula syntax: `if condition: value else: other`, `==`, `and`, and `or`.
   Do not write `else if` or `elif`; chain branches as
   `if condition: value else: if next_condition: next_value else: fallback`.
