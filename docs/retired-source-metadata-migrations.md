@@ -10,6 +10,9 @@ explicit `modules` array. The hosted workflow accepts this plan through
 `source_bundle_json`; generation and dependent-repair inputs cannot be mixed
 with it. The dispatched RuleSpec reference must equal the plan's base commit.
 
+The command `migrate-rule-end-date` uses the same receipt, owner states and replay
+for another edit: [an end date for rules](rule-end-date-migrations.md).
+
 ## Versioned transformations
 
 - Plan/receipt v1 retain their original replay behavior: remove retired
