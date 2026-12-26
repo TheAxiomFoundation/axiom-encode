@@ -471,3 +471,39 @@ def test_audit_scans_uppercase_path_anchored_refs(tmp_path: Path):
         f.kind == "blocked_synonym" and f.name == "snap_monthly_household_income"
         for f in findings
     )
+
+
+def test_household_size_is_canonical_without_a_locked_producer(tmp_path: Path):
+    registry = load_concept_registry()
+    concept = registry.lookup_canonical("household_size")
+    assert concept is not None
+    assert not concept.has_producer
+    assert concept.blocked_synonyms == ()
+
+    path = _write(
+        tmp_path,
+        "rules.yaml",
+        """
+        format: rulespec/v1
+        rules:
+          - name: household_size
+            kind: derived
+            versions:
+              - effective_from: '2026-01-01'
+                formula: household_member_count - excluded_member_count
+          - name: allotment
+            kind: derived
+            versions:
+              - effective_from: '2026-01-01'
+                formula: household_size * 2
+        """,
+    )
+    for anchor in (
+        "us-az:policies/des/faa5/example/block-2",
+        "us-vt:policies/dcf/3squaresvt/2500-benefits/block-11",
+        "us:regulations/7-cfr/273/11/d/3",
+    ):
+        assert (
+            validate_generated_against_registry([path], registry, apply_anchor=anchor)
+            == []
+        )

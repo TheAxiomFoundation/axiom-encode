@@ -169,6 +169,24 @@ concepts:
   # ---------------------------------------------------------------------------
   # Household composition
   # ---------------------------------------------------------------------------
+  # No producer is locked. `household_size` is read by the federal allotment and
+  # income-standard tables and by other programs, and each State's own page (or
+  # 7 CFR 273.11(d)(3) where the State says nothing) decides who is counted. A
+  # producer anchor here would send every State to one State's module and refuse
+  # the name everywhere else. `producer_missing` must therefore stay true even
+  # though State modules define the name (us-tn does already).
+  - id: snap.household.size
+    canonical_name: household_size
+    producer_missing: true
+    description: >-
+      Number of people counted in the household when a benefit level is
+      assigned and when income and resources are compared with the limits.
+      Ineligible and disqualified members are not counted (7 CFR
+      273.11(c)(1)(ii), (c)(2)(iv) and (d)(3)). Federal tables read it as an
+      input under this name; a State module that computes the count must define
+      it under the same name, or composition does not connect the two.
+    blocked_synonyms: []
+
   - id: snap.household.has_elderly_or_disabled_member
     canonical_name: snap_household_has_elderly_or_disabled_member
     producer_anchor: us:statutes/7/2012/j
