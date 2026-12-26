@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 from datetime import date, datetime
 
 import pytest
@@ -14,7 +15,7 @@ import yaml
 
 from axiom_encode.harness.companion_period_start import (
     CHECK_PERIOD_BEFORE_START,
-    period_before_start_issue,
+    period_before_start,
 )
 from axiom_encode.harness.validator_pipeline import ValidatorPipeline
 from axiom_encode.rules_engine_compat import run_rulespec_compile
@@ -29,9 +30,12 @@ def versions(*spans):
     ]
 
 
-def finding(written, *spans, parameters=()):
+REFUSED = "Test case `one` execution failed: derived `eligible` has no formula version"
+
+
+def advice(written, *spans, parameters=()):
     period = ValidatorPipeline._coerce_rulespec_period(None, written)
-    return period_before_start_issue(
+    return period_before_start(
         case_name="one",
         written=written,
         period=period,
@@ -41,6 +45,11 @@ def finding(written, *spans, parameters=()):
             for index, span in enumerate(parameters)
         ],
     )
+
+
+def finding(written, *spans, parameters=()):
+    found = advice(written, *spans, parameters=parameters)
+    return found and found.typed(f"{REFUSED} at {found.start}")
 
 
 def mapping(kind, start, end, **more):
@@ -111,25 +120,43 @@ def mapping(kind, start, end, **more):
         ("9999-12", "9999-12-09", None),
     ],
 )
-def test_the_message_names_the_first_full_period(written, start, expected):
+def test_the_advice_names_the_first_full_period(written, start, expected):
     issue = finding(written, (start, None))
 
     assert issue.check == CHECK_PERIOD_BEFORE_START.id
-    assert issue.expected == expected
-    assert f"before the start {start}" in issue
-    if expected is None:
-        assert f"use a period that begins on or after `{start}`" in issue
-    else:
-        assert f"use `{expected}`" in issue
-
-
-def test_the_message_reads_as_the_issue_asks():
-    assert finding("2026-04", ("2026-04-02", None)) == (
-        "Test case `one`: the period `2026-04` begins on 2026-04-01, before the "
-        "start 2026-04-02: derived `eligible` has no formula version at "
-        "2026-04-01. In this case, use `2026-05`, the first full period after "
-        "the start."
+    assert f"before the start {start}" in issue.found
+    assert issue.expected == (
+        expected
+        or f"a period that begins on or after {start}, while every asserted "
+        "output is in force"
     )
+
+
+def test_the_text_stays_and_the_advice_travels_beside_it():
+    issue = finding("2026-04", ("2026-04-02", None))
+    assert issue == f"{REFUSED} at 2026-04-01"
+    assert issue.expected == "2026-05"
+    assert issue.found == (
+        "2026-04, which begins on 2026-04-01, before the start 2026-04-02: "
+        "derived `eligible` has no formula version at 2026-04-01"
+    )
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        f"{REFUSED} at 2026-04-03",
+        f"{REFUSED} at 2026-04-01 or later",
+        "Test case `one` execution failed: dataset input `x` must be a number",
+        "Test case `two` execution failed: derived `eligible` has no formula "
+        "version at 2026-04-01",
+        "Test case `one` returned no results.",
+    ],
+)
+def test_another_failure_of_the_run_gets_no_advice(message):
+    issue = advice("2026-04", ("2026-04-02", None)).of_refusal(message)
+    assert issue == message
+    assert getattr(issue, "check", None) is None
 
 
 @pytest.mark.parametrize(
@@ -148,13 +175,13 @@ def test_the_message_reads_as_the_issue_asks():
     ],
 )
 def test_no_finding_where_the_engine_decides(written, spans):
-    assert finding(written, *spans) is None
+    assert advice(written, *spans) is None
 
 
 def test_the_period_fits_every_asserted_output():
     issue = finding("2026-04", ("2026-04-02", None), parameters=[("2026-06-15", None)])
     assert issue.expected == "2026-07"
-    assert "parameter `limit_0` has no version at 2026-04-01" in issue
+    assert "parameter `limit_0` has no version at 2026-04-01" in issue.found
 
 
 def test_the_latest_start_is_the_one_that_is_named():
@@ -163,14 +190,14 @@ def test_the_latest_start_is_the_one_that_is_named():
     assert (
         "before the start 2026-06-15: derived `eligible` has no formula version "
         "and parameter `limit_0` has no version at 2026-04-01"
-    ) in issue
+    ) in issue.found
 
 
 def test_a_period_after_the_end_of_a_version_is_not_named():
     # 2026-05-01 lies between the two versions.
     issue = finding("2026-04", ("2026-04-02", "2026-04-20"), ("2026-05-10", None))
     assert issue.expected == "2026-06"
-    assert finding("2026-04", ("2026-04-02", "2026-04-20")).expected is None
+    assert advice("2026-04", ("2026-04-02", "2026-04-20")).named is None
 
 
 def program(start):
@@ -220,12 +247,62 @@ def run_cases(tmp_path, cases, payload, **kwargs):
     )
 
 
-def test_the_finding_takes_the_place_of_the_engine_run(tmp_path):
+@pytest.fixture
+def engine_says(monkeypatch):
+    """The engine's answer to a case, without an engine."""
+
+    from axiom_encode.harness import local_case_custody
+
+    def say(error):
+        monkeypatch.setattr(
+            local_case_custody,
+            "run_observed_case",
+            lambda command, **_kwargs: subprocess.CompletedProcess(
+                command, 1, "", error + "\n"
+            ),
+        )
+
+    return say
+
+
+NO_VERSION = "derived `eligible` has no formula version at 2026-04-01"
+
+
+def test_a_late_case_keeps_the_findings_that_waivers_hold(tmp_path, engine_says):
+    # Letter for letter the findings of encoder 0.2.2500: their text is part of
+    # the fingerprint of the waivers in the rules repositories.
+    engine_says(NO_VERSION)
     outputs = {f"{MODULE}#eligible": "holds", f"{MODULE}#limit": 5}
     case = {"name": "early", "period": "2026-04", "input": {}, "output": outputs}
-    [issue] = run_cases(tmp_path, [case], program("2026-04-02"))
-    assert issue.check == CHECK_PERIOD_BEFORE_START.id
-    assert issue.expected == "2026-05"
+    issues = run_cases(tmp_path, [case], program("2026-04-02"))
+    assert issues == [
+        f"Test case `early` execution failed: {NO_VERSION}",
+        "Test case `early` parameter failed: parameter `limit` has no version at "
+        "2026-04-01",
+        f"Test case `early` output `{MODULE}#eligible` missing from execution "
+        "response.",
+        f"Test case `early` output `{MODULE}#limit` missing from execution response.",
+    ]
+    assert {issue.check for issue in issues} == {CHECK_PERIOD_BEFORE_START.id}
+    assert {issue.expected for issue in issues} == {"2026-05"}
+
+
+def test_the_next_try_reads_the_advice_once(tmp_path, engine_says):
+    from axiom_encode.harness.evals import _format_validation_retry_feedback
+
+    engine_says(NO_VERSION)
+    outputs = {f"{MODULE}#eligible": "holds"}
+    case = {"name": "early", "period": "2026-04", "input": {}, "output": outputs}
+    issues = run_cases(tmp_path, [case], program("2026-04-02"))
+    feedback = _format_validation_retry_feedback(issues)
+    assert f"execution failed: {NO_VERSION}" in feedback
+    assert (
+        "  - test:early; expected 2026-05; found 2026-04, which begins on "
+        "2026-04-01, before the start 2026-04-02: derived `eligible` has no "
+        "formula version at 2026-04-01\n"
+    ) in feedback
+    assert feedback.count("expected 2026-05") == 1
+    assert f"Fix: {CHECK_PERIOD_BEFORE_START.fix}" in feedback
 
 
 def test_a_case_on_time_still_reaches_the_engine(tmp_path):
@@ -233,18 +310,19 @@ def test_a_case_on_time_still_reaches_the_engine(tmp_path):
     case = {"name": "on_time", "period": "2026-05", "input": {}, "output": outputs}
     issues = run_cases(tmp_path, [case], program("2026-04-02"))
     assert "Test case `on_time` execution failed" in issues[0]
+    assert all(getattr(issue, "check", None) is None for issue in issues)
 
 
-def test_a_parameter_case_gets_the_finding(tmp_path):
+def test_a_parameter_case_gets_the_advice(tmp_path):
     case = {
         "name": "early",
         "period": "2026-04",
         "input": {},
         "output": {f"{MODULE}#limit": 5},
     }
-    [issue] = run_cases(tmp_path, [case], program("2026-04-02"))
-    assert issue.check == CHECK_PERIOD_BEFORE_START.id
-    assert "parameter `limit` has no version at 2026-04-01" in issue
+    failed, missing = run_cases(tmp_path, [case], program("2026-04-02"))
+    assert failed.check == missing.check == CHECK_PERIOD_BEFORE_START.id
+    assert "parameter `limit` has no version at 2026-04-01" in failed.found
     assert (
         run_cases(
             tmp_path / "b", [{**case, "period": "2026-05"}], program("2026-04-02")
@@ -262,16 +340,18 @@ def test_a_timestamp_period_is_left_to_the_run(tmp_path):
     }
     issue, _missing = run_cases(tmp_path, [case], program("2026-01-01"))
     assert "parameter failed: Invalid isoformat string" in issue
+    assert getattr(issue, "check", None) is None
 
 
-def test_a_parameter_in_force_is_still_compared(tmp_path):
+def test_a_parameter_in_force_is_still_compared(tmp_path, engine_says):
+    engine_says(NO_VERSION)
     payload = program("2026-04-02")
     payload["program"]["parameters"][0]["versions"][0]["effective_from"] = "2020-01-01"
     outputs = {f"{MODULE}#eligible": "holds", f"{MODULE}#limit": 99}
     case = {"name": "early", "period": "2026-04", "input": {}, "output": outputs}
-    first, second = run_cases(tmp_path, [case], payload)
-    assert first.check == CHECK_PERIOD_BEFORE_START.id
-    assert "expected integer 99, got integer 5" in second
+    first, missing, wrong = run_cases(tmp_path, [case], payload)
+    assert first.check == missing.check == CHECK_PERIOD_BEFORE_START.id
+    assert "expected integer 99, got integer 5" in wrong
 
 
 def test_a_derived_output_in_force_still_runs(tmp_path):
@@ -279,8 +359,10 @@ def test_a_derived_output_in_force_still_runs(tmp_path):
     payload["program"]["derived"][0]["versions"] = versions(("2020-01-01", None))
     outputs = {f"{MODULE}#eligible": "holds", f"{MODULE}#limit": 5}
     case = {"name": "early", "period": "2026-04", "input": {}, "output": outputs}
-    first, second = run_cases(tmp_path, [case], payload)
+    first, second, *_missing = run_cases(tmp_path, [case], payload)
     assert "Test case `early` execution failed" in first
+    assert getattr(first, "check", None) is None
+    assert "Test case `early` parameter failed" in second
     assert second.check == CHECK_PERIOD_BEFORE_START.id
 
 
@@ -354,38 +436,21 @@ def test_real_engine_refuses_the_period_and_runs_the_named_one(real_engine, tmp_
             cases=yaml.safe_load(text),
         )
 
-    [issue] = run("2026-04")
-    assert issue.check == CHECK_PERIOD_BEFORE_START.id
-    assert run(issue.expected) == []
-
-    # Without the finding the engine itself refuses the same case.
-    derived = {**payload["program"]["derived"][0], "versions": []}
-    silent = {"program": {**payload["program"], "derived": [derived]}}
-    engine_issues = pipeline._run_rulespec_test_cases(
-        rules_file=module,
-        compiled_path=artifact,
-        compiled_payload=silent,
-        cases=[
-            {
-                "name": "one",
-                "period": "2026-04",
-                "input": {},
-                "output": {f"{MODULE}#over_limit": 6},
-            }
-        ],
+    refused, missing = run("2026-04")
+    assert refused == (
+        "Test case `one` execution failed: derived `over_limit` has no formula "
+        "version at 2026-04-01"
     )
-    assert "has no formula version at 2026-04-01" in engine_issues[0]
-    assert getattr(engine_issues[0], "check", None) is None
+    assert refused.check == missing.check == CHECK_PERIOD_BEFORE_START.id
+    assert run(refused.expected) == []
 
 
-def test_the_readers_of_the_old_failure_know_the_finding():
+def test_the_readers_of_the_failure_know_the_finding():
     from axiom_encode.harness.admission import issue_category
     from scripts.local_encode_runner.runner import DEFAULT_FEEDBACK_ALLOW
-    from scripts.replay_us_failure_bundles import recorded_issue_rule
 
     issue = finding("2026-04", ("2026-04-02", None))
     assert issue.check in DEFAULT_FEEDBACK_ALLOW
-    assert recorded_issue_rule(issue) == "tests:execution-failed"
     assert issue_category(issue) == "ci_temporal_formula_missing"
 
 
@@ -399,9 +464,10 @@ def test_independent_missing_output(tmp_path, monkeypatch):
     payload["program"]["derived"][0]["versions"] = versions(("2020-01-01", None))
     outputs = {f"{MODULE}#eligible": "holds", f"{MODULE}#limit": 5}
     case = {"name": "early", "period": "2026-04", "input": {}, "output": outputs}
-    issue, missing = run_cases(tmp_path, [case], payload)
-    assert issue.check == CHECK_PERIOD_BEFORE_START.id
+    failed, missing, late = run_cases(tmp_path, [case], payload)
+    assert failed.check == late.check == CHECK_PERIOD_BEFORE_START.id
     assert f"output `{MODULE}#eligible` missing from execution response" in missing
+    assert getattr(missing, "check", None) is None
 
 
 def test_expected_refusal_reaches_execution(tmp_path, monkeypatch):
@@ -417,6 +483,7 @@ def test_expected_refusal_reaches_execution(tmp_path, monkeypatch):
         tmp_path, [case], program("2026-04-02"), execution_capture=Mock()
     )
     assert "execution failed" in issue
+    assert getattr(issue, "check", None) is None
 
 
 @pytest.mark.parametrize("name", ["a: b", "yes", "week, trial", "a" * 90, "two\nlines"])
@@ -450,22 +517,18 @@ def test_unrelated_replay_messages(message, rule):
     assert recorded_issue_rule(message) == rule
 
 
-def test_replay_requires_the_whole_finding(tmp_path):
+# A finding as encoders 0.2.2541 to 0.2.2543 recorded it.
+RECORDED = (
+    "Test case `early`: the period `2026-04` begins on 2026-04-01, before the start "
+    "2026-04-02: parameter `limit` has no version at 2026-04-01. In this case, use "
+    "`2026-05`, the first full period after the start."
+)
+
+
+def test_replay_requires_the_whole_finding():
     from scripts.replay_us_failure_bundles import recorded_issue_rule
 
-    [message] = run_cases(
-        tmp_path,
-        [
-            {
-                "name": "early",
-                "period": "2026-04",
-                "input": {},
-                "output": {f"{MODULE}#limit": 5},
-            }
-        ],
-        program("2026-04-02"),
-    )
-    message = str(message)
+    message = RECORDED
     assert recorded_issue_rule(message) == "tests:execution-failed"
     assert recorded_issue_rule("prefix " + message) == "other"
     assert recorded_issue_rule(message + " suffix") == "other"
@@ -477,24 +540,24 @@ def test_version_end_is_inclusive():
 
 def test_unreadable_output_withholds_period():
     issue = finding("2026-04", ("2026-04-02", None), parameters=[("unknown", None)])
-    assert "derived `eligible`" in issue
-    assert issue.expected is None
+    assert "derived `eligible`" in issue.found
+    assert "on or after 2026-04-02" in issue.expected
 
 
 def test_repair_covers_both_cases():
-    assert "If the issue names a period" in CHECK_PERIOD_BEFORE_START.fix
+    assert "If the expected value names a period" in CHECK_PERIOD_BEFORE_START.fix
     assert "Otherwise" in CHECK_PERIOD_BEFORE_START.fix
 
 
 def test_replay_checks_each_output_in_a_fallback():
     from scripts.replay_us_failure_bundles import recorded_issue_rule
 
-    issue = str(
-        finding(
-            "2026-04",
-            ("2026-04-02", "2026-04-10"),
-            parameters=[("2026-04-11", None), ("2026-04-12", None)],
-        )
+    issue = (
+        "Test case `one`: the period `2026-04` begins on 2026-04-01, before the "
+        "start 2026-04-12: derived `eligible` has no formula version and parameter "
+        "`limit_0` has no version and parameter `limit_1` has no version at "
+        "2026-04-01. In this case, use a period that begins on or after "
+        "`2026-04-12`, while every asserted output is in force."
     )
     assert recorded_issue_rule(issue) == "tests:execution-failed"
     assert (

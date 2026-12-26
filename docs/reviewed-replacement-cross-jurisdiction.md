@@ -828,7 +828,9 @@ class:
 | Gate | What it does with a pin-refresh owner |
 | --- | --- |
 | `_generated_provenance_gate_issues` (protected content in the guard) | passes only when the recorded prior owner class is `generated`, or the owner decision is on |
-| `_retired_source_metadata_prior_owners` (retired-metadata migration) | refuses: needs a generator owner |
+| `_guard_base_manifest_claims` (the owner on the protected base that a change displaces) | admits it while its own proof holds, read from Git: the signature and the exact binding; the pinner's bytes at the recorded base replay to the signed digest, which the pinner still has at the base; the superseded owners were the owners at the recorded base |
+| `_base_owner_lock_issue` (what may displace that owner) | gives the answer from before the refresh: a module with a canonical v1 owner, or with a locked owner, stays closed to a plain re-encode; a module with a verified owner, with old-layout records only or with no owner stays open |
+| `_retired_source_metadata_prior_owners` (retired-metadata migration) | plan v3 takes a verified one as kind `migrated`, never as a generator owner; plans v1 and v2 refuse |
 | `_cmd_migrate_rulespec_paths` (path migration) | refuses: needs one generated owner |
 | `_manifest_census` (census report) | not counted as an encoder owner |
 | `cmd_retire` | reads coverage only (sole owner), not the class: unchanged |
