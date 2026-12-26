@@ -39,15 +39,20 @@ NY_ROW = (
 FL_ROW = "1-3 Members $217 4 Members $229 5 Members $268 6+ Members $308"
 
 
+# U.S. guidance that states no amount reads every slash between two words as
+# prose already. So the unit around each text states one.
+AMOUNT = " The fee is $25."
+
+
 def _computes(text: str, citation: str = GUIDANCE) -> bool:
-    with sc._us_manual_prose_scope(citation, unit_source_text=text):
+    with sc._us_manual_prose_scope(citation, unit_source_text=text + AMOUNT):
         return sc.source_states_explicit_computation(
             text, corpus_citation_path=citation
         )
 
 
 def _kinds(text: str, citation: str = GUIDANCE) -> set[str]:
-    with sc._us_manual_prose_scope(citation, unit_source_text=text):
+    with sc._us_manual_prose_scope(citation, unit_source_text=text + AMOUNT):
         return sc._formula_operation_kinds(text)
 
 
@@ -106,6 +111,7 @@ DIVISIONS = (
     "The amount is income/household size.",
     "The amount is income/number of members.",
     "The average is payments/number of paid weeks.",
+    "The share is benefit days/days in the month.",
     "The share is the deficit/total deficit of the group.",
     "The average is income/months worked.",
     "The share is rent_paid/months_counted.",

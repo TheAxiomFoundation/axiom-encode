@@ -821,10 +821,12 @@ _SLASH_SENTENCE_OPERATION = re.compile(
     flags=re.IGNORECASE,
 )
 # A total, a number or a size behind the slash is a divisor ("ATI excess/Total ATI
-# excess", "payments/number of paid weeks", "income/household size"). So are
-# several people or periods behind an amount ("income/months worked").
+# excess", "payments/number of paid weeks", "benefit days/days in the month",
+# "income/household size"). So are several people or periods behind an amount
+# ("income/months worked").
 _SLASH_DIVISOR = re.compile(
     r"(?:the\s+)?(?:total|(?:average\s+|total\s+)?numbers?\s+of|"
+    r"(?:hours|days|weeks|months)\s+in|"
     r"(?:(?:household|family|unit|group|assistance|filing|budget)\s+){0,3}size)\b",
     flags=re.IGNORECASE,
 )
