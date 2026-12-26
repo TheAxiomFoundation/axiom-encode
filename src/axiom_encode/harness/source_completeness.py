@@ -621,8 +621,10 @@ _PARENTHESIZED_OUTLINE_MARKER = re.compile(
     r"(?=\s|bis\b)",
     flags=re.IGNORECASE,
 )
+# A page header can stand between a sentence and the next label: "(Cont.) (2)".
 _INLINE_PARENTHESIZED_OUTLINE_MARKER = re.compile(
-    r"(?:(?<=[.!?;:])[ \t]+|(?<=—)[ \t]*)"
+    r"(?:(?:(?<=[.!?;:])|(?<=\(Cont\.\))|(?<=\(Continued\)))[ \t]+|"
+    r"(?<=—)[ \t]*)"
     r"(?P<marker>\((?:\d+[a-z]?|[a-z]|[ivxlcdm]{2,15})\)"
     r"(?:[ \t]*\((?:\d+[a-z]?|[a-z]|[ivxlcdm]{2,15})\))*)"
     r"(?=\s|bis\b)",
@@ -685,6 +687,31 @@ _INLINE_OUTLINE_EXPLICIT_REFERENCE_COMMAND = re.compile(
     r"(?:in|under)\b)"
     r".{0,160}[:;.!?—]\s*$",
     flags=re.IGNORECASE | re.DOTALL,
+)
+# The full stop of a shortened word doesn't end a sentence: "under par. (b)",
+# "s. (2)", "42 U.S.C. (b)", "Wis. Stats. (b)". A word without a vowel ("ch",
+# "tbl", "schd") counts as shortened too, but not a name in capitals ("DHS").
+_INLINE_OUTLINE_SHORTENED_WORD = re.compile(
+    r"(?:\b(?i:"
+    r"secs?|sects?|subsecs?|subs?|subds?|subdivs?|pars?|paras?|subpars?|subparas?|"
+    r"subcls?|subchs?|subpts?|subtits?|arts?|chaps?|divs?|tits?|apps?|appx|"
+    r"regs?|ruls?|revs?|procs?|ords?|res|amends?|consts?|stats?|supps?|suppl|"
+    r"comps?|gen|anns?|admin|adm|dept|pub|treas|fed|cols?|figs?|tabs?|eqs?|"
+    r"exs?|exhs?|atts?|scheds?|schs?|vols?|eds?|nos?|nums?|ibid)|"
+    r"\b(?:Ala|Ariz|Ark|Cal|Calif|Colo|Conn|Del|Fla|Ga|Haw|Ida|Ill|Ind|Kans?|Ky|"
+    r"La|Mass|Me|Mich|Minn|Miss|Mo|Mont|Nebr?|Nev|Okla|Oreg?|Pa|Penn|Tenn|Tex|Va|"
+    r"Wash|Wisc?|Wyo|Cap|Cir|Id)|"
+    r"\b[B-DF-HJ-NP-TV-XZb-df-hj-np-tv-xz][b-df-hj-np-tv-xz]{1,5}|"
+    r"\.\s?[A-Za-z]|(?<![A-Za-z0-9])[a-z])\.\s*$"
+)
+_INLINE_OUTLINE_FINISHED_SELF_REFERENCE = re.compile(
+    r"\b(?:this|that|such|these|those)\s+(?:section|subsection|paragraph|"
+    r"subparagraph|clause|subclause|item|subitem|division|subdivision|part|subpart|"
+    r"chapter|subchapter|title|article|subarticle)s?\.\s*$",
+    flags=re.IGNORECASE,
+)
+_INLINE_OUTLINE_SENTENCE_START = re.compile(
+    r"\s+(?:[\"“‘'\[]?[A-Z]|\((?:Reserved|Repealed)\b)"
 )
 _RECALL_UNIT_WORD = (
     r"(?i:days?|weeks?|months?|years?|hours?|percent|members?|persons?|"
@@ -6094,6 +6121,7 @@ def _qualified_parenthesized_legal_outline_markers(
     source_text: str,
     *,
     upper_roman_items: bool = False,
+    after_sentences: bool = True,
 ) -> tuple[_OutlineMarker, ...]:
     """Resolve a proven all-parenthesized U.S. legal outline.
 
@@ -6111,10 +6139,11 @@ def _qualified_parenthesized_legal_outline_markers(
     all_inline_matches = tuple(
         _INLINE_PARENTHESIZED_OUTLINE_MARKER.finditer(source_text)
     )
-    inline_matches, flattened_root_starts = _filter_inline_outline_markers(
+    inline_matches, flattened_root_starts, changed = _filter_inline_outline_markers(
         source_text,
         line_matches,
         all_inline_matches,
+        after_sentences=after_sentences,
     )
     inline_marker_starts = {match.start("marker") for match in inline_matches}
     matches = tuple(
@@ -6238,13 +6267,47 @@ def _qualified_parenthesized_legal_outline_markers(
         and _parenthesized_outline_label_follows(first, second, root_category)
         for first, second in itertools.pairwise(root_labels)
     )
-    if upper_roman_items and markers and markers[0].path == ("1",):
-        return tuple(markers)
-    return tuple(markers) if has_sequential_roots else ()
+    if not (
+        has_sequential_roots
+        or (upper_roman_items and markers and markers[0].path == ("1",))
+    ):
+        markers = []
+    if changed:
+        earlier = _qualified_parenthesized_legal_outline_markers(
+            source_text, upper_roman_items=upper_roman_items, after_sentences=False
+        )
+        if _loses_an_outline_marker(earlier, markers):
+            return earlier
+    return tuple(markers)
+
+
+def _loses_an_outline_marker(
+    before: Iterable[_OutlineMarker], after: Iterable[_OutlineMarker]
+) -> bool:
+    """Whether a marker of the first reading has no paragraph in the second."""
+    kept = {marker.start for marker in after}
+    return any(marker.start not in kept for marker in before)
 
 
 def _us_code_outline_readings(
     source_text: str,
+) -> tuple[tuple[_OutlineMarker, ...], tuple[_OutlineMarker, ...]]:
+    """Return the earlier and the U.S. Code readings of a listed record's outline.
+
+    Each keeps every marker that it has without the paragraphs which only
+    :func:`_inline_outline_marker_follows_a_sentence` finds.
+    """
+    before = _us_code_outline_readings_with(source_text, after_sentences=False)
+    after = _us_code_outline_readings_with(source_text, after_sentences=True)
+    if any(map(_loses_an_outline_marker, before, after)):
+        return before
+    return after
+
+
+def _us_code_outline_readings_with(
+    source_text: str,
+    *,
+    after_sentences: bool,
 ) -> tuple[tuple[_OutlineMarker, ...], tuple[_OutlineMarker, ...]]:
     """Return the earlier and the U.S. Code readings of a listed record's outline.
 
@@ -6263,10 +6326,11 @@ def _us_code_outline_readings(
     all_inline_matches = tuple(
         _INLINE_PARENTHESIZED_OUTLINE_MARKER.finditer(source_text)
     )
-    inline_matches, flattened_root_starts = _filter_inline_outline_markers(
+    inline_matches, flattened_root_starts, _changed = _filter_inline_outline_markers(
         source_text,
         line_matches,
         all_inline_matches,
+        after_sentences=after_sentences,
     )
     inline_marker_starts = {match.start("marker") for match in inline_matches}
     matches = tuple(
@@ -6856,71 +6920,136 @@ def _filter_inline_outline_markers(
     source_text: str,
     line_matches: Sequence[re.Match[str]],
     inline_matches: Sequence[re.Match[str]],
-) -> tuple[tuple[re.Match[str], ...], frozenset[int]]:
-    """Only accepted markers can establish a row for a later sibling."""
+    *,
+    after_sentences: bool = True,
+) -> tuple[tuple[re.Match[str], ...], frozenset[int], bool]:
+    """Return the inline markers that open a paragraph, and the proven roots.
+
+    A marker without words of reference before it counts, and so does a proven
+    numeric root. Beyond these, a marker counts when a finished sentence stands
+    before it and it is the next one in its row: ``(b)`` after ``(a)``. It is a
+    root only when that row is the outermost open one, so a ``(b)`` below
+    ``(A)(3)`` never becomes the top paragraph ``(b)``. The last value says
+    whether that evidence changed anything; ``after_sentences=False`` leaves it
+    out.
+    """
     roots = set(
         _flattened_inline_numeric_root_starts(source_text, line_matches, inline_matches)
     )
-    accepted = []
+    changed = False
+    accepted: list[re.Match[str]] = []
+    beside_i = tuple(re.finditer(r"\((?:ii|j)\)", source_text))
+    beside_i_starts = [match.start() for match in beside_i]
+    # The open rows, outermost first, each with its latest label.
     active: dict[str, str] = {}
     for match in heapq.merge(
         line_matches, inline_matches, key=lambda item: item.start("marker")
     ):
         labels = re.findall(r"\(([A-Za-z0-9]+)\)", match.group("marker"))
         start = match.start("marker")
+        following = bisect.bisect_left(beside_i_starts, match.end("marker"))
+        opens_roman_items = (
+            following < len(beside_i) and beside_i[following].group() == "(ii)"
+        )
+        category, follows = _open_outline_row(
+            labels[0], active, opens_roman_items=opens_roman_items
+        )
         if match.re is _INLINE_PARENTHESIZED_OUTLINE_MARKER:
-            category = _parenthesized_legal_outline_categories(labels[0])[0]
             sibling = (
-                category in active
-                and source_text[match.start() - 1] == "."
-                and _parenthesized_outline_label_follows(
-                    active[category], labels[0], category
-                )
+                after_sentences
+                and follows
+                and _inline_outline_marker_follows_a_sentence(source_text, match)
             )
             if start not in roots and _inline_outline_marker_has_reference_context(
-                source_text, match, sibling=sibling
+                source_text, match
             ):
-                continue
-            if sibling:
-                roots.add(start)
+                if not sibling:
+                    continue
+                changed = True
             accepted.append(match)
+            if sibling and start not in roots and next(iter(active)) == category:
+                roots.add(start)
+                changed = True
             # A wholly inline numeric outline has its own proof above. Anchor
             # new rows at a line marker or a first child, never at a gap.
             if not active:
                 continue
-            if not sibling and (
-                category in active
-                or not _parenthesized_outline_label_is_first(labels[0], category)
-            ):
-                active.pop(category, None)
-                continue
-        for label in labels:
-            category = _parenthesized_legal_outline_categories(label)[0]
+            if not sibling and not (follows and next(iter(active)) != category):
+                if not _parenthesized_outline_label_is_first(labels[0], category):
+                    # The row has a gap: it ends, with the rows beneath it.
+                    while category in active:
+                        active.popitem()
+                    continue
+                if category in active:
+                    # A deeper row uses the same labels, as (1) below (A) does.
+                    # Its parents stay open, but neither row can go on.
+                    active.pop(category)
+                    continue
+        for index, label in enumerate(labels):
+            row = category if index == 0 else _outline_row_category(label)
             # Returning to a parent closes the rows beneath it.
-            while category in active:
+            while row in active:
                 active.popitem()
-            active[category] = label
-    return tuple(accepted), frozenset(roots)
+            active[row] = label
+    return tuple(accepted), frozenset(roots), changed
+
+
+def _open_outline_row(
+    label: str,
+    active: Mapping[str, str],
+    *,
+    opens_roman_items: bool,
+) -> tuple[str, bool]:
+    """Return the row of a marker's first label, and whether it is next there.
+
+    ``(i)`` after ``(h)`` is the next letter unless it opens roman items: an
+    ``(ii)`` comes before any ``(j)``. Any other ``(i)``, ``(ii)`` or ``(iv)``
+    is a roman item.
+    """
+    categories = _parenthesized_legal_outline_categories(label)
+    if label == "i" and opens_roman_items:
+        categories = ("roman",)
+    for category in categories:
+        if category in active and _parenthesized_outline_label_follows(
+            active[category], label, category
+        ):
+            return category, True
+    return _outline_row_category(label), False
+
+
+def _outline_row_category(label: str) -> str:
+    """Return the row that a label opens: ``(i)`` and ``(iv)`` are roman."""
+    categories = _parenthesized_legal_outline_categories(label)
+    return categories[-1 if len(label) > 1 or label == "i" else 0]
+
+
+def _inline_outline_marker_follows_a_sentence(
+    source_text: str,
+    match: re.Match[str],
+) -> bool:
+    """Whether a finished sentence stands before the marker and one starts after.
+
+    When in doubt the answer is no, and the marker keeps its earlier reading.
+    """
+    prefix = source_text[max(0, match.start("marker") - 128) : match.start("marker")]
+    if (
+        not prefix.rstrip().endswith((".", "(Cont.)", "(Continued)"))
+        or _INLINE_OUTLINE_SENTENCE_START.match(source_text, match.end("marker"))
+        is None
+        or _INLINE_OUTLINE_SHORTENED_WORD.search(prefix)
+    ):
+        return False
+    return (
+        _INLINE_OUTLINE_REFERENCE_CONTEXT.search(prefix) is None
+        or _INLINE_OUTLINE_FINISHED_SELF_REFERENCE.search(prefix) is not None
+    )
 
 
 def _inline_outline_marker_has_reference_context(
     source_text: str,
     match: re.Match[str],
-    *,
-    sibling: bool = False,
 ) -> bool:
     prefix = source_text[max(0, match.start("marker") - 128) : match.start("marker")]
-    if sibling and not _INLINE_OUTLINE_REFERENCE_CONTEXT.search(prefix):
-        if re.search(
-            r"\b(?:Sec|No|Stat|Mass|cf|(?:[a-z]\.)+[a-z])\.\s*$", prefix, re.I
-        ):
-            return True
-        if re.search(r"(?:\bSec\.|\bsection|§)\s*\d+[\w.-]*\.\s*$", prefix, re.I) and (
-            re.compile(r"\s+of\b", re.I).match(source_text, match.end("marker"))
-            or re.search(r"\bPub\.\s*L\.", prefix, re.I)
-        ):
-            return True
-        return False
     if _INLINE_OUTLINE_STRUCTURAL_CHAPEAU_CONTEXT.search(prefix) and not (
         _INLINE_OUTLINE_CHAPEAU_REFERENCE_LEAD.search(prefix)
     ):

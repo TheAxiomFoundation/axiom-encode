@@ -1581,14 +1581,31 @@ For `complete-source-unit:structure/branch-unencoded`, a clause ending in
 It still treats “clause (i), (ii), or” at the end of (ii) as a possible list
 of references split across lines.
 
-## Paragraphs after references on one line
+## Paragraphs after a finished sentence on one line
 
-In `(A) Apply the rule under the act. (B) Count hours.`, the full stop
-ends the reference and `(B)` follows `(A)` in order. The completeness check
-asks for `(B)` to be encoded or precisely deferred. The same applies to
-`(a)` then `(b)` and `(1)` then `(2)`. A jump from `(A)` to `(D)` gives no
-such evidence. Abbreviations such as `Sec.` and citations such as
-`under section 12. (b) of the act` keep their internal periods.
+Some sources print several paragraphs on one line. In
+`(A) Apply the rule under the act. (B) Count hours.`, the full stop ends the
+sentence with the reference, and `(B)` follows `(A)` in order. The completeness
+check asks for `(B)` to be encoded or precisely deferred. The same applies to `(a)`
+then `(b)`, `(1)` then `(2)` and, below another paragraph, `(i)` then `(ii)`. The
+sentence may also end in "this section." or "this paragraph.".
+
+A label counts as the next paragraph only if
+
+- it is the next one in a row that is already open: `(D)` after `(A)` is not;
+- a full stop ends the sentence before it, or a page header that ends in "(Cont.)" or
+  "(Continued)" stands there. The full stop of a shortened word, as in
+  `under par. (b)`, `sub. (2)` or `42 U.S.C. (b)`, doesn't end a sentence;
+- a capital letter follows it, so `under section 12. (b) of the act` stays a
+  reference.
+
+A label below another paragraph never becomes a top paragraph this way: `(b)` below
+`(A)(3)` isn't read as `(b)`. A source keeps its earlier reading if the new one would
+lose a paragraph that the check found before.
+
+Not found: a label after a semicolon when a reference stands before it, a label after
+"; and" or "; or", one after a full stop with a closing quotation mark or bracket, and
+small letters below capitals, as in `(A)(3)(a)`.
 
 ## Numbered subsections from the publisher's marks in New Zealand
 
