@@ -37946,6 +37946,105 @@ def find_source_relation_issues(
     return issues
 
 
+def _printed_utility_parameter(rule: dict[str, Any]) -> bool:
+    if rule.get("kind") != "parameter":
+        return False
+    versions = rule.get("versions", [rule])
+    if not isinstance(versions, list) or not versions:
+        return False
+    if "versions" in rule and ("formula" in rule or "values" in rule):
+        return False
+    for version in versions:
+        if not isinstance(version, dict):
+            return False
+        if "values" in version:
+            table = version["values"]
+            if "formula" in version or not isinstance(table, dict) or not table:
+                return False
+            amounts = table.values()
+        else:
+            amounts = [version.get("formula")]
+        if not all(
+            re.fullmatch(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)", str(x).strip())
+            for x in amounts
+        ):
+            return False
+    return True
+
+
+def _sets_snap_utility_result(rule: Any) -> bool:
+    if not isinstance(rule, dict) or rule.get("kind") != "source_relation":
+        return False
+    relation = rule.get("source_relation")
+    if not isinstance(relation, dict) or relation.get("type") != "sets":
+        return False
+    basis = relation.get("basis")
+    delegation = basis.get("delegation") if isinstance(basis, dict) else None
+    return (
+        isinstance(relation.get("value"), str)
+        and bool(relation["value"].strip())
+        and isinstance(delegation, str)
+        and bool(delegation.strip())
+        and relation.get("target")
+        in (
+            "us:regulations/7-cfr/273/9#snap_utility_allowance_for_shelter_costs",
+            *(setting.target for setting in _SNAP_UTILITY_ALLOWANCE_SETTING_TARGETS),
+        )
+    )
+
+
+def _utility_result_page_issues(chart: Path, reference: Any) -> list[str]:
+    root = find_policy_repo_root(chart)
+    assert root is not None
+    ref = _parse_rulespec_target(reference) if isinstance(reference, str) else None
+    invalid = [
+        "Delegated policy setting missing source_relation: "
+        "`module.utility_result_handed_over_by` must name a different page in "
+        f"this State as `{root.name}:policies/a/b#rule_name`."
+    ]
+    if (
+        ref is None
+        or ref.prefix != root.name
+        or not re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*", ref.symbol or "")
+        or re.search(r"\s", reference)
+    ):
+        return invalid
+    page = root / ref.relative_path
+    try:
+        if not page.resolve().is_relative_to(root) or page.resolve() == chart.resolve():
+            return invalid
+        content = page.read_text()
+    except (OSError, ValueError, RuntimeError):
+        return [
+            f"Utility result page `{reference}` must be present and readable in this checkout first."
+        ]
+
+    payload = _rulespec_payload(content) or {}
+    rules = payload.get("rules")
+    if (
+        payload.get("format") != "rulespec/v1"
+        or not isinstance(rules, list)
+        or not any(map(_sets_snap_utility_result, rules))
+    ):
+        return [
+            f"Utility result page `{reference}` needs a `source_relation` of type "
+            "`sets` for a federal SNAP utility target with `value` and `basis.delegation`."
+        ]
+    chart_path = chart.resolve().relative_to(root)
+    for item in _strict_top_level_import_strings(content):
+        imported = _parse_rulespec_target(item)
+        if (
+            imported
+            and not re.search(r"\s", item)
+            and imported.prefix == root.name
+            and imported.relative_path == chart_path
+        ):
+            return []
+    return [
+        f"Utility result page `{reference}` must import the chart `{root.name}:{chart_path.with_suffix('')}`."
+    ]
+
+
 def find_delegated_policy_setting_issues(
     content: str,
     *,
@@ -37960,6 +38059,25 @@ def find_delegated_policy_setting_issues(
         return []
     if not _looks_like_snap_utility_allowance_module(payload, rules_file=rules_file):
         return []
+
+    module = payload.get("module")
+    if isinstance(module, dict) and "utility_result_handed_over_by" in module:
+        names = {
+            name
+            for target in _SNAP_UTILITY_ALLOWANCE_SETTING_TARGETS
+            for name in _matching_delegated_setting_rule_names(
+                rules, target.rule_name_patterns
+            )
+        }
+        if names and all(
+            _printed_utility_parameter(rule)
+            for rule in rules
+            if isinstance(rule, dict) and _rulespec_rule_name(rule) in names
+        ):
+            assert rules_file is not None
+            return _utility_result_page_issues(
+                rules_file, module["utility_result_handed_over_by"]
+            )
 
     issues: list[str] = []
     for setting_target in _SNAP_UTILITY_ALLOWANCE_SETTING_TARGETS:

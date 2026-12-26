@@ -2383,6 +2383,23 @@ Why the others go on:
 
 A result that ends before the engine is looked at has no `declared_ref` either.
 
+## State SNAP utility charts
+
+A State chart can name its result page under `module`.
+
+```yaml
+module:
+  utility_result_handed_over_by: us-nh:policies/snap/result#allowance
+```
+
+Every matching Money rule must be a parameter with printed numbers in a
+scalar formula or a table of values. A derived rule keeps the existing
+requirement for local settings. The named page must already exist in the
+same State, import this chart (with or without a rule fragment), and carry
+a `source_relation` of type `sets` with `basis.delegation` for a federal
+SNAP utility option or `snap_utility_allowance_for_shelter_costs`. The check
+does not verify how the formula uses the imported amounts.
+
 ## Keys the rules engine does not read
 
 Five blocking checks of the CI step
