@@ -12,11 +12,14 @@ import ast
 import json
 from functools import partial
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
+from axiom_encode.harness import capital_gift_evidence
 from axiom_encode.harness import source_completeness as sc
 from axiom_encode.harness import validator_pipeline as vp
+from axiom_encode.harness.bound_capital_gift_operands import PARENT
 from axiom_encode.harness.citation_amounts import set_amounts_apart
 from tests.scaling import assert_linear_growth, lowest_work
 from tests.test_numeric_recall_closed_forms import (
@@ -109,6 +112,8 @@ def test_the_amount_behind_one_citation_and_a_comma_is_asked_for(source, amounts
     )
     assert _demanded(source, REGULATION, naming) == set()
     # The sentence is evidence for it. For a rate, the reader counts both numbers.
+    typed = vp.extract_typed_numeric_occurrences_from_text(source)
+    assert set(amounts) <= {occurrence.value for occurrence in typed}
     assert set(amounts) <= set(_answers(source)["evidence"])
 
 
@@ -168,6 +173,35 @@ def test_the_amount_keeps_its_place_in_the_source():
     assert source_map.source_span(start, start + 2) == (11, 13)
     (occurrence,) = vp.extract_typed_numeric_occurrences_from_text(source)
     assert (occurrence.start, occurrence.end, occurrence.raw) == (11, 13, "30")
+
+
+def test_the_form_needs_a_blank_behind_the_comma():
+    # `51,30` can be a decimal.
+    source = "Under chapter 51,30 days are allowed."
+    assert set_amounts_apart(source) == source
+
+
+def test_the_reader_of_titles_reads_the_same_text():
+    source = "Under 7 CFR § 273.2 and part 5, 30 days are allowed."
+    assert _demanded(source, REGULATION) == {30}
+
+
+def test_the_reader_of_capital_gifts_rebuilds_the_same_text():
+    text = "5202 is the year under § 5, 30 days."
+    first = "disposition_year"
+    records = [
+        SimpleNamespace(role=role, span=(0 if role == first else 1000, 0))
+        for role, *_rest in capital_gift_evidence._NUMERIC_SOURCE_ROLES
+    ]
+    context = SimpleNamespace(
+        live=lambda: True, source=SimpleNamespace(source=text, records=records)
+    )
+    recall = sc.authoritative_numeric_recall_text(
+        text, corpus_citation_path=PARENT, _amounts_after_citations=True
+    )
+    year, _wait = INVENTORY(recall)
+    owner = capital_gift_evidence.CapitalGiftEvidence.numeric_owner
+    assert owner(context, year, recall_text=recall) == (first, 0, 4, "5202")
 
 
 @pytest.mark.parametrize("citation", ["§ 273.2", "7 CFR 273.2", "7 CFR § 273.2"])
