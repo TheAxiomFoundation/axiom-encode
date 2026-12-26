@@ -28681,7 +28681,34 @@ def _deferred_output_source_value_symbols(payload: dict[str, Any]) -> set[str]:
     return symbols
 
 
-def find_unused_modifier_parameter_issues(content: str) -> list[str]:
+def _whole_notice_in_source(quote: str, source_texts: Mapping[str, str]) -> bool:
+    """Require sentence or paragraph boundaries and no introductory list heading."""
+    words = r"\s+".join(map(re.escape, quote.split()))
+    pattern = re.compile(r"(?<!\S)" + words + r"(?=\.?(?:\s|$))")
+    for source in source_texts.values():
+        for match in pattern.finditer(source):
+            before, after = source[: match.start()], source[match.end() :]
+            if before.strip() and not re.search(r"[.!?]\s+$|\n\s*\n\s*$", before):
+                continue
+            if not quote.endswith(".") and after.strip() and not re.match(
+                r"\.(?:\s|$)|[ \t]*\n\s*\n", after
+            ):
+                continue
+            # A heading can govern several consecutive notice paragraphs.
+            for line in reversed(before.splitlines()):
+                if not line.strip() or _is_published_amount(line):
+                    continue
+                if line.rstrip().endswith(":"):
+                    break
+                return True
+            else:
+                return True
+    return False
+
+
+def find_unused_modifier_parameter_issues(
+    content: str, *, source_texts: Mapping[str, str] | None = None
+) -> list[str]:
     """Reject monetary formulas that ignore source-stated modifier parameters."""
     payload = _rulespec_payload(content)
     if payload is None:
@@ -28712,6 +28739,10 @@ def find_unused_modifier_parameter_issues(content: str) -> list[str]:
                 *_rule_proof_source_texts(rule),
             )
             if not _is_published_amount(text)
+            or (
+                source_texts is not None
+                and not _whole_notice_in_source(text, source_texts)
+            )
         )
         if _MODIFIER_PARAMETER_SOURCE_PATTERN.search(source_context):
             modifier_parameters.append(name)
@@ -43237,7 +43268,11 @@ class ValidatorPipeline:
             )
         )
         issues.extend(find_tax_status_component_local_input_issues(content))
-        issues.extend(find_unused_modifier_parameter_issues(content))
+        issues.extend(
+            find_unused_modifier_parameter_issues(
+                content, source_texts=validation_source_texts or {}
+            )
+        )
         issues.extend(find_tax_filing_status_enum_representation_issues(content))
         issues.extend(find_tax_filing_status_surviving_spouse_issues(content))
         issues.extend(find_formula_date_literal_issues(content))

@@ -1794,7 +1794,8 @@ def _is_published_amount(text: str) -> bool:
 
     if "$" not in text:
         return False
-    for part in re.split(r"\n[ \t]*\n", text.strip()):
+    boundaries = r"\n[ \t]*\n|(?<=[\d)]\.)\s+|(?<=d\.c\.)\s+(?=the\b)"
+    for part in re.split(boundaries, text.strip(), flags=re.I):
         match = _PUBLISHED_AMOUNT.fullmatch(" ".join(part.split()))
         if not match:
             return False

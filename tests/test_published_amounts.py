@@ -62,7 +62,7 @@ def _issues(source, citation=GUIDANCE, *, principal=False):
     ).issues
 
 
-def _modifiers(source, excerpt=""):
+def _modifiers(source, excerpt="", *, source_texts=None):
     rule = {
         "kind": "parameter",
         "name": "allowance",
@@ -70,8 +70,36 @@ def _modifiers(source, excerpt=""):
         "metadata": {"proof": {"atoms": [{"source": {"excerpt": excerpt}}]}},
     }
     return find_unused_modifier_parameter_issues(
-        yaml.safe_dump({"format": "rulespec/v1", "rules": [rule]})
+        yaml.safe_dump({"format": "rulespec/v1", "rules": [rule]}),
+        source_texts=source_texts,
     )
+
+
+@pytest.mark.parametrize(
+    "page",
+    (
+        "The allowance is $400. For elderly households, the allowance is increased to $500 instead.",
+        "For households with children:\n\nthe allowance is increased to $500.",
+        "For children:\n\nThe payment increases to $20.\n\nthe allowance is increased to $500.",
+        "the allowance is increased to $500 if eligible.",
+        "the allowance is increased to $500.99.",
+        "the allowance is increased to $400.",
+        "",
+    ),
+)
+def test_partial_or_missing_notice_is_a_modifier(page):
+    quote = "the allowance is increased to $500"
+    assert _modifiers("Adjustments", quote, source_texts={"page": page})
+    assert _modifiers(quote, source_texts={"page": page})
+
+
+def test_complete_source_sentences_can_be_quoted_together():
+    quote = "The allowance increases to $500. The benefit decreases to $25."
+    page = "Annual notice. " + quote + " Details follow."
+    assert not _modifiers("Notice", quote, source_texts={"page": page})
+    for condition in (" if approved", " per child", " instead of $10"):
+        partial = quote[:-1] + condition + "."
+        assert _modifiers("Notice", quote[:-1], source_texts={"page": partial})
 
 
 @pytest.mark.parametrize(
