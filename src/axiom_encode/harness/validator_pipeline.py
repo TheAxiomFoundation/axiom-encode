@@ -26049,20 +26049,30 @@ def _classify_cited_source_scope(
 
     For a rule about a person, a New Zealand term's name states no unit. The
     names only take a unit reading away: they never turn a text into one about
-    a person. Rules about a unit read the text as it stands.
+    a person. Rules about a unit read the text as it stands. A released unit
+    reading still votes unit here (`_source_scope_vote`).
     """
-    scope = _classify_source_scope(text)
+    scope = _source_scope_vote(text)
     if (
         scope == _SOURCE_SCOPE_UNIT
         and str(rule.get("entity") or "").strip().lower() == "person"
         and (citation_path or "").startswith("nz/")
-        and _classify_source_scope(_NZ_FAMILY_NAME_PATTERN.sub(" ", text)) != scope
+        and _source_scope_vote(_NZ_FAMILY_NAME_PATTERN.sub(" ", text)) != scope
     ):
         return None
     return scope
 
 
 def _classify_source_scope(text: str) -> str | None:
+    """Return a clear source scope, or None when the text is mixed/vague.
+
+    A released unit reading (no unit noun heads a clause subject) is None here.
+    """
+    scope = _classify_source_scope_reading(text)
+    return None if scope == _SOURCE_SCOPE_UNIT_RELEASED else scope
+
+
+def _classify_source_scope_reading(text: str) -> str | None:
     """Return a clear source scope, or None when the text is mixed/vague."""
     classification_text = _mask_person_resource_type_description(
         _mask_family_expense_table_instruction(_mask_household_filing_statuses(text))
@@ -26078,6 +26088,14 @@ def _classify_source_scope(text: str) -> str | None:
         return None
     if person_scoped == unit_scoped:
         return None
+    if (
+        unit_scoped
+        and not person_scoped
+        and not _source_unit_noun_heads_clause_subject(classification_text)
+    ):
+        # No unit noun heads a clause subject: the unit reading is released.
+        # It still votes unit at the rule level (`_rule_source_scope`).
+        return _SOURCE_SCOPE_UNIT_RELEASED
     return _SOURCE_SCOPE_PERSON if person_scoped else _SOURCE_SCOPE_UNIT
 
 
@@ -26090,6 +26108,689 @@ def _person_noun_qualified_by_only_unit_noun_opens_text(text: str) -> bool:
     if _PERSON_NOUN_QUALIFIED_BY_UNIT_PATTERN.search(text) is None:
         return False
     return len(_ANY_UNIT_NOUN_PATTERN.findall(text)) == 1
+
+
+# Unit subject head. A unit noun states the unit scope of a source sentence
+# when it heads the subject of a clause ("The household's income must not
+# exceed ...", "If the budgetary unit is eligible ..."). The unit reading is
+# released only when the text shows every unit noun in a position that does
+# not state the scope of the sentence's subject:
+# - the object of a preposition inside a relative clause on a person noun ("a
+#   participant who is in the budgetary unit", "an individual who lives with
+#   the household"), with no later pronoun in the sentence that can refer back
+#   to the unit;
+# - a concessive clause without a modal ("Even though these households are
+#   ..., all individuals ...");
+# - a Title Case name that is not the clause subject ("For Family Health Plan
+#   cases, ...").
+# Every other position keeps the unit reading.
+_SOURCE_SCOPE_UNIT_RELEASED = "unit_released"
+# The unit nouns that `_UNIT_SCOPE_SOURCE_PATTERN` reads, and the taxpayer that
+# `_TAXPAYER_TAX_UNIT_SOURCE_PATTERN` reads, with a possessive.
+_SUBJECT_UNIT_NOUN_PATTERN = re.compile(
+    r"(?:"
+    + _HOUSEHOLD_UNIT_SOURCE_TOKEN
+    + r"|\b(?:snap|food\s+assistance|assistance|tax|filing|spm)\s+units?\b"
+    # The same lookahead as `_UNIT_SCOPE_SOURCE_PATTERN`, so every family
+    # noun that the scope pattern reads ("the family's members ...") goes
+    # through the head check.
+    r"|\bfamil(?:y|ies)\b(?!\s+members?\b)"
+    r"|\b(?:applicable\s+)?taxpayers?\b)" + _UNIT_POSSESSIVE,
+    flags=re.IGNORECASE,
+)
+_SUBJECT_HEAD_PREPOSITIONS = frozenset(
+    (
+        "in to for from with without within outside inside into on at by under "
+        "between among as about through during after before except including "
+        "regarding toward towards upon per via like"
+    ).split()
+)
+_SUBJECT_HEAD_RELATIVE_PRONOUNS = frozenset({"who", "whom", "whose", "which"})
+# The relative pronouns that can open a relative clause on a person noun.
+_SUBJECT_HEAD_PERSON_RELATIVE_PRONOUNS = frozenset({"who", "whom", "whose"})
+_SUBJECT_HEAD_AUXILIARIES = frozenset(
+    (
+        "is are was were be been being has have had does do did must shall may "
+        "will can cannot should would could might"
+    ).split()
+)
+# Words that open a clause: subordinators, relative words and the words of an
+# embedded question. The subject of a conditional clause ("If the household
+# ...") is a subject too.
+_SUBJECT_HEAD_CLAUSE_OPENERS = _SUBJECT_HEAD_RELATIVE_PRONOUNS | frozenset(
+    (
+        "if when whenever unless where whether that because once until while "
+        "before after provided how why what"
+    ).split()
+)
+# Words that end the head noun phrase of a clause. "of" is not one: an
+# of-complement names the possessor ("the income of the household"), as the
+# possessive "the household's income" does.
+_SUBJECT_HEAD_STOP_WORDS = (
+    _SUBJECT_HEAD_PREPOSITIONS
+    | _SUBJECT_HEAD_AUXILIARIES
+    | _SUBJECT_HEAD_CLAUSE_OPENERS
+)
+_SUBJECT_HEAD_CONJUNCTIONS = frozenset({"and", "or", "but", "nor"})
+_SUBJECT_HEAD_DETERMINERS = frozenset(
+    (
+        "the a an this these those its their his her our your each every any all "
+        "some no such another both either neither"
+    ).split()
+)
+_SUBJECT_HEAD_CONNECTORS = frozenset({"of", "and", "or"})
+# The person nouns that the person-noun rules read. A unit noun that directly
+# qualifies one ("participants in households") is left to those rules. Only a
+# relative clause on one of them, or a possessor that is one of them, can
+# release a unit noun.
+_SUBJECT_HEAD_PERSON_NOUNS = frozenset(
+    (
+        "member members individual individuals person persons resident residents "
+        "child children participant participants applicant applicants recipient "
+        "recipients claimant claimants client clients alien aliens"
+    ).split()
+)
+_SUBJECT_HEAD_MAX_MODIFIERS = 4
+# A longer run between a preposition and the unit noun is not read as one
+# prepositional object; the unit reading stays.
+_SUBJECT_HEAD_MAX_OBJECT_TOKENS = 24
+_SUBJECT_HEAD_MAX_TITLE_CASE_RUN = 8
+_TITLE_CASE_UNIT_WORD = (
+    r"(?:Households?|Famil(?:y|ies)|Taxpayers?|"
+    r"(?:Budgetary|SNAP|Snap|Food[ \t]+Assistance|Assistance|Tax|Filing|SPM|Spm)"
+    r"[ \t]+Units?)"
+)
+_TITLE_CASE_WORD = r"[A-Z][a-z][A-Za-z'’\-]*"
+# A capitalized unit word inside a Title Case name: after a lowercase function
+# word of the name ("Division of Family Resources"), or before two or more
+# capitalized words ("Family Health Plan", "Family Community Resource
+# Center"). The word before the unit word is lowercase or Title Case, so a
+# run after a number or an all-capitals word ("Section 12.40: Household
+# Income Test", "NA Budgetary Unit Size") is a heading or a cited title, which
+# can state the unit scope, and is read. One capitalized word after the unit
+# word ("The Household Income must ...") is no name.
+_TITLE_CASE_UNIT_NAME_PATTERN = re.compile(
+    r"(?<![A-Za-z0-9'’\-])(?:"
+    rf"(?P<inner_before>{_TITLE_CASE_WORD})[ \t]+(?P<function>of|and|for)[ \t]+"
+    rf"(?P<inner_unit>{_TITLE_CASE_UNIT_WORD})"
+    rf"(?=[ \t]+(?P<inner_next>{_TITLE_CASE_WORD}))"
+    r"|"
+    rf"(?P<before>[A-Z]?[a-z]+)[ \t]+(?P<unit>{_TITLE_CASE_UNIT_WORD})"
+    rf"(?=[ \t]+(?P<next>{_TITLE_CASE_WORD})[ \t]+(?P<next2>{_TITLE_CASE_WORD}))"
+    r")"
+)
+# The Title Case word or name function word directly before a position.
+_TITLE_CASE_RUN_LEFT_PATTERN = re.compile(
+    rf"(?<![A-Za-z0-9'’\-])(?P<word>{_TITLE_CASE_WORD}|of|and|for)[ \t]+\Z"
+)
+# The Title Case word directly after a position.
+_TITLE_CASE_RUN_RIGHT_PATTERN = re.compile(rf"[ \t]+(?P<word>{_TITLE_CASE_WORD})")
+# The word directly before a position.
+_TITLE_CASE_PREVIOUS_WORD_PATTERN = re.compile(
+    r"(?<![A-Za-z0-9'’\-])(?P<word>[A-Za-z]+)[ \t]+\Z"
+)
+# A Title Case name is masked only after a preposition or a name function word
+# ("for Family Health Plan cases", "Department of Health and Family Services").
+_TITLE_CASE_RUN_OPENERS = _SUBJECT_HEAD_PREPOSITIONS | frozenset({"of", "and"})
+# A Title Case run with one of these words names a unit test or a unit
+# quantity ("Household Gross Income Test", "Family Resources"), so it is read.
+_TITLE_CASE_UNIT_TEST_WORDS = frozenset(
+    (
+        "income test limit standard size resource resources eligibility eligible "
+        "ineligible allotment benefit requirement"
+    ).split()
+)
+# A concessive clause, up to its closing comma or the clause end. "as though"
+# is a comparison, not a concessive clause.
+_CONCESSIVE_CLAUSE_PATTERN = re.compile(
+    r"\b(?P<as>as\s+)?(?:even\s+though|although|though)\b[^,.;:!?\n]*",
+    flags=re.IGNORECASE,
+)
+# A concessive clause that holds another clause or a coordination ("although
+# the household's income is below the limit when ...", "... and the
+# household's allotment is reduced") is read.
+_CONCESSIVE_INNER_CLAUSE_PATTERN = re.compile(
+    r"\b(?:when|whenever|because|if|unless|while|where|since|until|once|after|"
+    r"before|that|which|who|whom|whose|and|or)\b",
+    flags=re.IGNORECASE,
+)
+# A concessive clause with a modal states a test of its own ("Though the
+# household must meet the gross income test, ..."), so it is read.
+_CONCESSIVE_MODAL_PATTERN = re.compile(
+    r"\b(?:must|shall|may|cannot|can|will|should|would|could|might)\b",
+    flags=re.IGNORECASE,
+)
+# Clause starts: after sentence or clause punctuation, a comma, a line break,
+# or a clause-opening word. A comma closes an introductory element, so the
+# subject after it is read too.
+_SUBJECT_HEAD_CLAUSE_BOUNDARY_PATTERN = re.compile(
+    r"[.!?;:,](?=\s)|\n|\b(?:"
+    + "|".join(sorted(_SUBJECT_HEAD_CLAUSE_OPENERS, key=len, reverse=True))
+    + r")\b",
+    flags=re.IGNORECASE,
+)
+_SUBJECT_HEAD_SENTENCE_END_PATTERN = re.compile(r"[.!?;:](?=\s|\Z)|\n")
+# A pronoun that can refer back to a unit noun.
+_SUBJECT_HEAD_UNIT_PRONOUN_PATTERN = re.compile(
+    r"\b(?:it|its|they|them|their|theirs)\b", flags=re.IGNORECASE
+)
+# An opening quote or parenthesis and a list label: "(a)", "(1)", "A.", "1)".
+_SUBJECT_HEAD_LEADING_LABEL_PATTERN = re.compile(
+    r"\A[\s\"“”'‘’(\[]*(?:(?:\(\w{1,4}\)|\w{1,3}[.)]|[•*\-–—])\s+)?"
+)
+# A word or a number. A period or a comma joins only digits ("12.40",
+# "$1,000"), not words ("household.The").
+_SUBJECT_HEAD_TOKEN_PATTERN = re.compile(
+    r"[A-Za-z0-9$%](?:[A-Za-z0-9$%'’\-/]|(?<=\d)[.,](?=\d))*[A-Za-z0-9%'’]"
+    r"|[A-Za-z0-9]"
+)
+# A word that names a unit test or quantity after a unit noun.
+_SUBJECT_HEAD_TEST_WORD_PATTERN = re.compile(
+    r"(?:income|resources?|eligib\w*|limits?|standards?|tests?|benefits?|allotments?"
+    r"|requirements?|disqualif\w*)"
+    r"(?:['’]s?)?",
+    flags=re.IGNORECASE,
+)
+# A later word that can refer back to a unit noun: a pronoun, or a bare
+# "unit" ("The unit's gross income ...") that no unit-kind word precedes.
+_SUBJECT_HEAD_UNIT_BACK_REFERENCE_PATTERN = re.compile(
+    r"\b(?:it|its|they|them|their|theirs)\b"
+    r"|(?<!budgetary\s)(?<!snap\s)(?<!assistance\s)(?<!tax\s)(?<!filing\s)"
+    r"(?<!spm\s)\bunits?\b",
+    flags=re.IGNORECASE,
+)
+# What directly follows a unit noun: a hyphen of a compound, a word, or none.
+_SUBJECT_HEAD_FOLLOWING_PATTERN = re.compile(
+    r"(?P<hyphen>[-‐‑])|[ \t]*(?P<word>[A-Za-z0-9][A-Za-z0-9'’]*)?"
+)
+
+
+def _title_case_run_start(text: str, start: int) -> int:
+    """Extend a run of Title Case words to the left of `start`.
+
+    A capitalized stop word ("For", "In") or determiner ("The") is not part
+    of the run, nor is a lowercase word.
+    """
+    for _ in range(_SUBJECT_HEAD_MAX_TITLE_CASE_RUN):
+        match = _TITLE_CASE_RUN_LEFT_PATTERN.search(text, max(0, start - 64), start)
+        if match is None:
+            break
+        word = match.group("word")
+        lowered = word.lower()
+        if word[0].isupper() and (
+            lowered in _SUBJECT_HEAD_STOP_WORDS or lowered in _SUBJECT_HEAD_DETERMINERS
+        ):
+            break
+        if not word[0].isupper():
+            break
+        start = match.start()
+    return start
+
+
+def _title_case_run_words(text: str, start: int, end: int) -> tuple[list[str], int]:
+    """The words of the run of Title Case words from `start`, past `end`, and
+    the end of the run."""
+    words = [match.group(0) for match in re.finditer(r"[A-Za-z'’\-]+", text[start:end])]
+    for _ in range(_SUBJECT_HEAD_MAX_TITLE_CASE_RUN):
+        match = _TITLE_CASE_RUN_RIGHT_PATTERN.match(text, end)
+        if match is None:
+            break
+        lowered = match.group("word").lower()
+        if (
+            lowered in _SUBJECT_HEAD_STOP_WORDS
+            or lowered in _SUBJECT_HEAD_DETERMINERS
+            or lowered in _SUBJECT_HEAD_CONJUNCTIONS
+        ):
+            break
+        words.append(match.group("word"))
+        end = match.end()
+    return words, end
+
+
+def _title_case_run_is_clause_subject(
+    text: str, run_start: int, boundary_ends: list[int]
+) -> bool:
+    """Whether the run stands inside the subject noun phrase of its clause.
+
+    The text between the clause start and the run fits a noun phrase start
+    (determiners, modifiers and of-complements: "The monthly", "the Division
+    of"), or is empty.
+    """
+    clause_start_index = bisect_right(boundary_ends, run_start)
+    clause_start = boundary_ends[clause_start_index - 1] if clause_start_index else 0
+    prefix = text[clause_start:run_start]
+    prefix = prefix[_SUBJECT_HEAD_LEADING_LABEL_PATTERN.match(prefix).end() :]
+    tokens = [
+        match.group(0).lower() for match in _SUBJECT_HEAD_TOKEN_PATTERN.finditer(prefix)
+    ]
+    return _noun_phrase_tokens_fit(tokens, determiner_first=False)
+
+
+def _mask_title_case_unit_names(text: str) -> str:
+    """Blank the unit word of each Title Case name that is no clause subject.
+
+    The unit word must be singular, no participle may follow it, no word of
+    the run may name a unit test, and the rest of the excerpt must hold no
+    back-reference or unowned test word.
+    """
+    matches = list(_TITLE_CASE_UNIT_NAME_PATTERN.finditer(text))
+    if not matches:
+        return text
+    boundary_ends = [
+        match.end() for match in _SUBJECT_HEAD_CLAUSE_BOUNDARY_PATTERN.finditer(text)
+    ]
+    excluded = (
+        _SUBJECT_HEAD_STOP_WORDS
+        | _SUBJECT_HEAD_DETERMINERS
+        | _SUBJECT_HEAD_CONJUNCTIONS
+    )
+    characters = list(text)
+    for match in matches:
+        if match.group("inner_unit") is not None:
+            if match.group("inner_next").lower() in excluded:
+                continue
+            unit_group = "inner_unit"
+        else:
+            if (
+                match.group("next").lower() in excluded
+                or match.group("next2").lower() in excluded
+            ):
+                continue
+            unit_group = "unit"
+        unit_word = match.group(unit_group)
+        next_word = match.group("inner_next" if unit_group == "inner_unit" else "next")
+        if unit_word.lower().endswith("s") or next_word.lower().endswith(("ing", "ed")):
+            # A plural unit word or a participle after it names a class of
+            # units ("Households Receiving Public Assistance"), so it is read.
+            continue
+        # The run of Title Case words that holds the unit word.
+        run_start = _title_case_run_start(text, match.start(unit_group))
+        previous = _TITLE_CASE_PREVIOUS_WORD_PATTERN.search(
+            text, max(0, run_start - 64), run_start
+        )
+        if previous is None or previous.group("word").lower() not in (
+            _TITLE_CASE_RUN_OPENERS
+        ):
+            # Only a preposition or a name function word opens a name
+            # ("the monthly Household Gross Income ..." is read).
+            continue
+        raw_run_words, run_end = _title_case_run_words(
+            text, run_start, match.end(unit_group)
+        )
+        run_words = [word.lower().rstrip("'’") for word in raw_run_words]
+        if any(
+            word in _TITLE_CASE_UNIT_TEST_WORDS
+            or word.removesuffix("s") in _TITLE_CASE_UNIT_TEST_WORDS
+            or word.removesuffix("'s").removesuffix("’s") in _TITLE_CASE_UNIT_TEST_WORDS
+            for word in run_words
+        ):
+            # A test word anywhere in the run names a unit test or quantity
+            # ("Household Income Limit Table A").
+            continue
+        if _title_case_run_is_clause_subject(text, run_start, boundary_ends):
+            # The name is inside the clause subject: its unit word is read.
+            continue
+        if not _release_rest_is_clear(text, match.start(unit_group), run_end):
+            # A later back-reference or unowned test word can state the test.
+            continue
+        start, end = match.span(unit_group)
+        characters[start:end] = " " * (end - start)
+    return "".join(characters)
+
+
+def _concessive_main_clause_subject_is_person(
+    text: str, match: re.Match[str], sentence_ends: list[int]
+) -> bool:
+    """Whether the main clause of a concessive clause has a person-noun subject.
+
+    A fronted concessive clause ("Even though ..., all individuals ...") is
+    followed by its main clause after a comma; otherwise the main clause comes
+    before it in the sentence. The subject is read as a person noun only when
+    only determiners come before it and an auxiliary or a relative pronoun
+    directly follows it ("all individuals who ...", "each member must ...");
+    "child support payments count ..." and "the agency counts members who
+    ..." are not.
+    """
+    sentence_index = bisect_right(sentence_ends, match.start())
+    sentence_start = sentence_ends[sentence_index - 1] if sentence_index else 0
+    before = text[sentence_start : match.start()]
+    before = before[_SUBJECT_HEAD_LEADING_LABEL_PATTERN.match(before).end() :]
+    main_tokens = [
+        token.group(0).lower() for token in _SUBJECT_HEAD_TOKEN_PATTERN.finditer(before)
+    ]
+    if not main_tokens:
+        if text[match.end() : match.end() + 1] != ",":
+            return False
+        sentence_end = _SUBJECT_HEAD_SENTENCE_END_PATTERN.search(text, match.end())
+        main_tokens = [
+            token.group(0).lower()
+            for token in _SUBJECT_HEAD_TOKEN_PATTERN.finditer(
+                text,
+                match.end() + 1,
+                sentence_end.start() if sentence_end else len(text),
+            )
+        ]
+    index = 0
+    while index < len(main_tokens) and main_tokens[index] in _SUBJECT_HEAD_DETERMINERS:
+        index += 1
+    if index + 1 >= len(main_tokens) or main_tokens[index] not in (
+        _SUBJECT_HEAD_PERSON_NOUNS
+    ):
+        return False
+    following = main_tokens[index + 1]
+    return (
+        following in _SUBJECT_HEAD_AUXILIARIES
+        or following in _SUBJECT_HEAD_PERSON_RELATIVE_PRONOUNS
+    )
+
+
+def _mask_concessive_clauses(text: str) -> str:
+    """Blank each concessive clause that the reading can leave out.
+
+    The clause states no modal test of its own, holds no pronoun that can
+    refer back to a unit noun and no other clause or coordination, the
+    main-clause subject is a person noun, and the rest of the excerpt holds
+    no back-reference or unowned test word.
+    """
+    characters: list[str] | None = None
+    sentence_ends: list[int] | None = None
+    for match in _CONCESSIVE_CLAUSE_PATTERN.finditer(text):
+        if (
+            match.group("as")
+            or _CONCESSIVE_MODAL_PATTERN.search(match.group(0))
+            or _SUBJECT_HEAD_UNIT_PRONOUN_PATTERN.search(match.group(0))
+            or _CONCESSIVE_INNER_CLAUSE_PATTERN.search(match.group(0))
+        ):
+            continue
+        if sentence_ends is None:
+            sentence_ends = [
+                end.end() for end in _SUBJECT_HEAD_SENTENCE_END_PATTERN.finditer(text)
+            ]
+        if not _concessive_main_clause_subject_is_person(text, match, sentence_ends):
+            continue
+        if not _release_rest_is_clear(text, match.start(), match.end()):
+            # A later back-reference or unowned test word can state the test.
+            continue
+        if characters is None:
+            characters = list(text)
+        start, end = match.span()
+        characters[start:end] = " " * (end - start)
+    return text if characters is None else "".join(characters)
+
+
+def _is_person_possessor(token: str) -> bool:
+    """Whether the token is the possessive of a person noun ("the sponsor's" is not)."""
+    if token[-2:] in {"'s", "’s"}:
+        stem = token[:-2]
+    elif token[-2:] in {"s'", "s’"}:
+        stem = token[:-1]
+    else:
+        return False
+    return stem in _SUBJECT_HEAD_PERSON_NOUNS
+
+
+def _rest_names_unit_test(text: str, unit_start: int, unit_end: int, end: int) -> bool:
+    """Whether a test word after the unit noun has no person possessor.
+
+    "... when income exceeds the limit" can state the unit test; "the
+    member's household resource limit" is the member's.
+    """
+    matches = list(
+        _SUBJECT_HEAD_TOKEN_PATTERN.finditer(text, max(0, unit_start - 80), end)
+    )
+    tokens = [match.group(0).lower() for match in matches]
+    for index, token in enumerate(tokens):
+        if matches[index].start() < unit_end:
+            continue
+        if not _SUBJECT_HEAD_TEST_WORD_PATTERN.fullmatch(token):
+            continue
+        owned = False
+        for before in reversed(
+            tokens[max(0, index - _SUBJECT_HEAD_MAX_MODIFIERS) : index]
+        ):
+            if _is_person_possessor(before):
+                owned = True
+                break
+            if (
+                before in _SUBJECT_HEAD_STOP_WORDS
+                or before in _SUBJECT_HEAD_DETERMINERS
+                or before in _SUBJECT_HEAD_CONJUNCTIONS
+            ):
+                break
+        if not owned:
+            return True
+    return False
+
+
+def _auxiliary_groups(tokens: list[str]) -> int:
+    """The number of runs of auxiliaries in the tokens."""
+    groups = 0
+    previous = False
+    for token in tokens:
+        current = token in _SUBJECT_HEAD_AUXILIARIES
+        if current and not previous:
+            groups += 1
+        previous = current
+    return groups
+
+
+def _release_rest_is_clear(text: str, start: int, end: int) -> bool:
+    """Whether the excerpt after a released span holds no back-reference to a
+    unit ("it", "its", "the unit's") and no test word without a person
+    possessor."""
+    return _SUBJECT_HEAD_UNIT_BACK_REFERENCE_PATTERN.search(
+        text, end
+    ) is None and not _rest_names_unit_test(text, start, end, len(text))
+
+
+def _noun_phrase_tokens_fit(tokens: list[str], *, determiner_first: bool) -> bool:
+    """Whether the tokens read `det? mod{0,4} ((of|and|or) det? mod{0,4})*`.
+
+    A determiner inside a modifier run starts another noun phrase ("the first
+    month the budgetary unit ..."), so the tokens do not fit then.
+    """
+    if determiner_first and tokens and tokens[0] not in _SUBJECT_HEAD_DETERMINERS:
+        return False
+    index = 0
+    while True:
+        if index < len(tokens) and tokens[index] in _SUBJECT_HEAD_DETERMINERS:
+            index += 1
+        modifiers = 0
+        while (
+            index < len(tokens)
+            and tokens[index] not in _SUBJECT_HEAD_DETERMINERS
+            and tokens[index] not in _SUBJECT_HEAD_CONNECTORS
+        ):
+            if tokens[index] in _SUBJECT_HEAD_STOP_WORDS:
+                return False
+            modifiers += 1
+            index += 1
+        if modifiers > _SUBJECT_HEAD_MAX_MODIFIERS:
+            return False
+        if index == len(tokens):
+            return True
+        if tokens[index] not in _SUBJECT_HEAD_CONNECTORS:
+            return False
+        index += 1
+
+
+def _unit_noun_is_prepositional_object(
+    preposition: str, between: list[str], *, heads_noun_phrase: bool
+) -> bool:
+    """Whether `preposition between <unit noun>` is a prepositional object.
+
+    The unit noun must head that object ("in the budgetary unit"). A unit noun
+    that modifies a following noun ("for family income", "toward the household
+    eligibility test") names a unit quantity, unless a person possessor owns
+    it ("with another person's household size").
+    """
+    if len(between) > _SUBJECT_HEAD_MAX_OBJECT_TOKENS:
+        return False
+    if not heads_noun_phrase and not any(
+        _is_person_possessor(token) for token in between
+    ):
+        return False
+    # "to" before a verb is the infinitive marker, and its object is the
+    # object of a verb, so "to" needs a determiner or the noun next.
+    return _noun_phrase_tokens_fit(between, determiner_first=preposition == "to")
+
+
+def _source_unit_noun_heads_clause_subject(text: str) -> bool:
+    """Whether a unit noun of the source text can head a clause subject.
+
+    True keeps the unit reading. A unit noun lets the reading go only when
+    the text shows it in another position: inside a Title Case name that is
+    no clause subject, inside a concessive clause without a modal, or as the
+    head of a prepositional object inside a relative clause on a person noun.
+    Any other position keeps the unit reading.
+    """
+    if _SUBJECT_UNIT_NOUN_PATTERN.search(text) is None:
+        # The unit reading comes from a word that the head check does not
+        # read, so it is kept.
+        return True
+    masked = _mask_concessive_clauses(_mask_title_case_unit_names(text))
+    if _SUBJECT_UNIT_NOUN_PATTERN.search(masked) is None:
+        # Every unit noun is inside a name or a concessive clause.
+        return False
+    boundary_matches = list(_SUBJECT_HEAD_CLAUSE_BOUNDARY_PATTERN.finditer(masked))
+    boundaries = [(0, 0, "")]
+    boundaries.extend(
+        (match.start(), match.end(), match.group(0).lower())
+        for match in boundary_matches
+    )
+    boundaries.append((len(masked), len(masked), ""))
+    all_tokens = list(_SUBJECT_HEAD_TOKEN_PATTERN.finditer(masked))
+    all_token_ends = [match.end() for match in all_tokens]
+    # Whether the last relative clause of the sentence is on a person noun.
+    last_person_relative = False
+    for index, (opener_start, start, opener) in enumerate(boundaries[:-1]):
+        end = boundaries[index + 1][1]
+        next_opener = boundaries[index + 1][2]
+        if opener and opener not in _SUBJECT_HEAD_CLAUSE_OPENERS:
+            last_person_relative = False
+        # A relative clause on a person noun: "a participant who ...". A
+        # coordinated relative clause ("... but whose ...") shares the
+        # antecedent.
+        person_relative = False
+        if opener in _SUBJECT_HEAD_PERSON_RELATIVE_PRONOUNS:
+            antecedent_index = bisect_right(all_token_ends, opener_start) - 1
+            if antecedent_index > 0:
+                marker = all_tokens[antecedent_index]
+                # A footnote marker attached to the noun: "participant(g)".
+                if (
+                    len(marker.group(0)) <= 3
+                    and masked[marker.start() - 1 : marker.start()] == "("
+                    and masked[marker.end() : marker.end() + 1] == ")"
+                    and all_tokens[antecedent_index - 1].end() == marker.start() - 1
+                ):
+                    antecedent_index -= 1
+            antecedent = (
+                all_tokens[antecedent_index].group(0).lower()
+                if antecedent_index >= 0
+                else ""
+            )
+            if antecedent in _SUBJECT_HEAD_PERSON_NOUNS:
+                person_relative = True
+            elif antecedent in _SUBJECT_HEAD_CONJUNCTIONS:
+                person_relative = last_person_relative
+            last_person_relative = person_relative
+        segment = masked[start:end]
+        label_end = _SUBJECT_HEAD_LEADING_LABEL_PATTERN.match(segment).end()
+        segment_start = start + label_end
+        segment = segment[label_end:]
+        units = list(_SUBJECT_UNIT_NOUN_PATTERN.finditer(segment))
+        token_matches = list(_SUBJECT_HEAD_TOKEN_PATTERN.finditer(segment))
+        if not units or not token_matches:
+            continue
+        tokens = [match.group(0).lower() for match in token_matches]
+        token_ends = [match.end() for match in token_matches]
+        # The index of the last stop word before each token, and whether an
+        # auxiliary comes before it.
+        last_stop_before: list[int | None] = []
+        auxiliary_before: list[bool] = []
+        last_stop: int | None = None
+        seen_auxiliary = False
+        for token_index, token in enumerate(tokens):
+            last_stop_before.append(last_stop)
+            auxiliary_before.append(seen_auxiliary)
+            if token in _SUBJECT_HEAD_STOP_WORDS:
+                last_stop = token_index
+            seen_auxiliary = seen_auxiliary or token in _SUBJECT_HEAD_AUXILIARIES
+        last_stop_before.append(last_stop)
+        auxiliary_before.append(seen_auxiliary)
+        for unit in units:
+            following = _SUBJECT_HEAD_FOLLOWING_PATTERN.match(segment, unit.end())
+            next_word = (following.group("word") or "").lower()
+            if not next_word and unit.end() + len(following.group(0)) >= len(segment):
+                next_word = next_opener
+            if next_word in {"that", "which", "who", "whose"}:
+                # The antecedent of a relative clause is its subject:
+                # "households that are eligible".
+                return True
+            left_count = bisect_right(token_ends, unit.start())
+            stop_index = last_stop_before[left_count]
+            if stop_index is None:
+                # Only the head noun phrase is before it.
+                return True
+            stop = tokens[stop_index]
+            if stop not in _SUBJECT_HEAD_PREPOSITIONS:
+                # After an auxiliary: the object of a verb, or the subject of
+                # a clause without an opening word. Not decided, so kept.
+                return True
+            if stop_index > 0 and tokens[stop_index - 1] in _SUBJECT_HEAD_PERSON_NOUNS:
+                # "participants in households ...": left to the person-noun
+                # rules.
+                return True
+            if left_count - stop_index - 1 > _SUBJECT_HEAD_MAX_OBJECT_TOKENS:
+                return True
+            if not person_relative:
+                # Only a prepositional phrase inside a relative clause on a
+                # person noun is released. Elsewhere it can state the unit
+                # test ("deny eligibility to the household if its income
+                # ...", "No benefits are issued to the household ...").
+                return True
+            if _auxiliary_groups(tokens[:stop_index]) > 1:
+                # A second verb group ends the relative clause: "all
+                # individuals who are students are counted toward the size of
+                # the household" names the unit in the main clause.
+                return True
+            heads_noun_phrase = following.group("hyphen") is None and (
+                not next_word
+                or next_word in _SUBJECT_HEAD_STOP_WORDS
+                or next_word in _SUBJECT_HEAD_CONJUNCTIONS
+            )
+            if not _unit_noun_is_prepositional_object(
+                stop,
+                tokens[stop_index + 1 : left_count],
+                heads_noun_phrase=heads_noun_phrase,
+            ):
+                return True
+            if next_word in _SUBJECT_HEAD_PREPOSITIONS or next_word == "of":
+                # A post-modifier on the unit noun can state the unit test:
+                # "a participant who is in a household with income above ...".
+                return True
+            # A later pronoun or bare "unit" of the excerpt can refer back to
+            # the unit, and a later test word can state the unit test.
+            unit_end = segment_start + unit.end()
+            if _SUBJECT_HEAD_UNIT_BACK_REFERENCE_PATTERN.search(masked, unit_end):
+                return True
+            if _rest_names_unit_test(
+                masked, segment_start + unit.start(), unit_end, len(masked)
+            ):
+                return True
+            # A prepositional object directly before an auxiliary can close
+            # the subject noun phrase: "an individual who lives with the
+            # household must ...". After an earlier auxiliary of the same
+            # clause, the auxiliary belongs to an outer clause.
+            if next_word in _SUBJECT_HEAD_AUXILIARIES and (
+                not auxiliary_before[left_count]
+                or any(
+                    token in {"and", "or"}
+                    for token in tokens[stop_index + 1 : left_count]
+                )
+            ):
+                return True
+    return False
 
 
 def _classify_source_unit_entity(text: str) -> str | None:
@@ -26352,17 +27053,48 @@ def _rule_proof_cited_excerpts(rule: dict[str, Any]) -> list[tuple[str, str | No
     ]
 
 
+def _rule_source_scope_texts(
+    rule: dict[str, Any],
+    fallback_source_text: str,
+) -> list[tuple[str, str | None]]:
+    source_texts = _rule_proof_cited_excerpts(rule)
+    if not source_texts and _rule_proof_source_contexts(rule):
+        # Path-only proof citations are not rule-specific source text.
+        return []
+    if not source_texts and fallback_source_text:
+        source_texts = [(fallback_source_text, None)]
+    return source_texts
+
+
+def _rule_unit_source_scope_is_released(
+    rule: dict[str, Any],
+    fallback_source_text: str,
+) -> bool:
+    """Whether every unit reading of the rule's source text is released."""
+    unit_readings = [
+        _classify_source_scope_reading(text)
+        for text, citation_path in _rule_source_scope_texts(rule, fallback_source_text)
+        if _classify_cited_source_scope(text, citation_path, rule) == _SOURCE_SCOPE_UNIT
+    ]
+    return bool(unit_readings) and all(
+        reading == _SOURCE_SCOPE_UNIT_RELEASED for reading in unit_readings
+    )
+
+
+def _source_scope_vote(text: str) -> str | None:
+    """The scope that the text votes at the rule level: a released unit votes unit."""
+    reading = _classify_source_scope_reading(text)
+    return _SOURCE_SCOPE_UNIT if reading == _SOURCE_SCOPE_UNIT_RELEASED else reading
+
+
 def _rule_source_scope(
     rule: dict[str, Any],
     fallback_source_text: str,
 ) -> tuple[str, str | None] | None:
-    source_texts = _rule_proof_cited_excerpts(rule)
-    if not source_texts and _rule_proof_source_contexts(rule):
-        # Path-only proof citations are not rule-specific source text.
-        return None
-    if not source_texts and fallback_source_text:
-        source_texts = [(fallback_source_text, None)]
-
+    source_texts = _rule_source_scope_texts(rule, fallback_source_text)
+    # A released unit reading still votes unit, with its unit entity, so the
+    # rule-level scope does not change; only the final Person-rule finding is
+    # suppressed (`_rule_unit_source_scope_is_released`).
     classifications = [
         (
             scope,
@@ -26506,6 +27238,9 @@ def _source_scope_mismatch_issues(
                 fallback_source_text=source_text,
                 unit_relation_aggregate_helper_names=unit_relation_aggregate_helper_names,
             ):
+                continue
+            if _rule_unit_source_scope_is_released(rule, source_text):
+                # No unit noun of the source text heads a clause subject.
                 continue
             if _person_rule_unit_scope_rests_on_person_subject_sentences(
                 rule, source_text
