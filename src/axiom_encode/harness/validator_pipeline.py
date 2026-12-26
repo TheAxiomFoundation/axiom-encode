@@ -222,6 +222,7 @@ from axiom_encode.statute import (
 from axiom_encode.yaml_serialization import safe_dump_yaml
 
 from .companion_period_start import period_before_start, starts_after
+from .comparison_sign import find_comparison_sign_issues
 from .dependency_stubs import (
     UnsafeRulespecContextPath,
     has_corpus_provision_for_import_target,
@@ -43214,6 +43215,7 @@ class ValidatorPipeline:
                 )
             statement_report_error = f"{type(exc).__name__}: {exc}"[:400]
         issues.extend(refused_statement_issues)
+        issues.extend(find_comparison_sign_issues(content))
         issues.extend(find_structured_scale_parameter_issues(content))
         issues.extend(find_local_dependency_temporal_coverage_issues(content))
         issues.extend(

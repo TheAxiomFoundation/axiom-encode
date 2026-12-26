@@ -2154,6 +2154,18 @@
     {
       "category": "proof:operator-support",
       "cause": "encoder_output",
+      "fix": "Write the sign that the finding names and correct the companion case at that number. If the excerpt speaks of another quantity, quote the sentence that states this comparison instead.",
+      "gate": "ci",
+      "id": "proof:operator-support/comparison-sign",
+      "requires": "Where a rule's own excerpt prints a number with a comparison (`more than`, `at least`, `not over`, `or less` and the like) and the rule's formula compares the same quantity with that number, the sign puts the number on the side that the words put it on: `>` or `<=` for `more than`, `over`, `above`, `exceeds`, `not more than`, `up to` and `or less`; `>=` or `<` for `at least`, `or more`, `not less than`, `less than`, `under` and `below`. The check is silent wherever it isn't certain that both speak of the same thing.",
+      "severity": "important",
+      "site": "axiom_encode/harness/comparison_sign.py:find_comparison_sign_issues",
+      "title": "Sign of a comparison contradicts the quoted words",
+      "why": "`>` in place of `>=` gives the wrong answer to every household that has exactly the printed amount, and a test case copied from the rule hides it."
+    },
+    {
+      "category": "proof:operator-support",
+      "cause": "encoder_output",
       "fix": "Quote, in a `source` atom on this version's formula, the sentence that states the zero or negative outcome ('no benefits shall be issued', 'is not eligible', 'shall receive nothing'), or (pending owner decision) one that restricts the amount to the condition's population ('shall be limited to those households whose ...'); a sentence of another unit is admissible only when the module imports that unit's module or its own text cites that unit. The rules engine requires `else:`, so when no sentence states or restricts it, do not write the conditional: encode the amount as an ungated rule and the condition as its own Judgment rule, or defer the gated output in `module.deferred_outputs`.",
       "gate": "ci",
       "id": "proof:operator-support/default-unstated",

@@ -2256,6 +2256,47 @@ Why the others go on:
 
 A result that ends before the engine is looked at has no `declared_ref` either.
 
+## The sign of a comparison and the quoted words
+
+"More than $500" leaves out $500, and "at least $500" takes it in. A rule that quotes one
+and writes the other is wrong for the household with exactly $500, and its test case at
+that amount is often copied from the wrong rule. `proof:operator-support/comparison-sign`
+(`harness/comparison_sign.py`) asks on which side the number itself lies:
+
+| Words of the excerpt | The number lies with | Sign |
+|---|---|---|
+| more than, over, above, exceeds, in excess of; not more than, not over, does not exceed, up to, or less, at or below | the smaller amounts | `>` or `<=` |
+| at least, or more, not less than, equal to or more than; less than, under, below | the larger amounts | `>=` or `<` |
+
+This holds under a `not`, in an `else`, and in a rule that tests the opposite of what the
+excerpt says. So a comparison that is turned round is no finding, and a rule with the right
+side and the wrong direction isn't seen here.
+
+The check runs on every file, signed ones too, and a finding refuses. It names the words,
+the number, the sign and the right sign. There is a finding only if all of this holds:
+
+- The words stand in an excerpt of the rule itself, on that version of its formula. The
+  excerpt of a named amount can only prevent a finding.
+- The excerpts print the number with one kind of wording. A bare second print is fine.
+- The formula compares the number, or a named amount with that value, or a printed
+  percentage of another amount. It doesn't use the number a second time with another sign
+  or with `==`.
+- The name of the compared quantity shares a word or a unit with the sentence, or the
+  excerpt holds nothing but the comparison.
+- The sign changes the result of the rule at the number. In
+  `if income >= 500: (income - 500) * rate else: 0` it doesn't.
+
+It stays silent for:
+
+- an age or a time after "more than", "over" and the like. A person of 65 and a half is
+  over 65 and is counted as 65, and "not more than 3 months" is also right as
+  `months_used < 3`, asked before the next month;
+- a quantity that says it was used, received or counted so far;
+- "for at least 3 years", which says how long a duty lasts;
+- "one or more other persons", "up to 4 children", fractions, cents and numbers with
+  "million";
+- a limit from another file or from a rule of its own, and excerpts in other languages.
+
 ## Keys the rules engine does not read
 
 Five blocking checks of the CI step
