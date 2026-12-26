@@ -118,8 +118,9 @@ rules that cite the unit. One covering rule is enough, and `fixed_by_law` takes 
     With neither, the finding stays and names the part.
 
   Rules of other clauses read this rule. The check doesn't examine what they do with it:
-  whether the rule that pays reads it, under which condition, or what it adds. It
-  doesn't examine by how much a listed part raises the amount. Nor does
+  whether the rule that pays reads it, under which condition, or what it adds. Nor
+  does it examine by how much a listed part raises the amount, or whether a result above
+  the printed amount comes from that part. Nor does
   it examine whether the law fixes the fact for everyone and every year between the
   dates, whether the printed amount is still the law, or whom, for which period, in
   which unit and in which years the rule gives it. A rule that quotes no words of the

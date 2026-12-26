@@ -14445,6 +14445,9 @@ def _deferred_coverage(
                     )
                 ]
         return set(), []
+    # A part that a reviewed entry lists can be deferred by its own path, whether or not
+    # the reader finds it there.
+    listed_parts = reviewed_readings.listed_parts(corpus_citation_path, source_text)
     deferral_anchors = _deferral_anchor_bases(corpus_citation_path)
     base_target = deferral_anchors[0]
     preferred_anchor = deferral_anchors[-1]
@@ -14452,9 +14455,6 @@ def _deferred_coverage(
     # A sweep can evict every branch from re's cache before the next record.
     # Keep the patterns only for this coverage pass.
     root_patterns = functools.cache(_current_statute_branch_patterns)
-    # A part that a reviewed entry lists can be deferred by its own path, whether or not
-    # the reader finds it there.
-    listed_parts = reviewed_readings.listed_parts(corpus_citation_path, source_text)
     covered: set[tuple[str, ...]] = set()
     issues: list[str] = []
     for index, record in enumerate(records):
@@ -15485,25 +15485,6 @@ def _source_clause_links_dependency(
     )
 
 
-def _item_follows_cited_manner(before: str) -> bool:
-    """Whether an item says "in the same manner as provided in" right before a citation.
-
-    ``before`` is the deferred part from its own label to the citation. A further label
-    in it, one that no word such as "subparagraph" refers to, opens a smaller item. Then
-    these words are that item's, and only a deferral of that item can rest on them.
-    """
-
-    link = re.search(r"\bin\s+the\s+same\s+manner\s+as\s+provided\s+in\s*$", before)
-    return (
-        link is not None
-        and all(
-            re.fullmatch(r"(?:sub)*(?:section|paragraph|clause)", word, re.IGNORECASE)
-            for word in re.findall(r"(\S+)\s+\([0-9A-Za-z]{1,5}\)", before)
-        )
-        and not _source_link_scope_has_unreset_negation(before[: link.start()])
-    )
-
-
 def _source_scope_cites_usc_dependency(
     source_scope_text: str,
     *,
@@ -15551,6 +15532,25 @@ def _source_scope_cites_usc_dependency(
         ):
             return True
     return False
+
+
+def _item_follows_cited_manner(before: str) -> bool:
+    """Whether an item says "in the same manner as provided in" right before a citation.
+
+    ``before`` is the deferred part from its own label to the citation. A further label
+    in it, one that no word such as "subparagraph" refers to, opens a smaller item. Then
+    these words are that item's, and only a deferral of that item can rest on them.
+    """
+
+    link = re.search(r"\bin\s+the\s+same\s+manner\s+as\s+provided\s+in\s*$", before)
+    return (
+        link is not None
+        and all(
+            re.fullmatch(r"(?:sub)*(?:section|paragraph|clause)", word, re.IGNORECASE)
+            for word in re.findall(r"(\S+)\s+\([0-9A-Za-z]{1,5}\)", before)
+        )
+        and not _source_link_scope_has_unreset_negation(before[: link.start()])
+    )
 
 
 def _source_reference_clause_bounds(
