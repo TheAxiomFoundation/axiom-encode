@@ -1019,10 +1019,9 @@ def test_admission_refuses_a_changed_ancestor_file(tmp_path):
         admission._surrounding_context_artifact(tmp_path, record)
 
 
-def test_the_eval_review_reads_the_ancestor_text(tmp_path, monkeypatch):
-    """The encode-time review: the text comes from the release and the path."""
+def _eval_review(tmp_path, monkeypatch, release, citation_path):
+    """The review source that an encode-time review of a unit reads."""
 
-    release = _release(tmp_path, _rows())
     seen = _reviewer(monkeypatch, tmp_path)
     ok = types.SimpleNamespace(passed=True, issues=[], error=None, details={})
     monkeypatch.setattr(ValidatorPipeline, "_run_compile_check", lambda *_a, **_k: ok)
@@ -1031,16 +1030,24 @@ def test_the_eval_review_reads_the_ancestor_text(tmp_path, monkeypatch):
     module = root / "regulations" / "7-cfr" / "900" / "9" / "c" / "9.yaml"
     module.parent.mkdir(parents=True)
     module.write_text("format: rulespec/v1\nrules: []\n")
-    unit = evals.resolve_corpus_source_unit(CHILD_PATH, release)
+    unit = evals.resolve_corpus_source_unit(citation_path, release)
     evals.evaluate_artifact(
         rulespec_file=module,
         policy_repo_root=root,
         axiom_rules_path=tmp_path / "axiom-rules-engine",
         source_text=unit.body,
         local_corpus_release=release,
-        source_citation_path=CHILD_PATH,
+        source_citation_path=citation_path,
     )
     [source] = seen
+    return source
+
+
+def test_the_eval_review_reads_the_ancestor_text(tmp_path, monkeypatch):
+    """The encode-time review: the text comes from the release and the path."""
+
+    release = _release(tmp_path, _rows())
+    source = _eval_review(tmp_path, monkeypatch, release, CHILD_PATH)
     assert source.text == CHILD
     assert LEAD_TEXT in source.context_after
 
@@ -1178,6 +1185,116 @@ def test_a_page_that_is_not_shown_is_named_to_the_model_and_the_reviewer(
         UNIT_BLOCK, surrounding_context=sc.surrounding_context(path, release)
     )
     assert "Surrounding context: NOT SHOWN" in review.context_after
+
+
+LIMIT_HEADING = "Non-Compliance with Mini-Simplified Work Requirements"
+
+
+def _headed_page(heading, metadata) -> list[dict]:
+    rows = _page(SCOPE_BLOCK, UNIT_BLOCK, LATE_BLOCK)
+    rows[2] |= {"heading": heading, "metadata": metadata}
+    return rows
+
+
+def _heading_line(heading: str) -> str:
+    return f'Publisher heading of the source slice: "{heading}".'
+
+
+def test_the_reviewer_gets_the_heading_that_the_encoder_input_shows(
+    tmp_path, monkeypatch
+):
+    release = _release(
+        tmp_path, _headed_page(LIMIT_HEADING, {"title": "The page"}), MANUAL
+    )
+    path = f"{PAGE}/block-2"
+    context = evals.review_surrounding_context(path, release)
+    assert context.unit_heading == LIMIT_HEADING
+    review = evals.generalist_review_source(UNIT_BLOCK, surrounding_context=context)
+    # Known bad: neither the slice nor the other blocks state the limit.
+    assert LIMIT_HEADING not in review.text
+    assert LIMIT_HEADING not in context.text
+    assert _heading_line(LIMIT_HEADING) in review.context_after
+    assert "does the heading state a condition or a scope" in review.context_after
+    assert "BLOCKING only when your issue gives all three" in review.context_after
+    # What keeps a heading that only names a subject from blocking.
+    for protection in (
+        "When you can read the heading both ways, treat it as a subject",
+        "A case about another fact, item or document is no concrete case",
+        "Do not ask that a name, a label or the summary repeats a word",
+        "no other shown text gives the same effect",
+    ):
+        assert protection in review.context_after
+    assert SCOPE_BLOCK in review.context_after
+
+    workspace, prompt, _result = _run(
+        tmp_path, release, path, monkeypatch, jurisdiction="us-az"
+    )
+    files = _workspace_files(workspace.root)
+    shown = json.loads(files["provision-metadata.txt"])
+    assert shown["heading"] == context.unit_heading
+    # The encoder input and its record do not change.
+    assert "Publisher heading of the source slice" not in prompt
+    record = json.loads(files["context-manifest.json"])["surrounding_context"]
+    assert record == sc.surrounding_context(path, release).manifest_payload()
+    assert LIMIT_HEADING not in json.dumps(record)
+
+
+@pytest.mark.parametrize(
+    ("heading", "metadata"),
+    [
+        # The page title over a block is not witnessed as the block's own
+        # heading (the encoder reads it as `title`).
+        ("Medical expenses", {"manual": "M"}),
+        # The heading names a position.
+        ("Block 2", {"manual": "M"}),
+        # The encoder input shows no metadata, cut metadata or another heading.
+        (LIMIT_HEADING, {}),
+        (LIMIT_HEADING, {"abstract": "x" * 7_000}),
+        (LIMIT_HEADING, {"title": "The page", "heading": "Another heading"}),
+        (None, {"manual": "M"}),
+    ],
+)
+def test_the_reviewer_gets_no_heading_that_is_not_the_witnessed_one_shown(
+    tmp_path, heading, metadata
+):
+    release = _release(tmp_path, _headed_page(heading, metadata), MANUAL)
+    path = f"{PAGE}/block-2"
+    context = evals.review_surrounding_context(path, release)
+    assert context == sc.surrounding_context(path, release)
+    review = evals.generalist_review_source(UNIT_BLOCK, surrounding_context=context)
+    assert "Publisher heading" not in review.context_after
+
+
+def test_every_review_path_gets_the_heading(tmp_path, monkeypatch):
+    release = _release(
+        tmp_path, _headed_page(LIMIT_HEADING, {"title": "The page"}), MANUAL
+    )
+    path = f"{PAGE}/block-2"
+    unit = evals.resolve_corpus_source_unit(path, release)
+    # Promotion, apply, the review record and the reviewed replacement.
+    context = cli._review_surrounding_context(unit.source_attestation, release)
+    assert context.unit_heading == LIMIT_HEADING
+    # The encode-time review.
+    source = _eval_review(tmp_path, monkeypatch, release, path)
+    assert _heading_line(LIMIT_HEADING) in source.context_after
+
+
+@pytest.mark.parametrize(
+    "context",
+    [
+        sc.SurroundingContext(unit_heading='A "quoted"\nheading'),
+        sc.SurroundingContext(
+            incomplete=sc.IncompleteContext(PAGE, 50_000), unit_heading="Alone"
+        ),
+    ],
+)
+def test_a_heading_stands_without_other_text(context):
+    """A page with one block, and a page that is too long to show."""
+
+    guidance = sc.reviewer_guidance(context)
+    [line] = [x for x in guidance.splitlines() if x.startswith("Publisher heading")]
+    assert json.dumps(context.unit_heading) in line
+    assert ("NOT SHOWN" in guidance) is (context.incomplete is not None)
 
 
 @pytest.mark.parametrize(
