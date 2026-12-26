@@ -28689,18 +28689,23 @@ def _whole_notice_in_source(quote: str, source_texts: Mapping[str, str]) -> bool
     for source in source_texts.values():
         for match in pattern.finditer(source):
             before, after = source[: match.start()], source[match.end() :]
+            # Whitespace matching must not invent paragraph breaks in the page.
+            if not _is_published_amount(match.group()):
+                continue
             if before.strip() and not re.search(r"[.!?]\s+$|\n\s*\n\s*$", before):
                 continue
-            if not quote.endswith(".") and after.strip() and not re.match(
-                r"\.(?:\s|$)|[ \t]*\n\s*\n", after
+            if (
+                not quote.endswith(".")
+                and after.strip()
+                and not re.match(r"\.(?:\s|$)|[ \t]*\n\s*\n", after)
             ):
                 continue
             # A heading can govern several consecutive notice paragraphs.
-            for line in reversed(before.splitlines()):
-                if not line.strip() or _is_published_amount(line):
-                    continue
-                if line.rstrip().endswith(":"):
+            for block in reversed(re.split(r"\n\s*\n", before.strip())):
+                if any(line.rstrip().endswith(":") for line in block.splitlines()):
                     break
+                if _is_published_amount(block) or re.match(r"[-*•]\s", block):
+                    continue
                 return True
             else:
                 return True
@@ -28776,11 +28781,13 @@ def find_unused_modifier_parameter_issues(
             numeric_derived_formulas[name] = formula
             if changes:
                 referenced.update(_formula_local_identifiers(formula))
-                used.update(Decimal(raw) for raw, _ in _formula_numeric_literals(formula))
+                used.update(
+                    Decimal(raw) for raw, _ in _formula_numeric_literals(formula)
+                )
 
     used.update(value for name, value in parameters if name in referenced)
     issues = [
-        f"Source-stated modifier parameter is not used by any numeric derived "
+        "Source-stated modifier parameter is not used by any numeric derived "
         f"output: a formula uses the old amount ${old} but none uses the "
         f"published amount ${new}."
         for old, new in sorted(changes)

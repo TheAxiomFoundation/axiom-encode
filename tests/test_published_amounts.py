@@ -81,6 +81,8 @@ def _modifiers(source, excerpt="", *, source_texts=None):
         "The allowance is $400. For elderly households, the allowance is increased to $500 instead.",
         "For households with children:\n\nthe allowance is increased to $500.",
         "For children:\n\nThe payment increases to $20.\n\nthe allowance is increased to $500.",
+        "For children:\nThese limits apply.\nthe allowance is increased to $500.",
+        "For children:\n\nThe payment increases\nto $20.\n\nthe allowance is increased to $500.",
         "the allowance is increased to $500 if eligible.",
         "the allowance is increased to $500.99.",
         "the allowance is increased to $400.",
@@ -91,6 +93,13 @@ def test_partial_or_missing_notice_is_a_modifier(page):
     quote = "the allowance is increased to $500"
     assert _modifiers("Adjustments", quote, source_texts={"page": page})
     assert _modifiers(quote, source_texts={"page": page})
+
+
+def test_quote_cannot_insert_a_paragraph_boundary():
+    quote = "The allowance increases to $500\n\nThe payment decreases to $25."
+    assert _modifiers(
+        "Notice", quote, source_texts={"page": quote.replace("\n\n", " ")}
+    )
 
 
 def test_complete_source_sentences_can_be_quoted_together():
@@ -123,7 +132,9 @@ def test_derived_output_cannot_keep_only_the_old_amount(formula):
 
     assert not issues()
     versions = [{"formula": formula}]
-    rules.append({"kind": "derived", "name": "amount", "dtype": "Money", "versions": versions})
+    rules.append(
+        {"kind": "derived", "name": "amount", "dtype": "Money", "versions": versions}
+    )
     assert issues()
     versions.append({"formula": "current"})
     assert not issues()
