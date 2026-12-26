@@ -2124,6 +2124,19 @@ meaning, so a module isn't asked for the value in made-up texts like these:
   `Under 18 U.S.C. Sec. 921`;
 - two rates in force inside the amended provision itself, one of them in brackets.
 
+## Printed dates on poverty tables
+
+For `complete-source-unit:tests/formula-branch-unwitnessed`, a rate above a
+matching table can be a caption. For a row marked `1/1/25 - 12/31/25`, the
+size table and additional amount may both state `effective_to: 2025-12-31`
+or both omit it. An open row permits no end. The largest size and caption
+rate never take an end.
+
+The lookup and its aliases may span consecutive rows. An explicit end must
+be the last printed day of that continuous run. A gap requires the lookup
+to stop before it. A witness on the last day counts. A witness in a gap
+or after the final printed day does not.
+
 ## A dated share of the poverty level
 
 The formula check (`complete-source-unit:tests/formula-branch-unwitnessed`) reads the

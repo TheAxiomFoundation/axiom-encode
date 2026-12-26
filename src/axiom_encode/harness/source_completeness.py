@@ -8902,11 +8902,12 @@ _INCOME_TABLE_EFFECTIVE_LINE = re.compile(r"Effective[ \t]+\d{1,2}/\d{1,2}/\d{4}
 
 @dataclass(frozen=True)
 class _IncomeTableRow:
-    """One published row: size amounts 1..N, the additional amount, its start."""
+    """One schedule keyed by start, with an optional inclusive validity bound."""
 
     amounts: tuple[Decimal, ...]
     extra: Decimal
     start: date | None
+    end: date | None = dataclass_field(default=None, compare=False)
 
 
 @dataclass(frozen=True)
@@ -8922,20 +8923,13 @@ def _income_table_amount(text: str) -> Decimal:
     return Decimal(text.lstrip("$").replace(",", ""))
 
 
-def _income_table_date(text: str, *, range_start: bool = False) -> date | None:
-    """The first `M/D/YY` or `M/D/YYYY` date of the text, as a calendar date.
+_INCOME_DATE = re.compile(r"(?<![\d/])(\d{1,2})/(\d{1,2})/(\d{4}|\d{2})(?![\d/])")
 
-    With `range_start`, the date must open a range (`1/12/22 - 6/30/22`,
-    `1/13/26 -`); a label that only ends a period (`Until 9/30/25`) has none.
-    """
 
-    match = re.search(r"(?<![\d/])(\d{1,2})/(\d{1,2})/(\d{4}|\d{2})(?![\d/])", text)
-    if (
-        match is not None
-        and range_start
-        and not re.match(r"[ \t]*[-\u2013]", text[match.end() :])
-    ):
-        return None
+def _income_table_date(text: str) -> date | None:
+    """Read a slash date with a two- or four-digit year."""
+
+    match = _INCOME_DATE.search(text)
     if match is None:
         return None
     month, day, year = (int(part) for part in match.groups())
@@ -9005,13 +8999,18 @@ def _size_income_table_rows(
             _income_table_amount(amount)
             for amount in re.findall(_INCOME_TABLE_AMOUNT, match.group("cells"))
         )
-        rows.append(
-            _IncomeTableRow(
-                amounts[:-1],
-                amounts[-1],
-                _income_table_date(match.group("label"), range_start=True),
-            )
-        )
+        label = match.group("label")
+        first = _INCOME_DATE.search(label)
+        start = end = None
+        # A label like "Until 9/30/25" supplies no start.
+        if first and (span := re.fullmatch(r"\s*[-–]\s*(.*)", label[first.end() :])):
+            start = _income_table_date(first.group())
+            tail = span.group(1).strip()
+            if tail:
+                end = _income_table_date(tail)
+                if not _INCOME_DATE.fullmatch(tail) or end is None:
+                    return "", ()
+        rows.append(_IncomeTableRow(amounts[:-1], amounts[-1], start, end))
         position = match.end()
     return head.group(0), tuple(rows)
 
@@ -9198,13 +9197,16 @@ def _formula_branch_is_bound_income_table_caption(
        size (a literal or a parameter with only that value), T and E are
        parameters. Every local rule and every parameter states its formulas
        and values only as `versions` with `effective_from` and one `formula`
-       or `values` (no rule-level formula and no end date). Only T has
+       or `values` (no rule-level formula). Only T has
        `values`; every other formula is a numeric literal, or, for another
        local derived rule, only the lookup rule's name.
     3. T and E are exactly the published rows: for each row, a T version that
        starts on the row's date with the row's size amounts, and an E version
        that starts on that date with the row's additional amount; no other T or
-       E version.
+       E version. Both may omit the end or both state the row's printed
+       effective_to. The last day counts, including for witnesses. A lookup
+       or alias can span consecutive rows but cannot cross a gap or end
+       before the run's printed last day. N and the rate never carry ends.
     4. The tests witness the lookup: the asserted cases of that rule whose
        period a row governs must equal the amount computed from the parsed
        source row, and at least one such case has a tabulated size and one a
@@ -9229,18 +9231,35 @@ def _formula_branch_is_bound_income_table_caption(
     if source_states_explicit_computation("".join(masked)):
         return False
     rows = sorted(
-        {row for table in tables for row in table.rows},
+        tables[0].rows,
         key=lambda row: row.start or date.min,
     )
     # An undated row matches no table version: every version has a start.
+    if any(row.start is None for row in rows):
+        return False
     if len({row.start for row in rows}) != len(rows):
         return False
+    # Each start maps to the last printed day reachable without a gap.
+    run_ends = {}
+    run_end = rows[-1].end
+    following = None
+    for row in reversed(rows):
+        if row.end is not None and row.end < row.start:
+            return False
+        if following is not None and row.end is not None:
+            distance = (following - row.end).days
+            if distance <= 0:
+                return False
+            if distance > 1:
+                run_end = row.end
+        run_ends[row.start] = run_end
+        following = row.start
     largest = len(rows[0].amounts)
     if any(len(row.amounts) != largest for row in rows):
         return False
 
     # Every rule states its formulas as `versions` with a start and one
-    # formula or table, no rule-level formula and no end date.
+    # formula or table. Check end dates by role below.
     if local_rules is None:
         return False
     rules = {**parameter_rules, **local_rules}
@@ -9252,7 +9271,8 @@ def _formula_branch_is_bound_income_table_caption(
             or not versions
             or any(
                 not isinstance(version, Mapping)
-                or set(version) - {"effective_from", "formula", "values"}
+                or set(version)
+                - {"effective_from", "effective_to", "formula", "values"}
                 or ("formula" in version) == ("values" in version)
                 or _rule_version_start(version) is None
                 for version in versions
@@ -9284,11 +9304,36 @@ def _formula_branch_is_bound_income_table_caption(
     if len(lookups) != 1:
         return False
     ((output, (size, largest_name, table_name, extra_name)),) = lookups.items()
-    row_starts = {row.start for row in rows}
-    if any(
-        _rule_version_start(version) not in row_starts
-        for version in _rule_version_mappings(principal_rules[output])
-    ):
+    row_ends = {row.start: row.end for row in rows}
+    ended: dict[str, set[date]] = {table_name: set(), extra_name: set()}
+    for name, rule in rules.items():
+        versions = _rule_version_mappings(rule)
+        if name in ended and len(versions) != len(rows):
+            return False
+        for version in versions:
+            start = _rule_version_start(version)
+            if name in principal_rules:
+                if start not in run_ends:
+                    return False
+                expected_end = run_ends[start]
+                if "effective_to" not in version:
+                    # Preserve open versions through the final run only.
+                    if expected_end != rows[-1].end:
+                        return False
+                    continue
+            elif "effective_to" not in version:
+                continue
+            elif name in ended and name != largest_name:
+                expected_end = row_ends.get(start)
+                ended[name].add(start)
+            else:
+                return False
+            if (
+                expected_end is None
+                or str(version["effective_to"]) != expected_end.isoformat()
+            ):
+                return False
+    if ended[table_name] != ended[extra_name]:
         return False
     # Only T is a table (its versions must equal the rows, 3); every other
     # parameter, local or imported, is a numeric literal. Other local rules
@@ -9346,7 +9391,9 @@ def _formula_branch_is_bound_income_table_caption(
         except ValueError:
             continue
         governing = [
-            row for row in rows if row.start is not None and row.start <= case_start
+            row
+            for row in rows
+            if row.start <= case_start and (row.end is None or case_start <= row.end)
         ]
         members = _case_named_value(case.get("input"), f"input.{size}")
         asserted = _case_named_value(case.get("output"), output)
