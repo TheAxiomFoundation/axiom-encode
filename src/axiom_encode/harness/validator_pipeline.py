@@ -221,7 +221,7 @@ from axiom_encode.statute import (
 )
 from axiom_encode.yaml_serialization import safe_dump_yaml
 
-from .companion_period_start import period_before_start_issue, starts_after
+from .companion_period_start import period_before_start, starts_after
 from .dependency_stubs import (
     UnsafeRulespecContextPath,
     has_corpus_provision_for_import_target,
@@ -256,7 +256,6 @@ from .proof_validator import (
     bind_maqaf_space,
     collapse_evidence_whitespace,
     find_plural_corpus_citation_path_issues,
-    find_rulespec_proof_issues,
     interpretation_source_citation_paths,
     proof_source_evidence_texts,
     rule_proof_atoms,
@@ -400,6 +399,32 @@ CHECK_DERIVED_VERSION_UNTESTED = declare_check(
     site=(
         "axiom_encode/harness/validator_pipeline.py:"
         "find_untested_derived_version_issues"
+    ),
+)
+CHECK_TEMPORAL_DEPENDENCY_COVERAGE = declare_check(
+    "temporal-dependency-coverage",
+    title="A derived rule outlasts a local rule that it reads",
+    requires=(
+        "Each version of a derived rule applies only in periods in which every "
+        "local rule that its formula names has a version."
+    ),
+    why=(
+        "The engine picks the version of each rule by the date of the case. On a "
+        "day that the named rule does not cover, the formula has no value to read."
+    ),
+    # The hint for the next try. The message keeps its words: they are part of the
+    # fingerprint of every waiver that holds this finding.
+    fix=(
+        "Align the interval of the derived rule with the rules that it reads, or "
+        "extend those rules with authoritative coverage. Add another version to "
+        "the derived rule only when a law replaces the whole computation from a "
+        "stated date, and date that version from the source."
+    ),
+    cause="encoder_output",
+    gate="ci",
+    site=(
+        "axiom_encode/harness/validator_pipeline.py:"
+        "find_local_dependency_temporal_coverage_issues"
     ),
 )
 CHECK_TEST_OUTPUT_VALUE_NOT_SCALAR = declare_check(
@@ -2754,10 +2779,14 @@ _SYNTHETIC_STATEWIDE_ALLOWANCE_RESTATEMENT_PATTERN = re.compile(
     r"^\s*For\s+[A-Za-z][A-Za-z .'-]*,\s+the\s+allowance\s+is\s+statewide\s+at\s+\$?\d+(?:\.\d+)?\.?\s*$",
     re.IGNORECASE,
 )
+# Keep the historical span of "percent" in "percentage point" while requiring
+# a complete word for both "percentage" and the per cent variants.
+_PERCENT_WORD_PATTERN = r"(?:per\s*cent(?:um)?\b|percent(?=age\b))"
+
 _SOURCE_REFERENCE_TARGET_PATTERN = (
     r"(?:(?:\([A-Za-z0-9ivxlcdmIVXLCDM]+\))+|"
     r"\d+[A-Za-z./-]*(?:\([^)]+\))*(?=$|[\s,.;:])"
-    r"(?!\s*(?:percent|per\s*cent(?:um)?))|"
+    rf"(?!\s*{_PERCENT_WORD_PATTERN})|"
     r"[ivxlcdm]+\b|[A-Z]{1,4}\b|[a-z]\b)"
 )
 _SOURCE_REFERENCE_SEPARATOR_PATTERN = r"(?:,\s*(?:(?:and|or)\s+)?|(?:and|or)\s+)"
@@ -10642,7 +10671,11 @@ def _preserve_dotted_leaf_filename_for_normalization(tail: list[str]) -> bool:
     if len(tail) < 2:
         return False
     return bool(
-        re.fullmatch(r"\d+-ccr-\d+-\d+", tail[0], flags=re.IGNORECASE)
+        re.fullmatch(
+            r"\d+-ccr-\d+-\d+(?:--edition-\d{4}-\d{2})?",
+            tail[0],
+            flags=re.IGNORECASE,
+        )
         and re.fullmatch(r"\d+(?:\.\d+)+", tail[-1])
     )
 
@@ -11854,7 +11887,7 @@ _MONTH_OPERAND_DISQUALIFYING_TOKENS = frozenset(
 )
 
 
-def _is_month_operand_name(name: str) -> bool:
+def _is_month_operand_name(name: str, *, whole: bool = True) -> bool:
     """Whether a comparison operand names a calendar month.
 
     An allowlist: the last token is ``month`` and no token before it is a
@@ -11864,7 +11897,18 @@ def _is_month_operand_name(name: str) -> bool:
     ``month_cap``, ``month_index``, ``qualifying_month_threshold`` and
     ``months_employed`` are not months.
     """
-    tokens = name.rsplit(".", 1)[-1].lower().split("_")
+    # Only these full event names override the quantity tokens. In particular,
+    # neither insured_month nor required_contribution_month is a date.
+    leaf = name.rsplit(".", 1)[-1].lower()
+    if whole and leaf in {
+        "insured_birth_month",
+        "insured_person_birth_month",
+        "insured_start_month",
+        "required_payment_month",
+        "required_filing_month",
+    }:
+        return True
+    tokens = leaf.split("_")
     if tokens[-1] == "month":
         return not (set(tokens[:-1]) & _MONTH_OPERAND_DISQUALIFYING_TOKENS)
     return (
@@ -11874,23 +11918,37 @@ def _is_month_operand_name(name: str) -> bool:
     )
 
 
-def _is_month_comparison_operand(text: str, start: int, end: int) -> bool:
+def _is_month_comparison_operand(
+    text: str, start: int, end: int, *, inline: bool = False
+) -> bool:
     """Whether the literal at ``text[start:end]`` is compared with a month."""
+
     # The literal must be the whole operand: ``birth_month >= 12 * 1`` compares
     # the month with a product, not with 12.
-    arithmetic = "+-*/%"
+    # Inline exemptions require a bare name even for legacy month operands
+    # whose grounding historically allowed arithmetic on the name side.
+    def accepts(name: str, *, whole: bool) -> bool:
+        return (whole or not inline) and _is_month_operand_name(name, whole=whole)
+
+    arithmetic = tuple("+-*/%")
     before = _MONTH_OPERAND_BEFORE_PATTERN.search(text, 0, start)
     if (
         before is not None
-        and _is_month_operand_name(before.group("name"))
-        and not text[end:].lstrip(" \t").startswith(tuple(arithmetic))
+        and accepts(
+            before.group("name"),
+            whole=not text[: before.start()].rstrip(" \t").endswith(arithmetic),
+        )
+        and not text[end:].lstrip(" \t").startswith(arithmetic)
     ):
         return True
     after = _MONTH_OPERAND_AFTER_PATTERN.match(text[end:])
     return (
         after is not None
-        and _is_month_operand_name(after.group("name"))
-        and not text[:start].rstrip(" \t").endswith(tuple(arithmetic))
+        and accepts(
+            after.group("name"),
+            whole=not text[end + after.end() :].lstrip(" \t").startswith(arithmetic),
+        )
+        and not text[:start].rstrip(" \t").endswith(arithmetic)
     )
 
 
@@ -13282,7 +13340,7 @@ def _iter_normalized_special_numeric_matches(
         matches.append((match.span(), ((whole or 0) + numerator / 100) / 100))
 
     for match in re.finditer(
-        rf"(-?[\d,]+)\s*([{fraction_chars}])(?:\s+|-)(?:percent|per\s*cent(?:um)?)",
+        rf"(-?[\d,]+)\s*([{fraction_chars}])(?:\s+|-){_PERCENT_WORD_PATTERN}",
         text,
         re.IGNORECASE,
     ):
@@ -13294,7 +13352,7 @@ def _iter_normalized_special_numeric_matches(
 
     for match in re.finditer(
         r"(-?[\d,]+)\s+(\d+)\s*/\s*(\d+)"
-        r"(?:\s+|-)(?:percent|per\s*cent(?:um)?)",
+        rf"(?:\s+|-){_PERCENT_WORD_PATTERN}",
         text,
         re.IGNORECASE,
     ):
@@ -13308,7 +13366,7 @@ def _iter_normalized_special_numeric_matches(
             )
 
     for match in re.finditer(
-        r"(\d+(?:\.\d+)?)(?:\s+|-)(?:percent|per\s*cent(?:um)?)",
+        rf"(\d+(?:\.\d+)?)(?:\s+|-){_PERCENT_WORD_PATTERN}",
         text,
         re.IGNORECASE,
     ):
@@ -13456,7 +13514,7 @@ def _iter_ascii_mixed_fraction_percentage_component_values(text: str) -> list[fl
     values: list[float] = []
     for match in re.finditer(
         r"(-?[\d,]+)\s+(\d+)\s*/\s*(\d+)"
-        r"(?:\s+|-)(?:percent|per\s*cent(?:um)?)",
+        rf"(?:\s+|-){_PERCENT_WORD_PATTERN}",
         text,
         re.IGNORECASE,
     ):
@@ -14531,8 +14589,11 @@ def _danish_equal_length_numeric_mask(text: str) -> _EqualLengthNumericMask:
 
     add_matches((_SOURCE_URL_PATTERN,))
     current = masked_text()
+    superseded = _superseded_dollar_brackets(text)
     for match in re.finditer(r"\[[^\]]*\d[^\]]*\]", current):
-        if _strip_superseded_bracketed_numeric_text(match) != match.group(0):
+        if _strip_superseded_bracketed_numeric_text(
+            match, superseded=match.start() in superseded
+        ) != match.group(0):
             mask_spans.append(match.span())
     add_matches(
         (
@@ -15124,9 +15185,13 @@ def _clean_source_text_for_numeric_extraction_tracked(
 
     tracked = _TrackedText.concat(cleaned_lines)
     tracked = tracked.sub(_SOURCE_URL_PATTERN, _blank_match)
+    # The headings are read in the source: the lines above are partly blanked here.
+    superseded, offsets = _superseded_dollar_brackets(text), tracked.offsets
     tracked = tracked.sub(
         re.compile(r"\[[^\]]*\d[^\]]*\]"),
-        _strip_superseded_bracketed_numeric_text,
+        lambda match: _strip_superseded_bracketed_numeric_text(
+            match, superseded=offsets[match.start()] in superseded
+        ),
     )
     tracked = tracked.sub(_STRUCTURAL_SOURCE_MANUAL_NUMBER_PATTERN, _blank_match)
     tracked = tracked.sub(_STRUCTURAL_SOURCE_MANUAL_VOLUME_PATTERN, _blank_match)
@@ -15216,9 +15281,63 @@ def _blank_match(match: re.Match[str]) -> str:
     return " " * len(match.group(0))
 
 
-def _strip_superseded_bracketed_numeric_text(match: re.Match[str]) -> str:
+# An amending text prints the old amount in brackets and the new one behind it:
+# `amended to read as follows: ... is [$1,062] $1,100`. Without the dollar sign,
+# `[1,062]` can be a list of two numbers; without a new amount the old one still
+# stands; and in another text both amounts can be in force.
+_AMENDING_TEXT_PATTERN = re.compile(r"(?i)\bamended\s+to\s+read\s+as\s+follows\b")
+_SUPERSEDED_DOLLAR_AMOUNT_PATTERN = re.compile(
+    r"\[\s*\$\s?\d{1,3}(?:,\d{3})+(?:\.\d+)?\s*\](?=\s*\$\s?\d)"
+)
+_PROVISION_OPENING_PATTERN = re.compile(
+    r"(?m)(?:^[ \t]*|(?<=[.;:])[ \t]+)(?:§+|(?i:appendix|schedule|section|sec\.|exhibit"
+    r"|attachment|annex|article|part|subpart|chapter|table)\b)[ \t]*[0-9A-Z]"
+)
+_LINE_GOES_ON_PATTERN = re.compile(
+    r"(?i)(?:[.,;]|\b(?:an?|and|as|at|by|for|from|in|is|of|on|or|the|to|with))\Z"
+)
+
+
+def _another_provision_opens(text: str) -> bool:
+    """Whether a heading, an appendix, a schedule or a section opens in `text`.
+
+    A heading is a short line with a capital in front whose next line opens with no small
+    letter.
+    """
+
+    if _PROVISION_OPENING_PATTERN.search(text):
+        return True
+    lines = [line.strip() for line in f"{text}[".splitlines()]
+    # The first line ends the sentence of the amendment, the last one is the bracket's.
+    whole = [line for line in lines[1:-1] if line]
+    return any(
+        line[0].isupper()
+        and len(line.split()) <= 10
+        and _LINE_GOES_ON_PATTERN.search(line) is None
+        and not following[:1].islower()
+        for line, following in zip(whole, [*whole[1:], lines[-1]])
+    )
+
+
+def _superseded_dollar_brackets(text: str) -> frozenset[int]:
+    """Where an amending text prints the old amount in brackets before the new one."""
+
+    cues = [match.end() for match in _AMENDING_TEXT_PATTERN.finditer(text)]
+    return frozenset(
+        match.start()
+        for match in (_SUPERSEDED_DOLLAR_AMOUNT_PATTERN.finditer(text) if cues else ())
+        if (before := [cue for cue in cues if cue <= match.start()])
+        and not _another_provision_opens(text[before[-1] : match.start()])
+    )
+
+
+def _strip_superseded_bracketed_numeric_text(
+    match: re.Match[str], *, superseded: bool = False
+) -> str:
     """Drop superseded bracketed numerics but preserve bracketed formulas."""
     bracketed = match.group(0)
+    if superseded:
+        return " " * len(bracketed)
     inner = bracketed[1:-1]
     if re.search(r"\d+,\d+", inner):
         return bracketed
@@ -17700,8 +17819,24 @@ def _temporal_numeric_component_spans(
     for match in _TEMPORAL_YEAR_RANGE_PATTERN.finditer(text):
         spans.add(match.span("start"))
         spans.add(match.span("end"))
+    # "Years" at the end of a unit caption does not introduce a calendar
+    # year on the next row. Without a colon require an explicit quantity.
+    quantity_starts = {
+        caption.end()
+        for caption in re.finditer(
+            r"\b(?:in[ \t]+years[ \t]*:|"
+            r"(?:ages?|age[ \t]+bands?|durations?|lengths?)[ \t]+in[ \t]+years)"
+            r"[ \t]*\r?\n\s*",
+            text,
+            re.IGNORECASE,
+        )
+    }
     for match in _TEMPORAL_YEAR_CUE_PATTERN.finditer(text):
         years_start = match.start("years")
+        if years_start in quantity_starts and _TEMPORAL_YEAR_TOKEN_PATTERN.fullmatch(
+            match["years"]
+        ):
+            continue
         spans.update(
             (
                 years_start + year_match.start(),
@@ -18947,7 +19082,7 @@ def _tokenize_numeric_occurrences_from_text(
 
     for match in re.finditer(
         r"(-?[\d,]+)\s+(\d+)\s*/\s*(\d+)"
-        r"(?:\s+|-)(?:percent|per\s*cent(?:um)?)",
+        rf"(?:\s+|-){_PERCENT_WORD_PATTERN}",
         cleaned,
         re.IGNORECASE,
     ):
@@ -22755,16 +22890,19 @@ def find_local_dependency_temporal_coverage_issues(content: str) -> list[str]:
             else "unbounded"
         )
         issues.append(
-            "[temporal-dependency-coverage] Derived rule "
-            f"`{use.rule}` version {use.version_index + 1} covers "
-            f"{use.effective_from.isoformat()} through {consumer_end} but "
-            f"directly references local rule `{use.used}`, whose "
-            "version intervals "
-            f"({_format_effective_intervals(use.used_intervals)}) "
-            "do not cover that entire period. Align "
-            "the derived interval, extend the dependency with "
-            "authoritative coverage, or, only when a law replaces the whole "
-            "computation from a stated date, add a derived version for that date."
+            ValidationIssue(
+                "[temporal-dependency-coverage] Derived rule "
+                f"`{use.rule}` version {use.version_index + 1} covers "
+                f"{use.effective_from.isoformat()} through {consumer_end} but "
+                f"directly references local rule `{use.used}`, whose "
+                "version intervals "
+                f"({_format_effective_intervals(use.used_intervals)}) "
+                "do not cover that entire period. Align "
+                "the derived interval, extend the dependency with "
+                "authoritative coverage, or add a later derived version.",
+                check=CHECK_TEMPORAL_DEPENDENCY_COVERAGE,
+                subject=IssueSubject(rule=use.rule),
+            )
         )
     return issues
 
@@ -42098,13 +42236,8 @@ class ValidatorPipeline:
         compiled_relations: list[dict] | None = None,
         input_entities: dict[str, str] | None = None,
         execution_capture: ExecutionCapture | None = None,
-        before_start: ValidationIssue | None = None,
     ) -> tuple[dict[str, Any] | None, list[str]]:
-        """Execute one compact RuleSpec test case through `run-compiled`.
-
-        With ``before_start`` the engine has no version of a derived output to
-        run: the finding takes the place of the run.
-        """
+        """Execute one compact RuleSpec test case through `run-compiled`."""
         refusal = "expected_refusal" in case
         if refusal:
             from .scoped_execution import refusal_target
@@ -42215,8 +42348,6 @@ class ValidatorPipeline:
                 for entity_id in query_entity_ids
             ],
         }
-        if before_start is not None:
-            return None, [before_start]
         command = [str(binary), "run-compiled", "--artifact", str(compiled_path)]
         try:
             from .local_case_custody import run_observed_case
@@ -42596,7 +42727,7 @@ class ValidatorPipeline:
             before_start = (
                 None
                 if refusal
-                else period_before_start_issue(
+                else period_before_start(
                     case_name=case_name,
                     written=case["period"],
                     period=period,
@@ -42604,6 +42735,12 @@ class ValidatorPipeline:
                     parameters=[parameter_by_key[name] for name in parameter_outputs],
                 )
             )
+
+            def late(item: Mapping[str, Any]) -> bool:
+                return before_start is not None and starts_after(
+                    item, date.fromisoformat(str(period["start"]))
+                )
+
             actual_outputs: dict[str, Any] = {}
             if derived_outputs:
                 derived_entities = {
@@ -42652,27 +42789,15 @@ class ValidatorPipeline:
                             "relations", []
                         ),
                         input_entities=input_entities,
-                        **(
-                            {"before_start": before_start}
-                            if before_start is not None
-                            and any(
-                                starts_after(
-                                    derived_by_key[name],
-                                    date.fromisoformat(str(period["start"])),
-                                )
-                                for name in derived_outputs
-                            )
-                            else {}
-                        ),
                     )
                 )
-                issues.extend(execution_issues)
+                issues.extend(
+                    execution_issues
+                    if before_start is None
+                    else map(before_start.of_refusal, execution_issues)
+                )
                 if response_outputs is not None:
                     actual_outputs.update(response_outputs)
-            if before_start is not None and not any(
-                issue is before_start for issue in issues
-            ):
-                issues.extend([before_start])
 
             for output_name in parameter_outputs:
                 try:
@@ -42682,13 +42807,10 @@ class ValidatorPipeline:
                         case.get("input", {}),
                     )
                 except ValueError as exc:
-                    if before_start is None or not starts_after(
-                        parameter_by_key[output_name],
-                        date.fromisoformat(str(period["start"])),
-                    ):
-                        issues.append(
-                            f"Test case `{case_name}` parameter failed: {exc}"
-                        )
+                    issue = f"Test case `{case_name}` parameter failed: {exc}"
+                    if late(parameter_by_key[output_name]):
+                        issue = before_start.typed(issue)
+                    issues.append(issue)
                     continue
                 actual_outputs[output_name] = {
                     "kind": "scalar",
@@ -42703,20 +42825,16 @@ class ValidatorPipeline:
                 )
                 if actual_output is None:
                     if runtime_key in derived_outputs:
-                        if before_start is not None and response_outputs is None:
-                            continue
                         item = derived_by_key[runtime_key]
                     elif runtime_key in parameter_outputs:
                         item = parameter_by_key[runtime_key]
                     else:
                         continue
-                    if before_start is None or not starts_after(
-                        item, date.fromisoformat(str(period["start"]))
-                    ):
-                        issues.append(
-                            f"Test case `{case_name}` output `{output_key}` missing "
-                            "from execution response."
-                        )
+                    issue = (
+                        f"Test case `{case_name}` output `{output_key}` missing "
+                        "from execution response."
+                    )
+                    issues.append(before_start.typed(issue) if late(item) else issue)
                     continue
                 mismatch = self._compare_rulespec_output(
                     case_name=case_name,
@@ -42934,7 +43052,32 @@ class ValidatorPipeline:
                 content, module=self._compile_issue_module(rules_file)
             )
         )
-        issues.extend(self._check_embedded_scalar_literals(rules_file))
+        validation_source_texts = self._source_texts_for_rulespec_content(content)
+        numeric_source_texts = self._numeric_source_texts_for_rulespec_content(
+            content,
+            source_texts=validation_source_texts,
+        )
+        proof_source_texts = self._proof_source_texts_for_rulespec_content(
+            content,
+            source_texts=validation_source_texts,
+        )
+        validation_source_text = (
+            self.source_text
+            if self.source_text is not None
+            else _extract_source_verification_text(
+                content,
+                source_texts=validation_source_texts,
+            )
+        )
+        issues.extend(
+            self._check_embedded_scalar_literals(
+                rules_file,
+                month_source_texts=(
+                    validation_source_text,
+                    *numeric_source_texts.values(),
+                ),
+            )
+        )
 
         tmpdir_cm = tempfile.TemporaryDirectory()
         tmpdir = Path(tmpdir_cm.name)
@@ -42976,23 +43119,6 @@ class ValidatorPipeline:
                 )
             )
 
-        validation_source_texts = self._source_texts_for_rulespec_content(content)
-        numeric_source_texts = self._numeric_source_texts_for_rulespec_content(
-            content,
-            source_texts=validation_source_texts,
-        )
-        proof_source_texts = self._proof_source_texts_for_rulespec_content(
-            content,
-            source_texts=validation_source_texts,
-        )
-        validation_source_text = (
-            self.source_text
-            if self.source_text is not None
-            else _extract_source_verification_text(
-                content,
-                source_texts=validation_source_texts,
-            )
-        )
         # Ground each rule's literals against the provisions that rule cites
         # (module source ∪ its own proof-atom sources), not the single
         # module-level source: a benefit/tax module legitimately draws its
@@ -43027,19 +43153,20 @@ class ValidatorPipeline:
         issues.extend(self._trusted_source_binding_issues(content))
         issues.extend(find_source_claim_reference_issues(content))
         issues.extend(find_empty_rules_module_issues(content))
-        proof_issues = (
-            validate_rulespec_proofs(
-                content,
-                require_policy_proofs=self.require_policy_proofs,
-                source_texts=proof_source_texts,
-            ).issues
-            if self.require_policy_proofs
-            else find_rulespec_proof_issues(
-                content,
-                source_texts=proof_source_texts,
-            )
+        proof_result = validate_rulespec_proofs(
+            content,
+            require_policy_proofs=self.require_policy_proofs,
+            source_texts=proof_source_texts,
         )
-        issues.extend(proof_issues)
+        issues.extend(proof_result.issues)
+        # Version coverage distinguishes fresh output from repository validation
+        # and manifest-only refreshes, independently of proof requirements.
+        proof_anchor_notes = proof_result.anchor_notes
+        if self.require_version_coverage:
+            issues.extend(proof_anchor_notes)
+            proof_anchor_notes = []
+        for note in proof_anchor_notes:
+            logger.warning("%s", note)
         # Stating-text checks (source_statement_checks): a finding of a check
         # in "refuse" mode is a blocking CI issue; one in "report" mode is
         # recorded only in `details["source_statement_report"]` and changes
@@ -43413,6 +43540,11 @@ class ValidatorPipeline:
                 error=issues[0] if issues else None,
                 raw_output=raw_output,
                 details={
+                    **(
+                        {"proof_anchor_notes": proof_anchor_notes}
+                        if proof_anchor_notes
+                        else {}
+                    ),
                     **(
                         {"manual_outcome_exception_advice": list(manual_advice)}
                         if manual_advice
@@ -45019,7 +45151,12 @@ class ValidatorPipeline:
 
         return issues
 
-    def _check_embedded_scalar_literals(self, rulespec_file: Path) -> list[str]:
+    def _check_embedded_scalar_literals(
+        self,
+        rulespec_file: Path,
+        *,
+        month_source_texts: Iterable[str | None] = (),
+    ) -> list[str]:
         """Flag substantive scalar literals embedded inside formulas."""
         issues: list[str] = []
         content = rulespec_file.read_text()
@@ -45029,6 +45166,13 @@ class ValidatorPipeline:
                 content,
             )
         )
+        # A month that the source dates may stay inline beside a month name.
+        # Lifted to a parameter, it would lose the comparison that grounds it.
+        inline_months = frozenset(
+            value
+            for text in month_source_texts
+            for _, value in _iter_hebrew_gregorian_month_matches(text or "")
+        )
         for (
             line_number,
             name,
@@ -45037,6 +45181,7 @@ class ValidatorPipeline:
         ) in self._collect_embedded_scalar_literals(
             content,
             imported_parameter_scalar_values=imported_parameter_scalar_values,
+            inline_months=inline_months,
         ):
             issues.append(
                 "Embedded scalar literal: "
@@ -45143,6 +45288,7 @@ class ValidatorPipeline:
         content: str,
         *,
         imported_parameter_scalar_values: dict[str, set[str]] | None = None,
+        inline_months: frozenset[float] = frozenset(),
     ) -> list[tuple[int, str, str, str]]:
         """Return embedded substantive scalar literals found in RuleSpec formulas."""
         issues: list[tuple[int, str, str, str]] = []
@@ -45217,6 +45363,7 @@ class ValidatorPipeline:
                         for literal in self._extract_embedded_scalar_literals(
                             expression,
                             structural_selector_keys=structural_selector_keys,
+                            inline_months=inline_months,
                         )
                     )
                     previous_stripped = stripped
@@ -45231,6 +45378,7 @@ class ValidatorPipeline:
         expression: str,
         *,
         structural_selector_keys: set[str] | None = None,
+        inline_months: frozenset[float] = frozenset(),
     ) -> list[str]:
         literals: list[str] = []
         scrubbed_expression = _QUOTED_STRING_PATTERN.sub(" ", expression)
@@ -45247,6 +45395,14 @@ class ValidatorPipeline:
                 continue
             literal = match.group(0)
             if literal in _EMBEDDED_SCALAR_ALLOWED_VALUES:
+                continue
+            if (
+                inline_months
+                and float(literal) in inline_months
+                and _is_month_comparison_operand(
+                    scrubbed_expression, start, end, inline=True
+                )
+            ):
                 continue
             if literal == "0.5" and half_up_rounding_expression:
                 continue
