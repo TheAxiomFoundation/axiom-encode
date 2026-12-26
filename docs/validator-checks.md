@@ -1435,42 +1435,27 @@ gives nothing there, gets no finding about further members. The other two findin
 still apply to it. The check doesn't read the companion cases, and it adds nothing
 where the checks before it already refuse the module.
 
-## Slashes and plus signs that compute nothing
+## Plain rows with a slash or a plus
 
-The whole-source check asks for a formula where the text states a computation. It
-finds one by an operator between two words or numbers, among other signs. In U.S.
-manuals, guidance and rulemaking notices these signs are no operators:
+The whole-source check asks for a formula where the text states a computation, and an
+operator between two words or numbers is one sign of it. In two forms of printed row
+the operator is part of a label, so a U.S. manual or guidance document may print them
+without a formula in the module:
 
-- **The slash of two names:** "heating/cooling", as in "Heating/Cooling SUA", also
-  where the line breaks after the slash, and "emergency/proposed rule".
-- **The slash of a rate per day or mile:** an amount with its currency sign directly
-  before it, as in "$40/day" or "23.5¢/mile". "24/7" is one too.
-- **The plus of "6+ Members":** a count with a plus sign directly before a word for
-  people or time means "or more". So does the last label of a table by size, before a
-  word or an amount, if the two labels before it are there ("4 $223 5 $261 6+ $299").
+- **Allowances with one amount each:** "Heating/Cooling SUA Nonheating SUA Phone SUA
+  $945 $575 $66".
+- **A table by size with one amount in each row:** "1-3 Members $217 4 Members $229 5
+  Members $268 6+ Members $308", also with "6+ Members: $308" or "6+ Members ($308)".
+  The sizes run from 1 without a gap, and the last row alone is open.
 
-They stay operators in a sentence that prints "=", "×", "÷" or "x", that adds or
-subtracts amounts ("$400-$50"; "$25 - $50" is a range), or that names an operation
-("divided", "plus", "less $50", "deduct", "prorated", "averaged over", "rounded
-down", "reduced by the amount", "the lesser of"). A page counts as one sentence
-where its text runs on without a full stop. So "6+ Members $308" keeps its plus if
-"Each Additional +$781 +$225" stands in the same run of text.
+The unit may print nothing else but a few closed words around them, those of
+Massachusetts' chart and of Illinois' manual (`harness/plain_rows.py`). Beside any
+other text, and in a sentence, every slash and plus reads as before, also in
+"heating/cooling", "$40/day" and "24/7".
 
-Every other slash between two words reads as before. Often it is the only sign of a
-computation that its sentence states in words: "The first $50 per month of current
-child/spousal support shall be disregarded". A U.S. manual, and U.S. guidance or
-policy that states no money and no percentage, reads every slash between two words as
-prose unless the text prints a formula. Policy documents, forms, regulations,
-statutes and the documents of other countries keep all these signs.
-
-"$448 + $225 for each additional member" keeps its plus sign.
-
-A row such as "6+ Members $308" stands for every larger household too. So the
-companion cases must hold one above six that asserts $308
-(`complete-source-unit:tests/boundary-unexercised`). If no case asserts the amount
-itself, any case with a larger count is enough. The check reads counts from the
-inputs and from the rows of relations. It leaves a module alone whose cases give
-none, for example because it imports the size.
+"6+ Members $308" holds for every larger household too. So each output of the table
+needs companion cases at six and above six that assert $308, through a size that its
+rule reads (`complete-source-unit:tests/boundary-unexercised`).
 
 ## Counts of weeks
 

@@ -195,6 +195,7 @@ from .dated_poverty_share import (
     without_slash_dates,
 )
 from .physical_allowance_conditions import read_physical_allowance_condition
+from .plain_rows import PlainRow, find_plain_row, open_row_is_shown
 from .printed_product import row_count_advice
 from .same_case_execution import SameCaseEvidence, formula_witnesses
 from .signed_condition_paths import signed_granting_paths
@@ -805,65 +806,6 @@ _FOOTNOTE_ASTERISK = re.compile(
     r"(?:(?<=\s)|^)\*(?=[A-Za-z]{2})"
     r"|(?<=[A-Za-z]{2})\*(?=[ \t]+[A-Za-z]{2}|[ \t]*(?:$|[.,;:)\n]))"
 )
-# Two names that official pages print with a slash: the allowance for heating or
-# cooling (also where the line breaks after the slash), and the heading of an
-# "emergency/proposed rule". Every other slash between two words reads as before:
-# it is often the only sign of a computation that its sentence states in words.
-_ALLOWANCE_NAME_SLASH = re.compile(
-    r"(?<=\bheating)(?P<slash>/)(?=(?:[ \t]*\r?\n[ \t]*)?cooling\b)",
-    flags=re.IGNORECASE,
-)
-_RULE_HEADING_SLASH = re.compile(
-    r"(?<=\bemergency)(?P<slash>/)(?=proposed rule\b)", flags=re.IGNORECASE
-)
-# An amount per day or mile ("$40/day", "23.5¢/mile") is a stated rate, like "$40
-# per day". A bare number ("40/day") and other periods keep the slash.
-_AMOUNT_RATE_SLASH = re.compile(
-    r"(?:[$€£][ ]?\d[\d,]*(?:\.\d+)?|(?<![\d.,])\d+(?:\.\d+)?[ ]?¢)(?P<slash>/)"
-    r"(?=(?:day|mile)s?\b)",
-    flags=re.IGNORECASE,
-)
-_ROUND_THE_CLOCK_SLASH = re.compile(r"(?<![\w$.,/])24(?P<slash>/)7(?![\d/%]|[.,]\d)")
-# The end of a sentence, as `_source_clause_spans` cuts clauses.
-_SIGN_SENTENCE_END = re.compile(r";|[.!?](?=[ \t]+[A-ZÄÖÜ(]|[ \t]*(?:\r?\n|\Z))")
-_SIGN_SENTENCE_REACH = 600
-# A sentence that prints an operator or names an operation keeps these signs.
-_SIGN_SENTENCE_OPERATION = re.compile(
-    r"(?<!=)=(?!=)|[×÷]|[\w)][ \t]*\*[ \t]*[\w($]|(?<!\S)x(?=[\s$(\d])|"
-    r"\b(?:formula|ratio|quotient|fraction|proportion|numerator|denominator|"
-    r"divid(?:e[ds]?|ing)|multipl(?:y|ied|ies|ying|ication)|"
-    r"times(?=\s+(?:the|an?|\$|\d))|plus|minus|add(?:s|ed|ing)?|"
-    r"(?<!or\s)less(?!\s+(?:than|often))|"
-    r"subtract(?:s|ed|ing|ion)?|sum|difference|product\s+of|"
-    r"deduct(?:s|ed|ing)?|pro-?\s?rat(?:a|e[ds]?|ing|ion)|"
-    r"averag(?:es?|ed|ing)\s+(?:over|out)|annualiz(?:e[ds]?|ing)|"
-    r"equals(?!\s+or\b)|round(?:s|ed|ing)?\s+(?:up|down|to)|allocating|trended|"
-    r"convert(?:s|ed|ing)?\s+(?:\S+\s+){0,6}?to\s+(?:monthly|weekly|annual)|"
-    r"amounts?\s+by\s+which|(?:greater|lesser|higher|lower|larger|smaller)\s+of|"
-    r"(?:half|third|fourth|quarter|thirds|fourths|quarters)\s+of\s+"
-    r"(?:the|an?|all|his|her|its|their)|"
-    r"(?:reduc|increas|decreas|rais|lower|adjust)(?:e[ds]?|ed|s|ing)?\s+"
-    r"(?:by(?=\s+the)|(?:\S+\s+){0,8}?by(?=\s+(?:(?:the|an?)\s+amount|\$|\d))))\b",
-    flags=re.IGNORECASE,
-)
-# An operator between two amounts, or a negative amount. A dash before a larger
-# amount is a range ("$25 - $50").
-_SIGN_AMOUNT_OPERATION = re.compile(
-    r"[$€£][ ]?(?P<first>\d[\d,]*(?:\.\d+)?)\s*(?P<sign>[+−–-])\s*"
-    r"[$€£][ ]?(?P<second>\d[\d,]*(?:\.\d+)?)|(?<=[A-Za-z]\s)[−-][$€£]\d"
-)
-# "6+ Members", "10+ persons" and "60+ months" mean "or more", not an addition. So
-# does the last label of a size table before a word or an amount of money.
-_COUNT_OR_MORE_PLUS = re.compile(
-    r"(?<![\w.,$€£/+*×÷=−–-])(?P<count>\d{1,3})(?P<plus>\+)"
-    r"(?:(?=\s{0,2}(?:members?|persons?|people|individuals?|children|child|adults?|"
-    r"participants?|recipients?|households?|HHs?|AGs?|"
-    r"years?|quarters?|months?|weeks?|days?|hours?)\b)|"
-    r"(?P<label>(?=\s+(?:[$€£]|[^\W\d_]))))",
-    flags=re.IGNORECASE,
-)
-_SIZE_ROW_CELLS = r"(?:\s+(?:[$€£][ ]?)?\d[\d,]*(?:\.\d+)?)*\s+"
-_SIZE_ROW_REACH = 160
 _LIST_BULLET = "•"
 # Masked typography becomes this sentinel, not a space, so the operand and
 # operator patterns cannot join the words on either side of it.
@@ -889,13 +831,6 @@ _US_ADMINISTRATIVE_PROSE_SCOPE: contextvars.ContextVar[bool] = contextvars.Conte
 # same unit read alike.
 _US_ADMINISTRATIVE_WORD_PROSE: contextvars.ContextVar[bool] = contextvars.ContextVar(
     "_US_ADMINISTRATIVE_WORD_PROSE", default=False
-)
-# Where the slash of "heating/cooling" and of a stated rate ("$40/day") and the
-# plus of "6+ Members" are no operators: US manuals, guidance and rulemaking. US
-# policy documents, forms, regulations and statutes, and the documents of other
-# countries, read as before. Set by `_us_manual_prose_scope`.
-_US_WORD_SIGN_SCOPE: contextvars.ContextVar[bool] = contextvars.ContextVar(
-    "_US_WORD_SIGN_SCOPE", default=False
 )
 # The proven running header and footer items of the unit under analysis, as
 # (text, kind) pairs. A page unit prints a header at the top of the page (`10/24
@@ -9923,6 +9858,10 @@ _PRINTED_SIZE_TABLE_PAGE_TITLE = re.compile(
 _PROVEN_PRINTED_SIZE_TABLES: contextvars.ContextVar[frozenset[str]] = (
     contextvars.ContextVar("proven_printed_size_tables", default=frozenset())
 )
+# The unit's plain row, whose slash or plus is part of a label (`plain_rows`).
+_PLAIN_ROW: contextvars.ContextVar[PlainRow | None] = contextvars.ContextVar(
+    "_PLAIN_ROW", default=None
+)
 
 
 def _is_complete_printed_size_table(table: re.Match[str]) -> bool:
@@ -10073,100 +10012,20 @@ def _printed_size_table_heading_star_spans(source_text: str) -> list[tuple[int, 
 def _proven_printed_size_table_scope(
     corpus_citation_path: str, unit_source_text: str
 ) -> Iterator[None]:
-    """Read the heading stars of the unit's proven tables as footnote marks."""
+    """Read the heading stars of the unit's proven tables as footnote marks.
+
+    In US manuals and guidance also the slash or plus of the unit's plain row.
+    """
 
     token = _PROVEN_PRINTED_SIZE_TABLES.set(
         _proven_printed_size_tables(corpus_citation_path, unit_source_text)
     )
+    plain_row = _PLAIN_ROW.set(find_plain_row(corpus_citation_path, unit_source_text))
     try:
         yield
     finally:
+        _PLAIN_ROW.reset(plain_row)
         _PROVEN_PRINTED_SIZE_TABLES.reset(token)
-
-
-def _computes_with_amounts(sentence: str) -> bool:
-    """Whether a sentence adds or subtracts printed amounts ("$400-$50")."""
-
-    return any(
-        match["sign"] is None
-        or match["sign"] == "+"
-        or float(match["first"].replace(",", ""))
-        > float(match["second"].replace(",", ""))
-        for match in _SIGN_AMOUNT_OPERATION.finditer(sentence)
-    )
-
-
-def _sentence_states_operation(text: str, start: int, end: int) -> bool:
-    """Whether the sentence around ``text[start:end]`` states an operation.
-
-    Only the sentence decides, so a clause, a proof excerpt that holds the
-    sentence and the whole unit read alike.
-    """
-
-    floor = max(0, start - _SIGN_SENTENCE_REACH)
-    sentence_start = max(
-        (match.end() for match in _SIGN_SENTENCE_END.finditer(text, floor, start)),
-        default=floor,
-    )
-    ceiling = min(len(text), end + _SIGN_SENTENCE_REACH)
-    sentence_end = _SIGN_SENTENCE_END.search(text, end, ceiling)
-    sentence = text[sentence_start : sentence_end.start() if sentence_end else ceiling]
-    return bool(
-        _SIGN_SENTENCE_OPERATION.search(sentence) or _computes_with_amounts(sentence)
-    )
-
-
-def _name_and_rate_slash_spans(text: str) -> list[tuple[int, int]]:
-    """Spans of the slashes in a closed name, a daily or mileage rate and "24/7"."""
-
-    if not _US_WORD_SIGN_SCOPE.get():
-        return []
-    return [
-        match.span("slash")
-        for pattern in (
-            _ALLOWANCE_NAME_SLASH,
-            _RULE_HEADING_SLASH,
-            _AMOUNT_RATE_SLASH,
-            _ROUND_THE_CLOCK_SLASH,
-        )
-        for match in pattern.finditer(text)
-        if not _sentence_states_operation(text, *match.span("slash"))
-    ]
-
-
-def _size_label_before(text: str, end: int, size: int) -> re.Match[str] | None:
-    """The table label that ends in ``size`` ("5", "4-5"), then only amounts."""
-
-    return re.compile(
-        rf"(?<![\w$€£.,/+-])(?:(?P<low>\d{{1,2}})[ ]?[-–][ ]?)?{size}{_SIZE_ROW_CELLS}\Z"
-    ).search(text, max(0, end - _SIZE_ROW_REACH), end)
-
-
-def _or_more_plus_spans(text: str) -> list[tuple[int, int]]:
-    """Spans of the plus in "6+ Members" and in the last label of a size table.
-
-    A label without a word of its own needs the two labels before it, alone or
-    with their amounts ("4 5 6+", "4 $223 5 $261 6+ $299"), or one range from 1
-    ("1-5 6+").
-    """
-
-    if not _US_WORD_SIGN_SCOPE.get():
-        return []
-    spans: list[tuple[int, int]] = []
-    for match in _COUNT_OR_MORE_PLUS.finditer(text):
-        if match["label"] is not None:
-            size = int(match["count"])
-            last = _size_label_before(text, match.start(), size - 1)
-            if last is None:
-                continue
-            low = last["low"]
-            if low != "1" and not _size_label_before(
-                text, last.start(), int(low or size - 1) - 1
-            ):
-                continue
-        if not _sentence_states_operation(text, *match.span("plus")):
-            spans.append(match.span("plus"))
-    return spans
 
 
 def _without_manual_typography_operators(source_text: str) -> str:
@@ -10180,10 +10039,12 @@ def _without_manual_typography_operators(source_text: str) -> str:
             masked[match.start() : match.end()] = _TYPOGRAPHY_MASK * (
                 match.end() - match.start()
             )
+    plain_row = _PLAIN_ROW.get()
     for start, end in (
         *_worksheet_referral_typography_spans(source_text),
         *_proven_household_size_row_dash_spans(source_text),
         *_printed_size_table_heading_star_spans(source_text),
+        *(plain_row.sign_spans(source_text) if plain_row else ()),
     ):
         masked[start:end] = _TYPOGRAPHY_MASK * (end - start)
     other_bullets: list[tuple[int, int]] = []
@@ -10199,13 +10060,7 @@ def _without_manual_typography_operators(source_text: str) -> str:
         for start, end in other_bullets:
             if _is_list_item_article_bullet(source_text, start, end):
                 masked[start] = _TYPOGRAPHY_MASK
-    without_typography = "".join(masked)
-    states_formula = bool(_MANUAL_FORMULA_SIGNAL.search(without_typography))
-    for start, end in (
-        *_name_and_rate_slash_spans(without_typography),
-        *_or_more_plus_spans(without_typography),
-    ):
-        masked[start:end] = _TYPOGRAPHY_MASK * (end - start)
+    states_formula = bool(_MANUAL_FORMULA_SIGNAL.search("".join(masked)))
     if not states_formula:
         for match in _ORDINAL_RANGE_DASH.finditer(source_text):
             masked[match.start("dash") : match.end("dash")] = _TYPOGRAPHY_MASK * (
@@ -22820,9 +22675,6 @@ def _us_manual_prose_scope(
     )
     is_administrative = _is_us_administrative_prose_citation_path(corpus_citation_path)
     administrative = _US_ADMINISTRATIVE_PROSE_SCOPE.set(is_administrative)
-    word_signs = _US_WORD_SIGN_SCOPE.set(
-        _is_us_word_sign_citation_path(corpus_citation_path)
-    )
     word_prose = _US_ADMINISTRATIVE_WORD_PROSE.set(
         is_administrative
         and unit_source_text is not None
@@ -22832,20 +22684,8 @@ def _us_manual_prose_scope(
         yield
     finally:
         _US_ADMINISTRATIVE_WORD_PROSE.reset(word_prose)
-        _US_WORD_SIGN_SCOPE.reset(word_signs)
         _US_ADMINISTRATIVE_PROSE_SCOPE.reset(administrative)
         _US_MANUAL_PROSE_SCOPE.reset(scope)
-
-
-def _is_us_word_sign_citation_path(corpus_citation_path: str) -> bool:
-    """A US manual, guidance document or rulemaking notice."""
-
-    parts = corpus_citation_path.strip("/").split("/")
-    return bool(
-        _US_CORPUS_CITATION_PATH.match(corpus_citation_path)
-        and len(parts) > 1
-        and parts[1] in {"manual", "guidance", "rulemaking"}
-    )
 
 
 def _is_us_administrative_prose_citation_path(corpus_citation_path: str) -> bool:
@@ -34558,17 +34398,33 @@ def _companion_test_issues(
                 found=f"no case at {rendered}",
             )
         )
-    from .open_ended_rows import open_ended_row_issues
-
-    issues.extend(
-        open_ended_row_issues(
-            boundary_branches,
-            branches=branches,
-            asserted_by_rule=asserted_by_rule,
-            declarations=input_declarations or {},
-            corpus_citation_path=corpus_citation_path,
+    plain_row = _PLAIN_ROW.get()
+    if (
+        boundary_branches
+        and plain_row
+        and plain_row.amounts
+        and not open_row_is_shown(
+            plain_row,
+            asserted_by_rule,
+            lambda name: _rule_transitive_read_names(name, principal_rules),
         )
-    )
+    ):
+        size, amount = plain_row.size, plain_row.amounts[-1]
+        issues.append(
+            ValidationIssue(
+                "[complete-source-unit:tests] Companion tests stop at the last printed "
+                f"row: `{plain_row.label}` holds for every size from {size} up. For "
+                "each output of this table, add cases at "
+                f"{size} and at {size + 1} that assert {_boundary_value_text(amount)}, "
+                "through one size input that its rule reads, and let the formula read "
+                f"every larger size as {size} (such as `min(size, {size})`).",
+                check=CHECK_TESTS_BOUNDARY_UNEXERCISED,
+                subject=IssueSubject(citation=corpus_citation_path),
+                expected=f"cases at {size} and above for each output of the table",
+                found="an output without them",
+                evidence=plain_row.label,
+            )
+        )
 
     exception_branches = _source_exception_branches(
         source_text,
