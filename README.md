@@ -219,7 +219,7 @@ overrides the directory and `OPENAI_API_KEY` in the environment also satisfies
 the check. When neither is present `encode` stops with a clear error before
 starting a run. Other backends stay available explicitly with
 `--backend claude`, `--backend claude-api` or `--backend openai`. Without
-`--model` and `--escalation-model`, both Claude backends use `claude-opus-5-5`
+`--model` and `--escalation-model`, both Claude backends use `claude-opus-5-6`
 for each. Both put every context file whole in the prompt and stop if a copy
 changed after it was prepared; `--backend claude` runs the Claude CLI without
 tools and sends the prompt on standard input. It ends with a clear error when
