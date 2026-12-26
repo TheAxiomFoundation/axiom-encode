@@ -15809,8 +15809,7 @@ Import and context rules:
                 f"canonical RuleSpec output whose local name is "
                 f"`{policyengine_rule_hint}`; use its full "
                 "`jurisdiction:path#rule` id when the artifact has a legal "
-                "pointer. So assert each parameter beside that output, not in a "
-                "case of its own.\n"
+                "pointer. Assert the parameters beside that output.\n"
             )
         elif policyengine_rule_hint:
             oracle_rule = (
@@ -16278,8 +16277,7 @@ Protected atomic-composition requirements:
             """
 Complete-source-unit mode is enabled for this request:
 - Treat the entire authoritative `./source.txt` body as the completeness
-  inventory. `module.summary` is only a concise reviewer orientation and
-  contributes nothing to completeness accounting.
+  inventory. `module.summary` contributes nothing to completeness accounting.
 - Every explicit computation stated in the source unit must have a principal
   `kind: derived` or `kind: derived_relation` output. Naming its constants as
   parameters without encoding the stated formula is invalid. Do not defer an
@@ -16451,7 +16449,7 @@ RuleSpec requirements:
 - Do not invent schema keys like `namespace:`, `parameter`, `variable`, or `rule:`.
 - Rule kinds are `parameter`, `derived`, `derived_relation`, `data_relation`, or `source_relation`. Use `parameter` for named source scalars when it fits the local schema, `derived` for entity-scoped outputs, `derived_relation` when source text defines a filtered legal membership relation, `data_relation` for runtime predicates, and `source_relation` for non-executable legal/provenance edges. The numeric invariant is the named concept: source-stated amounts, rates, thresholds, caps, limits, and table/grid cells should be named so consuming formulas can reference names instead of embedding literals.
 - This numeric invariant applies in mixed deferred or entity-unsupported provisions too. Defer the unsupported output under `module.deferred_outputs[]`, but keep any independent source-stated scalar legal values as `kind: parameter` rules rather than dropping them into prose.
-- Use one `kind: parameter` table for each printed column, with `indexed_by` and versioned `values`, for source-stated numeric tables/scales keyed by household size, family size, income band, age band, or another row key. Do not encode those cells as `match` arms or numeric literals inside a derived formula. For source tables with interval/range row labels such as "at least / but less than" bands, do not create one scalar parameter per row, bound, or cell with names like `*_row_0_upper_*`, `*_row_3_rate`, or `*_lower_bound_band_9`. Define a source-backed band selector as a `derived` rule, store each substantive output column as a `kind: parameter` with `indexed_by: <band_selector>` and versioned `values`, and have the exported outputs look up the indexed table. Indexed table keys must be integer band ids such as `0`, `1`, and `2`; do not use decimal row thresholds like `1.33`, `2.5`, or strings such as `2_5_to_less_than_3_0` as lookup keys. Store source-stated row bounds as private named bound concepts or private indexed table/grid bound columns, and have the selector reference those names while returning integer band ids. If interpolation or clamping needs the active row bounds before native interval-table support exists, store lower/upper bounds as private indexed parameter columns and reference those names in derived formulas; do not repeat bound literals outside the selector. Preserve source row identity: open lower or upper interval cells are real rows, not defaults and not dropped rows; omit only the open side of the predicate.
+- Use one indexed `kind: parameter` table for each numeric result in scope, with `indexed_by` and versioned `values`, for source-stated numeric tables/scales keyed by household size, family size, income band, age band, or another row key. Keep every row key, category, condition and period that applies to it. Do not encode those cells as `match` arms or numeric literals inside a derived formula. For source tables with interval/range row labels such as "at least / but less than" bands, do not create one scalar parameter per row, bound, or cell with names like `*_row_0_upper_*`, `*_row_3_rate`, or `*_lower_bound_band_9`. Define a source-backed band selector as a `derived` rule, store each substantive output column as a `kind: parameter` with `indexed_by: <band_selector>` and versioned `values`, and have the exported outputs look up the indexed table. Indexed table keys must be integer band ids such as `0`, `1`, and `2`; do not use decimal row thresholds like `1.33`, `2.5`, or strings such as `2_5_to_less_than_3_0` as lookup keys. Store source-stated row bounds as private named bound concepts or private indexed table/grid bound columns, and have the selector reference those names while returning integer band ids. If interpolation or clamping needs the active row bounds before native interval-table support exists, store lower/upper bounds as private indexed parameter columns and reference those names in derived formulas; do not repeat bound literals outside the selector. Preserve source row identity: open lower or upper interval cells are real rows, not defaults and not dropped rows; omit only the open side of the predicate.
 - Indexed parameter `values` keys must be integers. If a source table maps textual labels such as county names, program names, payment codes, provider classes, or other strings to an amount, rate, or numeric classification, do not put those strings under `values:` and do not set `indexed_by` to a text input. Instead encode a `derived` selector/result using string equality or `match` arms over the source-stated text labels, or encode source-stated boolean predicates for listed categories and combine them. Keep the text labels in proof excerpts/tests, not as parameter table keys. Do not use an `indexed_by` table with numeric keys merely to encode rows whose source keys are text labels; integer table keys are for real numeric bands or explicit source row numbers, not invented positions for code pairs like Federal Code/State OS Code.
 - For long source-stated text-label lists, do not emit one giant `or` chain or one giant `match` with every label. Large nested formula trees can exceed the compiled artifact parser's recursion limit. If a category list has more than about 25 text labels, split it into private source-backed `dtype: Judgment` helper predicates for chunks of that category (for example `zone_3_county_group_1`, `zone_3_county_group_2`), keep each helper formula to at most 25 text comparisons, and make the exported selector combine the helpers with a short conditional.
 - Do not treat the final interval row as open-ended unless the source row is actually open-ended. If the last source row has an upper bound, the selector must return an out-of-table sentinel above that bound and the principal output must handle that sentinel. Include a companion test above the final bounded row so the generated artifact cannot silently extend the table.
@@ -17148,10 +17146,10 @@ RuleSpec requirements:
       rename the output to the conclusion and keep the required fact as a
       distinct local input.
   2. Test input inventory: for every local factual identifier referenced by a
-     local derived formula, every companion test case assigns the corresponding
-     `#input.<fact>` explicitly, including false facts. Do not rely on implicit
-     defaults. Every `kind: parameter` rule is asserted by its own name; a case
-     that asserts only parameters assigns nothing but a table's index.
+     local derived formula, every companion case that asserts a derived rule
+     assigns the corresponding `#input.<fact>` explicitly, including false facts.
+     Do not rely on implicit defaults. The parameters are asserted as the rule on
+     parameter cases says.
      A local `#input.<fact>` cannot have the same name as a local derived rule:
      that name resolves to the computed rule, not an independently assignable
      fact. In a `#relation.<name>` row, assign source-grounded factual child
@@ -17193,7 +17191,7 @@ module:
   source_verification:
     corpus_citation_path: <corpus citation path from this prompt>
   summary: |-
-    <one to three whole sentences of the source>
+    <the source's main rule and what ends it, in whole sentences>
 rules:
   - name: example_amount
     kind: parameter

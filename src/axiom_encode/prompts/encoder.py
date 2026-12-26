@@ -12,28 +12,44 @@ __version__ = 12
 
 # The rules below stand once and go into both prompts: this one and the eval
 # prompt of `harness/evals.py`. Put a rule that both need here, not in two copies.
-SUMMARY_RULE = """- Write `module.summary: |-` as one to three whole sentences copied from the
-  source, the ones that state its main rule (for a page without sentences, its
-  title). Never cut a sentence off. Corpus-backed validation reads the
-  authoritative source from `corpus.provisions`."""
+SUMMARY_RULE = """- Write `module.summary: |-` as a few whole sentences copied from the source: the
+  main rule, and every exclusion or condition that ends it (for a page without
+  sentences, its title). Never cut a sentence off. Some checks read this text as
+  the source."""
 
-LAST_DAY_RULE = """- Last day: when the source prints the year, period or last day for which an
-  amount holds, end that version with `effective_to: 'YYYY-MM-DD'`, the last day
-  of that period (calendar year 2026 ends on 2026-12-31). It is inclusive and
-  never before `effective_from`. A local derived rule ends when an amount that it
-  uses ends, and no companion period starts later. When the source prints none of
-  these, write no `effective_to`; never infer one from a later edition."""
+LAST_DAY_RULE = """- Last day: write `effective_to: 'YYYY-MM-DD'` only when the source expressly
+  bounds the time for which a rule or amount applies, with a last calendar day
+  ("through September 30, 2026", "for calendar year 2026", the tax year that a
+  tax form prints). That day is inclusive and never before `effective_from`. The
+  year in which something begins, a payment period and the year of an edition
+  are no end; never infer one from a later edition. A derived rule also ends
+  where the versions of a local amount that it uses stop or leave a gap; where
+  the next version follows at once, it runs on. A case starts inside a version
+  of every rule that it asserts. The exception: a module of income limits by
+  household size under a percent-of-poverty caption ("130% of the Federal
+  Poverty Level") has no `effective_to`, even for a row that prints its last
+  day, because a check refuses it there."""
 
-OPEN_POINT_RULE = """- Leave open what the source leaves open (a bound, a zero outcome, a missing
-  condition or case): say it in the rule's `description:` as `The source states
-  no ...`, and never settle it with a condition, floor or zero of your own."""
+OPEN_POINT_RULE = """- Encode every condition that the source states, and leave open what it leaves
+  open (a bound, a zero outcome, a missing condition or case): never settle it
+  with a condition, floor or zero of your own. Name the missing point in the
+  rule's `description:` in neutral words, such as `minimum age unspecified in the
+  source`. Keep `no`, `not`, `limit`, `other`, `except` and `ineligible` out of
+  that phrase: checks read them as the rule's own meaning."""
 
-PARAMETER_CASES_RULE = """- Assert every `kind: parameter` rule by its own name, in companion cases that
-  assert only parameters: one case for each dated version. For a table, one case
-  for each printed row assigns its index as `#input.<index>` and expects one cell
-  of each table with that index. Where the index is a derived or imported rule, a
-  table has two indexes, or a fraction has no finite decimal (`1 / 3`), assert
-  the derived rule that uses the value instead."""
+PARAMETER_CASES_RULE = """- Assert every local `kind: parameter` rule by its own name, in companion cases
+  that assert only parameters: one case for each dated version, and for a table
+  one case for each row of that version, with the table's index assigned as
+  `#input.<index>`. The exceptions:
+  - A case asserts several tables only if each of them has its row. Never expect
+    a cell that the source does not print.
+  - When this prompt names an output that every case must assert, assert the
+    parameters beside that output.
+  - Never assert a table with two indexes, or one whose index is itself a rule.
+    Assert a derived rule that uses it instead.
+  - For a fraction without a finite decimal (`1 / 3`), assert a derived rule that
+    uses it, or its value with 16 digits if none does.
+  - In a module without a derived rule, never add one only for a test."""
 
 SOURCE_SCOPE_PROTOCOL = """Source-scope protocol:
 - Match each executable rule's `entity:` to the legal subject stated by the
@@ -337,10 +353,12 @@ Repository context:
   here forces ungrounded synthetic gates downstream.
 """
 
-_TABLES_PROTOCOL = """- Use one `kind: parameter` table for each printed column, with `indexed_by` and
-  versioned `values`, for source-stated numeric tables/scales keyed by household
-  size, family size, income band, age band, or another row key. Do not encode
-  those cells as `match` arms or numeric literals inside a derived formula.
+_TABLES_PROTOCOL = """- Use one indexed `kind: parameter` table for each numeric result in scope, with
+  `indexed_by` and versioned `values`, for source-stated numeric tables/scales
+  keyed by household size, family size, income band, age band, or another row
+  key. Keep every row key, category, condition and period that applies to it. Do
+  not encode those cells as `match` arms or numeric literals inside a derived
+  formula.
 - In a state-specific RuleSpec repository, if the source is a multi-state or
   multi-jurisdiction table, encode only the row(s) for the target repository's
   jurisdiction. Do not invent a fake `State` entity, row-index input, or
@@ -1559,10 +1577,10 @@ _SELF_CHECK = """- Before finalizing, do this self-check:
       rename the output to the conclusion and keep the required fact as a
       distinct local input.
   2. Test input inventory: for every local factual identifier referenced by a
-     local derived formula, every companion test case assigns the corresponding
-     `#input.<fact>` explicitly, including false facts. Do not rely on implicit
-     defaults. Every `kind: parameter` rule is asserted by its own name; a case
-     that asserts only parameters assigns nothing but a table's index. If a
+     local derived formula, every companion case that asserts a derived rule
+     assigns the corresponding `#input.<fact>` explicitly, including false facts.
+     Do not rely on implicit defaults. The parameters are asserted as the rule on
+     parameter cases says. If a
      local amount formula has a branch returning 0, include a companion case
      that asserts that local output is 0.
      For imported modules, only assign imported `#input` or `#relation` keys
@@ -1596,7 +1614,7 @@ module:
   proof_validation:
     required: true
   summary: |-
-    <one to three whole sentences of the source>
+    <the source's main rule and what ends it, in whole sentences>
 rules:
   - name: example_amount
     kind: parameter
@@ -1674,7 +1692,7 @@ module:
   proof_validation:
     required: true
   summary: |-
-    <one to three whole sentences of the source>
+    <the source's main rule and what ends it, in whole sentences>
 rules:
   - name: example_amount
     kind: parameter
@@ -1825,8 +1843,7 @@ ENCODER_PROMPT = _assemble(*_PROMPT_BLOCKS)
 _COMPLETE_SOURCE_UNIT_PROTOCOL = """
 Complete-source-unit mode is enabled for this request:
 - Treat the entire authoritative source unit as the completeness inventory.
-  `module.summary` is only a concise reviewer orientation and contributes
-  nothing to completeness accounting.
+  `module.summary` contributes nothing to completeness accounting.
 - Every explicit computation stated in the source unit must have a principal
   `kind: derived` or `kind: derived_relation` output. Naming its constants as
   parameters without encoding the stated formula is invalid. Do not defer an

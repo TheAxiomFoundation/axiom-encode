@@ -437,7 +437,7 @@ def _embedded_literals(
     )
     literals = set()
     for issue in pipeline._check_embedded_scalar_literals(
-        rules_file, month_source_texts=(source_text,)
+        rules_file, source_texts=(source_text,)
     ):
         assert issue.startswith("Embedded scalar literal: ")
         literals.add(issue.split(" embeds ", 1)[1].split(" ", 1)[0])

@@ -6446,8 +6446,8 @@ def test_build_eval_prompt_targets_rulespec_yaml(tmp_path):
     assert "Avoid exact equality boundaries for ratios or percentages" in prompt
     normalized_prompt = " ".join(prompt.split())
     assert (
-        "Assert every `kind: parameter` rule by its own name, in companion cases "
-        "that assert only parameters: one case for each dated version."
+        "Assert every local `kind: parameter` rule by its own name, in companion "
+        "cases that assert only parameters: one case for each dated version"
         in normalized_prompt
     )
     assert "cover parameters through derived outputs" not in normalized_prompt
@@ -6584,7 +6584,7 @@ def test_build_eval_prompt_for_rate_only_source_id_limits_scope(tmp_path):
     assert "Do not encode the downstream tax" in prompt
     assert "Prefer `kind: parameter`, `dtype: Rate`" in prompt
     assert "boundary must stay acyclic" in prompt
-    assert "Assert every `kind: parameter` rule by its own name" in prompt
+    assert "Assert every local `kind: parameter` rule by its own name" in prompt
     assert "one source-period snapshot case" not in prompt
 
 
@@ -16648,7 +16648,7 @@ class TestEvalPrompt:
             "Do not respond with summaries, markdown prose, or file-write confirmations"
             in prompt
         )
-        assert "as one to three whole sentences copied from the" in prompt
+        assert "as a few whole sentences copied from the source" in prompt
         assert "concise exact audit excerpt" not in prompt
         assert (
             "do not use inline assignment syntax like `:=` inside formula blocks"
@@ -26606,8 +26606,8 @@ rules: []
             "Every local executable `kind: derived` or `kind: derived_relation` rule"
             in prompt
         )
-        assert "Assert every `kind: parameter` rule by its own name" in prompt
-        assert "So assert each parameter beside that output" in prompt
+        assert "Assert every local `kind: parameter` rule by its own name" in prompt
+        assert "Assert the parameters beside that output" in prompt
         assert "Use `holds` and `not_holds` for actual `dtype: Judgment`" in prompt
         assert "Use YAML booleans `true` and `false` for local factual" in prompt
         assert (
