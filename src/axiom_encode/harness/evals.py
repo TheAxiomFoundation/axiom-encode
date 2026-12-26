@@ -12761,7 +12761,13 @@ def _copy_validation_overlay_tree(
     dirs_exist_ok: bool = False,
     ignore: Callable[[str, list[str]], set[str]] = _validation_overlay_ignore,
 ) -> None:
-    """Copy a validation tree without ever dereferencing source symlinks."""
+    """Copy a validation tree, refusing the symlinks that its listings show.
+
+    ``ignore`` sees each directory's names once, before the copy. A file that
+    becomes a symlink after that is refused where files are cloned, and followed
+    where ``copy2`` copies them. A directory that becomes one after its parent
+    was listed is followed either way.
+    """
     safe_source = validate_rulespec_context_directory(source, source)
     if safe_source is None:
         raise UnsafeRulespecContextPath(
