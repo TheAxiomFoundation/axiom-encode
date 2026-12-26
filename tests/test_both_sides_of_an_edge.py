@@ -252,6 +252,13 @@ def test_the_limit_is_named_as_a_plain_number():
             {1.5: 90},
         ),
         (
+            "the share is more than 0 percent",
+            "if share > 0: 90 else: 0",
+            "share",
+            "Rate",
+            {0: 0},
+        ),
+        (
             "the share is more than 25%",
             "if share > 0.25: 90 else: 0",
             "share",
@@ -286,9 +293,9 @@ def test_two_ends_in_two_rules_are_not_noted():
         del rule["unit"]
         module["rules"].append(rule)
     cases = _cases("monthly_income", {500: 0, 600: 0})
-    for case, enough in zip(cases, (False, True), strict=True):
-        case["output"][f"{PREFIX}enough"] = "holds" if enough else "not_holds"
-        case["output"][f"{PREFIX}low"] = "not_holds" if enough else "holds"
+    # Each rule has a case at its own end only.
+    for case, name in zip(cases, ("enough", "low"), strict=True):
+        case["output"][f"{PREFIX}{name}"] = "not_holds"
     issues = _analyse(source, yaml.safe_dump(module), cases, both_sides_of_edges=True)
     assert not _of(issues, BOUNDARY)
     assert not _of(issues, CHECK)
@@ -325,6 +332,23 @@ def test_the_rule_compares_the_input_with_the_limit_once(formula, noted):
     limit["versions"].append({"effective_from": "2027-01-01", "formula": "500"})
     issues = _analyse(source, yaml.safe_dump(module), cases, **options)
     assert not _of(issues, CHECK)
+
+
+def test_a_comparison_with_another_amount_is_not_the_limit():
+    source, _formula, name, dtype = MORE_THAN
+    formula = "if monthly_income > limit and monthly_rent > floor: 90 else: 0"
+    module = yaml.safe_load(_module(source, formula, name, dtype))
+    module["inputs"].append({**module["inputs"][0], "name": "monthly_rent"})
+    for parameter, amount in (("limit", "500"), ("floor", "200")):
+        rule = _rule(parameter, amount, source, kind="parameter")
+        del rule["entity"]
+        module["rules"].append(rule)
+    cases = _cases(name, {500: 0})
+    cases[0]["input"][f"{PREFIX}input.monthly_rent"] = 300
+    issues = _analyse(source, yaml.safe_dump(module), cases, both_sides_of_edges=True)
+    assert not _of(issues, BOUNDARY)
+    (issue,) = _of(issues, CHECK)
+    assert _note(name, 500, "above") in issue
 
 
 def _two_outputs(*cases):

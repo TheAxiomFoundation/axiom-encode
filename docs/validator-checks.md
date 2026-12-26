@@ -1696,9 +1696,8 @@ side closes it, at any distance, if it asserts the same output. It comes only if
 - the output is new, as with the check that every dated version is tested;
 - `tests/boundary-unexercised` asks for a case at the limit, as after "more than", "less
   than" and "at least", and one counts. The limit is printed in figures;
-- the rule has one formula, and exactly one comparison in it reads the input. The input
-  stands alone against a named amount or a number that is exactly the printed one, and the
-  sign fits the words.
+- the rule has one formula, and exactly one comparison in it reads the input: the plain
+  input against a named amount or a number that is the printed one.
 
 There is no note for a range with two ends, a calendar year or a percentage.
 

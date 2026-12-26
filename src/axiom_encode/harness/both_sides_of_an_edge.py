@@ -10,10 +10,10 @@ It looks at a limit whose own case already counts
 
 * the source prints the limit in figures, and the companion check reads from the sentence
   on which side of it the number itself lies, as in "more than $500";
-* a rule that the case at the limit asserts has one formula, and exactly one comparison in
-  it reads the input: the plain input against a named amount or a number that is exactly
-  the printed one on the date of the case, with the limit on the same side;
-* no case that asserts the same rule gives the input any value on the other side.
+* a rule whose case counts there has one formula, and exactly one comparison in it reads
+  the input: the plain input against a named amount or a number that is the printed one;
+* a case that asserts this rule gives the input the printed number, and none gives it a
+  value on the other side.
 
 It is silent about a range with two ends, a calendar year and a percentage.
 """
@@ -81,10 +81,6 @@ def _other_side(interval: Any, start: int, end: int) -> bool | None:
     return not interval.lower_inclusive
 
 
-_ABOVE: Final = {">": True, "<=": True, ">=": False, "<": False}
-_MIRRORED: Final = {">": "<", "<": ">", ">=": "<=", "<=": ">="}
-
-
 def _tree(rule: Mapping[str, Any]) -> fn.Node | None:
     """The one formula of a rule, or ``None``."""
 
@@ -103,30 +99,14 @@ def _tree(rule: Mapping[str, Any]) -> fn.Node | None:
         return None
 
 
-def _value_on(rule: Mapping[str, Any], day: str) -> Fraction | None:
-    """The number of a named amount on one day."""
-
-    found: dict[str, str] = {}
-    versions = rule.get("versions")
-    for version in versions if isinstance(versions, list) else ():
-        if not isinstance(version, Mapping) or version.get("formula") is None:
-            return None
-        first = str(version.get("effective_from") or "")[:10]
-        last = str(version.get("effective_to") or "9999-12-31")[:10]
-        if re.fullmatch(r"\d{4}-\d\d-\d\d", first) is None or first in found:
-            return None
-        if first <= day <= last:
-            found[first] = str(version["formula"])
-    return ss._parameter_value(found[max(found)]) if found else None
-
-
 def _compared_input(
-    rule: Mapping[str, Any],
-    day: str,
-    printed: _Printed,
-    rules: Mapping[str, Mapping[str, Any]],
+    rule: Mapping[str, Any], number: Fraction, rules: Mapping[str, Mapping[str, Any]]
 ) -> str | None:
-    """The one input that the rule compares with the limit, if it has the form."""
+    """The one input that the rule compares with the limit, if it has the form.
+
+    The edge check has already settled that the sign fits the words and that a named
+    amount has this number on the day of the case.
+    """
 
     tree = _tree(rule)
     if tree is None:
@@ -134,38 +114,32 @@ def _compared_input(
 
     def is_limit(node: fn.Node) -> bool:
         if isinstance(node, fn.Num):
-            return node.value == printed.number
+            return node.value == number
         limit = rules.get(node.id, {}) if isinstance(node, fn.Name) else {}
-        return (
-            str(limit.get("kind") or "").strip() == "parameter"
-            and _value_on(limit, day) == printed.number
+        return str(limit.get("kind") or "").strip() == "parameter" and any(
+            ss._parameter_value(formula) == number
+            for _path, formula in ss._rule_formulas(limit)
         )
 
     compares = [node for node in fn.walk(tree) if isinstance(node, fn.Compare)]
-    found: list[str] = []
-    for node in compares:
-        if not any(is_limit(side) for side in (node.left, *node.comparators)):
-            continue
-        if len(node.ops) != 1 or node.ops[0] not in _ABOVE:
-            return None
-        left, right, sign = node.left, node.comparators[0], node.ops[0]
-        if is_limit(left):
-            left, right, sign = right, left, _MIRRORED[sign]
-        if (
-            not isinstance(left, fn.Name)
-            or left.id in rules
-            or not is_limit(right)
-            or _ABOVE[sign] is not printed.above
-        ):
-            return None
-        found.append(left.id)
+    found = {
+        side.id
+        for node in compares
+        if len(node.ops) == 1
+        for side, other in (
+            (node.left, node.comparators[0]),
+            (node.comparators[0], node.left),
+        )
+        if isinstance(side, fn.Name) and side.id not in rules and is_limit(other)
+    }
     if len(found) != 1:
         return None
+    (name,) = found
     readers = sum(
-        any(isinstance(part, fn.Name) and part.id == found[0] for part in fn.walk(node))
+        any(isinstance(part, fn.Name) and part.id == name for part in fn.walk(node))
         for node in compares
     )
-    return found[0] if readers == 1 else None
+    return name if readers == 1 else None
 
 
 @dataclass(frozen=True)
@@ -186,55 +160,40 @@ def open_sides(
     boundary: Any,
     interval: Any,
     *,
-    at_edge: Iterable[tuple[str, Mapping[str, Any]]],
+    rule_names: Iterable[str],
     cases_by_rule: Mapping[str, Sequence[Mapping[str, Any]]],
     rules: Mapping[str, Mapping[str, Any]],
     key_names: Callable[[object], Collection[str]],
-    day_of: Callable[[Mapping[str, Any]], str],
 ) -> dict[OpenSide, list[str]]:
     """Each open side of one printed limit, with the rules whose cases leave it open.
 
     ``boundary`` is the limit in ``text`` and ``interval`` the range that the companion
-    check reads around it. ``at_edge`` holds each rule and case that count at the limit,
-    ``cases_by_rule`` the cases that assert a rule.
+    check reads around it. ``rule_names`` are the rules with a case that counts at the
+    limit, ``cases_by_rule`` the cases that assert a rule.
     """
 
     printed = _printed(text, boundary, interval)
-    if printed is None:
-        return {}
-
-    def values(case: Mapping[str, Any], name: str) -> list[Fraction]:
-        inputs = case.get("input")
-        return [
-            Fraction(str(given))
-            for key, given in (inputs.items() if isinstance(inputs, dict) else ())
-            if isinstance(given, (int, float))
-            and not isinstance(given, bool)
-            and math.isfinite(given)
-            and name in key_names(key)
-        ]
-
     found: dict[OpenSide, list[str]] = {}
-    seen: set[tuple[str, str]] = set()
-    for rule_name, case in at_edge:
-        rule_and_day = rule_name, day_of(case)
-        if rule_and_day in seen:
+    for rule_name in rule_names if printed is not None else ():
+        name = _compared_input(rules.get(rule_name, {}), printed.number, rules)
+        if name is None:
             continue
-        seen.add(rule_and_day)
-        name = _compared_input(
-            rules.get(rule_name, {}), rule_and_day[1], printed, rules
-        )
-        if name is None or values(case, name) != [printed.number]:
-            continue
-        if any(
-            given != printed.number and (given > printed.number) is printed.above
-            for other in cases_by_rule.get(rule_name, ())
-            for given in values(other, name)
+        given = {
+            Fraction(str(value))
+            for case in cases_by_rule.get(rule_name, ())
+            if isinstance(case.get("input"), dict)
+            for key, value in case["input"].items()
+            if isinstance(value, (int, float))
+            and not isinstance(value, bool)
+            and math.isfinite(value)
+            and name in key_names(key)
+        }
+        if printed.number in given and not any(
+            value > printed.number if printed.above else value < printed.number
+            for value in given
         ):
-            continue
-        names = found.setdefault(OpenSide(name, printed.figure, printed.above), [])
-        if rule_name not in names:
-            names.append(rule_name)
+            side = OpenSide(name, printed.figure, printed.above)
+            found.setdefault(side, []).append(rule_name)
     return found
 
 

@@ -34324,16 +34324,10 @@ def _companion_test_issues(
                     authoritative_numeric_recall_text(branch.text),
                     boundary,
                     interval,
-                    at_edge=[
-                        (name, case)
-                        for name in _rules_covering_branch(branch, principal_rule_paths)
-                        for case in asserted_by_rule.get(name, ())
-                        if (name, f"case:{id(case)}") in edge_witnesses
-                    ],
+                    rule_names=sorted({name for name, _case in edge_witnesses}),
                     cases_by_rule=asserted_by_rule,
                     rules=local_rules or {},
                     key_names=_input_key_names,
-                    day_of=_normalized_case_period,
                 ).items():
                     first_open_limit = first_open_limit or branch
                     known = open_limits.setdefault(one, [])
