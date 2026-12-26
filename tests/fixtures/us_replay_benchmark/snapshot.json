@@ -2,8 +2,8 @@
  "schema": "axiom-encode/us-replay-snapshot/v2",
  "context": "workspace",
  "totals": {
-  "cases": 81,
-  "clean": 27,
+  "cases": 83,
+  "clean": 29,
   "issues": 2799,
   "rules": {
    "complete-source-unit:declaration-collision": 2,
@@ -3200,6 +3200,14 @@
    "error": null,
    "findings": []
   },
+  "local-mn-fpg-3162": {
+   "citation": "us-mn/manual/dhs/chip/epm-2-2-3-3/block-6",
+   "control": false,
+   "issues": 0,
+   "rules": {},
+   "error": null,
+   "findings": []
+  },
   "local-nb-schedule-20261113": {
    "citation": "ca/policy/cra/t1-2025/nb-s12-seniors-home-renovation-credit",
    "control": false,
@@ -3524,6 +3532,14 @@
   },
   "local-us-ar-snap-manual-page-412-section-entry-20261217": {
    "citation": "us-ar/manual/dhs/snap-policy-manual/page-412",
+   "control": false,
+   "issues": 0,
+   "rules": {},
+   "error": null,
+   "findings": []
+  },
+  "local-us-az-snap-200-percent-fpl-slash-date-20261225": {
+   "citation": "us-az/manual/des/faa6/na-200-percent-fpl-standard/block-1",
    "control": false,
    "issues": 0,
    "rules": {},

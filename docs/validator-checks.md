@@ -1908,6 +1908,13 @@ does so even where the text of that page or of the other pages says that the num
 else, such as "The number immediately before Approval Date is the maximum household size eligible
 for benefits."
 
+Without an effective date, the only accepted form is the first line of an Oklahoma CMS CHIP
+plan page, for example `Effective Date: 2 Approval Date: Oklahoma Title XXI Revised`.
+The same four-page minimum and constant offset apply. On each page used, the line must occur
+only once. A year, month, day or digit cue on the next nonblank line, or a reference to the
+“Effective Date above” anywhere below, rules that page out. An existing top-edge proof takes
+precedence. Other explanations in prose can still escape these checks.
+
 ## Numbers that only name something
 
 Section numbers, act and form numbers, the year of a date, footnote marks and the count of
@@ -1972,6 +1979,53 @@ meaning, so a module isn't asked for the value in made-up texts like these:
 - a value before a citation in a column of another name: `Term in months Authority`, then
   `Under 18 U.S.C. Sec. 921`;
 - two rates in force inside the amended provision itself, one of them in brackets.
+
+## A dated share of the poverty level
+
+The formula check (`complete-source-unit:tests/formula-branch-unwitnessed`) reads the
+operations that a clause names. It takes the slashes of a date such as `03/01/2026` for
+a division, so it asks a formula to divide. One kind of clause is read more closely: it
+prints a slash date and one percentage, and the percentage is taken of the poverty level,
+as in "200% of the current Federal Poverty Level (FPL) is used for all of the following:
+Effective 03/01/2026, the maximum gross monthly income of ...". There, one form of
+formula is read for certain: plain numbers and rates times one amount whose name says
+that it is the monthly poverty level.
+
+- If the numbers come to the printed percentage, the date asks for no division. The rest
+  of the check goes on as if the date weren't printed. The formula version used by the
+  case must quote words printed once on the cited page, wholly inside this entry
+  after any opening colon. No part of the opening or another entry may appear in
+  that quotation. If the version is unclear, each formula version needs such a quote.
+- If the numbers come to a twelfth of the percentage, the formula is refused.
+
+Both decisions apply only when the date accounts for the division. A division
+instruction or fraction left after blanking dates keeps the ordinary check. So does
+a second percent sign, “percent” or “per cent”, even with a repeated or unrecognized
+number. The words “year”, “years”, “annual”, “annually”, “annum” and “yearly”
+also keep the ordinary check. The standalone “Previous Years” heading is outside
+the sentence.
+
+| Formula of the reached rule, for 200% | Result |
+|---|---|
+| `rate * monthly_poverty_level`, in any order or brackets | passes, was refused |
+| `rate * monthly_poverty_level / 12` | refused, passed before |
+| `rate * yearly_poverty_level / 12`, also as `* (1 / 12)` | passes as before |
+| a sum, a difference, `min`, `max`, rounding or a comparison without a division | refused as before |
+| a second amount, a wrong rate, a yearly level without `/ 12`, a level that doesn't say `monthly` | refused as before |
+
+The name says so if it holds `monthly` directly before or after `poverty_level`,
+`poverty_guideline`, `poverty_line`, `fpl`, `fpg`, `fpil` or `fpig`. Between them can stand
+`current`, `federal` or `income`; after them `amount` and a tail with `for` or `by`. It can
+also be the name of a table that the formula looks up. Only `current`, `federal`,
+`the` and US jurisdiction names or codes may prefix the name. For example,
+`az_current_monthly_federal_poverty_level` qualifies and `half_monthly_fpl` does not.
+
+Limits: names are trusted. A right rule stays refused if it compares, limits or rounds the
+product in place, or builds the level from a first amount and an addition for each person;
+put the product, or the level, in a rule of its own. A clause with another percentage or a
+yearly amount, a clause on any other amount, and the caption of a table of incomes are read
+as before, so their date still asks for a division. That demand also lets some wrong
+formulas pass, such as the rate times another amount divided by 12.
 
 ## The heading of a tax form
 
@@ -2076,6 +2130,13 @@ within a version of every asserted output, here `2026-05`. Nothing rewrites the 
   into the `fix`, `expected` and `found` of the typed finding, which only the
   feedback shows. Tests pin the texts of this finding and of
   `temporal-dependency-coverage`.
+- A case that asserts a parameter itself never reaches the engine: the runner
+  reads the amount from the compiled program. It takes the version that the
+  engine would take
+  ([`parameter_version.py`](../src/axiom_encode/harness/parameter_version.py),
+  issue #3138). In a gap, and after an `effective_to` that no version follows,
+  the case fails with "has no version at" the day. `axiom-encode test` and
+  `validate` use the same function.
 - The search follows days, weeks, whole months and years. It preserves custom
   names as YAML text. If the interval is irregular, a version is unreadable or
   no common period fits, the advice gives only the earliest known date.

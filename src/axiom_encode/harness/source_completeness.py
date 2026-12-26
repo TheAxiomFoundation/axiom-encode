@@ -186,6 +186,15 @@ from axiom_encode.taiwan_article_structure import (
 )
 
 from .allocation_sentence import allocation_subject, allocation_witness
+from .dated_poverty_share import (
+    ADVICE as DATED_POVERTY_SHARE_ADVICE,
+)
+from .dated_poverty_share import (
+    dated_poverty_share,
+    is_monthly_share,
+    quotes_own_words,
+    without_slash_dates,
+)
 from .physical_allowance_conditions import read_physical_allowance_condition
 from .printed_product import row_count_advice
 from .same_case_execution import SameCaseEvidence, formula_witnesses
@@ -34060,6 +34069,8 @@ def _companion_test_issues(
                 "including every overlapping operand and alias version; a valid "
                 "case cannot excuse an invalid alternative."
             )
+        if _dated_poverty_share(branch) is not None:
+            witness_requirement += DATED_POVERTY_SHARE_ADVICE
         observed_periods = sorted(
             {
                 period
@@ -34164,9 +34175,14 @@ def _companion_test_issues(
                 missing_boundaries.append((branch, boundary))
                 first_missing_boundary = first_missing_boundary or (branch, boundary)
             continue
+        place_context = (
+            source_text[max(0, branch.start - 256) : branch.start],
+            corpus_citation_path,
+        )
         if _branch_boundary_test_witnesses(
             branch,
             boundary,
+            place_context=place_context,
             principal_rules=principal_rules,
             principal_rule_paths=principal_rule_paths,
             asserted_by_rule=asserted_by_rule,
@@ -34276,6 +34292,7 @@ def _companion_test_issues(
         if row_case_originals and _branch_boundary_test_witnesses(
             branch,
             boundary,
+            place_context=place_context,
             principal_rules=principal_rules,
             principal_rule_paths=principal_rule_paths,
             asserted_by_rule=row_cases_by_rule,
@@ -40537,6 +40554,41 @@ def _reached_constant_comparison_values(
     return tuple(values)
 
 
+def _quotes_dated_entry(
+    rule: Mapping[str, Any],
+    case: Mapping[str, Any] | None,
+    text: str,
+    page: str,
+    citation: str,
+) -> bool:
+    selected = _selected_rule_formula_version_index(rule, case or {})
+    required = {
+        index
+        for index, version in enumerate(rule.get("versions") or ())
+        if isinstance(version, dict)
+        and version.get("formula") is not None
+        and (selected is None or index == selected)
+    }
+    for path, source, excerpt in _rule_source_excerpt_atoms(rule):
+        index = _formula_proof_version_index(path)
+        if (
+            index in required
+            and source.strip("/").casefold() == citation.strip("/").casefold()
+            and quotes_own_words((excerpt,), text, page)
+        ):
+            required.remove(index)
+            if not required:
+                return True
+    return False
+
+
+def _dated_poverty_share(branch: SourceStructureBranch) -> float | None:
+    # Under the caption of a table the printed amounts are the rule.
+    if _captioned_poverty_income_tables(branch.text):
+        return None
+    return dated_poverty_share(branch.computation_text)
+
+
 def _formula_execution_matches_source_branch(
     execution: _FormulaExecution,
     branch: SourceStructureBranch,
@@ -40628,6 +40680,24 @@ def _formula_execution_matches_source_branch(
         execution.leaf,
         environment=binding_environment,
     )
+    if (
+        source_rule is not None
+        and source_operation_kinds is None
+        and (poverty_share := _dated_poverty_share(branch)) is not None
+    ):
+        product = is_monthly_share(operative_leaf, poverty_share, binding_environment)
+        if product is False:
+            return False
+        if product and _quotes_dated_entry(
+            source_rule,
+            case,
+            branch.computation_text,
+            source_text,
+            corpus_citation_path,
+        ):
+            # The slashes of its date ask for no division.
+            operation_text = without_slash_dates(operation_text)
+            source_operations = _formula_operation_kinds(operation_text)
     clamp_subject_names = _formula_progressive_clamp_subject_names(operative_leaf)
     if interval is not None and clamp_subject_names:
         if len(clamp_subject_names) != 1 or not _formula_subject_matches_source(
@@ -45112,6 +45182,7 @@ def _branch_boundary_test_witnesses(
     branch: SourceStructureBranch,
     boundary: NumericOccurrenceLike,
     *,
+    place_context: tuple[str, str] = ("", ""),
     principal_rules: dict[str, dict[str, Any]],
     principal_rule_paths: dict[str, set[tuple[str, ...]]],
     asserted_by_rule: dict[str, list[dict[str, Any]]],
@@ -45232,6 +45303,7 @@ def _branch_boundary_test_witnesses(
                         bound_execution,
                         boundary,
                         source_text=authoritative_numeric_recall_text(branch.text),
+                        place_context=place_context,
                         input_names=input_names,
                         formula_environment=bound_execution.constant_environment,
                         evaluation_environment=execution_environment,
@@ -45308,6 +45380,7 @@ def _branch_boundary_test_witnesses(
                                 scaled_execution,
                                 boundary,
                                 selector_names=selector_names,
+                                place_context=place_context,
                                 source_text=authoritative_numeric_recall_text(
                                     branch.text
                                 ),
@@ -45446,6 +45519,7 @@ def _case_scaled_percentage_boundary_evidence(
     boundary: NumericOccurrenceLike,
     *,
     selector_names: set[str],
+    place_context: tuple[str, str] = ("", ""),
     source_text: str,
     source_interval: _NumericInterval | None,
     source_boolean_polarity: int,
@@ -45507,6 +45581,7 @@ def _case_scaled_percentage_boundary_evidence(
                                 source_text,
                                 boundary=boundary,
                                 base_name=base_node.id,
+                                place_context=place_context,
                             )
                         ):
                             continue
@@ -45684,6 +45759,7 @@ def _formula_execution_binds_boundary(
     boundary: NumericOccurrenceLike,
     *,
     source_text: str,
+    place_context: tuple[str, str] = ("", ""),
     input_names: set[str],
     formula_environment: dict[str, Any],
     evaluation_environment: dict[str, Any] | None = None,
@@ -45731,6 +45807,7 @@ def _formula_execution_binds_boundary(
             boundary_names=boundary_names,
             boundary=boundary,
             source_text=source_text,
+            place_context=place_context,
             formula_environment=resolved_environment,
             source_bound_boundary_names=source_bound_boundary_names,
             source_bound_constant_occurrences=source_bound_constant_occurrences,
@@ -45751,6 +45828,7 @@ def _formula_text_has_boundary_comparison(
     boundary_names: set[str],
     boundary: NumericOccurrenceLike,
     source_text: str | None = None,
+    place_context: tuple[str, str] = ("", ""),
     formula_environment: dict[str, Any],
     source_interval: _NumericInterval | None,
     extract_numeric_occurrences: NumericOccurrenceExtractor | None,
@@ -45792,6 +45870,7 @@ def _formula_text_has_boundary_comparison(
                     boundary_names=boundary_names,
                     boundary=boundary,
                     source_text=source_text,
+                    place_context=place_context,
                     formula_environment=formula_environment,
                     extract_numeric_occurrences=extract_numeric_occurrences,
                     numeric_value_is_grounded=numeric_value_is_grounded,
@@ -46221,6 +46300,7 @@ def _formula_node_boundary_value(
     boundary_names: set[str],
     boundary: NumericOccurrenceLike,
     source_text: str | None = None,
+    place_context: tuple[str, str] = ("", ""),
     formula_environment: dict[str, Any],
     extract_numeric_occurrences: NumericOccurrenceExtractor | None,
     numeric_value_is_grounded: NumericGroundingPredicate,
@@ -46254,6 +46334,7 @@ def _formula_node_boundary_value(
                     source_text,
                     boundary=boundary,
                     base_name=base.id,
+                    place_context=place_context,
                 )
             ):
                 boundary_factor = candidate
@@ -46298,13 +46379,120 @@ def _formula_node_boundary_value(
     )
 
 
+# Manuals print the base of a percentage by its acronym too, with or without "of"
+# ("133% FPG", "133% of FPL"). Only these two are read, each as its words.
+_POVERTY_ACRONYM_WORDS = {
+    "fpg": ("federal", "poverty", "guideline"),
+    "fpl": ("federal", "poverty", "level"),
+}
+
+
+# States and territories by postal code, and two names of the 48 adjoining States.
+_POVERTY_PLACES = dict(
+    entry.split("=")
+    for entry in """
+    al=alabama ak=alaska az=arizona ar=arkansas ca=california co=colorado
+    ct=connecticut de=delaware dc=district_of_columbia fl=florida ga=georgia
+    hi=hawaii id=idaho il=illinois in=indiana ia=iowa ks=kansas ky=kentucky
+    la=louisiana me=maine md=maryland ma=massachusetts mi=michigan mn=minnesota
+    ms=mississippi mo=missouri mt=montana ne=nebraska nv=nevada nh=new_hampshire
+    nj=new_jersey nm=new_mexico ny=new_york nc=north_carolina nd=north_dakota
+    oh=ohio ok=oklahoma or=oregon pa=pennsylvania ri=rhode_island sc=south_carolina
+    sd=south_dakota tn=tennessee tx=texas ut=utah vt=vermont va=virginia
+    wa=washington wv=west_virginia wi=wisconsin wy=wyoming as=american_samoa
+    gu=guam mp=northern_mariana_islands pr=puerto_rico vi=virgin_islands
+    um=minor_outlying_islands contiguous=contiguous lower_48=lower_48
+    """.split()
+)
+_POVERTY_PLACE_CODES = {name: code for code, name in _POVERTY_PLACES.items()}
+_POVERTY_PLACE_PATTERN = re.compile(
+    r"(?:^|_)(?P<place>"
+    + "|".join(sorted(_POVERTY_PLACE_CODES.keys() | _POVERTY_PLACES.keys()))
+    + r")(?=_|$)"
+)
+
+
+def _percentage_place_evidence(
+    source_text: str, offset: int, place_context: tuple[str, str]
+) -> tuple[str, str]:
+    preceding, citation = place_context
+    before = source_text[:offset]
+    previous, _, line = (preceding + before).rpartition("\n")
+    heading = previous.rstrip().split("\n")[-1]
+    if not _is_title_case_manual_heading(heading) or re.search(r"[.;!?%]", heading):
+        heading = ""
+    clause_start = re.split(r"[.;!?]", line)[-1]
+    clause_end = re.split(r"[;!?\n]|\.(?!\d)", source_text[offset:], maxsplit=1)[0]
+    return f"{heading} {clause_start}{clause_end}", citation
+
+
+def _poverty_name_places(name: str) -> list[re.Match[str]]:
+    """The places in the name of a poverty amount.
+
+    A place written out counts anywhere. A postal code counts only at either end of
+    the name or beside the amount's own words (``fpg_ak``): "in", "or" and "as" are
+    ordinary words as well (``fpg_for_individual_or_household``).
+    """
+
+    places = []
+    for match in _POVERTY_PLACE_PATTERN.finditer(name):
+        before = name[: match.start()].rpartition("_")[2]
+        after = name[match.end() :].removeprefix("_").partition("_")[0]
+        if (
+            match["place"] in _POVERTY_PLACE_CODES
+            or not (before and after)
+            or _POVERTY_NAME_WORD.fullmatch(before)
+            or _POVERTY_NAME_WORD.fullmatch(after)
+        ):
+            places.append(match)
+    return places
+
+
+def _percentage_place_named(place: str, evidence: tuple[str, str]) -> bool:
+    text, citation = evidence
+    code = _POVERTY_PLACE_CODES.get(place, place)
+    # A code counts in capitals, so that "in" and "or" name no State, and as the
+    # jurisdiction of the citation path.
+    if re.search(rf"\b{code.upper()}\b", text) or code in re.split(
+        r"[-/]", citation.partition("/")[0]
+    ):
+        return True
+    # Read whole names ("West Virginia" is not Virginia).
+    words = re.sub(r"\W+", "_", f"{text} {citation}".lower())
+    return any(
+        match["place"] == _POVERTY_PLACES[code]
+        for match in _POVERTY_PLACE_PATTERN.finditer(words)
+    )
+
+
+_POVERTY_NAME_WORD = re.compile(r"federal|poverty|fp[gl]|guidelines?|levels?")
+# Behind "of", only these words may stand before the poverty amount: "60% of state
+# median income (200% FPG)" and "60% of SMI or the FPG" take another base. Behind the
+# amount, only its household size still belongs to it.
+_POVERTY_BASE = re.compile(
+    r"\s*(?:%|percent)?\s*(?P<base>(?:FP[GL]|of\s+"
+    r"(?:(?:the|current|applicable|appropriate|annual|monthly|federal|income|HHS|"
+    r"(?:FY\s*)?(?:19|20)\d\d)\s+)*"
+    r"(?:FP[GL]|poverty\s+(?:income\s+)?(?:guidelines?|levels?)))\b"
+    r"(?:\s+for\s+(?:(?:a|the)\s+)?(?:family|household)"
+    r"(?:\s+of\s+(?:the\s+same|that))?\s+size\b)?)",
+    re.IGNORECASE,
+)
+
+
 def _source_percentage_base_matches(
     source_text: str,
     *,
     boundary: NumericOccurrenceLike,
     base_name: str,
+    place_context: tuple[str, str] = ("", ""),
 ) -> bool:
-    """Require an explicit ``percent of`` base when the source provides one."""
+    """Require an explicit ``percent of`` base when the source provides one.
+
+    The words of the input's name are looked for in the base as it is printed, up to
+    the next percentage. Only where that fails, ``FPG`` and ``FPL`` are read as their
+    words, in the text and in the name, also directly behind the percentage.
+    """
 
     trailing_text = source_text[boundary.end :]
     explicit_base = re.match(
@@ -46314,11 +46502,41 @@ def _source_percentage_base_matches(
         trailing_text,
         flags=re.IGNORECASE,
     )
-    if explicit_base is None:
+    normalized = _normalized_selector_name(base_name)
+    if explicit_base is not None and _percentage_tokens_match(
+        _collapse_text(explicit_base.group("base")).lower(),
+        tuple(normalized.split("_")),
+    ):
+        return True
+
+    poverty_base = _POVERTY_BASE.match(trailing_text)
+    if poverty_base is None:
         return False
-    searchable_text = explicit_base.group("base")
-    collapsed = _collapse_text(searchable_text).lower()
-    selector_tokens = tuple(_normalized_selector_name(base_name).split("_"))
+    places = _poverty_name_places(normalized)
+    if places:
+        evidence = _percentage_place_evidence(
+            source_text, boundary.start, place_context
+        )
+        if not all(_percentage_place_named(m["place"], evidence) for m in places):
+            return False
+    for place in reversed(places):
+        normalized = normalized[: place.start()] + normalized[place.end() :]
+    selector_tokens = tuple(
+        word
+        for token in normalized.strip("_").split("_")
+        for word in _POVERTY_ACRONYM_WORDS.get(token, (token,))
+    )
+    return "poverty" in selector_tokens and _percentage_tokens_match(
+        re.sub(
+            r"\bfp[gl]\b",
+            lambda acronym: " ".join(_POVERTY_ACRONYM_WORDS[acronym.group()]),
+            _collapse_text(poverty_base["base"]).lower(),
+        ),
+        selector_tokens,
+    )
+
+
+def _percentage_tokens_match(collapsed: str, selector_tokens: tuple[str, ...]) -> bool:
     concept_tokens = tuple(
         token
         for token in selector_tokens

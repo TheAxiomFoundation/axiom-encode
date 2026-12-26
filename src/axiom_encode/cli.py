@@ -114,6 +114,8 @@ from axiom_encode.companion_entities import (
     require_distinct_entity_ids,
 )
 from axiom_encode.companion_relations import executable_relation_directions
+from axiom_encode.yaml_anchor_expansion import write_repeats_as_aliases
+from axiom_encode.yaml_anchor_limit import MAX_WRITTEN_OUT_BYTES
 from axiom_encode.yaml_serialization import (
     Yaml12SafeDumper,
     represent_yaml12_string,
@@ -160,6 +162,7 @@ from .concepts import (
 )
 from .concepts.jurisdiction import jurisdiction_prefix as _repo_jurisdiction_prefix
 from .constants import (
+    CLAUDE_BACKENDS,
     DEFAULT_MODEL,
     DEFAULT_OPENAI_ESCALATE_AFTER,
     DEFAULT_OPENAI_ESCALATION_MODEL,
@@ -342,6 +345,7 @@ from .harness.non_computational import (
     non_computational_admission_refusal,
     zero_rule_admission_refusal,
 )
+from .harness.parameter_version import version_in_force
 from .harness.policyengine_runtime import (
     PolicyEngineRuntime,
     PolicyEngineRuntimeError,
@@ -587,6 +591,7 @@ from .owner_checks import (
     OWNER_ROLLBACK_CHECK as _OWNER_ROLLBACK_CHECK,
 )
 from .owner_checks import (
+    REGULAR_FILES_CHECK,
     RETIRED_SOURCE_METADATA_RECEIPT_CHECK,
     UNVERIFIED_OWNER_CHECK,
 )
@@ -628,6 +633,9 @@ from .repo_routing import (
 )
 from .retired_apply import retired_apply_operation
 from .retired_source_metadata import (
+    CORPUS_BOUND_PLAN_SCHEMAS as RETIRED_SOURCE_METADATA_CORPUS_BOUND_PLAN_SCHEMAS,
+)
+from .retired_source_metadata import (
     MIGRATION_TOOL as RETIRED_SOURCE_METADATA_TOOL,
 )
 from .retired_source_metadata import (
@@ -643,7 +651,7 @@ from .retired_source_metadata import (
     OWNER_KIND_OLD_LAYOUT as RETIRED_SOURCE_METADATA_OWNER_OLD_LAYOUT,
 )
 from .retired_source_metadata import (
-    PLAN_SCHEMA_V3 as RETIRED_SOURCE_METADATA_PLAN_SCHEMA_V3,
+    PLAN_SCHEMA_END_DATE as RULE_END_DATE_PLAN_SCHEMA,
 )
 from .retired_source_metadata import (
     RECEIPT_DIR as RETIRED_SOURCE_METADATA_RECEIPT_DIR,
@@ -685,6 +693,15 @@ from .retry_feedback import (
     VALIDATION_RETRY_FEEDBACK_MAX_ITEMS,
     VALIDATION_RETRY_FEEDBACK_MAX_TOTAL_CHARS,
     bounded_validation_retry_feedback_item,
+)
+from .rule_end_date import (
+    READER_CONFIRMATION as RULE_END_DATE_READER_CONFIRMATION,
+)
+from .rule_end_date import (
+    require_no_dated_series as require_rule_end_date_no_dated_series,
+)
+from .rule_end_date import (
+    require_quotes_in_corpus as require_rule_end_date_quotes_in_corpus,
 )
 from .rules_engine_compat import run_rulespec_compile
 from .rulespec_path_migration import (
@@ -4103,6 +4120,46 @@ def main():
     )
     _add_rulespec_dependency_root_argument(retired_metadata_parser)
 
+    rule_end_date_parser = subparsers.add_parser(
+        "migrate-rule-end-date",
+        help=(
+            "Prepare an end date for named rules of one RuleSpec file, without a "
+            "model and without a signature"
+        ),
+    )
+    rule_end_date_parser.add_argument(
+        "--plan",
+        type=Path,
+        required=True,
+        help=(
+            "JSON plan with the file, the rules, the last valid day and the quoted "
+            "sources (docs/rule-end-date-migrations.md)"
+        ),
+    )
+    rule_end_date_parser.add_argument(
+        "--policy-repo-path",
+        type=Path,
+        required=True,
+        help="Exact canonical rulespec-<country> checkout at the plan's base commit",
+    )
+    _add_required_corpus_path_argument(rule_end_date_parser)
+    rule_end_date_parser.add_argument(
+        "--axiom-rules-engine-path",
+        dest="axiom_rules_path",
+        type=Path,
+        default=None,
+        help=(
+            "Pinned axiom-rules-engine checkout. Required when a changed file or "
+            "one of its importers has a waiver: each must fail as before"
+        ),
+    )
+    rule_end_date_parser.add_argument(
+        "--axiom-compose-path",
+        type=Path,
+        help="Exact axiom-compose executable for composition modules (no discovery)",
+    )
+    _add_rulespec_dependency_root_argument(rule_end_date_parser)
+
     # test command
     test_parser = subparsers.add_parser(
         "test", help="Execute RuleSpec companion .test.yaml cases"
@@ -4207,7 +4264,7 @@ def main():
         default=None,
         help=(
             f"Model to use for encoding (default: {DEFAULT_OPENAI_MODEL}; "
-            f"claude-api: {DEFAULT_MODEL})"
+            f"claude and claude-api: {DEFAULT_MODEL})"
         ),
     )
     encode_parser.add_argument(
@@ -4216,7 +4273,7 @@ def main():
         help=(
             "Model for the final validator-failure retry "
             f"(default: {DEFAULT_OPENAI_ESCALATION_MODEL}; "
-            f"claude-api: {DEFAULT_MODEL})"
+            f"claude and claude-api: {DEFAULT_MODEL})"
         ),
     )
     encode_parser.add_argument(
@@ -5154,7 +5211,7 @@ def main():
     if args.command == "encode" and args.escalation_model is None:
         args.escalation_model = (
             DEFAULT_MODEL
-            if args.backend == "claude-api"
+            if args.backend in CLAUDE_BACKENDS
             else DEFAULT_OPENAI_ESCALATION_MODEL
         )
 
@@ -5254,6 +5311,8 @@ def main():
         raise SystemExit(merge_guard_command(args))
     elif args.command == "migrate-retired-source-metadata":
         cmd_migrate_retired_source_metadata(args)
+    elif args.command == "migrate-rule-end-date":
+        cmd_migrate_rule_end_date(args)
     elif args.command == "guard-generated":
         cmd_guard_generated(args)
     elif args.command == "verifier-identity":
@@ -9049,18 +9108,7 @@ def _rulespec_scalar_value(value) -> dict:
 def _rulespec_parameter_value(
     parameter: dict, case_inputs: dict[str, object], period_start: str
 ) -> dict:
-    versions = sorted(
-        parameter.get("versions") or [], key=lambda item: str(item["effective_from"])
-    )
-    chosen = None
-    for version in versions:
-        if str(version["effective_from"]) <= period_start:
-            chosen = version
-    if chosen is None:
-        if not versions:
-            raise KeyError("no parameter versions")
-        chosen = versions[0]
-    values = chosen.get("values") or {}
+    values = version_in_force(parameter, period_start).get("values") or {}
     key = "0"
     indexed_by = parameter.get("indexed_by")
     if indexed_by:
@@ -15301,7 +15349,7 @@ def _legacy_destination_manifest_claimants_at_base(
             or size < 0
         ):
             raise RuntimeError("Legacy ownership inventory contains an unsafe entry")
-        if candidate.suffix != ".json":
+        if not _name_ends_with(candidate, ".json"):
             continue
         if len(relative.parts) < 2 or size > 4 * 1024 * 1024:
             raise RuntimeError("Legacy ownership manifest exceeds shape or size limits")
@@ -27946,8 +27994,14 @@ def cmd_migrate_rulespec_paths(args) -> None:
 def _retired_source_metadata_base_files(
     repo_path: Path,
     commit: str,
+    *,
+    plan_schema: object = None,
 ) -> dict[str, bytes]:
-    """Read the full atomic YAML inventory from immutable regular Git blobs."""
+    """Read the full atomic YAML inventory from immutable regular Git blobs.
+
+    An end date plan reads every YAML file: a rule file outside the usual folders
+    can read an ended rule, and a program can show one.
+    """
 
     if re.fullmatch(r"[0-9a-f]{40}", commit) is None:
         raise RetiredSourceMetadataError(
@@ -27976,6 +28030,10 @@ def _retired_source_metadata_base_files(
         if not (
             _is_protected_rulespec_yaml_path(relative, roots=roots)
             or _is_applied_encoding_manifest_path(relative, roots=roots)
+            or (
+                plan_schema == RULE_END_DATE_PLAN_SCHEMA
+                and relative.suffix == RULESPEC_FILE_SUFFIX
+            )
         ):
             continue
         if (
@@ -28391,7 +28449,7 @@ def _retired_source_metadata_prior_owners(
     expected = _retired_source_metadata_manifest_entries(migration, base_files)
     non_generator_admitted = (
         migration.plan.payload.get("schema_version")
-        == RETIRED_SOURCE_METADATA_PLAN_SCHEMA_V3
+        in RETIRED_SOURCE_METADATA_CORPUS_BOUND_PLAN_SCHEMAS
     )
     # The v5 verifier loads these through the toolchain module. This class
     # never changes either file, so require its live verification context to
@@ -28677,9 +28735,11 @@ def _retired_source_metadata_replay(
         raise RetiredSourceMetadataError(
             "migration receipt base tree does not match its base commit"
         )
-    base_files = _retired_source_metadata_base_files(repo_path, commit)
     plan = load_retired_source_metadata_plan_bytes(
         json.dumps(payload.get("plan")).encode()
+    )
+    base_files = _retired_source_metadata_base_files(
+        repo_path, commit, plan_schema=plan.payload["schema_version"]
     )
     unbound = build_retired_source_metadata_migration(
         plan, base_tree=actual_tree, base_files=base_files
@@ -29697,6 +29757,37 @@ def cmd_migrate_retired_source_metadata(args) -> None:
         _cmd_migrate_retired_source_metadata(args)
 
 
+def cmd_migrate_rule_end_date(args) -> None:
+    """Prepare the files of an end date plan; sign nothing."""
+
+    with _rulespec_migration_clean_ambient_git():
+        _cmd_migrate_retired_source_metadata(args, prepare=True)
+
+
+def _rule_end_date_waived_files(repo_path: Path, migration, base_files) -> list[str]:
+    """Changed files and their importers that have an active waiver."""
+
+    waivers = _validation_waivers.load_validation_waivers_bytes(
+        _rulespec_migration_base_blob(
+            repo_path,
+            migration.plan.base_commit,
+            Path(_validation_waivers.DEFAULT_WAIVER_PATH),
+        ),
+        allow_expired=True,
+        require_paths=False,
+    )
+    changed = [item.path.as_posix() for item in migration.files]
+    return sorted(
+        path
+        for path in changed
+        if path in waivers.entries and waivers.entries[path].active is not None
+    ) + list(
+        _waiver_migration.waived_importers(
+            waivers, base_files=base_files, changed_paths=changed
+        )
+    )
+
+
 @contextlib.contextmanager
 def _retired_source_metadata_finding_trees(
     repo_path: Path,
@@ -29755,7 +29846,9 @@ def _retired_source_metadata_finding_trees(
         yield findings
 
 
-def _cmd_migrate_retired_source_metadata(args) -> None:
+def _cmd_migrate_retired_source_metadata(args, *, prepare: bool = False) -> None:
+    """Install one plan. ``prepare`` checks an end date plan and signs nothing."""
+
     repo_path = _resolve_canonical_rulespec_checkout(
         args.policy_repo_path, label="RuleSpec checkout"
     )
@@ -29777,7 +29870,16 @@ def _cmd_migrate_retired_source_metadata(args) -> None:
             raise RetiredSourceMetadataError(
                 "migration plan base_commit does not match RuleSpec HEAD"
             )
-        base_files = _retired_source_metadata_base_files(repo_path, commit)
+        end_date = plan.payload["schema_version"] == RULE_END_DATE_PLAN_SCHEMA
+        if prepare and not end_date:
+            raise RetiredSourceMetadataError(
+                "migrate-rule-end-date takes only an end date plan"
+            )
+        if end_date:
+            require_rule_end_date_no_dated_series(repo_path, plan.modules[0])
+        base_files = _retired_source_metadata_base_files(
+            repo_path, commit, plan_schema=plan.payload["schema_version"]
+        )
         migration = build_retired_source_metadata_migration(
             plan, base_tree=tree, base_files=base_files
         )
@@ -29798,6 +29900,17 @@ def _cmd_migrate_retired_source_metadata(args) -> None:
             f"Cannot preserve migration manifest ownership: {exc}"
         ) from exc
     dry_run = bool(getattr(args, "dry_run", False))
+    signed = not dry_run and not prepare
+    waived_files = (
+        _rule_end_date_waived_files(repo_path, migration, base_files)
+        if end_date and not dry_run
+        else []
+    )
+    if waived_files and getattr(args, "axiom_rules_path", None) is None:
+        raise SystemExit(
+            "An end date that touches a waived file needs --axiom-rules-engine-path: "
+            f"each must fail as before: {', '.join(waived_files)}"
+        )
     planned = {item.path: item.after for item in migration.files}
     planned[migration.receipt_relative] = migration.receipt_bytes
     try:
@@ -29815,8 +29928,9 @@ def _cmd_migrate_retired_source_metadata(args) -> None:
     manifest_waiver_sha256 = None
     release_identity = None
     signer = None
-    if not dry_run:
+    if signed:
         signer = _require_applied_encoding_manifest_signer()
+    if not dry_run:
         local_release = load_rulespec_local_corpus_release(
             repo_path, Path(args.corpus_path)
         )
@@ -29859,11 +29973,16 @@ def _cmd_migrate_retired_source_metadata(args) -> None:
                     except CorpusResolutionError:
                         return None
 
-                # One primary citation must not make a number ungrounded that
-                # the listed units ground together.
-                require_retired_source_metadata_numeric_grounding(
-                    migration, base_files=base_files, source_text=release_text
-                )
+                if end_date:
+                    # The day and the new amount stand in the bound rows, word
+                    # for word. The binding above was exact, so this reads them.
+                    require_rule_end_date_quotes_in_corpus(migration, release_text)
+                else:
+                    # One primary citation must not make a number ungrounded
+                    # that the listed units ground together.
+                    require_retired_source_metadata_numeric_grounding(
+                        migration, base_files=base_files, source_text=release_text
+                    )
                 # No changed module may gain a finding of any check: the whole
                 # engine-free CI stage runs on the base tree and on the tree
                 # with every planned file.
@@ -29895,6 +30014,7 @@ def _cmd_migrate_retired_source_metadata(args) -> None:
                 "--axiom-rules-engine-path: the lane measures every migrated "
                 "file before it keeps the transaction"
             )
+    if signed:
         expected_identity = _current_guard_encoder_execution_identity()
         provenance = _require_clean_axiom_encode_git_provenance()
         generated_at = datetime.now(timezone.utc).isoformat()
@@ -29987,7 +30107,7 @@ def _cmd_migrate_retired_source_metadata(args) -> None:
                 raise RuntimeError(
                     f"migration postimage differs from replay: {item.path}"
                 )
-        if not dry_run:
+        if signed:
             for relative, planned_raw in planned.items():
                 if (
                     planned_raw is None
@@ -30009,25 +30129,25 @@ def _cmd_migrate_retired_source_metadata(args) -> None:
                         "migration manifest failed verification: " + "; ".join(issues)
                     )
             retired_source_metadata_change_set(repo_path, migration.receipt_relative)
-            if waiver_postimages:
-                issues = _retired_source_metadata_waiver_measurement_issues(
-                    repo_path,
-                    migration,
-                    corpus_path=Path(args.corpus_path),
-                    axiom_rules_path=Path(args.axiom_rules_path),
-                    axiom_compose_path=_resolve_optional_axiom_compose_path(
-                        getattr(args, "axiom_compose_path", None)
-                    ),
-                    rulespec_dependency_roots=_rulespec_dependency_roots_from_args(
-                        args
-                    ),
-                    workers=getattr(args, "waiver_measurement_workers", 1),
+        # An end date changes no waiver. A waived file that it touches must fail
+        # with the fingerprint that the unchanged ledger holds.
+        if (signed and waiver_postimages) or waived_files:
+            issues = _retired_source_metadata_waiver_measurement_issues(
+                repo_path,
+                migration,
+                corpus_path=Path(args.corpus_path),
+                axiom_rules_path=Path(args.axiom_rules_path),
+                axiom_compose_path=_resolve_optional_axiom_compose_path(
+                    getattr(args, "axiom_compose_path", None)
+                ),
+                rulespec_dependency_roots=_rulespec_dependency_roots_from_args(args),
+                workers=getattr(args, "waiver_measurement_workers", 1),
+            )
+            if issues:
+                raise RuntimeError(
+                    "migration waiver transition does not match the measured "
+                    "tree: " + "; ".join(issues)
                 )
-                if issues:
-                    raise RuntimeError(
-                        "migration waiver transition does not match the measured "
-                        "tree: " + "; ".join(issues)
-                    )
 
     _install_apply_transaction(
         [
@@ -30048,6 +30168,15 @@ def _cmd_migrate_retired_source_metadata(args) -> None:
         json.dumps(
             {
                 "dry_run": dry_run,
+                **(
+                    {
+                        "signed": signed,
+                        "waived_files_measured": waived_files,
+                        "to_confirm": RULE_END_DATE_READER_CONFIRMATION,
+                    }
+                    if end_date
+                    else {}
+                ),
                 "base_commit": commit,
                 "base_tree": tree,
                 "receipt_path": migration.receipt_relative.as_posix(),
@@ -31515,7 +31644,7 @@ def _ordered_guard_change_issues(
     # another one, as discovery and receipt admission do.
     with _rulespec_migration_clean_ambient_git():
         inventory_issues = _guard_provenance_inventory_git_issues(
-            repo_path, base_ref=base_ref, head_ref=head_ref
+            repo_path, base_ref=base_ref, head_ref=head_ref, roots=roots
         )
     if inventory_issues:
         return inventory_issues
@@ -31545,6 +31674,7 @@ def _ordered_guard_change_issues(
                 repo_path,
                 base_ref=base_ref,
                 head_ref=head_ref,
+                roots=roots,
             )
         except RuntimeError as exc:
             return [str(exc)]
@@ -31742,7 +31872,9 @@ def _ordered_guard_change_issues(
     if all_files and base_ref is None and (repo_path / ".git").exists():
         try:
             retirement_changed_paths.update(
-                _git_guard_changed_files(repo_path, base_ref=None, head_ref=head_ref)
+                _git_guard_changed_files(
+                    repo_path, base_ref=None, head_ref=head_ref, roots=roots
+                )
             )
         except RuntimeError as exc:
             return [str(exc)]
@@ -32865,7 +32997,7 @@ def _unreceipted_retirement_base_issues(
                     f"{path.as_posix()} {location} is a receipt inventory symlink"
                 )
                 continue
-            if path.suffix != ".json":
+            if not _name_ends_with(path, ".json"):
                 continue
             raw, faults = _guard_base_receipt_bytes(
                 repo_path,
@@ -32956,7 +33088,7 @@ def _unreceipted_retirement_current_ownership_issues(
                                 f"{manifest_label} cannot establish unreceipted ownership: {child.relative_to(repo_path).as_posix()} is not a regular receipt directory"
                             )
                     for name in names:
-                        if Path(name).suffix != ".json":
+                        if not _name_ends_with(Path(name), ".json"):
                             continue
                         path = Path(current) / name
                         try:
@@ -33800,7 +33932,9 @@ def _guard_changed_manifest_coverage_issues(
     claimants = sorted(set(claimants))
     try:
         retirement_changed_paths = set(changed) | set(
-            _git_guard_changed_files(repo_path, base_ref=base_ref, head_ref=head_ref)
+            _git_guard_changed_files(
+                repo_path, base_ref=base_ref, head_ref=head_ref, roots=roots
+            )
         )
     except RuntimeError as exc:
         return [str(exc)]
@@ -34957,7 +35091,7 @@ def _is_unambiguously_absent_repo_path(repo_path: Path, relative: Path) -> bool:
 def _is_auxiliary_provenance_receipt_path(path: Path) -> bool:
     """Recognize changed receipts even when their layout is noncanonical."""
 
-    return path.suffix == ".json" and any(
+    return _name_ends_with(path, ".json") and any(
         path.parts[: len(directory.parts)] == directory.parts
         for directory in (
             APPLIED_ENCODING_PATH_MIGRATION_RECEIPT_DIR,
@@ -34999,8 +35133,7 @@ def _guard_provenance_path_case_issue(path: Path) -> str | None:
             f"expected {Path(*prefix).as_posix()} with canonical case"
         )
     for part in path.parts[len(prefix) :]:
-        suffix = Path(part).suffix
-        if suffix.casefold() == ".json" and suffix != ".json":
+        if part.casefold().endswith(".json") and not part.endswith(".json"):
             return (
                 f"{path.as_posix()} uses a noncanonical receipt suffix; "
                 "expected .json with canonical case"
@@ -35064,17 +35197,25 @@ def _guard_changed_provenance_container_issues(
     return issues
 
 
+# Git's modes for tracked entries that aren't regular files or folders.
+_GUARD_LINK_MODES = {"120000": "symbolic link", "160000": "submodule"}
+
+
 def _guard_provenance_inventory_git_issues(
     repo_path: Path,
     *,
     base_ref: str | None,
     head_ref: str,
+    roots: tuple[str, ...] = tuple(sorted(RULESPEC_ATOMIC_MODULE_ROOTS)),
 ) -> list[str]:
     """Refuse opaque or case-aliased inventories before classifying receipts.
 
     Git reports a submodule pointer or directory symlink as one path, without
     the receipt filenames beneath it. Inspect both immutable trees and every
     index stage, including when callers supply their own changed-file list.
+
+    The head and the index may also hold no symbolic link and no submodule at
+    or below a protected root or a jurisdiction folder.
     """
 
     # Explicit-file verification also supports not-yet-initialized checkouts.
@@ -35141,9 +35282,23 @@ def _guard_provenance_inventory_git_issues(
                 if case_issue is not None:
                     issues.append(f"{case_issue} in the {location}")
                     continue
+                label = path.as_posix()
+                if (
+                    mode in _GUARD_LINK_MODES
+                    and location != "immutable base"
+                    and _is_in_protected_folder(path, roots=roots)
+                ):
+                    issues.append(
+                        ValidationIssue(
+                            f"{label} is a {_GUARD_LINK_MODES[mode]} in the "
+                            f"{location}; protected folders must hold regular files "
+                            "only",
+                            check=REGULAR_FILES_CHECK,
+                        )
+                    )
+                    continue
                 if not _overlaps_provenance_inventory(path):
                     continue
-                label = path.as_posix()
                 if mode == "160000":
                     issues.append(
                         f"{label} is a gitlink in the {location}; provenance "
@@ -35158,7 +35313,7 @@ def _guard_provenance_inventory_git_issues(
                     )
                 elif (
                     mode == "100755"
-                    and path.suffix == ".json"
+                    and _name_ends_with(path, ".json")
                     and location != "immutable base"
                 ):
                     issues.append(
@@ -36569,6 +36724,7 @@ def _git_guard_changed_files(
     *,
     base_ref: str | None,
     head_ref: str,
+    roots: tuple[str, ...] = tuple(sorted(RULESPEC_ATOMIC_MODULE_ROOTS)),
 ) -> list[str]:
     """Union reviewed-base commits with uncommitted and untracked changes."""
 
@@ -36576,7 +36732,7 @@ def _git_guard_changed_files(
     # when the calling process carries Git authority for a different checkout.
     with _rulespec_migration_clean_ambient_git():
         inventory_issues = _guard_provenance_inventory_git_issues(
-            repo_path, base_ref=base_ref, head_ref=head_ref
+            repo_path, base_ref=base_ref, head_ref=head_ref, roots=roots
         )
         if inventory_issues:
             raise RuntimeError("\n".join(inventory_issues))
@@ -36610,22 +36766,39 @@ def _protected_rulespec_root_index(path: Path, *, roots: tuple[str, ...]) -> int
     return 0
 
 
+def _is_in_protected_folder(path: Path, *, roots: tuple[str, ...]) -> bool:
+    """A protected root, a jurisdiction folder, or any path below one."""
+
+    first = path.parts[0] if path.parts else ""
+    return first in roots or _OWNER_LAYOUT_JURISDICTION.fullmatch(first) is not None
+
+
+def _name_ends_with(path: Path, ending: str) -> bool:
+    """Decide what kind of file a path names, by the end of its name.
+
+    The listings by folder match ``*<ending>``, so a check of a single path
+    that uses this function counts the same files as they do.
+    """
+
+    return path.name.endswith(ending)
+
+
 def _is_protected_rulespec_yaml_path(path: Path, *, roots: tuple[str, ...]) -> bool:
     return (
-        path.suffix == RULESPEC_FILE_SUFFIX
+        _name_ends_with(path, RULESPEC_FILE_SUFFIX)
         and _protected_rulespec_root_index(path, roots=roots) is not None
     )
 
 
 def _is_noncanonical_rulespec_yml_path(path: Path, *, roots: tuple[str, ...]) -> bool:
     return (
-        path.suffix == ".yml"
+        _name_ends_with(path, ".yml")
         and _protected_rulespec_root_index(path, roots=roots) is not None
     )
 
 
 def _is_applied_encoding_manifest_path(path: Path, *, roots: tuple[str, ...]) -> bool:
-    if path.suffix != ".json":
+    if not _name_ends_with(path, ".json"):
         return False
     return _applied_encoding_manifest_root_prefix(path, roots=roots) is not None
 
@@ -44167,17 +44340,24 @@ def _capture_validation_retry_candidate(
     result: Any,
     *,
     output_root: Path,
+    for_retry: bool = False,
 ) -> ValidationRetryCandidate:
-    """Read one generated candidate through contained, bounded file handles."""
+    """Read one generated candidate through contained, bounded file handles.
+
+    ``for_retry`` also takes a companion test over the size limit, if a short
+    form of it fits the next prompt. A bundle on disk never holds one: the
+    command that repairs it reads no larger file.
+    """
 
     generated_root, output_file, _relative_output = (
         _validation_retry_candidate_location(result, output_root=output_root)
     )
+    limit = VALIDATION_RETRY_CANDIDATE_MAX_FILE_BYTES
     rulespec = read_bounded_regular_file(
         generated_root,
         output_file,
         label="validator-rejected retry RuleSpec",
-        max_bytes=VALIDATION_RETRY_CANDIDATE_MAX_FILE_BYTES,
+        max_bytes=limit,
     ).decode("utf-8", errors="strict")
     test_file = _rulespec_test_path(output_file)
     tests = (
@@ -44185,15 +44365,24 @@ def _capture_validation_retry_candidate(
             generated_root,
             test_file,
             label="validator-rejected retry companion tests",
-            max_bytes=VALIDATION_RETRY_CANDIDATE_MAX_FILE_BYTES,
+            max_bytes=MAX_WRITTEN_OUT_BYTES if for_retry else limit,
         ).decode("utf-8", errors="strict")
         if test_file.exists() or test_file.is_symlink()
         else None
     )
+    prompt_tests = None
+    if tests is not None and len(tests.encode("utf-8")) > limit:
+        prompt_tests = write_repeats_as_aliases(tests)
+        if prompt_tests is None or len(prompt_tests.encode("utf-8")) > limit:
+            raise UnsafeCorpusPathError(
+                f"validator-rejected retry companion tests exceed the {limit}-byte "
+                "limit of a prompt"
+            )
     records = getattr(result, "pipeline_repairs", None)
     return ValidationRetryCandidate(
         rulespec=rulespec,
         tests=tests,
+        prompt_tests=prompt_tests,
         pipeline_repairs=tuple(
             dict(record)
             for record in (records if isinstance(records, list) else ())
@@ -45169,6 +45358,7 @@ def _encode_validation_retry_context(
             candidate.tests,
             tuple(sorted(initial_rule_names - current_rule_names)),
             tuple(sorted(initial_test_names - current_test_names)),
+            prompt_tests=candidate.prompt_tests,
             pipeline_repairs=candidate.pipeline_repairs,
         )
     return _encode_validation_retry_feedback(prior_attempts), candidate
@@ -48259,14 +48449,14 @@ def _resolve_encode_replacement_target(
 
 def _resolve_encode_escalation_config(args) -> _EncodeEscalationConfig:
     """Resolve and validate the per-section validator retry policy."""
-    uses_claude_api = getattr(args, "backend", None) == "claude-api"
+    uses_claude = getattr(args, "backend", None) in CLAUDE_BACKENDS
     initial_model = getattr(args, "model", None) or (
-        DEFAULT_MODEL if uses_claude_api else DEFAULT_OPENAI_MODEL
+        DEFAULT_MODEL if uses_claude else DEFAULT_OPENAI_MODEL
     )
     escalation_model = getattr(
         args,
         "escalation_model",
-        DEFAULT_MODEL if uses_claude_api else DEFAULT_OPENAI_ESCALATION_MODEL,
+        DEFAULT_MODEL if uses_claude else DEFAULT_OPENAI_ESCALATION_MODEL,
     )
     if (
         not isinstance(escalation_model, str)
@@ -48338,7 +48528,7 @@ def _next_encode_attempt_model(
 
 def _require_compatible_encode_retry_model(*, backend: str, model: str) -> None:
     """Reject a known cross-provider retry before invoking the wrong CLI."""
-    if backend in {"claude", "claude-api"} and model.startswith("gpt-"):
+    if backend in CLAUDE_BACKENDS and model.startswith("gpt-"):
         raise ValueError(
             f"encode cannot use a GPT escalation model with --backend {backend}; "
             "pass a Claude-compatible --escalation-model or --no-escalation"
@@ -48585,6 +48775,7 @@ def _run_encode_attempts_with_retries(
                 candidate = _capture_validation_retry_candidate(
                     execution.result,
                     output_root=args.output,
+                    for_retry=True,
                 )
             except (OSError, UnicodeError, ValueError, RuntimeError) as exc:
                 execution.outcome["generation_retry_blocked"] = {
@@ -48651,7 +48842,12 @@ def _run_encode_attempts_with_retries(
             )
             # The verdict and its findings are already in ``outcome``. A pair that
             # can't be read back costs the bundle, never the recorded refusal.
-            emittable = failed_attempts
+            # Nor does a bundle hold an earlier pair with an over-size companion.
+            emittable = tuple(
+                attempt
+                for attempt in failed_attempts
+                if getattr(attempt.candidate, "prompt_tests", None) is None
+            )
             try:
                 terminal_candidate = _capture_validation_retry_candidate(
                     execution.result,
@@ -48665,7 +48861,7 @@ def _run_encode_attempts_with_retries(
                 print(f"  final_rejected_candidate_blocked={type(exc).__name__}")
             else:
                 emittable = (
-                    *failed_attempts,
+                    *emittable,
                     _FailedEncodeAttempt(
                         result=execution.result,
                         error=_encode_outcome_issue(execution.result, outcome),
