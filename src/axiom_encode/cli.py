@@ -341,6 +341,7 @@ from .harness.non_computational import (
     NON_COMPUTATIONAL_STATUS,
     non_computational_admission_refusal,
     zero_rule_admission_refusal,
+    zero_rule_block,
 )
 from .harness.policyengine_runtime import (
     PolicyEngineRuntime,
@@ -14260,8 +14261,8 @@ def _validate_reviewed_candidate_unit(
     refusal = zero_rule_admission_refusal(before[rulespec_relative])
     if refusal is not None:
         # Before any validation, review or signature: a module with zero
-        # rules (non_computational or deferred_only) never enters either
-        # promotion lane, new module or replacement.
+        # rules (non_computational, deferred_only or only pointers) never
+        # enters either promotion lane, new module or replacement.
         raise ValueError(refusal)
     require_pinned_engine_ref(axiom_rules_engine_ref, repo_path)
     _pinned_apply_engine_binding(
@@ -52372,22 +52373,18 @@ def _run_encode_attempt(
                     # The bytes that would be signed: a module that encodes
                     # nothing is never applied, in every mode (with or without
                     # the complete-source gate), after every apply repair.
-                    empty_refusal = _encode_apply_non_computational_refusal(result)
+                    empty_refusal = _encode_apply_non_computational_refusal(
+                        result, planned=planned_bytes.get(planned_module)
+                    )
                     if empty_refusal is not None:
                         can_apply = False
-                        blocked = (
-                            "deferred_only"
-                            if empty_refusal.startswith(
-                                "[admission:zero-rule-module/deferred-only]"
-                            )
-                            else "non_computational"
-                        )
+                        blocked = zero_rule_block(empty_refusal)
                         outcome["status"] = f"apply_blocked_{blocked}"
                         outcome["apply_error"] = empty_refusal
                         outcome["final_success"] = False
-                        print(f"  apply=blocked_{blocked}")
+                        print(f"  apply=blocked_{blocked}:{empty_refusal}")
                         if (
-                            blocked == "deferred_only"
+                            blocked != NON_COMPUTATIONAL
                             and review_findings_paths
                             and replacement_target is not None
                         ):
@@ -80718,8 +80715,14 @@ def _encode_result_non_computational(result) -> dict[str, object] | None:
     return dict(record) if isinstance(record, dict) else None
 
 
-def _encode_apply_non_computational_refusal(result) -> str | None:
+def _encode_apply_non_computational_refusal(
+    result, *, planned: bytes | None = None
+) -> str | None:
     """The apply refusal of an empty module, read from the candidate bytes.
+
+    ``planned`` are the module's bytes in the final apply plan. A repair in the
+    validation overlay changes these and not the candidate file: it can turn
+    copies of rules that exist upstream into records that only point to them.
 
     Independent of the eval verdict: an empty module is refused whether or
     not the complete-source gate ran. A candidate file that cannot be read is
@@ -80729,6 +80732,8 @@ def _encode_apply_non_computational_refusal(result) -> str | None:
         return non_computational_admission_refusal(
             Path(str(getattr(result, "output_file", "") or "")).read_bytes()
         ) or str(NON_COMPUTATIONAL_ERROR)
+    if planned is not None and (refusal := zero_rule_admission_refusal(planned)):
+        return refusal
     output_file = str(getattr(result, "output_file", "") or "")
     if not output_file:
         return None
