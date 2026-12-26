@@ -171,6 +171,7 @@ from axiom_encode.program_formula_use import (
 )
 from axiom_encode.program_last_days import (
     RECORDS,
+    LastDaysError,
     Stop,
     YearlyPapers,
     header_lines,
@@ -3448,7 +3449,13 @@ def run_programs(argv: Iterable[str]) -> int:
             current = root / slot_map.program_file
             if current.is_file():
                 comparison = compare(slot_map, modules, assembly, current, years)
-    except (OSError, AssembleError, FactsError, DatedRuleJoinError) as exc:
+    except (
+        OSError,
+        AssembleError,
+        DatedRuleJoinError,
+        FactsError,
+        LastDaysError,
+    ) as exc:
         print(f"programs assemble: {exc}", file=sys.stderr)
         return 2
     if options.emit is not None:

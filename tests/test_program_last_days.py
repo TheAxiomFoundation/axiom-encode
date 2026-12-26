@@ -412,6 +412,11 @@ def test_a_program_is_not_written_without_its_record(
     assert "answer_out ends on 2026-12-31" in said
     assert COPIED in said
     assert ld.header_lines(PROGRAM_FILE, record.read_bytes()) in out.read_text()
+    # Only a program below programs/ has a place for its record.
+    data = yaml.safe_load(levy.slots.read_text())
+    levy.slots.write_text(yaml.safe_dump({**data, "program_file": "../decoy.yaml"}))
+    assert pa.run_programs([*argv, *both]) == 2
+    assert "program_file '../decoy.yaml' isn't below" in capsys.readouterr().err
 
 
 # --- who builds the program ---------------------------------------------------------

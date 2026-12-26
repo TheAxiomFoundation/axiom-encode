@@ -745,6 +745,10 @@ def test_check_all_keeps_a_slot_map_of_the_base(tmp_path: Path) -> None:
     body = [line for line in path.read_text().splitlines() if not line.startswith("#")]
     path.write_text("\n".join(body) + "\nextra: 1\n")
     (root / SLOT_MAP_FILE).unlink()
+    record = pa.record_name(PROGRAM_FILE)
+    left = pa.check_all(root, verifier)
+    assert "without its slot map" in _only(left[record], "record")
+    (root / record).unlink()
     assert not any(pa.check_all(root, verifier).values())  # no base: unseen
     results = pa.check_all(root, verifier, base)
     assert "slot map removed" in results[SLOT_MAP_FILE][0]
@@ -811,8 +815,11 @@ def test_check_all_allows_a_period_rename_of_both_files(tmp_path: Path) -> None:
     data["program_file"] = "programs/us-xx/snap/fy-2027.yaml"
     slots = root / "programs/us-xx/snap/fy-2027.slot-map.yaml"
     slots.write_text(yaml.safe_dump(data, sort_keys=False))
-    (root / data["program_file"]).write_bytes(_assemble(root, slots).text)
+    commit_program(root, _assemble(root, slots))
     verifier = pa._apply_verifier(TEST_APPLY_PUBLIC_KEY_B64)
+    left, record = pa.check_all(root, verifier, base), pa.record_name(PROGRAM_FILE)
+    assert [name for name in left if left[name]] == [record]
+    (root / record).unlink()
     assert not any(pa.check_all(root, verifier, base).values())
 
 

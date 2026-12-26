@@ -549,8 +549,10 @@ def end_versions(
 def record_name(program_file: str) -> str:
     """The record of ``programs/us/x/2026.yaml``: ``<RECORDS>/us/x/2026.json``."""
 
-    inside = PurePosixPath(program_file).relative_to("programs")
-    return f"{RECORDS}/{inside.with_suffix('.json')}"
+    top, *inside = PurePosixPath(program_file).parts or ("",)
+    if top != "programs" or not inside or ".." in inside:
+        raise LastDaysError(f"program_file {program_file!r} isn't below programs/")
+    return f"{RECORDS}/{PurePosixPath(*inside).with_suffix('.json')}"
 
 
 def write_record(
