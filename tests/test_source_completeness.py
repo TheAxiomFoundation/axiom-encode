@@ -14891,9 +14891,9 @@ rules: []
     assert "Required shape" in issue
     assert "module:\n  deferred_outputs:" in issue
     assert "the output path is not a source citation" in issue.lower()
-    assert "output: de:statutes/estg/32a/6#surviving_spouse_splitting_tax" in issue
+    assert "output: de:statutes/estg/99/1#spousal_assessment" in issue
     assert "reason: Cannot be computed until" in issue
-    assert "until § 26 is encoded." in issue
+    assert "until de/statute/estg/26 is encoded." in issue
     assert "`blocked_by` is optional" in issue
 
 
