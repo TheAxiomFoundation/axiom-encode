@@ -1131,6 +1131,9 @@ def _complete_source_obligations(module, complete_source_module, outline):
     # this probe's module is empty by construction, so its proof or refusal
     # is left out; every other finding is still compared exactly.
     payload.pop("non_computational", None)
+    # The report-only numeric-recall obligation shadow postdates the baseline;
+    # it never changes a finding.
+    payload.pop("numeric_recall_obligation_shadow", None)
     payload["issues"] = tuple(
         issue
         for issue in payload["issues"]

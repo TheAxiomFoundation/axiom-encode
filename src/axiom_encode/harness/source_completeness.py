@@ -115,6 +115,9 @@ from axiom_encode.harness.non_computational import (
     is_delegates_record,
     non_computational_unit_issues,
 )
+from axiom_encode.harness.numeric_recall_obligation import (
+    numeric_recall_obligation_shadow,
+)
 from axiom_encode.harness.numeric_recall_requirement_references import (
     requirement_reference_discharges,
 )
@@ -371,6 +374,11 @@ class CompleteSourceUnitAnalysis:
     # (`numeric_recall_structural_labels`): rule id, number span, grammar
     # match, in source order.
     numeric_recall_discharges: tuple[dict[str, Any], ...] = ()
+    # Report-only shadow of the positive-obligation reading of numeric recall
+    # (`numeric_recall_obligation`): which demanded numbers carry a positive
+    # legal-value signal and which refused values it would lift. It never
+    # changes an issue or a refusal.
+    numeric_recall_obligation_shadow: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -12073,6 +12081,25 @@ def _analyze_rulespec_payload(
             missing_source_values.append(float(occurrence.value))
             missing_occurrences.append(occurrence)
     missing_values = sorted(set(missing_source_values))
+    # Report-only: a failure here never touches the analysis.
+    try:
+        obligation_shadow = numeric_recall_obligation_shadow(
+            source_text,
+            demanded=[
+                (
+                    occurrence,
+                    source_recall_map.source_span(occurrence.start, occurrence.end),
+                )
+                for occurrence in source_occurrences
+            ],
+            missing=[
+                (occurrence, recall_map.source_span(occurrence.start, occurrence.end))
+                for occurrence in missing_occurrences
+            ],
+            corpus_citation_path=corpus_citation_path,
+        )
+    except Exception:
+        obligation_shadow = None
     repair_context = _numeric_recall_repair_context(
         missing_occurrences,
         recall_text=unrepresented_recall_text,
@@ -12110,6 +12137,7 @@ def _analyze_rulespec_payload(
         len(missing_source_values),
         tuple(dict.fromkeys(companion_obligations)),
         tuple(float(occurrence.value) for occurrence in source_occurrences),
+        numeric_recall_obligation_shadow=obligation_shadow,
         numeric_recall_discharges=tuple(
             item.record(source_text) for item in dict.fromkeys(applied_discharges)
         )
