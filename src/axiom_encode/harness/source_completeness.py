@@ -33961,6 +33961,19 @@ def _companion_test_issues(
         if not any(row.lower is None or x > row.lower for x in bracket_inputs(branch)):
             missing_formula_branches = (*missing_formula_branches, branch)
     own_clause_runs: dict[tuple[str, int], bool] = {}
+
+    @functools.cache
+    def module_numbers() -> frozenset[float]:
+        """Every number that a formula or a value table of the module prints."""
+        return frozenset(
+            float(number.value)
+            for rule in (local_rules or {}).values()
+            for version in _rule_version_mappings(rule)
+            for number in extract_numeric_occurrences(
+                f"{version.get('formula')} {version.get('values')}"
+            )
+        )
+
     for branch in missing_formula_branches:
         unbound_diagnostic = _unbound_matching_formula_rules(
             branch,
@@ -34097,14 +34110,19 @@ def _companion_test_issues(
             if observed_periods
             else " No asserted candidate principal-output case has a usable period."
         )
+        lacking = missing_numbers.get(branch)
+        missing_number_detail = (
+            lacking.feedback(branch, module_numbers())
+            if lacking is not None and lacking.common
+            else ""
+        )
         issues.append(
             ValidationIssue(
                 "[complete-source-unit:tests] Companion tests do not demonstrate "
                 f"formula branch {branch.label} at "
                 f"{_branch_citation(corpus_citation_path, branch)}. Exact source "
                 f"computation ({source_location}): `{source_excerpt}`. "
-                f"{missing_numbers.get(branch, _MissingFormulaNumbers()).feedback(branch)}"
-                f"{witness_requirement}{observed_period_detail}"
+                f"{missing_number_detail}{witness_requirement}{observed_period_detail}"
                 f"{source_binding_detail}{dependency_detail}{row_count_detail} "
                 "Each formula branch needs distinct executed "
                 "test evidence; an internal formula-clause ordinal is not a legal "
@@ -36680,17 +36698,31 @@ def _most_specific_containing_branch(
 
 @dataclass
 class _MissingFormulaNumbers:
-    """Only report numbers absent across all compared executions and readings."""
+    """Numbers that every formula tried for a clause lacks.
+
+    A formula that is refused before its numbers are compared may hold any of
+    them. One such try, or one rule without any comparison, names no number.
+    """
 
     common: set[tuple[int, str, float]] | None = None
+    tried: int = 0
+    compared: int = 0
 
     def record(self, missing: set[tuple[int, str, float]]) -> None:
+        self.compared += 1
         self.common = missing if self.common is None else self.common & missing
 
-    def feedback(self, branch: SourceStructureBranch) -> str:
-        if not self.common:
+    def feedback(
+        self, branch: SourceStructureBranch, module_numbers: Collection[float]
+    ) -> str:
+        absent = {
+            number
+            for number in self.common or ()
+            if not any(math.isclose(number[2], held) for held in module_numbers)
+        }
+        if not absent or self.compared < self.tried:
             return ""
-        offset, raw, value = min(self.common)
+        offset, raw, value = min(absent)
         text = branch.text
         if offset < 0 or text[offset : offset + len(raw)] != raw:
             text = branch.computation_text
@@ -36701,7 +36733,8 @@ class _MissingFormulaNumbers:
             end = text.find(" ", offset + len(raw) + 32)
             context = text[start : end if end >= 0 else None]
         return (
-            f"No matching formula value for `{raw}` ({value:g}) "
+            f"No matching formula value for `{raw}` "
+            f"({Decimal(f'{value:.15g}'):f}) "
             f"in `{_bounded_source_feedback_excerpt(context)}`. "
         )
 
@@ -37713,6 +37746,7 @@ def _formula_branch_test_witnesses(
     for rule_name in sorted(rule_names):
         rule = principal_rules[rule_name]
         has_branching_formula = _rule_has_branching_formula(rule)
+        compared = missing_numbers.compared if missing_numbers is not None else 0
         asserted_cases = asserted_by_rule.get(rule_name, ())
         if max_cases_per_rule is not None:
             asserted_cases = asserted_cases[:max_cases_per_rule]
@@ -37882,6 +37916,9 @@ def _formula_branch_test_witnesses(
                     )
                 )
             witnesses.add((rule_name, f"case:{id(case)}"))
+        if missing_numbers is not None and missing_numbers.compared == compared:
+            # No case of this rule got as far as its numbers.
+            missing_numbers.tried += 1
     return witnesses
 
 
@@ -38417,36 +38454,20 @@ def _method_sequence_adverb_spans(text: str) -> tuple[tuple[int, int], ...]:
 
 
 _NONNUMERIC_ORDINAL = re.compile(
-    r"\b(?:(?:a\s+)?third(?=(?:-|\s+)(?:parties|party|persons?)\b)"
+    r"\b(?:(?:a\s+)?third(?=(?:-\s*|\s+)(?:parties|party)\b)"
     r"|second(?=\s+opinions?\b))",
-    re.IGNORECASE,
-)
-_PERSON_COUNT_CUE = re.compile(
-    rf"\b(?:first|{_ENGLISH_ORDINAL_WORD}|\d+(?:st|nd|rd|th)|each|additional|"
-    r"household\s+members?)\b",
     re.IGNORECASE,
 )
 
 
 def _nonnumeric_ordinal_spans(text: str) -> Iterator[tuple[int, int]]:
     for match in _NONNUMERIC_ORDINAL.finditer(text):
-        before, after = text[: match.start()], text[match.end() :]
-        if re.search(
+        if not re.search(
             r"\b(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)[- ]$",
-            before,
+            text[: match.start()],
             re.I,
         ):
-            continue
-        if re.match(r"(?:-|\s+)persons?\b", after, re.I):
-            # A position in a household or an enumeration still counts.
-            if (
-                re.search(r"\bthe\s+$", before, re.I)
-                or re.match(r"(?:-|\s+)persons?\s+in\s+the\s+household\b", after, re.I)
-                or _PERSON_COUNT_CUE.search(before)
-                or _PERSON_COUNT_CUE.search(after)
-            ):
-                continue
-        yield match.span()
+            yield match.span()
 
 
 def _formula_branch_computation_occurrences(
@@ -40690,6 +40711,9 @@ def _formula_execution_matches_source_branch(
     case: Mapping[str, Any] | None = None,
 ) -> bool:
     """Bind a reached leaf to numeric evidence in its exact source formula."""
+
+    if missing_numbers is not None:
+        missing_numbers.tried += 1
 
     # Row segmentation is not an operand certificate. A recognized form row
     # must satisfy the ordered source/AST gate before any generic witness path.

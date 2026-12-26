@@ -1692,12 +1692,6 @@ it reads quotes a number in the clause. A rule it calls can supply its own
 evidence. Quoting “long period” here and “70 days” elsewhere cannot account
 for a missing 70 dollars.
 
-The formula witness check ignores “third” (including “a third”) before party,
-parties, person or persons, with a space or hyphen, and “second” before opinion
-or opinions. It keeps possible counts such as “the third person in the household”
-and fractions such as “a third of the limit”. When a printed number is missing
-across the compared formulas, the finding quotes it with nearby source words.
-
 **Formula and rounding clauses.** `complete-source-unit:tests/formula-branch-unwitnessed`
 and `complete-source-unit:tests/rounding-unwitnessed` read a clause as printed
 and then, where a mark in it holds a digit, once more without the marked
@@ -2010,6 +2004,28 @@ meaning, so a module isn't asked for the value in made-up texts like these:
 - a value before a citation in a column of another name: `Term in months Authority`, then
   `Under 18 U.S.C. Sec. 921`;
 - two rates in force inside the amended provision itself, one of them in brackets.
+
+## Numbers that a formula clause asks for
+
+The formula check (`complete-source-unit:tests/formula-branch-unwitnessed`) asks a formula
+for the numbers that its clause prints. In two phrases the ordinal isn't a number:
+
+- "third" or "a third" before "party" or "parties", with a space or a hyphen between them,
+  also at the end of a line;
+- "second" before "opinion" or "opinions".
+
+Other ordinals and fractions are read as before, so the check asks for the number in "a third
+of the limit", "the third month", "the third child" and "the third person", and also in "second
+party", "3rd party", "second-opinion" and "a second medical opinion". Where a text counts its
+parties ("First party: 100 percent ...; second party: 75 percent ...; third party: 50 percent
+..."), nothing asks for the 3, so a formula that gives every later party 50 percent passes.
+
+If no formula has one of the numbers, the finding names the first such number and quotes the
+words around it. It names no number if
+
+- a formula that was tried was refused before its numbers were compared,
+- no test case of one of the clause's rules got that far, or
+- a formula or a table of values anywhere in the module prints the number.
 
 ## A dated share of the poverty level
 
