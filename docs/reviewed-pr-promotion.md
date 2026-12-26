@@ -83,10 +83,13 @@ document marker (also a leading `---`), a comment on the `module:` or
 for a number. They cannot admit anything: a candidate that passes them still
 has to pass check 3.
 
-The binder and the command use the same reader as their last step. A module
-that carries the right values for a YAML parser but is not in the plain block
-form is refused as `not_plain_form`; it is never reported as bound. So "the
-command says bound" implies "admission reads the same pin".
+The binder and the command use the same reader as their last step. When
+only the form of a right value on one line keeps this reader from taking it (a
+hash without quotes that starts with `0b` or has digits only, a path with a
+colon, a string tag), the value is written again in the plain form. Any other
+module that carries the right values for a YAML parser but is not in the plain
+block form is refused as `not_plain_form`; it is never reported as bound. So
+"the command says bound" implies "admission reads the same pin".
 
 ### Where the pin comes from
 

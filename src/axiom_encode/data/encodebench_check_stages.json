@@ -54,6 +54,7 @@
     "complete-source-unit:formula-output/branch-without-output": "structure",
     "complete-source-unit:formula-output/control-without-output": "structure",
     "complete-source-unit:formula-output/unit-without-output": "structure",
+    "complete-source-unit:formula/rate-as-amount": "structure",
     "complete-source-unit:list/lead-in-unjoined": "structure",
     "complete-source-unit:non-computational/unproven": "structure",
     "complete-source-unit:numeric-recall/label-number-refused": "values",
