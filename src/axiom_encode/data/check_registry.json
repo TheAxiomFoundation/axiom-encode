@@ -25,6 +25,18 @@
       "why": "A deferral-only module encodes no rule: a new signing of it would count as encoded law. Deferral-only modules already on the base branch stay until they are re-encoded; no new one lands, and none replaces another module."
     },
     {
+      "category": "admission:zero-rule-module",
+      "cause": "encoder_output",
+      "fix": "Encode the whole section, page or letter as one module: its own rules beside the `source_relation` records of the amounts and terms that it repeats. A text that has no rule of its own needs no module.",
+      "gate": "workflow",
+      "id": "admission:zero-rule-module/pointers-only",
+      "requires": "A module offered for apply, reviewed-candidate promotion (new or replacement) or a review record has at least one rule beside its `source_relation` records. A record of type `sets` counts as a rule.",
+      "severity": "important",
+      "site": "axiom_encode/harness/non_computational.py:zero_rule_admission_refusal",
+      "title": "A module that only points to other rules cannot land",
+      "why": "A `restates` record names a rule of another module and states none. A module that holds only such records encodes no law, so its signature would count text as encoded that has no rule. Modules already on the base branch stay until they are re-encoded; no new one lands, and none replaces another module."
+    },
+    {
       "category": "apply-plan:validation-binding",
       "cause": "validator",
       "fix": "Rerun overlay validation and apply with candidate files that remain readable and unchanged.",
@@ -311,6 +323,18 @@
       "site": "axiom_encode/harness/source_completeness.py:analyze_complete_source_unit",
       "title": "Source unit states a computation but has no principal output",
       "why": "A parameter-only module cannot compute what the source states."
+    },
+    {
+      "category": "complete-source-unit:formula",
+      "cause": "encoder_output",
+      "fix": "Check the selected cell and its source unit. Multiply the base amount by a percentage. Return 0 explicitly for a known-zero branch.",
+      "gate": "ci",
+      "id": "complete-source-unit:formula/rate-as-amount",
+      "requires": "A `Rate` that holds a percentage of the source multiplies or divides an amount. It isn't added to a `Money` value, taken off, a limit of one, compared with one, or the result of a `Money` rule.",
+      "severity": "important",
+      "site": "axiom_encode/harness/rate_as_amount.py:rate_as_amount_issues",
+      "title": "A formula uses a printed percentage as an amount of money",
+      "why": "A percentage has no unit. A formula such as `income + credit_rate` has the printed number in it, so it passes for the sentence, but its result is wrong."
     },
     {
       "category": "complete-source-unit:list",
