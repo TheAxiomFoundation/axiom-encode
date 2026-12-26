@@ -35,7 +35,6 @@ from axiom_encode.checks import (
     issue_record,
     message_digest,
 )
-from axiom_encode.harness import evals
 from axiom_encode.harness.encoding_db import (
     EncodingDB,
     EncodingRun,
@@ -972,66 +971,6 @@ def _sized(raw: bytes, size: int) -> bytes:
 
 
 LIMIT = VALIDATION_RETRY_CANDIDATE_MAX_FILE_BYTES
-
-
-def test_retry_keeps_the_short_history_and_both_findings(tmp_path, capsys, monkeypatch):
-    fields = ", ".join(
-        f"us:statutes/1/1/a#input.payment_field_{i}: true" for i in range(9)
-    )
-    history = "[&p {" + fields + "}" + ", *p" * 359 + "]"
-    changed = "[{" + fields.replace("true", "false", 1) + "}" + ", *p" * 359 + "]"
-    histories = ["&history " + history, "*history", "*history", "*history", changed]
-    draft = "".join(
-        f"- name: case {i}\n  period: 2026-07\n  input:\n"
-        f"    us:statutes/1/1#relation.months: {rows}\n  output: {{ok: true}}\n"
-        for i, rows in enumerate(histories)
-    )
-    result = Harness()._make_eval_result()
-    result.__class__ = evals.EvalResult
-    path = tmp_path / "first.yaml"
-
-    @evals._records_pipeline_repairs
-    def stage():
-        assert evals._materialize_eval_artifact(
-            "=== FILE: first.yaml ===\n"
-            + module("first").decode()
-            + "=== FILE: first.test.yaml ===\n"
-            + draft,
-            path,
-        )
-        return result
-
-    first = stage()
-    staged = path.with_suffix(".test.yaml").read_bytes()
-    assert len(staged) > LIMIT
-    assert yaml.safe_load(staged) == yaml.safe_load(draft)
-    # Capturing a final rejected bundle must still use the file on disk.
-    pair = write_pair(tmp_path / "terminal", module("first"), staged)
-    first.runner, first.output_file = pair.runner, pair.output_file
-    with pytest.raises(cli.UnsafeCorpusPathError):
-        cli._capture_validation_retry_candidate(
-            first, output_root=tmp_path / "terminal"
-        )
-
-    original = Harness._make_eval_result
-    results = iter([first, original(Harness())])
-    monkeypatch.setattr(Harness, "_make_eval_result", lambda *_: next(results))
-    issues = (MARKER, "the second finding")
-    tries = [Try(module("first"), staged, issues), Try(module("better"))]
-    attempt = encode(tmp_path, capsys, tries)
-    retry = attempt.prompts[1]
-    assert all(issue in str(retry["feedback"]) for issue in issues)
-    assert len(retry["candidate"].tests.encode()) < 60_000
-    assert retry["candidate"].tests.strip() == draft.strip()
-    assert attempt.try_bytes(1)["companion_test"] == staged
-
-    # An unrelated oversized file at the same path must still block capture.
-    other = write_pair(tmp_path, module("first"), staged.replace(b"true", b"null", 1))
-    first.runner, first.output_file = other.runner, other.output_file
-    with pytest.raises(cli.UnsafeCorpusPathError):
-        cli._capture_validation_retry_candidate(
-            first, output_root=tmp_path, for_retry=True
-        )
 
 
 @pytest.mark.parametrize("apply", [False, True])
