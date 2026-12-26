@@ -42976,7 +42976,11 @@ def _formula_execution_is_blocked_only_by_external_imports(
     environment: dict[str, Any],
     ignore_literals: bool = False,
 ) -> bool:
-    """Allow engine-checked assertions to bridge opaque imported outputs."""
+    """Allow engine-checked assertions to bridge opaque imported outputs.
+
+    A sum or count over rows and a table cell are as opaque here as an import, so
+    an amount that is nothing else takes the same bridge.
+    """
 
     unresolved_names = (
         _formula_execution_reached_names(execution, environment=environment)
@@ -42987,7 +42991,44 @@ def _formula_execution_is_blocked_only_by_external_imports(
         unresolved_names -= {"true", "false"}
     if not unresolved_names:
         return False
-    return unresolved_names <= _rule_external_import_output_names(rule)
+    imported = _rule_external_import_output_names(rule)
+    opaque = _one_row_sum_or_table_cell_names(rule, execution)
+    return unresolved_names <= imported | opaque
+
+
+# One lookup by one key, or one sum or count over rows. Each argument is a name.
+_ONE_ROW_SUM_OR_TABLE_CELL = re.compile(
+    r"\s*(?:(?P<table>[A-Za-z_]\w*)\s*\[\s*[A-Za-z_]\w*\s*\]|"
+    r"(?P<rows>(?:sum_where\s*\(\s*[A-Za-z_]\w*\s*,|count_where\s*\()"
+    r"\s*[A-Za-z_]\w*\s*,\s*[A-Za-z_]\w*\s*\)))\s*",
+    re.ASCII,
+)
+
+
+def _one_row_sum_or_table_cell_names(
+    rule: dict[str, Any], execution: _FormulaExecution
+) -> set[str]:
+    """Name what the check can't read in an amount that is one such value.
+
+    The amount's whole formula is one ``sum_where``, ``count_where`` or table cell.
+    A branch, a second term, a number or a field that changes the value makes it
+    another rule. A cell's key stays out: without a value of its own it blocks.
+    """
+
+    if (
+        execution.trace
+        or rule.get("dtype") not in {"Money", "Decimal", "Rate", "Count", "Integer"}
+        or not set(rule) <= PLAIN_RULE_FIELDS
+    ):
+        return set()
+    match = _ONE_ROW_SUM_OR_TABLE_CELL.fullmatch(execution.leaf)
+    if match is None:
+        return set()
+    return (
+        {match["table"]}
+        if match["table"]
+        else set(_FORMULA_IDENTIFIER.findall(match["rows"]))
+    )
 
 
 def _formula_execution_reached_names(

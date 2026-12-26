@@ -2012,6 +2012,18 @@ one yes or no for the import gives both asserted results. This covers formulas o
 `and`, `or` and `not` with a `Judgment` result. An import that may differ, or that
 either value would fit, stays refused.
 
+**An amount that is one sum over rows or one table cell.** The check on test cases
+reads neither the rows of a case nor a table, so such an amount has no value there. Where
+a case asserts it, the check takes the asserted value, as for an imported amount. This
+holds only for an amount whose whole formula is one `sum_where(rows, amount, condition)`,
+one `count_where(rows, condition)` or one `table[key]`, with a name for each argument and a
+key that has a value of its own. With a branch, a second term, a number or a `rounding`
+field beside it, the amount has no value, as before. So give the sum or the cell a rule of
+its own and assert that rule in each case. The engine works out the amount of every case,
+so a wrong asserted amount fails there. What a reader loses: the check doesn't see which
+rows a sum adds up, so a sum over the wrong persons gets no finding. A printed limit on
+such an amount ("more than $35") is refused as before, and so is a rounding on a sum.
+
 **The phaseout definitions of Rev. Proc. 2026-35, section 3.06.** The section says twice
 that an amount is met by "adjusted gross income (or, if greater, earned income)". For
 `complete-source-unit:tests/exception-pair-missing` such a definition counts as shown
