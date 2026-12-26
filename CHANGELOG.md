@@ -1,3 +1,8 @@
+## 0.2.2555
+
+- Say when a clause's evidence is needed for another clause (#3108)
+- Let the whole-tree trial take a real corrected file (#3166)
+
 ## 0.2.2554
 
 - Read one sentence on a duty and its breach (#3178)
