@@ -436,7 +436,9 @@ def _trial_run(
     monkeypatch.setattr(universe, "validation_engine_identity", lambda _p: identity)
     monkeypatch.setattr(universe, "composer_identity", lambda _p, _c: identity)
 
-    def validate(tools, base, candidate, *, workers, companion_tests, **_options):
+    def validate(
+        tools, base, candidate, *, primary, declared, workers, companion_tests
+    ):
         unit = {"kind": "module", "status": "identical", "holds_primary": False}
         report = {
             "units": [
@@ -1089,7 +1091,16 @@ def test_a_real_candidate_goes_through_the_validation(
     root, base = checkout
     calls = []
 
-    def validate(_tools, base_tree, candidate_tree, **options):
+    def validate(
+        _tools,
+        base_tree,
+        candidate_tree,
+        *,
+        primary,
+        declared,
+        workers,
+        companion_tests,
+    ):
         trees = [
             {
                 path.relative_to(tree).as_posix(): path.read_text()
@@ -1098,18 +1109,18 @@ def test_a_real_candidate_goes_through_the_validation(
             }
             for tree in (base_tree, candidate_tree)
         ]
-        calls.append((trees, options))
+        calls.append((trees, primary, declared, companion_tests))
         return _report(statuses, refusals)
 
     code, data, commit = _candidate_run(
         monkeypatch, tmp_path, checkout, {MODULE: NEW}, validate
     )
     assert (code, data["result"]) == (status, result)
-    [((before, after), options)] = calls
+    [((before, after), primary, declared, companion_tests)] = calls
     assert before[MODULE] == OLD and after == {**before, MODULE: NEW}
-    assert options["primary"] == MODULE
-    assert options["declared"] == {"demo_amount": CHANGED}
-    assert options["companion_tests"] == universe.TESTS_AFFECTED
+    assert primary == MODULE
+    assert declared == {"demo_amount": CHANGED}
+    assert companion_tests == universe.TESTS_AFFECTED
     # The first lines of the report say what this was and what it is not.
     assert list(data)[:2] == ["schema", "mode"]
     assert data["mode"].startswith("real candidate: ")
@@ -1212,7 +1223,9 @@ def _own_companion_stage(monkeypatch, failing: list[tuple[str, str]]):
             results.append({**RAN, "cases": cases, "tree_reads": []})
         return results
 
-    def validate(tools, base_tree, candidate_tree, *, workers, companion_tests, **_):
+    def validate(
+        tools, base_tree, candidate_tree, *, primary, declared, workers, companion_tests
+    ):
         report = _report({"p1": "changed"}, [])
         served = {"modules": {}, "unknown_programs": []}
         report["served_by"] = {"base": served, "candidate": served}
@@ -1361,8 +1374,10 @@ def test_a_stand_in_run_in_which_no_program_compiles_is_red(
     statuses = {"p1": "pre-existing-failure", "p2": "newly-compiles"}
     empty = dict.fromkeys(("--candidate-commit", "--module-path", "--citation"), "")
 
-    def validate(_tools, _base, _candidate, **options):
-        assert (options["primary"], options["declared"]) == (trial.UNIT, {})
+    def validate(
+        _tools, _base, _candidate, *, primary, declared, workers, companion_tests
+    ):
+        assert (primary, declared) == (trial.UNIT, {})
         return _report(statuses if reasons else {}, reasons)
 
     code, data, _commit_id = _candidate_run(
