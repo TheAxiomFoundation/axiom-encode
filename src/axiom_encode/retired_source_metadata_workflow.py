@@ -3,6 +3,9 @@
 These helpers do not sign or invoke an encoder. The protected workflow runs
 the migration through the apply signer, verifies it with guard-generated,
 then uses this inventory to package and commit exactly the guarded change set.
+
+An end date plan (``rule_end_date``) takes the same way. The signer runs the
+same command for it, which makes every check of ``migrate-rule-end-date``.
 """
 
 from __future__ import annotations
@@ -16,9 +19,12 @@ import subprocess
 from pathlib import Path
 from typing import Mapping
 
+from axiom_encode.stated_day import require_shown_citation, shown
+
 PLAN_SCHEMA = "axiom-encode/retired-source-metadata-migration-plan/v1"
 PLAN_SCHEMA_V2 = "axiom-encode/retired-source-metadata-migration-plan/v2"
 PLAN_SCHEMA_V3 = "axiom-encode/retired-source-metadata-migration-plan/v3"
+PLAN_SCHEMA_END_DATE = "axiom-encode/rule-end-date-migration-plan/v1"
 CHANGES_SCHEMA = "axiom-encode/retired-source-metadata-migration-changes/v1"
 RECEIPT_ROOT = Path(".axiom/retired-source-metadata-migrations")
 MAX_JSON_BYTES = 16 * 1024 * 1024
@@ -71,6 +77,7 @@ def resolve_request(
         PLAN_SCHEMA,
         PLAN_SCHEMA_V2,
         PLAN_SCHEMA_V3,
+        PLAN_SCHEMA_END_DATE,
     ):
         return None
     plan = load_plan_bytes(source_bundle_json.encode("utf-8"))
@@ -87,6 +94,9 @@ def resolve_request(
             "retired source metadata migrations cannot mix transaction inputs: "
             + ", ".join(mixed)
         )
+    if payload["schema_version"] == PLAN_SCHEMA_END_DATE:
+        require_shown_citation(payload, environment.get("CITATION", ""))
+        shown(payload)
     return payload
 
 
@@ -102,16 +112,21 @@ def _git(repo: Path, *args: str) -> bytes:
 def _statuses(repo: Path, base_ref: str) -> dict[str, str]:
     if re.fullmatch(r"[0-9a-f]{40}", base_ref) is None:
         raise ValueError("migration base must be a full lowercase commit SHA")
-    fields = _git(
-        repo, "diff", "--name-status", "--no-renames", "-z", base_ref, "--"
-    ).split(b"\0")
+    fields = _git(repo, "diff", "--raw", "--no-renames", "-z", base_ref, "--").split(
+        b"\0"
+    )
     result: dict[str, str] = {}
     for index in range(0, len(fields) - 1, 2):
-        status, path = fields[index].decode("ascii"), fields[index + 1].decode("utf-8")
+        meta, path = fields[index].decode("ascii"), fields[index + 1].decode("utf-8")
+        _old, mode, _before, _after, status = meta.split(" ")
         # ``--no-renames`` reports a rename as one deletion and one addition.
         # A deletion is admitted later only when the receipt binds it.
-        if status not in {"A", "M", "D"}:
-            raise ValueError(f"migration may not rename or retype a file: {path}")
+        if status not in {"A", "M", "D"} or mode != (
+            "000000" if status == "D" else "100644"
+        ):
+            raise ValueError(
+                f"migration may not rename, retype or make executable: {path}"
+            )
         result[path] = status
     for raw in _git(repo, "ls-files", "--others", "--exclude-standard", "-z").split(
         b"\0"
@@ -120,6 +135,8 @@ def _statuses(repo: Path, base_ref: str) -> dict[str, str]:
             path = raw.decode("utf-8")
             if path in result:
                 raise ValueError(f"ambiguous migration change: {path}")
+            if (repo / path).lstat().st_mode & 0o111:
+                raise ValueError(f"migration may not add an executable file: {path}")
             result[path] = "A"
     return result
 
@@ -163,7 +180,7 @@ def migration_changes(repo: Path, base_ref: str, *, request: Path) -> dict[str, 
     """Replay the receipt and bind every diff path and postimage to one request."""
 
     from axiom_encode.cli import retired_source_metadata_change_set
-    from axiom_encode.retired_source_metadata import load_plan_bytes
+    from axiom_encode.retired_source_metadata import END_DATE_KEY, load_plan_bytes
 
     dispatched_raw = request.read_bytes()
     dispatched = _json(dispatched_raw)
@@ -238,6 +255,12 @@ def migration_changes(repo: Path, base_ref: str, *, request: Path) -> dict[str, 
         "receipt_path": receipt_path,
         "receipt_sha256": evidence["receipt_sha256"],
         "changes": changes,
+        # The pull request shows what the run's page showed before the approval.
+        **(
+            {END_DATE_KEY: shown(dispatched)}
+            if dispatched["schema_version"] == PLAN_SCHEMA_END_DATE
+            else {}
+        ),
     }
 
 

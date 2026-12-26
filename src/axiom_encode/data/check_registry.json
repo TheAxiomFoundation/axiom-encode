@@ -1587,6 +1587,18 @@
       "why": "The run builds its tools and checkouts from pinned revisions before the model runs. Nothing was encoded, so the encoder output is not at fault."
     },
     {
+      "category": "infra:show-an-end-date-plan-before-the-approval",
+      "cause": "infra",
+      "fix": "Correct the plan as the message says (docs/rule-end-date-migrations.md), write its rows again with `axiom-encode migrate-rule-end-date --add-stored-text`, and dispatch again.",
+      "gate": "workflow",
+      "id": "infra:show-an-end-date-plan-before-the-approval",
+      "requires": "An end date plan names the dispatched `rulespec_ref`, one rule file of the input country and no other transaction input, has exactly the keys of its format, and holds rows of at most 6,000 characters that print its day and its new amounts. `citation` is the row that gives the day. Every other input passes.",
+      "severity": "important",
+      "site": ".github/workflows/targeted-signed-reencode.yml:Show an end date plan before the approval",
+      "title": "The end date plan can't pass",
+      "why": "Whoever approves the signature reads the plan on the page of the run. The protected job would refuse such a plan after the approval."
+    },
+    {
       "category": "infra:upload-signed-re-encode-artifact",
       "cause": "infra",
       "fix": "Retry the run; if it fails again, check GitHub's status.",

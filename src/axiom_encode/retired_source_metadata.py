@@ -1127,8 +1127,8 @@ def _promoted_primaries(
 ) -> list[tuple[str, str]]:
     """Return ``(module path, citation)`` for each source that needs a binding.
 
-    That is each primary that a plural list gave, and each source that an end
-    date plan quotes.
+    That is each primary that a plural list gave, and each row that an end date
+    plan names.
     """
 
     return [
