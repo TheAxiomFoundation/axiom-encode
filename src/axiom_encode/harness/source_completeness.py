@@ -2710,9 +2710,8 @@ affirmatively state the repeal in `reason`; do not invent a missing dependency o
 executable rule. Use the bounded form `<exact branch citation> is repealed.`, optionally \
 adding the exact authenticated history either as `is repealed by <Acts citation>.` or \
 as `is repealed. <Acts citation>.`, and/or adding `and supplies no operative rule`. \
-For Louisiana delegated rates, use `no executable RuleSpec output \
-for those <source-stated modifiers> rates is supplied in the available context`; do \
-not repeat the dependency in that missing object or append a relative clause."""
+For Louisiana delegated rates, use the same form: `Cannot be \
+computed until <R.S. section> is encoded.`"""
 
 
 # A refused reason of a CFR paragraph unit that defers on another paragraph of

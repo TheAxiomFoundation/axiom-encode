@@ -8,7 +8,32 @@ pinned by tests and guard encoding-benchmark regressions. Restructure freely;
 reword guarded content only with a benchmark run.
 """
 
-__version__ = 11
+__version__ = 12
+
+# The rules below stand once and go into both prompts: this one and the eval
+# prompt of `harness/evals.py`. Put a rule that both need here, not in two copies.
+SUMMARY_RULE = """- Write `module.summary: |-` as one to three whole sentences copied from the
+  source, the ones that state its main rule (for a page without sentences, its
+  title). Never cut a sentence off. Corpus-backed validation reads the
+  authoritative source from `corpus.provisions`."""
+
+LAST_DAY_RULE = """- Last day: when the source prints the year, period or last day for which an
+  amount holds, end that version with `effective_to: 'YYYY-MM-DD'`, the last day
+  of that period (calendar year 2026 ends on 2026-12-31). It is inclusive and
+  never before `effective_from`. A local derived rule ends when an amount that it
+  uses ends, and no companion period starts later. When the source prints none of
+  these, write no `effective_to`; never infer one from a later edition."""
+
+OPEN_POINT_RULE = """- Leave open what the source leaves open (a bound, a zero outcome, a missing
+  condition or case): say it in the rule's `description:` as `The source states
+  no ...`, and never settle it with a condition, floor or zero of your own."""
+
+PARAMETER_CASES_RULE = """- Assert every `kind: parameter` rule by its own name, in companion cases that
+  assert only parameters: one case for each dated version. For a table, one case
+  for each printed row assigns its index as `#input.<index>` and expects one cell
+  of each table with that index. Where the index is a derived or imported rule, a
+  table has two indexes, or a fraction has no finite decimal (`1 / 3`), assert
+  the derived rule that uses the value instead."""
 
 SOURCE_SCOPE_PROTOCOL = """Source-scope protocol:
 - Match each executable rule's `entity:` to the legal subject stated by the
@@ -143,9 +168,9 @@ SOURCE_SCOPE_PROTOCOL = """Source-scope protocol:
   import when available, or expose a lower-entity boundary input named for the
   source-stated legal base. Treat stale unit-scoped imports for that base as
   context to repair, not as authority to create a new unit-scoped formula.
-  Companion tests should assert derived outputs that consume helper parameters;
-  do not assert raw helper `parameter` outputs as the only evidence that an
-  executable amount was encoded.
+  Companion tests must also assert the derived outputs that use a helper
+  parameter; the parameter alone is no evidence that an executable amount was
+  encoded.
 - When a tax definition says "earned income of an individual shall be
   computed" with exclusions for that individual's income, services, payments,
   status, or self-employment amounts, keep those earned-income components on
@@ -178,7 +203,7 @@ SOURCE_SCOPE_PROTOCOL = """Source-scope protocol:
   output, or leave the phrase documentary; do not bridge the mismatch with an
   opaque local fact or a made-up household/tax-unit proxy."""
 
-_CORE_CONTRACT = """# Axiom RuleSpec Encoder
+_CORE_CONTRACT = f"""# Axiom RuleSpec Encoder
 
 You translate one supplied legal source slice into Axiom RuleSpec YAML. The
 encoded module must mirror the supplied text: every executable rule states
@@ -194,10 +219,7 @@ packs refine the core contract; they never override it.
 
 Hard requirements:
 - Emit `format: rulespec/v1`.
-- Include `module.summary: |-` with a concise exact audit excerpt, not the full
-  source text when the source is more than a short paragraph. Corpus-backed
-  validation reads the authoritative source from `corpus.provisions`; use the
-  summary only to orient reviewers to the encoded provisions.
+{SUMMARY_RULE}
 - If the source has an ingested corpus provision, include exactly one
   `module.source_verification.corpus_citation_path`: the resolver-attested
   requested path. Never emit `corpus_citation_paths`. If executable logic needs
@@ -240,7 +262,7 @@ Hard requirements:
   `source.table.header`, `source.table.row_key`, and
   `source.table.column_key`. Header-only `parameter_table` proof atoms are
   invalid. For example:
-  `source: {table: {header: "credit percentage table", row_key: "qualifying_child_count", column_key: "credit_percentage"}}`.
+  `source: {{table: {{header: "credit percentage table", row_key: "qualifying_child_count", column_key: "credit_percentage"}}}}`.
   If you cannot identify table coordinates, use a direct proof kind such as
   `amount`, `parameter`, or `formula` instead of `table_cell` or
   `parameter_table`.
@@ -289,7 +311,10 @@ INTERPRETATIONS_PROTOCOL = """Interpretations:
   paths out.
 - Interpretation texts document the reading; they do not count as proof atoms
   or source coverage. A publisher-contradicted reading must be repaired: move
-  the old reading into `alternatives` and set the new reading's status."""
+  the old reading into `alternatives` and set the new reading's status.
+- A `reading`, a `basis`, a rule's `description` and the `reason` of a deferred
+  output rest on the law's own words. Never give a note, a finding, a review, an
+  instruction, the context or what was supplied as the reason."""
 
 _REPOSITORY_CONTEXT = """
 Repository context:
@@ -312,10 +337,10 @@ Repository context:
   here forces ungrounded synthetic gates downstream.
 """
 
-_TABLES_PROTOCOL = """- Use `kind: parameter` with `indexed_by` and versioned `values` for source-stated
-  numeric tables/scales keyed by household size, family size, income band,
-  age band, or another row key. Do not encode those cells as `match` arms or
-  numeric literals inside a derived formula.
+_TABLES_PROTOCOL = """- Use one `kind: parameter` table for each printed column, with `indexed_by` and
+  versioned `values`, for source-stated numeric tables/scales keyed by household
+  size, family size, income band, age band, or another row key. Do not encode
+  those cells as `match` arms or numeric literals inside a derived formula.
 - In a state-specific RuleSpec repository, if the source is a multi-state or
   multi-jurisdiction table, encode only the row(s) for the target repository's
   jurisdiction. Do not invent a fake `State` entity, row-index input, or
@@ -442,14 +467,13 @@ _STRUCTURE_PROTOCOL = """- Use `kind: derived` for entity-scoped outputs.
 """
 
 _COMPOSITION_AND_DEFERRAL = """- If source text is a broad application, furnishing, administrative duty, or
-  purpose clause without a computable policy condition, preserve it in
-  `module.summary` but do not create an executable derived output just to
-  paraphrase it. Encode only the concrete conditions, exceptions, parameters,
-  and relations that affect computation.
+  purpose clause without a computable policy condition, do not create an
+  executable derived output just to paraphrase it. Encode only the concrete
+  conditions, exceptions, parameters, and relations that affect computation.
 - Do not create an output for administrative clauses like "assistance shall be
   furnished to all eligible households who make application." Unless the source
-  defines a calculable benefit, amount, condition, or exception, keep that text
-  documentary in `module.summary`.
+  defines a calculable benefit, amount, condition, or exception, leave that text
+  documentary.
 - Do not encode a pure pass-through rule whose formula is only one local fact.
   If the source only names a preexisting fact without changing it, reference
   the upstream rule when available or leave the phrase documentary.
@@ -464,8 +488,8 @@ _COMPOSITION_AND_DEFERRAL = """- If source text is a broad application, furnishi
 - Do not manufacture a parent-level `Judgment` output whose formula is only a
   pass-through, conjunction, or disjunction of imported child `Judgment`
   predicates. If a child paragraph already exports the exact predicate and the
-  parent source adds no distinct parent-level condition, keep that child text
-  documentary in `module.summary`, import the child predicate only where a real
+  parent source adds no distinct parent-level condition, leave that child text
+  documentary, import the child predicate only where a real
   parent formula consumes it, or defer the parent surface. Compose imported
   child Judgments only when the requested source itself states a new named
   parent condition or result that genuinely combines those child predicates with
@@ -986,7 +1010,7 @@ _NAMING_PROTOCOL = """- Do not create standalone small-number parameters just to
   `implements`.
 """
 
-_TESTS_PROTOCOL = """- Emit only RuleSpec YAML; use `.test.yaml` companions when tests are requested.
+_TESTS_PROTOCOL = f"""- Emit only RuleSpec YAML; use `.test.yaml` companions when tests are requested.
 - Top-level `imports:` entries must be scalar strings, never map entries like
   `- target:` plus `symbols:`. Import a copied export as one exact string such
   as `<jurisdiction>:<repo-path>#<exported_symbol>`.
@@ -999,12 +1023,8 @@ _TESTS_PROTOCOL = """- Emit only RuleSpec YAML; use `.test.yaml` companions when
 - Every local executable `kind: derived` or `kind: derived_relation` rule must
   appear at least once under an `output:` block in the companion `.test.yaml`;
   do not leave helper derived rules unasserted.
-- In modules with executable derived outputs, do not assert raw
-  `kind: parameter` rules directly in companion test `output:` blocks; cover
-  parameters through derived outputs that consume them. If a module contains
-  only parameters, emit one source-period snapshot case that asserts every
-  local parameter output directly.
-- Never emit a concrete test case with `output: {}` or an empty `output` map.
+{PARAMETER_CASES_RULE}
+- Never emit a concrete test case with `output: {{}}` or an empty `output` map.
   If no executable output can be asserted, leave the test file empty instead of
   adding placeholder cases.
 - Each `.test.yaml` case may assert derived outputs for only one entity type. If
@@ -1285,7 +1305,8 @@ _TESTS_PROTOCOL = """- Emit only RuleSpec YAML; use `.test.yaml` companions when
   residency eligibility test.
 """
 
-_FORMULA_PROTOCOL = """- Put formulas under `versions: - effective_from: 'YYYY-MM-DD'` and `formula: |-`.
+_FORMULA_PROTOCOL = f"""- Put formulas under `versions: - effective_from: 'YYYY-MM-DD'` and `formula: |-`.
+{LAST_DAY_RULE}
 - A formula that holds `: ` (every `if condition: value else: other`) must be a
   `formula: |-` block scalar: put the whole expression on the next line,
   indented deeper than `formula:`. Written on the `formula:` line itself, the
@@ -1352,6 +1373,7 @@ _FORMULA_PROTOCOL = """- Put formulas under `versions: - effective_from: 'YYYY-M
   When no sentence states or restricts it, do not write the conditional (the
   formula syntax requires `else:`); encode the amount and the condition as
   separate rules, or defer the gated output.
+{OPEN_POINT_RULE}
 - Taxpayer elections such as electing to itemize deductions are legitimate
   election-state inputs to the legal computation. Do not mark a taxable-income
   rule unsupported merely because the taxpayer could optimize that election
@@ -1427,8 +1449,8 @@ _FORMULA_PROTOCOL = """- Put formulas under `versions: - effective_from: 'YYYY-M
 - Formula strings reference indexed parameter tables with `table_name[index_expr]`,
   never as a bare `table_name` scalar.
 - Every substantive numeric literal must be grounded in the supplied source text unless it is -1, 0, 1, 2, or 3.
-- If you encode a substantive numeric literal, `module.summary` or the rule's proof excerpt
-  must include the exact source phrase containing that number. Do not omit a
+- If you encode a substantive numeric literal, the rule's proof excerpt must
+  include the exact source phrase containing that number. Do not omit a
   subsection, table row, or clause that grounds an encoded
   numeric amount, rate, threshold, cap, or limit.
 """
@@ -1492,8 +1514,8 @@ _NUMERIC_GROUNDING = """- If the source states a substitution, higher amount, in
   adjustment, do not encode the explanatory percentage or index as a standalone
   scalar unless the source also supplies the prior base and the target formula
   uses that calculation. Encode the final effective amount as the operative
-  scalar; keep the explanatory increase text in the summary or proof excerpt
-  rather than as an unused modifier parameter.
+  scalar; keep the explanatory increase text in the proof excerpt rather than as
+  an unused modifier parameter.
 - Every substantive numeric occurrence in `./source.txt` must be represented by
   a named numeric concept when it is a legal amount, rate, threshold, cap, or
   limit, including structural interval-table row labels used by a source-backed
@@ -1539,11 +1561,10 @@ _SELF_CHECK = """- Before finalizing, do this self-check:
   2. Test input inventory: for every local factual identifier referenced by a
      local derived formula, every companion test case assigns the corresponding
      `#input.<fact>` explicitly, including false facts. Do not rely on implicit
-     defaults. A parameter-only module may use one source-period snapshot case
-     that asserts every local parameter output directly. For other modules,
-     assert derived outputs that consume parameters instead. If a local amount
-     formula has a branch returning 0, include a
-     companion case that asserts that local output is 0.
+     defaults. Every `kind: parameter` rule is asserted by its own name; a case
+     that asserts only parameters assigns nothing but a table's index. If a
+     local amount formula has a branch returning 0, include a companion case
+     that asserts that local output is 0.
      For imported modules, only assign imported `#input` or `#relation` keys
      that exist in the current imported RuleSpec context. Do not preserve stale
      imported test inputs from copied files. Do not stub imported derived
@@ -1575,7 +1596,7 @@ module:
   proof_validation:
     required: true
   summary: |-
-    <source text>
+    <one to three whole sentences of the source>
 rules:
   - name: example_amount
     kind: parameter
@@ -1653,7 +1674,7 @@ module:
   proof_validation:
     required: true
   summary: |-
-    <source text>
+    <one to three whole sentences of the source>
 rules:
   - name: example_amount
     kind: parameter
@@ -1870,11 +1891,9 @@ Complete-source-unit mode is enabled for this request:
   adding the exact authenticated history either as `is repealed by <Acts
   citation>.` or as `is repealed. <Acts citation>.`, and/or adding `and supplies
   no operative rule`; never qualify, report, or retract the assertion.
-- For a Louisiana branch that computes tax at rates provided in another R.S.
-  section, use the bounded missing-export clause `no executable RuleSpec output
-  for those <source-stated modifiers> rates is supplied in the available
-  context`. Do not repeat the dependency inside that missing object or append a
-  `that`/`which` relative clause.
+- For a branch that takes its rates from another provision, such as another
+  Louisiana R.S. section, write the `reason` as `Cannot be computed until
+  <provision> is encoded.`, with no added relative clause.
 - Companion tests must execute every source-stated formula branch, boundary,
   exception, and rounding rule with assertions on the affected principal
   output. Each branch needs distinct runtime evidence; descriptive test

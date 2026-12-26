@@ -857,8 +857,8 @@ def encoder_guidance(context: SurroundingContext | None) -> str:
         return f"""
 Surrounding context: NOT SHOWN. This unit is one block of a manual page, and
 {context.incomplete.message}.
-Another block can limit whom or what this unit covers. Say in `module.summary`
-that the page was not shown, and do not state that no such limit exists.
+Another block can limit whom or what this unit covers. Do not state that no such
+limit exists.
 """
     if context is None or not text:
         return ""
