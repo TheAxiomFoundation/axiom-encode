@@ -35,7 +35,7 @@ import requests
 import yaml
 from axiom_oracles.bridges.registry import load_policyengine_registry
 
-from axiom_encode import __version__
+from axiom_encode import __version__, review_value_evidence
 from axiom_encode import corpus_resolver as _corpus_resolver
 from axiom_encode.checks import (
     ValidationIssue,
@@ -11599,6 +11599,7 @@ def _evaluate_artifact_in_scope(
         # model and never gates apply on the reviewer, so in that lane a
         # reviewer call on an already-rejected candidate is pure latency.
         deterministic_rejected = not compile_result.passed or not ci_result.passed
+        value_evidence: dict[str, Any] | None = None
         reviewer_runs = not skip_reviewers and not (
             reviewers_require_deterministic_pass and deterministic_rejected
         )
@@ -11636,6 +11637,13 @@ def _evaluate_artifact_in_scope(
                     passed=False,
                     error=str(exc),
                     issues=[f"Reviewer error: {exc}"],
+                )
+            if review_value_evidence.COLLECT_REVIEW_VALUE_EVIDENCE:
+                value_evidence = review_value_evidence.collect_review_value_evidence(
+                    pipeline,
+                    validation_file,
+                    generalist_review_result,
+                    source_text=review_source.text,
                 )
 
     content = rulespec_file.read_text()
@@ -11978,6 +11986,10 @@ def _evaluate_artifact_in_scope(
     review_evidence = generalist_review_result.details.get("review_evidence")
     if isinstance(review_evidence, dict):
         setattr(metrics, GENERALIST_REVIEW_EVIDENCE_ATTR, dict(review_evidence))
+    # In-process too: a report beside the verdict that no gate reads. The run
+    # log keeps its results; no persisted or signed shape holds it.
+    if value_evidence is not None:
+        setattr(metrics, review_value_evidence.METRICS_ATTR, value_evidence)
     if reviewer_runs:
         setattr(metrics, GENERALIST_REVIEW_RESULT_ATTR, generalist_review_result)
         setattr(metrics, GENERALIST_REVIEW_ADVISORY_ATTR, len(ci_advisory_records))
