@@ -45,7 +45,7 @@ def _counted(source: str, path: str, entries: object = None) -> list[float]:
             source,
             corpus_citation_path=path,
             extract_numeric_occurrences=functools.partial(
-                extract_typed_numeric_inventory_occurrences_from_text, profile="en-US"
+                extract_typed_numeric_inventory_occurrences_from_text, profile="legacy"
             ),
             rulespec_content=_module(entries),
         )
@@ -60,10 +60,10 @@ def _issues(source: str, path: str, entries: object = None) -> list:
             corpus_citation_path=path,
             test_cases=None,
             extract_numeric_occurrences=functools.partial(
-                extract_typed_numeric_inventory_occurrences_from_text, profile="en-US"
+                extract_typed_numeric_inventory_occurrences_from_text, profile="legacy"
             ),
             extract_numeric_grounding_occurrences=functools.partial(
-                extract_typed_numeric_occurrences_from_text, profile="en-US"
+                extract_typed_numeric_occurrences_from_text, profile="legacy"
             ),
             extract_named_scalars=extract_named_scalar_occurrences,
             numeric_value_is_grounded=numeric_value_is_grounded,
@@ -543,6 +543,7 @@ SIGNS = [
     ("", " weeks"),
     ("", " consecutive months"),
     ("", " years old"),
+    ("", " and older"),
     ("", " dollars"),
     ("", " per month"),
     ("age ", ""),
@@ -735,7 +736,7 @@ def test_a_reviewer_sees_a_long_list_whole():
         )
 
     count = label_numbers.MOST_LABEL_NUMBERS
-    lists = "\n".join(f"Rules: {items(72)}" for _part in range(count // 72))
+    lists = "\n".join(f"Rules: {items(70)}" for _part in range(count // 70))
     issues = _issues(lists, MANUAL, _ready_entries(lists, MANUAL))
     prompt = checks.advisory_review_context(
         checks.advisory_issue_records(issues), source_in_prompt=True

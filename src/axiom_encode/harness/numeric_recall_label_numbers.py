@@ -76,6 +76,7 @@ from axiom_encode.harness.numeric_recall_structural_labels import (
     StructuralLabelDischarge,
     _inline_label,
     _inline_run_counts_its_items,
+    _InlineLabel,
     _is_us,
     _lead_names_quantity,
     _plain_text,
@@ -101,9 +102,9 @@ _VALUE_BEFORE = re.compile(
     rf"(?:[$¢£€]|(?<![A-Za-z])(?i:ages?|aged|{_UNIT})(?:[ \t]+of)?)\s*\Z"
 )
 _VALUE_AFTER = re.compile(
-    r"(?:st|nd|rd|th)?[\s\-‐‑–]*\)?\s*(?:[%¢]|(?:(?i:additional|benefit|business|calendar"
+    r"(?:st|nd|rd|th)?[\s\-‐‑–]*\)?\s*(?:[%¢]|(?:(?i:additional|and|benefit|business|calendar"
     r"|consecutive|continuous|fiscal|full|more|or|school|whole|working)[\s\-‐‑–]+){0,3}"
-    rf"(?i:per|percent|percentage|{_UNIT}|dollars?|cents?)(?![A-Za-z]))"
+    rf"(?i:per|percent|percentage|{_UNIT}|older|younger|dollars?|cents?)(?![A-Za-z]))"
 )
 _VALUE_WORD = re.compile(
     r"[$¢£€%]|(?<![A-Za-z])(?i:per|percent|percentage|dollars?|cents?|ages?|aged|older"
@@ -162,6 +163,12 @@ class _ListNumber:
 
     def before(self) -> str:
         return _plain_text(self.text[max(0, self.label[0] - 80) : self.label[0]])
+
+    def item(self) -> _InlineLabel:
+        window = self.text[self.label[0] : self.label[0] + 2000]
+        match = self.match.re.match(window)
+        assert match is not None
+        return _inline_label(window, match, "other")
 
     def item_ends_before(self, *, stopless: bool = True) -> bool:
         """Whether the item before the number ends there: a stop, a comma, a bracket,
@@ -248,7 +255,7 @@ def _series(
 def _numbers_are_keys(run: Sequence[_ListNumber]) -> bool:
     """Refusal only: the numbers count or key the items (`Violations 1. ... 2. ...`)."""
 
-    items = [_inline_label(number.text, number.match, "other") for number in run]
+    items = [number.item() for number in run]
     lead = run[0].before()
     return (
         # `Number of members: 1. Allow ...`
@@ -643,14 +650,17 @@ def label_number_discharges(
 
 #: The most numbers in one advisory finding, so that a reviewer's prompt shows it whole,
 #: and the most that a module can list: a prompt shows ten advisory findings.
-_NUMBERS_IN_ONE_FINDING = 24
-MOST_LABEL_NUMBERS = 6 * _NUMBERS_IN_ONE_FINDING
+_NUMBERS_IN_ONE_FINDING = 20
+MOST_LABEL_NUMBERS = 7 * _NUMBERS_IN_ONE_FINDING
 
 
 def _ready_line(text: str, label: LabelNumber, labels: Sequence[LabelNumber]) -> str:
     """A line for the module's list, or an empty text when no quote would hold."""
 
-    words = [match.span() for match in re.finditer(r"\S+", text)]
+    low, high = max(0, label.matched[0] - 200), min(len(text), label.matched[1] + 200)
+    words = [match.span() for match in re.compile(r"\S+").finditer(text, low, high)]
+    # A word that the window cuts is no word.
+    words = words[bool(low) : -1 if high < len(text) else None]
     inside = [
         index
         for index, (start, end) in enumerate(words)
@@ -661,7 +671,8 @@ def _ready_line(text: str, label: LabelNumber, labels: Sequence[LabelNumber]) ->
         index = (low if step < 0 else high) + step
         if (
             0 <= index < len(words)
-            and re.search(r"[^\W\d_]", text[slice(*words[index])])
+            # A row of dots is no word of the quote; the dash of `5500 - Vehicles` is.
+            and re.search(r"[^\W\d_]|\A[-–—]\Z", text[slice(*words[index])])
             and not _holds_a_value(text, words[index], labels)
         ):
             low, high = min(low, index), max(high, index)

@@ -2053,8 +2053,9 @@ limit, an age, a share or a time?" and shows each number in its line.
 `tests/test_numeric_recall_label_numbers.py`.
 
 **What a form can still misread.** An amount that takes the place of a missing label in an
-unbroken series, or that equals a section number of its own chapter before a title. The
-reviewer's list is there for these.
+unbroken series; an amount that equals a section number of its own chapter and stands before
+a title; the row numbers of a table behind a heading that names what they count, in words
+that the check doesn't know. The reviewer's list is there for these.
 
 ## A dated share of the poverty level
 
