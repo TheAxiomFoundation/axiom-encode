@@ -210,7 +210,9 @@ def test_one_case_can_cover_a_range_and_an_ordinary_clause():
     case = ({"income": 1200, "allowance": 200}, {"benefit": 1000})
     (finding,) = _missing(clauses, rules, case, label_sep=" ")
     assert "2 If the income is more than $1,000, the benefit of a pensioner" in finding
-    assert "each case of `benefit` counts once among clauses settled by cases" in finding
+    assert (
+        "each case of `benefit` counts once among clauses settled by cases" in finding
+    )
     assert "assigned to other clauses: `1 If the income is more than $1,000" in finding
 
 
