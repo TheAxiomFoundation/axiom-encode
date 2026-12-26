@@ -1624,8 +1624,17 @@ of any label in it:
   shows", "Illustration", "The following is an illustration of the discretion",
   or a sentence that starts with "For example" and ends with a colon or a dash), or below a
   lead-in with a colon or a dash that names one, but for "for example" inside a clause.
-- A single letter follows a printed formula, a variable introduction such as
-  "where—" or "in which—", or a table heading. It may identify an operand or a row.
+- It is a single letter, and one of these lines stands between it and the label above:
+  a printed formula ("a + b"), a line that ends with "formula—", "where—" or "in which—",
+  or a table heading. The letter can name an operand or a row. The known headings are a
+  line with the word "table", two columns on one line ("Licence | Levy"), "Fee", "Amount"
+  or "Rate" alone or with a unit in brackets, and a line that starts with "Item",
+  "Description", "Class", "Type", "Licence" or "Category" and names a fee, an amount or a
+  rate. So real paragraphs below "A tax year in which—" or "Licence holders must pay the
+  fee if—" stay unread. Those below "In the formula,—" are read.
+- It is a or A, and the line right above it ends without a stop, comma, colon or dash, and
+  not with "; or". That is how column headings end, such as "Offence" and "Penalty".
+  Words that open a list don't.
 - It stands below a lead-in that quotes other law ("After section 8(2), insert:") or
   reads wording into it ("Section 9 applies as if subsection (2) were worded as
   follows:"), also with the start of the quotation behind it, or below a sentence such as
@@ -1724,9 +1733,12 @@ demand, such as "2Carry a receipt" in "1Pay.2Carry a receipt."
 
 In a row that needs one of the four habits, the check keeps the text reader's
 demand for an unquoted reference, including one in a heading or publisher's note.
-This protects deadlines and duties as well as overrides. Evidence that satisfies
-the text reader still counts. Excerpts can also cover the entire sentence around
-the reference, from stop to stop within a subsection.
+Evidence that satisfies the text reader still counts. So do excerpts that cover the
+entire sentence around the reference and everything behind it in the same subsection.
+So the demand stays if a module quotes "A claim is made under section 80KW." and leaves
+out a duty, a deadline or an amount in the next sentence. A publisher's note or a
+heading there has to be quoted too. Each later subsection is asked for by itself.
+Nothing asks for a sentence of the same subsection ahead of the one with the reference.
 
 ## Publisher marks in New Zealand formula and condition clauses
 

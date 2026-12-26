@@ -13072,11 +13072,11 @@ def _is_false_sentence(
 def _sentence_is_unquoted(
     branch: SourceStructureBranch, marked: _StructureReading, source_text: str
 ) -> bool:
-    """Whether any words around the section number remain unquoted.
+    """Whether any words around the section number, or behind it, remain unquoted.
 
-    The sentence runs from stop to stop within one subsection, so the lead-in of a
-    list belongs to the sentence of each item. The module states it if its excerpts
-    hold the whole sentence.
+    They run from the last stop ahead of the number to the end of its subsection. The
+    text reader's piece goes on behind the sentence, with duties that nothing else asks
+    for. The marks ask for each later subsection by itself.
     """
 
     start, end = 0, marked.branches[0].start
@@ -13085,7 +13085,6 @@ def _sentence_is_unquoted(
             start, end = part.start, part.end
     for stop in _HISTORY_STOP.finditer(source_text, start, end):
         if stop.end() > branch.start:
-            end = stop.end()
             break
         start = stop.end()
     return any(map(str.isalnum, marked.unquoted[start:end]))

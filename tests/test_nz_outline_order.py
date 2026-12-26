@@ -534,6 +534,12 @@ def test_long_lists_are_fast_and_do_not_fail():
     assert read(f"1 a {letters}- i ii 2 4").endswith("1/az/i 1/az/ii 2 4")
 
 
+def test_lines_with_many_blanks_are_fast():
+    start = time.perf_counter()
+    assert read("1 " + f"~x{'_' * 298}. " * 60 + "3") == "1 3"
+    assert time.perf_counter() - start < 1
+
+
 CREDIT = "1\nThe board must allow the credit.\n3\nThe credit is refundable. {}\n"
 
 
@@ -607,6 +613,63 @@ def test_a_marked_reference_keeps_the_demand_until_quoted(sentence):
     marks = marks_of(body, extra=[[at, at + 4, "intref"]])
     assert asked(analyze(body, [rule(first, second)], marks)) == ["satz-80"]
     assert asked(analyze(body, [rule(first, second, sentence)], marks)) == []
+
+
+REFERENCE = "A claim is made under section 80KW."
+
+
+@pytest.mark.parametrize(
+    "following",
+    [
+        "The claimant must file a return.",
+        "The claimant must file it within 20 working days.",
+        "A person who lives overseas must not claim it.",
+        "The claimant must pay $50.",
+        "No credit is paid to a person who lives overseas.",
+        "The claimant must file a return, or loses the credit",
+    ],
+)
+def test_words_behind_a_reference_keep_its_demand_until_quoted(following):
+    body = CREDIT.format(f"{REFERENCE} {following}")
+    allowed = "The board must allow the credit."
+    whole = f"The credit is refundable. {REFERENCE} {following}"
+    most = whole.rsplit(" ", 1)[0]
+    # Left out, and quoted but for the last word.
+    for quotes in (("The credit is refundable.", REFERENCE), (most,)):
+        analysis = analyze(body, [rule(allowed, *quotes)], marks_of(body))
+        assert asked(analysis) == ["satz-80"]
+    for quotes in (("The credit is refundable.", REFERENCE, following), (whole,)):
+        assert asked(analyze(body, [rule(allowed, *quotes)], marks_of(body))) == []
+
+
+def test_words_behind_a_reference_end_with_its_subsection():
+    duty = "The claimant must file a return."
+    body = CREDIT.format(f"{REFERENCE} {duty}") + "4\nThe claimant must pay the levy.\n"
+    for quotes, source, missing in (
+        # The marks ask for (4) by itself, and a citation answers them.
+        ((REFERENCE, duty), "", ["4"]),
+        ((f"{REFERENCE} {duty}",), f"{NZ}(4)", []),
+        ((REFERENCE,), f"{NZ}(4)", ["satz-80"]),
+    ):
+        rules = [rule("The board must allow the credit.", *quotes, source=source)]
+        assert asked(analyze(body, rules, marks_of(body))) == missing
+    # Citations of the paragraphs don't answer for the words above them.
+    body = CREDIT.format(f"{REFERENCE} A pilot must\u2014\na\nfile it; and\nb\npay.")
+    rules = [rule("The board must allow the credit.", REFERENCE, source=f"{NZ}(3)(a)")]
+    assert asked(analyze(body, rules, marks_of(body))) == ["satz-80", "3/b"]
+    # Words behind a second section number count too. The other quote answers for (90).
+    second = "Notice is given under section 90AB. The claimant must pay the levy."
+    body = CREDIT.format(f"{REFERENCE} {second}")
+    for quotes, missing in (
+        ((f"{REFERENCE} Notice is given under section", "90AB. The claimant"), True),
+        ((f"{REFERENCE} {second}",), False),
+    ):
+        rules = [rule("The board must allow the credit.", *quotes)]
+        assert asked(analyze(body, rules, marks_of(body))) == ["satz-80"] * missing
+    # The sentence counts to its end, also if another section number stands in it.
+    body = CREDIT.format("Section 80KW and section 90AB do not apply to it.")
+    rules = [rule("The board must allow the credit.", "Section 80KW and section")]
+    assert asked(analyze(body, rules, marks_of(body))) == ["satz-80", "satz-90"]
 
 
 def test_each_word_of_an_override_has_to_be_quoted():
@@ -720,7 +783,11 @@ def test_examples_and_quoted_wording_are_no_paragraphs(body, quotes):
         "The amount is calculated using the formula—\na + b\nwhere—",
         "where—",
         "The total is defined below, in which—",
+        "where,—",
+        "in which, —",
+        "The amount is found by the formula—",
         "a + b",
+        "The total is a + b, as follows:",
     ],
 )
 def test_formula_operands_are_no_paragraphs(intro):
@@ -733,14 +800,63 @@ def test_formula_operands_are_no_paragraphs(intro):
     assert found(analysis, UNREAD)
 
 
-def test_licence_fee_rows_are_no_paragraphs():
+YEARLY = "\nEach fee is for one year."
+
+
+@pytest.mark.parametrize(
+    "heading",
+    [
+        "The following table sets out the fees:\nLicence type    Fee",
+        "The following table sets out the penalties:\nOffence\nPenalty",
+        "The fees are in this table:",
+        # The line right above the first row has no stop.
+        "Offence\nPenalty",
+        "Column 1\nColumn 2",
+        "Licence\nLevy ($)",
+        # Two columns on one line, a column of fees, and a title of both.
+        f"Licence    Levy{YEARLY}",
+        f"Licence\tLevy{YEARLY}",
+        f"Licence | Levy{YEARLY}",
+        f"Kite\nFee ($){YEARLY}",
+        "Licence type and yearly fee:",
+    ],
+)
+def test_table_rows_are_no_paragraphs(heading):
     body = (
-        "1\nA notice must be given.\n3\nThe following table sets out the fees:\n"
-        "Licence type    Fee\na\nAnnual $50\nb\nTemporary $20\n"
+        f"1\nA notice must be given.\n3\n{heading}\na\nAnnual $50\nb\nTemporary $20\n"
     )
     analysis = analyze(body, [rule(source=f"{NZ}(1), {NZ}(3)")], marks_of(body))
     assert asked(analysis) == []
     assert found(analysis, UNREAD)
+
+
+def test_each_known_word_of_a_table_heading_counts():
+    lines = [f"{word}_and_rate:" for word in "Item Description Class Type".split()]
+    lines += [f"{word}_and_rate:" for word in ("Licence", "Category")]
+    for word in ("fee", "amount", "rate"):
+        lines += [f"Class_and_{word}:", f"{word.title()} ~Each_is_yearly."]
+    for line in lines:
+        assert read(f"1 3 ~{line} a; b 4").endswith("can be of other text"), line
+
+
+def test_words_that_open_a_list_are_no_table_heading():
+    for line in ("In_the_formula,—", "A_kite_is_suitable_if—", "A_pilot,_if_asked,"):
+        assert read(f"1 3 ~{line} a; b 4") == "1 3 3/a 3/b 4"
+    for row in ("1 3: a; b 4", "1 3 a; b 4", "1 ~Levies 3! a; b 4"):
+        assert read(row) == "1 3 3/a 3/b 4"
+    for row in ("1 aa; a; b 3", "1 aa! ~[Repealed] a; b 3"):
+        assert read(row) == "1 1/aa 1/a 1/b 3"
+    # Only a and A can be the first row below a heading of columns.
+    assert read("1 a; ~Levies b 3") == "1 1/a 1/b 3"
+    names = " ".join(f"{letter}! ~Kites" for letter in f"{TO_H} i j".split())
+    assert read(f"1! ~These: {names} 3").endswith("1/i 1/j 3")
+    for row in ("1 3 ~Levies a; b 4", "1 a- i! ~Levies A; B 3"):
+        assert read(row).endswith("below `Levies` can be of other text")
+    # A row without a habit reads as before.
+    assert read("1 2 ~Levies a; b 3") == "1 2 2/a 2/b 3"
+    # These open real lists too, and nothing tells them from a formula or a table.
+    for line in ("A_tax_year_in_which—", "Licence_holders_must_pay_the_fee_if—"):
+        assert read(f"1 3 ~{line} a; b 4").endswith("can be of other text")
 
 
 def test_a_repealed_item_with_words_behind_it_gives_no_parts():

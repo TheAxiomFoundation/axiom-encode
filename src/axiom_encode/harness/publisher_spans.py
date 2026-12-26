@@ -76,9 +76,9 @@ _EXAMPLE = re.compile(
 )
 # A letter below a formula or a column heading may name a variable or a row.
 _FORMULA_OR_TABLE = re.compile(
-    r"\b(?:where|in which|formula)\s*[:,—-]?\Z"
+    r"\b(?:where|in which)[\s:,—-]*\Z|\bformula\s*[:,—-]?\Z"
     r"|\b[a-z]\s*[-+×÷*/=−]\s*(?:\(|[a-z]\b|\d)"
-    r"|^table\b|^\w[^.;:—]*(?:\t| {2,}|\|)\s*\w[^.;:—]*\Z"
+    r"|\btable\b|^\w[^.;:—]*(?:\t|  |\|)\s*\w[^.;:—]*\Z"
     r"|^(?:item|description|class|type|licence|category)\b.*\b(?:fee|amount|rate)\b"
     r"|^(?:fee|amount|rate)(?:\s*\([^)]*\))?\Z",
     re.IGNORECASE,
@@ -328,19 +328,24 @@ class _Habits:
         self.seen: set[tuple[str, ...]] = set()
         self.other_text = ""
         marked, unmarked = {*self._starts}, set()
-        opening = stop = end = sentence = ""
+        opening = stop = end = sentence = words = ""
         possible_data = ""
         above: dict[int, _Words] = {}
         for line in re.finditer(r"\S[^\r\n]*", text):
             if line.start() in marked:
-                if possible_data and re.fullmatch(r"[a-zA-Z]", line.group().strip()):
+                label = line.group().strip()
+                # Lead-ins and items end with a stop, column headings don't.
+                if label in ("a", "A") and end not in (":", ",", _DASH):
+                    if not _ENDS_AN_ITEM.search(words):
+                        possible_data = words[-40:]
+                if possible_data and re.fullmatch(r"[a-zA-Z]", label):
                     self.other_text = (
                         f"labels below `{possible_data}` can be of other text"
                     )
                 possible_data = ""
                 # A label without words of its own opens the list below it.
                 above[line.start()] = _Words(opening or _DASH, stop, end)
-                opening = stop = end = sentence = ""
+                opening = stop = end = sentence = words = ""
                 continue
             words = line.group().rstrip().replace("\u2013", _DASH)
             if _FORMULA_OR_TABLE.search(words[-300:]):
