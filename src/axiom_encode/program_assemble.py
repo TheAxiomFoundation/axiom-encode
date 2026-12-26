@@ -33,8 +33,10 @@ What the command derives:
   same holds for names that the engine would bind by itself between two loaded
   files: the reader's imports have to bring the rule's file, or both rest on
   one page;
-* the **first day** of each answer: the latest one among the rules that it rests
-  on. For an earlier month the engine stops, for everybody;
+* the **first day** of each answer: from then until the program begins, every rule
+  that it rests on has a version. For an earlier month the engine stops, for
+  everybody. What an answer rests on is asked for each day anew, because a later
+  version can read what is new with it;
 * the **years**: a program that loads one year of a declared series loads every
   later declared year, and the rules of one name are one rule with dated
   versions, joined as the build joins them. Two homes of one name that no series
@@ -120,9 +122,9 @@ import re
 import subprocess
 import sys
 import tomllib
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -264,6 +266,8 @@ class Rule:
     formulas: tuple[str, ...] = ()
     #: The first day of each version ("" when it states none) and its last.
     days: tuple[tuple[str, str | None], ...] = ()
+    #: What the formula of each version reads, in the order of ``days``.
+    version_reads: tuple[tuple[str, ...], ...] = field(default=(), compare=False)
     #: A relation's two entities, in the order of its file.
     members: tuple[str, str] | None = None
     #: The relation that a derived relation filters, as its file writes it.
@@ -276,6 +280,24 @@ class Rule:
     @property
     def ref(self) -> str:
         return f"{self.module}#{self.name}"
+
+    def version_on(self, day: str) -> int | None:
+        """The version that the engine takes on ``day``: the latest one in force."""
+
+        in_force = [
+            (start, index)
+            for index, (start, end) in enumerate(self.days)
+            if start <= day and (end is None or day <= end)
+        ]
+        return max(in_force)[1] if in_force else None
+
+    def reads_on(self, day: str) -> tuple[str, ...]:
+        """What the rule reads on ``day``. The engine drops the days of a filter."""
+
+        if self.kind == "derived_relation":
+            return self.reads
+        version = self.version_on(day)
+        return () if version is None else self.version_reads[version]
 
 
 @dataclass(frozen=True)
@@ -428,14 +450,18 @@ def formula_reads(text: str) -> set[str]:
     return reads
 
 
+def _version_reads(rule: Mapping[str, Any]) -> tuple[tuple[str, ...], ...]:
+    own = {str(rule.get("name") or "")}
+    return tuple(
+        tuple(sorted(formula_reads(str(version.get("formula") or "")) - own))
+        for version in _versions(rule)
+    )
+
+
 def _rule_reads(rule: Mapping[str, Any]) -> tuple[str, ...]:
-    reads: set[str] = set()
-    versions = rule.get("versions") or []
-    if not isinstance(versions, list):
+    if not isinstance(rule.get("versions") or [], list):
         raise AssembleError(f"rule {rule.get('name')!r}: versions must be a list")
-    for version in versions:
-        if isinstance(version, Mapping):
-            reads |= formula_reads(str(version.get("formula") or ""))
+    reads = {name for version in _version_reads(rule) for name in version}
     relation = rule.get("derived_relation")
     if isinstance(relation, Mapping):
         source = relation.get("source_relation")
@@ -661,6 +687,7 @@ def _module_rules(
                     if version.get("formula") is not None
                 ),
                 days=_version_days(raw),
+                version_reads=_version_reads(raw),
                 members=_relation_members(raw),
                 source=_source_relation(raw),
                 counts=_counted_relations(raw),
@@ -925,7 +952,13 @@ def _load(
         return Loaded(scoped, modules)
     joined = {
         target: replace(
-            modules[target], rules=_module_rules(payload, target, modules[target].path)
+            modules[target],
+            rules=_module_rules(
+                payload,
+                target,
+                modules[target].path,
+                {rule.name: rule.line for rule in modules[target].rules},
+            ),
         )
         for target, payload in join.payloads.items()
         if target in modules
@@ -1331,10 +1364,10 @@ def _program_day(period: str) -> str:
 def _not_in_force(rule: Rule, day: str) -> str | None:
     """Why a rule has no version on ``day``; ``None`` when it has one."""
 
-    if any(start <= day and (end is None or day <= end) for start, end in rule.days):
+    if rule.version_on(day) is not None:
         return None
     if not rule.days:
-        return "states no version"
+        return None if rule.kind == "data_relation" else "states no version"
     ordered = sorted(rule.days, key=lambda days: days[0])
     first, last = ordered[0], ordered[-1]
     if day < first[0]:
@@ -1344,12 +1377,113 @@ def _not_in_force(rule: Rule, day: str) -> str | None:
     return "has a gap between its versions on that day"
 
 
-def _rule_refusals(result: Walk, day: str) -> list[Refusal]:
+@dataclass(frozen=True)
+class Way:
+    """What the outputs rest on, for each day anew.
+
+    A rule reads on a day what its version of that day reads. So a rule that only
+    next year's formula reads is no part of this year's answer.
+    """
+
+    known: Mapping[str, Rule]
+    homes: Mapping[str, Sequence[Rule]]
+
+    def _read(self, reader: Rule, names: Iterable[str]) -> Iterable[Rule]:
+        for name in names:
+            rule = self.known.get(name)
+            if rule is not None and _is_relation(rule):
+                rule = _relation_of(reader, name, self.homes) or rule
+            if rule is not None:
+                yield rule
+
+    def on(self, outputs: Iterable[Rule], day: str | None) -> dict[Rule, Rule | None]:
+        """Each rule on the way on ``day``, or on any day, with one of its readers."""
+
+        found: dict[Rule, Rule | None] = dict.fromkeys(outputs)
+        queue = list(found)
+        while queue:
+            reader = queue.pop()
+            names = reader.reads if day is None else reader.reads_on(day)
+            for rule in self._read(reader, names):
+                if rule not in found:
+                    found[rule] = reader
+                    queue.append(rule)
+        return found
+
+    def begins(self, output: Rule, day: str) -> str:
+        """Since when, without a break until ``day``, the whole way is in force."""
+
+        turns = {
+            turn
+            for rule in self.on([output], None)
+            for start, end in rule.days
+            for turn in (start, _day_after(end))
+            if turn is not None and turn <= day
+        }
+        begins = day
+        for turn in sorted(turns, reverse=True):
+            if any(_not_in_force(rule, turn) for rule in self.on([output], turn)):
+                break
+            begins = turn
+        return max(ALWAYS, begins)
+
+
+def _day_after(day: str | None) -> str | None:
+    if day is None:
+        return None
+    try:
+        return (date.fromisoformat(day) + timedelta(days=1)).isoformat()
+    except (OverflowError, ValueError):
+        return None
+
+
+def _way(result: Walk) -> Way:
+    return Way(result.known(), result.relations)
+
+
+def _dated_refusals(
+    outputs: Sequence[Rule], result: Walk, day: str
+) -> dict[Rule, list[str]]:
+    """What isn't in force although the outputs rest on it, each with why.
+
+    On the program's first day every rule on the way needs a version. On the first
+    day of a later version, what that one reads must have begun. What has ended by
+    then needs its next edition, and the engine stops for whoever needs it.
+    """
+
+    way = _way(result)
+    found: dict[Rule, list[str]] = {}
+    for rule in way.on(outputs, day):
+        if gone := _not_in_force(rule, day):
+            found[rule] = [f"{gone}, and the program begins on {day}"]
+    everything = way.on(outputs, None)
+    for rule in everything:
+        ends = [end for _, end in rule.days if end is not None]
+        if rule.kind == "derived_relation" and ends:
+            found.setdefault(rule, []).append(
+                f"is a filter with a last day, {max(ends)}, and the engine goes on "
+                "counting after it: the rule that counts has to name the last day"
+            )
+    later = {start for rule in everything for start, _ in rule.days if start > day}
+    for start in sorted(later):
+        for rule, reader in way.on(outputs, start).items():
+            if rule in found or not rule.days or reader is None:
+                continue
+            first = min(first for first, _ in rule.days)
+            if first > start:
+                found[rule] = [
+                    f"begins on {first}, and {reader.ref} needs it on {start}"
+                ]
+    return found
+
+
+def _rule_refusals(result: Walk, dated: Mapping[Rule, list[str]]) -> list[Refusal]:
     """What a rule on the way to an output has to state, and when it applies."""
 
     refusals = []
     rules = {rule for readers in result.readers.values() for rule in readers}
     rules |= {result.known()[name] for name in result.readers if name in result.known()}
+    rules |= set(dated)
     for rule in sorted(rules, key=lambda r: r.ref):
         why = []
         if rule.kind == "derived":
@@ -1358,8 +1492,7 @@ def _rule_refusals(result: Walk, day: str) -> list[Refusal]:
                 why.append("states no unit")
         if any(formula_names(formula) is None for formula in rule.formulas):
             why.append("has a formula that cannot be read")
-        if rule.kind != "data_relation" and (gone := _not_in_force(rule, day)):
-            why.append(f"{gone}, and the program begins on {day}")
+        why += dated.get(rule, ())
         if rule.kind == _PARAMETER_KIND:
             others = [read for read in rule.reads if read in result.reached]
             why += [
@@ -1454,11 +1587,10 @@ def _count_misfit(
 
 def _people_counted(
     output: Rule, result: Walk
-) -> tuple[set[Rule], list[tuple[str, str]], set[Rule]]:
+) -> tuple[set[Rule], list[tuple[str, str]]]:
     """The relations of people that somebody has to fill for ``output``.
 
-    Also (relation, why) for each count on the way that the program cannot stop,
-    and every rule on the way.
+    Also (relation, why) for each count on the way that the program cannot stop.
     """
 
     known, homes = result.known(), result.relations
@@ -1506,14 +1638,7 @@ def _people_counted(
                 continue
             same = _own_entity(rule) in (None, _own_entity(reader))
             queue.append((rule, through if same else inside))
-    return people, list(dict.fromkeys(against)), {rule for rule, _ in seen}
-
-
-def _latest_first_day(rules: Iterable[Rule]) -> str:
-    """The first day on which each of ``rules`` has a version."""
-
-    starts = [min(start for start, _ in rule.days) for rule in rules if rule.days]
-    return max([ALWAYS, *starts])
+    return people, list(dict.fromkeys(against))
 
 
 def _address(relation: Rule) -> str:
@@ -1570,34 +1695,30 @@ def _filled(
 
 
 def _answers(
-    slot_map: SlotMap, result: Walk, lists: Mapping[str, StatedList]
+    outputs: Iterable[Rule], result: Walk, lists: Mapping[str, StatedList], day: str
 ) -> tuple[list[Answer], list[Refusal]]:
     """The program's answers with their stops, and each one that has none."""
 
     refusals: list[Refusal] = []
     counted: dict[Rule, set[Rule]] = {}
-    starts: dict[Rule, str] = {}
-    for name in slot_map.outputs:
-        rule = result.reached.get(name)
-        if rule is None or rule.kind != "derived":
-            continue  # said about the output
-        counted[rule], against, on_the_way = _people_counted(rule, result)
-        starts[rule] = _latest_first_day(on_the_way)
+    for rule in outputs:
+        counted[rule], against = _people_counted(rule, result)
         refusals += [Refusal(relation, "people", why) for relation, why in against]
     # A list is one for the whole program: an answer that rests on one of its
     # relations stops also when another one holds other people.
-    filled, without = _filled((item for way in counted.values() for item in way), lists)
+    filled, without = _filled({item for way in counted.values() for item in way}, lists)
     refusals += without
+    way = _way(result)
     answers = []
-    for rule, way in counted.items():
-        people = {filled[relation] for relation in way if relation in filled}
+    for rule, relations in counted.items():
+        people = {filled[relation] for relation in relations if relation in filled}
         measure = measure_of(rule.dtype, rule.unit)
         kind = measure.kind if measure else ""
         if kind == YES_NO:
             kind = "yes" if str(rule.dtype).lower() == "judgment" else "truth"
         elif kind in (MONEY, NUMBER):
             kind = "number"
-        elif way:
+        elif relations:
             why = f"counts people, and the program has no stop for a {rule.dtype}"
             refusals.append(Refusal(rule.name, "output", why))
         answers.append(
@@ -1610,7 +1731,7 @@ def _answers(
                 unit=rule.unit,
                 kind=kind,
                 people=tuple(sorted(people, key=lambda item: item.name)),
-                start=starts[rule],
+                start=way.begins(rule, day),
             )
         )
     return answers, list(dict.fromkeys(refusals))
@@ -1873,8 +1994,14 @@ def assemble(
     )
     day = _program_day(slot_map.period)
     refusals.extend(_output_refusals(slot_map, final))
-    refusals.extend(_rule_refusals(final, day))
-    answers, without = _answers(slot_map, final, lists or {})
+    # An output that is no rule of a page is refused above.
+    asked = [
+        rule
+        for name in slot_map.outputs
+        if (rule := final.reached.get(name)) is not None and rule.kind == "derived"
+    ]
+    refusals.extend(_rule_refusals(final, _dated_refusals(asked, final, day)))
+    answers, without = _answers(asked, final, lists or {}, day)
     refusals.extend(without)
     entries = program_entries(answers)
     stated = sorted(
@@ -2002,9 +2129,9 @@ def assemble(
             if (found := (elsewhere or {}).get(name))
         ]
         + [
-            f"the years of {entry['series']} are declared until "
-            f"{entry['periods'][-1]['to']}; later months need the next year"
-            for entry in final.loaded.years
+            f"the years of {series} are declared until {last}; later months need the "
+            "next year"
+            for series, last in (years or Years()).declared_until(final.loaded.scoped)
         ],
         "begins": {f"{ANSWER}{item.name}": item.start for item in answers},
         "unfilled_slots": unfilled,
@@ -2615,6 +2742,7 @@ def _parser() -> argparse.ArgumentParser:
 def _said(report: Mapping[str, Any]) -> list[str]:
     """What a report says beside its refusals: what lists and facts fill, and notes."""
 
+    refused = {item["slot"] for item in report["refusals"] if item["op"] == "open"}
     return [
         *(
             f"list {item['name']} fills {', '.join(item['fills'])}"
@@ -2623,7 +2751,7 @@ def _said(report: Mapping[str, Any]) -> list[str]:
         *(
             f"fact {name} fills {', '.join(inputs)}"
             for name, inputs in report.get("facts", {}).items()
-            if len(inputs) > 1
+            if len(inputs) > 1 and name not in refused
         ),
         *(f"note: {note}" for note in report.get("notes", ())),
     ]
@@ -2684,7 +2812,7 @@ _JURISDICTION = re.compile(r"[a-z]{2}(-[a-z0-9]+)*")
 
 
 def _worked_out_elsewhere(
-    root: Path, names: Iterable[str], modules: Mapping[str, Module]
+    root: Path, names: Iterable[str], modules: Collection[str]
 ) -> dict[str, list[str]]:
     """What the files that ``modules`` doesn't have say about each of ``names``.
 
@@ -2738,14 +2866,12 @@ def _load_inputs(
     """The modules, the facts and lists, who else works out a fact, and the years."""
 
     years = load_years(root)
-    prefixes = {
-        *slot_map.pool,
-        *slot_map.roots,
-        *slot_map.report_unread,
-        *years.modules(),
-    }
-    modules, facts = index_modules(root, sorted(prefixes)), load_facts(root)
-    elsewhere = _worked_out_elsewhere(root, facts, modules)
+    named = sorted({*slot_map.pool, *slot_map.roots, *slot_map.report_unread})
+    modules = index_modules(root, sorted({*named, *years.modules()}))
+    facts = load_facts(root)
+    # A declared year is read for the join. That puts it into nobody's pool.
+    pool = {target for target in modules if _target_matches(target, named)}
+    elsewhere = _worked_out_elsewhere(root, facts, pool)
     return modules, facts, load_lists(root), elsewhere, years
 
 

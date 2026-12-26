@@ -64,6 +64,15 @@ class Years:
                 found |= set().union(*years[first:]) - loaded
         return sorted(found)
 
+    def declared_until(self, scope: Collection[str]) -> list[tuple[str, str]]:
+        """Each series of which ``scope`` holds a year, and its last declared day."""
+
+        return [
+            (item.id, str(item.periods[-1].end))
+            for item in self.series
+            if any(set(period.modules) & set(scope) for period in item.periods)
+        ]
+
     def one_rule(self, homes: Iterable[str]) -> bool:
         """True when each module of ``homes`` is another year of one series."""
 

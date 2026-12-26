@@ -23,8 +23,8 @@ sentence that the engine prints. For a list ``people`` they are
 * ``people_is_one_list``: only if the list fills several relations of the program:
   1, or a stop when they don't hold the same number of people;
 * ``answer_<output>``: the page's answer, once every list is stated. It begins on the
-  latest first day of the rules that it rests on. A month before that gets no
-  answer, also where the formula wouldn't need the missing amount.
+  day since when every rule that it rests on has been in force. A month before that
+  gets no answer, also where the formula wouldn't need the missing amount.
 """
 
 from __future__ import annotations
@@ -82,7 +82,7 @@ class Answer:
     #: ``yes``: a judgment; ``truth``: a boolean value; ``number``: any amount.
     kind: str
     people: tuple[People, ...]
-    #: The latest first day of the rules on the way to the output.
+    #: Since when every rule on the way to the output has been in force.
     start: str = ALWAYS
 
 
