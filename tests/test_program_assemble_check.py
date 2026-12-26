@@ -258,6 +258,27 @@ def test_an_input_module_that_is_not_yaml_fails_the_cli(passing, tmp_path) -> No
     assert "inputs do not load" in payload["failures"][0]
 
 
+@pytest.mark.parametrize("command", ["--check", "--check-all"])
+def test_inputs_that_do_not_load_are_a_refusal_in_the_report(
+    tmp_path: Path, capsys, command: str
+) -> None:
+    root = _check_all_tree(tmp_path)
+    (root / STATE / "eligibility.yaml").write_text("rules: [\n")
+    argv = ["assemble", "--root", str(root), command, *KEY]
+    if command == "--check":
+        argv += ["--slot-map", str(root / SLOT_MAP_FILE)]
+    assert pa.run_programs(argv) == 1
+    assert "manual/eligibility.yaml: not YAML" in capsys.readouterr().err
+
+    [failure], report = pa.check_one(root, root / SLOT_MAP_FILE, None)
+    [refusal] = report["refusals"]
+    assert refusal == {
+        "slot": "fy-2026.slot-map.yaml",
+        "op": "inputs",
+        "reason": failure,
+    }
+
+
 def test_a_rule_in_the_program_file_fails(passing) -> None:
     root, slots = passing
     path = root / PROGRAM_FILE

@@ -2918,14 +2918,14 @@ def _said(report: Mapping[str, Any]) -> list[str]:
     return [
         *(
             f"list {item['name']} fills {', '.join(item['fills'])}"
-            for item in report.get("lists", ())
+            for item in report["lists"]
         ),
         *(
             f"fact {name} fills {', '.join(inputs)}"
-            for name, inputs in report.get("facts", {}).items()
+            for name, inputs in report["facts"].items()
             if len(inputs) > 1 and name not in refused
         ),
-        *(f"note: {note}" for note in report.get("notes", ())),
+        *(f"note: {note}" for note in report["notes"]),
     ]
 
 
@@ -3061,7 +3061,10 @@ def check_one(
     verifier: Any,
     base: Sequence[tuple[str, Any]] = (),
 ) -> tuple[list[str], dict[str, Any]]:
-    """``--check`` for one slot map: (failures, report). Never raises."""
+    """``--check`` for one slot map: (failures, report). Never raises.
+
+    When the inputs do not load, that is the report's one refusal.
+    """
 
     try:
         slot_map = load_slot_map(slot_map_path)
@@ -3077,7 +3080,10 @@ def check_one(
             assembly.report
         )
     except Exception as exc:  # fail closed: any error is a failure
-        return [f"inputs do not load: {type(exc).__name__}: {exc}"], {}
+        why = f"inputs do not load: {type(exc).__name__}: {exc}"
+        refusal = Refusal(slot_map_path.name, "inputs", why)
+        report = {"lists": [], "facts": {}, "notes": []}
+        return [why], {"refusals": [refusal.to_dict()], **report}
 
 
 def _git(root: Path, *args: str, text: bytes | None = None) -> bytes | None:
