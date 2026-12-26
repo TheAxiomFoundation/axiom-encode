@@ -12580,9 +12580,10 @@ class _StructureReading:
     own_words: dict[tuple[str, ...], str] = dataclass_field(default_factory=dict)
     # Why a New Zealand row with numbered label marks has no parts here.
     refusal: str = ""
-    # Whether a label needed one of the `_Habits`. ``quotes`` are the places of its excerpts.
+    # Whether a label needed one of the `_Habits`. ``unquoted`` is the row
+    # with blanks for what its labels and the excerpts hold.
     has_a_habit: bool = False
-    quotes: tuple[tuple[int, int], ...] = ()
+    unquoted: str = ""
 
     def covers(self, branch: SourceStructureBranch) -> bool:
         return _path_covered(
@@ -12679,11 +12680,18 @@ def _marked_structure(
             str(rule.get("source") or ""), corpus_citation_path
         )
     }
-    quotes = (
-        map(_collapse_text, _excerpts_of_the_unit(payload, corpus_citation_path))
-        if outline.has_a_habit
-        else ()
-    )
+    unquoted = ""
+    if outline.has_a_habit:
+        quotes = map(
+            _collapse_text, _excerpts_of_the_unit(payload, corpus_citation_path)
+        )
+        characters = list(source_text)
+        for start, end in (
+            *publisher_spans.labels,
+            *_places_of_quotes(quotes, source_text),
+        ):
+            characters[start:end] = " " * (end - start)
+        unquoted = "".join(characters)
     encoded_paths |= _marked_parts_of_excerpts(
         payload,
         parts=outline.parts,
@@ -12727,7 +12735,7 @@ def _marked_structure(
         repealed=repealed,
         marks=publisher_spans,
         has_a_habit=outline.has_a_habit,
-        quotes=tuple(_places_of_quotes(quotes, source_text)),
+        unquoted=unquoted,
     )
 
 
@@ -12902,6 +12910,10 @@ def _without_notes(text: str) -> str:
 
 
 _REPEALED = ("[Repealed]", "[Revoked]")
+# Any form of these, to find a repealed part with other words behind it.
+_TOMBSTONE = re.compile(
+    r"[\[(](?:repealed|revoked|expired|spent|omitted)\b[^\])\n]*[\])]", re.IGNORECASE
+)
 
 
 def _repealed_parts(
@@ -12953,8 +12965,8 @@ def _words_behind_a_repeal(
         end = branch.end if following is None else following.start
         words = text[branch.start : end].replace("\0", " ").strip()
         if (
-            words.startswith(_REPEALED)
-            and words not in _REPEALED
+            (tombstone := _TOMBSTONE.match(words))
+            and tombstone[0] != words
             and (len(branch.path) > 1 or branch.path not in repealed)
         ):
             return (
@@ -13042,11 +13054,12 @@ def _is_false_sentence(
     )
 
 
-_SECTION_LABEL = re.compile(r"[0-9]+[A-Z]*")
 # With `_EXCEPTION_LANGUAGE`, the words by which one provision limits another.
 _OVERRIDE_LANGUAGE = re.compile(
     r"\b(?:overrid(?:e[sn]?|den|ing)|despite|instead|in\s+place\s+of|prevails?|"
-    r"precedence|priority|not\s+(?:to\s+)?apply)\b",
+    r"precedence|priority|no(?!\s+[0-9])|not|\w+n['\u2019]t|cannot|nil|only|other\s+than|"
+    r"modif(?:y|ies|ied)|limit(?:s|ed)?|supersede[sd]?|exclu(?:d\w+|sion)|"
+    r"reduc\w+|cease[sd]?)\b",
     flags=re.IGNORECASE,
 )
 
@@ -13058,7 +13071,7 @@ def _is_an_unstated_override(
 
     The sentence runs from stop to stop within one subsection, so the lead-in of a
     list belongs to the sentence of each item. The module states it if its excerpts
-    hold the number and each word that limits.
+    hold the sentence from the first such word or the number on.
     """
 
     start, end = 0, marked.branches[0].start
@@ -13071,15 +13084,12 @@ def _is_an_unstated_override(
             break
         start = stop.end()
     limits = [
-        found.span()
+        found.start()
         for words in (_OVERRIDE_LANGUAGE, _EXCEPTION_LANGUAGE)
         for found in words.finditer(source_text, start, end)
     ]
-    number = _SECTION_LABEL.match(source_text, branch.start)
-    return bool(limits) and not all(
-        any(first <= at and until <= last for first, last in marked.quotes)
-        for at, until in (*limits, number.span())
-    )
+    unquoted = marked.unquoted[min(*limits, branch.start) : end] if limits else ""
+    return any(map(str.isalnum, unquoted))
 
 
 def _excerpts_of_the_unit(

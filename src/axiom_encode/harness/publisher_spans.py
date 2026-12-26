@@ -48,15 +48,30 @@ _QUOTES_LAW = re.compile(
     r"\b(?:insert|substitut(?:e[sd]?|ing)\b|replac(?:e[sd]?|ing)\b.*\b(?:with|by)\b"
     rf"|amended (?:as|to)\b|add(?:s|ed|ing)?\b.*{_LAW_WORD}"
     # An example, or wording that is read into another provision.
-    r"|(?<!\bfor )examples?\b|worded\b|as if it (?:were written|provide[sd])\b"
+    rf"|(?<!\bfor )examples?\b|worded\b|as if (?:it|{_NAMED_PROVISION}\S*)"
+    r" (?:were written|provided|said|stated|required)\b"
+    r"|as if the following\b|the following (?:in place|instead) of\b"
     rf"|{_NAMED_PROVISION}.* as follows\W*\Z"
     r"|(?:following|these) (?:words?|wording|text)\W*\Z"
     rf"|(?:following (?:new )?(?:sub)?{_LAW_WORD}|add(?: the following)?"
     r"|(?:is|are) added|read(?:s|ing)?(?: as follows)?)\W*\Z)",
     re.IGNORECASE,
 )
-# "Example", "Example 1\u2014Kites" or "Examples of late claims".
-_EXAMPLE = re.compile(r"(?:worked )?examples?\b", re.IGNORECASE)
+# The start of the quoted words behind the colon: "by the following: \u201cThe notice".
+_OPENS_A_QUOTATION = re.compile(r"([:\u2014])\s*[\"'\u2018\u201c][^\"\u201d]*\Z")
+# The quoted words can also start on the next line.
+_ANNOUNCES_LAW = re.compile(
+    r"(?=.*(?:section|paragraph|clause|part|schedule|definition)s?\b)"
+    r".*\b(?:(?:is|are) (?:inserted|substituted|added|replaced)\b.*[.]\Z)"
+    r"|.*\bset out below\W*\Z",
+    re.IGNORECASE,
+)
+# "Example", "Example 1\u2014Kites", "This example shows" or "For example, a claim".
+_EXAMPLE = re.compile(
+    r"\A(?:worked )?(?:example|illustration)s?\b|\b(?:an|following|this) example\b"
+    r"|(?:\A|[.] )(?:for|by way of) (?:example|illustration)\b",
+    re.IGNORECASE,
+)
 _ENDS_AN_ITEM = re.compile(r"(?:[;.\]]|[;,] (?:and|or|but))\Z")
 _DASH, _TWO_LEVELS = "\u2014", "can be read at two levels"
 _BELOW_AN_OPENING = "stands below words that open another list or a quotation"
@@ -315,8 +330,9 @@ class _Habits:
                 unmarked.add(found[found.lastindex])
             # A lead-in can run over two lines. Its last 300 characters are enough.
             sentence = f"{sentence} {words}"[-300:]
-            quotes = words.endswith((":", _DASH)) and _QUOTES_LAW.search(sentence)
-            if quotes or _EXAMPLE.match(words):
+            lead_in = _OPENS_A_QUOTATION.sub(r"\1", sentence)
+            quotes = lead_in.endswith((":", _DASH)) and _QUOTES_LAW.search(lead_in)
+            if quotes or _EXAMPLE.search(words) or _ANNOUNCES_LAW.match(words):
                 if line.start() < self._starts[-1]:
                     self.other_text = (
                         f"labels below `{words[-40:]}` can be of other text"

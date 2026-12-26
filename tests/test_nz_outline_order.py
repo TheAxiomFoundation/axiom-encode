@@ -275,6 +275,29 @@ Example 2 of a late claim
 Example. A kite is late if it lands by night.
 EXAMPLE
 The following is an example of a late claim:
+The following is an example of a late claim.
+This example shows a late claim.
+The following example shows a late claim.
+For example, a claim may be late because\u2014
+The board may take it. For example, a claim may be late because\u2014
+By way of illustration, a claim may be late because\u2014
+Illustration
+Section 9 is replaced by the following: \u201c
+Section 9 is replaced by the following: \u201cThe notice must be
+Section 9 is replaced by the following:\u201cThe notice must be\u2014
+Subsection (2) of section 9 is replaced with this wording.
+The following subsections are inserted after section 9(3).
+A new section is substituted.
+A new section is added.
+Articles 4 and 5 of the treaty are set out below.
+Articles 4 and 5 of the treaty are set out below:
+Section 9 applies as if subsection (2) provided that\u2014
+Section 9 applies as if subsection (2) said\u2014
+Section 9 applies as if subsection (2) stated:
+Section 9 applies as if subsection (2) required that\u2014
+Section 9 applies as if the following were its subsection (2):
+Section 9 applies with the following in place of subsection (2):
+Section 9 applies with the following instead of subsection (2):
 Section 9 applies as if subsection (2) were worded as follows:
 Section 9 applies as if subsection (2) were worded\u2014
 Section 9 applies as if it were written\u2014
@@ -308,7 +331,11 @@ Gliders are examples of kites.
 A kite is, for example, one of these:
 In this section, the rates are as follows:
 In this Part the rates are as follows:
-Section 9 applies as if\u2014"""
+Section 9 applies as if\u2014
+The levy is \u201cadded\u201d to these amounts:
+The board may insert a notice: \u201cStop\u201d with the date.
+Section 9 applies as if the person were required to\u2014
+The levy is added to the fee."""
 
 
 @pytest.mark.parametrize(
@@ -510,6 +537,19 @@ CREDIT = "1\nThe board must allow the credit.\n3\nThe credit is refundable. {}\n
         "Section 80KW takes precedence over this subsection.",
         "Section 80KW has priority over this subsection.",
         "The rule of section 80KW is an overriding one.",
+        "No credit is refundable for an amount of section 80KW.",
+        "A person of section 80KW is not entitled to it.",
+        "It isn't paid under section 80KW.",
+        "It cannot be paid under section 80KW.",
+        "It is paid only under section 80KW.",
+        "It is nil under section 80KW.",
+        "Section 80KW modifies this subsection.",
+        "Section 80KW limits this subsection.",
+        "Section 80KW supersedes this subsection.",
+        "Section 80KW applies to the exclusion of this subsection.",
+        "It applies in any case other than one of section 80KW.",
+        "It is reduced by an amount of section 80KW.",
+        "It ceases to apply under section 80KW.",
         "Notwithstanding section 80KW, the board pays it.",
         # The words stand behind a stop that ends no sentence, or in a lead-in.
         "This subsection is subject to r. 4 and section 80KW.",
@@ -537,6 +577,7 @@ def test_each_word_of_an_override_has_to_be_quoted():
     for quote, missing in (
         ("section 80KW overrides this subsection.", ["satz-80"]),
         ("Unless it is late, section 80KW", ["satz-80"]),
+        ("Unless it is late, section 80KW overrides", ["satz-80"]),
         ("Unless it is late, section 80KW overrides this subsection.", []),
     ):
         rules = [rule("The board must allow the credit.", quote)]
@@ -561,6 +602,8 @@ def test_each_word_of_an_override_has_to_be_quoted():
         # The override is of another sentence.
         "The board pays it under section 80KW. It overrides no rule.",
         "It overrides no rule. The board pays it under section 80KW.",
+        # A note of the publisher.
+        "\nCompare: 1994 No 166 s 80KW",
     ],
 )
 def test_a_reference_without_an_override_is_no_sentence_of_its_own(words):
@@ -628,6 +671,9 @@ def test_a_repealed_item_with_words_behind_it_gives_no_parts():
         # Without a stop these words look like a heading.
         ("[Repealed]\ncommits an offence", True),
         ("[Repealed] commits an offence.", True),
+        ("[Expired]\ncommits an offence.", True),
+        ("(repealed)\ncommits an offence.", True),
+        ("[Repealed on 1 May 2020]\ncommits an offence.", True),
         ("[Repealed]", False),
         ("[Repealed]\nSection 8(1)(b): repealed, on 1 May 2020, by section 4.", False),
     ):
@@ -637,7 +683,7 @@ def test_a_repealed_item_with_words_behind_it_gives_no_parts():
         issues = found(analysis, UNREAD)
         assert len(issues) == refused, words
         if refused:
-            at = body.index("b\n[")
+            at = body.index(f"b\n{words[0]}")
             assert f"label `b` at character {at} is repealed, but" in str(issues[0])
     # The last item of the row, and a whole subsection.
     for body, label in (

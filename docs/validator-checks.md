@@ -1620,11 +1620,13 @@ of any label in it:
   conviction—" open no list of the last item.
 - It stands right below a dash and isn't of the next level. Only a list of letters,
   numerals or capitals may go on below closing words that end with a dash.
-- It stands below a line that starts an example ("Example", "Example of a late claim"),
-  or below a lead-in with a colon or a dash that names one, but for "for example".
+- It stands below a line that opens an example ("Example of a late claim", "This example
+  shows", "Illustration", or a sentence that starts with "For example"), or below a
+  lead-in with a colon or a dash that names one, but for "for example" inside a clause.
 - It stands below a lead-in that quotes other law ("After section 8(2), insert:") or
   reads wording into it ("Section 9 applies as if subsection (2) were worded as
-  follows:").
+  follows:"), also with the start of the quotation behind it, or below a sentence such as
+  "The following subsections are inserted after section 9(3)."
 - It is a paragraph or deeper part that is repealed, and other words stand behind it,
   such as the closing words of the list. The same holds for a repealed subsection, unless
   the words are one line that can be the heading of the next one.
@@ -1719,9 +1721,10 @@ demand, such as "2Carry a receipt" in "1Pay.2Carry a receipt."
 
 In a row that needs one of the four habits, such a sentence also keeps its demand if it
 can limit a rule: "Section 80KW overrides this subsection", "despite", "instead",
-"prevails", "is subject to", "does not apply" and the like. The words count from stop to
-stop within one subsection. A quote answers the demand as before, and so do quotes that
-hold the section's number and each of those words. The lists are `_OVERRIDE_LANGUAGE` and
+"prevails", "is subject to", "does not apply", "no", "not", "only", "limits", "modifies"
+and the like. The words count from stop to stop within one subsection. A quote from
+inside the German sentence answers the demand as before, also a short one. So do quotes
+that hold the sentence from the first such word or the number up to its stop. The lists are `_OVERRIDE_LANGUAGE` and
 `_EXCEPTION_LANGUAGE`; an override in other words goes unseen.
 
 ## Publisher marks in New Zealand formula and condition clauses
