@@ -38,6 +38,14 @@ exist in an unchanged folder. Damage inside such a folder goes unseen
 because the candidate left it unchanged. As before, the new-module lane
 does not detect the addition or removal of an empty folder.
 
+Admission then reads each candidate module and test once. GitHub's contents
+API returns no text for a file over 1 MB, so a file whose tree entry states
+more than 1,000,000 bytes is read as `git/blobs/<id>`, with the ID of that
+entry. A test file of 1.2 MB is read this way, for example. The answer must
+name that ID, be base64, have the size that the tree states, and hash to the
+ID. Files over 10 MiB are refused. The number of reads is the same either
+way.
+
 ## Candidate requirements: the source pin
 
 A promotion signs the candidate bytes as they are; it does not stamp them. So
