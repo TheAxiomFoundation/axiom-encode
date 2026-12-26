@@ -40551,25 +40551,19 @@ def _quotes_dated_entry(
     page: str,
     citation: str,
 ) -> bool:
-    selected = _selected_rule_formula_version_index(rule, case or {})
-    required = {
-        index
-        for index, version in enumerate(rule.get("versions") or ())
-        if isinstance(version, dict)
-        and version.get("formula") is not None
-        and (selected is None or index == selected)
-    }
-    for path, source, excerpt in _rule_source_excerpt_atoms(rule):
-        index = _formula_proof_version_index(path)
-        if (
-            index in required
+    """Whether the formula version that the case ran quotes the entry's own words."""
+
+    version = _selected_rule_formula_version_index(rule, case or {})
+    return version is not None and quotes_own_words(
+        (
+            excerpt
+            for path, source, excerpt in _rule_source_excerpt_atoms(rule)
+            if _formula_proof_version_index(path) == version
             and source.strip("/").casefold() == citation.strip("/").casefold()
-            and quotes_own_words((excerpt,), text, page)
-        ):
-            required.remove(index)
-            if not required:
-                return True
-    return False
+        ),
+        text,
+        page,
+    )
 
 
 def _dated_poverty_share(branch: SourceStructureBranch) -> float | None:
