@@ -522,7 +522,7 @@ def test_a_mark_may_not_change_under_a_program(repo, metadata) -> None:
 
 @pytest.mark.parametrize(
     "key",
-    ["requirement :", '"requirement":', "'requirement' :", "? requirement\n      :"],
+    ["requirement :", '"requirement":', "'requirement' :", "? requirement\n    :"],
 )
 def test_a_mark_counts_however_it_is_written(repo, key) -> None:
     text = rules("lives_here", **MARK)
