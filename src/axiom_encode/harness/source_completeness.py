@@ -1778,11 +1778,13 @@ _NOTICE_CHANGE = (
     rf"(?:from {_NOTICE_DOLLARS} )?to |(?:will )?(?:rise to |remain at |"
     rf"go from {_NOTICE_DOLLARS} to )|is )"
 )
-_REPORTED_ROUNDING = r"(?:BEACON|the system) will round to \$[1-9]\d*(?:,\d{3})*"
+_REPORTED_ROUNDING = (
+    r"(?:BEACON|the system) will round to "
+    r"\$(?P<rounded>[1-9]\d{0,2}(?:,\d{3})+|[1-9]\d*)"
+)
 _PUBLISHED_AMOUNT = re.compile(
-    rf"(?:{_REPORTED_ROUNDING}|"
-    rf"(?:{_NOTICE_LABEL})?{_NOTICE_CHANGE}{_NOTICE_DOLLARS}"
-    rf"(?: \(which {_REPORTED_ROUNDING}\)| for the 48 states and d\.c\.)?)\.?",
+    rf"(?:{_NOTICE_LABEL})?{_NOTICE_CHANGE}(?P<amount>{_NOTICE_DOLLARS})"
+    rf"(?: \(which {_REPORTED_ROUNDING}\)| for the 48 states and d\.c\.)?\.?",
     re.IGNORECASE,
 )
 
@@ -1790,10 +1792,17 @@ _PUBLISHED_AMOUNT = re.compile(
 def _is_published_amount(text: str) -> bool:
     """Each paragraph of a list must itself be a complete announcement."""
 
-    return "$" in text and all(
-        _PUBLISHED_AMOUNT.fullmatch(" ".join(part.split()))
-        for part in re.split(r"\n[ \t]*\n", text.strip())
-    )
+    if "$" not in text:
+        return False
+    for part in re.split(r"\n[ \t]*\n", text.strip()):
+        match = _PUBLISHED_AMOUNT.fullmatch(" ".join(part.split()))
+        if not match:
+            return False
+        if rounded := match["rounded"]:
+            printed = Decimal(match["amount"][1:].replace(",", ""))
+            if abs(Decimal(rounded.replace(",", "")) - printed) >= 1:
+                return False
+    return True
 
 
 _ROUNDING_LANGUAGE = re.compile(

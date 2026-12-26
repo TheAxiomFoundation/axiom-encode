@@ -181,7 +181,6 @@ def test_computation_still_needs_a_formula(source):
     "source",
     (
         DEDUCTION,
-        "BEACON will round to $199.",
         "The deduction is $198.99 (which BEACON will round to $199).",
         "The allowance will increase to $198.99 (which the system will round to $199).",
     ),
@@ -193,6 +192,11 @@ def test_reported_rounding_result_needs_no_rounding_formula(source):
 @pytest.mark.parametrize(
     "source",
     (
+        "BEACON will round to $199.",
+        "The benefit is 30 percent of net income. The system will round to $1.",
+        "The system will round to $10.",
+        "The deduction is $198.99 (which BEACON will round to $250).",
+        "The deduction is $198.00 (which BEACON will round to $199).",
         "BEACON will round to $0.01 before subtracting expenses.",
         "BEACON will round to $199 if the deduction exceeds $198.50.",
         "BEACON will round to $0.01.",
