@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -211,6 +212,21 @@ def test_a_quote_with_clear_borders_passes(page, quote):
     assert _quote_problem(page, quote) is None
 
 
+def _with_the_missing_words(quote: str, issue: str) -> str:
+    """The quote with the words that the refusal prints, joined on its end words."""
+    hint = issue.split(" Here the quote has to ")[1]
+    hint = hint.split(", also where that takes in a heading or an exception.")[0]
+    parts = dict(
+        re.fullmatch(r'(begin at|end with) "(.*)"', part).groups()
+        for part in hint.split(" and to ")
+    )
+    words = quote.split()
+    first, last = parts.get("begin at", words[0]), parts.get("end with", words[-1])
+    if len(words) == 1:  # one word is the first and the last
+        return " ".join([first, *last.split()[1:]])
+    return " ".join([first, *words[1:-1], last])
+
+
 @pytest.mark.parametrize(
     ("page", "quote", "printed"),
     [
@@ -263,13 +279,48 @@ def test_a_quote_without_clear_borders_is_refused_with_a_longer_one(
 ):
     issue = _quote_problem(page, quote)
     assert issue is not None and "only a part of a sentence" in issue
-    longer = issue.split('The page prints: "')[1].removesuffix('"')
+    longer = _with_the_missing_words(quote, issue)
     if printed == 0:  # everything up to the last sentence of the page
         printed = " ".join(page.split()).removesuffix(" More.")
     if printed is not None:
         assert longer == printed
-    # What the message prints is accepted, and holds the quote.
+    # With the words that the message prints the quote passes.
     assert quote in longer and _quote_problem(page, longer) is None
+
+
+def test_the_refusal_prints_the_words_that_are_missing_and_no_others():
+    page = (
+        "It may go. 7 . 1 H O M E A household must live here. EXCEPTION: The old may "
+        "live elsewhere. More."
+    )
+    begin = 'begin at "7 . 1 H O M E A"'
+    end = 'end with "here. EXCEPTION: The old may live elsewhere."'
+    also = ", also where that takes in a heading or an exception."
+    for quote, needs in {
+        "A household must live here.": f"{begin} and to {end}",
+        "7 . 1 H O M E A household must live here.": end,
+        "A household must live here. EXCEPTION: The old may live elsewhere.": begin,
+        # Cut inside a word: the message prints the whole word.
+        "ousehold must live he": (f'begin at "7 . 1 H O M E A household" and to {end}'),
+    }.items():
+        issue = _quote_problem(page, quote)
+        assert issue.endswith(f" Here the quote has to {needs}{also}")
+
+
+def test_missing_words_are_cut_in_the_middle_over_three_hundred_characters():
+    def refusal(length: int) -> tuple[str, str]:
+        heading = " ".join(f"H{n:03}" for n in range(200))[:length].strip()
+        assert len(heading) == length
+        return heading, _quote_problem(f"{heading} It must go.", "It must go.")
+
+    heading, issue = refusal(299)
+    assert f'begin at "{heading} It"' in issue and "[...]" not in issue
+    heading, issue = refusal(304)
+    begin = issue.split('begin at "')[1].split('"')[0].removesuffix(" It")
+    head, tail = begin.split(" [...] ")
+    assert heading.startswith(f"{head} ") and heading.endswith(f" {tail}")
+    assert 250 < len(begin) <= 300
+    assert 'Where "[...]" stands, copy the words between from the page.' in issue
 
 
 @pytest.mark.parametrize(
@@ -277,12 +328,12 @@ def test_a_quote_without_clear_borders_is_refused_with_a_longer_one(
 )
 def test_a_sentence_that_does_not_end_on_the_page_has_no_quote(page):
     issue = _quote_problem(page, page.split(". ")[-1])
-    assert issue is not None and "The page prints" not in issue
+    assert issue is not None and "Here the quote" not in issue
 
 
-def test_no_sentence_is_printed_when_more_than_one_fits():
+def test_no_words_are_printed_when_more_than_one_sentence_fits():
     issue = _quote_problem("It must go. It must stay.", "must")
-    assert issue is not None and "The page prints" not in issue
+    assert issue is not None and "Here the quote" not in issue
 
 
 # --- the check: what is refused ------------------------------------------------
@@ -570,10 +621,8 @@ def test_the_ci_step_compares_a_mark_with_the_cited_page_of_the_release(
         source_text=handed_in,
     )
 
-    def checks(rule: dict, **module) -> list[str]:
-        content = yaml.safe_load(_module(rule))
-        content["module"].update(module)
-        rules_file.write_text(yaml.safe_dump(content), encoding="utf-8")
+    def checks_of_text(text: str) -> list[str]:
+        rules_file.write_text(text, encoding="utf-8")
         with vp._authoritative_corpus_scope(pipeline.local_corpus_release):
             result = pipeline._run_rulespec_ci_impl(rules_file)
         return [
@@ -582,6 +631,11 @@ def test_the_ci_step_compares_a_mark_with_the_cited_page_of_the_release(
             if isinstance(issue, ValidationIssue) and issue.check.startswith(CATEGORY)
         ]
 
+    def checks(rule: dict, **module) -> list[str]:
+        content = yaml.safe_load(_module(rule))
+        content["module"].update(module)
+        return checks_of_text(yaml.safe_dump(content))
+
     assert checks(_rule(_mark())) == []
     assert checks(_rule(_mark(quote="The office must file a note."))) == [QUOTE]
     assert checks(_rule(_mark(puts_out="person"))) == [RULE]
@@ -589,6 +643,17 @@ def test_the_ci_step_compares_a_mark_with_the_cited_page_of_the_release(
     unknown = {"corpus_citation_path": "us-zz/manual/snap/page-8"}
     assert checks(_rule(_mark()), source_verification=unknown) == [QUOTE]
     assert checks(_rule(_mark()), source_verification={}) == [QUOTE]
+    # A text that YAML reads in a way that nobody meant, or can't read at all.
+    right = _module(_rule(_mark()))
+    two = right.replace("  source: '7.1'\n", "  source: '7.1'\n  source: '7.2'\n")
+    merged = right.replace("  source: '7.1'\n", "  <<: {source: '7.2'}\n")
+    spelled = _module(_rule(_mark(benefit="tanf"))).replace(
+        "requirement:", f"{SPELLED}:"
+    )
+    assert checks_of_text(right) == []
+    assert checks_of_text(two) == checks_of_text(merged) == [SHAPE]
+    assert checks_of_text(spelled) == [BENEFIT]
+    assert checks_of_text(right + "  broken: [\n") == []
 
 
 def test_without_a_law_release_a_mark_is_refused_and_nothing_breaks():

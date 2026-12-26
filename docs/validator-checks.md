@@ -2484,9 +2484,11 @@ refuse a wrong one:
     Where a list ends can't be told, so after it has begun no marker such as "(b)"
     is a border on that page.
 
-  Where a longer quote has clear borders, the message prints it. It can hold a
-  heading or a second sentence. The rule isn't "a whole paragraph", because some
-  manuals store a page as one paragraph.
+  The refusal prints the words that are missing: from the border before the quote
+  up to its first word, and from its last word to the next border. Each part is cut
+  in the middle over 300 characters. So a quote can hold a heading or an exception.
+  The rule isn't "a whole paragraph", because some manuals store a page as one
+  paragraph.
 - A rule with a mark is read as YAML parses it, before a step loads the file and
   writes it again. Such a step keeps the last of two equal keys and says nothing.
 - No check asks for a mark. The validator can't know whether a sentence states a

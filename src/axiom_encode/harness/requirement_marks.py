@@ -191,6 +191,8 @@ _GOES_ON = re.compile(
 )
 _SAME_PRINT = str.maketrans("“”„‘’‚‐‑‒–—", "\"\"\"'''-----")
 _MAX_SHOWN_SENTENCE = 700
+_MAX_MISSING_WORDS = 300
+_LEFT_OUT = "[...]"
 
 
 _GAP = re.compile(r"\n\s*\n")
@@ -198,6 +200,15 @@ _GAP = re.compile(r"\n\s*\n")
 
 def _one_line(text: str) -> str:
     return " ".join(text.split())
+
+
+def _cut(words: str) -> str:
+    """Words of the page for a message, cut in the middle over 300 characters."""
+    if len(words) <= _MAX_MISSING_WORDS:
+        return words
+    half = _MAX_MISSING_WORDS // 2 - len(_LEFT_OUT)
+    head, tail = words[:half].rsplit(" ", 1)[0], words[-half:].split(" ", 1)[-1]
+    return f"{head} {_LEFT_OUT} {tail}"
 
 
 def _shown(value: Any) -> str:
@@ -259,7 +270,7 @@ class _Page:
             start = text.find(quote, start + 1)
 
     def quote_problem(self, quote: str) -> str | None:
-        """What is wrong with a quote, with the printed sentence if one fits."""
+        """What is wrong with a quote, with the words that it lacks if that is clear."""
         quote = _one_line(quote)
         if any(
             start in self._start_set and end in self._end_set
@@ -267,25 +278,59 @@ class _Page:
         ):
             return None
         on_page = quote in self.text
-        printed: set[str] = set()
+        longer: dict[str, tuple[int, int, int, int]] = {}
         for start, end in self._places(quote.translate(_SAME_PRINT), self.same_print):
             first = bisect_right(self.starts, start) - 1
             last = bisect_left(self.ends, end)
             if first >= 0 and last < len(self.ends):
-                printed.add(self.text[self.starts[first] : self.ends[last]])
-            if len(printed) > 1:
+                begin, stop = self.starts[first], self.ends[last]
+                longer.setdefault(self.text[begin:stop], (begin, start, end, stop))
+            if len(longer) > 1:
                 break
-        shown = printed.pop() if len(printed) == 1 else ""
-        if not 0 < len(shown) <= _MAX_SHOWN_SENTENCE:
-            shown = ""
+        hint = ""
+        if len(longer) == 1:
+            ((printed, place),) = longer.items()
+            if on_page:
+                hint = self._missing_words(*place)
+            elif len(printed) <= _MAX_SHOWN_SENTENCE:
+                hint = f' The page prints: "{printed}"'
         return (
             "quotes only a part of a sentence"
             if on_page
             else "quotes words that don't stand on this page"
         ) + (
             ". Copy the whole sentence that states the requirement word for word "
-            f"from the page, from its first word to its full stop, or {_NONE}."
-            + (f' The page prints: "{shown}"' if shown else "")
+            f"from the page, from its first word to its full stop, or {_NONE}.{hint}"
+        )
+
+    def _missing_words(self, begin: int, start: int, end: int, stop: int) -> str:
+        """The page's words from the border before a quote up to the quote's first
+        word, and from its last word to the border after it.
+
+        The quote stands at ``start`` to ``end``, its borders are ``begin`` and
+        ``stop``. Its first and last word are printed too, as places to join on.
+        """
+        text = self.text
+        needs = []
+        if begin < start:
+            word = text.rfind(" ", begin, start) + 1 or begin
+            first = text[word:].split(" ", 1)[0]
+            missing = _cut(text[begin:word].rstrip())
+            needs.append(f'begin at "{" ".join(filter(None, (missing, first)))}"')
+        if end < stop:
+            word = text.find(" ", end, stop)
+            word = stop if word < 0 else word
+            last = text[:word].rsplit(" ", 1)[-1]
+            missing = _cut(text[word:stop].lstrip())
+            needs.append(f'end with "{" ".join(filter(None, (last, missing)))}"')
+        return (
+            f" Here the quote has to {' and to '.join(needs)}, also where that takes "
+            "in a heading or an exception."
+            + (
+                f' Where "{_LEFT_OUT}" stands, copy the words between from the page.'
+                if any(_LEFT_OUT in need for need in needs)
+                else ""
+            )
         )
 
 
