@@ -477,6 +477,15 @@ def test_an_open_ended_row_asks_for_a_case_above_it():
     assert OPEN_END in {i.check for i in _issues(content, cases, FL_ROW, MANUAL)}
 
 
+def test_a_row_that_still_asks_for_an_addition_asks_for_no_further_case():
+    # One finding is enough: the page keeps the demand for a formula that adds.
+    page = "Each Additional +$781 +$225* +$948 Member Add " + FL_ROW
+    content, cases = _deduction(range(1, 7))
+    found = {i.check for i in _issues(content, cases, page, MANUAL)}
+    assert OPEN_END not in found
+    assert "complete-source-unit:formula-output/branch-without-output" in found
+
+
 def test_a_size_of_another_number_type_counts_by_its_name():
     content, cases = _deduction(range(1, 7), dtype="Decimal")
     assert OPEN_END in {i.check for i in _issues(content, cases, FL_ROW, MANUAL)}
