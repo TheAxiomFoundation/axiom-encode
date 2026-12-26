@@ -1,1 +1,1 @@
-Refuse a comparison whose sign contradicts the words of the excerpt that the rule quotes, such as `>=` for "more than $500".
+Refuse a comparison whose sign contradicts the words of the excerpt that the rule quotes, such as `>=` for an income of "more than $850". The check reads one closed form and is silent in every other case.

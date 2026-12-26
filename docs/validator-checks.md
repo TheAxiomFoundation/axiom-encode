@@ -2258,44 +2258,45 @@ A result that ends before the engine is looked at has no `declared_ref` either.
 
 ## The sign of a comparison and the quoted words
 
-"More than $500" leaves out $500, and "at least $500" takes it in. A rule that quotes one
-and writes the other is wrong for the household with exactly $500, and its test case at
+"More than $850" leaves out $850, and "at least $850" takes it in. A rule that quotes one
+and writes the other is wrong for the household with exactly $850, and its test case at
 that amount is often copied from the wrong rule. `proof:operator-support/comparison-sign`
-(`harness/comparison_sign.py`) asks on which side the number itself lies:
+(`harness/comparison_sign.py`) compares on which side the amount itself lies:
 
-| Words of the excerpt | The number lies with | Sign |
+| Words of the excerpt | The amount lies with | Sign |
 |---|---|---|
-| more than, over, above, exceeds, in excess of; not more than, not over, does not exceed, up to, or less, at or below | the smaller amounts | `>` or `<=` |
-| at least, or more, not less than, equal to or more than; less than, under, below | the larger amounts | `>=` or `<` |
+| more than, exceeds, exceeding, or less | the smaller amounts | `>` or `<=` |
+| at least, less than, or more | the larger amounts | `>=` or `<` |
 
-This holds under a `not`, in an `else`, and in a rule that tests the opposite of what the
-excerpt says. So a comparison that is turned round is no finding, and a rule with the right
-side and the wrong direction isn't seen here.
+A "not" in the excerpt or the formula doesn't change the side, nor does an `else` or a
+rule that tests the opposite.
 
-The check runs on every file, signed ones too, and a finding refuses. It names the words,
-the number, the sign and the right sign. There is a finding only if all of this holds:
+The check doesn't read sentences. It refuses only if all of this holds, and it's silent in
+every other case:
 
-- The words stand in an excerpt of the rule itself, on that version of its formula. The
-  excerpt of a named amount can only prevent a finding.
-- The excerpts print the number with one kind of wording. A bare second print is fine.
-- The formula compares the number, or a named amount with that value, or a printed
-  percentage of another amount. It doesn't use the number a second time with another sign
-  or with `==`.
-- The name of the compared quantity shares a word or a unit with the sentence, or the
-  excerpt holds nothing but the comparison.
-- The sign changes the result of the rule at the number. In
-  `if income >= 500: (income - 500) * rate else: 0` it doesn't.
+- The formula compares an input or a rule of the module with a named amount (a
+  `parameter`), both money, with nothing else on either side. The named amount has the
+  printed value on all dates of that formula version.
+- The comparison decides a yes/no result, or which of two fixed amounts is given. No
+  other fact in the formula hangs on the same quantity.
+- The rule's own excerpt on that version holds one number and one of the phrases above
+  directly beside it. It holds no other word of comparison and no word of a percentage,
+  an age, a date, rounding or an amount that adds up over time (`_OTHER_WORDS`).
+- The excerpt and the name of the quantity name the same one of these: income, earnings,
+  wages, resources, assets, capital, savings, rent.
+- The page prints the number only like that, the named amount is quoted from the same
+  page, and the module compares it in only one way.
+- The page is a source of the US, the UK, New Zealand or Canada, in English.
 
-It stays silent for:
+So it doesn't see:
 
-- an age or a time after "more than", "over" and the like. A person of 65 and a half is
-  over 65 and is counted as 65, and "not more than 3 months" is also right as
-  `months_used < 3`, asked before the next month;
-- a quantity that says it was used, received or counted so far;
-- "for at least 3 years", which says how long a duty lasts;
-- "one or more other persons", "up to 4 children", fractions, cents and numbers with
-  "million";
-- a limit from another file or from a rule of its own, and excerpts in other languages.
+- "over", "under", "above", "below", "up to", "greater than" and "equal to or more than";
+- counts of persons, hours or days, ages, percentages and dates;
+- a sum, a multiple or an offset on either side, or a number written into the formula;
+- a rule that computes an amount, since its result can be the same at the number;
+- amounts paid or used so far, and all amounts that aren't in the list, such as expenses;
+- a number that the page also prints in another way, or a limit from another file;
+- a rule with the right side and the wrong direction.
 
 ## Keys the rules engine does not read
 

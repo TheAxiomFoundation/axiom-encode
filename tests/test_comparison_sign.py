@@ -1,12 +1,11 @@
-"""The sign of a comparison has to fit the words that the rule quotes.
+"""The sign of a comparison has to fit the words that the rule quotes, in one form.
 
-All modules here are test-made. They are no law and no encoder output.
+All modules and sentences here are test-made. They are no law and no encoder output.
 """
 
 from __future__ import annotations
 
 import subprocess
-from fractions import Fraction
 
 import pytest
 import yaml
@@ -17,9 +16,25 @@ from axiom_encode.harness import validator_pipeline as vp
 
 CHECK = "proof:operator-support/comparison-sign"
 UNIT = "us/statute/7/2017/a"
+INPUTS = {
+    "monthly_income": "Money",
+    "monthly_rent": "Money",
+    "earnings": "Money",
+    "pension": "Money",
+    "income_paid_so_far": "Money",
+    "points_above": "Money",
+    "head_age": "Integer",
+    "resident": "Boolean",
+    "elderly": "Boolean",
+    "disabled": "Boolean",
+}
 
 
-def _rule(name, formula, *quotes, **fields):
+def _rule(name, formulas, *quotes, citation=UNIT, **fields):
+    """A rule; ``formulas`` is one formula or a mapping from dates to formulas."""
+
+    if isinstance(formulas, str):
+        formulas = {"2026-01-01": formulas}
     return {
         "name": name,
         "kind": "derived",
@@ -32,20 +47,25 @@ def _rule(name, formula, *quotes, **fields):
             "proof": {
                 "atoms": [
                     {
-                        "path": "versions[0].formula",
+                        "path": f"versions[{version}].formula",
                         "kind": "condition",
-                        "source": {"corpus_citation_path": UNIT, "excerpt": quote},
+                        "source": {"corpus_citation_path": citation, "excerpt": quote},
                     }
+                    for version in range(len(formulas))
                     for quote in quotes
                 ]
             }
         },
-        "versions": [{"effective_from": "2026-01-01", "formula": formula}],
+        "versions": [
+            {"effective_from": start, "formula": formula}
+            for start, formula in formulas.items()
+        ],
     }
 
 
-def _amount(name, value, *quotes, dtype="Money", **fields):
-    return _rule(name, value, *quotes, kind="parameter", dtype=dtype, **fields)
+def _amount(name="income_limit", value="850", quote="$850", **fields):
+    fields = {"kind": "parameter", "dtype": "Money", **fields}
+    return _rule(name, value, quote, **fields)
 
 
 def _content(*rules, **module):
@@ -57,277 +77,380 @@ def _content(*rules, **module):
                 "source_verification": {"corpus_citation_path": UNIT},
                 **module,
             },
+            "inputs": [
+                {"name": name, "entity": "Household", "dtype": dtype, "period": "Month"}
+                for name, dtype in INPUTS.items()
+            ],
             "rules": list(rules),
         },
         sort_keys=False,
     )
 
 
-def _find(formula, *quotes, amounts=(), **fields):
+def _find(formula, *quotes, page=None, rules=None, citation=UNIT, **fields):
+    """Findings for one rule; the page prints the rule's quotes and nothing else."""
+
+    rules = [_amount(citation=citation)] if rules is None else rules
+    page = " ".join(quotes) if page is None else page
     return cs.find_comparison_sign_issues(
-        _content(*amounts, _rule("tested", formula, *quotes, **fields))
+        _content(
+            *rules, _rule("tested", formula, *quotes, citation=citation, **fields)
+        ),
+        source_texts={citation: page},
     )
 
 
 # --------------------------------------------------------------------------
-# The words
+# The one form
 # --------------------------------------------------------------------------
 
-LOWER_WORDS = [
-    "more than $500",
-    "not more than $500",
-    "no more than $500",
-    "above $500",
-    "over $500",
-    "not over $500",
-    "exceeds $500",
-    "does not exceed $500",
-    "in excess of $500",
-    "greater than $500",
-    "up to $500",
-    "$500 or less",
-    "less than or equal to $500",
-    "equal to or less than $500",
-    "at or below $500",
-    "more than five hundred ($500)",
+LOWER_WORDS = (
+    "more than $850",
+    "not more than $850",
+    "no more than $850",
+    "exceeds $850",
+    "not exceeding $850",
+    "$850 or less",
+    "$850 or less a week",
+    "more than $850.00 a month",
+)
+UPPER_WORDS = (
+    "at least $850",
+    "less than $850",
+    "not less than $850",
+    "no less than $850",
+    "$850 or more",
+    "$850 or more a month",
+)
+WORDS = [(words, cs.LOWER) for words in LOWER_WORDS] + [
+    (words, cs.UPPER) for words in UPPER_WORDS
 ]
-UPPER_WORDS = [
-    "at least $500",
-    "not less than $500",
-    "less than $500",
-    "below $500",
-    "under $500",
-    "$500 or more",
-    "$500 or greater",
-    "$500 and over",
-    "equal to or greater than $500",
-    "greater than or equal to $500",
-    "equals or exceeds $500",
-    "at or above $500",
-    "fewer than $500.00",
-]
-
-
-@pytest.mark.parametrize(
-    ("words", "side"),
-    [(w, cs.LOWER) for w in LOWER_WORDS[:-1]] + [(w, cs.UPPER) for w in UPPER_WORDS],
-)
-def test_the_words_put_the_number_on_a_side(words, side):
-    (reading,) = cs.read_quote(f"Income is {words}.")
-    assert (reading.value, reading.side) == (Fraction(500), side)
-    assert reading.wording in words.lower()
-
-
-@pytest.mark.parametrize(
-    ("text", "value", "side"),
-    [
-        ("eighteen (18) years of age or older", 18, cs.UPPER),
-        ("at least sixty percent (60%)", Fraction(3, 5), cs.UPPER),
-        ("130 percent or less of the guideline", Fraction(13, 10), cs.LOWER),
-        ("under £6,000.50 a week", Fraction("6000.50"), cs.UPPER),
-        ("households with three or more members", 3, cs.UPPER),
-    ],
-)
-def test_numbers_as_laws_print_them(text, value, side):
-    (reading,) = cs.read_quote(text)
-    assert (reading.value, reading.side) == (Fraction(value), side)
-
-
-@pytest.mark.parametrize(
-    "text",
-    [
-        "one or more other persons",
-        "at least 5 additional members",
-        "no more than or equal to $500",
-        "at least $500 or less",
-        "more than one-half",
-        "more than 5 cents",
-        "more than 2 million",
-        "less than 30 to 60 days",
-        "under section 5",
-        "under 7 U.S.C. 2015",
-        "over 3 fifths",
-    ],
-)
-def test_words_that_are_no_firm_comparison(text):
-    assert not {r.side for r in cs.read_quote(text)} & {cs.LOWER, cs.UPPER}
-
-
-@pytest.mark.parametrize("text", ["within 30 days", "the limit is $500", "$1 to $500"])
-def test_a_bare_number_has_no_side(text):
-    assert cs.LOWER not in (sides := {r.side for r in cs.read_quote(text)})
-    assert cs.UPPER not in sides
-
-
-def test_18_or_over_60_is_not_18_or_over():
-    under, over = cs.read_quote("a person under 18 or over 60")
-    assert (under.wording, under.side) == ("under 18", cs.UPPER)
-    assert (over.wording, over.side) == ("over 60", cs.LOWER)
-
-
-# --------------------------------------------------------------------------
-# A wrong sign
-# --------------------------------------------------------------------------
-
 SIGNS = {cs.LOWER: (">", "<="), cs.UPPER: (">=", "<")}
 OTHER = {">": ">=", ">=": ">", "<": "<=", "<=": "<"}
 
 
-@pytest.mark.parametrize(
-    ("words", "side"),
-    [(w, cs.LOWER) for w in LOWER_WORDS[:-1]] + [(w, cs.UPPER) for w in UPPER_WORDS],
-)
+@pytest.mark.parametrize(("words", "side"), WORDS)
 def test_each_wording_with_its_right_and_its_wrong_signs(words, side):
-    quote = f"A household whose income is {words} is treated in this way."
+    quote = f"Aid depends on whether the income is {words}."
     for right in SIGNS[side]:
-        assert not _find(f"income {right} 500", quote)
-        (issue,) = _find(f"income {OTHER[right]} 500", quote)
+        assert not _find(f"monthly_income {right} income_limit", quote)
+        wrong = OTHER[right]
+        (issue,) = _find(f"monthly_income {wrong} income_limit", quote)
         assert issue.check == CHECK
-        assert issue.found == f"income {OTHER[right]} 500"
-        assert issue.expected == f"income {right} 500"
+        assert issue.found == f"monthly_income {wrong} income_limit"
+        assert issue.expected == f"monthly_income {right} income_limit"
 
 
-def test_the_finding_names_quote_number_sign_and_right_sign():
+@pytest.mark.parametrize(
+    ("citation", "quote"),
+    [
+        ("us-co/regulation/1/2", "The income exceeds $850."),
+        ("uk/regulations/uksi/2012/1/2", "The income exceeds £850."),
+        ("uk-leeds/manual/scheme/page-1", "The income exceeds £850."),
+        ("nz/statute/2007/97/1", "The income exceeds $850."),
+        ("ca/policy/cra/form-1", "The income exceeds $850."),
+    ],
+)
+def test_the_sources_that_are_read(citation, quote):
+    assert _find("monthly_income >= income_limit", quote, citation=citation)
+    assert not _find("monthly_income > income_limit", quote, citation=citation)
+
+
+def test_the_finding_names_words_amount_sign_and_place():
+    """The excerpt comes from another page than the module's own."""
+
+    other = "us/statute/7/2017/b"
+    quote = "No aid is due if the income is more than $850 a month."
     (issue,) = _find(
-        "resident and income >= income_limit",
-        "No aid is due if income is more than $500 a month.",
-        amounts=[_amount("income_limit", "500", "more than $500")],
+        "resident and monthly_income >= income_limit", quote, citation=other
     )
     text = str(issue)
     assert text.startswith(f"[{CHECK}] Rule `tested` versions[0]")
-    assert "`income >= income_limit`" in text
-    assert '"more than $500"' in text
-    assert "Write `income > income_limit`" in text
-    assert "500 itself with the smaller amounts" in text
+    assert "compares `monthly_income >= income_limit`" in text
+    assert '"more than $850"' in text
+    assert "put $850 itself with the smaller amounts" in text
+    assert "Write `monthly_income > income_limit`" in text
+    assert "companion case with `monthly_income` at $850" in text
+    assert issue.subject.citation == other
+    assert issue.subject.rule == "tested"
+    assert issue.subject.field == "versions[0].formula"
+    assert issue.evidence == quote
 
 
-QUOTE = "Aid is paid only to a household with countable income of not more than $500."
+def test_the_same_error_in_two_versions_gives_two_findings():
+    wrong = "monthly_income >= income_limit"
+    first, second = _find(
+        {"2026-01-01": wrong, "2027-01-01": wrong}, "The income exceeds $850."
+    )
+    assert first.subject.field == "versions[0].formula"
+    assert second.subject.field == "versions[1].formula"
+    assert first.fingerprint != second.fingerprint
+
+
+QUOTE = "Aid is due to a household with an income of not more than $850."
+GRANT = _amount("grant", "90", "$90")
+COUNTABLE = _rule(
+    "countable_income", "earnings + pension", "The income is counted.", dtype="Money"
+)
 
 
 @pytest.mark.parametrize(
-    ("right", "wrong"),
+    ("right", "wrong", "dtype"),
     [
-        ("countable_income <= 500", "countable_income < 500"),
-        ("500 >= countable_income", "500 > countable_income"),
-        ("not countable_income > 500", "not countable_income >= 500"),
+        ("income_limit >= monthly_income", "income_limit > monthly_income", "Judgment"),
         (
-            "if countable_income > 500: 0 else: grant",
-            "if countable_income >= 500: 0 else: grant",
+            "countable_income <= income_limit",
+            "countable_income < income_limit",
+            "Judgment",
         ),
         (
-            "if resident: (if countable_income <= 500: grant else: 0) else: 0",
-            "if resident: (if countable_income < 500: grant else: 0) else: 0",
+            "not monthly_income > income_limit",
+            "not monthly_income >= income_limit",
+            "Judgment",
         ),
         (
-            "resident and (elderly or (disabled and countable_income <= 500))",
-            "resident and (elderly or (disabled and countable_income < 500))",
+            "resident and (elderly or (disabled and monthly_income <= income_limit))",
+            "resident and (elderly or (disabled and monthly_income < income_limit))",
+            "Judgment",
         ),
         (
-            "0 < countable_income <= 500",
-            "0 < countable_income < 500",
+            "if monthly_income > income_limit: 0 else: grant",
+            "if monthly_income >= income_limit: 0 else: grant",
+            "Money",
         ),
         (
-            "sum_where(member, grant, countable_income <= 500)",
-            "sum_where(member, grant, countable_income < 500)",
+            "if resident and monthly_income <= income_limit: 90 else: 0",
+            "if resident and monthly_income < income_limit: 90 else: 0",
+            "Money",
         ),
-        ("countable_income / 12 <= 500", "countable_income / 12 < 500"),
     ],
 )
-def test_the_sign_is_read_wherever_the_comparison_stands(right, wrong):
-    assert not _find(right, QUOTE, dtype="Money")
-    assert [issue.check for issue in _find(wrong, QUOTE, dtype="Money")] == [CHECK]
-
-
-def test_a_percentage_of_an_amount():
-    quote = "gross income at or below 130 percent of the poverty guideline"
-    rate = _amount("gross_rate", "1.30", quote, dtype="Rate")
-    assert not _find("gross_income <= gross_rate * guideline", quote, amounts=[rate])
-    (issue,) = _find("gross_income < guideline * gross_rate", quote, amounts=[rate])
-    assert issue.expected == "gross_income <= (guideline * gross_rate)"
-
-
-def test_a_named_amount_with_a_value_for_each_year():
-    rule = _amount("limit", "480", "less than $480")
-    rule["versions"].append({"effective_from": "2027-01-01", "formula": "500"})
-    quote = "earnings of less than $500 a month"
-    assert not _find("earnings < limit", quote, amounts=[rule])
-    assert _find("earnings <= limit", quote, amounts=[rule])
+def test_the_sign_is_read_wherever_the_comparison_stands(right, wrong, dtype):
+    rules = [_amount(), GRANT, COUNTABLE]
+    assert not _find(right, QUOTE, rules=rules, dtype=dtype)
+    (issue,) = _find(wrong, QUOTE, rules=rules, dtype=dtype)
+    assert issue.check == CHECK
 
 
 # --------------------------------------------------------------------------
-# Silence
+# Silence: right rules
 # --------------------------------------------------------------------------
+
+EXCEEDS = "The income exceeds $850."
+THRESHOLDS = {"2026-01-01": "800", "2027-01-01": "850"}
+
+
+def test_a_later_value_says_nothing_about_an_earlier_formula():
+    limit = _amount(value=THRESHOLDS)
+    signs = {
+        "2026-01-01": "monthly_income >= income_limit",
+        "2027-01-01": "monthly_income > income_limit",
+    }
+    assert not _find(signs, EXCEEDS, rules=[limit])
+    # One formula for both years: the printed value holds for one of them only.
+    assert not _find("monthly_income >= income_limit", EXCEEDS, rules=[limit])
+    signs["2027-01-01"] = "monthly_income >= income_limit"
+    (issue,) = _find(signs, EXCEEDS, rules=[limit])
+    assert issue.subject.field == "versions[1].formula"
 
 
 @pytest.mark.parametrize(
-    ("formula", "quotes"),
+    ("formula", "quote"),
     [
-        # Turned round: the sign fits, only the direction is the other one.
-        ("income < 500", ["Aid ends if income is at least $500."]),
-        ("income > 500", ["income of not more than $500"]),
-        # Two wordings for one number.
-        ("income >= 500", ["income over $500", "income of $500 or more"]),
+        # A limit on another amount in the same sentence.
         (
-            "income >= 500",
-            ["If income is less than $500, A. If income exceeds $500, B."],
+            "monthly_income >= income_limit",
+            "The minimum income is $850 for tenants paying more than $850 in rent.",
         ),
-        # Another quantity.
-        ("rent >= 500", ["Aid ends if income exceeds $500."]),
-        ("weekly_wages >= 30 * minimum_wage", ["wages for more than 30 hours a week"]),
-        ("income >= 500", ["the ceiling, in any event not more than $500"]),
-        # The number stands in the formula with two signs, or with `==`.
-        ("income > 500 or rent >= 500", ["income of $500 or more"]),
-        ("days_open > 10 or (days_open == 10 and closed)", ["open at least 10 days"]),
-        # Used so far, before this month.
-        ("months_used < 3", ["aid for not more than 3 months"]),
-        ("gaps_used < 2", ["no more than two gaps are allowed"]),
-        # An age or a time counted in whole years.
-        ("member_age >= 65", ["a member over 65 years of age"]),
-        ("record_age_years <= 3", ["kept for no less than three years"]),
-        # The person itself is counted too.
-        ("liable_persons > 1", ["liable with one or more other persons"]),
-        # A table's last row.
-        ("children >= 4", ["the amount for up to 4 children"]),
-        # Nobody's result differs at the number.
         (
-            "if income >= 500: (income - 500) * 0.3 else: 0",
-            ["income in excess of $500"],
+            "monthly_income >= income_limit",
+            "The income test applies to tenants with rent of more than $850.",
         ),
-        ("if income >= cap: other_cap else: income", ["income of not more than $500"]),
-        ("min(income, 500)", ["income of not more than $500"]),
-        # No comparison with the number, or no number with a comparison.
-        ("household_size >= 4", ["a household of more than 3 persons"]),
-        ("income >= 500", ["The income limit is $500."]),
-        ("income >= 500", []),
-        # Other languages aren't read.
-        ("einkommen >= 500", ["ein Einkommen von mehr als 500 Euro"]),
+        # Paid so far: another payment is possible as long as the cap isn't reached.
+        ("income_paid_so_far < income_limit", "The income is no more than $850."),
+        (
+            "income_paid_so_far < income_limit",
+            "No more than $850 may be paid in total.",
+        ),
+        ("monthly_income < income_limit", "The income is no more than $850 in total."),
+        # Whole years of age.
+        ("head_age + 1 <= income_limit", "A person under 18."),
+        ("head_age >= income_limit", "A person of more than $850 income aged 18."),
+        # Dutch.
+        (
+            "monthly_income >= income_limit",
+            "U betaalt belasting over €850 of meer aan inkomsten.",
+        ),
+        # The formula has arithmetic, a scale, an offset or the bare number.
+        ("earnings + pension >= income_limit", EXCEEDS),
+        ("monthly_income * 12 >= income_limit", EXCEEDS),
+        ("monthly_income >= income_limit * 2", EXCEEDS),
+        ("monthly_income + 1 >= income_limit", EXCEEDS),
+        ("monthly_income >= 850", EXCEEDS),
+        # The number stands in the formula twice.
+        ("monthly_income >= income_limit and monthly_income != income_limit", EXCEEDS),
+        ("monthly_income >= income_limit or monthly_rent > income_limit", EXCEEDS),
+        # Something else hangs on the same amount, or comes from elsewhere.
+        ("monthly_income >= income_limit and monthly_income > 0", EXCEEDS),
+        ("monthly_income >= income_limit and imported_condition", EXCEEDS),
+        ("imported_income >= income_limit", EXCEEDS),
     ],
 )
-def test_no_finding_where_the_match_is_not_certain(formula, quotes):
-    amounts = [_amount("cap", "500")] if "cap" in formula else []
-    assert not _find(formula, *quotes, amounts=amounts, dtype="Money")
+def test_a_right_rule_in_another_form_is_left_alone(formula, quote):
+    assert not _find(formula, quote)
 
 
-def test_the_quote_of_a_named_amount_is_only_used_against_a_finding():
-    formula, quote = "income >= limit", "Aid ends if income exceeds $500."
-    assert not _find(formula, amounts=[_amount("limit", "500", quote)])
-    assert _find(formula, quote, amounts=[_amount("limit", "500", quote)])
-    assert _find(formula, quote, amounts=[_amount("limit", "500", "$500")])
-    other = _amount("limit", "500", "income of $500 or more")
-    assert not _find(formula, quote, amounts=[other])
-    count = _amount("limit", "500", dtype="Count")
-    assert not _find(formula, quote, amounts=[count])
+@pytest.mark.parametrize(
+    "formula",
+    [
+        # Nothing changes at exactly $850.
+        "if monthly_income >= income_limit: monthly_income - income_limit else: 0",
+        "if monthly_income >= income_limit: points_above else: 0",
+        "if earnings + pension >= income_limit: earnings - income_limit + pension else: 0",
+        "if monthly_income >= income_limit: income_limit else: monthly_income",
+        "if monthly_income >= income_limit: income_limit else: 850",
+        "if monthly_income >= income_limit: 0 else: 0",
+        "max(monthly_income - income_limit, 0)",
+        # Other forms of a choice.
+        "if resident: (if monthly_income >= income_limit: 90 else: 0) else: 0",
+    ],
+)
+def test_a_result_that_may_be_the_same_at_the_number_is_left_alone(formula):
+    assert not _find(formula, EXCEEDS, dtype="Money")
+
+
+@pytest.mark.parametrize(
+    "quote",
+    [
+        # Words that are ambiguous or not on the list.
+        "The income is over $850.",
+        "The income is above $850.",
+        "The income is in excess of $850.",
+        "The income is greater than $850.",
+        "The income is equal to or more than $850.",
+        "The income is more than or equal to $850.",
+        "The income is more than exactly $850.",
+        # A second number, phrase, amount or year.
+        "The income is more than $850 but less than $900.",
+        "The income in 2026 is more than $850.",
+        "The income of two persons is more than $850.",
+        "The income is more than eight hundred fifty ($850) dollars.",
+        "The income is more than $850 unless a waiver applies.",
+        # The amount isn't the plain one.
+        "The income is more than $850 thousand.",
+        "The income is more than NZ$850.",
+        "The income is more than 850 dollars.",
+        "The income is more than 850 percent of the standard.",
+        "The income is more than $850-900.",
+        "The income is, more than some would think, $850.",
+        # Only the start of a sentence: "equal to or" may stand before it.
+        "or more than $850 of income",
+        # No amount that the check knows, or a second one.
+        "The allowance is more than $850.",
+        "The income and the resources are more than $850.",
+        # No comparison.
+        "The income standard is $850.",
+    ],
+)
+def test_words_in_another_form_are_left_alone(quote):
+    reading = cs.read_excerpt(quote)
+    assert reading is None or reading.amounts != {"income"}
+    for sign in (">", ">=", "<", "<="):
+        assert not _find(f"monthly_income {sign} income_limit", quote)
+
+
+WRONG = "monthly_income >= income_limit"
+
+
+def test_the_wrong_rule_of_the_next_tests_is_refused():
+    assert _find(WRONG, EXCEEDS)
+
+
+@pytest.mark.parametrize(
+    "page",
+    [
+        None,
+        "",
+        "The income limit is $850. The income exceeds $850.",
+        "An income of at least $850 is too high. The income exceeds $850.",
+        "The income is equal to or exceeds $850.",
+        "The income exceeds $850 or equals it, or exceeds $850 or equal.",
+        "The table shows 850 households. The income exceeds $850.",
+    ],
+)
+def test_the_page_must_print_the_number_only_like_that(page):
+    content = _content(_amount(), _rule("tested", WRONG, EXCEEDS))
+    assert not cs.find_comparison_sign_issues(content, source_texts={UNIT: page})
+    assert not cs.find_comparison_sign_issues(content)
+
+
+@pytest.mark.parametrize(
+    "second",
+    [
+        "The income is $850.",
+        "An income of $850 or more counts.",
+        "An income equal to the standard counts.",
+        "The income test runs each month in 2026.",
+    ],
+)
+def test_a_second_excerpt_can_only_silence(second):
+    assert not _find(WRONG, EXCEEDS, second, page=EXCEEDS)
+
+
+def test_a_second_excerpt_on_something_else_changes_nothing():
+    assert _find(WRONG, EXCEEDS, "The household lives in the State.", page=EXCEEDS)
+    assert _find(WRONG, EXCEEDS, "The resources exceed $900.", page=EXCEEDS)
+
+
+@pytest.mark.parametrize(
+    "rules",
+    [
+        # The named amount is quoted from another page, has no quote or isn't money.
+        [_amount(citation="us/statute/7/2017/b")],
+        [{**_amount(), "metadata": {}}],
+        [_amount(dtype="Count")],
+        # The value doesn't fit, or isn't a number.
+        [_amount(value="900")],
+        [_amount(value="base_amount + 1")],
+        # Another rule holds the case at exactly $850.
+        [_amount(), _rule("at_the_limit", "monthly_income == income_limit", "x")],
+        [_amount(), _rule("above", "monthly_income > income_limit", "x")],
+        # The same name twice.
+        [_amount(), _amount()],
+    ],
+)
+def test_the_named_amount_must_be_plain(rules):
+    assert not _find(WRONG, EXCEEDS, rules=rules)
+
+
+@pytest.mark.parametrize(
+    ("citation", "quote"),
+    [
+        ("be/statute/1/2", EXCEEDS),
+        ("il/statute/1/2", EXCEEDS),
+        ("ca/policy/cra/fr/form-1", EXCEEDS),
+        ("ca/policy/revenu-quebec/form-1", EXCEEDS),
+        ("uk/regulations/uksi/2012/1/2", EXCEEDS),
+        ("us/statute/7/2017/a", "The income exceeds £850."),
+    ],
+)
+def test_other_sources_are_not_read(citation, quote):
+    assert not _find(WRONG, quote, citation=citation)
 
 
 def test_only_a_quote_on_this_version_of_the_formula_counts():
-    rule = _rule("tested", "income >= 500", "income of more than $500")
-    rule["versions"].insert(
-        0, {"effective_from": "2020-01-01", "formula": "income > 500"}
+    rule = _rule(
+        "tested",
+        {"2020-01-01": "resident", "2026-01-01": WRONG},
+        EXCEEDS,
     )
-    assert not cs.find_comparison_sign_issues(_content(rule))
-    rule["metadata"]["proof"]["atoms"][0]["path"] = "versions[1].formula"
-    (issue,) = cs.find_comparison_sign_issues(_content(rule))
-    assert "versions[1]" in str(issue)
+    atoms = rule["metadata"]["proof"]["atoms"]
+    pages = {UNIT: EXCEEDS}
+    limit = _amount(value={"2020-01-01": "850"})
+    (issue,) = cs.find_comparison_sign_issues(_content(limit, rule), source_texts=pages)
+    assert issue.subject.field == "versions[1].formula"
+    del atoms[1]
+    assert not cs.find_comparison_sign_issues(_content(limit, rule), source_texts=pages)
 
 
 @pytest.mark.parametrize(
@@ -337,24 +460,16 @@ def test_only_a_quote_on_this_version_of_the_formula_counts():
         "a: [",
         "- 1",
         "format: other\n",
-        _content(kind="composition"),
         "format: rulespec/v1\nrules: 3\n",
+        "format: rulespec/v1\ninputs: 3\nrules:\n- name: x\n  versions: 3\n",
+        _content(_amount(), _rule("tested", WRONG, EXCEEDS), kind="composition"),
+        _content(_amount(), _rule("tested", f"{WRONG} and (", EXCEEDS)),
+        _content(_amount(), _rule("tested", {"someday": WRONG}, EXCEEDS)),
     ],
 )
-def test_content_without_rules_gives_nothing(content):
-    assert cs.find_comparison_sign_issues(content) == []
-
-
-def test_a_repeated_comparison_gives_one_finding():
-    formula = "(resident and income >= 500) or (elderly and income >= 500)"
-    assert len(_find(formula, "income of more than $500")) == 1
-
-
-def test_a_composition_and_an_unreadable_formula_are_left_alone():
-    rule = _rule("tested", "income >= 500", "income of more than $500")
-    assert cs.find_comparison_sign_issues(_content(rule))
-    assert not cs.find_comparison_sign_issues(_content(rule, kind="composition"))
-    assert not _find("income >= 500 and (", "income of more than $500")
+def test_content_that_cannot_be_read_gives_nothing(content):
+    pages = {UNIT: EXCEEDS}
+    assert cs.find_comparison_sign_issues(content, source_texts=pages) == []
 
 
 # --------------------------------------------------------------------------
@@ -364,11 +479,15 @@ def test_a_composition_and_an_unreadable_formula_are_left_alone():
 
 @pytest.mark.parametrize(("sign", "refused"), [(">=", True), (">", False)])
 def test_the_validator_refuses_a_wrong_sign(tmp_path, monkeypatch, sign, refused):
-    source = "No aid is due if income is more than $500 a month."
+    source = "No aid is due if the income is more than $850 a month."
     policy_repo = tmp_path / "rulespec-us" / "us"
     rules_file = policy_repo / "statutes/7/2017/a.yaml"
     rules_file.parent.mkdir(parents=True)
-    rules_file.write_text(_content(_rule("no_aid", f"income {sign} 500", source)))
+    rules_file.write_text(
+        _content(
+            _amount(), _rule("no_aid", f"monthly_income {sign} income_limit", source)
+        )
+    )
     pipeline = vp.ValidatorPipeline(
         policy_repo_path=policy_repo,
         axiom_rules_path=tmp_path / "axiom-rules-engine",

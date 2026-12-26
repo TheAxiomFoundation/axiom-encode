@@ -43215,7 +43215,9 @@ class ValidatorPipeline:
                 )
             statement_report_error = f"{type(exc).__name__}: {exc}"[:400]
         issues.extend(refused_statement_issues)
-        issues.extend(find_comparison_sign_issues(content))
+        issues.extend(
+            find_comparison_sign_issues(content, source_texts=proof_source_texts)
+        )
         issues.extend(find_structured_scale_parameter_issues(content))
         issues.extend(find_local_dependency_temporal_coverage_issues(content))
         issues.extend(

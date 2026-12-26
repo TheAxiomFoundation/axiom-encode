@@ -2154,10 +2154,10 @@
     {
       "category": "proof:operator-support",
       "cause": "encoder_output",
-      "fix": "Write the sign that the finding names and correct the companion case at that number. If the excerpt speaks of another quantity, quote the sentence that states this comparison instead.",
+      "fix": "Write the sign that the finding names and correct the companion case at that amount. If the excerpt speaks of another quantity, quote the sentence that states this comparison instead.",
       "gate": "ci",
       "id": "proof:operator-support/comparison-sign",
-      "requires": "Where a rule's own excerpt prints a number with a comparison (`more than`, `at least`, `not over`, `or less` and the like) and the rule's formula compares the same quantity with that number, the sign puts the number on the side that the words put it on: `>` or `<=` for `more than`, `over`, `above`, `exceeds`, `not more than`, `up to` and `or less`; `>=` or `<` for `at least`, `or more`, `not less than`, `less than`, `under` and `below`. The check is silent wherever it isn't certain that both speak of the same thing.",
+      "requires": "Where a rule's own excerpt prints one amount of money directly beside `more than`, `exceeds`, `at least`, `less than`, `or more` or `or less`, and the formula compares the named quantity with a parameter of that value, the sign puts the amount on the side that the words put it on: `>` or `<=` for `more than`, `exceeds` and `or less`; `>=` or `<` for `at least`, `less than` and `or more`. A `not` in the excerpt or the formula doesn't change the side. The check is silent wherever the excerpt or the formula has any other form.",
       "severity": "important",
       "site": "axiom_encode/harness/comparison_sign.py:find_comparison_sign_issues",
       "title": "Sign of a comparison contradicts the quoted words",
