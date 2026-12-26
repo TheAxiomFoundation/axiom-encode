@@ -1,3 +1,10 @@
+## 0.2.2551
+
+- Numeric recall: page counter in a state plan footer without an effective date (#3115)
+- Read a parameter only inside its dates in companion tests (#3147)
+- Let a dated sentence on a share of the poverty level be witnessed (#3133)
+- Clone files on macOS when a validation overlay is made (#3180)
+
 ## 0.2.2550
 
 - Name section 2(a) as what Rev. Proc. 2026-35, section 3.15(3) waits for (#3184)
