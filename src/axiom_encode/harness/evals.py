@@ -24550,13 +24550,71 @@ def _restorable_interpretations(
     ]
 
 
+def _names_another_rulespec_file(
+    module: str,
+    *,
+    rulespec_file: Path,
+    target_ref_prefix: str | None,
+) -> bool:
+    """Whether ``module``, as written before a ``#``, is surely another file.
+
+    It is only when the validator's own reader reads it
+    (``us-ma:regulations/106-cmr/362/340``) and no spelling of it names
+    ``rulespec_file``: upper or lower case, a ``.yaml`` ending or the corpus
+    form of the path (``us:regulations/7/273/7`` for ``7-cfr/273/7``). Every
+    other text can be the file itself, so the answer for it is no.
+    """
+
+    def spellings(prefix: str, path: str) -> set[str]:
+        def stem(text: str) -> str:
+            return re.sub(r"(?:\.(?:test|ya?ml))+$", "", text, flags=re.IGNORECASE)
+
+        path = stem(path)
+        found = {path.casefold()}
+        try:
+            mapped = _source_identifier_to_relative_rulespec_path(f"{prefix}:{path}")
+        except ValueError:
+            return found
+        return found | {stem(mapped.as_posix()).casefold()}
+
+    named = _parse_rulespec_target(module)
+    if named is None or named.symbol is not None:
+        return False
+    if target_ref_prefix:
+        own = _parse_rulespec_target(target_ref_prefix)
+        if own is None:
+            return False
+        if own.prefix != named.prefix:
+            return True
+        own_paths = [own.relative_path.as_posix()]
+    else:
+        # Without the country, the same path in another country may be the file.
+        parts = rulespec_file.parts
+        own_paths = [
+            "/".join(parts[index:])
+            for index, part in enumerate(parts)
+            if part in RULESPEC_ATOMIC_MODULE_ROOTS
+        ]
+        if not own_paths:
+            return False
+    named_as = spellings(named.prefix, named.relative_path.as_posix())
+    return all(named_as.isdisjoint(spellings(named.prefix, own)) for own in own_paths)
+
+
 def _repair_overlay_removed_input_references(
     payload: object,
     removed_inputs: Sequence[str],
     *,
+    rulespec_file: Path,
+    target_ref_prefix: str | None = None,
     computed_rule_names: set[str] | None = None,
 ) -> list[str]:
-    """Return removed input names still referenced by the repaired artifact."""
+    """Return removed input names still referenced by the repaired artifact.
+
+    A test may set a fact of an imported file that has the name of a removed
+    one: ``<module>#input.<name>`` counts unless ``<module>`` is surely another
+    file than the repaired ``rulespec_file``.
+    """
 
     computed_rule_names = computed_rule_names or set()
     patterns = {
@@ -24573,6 +24631,13 @@ def _repair_overlay_removed_input_references(
 
     def visit(value: object) -> None:
         if isinstance(value, str):
+            fact = re.fullmatch(r"([\w./:-]+)#input\.\w+", value)
+            if fact is not None and _names_another_rulespec_file(
+                fact.group(1),
+                rulespec_file=rulespec_file,
+                target_ref_prefix=target_ref_prefix,
+            ):
+                return
             referenced.update(
                 name for name, pattern in patterns.items() if pattern.search(value)
             )
@@ -25298,6 +25363,8 @@ def _overlay_validation_retry_candidate(
         referenced_removed_inputs = _repair_overlay_removed_input_references(
             reference_payload,
             removed_inputs,
+            rulespec_file=rulespec_file,
+            target_ref_prefix=target_ref_prefix,
             computed_rule_names={
                 str(rule.get("name"))
                 for rule in rules
