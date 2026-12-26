@@ -12725,8 +12725,8 @@ def _overlay_copy_function() -> Callable[[str, str], object]:
 
     A checkout holds thousands of files and an overlay changes a few of them.
     A clone shares the source's blocks until one side is written, so it copies
-    no contents. It carries the times, the flags and the mode like ``copy2``,
-    but never setuid or setgid. Every clone that the system refuses (another
+    no contents. It carries the modified time, the flags and the mode like
+    ``copy2``, but never setuid or setgid. Every clone that the system refuses (another
     volume, a file system without clones, an existing destination, an unreadable
     source) goes to ``copy2``, which copies the file or raises its own error.
     """
@@ -12761,12 +12761,18 @@ def _copy_validation_overlay_tree(
     dirs_exist_ok: bool = False,
     ignore: Callable[[str, list[str]], set[str]] = _validation_overlay_ignore,
 ) -> None:
-    """Copy a validation tree, refusing the symlinks that its listings show.
+    """Copy a validation tree and refuse the symlinks in it.
 
-    ``ignore`` sees each directory's names once, before the copy. A file that
-    becomes a symlink after that is refused too, unless it does so in the moment
-    between ``copy2``'s look at the file and its read. A directory that becomes
-    one after its parent was listed is followed.
+    ``ignore`` looks at each directory's names once, before its files are copied.
+    A file that becomes a symlink after that is refused too. Some swaps during
+    the copy are not refused:
+
+    - A symlink put there between ``copy2``'s look at the file and its read is
+      followed. Put there after the read, it gives the copy the attributes of
+      its target; the contents stay the file's own.
+    - A symlink that is there when the directory is listed, gone when ``ignore``
+      looks, and there again when it is copied, is in the overlay as a symlink.
+    - A directory that becomes a symlink after its parent was listed is followed.
     """
     safe_source = validate_rulespec_context_directory(source, source)
     if safe_source is None:
