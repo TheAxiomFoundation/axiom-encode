@@ -2124,26 +2124,24 @@ meaning, so a module isn't asked for the value in made-up texts like these:
   `Under 18 U.S.C. Sec. 921`;
 - two rates in force inside the amended provision itself, one of them in brackets.
 
-## Fractions at the end of a sentence
+## Printed last days in poverty tables
 
-The embedded scalar check accepts a parameter formula such as `5 / 8`
-when the summary says “The share is 5/8.” A point followed by a digit
-still blocks a match, as does another slash. Thus neither `5/8.5` nor
-`5/8/2026` supports the formula. A short date such as “due 1/5.” has
-the same numeric form as a fraction and can support `1 / 5`.
+`complete-source-unit:tests/formula-branch-unwitnessed` takes a rate in a
+caption, such as "130% of the Federal Poverty Level", as a label if the rules
+hold exactly the rows of the table under it. The rules may state the last day
+that a row prints. For a row marked `1/1/25 - 12/31/25`:
 
-## Printed dates on poverty tables
+- the size table and the additional amount both state
+  `effective_to: 2025-12-31`, or neither does;
+- the lookup rule and its aliases may run over rows that follow each other
+  without a gap, and then end with the last of them;
+- a test case on the last day counts. A case after it doesn't, if the rules
+  state an end.
 
-For `complete-source-unit:tests/formula-branch-unwitnessed`, a rate above a
-matching table can be a caption. For a row marked `1/1/25 - 12/31/25`, the
-size table and additional amount may both state `effective_to: 2025-12-31`
-or both omit it. An open row permits no end. The largest size and caption
-rate never take an end.
-
-The lookup and its aliases may span consecutive rows. An explicit end must
-be the last printed day of that continuous run. A gap requires the lookup
-to stop before it. A witness on the last day counts. A witness in a gap
-or after the final printed day does not.
+Refused: any other end, an end on the largest size or the rate, and an end for a
+row that prints none. If the rules state an end, the check also refuses a table
+with overlapping or repeated rows, or with a printed end that isn't one
+readable date, such as `12/31/26*` or `9/31/26`.
 
 ## A dated share of the poverty level
 

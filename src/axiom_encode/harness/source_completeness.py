@@ -8902,7 +8902,11 @@ _INCOME_TABLE_EFFECTIVE_LINE = re.compile(r"Effective[ \t]+\d{1,2}/\d{1,2}/\d{4}
 
 @dataclass(frozen=True)
 class _IncomeTableRow:
-    """One schedule keyed by start, with an optional inclusive validity bound."""
+    """One published row: size amounts 1..N, the additional amount, its start.
+
+    `end` is the last day that the row prints. It stays out of comparisons: only
+    a rule that states an end is held to it (`_stated_ends_are_printed`).
+    """
 
     amounts: tuple[Decimal, ...]
     extra: Decimal
@@ -8923,13 +8927,20 @@ def _income_table_amount(text: str) -> Decimal:
     return Decimal(text.lstrip("$").replace(",", ""))
 
 
-_INCOME_DATE = re.compile(r"(?<![\d/])(\d{1,2})/(\d{1,2})/(\d{4}|\d{2})(?![\d/])")
+def _income_table_date(text: str, *, range_start: bool = False) -> date | None:
+    """The first `M/D/YY` or `M/D/YYYY` date of the text, as a calendar date.
 
+    With `range_start`, the date must open a range (`1/12/22 - 6/30/22`,
+    `1/13/26 -`); a label that only ends a period (`Until 9/30/25`) has none.
+    """
 
-def _income_table_date(text: str) -> date | None:
-    """Read a slash date with a two- or four-digit year."""
-
-    match = _INCOME_DATE.search(text)
+    match = re.search(r"(?<![\d/])(\d{1,2})/(\d{1,2})/(\d{4}|\d{2})(?![\d/])", text)
+    if (
+        match is not None
+        and range_start
+        and not re.match(r"[ \t]*[-\u2013]", text[match.end() :])
+    ):
+        return None
     if match is None:
         return None
     month, day, year = (int(part) for part in match.groups())
@@ -8939,6 +8950,26 @@ def _income_table_date(text: str) -> date | None:
         return date(year, month, day)
     except ValueError:
         return None
+
+
+# The end of a row whose range prints something else than one readable date
+# after the dash, such as `12/31/26*` or `9/31/26`. It lies before every start,
+# so no stated end fits it.
+_UNREADABLE_INCOME_TABLE_END = date.min
+
+
+def _income_table_end(label: str) -> date | None:
+    """The last day that the range of a row label prints, None if it is open."""
+
+    match = re.search(
+        r"\d{1,2}/\d{1,2}/(?:\d{4}|\d{2})[ \t]*[-\u2013](?P<end>.*)", label
+    )
+    end = match.group("end").strip() if match is not None else ""
+    if not end:
+        return None
+    if re.fullmatch(r"\d{1,2}/\d{1,2}/(?:\d{4}|\d{2})", end) is None:
+        return _UNREADABLE_INCOME_TABLE_END
+    return _income_table_date(end) or _UNREADABLE_INCOME_TABLE_END
 
 
 def _consecutive_sizes(sizes: Sequence[str]) -> bool:
@@ -8999,18 +9030,14 @@ def _size_income_table_rows(
             _income_table_amount(amount)
             for amount in re.findall(_INCOME_TABLE_AMOUNT, match.group("cells"))
         )
-        label = match.group("label")
-        first = _INCOME_DATE.search(label)
-        start = end = None
-        # A label like "Until 9/30/25" supplies no start.
-        if first and (span := re.fullmatch(r"\s*[-–]\s*(.*)", label[first.end() :])):
-            start = _income_table_date(first.group())
-            tail = span.group(1).strip()
-            if tail:
-                end = _income_table_date(tail)
-                if not _INCOME_DATE.fullmatch(tail) or end is None:
-                    return "", ()
-        rows.append(_IncomeTableRow(amounts[:-1], amounts[-1], start, end))
+        rows.append(
+            _IncomeTableRow(
+                amounts[:-1],
+                amounts[-1],
+                _income_table_date(match.group("label"), range_start=True),
+                _income_table_end(match.group("label")),
+            )
+        )
         position = match.end()
     return head.group(0), tuple(rows)
 
@@ -9173,6 +9200,73 @@ def _case_named_value(values: object, name: str) -> Decimal | None:
     return None
 
 
+def _stated_ends_are_printed(
+    rows: Sequence[_IncomeTableRow],
+    rules: Mapping[str, Mapping[str, Any]],
+    *,
+    principal_rules: Mapping[str, Mapping[str, Any]],
+    table_name: str,
+    extra_name: str,
+    largest_name: str,
+) -> bool:
+    """Whether every `effective_to` of the rules is a last day the table prints.
+
+    The table and the additional amount already hold exactly these rows, so
+    every row has a start.
+
+    The last day itself counts. The table and the additional amount state the
+    end of a row together, or neither does. The lookup and its aliases may run
+    over rows that follow each other without a gap, and end with the last of
+    them. Nothing else may end.
+    """
+
+    rows = sorted(rows, key=lambda row: row.start or date.min)
+    # The last printed day of the run of rows without a gap that each row is in.
+    run_ends: dict[date | None, date | None] = {}
+    run_end = rows[-1].end
+    for row, following in reversed(list(zip(rows, [*rows[1:], None], strict=True))):
+        if row.end is not None and row.end < row.start:
+            return False
+        if following is not None:
+            if following.start == row.start:
+                return False
+            if row.end is not None:
+                days = (following.start - row.end).days
+                if days < 1:
+                    return False
+                if days > 1:
+                    run_end = row.end
+        run_ends[row.start] = run_end
+
+    printed = {row.start: row.end for row in rows}
+    ended: dict[str, set[date | None]] = {table_name: set(), extra_name: set()}
+    for name, rule in rules.items():
+        versions = _rule_version_mappings(rule)
+        if name in ended and len(versions) != len(rows):
+            return False
+        for version in versions:
+            start = _rule_version_start(version)
+            if name in principal_rules:
+                if start not in run_ends:
+                    return False
+                end = run_ends[start]
+                if "effective_to" not in version:
+                    # Without an end, a version covers every day after its start.
+                    if end != rows[-1].end:
+                        return False
+                    continue
+            elif "effective_to" not in version:
+                continue
+            elif name in ended and name != largest_name:
+                end = printed.get(start)
+                ended[name].add(start)
+            else:
+                return False
+            if end is None or str(version["effective_to"]) != end.isoformat():
+                return False
+    return ended[table_name] == ended[extra_name]
+
+
 def _formula_branch_is_bound_income_table_caption(
     branch: SourceStructureBranch,
     *,
@@ -9197,20 +9291,20 @@ def _formula_branch_is_bound_income_table_caption(
        size (a literal or a parameter with only that value), T and E are
        parameters. Every local rule and every parameter states its formulas
        and values only as `versions` with `effective_from` and one `formula`
-       or `values` (no rule-level formula). Only T has
-       `values`; every other formula is a numeric literal, or, for another
-       local derived rule, only the lookup rule's name.
+       or `values` (no rule-level formula). Only T has `values`; every other
+       formula is a numeric literal, or, for another local derived rule, only
+       the lookup rule's name. A version may state an `effective_to` only if
+       it is a last day that the table prints (`_stated_ends_are_printed`).
+       Rules that state no end are read without the printed ends.
     3. T and E are exactly the published rows: for each row, a T version that
        starts on the row's date with the row's size amounts, and an E version
        that starts on that date with the row's additional amount; no other T or
-       E version. Both may omit the end or both state the row's printed
-       effective_to. The last day counts, including for witnesses. A lookup
-       or alias can span consecutive rows but cannot cross a gap or end
-       before the run's printed last day. N and the rate never carry ends.
+       E version.
     4. The tests witness the lookup: the asserted cases of that rule whose
        period a row governs must equal the amount computed from the parsed
        source row, and at least one such case has a tabulated size and one a
-       size above N.
+       size above N. If a version states an end, a row governs no day after
+       its printed last day.
     5. The local rules are only T, E, N, the lookup rule, its aliases and
        at most the caption's single stated rate as a parameter. Any rule (local
        or imported) with a rate dtype, or a value equal to a caption rate, is
@@ -9231,35 +9325,18 @@ def _formula_branch_is_bound_income_table_caption(
     if source_states_explicit_computation("".join(masked)):
         return False
     rows = sorted(
-        tables[0].rows,
+        {row for table in tables for row in table.rows},
         key=lambda row: row.start or date.min,
     )
     # An undated row matches no table version: every version has a start.
-    if any(row.start is None for row in rows):
-        return False
     if len({row.start for row in rows}) != len(rows):
         return False
-    # Each start maps to the last printed day reachable without a gap.
-    run_ends = {}
-    run_end = rows[-1].end
-    following = None
-    for row in reversed(rows):
-        if row.end is not None and row.end < row.start:
-            return False
-        if following is not None and row.end is not None:
-            distance = (following - row.end).days
-            if distance <= 0:
-                return False
-            if distance > 1:
-                run_end = row.end
-        run_ends[row.start] = run_end
-        following = row.start
     largest = len(rows[0].amounts)
     if any(len(row.amounts) != largest for row in rows):
         return False
 
     # Every rule states its formulas as `versions` with a start and one
-    # formula or table. Check end dates by role below.
+    # formula or table, and no rule-level formula.
     if local_rules is None:
         return False
     rules = {**parameter_rules, **local_rules}
@@ -9304,36 +9381,11 @@ def _formula_branch_is_bound_income_table_caption(
     if len(lookups) != 1:
         return False
     ((output, (size, largest_name, table_name, extra_name)),) = lookups.items()
-    row_ends = {row.start: row.end for row in rows}
-    ended: dict[str, set[date]] = {table_name: set(), extra_name: set()}
-    for name, rule in rules.items():
-        versions = _rule_version_mappings(rule)
-        if name in ended and len(versions) != len(rows):
-            return False
-        for version in versions:
-            start = _rule_version_start(version)
-            if name in principal_rules:
-                if start not in run_ends:
-                    return False
-                expected_end = run_ends[start]
-                if "effective_to" not in version:
-                    # Preserve open versions through the final run only.
-                    if expected_end != rows[-1].end:
-                        return False
-                    continue
-            elif "effective_to" not in version:
-                continue
-            elif name in ended and name != largest_name:
-                expected_end = row_ends.get(start)
-                ended[name].add(start)
-            else:
-                return False
-            if (
-                expected_end is None
-                or str(version["effective_to"]) != expected_end.isoformat()
-            ):
-                return False
-    if ended[table_name] != ended[extra_name]:
+    row_starts = {row.start for row in rows}
+    if any(
+        _rule_version_start(version) not in row_starts
+        for version in _rule_version_mappings(principal_rules[output])
+    ):
         return False
     # Only T is a table (its versions must equal the rows, 3); every other
     # parameter, local or imported, is a numeric literal. Other local rules
@@ -9381,6 +9433,20 @@ def _formula_branch_is_bound_income_table_caption(
         return False
     if extra_versions != {(row.start, row.extra) for row in rows}:
         return False
+    states_end = any(
+        "effective_to" in version
+        for rule in rules.values()
+        for version in _rule_version_mappings(rule)
+    )
+    if states_end and not _stated_ends_are_printed(
+        tables[0].rows,
+        rules,
+        principal_rules=principal_rules,
+        table_name=table_name,
+        extra_name=extra_name,
+        largest_name=largest_name,
+    ):
+        return False
 
     # 4. Executed cases computed from the source rows, not from the candidate.
     tabulated_witness = above_witness = False
@@ -9391,15 +9457,15 @@ def _formula_branch_is_bound_income_table_caption(
         except ValueError:
             continue
         governing = [
-            row
-            for row in rows
-            if row.start <= case_start and (row.end is None or case_start <= row.end)
+            row for row in rows if row.start is not None and row.start <= case_start
         ]
         members = _case_named_value(case.get("input"), f"input.{size}")
         asserted = _case_named_value(case.get("output"), output)
         if not governing or members is None or asserted is None:
             continue
         row = governing[-1]
+        if states_end and row.end is not None and row.end < case_start:
+            continue
         if members != members.to_integral_value() or members < 1:
             return False
         count = int(members)
