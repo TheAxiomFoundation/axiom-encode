@@ -176,6 +176,25 @@ def test_ci_checks_notice_against_source_page(tmp_path, monkeypatch):
     assert not any("Source-stated modifier parameter" in issue for issue in result.issues)
 
 
+def test_shelter_group_before_verb():
+    notice = (
+        "The maximum shelter deduction for households without an elderly or "
+        "disabled member increased from $744 to $769. (Attachment I)"
+    )
+    assert not _modifiers(notice)
+    assert not _modifiers(notice.removesuffix(" (Attachment I)"))
+    assert not _modifiers("Notice", notice, source_texts={"letter": notice})
+    for original, replacement in (
+        ("maximum shelter deduction", "maximum resource limit"),
+        ("maximum shelter deduction", "shelter deduction"),
+        ("without", "with"),
+        ("increased from", "increased by"),
+        ("$769.", "$769 per member."),
+        ("Attachment I", "Attachment II"),
+    ):
+        assert _modifiers(notice.replace(original, replacement))
+
+
 def test_quote_cannot_insert_a_paragraph_boundary():
     quote = "The allowance increases to $500\n\nThe payment decreases to $25."
     assert _modifiers(

@@ -1764,6 +1764,12 @@ _STATED_CONVERSION_DATE = re.compile(
 # after the amount must still reach the usual checks.
 _NOTICE_DOLLARS = r"\$(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{2})?"
 _SHELTER_GROUP = r"for households without an elderly or disabled member"
+_SHELTER_NOTICE = re.compile(
+    rf"the maximum shelter deduction {_SHELTER_GROUP} "
+    rf"increased from ({_NOTICE_DOLLARS}) to ({_NOTICE_DOLLARS})"
+    r"\.?(?: \(attachment I\))?",
+    re.IGNORECASE,
+)
 _NOTICE_LABEL = (
     r"(?:the )?(?:heating/cooling sua|(?:homeless )?shelter/utility deduction|"
     r"(?:sua|lua|tua) amount|lua|tua|minimum benefit allotment amount|"
@@ -1802,6 +1808,10 @@ def _published_amounts(text: str) -> list[tuple[Decimal | None, Decimal]]:
 
     if "$" not in text:
         return []
+    # The California letter puts the attachment after the sentence stop.
+    if match := _SHELTER_NOTICE.fullmatch(" ".join(text.split())):
+        old, new = (Decimal(value[1:].replace(",", "")) for value in match.groups())
+        return [(old, new)]
     amounts = []
     boundaries = r"\n[ \t]*\n|(?<=[\d)]\.)\s+|(?<=d\.c\.)\s+(?=the\b)"
     for part in re.split(boundaries, text.strip(), flags=re.I):
