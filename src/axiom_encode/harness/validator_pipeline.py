@@ -2779,10 +2779,14 @@ _SYNTHETIC_STATEWIDE_ALLOWANCE_RESTATEMENT_PATTERN = re.compile(
     r"^\s*For\s+[A-Za-z][A-Za-z .'-]*,\s+the\s+allowance\s+is\s+statewide\s+at\s+\$?\d+(?:\.\d+)?\.?\s*$",
     re.IGNORECASE,
 )
+# Keep the historical span of "percent" in "percentage point" while requiring
+# a complete word for both "percentage" and the per cent variants.
+_PERCENT_WORD_PATTERN = r"(?:per\s*cent(?:um)?\b|percent(?=age\b))"
+
 _SOURCE_REFERENCE_TARGET_PATTERN = (
     r"(?:(?:\([A-Za-z0-9ivxlcdmIVXLCDM]+\))+|"
     r"\d+[A-Za-z./-]*(?:\([^)]+\))*(?=$|[\s,.;:])"
-    r"(?!\s*(?:percent|per\s*cent(?:um)?))|"
+    rf"(?!\s*{_PERCENT_WORD_PATTERN})|"
     r"[ivxlcdm]+\b|[A-Z]{1,4}\b|[a-z]\b)"
 )
 _SOURCE_REFERENCE_SEPARATOR_PATTERN = r"(?:,\s*(?:(?:and|or)\s+)?|(?:and|or)\s+)"
@@ -11883,7 +11887,7 @@ _MONTH_OPERAND_DISQUALIFYING_TOKENS = frozenset(
 )
 
 
-def _is_month_operand_name(name: str) -> bool:
+def _is_month_operand_name(name: str, *, whole: bool = True) -> bool:
     """Whether a comparison operand names a calendar month.
 
     An allowlist: the last token is ``month`` and no token before it is a
@@ -11893,7 +11897,18 @@ def _is_month_operand_name(name: str) -> bool:
     ``month_cap``, ``month_index``, ``qualifying_month_threshold`` and
     ``months_employed`` are not months.
     """
-    tokens = name.rsplit(".", 1)[-1].lower().split("_")
+    # Only these full event names override the quantity tokens. In particular,
+    # neither insured_month nor required_contribution_month is a date.
+    leaf = name.rsplit(".", 1)[-1].lower()
+    if whole and leaf in {
+        "insured_birth_month",
+        "insured_person_birth_month",
+        "insured_start_month",
+        "required_payment_month",
+        "required_filing_month",
+    }:
+        return True
+    tokens = leaf.split("_")
     if tokens[-1] == "month":
         return not (set(tokens[:-1]) & _MONTH_OPERAND_DISQUALIFYING_TOKENS)
     return (
@@ -11903,23 +11918,37 @@ def _is_month_operand_name(name: str) -> bool:
     )
 
 
-def _is_month_comparison_operand(text: str, start: int, end: int) -> bool:
+def _is_month_comparison_operand(
+    text: str, start: int, end: int, *, inline: bool = False
+) -> bool:
     """Whether the literal at ``text[start:end]`` is compared with a month."""
+
     # The literal must be the whole operand: ``birth_month >= 12 * 1`` compares
     # the month with a product, not with 12.
-    arithmetic = "+-*/%"
+    # Inline exemptions require a bare name even for legacy month operands
+    # whose grounding historically allowed arithmetic on the name side.
+    def accepts(name: str, *, whole: bool) -> bool:
+        return (whole or not inline) and _is_month_operand_name(name, whole=whole)
+
+    arithmetic = tuple("+-*/%")
     before = _MONTH_OPERAND_BEFORE_PATTERN.search(text, 0, start)
     if (
         before is not None
-        and _is_month_operand_name(before.group("name"))
-        and not text[end:].lstrip(" \t").startswith(tuple(arithmetic))
+        and accepts(
+            before.group("name"),
+            whole=not text[: before.start()].rstrip(" \t").endswith(arithmetic),
+        )
+        and not text[end:].lstrip(" \t").startswith(arithmetic)
     ):
         return True
     after = _MONTH_OPERAND_AFTER_PATTERN.match(text[end:])
     return (
         after is not None
-        and _is_month_operand_name(after.group("name"))
-        and not text[:start].rstrip(" \t").endswith(tuple(arithmetic))
+        and accepts(
+            after.group("name"),
+            whole=not text[end + after.end() :].lstrip(" \t").startswith(arithmetic),
+        )
+        and not text[:start].rstrip(" \t").endswith(arithmetic)
     )
 
 
@@ -13311,7 +13340,7 @@ def _iter_normalized_special_numeric_matches(
         matches.append((match.span(), ((whole or 0) + numerator / 100) / 100))
 
     for match in re.finditer(
-        rf"(-?[\d,]+)\s*([{fraction_chars}])(?:\s+|-)(?:percent|per\s*cent(?:um)?)",
+        rf"(-?[\d,]+)\s*([{fraction_chars}])(?:\s+|-){_PERCENT_WORD_PATTERN}",
         text,
         re.IGNORECASE,
     ):
@@ -13323,7 +13352,7 @@ def _iter_normalized_special_numeric_matches(
 
     for match in re.finditer(
         r"(-?[\d,]+)\s+(\d+)\s*/\s*(\d+)"
-        r"(?:\s+|-)(?:percent|per\s*cent(?:um)?)",
+        rf"(?:\s+|-){_PERCENT_WORD_PATTERN}",
         text,
         re.IGNORECASE,
     ):
@@ -13337,7 +13366,7 @@ def _iter_normalized_special_numeric_matches(
             )
 
     for match in re.finditer(
-        r"(\d+(?:\.\d+)?)(?:\s+|-)(?:percent|per\s*cent(?:um)?)",
+        rf"(\d+(?:\.\d+)?)(?:\s+|-){_PERCENT_WORD_PATTERN}",
         text,
         re.IGNORECASE,
     ):
@@ -13485,7 +13514,7 @@ def _iter_ascii_mixed_fraction_percentage_component_values(text: str) -> list[fl
     values: list[float] = []
     for match in re.finditer(
         r"(-?[\d,]+)\s+(\d+)\s*/\s*(\d+)"
-        r"(?:\s+|-)(?:percent|per\s*cent(?:um)?)",
+        rf"(?:\s+|-){_PERCENT_WORD_PATTERN}",
         text,
         re.IGNORECASE,
     ):
@@ -18992,7 +19021,7 @@ def _tokenize_numeric_occurrences_from_text(
 
     for match in re.finditer(
         r"(-?[\d,]+)\s+(\d+)\s*/\s*(\d+)"
-        r"(?:\s+|-)(?:percent|per\s*cent(?:um)?)",
+        rf"(?:\s+|-){_PERCENT_WORD_PATTERN}",
         cleaned,
         re.IGNORECASE,
     ):
@@ -42962,7 +42991,32 @@ class ValidatorPipeline:
                 content, module=self._compile_issue_module(rules_file)
             )
         )
-        issues.extend(self._check_embedded_scalar_literals(rules_file))
+        validation_source_texts = self._source_texts_for_rulespec_content(content)
+        numeric_source_texts = self._numeric_source_texts_for_rulespec_content(
+            content,
+            source_texts=validation_source_texts,
+        )
+        proof_source_texts = self._proof_source_texts_for_rulespec_content(
+            content,
+            source_texts=validation_source_texts,
+        )
+        validation_source_text = (
+            self.source_text
+            if self.source_text is not None
+            else _extract_source_verification_text(
+                content,
+                source_texts=validation_source_texts,
+            )
+        )
+        issues.extend(
+            self._check_embedded_scalar_literals(
+                rules_file,
+                month_source_texts=(
+                    validation_source_text,
+                    *numeric_source_texts.values(),
+                ),
+            )
+        )
 
         tmpdir_cm = tempfile.TemporaryDirectory()
         tmpdir = Path(tmpdir_cm.name)
@@ -43004,23 +43058,6 @@ class ValidatorPipeline:
                 )
             )
 
-        validation_source_texts = self._source_texts_for_rulespec_content(content)
-        numeric_source_texts = self._numeric_source_texts_for_rulespec_content(
-            content,
-            source_texts=validation_source_texts,
-        )
-        proof_source_texts = self._proof_source_texts_for_rulespec_content(
-            content,
-            source_texts=validation_source_texts,
-        )
-        validation_source_text = (
-            self.source_text
-            if self.source_text is not None
-            else _extract_source_verification_text(
-                content,
-                source_texts=validation_source_texts,
-            )
-        )
         # Ground each rule's literals against the provisions that rule cites
         # (module source ∪ its own proof-atom sources), not the single
         # module-level source: a benefit/tax module legitimately draws its
@@ -45053,7 +45090,12 @@ class ValidatorPipeline:
 
         return issues
 
-    def _check_embedded_scalar_literals(self, rulespec_file: Path) -> list[str]:
+    def _check_embedded_scalar_literals(
+        self,
+        rulespec_file: Path,
+        *,
+        month_source_texts: Iterable[str | None] = (),
+    ) -> list[str]:
         """Flag substantive scalar literals embedded inside formulas."""
         issues: list[str] = []
         content = rulespec_file.read_text()
@@ -45063,6 +45105,13 @@ class ValidatorPipeline:
                 content,
             )
         )
+        # A month that the source dates may stay inline beside a month name.
+        # Lifted to a parameter, it would lose the comparison that grounds it.
+        inline_months = frozenset(
+            value
+            for text in month_source_texts
+            for _, value in _iter_hebrew_gregorian_month_matches(text or "")
+        )
         for (
             line_number,
             name,
@@ -45071,6 +45120,7 @@ class ValidatorPipeline:
         ) in self._collect_embedded_scalar_literals(
             content,
             imported_parameter_scalar_values=imported_parameter_scalar_values,
+            inline_months=inline_months,
         ):
             issues.append(
                 "Embedded scalar literal: "
@@ -45177,6 +45227,7 @@ class ValidatorPipeline:
         content: str,
         *,
         imported_parameter_scalar_values: dict[str, set[str]] | None = None,
+        inline_months: frozenset[float] = frozenset(),
     ) -> list[tuple[int, str, str, str]]:
         """Return embedded substantive scalar literals found in RuleSpec formulas."""
         issues: list[tuple[int, str, str, str]] = []
@@ -45251,6 +45302,7 @@ class ValidatorPipeline:
                         for literal in self._extract_embedded_scalar_literals(
                             expression,
                             structural_selector_keys=structural_selector_keys,
+                            inline_months=inline_months,
                         )
                     )
                     previous_stripped = stripped
@@ -45265,6 +45317,7 @@ class ValidatorPipeline:
         expression: str,
         *,
         structural_selector_keys: set[str] | None = None,
+        inline_months: frozenset[float] = frozenset(),
     ) -> list[str]:
         literals: list[str] = []
         scrubbed_expression = _QUOTED_STRING_PATTERN.sub(" ", expression)
@@ -45281,6 +45334,14 @@ class ValidatorPipeline:
                 continue
             literal = match.group(0)
             if literal in _EMBEDDED_SCALAR_ALLOWED_VALUES:
+                continue
+            if (
+                inline_months
+                and float(literal) in inline_months
+                and _is_month_comparison_operand(
+                    scrubbed_expression, start, end, inline=True
+                )
+            ):
                 continue
             if literal == "0.5" and half_up_rounding_expression:
                 continue

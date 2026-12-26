@@ -82,7 +82,8 @@ one kind, so a table and a single amount take two plans.
 
 - the file, with one line after the `effective_from` of each named rule
 - the hash pins of the file in other modules, as
-  `migrate-retired-source-metadata` does
+  `migrate-retired-source-metadata` does; a file outside the usual folders is searched
+  for readers, but its pins stay as they are
 - a receipt in `.axiom/retired-source-metadata-migrations/`, which holds the plan,
   each inserted line, the readers in other files, the files that name the module, the
   programs that include it, and the corpus rows that hold the quotes
@@ -90,9 +91,13 @@ one kind, so a table and a single amount take two plans.
 ## What it refuses
 
 - **The day.** The quote doesn't state the day after `last_day`, states another
-  day too, or holds nothing but the date. A date such as 1/4/2024 counts only in a
-  United States file, where the month comes first. A date in words counts only in
-  English.
+  day too, or holds nothing but the date. A day needs its day, month and year. A
+  month and year means the first of that month only right after "effective",
+  "effective in", "starting", "starting in", "beginning", "beginning in" or
+  "beginning with", as in "for months beginning with January 2024". "January 2024"
+  alone, "after January 2024" and "the fifteenth day of January, 2024" state no day.
+  A date such as 1/4/2024 counts only in a United States file, where the month comes
+  first. A date in words counts only in English.
 - **The source.** The cited path has no row of its own in the pinned release, or
   the quote doesn't stand there exactly once. White space may differ.
 - **What changed.** A named rule whose formula reads no other named rule has no new
@@ -116,6 +121,8 @@ one kind, so a table and a single amount take two plans.
 - **Waivers.** A waived file that is changed, or imports a changed file, no longer
   fails with the fingerprint in the ledger. This needs the engine that the base
   pins; without `--axiom-rules-engine-path` such a plan is refused.
+- **Imports.** The `imports` of a rule file are no list of texts. The message names
+  the file.
 - **Shapes.** The last version already ends, or starts after the last day; the
   dates or versions aren't in plain block form; the file holds an anchor; the
   module is a member of a series in `.axiom/dated-rule-series.json`, which states
@@ -132,14 +139,19 @@ approval, a first payment and a legal start can be three different days.
 ## Who counts as a reader
 
 The search would rather find a reader too many. A refused plan costs a new encoding; a
-missed reader costs an answer. A rule reads an ended one when
+missed reader costs an answer. It reads every `.yaml` file of the checkout that holds
+the mark `rulespec/v1`, in whatever folder it lies, except companions. A rule reads an
+ended one when
 
 - its kind is any, also a computed parameter;
 - the name stands in a version that is in force on some day after the last one, or in
   a formula beside the name of the rule. A name in a comment or in a string counts;
-- its file neither has a rule with the name nor imports one from somewhere else;
 - something puts the two files together: an import, a third file that names both, or
   the scope of a program. A file with an import that isn't in the tree always counts.
+
+The same name in two files that something puts together counts as well: the other rule
+with the name is a reader, and so is every rule that reads the name, whichever of the
+two it means.
 
 A relation with a `target` hands its value to a rule of another file. That rule and
 its readers count too, in the files that some file or program puts together with the

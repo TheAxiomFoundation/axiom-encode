@@ -1628,6 +1628,24 @@ An excerpt has to hold a whole word of the part. A citation counts whole or not 
 all, and it has to name this unit: "8(2)xyz", "8(2)/a", "x/.../8(2)", the range
 "8(2)–(3)", "§ 8(2)" and "§ 9 Absatz 2" of another law cover nothing.
 
+**How the check reads a designation and a quote.** In a numbered New Zealand
+row, `8(1) [Absatz 1, Buchstabe a]` covers only (1)(a). The two paths must
+agree at every shared level. An unfinished designation, `8(2) [Absatz 3]`
+and the spaced range `8(2) – (3)` cover nothing. A qualifier cannot extend
+a citation past a fragment such as `#receipt`.
+Each explicit part in `8(1) [Absatz 1], 8(2) [Absatz 2]` counts, including
+when “and” joins the citations. Without an explicit part, a qualifier must
+end the citation at a full stop, semicolon, line break or the end of the text.
+A dash before a date or duration, as in `8(2) – 1 April 2026` or
+`8(2) – 52 weeks`, leaves (2) covered.
+
+A quote found only in a publisher's note gives no credit. The same words in
+the law still count. A history note ends at its full stop, even when law
+follows on the same line. The stops in “No. 5”, “St. John” and “2.3” do not
+end it. Two consecutive history notes on one line are both left out.
+An unfinished note stops at the next label. Combining marks belong to the
+word, so a quote ending just before a mark can cut a word short.
+
 A marked label without any text below it is still asked for, since the row may have
 lost that text. Only a citation covers it.
 
@@ -1846,6 +1864,30 @@ doesn't read the input that differs, so the import is the same in both cases, an
 one yes or no for the import gives both asserted results. This covers formulas of
 `and`, `or` and `not` with a `Judgment` result. An import that may differ, or that
 either value would fit, stays refused.
+
+**The phaseout definitions of Rev. Proc. 2026-35, section 3.06.** The section says twice
+that an amount is met by "adjusted gross income (or, if greater, earned income)". For
+`complete-source-unit:tests/exception-pair-missing` such a definition counts as shown
+(`harness/printed_phaseout_definitions.py`) only in one form, for joint returns and for all
+other filing statuses:
+
+- `eitc_printed_phaseout_begun_joint` and `..._other`, `eitc_printed_phaseout_complete_joint`
+  and `..._other` are exactly `max(adjusted_gross_income, earned_income)` compared with
+  their own amount, `>` for "above" and `>=` for "at or above";
+- the amount is the table's cell for `min(qualifying_child_count, 3)`, and the table holds
+  the four amounts of its printed row;
+- no income and no number of children is a rule of the module, and only earned income may
+  be imported, from section 32(c)(2) of the Code;
+- two cases differ in one input, and the adjusted gross income never meets the amount. In
+  one case the earned income is the greater one and meets the amount. In the other it
+  doesn't, and a local input for it is below the adjusted gross income.
+
+Any other form is refused, also a right one. An imported earned income has no value in this
+check. There the two results prove only that it meets the amount in one case and not in
+the other. In the other case it may tie with the adjusted gross income or be greater, and
+the check doesn't know whether the changed input belongs to the earned income. So such a
+pair shows less than one with a local input; the form of the formula is as strict as there.
+No other section can use this route: page 14 of Rev. Proc. 2025-32 keeps its own.
 
 **A derived relation that a rule counts.** No companion test can assert a
 `derived_relation`. It needs no assertion of its own when a case asserts a rule that

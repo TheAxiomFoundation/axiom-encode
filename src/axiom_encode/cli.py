@@ -690,9 +690,6 @@ from .retry_feedback import (
     bounded_validation_retry_feedback_item,
 )
 from .rule_end_date import (
-    PROGRAM_ROOT as RULE_END_DATE_PROGRAM_ROOT,
-)
-from .rule_end_date import (
     READER_CONFIRMATION as RULE_END_DATE_READER_CONFIRMATION,
 )
 from .rule_end_date import (
@@ -28008,7 +28005,8 @@ def _retired_source_metadata_base_files(
 ) -> dict[str, bytes]:
     """Read the full atomic YAML inventory from immutable regular Git blobs.
 
-    An end date plan also reads ``programs/``: a program can show an ended rule.
+    An end date plan reads every YAML file: a rule file outside the usual folders
+    can read an ended rule, and a program can show one.
     """
 
     if re.fullmatch(r"[0-9a-f]{40}", commit) is None:
@@ -28040,8 +28038,7 @@ def _retired_source_metadata_base_files(
             or _is_applied_encoding_manifest_path(relative, roots=roots)
             or (
                 plan_schema == RULE_END_DATE_PLAN_SCHEMA
-                and path_text.startswith(RULE_END_DATE_PROGRAM_ROOT)
-                and relative.suffix == ".yaml"
+                and relative.suffix == RULESPEC_FILE_SUFFIX
             )
         ):
             continue
