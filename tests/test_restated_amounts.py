@@ -79,6 +79,8 @@ THIS_YEAR = "policies/example/amounts-2027"
 LAST_YEAR = "policies/example/amounts-2026"
 AREAS = "policies/example/amounts-of-areas"
 BOTH_YEARS = "policies/example/grants"
+THRESHOLDS_OF = "policies/example/thresholds"
+EVERYWHERE = ("maximum", "minimum", "income", "assistance", "benefit", "deduction")
 SIZES = list(range(1, 9))
 MAXIMUMS = [306, 562, 808, 1023, 1217, 1463, 1616, 1841]
 THRESHOLDS = [1729, 2345, 2960, 3575, 4191, 4806, 5421, 6037]
@@ -141,8 +143,10 @@ FEDERAL = {
     AREAS: [
         _parameter("shelter_cap_48_states_dc", 769),
         _parameter("shelter_cap_alaska", 1229),
+        _parameter("pantry_limit_48_states_dc", 500),
         _parameter("maximum_allotment_alaska_urban_table", {1: 400, 2: 700}),
     ],
+    THRESHOLDS_OF: [_parameter(f"{word}_threshold", 2000) for word in EVERYWHERE],
     # Rules that keep their former versions.
     BOTH_YEARS: [
         _versions("rent_grant", ("2024-10-01", 700), ("2025-10-01", 744), (START, 769)),
@@ -987,6 +991,14 @@ def test_a_rule_of_an_area_counts_there_only(checkout, page, rule, text, reason)
         # The mainland's rule names its States, and a letter from there doesn't.
         (PAGE, "shelter_cap_48_states_dc", "Shelter cap $769", True),
         ("us-ak/manual/snap/1", "shelter_cap_48_states_dc", "Shelter cap $769", False),
+        # The mainland's rule has no counterpart for the area.
+        (PAGE, "pantry_limit_48_states_dc", "Pantry limit $500", True),
+        (
+            "us-ak/manual/snap/1",
+            "pantry_limit_48_states_dc",
+            "Pantry limit $500",
+            False,
+        ),
         # A page of Alaska has to name it, because the file has both rules.
         ("us-ak/manual/snap/1", "shelter_cap_alaska", "Shelter cap $1,229", False),
         (
@@ -1068,6 +1080,8 @@ def test_a_start_is_read_in_every_printed_form(text, starts):
         ("FFY 2027 - 12 months", "fiscal year 2027"),
         ("FY\u201927 amounts", "fiscal year 2027"),
         ("The 2027 amounts", "2027"),
+        ("The 2029 amounts", "2029"),
+        ("8 1841 6037 4644\n9 2066 6653 5118", None),
         ("October first, 2026", "2026-10-01"),
         ("October 2026 changes", "2026-10-01"),
         ("Changes of 11/2026", "2026-11-01"),
@@ -1252,6 +1266,7 @@ WITH_A_CONDITION = [
         "if the household pays rent",
         "that renters get",
         "\nfor renters",
+        "\nHouseholds that rent get it",
         "per week",
         "a week",
         "each quarter",
@@ -1324,6 +1339,16 @@ def test_the_examples_of_the_reviews_are_refused_and_asked_for(
 def test_every_former_amount_without_a_record_is_asked_for(checkout, text):
     analysis = _analysis(module(_parameter("limit", 1000)), text, _reader(checkout))
     assert _missing(analysis) & {500.0, 1000.0} == {500.0}
+
+
+@pytest.mark.parametrize("word", EVERYWHERE)
+def test_a_word_of_every_program_names_no_rule_alone(checkout, word):
+    record = pointer(f"{word}_threshold", entry(f"{word} $2,000"), file=THRESHOLDS_OF)
+    spans, [issue] = _read(checkout, f"{DATED}The {word} $2,000", record)
+    assert spans == [] and f"no word that names `{word}_threshold` stands" in issue
+    text = f"{word} threshold $2,000"
+    record = pointer(f"{word}_threshold", entry(text), file=THRESHOLDS_OF)
+    assert _read(checkout, DATED + text, record) == (["$2,000"], [])
 
 
 def test_a_module_of_confirmed_pointers_alone_does_not_land(checkout):

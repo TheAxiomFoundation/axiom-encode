@@ -1998,6 +1998,8 @@ same lines stand as non-blocking findings in the review record.
 
 What the check doesn't see, or refuses although the page is right:
 
+- a landing without a review. An encode or a promotion makes or asks for one only when it is
+  told to (`--require-review`, `--require-review-record`), and nobody else reads the places;
 - a condition in front of the amount in other words than those above ("Renters get"), in
   another sentence or paragraph, or an amount of another program with a word of the rule's
   name. These are the reviewer's to find;

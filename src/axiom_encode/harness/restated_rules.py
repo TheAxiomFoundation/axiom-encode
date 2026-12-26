@@ -349,7 +349,8 @@ def later_start(text: str, day: date) -> str | None:
             later.setdefault(item.day, []).append(item.start)
         elif item.fiscal is not None and item.fiscal > _fiscal_year(day):
             return f"fiscal year {item.fiscal}"
-        elif item.year == _fiscal_year(day) + 1:
+        elif item.year is not None and 0 < item.year - _fiscal_year(day) < 4:
+            # A later bare number can be an amount: tables print 2066 without a sign.
             return str(item.year)
     return next(
         (str(found) for found in sorted(later) if _starts(text, later[found])), None
