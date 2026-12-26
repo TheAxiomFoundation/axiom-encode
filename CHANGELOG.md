@@ -1,3 +1,24 @@
+## 0.2.2549
+
+- Release numbers that only name something from numeric recall (#3146)
+- Let a deferral in IRS guidance name the Code section its paragraph cites (#3159)
+- Read five more forms of numbered New Zealand rows (#3096)
+- Month grounding skips calendar-month names with `insured` or `required` before `month` (#3127)
+- Take the two "(or, if greater, earned income)" definitions of Rev. Proc. 2026-35, 3.06, as shown (#3160)
+- List proof excerpts that look scan-damaged (#3120)
+- Numeric extractor reads `per centimetre` and `percentile` as `per cent` and `percent` (#3117)
+- Read the dash in a yearly memo's subject line as typography (#3165)
+
+## 0.2.2548
+
+- Read "equal to or less than X" as a limit that includes X (#3154)
+- Leave the snapshot start alone where the page was last saved before it (#3158)
+- Publish a replacement whose old owner manifest is in an older folder (#3137)
+- Flag proof atoms on a 0001-01-01 start or on a field their version lacks (#3121)
+- Compile a deferral's citation patterns once for each branch (#3123)
+- Keep the dotted file name for a dated edition of a Colorado rule (#3156)
+- Keep the text of two findings that waivers hold (#3149)
+
 ## 0.2.2547
 
 - Join State pages by date, as rulespec-us now does (#3140)

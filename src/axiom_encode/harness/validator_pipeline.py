@@ -241,6 +241,7 @@ from .importer_interface import (
     run_importer_interface_check,
 )
 from .non_computational import corpus_sibling_headings, corpus_unit_heading
+from .parameter_version import version_in_force
 from .policyengine_runtime import (
     PolicyEngineRuntime,
     PolicyEngineRuntimeError,
@@ -14589,8 +14590,11 @@ def _danish_equal_length_numeric_mask(text: str) -> _EqualLengthNumericMask:
 
     add_matches((_SOURCE_URL_PATTERN,))
     current = masked_text()
+    superseded = _superseded_dollar_brackets(text)
     for match in re.finditer(r"\[[^\]]*\d[^\]]*\]", current):
-        if _strip_superseded_bracketed_numeric_text(match) != match.group(0):
+        if _strip_superseded_bracketed_numeric_text(
+            match, superseded=match.start() in superseded
+        ) != match.group(0):
             mask_spans.append(match.span())
     add_matches(
         (
@@ -15182,9 +15186,13 @@ def _clean_source_text_for_numeric_extraction_tracked(
 
     tracked = _TrackedText.concat(cleaned_lines)
     tracked = tracked.sub(_SOURCE_URL_PATTERN, _blank_match)
+    # The headings are read in the source: the lines above are partly blanked here.
+    superseded, offsets = _superseded_dollar_brackets(text), tracked.offsets
     tracked = tracked.sub(
         re.compile(r"\[[^\]]*\d[^\]]*\]"),
-        _strip_superseded_bracketed_numeric_text,
+        lambda match: _strip_superseded_bracketed_numeric_text(
+            match, superseded=offsets[match.start()] in superseded
+        ),
     )
     tracked = tracked.sub(_STRUCTURAL_SOURCE_MANUAL_NUMBER_PATTERN, _blank_match)
     tracked = tracked.sub(_STRUCTURAL_SOURCE_MANUAL_VOLUME_PATTERN, _blank_match)
@@ -15274,9 +15282,63 @@ def _blank_match(match: re.Match[str]) -> str:
     return " " * len(match.group(0))
 
 
-def _strip_superseded_bracketed_numeric_text(match: re.Match[str]) -> str:
+# An amending text prints the old amount in brackets and the new one behind it:
+# `amended to read as follows: ... is [$1,062] $1,100`. Without the dollar sign,
+# `[1,062]` can be a list of two numbers; without a new amount the old one still
+# stands; and in another text both amounts can be in force.
+_AMENDING_TEXT_PATTERN = re.compile(r"(?i)\bamended\s+to\s+read\s+as\s+follows\b")
+_SUPERSEDED_DOLLAR_AMOUNT_PATTERN = re.compile(
+    r"\[\s*\$\s?\d{1,3}(?:,\d{3})+(?:\.\d+)?\s*\](?=\s*\$\s?\d)"
+)
+_PROVISION_OPENING_PATTERN = re.compile(
+    r"(?m)(?:^[ \t]*|(?<=[.;:])[ \t]+)(?:§+|(?i:appendix|schedule|section|sec\.|exhibit"
+    r"|attachment|annex|article|part|subpart|chapter|table)\b)[ \t]*[0-9A-Z]"
+)
+_LINE_GOES_ON_PATTERN = re.compile(
+    r"(?i)(?:[.,;]|\b(?:an?|and|as|at|by|for|from|in|is|of|on|or|the|to|with))\Z"
+)
+
+
+def _another_provision_opens(text: str) -> bool:
+    """Whether a heading, an appendix, a schedule or a section opens in `text`.
+
+    A heading is a short line with a capital in front whose next line opens with no small
+    letter.
+    """
+
+    if _PROVISION_OPENING_PATTERN.search(text):
+        return True
+    lines = [line.strip() for line in f"{text}[".splitlines()]
+    # The first line ends the sentence of the amendment, the last one is the bracket's.
+    whole = [line for line in lines[1:-1] if line]
+    return any(
+        line[0].isupper()
+        and len(line.split()) <= 10
+        and _LINE_GOES_ON_PATTERN.search(line) is None
+        and not following[:1].islower()
+        for line, following in zip(whole, [*whole[1:], lines[-1]])
+    )
+
+
+def _superseded_dollar_brackets(text: str) -> frozenset[int]:
+    """Where an amending text prints the old amount in brackets before the new one."""
+
+    cues = [match.end() for match in _AMENDING_TEXT_PATTERN.finditer(text)]
+    return frozenset(
+        match.start()
+        for match in (_SUPERSEDED_DOLLAR_AMOUNT_PATTERN.finditer(text) if cues else ())
+        if (before := [cue for cue in cues if cue <= match.start()])
+        and not _another_provision_opens(text[before[-1] : match.start()])
+    )
+
+
+def _strip_superseded_bracketed_numeric_text(
+    match: re.Match[str], *, superseded: bool = False
+) -> str:
     """Drop superseded bracketed numerics but preserve bracketed formulas."""
     bracketed = match.group(0)
+    if superseded:
+        return " " * len(bracketed)
     inner = bracketed[1:-1]
     if re.search(r"\d+,\d+", inner):
         return bracketed
@@ -41877,22 +41939,7 @@ class ValidatorPipeline:
         inputs: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Return the live scalar value for a compiled scalar or table parameter."""
-        period_start = date.fromisoformat(str(period["start"]))
-        versions = parameter.get("versions") or []
-        live_versions = [
-            version
-            for version in versions
-            if isinstance(version, dict)
-            and date.fromisoformat(str(version["effective_from"])) <= period_start
-        ]
-        if not live_versions:
-            raise ValueError(
-                f"parameter `{parameter.get('name')}` has no version at {period['start']}"
-            )
-        version = max(
-            live_versions,
-            key=lambda item: date.fromisoformat(str(item["effective_from"])),
-        )
+        version = version_in_force(parameter, period["start"])
         values = version.get("values") or {}
         value = values.get("0", values.get(0))
         indexed_by = parameter.get("indexed_by")
