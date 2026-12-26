@@ -48489,7 +48489,7 @@ def _source_exception_branches(
     ] = {}
     with _condition_cue_scope(corpus_citation_path):
         condition_cues = _source_exception_or_applicability_matches(
-            source_text, raw_source_text=raw_source_text
+            source_text, raw_source_text=raw_source_text, branch_openers=True
         )
     for match in condition_cues:
         if any(
@@ -48521,6 +48521,14 @@ def _source_exception_branches(
             (match.start(), match.end(), match.group(0)),
         )
         matches_by_clause.setdefault(clause, []).append(match)
+
+    # A clause with another condition word is one branch per such word, as before
+    # the UK exclusion wording. Cut at "is not a person who", its "if" branch would
+    # lose the words that say what the condition does.
+    for clause, found in matches_by_clause.items():
+        matches_by_clause[clause] = [
+            match for match in found if match.re is not _UK_CONDITION
+        ] or found
 
     for (
         clause_start,
@@ -48630,8 +48638,13 @@ def _source_exception_or_applicability_matches(
     source_text: str,
     *,
     raw_source_text: str | None = None,
+    branch_openers: bool = False,
 ) -> tuple[re.Match[str], ...]:
-    """Return ordered, de-duplicated negative and positive condition cues."""
+    """Return ordered, de-duplicated negative and positive condition cues.
+
+    Only branch discovery (``branch_openers``) reads the UK exclusion wording;
+    the readers of one branch's text keep their old cues.
+    """
 
     raw_source = source_text if raw_source_text is None else raw_source_text
     header_cue = None
@@ -48648,6 +48661,7 @@ def _source_exception_or_applicability_matches(
         for match in (
             *_EXCEPTION_LANGUAGE.finditer(source_text),
             *_APPLICABILITY_LANGUAGE.finditer(source_text),
+            *(_uk_condition_cues(source_text) if branch_openers else ()),
         )
         if match.span() != header_cue
         and not _is_concessive_condition_cue(source_text, match)
@@ -48670,6 +48684,16 @@ def _source_exception_or_applicability_matches(
             for match in sorted(matches, key=lambda item: (item.start(), item.end()))
         }.values()
     )
+
+
+_UK_CONDITION = re.compile(
+    r"\bis\s+not\s+a\s+person\s+(?:who|to\s+whom)\b", re.IGNORECASE
+)
+
+
+def _uk_condition_cues(source_text: str) -> Iterator[re.Match[str]]:
+    if _condition_cues_read_uk_text():
+        yield from _UK_CONDITION.finditer(source_text)
 
 
 def _condition_cues_read_uk_text() -> bool:
@@ -53092,6 +53116,49 @@ def _formula_comparison_changes_boolean_output(
     ) is (not actual)
 
 
+def _uk_exclusion_regulations(clause: str) -> set[str]:
+    """Filter only a complete list ending in 'and' or 'or' and a verb."""
+    lead = re.search(
+        r"\bis\s+not\s+a\s+person\s+to\s+whom\s+regulation\s+", clause, re.I
+    )
+    if not lead:
+        return set()
+    item = re.compile(
+        rf"(\d+[a-z]*)\b(?:{_ENGLISH_TITLE_GAP}{_ENGLISH_REFERENCE_TITLE})?",
+        re.I,
+    )
+    separator = re.compile(
+        r"(?:(?:\s*,)?\s+(and|or)\s+|\s*,\s*)(?:regulation\s+)?", re.I
+    )
+    numbers = set()
+    pos = lead.end()
+    last = False
+    while member := item.match(clause, pos):
+        numbers.add(member[1].lower())
+        if last:
+            if re.match(r"\s+appl(?:y|ies)\b", clause[member.end() :], re.I):
+                return numbers
+            break
+        join = separator.match(clause, member.end())
+        if not join:
+            break
+        last = bool(join[1])
+        pos = join.end()
+    return set()
+
+
+def _matches_exclusion_list(name: str, owner: str, numbers: set[str]) -> bool:
+    """Whether a toggle's name allows it to witness an exclusion by this list.
+
+    A name that begins with a regulation must name one of the list, or none but
+    the unit's own (``owner``), which only says where the condition stands.
+    """
+    if not re.match(r"regulation_\d+[a-z]*_", name):
+        return True
+    references = set(re.findall(r"regulation_(\d+[a-z]*)(?![a-z0-9])", name))
+    return bool(references & numbers) or references <= {owner}
+
+
 def _exception_witnesses_for_branch(
     branch: SourceStructureBranch,
     *,
@@ -53112,6 +53179,35 @@ def _exception_witnesses_for_branch(
         _source_has_greater_alternative_condition(branch.text)
     ):
         return set()
+    # In a UK exclusion by a list of regulations, a toggle explicitly naming
+    # a different regulation cannot witness the list just by sharing "applies".
+    # A clause with another condition word is that word's branch, and its pair may
+    # rightly name a regulation outside the list ("if regulation 5 applies and ...").
+    if _condition_cues_read_uk_text():
+        clause = _strip_source_clause_marker(branch.text)
+        if (
+            numbers := _uk_exclusion_regulations(clause)
+        ) and not _source_exception_or_applicability_matches(branch.text):
+            # The unit's own regulation, as in uk/regulation/ssi/2012/319/14. The
+            # last number of schedule/1/paragraph/20 or article/20 is none.
+            unit = re.match(
+                r"[^/]+/regulation/[a-z]+/\d+/\d+/(\d+[a-z]*)(?![^/])",
+                corpus_citation_path,
+                re.I,
+            )
+            owner = unit[1].lower() if unit else ""
+            # Only declared inputs may use their owner's prefix. Computed rules
+            # for other paragraphs can also end in "applies".
+            inputs = input_declarations or {}
+            toggled_exception_selectors = {
+                witness
+                for witness in toggled_exception_selectors
+                if _matches_exclusion_list(
+                    witness.selector_name,
+                    owner if witness.selector_name in inputs else "",
+                    numbers,
+                )
+            }
     # Pairs proven only by the module's reads bind through the clause-owned
     # comparison route below, never through the name or cue routes.
     candidate_selectors = toggled_exception_selectors
