@@ -1,4 +1,4 @@
-"""Companion cases for written shares and multiples."""
+"""Companion cases for limits printed as a share or a multiple of an amount."""
 
 import functools
 import operator
@@ -8,10 +8,18 @@ import yaml
 
 from axiom_encode.harness import source_completeness as s
 from axiom_encode.harness import validator_pipeline as v
+from axiom_encode.harness.written_scale import (
+    PrintedBase,
+    amount_named,
+    printed_bases,
+)
 
 US = "us/statute/26/101"
 NZ = "nz/statute/ita/mc-10"
-BOUNDARY = "complete-source-unit:tests/boundary-unexercised"
+NZ_STORED = "nz/statute/act/public/2007/0097/section/mc-10"
+UNIT = "complete-source-unit:"
+BOUNDARY = UNIT + "tests/boundary-unexercised"
+PAIR = UNIT + "tests/exception-pair-missing"
 SHARES = {
     "one-third": 1 / 3,
     "one-half": 0.5,
@@ -27,6 +35,80 @@ LEVY = (
 )
 
 
+def issues(source, citation, parameters, derived, inputs, cases, dtype="Money"):
+    """The findings on a module: parameters {name: (dtype, value)}, derived
+    {name: (dtype, formula, path below the citation)}, cases (inputs, outputs)."""
+
+    def rule(name, kind, dtype, formula, path=""):
+        per = dict(entity="Person", period="Year") if kind == "derived" else {}
+        atom = dict(
+            path="versions[0].formula",
+            kind="formula" if kind == "derived" else "amount",
+            source=dict(corpus_citation_path=citation, excerpt=source),
+        )
+        return dict(
+            name=name,
+            kind=kind,
+            dtype=dtype,
+            source=citation + path,
+            metadata=dict(proof=dict(atoms=[atom])),
+            versions=[dict(effective_from="2026-01-01", formula=str(formula))],
+            **per,
+        )
+
+    content = yaml.safe_dump(
+        dict(
+            format="rulespec/v1",
+            module=dict(source_verification=dict(corpus_citation_path=citation)),
+            inputs=[
+                dict(name=name, entity="Person", dtype=dtype, period="Year")
+                for name in inputs
+            ],
+            rules=[
+                *(rule(name, "parameter", *rest) for name, rest in parameters.items()),
+                *(rule(name, "derived", *rest) for name, rest in derived.items()),
+            ],
+        )
+    )
+    target = citation.replace("/", ":", 1)
+    shown = {True: "holds", False: "not_holds"}
+    test_cases = [
+        dict(
+            name=f"case {number}",
+            period="2026",
+            input={f"{target}#input.{name}": given for name, given in facts.items()},
+            output={
+                f"{target}#{name}": shown[result]
+                if isinstance(result, bool)
+                else result
+                for name, result in results.items()
+            },
+        )
+        for number, (facts, results) in enumerate(cases)
+    ]
+    bindings = s.collect_artifact_numeric_bindings(
+        content,
+        extract_named_scalars=v.extract_named_scalar_occurrences,
+        imported_symbol_contents=(),
+    )
+    return s.analyze_complete_source_unit(
+        content,
+        source,
+        corpus_citation_path=citation,
+        test_cases=test_cases,
+        extract_numeric_occurrences=functools.partial(
+            v.extract_typed_numeric_inventory_occurrences_from_text, profile="legacy"
+        ),
+        extract_numeric_grounding_occurrences=functools.partial(
+            v.extract_typed_numeric_occurrences_from_text, profile="legacy"
+        ),
+        extract_named_scalars=v.extract_named_scalar_occurrences,
+        numeric_value_is_grounded=v.numeric_value_is_grounded,
+        artifact_numeric_values=tuple(value for _, value in bindings),
+        artifact_numeric_bindings=bindings,
+    ).issues
+
+
 def findings(
     source,
     *,
@@ -40,121 +122,51 @@ def findings(
     values=None,
     total=None,
     compound=False,
+    also=(),
 ):
+    """The checks that refuse ``amount relation base * factor``."""
+
     amount = "income" if multiple else "care_days"
     base = base or ("base_amount" if multiple else BASE)
     total = total or (300 if multiple else 360)
     rate = rate if rate is not None else (10 if multiple else 1 / 3)
     relation = relation or ("<" if multiple else ">=")
-    target = citation.replace("/", ":", 1)
-    if values is None:
-        limit = round(total * rate)
-        values = (limit - 1, limit, limit + 1)
-    formula = {
-        "*": f"{base} * factor",
-        "+": f"{base} + factor",
-        "-": f"{base} - factor",
-        "alone": "factor",
-        "/": f"{base} / factor",
-    }[product]
-    threshold = {
-        "*": total * rate,
-        "+": total + rate,
-        "-": total - rate,
-        "alone": rate,
-        "/": total / rate,
+    limit = round(total * rate)
+    values = values or (limit - 1, limit, limit + 1)
+    formula, threshold = {
+        "*": (f"{base} * factor", total * rate),
+        "+": (f"{base} + factor", total + rate),
+        "-": (f"{base} - factor", total - rate),
+        "alone": ("factor", rate),
+        "/": (f"{base} / factor", total / rate),
     }[product]
     predicate = f"{amount} {relation} {formula}"
+    parameters = {"factor": ("Rate", rate)}
     if compound:
         predicate = f"income > {base} and {predicate}"
-
-    def rule(name, kind, dtype, expression):
-        return dict(
-            name=name,
-            kind=kind,
-            dtype=dtype,
-            **(dict(entity="Person", period="Year") if kind == "derived" else {}),
-            metadata=dict(
-                proof=dict(
-                    atoms=[
-                        dict(
-                            path="versions[0].formula",
-                            kind="formula" if kind == "derived" else "amount",
-                            source=dict(corpus_citation_path=citation, excerpt=source),
-                        )
-                    ]
-                )
-            ),
-            versions=[dict(effective_from="2026-01-01", formula=expression)],
+        parameters[base] = ("Money", total)
+    given = {name: total for name in ((base,) if not compound else ()) + tuple(also)}
+    cases = [
+        (
+            {amount: value, **given},
+            {
+                "person_qualifies": RELATIONS[relation](value, threshold)
+                and (not compound or value > total)
+            },
         )
-
-    content = yaml.safe_dump(
-        dict(
-            format="rulespec/v1",
-            module=dict(source_verification=dict(corpus_citation_path=citation)),
-            inputs=[
-                dict(
-                    name=name,
-                    entity="Person",
-                    dtype="Money" if multiple else "Count",
-                    period="Year",
-                )
-                for name in ((amount,) if compound else (amount, base))
-            ],
-            rules=[
-                *([rule(base, "parameter", "Money", str(total))] if compound else []),
-                *(
-                    [rule("window_months", "parameter", "Count", "4")]
-                    if "4-month" in source
-                    else []
-                ),
-                rule("factor", "parameter", "Rate", str(rate)),
-                rule("person_qualifies", "derived", "Judgment", predicate),
-            ],
-        )
-    )
-    cases = []
-    for value in values:
-        if omit and value == round(total * rate):
-            continue
-        holds = RELATIONS[relation](value, threshold) and (
-            not compound or value > total
-        )
-        cases.append(
-            dict(
-                name=f"case {value}",
-                period="2026",
-                input={
-                    f"{target}#input.{amount}": value,
-                    **({} if compound else {f"{target}#input.{base}": total}),
-                },
-                output={
-                    f"{target}#person_qualifies": "holds" if holds else "not_holds"
-                },
-            )
-        )
-    bindings = s.collect_artifact_numeric_bindings(
-        content,
-        extract_named_scalars=v.extract_named_scalar_occurrences,
-        imported_symbol_contents=(),
-    )
-    result = s.analyze_complete_source_unit(
-        content,
+        for value in values
+        if not (omit and value == limit)
+    ]
+    found = issues(
         source,
-        corpus_citation_path=citation,
-        test_cases=cases,
-        extract_numeric_occurrences=functools.partial(
-            v.extract_typed_numeric_inventory_occurrences_from_text, profile="legacy"
-        ),
-        extract_numeric_grounding_occurrences=functools.partial(
-            v.extract_typed_numeric_occurrences_from_text, profile="legacy"
-        ),
-        extract_named_scalars=v.extract_named_scalar_occurrences,
-        numeric_value_is_grounded=v.numeric_value_is_grounded,
-        artifact_numeric_values=tuple(value for _, value in bindings),
-        artifact_numeric_bindings=bindings,
+        citation,
+        parameters,
+        {"person_qualifies": ("Judgment", predicate)},
+        (amount, *given),
+        cases,
+        "Money" if multiple else "Count",
     )
-    return {issue.check for issue in result.issues}
+    return {issue.check for issue in found}
 
 
 def share_source(words):
@@ -197,14 +209,10 @@ def test_wrong_rule(multiple, fault):
         ),
         "higher": dict(rate=11 if multiple else 0.5),
         "lower": dict(rate=9 if multiple else 0.25),
-        **{
-            name: dict(product=op)
-            for name, op in zip(
-                ("sum", "difference", "divide", "alone"),
-                ("+", "-", "/", "alone"),
-                strict=True,
-            )
-        },
+        "sum": dict(product="+"),
+        "difference": dict(product="-"),
+        "divide": dict(product="/"),
+        "alone": dict(product="alone"),
     }
     assert BOUNDARY in findings(source, multiple=multiple, **options[fault])
 
@@ -224,105 +232,328 @@ def test_levy(requirement):
     options = dict(
         multiple=True, compound=True, values=(150, 200, 300, 600, 2999, 3000, 3001)
     )
-    assert findings(source, **options) == {
-        "complete-source-unit:tests/formula-branch-unwitnessed"
-    }
+    assert findings(source, **options) == {UNIT + "tests/formula-branch-unwitnessed"}
     assert BOUNDARY in findings(source, **options, omit=True)
     assert BOUNDARY in findings(source, **options, relation="<=")
 
 
-@pytest.mark.parametrize(
-    "phrase,base,rate",
-    [
-        ("twice the applicable amount", "applicable_amount", 2),
-        ("three times the monthly rate", "monthly_rate", 3),
-    ],
-)
-def test_word_multiple(phrase, base, rate):
-    source = MULTIPLE.replace("10 times the base amount", phrase)
-    options = dict(base=base, rate=rate, multiple=True)
+def test_word_multiple():
+    source = MULTIPLE.replace(
+        "10 times the base amount", "three times the monthly rate"
+    )
+    options = dict(base="monthly_rate", rate=3, multiple=True)
     assert not findings(source, **options)
     assert BOUNDARY in findings(source, **options, omit=True)
 
 
-@pytest.mark.parametrize("dash", ["—", "-"])
-def test_list_items(dash):
-    source = share_source("one-third").replace(
-        "of the days in the tax year",
-        f"of{dash} (i) a 4-month period: (ii) the tax year",
-    )
-    assert not findings(source, citation=NZ, base="tax_year_total_days")
-    assert not findings(
-        source, citation=NZ, base="four_month_period_total_days", total=120
-    )
-    assert BOUNDARY in findings(
-        source, citation=NZ, base="tax_year_total_days", values=(39, 40, 41)
-    )
-    for base in ("family_window_total_days", "four_month_tax_year"):
-        assert BOUNDARY in findings(source, citation=NZ, base=base)
+def test_twice_asks_for_no_case():
+    """ "Twice" is no number to this check, so it can't ask for a case at one."""
+
+    source = MULTIPLE.replace("10 times the base amount", "twice the monthly rate")
+    options = dict(rate=2, multiple=True)
+    for base in ("monthly_rate", "average_rate"):
+        assert not findings(source, base=base, **options, omit=True)
+    cap = "The benefit may not exceed twice the monthly rate."
+    cases = [
+        ({"costs": costs, "monthly_rate": 300}, {"benefit": min(costs, 600)})
+        for costs in (599, 600, 601)
+    ]
+    benefit = {"benefit": ("Money", "min(costs, monthly_rate * factor)")}
+    factor = {"factor": ("Rate", 2)}
+    assert not issues(cap, US, factor, benefit, ("costs", "monthly_rate"), cases)
 
 
-def test_slash_fraction():
-    assert "complete-source-unit:numeric-recall/value-unnamed" in findings(
-        share_source("1/3")
-    )
+@pytest.mark.parametrize("multiple", [False, True])
+@pytest.mark.parametrize(
+    "printed,right",
+    [
+        ("the wages and tips", "wages_and_tips"),
+        ("the wages or tips", "wages_or_tips"),
+        ("the wages plus the tips", "wages_plus_tips"),
+        ("the wages minus the tax", "wages_minus_tax"),
+        ("the wages less the tax", "wages_less_tax"),
+        ("the wages, reduced by the tax", None),
+        ("the wages, the tips and the fees", None),
+        ("the wages (without the tips)", None),
+        ("the wages for the prior year", "wages_for_the_prior_year"),
+    ],
+)
+def test_a_part_of_the_base_is_not_the_base(multiple, printed, right):
+    if multiple:
+        source = MULTIPLE.replace("the base amount", printed)
+    else:
+        source = share_source("one-third").replace("the days in the tax year", printed)
+    assert BOUNDARY in findings(source, multiple=multiple, base="wages")
+    if right:
+        assert BOUNDARY not in findings(source, multiple=multiple, base=right)
 
 
 @pytest.mark.parametrize(
-    "text,number,base",
+    "tail",
     [
-        ("one-half the amount", "one-half", "amount"),
-        ("a one-third share", "one-third", "share"),
-        ("10 times.", "10", "amount"),
-        ("one-half of the month", "one-half", "month"),
-        ("three times a year", "three", "year"),
-        ("10 times during the year", "10", "year"),
-        ("at least two times", "two", "amount"),
-        ("one of the requirements", "one", "requirements"),
-        ("one-third of the wages for (i) the tax year", "one-third", "tax_year"),
-        (
-            "the base amount and the other amount but less than 10 times that amount",
-            "10",
-            "other_amount",
-        ),
-        ("The base amount. Less than 10 times that amount", "10", "base_amount"),
+        " if the person applies",
+        ", and the person lives alone",
+        " and the care hours are more than the paid hours",
+        " but less than the paid days",
     ],
 )
-def test_no_scaled_base(text, number, base):
-    start = text.index(number)
-    factor = {
-        "one-half": 0.5,
-        "one-third": 1 / 3,
-        "one": 1,
-        "two": 2,
-        "three": 3,
-        "10": 10,
-    }[number]
-    boundary = s._NumericOccurrenceView(
-        factor,
-        start,
-        start + len(number),
-        number,
-        False,
-        False,
-        False,
-        None,
-        False,
-        False,
-        (),
+def test_a_new_clause_ends_the_base(tail):
+    source = share_source("one-third").replace("year.", f"year{tail}.")
+    assert BOUNDARY not in findings(source)
+    assert BOUNDARY in findings(source, omit=True)
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["days_in_tax_year", "tax_year_days", "tax_year_total_days", "daysInTaxYear"],
+)
+def test_names_without_articles(name):
+    source = share_source("one-third")
+    assert not findings(source, base=name)
+    # A second amount with the same words: which one the law means is open.
+    assert BOUNDARY in findings(source, base=name, also=(BASE,))
+    for other in ("days_in_year", "tax_year", "tax_days", "tax_year_care_days"):
+        assert BOUNDARY in findings(source, base=other)
+
+
+def test_that_amount_is_the_one_compared_before():
+    first = "A person who has the benefit amount qualifies if the income is more than "
+    source = first + "the poverty line but less than three times that amount."
+    options = dict(multiple=True, rate=3, base="benefit_amount")
+    assert BOUNDARY in findings(source, **options)
+    source = source.replace("the poverty line", "the base amount")
+    assert BOUNDARY in findings(source, **options)
+    assert BOUNDARY not in findings(source, multiple=True, rate=3)
+
+
+def test_the_finding_names_product_and_base():
+    source = share_source("one-third")
+    [issue] = (
+        issue
+        for issue in issues(
+            source,
+            US,
+            {"factor": ("Rate", 1 / 3)},
+            {"person_qualifies": ("Judgment", f"care_days >= {BASE} * factor")},
+            ("care_days", BASE),
+            [({"care_days": 119, BASE: 360}, {"person_qualifies": False})],
+            "Count",
+        )
+        if issue.check == BOUNDARY
     )
-    assert not s._source_percentage_base_matches(
-        text, boundary=boundary, base_name=base
-    )
-    assert not s._case_scaled_percentage_boundary_evidence(
-        {"input": {"income": factor * 300, base: 300}},
-        s._FormulaExecution(
-            (), f"income >= factor * {base}", None, False, {"factor": factor}
+    assert "0.3333333333333333 times `the days in the tax year`" in issue
+    assert "no input is compared directly" not in issue
+
+
+OPENING = (
+    "A person is entitled to the credit if the care days are at least one-third of"
+)
+ITEMS = "a 4-month period", "the tax year"
+LAYOUTS = {
+    "one line": (NZ, f"{OPENING}— (i) {ITEMS[0]}: (ii) {ITEMS[1]}.", "", ""),
+    "hyphen": (NZ, f"{OPENING}- (i) {ITEMS[0]} or (ii) {ITEMS[1]}.", "", ""),
+    # As the corpus stores New Zealand sections: labels on lines of their own.
+    "stored": (NZ_STORED, f"{OPENING}—\na\n{ITEMS[0]}:\nb\n{ITEMS[1]}.", "(a)", "(b)"),
+    # The heading keeps the check from reading an outline: one unit of text.
+    "stored, with a heading": (
+        NZ_STORED,
+        f"Care for part of a year\n1\n{OPENING}—\ni\n{ITEMS[0]}:\nii\n{ITEMS[1]}.\n"
+        "Who applies\n2\nThe person applies for the credit.",
+        "",
+        "",
+    ),
+    "U.S. paragraphs": (
+        US,
+        f"(a) In general.—{OPENING}—\n(1) {ITEMS[0]}; or\n(2) {ITEMS[1]}.",
+        "(a)(1)",
+        "(a)(2)",
+    ),
+}
+FOUR, YEAR = "four_month_period_total_days", "tax_year_total_days"
+
+
+def list_findings(layout, *, second=YEAR, sign=">=", items=2, skip=None, source=None):
+    """A rule for each item, and one that takes either; two limits, 40 and 120."""
+
+    citation, text, *paths = LAYOUTS[layout]
+    cases = []
+    for window, care in ((39, 10), (40, 10), (41, 10), (39, 119), (39, 120), (39, 121)):
+        if skip in (window, care):
+            continue
+        four = window >= 40
+        year = RELATIONS[sign](care, 120 if second == YEAR else 40)
+        results = {"four_month_share_met": four, "year_share_met": year}
+        if items == 1:
+            del results["year_share_met"]
+        given = {"window_care_days": window, "care_days": care, FOUR: 120, YEAR: 360}
+        cases.append((given, {**results, "person_entitled": any(results.values())}))
+    top = "(a)" if layout == "U.S. paragraphs" else ""
+    derived = {
+        "four_month_share_met": (
+            "Judgment",
+            f"window_care_days >= factor * {FOUR}",
+            paths[0],
         ),
-        boundary,
-        selector_names={"income"},
-        source_text=text,
-        source_interval=s._NumericInterval(boundary, True, None, False),
-        source_boolean_polarity=1,
-        numeric_value_is_grounded=v.numeric_value_is_grounded,
+        "year_share_met": ("Judgment", f"care_days {sign} factor * {second}", paths[1]),
+        "person_entitled": ("Judgment", "four_month_share_met or year_share_met", top),
+    }
+    if items == 1:
+        del derived["year_share_met"]
+        derived["person_entitled"] = ("Judgment", "four_month_share_met", top)
+    found = issues(
+        source or text,
+        citation,
+        {"factor": ("Rate", 1 / 3), "window_months": ("Count", 4)},
+        derived,
+        ("window_care_days", "care_days", FOUR, YEAR),
+        cases,
+        "Count",
     )
+    return {issue.check for issue in found} & {BOUNDARY, PAIR}
+
+
+@pytest.mark.parametrize("layout", LAYOUTS)
+def test_list_items(layout):
+    assert not list_findings(layout)
+    for wrong in (
+        dict(items=1),
+        dict(second=FOUR),
+        dict(sign=">"),
+        dict(skip=40),
+        dict(skip=120),
+    ):
+        assert BOUNDARY in list_findings(layout, **wrong), wrong
+
+
+def test_a_list_that_may_be_added_up():
+    _citation, text, *_paths = LAYOUTS["one line"]
+    assert BOUNDARY in list_findings("one line", source=text.replace(":", "; and"))
+
+
+def test_two_items_that_name_one_amount():
+    source = share_source("one-third").replace(
+        "of the days in the tax year", "of (i) the base: (ii) the base amount"
+    )
+    assert BOUNDARY in findings(source, base="base")
+
+
+def test_slash_fraction():
+    assert UNIT + "numeric-recall/value-unnamed" in findings(share_source("1/3"))
+
+
+@pytest.mark.parametrize(
+    "text,number,bases",
+    [
+        ("at least one-half of the wages.", "one-half", ["the wages"]),
+        (
+            "at least one-half of the wages; and\n(b) lives here",
+            "one-half",
+            ["the wages"],
+        ),
+        ("at least one-half of the wages:\nb\nlives here", "one-half", ["the wages"]),
+        ("at least one-half of the wages, the tax is due.", "one-half", ["the wages"]),
+        (
+            "at least one-half of the wages, in the case of an employee.",
+            "one-half",
+            ["the wages"],
+        ),
+        # Nothing that ends the base for certain.
+        ("at least one-half of the wages", "one-half", []),
+        ("at least one-half of the wages—\n(i) paid in cash", "one-half", []),
+        ("at least one-half of the wages; plus the tips.", "one-half", []),
+        ("at least one-half of the wages, if greater than $5.", "one-half", []),
+        (
+            "whose income is at least one-half of the wages and the tips is exempt.",
+            "one-half",
+            ["the wages and the tips is exempt"],
+        ),
+        ("at least one-half of the wages, or", "one-half", []),
+        (
+            "at least one-half of the wages, in the case of an employee, or the profits.",
+            "one-half",
+            [],
+        ),
+        ("at least one-half of the wages;\nor\nthe tips.", "one-half", []),
+        ("at least one-half of the wages, (net) of tax.", "one-half", []),
+        (
+            "is at least one-half of the wages and the tips employees are paid.",
+            "one-half",
+            ["the wages and the tips employees are paid"],
+        ),
+        # No limit of its own.
+        ("one-half the amount.", "one-half", []),
+        ("a one-third share.", "one-third", []),
+        ("less than the sum of one-half of the wages and $5.", "one-half", []),
+        ("at least one and one-half of the wages.", "one-half", []),
+        ("at least $50 more than one-half of the wages.", "one-half", []),
+        ("one of the requirements.", "one", []),
+        # Counts and durations.
+        ("at least 10 times.", "10", []),
+        ("more than one-half of the month.", "one-half", []),
+        ("more than three times a year.", "three", []),
+        ("more than three times the week before.", "three", []),
+        ("more than 10 times during the year.", "10", []),
+        # "That amount".
+        (
+            "more than the base amount but less than 10 times that amount.",
+            "10",
+            ["base amount"],
+        ),
+        ("the base amount. Less than 10 times that amount.", "10", []),
+        (
+            "more than the lesser of the base amount and the other amount but less "
+            "than 10 times that amount.",
+            "10",
+            [],
+        ),
+        # Lists.
+        # A list of three with bare labels, and the next heading and subsection.
+        (
+            "at least one-third of—\ni\na 4-month period:\nii\nthe tax year:\niii\nthe "
+            "care period, in the case of the birth credit.\nMeaning for others\n3\nFor the",
+            "one-third",
+            ["a 4-month period", "the tax year", "the care period"],
+        ),
+        ("at least one-third of (i) the wages; and (ii) the tips.", "one-third", []),
+        ("at least one-third of (i) the wages.", "one-third", []),
+        (
+            "at least one-third of (i) the wages, less tax: (ii) the tips.",
+            "one-third",
+            [],
+        ),
+        ("at least one-third of the wages for (i) the tax year.", "one-third", []),
+        (
+            "at least one-third of—\ni\nthe wages:\nii\nthe tips,\nless the tax.",
+            "one-third",
+            [],
+        ),
+    ],
+)
+def test_printed_bases(text, number, bases):
+    start = text.index(number)
+    found = printed_bases(text, start, start + len(number))
+    assert [base.words for base in found] == bases
+
+
+def test_amount_named():
+    names = {
+        "base",
+        "tax_on_wages",
+        "wage_rate",
+        "liability",
+        "taxpayer_taxable_year",
+        "days_in_taxable_year",
+        "income_for_year",
+    }
+    for words, name in (
+        ("the base amount", "base"),
+        ("the tax on the wages", "tax_on_wages"),
+        ("the rate of the wage", "wage_rate"),
+        ("the amount of the liability", "liability"),
+        ("the tax", None),
+        ("the wages", None),
+        ("such taxable year", "days_in_taxable_year"),
+        ("the taxable year of the taxpayer", None),
+        ("the income for the year", "income_for_year"),
+    ):
+        assert amount_named(PrintedBase(words), names) == name

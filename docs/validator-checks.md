@@ -82,13 +82,16 @@ tries and runs. Two subjects need to differ wherever two problems differ:
   words, such as `, but not more than $5,000`, keeps the ordinary reading. That
   reading runs first on every page, and a module that it accepts stays accepted,
   also with an advisory finding.
-- A written share such as `one-third of the days in the tax year` or a
-  multiple such as `twice the applicable amount` needs a case at the product.
-  For 360 days, test 120 days and show the change in outcome across the
-  limit. The comparison must use the stated factor, base and inclusion rule.
-  Each list item names its own base. `That amount` needs one unambiguous
-  amount earlier in the same sentence. Counts and durations keep their
-  existing reading.
+- A limit printed as a share or a multiple of an amount, such as `at least
+  one-third of the days in the tax year` or `less than 10 times the base amount`,
+  lies at the product: 120 of 360 days, $3,000 for $300. A case there counts where
+  the rule compares the amount with factor times base in a Judgment. The base is
+  read whole or not at all: `the wages and tips` is not `wages`. It has to name
+  exactly one input or parameter; articles, `of` and `in` don't count, and a
+  period stands for its days (`tax_year_days`). Every item of a list (`one-third
+  of— (i) ...: (ii) ...`) needs its own case. `That amount` is the one in the
+  comparison directly before. In any doubt the number is read as before, and
+  `twice` asks for no case.
 - A schedule boundary needs a case at that exact income for that same schedule.
   At a shared endpoint the row that ends there gives the result. When a
   schedule starts on an earlier page, its first printed bound needs a case with
