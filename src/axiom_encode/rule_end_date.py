@@ -19,20 +19,22 @@ change a verdict needs a new plan version.** Where the reading is in doubt, it
 finds a reader too many: a refused plan costs a new encoding, a missed reader
 costs an answer.
 
-Two checks are not part of the replay: ``require_quotes_in_corpus`` reads the
-corpus, and ``require_no_dated_series`` reads a file that a replay doesn't load.
+Two checks are not part of the replay: ``require_stored_text`` reads the corpus,
+and ``require_no_dated_series`` reads a file that a replay doesn't load.
 
-No check here reads words. A person has to confirm that the quoted sentence says
-what the plan claims of its day (``stated_day``), and that it is about this rule.
+No check here reads words. A person has to confirm that the stored law says what
+the plan claims of its day (``stated_day``), and that it is about this rule.
 """
 
 from __future__ import annotations
 
+import json
 import posixpath
 import re
 from collections.abc import Callable, Mapping, Sequence
 from datetime import date
 from decimal import Decimal
+from functools import cache
 from pathlib import Path
 from typing import Any, Final
 
@@ -40,7 +42,11 @@ import yaml
 from yaml.nodes import MappingNode, ScalarNode, SequenceNode
 from yaml.tokens import AliasToken, AnchorToken
 
-from .corpus_resolver import require_canonical_corpus_citation_path
+from .corpus_resolver import (
+    ActiveCorpusBodyRow,
+    LocalCorpusRelease,
+    iter_active_local_corpus_rows,
+)
 from .dated_rule_join import SERIES_PATH, load_series
 from .retired_source_metadata import (
     _NUMERIC_LITERAL,
@@ -50,184 +56,41 @@ from .retired_source_metadata import (
     _node_shape,
     _yaml,
 )
-from .stated_day import DAY, iso_day, stated_day, without_dates
+from .stated_day import (
+    DAY,
+    PLACES,
+    PROGRAM_CHANGED,
+    iso_day,
+    named_rows,
+    printed_numbers,
+    require_end_date,
+)
 
-NEW_STATE_AMOUNTS: Final = "amounts"
-NEW_STATE_TABLES: Final = "tables"
-NEW_STATE_PROGRAM_CHANGED: Final = "program-changed"
 READER_CONFIRMATION: Final = (
-    "The tool reads no words. A person must confirm that the sentence says what "
-    "printed_day_is claims, that the day and the amount belong to these rules, and "
-    "that a quote for program-changed really says that the program changed."
+    "The tool reads no words. A person must confirm that the stored law says what "
+    "printed_day_is claims, that the day and the new amount belong to these rules, "
+    "and that a row for program-changed really says that the program changed."
 )
 
-_MAX_TEXT = 2000
-_RULE_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _ISO_DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
-_AMOUNT = re.compile(r"(?:0|[1-9][0-9]{0,14})(?:\.[0-9]{1,10})?")
 _ENDED_KINDS = frozenset({"parameter", "derived"})
-# A bare year; $2,024 and 2024.50 are amounts.
-_YEAR = re.compile(r"(?<![\d$.,])(?:19|20)\d\d(?![\d%]|[.,]\d)")
-_NUMBER = re.compile(
-    r"(?<![\w.,])(?P<number>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)"
-    r"(?P<percent>\s*(?:%|percent\b|per\s+cent(?:um)?\b))?",
-    re.IGNORECASE,
-)
 
 
 def _refuse(message: str) -> RetiredSourceMetadataError:
     return RetiredSourceMetadataError(message)
 
 
-def _exact_mapping(value: object, keys: set[str], where: str) -> Mapping[str, Any]:
-    if not isinstance(value, dict) or set(value) != keys:
-        raise _refuse(f"{where} must contain exactly {', '.join(sorted(keys))}")
-    return value
-
-
-def _plain_text(value: object, where: str) -> str:
-    if (
-        not isinstance(value, str)
-        or not value.strip()
-        or len(value) > _MAX_TEXT
-        or any(ord(character) < 32 and character not in "\n\t" for character in value)
-    ):
-        raise _refuse(f"{where} must be a text of 1 to {_MAX_TEXT} characters")
-    return value
-
-
-def _source(value: Mapping[str, Any], where: str) -> tuple[str, str]:
-    citation = value["corpus_citation_path"]
-    try:
-        canonical = require_canonical_corpus_citation_path(citation)
-    except (TypeError, ValueError) as exc:
-        raise _refuse(f"{where} has no canonical corpus_citation_path: {exc}") from exc
-    if canonical != citation:
-        raise _refuse(f"{where} has no canonical corpus_citation_path")
-    return citation, _plain_text(value["quote"], f"{where} quote")
-
-
-def _amounts(text: str) -> list[set[Decimal]]:
-    """Every number that the text prints; a percentage also as its fraction."""
-
-    found = []
-    for match in _NUMBER.finditer(text):
-        number = Decimal(match["number"].replace(",", ""))
-        found.append({number, number / 100} if match["percent"] else {number})
-    return found
-
-
-def quote_states_amount(quote: str, amount: str) -> bool:
-    """Whether the quote prints the amount, or the amount as a percentage."""
-
-    return any(Decimal(amount) in forms for forms in _amounts(quote))
-
-
 def load_end_date(payload: Mapping[str, Any], module: Path) -> Mapping[str, Any]:
-    """Check the plan section that names the rules, the day and the sources."""
+    """Check the plan section that names the rules, the day and the rows."""
 
-    section = _exact_mapping(
-        payload[END_DATE_KEY],
-        {"rules", "last_day", "day", "new_state"},
-        END_DATE_KEY,
-    )
-    rules = section["rules"]
-    if (
-        not isinstance(rules, list)
-        or not 1 <= len(rules) <= 64
-        or any(
-            not isinstance(name, str) or _RULE_NAME.fullmatch(name) is None
-            for name in rules
-        )
-        or len(set(rules)) != len(rules)
-    ):
-        raise _refuse(f"{END_DATE_KEY} rules must list 1 to 64 different rule names")
-    day, keys = section["day"], {"corpus_citation_path", "quote", "printed_day_is"}
-    if isinstance(day, dict) and "printed_day" in day:
-        keys.add("printed_day")
-    _source(_exact_mapping(day, keys, "day"), "day")
     try:
-        stated_day(section, module.parts[0])
+        return require_end_date(payload[END_DATE_KEY], module.parts[0])
     except ValueError as exc:
         raise _refuse(str(exc)) from exc
-
-    state = section["new_state"]
-    kind = state.get("kind") if isinstance(state, dict) else None
-    if kind == NEW_STATE_PROGRAM_CHANGED:
-        _exact_mapping(
-            state, {"kind", "corpus_citation_path", "quote", "readers"}, "new_state"
-        )
-        _citation, quote = _source(state, "new_state")
-        if len(re.findall(r"[^\W\d_]{2,}", quote)) < 4:
-            raise _refuse("the new_state quote must say how the program changed")
-        readers = state["readers"]
-        if not isinstance(readers, list):
-            raise _refuse("new_state readers must be a list; it can be empty")
-        for index, raw in enumerate(readers):
-            entry = _exact_mapping(raw, {"path", "rule"}, f"new_state readers[{index}]")
-            if not all(isinstance(value, str) for value in entry.values()):
-                raise _refuse(f"new_state readers[{index}] must name a file and a rule")
-        if len({(entry["path"], entry["rule"]) for entry in readers}) != len(readers):
-            raise _refuse("new_state readers names a rule twice")
-    elif kind == NEW_STATE_TABLES:
-        _exact_mapping(state, {"kind", "tables"}, "new_state")
-        tables = state["tables"]
-        if not isinstance(tables, list) or not tables:
-            raise _refuse("new_state tables must name the new table of a rule")
-        for index, raw in enumerate(tables):
-            where = f"new_state tables[{index}]"
-            entry = _exact_mapping(
-                raw, {"rule", "corpus_citation_path", "quote"}, where
-            )
-            _source(entry, where)
-            if entry["rule"] not in rules:
-                raise _refuse(f"{where} names a rule that this plan does not end")
-        if len({entry["rule"] for entry in tables}) != len(tables):
-            raise _refuse("new_state tables names a rule twice")
-    elif kind == NEW_STATE_AMOUNTS:
-        _exact_mapping(state, {"kind", "amounts"}, "new_state")
-        amounts = state["amounts"]
-        if not isinstance(amounts, list) or not amounts:
-            raise _refuse("new_state amounts must name the new amount of a rule")
-        for index, raw in enumerate(amounts):
-            where = f"new_state amounts[{index}]"
-            entry = _exact_mapping(
-                raw, {"rule", "amount", "corpus_citation_path", "quote"}, where
-            )
-            _citation, quote = _source(entry, where)
-            if entry["rule"] not in rules:
-                raise _refuse(f"{where} names a rule that this plan does not end")
-            amount = entry["amount"]
-            if not isinstance(amount, str) or _AMOUNT.fullmatch(amount) is None:
-                raise _refuse(f"{where} amount must be a plain decimal in quotes")
-            if not quote_states_amount(quote, amount):
-                raise _refuse(f"the {where} quote does not state the amount {amount}")
-        named = [entry["rule"] for entry in amounts]
-        if len(set(named)) != len(named):
-            raise _refuse("new_state amounts names a rule twice")
-    else:
-        raise _refuse(
-            "new_state must give the new amounts or tables with their source, or "
-            "the source that says how the program changed"
-        )
-    return section
 
 
 def last_day(section: Mapping[str, Any]) -> date:
     return iso_day(section["last_day"], "last_day")
-
-
-def cited_sources(section: Mapping[str, Any]) -> list[tuple[str, str]]:
-    """Each stored source that the plan quotes, with the quote, in plan order."""
-
-    state = section["new_state"]
-    entries = [
-        section["day"],
-        *state.get("amounts", ()),
-        *state.get("tables", ()),
-        *([state] if state["kind"] == NEW_STATE_PROGRAM_CHANGED else []),
-    ]
-    return [(entry["corpus_citation_path"], entry["quote"]) for entry in entries]
 
 
 def require_no_dated_series(repo_path: Path, module: Path) -> None:
@@ -246,81 +109,117 @@ def require_no_dated_series(repo_path: Path, module: Path) -> None:
             )
 
 
-# Where a sentence ends. After one letter, as in U.S., the stop is an abbreviation's.
-_STOP = re.compile(r"(?<![\s.(][^\W\d_])[.!?][\"'\u2019\u201d)\]]*\Z")
-# A blank line, the wall of a table cell or the end of the row. One line break alone can
-# stand in the middle of a sentence.
-_EDGE_BEFORE = re.compile(r"(?:\A|\n[^\S\n]*\n|\|)\s*\Z")
-_EDGE_AFTER = re.compile(r"\s*(?:\Z|\|)|[^\S\n]*\n[^\S\n]*\n")
-# The first letter or digit, after marks such as "(b)" or "2.".
-_FIRST = re.compile(r"[\W_]*(?:\w{1,4}[.)][\W_]*)*(\w)")
+# --- The stored law ------------------------------------------------------------
 
 
-def _begins(text: str, *, sentence: bool) -> bool:
-    first = _FIRST.match(text)
-    if first is None or first[1].islower():
-        return False
-    return first[1].isalpha() or not sentence
+def release_rows(
+    release: LocalCorpusRelease,
+) -> Callable[[str], list[ActiveCorpusBodyRow]]:
+    """Every row of the release that lies in the part of a citation, as stored."""
 
-
-def _is_whole(body: str, start: int, end: int) -> bool:
-    """Whether the quote begins and ends where a sentence, a cell or a paragraph does."""
-
-    before, quote, after = body[:start], body[start:end], body[end:]
-    begins = (
-        _begins(quote, sentence=False)
-        if _EDGE_BEFORE.search(before)
-        else before[-1].isspace()
-        and _STOP.search(before.rstrip())
-        and _begins(quote, sentence=True)
-    )
-    return bool(
-        begins
-        and (
-            _EDGE_AFTER.match(after)
-            or _STOP.search(quote)
-            and after[0].isspace()
-            and _begins(after, sentence=True)
+    @cache
+    def part(jurisdiction: str, document_class: str) -> list[ActiveCorpusBodyRow]:
+        found = iter_active_local_corpus_rows(
+            release,
+            jurisdiction=jurisdiction,
+            document_class=document_class,
+            include_bodyless=True,
         )
-    )
+        return sorted(
+            found, key=lambda item: (item.row.provision_file, item.row.line_number)
+        )
+
+    return lambda citation: part(*citation.split("/")[:2])
 
 
-def _cuts_a_word(body: str, start: int, end: int) -> bool:
-    """Whether an end of the quote lies in a word or a number: 18 in 185 percent."""
-
-    return any(
-        match.start() < edge < match.end()
-        for pattern in (re.compile(r"\w+"), _NUMBER)
-        for match in pattern.finditer(body)
-        for edge in (start, end)
-    )
+def _above(item: ActiveCorpusBodyRow) -> str:
+    return item.parent_citation_path or item.row.citation_path.rpartition("/")[0]
 
 
-def require_quotes_in_corpus(
-    migration: Any, source_text: Callable[[str], str | None]
-) -> None:
-    """Require each quote once, word for word, in the stored row that it cites.
+def stored_text(
+    section: Mapping[str, Any], rows_of: Callable[[str], list[ActiveCorpusBodyRow]]
+) -> list[dict[str, str | None]]:
+    """The rows that a person has to see, with the whole text of each.
 
-    The sentence of the day has to be whole there, so that no cut hides a word.
+    These are the rows that the plan names, the parent of the first one, and the rows
+    before and after it. No text says reliably where a sentence ends, so they are
+    always here. The files and the ordinals of a release can give two orders; then
+    the rows of both are here.
     """
 
-    sources = cited_sources(migration.plan.payload[END_DATE_KEY])
-    for index, (citation, quote) in enumerate(sources):
-        body = source_text(citation) or ""
-        words = r"\s+".join(map(re.escape, quote.split()))
-        found = [match.span() for match in re.finditer(words, body)]
-        if len(found) != 1:
-            raise _refuse(
-                f"the quote {quote!r} stands {len(found)} times in the stored text of "
-                f"{citation}; it must stand there exactly once"
-            )
-        if _cuts_a_word(body, *found[0]):
-            raise _refuse(f"the quote {quote!r} cuts a word or a number of {citation}")
-        if index == 0 and not _is_whole(body, *found[0]):
-            raise _refuse(
-                f"the quote {quote!r} is no whole sentence of {citation}; it must begin "
-                "and end with a sentence, a table cell or a paragraph of the stored text"
-            )
+    found: dict[str, dict[str, str | None]] = {}
+
+    def add(item: ActiveCorpusBodyRow, stands: str) -> None:
+        path = item.row.citation_path
+        found.setdefault(
+            path,
+            {
+                "corpus_citation_path": path,
+                "heading": item.heading,
+                "stands": stands,
+                "text": item.body or None,
+            },
+        )
+
+    for citation in named_rows(section):
+        rows = {item.row.citation_path: item for item in rows_of(citation)}
+        item = rows.get(citation)
+        if item is None or not item.body.strip():
+            raise _refuse(f"the law release holds no row {citation} with its own text")
+        words = " ".join(item.body.split())
+        if any(
+            " ".join(below.body.split()) not in words
+            for path, below in rows.items()
+            if path.startswith(f"{citation}/") or _above(below) == citation
+        ):
+            raise _refuse(f"rows below {citation} hold text that this row lacks")
+        if found:
+            add(item, "new-state")
+            continue
+        add(item, "day")
+        if (parent := rows.get(_above(item))) is not None:
+            add(parent, "parent")
+        beside = [other for other in rows.values() if _above(other) == _above(item)]
+        numbered = sorted(
+            beside, key=lambda other: (other.ordinal is None, other.ordinal or 0)
+        )
+        for stands, step in (("before", -1), ("after", 1)):
+            for order in (beside, numbered):
+                at = [other.row.citation_path for other in order].index(citation) + step
+                if 0 <= at < len(order):
+                    add(order[at], stands)
+    return sorted(found.values(), key=lambda entry: [*PLACES].index(entry["stands"]))
+
+
+def require_stored_text(
+    migration: Any, rows_of: Callable[[str], list[ActiveCorpusBodyRow]]
+) -> None:
+    """Require the texts that a person saw to be those of the release, all of them."""
+
+    section = migration.plan.payload[END_DATE_KEY]
+    shown = section["stored_text"]
+    if (stored := stored_text(section, rows_of)) != shown:
+        differ = [entry for entry in stored if entry not in shown]
+        differ += [entry for entry in shown if entry not in stored]
+        names = {entry["corpus_citation_path"] for entry in differ or stored}
+        raise _refuse(
+            "stored_text is not what the law release holds; --add-stored-text writes "
+            f"it. Different, missing or misplaced: {', '.join(sorted(names))}"
+        )
+
+
+def add_stored_text(
+    raw: bytes, rows_of: Callable[[str], list[ActiveCorpusBodyRow]]
+) -> bytes:
+    """The same plan with the texts of the release in it."""
+
+    try:
+        payload = json.loads(raw)
+        section = payload[END_DATE_KEY]
+        section["stored_text"] = stored_text(section, rows_of)
+    except (AttributeError, KeyError, TypeError) as exc:
+        raise _refuse(f"the plan doesn't name its rows: {exc!r}") from exc
+    return (json.dumps(payload, indent=2, ensure_ascii=False) + "\n").encode()
 
 
 # --- The edit ------------------------------------------------------------------
@@ -1046,13 +945,13 @@ def _require_new_state(
     """
 
     state, rules = section["new_state"], section["rules"]
-    if state["kind"] == NEW_STATE_PROGRAM_CHANGED:
+    if state["kind"] == PROGRAM_CHANGED:
         return
-    entries = {entry["rule"]: entry for entry in state[state["kind"]]}
+    amounts = {entry["rule"]: Decimal(entry["amount"]) for entry in state["amounts"]}
     missing = [
         name
         for name in rules
-        if name not in entries
+        if name not in amounts
         and not _formula_names(_last_version(name, own[name])) & (set(rules) - {name})
     ]
     if missing:
@@ -1060,27 +959,14 @@ def _require_new_state(
             f"new_state gives nothing new for {', '.join(missing)}; an end must not "
             "hide what changed"
         )
-    for name, entry in entries.items():
+    for name, amount in amounts.items():
         version = _last_version(name, own[name])
-        table = "values" in version or own[name].get("indexed_by") is not None
-        if table != (state["kind"] == NEW_STATE_TABLES):
-            raise _refuse(
-                f"rule {name} has {'a' if table else 'no'} table of amounts; its new "
-                f"state is of the kind {NEW_STATE_TABLES if table else NEW_STATE_AMOUNTS}"
-            )
-        if table:
-            leaves = " ".join(map(str, _leaves(version.get("values"))))
-            present = set().union(*_amounts(leaves))
-            quote = _YEAR.sub(" ", without_dates(entry["quote"]))
-            if all(forms & present for forms in _amounts(quote)):
-                raise _refuse(
-                    f"the quote for the table {name} prints no amount that its present "
-                    "table lacks"
-                )
-            continue
-        old = str(version.get("formula")).strip()
-        if _NUMERIC_LITERAL.fullmatch(old) and Decimal(old) == Decimal(entry["amount"]):
-            raise _refuse(f"the new amount of rule {name} is its present amount {old}")
+        formula = str(version.get("formula")).strip()
+        present = printed_numbers(" ".join(map(str, _leaves(version.get("values")))))
+        if _NUMERIC_LITERAL.fullmatch(formula):
+            present.add(Decimal(formula))
+        if amount in present:
+            raise _refuse(f"rule {name} has the amount {amount} already")
 
 
 def _formula_names(version: Mapping[str, Any]) -> set[str]:
@@ -1124,7 +1010,7 @@ def build_end_dates(
         )
     readers = {(owner, name) for owner, name in lost if owner != path}
     state = section["new_state"]
-    if state["kind"] == NEW_STATE_PROGRAM_CHANGED:
+    if state["kind"] == PROGRAM_CHANGED:
         listed = {(entry["path"], entry["rule"]) for entry in state["readers"]}
         if listed != readers:
             raise _refuse(
@@ -1149,5 +1035,5 @@ def build_end_dates(
         ],
         "files_that_name_the_module": sorted(files.naming(path)),
         "programs_that_include_the_module": sorted(programs),
-        "cited_sources": sorted({citation for citation, _ in cited_sources(section)}),
+        "cited_sources": sorted(named_rows(section)),
     }

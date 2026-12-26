@@ -112,16 +112,21 @@ def _git(repo: Path, *args: str) -> bytes:
 def _statuses(repo: Path, base_ref: str) -> dict[str, str]:
     if re.fullmatch(r"[0-9a-f]{40}", base_ref) is None:
         raise ValueError("migration base must be a full lowercase commit SHA")
-    fields = _git(
-        repo, "diff", "--name-status", "--no-renames", "-z", base_ref, "--"
-    ).split(b"\0")
+    fields = _git(repo, "diff", "--raw", "--no-renames", "-z", base_ref, "--").split(
+        b"\0"
+    )
     result: dict[str, str] = {}
     for index in range(0, len(fields) - 1, 2):
-        status, path = fields[index].decode("ascii"), fields[index + 1].decode("utf-8")
+        meta, path = fields[index].decode("ascii"), fields[index + 1].decode("utf-8")
+        _old, mode, _before, _after, status = meta.split(" ")
         # ``--no-renames`` reports a rename as one deletion and one addition.
         # A deletion is admitted later only when the receipt binds it.
-        if status not in {"A", "M", "D"}:
-            raise ValueError(f"migration may not rename or retype a file: {path}")
+        if status not in {"A", "M", "D"} or mode != (
+            "000000" if status == "D" else "100644"
+        ):
+            raise ValueError(
+                f"migration may not rename, retype or make executable: {path}"
+            )
         result[path] = status
     for raw in _git(repo, "ls-files", "--others", "--exclude-standard", "-z").split(
         b"\0"
@@ -130,6 +135,8 @@ def _statuses(repo: Path, base_ref: str) -> dict[str, str]:
             path = raw.decode("utf-8")
             if path in result:
                 raise ValueError(f"ambiguous migration change: {path}")
+            if (repo / path).lstat().st_mode & 0o111:
+                raise ValueError(f"migration may not add an executable file: {path}")
             result[path] = "A"
     return result
 

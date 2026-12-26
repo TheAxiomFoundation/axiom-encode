@@ -698,10 +698,16 @@ from .rule_end_date import (
     READER_CONFIRMATION as RULE_END_DATE_READER_CONFIRMATION,
 )
 from .rule_end_date import (
+    add_stored_text as add_rule_end_date_stored_text,
+)
+from .rule_end_date import (
+    release_rows as rule_end_date_release_rows,
+)
+from .rule_end_date import (
     require_no_dated_series as require_rule_end_date_no_dated_series,
 )
 from .rule_end_date import (
-    require_quotes_in_corpus as require_rule_end_date_quotes_in_corpus,
+    require_stored_text as require_rule_end_date_stored_text,
 )
 from .rules_engine_compat import run_rulespec_compile
 from .rulespec_path_migration import (
@@ -4132,8 +4138,16 @@ def main():
         type=Path,
         required=True,
         help=(
-            "JSON plan with the file, the rules, the last valid day and the quoted "
-            "sources (docs/rule-end-date-migrations.md)"
+            "JSON plan with the file, the rules, the last valid day and the rows of "
+            "the law (docs/rule-end-date-migrations.md)"
+        ),
+    )
+    rule_end_date_parser.add_argument(
+        "--add-stored-text",
+        action="store_true",
+        help=(
+            "Only write into the plan the texts of the rows that it names, and of the "
+            "rows beside the first one, as the pinned law release holds them"
         ),
     )
     rule_end_date_parser.add_argument(
@@ -29760,8 +29774,27 @@ def cmd_migrate_retired_source_metadata(args) -> None:
 def cmd_migrate_rule_end_date(args) -> None:
     """Prepare the files of an end date plan; sign nothing."""
 
+    if args.add_stored_text:
+        _add_rule_end_date_stored_text(args)
+        return
     with _rulespec_migration_clean_ambient_git():
         _cmd_migrate_retired_source_metadata(args, prepare=True)
+
+
+def _add_rule_end_date_stored_text(args) -> None:
+    repo_path = _resolve_canonical_rulespec_checkout(
+        args.policy_repo_path, label="RuleSpec checkout"
+    )
+    plan = Path(args.plan)
+    try:
+        release = load_rulespec_local_corpus_release(repo_path, Path(args.corpus_path))
+        plan.write_bytes(
+            add_rule_end_date_stored_text(
+                plan.read_bytes(), rule_end_date_release_rows(release)
+            )
+        )
+    except (OSError, ValueError, RuntimeError) as exc:
+        raise SystemExit(f"Cannot add the stored text to the plan: {exc}") from exc
 
 
 def _rule_end_date_waived_files(repo_path: Path, migration, base_files) -> list[str]:
@@ -29974,9 +30007,11 @@ def _cmd_migrate_retired_source_metadata(args, *, prepare: bool = False) -> None
                         return None
 
                 if end_date:
-                    # The day and the new amount stand in the bound rows, word
-                    # for word. The binding above was exact, so this reads them.
-                    require_rule_end_date_quotes_in_corpus(migration, release_text)
+                    # A person approved the texts in the plan: they must be those
+                    # of the release, letter by letter.
+                    require_rule_end_date_stored_text(
+                        migration, rule_end_date_release_rows(local_release)
+                    )
                 else:
                     # One primary citation must not make a number ungrounded
                     # that the listed units ground together.

@@ -30,18 +30,19 @@ from tests.test_rule_end_date import (
     COMPANION,
     FIRST_DAY,
     MODULE,
-    NEW_TABLE,
+    NEW_AMOUNT,
+    NEXT,
     PINNER,
     PROGRAM_CHANGED,
     READER,
     READER_RULE,
     day,
     make_checkout,
-    new_table,
     payload,
     program_changed,
     section,
     sign,
+    stored_row,
 )
 
 BASE = "a" * 40
@@ -105,7 +106,9 @@ def test_no_other_plan_may_carry_an_end_date(schema):
         {"end_date": None},
         {"end_date": {**section(), "effective_from": "2020-01-01"}},
         {"end_date": section(day={"quote": FIRST_DAY})},
-        {"end_date": section(day=day("It takes effect on January 2, 2024."))},
+        {"end_date": section(body=BODY.replace("January 1", "January 2"))},
+        {"end_date": section(body=BODY.replace("185", "195"))},
+        {"end_date": section(stored_text=[])},
         {"end_date": section(day=day(claim="last-day"))},
         {"end_date": section(new_state={"kind": "amounts", "amounts": []})},
         {
@@ -136,7 +139,7 @@ def test_an_end_date_mixes_with_no_other_input(name):
 
 
 def test_the_compact_form_carries_the_same_plan():
-    """It is for a plan with so many quotes that GitHub's input limit stops it."""
+    """It is for a plan with so much text that GitHub's input limit stops it."""
 
     raw = json.dumps(payload()).encode()
     assert resolve(expand(compact(raw).encode()).decode()) == payload()
@@ -215,6 +218,14 @@ def test_the_package_refuses_every_file_that_the_plan_does_not_explain(
     restore()
     assert inventory(checkout)
 
+    # Nor does it take a file that can be executed, changed or new.
+    for path in (MODULE, checkout.report["receipt_path"]):
+        (checkout.repo / path).chmod(0o755)
+        with pytest.raises(ValueError, match="executable"):
+            inventory(checkout)
+        (checkout.repo / path).chmod(0o644)
+    assert inventory(checkout)
+
     # A dispatched plan with another day isn't the plan of this receipt.
     other = json.loads(checkout.request.read_text())
     other["end_date"]["new_state"] = PROGRAM_CHANGED
@@ -231,9 +242,10 @@ def test_one_plan_ends_several_rules_of_one_file(tmp_path, monkeypatch, capsys):
             "kind": "amounts",
             "amounts": [
                 dict(AMOUNT),
-                {**AMOUNT, "rule": "aged_limit", "amount": "0.95", "quote": aged},
+                {**AMOUNT, "rule": "aged_limit", "amount": "0.95"},
             ],
         },
+        "stored_text": section(f"{BODY}\n{aged}")["stored_text"],
     }
     checkout = signed_checkout(
         tmp_path,
@@ -251,14 +263,16 @@ def test_one_plan_ends_several_rules_of_one_file(tmp_path, monkeypatch, capsys):
     assert f"Rules: {rules}\n" in inventory(checkout)["end_date"]
 
 
-def test_the_run_refuses_a_quote_that_the_corpus_does_not_hold(
+def test_the_run_refuses_a_text_that_the_release_does_not_hold(
     tmp_path, monkeypatch, capsys
 ):
     """The signing command makes the same checks as migrate-rule-end-date."""
 
     checkout = make_checkout(tmp_path, monkeypatch, body=BODY.replace("185", "195"))
     before = repository_bytes(checkout.repo)
-    with pytest.raises((SystemExit, RuntimeError), match="stands 0 times"):
+    with pytest.raises(
+        (SystemExit, RuntimeError), match="not what the law release holds"
+    ):
         sign(checkout, capsys)
     assert repository_bytes(checkout.repo) == before
 
@@ -268,34 +282,57 @@ def test_the_run_refuses_a_quote_that_the_corpus_does_not_hold(
 
 SHOWN = """## End date for named rules
 
-**Last day of the old amount: 2023-12-31. First day of the new one: 2024-01-01.**
+**Last day with an answer: 2023-12-31. From 2024-01-01 on these rules give no answer, until a new encoding lands.** This run writes the end and no new amount.
 
-File: `us/policies/example/income-limits.yaml`
+File: `us/policies/example/income-limits.yaml`, at commit `aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa`
 
 Rules: `pregnant_limit`, `pregnant_effective_limit`
 
-The sentence, from `us/statute/26/1`:
+The date that counts is **2024-01-01**, marked with `>>>` and `<<<`. The plan claims: **the printed day is the first day of the new rule.**
 
-    This amendment takes effect on January 1, 2024.
+The row that gives the day, `us/statute/26/1`:
 
-The date in it: **2024-01-01**. The plan claims: **the printed day is the first day of the new rule.**
-
-New amount of `pregnant_limit`: `1.85`, from `us/statute/26/1`:
-
+    The limit for pregnant people is 160 percent of the poverty line.
+    Older people keep 90 percent.
+    This amendment takes effect on >>>January 1, 2024<<<.
     The limit for pregnant people is 185 percent of the poverty line.
+    The State replaced this group with a new one for all adults.
 
-**Read the sentence before you approve.** The tool reads no words. Before the approval it checked only that the sentence prints this date and that the last day fits the claim. After the approval it also checks that every quote stands in the stored law, and this sentence there as a whole. It never sees whether the words say what the plan claims ("until March 31" can mean two days), whether they are about these rules, or what the law says around them. No plan takes an end back.
+The row after it, `us/statute/26/2`:
+
+    Nobody pays a fee.
+
+The plan claims that `pregnant_limit` changes to `1.85`, by the row `us/statute/26/1`. This run doesn't write that.
+
+**Read the texts before you approve.** The tool reads no words. It can't tell whether the law says what the plan claims ("until March 31" can mean two days), or whether the day is about these rules. The texts come from the plan. After the approval the run compares each of them, and which rows stand beside the first one, with the law release, and signs nothing if a letter differs. Nobody has looked for users of these rules outside the rules repository. No plan takes an end back.
 """
 
 
-def show(tmp_path, plan, citation=CITATION, sha256=None):
+def show(tmp_path, plan, sha256=None, inputs=None):
     """The step before the approval: the file alone, without the package."""
 
     raw = plan if isinstance(plan, bytes) else json.dumps(plan).encode()
     source = tmp_path / "source-bundle-input.json"
     source.write_bytes(raw)
-    inputs = {
-        "CITATION": citation,
+    # GitHub sends every input of the run, the unused ones with their default.
+    dispatched = {
+        "citation": CITATION,
+        "country": "us",
+        "rulespec_ref": BASE,
+        "pr_base_branch": "main",
+        "corpus_ref": "b" * 40,
+        "rules_engine_ref": "c" * 40,
+        "source_bundle_json": raw.decode(),
+        "existing_signed_imports_json": "[]",
+        "legacy_retained_successor_rulespec_paths_json": "[]",
+        "review_finding": "",
+        "open_pr": "true",
+        **(inputs or {}),
+    }
+    event = tmp_path / "event.json"
+    event.write_text(json.dumps({"inputs": dispatched}))
+    variables = {
+        "GITHUB_EVENT_PATH": str(event),
         "ATOMIC_SOURCE_JSON_FILE": str(source),
         "ATOMIC_SOURCE_JSON_SHA256": sha256 or hashlib.sha256(raw).hexdigest(),
     }
@@ -303,11 +340,11 @@ def show(tmp_path, plan, citation=CITATION, sha256=None):
         [sys.executable, "-I", stated_day.__file__],
         capture_output=True,
         text=True,
-        env=inputs,
+        env=variables,
     )
 
 
-def test_the_page_of_the_run_shows_the_sentence_and_the_claim(tmp_path):
+def test_the_page_of_the_run_shows_the_stored_law_and_the_claim(tmp_path):
     done = show(tmp_path, payload())
     assert (done.returncode, done.stderr) == (0, "")
     assert done.stdout == SHOWN + "\n"
@@ -315,39 +352,59 @@ def test_the_page_of_the_run_shows_the_sentence_and_the_claim(tmp_path):
     assert stated_day.shown(payload()) == SHOWN
 
 
-def test_the_page_says_which_of_two_dates_the_plan_chose():
-    quote = "In force from April 1, 2026 until March 31, 2027."
-    choice = day(quote, "last-day", printed_day="2027-03-31")
-    text = stated_day.shown(payload(day=choice, last_day="2027-03-31"))
-    assert (
-        "Last day of the old amount: 2027-03-31. First day of the new one: 2027-04-01."
-        in text
+def test_the_page_promises_no_new_amount():
+    for changes in ({}, {"new_state": PROGRAM_CHANGED}):
+        text = stated_day.shown(payload(**changes))
+        assert (
+            "**Last day with an answer: 2023-12-31. From 2024-01-01 on these rules give "
+            "no answer, until a new encoding lands.** This run writes the end and no new "
+            "amount." in text
+        )
+        assert "first day of the new one" not in text.lower()
+
+
+def test_the_page_marks_the_day_that_the_plan_chose():
+    body = (
+        "In force from April 1, 2026 until March 31,\n2027. Forms sent by 3/31/2027 "
+        f"count.\n\n{NEW_AMOUNT}"
     )
-    assert f"    {quote}\n" in text
+    choice = day("last-day", printed_day="2027-03-31")
+    text = stated_day.shown(payload(body=body, day=choice, last_day="2027-03-31"))
+    assert "Last day with an answer: 2027-03-31. From 2027-04-01 on these" in text
     assert (
-        "The date in it: **2027-03-31**. The plan claims: **the printed day is the last day.**"
-        in text
+        "    In force from April 1, 2026 until >>>March 31,\n    2027<<<. Forms sent by "
+        ">>>3/31/2027<<< count.\n\n    The limit" in text
     )
+    assert "**2027-03-31**, marked with `>>>` and `<<<`. The plan claims: " in text
+    assert "**the printed day is the last day.**" in text
     assert "prints 2 dates: 2026-04-01, 2027-03-31. The plan chose this one." in text
 
 
-def test_the_page_shows_every_quote_whole_and_plain():
-    odd = "# heading\n@someone <b>x</b> `y` \u202e " + "many words " * 160 + "end."
-    changed = {**program_changed(READER_RULE), "quote": odd}
-    text = stated_day.shown(payload(new_state=changed))
-    lines = [line for line in text.splitlines() if "@someone" in line or "many" in line]
-    assert all(line.startswith("    ") for line in lines)
-    whole = " ".join(line.strip() for line in lines)
-    assert whole == " ".join(odd.replace("\u202e", "\\u202e").split())
-    assert f"The program changed, from `{CITATION}`:" in text
-    # A reader sees which rules stop.
-    assert f"no answer after 2023-12-31: `{READER}` (`is_eligible`)\n" in text
-    none = stated_day.shown(payload(new_state=PROGRAM_CHANGED))
-    assert "no answer after 2023-12-31: none\n" in none
-    table = stated_day.shown(payload(new_state=new_table()))
+def test_the_page_shows_every_row_whole_and_plain():
+    odd = "# heading\n@someone <b>x</b> `y`\u00a0\u202e " + "many words " * 500 + "end."
+    rows = [
+        stored_row(CITATION, "day", BODY, heading="Limits\n\n| <b>"),
+        stored_row("us/statute/26", "parent", None, heading="Title 26"),
+        stored_row(NEXT, "after", odd),
+    ]
+    readers = {"new_state": program_changed(READER_RULE), "stored_text": rows}
+    text = stated_day.shown(payload(**readers))
+    assert "    Heading: Limits | <b>\n\n    The limit for" in text
     assert (
-        f"New table of `pregnant_limit`, from `{CITATION}`:\n\n    {NEW_TABLE}" in table
+        "The row above it, `us/statute/26`:\n\n    Heading: Title 26\n\n"
+        "    (no text of its own)\n" in text
     )
+    lines = text.partition(f"The row after it, `{NEXT}`:\n\n")[2].splitlines()
+    block = lines[: lines.index("")]
+    assert all(line.startswith("    ") and len(line) <= 100 for line in block)
+    whole = " ".join(line.strip() for line in block)
+    assert whole == odd.replace("\u202e", "\\u202e").replace("\u00a0", " ").replace(
+        "\n", " "
+    )
+    # A reader sees which rules stop.
+    assert f"no answer from 2024-01-01 on either: `{READER}` (`is_eligible`)\n" in text
+    none = stated_day.shown(payload(new_state=PROGRAM_CHANGED))
+    assert "no answer from 2024-01-01 on either: none\n" in none
 
 
 @pytest.mark.parametrize(
@@ -358,21 +415,49 @@ def test_any_other_input_shows_nothing(tmp_path, plan):
     assert (done.returncode, done.stdout, done.stderr) == (0, "", "")
 
 
-def test_a_plan_that_does_not_fit_uses_no_approval(tmp_path):
+def test_a_plan_that_cannot_pass_uses_no_approval(tmp_path):
     repeated = json.dumps(payload())[:-1] + ', "modules": []}'
+    state = {"kind": "amounts", "amounts": [{**AMOUNT, "amount": "1.90"}]}
     for plan, reason in (
-        (payload(day=day(claim="last-day")), "last_day can't be 2023-12-31"),
-        (payload(day=day("Effective January 2024")), "prints no date"),
-        (payload(rules=["`x` <b>"]), "a name that can't be shown"),
-        (payload(new_state={"kind": "other"}), "can't be approved"),
+        (payload(day=day("last-day")), "last_day can't be 2023-12-31"),
+        (payload(body=f"Effective January 2024. {NEW_AMOUNT}"), "prints no date"),
+        (payload(new_state=state), "does not print 1.90"),
+        (payload(new_state={"kind": "other"}), "must give the new amounts"),
+        (payload(day={**day(), "quote": FIRST_DAY}), "day must contain exactly"),
+        (payload(stored_text=[]), "must list the rows"),
+        (payload(rules=["`x` <b>"]), "64 different rule names"),
+        (payload(base="b" * 40), "must equal the input rulespec_ref"),
+        ({**payload(), "waiver_transition": {}}, "must contain exactly"),
+        ({**payload(), "modules": [MODULE, PINNER]}, "names one module"),
+        ({**payload(), "modules": ["uk/policies/a.yaml"]}, "of the input country"),
+        ({**payload(), "modules": ["us/../uk/a.yaml"]}, "of the input country"),
+        ({**payload(), "modules": [COMPANION]}, "of the input country"),
+        ({**payload(), "modules": ["us/policies/`x`.yaml"]}, "that can't be shown"),
         (repeated.encode(), "repeats a key"),
     ):
         done = show(tmp_path, plan)
-        assert (done.returncode, done.stdout) == (1, "")
+        assert (done.returncode, done.stdout) == (1, ""), reason
         assert reason in done.stderr
     # The name of the run shows the citation, so it has to be the plan's.
-    assert "the citation input" in show(tmp_path, payload(), citation="us/a").stderr
-    assert "changed after it was read" in show(tmp_path, payload(), sha256="0").stderr
+    assert (
+        "the citation input"
+        in show(tmp_path, payload(), inputs={"citation": "us/a"}).stderr
+    )
+    assert "changed after it was read" in show(tmp_path, payload(), "0").stderr
+
+
+def test_the_page_refuses_every_input_that_the_request_check_refuses(tmp_path):
+    workflow = yaml.safe_load(WORKFLOW.read_text())
+    inputs = workflow.get("on", workflow.get(True))["workflow_dispatch"]["inputs"]
+    exclusive = {
+        name.lower()
+        for name in signing_run.EXCLUSIVE_INPUTS + signing_run.EXCLUSIVE_ARRAY_INPUTS
+    }
+    assert inputs.keys() - stated_day._OWN_INPUTS == exclusive
+    for name in ("review_finding", "existing_signed_imports_json"):
+        done = show(tmp_path, payload(), inputs={name: '["x"]'})
+        assert (done.returncode, done.stdout) == (1, "")
+        assert f"can't be mixed with the inputs {name}" in done.stderr
 
 
 def test_the_request_check_compares_what_was_shown():
@@ -414,7 +499,6 @@ def test_the_page_is_written_before_the_approval_and_without_a_secret():
     assert shows["run"].endswith('>> "$GITHUB_STEP_SUMMARY"\n')
     assert "if" not in shows
     assert shows["env"] == {
-        "CITATION": "${{ inputs.citation }}",
         "ATOMIC_SOURCE_JSON_FILE": "${{ steps.source_bundle_input.outputs.path }}",
         "ATOMIC_SOURCE_JSON_SHA256": "${{ steps.source_bundle_input.outputs.sha256 }}",
     }

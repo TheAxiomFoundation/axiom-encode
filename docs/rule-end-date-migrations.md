@@ -33,8 +33,7 @@ uv run axiom-encode migrate-rule-end-date \
     "rules": ["pregnant_limit", "pregnant_effective_limit"],
     "last_day": "2023-12-31",
     "day": {
-      "corpus_citation_path": "us-xx/policy/agency/notice",
-      "quote": "This amendment takes effect on January 1, 2024.",
+      "corpus_citation_path": "us-xx/policy/agency/notice/page-2",
       "printed_day_is": "first-new-day"
     },
     "new_state": {
@@ -43,17 +42,17 @@ uv run axiom-encode migrate-rule-end-date \
         {
           "rule": "pregnant_limit",
           "amount": "1.85",
-          "corpus_citation_path": "us-xx/policy/agency/notice",
-          "quote": "The limit for pregnant people is 185 percent of the poverty line."
+          "corpus_citation_path": "us-xx/policy/agency/notice/page-11"
         }
       ]
-    }
+    },
+    "stored_text": []
   }
 }
 ```
 
-`day` quotes the whole sentence of the stored law that gives the day, and claims one of
-two cases in `printed_day_is`:
+`day` names the row of the law release whose text prints the day, and claims one of two
+cases in `printed_day_is`:
 
 - `first-new-day`: the printed day is the first day of the new rule, so `last_day` is
   the day before it.
@@ -61,22 +60,15 @@ two cases in `printed_day_is`:
 
 **The tool reads no words.** "Until March 31" can mean that March 31 is the last day or
 the first new one, and only the writer of the plan and the person who approves it can
-say which. When the sentence prints more than one date, `"printed_day": "2024-01-01"`
-says which one counts. One plan ends rules with one last day; a group with another day
-takes another plan.
+say which. When the row prints more than one date, `"printed_day": "2024-01-01"` says
+which one counts. One plan ends rules with one last day; a group with another day takes
+another plan.
 
-`new_state` keeps the end from hiding what changed. It has one of three kinds, and each
-names a stored source with its exact words.
+`new_state` keeps the end from hiding what changed. It has one of two kinds.
 
-- `amounts`, as above: the new amount of each rule, in the unit of the rule.
-- `tables`: the same for a rule with a table. The quote prints an amount of the new
-  table that the present one lacks.
-
-  ```json
-  "new_state": {"kind": "tables", "tables": [
-    {"rule": "payment_standard", "corpus_citation_path": "...", "quote": "..."}]}
-  ```
-
+- `amounts`, as above: the new amount of each rule, in the unit of the rule, and the row
+  that prints it. For a rule with a table, it is one amount of the new table that the
+  present one lacks. The run writes none of these amounts.
 - `program-changed`: the program itself changed, so no new amount takes the place of
   the old one. `readers` lists every rule of another file that has no answer from the
   first new day on. The command finds these rules itself, refuses a list that differs
@@ -84,12 +76,39 @@ names a stored source with its exact words.
   there is none.
 
   ```json
-  "new_state": {"kind": "program-changed", "corpus_citation_path": "...", "quote": "...",
+  "new_state": {"kind": "program-changed", "corpus_citation_path": "...",
     "readers": [{"path": "us-xx/policies/agency/eligibility.yaml", "rule": "is_eligible"}]}
   ```
 
-A rule whose formula reads another named rule needs no entry of its own. A plan has
-one kind, so a table and a single amount take two plans.
+A rule whose formula reads another named rule needs no entry of its own. A plan has one
+kind.
+
+## The stored text
+
+A plan quotes nothing. `stored_text` holds whole rows of the law release instead, and
+nobody writes it by hand:
+
+```bash
+uv run axiom-encode migrate-rule-end-date --add-stored-text \
+  --plan ../plan.json --policy-repo-path ../rulespec-us --corpus-path ../axiom-corpus
+```
+
+This writes the rows into the plan and ends. They are, each with its heading and its
+whole text:
+
+- the row that gives the day
+- its parent, and the rows before and after it. Where the order of the stored file and
+  the numbers of the rows differ, the neighbours in both orders are there.
+- the rows that `new_state` names
+
+The person who approves the signature reads these texts, and the signing run compares
+them with the release, letter by letter. The plan is refused when one letter differs, or
+when a row is missing, is one too many or stands in another place. The rows around the
+day are always there, because no text says reliably whether it is complete.
+
+A row with more than 6,000 characters is refused, also as a neighbour: name a smaller
+row that prints the day. So is a row whose own parts are stored below it with text that
+it lacks.
 
 ## What it writes
 
@@ -99,24 +118,21 @@ one kind, so a table and a single amount take two plans.
   for readers, but its pins stay as they are
 - a receipt in `.axiom/retired-source-metadata-migrations/`, which holds the plan,
   each inserted line, the readers in other files, the files that name the module, the
-  programs that include it, and the corpus rows that hold the quotes
+  programs that include it, and the corpus rows that the plan names
 
 ## What it refuses
 
-- **The day.** The sentence prints no date with day, month and year, prints several and
+- **The day.** The row prints no date with day, month and year, prints several and
   the plan names none of them, or the date doesn't fit `last_day` and the claim.
   "October 2024" is no date, and neither is "Section 12.1 October 2024". Outside the
-  United States 1/4/2024 counts as two dates. Dates in words count only in English.
-- **The source.** The cited path has no row of its own in the pinned release, the quote
-  doesn't stand there exactly once, or it cuts a word or a number: "The limit is 18"
-  doesn't stand in "The limit is 185 percent". White space may differ. The sentence of
-  the day has to be whole: it begins and ends where a sentence, a table cell or a
-  paragraph of the stored text does, so no cut can hide a "not". One line break alone is
-  no such place, because some texts break a line in the middle of a sentence. When in
-  doubt, quote more.
+  United States 1/4/2024 counts as two dates. Dates in words count only in English. The
+  tool can take other text for a date, as in "Table 1 October 2024"; the page marks what
+  it took.
+- **The source.** A named path has no row of its own in the pinned release, or
+  `stored_text` isn't what the release holds.
 - **What changed.** A named rule whose formula reads no other named rule has no new
-  amount or table, the quote doesn't print the amount (185 percent counts for 1.85),
-  or the amount is the present one.
+  amount, the row doesn't print the amount (185 percent counts for 1.85), or the rule or
+  its table has that amount already.
 - **Readers in the same file.** A rule reads an ended rule after the last day and
   isn't named. The message lists all of them.
 - **Readers in other files.** With a new amount or table, any reader after the last
@@ -143,16 +159,22 @@ one kind, so a table and a single amount take two plans.
   the last day itself.
 
 Up to the last day every answer stays the same: the engine chooses a version by the
-first day of the period, and the edit takes away none before that day.
+first day of the period, and the edit takes away none before that day. **The engine's
+dense mode is the exception.** It takes no derived rule with an end, whatever the day, so
+a program that runs in that mode and uses such a rule stops working. Use the generic
+execution there. The command doesn't look for such programs, nor for any other user of
+the rules outside the rules repository.
 
-**A person has to confirm that the sentence says what `printed_day_is` claims, that the
-day and the amount belong to these rules, and that a quote for `program-changed` really
+**A person has to confirm that the stored law says what `printed_day_is` claims, that the
+day and the new amount belong to these rules, and that a row for `program-changed` really
 says that the program changed.** The tool can't see any of that. A notice often names
 several groups, and an approval, a first payment and a legal start can be three
 different days.
 
 ## What can follow an end
 
+- From the day after the last one, the rules give no answer: the engine reports a missing
+  value for them until a new encoding lands. The run writes no new amount.
 - No plan takes an end back or moves it, and `guard-generated` refuses a Git revert,
   because a landed receipt can't be edited or removed. A wrong end is repaired only by a
   new encoding of the file.
@@ -200,11 +222,11 @@ The change must land alone and whole. Afterwards the file is owned and locked as
 after any plan of that migration.
 
 The replay repeats every refusal that follows from the plan and the base files: the
-date in the quote and the claim, what changed, readers, programs, earlier versions, tests and shapes.
-It doesn't repeat four others, which only the command checks: that the quotes stand
-in the stored text and the sentence stands there whole, the dated series, the validator findings and the waivers. For the
-quotes it checks that the receipt binds the cited rows of the release that the base
-pins.
+date in the text and the claim, what changed, readers, programs, earlier versions, tests
+and shapes. It doesn't repeat four others, which only the command checks: that
+`stored_text` is what the release holds, the dated series, the validator findings and the
+waivers. For the texts it checks that the receipt binds the named rows of the release
+that the base pins.
 
 A landed receipt can't be edited, and every full guard run replays it. So
 `rule_end_date.py` and `stated_day.py` read rules, formulas, dates and imports with
@@ -234,38 +256,46 @@ gh workflow run targeted-signed-reencode.yml --ref main \
 
 Before the approval, the first job of the run prints on the page of the run:
 
-- the last day of the old amount and the first day of the new one
-- the file and the rules
-- the whole sentence, the date in it, and the claim in words
-- every date of the sentence, when it prints more than one
-- the new amounts or tables with their quotes, or the rules of other files that lose
-  their answer
+- the last day with an answer, and that the rules give none from the next day on, until a
+  new encoding lands
+- the file, the base commit and the rules
+- the date that counts, and the claim in words
+- the whole row that gives the day, with that date marked, and every date of the row when
+  it prints more than one
+- the rows around it, and the rows that say what changed
+- the new amounts that the plan names, or the rules of other files that lose their answer
 
 GitHub shows this under "Summary" when the job has ended. The name of the run shows the
-`citation` input, which has to be the source of the sentence. A plan whose date doesn't
-fit stops here, and no approval is used.
+`citation` input, which has to be the row that gives the day.
+
+That job stops a plan that can't pass, and then no approval is used: a plan for another
+base, with an unknown or missing key, or beside any other transaction input; a module
+that is no rule file of the country; a day that the row doesn't print or that doesn't fit
+the claim; an amount that its row doesn't print; a row that is too long.
 
 What a person still doesn't see there:
 
 - GitHub's window for the approval shows only the name of the run. The text stands on
   the page behind it.
-- Whether the sentence stands in the stored law, and stands there whole. The run checks
-  that after the approval, and stops before it signs if it doesn't.
-- The text around the sentence. Open the source for it.
-- The old amount and every other change. The pull request shows them.
+- Whether the texts are those of the law release. The job before the approval can't read
+  it. The run compares them after the approval, and signs nothing if they differ.
+- The law beyond these rows. Open the source for it.
+- The present amount and every other change. The pull request shows them.
+- Who uses the rules outside the rules repository.
 
-Before the key is used, the run also refuses a plan for another base, with an unknown or
-missing key, or beside any other transaction input. A plan of an unknown kind goes to
-the ordinary source inputs, which refuse it before any model call. The key-bearing step
-runs `migrate-retired-source-metadata` with the plan. That is the signing form of
-`migrate-rule-end-date`: the same function makes the same checks, stored quotes and
-waivers included, and then signs. The guard runs next. The package holds exactly the
-files that the receipt names; one file more or less, or one other byte, stops the run.
+After the approval, and before the key is used, the run checks the request again. A
+plan of an unknown kind goes to the ordinary source inputs, which refuse it before any
+model call. The key-bearing step runs `migrate-retired-source-metadata` with the plan.
+That is the signing form of `migrate-rule-end-date`: the same function makes the same
+checks, the stored text and the waivers included, and then signs. The guard runs next
+and checks the signed records. The package holds exactly the files that the receipt
+names. One file more or less, another byte in the rule file, or an executable file stops
+the run.
 
-The draft pull request begins with the same text, quotes whole. The rules repository
-checks it with the encoder that its `.axiom/workflow-toolchain.toml` names, the held
-verifier included. That commit must know this plan first.
+The draft pull request begins with the same text. The rules repository checks it with the
+encoder that its `.axiom/workflow-toolchain.toml` names, the held verifier included. That
+commit must know this plan first.
 
-A plan with many quotes can be longer than GitHub's limit for an input. Then send its
+A plan with long rows can be longer than GitHub's limit for an input. Then send its
 compressed form, which `scripts/expand_source_bundle_input.py compact plan.json`
 prints.

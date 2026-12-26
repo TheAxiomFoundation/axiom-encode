@@ -528,6 +528,9 @@ class ActiveCorpusBodyRow:
     # The row's ``source_url``: read for the start-date basis only. It is
     # never part of the row identity, so no attestation carries it.
     source_url: str | None = None
+    # Where the row stands among others: read only for the page of an end date plan.
+    parent_citation_path: str | None = None
+    ordinal: int | None = None
 
 
 @dataclass(frozen=True)
@@ -1250,6 +1253,7 @@ def iter_active_local_corpus_rows(
                     continue
                 raw_metadata = record.get("metadata")
                 metadata = raw_metadata if isinstance(raw_metadata, dict) else {}
+                ordinal = record.get("ordinal")
                 body_rows.append(
                     ActiveCorpusBodyRow(
                         row=identity,
@@ -1261,6 +1265,10 @@ def iter_active_local_corpus_rows(
                         release_content_sha256=release.content_sha256,
                         release_selector_sha256=release.selector_sha256,
                         source_url=_optional_string(record.get("source_url")),
+                        parent_citation_path=_optional_string(
+                            record.get("parent_citation_path")
+                        ),
+                        ordinal=ordinal if type(ordinal) is int else None,
                     )
                 )
 

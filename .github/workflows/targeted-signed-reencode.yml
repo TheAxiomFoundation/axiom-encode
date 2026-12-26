@@ -232,12 +232,13 @@ jobs:
           python3 -I "$GITHUB_WORKSPACE/axiom-encode/scripts/check_candidate_source_pin.py"
 
       # Whoever approves the signature sees this page and not the plan. For an
-      # end date plan, print the whole sentence of the law, the date in it, both
-      # days and what the plan claims, and refuse a plan whose day does not fit
-      # before an approval is used. Every other input prints nothing.
+      # end date plan, print the whole stored text that gives the day, the rows
+      # beside it, the day and what the plan claims. Refuse here, before an
+      # approval is used, a plan that cannot pass: another base, another input
+      # beside it, an unknown key, or a day or an amount that its text does not
+      # print. Every other input prints nothing.
       - name: Show an end date plan before the approval
         env:
-          CITATION: ${{ inputs.citation }}
           ATOMIC_SOURCE_JSON_FILE: ${{ steps.source_bundle_input.outputs.path }}
           ATOMIC_SOURCE_JSON_SHA256: ${{ steps.source_bundle_input.outputs.sha256 }}
         run: |
