@@ -343,6 +343,7 @@ from .harness.non_computational import (
     zero_rule_admission_refusal,
     zero_rule_block,
 )
+from .harness.parameter_version import version_in_force
 from .harness.policyengine_runtime import (
     PolicyEngineRuntime,
     PolicyEngineRuntimeError,
@@ -9051,18 +9052,7 @@ def _rulespec_scalar_value(value) -> dict:
 def _rulespec_parameter_value(
     parameter: dict, case_inputs: dict[str, object], period_start: str
 ) -> dict:
-    versions = sorted(
-        parameter.get("versions") or [], key=lambda item: str(item["effective_from"])
-    )
-    chosen = None
-    for version in versions:
-        if str(version["effective_from"]) <= period_start:
-            chosen = version
-    if chosen is None:
-        if not versions:
-            raise KeyError("no parameter versions")
-        chosen = versions[0]
-    values = chosen.get("values") or {}
+    values = version_in_force(parameter, period_start).get("values") or {}
     key = "0"
     indexed_by = parameter.get("indexed_by")
     if indexed_by:

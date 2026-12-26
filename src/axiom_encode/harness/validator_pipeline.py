@@ -241,6 +241,7 @@ from .importer_interface import (
     run_importer_interface_check,
 )
 from .non_computational import corpus_sibling_headings, corpus_unit_heading
+from .parameter_version import version_in_force
 from .policyengine_runtime import (
     PolicyEngineRuntime,
     PolicyEngineRuntimeError,
@@ -41970,22 +41971,7 @@ class ValidatorPipeline:
         inputs: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Return the live scalar value for a compiled scalar or table parameter."""
-        period_start = date.fromisoformat(str(period["start"]))
-        versions = parameter.get("versions") or []
-        live_versions = [
-            version
-            for version in versions
-            if isinstance(version, dict)
-            and date.fromisoformat(str(version["effective_from"])) <= period_start
-        ]
-        if not live_versions:
-            raise ValueError(
-                f"parameter `{parameter.get('name')}` has no version at {period['start']}"
-            )
-        version = max(
-            live_versions,
-            key=lambda item: date.fromisoformat(str(item["effective_from"])),
-        )
+        version = version_in_force(parameter, period["start"])
         values = version.get("values") or {}
         value = values.get("0", values.get(0))
         indexed_by = parameter.get("indexed_by")
