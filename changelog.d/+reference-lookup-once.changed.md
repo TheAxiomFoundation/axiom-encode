@@ -1,0 +1,1 @@
+A companion test case resolves each input name once, however many rows name it, so a case with hundreds of rows is checked much faster. The answers are kept for that one case only, and findings keep their words and order.

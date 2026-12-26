@@ -1,0 +1,241 @@
+"""A case resolves each input name once, however many rows name it.
+
+To resolve a name such as ``us:statutes/1/1#input.paid`` the validator finds the
+module's file in the checkout and reads the checkout's state. A case with 360
+monthly payments names the same few inputs in each row. The answer is kept for one
+dataset only, so these tests also change what it depends on between two datasets.
+
+Every module here is invented.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from axiom_encode.harness import validator_pipeline as vp
+
+LOAN = "us:statutes/1/1"
+BORROWER = "us:statutes/1/2"
+MONTHS = f"{LOAN}#relation.months"
+LOAN_MODULE = """\
+format: rulespec/v1
+rules:
+  - name: months
+    kind: data_relation
+    data_relation:
+      arity: 2
+      arguments: [Month, Person]
+  - name: month_counts
+    kind: derived
+    entity: Month
+    dtype: Judgment
+    period: Month
+    versions:
+      - effective_from: '2026-01-01'
+        formula: paid and on_time
+"""
+BORROWER_MODULE = """\
+format: rulespec/v1
+rules:
+  - name: works_full_time
+    kind: derived
+    entity: Person
+    dtype: Judgment
+    period: Month
+    versions:
+      - effective_from: '2026-01-01'
+        formula: weekly_hours >= 30
+"""
+
+
+def pipeline(base: Path, **modules: str) -> vp.ValidatorPipeline:
+    """A checkout under ``base`` with the two modules, or those given instead."""
+
+    content = base / "rulespec-us" / "us"
+    for name, text in ({"1": LOAN_MODULE, "2": BORROWER_MODULE} | modules).items():
+        path = content / "statutes" / "1" / f"{name.strip('_')}.yaml"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+    return vp.ValidatorPipeline(
+        policy_repo_path=content,
+        axiom_rules_path=base / "axiom-rules-engine",
+        local_corpus_release=None,
+        enable_oracles=False,
+    )
+
+
+def row(number: int, **more: object) -> dict[str, object]:
+    return {
+        f"{LOAN}#input.paid": number % 2 == 0,
+        f"{LOAN}#input.on_time": True,
+        f"{BORROWER}#input.weekly_hours": number,
+        **more,
+    }
+
+
+def dataset(pipe: vp.ValidatorPipeline, case_input: object = None, **options):
+    return pipe._build_rulespec_dataset(
+        {MONTHS: [row(1), row(2)]} if case_input is None else case_input,
+        period={"start": "2026-07-01", "end": "2026-07-31"},
+        query_entity="Person",
+        query_entity_id="case",
+        require_legal_input_keys=True,
+        **options,
+    )
+
+
+def loan_file(pipe: vp.ValidatorPipeline) -> Path:
+    return pipe.policy_repo_path / "statutes" / "1" / "1.yaml"
+
+
+@pytest.fixture
+def looked_up(monkeypatch) -> list[str]:
+    names: list[str] = []
+    resolve = vp._rulespec_absolute_test_reference_issue
+
+    def count(reference, **options):
+        names.append(reference)
+        return resolve(reference, **options)
+
+    monkeypatch.setattr(vp, "_rulespec_absolute_test_reference_issue", count)
+    return names
+
+
+@pytest.mark.parametrize("place", ["relation", "table"])
+def test_a_long_history_looks_each_name_up_once(tmp_path, looked_up, place):
+    rows = [row(number) for number in range(360)]
+    pipe = pipeline(tmp_path)
+
+    if place == "relation":
+        built = dataset(pipe, {MONTHS: rows})
+    else:
+        built = dataset(pipe, {}, case_tables={"Month": rows})
+
+    names = [*row(0)]
+    assert looked_up == ([MONTHS] if place == "relation" else []) + names
+    assert [item["name"] for item in built["inputs"]] == names * 360
+    hours = built["inputs"][2::3]
+    assert [item["value"]["value"] for item in hours] == [*range(360)]
+    assert len({item["entity_id"] for item in hours}) == 360
+
+
+def test_the_next_case_looks_each_name_up_again(tmp_path, looked_up):
+    pipe = pipeline(tmp_path)
+
+    first, second = dataset(pipe), dataset(pipe)
+
+    assert first == second
+    assert looked_up == [MONTHS, *row(0)] * 2
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        f"{LOAN}#input.unpaid",
+        f"{LOAN}/nowhere#input.paid",
+        MONTHS,
+        "paid",
+        f"{LOAN}#",
+    ],
+    ids=["no input", "no file", "a relation", "a friendly name", "no name"],
+)
+def test_a_refused_name_is_refused_in_the_same_words_in_any_row(tmp_path, name):
+    pipe = pipeline(tmp_path)
+
+    with pytest.raises(ValueError) as alone:
+        dataset(pipe, {MONTHS: [{name: True}]})
+    with pytest.raises(ValueError) as last:
+        dataset(pipe, {MONTHS: [*map(row, range(9)), row(9, **{name: True})]})
+    with pytest.raises(ValueError) as in_table:
+        dataset(pipe, {}, case_tables={"Month": [row(1), {name: True}]})
+
+    assert name in str(alone.value)
+    assert str(last.value) == str(alone.value) == str(in_table.value)
+
+
+# -- what an answer depends on, changed between two datasets ---------------------------
+
+
+def test_a_name_is_accepted_once_its_file_is_there(tmp_path):
+    pipe = pipeline(tmp_path)
+    path = pipe.policy_repo_path / "statutes" / "1" / "2.yaml"
+    path.unlink()
+
+    with pytest.raises(ValueError, match="could not be resolved"):
+        dataset(pipe)
+    path.write_text(BORROWER_MODULE)
+
+    assert len(dataset(pipe)["inputs"]) == 6
+
+
+@pytest.mark.parametrize(
+    ("text", "refusal"),
+    [
+        (LOAN_MODULE.replace("on_time", "in_full"), "does not resolve to an input"),
+        (None, "could not be resolved"),
+    ],
+    ids=["written again", "gone"],
+)
+def test_a_name_is_refused_once_its_file_has_changed(tmp_path, text, refusal):
+    pipe = pipeline(tmp_path)
+    before = dataset(pipe)
+
+    if text is None:
+        loan_file(pipe).unlink()
+    else:
+        loan_file(pipe).write_text(text)
+    with pytest.raises(ValueError, match=refusal):
+        dataset(pipe)
+    loan_file(pipe).write_text(LOAN_MODULE)
+
+    assert dataset(pipe) == before
+
+
+def test_a_link_put_into_the_checkout_is_refused_by_the_next_case(tmp_path):
+    pipe = pipeline(tmp_path)
+    dataset(pipe)
+
+    (loan_file(pipe).parent / "3.yaml").symlink_to(loan_file(pipe))
+
+    with pytest.raises(vp.UnsafeRulespecContextPath, match="contains a symlink"):
+        dataset(pipe)
+
+
+def test_the_same_name_is_looked_up_in_each_checkout(tmp_path):
+    one = pipeline(tmp_path / "one")
+    two = pipeline(tmp_path / "two", _1=LOAN_MODULE.replace("on_time", "in_full"))
+
+    assert len(dataset(one)["inputs"]) == 6
+    with pytest.raises(ValueError, match="does not resolve to an input"):
+        dataset(two)
+    assert len(dataset(one)["inputs"]) == 6
+
+
+def test_a_name_of_another_country_needs_its_root_each_time(tmp_path):
+    pipe = pipeline(tmp_path)
+    other = tmp_path / "rulespec-uk" / "uk" / "statutes" / "1" / "2.yaml"
+    other.parent.mkdir(parents=True)
+    other.write_text(BORROWER_MODULE)
+    case = {"uk:statutes/1/2#input.weekly_hours": 35}
+
+    with vp._authoritative_rulespec_dependency_scope((tmp_path / "rulespec-uk",)):
+        assert len(dataset(pipe, case)["inputs"]) == 1
+    with pytest.raises(ValueError, match="could not be resolved"):
+        dataset(pipe, case)
+
+
+def test_a_friendly_name_is_refused_only_where_full_names_are_asked(tmp_path):
+    pipe = pipeline(tmp_path)
+
+    built = pipe._build_rulespec_dataset(
+        {"months": [{"paid": True}, {"paid": False}]},
+        period={"start": "2026-07-01", "end": "2026-07-31"},
+        query_entity="Person",
+        query_entity_id="case",
+    )
+
+    assert [item["name"] for item in built["inputs"]] == ["paid", "paid"]
+    with pytest.raises(ValueError, match="must use an absolute legal RuleSpec id"):
+        dataset(pipe, {MONTHS: [{"paid": True}]})
