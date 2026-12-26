@@ -5,10 +5,15 @@ them; the part the issue leaves out is filled with the words of the other
 sentence. All other source text here is made up.
 """
 
+import time
+
 import pytest
 import yaml
 
 from axiom_encode.harness import validator_pipeline as v
+from axiom_encode.harness.household_method_names import (
+    household_words_only_name_a_method,
+)
 
 MA_SENTENCE = (
     "When these situations arise, people are eligible for MA if their PAI is below "
@@ -68,7 +73,13 @@ RELEASED = [
     "size and they are residents with low income.",
     "Children are eligible if the limit for a household size of three is not exceeded "
     "by their income.",
-    "People with a household size of three are eligible if their income is low.",
+    "Persons are eligible if income is below the limit for his or her household size, "
+    "after the income disregard.",
+    "To be eligible, an individual must have income below the level for the household "
+    "size, with an income disregard.",
+    "Individuals age 19 to 64 qualify if income is below the level for the household "
+    "size, after the income disregard.",
+    "(1)(i) Applicants may enroll under the household composition rules, by income.",
     "Persons are eligible if the limit for their household size is met by income.",
     "An individual is allowed aid by household composition, by income and by need.",
     "A person may enroll if income is below the limit for the person's modified "
@@ -113,6 +124,31 @@ def test_the_sister_sentence_stays_accepted():
         "People are eligible with a household composition of two parents with income.",
         "People are eligible for a household composition of two parents with income.",
         "People are eligible with household composition in which parents have income.",
+        "People are eligible if the requirements for household composition are met "
+        "and income is below the limit.",
+        "Applicants must meet the requirements for household composition, income and "
+        "resources.",
+        "Persons are eligible if a parent is in the household composition, and income "
+        "is low.",
+        "People are eligible if the standards for household composition are met, by "
+        "income.",
+        "Applicants must meet the conditions of residence and household composition, "
+        "with income counted.",
+        "People are eligible if the requirements for the household size are met, by "
+        "income.",
+        "Persons are eligible only for a household size of three with low income.",
+        # The income or resources of the household itself.
+        "People are eligible if the income of their modified adjusted gross income "
+        "household is at or below the income standard.",
+        "Applicants are ineligible if the resources of the modified adjusted gross "
+        "income household are above the resource limit.",
+        # A requirement of size.
+        "Persons are eligible only for a household size of three or more with income "
+        "below the standard.",
+        "Persons are eligible only with a household size of three or more and income "
+        "below the standard.",
+        "Persons are eligible if the limit for a household size of three or more is "
+        "not exceeded by income.",
         # The size is the subject of its own predicate.
         "People are eligible if the household size is three or more, by income.",
         "Household size must be three or more for people to be eligible.",
@@ -153,3 +189,12 @@ def test_another_excerpt_with_a_household_test_keeps_the_refusal():
 
 def test_other_unit_entities_are_judged_as_before():
     assert refused(MCRE_SENTENCE, entity="TaxUnit")
+
+
+def test_a_long_run_of_spaces_is_read_quickly():
+    text = (
+        "See the table." + " " * 20_000 + "The household is eligible if income is low."
+    )
+    started = time.perf_counter()
+    assert not household_words_only_name_a_method(text, v._ANY_UNIT_NOUN_PATTERN)
+    assert time.perf_counter() - started < 5

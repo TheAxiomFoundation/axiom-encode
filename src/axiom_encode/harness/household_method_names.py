@@ -9,8 +9,11 @@ A name is read as one only where the sentence shows it, and every other form kee
 the unit reading:
 
 - the sentence's subject is a person noun, alone or after an introductory clause;
-- a preposition governs the name ("for the household size"), or the name closes a
-  pair of methods ("using the income methodology and household composition rules").
+- the name is what something is counted by ("using household composition rules"), or
+  a limit is one for that size or household ("the limit for the household size"), or
+  the name closes a pair of methods ("using the income methodology and household
+  composition rules"). "Requirements for household composition" and "income of the
+  modified adjusted gross income household" stay tests of the household.
   A name with a predicate of its own ("the household composition must include a
   child") is a test of the household;
 - the text holds no other unit noun, and no pronoun that could stand for a unit.
@@ -24,11 +27,9 @@ _COMPOSITION = r"household\s+composition(?:\s+rules?)?"
 _INCOME_METHOD = r"household\s+income\s+methodolog(?:y|ies)"
 _SIZE = r"household\s+sizes?"
 _MAGI_HOUSEHOLD = r"modified\s+adjusted\s+gross\s+income\s+household"
-_NAME = rf"(?:{_COMPOSITION}|{_INCOME_METHOD}|{_SIZE}|{_MAGI_HOUSEHOLD})"
-
 #: The words that may stand between the preposition and the name.
 _DETERMINERS = (
-    r"(?:(?:the|a|an|this|that|his|her|their)\s+)?"
+    r"(?:(?:the|a|an|this|that|his or her|his|her|their)\s+)?"
     r"(?:(?:person|individual|applicant|child)['’]s\s+)?"
     r"(?:(?:applicable|appropriate|same|given|corresponding|relevant)\s+)?"
 )
@@ -39,16 +40,22 @@ _AFTER_GOVERNED = (
     r"(?=\s*(?:[.,;:!?)]|\Z)"
     r"|\s+(?:and|or|but|for|in|at|on|by|as|if|when|under|using|is|are)\b)"
 )
+#: Of whom a printed limit is the limit.
+_LIMIT_FOR = (
+    r"(?:limit|standard|level|guideline|line|amount|threshold|maximum|percentage)s?"
+    r"\s+for"
+)
 _GOVERNED_NAME = re.compile(
-    r"\b(?:using|under|for|of|by|on|to|from|in|per|with)\s+"
-    rf"{_DETERMINERS}(?P<name>{_NAME}){_AFTER_GOVERNED}"
-    # A count belongs to the size alone: "for a household size of three".
-    rf"|\b(?:for|with|of|to)\s+{_DETERMINERS}(?P<counted>{_SIZE})(?=\s+of\b)",
+    r"\b(?:using|under|by|based\s+on|according\s+to)\s+"
+    rf"{_DETERMINERS}(?P<method>{_COMPOSITION}|{_INCOME_METHOD}|{_SIZE}|"
+    rf"{_MAGI_HOUSEHOLD}){_AFTER_GOVERNED}"
+    rf"|\b(?:{_LIMIT_FOR}|size\s+of)\s+{_DETERMINERS}"
+    rf"(?P<whose>{_SIZE}|{_MAGI_HOUSEHOLD}){_AFTER_GOVERNED}"
+    # "The limit for a household size of three", but not "of three or more".
+    rf"|\b{_LIMIT_FOR}\s+{_DETERMINERS}(?P<counted>{_SIZE})"
+    r"(?=\s+of\s+\w+\b(?!\s+or\b))",
     re.IGNORECASE,
 )
-#: "with" states what the household is made of: "with a household composition ...".
-_WITH = re.compile(r"with\b", re.IGNORECASE)
-_SIZE_NAME = re.compile(_SIZE, re.IGNORECASE)
 
 #: A word of the first method's name; a clause word or a verb ends the phrase.
 _METHOD_WORD = (
@@ -57,23 +64,23 @@ _METHOD_WORD = (
     r"could)\b)[A-Za-z0-9][\w’'-]*"
 )
 _PAIRED_NAME = re.compile(
-    rf"\b(?:using|under|by|on|to)\s+(?:{_METHOD_WORD}\s+){{1,8}}(?:and|or)\s+"
+    rf"\b(?:using|under|by)\s+(?:{_METHOD_WORD}\s+){{1,8}}(?:and|or)\s+"
     rf"(?P<name>{_COMPOSITION}|{_INCOME_METHOD}|{_SIZE})"
     r"(?=\s*(?:[.,;:!?)]|\Z)|\s+(?:is|are)\s+(?:not\s+)?(?:in)?eligible\b)",
     re.IGNORECASE,
 )
 
 _PERSON_SUBJECT = re.compile(
-    r"\A\s*[\"“'‘(]?\s*(?:(?:\(\w{1,4}\)|\w{1,2}[.)])\s+)?"
+    r"\A\s*(?:[\"“'‘(]\s*)?(?:(?:(?:\(\w{1,4}\)){1,3}|\w{1,2}[.)])\s+)?"
     # "When these situations arise, people are ..."
-    r"(?:(?:when|if|where|in|for|under|after|before|during|unless)\b[^,]{1,160},\s+)?"
+    r"(?:(?:when|if|where|in|for|to|under|after|before|during|unless)\b[^,]{1,160},\s+)?"
     r"(?:(?:all|each|every|any|no|the|such|certain|those|these|a|an)\s+)?"
     r"(?:(?:eligible|ineligible|qualifying|qualified|resident|nonresident|"
     r"pregnant|disabled|elderly|other)\s+)?"
     r"(?:persons?|people|individuals?|applicants?|child|children)"
     # The noun is the subject itself, not the first word of another one
     # ("child support") or an owner ("a person's household").
-    r"(?=,|\s+(?:whose|who|with|without|under|over|aged|in|is|are|was|were|may|"
+    r"(?=,|\s+(?:whose|who|with|without|under|over|ages?|aged|in|is|are|was|were|may|"
     r"must|shall|will|can|has|have|does|do|qualify|qualifies|meets?|receives?)\b)",
     re.IGNORECASE,
 )
@@ -95,9 +102,6 @@ def household_words_only_name_a_method(text: str, unit_noun: re.Pattern[str]) ->
         if _PERSON_SUBJECT.match(words) is None:
             continue
         for match in (*_GOVERNED_NAME.finditer(words), *_PAIRED_NAME.finditer(words)):
-            group = match.lastgroup
-            if _WITH.match(match.group(0)) and not _SIZE_NAME.match(match.group(group)):
-                continue
-            start, end = (sentence.start() + at for at in match.span(group))
+            start, end = (sentence.start() + at for at in match.span(match.lastgroup))
             characters[start:end] = " " * (end - start)
     return unit_noun.search("".join(characters)) is None
