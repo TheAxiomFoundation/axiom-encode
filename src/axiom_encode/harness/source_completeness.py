@@ -34282,7 +34282,10 @@ def _companion_test_issues(
                     asserted_by_rule=asserted_by_rule,
                     numeric_value_is_grounded=numeric_value_is_grounded,
                 )
-                if one_sided is not None:
+                # A number printed twice needs its case once.
+                if one_sided is not None and all(
+                    one_sided != known for _branch, _label, known in one_sided_edges
+                ):
                     value = _boundary_value_text(boundary.value)
                     one_sided_edges.append(
                         (branch, f"{branch.label}={value}", one_sided)

@@ -189,6 +189,16 @@ def test_nothing_is_asked_unless_the_caller_wants_it(rule):
     assert _of(_issues(*rule, {edge: paid}, both_sides_of_edges=True), CHECK)
 
 
+def test_a_number_that_is_printed_twice_is_asked_once():
+    source = (
+        "The grant is $90 a month if the monthly income is more than $500. "
+        "A grant of $90 is paid only if the monthly income is more than $500."
+    )
+    issues = _issues(source, *MORE_THAN[1:], {500: 0}, both_sides_of_edges=True)
+    (issue,) = _of(issues, CHECK)
+    assert issue.count("has `monthly_income` = 500") == 1
+
+
 def test_an_edge_without_a_case_is_only_reported_once():
     issues = _issues(*MORE_THAN, {400: 0, 501: 90}, both_sides_of_edges=True)
     assert _of(issues, BOUNDARY)
