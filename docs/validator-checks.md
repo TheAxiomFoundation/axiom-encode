@@ -607,9 +607,14 @@ versions), in this order (`start_basis`):
   does not count); only the capture
   fields in
   `MECHANICAL_DATE_FIELDS`, a value that is exactly the ISO `source_as_of`,
-  on a US Code row the top-level `created_date`, a capture note and the row's
-  own section number are exempt), and the `expression_date` equals
+  on a US Code row the top-level `created_date`, the day the page was last saved
+  (`sitemap_lastmod`), a capture note and the row's own section number are exempt), and the `expression_date` equals
   `source_as_of`.
+
+`sitemap_lastmod`, a top-level key, is the day on which the publisher last saved
+the page, from the site's sitemap. It is exempt where the date is `source_as_of` or earlier
+and the row has no `archive_timestamp`. A later date bars. So does every copy from a web
+archive: the page can have been saved again after the copy was made, on the same day too.
 
 A capture note is a top-level `discovered_via` or `access_note` string: how the
 corpus found or fetched the document. An ISO date directly after a lead that the
@@ -1623,6 +1628,24 @@ An excerpt has to hold a whole word of the part. A citation counts whole or not 
 all, and it has to name this unit: "8(2)xyz", "8(2)/a", "x/.../8(2)", the range
 "8(2)–(3)", "§ 8(2)" and "§ 9 Absatz 2" of another law cover nothing.
 
+**How the check reads a designation and a quote.** In a numbered New Zealand
+row, `8(1) [Absatz 1, Buchstabe a]` covers only (1)(a). The two paths must
+agree at every shared level. An unfinished designation, `8(2) [Absatz 3]`
+and the spaced range `8(2) – (3)` cover nothing. A qualifier cannot extend
+a citation past a fragment such as `#receipt`.
+Each explicit part in `8(1) [Absatz 1], 8(2) [Absatz 2]` counts, including
+when “and” joins the citations. Without an explicit part, a qualifier must
+end the citation at a full stop, semicolon, line break or the end of the text.
+A dash before a date or duration, as in `8(2) – 1 April 2026` or
+`8(2) – 52 weeks`, leaves (2) covered.
+
+A quote found only in a publisher's note gives no credit. The same words in
+the law still count. A history note ends at its full stop, even when law
+follows on the same line. The stops in “No. 5”, “St. John” and “2.3” do not
+end it. Two consecutive history notes on one line are both left out.
+An unfinished note stops at the next label. Combining marks belong to the
+word, so a quote ending just before a mark can cut a word short.
+
 A marked label without any text below it is still asked for, since the row may have
 lost that text. Only a citation covers it.
 
@@ -1842,6 +1865,30 @@ one yes or no for the import gives both asserted results. This covers formulas o
 `and`, `or` and `not` with a `Judgment` result. An import that may differ, or that
 either value would fit, stays refused.
 
+**The phaseout definitions of Rev. Proc. 2026-35, section 3.06.** The section says twice
+that an amount is met by "adjusted gross income (or, if greater, earned income)". For
+`complete-source-unit:tests/exception-pair-missing` such a definition counts as shown
+(`harness/printed_phaseout_definitions.py`) only in one form, for joint returns and for all
+other filing statuses:
+
+- `eitc_printed_phaseout_begun_joint` and `..._other`, `eitc_printed_phaseout_complete_joint`
+  and `..._other` are exactly `max(adjusted_gross_income, earned_income)` compared with
+  their own amount, `>` for "above" and `>=` for "at or above";
+- the amount is the table's cell for `min(qualifying_child_count, 3)`, and the table holds
+  the four amounts of its printed row;
+- no income and no number of children is a rule of the module, and only earned income may
+  be imported, from section 32(c)(2) of the Code;
+- two cases differ in one input, and the adjusted gross income never meets the amount. In
+  one case the earned income is the greater one and meets the amount. In the other it
+  doesn't, and a local input for it is below the adjusted gross income.
+
+Any other form is refused, also a right one. An imported earned income has no value in this
+check. There the two results prove only that it meets the amount in one case and not in
+the other. In the other case it may tie with the adjusted gross income or be greater, and
+the check doesn't know whether the changed input belongs to the earned income. So such a
+pair shows less than one with a local input; the form of the formula is as strict as there.
+No other section can use this route: page 14 of Rev. Proc. 2025-32 keeps its own.
+
 **A derived relation that a rule counts.** No companion test can assert a
 `derived_relation`. It needs no assertion of its own when a case asserts a rule that
 counts or sums over it (`len`, `count_where`, `sum`, `sum_where`), directly or through
@@ -1949,25 +1996,25 @@ The engine runs the version in force on the first day of a case's period. A
 rule that starts on 2026-04-02 has no version on 2026-04-01, so a case with
 `period: 2026-04` cannot run. The check `tests:period/before-start`
 ([`companion_period_start.py`](../src/axiom_encode/harness/companion_period_start.py),
-issue #2940) finds this before the engine runs the case. When possible, it
-names the first full period of the same kind and length whose first day falls
-within a version of every asserted output, here `2026-05`. The case still fails, and nothing
-rewrites it.
+issue #2940) recognizes this. The case runs and fails with the engine's words, as
+before. Beside them, the feedback for the next try gets the start date and, when
+possible, the first full period of the same kind and length whose first day falls
+within a version of every asserted output, here `2026-05`. Nothing rewrites the case.
 
-- It reports only a case in which an asserted output has no version yet. Such a
-  case can't pass: the engine refuses a late derived output, and the runner a
-  late parameter. The other outputs of the case are still judged when no derived
-  output is late, and its parameters always. A gap between two versions, a day after
-  the last version, and a rule that the asserted output only reads stay with
-  the engine and its own message.
-- A missing output keeps its own finding unless its late start explains the
-  omission. Replay counts both parameter-only and derived period findings as
-  `tests:execution-failed`.
+- It speaks only about a case in which an asserted output has no version yet. Such
+  a case can't pass: the engine refuses a late derived output, and the runner a
+  late parameter. A gap between two versions, a day after the last version, and a
+  rule that the asserted output only reads get no advice.
+- **A finding's text stays as it is.** It is part of the fingerprint of every waiver
+  that holds the finding, so new words change all of those waivers, and the verifier
+  of a rules repository can then not move on. A better hint for the encoder goes
+  into the `fix`, `expected` and `found` of the typed finding, which only the
+  feedback shows. Tests pin the texts of this finding and of
+  `temporal-dependency-coverage`.
 - The search follows days, weeks, whole months and years. It preserves custom
   names as YAML text. If the interval is irregular, a version is unreadable or
-  no common period fits, the finding gives only the earliest known date.
+  no common period fits, the advice gives only the earliest known date.
   Check each output's versions before choosing a period.
-- The runner of `axiom-encode test` still shows the engine's message.
 
 ## The engine's record of a test case
 

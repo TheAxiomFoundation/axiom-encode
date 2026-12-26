@@ -542,14 +542,41 @@ SAME_LINE_SPACES = tuple(
     for char in map(chr, range(0x110000))
     if re.fullmatch(r"\s", char) and char not in LINE_BREAKS
 )
-# The extractor reads "per centimetre" and "percentile" as "per cent" and
-# "percent"; the gate takes neither as a marker. The extractor also reads across
-# a line break inside "per cent", where the gate keeps its old reading.
-DIFFERENTIAL_MARKERS = tuple(
-    marker
-    for marker in MARKERS
-    if marker not in ("per centimetre", "percentile", "per\ncent")
+# The extractor reads across a line break inside "per cent", where the gate
+# keeps its old reading.
+DIFFERENTIAL_MARKERS = tuple(marker for marker in MARKERS if marker != "per\ncent")
+
+
+@pytest.mark.parametrize(
+    ("number", "suffix"),
+    [
+        ("5", "per centimetre"),
+        ("2.5", "percentile"),
+        ("12", "percentiles"),
+        ("2½", "percentile"),
+        ("2 6/7", "per centimetre"),
+        ("2 6/7", "percentile"),
+    ],
 )
+def test_longer_words_leave_the_numeral_unscaled(number: str, suffix: str) -> None:
+    text = f"{number} {suffix}"
+    assert GROUNDING(text) == GROUNDING(f"{number} units")
+    assert not vp._iter_ascii_mixed_fraction_percentage_component_values(text)
+
+
+@pytest.mark.parametrize(
+    "marker", ["per cent.", "percent", "per centum", "percentage point", "%"]
+)
+def test_percent_markers_keep_their_rate(marker: str) -> None:
+    text = f"5 {marker}"
+    assert {item.value for item in GROUNDING(text)} == {0.05}
+    assert any(item.has_rate_context for item in GROUNDING(text))
+
+
+def test_percentile_does_not_exclude_a_section_target() -> None:
+    pattern = vp._SOURCE_REFERENCE_PATTERNS[0]
+    assert pattern.match("section 5 percentile")
+    assert not pattern.match("section 5 per cent.")
 
 
 def mixed_number_texts(
