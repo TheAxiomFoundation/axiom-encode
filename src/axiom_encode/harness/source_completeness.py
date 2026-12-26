@@ -33848,6 +33848,7 @@ def _companion_test_issues(
         return schedule_incomes.get((branch.start, branch.end), ())
 
     allocation_gaps = {}
+    missing_numbers: dict[SourceStructureBranch, _MissingFormulaNumbers] = {}
     missing_formula_branches = _unwitnessed_formula_branches(
         tuple(
             branch
@@ -33868,6 +33869,7 @@ def _companion_test_issues(
                 local_rules=local_rules,
             )
         ),
+        missing_numbers=missing_numbers,
         allocation_gaps=allocation_gaps,
         execution_evidence=execution_evidence,
         local_relation_context=local_relation_context,
@@ -34101,6 +34103,7 @@ def _companion_test_issues(
                 f"formula branch {branch.label} at "
                 f"{_branch_citation(corpus_citation_path, branch)}. Exact source "
                 f"computation ({source_location}): `{source_excerpt}`. "
+                f"{missing_numbers.get(branch, _MissingFormulaNumbers()).feedback(branch)}"
                 f"{witness_requirement}{observed_period_detail}"
                 f"{source_binding_detail}{dependency_detail}{row_count_detail} "
                 "Each formula branch needs distinct executed "
@@ -36675,9 +36678,38 @@ def _most_specific_containing_branch(
     )
 
 
+@dataclass
+class _MissingFormulaNumbers:
+    """Only report numbers absent across all compared executions and readings."""
+
+    common: set[tuple[int, str, float]] | None = None
+
+    def record(self, missing: set[tuple[int, str, float]]) -> None:
+        self.common = missing if self.common is None else self.common & missing
+
+    def feedback(self, branch: SourceStructureBranch) -> str:
+        if not self.common:
+            return ""
+        offset, raw, value = min(self.common)
+        text = branch.text
+        if offset < 0 or text[offset : offset + len(raw)] != raw:
+            text = branch.computation_text
+            offset = text.find(raw)
+        context = text
+        if offset >= 0:
+            start = text.rfind(" ", 0, max(0, offset - 32)) + 1
+            end = text.find(" ", offset + len(raw) + 32)
+            context = text[start : end if end >= 0 else None]
+        return (
+            f"No matching formula value for `{raw}` ({value:g}) "
+            f"in `{_bounded_source_feedback_excerpt(context)}`. "
+        )
+
+
 def _unwitnessed_formula_branches(
     branches: Sequence[SourceStructureBranch],
     *,
+    missing_numbers: dict[SourceStructureBranch, _MissingFormulaNumbers] | None = None,
     allocation_gaps: dict[SourceStructureBranch, set[str]] | None = None,
     source_text: str = "",
     represented_annual_spans: set[tuple[int, int]] | None = None,
@@ -36706,6 +36738,11 @@ def _unwitnessed_formula_branches(
     candidate_witnesses = {
         branch: _formula_branch_test_witnesses(
             branch,
+            missing_numbers=(
+                missing_numbers.setdefault(branch, _MissingFormulaNumbers())
+                if missing_numbers is not None
+                else None
+            ),
             printed_operations=printed_operations,
             operand_declarations=operand_declarations,
             certified_replacement=certified_replacement,
@@ -37634,6 +37671,7 @@ def _statutory_credit_execution_binds_operands(
 def _formula_branch_test_witnesses(
     branch: SourceStructureBranch,
     *,
+    missing_numbers: _MissingFormulaNumbers | None = None,
     corpus_citation_path: str,
     principal_rules: dict[str, dict[str, Any]],
     rule_names: set[str],
@@ -37745,6 +37783,7 @@ def _formula_branch_test_witnesses(
             )
             if not _formula_execution_is_source_branch_witness(
                 execution,
+                missing_numbers=missing_numbers,
                 printed_operations=printed_operations,
                 branch=branch,
                 operand_declarations=operand_declarations,
@@ -38377,6 +38416,39 @@ def _method_sequence_adverb_spans(text: str) -> tuple[tuple[int, int], ...]:
     )
 
 
+_NONNUMERIC_ORDINAL = re.compile(
+    r"\b(?:(?:a\s+)?third(?=(?:-|\s+)(?:parties|party|persons?)\b)"
+    r"|second(?=\s+opinions?\b))",
+    re.IGNORECASE,
+)
+_PERSON_COUNT_CUE = re.compile(
+    rf"\b(?:first|{_ENGLISH_ORDINAL_WORD}|\d+(?:st|nd|rd|th)|each|additional|"
+    r"household\s+members?)\b",
+    re.IGNORECASE,
+)
+
+
+def _nonnumeric_ordinal_spans(text: str) -> Iterator[tuple[int, int]]:
+    for match in _NONNUMERIC_ORDINAL.finditer(text):
+        before, after = text[: match.start()], text[match.end() :]
+        if re.search(
+            r"\b(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)[- ]$",
+            before,
+            re.I,
+        ):
+            continue
+        if re.match(r"(?:-|\s+)persons?\b", after, re.I):
+            # A position in a household or an enumeration still counts.
+            if (
+                re.search(r"\bthe\s+$", before, re.I)
+                or re.match(r"(?:-|\s+)persons?\s+in\s+the\s+household\b", after, re.I)
+                or _PERSON_COUNT_CUE.search(before)
+                or _PERSON_COUNT_CUE.search(after)
+            ):
+                continue
+        yield match.span()
+
+
 def _formula_branch_computation_occurrences(
     branch: SourceStructureBranch,
     *,
@@ -38397,7 +38469,10 @@ def _formula_branch_computation_occurrences(
                 _mask_numeric_spans(branch.text, represented_years),
                 branch.structural_numeric_spans,
             ),
-            _method_sequence_adverb_spans(branch.text),
+            (
+                *_method_sequence_adverb_spans(branch.text),
+                *_nonnumeric_ordinal_spans(branch.text),
+            ),
         )
     )
     fractional_percentages = _source_fractional_percentage_occurrences(recall_text)
@@ -39110,6 +39185,7 @@ def _formula_execution_is_source_branch_witness(
     execution: _FormulaExecution | None,
     branch: SourceStructureBranch,
     *,
+    missing_numbers: _MissingFormulaNumbers | None = None,
     rule: dict[str, Any],
     case: dict[str, Any],
     principal_rules: dict[str, dict[str, Any]],
@@ -39229,6 +39305,7 @@ def _formula_execution_is_source_branch_witness(
             _formula_execution_matches_source_branch(
                 binding_execution,
                 reading,
+                missing_numbers=missing_numbers,
                 source_operation_kinds=operation_kinds,
                 printed_operations=printed_operations,
                 source_text=source_text,
@@ -40596,6 +40673,7 @@ def _formula_execution_matches_source_branch(
     execution: _FormulaExecution,
     branch: SourceStructureBranch,
     *,
+    missing_numbers: _MissingFormulaNumbers | None = None,
     annual_evidence: tuple[_AnnualSourceEvidence, ...] = (),
     measurement_evidence: tuple[MeasurementSourceEvidence, ...] = (),
     interval: _NumericInterval | None,
@@ -40886,14 +40964,18 @@ def _formula_execution_matches_source_branch(
             occurrence.is_word_number,
         )
         evidence_groups.setdefault(key, []).append(occurrence)
-    return bool(candidate_values) and all(
-        any(
+    missing = {
+        (alternatives[0].start, alternatives[0].raw, alternatives[0].value)
+        for alternatives in evidence_groups.values()
+        if not any(
             numeric_value_is_grounded(value, (source_occurrence,))
             for source_occurrence in alternatives
             for value in candidate_values
         )
-        for alternatives in evidence_groups.values()
-    )
+    }
+    if missing_numbers is not None:
+        missing_numbers.record(missing)
+    return not missing
 
 
 # Every temporal occurrence in a source text asks the same question of the

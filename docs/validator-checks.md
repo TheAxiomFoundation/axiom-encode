@@ -1692,6 +1692,12 @@ it reads quotes a number in the clause. A rule it calls can supply its own
 evidence. Quoting “long period” here and “70 days” elsewhere cannot account
 for a missing 70 dollars.
 
+The formula witness check ignores “third” (including “a third”) before party,
+parties, person or persons, with a space or hyphen, and “second” before opinion
+or opinions. It keeps possible counts such as “the third person in the household”
+and fractions such as “a third of the limit”. When a printed number is missing
+across the compared formulas, the finding quotes it with nearby source words.
+
 **Formula and rounding clauses.** `complete-source-unit:tests/formula-branch-unwitnessed`
 and `complete-source-unit:tests/rounding-unwitnessed` read a clause as printed
 and then, where a mark in it holds a digit, once more without the marked
