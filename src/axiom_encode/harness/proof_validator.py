@@ -2422,6 +2422,10 @@ _DEEPER_ROMAN_COORDINATE_RE = re.compile(
     r"(?:\s*(?P<separator>[^\w\s])\s*"
     r"\((?P<end>[ivxlcdmIVXLCDM]+)\))?"
 )
+# One citation of a Roman item under an uppercase paragraph: (b)(1)(A)(i).
+_UPPERCASE_ROMAN_CITATION_RE = re.compile(
+    r"[^()]*\(([a-z])\)\s*\((\d+)\)\s*\(([A-Z])\)\s*\([ivxlcdm]+\)[^()]*"
+)
 _SUBSECTION_RANGE_SEPARATORS = frozenset(
     {
         "-",  # HYPHEN-MINUS
@@ -2544,6 +2548,11 @@ def _rule_source_deeper_roman_scope(
             current = scope.setdefault(chain, set())
             assert isinstance(current, set)
             current.update(markers)
+        item = re.match(r"\s*\(([ivxlcdm]+)\)", rule_source[match.end() :])
+        if match.group("start").isupper() and item is not None:
+            # In (b)(6)(I)(i), (I) can also be a paragraph with an item (i).
+            paragraph = (*chain, match.group("start"))
+            scope[paragraph] = (scope.get(paragraph) or set()) | {item.group(1)}
     return {
         chain: None if markers is None else frozenset(markers)
         for chain, markers in scope.items()
@@ -2975,6 +2984,24 @@ def _proof_excerpt_subsection_scope_issues(
         source_text=source_text,
         evidence_text=evidence_text,
     )
+    cited_owner = _UPPERCASE_ROMAN_CITATION_RE.fullmatch(rule_source)
+    if (
+        roman_evidence_marker is not None
+        and cited_owner is not None
+        and source_chain is not None
+        and source_chain[-1].isupper()
+        and source_chain != cited_owner.groups()
+    ):
+        # The text itself puts the item under another uppercase paragraph.
+        return [
+            _out_of_scope_issue(
+                label=label,
+                field=field,
+                rule_source=rule_source,
+                marker=roman_evidence_marker.group("marker"),
+                evidence_text=evidence_text,
+            )
+        ]
     verified_broad_alpha = independently_broad and (
         _source_text_is_exact_evidence_scalar(source_text, evidence_text)
         or _source_evidence_is_direct_alpha_header(
@@ -3603,7 +3630,9 @@ def _source_flattened_alpha_numeric_roman_coordinate_occurrences(
     indentation.  This pass recognizes only alphabetic parents established in
     ascending order and Roman children established in canonical ascending
     order.  Those constraints keep an isolated Roman-looking letter or a
-    numeric sibling from being assigned to the claimed parent.
+    numeric sibling from being assigned to the claimed parent.  An uppercase
+    paragraph, as in ``(b)(1)(A)(i)``, joins the chain when it stands before
+    any Roman item and the letters run in order from ``(A)``.
     """
     flat_coordinate_token = rf"(?:{_STRUCTURAL_COORDINATE_TOKEN}|[A-Z])"
     header_pattern = re.compile(
@@ -3628,12 +3657,12 @@ def _source_flattened_alpha_numeric_roman_coordinate_occurrences(
         ]
         alpha_parent: str | None = None
         next_alpha = "a"
-        current_chain: tuple[str, str] | None = None
+        current_chain: tuple[str, ...] | None = None
         next_roman_value = 1
         roman_sequence_established = False
         alpha_sequence_started = False
         leading_numeric_owner_seen = False
-        suspended_chain: tuple[str, str] | None = None
+        suspended_chain: tuple[str, ...] | None = None
         suspended_next_roman_value = 1
         suspended_chain_tainted = False
         for header_index, header in enumerate(baseline_headers):
@@ -3693,6 +3722,7 @@ def _source_flattened_alpha_numeric_roman_coordinate_occurrences(
             uppercase_roman_transition = (
                 token.isupper()
                 and current_chain is not None
+                and len(current_chain) == 2
                 and roman_value == next_roman_value
                 and (
                     len(token) > 1
@@ -3704,13 +3734,34 @@ def _source_flattened_alpha_numeric_roman_coordinate_occurrences(
                 )
             )
             if token.isupper() and not uppercase_roman_transition:
+                if current_chain is not None and (
+                    token == chr(ord(current_chain[2]) + 1)
+                    if len(current_chain) == 3
+                    else token == "A" and not roman_sequence_established
+                ):
+                    # (A) before any Roman item is a paragraph; (B) follows it.
+                    current_chain = (*current_chain[:2], token)
+                    next_roman_value = 1
+                    roman_sequence_established = False
+                    continue
                 if current_chain is not None and suspended_chain is None:
                     suspended_chain = current_chain
                     suspended_next_roman_value = next_roman_value
-                    suspended_chain_tainted = False
+                    # Only a Roman list begun right under the number resumes.
+                    suspended_chain_tainted = (
+                        len(current_chain) == 3 or not roman_sequence_established
+                    )
                 current_chain = None
                 roman_sequence_established = False
                 continue
+            if (
+                token.isdigit()
+                and current_chain is not None
+                and len(current_chain) == 3
+                and not roman_sequence_established
+            ):
+                # A number right under (A) may open a deeper list.
+                alpha_parent = None
             if suspended_chain is not None and token.isdigit():
                 suspended_chain_tainted = True
                 current_chain = None

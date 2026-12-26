@@ -29141,6 +29141,148 @@ def test_rulespec_proof_validator_allows_lone_flat_roman_before_uppercase_child(
     assert result.issues == []
 
 
+_FLAT_UPPERCASE_NOTICES = """Sec. 1.1 Notices.
+(a) Scope. This section applies to notices.
+(b) Notice requirements.
+(1) The agency must send a notice that states:
+(A) For a denial:
+(i) The reason for the decision.
+(ii) The right to appeal.
+(B) For an approval, the effective date."""
+
+
+@pytest.mark.parametrize(
+    ("citation", "accepted"),
+    [
+        ("(b)(1)(A)(i)", True),
+        ("(b)(1)(i)", False),
+        ("(b)(1)(B)(i)", False),
+        ("(a)(i)", False),
+    ],
+)
+def test_flat_uppercase_roman_scope(citation, accepted):
+    content = _proof_scope_fixture(
+        rule_source=f"42 CFR 1.1{citation}",
+        excerpt="(i) The reason for the decision.",
+    )
+    result = validate_rulespec_proofs(
+        content, source_texts={"us-nj/statute/54a:4-7": _FLAT_UPPERCASE_NOTICES}
+    )
+    assert result.passed is accepted
+    if not accepted:
+        assert any(
+            "outside the rule's declared subsection scope" in i for i in result.issues
+        )
+
+
+def _flat_uppercase_excerpt_passes(
+    source, citation, excerpt="(i) The reason for the decision."
+):
+    return not proof_validator._proof_excerpt_subsection_scope_issues(
+        source_text=source,
+        evidence_text=excerpt,
+        rule_source=f"42 CFR 1.1{citation}",
+        label="rule",
+        field="excerpt",
+    )
+
+
+def _flat_uppercase_owners(source):
+    return [
+        ("".join(f"({level})" for level in chain), marker)
+        for chain, marker, _ in (
+            proof_validator._source_flattened_alpha_numeric_roman_coordinate_occurrences(
+                source
+            )
+        )
+    ]
+
+
+def test_flat_uppercase_roman_owners():
+    source = (
+        _FLAT_UPPERCASE_NOTICES
+        + "\n(i) The start date.\n(2) A late notice states:\n(i) The delay."
+    )
+    assert _flat_uppercase_owners(source) == [
+        ("(b)(1)(A)", "i"),
+        ("(b)(1)(A)", "ii"),
+        ("(b)(1)(B)", "i"),
+        ("(b)(2)", "i"),
+    ]
+    # A number under a childless (B) may open a deeper list, not another (1).
+    source = _FLAT_UPPERCASE_NOTICES + "\n(1) By mail:\n(i) The postmark."
+    assert _flat_uppercase_owners(source) == [
+        ("(b)(1)(A)", "i"),
+        ("(b)(1)(A)", "ii"),
+    ]
+
+
+@pytest.mark.parametrize(
+    "upper", ["(B)", "(A) First.\n(C)", "(A) First.\n(A)", "(A) First.\n(1)"]
+)
+def test_flat_uppercase_roman_uncertain_owner(upper):
+    source = _FLAT_UPPERCASE_NOTICES.replace("(A)", upper)
+
+    assert _flat_uppercase_owners(source) == []
+    assert not _flat_uppercase_excerpt_passes(source, "(b)(1)(i)")
+    # The text proves no other paragraph, so a citation of one stands.
+    assert _flat_uppercase_excerpt_passes(source, "(b)(1)(A)(i)")
+
+
+def test_flat_uppercase_roman_does_not_resume_past_the_next_paragraph():
+    source = _FLAT_UPPERCASE_NOTICES.replace(
+        "(ii) The right to appeal.\n(B) For an approval, the effective date.",
+        "(I) In plain words.\n(II) In full.\n(B) For an approval: (i) the date;\n"
+        "(ii) The amount.",
+    )
+
+    assert _flat_uppercase_owners(source) == [("(b)(1)(A)", "i")]
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "(b) Notices.\n  (1) A notice states:\n    (A) For a denial:\n"
+        "      (i) The reason for the decision.\n      (ii) The right to appeal.",
+        "(a) Scope.\n(b) Notices.\n(1)(A) For a denial, a notice states:\n"
+        "(i) The reason for the decision.\n(ii) The right to appeal.",
+        "(A) For a denial, the sum of\u2014 (i) The reason for the decision. "
+        "(ii) The right to appeal.",
+    ],
+    ids=["indented", "two-levels-on-one-line", "inline-from-uppercase"],
+)
+def test_uppercase_roman_citation_passes_where_the_owner_is_unread(source):
+    assert _flat_uppercase_excerpt_passes(source, "(b)(1)(A)(i)")
+
+
+@pytest.mark.parametrize(
+    ("citation", "excerpt"),
+    [
+        ("(b)(1)(A)(i) and (ii)", "(ii) The right to appeal."),
+        ("(b)(1)(A) and (b)(1)(B)(i)", "(i) The reason for the decision."),
+    ],
+)
+def test_uppercase_roman_citation_of_two_places_passes(citation, excerpt):
+    assert _flat_uppercase_excerpt_passes(_FLAT_UPPERCASE_NOTICES, citation, excerpt)
+
+
+def test_flat_uppercase_paragraph_i_is_a_letter():
+    letters = "".join(f"({letter}) Item {letter}.\n" for letter in "ABCDEFGH")
+    source = _FLAT_UPPERCASE_NOTICES.replace("(A)", f"{letters}(I)")
+
+    assert _flat_uppercase_owners(source) == [("(b)(1)(I)", "i"), ("(b)(1)(I)", "ii")]
+    assert _flat_uppercase_excerpt_passes(source, "(b)(1)(I)(i)")
+    assert _flat_uppercase_excerpt_passes(source, "(b)(1)(I)(i) and (b)(1)(I)(ii)")
+    assert not _flat_uppercase_excerpt_passes(source, "(b)(1)(H)(i)")
+    assert not _flat_uppercase_excerpt_passes(source, "(b)(1)(i)")
+
+    childless = source.replace("(I)", "(I) Item I.\n(J)")
+    assert _flat_uppercase_owners(childless) == [
+        ("(b)(1)(J)", "i"),
+        ("(b)(1)(J)", "ii"),
+    ]
+
+
 def test_rulespec_proof_validator_resumes_after_flat_uppercase_children():
     excerpt = "(ii) Second Roman child after uppercase children."
     source_text = f"""(a) First top-level paragraph.

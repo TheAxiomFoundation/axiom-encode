@@ -541,6 +541,11 @@ unclear | Effective 10/01/2024 -~Present
 unclear | Revision of manual 24-4; Effective 10/1/2024
 effective | Revision of the manual 24-4; Effective 10/1/2024
 """
+_DENIED = {
+    "This is no longer effective October 1, 2024.",
+    "Effective through October 1, 2024",
+    "Effective 7/1/2024 to 10/1/2024",
+}
 _OTHER_LABELS = (
     "date dates effective eff eff. issue issued revised revision rev rev. version"
     " versions updated not never longer"
@@ -566,7 +571,11 @@ def test_the_label_in_front_of_a_printed_date_gives_its_kind(line):
         ((REGULATION,), other),
     ):
         ev = evidence(unit_citation_paths=paths)
-        assert _kind("2024-10-01", ev, text) == ("printed", expected)
+        basis = start_basis(ev, date(2024, 10, 1), source_text=text)
+        # The words of three lines deny a start, which counts in a manual (#2941).
+        assert basis == (None if MANUAL in paths and text in _DENIED else "printed")
+        kind = sde.start_kind(ev, date(2024, 10, 1), "printed", source_text=text)
+        assert kind == expected
 
 
 @pytest.mark.parametrize(
@@ -587,10 +596,11 @@ def test_a_word_in_front_takes_the_label_from_the_date(front):
 
 def test_the_window_in_front_of_the_date_can_cut_the_word():
     # The label is seen in the last 64 characters: every place of the cut.
+    policy = evidence(unit_citation_paths=(POLICY,))
     for front in ("This is no longer effective", "Repealed, effective"):
         for gap in range(70):
             text = f"{front}{' ' * gap} 10/1/2024"
-            assert _kind("2024-10-01", evidence(), text) == ("printed", "unclear")
+            assert _kind("2024-10-01", policy, text) == ("printed", "unclear")
 
 
 def test_a_joined_word_or_a_long_gap_gives_no_kind():
