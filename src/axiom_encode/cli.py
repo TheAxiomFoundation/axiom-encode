@@ -10828,9 +10828,11 @@ def cmd_guard_generated(args):
             ),
         )
     attestation_carry_report: dict[str, object] = {}
+    unlisted_files: list[str] = []
     issues = guard_generated_change_issues(
         repo_path,
         corpus_path=Path(args.corpus_path),
+        unlisted_files=unlisted_files,
         attestation_carry_report=attestation_carry_report,
         allow_attestation_carry=True,
         base_ref=args.base_ref,
@@ -10884,6 +10886,13 @@ def cmd_guard_generated(args):
         payload["attestation_carry"] = attestation_carry_report
     if attestation_carry_report and not args.json:
         print(_attestation_carry.guard_carry_report_text(attestation_carry_report))
+    if unlisted_files:
+        # Beside the result, not in it: a comparison reads the issues only.
+        print(
+            f"{len(unlisted_files)} RuleSpec files with issues are not listed, "
+            "because a manifest issue stands and the change does not touch them.",
+            file=sys.stderr,
+        )
     if args.json:
         print(json.dumps(payload, indent=2))
     elif issues:
@@ -31189,6 +31198,7 @@ def guard_generated_change_issues(
     producer_guidance_records: list[dict[str, object]] | None = None,
     attestation_carry_report: dict[str, object] | None = None,
     allow_attestation_carry: bool = False,
+    unlisted_files: list[str] | None = None,
 ) -> list[str]:
     """Return issues for changes not bound to the signed local release.
 
@@ -31198,6 +31208,8 @@ def guard_generated_change_issues(
     ``attestation_carry_report`` instead of failing its release identity.
     When the corpus pin moves, the guard compares the two pins for each
     manifest that names neither of them and does not carry.
+    ``unlisted_files`` receives the files whose issues a full-tree result
+    leaves out beside a manifest issue.
     """
 
     kwargs = {
@@ -31212,6 +31224,8 @@ def guard_generated_change_issues(
         "producer_guidance_request": producer_guidance_request,
         "producer_guidance_records": producer_guidance_records,
     }
+    if unlisted_files is not None:
+        kwargs["unlisted_files"] = unlisted_files
     carry, report = None, None
     if (
         allow_attestation_carry
@@ -31598,6 +31612,7 @@ def _ordered_guard_change_issues(
     expected_encoder_checkout: Path | None = None,
     producer_guidance_request: ProducerGuidanceVerificationRequest | None = None,
     producer_guidance_records: list[dict[str, object]] | None = None,
+    unlisted_files: list[str] | None = None,
 ) -> list[str]:
     """Return issues for changes not bound to the signed local release.
 
@@ -31986,15 +32001,32 @@ def _ordered_guard_change_issues(
         return manifest_issues
 
     # A full-tree result is compared between a base and a head, so a standing
-    # manifest issue must not hide the module issues. A changed-file result is
-    # not compared; its manifest issues alone refuse the change.
-    issues: list[str] = []
+    # manifest issue must not hide the module issues of the change. The encoder
+    # that reads the base may be an earlier one that reports manifest issues
+    # alone, and then an issue of a file that the change leaves as it is would
+    # read as new. So beside a manifest issue the issues of a file are listed
+    # when the change touches the file, and the file is counted when it does
+    # not. A changed-file result is not compared; its manifest issues alone
+    # refuse the change.
+    touched = (
+        _guard_touched_rulespec_files(
+            repo_path,
+            changed,
+            protected,
+            base_ref=base_ref,
+            base_tree_cache=base_tree_cache,
+        )
+        if manifest_issues and base_ref is not None
+        else None
+    )
+    by_file: dict[str, list[str]] = {}
     unverified_owners = (
         _unverified_manifest_claims(repo_path, surviving_manifest_paths)
         if manifest_issues
         else {}
     )
     for path in protected:
+        issues = by_file.setdefault(path, [])
         expected_hashes = manifest_entries.get(path)
         if expected_hashes is None:
             missing = f"{path} is missing a matching {APPLIED_ENCODING_MANIFEST_DIR.as_posix()} manifest"
@@ -32034,30 +32066,37 @@ def _ordered_guard_change_issues(
                 f"{path} content does not match the encoder apply manifest sha256"
             )
 
-    issues.extend(
-        _generated_provenance_gate_issues(
-            repo_path,
-            historical_verification=all_files or retrospective,
-            historical_head_ref=head_ref,
-            retrospective=retrospective,
-            protected=protected,
-            surviving_manifest_paths=surviving_manifest_paths,
-            roots=roots,
-            local_corpus_release=local_corpus_release,
-            expected_encoder_identity=expected_encoder_identity,
-            expected_waiver_set_sha256=expected_manifest_waiver_set_sha256,
-            expected_legacy_replacement_waiver_set_sha256=(current_waiver_set_sha256),
-            post_waiver_dependent_manifests=post_waiver_dependent_manifests,
-            path_migration_receipt_proof_cache=(path_migration_receipt_proof_cache),
-            admitted_metadata_migration_manifests=(
-                admitted_metadata_migration_manifests
-            ),
-        )
+    provenance_by_file = _generated_provenance_gate_issues_by_file(
+        repo_path,
+        historical_verification=all_files or retrospective,
+        historical_head_ref=head_ref,
+        retrospective=retrospective,
+        protected=protected,
+        surviving_manifest_paths=surviving_manifest_paths,
+        roots=roots,
+        local_corpus_release=local_corpus_release,
+        expected_encoder_identity=expected_encoder_identity,
+        expected_waiver_set_sha256=expected_manifest_waiver_set_sha256,
+        expected_legacy_replacement_waiver_set_sha256=(current_waiver_set_sha256),
+        post_waiver_dependent_manifests=post_waiver_dependent_manifests,
+        path_migration_receipt_proof_cache=(path_migration_receipt_proof_cache),
+        admitted_metadata_migration_manifests=(admitted_metadata_migration_manifests),
     )
 
     # The checks above can state one issue twice, or name a module already.
     manifest_issues = list(dict.fromkeys(manifest_issues))
-    issues = [issue for issue in issues if issue not in manifest_issues]
+    found = [
+        (path, issue)
+        for issues_by_file in (by_file, provenance_by_file)
+        for path, file_issues in issues_by_file.items()
+        for issue in file_issues
+        if issue not in manifest_issues
+    ]
+    if touched is not None:
+        if unlisted_files is not None:
+            unlisted_files.extend(sorted({path for path, _ in found} - touched))
+        found = [(path, issue) for path, issue in found if path in touched]
+    issues = [issue for _, issue in found]
     if issues and not manifest_issues:
         # Beside a manifest issue this would name a manifest that moved away,
         # for the sake of a module issue that stood before.
@@ -32066,6 +32105,23 @@ def _ordered_guard_change_issues(
             for path in missing_manifest_paths
         )
     return [*manifest_issues, *issues]
+
+
+def _rulespec_files_named_by_manifest(raw: bytes | None) -> set[str]:
+    """The possible RuleSpec files that a manifest names, without verifying it."""
+
+    try:
+        payload = json.loads(raw or b"")
+    except (ValueError, RecursionError):
+        return set()
+    applied_files = payload.get("applied_files") if isinstance(payload, dict) else None
+    return {
+        item["path"]
+        for item in (applied_files if isinstance(applied_files, list) else ())
+        if isinstance(item, dict)
+        and isinstance(item.get("path"), str)
+        and _can_name_rulespec_file(item["path"])
+    }
 
 
 def _unverified_manifest_claims(
@@ -32101,16 +32157,7 @@ def _unverified_manifest_claims(
             payload = json.loads(raw)
         except (OSError, RuntimeError, ValueError, RecursionError):
             pass
-        applied_files = (
-            payload.get("applied_files") if isinstance(payload, dict) else None
-        )
-        named = {
-            item["path"]
-            for item in (applied_files if isinstance(applied_files, list) else ())
-            if isinstance(item, dict)
-            and isinstance(item.get("path"), str)
-            and _can_name_rulespec_file(item["path"])
-        }
+        named = _rulespec_files_named_by_manifest(raw)
         if named:
             is_signed = verifier is not None and _is_signed_owner_manifest(
                 payload,
@@ -32240,6 +32287,63 @@ def _guard_base_receipt_bytes(
     except (OSError, ValueError, UnicodeError):
         return None, [f"{label} is not an exact bounded regular base receipt"]
     return completed.stdout, []
+
+
+def _guard_touched_rulespec_files(
+    repo_path: Path,
+    changed: Sequence[str],
+    protected: Sequence[str],
+    *,
+    base_ref: str,
+    base_tree_cache: dict[str, _GuardBaseReceiptTree],
+) -> set[str] | None:
+    """The RuleSpec files that a change touches.
+
+    A module and its companion test count together: when one of them changes,
+    and when a manifest changes that names one of them or stands at the
+    module's position, on the base or on the head. A protected file that the base
+    holds at no such path is touched too, whatever the list of changed paths says.
+    None when the base cannot be read: then the caller must leave out no file.
+    """
+
+    if base_ref not in base_tree_cache:
+        base_tree_cache[base_ref] = _guard_base_receipt_tree(repo_path, base_ref)
+    base_tree = base_tree_cache[base_ref]
+    if base_tree.issue:
+        return None
+    touched = {p for p in protected if os.fsencode(p) not in base_tree.records}
+    for path in changed:
+        relative = Path(path)
+        # The files that ``_all_applied_encoding_manifest_paths`` reads.
+        if not (
+            relative.is_relative_to(APPLIED_ENCODING_MANIFEST_DIR)
+            and relative.name.endswith(".json")
+        ):
+            touched.add(path)
+            continue
+        module = relative.relative_to(APPLIED_ENCODING_MANIFEST_DIR)
+        touched.add(module.with_suffix(RULESPEC_FILE_SUFFIX).as_posix())
+        at_base, read_issues = _guard_base_receipt_bytes(
+            repo_path, base_ref, relative, base_tree_cache=base_tree_cache
+        )
+        if read_issues:
+            return None
+        touched |= _rulespec_files_named_by_manifest(at_base)
+        with contextlib.suppress(OSError, RuntimeError, ValueError):
+            touched |= _rulespec_files_named_by_manifest(
+                read_bounded_regular_file(
+                    Path(repo_path),
+                    Path(repo_path) / relative,
+                    label="changed encoder apply manifest",
+                    max_bytes=4 * 1024 * 1024,
+                )
+            )
+    return {
+        path.removesuffix(RULESPEC_FILE_SUFFIX).removesuffix(".test") + suffix
+        for path in touched
+        if path.endswith(RULESPEC_FILE_SUFFIX)
+        for suffix in (RULESPEC_FILE_SUFFIX, RULESPEC_TEST_FILE_SUFFIX)
+    }
 
 
 def _guard_reviewed_replacement_issues(
@@ -36445,7 +36549,7 @@ def _unchanged_direct_importer_of_changed_rulespec(
     return False
 
 
-def _generated_provenance_gate_issues(
+def _generated_provenance_gate_issues_by_file(
     repo_path: Path,
     *,
     historical_verification: bool = True,
@@ -36461,7 +36565,7 @@ def _generated_provenance_gate_issues(
     path_migration_receipt_proof_cache: dict[tuple[str, str], tuple[str, ...]],
     post_waiver_dependent_manifests: frozenset[str] = frozenset(),
     admitted_metadata_migration_manifests: frozenset[str] = frozenset(),
-) -> list[str]:
+) -> dict[str, list[str]]:
     """Reject protected files authorized only by manual attestations.
 
     One exception, for the change that lands it only: a file whose owner is a
@@ -36489,8 +36593,9 @@ def _generated_provenance_gate_issues(
         post_waiver_dependent_manifests=post_waiver_dependent_manifests,
         path_migration_receipt_proof_cache=path_migration_receipt_proof_cache,
     )
-    issues: list[str] = []
+    by_file: dict[str, list[str]] = {}
     for path in protected:
+        issues = by_file.setdefault(path, [])
         records = coverage.get(path)
         if not records:
             # No covering manifest at all: the content/coverage gate above
@@ -36525,7 +36630,14 @@ def _generated_provenance_gate_issues(
             f"be produced by one of {sorted(APPLIED_ENCODING_GENERATED_BACKENDS)}; "
             "manual sign-only attestation is not accepted."
         )
-    return issues
+    return by_file
+
+
+def _generated_provenance_gate_issues(repo_path: Path, **kwargs: Any) -> list[str]:
+    """The issues of ``_generated_provenance_gate_issues_by_file``, in its order."""
+
+    by_file = _generated_provenance_gate_issues_by_file(repo_path, **kwargs)
+    return [issue for issues in by_file.values() for issue in issues]
 
 
 def _all_protected_rulespec_yaml_paths(

@@ -1434,12 +1434,6 @@ class TestGuardEndToEnd:
             if "corpus_release" in issue and "does not match" in issue
         ]
 
-    # What `--all` says about the file of a manifest that it refuses.
-    UNVERIFIED = (
-        ".axiom/encoding-manifests/us/statutes/26/1.json could not be verified, "
-        "so us/statutes/26/1.yaml has no verified manifest"
-    )
-
     def test_switch_off_keeps_the_five_identity_issues(self, tmp_path):
         repo, corpus, base = self._build(tmp_path, switch=False)
         report: dict = {}
@@ -1460,10 +1454,7 @@ class TestGuardEndToEnd:
         )
         assert len(self._identity(unwrapped)) == 5
         assert self._identity(issues) == []
-        assert [i for i in unwrapped if i not in issues] == [
-            *self._identity(unwrapped),
-            self.UNVERIFIED,
-        ]
+        assert [i for i in unwrapped if i not in issues] == self._identity(unwrapped)
         assert report["active"] is True
         assert report["carried"] == [".axiom/encoding-manifests/us/statutes/26/1.json"]
 
@@ -1493,7 +1484,7 @@ class TestGuardEndToEnd:
         ],
     )
     def test_a_staged_re_pin_allowance_can_name_every_issue(self, tmp_path, second):
-        """`--all` names the files of the stale manifest; a record can list them.
+        """A record can list every issue that `--all` adds for a stale manifest.
 
         With ``second`` the manifest covers a second file, and a broken
         manifest stands at the position of that file.
@@ -1538,7 +1529,7 @@ class TestGuardEndToEnd:
         issues = [str(issue) for issue in self._guard(repo, corpus, base)]
         # The broken manifest stands at the base too: its issue is not new.
         issues = [i for i in issues if "2.json is not an encoder apply" not in i]
-        assert self.UNVERIFIED in issues
+        assert issues and all(i.startswith(path) for i in issues)
         raw = (repo / path).read_bytes()
         records = allowance_file(
             allowance_record(
@@ -1589,7 +1580,7 @@ class TestGuardEndToEnd:
         # branch accepts the transition, and the manifest carries the
         # protected-base ledger digest it was signed under.
         assert len(self._identity(unwrapped)) == 5
-        assert unwrapped == [*self._identity(unwrapped), self.UNVERIFIED]
+        assert unwrapped == self._identity(unwrapped)
         assert issues == []
         assert report["active"] is True and report["guard_passed"] is True
         assert report["ledger_transition"] == "admitted"

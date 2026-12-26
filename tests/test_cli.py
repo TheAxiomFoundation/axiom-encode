@@ -48443,14 +48443,338 @@ class TestGuardGenerated:
         before = guard()
         assert before == [
             ".axiom/encoding-manifests/us/policies/bad.json is not an "
-            "encoder apply manifest",
-            "us/policies/plain.yaml is missing a matching "
-            ".axiom/encoding-manifests manifest",
+            "encoder apply manifest"
         ]
         (manifests / "alias.json").rename(manifests / "moved.json")
         _git(tmp_path, "add", "-A", ".axiom")
         _git(tmp_path, "commit", "-m", "move the manifest")
         assert guard() == before
+
+    MISSING = "{} is missing a matching .axiom/encoding-manifests manifest"
+    UNVERIFIED = (
+        ".axiom/encoding-manifests/us/policies/{}.json could not be verified, "
+        "so {} has no verified manifest"
+    )
+
+    @pytest.fixture
+    def standing(self, tmp_path):
+        """A base with a refused manifest, a signed module and two others."""
+
+        repo = tmp_path
+        manifests = repo / ".axiom/encoding-manifests/us/policies"
+        manifests.mkdir(parents=True)
+
+        def write_manifest(name, payload):
+            path = manifests / f"{name}.json"
+            path.write_text(json.dumps(payload))
+            path.chmod(0o644)
+
+        for name in ("signed", "plain", "other", "held"):
+            self._source_backed_rule(repo / f"us/policies/{name}.yaml")
+            (repo / f"us/policies/{name}.test.yaml").write_text("[]\n")
+        write_manifest(
+            "signed",
+            self._model_manifest(
+                [
+                    {"path": path, "sha256": _sha256_file(repo / path)}
+                    for path in (
+                        "us/policies/signed.yaml",
+                        "us/policies/signed.test.yaml",
+                    )
+                ]
+            ),
+        )
+        # Refused, and it stands at the position of another module.
+        write_manifest("aside", {"applied_files": [{"path": "us/policies/held.yaml"}]})
+
+        def commit(message):
+            _git(repo, "add", "-A", ".axiom", "us", "known-validation-gaps.yaml")
+            _git(repo, "commit", "--allow-empty", "-m", message)
+            return _git(repo, "rev-parse", "HEAD").stdout.strip()
+
+        base = commit("base")
+
+        def listed(unlisted=None, *, base_ref=None, all_files=False):
+            with patch.dict(
+                os.environ,
+                {APPLIED_ENCODING_SIGNING_PUBLIC_KEY_ENV: TEST_APPLY_PUBLIC_KEY_B64},
+            ):
+                return guard_generated_change_issues(
+                    repo,
+                    corpus_path=self.corpus_path,
+                    base_ref=base_ref,
+                    all_files=all_files,
+                    unlisted_files=unlisted,
+                )
+
+        return SimpleNamespace(
+            repo=repo,
+            base=base,
+            commit=commit,
+            listed=listed,
+            write_manifest=write_manifest,
+            refused=(
+                ".axiom/encoding-manifests/us/policies/aside.json is not an "
+                "encoder apply manifest"
+            ),
+        )
+
+    def test_all_mode_with_a_base_lists_no_untouched_file(self, standing):
+        """A change of configuration alone: the manifest issues, and a count."""
+
+        (standing.repo / "known-validation-gaps.yaml").chmod(0o644)
+        standing.commit("configuration only")
+        unlisted: list[str] = []
+        assert standing.listed(unlisted, base_ref=standing.base, all_files=True) == [
+            standing.refused
+        ]
+        assert unlisted == [
+            f"us/policies/{name}{suffix}"
+            for name in ("held", "other", "plain")
+            for suffix in (".test.yaml", ".yaml")
+        ]
+
+    @pytest.mark.parametrize("changed", ["plain.yaml", "plain.test.yaml"])
+    @pytest.mark.parametrize("change", ["edit", "delete", "rename"])
+    def test_all_mode_lists_a_file_that_the_change_touches(
+        self, standing, changed, change
+    ):
+        """A module and its companion count together, whichever changed."""
+
+        path = standing.repo / "us/policies" / changed
+        if change == "edit":
+            path.write_text(path.read_text() + "# changed\n")
+        elif change == "delete":
+            path.unlink()
+        else:
+            path.rename(path.with_name(changed.replace("plain", "renamed")))
+        standing.commit(change)
+        unlisted: list[str] = []
+        issues = standing.listed(unlisted, base_ref=standing.base, all_files=True)
+        assert issues[0] == standing.refused
+        lines = {f"us/policies/plain{s}" for s in (".yaml", ".test.yaml")}
+        if change == "rename":
+            lines.add("us/policies/" + changed.replace("plain", "renamed"))
+        assert set(issues[1:]) == {self.MISSING.format(path) for path in lines}
+        assert not any("plain" in path for path in unlisted)
+        assert "us/policies/other.yaml" in unlisted
+
+    def test_all_mode_lists_a_new_file_without_a_manifest(self, standing):
+        self._source_backed_rule(standing.repo / "us-az/policies/hand.yaml")
+        _git(standing.repo, "add", "us-az")
+        standing.commit("by hand")
+        issues = standing.listed(base_ref=standing.base, all_files=True)
+        assert issues == [
+            standing.refused,
+            self.MISSING.format("us-az/policies/hand.yaml"),
+        ]
+
+    @pytest.mark.parametrize("change", ["delete", "edit", "empty", "unreadable"])
+    def test_all_mode_lists_the_files_of_a_changed_manifest(self, standing, change):
+        """The module stays as it is: its owner went or no longer names it."""
+
+        manifest = standing.repo / ".axiom/encoding-manifests/us/policies/signed.json"
+        if change == "delete":
+            manifest.unlink()
+        elif change == "edit":
+            payload = json.loads(manifest.read_text())
+            payload["applied_files"][0]["sha256"] = "0" * 64
+            standing.write_manifest("signed", payload)
+        elif change == "empty":
+            standing.write_manifest("signed", {"applied_files": []})
+        else:
+            manifest.write_text("not json")
+        standing.commit(change)
+        unlisted: list[str] = []
+        issues = standing.listed(unlisted, base_ref=standing.base, all_files=True)
+        assert standing.refused in issues
+        for path in ("us/policies/signed.yaml", "us/policies/signed.test.yaml"):
+            assert {
+                self.MISSING.format(path),
+                self.UNVERIFIED.format("signed", path),
+            } & set(issues), path
+            assert path not in unlisted
+        assert "us/policies/plain.yaml" in unlisted
+
+    def test_all_mode_lists_the_file_that_a_new_manifest_names(self, standing):
+        """A refused manifest that the head adds, away from the module's position."""
+
+        standing.write_manifest(
+            "later", {"applied_files": [{"path": "us/policies/plain.yaml"}]}
+        )
+        standing.commit("a second refused manifest")
+        issues = standing.listed(base_ref=standing.base, all_files=True)
+        assert set(issues) == {
+            standing.refused,
+            ".axiom/encoding-manifests/us/policies/later.json is not an "
+            "encoder apply manifest",
+            self.UNVERIFIED.format("later", "us/policies/plain.yaml"),
+            self.MISSING.format("us/policies/plain.test.yaml"),
+        }
+
+    @pytest.mark.parametrize("arrival", ["linked folder", "ignored"])
+    def test_all_mode_lists_a_file_that_the_base_does_not_hold(self, standing, arrival):
+        """The list of changed paths does not name it, yet it is new."""
+
+        repo = standing.repo
+        if arrival == "ignored":
+            hand = "us/policies/hand.yaml"
+            (repo / ".git/info/exclude").write_text("hand.yaml\n")
+            self._source_backed_rule(repo / hand)
+        else:
+            hand = "us-az/policies/hand.yaml"
+            self._source_backed_rule(repo / "aside/hand.yaml")
+            (repo / "us-az").mkdir()
+            (repo / "us-az/policies").symlink_to("../aside")
+            _git(repo, "add", "aside", "us-az")
+        standing.commit("by hand")
+        unlisted: list[str] = []
+        issues = standing.listed(unlisted, base_ref=standing.base, all_files=True)
+        assert issues == [standing.refused, self.MISSING.format(hand)]
+        assert hand not in unlisted
+
+    def test_all_mode_lists_the_files_of_every_manifest_that_it_reads(self, standing):
+        """`--all` reads each name that ends in `.json`, also one without a stem."""
+
+        path = "us/policies/signed.yaml"
+        standing.write_manifest(
+            "",
+            self._model_manifest(
+                [{"path": path, "sha256": _sha256_file(standing.repo / path)}]
+            ),
+        )
+        standing.commit("a second owner")
+        issues = standing.listed(base_ref=standing.base, all_files=True)
+        assert [i for i in issues if i.startswith(f"{path} has overlapping")]
+
+    @pytest.mark.parametrize("change", ["companion", "configuration"])
+    def test_all_mode_lists_every_kind_of_file_issue_by_the_same_rule(
+        self, standing, change
+    ):
+        """A file with a verified manifest whose owner no generator made.
+
+        A change of configuration can alter the reading of an unchanged
+        manifest. A file that gets its issue that way is counted, not listed.
+        """
+
+        path = "us/policies/solo.yaml"
+        self._source_backed_rule(standing.repo / path)
+        standing.write_manifest(
+            "solo",
+            self._model_manifest(
+                [{"path": path, "sha256": _sha256_file(standing.repo / path)}]
+            ),
+        )
+        base = standing.commit("a signed module without a companion")
+        name = (
+            "us/policies/solo.test.yaml"
+            if change == "companion"
+            else ".axiom/workflow-toolchain.toml"
+        )
+        (standing.repo / name).write_text("# changed\n")
+        standing.commit(change)
+        found = f"{path} is covered only by another owner"
+        unlisted: list[str] = []
+        with patch(
+            "axiom_encode.cli._generated_provenance_gate_issues_by_file",
+            return_value={path: [found]},
+        ):
+            issues = standing.listed(unlisted, base_ref=base, all_files=True)
+        if change == "companion":
+            assert issues == [standing.refused, self.MISSING.format(name), found]
+            assert path not in unlisted
+        else:
+            assert issues == [standing.refused]
+            assert path in unlisted
+
+    def test_all_mode_lists_a_manifest_that_no_longer_verifies(self, standing):
+        """The manifest stays as it is; its own issue is listed all the same."""
+
+        standing.commit("nothing that names the manifest")
+        manifest = ".axiom/encoding-manifests/us/policies/signed.json"
+        with patch(
+            "axiom_encode.cli._load_applied_encoding_manifest_entries",
+            return_value=({}, [standing.refused, f"{manifest} no longer verifies"]),
+        ):
+            unlisted: list[str] = []
+            issues = standing.listed(unlisted, base_ref=standing.base, all_files=True)
+        assert issues == [standing.refused, f"{manifest} no longer verifies"]
+        assert "us/policies/signed.yaml" in unlisted
+
+    def test_all_mode_leaves_out_nothing_when_a_base_manifest_is_unreadable(
+        self, standing
+    ):
+        manifest = standing.repo / ".axiom/encoding-manifests/us/policies/signed.json"
+        manifest.unlink()
+        standing.commit("the owner goes")
+        unlisted: list[str] = []
+        with patch(
+            "axiom_encode.cli._guard_base_receipt_bytes",
+            return_value=(None, ["the base cannot be read"]),
+        ):
+            issues = standing.listed(unlisted, base_ref=standing.base, all_files=True)
+        assert unlisted == []
+        assert self.MISSING.format("us/policies/other.yaml") in issues
+
+    def test_all_mode_without_a_base_or_without_a_manifest_issue_lists_all(
+        self, standing
+    ):
+        every = {
+            self.MISSING.format(f"us/policies/{name}{suffix}")
+            for name in ("other", "plain")
+            for suffix in (".test.yaml", ".yaml")
+        }
+        unlisted: list[str] = []
+        assert every <= set(standing.listed(unlisted, all_files=True))
+        (standing.repo / ".axiom/encoding-manifests/us/policies/aside.json").unlink()
+        base = standing.commit("no manifest issue stands")
+        issues = standing.listed(unlisted, base_ref=base, all_files=True)
+        assert set(issues) == every | {
+            self.MISSING.format(f"us/policies/held{suffix}")
+            for suffix in (".test.yaml", ".yaml")
+        }
+        assert unlisted == []
+
+    def test_changed_file_mode_counts_nothing(self, standing):
+        path = standing.repo / "us/policies/plain.yaml"
+        path.write_text(path.read_text() + "# changed\n")
+        standing.commit("edit")
+        unlisted: list[str] = []
+        assert standing.listed(unlisted, base_ref=standing.base) == [
+            "us/policies/plain.yaml changed without a matching "
+            ".axiom/encoding-manifests manifest"
+        ]
+        assert unlisted == []
+
+    def test_all_mode_counts_the_unlisted_files_beside_the_result(
+        self, standing, capsys
+    ):
+        """The count stands on the other stream, so no comparison reads it."""
+
+        standing.commit("nothing")
+        args = SimpleNamespace(
+            repo=standing.repo,
+            corpus_path=self.corpus_path,
+            base_ref=standing.base,
+            head_ref="HEAD",
+            all=True,
+            json=True,
+        )
+        with (
+            patch.dict(
+                os.environ,
+                {APPLIED_ENCODING_SIGNING_PUBLIC_KEY_ENV: TEST_APPLY_PUBLIC_KEY_B64},
+            ),
+            pytest.raises(SystemExit) as stop,
+        ):
+            cmd_guard_generated(args)
+        assert stop.value.code == 1
+        printed = capsys.readouterr()
+        assert json.loads(printed.out)["issues"] == [standing.refused]
+        assert printed.err == (
+            "6 RuleSpec files with issues are not listed, because a manifest "
+            "issue stands and the change does not touch them.\n"
+        )
 
     def test_all_mode_rejects_empty_rulespec_corpus(self, tmp_path):
         issues = guard_generated_change_issues(
