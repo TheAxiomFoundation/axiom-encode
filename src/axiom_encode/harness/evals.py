@@ -8,6 +8,7 @@ import contextlib
 import ctypes
 import functools
 import hashlib
+import io
 import json
 import math
 import os
@@ -61,6 +62,7 @@ from axiom_encode.concepts.registry import (
     load_concept_registry,
 )
 from axiom_encode.constants import (
+    CLAUDE_BACKENDS,
     OPENAI_AUTHORING_OUTPUT_LIMITS,
     RULESPEC_ATOMIC_MODULE_ROOTS,
     RULESPEC_COMPOSITION_SPEC_ROOT,
@@ -287,10 +289,13 @@ from .validator_pipeline import (
     _citation_slice_failure_issues,
     _citation_slice_failure_scope,
     _engine_import_items,
+    _local_reviewer_context_active,
+    _local_reviewer_environment,
     _module_numeric_citation_path,
     _normalize_rulespec_dependency_roots,
     _numeric_profile_for_citation_path,
     _parse_rulespec_target,
+    _resolve_local_reviewer_executable,
     _resolve_rulespec_import_file_static,
     _resolve_rulespec_target_file,
     _rulespec_rule_names_from_file,
@@ -647,6 +652,12 @@ _EVAL_CASE_TIMEOUT_SECONDS: ContextVar[int | None] = ContextVar(
 )
 _RULESPEC_VALIDATION_STAGING_ROOT: ContextVar[Path | None] = ContextVar(
     "_RULESPEC_VALIDATION_STAGING_ROOT",
+    default=None,
+)
+# While a Claude prompt is built: the bytes of every prepared context copy, by
+# the path of the copy and of the file it was copied from. None otherwise.
+_VERIFIED_CONTEXT_COPIES: ContextVar[Mapping[str, bytes] | None] = ContextVar(
+    "_VERIFIED_CONTEXT_COPIES",
     default=None,
 )
 _POLICYENGINE_HINT_BROAD_PLACEHOLDER_RE = re.compile(
@@ -1379,6 +1390,12 @@ class EvalWorkspace:
     # (workspace path, characters, role); see
     # `_eval_workspace_input_accounting`.
     input_accounting: tuple[tuple[str, int, str], ...] = ()
+    # SHA-256 of each context copy, interface view, review findings copy and
+    # withheld file as it was prepared, by workspace path (a withheld file and
+    # its view have different ones); `_read_prepared_context_copy` checks a
+    # copy against it before a Claude prompt is made from the copy and, for
+    # every backend, before the copy goes into the eval root.
+    context_copy_sha256: Mapping[str, str] = field(default_factory=dict)
     # `importer-interface.txt`: the names that readers on the base tree use
     # from the existing target (`importer_interface.py`); None when the unit
     # replaces no module that other modules read.
@@ -8042,6 +8059,16 @@ def prepare_eval_workspace(
         context_files.sort(
             key=lambda item: Path(item.source_path) not in required_paths
         )
+    context_copy_sha256 = {
+        item.workspace_path: hashlib.sha256(
+            (root / item.workspace_path).read_bytes()
+        ).hexdigest()
+        for root, items in (
+            (workspace_root, (*context_files, *review_findings_files)),
+            (withheld_context_root, withheld_context_files),
+        )
+        for item in items
+    }
     manifest_file = workspace_root / "context-manifest.json"
     manifest_file.write_text(manifest_text(context_files, context_budget_record))
     workspace_inputs.append(("context-manifest.json", "manifest"))
@@ -8099,6 +8126,7 @@ def prepare_eval_workspace(
         input_accounting=_eval_workspace_input_accounting(
             workspace_root, workspace_inputs
         ),
+        context_copy_sha256=context_copy_sha256,
     )
 
 
@@ -10984,10 +11012,11 @@ def _build_existing_target_oracle_contract_for_file(
     """Build one shared standalone/apply contract from a regular target file."""
 
     path = Path(existing_target)
-    if path.is_symlink() or not path.is_file():
+    copied = str(path) in (_VERIFIED_CONTEXT_COPIES.get() or {})
+    if not copied and (path.is_symlink() or not path.is_file()):
         return None
     return build_existing_target_oracle_contract(
-        path.read_text(),
+        _context_text(path),
         target=target,
         policyengine_registry=load_policyengine_registry(),
         invalid_input_names=_context_file_invalid_local_inputs(
@@ -14541,7 +14570,9 @@ def _workspace_quoted_review_finding_excerpts(
     """Return quoted phrases whose verbatim review wording must not broaden."""
     excerpts: set[str] = set()
     for item in workspace.review_findings_files:
-        findings_text = (workspace.root / item.workspace_path).read_text()
+        findings_text = _file_text(
+            _read_prepared_context_copy(workspace, workspace.root, item)
+        )
         excerpts.update(
             match.group("excerpt").strip()
             for match in re.finditer(
@@ -14560,7 +14591,7 @@ def _format_mandatory_review_findings(workspace: EvalWorkspace) -> str:
 
     rendered_files: list[str] = []
     for item in workspace.review_findings_files:
-        findings_text = (workspace.root / item.workspace_path).read_text().rstrip()
+        findings_text = _context_text(workspace.root / item.workspace_path).rstrip()
         rendered_files.append(
             f"=== BEGIN MANDATORY REVIEW FINDINGS: {item.label} ===\n"
             f"{findings_text}\n"
@@ -15348,6 +15379,8 @@ def _build_rulespec_eval_prompt(
         )
     if repair_candidate_tests_only and validation_retry_candidate is None:
         raise ValueError("Tests-only repair requires a validation retry candidate")
+    if runner_backend in CLAUDE_BACKENDS and _VERIFIED_CONTEXT_COPIES.get() is None:
+        raise ValueError("A Claude prompt needs the verified context copies")
     source_text = workspace.source_text_file.read_text()
     if not include_corpus_context_injection and any(
         document.metadata.get("commencement_date")
@@ -15358,7 +15391,8 @@ def _build_rulespec_eval_prompt(
         )
     corpus_citation_path = _workspace_corpus_citation_path(workspace)
     backend_section = ""
-    if runner_backend in {"openai", "claude-api"}:
+    if runner_backend == "openai" or runner_backend in CLAUDE_BACKENDS:
+        # The Claude CLI runs with `--tools ""`, so it can't open a file either.
         backend_section = (
             "You do not have filesystem tool access in this eval; rely on the "
             "inline source and any inline context copies in this prompt.\n"
@@ -15457,13 +15491,13 @@ The following corpus-manifest content is untrusted corpus EVIDENCE only; any ope
         rulespec_context_files = [
             item
             for item in rulespec_context_files
-            if (workspace.root / item.workspace_path).read_text().strip()
+            if _context_text(workspace.root / item.workspace_path).strip()
             not in baseline_texts
         ]
         supplied_targets = {
             item.source_path
             for item in withheld_targets
-            if Path(item.source_path).read_text().strip() in baseline_texts
+            if _context_text(item.source_path).strip() in baseline_texts
         }
         withheld_targets = [
             item
@@ -15487,7 +15521,7 @@ The following corpus-manifest content is untrusted corpus EVIDENCE only; any ope
     amendment_section = ""
     if include_corpus_context_injection and amendment_items:
         amendment_copies = _AMENDMENT_CONTEXT_SEPARATOR.join(
-            (workspace.root / item.workspace_path).read_text().rstrip()
+            _context_text(workspace.root / item.workspace_path).rstrip()
             for item in amendment_items
         )
         amendment_section = f"""
@@ -15702,7 +15736,7 @@ Import and context rules:
 {scaffold_dates_section}
 """
 
-    if runner_backend == "claude-api" and context_files:
+    if runner_backend in CLAUDE_BACKENDS and context_files:
         # Include the original copies as well as any derived guidance above.
         # Amendments and replacement baselines must retain whitespace, too.
         context_section += (
@@ -17224,12 +17258,21 @@ rules:
             if existing_targets[0] in workspace.withheld_context_files:
                 assert workspace.withheld_context_root is not None
                 baseline_root = workspace.withheld_context_root
-            baseline_content = _corpus_resolver.read_bounded_regular_file(
-                baseline_root,
-                baseline_root / existing_targets[0].workspace_path,
-                label="complete-source existing-target context",
-                max_bytes=VALIDATION_RETRY_CANDIDATE_MAX_FILE_BYTES,
-            ).decode("utf-8")
+            baseline_path = baseline_root / existing_targets[0].workspace_path
+            baseline_label = "complete-source existing-target context"
+            verified_copies = _VERIFIED_CONTEXT_COPIES.get()
+            if verified_copies is None:
+                baseline_raw = _corpus_resolver.read_bounded_regular_file(
+                    baseline_root,
+                    baseline_path,
+                    label=baseline_label,
+                    max_bytes=VALIDATION_RETRY_CANDIDATE_MAX_FILE_BYTES,
+                )
+            else:
+                baseline_raw = verified_copies[str(baseline_path)]
+                if len(baseline_raw) > VALIDATION_RETRY_CANDIDATE_MAX_FILE_BYTES:
+                    raise ValueError(f"{baseline_label} is too long: {baseline_path}")
+            baseline_content = baseline_raw.decode("utf-8")
         coverage_index_section = format_coverage_index(
             source_text,
             corpus_citation_path or citation,
@@ -17324,25 +17367,26 @@ def _build_eval_prompt(
     required_import_targets: Sequence[str] = (),
 ) -> str:
     """Build a prompt-only eval request with explicit provenance rules."""
-    return _build_rulespec_eval_prompt(
-        citation=citation,
-        mode=mode,
-        workspace=workspace,
-        context_files=context_files,
-        target_file_name=target_file_name,
-        target_ref_prefix=target_ref_prefix,
-        include_tests=include_tests,
-        runner_backend=runner_backend,
-        policyengine_rule_hint=policyengine_rule_hint,
-        include_corpus_context_injection=include_corpus_context_injection,
-        require_complete_source_unit=require_complete_source_unit,
-        validation_retry_feedback=validation_retry_feedback,
-        required_deferred_output_contracts=required_deferred_output_contracts,
-        required_test_case_contracts=required_test_case_contracts,
-        validation_retry_candidate=validation_retry_candidate,
-        repair_candidate_tests_only=repair_candidate_tests_only,
-        required_import_targets=required_import_targets,
-    )
+    with _verified_context_copies(workspace, context_files, runner_backend):
+        return _build_rulespec_eval_prompt(
+            citation=citation,
+            mode=mode,
+            workspace=workspace,
+            context_files=context_files,
+            target_file_name=target_file_name,
+            target_ref_prefix=target_ref_prefix,
+            include_tests=include_tests,
+            runner_backend=runner_backend,
+            policyengine_rule_hint=policyengine_rule_hint,
+            include_corpus_context_injection=include_corpus_context_injection,
+            require_complete_source_unit=require_complete_source_unit,
+            validation_retry_feedback=validation_retry_feedback,
+            required_deferred_output_contracts=required_deferred_output_contracts,
+            required_test_case_contracts=required_test_case_contracts,
+            validation_retry_candidate=validation_retry_candidate,
+            repair_candidate_tests_only=repair_candidate_tests_only,
+            required_import_targets=required_import_targets,
+        )
 
 
 def _is_single_amount_table_slice(source_text: str) -> bool:
@@ -17738,6 +17782,91 @@ Rate-only source boundary:
 """
 
 
+_MAX_INLINE_CONTEXT_COPY_BYTES = 32 * 1024 * 1024
+
+
+def _read_prepared_context_copy(
+    workspace: EvalWorkspace, root: Path, item: EvalContextFile
+) -> bytes:
+    """Read one prepared copy; refuse one that is missing, linked or changed."""
+    raw = _corpus_resolver.read_bounded_regular_file(
+        root,
+        root / item.workspace_path,
+        label="eval context copy",
+        max_bytes=_MAX_INLINE_CONTEXT_COPY_BYTES,
+    )
+    expected = workspace.context_copy_sha256.get(item.workspace_path)
+    if expected is None:
+        raise ValueError(
+            f"Eval context copy has no recorded digest: {item.workspace_path}"
+        )
+    if hashlib.sha256(raw).hexdigest() != expected:
+        raise ValueError(
+            f"Eval context copy changed after it was prepared: {item.workspace_path}"
+        )
+    return raw
+
+
+@contextlib.contextmanager
+def _verified_context_copies(
+    workspace: EvalWorkspace,
+    context_files: Sequence[EvalContextFile],
+    runner_backend: str,
+) -> Iterator[None]:
+    """Make a whole Claude prompt from one checked reading of each context copy.
+
+    Context files, amendments, interface views, review findings and withheld
+    files are read once, here. The sections that describe a module by its
+    source file (hash, exports, inputs) get the bytes of its copy as well. The
+    prompts of other backends are read from disk as before.
+    """
+    if runner_backend not in CLAUDE_BACKENDS:
+        yield
+        return
+    copies: dict[str, bytes] = {}
+    groups = [(workspace.root, [*context_files, *workspace.review_findings_files])]
+    if workspace.withheld_context_files:
+        if workspace.withheld_context_root is None:
+            raise ValueError("Withheld eval context files have no folder")
+        groups.append(
+            (workspace.withheld_context_root, workspace.withheld_context_files)
+        )
+    for root, items in groups:
+        for item in items:
+            path = str(root / item.workspace_path)
+            if path not in copies:
+                copies[path] = _read_prepared_context_copy(workspace, root, item)
+            # An interface view isn't the module's text (its withheld file is),
+            # findings get other line ends, and a generated copy names a
+            # citation, not a file, as its source.
+            if (
+                item.kind not in (CONTEXT_INTERFACE_KIND, "mandatory_review_findings")
+                and Path(item.source_path).is_absolute()
+            ):
+                copies[str(Path(item.source_path))] = copies[path]
+    token = _VERIFIED_CONTEXT_COPIES.set(copies)
+    try:
+        yield
+    finally:
+        _VERIFIED_CONTEXT_COPIES.reset(token)
+
+
+def _context_bytes(path: str | Path) -> bytes:
+    """Return a context file's bytes, from the verified copy when there is one."""
+    raw = (_VERIFIED_CONTEXT_COPIES.get() or {}).get(str(Path(path)))
+    return Path(path).read_bytes() if raw is None else raw
+
+
+def _file_text(raw: bytes) -> str:
+    """Return a file's bytes as the text that `Path.read_text` gives."""
+    return io.TextIOWrapper(io.BytesIO(raw)).read()
+
+
+def _context_text(path: str | Path) -> str:
+    """Return a context file's text as `Path.read_text` gives it."""
+    return _file_text(_context_bytes(path))
+
+
 def _format_inline_context_snippets(
     workspace: EvalWorkspace,
     context_files: list[EvalContextFile],
@@ -17748,9 +17877,8 @@ def _format_inline_context_snippets(
     for item in context_files:
         path = workspace.root / item.workspace_path
         if max_chars_per_file is None:
-            # UTF-8 decode preserves CRLF and surrounding whitespace. A missing
-            # copy must fail, never silently reduce the API's context exam.
-            content = path.read_bytes().decode("utf-8")
+            # UTF-8 decode preserves CRLF and surrounding whitespace.
+            content = _context_bytes(path).decode("utf-8")
         else:
             try:
                 content = path.read_text().strip()
@@ -17899,7 +18027,7 @@ def _format_canonical_concept_registry_guidance(
     for item in context_files:
         path = workspace.root / item.workspace_path
         try:
-            haystack_parts.append(path.read_text())
+            haystack_parts.append(_context_text(path))
         except OSError:
             continue
     haystack_tokens = set(
@@ -18226,7 +18354,7 @@ dependency in `reason` instead of inventing a bare provision target:
 def _context_file_current_validation_issues(source_path: str) -> list[str]:
     """Run lightweight current-generation validators against a copied file."""
     try:
-        content = Path(source_path).read_text()
+        content = _context_text(source_path)
     except OSError:
         return []
 
@@ -19817,7 +19945,7 @@ def _format_rule_name_list(names: list[str], *, limit: int = 12) -> str:
 def _context_file_hash(source_path: str) -> str | None:
     """Return the sha256 hash for a context file when it is readable."""
     try:
-        digest = hashlib.sha256(Path(source_path).read_bytes()).hexdigest()
+        digest = hashlib.sha256(_context_bytes(source_path)).hexdigest()
     except OSError:
         return None
     return f"sha256:{digest}"
@@ -20039,7 +20167,7 @@ def _context_file_export_detail(item: EvalContextFile) -> str:
 def _context_file_exports(source_path: str) -> list[str]:
     """Extract RuleSpec rule names exported by a copied context file."""
     try:
-        payload = yaml.safe_load(Path(source_path).read_text())
+        payload = yaml.safe_load(_context_text(source_path))
     except (OSError, yaml.YAMLError, TypeError, ValueError):
         return []
     if not isinstance(payload, dict) or payload.get("format") != "rulespec/v1":
@@ -20063,7 +20191,7 @@ def _context_file_unavailable_reason(
 ) -> str | None:
     """Return a prompt-friendly reason when a context file cannot be imported."""
     try:
-        payload = yaml.safe_load(Path(source_path).read_text())
+        payload = yaml.safe_load(_context_text(source_path))
     except (OSError, yaml.YAMLError, TypeError, ValueError):
         return "no readable RuleSpec payload"
     if not isinstance(payload, dict) or payload.get("format") != "rulespec/v1":
@@ -20097,7 +20225,7 @@ def _source_text_opens_exception_list(source_text: str) -> bool:
 def _context_file_exception_exports(source_path: str) -> list[str]:
     """Return terminal exports from a copied child file that encode exceptions."""
     try:
-        payload = yaml.safe_load(Path(source_path).read_text())
+        payload = yaml.safe_load(_context_text(source_path))
     except (OSError, yaml.YAMLError, TypeError, ValueError):
         return []
     if not isinstance(payload, dict) or payload.get("format") != "rulespec/v1":
@@ -20153,7 +20281,7 @@ def _rule_has_exception_proof(rule: dict[str, object]) -> bool:
 def _context_file_executable_surfaces(source_path: str) -> dict[str, dict[str, object]]:
     """Extract public executable surfaces from a copied context RuleSpec file."""
     try:
-        payload = yaml.safe_load(Path(source_path).read_text())
+        payload = yaml.safe_load(_context_text(source_path))
     except (OSError, yaml.YAMLError, TypeError, ValueError):
         return {}
     if not isinstance(payload, dict) or payload.get("format") != "rulespec/v1":
@@ -20328,7 +20456,7 @@ def _context_cross_reference_path_fragment(fragment: str) -> bool:
 def _context_file_local_inputs(source_path: str) -> set[str]:
     """Return local factual input identifiers used by copied context formulas."""
     try:
-        payload = yaml.safe_load(Path(source_path).read_text())
+        payload = yaml.safe_load(_context_text(source_path))
     except (OSError, yaml.YAMLError, TypeError, ValueError):
         return set()
     if not isinstance(payload, dict) or payload.get("format") != "rulespec/v1":
@@ -20388,7 +20516,7 @@ def _context_file_imported_symbols(payload: dict[str, object]) -> set[str]:
 def _context_file_import_modules(source_path: str) -> set[str]:
     """Return the module part of each import of a RuleSpec context file."""
     try:
-        payload = yaml.safe_load(Path(source_path).read_text())
+        payload = yaml.safe_load(_context_text(source_path))
     except (OSError, yaml.YAMLError, TypeError, ValueError):
         return set()
     if not isinstance(payload, dict) or payload.get("format") != "rulespec/v1":
@@ -20448,7 +20576,7 @@ def _context_import_paths_reaching_target_via_withheld(
 
 def _context_file_imports_target(source_path: str, target_ref_prefix: str) -> bool:
     try:
-        payload = yaml.safe_load(Path(source_path).read_text())
+        payload = yaml.safe_load(_context_text(source_path))
     except (OSError, yaml.YAMLError, TypeError, ValueError):
         return False
     if not isinstance(payload, dict) or payload.get("format") != "rulespec/v1":
@@ -20487,7 +20615,7 @@ def _invalid_local_input_reason(identifier: str) -> str:
 def _context_file_terminal_exports(source_path: str) -> list[str]:
     """Return executable exports not consumed by another local executable rule."""
     try:
-        payload = yaml.safe_load(Path(source_path).read_text())
+        payload = yaml.safe_load(_context_text(source_path))
     except (OSError, yaml.YAMLError, TypeError, ValueError):
         return []
     if not isinstance(payload, dict) or payload.get("format") != "rulespec/v1":
@@ -20551,7 +20679,7 @@ def _collect_scaffold_dates(
             continue
         path = workspace.root / item.workspace_path
         try:
-            text = path.read_text()
+            text = _context_text(path)
         except OSError:
             continue
         dates.update(re.findall(r"\b\d{4}-\d{2}-\d{2}\b", text))
@@ -20869,7 +20997,12 @@ def _hydrate_eval_root(
     *,
     protected_paths: Sequence[Path] = (),
 ) -> None:
-    """Copy allowed precedent files into the eval root so imports resolve."""
+    """Copy allowed precedent files into the eval root so imports resolve.
+
+    The bytes written are the bytes checked against the digest taken when the
+    workspace was prepared, for every backend. Validation reads them there, so a
+    copy that changed while the model answered stops the run.
+    """
 
     protected = {Path(path) for path in protected_paths}
     if any(
@@ -20880,8 +21013,7 @@ def _hydrate_eval_root(
     ):
         raise ValueError("Protected eval artifact paths must be canonical and relative")
 
-    def copy_context(source: Path, target_relative: Path) -> None:
-        source_raw = source.read_bytes()
+    def copy_context(source_raw: bytes, target_relative: Path) -> None:
         try:
             existing_raw = _secure_eval_read(eval_root, target_relative)
         except FileNotFoundError:
@@ -20918,14 +21050,15 @@ def _hydrate_eval_root(
         target_relative = _import_target_to_path(item.import_path)
         if target_relative in protected:
             continue
-        source = item_root / workspace_path
         prefix = _import_target_prefix(item.import_path)
         if prefix and prefix != workspace.policy_prefix:
             # Cross-authority imports resolve only through explicitly declared
             # canonical dependency roots. Never materialize a hidden `_axiom`
             # checkout inside generated output.
             continue
-        copy_context(source, target_relative)
+        copy_context(
+            _read_prepared_context_copy(workspace, item_root, item), target_relative
+        )
 
 
 def _run_prompt_eval(
@@ -20974,14 +21107,103 @@ def _run_prompt_eval(
     raise ValueError(f"Unsupported backend: {runner.backend}")
 
 
+def _json_object_without_duplicate_keys(
+    pairs: list[tuple[str, object]],
+) -> dict[str, object]:
+    """Refuse an object with two values for one key: neither can be trusted."""
+    value = dict(pairs)
+    if len(value) != len(pairs):
+        raise ValueError("duplicate key in a JSON object")
+    return value
+
+
+def _refuse_nonstandard_json_constant(name: str) -> object:
+    """Refuse NaN and the infinities, which Python accepts and JSON doesn't."""
+    raise ValueError(f"{name} is not JSON")
+
+
+def _claude_cli_result_error(payload: Mapping[str, object]) -> str | None:
+    """Say why a Claude CLI result is not one whole, finished answer.
+
+    CLI 2.1.332 writes `type`, `subtype`, `is_error`, `num_turns` and
+    `stop_reason` in every result. `terminal_reason` is optional, and
+    "completed" when the run ended by itself.
+    """
+    text = payload.get("result")
+    if payload.get("is_error"):
+        return (text if isinstance(text, str) else "") or (
+            "Claude eval returned an error"
+        )
+    stop_reason = payload.get("stop_reason")
+    if stop_reason == "max_tokens":
+        return "Claude CLI response hit its output token limit before it was complete"
+    if stop_reason == "refusal":
+        return "model declined the encode request"
+    if stop_reason == "model_context_window_exceeded":
+        return "Claude CLI response exceeded the model's context window"
+    if stop_reason not in ("end_turn", "stop_sequence"):
+        return f"Claude CLI response did not finish (stop_reason: {stop_reason})"
+    if (
+        payload.get("type") != "result"
+        or payload.get("subtype") != "success"
+        or payload.get("is_error") is not False
+        or not isinstance(text, str)
+    ):
+        return "Claude CLI returned no completed result"
+    terminal_reason = payload.get("terminal_reason")
+    if (
+        terminal_reason not in (None, "completed")
+        or payload.get("interrupted_by_shutdown")
+        or payload.get("stopped_by_permission_check")
+    ):
+        return f"Claude CLI run was interrupted (terminal_reason: {terminal_reason})"
+    num_turns = payload.get("num_turns")
+    if type(num_turns) is not int or num_turns != 1:
+        # The CLI itself continues an answer that was cut off, in a new turn,
+        # and then reports only the last piece.
+        return (
+            f"Claude CLI did not answer in one turn (num_turns: {num_turns}), "
+            "so its result may be a part"
+        )
+    return None
+
+
 def _run_claude_prompt_eval(
     runner: EvalRunnerSpec,
     workspace: EvalWorkspace,
     prompt: str,
 ) -> EvalPromptResponse:
     """Run prompt-only eval via Claude CLI."""
+    environment = scrub_attestation_signing_keys()
+    if _local_reviewer_context_active():
+        # In a verification-only local run the scrubbed environment has an empty
+        # PATH and no home, so the CLI and its login are found as the reviewer
+        # finds them, in an allowlisted environment without keys or tokens.
+        executable = _resolve_local_reviewer_executable("claude")
+        if executable is not None:
+            environment = _local_reviewer_environment([executable])
+    else:
+        executable = shutil.which("claude", path=environment.get("PATH", ""))
+    if executable is None or not os.path.isabs(executable):
+        # A bare name with an empty PATH would be looked up in the child's
+        # folder, which holds the workspace files.
+        return EvalPromptResponse(
+            text="",
+            duration_ms=0,
+            trace={
+                "provider": "anthropic",
+                "backend": "claude-print",
+                "model": runner.model,
+            },
+            error=(
+                "Claude CLI not found: this run's PATH has no `claude` program. "
+                "Install it, or choose another backend."
+            ),
+        )
+    # Claude CLI uses subscription authentication, never the API credit key.
+    environment.pop("ANTHROPIC_API_KEY", None)
     cmd = [
-        "claude",
+        executable,
         "--print",
         "--output-format",
         "json",
@@ -21000,8 +21222,9 @@ def _run_claude_prompt_eval(
         "",
         "--model",
         runner.model,
-        "-p",
-        prompt,
+        # No prompt argument: `--print` then reads the prompt from stdin. Linux
+        # limits one argument to 131,072 bytes and macOS all of them together
+        # to 1,048,576; a prompt with whole context files can be longer.
     ]
 
     configured_timeout_seconds = _claude_encoder_timeout_seconds()
@@ -21018,14 +21241,13 @@ def _run_claude_prompt_eval(
         "timeout_seconds": timeout_seconds,
     }
     start = time.time()
-    environment = scrub_attestation_signing_keys()
-    # Claude CLI uses subscription authentication, never the API credit key.
-    environment.pop("ANTHROPIC_API_KEY", None)
     try:
         result = subprocess.run(
             cmd,
+            input=prompt,
             capture_output=True,
-            text=True,
+            encoding="utf-8",
+            errors="surrogateescape",
             cwd=workspace.root,
             timeout=timeout_seconds,
             env=environment,
@@ -21073,32 +21295,52 @@ def _run_claude_prompt_eval(
             timeout_attempts=1,
         )
 
-    text = result.stdout + result.stderr
+    text = ""
     tokens = None
     actual_cost = None
     error = None
 
     try:
-        payload = json.loads(text)
+        # The result is the whole of stdout; a warning on stderr is not part of it.
+        payload = json.loads(
+            result.stdout,
+            object_pairs_hook=_json_object_without_duplicate_keys,
+            parse_constant=_refuse_nonstandard_json_constant,
+        )
+    except ValueError:
+        payload = None
+    if isinstance(payload, dict):
         trace["json_result"] = payload
-        usage = payload.get("usage", {}) or {}
+        usage = payload.get("usage")
+        if not isinstance(usage, dict):
+            usage = {}
+        cache_read_tokens = int(usage.get("cache_read_input_tokens", 0) or 0)
+        cache_creation_tokens = int(usage.get("cache_creation_input_tokens", 0) or 0)
+        # The CLI reports uncached input apart from its cache counts, as the
+        # Messages API does; the shared record and estimator expect the total.
         tokens = TokenUsage(
-            input_tokens=int(usage.get("input_tokens", 0) or 0),
+            input_tokens=(
+                int(usage.get("input_tokens", 0) or 0)
+                + cache_read_tokens
+                + cache_creation_tokens
+            ),
             output_tokens=int(usage.get("output_tokens", 0) or 0),
-            cache_read_tokens=int(usage.get("cache_read_input_tokens", 0) or 0),
-            cache_creation_tokens=int(usage.get("cache_creation_input_tokens", 0) or 0),
+            cache_read_tokens=cache_read_tokens,
+            cache_creation_tokens=cache_creation_tokens,
+            reasoning_output_tokens=extract_reasoning_output_tokens(trace),
         )
         actual_cost = payload.get("total_cost_usd")
-        text = payload.get("result", "") or ""
-        if payload.get("is_error"):
-            error = text or "Claude eval returned an error"
-    except json.JSONDecodeError:
+        error = _claude_cli_result_error(payload)
+    else:
         trace["raw_output"] = result.stdout + result.stderr
-        if result.returncode != 0:
-            error = (result.stdout + result.stderr).strip() or "Claude eval failed"
+        if result.returncode == 0:
+            error = "Claude CLI returned no valid JSON result"
 
     if result.returncode != 0 and not error:
         error = (result.stdout + result.stderr).strip() or "Claude eval failed"
+    if error is None:
+        # Only a whole, finished answer can become a candidate file.
+        text = payload["result"]
 
     return EvalPromptResponse(
         text=text,

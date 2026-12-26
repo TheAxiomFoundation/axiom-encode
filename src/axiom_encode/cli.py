@@ -162,6 +162,7 @@ from .concepts import (
 )
 from .concepts.jurisdiction import jurisdiction_prefix as _repo_jurisdiction_prefix
 from .constants import (
+    CLAUDE_BACKENDS,
     DEFAULT_MODEL,
     DEFAULT_OPENAI_ESCALATE_AFTER,
     DEFAULT_OPENAI_ESCALATION_MODEL,
@@ -4210,7 +4211,7 @@ def main():
         default=None,
         help=(
             f"Model to use for encoding (default: {DEFAULT_OPENAI_MODEL}; "
-            f"claude-api: {DEFAULT_MODEL})"
+            f"claude and claude-api: {DEFAULT_MODEL})"
         ),
     )
     encode_parser.add_argument(
@@ -4219,7 +4220,7 @@ def main():
         help=(
             "Model for the final validator-failure retry "
             f"(default: {DEFAULT_OPENAI_ESCALATION_MODEL}; "
-            f"claude-api: {DEFAULT_MODEL})"
+            f"claude and claude-api: {DEFAULT_MODEL})"
         ),
     )
     encode_parser.add_argument(
@@ -5157,7 +5158,7 @@ def main():
     if args.command == "encode" and args.escalation_model is None:
         args.escalation_model = (
             DEFAULT_MODEL
-            if args.backend == "claude-api"
+            if args.backend in CLAUDE_BACKENDS
             else DEFAULT_OPENAI_ESCALATION_MODEL
         )
 
@@ -48268,14 +48269,14 @@ def _resolve_encode_replacement_target(
 
 def _resolve_encode_escalation_config(args) -> _EncodeEscalationConfig:
     """Resolve and validate the per-section validator retry policy."""
-    uses_claude_api = getattr(args, "backend", None) == "claude-api"
+    uses_claude = getattr(args, "backend", None) in CLAUDE_BACKENDS
     initial_model = getattr(args, "model", None) or (
-        DEFAULT_MODEL if uses_claude_api else DEFAULT_OPENAI_MODEL
+        DEFAULT_MODEL if uses_claude else DEFAULT_OPENAI_MODEL
     )
     escalation_model = getattr(
         args,
         "escalation_model",
-        DEFAULT_MODEL if uses_claude_api else DEFAULT_OPENAI_ESCALATION_MODEL,
+        DEFAULT_MODEL if uses_claude else DEFAULT_OPENAI_ESCALATION_MODEL,
     )
     if (
         not isinstance(escalation_model, str)
@@ -48347,7 +48348,7 @@ def _next_encode_attempt_model(
 
 def _require_compatible_encode_retry_model(*, backend: str, model: str) -> None:
     """Reject a known cross-provider retry before invoking the wrong CLI."""
-    if backend in {"claude", "claude-api"} and model.startswith("gpt-"):
+    if backend in CLAUDE_BACKENDS and model.startswith("gpt-"):
         raise ValueError(
             f"encode cannot use a GPT escalation model with --backend {backend}; "
             "pass a Claude-compatible --escalation-model or --no-escalation"
