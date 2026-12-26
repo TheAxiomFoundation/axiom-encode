@@ -32,7 +32,9 @@ as they did before.
 
 from __future__ import annotations
 
+import functools
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import yaml
@@ -41,7 +43,6 @@ from .generalist_review_record import review_content_sha256
 from .yaml_serialization import (
     Yaml12SafeDumper,
     is_yaml12_core_non_string,
-    safe_dump_yaml,
 )
 
 #: The largest text this step writes, in UTF-8 bytes. A larger one is not used.
@@ -349,19 +350,27 @@ def _same_scalar(left: yaml.ScalarNode, right: yaml.ScalarNode) -> bool:
     )
 
 
-def _same_tree(left: yaml.Node, right: yaml.Node) -> bool:
+def _same_tree(
+    left: yaml.Node,
+    right: yaml.Node,
+    same_scalar: Callable[[yaml.ScalarNode, yaml.ScalarNode], bool] = _same_scalar,
+) -> bool:
     """Whether every place holds the same scalar, however a reader types it."""
 
     if type(left) is not type(right):
         return False
     if isinstance(left, yaml.ScalarNode):
-        return _same_scalar(left, right)
+        return same_scalar(left, right)
     if left.tag != right.tag or len(left.value) != len(right.value):
         return False
     if isinstance(left, yaml.SequenceNode):
-        return all(map(_same_tree, left.value, right.value))
+        return all(
+            _same_tree(a, b, same_scalar)
+            for a, b in zip(left.value, right.value, strict=True)
+        )
     return all(
-        _same_tree(left_key, right_key) and _same_tree(left_value, right_value)
+        _same_tree(left_key, right_key, same_scalar)
+        and _same_tree(left_value, right_value, same_scalar)
         for (left_key, left_value), (right_key, right_value) in zip(
             left.value, right.value
         )
@@ -387,13 +396,34 @@ def _means_the_same(text: str, expanded: str) -> bool:
     )
 
 
+class _RepeatsDumper(Yaml12SafeDumper):
+    """Aliases for lists and mappings only.
+
+    PyYAML also gives one date an alias at each further place, in another case too.
+    """
+
+    def ignore_aliases(self, data: object) -> bool:
+        return not isinstance(data, (dict, list)) or not data
+
+
+def _reads_the_same(left: yaml.ScalarNode, right: yaml.ScalarNode) -> bool:
+    """Equal scalars, whichever of the two needs quotes."""
+
+    return _same_scalar(left, right) or _same_scalar(right, left)
+
+
+# The capture of a long file and the prompt that shows it ask for the same text.
+@functools.lru_cache(maxsize=2)
 def write_repeats_as_aliases(text: str) -> str | None:
     """The cases of a companion test, with an alias for each value they repeat.
 
     A case with 360 equal rows becomes one row and 359 aliases. An alias stands
     for a list or mapping of its own case, so that a reader can copy one case
     without the others. Returns None if the text is no list of cases, if no case
-    repeats anything, or if the result does not load as equal data.
+    repeats anything, or if the result does not hold the same scalar at each place.
+    That leaves out a file with a repeated key, a merge key (``<<``) or a number in
+    a spelling that readers take in two ways, such as ``010``: the short form would
+    show one reading only.
     """
 
     repeats = False
@@ -427,10 +457,23 @@ def write_repeats_as_aliases(text: str) -> str | None:
         cases = yaml.safe_load(text)
         if not isinstance(cases, list):
             return None
-        short = safe_dump_yaml(
-            [share(case, {}) for case in cases], sort_keys=False, allow_unicode=True
+        short = yaml.dump(
+            [share(case, {}) for case in cases],
+            Dumper=_RepeatsDumper,
+            sort_keys=False,
+            allow_unicode=True,
         )
-        return short if repeats and same_data(yaml.safe_load(short), cases) else None
+        loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+        same = (
+            repeats
+            and same_data(yaml.safe_load(short), cases)
+            and _same_tree(
+                yaml.compose(text, Loader=loader),
+                yaml.compose(short, Loader=loader),
+                _reads_the_same,
+            )
+        )
+        return short if same else None
     except (yaml.YAMLError, ValueError, RecursionError):
         return None
 
