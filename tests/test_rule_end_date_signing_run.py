@@ -176,7 +176,7 @@ def test_the_package_holds_exactly_what_the_command_wrote(
         written | (checkout.before.keys() - after.keys())
     )
     assert {MODULE, PINNER, checkout.report["receipt_path"]} <= written
-    assert changes["end_date"] == stated_day.shown(payload())
+    assert changes["end_date"] == stated_day.shown(payload(checkout.base))
 
     # The run commits these paths and no other.
     package = tmp_path / "changes.json"

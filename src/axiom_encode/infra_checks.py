@@ -289,6 +289,21 @@ _STEP_CHECKS: tuple[tuple[str, str, str, str, str], ...] = (
         "`replace_rulespec_path` and dispatch again.",
     ),
     (
+        "Show an end date plan before the approval",
+        "The end date plan can't pass",
+        "An end date plan names the dispatched `rulespec_ref`, one rule file of "
+        "the input country and no other transaction input, has exactly the keys "
+        "of its format, and holds rows of at most 6,000 characters that print "
+        "its day and its new amounts. `citation` is the row that gives the day. "
+        "Every other input passes.",
+        "Whoever approves the signature reads the plan on the page of the run. "
+        "The protected job would refuse such a plan after the approval.",
+        "Correct the plan as the message says "
+        "(docs/rule-end-date-migrations.md), write its rows again with "
+        "`axiom-encode migrate-rule-end-date --add-stored-text`, and dispatch "
+        "again.",
+    ),
+    (
         "Enforce failed-attempt budget",
         "The failed-attempt budget refused this dispatch",
         "An ad hoc dispatch of a citation has fewer consecutive failed model "
