@@ -12,6 +12,7 @@ __version__ = 12
 
 # The rules below stand once and go into both prompts: this one and the eval
 # prompt of `harness/evals.py`. Put a rule that both need here, not in two copies.
+# The eval prompt leaves the last one out where it names one output for every case.
 SUMMARY_RULE = """- Write `module.summary: |-` as a few whole sentences and lines copied from the
   source: the main rule, every exclusion or condition that ends it, the header
   and first rows of each table that you encode, and the line of each fraction
@@ -23,13 +24,11 @@ LAST_DAY_RULE = """- Last day: write `effective_to: 'YYYY-MM-DD'` when the sourc
   ("through September 30, 2026", "for calendar year 2026", the tax year that a
   tax form prints). That day is inclusive and never before `effective_from`. The
   year in which something begins, a payment period and the year of an edition
-  are no end; never infer one from a later edition. If a replacement has an end,
-  close the replaced version on the day before the replacement begins, unless
-  the source says that the old amount comes back. The versions of a derived rule
-  lie inside the time in which its own sentence of law applies and every local
-  amount that it uses has a version: an amount that returns after a gap never
-  starts the rule again by itself. Write no other end. A case starts inside a
-  version of every rule that it asserts."""
+  are no end; never infer one from a later edition. The versions of a derived
+  rule lie inside the time in which its own sentence of law applies and every
+  local amount that it uses has a version: an amount that returns after a gap
+  never starts the rule again by itself. A case starts inside a version of every
+  rule that it asserts."""
 
 OPEN_POINT_RULE = """- Encode every condition that the source states, and leave open what it leaves
   open (a bound, a zero outcome, a missing condition or case): never settle it
@@ -46,8 +45,6 @@ PARAMETER_CASES_RULE = """- Assert every local `kind: parameter` rule by its own
   `#input.<index>`. The exceptions:
   - A case asserts several tables only if each of them has its row. Never expect
     a cell that the source does not print.
-  - When this prompt names an output that every case must assert, assert the
-    parameters beside that output.
   - Never assert a table with two indexes, or one whose index is itself a rule.
     Assert a derived rule that uses it instead, and nothing if none does (rates
     by size and region that no rule reads).
@@ -188,9 +185,9 @@ SOURCE_SCOPE_PROTOCOL = """Source-scope protocol:
   import when available, or expose a lower-entity boundary input named for the
   source-stated legal base. Treat stale unit-scoped imports for that base as
   context to repair, not as authority to create a new unit-scoped formula.
-  Companion tests must also assert the derived outputs that use a helper
-  parameter; the parameter alone is no evidence that an executable amount was
-  encoded.
+  Companion tests should assert derived outputs that consume helper parameters;
+  do not assert raw helper `parameter` outputs as the only evidence that an
+  executable amount was encoded.
 - When a tax definition says "earned income of an individual shall be
   computed" with exclusions for that individual's income, services, payments,
   status, or self-employment amounts, keep those earned-income components on
@@ -332,9 +329,8 @@ INTERPRETATIONS_PROTOCOL = """Interpretations:
 - Interpretation texts document the reading; they do not count as proof atoms
   or source coverage. A publisher-contradicted reading must be repaired: move
   the old reading into `alternatives` and set the new reading's status.
-- A `reading`, a `basis`, a rule's `description` and the `reason` of a deferred
-  output rest on the law's own words. Never give a note, a finding, a review, an
-  instruction, the context or what was supplied as the reason."""
+- A `reading`, a `basis` and a rule's `description` rest on the law's own words,
+  never on a note, a finding, a review or an instruction."""
 
 _REPOSITORY_CONTEXT = """
 Repository context:
@@ -1916,9 +1912,11 @@ Complete-source-unit mode is enabled for this request:
   adding the exact authenticated history either as `is repealed by <Acts
   citation>.` or as `is repealed. <Acts citation>.`, and/or adding `and supplies
   no operative rule`; never qualify, report, or retract the assertion.
-- For a branch that takes its rates from another provision, such as another
-  Louisiana R.S. section, write the `reason` as `Cannot be computed until
-  <provision> is encoded.`, with no added relative clause.
+- For a Louisiana branch that computes tax at rates provided in another R.S.
+  section, use the bounded missing-export clause `no executable RuleSpec output
+  for those <source-stated modifiers> rates is supplied in the available
+  context`. Do not repeat the dependency inside that missing object or append a
+  `that`/`which` relative clause.
 - Companion tests must execute every source-stated formula branch, boundary,
   exception, and rounding rule with assertions on the affected principal
   output. Each branch needs distinct runtime evidence; descriptive test

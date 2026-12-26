@@ -1,8 +1,8 @@
 """Six instructions of the encoder, in every copy of its prompt.
 
-Two kinds of test. The wording tests say that a rule stands once in every prompt and
-that no sentence of a known kind says the opposite; they can't prove that no other
-sentence does. The behaviour tests call the check or the test runner that a rule
+Two kinds of test. The wording tests say that a rule stands once in every prompt that
+it belongs to and that no sentence of a known kind says the opposite; they can't prove
+that no other sentence does. The behaviour tests call the check or the test runner that a rule
 names, with what the rule asks for and with what it rules out.
 """
 
@@ -89,7 +89,7 @@ def _once(prompts, *sentences):
 _OPPOSITES = {
     "a parameter is not asserted": (
         r"\b(?:do not|never|must not|rather than)\b[^.;]*\bassert(?:ing)?\b[^.;]*"
-        r"\bparameters?\b(?! or documentary scalars)",
+        r"\bparameters?\b(?! or documentary scalars|` outputs as the only evidence)",
         r"\bcover parameters through\b",
     ),
     "a parameter case needs every fact": (
@@ -105,6 +105,7 @@ _OPPOSITES = {
     "an end without a last day": (
         r"\bprints the year, period or last day\b",
         r"\bends when an amount that it uses ends\b",
+        r"\bclose the replaced version\b",
     ),
     "a printed end is left out": (r"\bhas no `effective_to`",),
     "one version in spite of a gap": (
@@ -126,7 +127,6 @@ _OPPOSITES = {
         r"\b(?:one|two|three|\d+)(?: (?:to|or) (?:\w+))? whole sentences\b",
     ),
     "a table leaves only its title": (r"\bwithout sentences, its title\)",),
-    "a reason names the context": (r"\bsupplied in the available context\b",),
     "other text goes into the summary": (
         r"\b(?:preserve|keep|leave|say|quote)\b[^.;]*\bin `module\.summary`",
         r"\b(?:text|number) in the summary\b",
@@ -145,9 +145,17 @@ def _opposites(prompt: str) -> set[str]:
     }
 
 
+# Where the prompt names an output that every case must assert, and in a repair that a
+# test contract binds, parameters go through derived outputs, in the words from before.
+THROUGH_OUTPUTS = {
+    "a parameter is not asserted",
+    "a parameter case needs every fact",
+}
+
+
 def test_no_sentence_says_the_opposite_of_a_rule(prompts):
     assert {name: _opposites(prompt) for name, prompt in prompts.items()} == {
-        name: set() for name in prompts
+        name: THROUGH_OUTPUTS if name == "eval-hint" else set() for name in prompts
     }
 
 
@@ -191,6 +199,11 @@ def test_no_sentence_says_the_opposite_of_a_rule(prompts):
             "A local derived rule ends when an amount that it uses ends",
         ),
         (
+            "an end without a last day",
+            "If a replacement has an end, close the replaced version on the day before "
+            "the replacement begins",
+        ),
+        (
             "a zero that no sentence states",
             "Bind it to the branch applicability, typically with `if *_applies: "
             "average else: 0`, so the artifact",
@@ -226,11 +239,6 @@ def test_no_sentence_says_the_opposite_of_a_rule(prompts):
             "it runs on where the next version of an amount follows at once, ends where "
             "they stop, and starts again after a gap.",
         ),
-        (
-            "a reason names the context",
-            "no executable RuleSpec output for those rates is supplied in the available "
-            "context",
-        ),
         ("a fraction with too few digits", "or its value with 16 digits if none does"),
         (
             "a table leaves only its title",
@@ -260,7 +268,7 @@ RULES = {
     "a gap": "The other: when its own sentence of law applies on both sides of a gap in "
     "the local amounts that it uses, give it one version for each side, with the same "
     "formula and a companion case for each.",
-    "reasons": "rest on the law's own words. Never give a note, a finding, a review, an",
+    "reasons": "rest on the law's own words, never on a note, a finding, a review or an",
 }
 
 
@@ -306,12 +314,14 @@ def test_the_prompt_of_a_stored_unit_holds_each_rule_once(
     tmp_path, citation, body, options
 ):
     prompt = _unit_prompt(tmp_path, citation, body, **options)
+    bound = bool(options)
     assert {name: prompt.count(_flat(rule)) for name, rule in RULES.items()} == {
-        name: 1 for name in RULES
+        name: 0 if bound and name == "parameter cases" else 1 for name in RULES
     }
-    assert _opposites(prompt) == set()
+    assert _opposites(prompt) == (THROUGH_OUTPUTS if bound else set())
     # A repair that is bound to a list of allowed changes gets no new demand.
-    assert prompt.count(LIMIT) == len(options) // 2
+    assert prompt.count(LIMIT) == bound
+    assert "beside that output" not in prompt
 
 
 def test_the_advice_for_the_next_try_agrees_with_the_rules():
@@ -321,11 +331,10 @@ def test_the_advice_for_the_next_try_agrees_with_the_rules():
         _dated("2026-01-01..2026-06-30 2026-09-01", "2026-01-01")
     )
     [rates] = _louisiana_findings("Cannot be computed until R.S. 47:999 is encoded.")
-    assert _opposites(_flat(rates)) == {"a reason names the context"}
     feedback = _flat(evals._format_validation_retry_feedback([gap, rates]))
     assert _flat(gap) in feedback
+    assert "rates is supplied in the available context`; do not repeat" in feedback
     assert "or when its own sentence of law applies on both sides of a gap" in feedback
-    assert "use the same form: `Cannot be computed until <R.S. section>" in feedback
     assert _opposites(feedback) == set()
 
 
@@ -341,9 +350,6 @@ def test_an_end_needs_a_bounded_time_with_a_last_day(prompts):
         "That day is inclusive and never before `effective_from`.",
         "The year in which something begins, a payment period and the year of an "
         "edition are no end; never infer one from a later edition.",
-        "If a replacement has an end, close the replaced version on the day before the "
-        "replacement begins, unless the source says that the old amount comes back.",
-        "Write no other end.",
     )
 
 
@@ -405,24 +411,6 @@ def test_the_check_takes_a_wrong_restart_so_the_words_must_rule_it_out():
     fee = "2025-01-01..2025-12-31 2027-01-01"
     assert find(_dated(fee, "2025-01-01..2025-12-31")) == []
     assert find(_dated(fee, "2025-01-01..2025-12-31 2027-01-01")) == []
-
-
-@pytest.mark.parametrize("closed", [True, False])
-def test_an_open_replaced_version_comes_back(closed):
-    """ "210 from January. From July 1 it is replaced by 240 through August 31." """
-
-    grant = _parameter("grant", {"0": "210"})
-    first, second = (
-        grant["versions"][0],
-        _parameter("grant", {"0": "240"})["versions"][0],
-    )
-    first["effective_to"] = "2026-06-30" if closed else None
-    second |= {"effective_from": "2026-07-01", "effective_to": "2026-08-31"}
-    grant["versions"] = [first, second]
-    assert _run_case({}, {"us:t#grant": 240}, "2026-08", more=[grant]) == []
-    # On September 1 the old amount is wrong, and only an open version gives it.
-    september = _run_case({}, {"us:t#grant": 210}, "2026-09", more=[grant])
-    assert (september == []) is not closed
 
 
 # 2. One table for each numeric result
@@ -570,15 +558,13 @@ def test_free_words_turn_the_reader_of_the_output():
 
 def test_every_parameter_is_asserted_by_its_own_name(prompts):
     _once(
-        prompts,
+        {name: prompt for name, prompt in prompts.items() if name != "eval-hint"},
         "Assert every local `kind: parameter` rule by its own name, in companion "
         "cases that assert only parameters: one case for each dated version, and for "
         "a table one case for each row of that version, with the table's index "
         "assigned as `#input.<index>`. The exceptions:",
         "A case asserts several tables only if each of them has its row. Never expect "
         "a cell that the source does not print.",
-        "When this prompt names an output that every case must assert, assert the "
-        "parameters beside that output.",
         "Never assert a table with two indexes, or one whose index is itself a rule. "
         "Assert a derived rule that uses it instead, and nothing if none does (rates by "
         "size and region that no rule reads).",
@@ -651,21 +637,16 @@ def _size(number: int) -> dict[str, int]:
 
 
 @pytest.mark.parametrize(
-    ("inputs", "output", "hint"),
+    ("inputs", "output"),
     [
-        ({}, {"us:t#rate": 0.12}, None),
-        (_size(1), {"us:t#standard": 298, "us:t#supplement": 31}, None),
+        ({}, {"us:t#rate": 0.12}),
+        (_size(1), {"us:t#standard": 298, "us:t#supplement": 31}),
         # The shorter table has no row 2, so this case leaves it out.
-        (_size(2), {"us:t#standard": 546}, None),
-        (
-            _size(2),
-            {"us:t#benefit": 40, "us:t#rate": 0.12, "us:t#standard": 546},
-            "benefit",
-        ),
+        (_size(2), {"us:t#standard": 546}),
     ],
 )
-def test_the_runner_takes_the_cases_that_the_rule_asks_for(inputs, output, hint):
-    assert _run_case(inputs, output, hint=hint) == []
+def test_the_runner_takes_the_cases_that_the_rule_asks_for(inputs, output):
+    assert _run_case(inputs, output) == []
 
 
 @pytest.mark.parametrize(
@@ -709,16 +690,24 @@ def test_only_a_fraction_without_a_finite_decimal_is_special():
     assert not drops({"versions": [{"formula": "5 / 8"}]})
 
 
-def test_the_hinted_prompt_says_the_same(prompts):
-    sentence = "Assert the parameters beside that output."
-    assert prompts["eval-hint"].count(sentence) == 1
-    assert sentence not in prompts["eval"]
+def test_a_prompt_with_a_set_output_asks_for_no_case_of_parameters(prompts):
+    """The runner refuses such a case there, and a bound contract doesn't allow it."""
+
+    assert _run_case({}, {"us:t#rate": 0.12}, hint="benefit") != []
+    rule, check = map(_flat, evals._PARAMETERS_THROUGH_OUTPUTS)
+    for name, prompt in prompts.items():
+        assert prompt.count(rule) == prompt.count(check) == (name == "eval-hint"), name
+        assert "beside that output" not in prompt, name
+    hinted = prompts["eval-hint"]
+    assert _flat(encoder.PARAMETER_CASES_RULE) not in hinted
+    assert "in companion cases that assert only parameters" not in hinted
+    assert "as the rule on parameter cases says" not in hinted
 
 
 def test_a_rate_only_unit_asks_for_no_derived_rule():
     guidance = _flat(evals.render_rate_only_source_boundary_guidance())
     assert "must expose only source-stated rate or percentage parameters" in guidance
-    assert "companion tests" not in guidance
+    assert "may assert the canonical parameter output directly" in guidance
     assert _opposites(guidance) == set()
 
 
@@ -787,16 +776,12 @@ def test_a_table_needs_its_header_and_rows_in_the_summary():
 # 6. Reasons rest on the law's own words
 
 
-def test_a_reason_rests_on_the_words_of_the_law(prompts):
+def test_a_reading_rests_on_the_words_of_the_law(prompts):
     _once(
         prompts,
-        "A `reading`, a `basis`, a rule's `description` and the `reason` of a "
-        "deferred output rest on the law's own words. Never give a note, a finding, "
-        "a review, an instruction, the context or what was supplied as the reason.",
+        "A `reading`, a `basis` and a rule's `description` rest on the law's own words, "
+        "never on a note, a finding, a review or an instruction.",
     )
-    for name, prompt in prompts.items():
-        assert "supplied in the available context" not in prompt, name
-        assert "missing-export clause" not in prompt, name
 
 
 def _louisiana_findings(reason: str) -> list[str]:
@@ -820,12 +805,18 @@ def _louisiana_findings(reason: str) -> list[str]:
     return [issue for issue in result.issues if ":deferral]" in issue]
 
 
-def test_the_reason_form_for_a_louisiana_rate_passes_the_check(prompts):
-    texts = {name: prompts[name] for name in ("encoder-complete", "eval-complete")}
-    for name, text in texts.items():
-        # One form, given once.
-        (form,) = re.findall(r"`(Cannot be computed until <[^>]+> is encoded\.)`", text)
-        cited = re.sub(r"<[^>]+>", "R.S. 47:287.12", form)
-        other = re.sub(r"<[^>]+>", "R.S. 47:999", form)
-        assert _louisiana_findings(cited) == [], name
-        assert len(_louisiana_findings(other)) == 1, name
+def test_no_rule_forbids_a_reason_that_a_contract_binds(prompts):
+    """Each reason must stand letter for letter, so no prompt may ask for another."""
+
+    reasons = [
+        "us-la/statute/47:32(c) requires corporation tax to be computed using the rates "
+        "provided in R.S. 47:287.12, but no executable RuleSpec output for those "
+        "corporation rates is supplied in the available context.",
+        "Cannot be computed until R.S. 47:287.12 is encoded.",
+    ]
+    for reason in reasons:
+        assert _louisiana_findings(reason) == []
+    for name in ("encoder-complete", "eval-complete"):
+        clause = "`no executable RuleSpec output for those <source-stated modifiers> "
+        assert prompts[name].count(clause) == 1, name
+        assert "what was supplied" not in prompts[name], name

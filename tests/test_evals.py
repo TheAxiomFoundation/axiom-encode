@@ -6446,11 +6446,10 @@ def test_build_eval_prompt_targets_rulespec_yaml(tmp_path):
     assert "Avoid exact equality boundaries for ratios or percentages" in prompt
     normalized_prompt = " ".join(prompt.split())
     assert (
-        "Assert every local `kind: parameter` rule by its own name, in companion "
-        "cases that assert only parameters: one case for each dated version"
-        in normalized_prompt
+        "If a module contains only parameters, emit one source-period snapshot "
+        "case that asserts every local parameter output directly." in normalized_prompt
     )
-    assert "cover parameters through derived outputs" not in normalized_prompt
+    assert "cover parameters through derived outputs" in normalized_prompt
     assert "modifier parameter stranded" in prompt
     assert "module.deferred_outputs[]" in prompt
     assert "source_values" in prompt
@@ -6584,6 +6583,8 @@ def test_build_eval_prompt_for_rate_only_source_id_limits_scope(tmp_path):
     assert "Do not encode the downstream tax" in prompt
     assert "Prefer `kind: parameter`, `dtype: Rate`" in prompt
     assert "boundary must stay acyclic" in prompt
+    assert "companion tests may assert" in prompt
+    assert "canonical parameter output directly" in prompt
     assert "Assert every local `kind: parameter` rule by its own name" in prompt
     assert "one source-period snapshot case" not in prompt
 
@@ -26606,8 +26607,8 @@ rules: []
             "Every local executable `kind: derived` or `kind: derived_relation` rule"
             in prompt
         )
-        assert "Assert every local `kind: parameter` rule by its own name" in prompt
-        assert "Assert the parameters beside that output" in prompt
+        assert "source-period snapshot case" in prompt
+        assert "local parameter output directly" in prompt
         assert "Use `holds` and `not_holds` for actual `dtype: Judgment`" in prompt
         assert "Use YAML booleans `true` and `false` for local factual" in prompt
         assert (

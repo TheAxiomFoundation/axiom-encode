@@ -14885,8 +14885,9 @@ _DEFERRAL_GROUNDS = """(1) the branch depends on the determination of another pr
   its own text cites, the cross-reference rules in this prompt call for a
   deferral rather than an import or a boundary input, and `reason` names that
   exact provision in the form `Cannot be computed until <provision> is
-  encoded.`, with no added relative clause (also for a Louisiana rate provided
-  in another R.S. section); (2) the branch is a bare
+  encoded.`, with no added relative clause (for a Louisiana rate provided in
+  another R.S. section, the missing-export clause in the complete-source rules
+  is also accepted); (2) the branch is a bare
   repeal tombstone, in the repeal-tombstone form in the complete-source
   rules; or (3) the source is a statute or a U.S. federal regulation, the
   branch states only an administrative duty, such as a notice, filing,
@@ -15012,12 +15013,6 @@ def _format_completeness_repair_guidance(
 
 #: Advice that a check gives in words older than this prompt's rules. The bytes of a
 #: finding are part of waiver fingerprints, so only the text for the next try changes.
-_LOUISIANA_RATE_ADVICE = (
-    "use `no executable RuleSpec output for those <source-stated modifiers> rates is "
-    "supplied in the available context`; do not repeat the dependency in that missing "
-    "object or append a relative clause.",
-    "use the same form: `Cannot be computed until <R.S. section> is encoded.`",
-)
 _PROMPT_RULE_FIXES = {
     "temporal-dependency-coverage": (
         "Align the interval of the derived rule with the rules that it reads, or "
@@ -15065,9 +15060,7 @@ def _format_validation_retry_feedback(
             continue
         seen.add(item)
         typed_items.append(item)
-        rendered = f"- {json.dumps(item, ensure_ascii=False)}".replace(
-            *_LOUISIANA_RATE_ADVICE
-        )
+        rendered = f"- {json.dumps(item, ensure_ascii=False)}"
         if item.startswith("[non-blocking] Manual outcome advisory:"):
             optional_items.append(rendered)
         else:
@@ -15468,6 +15461,34 @@ Rejected prior candidate repair context:
 {candidate.rulespec.rstrip()}
 === END UNTRUSTED REJECTED CANDIDATE RULESPEC {candidate_digest}: {target_file_name} ===
 {test_section}"""
+
+
+#: How companion cases treat parameters: the rule, and its place in the self-check.
+_PARAMETERS_BY_NAME = (
+    PARAMETER_CASES_RULE,
+    """\
+  2. Test input inventory: for every local factual identifier referenced by a
+     local derived formula, every companion case that asserts a derived rule
+     assigns the corresponding `#input.<fact>` explicitly, including false facts.
+     Do not rely on implicit defaults. The parameters are asserted as the rule on
+     parameter cases says.""",
+)
+_PARAMETERS_THROUGH_OUTPUTS = (
+    """\
+- In modules with executable derived outputs, do not assert raw
+  `kind: parameter` rules directly in companion test `output:` blocks; cover
+  parameters through derived outputs that consume them. If a module contains
+  only parameters, emit one source-period snapshot case that asserts every
+  local parameter output directly.""",
+    """\
+  2. Test input inventory: for every local factual identifier referenced by a
+     local derived formula, every companion test case assigns the corresponding
+     `#input.<fact>` explicitly, including false facts. Do not rely on implicit
+     defaults. Source-boundary artifacts that contain only scalar parameters
+     may assert every canonical parameter output directly in one source-period
+     snapshot case. For other artifacts, do not assert raw `kind: parameter`
+     rules directly; assert derived outputs that consume the parameters instead.""",
+)
 
 
 def _build_rulespec_eval_prompt(
@@ -15893,6 +15914,13 @@ Import and context rules:
     policyengine_hint_is_rulespec_identifier = _is_rulespec_local_identifier(
         policyengine_rule_hint
     )
+    # A case that asserts only parameters has no place where every case must assert
+    # one named output, or where a test contract lists the cases that may be added.
+    parameter_cases_rule, parameter_cases_check = (
+        _PARAMETERS_THROUGH_OUTPUTS
+        if policyengine_rule_hint or repair_candidate_tests_only
+        else _PARAMETERS_BY_NAME
+    )
     if include_tests:
         oracle_rule = ""
         if policyengine_rule_hint and policyengine_hint_is_rulespec_identifier:
@@ -15901,7 +15929,7 @@ Import and context rules:
                 f"canonical RuleSpec output whose local name is "
                 f"`{policyengine_rule_hint}`; use its full "
                 "`jurisdiction:path#rule` id when the artifact has a legal "
-                "pointer. Assert the parameters beside that output.\n"
+                "pointer.\n"
             )
         elif policyengine_rule_hint:
             oracle_rule = (
@@ -16437,6 +16465,11 @@ Complete-source-unit mode is enabled for this request:
   adding the exact authenticated history either as `is repealed by <Acts
   citation>.` or as `is repealed. <Acts citation>.`, and/or adding `and supplies
   no operative rule`; never qualify, report, or retract the assertion.
+- For a Louisiana branch that computes tax at rates provided in another R.S.
+  section, use the bounded missing-export clause `no executable RuleSpec output
+  for those <source-stated modifiers> rates is supplied in the available
+  context`. Do not repeat the dependency inside that missing object or append a
+  `that`/`which` relative clause.
 - Companion tests must execute every source-stated formula branch, boundary,
   exception, and rounding rule with assertions on the affected principal
   output. Each branch needs distinct runtime evidence; descriptive test
@@ -17141,7 +17174,7 @@ RuleSpec requirements:
 - Every local executable `kind: derived` or `kind: derived_relation` rule must
   appear at least once under an `output:` block in the companion `.test.yaml`;
   do not leave helper derived rules unasserted.
-{PARAMETER_CASES_RULE}
+{parameter_cases_rule}
 - Each `.test.yaml` case may assert derived outputs for only one entity type. If
   a module defines outputs on multiple entities, create separate cases for each
   entity pair, such as `Person`/`TaxUnit`, `Person`/`Employer`, or
@@ -17239,11 +17272,7 @@ RuleSpec requirements:
       rule name. If a legal phrase is both a required fact and a desired output,
       rename the output to the conclusion and keep the required fact as a
       distinct local input.
-  2. Test input inventory: for every local factual identifier referenced by a
-     local derived formula, every companion case that asserts a derived rule
-     assigns the corresponding `#input.<fact>` explicitly, including false facts.
-     Do not rely on implicit defaults. The parameters are asserted as the rule on
-     parameter cases says.
+{parameter_cases_check}
      A local `#input.<fact>` cannot have the same name as a local derived rule:
      that name resolves to the computed rule, not an independently assignable
      fact. In a `#relation.<name>` row, assign source-grounded factual child
@@ -17888,6 +17917,9 @@ Rate-only source boundary:
 - Do not import a consumer or base source solely to compute a rate. A rate-only
   boundary must stay acyclic and reusable by base definitions that cite the
   rate.
+- Because this is a pure rate boundary, companion tests may assert the
+  canonical parameter output directly when there is no derived output to
+  exercise.
 """
 
 

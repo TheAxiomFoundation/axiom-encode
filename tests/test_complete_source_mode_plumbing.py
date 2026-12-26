@@ -171,8 +171,9 @@ def test_generic_encoder_prompt_adds_completeness_only_when_enabled():
         "the bounded reason form `<exact branch citation> is repealed.`"
         in complete_prompt
     )
-    assert "available context`" not in complete_prompt
-    assert "such as another\n  Louisiana R.S. section" in complete_prompt
+    assert (
+        "For a Louisiana branch that computes tax at rates provided" in complete_prompt
+    )
     assert "exact missing RuleSpec targets under `blocked_by`" not in complete_prompt
     assert (
         "Only include `blocked_by` entries when you know the exact" in complete_prompt
@@ -361,8 +362,9 @@ def test_eval_prompt_adds_completeness_only_when_enabled(tmp_path):
         "the bounded reason form `<exact branch citation> is repealed.`"
         in complete_prompt
     )
-    assert "available context`" not in complete_prompt
-    assert "also for a Louisiana rate provided" in complete_prompt
+    assert (
+        "For a Louisiana branch that computes tax at rates provided" in complete_prompt
+    )
     assert (
         "Only include `blocked_by` entries when you know the exact" in complete_prompt
     )
