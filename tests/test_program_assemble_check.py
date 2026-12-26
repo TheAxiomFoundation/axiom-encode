@@ -24,10 +24,13 @@ from tests.eval_evidence_fixtures import (
 )
 from tests.signing_broker_fixtures import SigningBrokerFixture
 from tests.test_program_assemble import (
+    FACTS,
+    FEDERAL,
     STATE,
     _assemble,
     _module,
     _rule,
+    _second_base_amount,
     _slot_map,
     _tree,
     _write,
@@ -39,15 +42,9 @@ KEY = ("--apply-public-key", TEST_APPLY_PUBLIC_KEY_B64)
 SLOT_MAP_FILE = "programs/us-xx/snap/fy-2026.slot-map.yaml"
 #: sha256 of the fixture's generated file (slot map digest masked) under
 #: GENERATOR_VERSION 2.
-GOLDEN_V2 = "906e6efa4426b6b64ce6e34c5a5b3c6403209f961928b582f030618f4ca02f49"
+GOLDEN_V2 = "4239197b3dcd45ff87a16190347b6f20019d61d7e9883dc37b8e6a33b9a4ad6a"
 #: The commit that the tests run as, and that the checkouts pin.
 COMMIT = "c" * 40
-#: What the made-up program asks the household for.
-FACTS = {
-    "income_low": ("Household", "yes or no"),
-    "rent_owed": ("Household", "amount"),
-    "rent_paid": ("Household", "amount"),
-}
 BROKER = SigningBrokerFixture(
     apply_private_key=TEST_APPLY_PRIVATE_KEY_B64,
     apply_public_key=TEST_APPLY_PUBLIC_KEY_B64,
@@ -74,6 +71,8 @@ def _manifest(root: Path, applied, **extra) -> dict:
     payload = {
         "schema_version": cli.APPLIED_ENCODING_MANIFEST_SCHEMA,
         "tool": "axiom-encode promote-reviewed-candidate",
+        "run_id": "1",
+        "generated_at": "2026-01-02T00:00:00+00:00",
         "applied_files": applied,
         **extra,
     }
@@ -246,7 +245,7 @@ def test_an_input_module_that_is_not_yaml_fails_the_cli(passing, tmp_path) -> No
     assert "inputs do not load" in payload["failures"][0]
 
 
-def test_a_hand_node_not_in_the_slot_map_fails(passing) -> None:
+def test_a_rule_in_the_program_file_fails(passing) -> None:
     root, slots = passing
     path = root / PROGRAM_FILE
     spec = yaml.safe_load(path.read_text())
@@ -257,60 +256,16 @@ def test_a_hand_node_not_in_the_slot_map_fails(passing) -> None:
         line + "\n" for line in path.read_text().splitlines() if line.startswith("#")
     )
     path.write_text(header + yaml.safe_dump(spec, sort_keys=False))
-    failure = _only(_check(root, slots), "hand node 'hand_gate'")
-    assert "not a listed exception" in failure
+    failure = _only(_check(root, slots), "a rule of its own, 'hand_gate'")
+    assert "only an encoded page states a rule" in failure
 
 
-def test_a_fill_without_stated_by_fails(tmp_path: Path) -> None:
-    root = tmp_path / "rulespec-us"
-    _tree(root)
+def test_a_refusal_fails(passing) -> None:
+    root, slots = passing
+    _second_base_amount(root)
     _sign(root)
-    slots = _slot_map(
-        tmp_path / "slots.yaml",
-        fills=[
-            {
-                "slot": "state_eligible",
-                "op": "alias",
-                "from": "us-xx:policies/agency/manual/eligibility#xx_unit_passes_test",
-            }
-        ],
-    )
     _commit_generated(root, slots)
-    _only(_check(root, slots), "fill state_eligible has no stated_by")
-
-
-def test_a_refusal_fails(tmp_path: Path) -> None:
-    root = tmp_path / "rulespec-us"
-    _tree(root)
-    _write(
-        root,
-        "us-xx/policies/agency/manual/daily.yaml",
-        {
-            "format": "rulespec/v1",
-            "module": {
-                "source_verification": {
-                    "corpus_citation_path": "us-xx/manual/agency/daily"
-                }
-            },
-            "rules": [
-                _rule("xx_daily_test", "Household", "Judgment", "x", period="Day")
-            ],
-        },
-    )
-    _sign(root)
-    slots = _slot_map(
-        tmp_path / "slots.yaml",
-        fills=[
-            {
-                "slot": "state_eligible",
-                "op": "alias",
-                "from": "us-xx:policies/agency/manual/daily#xx_daily_test",
-                "stated_by": "us-xx/manual/agency/daily",
-            }
-        ],
-    )
-    _commit_generated(root, slots)
-    _only(_check(root, slots), "refused alias state_eligible")
+    _only(_check(root, slots), "refused scope base_amount")
 
 
 def test_an_import_outside_the_pool_fails(tmp_path: Path) -> None:
@@ -442,6 +397,79 @@ def test_without_a_trust_root_nothing_is_signed(passing) -> None:
     failures = _check(root, slots, key=None)
     _only(failures, "no apply-manifest trust root")
     _only(failures, "is not signed")
+
+
+@pytest.mark.parametrize(
+    "record",
+    [
+        {"run_id": None},
+        {"tool": cli.APPLIED_ENCODING_REVIEWED_REPAIR_TOOL},
+        {"tool": cli.APPLIED_ENCODING_LEGACY_EXACT_DEPENDENT_TOOL},
+    ],
+)
+def test_only_a_signature_that_names_an_encoder_run_counts(passing, record) -> None:
+    root, slots = passing
+    _sign(root, **record)
+    failures = _check(root, slots)
+    assert len(failures) == 4
+    assert all("it names no encoder run" in failure for failure in failures)
+
+
+def test_the_newest_record_of_a_file_is_the_one_that_counts(passing) -> None:
+    root, slots = passing
+    path = root / STATE / "allowance.yaml"
+    before = path.read_bytes()
+    path.write_bytes(before + b"# another version\n")
+    _sign(root, name="later.json", generated_at="2026-01-03T00:00:00Z")
+    path.write_bytes(before)
+    [failure] = _check(root, slots)
+    assert "later.json is newer and lists another version of the file" in failure
+    # A later record of the same bytes changes nothing.
+    _sign(root, name="later.json", generated_at="2026-01-03T00:00:00Z")
+    assert _check(root, slots) == []
+    _sign(root, name="later.json", generated_at="soon")
+    (root / ".axiom/encoding-manifests/all.json").unlink()
+    _only(_check(root, slots), "it states no time")
+
+
+def test_the_base_may_hold_a_newer_record(tmp_path: Path, capsys) -> None:
+    root = _check_all_tree(tmp_path)
+    path = root / STATE / "allowance.yaml"
+    manifest = root / ".axiom/encoding-manifests/all.json"
+    before, record = path.read_bytes(), manifest.read_bytes()
+    path.write_bytes(before + b"# another version\n")
+    _sign(root, generated_at="2026-01-03T00:00:00Z")
+    _git(root, "init", "-q")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "--no-verify", "-m", "base")
+    path.write_bytes(before)
+    manifest.write_bytes(record)
+
+    argv = ["assemble", "--root", str(root), *KEY]
+    one = ["--check", "--slot-map", str(root / SLOT_MAP_FILE)]
+    assert pa.run_programs([*argv, "--check-all"]) == 0
+    assert pa.run_programs([*argv, *one]) == 0
+    capsys.readouterr()
+    for command in (["--check-all"], one):
+        assert pa.run_programs([*argv, *command, "--base-ref", "HEAD"]) == 1
+        said = capsys.readouterr().err
+        assert "all.json at HEAD is newer and lists another version" in said
+
+
+def test_check_all_names_every_file_that_it_does_not_check(
+    tmp_path: Path, capsys
+) -> None:
+    root = _check_all_tree(tmp_path)
+    folder = root / "programs/us-xx/snap"
+    (folder / "by-hand.yaml").write_text("program: us-xx/snap\n")
+    (folder / "fy-2026.yml").write_bytes((root / PROGRAM_FILE).read_bytes())
+    argv = ["assemble", "--root", str(root), "--check-all", *KEY]
+    assert pa.run_programs(argv) == 0
+    said = capsys.readouterr().out.splitlines()
+    assert [line for line in said if line.startswith("not checked: ")] == [
+        "not checked: programs/us-xx/snap/by-hand.yaml",
+        "not checked: programs/us-xx/snap/fy-2026.yml",
+    ]
 
 
 def test_a_module_found_only_by_name_must_be_signed(passing) -> None:
@@ -769,33 +797,27 @@ def test_two_producers_of_one_slot_fail_even_when_signed_and_regenerated(
 ) -> None:
     # Known-bad case from the route-N probe (R2, variant V4): a new module at a
     # new path defines a slot that an older module already defines on the same
-    # entity. The walk leaves the slot unfilled without a refusal; the binding
-    # check must fail on it, also when every input is signed and the committed
-    # file is the generated bytes.
+    # entity. The walk leaves the slot unfilled; the binding check must fail on
+    # it, also when every input is signed and the committed file is the generated
+    # bytes.
     root, slots = passing
     _twin(root)
     _sign(root)
     _commit_generated(root, slots)
     failures = _check(root, slots)
     assert len(failures) == 1, failures
-    failure = _only(failures, "more than one producer")
-    assert "state_allowance" in failure
+    failure = _only(failures, "refused open state_allowance")
+    assert "both work it out" in failure
     assert "us-xx:policies/agency/manual/allowance-twin" in failure
 
 
-def test_a_select_fill_resolves_two_producers(passing, tmp_path: Path) -> None:
-    root, _ = passing
+def test_the_import_of_the_reader_resolves_two_producers(passing) -> None:
+    root, slots = passing
     _twin(root)
-    fills = [
-        {
-            "slot": "state_allowance",
-            "op": "select",
-            "from": "us-xx:policies/agency/manual/allowance-twin#state_allowance",
-            "stated_by": "us-xx/manual/agency/allowance-twin",
-        }
-    ]
-    slots = _slot_map(tmp_path / "slots-select.yaml", fills=fills)
-    write_facts(root, {**FACTS, "state_eligible": ("Household", "yes or no")})
+    path = root / FEDERAL
+    data = yaml.safe_load(path.read_text())
+    data["imports"] = ["us-xx:policies/agency/manual/allowance"]
+    path.write_text(yaml.safe_dump(data, sort_keys=False))
     _sign(root)
     _commit_generated(root, slots)
     assert _check(root, slots) == []

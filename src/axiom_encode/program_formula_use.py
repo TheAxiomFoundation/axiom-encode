@@ -4,8 +4,7 @@ The program assembler joins rules of different files by name. A name says
 nothing about what the value is, so before it joins two rules it asks the
 reader's formula: is the name read as a yes or no, as dollars, or as a plain
 number? Is it read on the record of the reader, or on the members of a
-relation? And when the answer moves from yes to no, can the reader's own
-answer move from no to yes?
+relation?
 
 ``formula_uses`` answers from the formula's tree (``formula_tree``, the parser
 of the stating-text checks). What the formula does not show stays ``None``
@@ -23,17 +22,10 @@ YES_NO = "yes or no"
 MONEY = "Money"
 NUMBER = "number"
 
-#: Polarity of a read: the reader's yes follows the name's yes (``SAME``), its
-#: no (``TURNED``), or the formula does not say (``UNCLEAR``).
-SAME = "same"
-TURNED = "turned"
-UNCLEAR = "unclear"
-
 _YES_NO_TYPES = frozenset({"judgment", "boolean", "bool"})
 _NUMBER_TYPES = frozenset(
     {"rate", "decimal", "number", "count", "integer", "int", "float"}
 )
-_FLIP = {SAME: TURNED, TURNED: SAME, UNCLEAR: UNCLEAR}
 
 
 @dataclass(frozen=True)
@@ -59,7 +51,6 @@ class Use:
     #: The relation on whose members the name is read; ``None``: the reader's
     #: own record.
     members_of: str | None
-    polarity: str
 
 
 Lookup = Callable[[str], "Measure | None"]
@@ -112,6 +103,54 @@ def _tree(formula: str):
         return None
 
 
+def formula_names(formula: str) -> frozenset[str] | None:
+    """Every name that ``formula`` reads, from its tree; ``None``: it does not parse.
+
+    A called function is no read, and neither is anything in a comment or a
+    text. ``members.pay`` reads the relation and the value.
+    """
+
+    from axiom_encode.harness import formula_nodes as fn
+
+    tree = _tree(formula)
+    if tree is None:
+        return None
+    found: set[str] = set()
+    nodes = [tree]
+    while nodes:
+        node = nodes.pop()
+        if isinstance(node, fn.Other):
+            return None
+        if isinstance(node, fn.Name):
+            found.add(node.id)
+        elif isinstance(node, fn.Attribute):
+            found.add(node.attr)
+        nodes.extend(fn.children(node))
+    return frozenset(found)
+
+
+def formula_relations(formula: str) -> frozenset[str]:
+    """The names of the relations whose members ``formula`` counts or adds up."""
+
+    from axiom_encode.harness import formula_nodes as fn
+
+    found: set[str] = set()
+    nodes = [tree] if (tree := _tree(formula)) is not None else []
+    while nodes:
+        node = nodes.pop()
+        if isinstance(node, fn.Attribute) and isinstance(node.value, fn.Name):
+            found.add(node.value.id)
+        elif (
+            isinstance(node, fn.Call)
+            and node.func in ("count_where", "sum_where", "len")
+            and node.args
+            and isinstance(node.args[0], fn.Name)
+        ):
+            found.add(node.args[0].id)
+        nodes.extend(fn.children(node))
+    return frozenset(found)
+
+
 def formula_uses(
     formula: str, result: Measure | None, measure: Lookup
 ) -> tuple[Use, ...] | None:
@@ -125,7 +164,7 @@ def formula_uses(
     if tree is None:
         return None
     reader = _Reader(measure)
-    reader.visit(tree, result, None, SAME)
+    reader.visit(tree, result, None)
     return tuple(reader.uses)
 
 
@@ -193,80 +232,53 @@ class _Reader:
 
     # -- what an expression needs ---------------------------------------------
 
-    def visit(
-        self, node, needs: Measure | None, members: str | None, polarity: str
-    ) -> None:
+    def visit(self, node, needs: Measure | None, members: str | None) -> None:
         fn = self.fn
         yes_no = Measure(YES_NO)
         if isinstance(node, fn.Name):
-            self.uses.append(Use(node.id, needs, members, polarity))
+            self.uses.append(Use(node.id, needs, members))
         elif isinstance(node, fn.Unary):
-            if node.op == "not":
-                self.visit(node.operand, yes_no, members, _FLIP[polarity])
-            else:
-                self.visit(node.operand, needs, members, _FLIP[polarity])
+            self.visit(node.operand, yes_no if node.op == "not" else needs, members)
         elif isinstance(node, fn.BoolOp):
             for value in node.values:
-                self.visit(value, yes_no, members, polarity)
+                self.visit(value, yes_no, members)
         elif isinstance(node, fn.Compare):
-            self.compare(node, members, polarity)
+            self.compare(node, members)
         elif isinstance(node, fn.Bin):
-            self.arithmetic(node, needs, members, polarity)
+            self.arithmetic(node, needs, members)
         elif isinstance(node, fn.If):
-            self.visit(node.test, yes_no, members, self.switch(node, polarity))
+            self.visit(node.test, yes_no, members)
             for arm in (node.body, node.orelse):
-                self.visit(arm, needs, members, polarity)
+                self.visit(arm, needs, members)
         elif isinstance(node, fn.Match):
-            self.visit(node.subject, None, members, UNCLEAR)
+            self.visit(node.subject, None, members)
             for arm in node.arms:
-                self.visit(arm, needs, members, polarity)
+                self.visit(arm, needs, members)
         elif isinstance(node, fn.Subscript):
-            self.visit(node.value, needs, members, polarity)
-            self.visit(node.index, Measure(NUMBER), members, UNCLEAR)
+            self.visit(node.value, needs, members)
+            self.visit(node.index, Measure(NUMBER), members)
         elif isinstance(node, fn.Attribute):
             if isinstance(node.value, fn.Name):
-                self.uses.append(Use(node.attr, needs, node.value.id, polarity))
+                self.uses.append(Use(node.attr, needs, node.value.id))
             else:
-                self.visit(node.value, None, members, UNCLEAR)
+                self.visit(node.value, None, members)
         elif isinstance(node, fn.Call):
-            self.call(node, needs, members, polarity)
+            self.call(node, needs, members)
         else:
             for child in fn.children(node):
-                self.visit(child, None, members, UNCLEAR)
+                self.visit(child, None, members)
 
-    def switch(self, node, polarity: str) -> str:
-        """``if test: a else: b`` follows its test only where an arm is a plain
-        no: ``else: false`` keeps the direction, ``if test: false`` turns it."""
-
-        if isinstance(node.orelse, self.fn.Lit) and node.orelse.value is False:
-            return polarity
-        if isinstance(node.body, self.fn.Lit) and node.body.value is False:
-            return _FLIP[polarity]
-        return UNCLEAR
-
-    def compare(self, node, members: str | None, polarity: str) -> None:
+    def compare(self, node, members: str | None) -> None:
         sides = [node.left, *node.comparators]
         for position, side in enumerate(sides):
             others = sides[:position] + sides[position + 1 :]
-            direction = UNCLEAR
-            if len(node.ops) == 1:
-                op, first = node.ops[0], position == 0
-                other = others[0]
-                if op in (">", ">="):
-                    direction = polarity if first else _FLIP[polarity]
-                elif op in ("<", "<="):
-                    direction = _FLIP[polarity] if first else polarity
-                elif isinstance(other, self.fn.Lit) and isinstance(other.value, bool):
-                    kept = other.value is (op == "==")
-                    direction = polarity if kept else _FLIP[polarity]
-            self.visit(side, self.first(others), members, direction)
+            self.visit(side, self.first(others), members)
 
-    def arithmetic(self, node, needs, members: str | None, polarity: str) -> None:
+    def arithmetic(self, node, needs, members: str | None) -> None:
         left, right = node.left, node.right
         if node.op in ("+", "-"):
-            self.visit(left, needs or self.of(right), members, polarity)
-            turned = polarity if node.op == "+" else _FLIP[polarity]
-            self.visit(right, needs or self.of(left), members, turned)
+            self.visit(left, needs or self.of(right), members)
+            self.visit(right, needs or self.of(left), members)
             return
         for one, other in ((left, right), (right, left)):
             needed = None
@@ -277,9 +289,9 @@ class _Reader:
                     needed = needs
                 elif node.op == "*" and (found := self.of(other)) is not None:
                     needed = Measure(NUMBER) if found.kind == MONEY else None
-            self.visit(one, needed, members, UNCLEAR)
+            self.visit(one, needed, members)
 
-    def call(self, node, needs, members: str | None, polarity: str) -> None:
+    def call(self, node, needs, members: str | None) -> None:
         relation = (
             node.args[0].id
             if node.args and isinstance(node.args[0], self.fn.Name)
@@ -288,51 +300,22 @@ class _Reader:
         if node.func in ("count_where", "sum_where") and relation is not None:
             values = node.args[1:]
             if node.func == "sum_where" and len(values) == 2:
-                self.visit(values[0], needs, relation, polarity)
-                self.visit(values[1], Measure(YES_NO), relation, UNCLEAR)
+                self.visit(values[0], needs, relation)
+                self.visit(values[1], Measure(YES_NO), relation)
                 return
             for value in values:
-                self.visit(value, Measure(YES_NO), relation, polarity)
+                self.visit(value, Measure(YES_NO), relation)
             return
         if node.func == "len":
             return
         if node.func in ("max", "min"):
             for position, arg in enumerate(node.args):
                 others = node.args[:position] + node.args[position + 1 :]
-                self.visit(arg, needs or self.first(others), members, polarity)
+                self.visit(arg, needs or self.first(others), members)
             return
         if node.func in ("sum", "ceil", "floor", "round"):
             for arg in node.args:
-                self.visit(arg, needs, members, polarity)
+                self.visit(arg, needs, members)
             return
         for arg in node.args:
-            self.visit(arg, None, members, UNCLEAR)
-
-
-def asks_for_a_member(formula: str) -> bool:
-    """Whether the formula says no as soon as a relation has nobody.
-
-    ``count_where(members, test) > 0`` and ``len(members) >= 1`` do, alone or
-    as one condition among others that must hold.
-    """
-
-    from axiom_encode.harness import formula_nodes as fn
-
-    def asks(node) -> bool:
-        if isinstance(node, fn.BoolOp):
-            return (any if node.op == "and" else all)(asks(v) for v in node.values)
-        if not isinstance(node, fn.Compare) or len(node.ops) != 1:
-            return False
-        left, op, right = node.left, node.ops[0], node.comparators[0]
-        if isinstance(left, fn.Num) and isinstance(right, fn.Call):
-            left, right = right, left
-            op = {"<": ">", "<=": ">="}.get(op, op)
-        return (
-            isinstance(left, fn.Call)
-            and left.func in ("count_where", "len")
-            and isinstance(right, fn.Num)
-            and (op == ">" and right.value >= 0 or op == ">=" and right.value > 0)
-        )
-
-    tree = _tree(formula)
-    return tree is not None and asks(tree)
+            self.visit(arg, None, members)
