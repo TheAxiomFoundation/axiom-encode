@@ -126,7 +126,9 @@ def test_the_prompt_is_the_same_byte_for_byte(tmp_path, monkeypatch):
     prompt = _prompt(checkout, output)
     monkeypatch.setenv(SCAN_CACHE_ENVIRONMENT_VARIABLE, "0")
     assert prompt == _prompt(checkout, output)
-    assert "`us-ga:policies/dfcs/snap/3720/block-14`: `block_14_outcome`" in prompt
+    for index in range(3, 15):
+        assert f"`us-ga:policies/dfcs/snap/3720/block-{index}`" in prompt
+        assert f"`block_{index}_outcome`" in prompt
 
 
 def test_whatever_runs_after_the_workspace_asks_git_again(tmp_path, git_calls):
