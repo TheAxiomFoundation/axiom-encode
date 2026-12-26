@@ -1407,6 +1407,7 @@ REPLAY_FIXTURES = replay.DEFAULT_FIXTURE_ROOT
 ONLY_GATES_FIXTURE = "36596173514"
 GATES_AND_MORE_FIXTURE = "local-t2036-country-case-selection-20261113"
 GATES_CATEGORY = "[complete-source-unit:source-explicit-conditions]"
+LEFT_OUT_WORDS = "that the outline leaves out and that no rule cites"
 TESTS_FINDING = "[complete-source-unit:tests] missing paired case"
 
 
@@ -1442,9 +1443,14 @@ def test_the_committed_snapshot_pins_advisory_findings_apart():
     assert advisory_rows, "the benchmark has fixtures with the finding"
     assert snapshot["totals"]["advisory"] == sum(map(len, advisory_rows.values()))
     for case_id, row in snapshot["cases"].items():
-        assert not any(f.startswith(GATES_CATEGORY) for f in row["findings"]), case_id
+        for finding in row["findings"]:
+            assert not finding.startswith(GATES_CATEGORY), case_id
+            assert LEFT_OUT_WORDS not in finding, case_id
         for finding in row.get("advisory_findings", []):
-            assert finding.startswith(GATES_CATEGORY), case_id
+            assert finding.startswith(GATES_CATEGORY) or (
+                finding.startswith("[complete-source-unit:structure]")
+                and LEFT_OUT_WORDS in finding
+            ), case_id
     assert snapshot["cases"][ONLY_GATES_FIXTURE]["issues"] == 0
     assert snapshot["cases"][GATES_AND_MORE_FIXTURE]["issues"] > 0
 
