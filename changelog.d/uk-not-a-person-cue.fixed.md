@@ -1,1 +1,3 @@
-Ask for a case pair where UK law excludes a person by the words "is not a person who" or "is not a person to whom" (#2153). A clause that holds another condition word keeps its branches. For a list of regulations, an input whose name begins with a regulation counts only when it names one of the list.
+Ask for a case pair where UK law excludes a person by the words "is not a person who" or "is not a person to whom" (#2153). A clause that holds another condition word keeps its branches.
+
+After "is not a person to whom", with or without an explicit subject, check input names only when the entire regulation list can be read through "apply" or "applies". Members may have titles or omit them, with "and" or "or" before the last member. For names beginning with a regulation, ignore the unit's own leading regulation number and require each other explicit regulation to be listed. One pair can cover the list. The check does not detect reversed exclusions.

@@ -1492,6 +1492,68 @@ def test_a_toggle_named_after_another_regulation_does_not_count(name: str) -> No
     assert "is not a person to whom" in issue
 
 
+def renamed_exclusions(names: tuple[str, str, str], source: str) -> list[str]:
+    module = PARAGRAPH_LIMBS
+    cases = yaml.safe_dump([*SIX_CASES, LIMB_B_PAIR, LIMB_C_PAIR])
+    for number, name in zip((15, 16, 19), names, strict=True):
+        old = f"regulation_{number}_applies"
+        module, cases = module.replace(old, name), cases.replace(old, name)
+    return analyze(tuple(yaml.safe_load(cases)), module, source)
+
+
+def test_owner_prefix_allows_descriptive_exclusions() -> None:
+    names = (
+        "regulation_14_3_b_absentee_exclusion_applies",
+        "regulation_14_3_b_non_resident_exclusion_applies",
+        "regulation_14_3_b_immigration_control_exclusion_applies",
+    )
+    assert renamed_exclusions(names, REGULATION_14) == []
+
+
+MIXED_LIST = re.sub(r"or 19 \(.*?\) applies", "or regulation 19 applies", REGULATION_14)
+UNRELATED = ("regulation_20_applies", "regulation_21_applies", "regulation_24_applies")
+
+
+def test_untitled_last_member_can_supply_the_only_pair() -> None:
+    cases = (SIX_CASES[0], *SIX_CASES[3:], LIMB_B_PAIR, LIMB_C_PAIR)
+    assert analyze(cases, PARAGRAPH_LIMBS, MIXED_LIST) == []
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        REGULATION_14,
+        MIXED_LIST,
+        MIXED_LIST.replace("or regulation 19", "and regulation 19"),
+        re.sub(
+            r"regulation 15 .*? applies;",
+            "regulation 15, regulation 16 or regulation 19 applies;",
+            REGULATION_14,
+        ),
+        REGULATION_14.replace(
+            "is not a person to whom", "the relevant person is not a person to whom"
+        ),
+    ],
+    ids=["titled", "mixed", "and", "untitled", "subject"],
+)
+def test_unrelated_regulations_cannot_witness_a_complete_list(source: str) -> None:
+    [issue] = renamed_exclusions(UNRELATED, source)
+    assert "is not a person to whom" in issue
+
+
+@pytest.mark.parametrize(
+    "tail",
+    [
+        "as well as regulation 19 applies",
+        "or alternatively regulation 19 applies",
+        "or regulation 19 alone applies",
+    ],
+)
+def test_unparsed_list_tail_leaves_names_unfiltered(tail: str) -> None:
+    source = MIXED_LIST.replace("or regulation 19 applies", tail)
+    assert renamed_exclusions(UNRELATED, source) == []
+
+
 def condition_module(formula: str, *inputs: str) -> str:
     return yaml.safe_dump(
         {

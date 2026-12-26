@@ -52753,6 +52753,45 @@ def _formula_comparison_changes_boolean_output(
     ) is (not actual)
 
 
+def _uk_exclusion_regulations(clause: str) -> set[str]:
+    """Filter only a complete list ending in 'and' or 'or' and a verb."""
+    lead = re.search(
+        r"\bis\s+not\s+a\s+person\s+to\s+whom\s+regulation\s+", clause, re.I
+    )
+    if not lead:
+        return set()
+    item = re.compile(
+        rf"(\d+[a-z]*)\b(?:{_ENGLISH_TITLE_GAP}{_ENGLISH_REFERENCE_TITLE})?",
+        re.I,
+    )
+    separator = re.compile(
+        r"(?:(?:\s*,)?\s+(and|or)\s+|\s*,\s*)(?:regulation\s+)?", re.I
+    )
+    numbers = set()
+    pos = lead.end()
+    last = False
+    while member := item.match(clause, pos):
+        numbers.add(member[1].lower())
+        if last:
+            if re.match(r"\s+appl(?:y|ies)\b", clause[member.end() :], re.I):
+                return numbers
+            break
+        join = separator.match(clause, member.end())
+        if not join:
+            break
+        last = bool(join[1])
+        pos = join.end()
+    return set()
+
+
+def _matches_exclusion_list(name: str, owner: str, numbers: set[str]) -> bool:
+    if not re.match(r"regulation_\d+[a-z]*_", name):
+        return True
+    name = name.removeprefix(f"regulation_{owner}_")
+    references = re.findall(r"regulation_(\d+[a-z]*)(?![a-z0-9])", name)
+    return all(number in numbers for number in references)
+
+
 def _exception_witnesses_for_branch(
     branch: SourceStructureBranch,
     *,
@@ -52777,28 +52816,20 @@ def _exception_witnesses_for_branch(
     # a different regulation cannot witness the list just by sharing "applies".
     if _condition_cues_read_uk_text():
         clause = _strip_source_clause_marker(branch.text)
-        lead = re.match(
-            r"is\s+not\s+a\s+person\s+to\s+whom\s+(?=regulation\b)", clause, re.I
-        )
-        if lead and (
-            references := _ENGLISH_TITLED_REFERENCE_LIST.match(clause, lead.end())
-        ):
-            numbers = {
-                item["number"].lower()
-                for item in _ENGLISH_TITLED_REFERENCE_ITEM_TITLE.finditer(
-                    references.group()
-                )
-            }
-            # A name that begins with a regulation counts when any regulation in it is
-            # listed: `regulation_14_3_b_regulation_15_applies` has its own place first.
+        if numbers := _uk_exclusion_regulations(clause):
+            owner = ""
+            if "/regulation/" in corpus_citation_path:
+                owner = corpus_citation_path.rstrip("/").rsplit("/", 1)[-1].lower()
+            # Only declared inputs may use their owner's prefix. Computed rules
+            # for other paragraphs can also end in "applies".
+            inputs = input_declarations or {}
             toggled_exception_selectors = {
                 witness
                 for witness in toggled_exception_selectors
-                if not re.match(r"regulation_\d+[a-z]*_", witness.selector_name)
-                or not numbers.isdisjoint(
-                    re.findall(
-                        r"regulation_(\d+[a-z]*)(?![a-z0-9])", witness.selector_name
-                    )
+                if _matches_exclusion_list(
+                    witness.selector_name,
+                    owner if witness.selector_name in inputs else "",
+                    numbers,
                 )
             }
     # Pairs proven only by the module's reads bind through the clause-owned
