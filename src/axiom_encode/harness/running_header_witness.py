@@ -55,10 +55,11 @@ its numbers keeps its demand. One form is an exception (`KIND_DATE_LABELS`):
 the bare page counter of a CMS state plan footer, ``Effective Date: March 1,
 2020 5 Approval Date: ...``. The whole line must be that footer as the stored
 plan pages print it (`_PLAN_FOOTER`): nothing before the first label, a whole
-effective date, each label once, and every date a day that exists. A number
-where the effective date is missing keeps its demand: it can be a part of the
-date. For this form, 1 holds except that the item contains the word "effective"
-and may contain a month name; the two labels take the place of the page word of
+effective date, each label once, and every date a day that exists. Without
+an effective date only the Oklahoma CHIP first-line form can qualify, under
+the additional page checks in `_ok_footer`. For both forms, 1 holds except that
+the item contains the word "effective" and may contain a month name; the two
+labels take the place of the page word of
 2; 3 and 4 hold as they are; and 5 holds except that the item yields to an
 ordinary proven item at its edge, which keeps its proof. Only the counter is
 released, never a year.
@@ -506,6 +507,49 @@ def _page_shapes(
     return {key: tuple(values) for key, values in found.items()}
 
 
+_OK_FOOTER = re.compile(
+    r"Effective Date: ([1-9][0-9]{0,2}) Approval Date: Oklahoma Title XXI Revised"
+)
+
+
+def _ok_footer(text: str) -> re.Match[str] | None:
+    """Apply the same whole-page exclusions to the target and every witness."""
+
+    first, _, rest = text.partition("\n")
+    footer = _OK_FOOTER.fullmatch(first)
+    if footer is None or "\r" in text or _OK_FOOTER.search(rest):
+        return None
+    # A nearby field label or explanation can make the number part of a date.
+    following = rest.lstrip().partition("\n")[0]
+    if re.search(r"\b(?:year|yy|yyyy|digits?|month|day)\b", following, re.I):
+        return None
+    if re.search(r"\beffective\s+date\s+above\b", rest, re.I):
+        return None
+    return footer
+
+
+def _ok_counter(
+    text: str, page: int, pages: Mapping[int, str]
+) -> RunningHeaderItem | None:
+    footer = _ok_footer(text)
+    if footer is None:
+        return None
+    offset = int(footer[1]) - page
+    support = sum(
+        1
+        for ordinal, body in pages.items()
+        if ordinal != page
+        and isinstance(body, str)
+        and (other := _ok_footer(body)) is not None
+        and int(other[1]) - ordinal == offset
+    )
+    if support < MIN_SUPPORTING_PAGES:
+        return None
+    return RunningHeaderItem(
+        EDGE_TOP, KIND_DATE_LABELS, footer.span(), footer[0], (footer.span(1),)
+    )
+
+
 def _proven_items(
     text: str, page: int, pages: Mapping[int, str], document: str = ""
 ) -> tuple[RunningHeaderItem, ...]:
@@ -580,6 +624,12 @@ def _proven_items(
         for item in kept
         if item.kind != KIND_DATE_LABELS or item.edge not in undated_edges
     ]
+    if document.startswith("us-ok/policy/cms/chip-state-plan/") and not any(
+        item.edge == EDGE_TOP for item in kept
+    ):
+        counter = _ok_counter(text, page, pages)
+        if counter is not None:
+            kept.append(counter)
     per_edge: dict[str, int] = {}
     for item in kept:
         per_edge[item.edge] = per_edge.get(item.edge, 0) + 1

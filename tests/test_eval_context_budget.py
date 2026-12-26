@@ -748,6 +748,16 @@ class TestReviewRoundOne:
             policy_prefix="us",
             withheld_context_root=tmp_path / "withheld-context",
             withheld_context_files=withheld,
+            context_copy_sha256={
+                item.workspace_path: hashlib.sha256(
+                    (folder / item.workspace_path).read_bytes()
+                ).hexdigest()
+                for folder, items in (
+                    (root, visible),
+                    (tmp_path / "withheld-context", withheld),
+                )
+                for item in items
+            },
         )
         eval_root = tmp_path / "eval-root"
         eval_root.mkdir()
