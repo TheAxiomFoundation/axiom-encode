@@ -262,9 +262,9 @@ def test_output_is_byte_reproducible_across_runs_and_checkouts(
 
 def _compare(root: Path, slots: Path) -> dict:
     loaded = pa.load_slot_map(slots)
-    modules, *listed = pa._load_inputs(root, loaded)
-    result = pa.assemble(loaded, modules, *listed)
-    return pa.compare(loaded, modules, result, root / loaded.program_file)
+    modules, *listed, years = pa._load_inputs(root, loaded)
+    result = pa.assemble(loaded, modules, *listed, years)
+    return pa.compare(loaded, modules, result, root / loaded.program_file, years)
 
 
 def test_comparison_maps_each_removed_hand_node(repo: Path, tmp_path: Path) -> None:
