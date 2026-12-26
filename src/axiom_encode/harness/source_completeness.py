@@ -3876,8 +3876,6 @@ def _quantities_that_the_recall_text_hides(
     Only a number that its own words call a quantity comes back. Other
     numbers keep the reading of the recall text, which rightly knows some of
     them as labels only after a mask (`Page 2 of 2 Table 3: Income Limit`).
-    One more comes back, the number directly behind a cited lettered provision:
-    `UNDER § 6A(a) 30` is left as `UNDER (a) 30`, which reads as a document 30.
     The occurrences returned carry positions of `recall_text`.
     """
 
@@ -3893,7 +3891,6 @@ def _quantities_that_the_recall_text_hides(
         for index, origin in enumerate(source_map.offsets)
         if origin is not None
     }
-    behind_provisions = _numbers_behind_lettered_provisions(source_text)
     hidden = []
     for occurrence in _source_occurrences_left_by_the_masks(
         source_occurrences,
@@ -3904,9 +3901,7 @@ def _quantities_that_the_recall_text_hides(
         exempt=exempt,
     ):
         start, end = occurrence.start, occurrence.end
-        if not (
-            _states_a_quantity(source_text, occurrence) or start in behind_provisions
-        ) or any(
+        if not _states_a_quantity(source_text, occurrence) or any(
             low < end and start < high for low, high in places.get(occurrence.value, ())
         ):
             continue
@@ -26998,86 +26993,35 @@ def _us_structural_locator_positions(
     )
 
 
-# A lettered provision: a number, one to three capital letters and at least one
-# parenthesis glued to them (`6AA(1)`, `6A(1A)(b)`, `422.12C(1)`). Each parenthesis
-# holds one or two digits, with a letter or without, or a label of letters. `6A(500)`,
-# `12AB(3.5)` and `6AB(30 days)` hold a quantity.
-_PROVISION_SUBDIVISIONS = r"(?:\((?:[0-9]{1,2}[A-Za-z]?|[A-Za-z]+)\))"
-_LETTERED_PROVISION = re.compile(
-    r"(?<![\w$€£¥₪])(?<![0-9]\.)"
-    r"(?P<number>[0-9]+(?:\.[0-9]+)*)(?P<letters>[A-Z]{1,3})"
-    rf"(?P<subdivisions>{_PROVISION_SUBDIVISIONS}+)"
+# A cited provision whose number ends in capital letters, with its whole chain of
+# parentheses: `section 6AA(1)`, `§ 422.12C(1)(b)`. Both ends are closed lists, on
+# one line: the word directly before the number, and what stands directly behind the
+# last parenthesis. Anything else there leaves every number to its readers, since it
+# can make the last one a quantity (`section 4.3B(18) years`, `section 4.3B(15)%`).
+_LETTERED_PROVISION_REFERENCE = re.compile(
+    rf"(?:§{{1,2}}{_SAME_LINE_SPACE}*"
+    rf"|(?<![\w-])(?i:sections?|regulation|rule){_SAME_LINE_SPACE}+)"
+    r"[0-9]+(?:\.[0-9]+)*[A-Z]{1,3}"
+    r"(?P<subdivisions>(?:\((?:[0-9]{1,2}[A-Za-z]?|[A-Za-z]+)\))+)"
+    r"(?=\.(?: |\Z)|[,;:)]|\Z)"
 )
-# Capital letters that make the number before them an amount or a time of day. A
-# parenthesis behind them numbers no provision (`20USD(15)`, `10KG(22)`), unless a
-# citation word or `§` stands directly before the number.
-_AMOUNT_LETTERS = frozenset(
-    "USD EUR GBP CAD AUD NZD CHF DKK SEK NOK JPY INR AMD ETB FRW GHS ILS KES NGN "
-    "RWF TZS UGX XAF XOF ZAR ZMW PCT CTS AM PM HR HRS MIN SEC DAY WK WKS MO MOS YR "
-    "YRS KG MG LB LBS OZ KM CM MM MI FT YD ML GAL KW KWH MW MWH MPH".split()
-)
-
-
-def _lettered_provisions(text: str) -> tuple[re.Match[str], ...]:
-    """The provisions with a lettered number that `text` refers to.
-
-    Law numbers an inserted provision with capital letters. The citation patterns of
-    numeric recall name one directly (`section 6AM(1)`, `§ 422.12C(1)`) or in a list
-    (`sections 4.2 and 4.3B(2)`). Without them (`rule 6AA(1)`) the shape has to show
-    it: no dot in the number (`Schedule 4.3B(7)`) and not the letters of an amount.
-    """
-
-    cited = sorted(
-        match.span()
-        for pattern in (_GERMAN_LEGAL_CITATION, _ENGLISH_LEGAL_CITATION)
-        for match in pattern.finditer(text)
-    )
-    found = []
-    for match in _LETTERED_PROVISION.finditer(text):
-        index = bisect.bisect_right(cited, (match.start(), len(text))) - 1
-        listed = index >= 0 and match.start() < cited[index][1]
-        if listed and re.search("[0-9]", text[cited[index][0] : match.start()]) is None:
-            found.append(match)
-        elif match["letters"] not in _AMOUNT_LETTERS and (
-            listed or "." not in match["number"]
-        ):
-            found.append(match)
-    return tuple(found)
 
 
 def _lettered_provision_positions(text: str) -> frozenset[int]:
-    """Digit positions of the subdivisions of cited lettered provisions.
+    """Digit positions in the parentheses of cited lettered provisions.
 
-    Numeric recall takes the number of a cited provision out of its text, but not
-    its capital letters: `AA(1)` is left of `section 6AA(1)` and reads as a value 1.
-    The digits of the reference go by position, as the structural locator shapes do
-    (`_us_structural_locator_positions`), and the recall text stays as it is. So a
-    number behind the reference keeps its value, its sign and its reading.
+    Numeric recall takes `section 6` out of `section 6AA(1)` and reads the rest,
+    `AA(1)`, as a value 1. Both gates drop that number by its position, as they drop
+    the structural locator shapes (`_us_structural_locator_positions`). The recall
+    text stays as it is, so every other number keeps its reading.
     """
 
     return frozenset(
         position
-        for match in _lettered_provisions(text)
+        for match in _LETTERED_PROVISION_REFERENCE.finditer(text)
         for position in range(*match.span("subdivisions"))
         if text[position].isdigit()
     )
-
-
-# A number directly behind a reference. In front of a full stop or a bracket and more
-# text it can number a list item (`UNDER § 6A(1) 2. The fee is $25.`).
-_NUMBER_BEHIND_PROVISION = re.compile(
-    r"[ \t]*(?P<number>[0-9])(?![0-9]*[A-Za-z]?[.)][ \t]+\S)"
-)
-
-
-def _numbers_behind_lettered_provisions(text: str) -> frozenset[int]:
-    """The positions of the numbers directly behind cited lettered provisions."""
-
-    found = (
-        _NUMBER_BEHIND_PROVISION.match(text, match.end())
-        for match in _lettered_provisions(text)
-    )
-    return frozenset(match.start("number") for match in found if match is not None)
 
 
 def _structural_source_view(

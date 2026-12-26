@@ -1,36 +1,27 @@
 """Lettered section numbers in complete-source numeric recall.
 
-Law numbers an inserted section with capital letters: in the UK, section 6AA stands
-between sections 6 and 7. Article 3 of S.I. 2022/365 cites "section 6AA(1)" to
-"section 6AG(1)" of the Hydrocarbon Oil Duties Act 1979. The citation pass took
-out "section 6" and left "AA(1)", which reads as a value 1; so numeric recall
-asked for a named value 1 that the text doesn't state and that the grounding
-readers don't find. The pass for glued sentence numbers ("1Der Satz") did the
-same without the word "section": it took the 6 of "6AB(2)" as a sentence number.
+Law numbers an inserted section with capital letters. The citation pass takes
+"section 6" out of "section 6AA(1)" and leaves "AA(1)", which reads as a value 1, so
+numeric recall asked for a named value 1 that the text doesn't state.
 
-Pinned here: the number in the brackets of "6AA(1)" is part of the reference, and
-neither gate of numeric recall asks for it. The gates drop it by its position and
-read the same text as before. So what follows the reference is asked for as if the
-rule weren't there: its value, its sign, a fraction, a list number. One number more
-is asked for by the check of named values, the 30 of "UNDER § 6A(a) 30", which the
-count asks for anyway.
+Both gates let go of that number now, in one closed form. One of these stands directly
+before the provision: "section", "sections", "§", "§§", "regulation", "rule". And one
+of these stands directly behind its last bracket, on the same line: a full stop with a
+space or the end of the text behind it, a comma, a semicolon, a colon, a closing
+bracket, or the end of the text. In every other form both gates answer as before.
 
-A test that is called a control, or a case below the comment "Controls", passes
-without the rule too: it guards what must not change.
+The tests read both gates twice, with the rule and with the rule switched off, and
+state all four answers. A test called a control passes on main too.
 """
 
 from __future__ import annotations
 
 import re
-from collections import Counter
 from functools import partial
-from types import SimpleNamespace
 
 import pytest
 
-from axiom_encode.harness import capital_gift_evidence
 from axiom_encode.harness import source_completeness as sc
-from axiom_encode.harness.bound_capital_gift_operands import PARENT
 from axiom_encode.harness.publisher_spans import parse_publisher_spans
 from axiom_encode.harness.validator_pipeline import (
     _numeric_profile_for_citation_path,
@@ -44,28 +35,7 @@ from tests.test_numeric_recall_closed_forms import CHECK, _module, _parameter
 
 CITATION = "uk/regulation/uksi/2022/365/article/3"
 US = "us/statute/26/21"
-IOWA = "us-ia/statute/422/12C"
-GERMAN = "de/statute/estg/32a"
-PATHS = (CITATION, US, IOWA, GERMAN, "nz/statute/1985/141/section-8")
-# The lead-ins of article 3, S.I. 2022/365 (Open Government Licence v3.0).
-LEAD_INS = (
-    "the liability to hydrocarbon oil duty in respect of the products listed in "
-    "rows (a) to (d) of column (A);",
-    "the liability to the duty charged on biodiesel by section 6AA(1) (excise "
-    "duty on biodiesel) of the Oil Act;",
-    "the liability to the duty charged on bioblend by section 6AB(1) (excise duty "
-    "on blends of biodiesel and heavy oils) of the Oil Act;",
-    "the liability to the duty charged on bioethanol by section 6AD(1) (excise "
-    "duty on bioethanol) of the Oil Act;",
-    "the liability to the duty charged on bioethanol blend by section 6AE(1) "
-    "(excise duty on blends of bioethanol and hydrocarbon oil) of the Oil Act;",
-    "the liability to the duty charged on aqua methanol by section 6AG(1) (excise "
-    "duty on aqua methanol) of the Oil Act,",
-    "The liability to the duty charged on road fuel gas by section 8(1) and (2) of "
-    "the Oil Act (excise duty on road fuel gas) is adjusted in accordance with "
-    "Table B by the deduction from the amount payable of the percentages specified "
-    "in column (C).",
-)
+PATHS = (CITATION, US, "us-ia/statute/422/12C", "nz/statute/1985/141/section-8")
 
 
 def counted(text: str, citation: str = CITATION, **options) -> list[float]:
@@ -119,209 +89,241 @@ def unnamed(
     }
 
 
-def values(text: str, citation: str = CITATION) -> list[float]:
-    """What both gates ask for, one entry for each occurrence; they must agree."""
+Answers = tuple[list[float], set[float]]
 
-    found = counted(text, citation)
-    assert unnamed(text, citation) == set(found)
-    return found
+
+def gates(text: str, citation: str = CITATION) -> Answers:
+    return counted(text, citation), unnamed(text, citation)
 
 
 @pytest.fixture
-def without_the_rule(monkeypatch: pytest.MonkeyPatch):
-    """Both gates with the rule switched off, which is how they read before."""
+def before(monkeypatch: pytest.MonkeyPatch):
+    """Both gates with the rule switched off. On main there is no rule to switch off."""
 
-    def read(text: str, citation: str = CITATION) -> tuple[list[float], set[float]]:
+    def read(text: str, citation: str = CITATION) -> Answers:
         with monkeypatch.context() as patch:
-            patch.setattr(sc, "_lettered_provisions", lambda _text: ())
-            return counted(text, citation), unnamed(text, citation)
+            patch.setattr(
+                sc, "_lettered_provision_positions", lambda _text: frozenset(), False
+            )
+            return gates(text, citation)
 
     return read
 
 
-# Controls: the first and the last lead-in cite no lettered section.
-@pytest.mark.parametrize("text", LEAD_INS)
-def test_a_lead_in_of_the_order_states_no_amount(text: str) -> None:
-    assert values(text) == []
+CUES = (
+    *("section ", "Section ", "SECTION ", "sections ", "section\u00a0", "section  "),
+    *("§ ", "§", "§§ ", "§§", "regulation ", "Regulation ", "rule ", "RULE "),
+)
+# What stands behind the last bracket, and the amount of the sentence, if any.
+CLOSED_BY = (
+    (", pay £5.", [5.0]),
+    (". Pay £5.", [5.0]),
+    ("; pay £5.", [5.0]),
+    (": pay £5.", [5.0]),
+    (") pay £5.", [5.0]),
+    (".", []),
+    ("", []),
+    (".\n", []),
+    ("\n", []),
+)
 
 
-def test_the_article_asks_only_for_its_table_amounts() -> None:
-    table = (
-        "\n|  | Product | Amount payable before adjustment (£ per litre) | "
-        "Percentage deduction | Amount payable after adjustment (£ per litre) |\n"
-        "| --- | --- | --- | --- | --- |\n"
-        "| (e) | Biodiesel | 0.5795 | 8.63 | 0.5295 |\n"
-    )
-    assert values("\n".join(LEAD_INS) + table) == [0.5295, 0.5795, 8.63]
+@pytest.mark.parametrize("cue", CUES)
+@pytest.mark.parametrize(("behind", "amount"), CLOSED_BY)
+def test_the_closed_form_lets_go_of_its_own_number(
+    cue: str, behind: str, amount: list[float], before
+) -> None:
+    text = f"Under {cue}6AA(7){behind}"
+    for citation in PATHS:
+        assert before(text, citation) == ([*amount, 7.0], {*amount, 7.0})
+        assert gates(text, citation) == (amount, set(amount))
 
 
 @pytest.mark.parametrize(
-    "text",
+    "provision",
     [
-        "under section 6A(1) of the Act",
-        "under section 6AA(1) of the Act",
-        "under section 12ZA(1) of the Act",
-        "under section 44ZZA(3) of the Act",
-        "section 6AA(1)(b) applies",
-        "(see section 6AA(1))",
-        "SECTION 6AA(1) applies",
-        "s. 6AA(1) applies",
-        "s.6AA(1) applies",
-        "paragraph 8B(2) of Schedule 1",
-        "regulation 13D(10) applies",
-        "article 4B(1) applies",
-        "rule 6AA(1) applies",
-        "rule 44ZZA(3) applies",
-        "sections 6AA(1) and 6AB(2) apply",
-        "sections 6A(1) and (2) apply",
-        "sections 6A(1) to (3) apply",
-        "sections 6 and 6A(1) apply",
-        "sections 6(1) and 6AB(2) apply",
-        "SECTIONS 6 AND 6A(1) APPLY",
-        "section 6A(1) or 12ZA(2) applies",
-        "section 6A(1)(2) applies",
-        "§ 6AA(1) applies",
-        "§§ 6A, 7AA(1) apply",
-        # A dot in the number: the count alone asked for these behind "§".
-        "section 4.3B(2) applies",
-        "See § 4.3B(2) for the form.",
-        "§ 422.12C(1) allows a credit.",
-        "Under § 422.12C(1)(b), a credit is allowed.",
-        # AM is a time of day only where no citation word names the provision.
-        "section 6AM(1) applies",
-        # Controls.
-        "section 6AA(1A)(b) applies",
-        "section 44ZZA applies",
+        *("6A(7)", "44ZZA(7)", "4.3B(7)", "422.12C(7)", "6AA(7)(b)", "6AA(7)(ii)"),
+        *("6AA(7)(9)", "6AA(7)(1A)(b)", "6AA(12)", "6AM(7)"),
     ],
 )
-def test_a_lettered_number_with_its_parentheses_is_one_citation(text: str) -> None:
+def test_each_shape_of_the_provision_lets_go_of_its_own_number(
+    provision: str, before
+) -> None:
+    text = f"Under section {provision}, pay £5."
+    own = 12.0 if "12)" in provision else 7.0
+    assert before(text) == ([5.0, own], {5.0, own})
+    assert gates(text) == ([5.0], {5.0})
+
+
+@pytest.mark.parametrize(
+    ("text", "count", "named", "count_before", "named_before"),
+    [
+        # Main's count asks for the 1 behind "§", its check of named values doesn't.
+        ("Under § 422.12C(1), pay $5.", [5], {5}, [1, 5], {5}),
+        # Each citation is judged by itself, and the same digit elsewhere stays.
+        ("Under section 6AA(2), pay $2.", [2], {2}, [2, 2], {2}),
+        ("sections 6AA(1), 6AB(2), 5 days", [2, 5], {2, 5}, [1, 2, 5], {1, 2, 5}),
+        ("section 6AA(1) and rule 6AB(2).", [1], {1}, [1, 2], {1, 2}),
+        # What follows the closed form keeps its value and its sign.
+        ("Under section 6AA(7), -30 days.", [-30], {-30}, [-30, 7], {-30, 7}),
+        (
+            "Under section 6AA(7): 15/100",
+            [15, 100],
+            {15, 100},
+            [7, 15, 100],
+            {7, 15, 100},
+        ),
+        ("Under rule 6AA(7),500 pounds", [500], {500}, [7, 500], {7, 500}),
+    ],
+)
+def test_nothing_else_of_the_text_changes(
+    text: str,
+    count: list[float],
+    named: set[float],
+    count_before: list[float],
+    named_before: set[float],
+    before,
+) -> None:
+    assert before(text) == (count_before, named_before)
+    assert gates(text) == (count, named)
+
+
+# Controls. Behind the last bracket stands something that isn't on the list. With a
+# word, a unit or a sign the number in the bracket can be a quantity.
+@pytest.mark.parametrize(
+    ("behind", "count", "named"),
+    [
+        *((x, [18], {18}) for x in ("\ndays", "\r\ndays", " years", "\u00a0years")),
+        *((x, [18], {18}) for x in ("% of income", " % of income", " per cent", "°")),
+        *((x, [18], {18}) for x in (" applies", " (excise duty) applies", "a", "’s")),
+        *((x, [18], {18}) for x in ("]", '"', "?", "!", " .", "\n.", "\n, or", "…")),
+        *((x, [5, 18], {5, 18}) for x in (" , 5 days", ".\nPay £5.", "\u00a0, 5 days")),
+        *((x, [5, 18], {5, 18}) for x in ("/5", " 5 days", "\n5 days", "] 5 days")),
+        ("-5 days", [5, 18], {5, 18}),
+        (" -5 days", [-5, 18], {-5, 18}),
+        (".5", [18], {18}),
+        (" and 6AB(9), 5 days", [5, 9, 18], {5, 9, 18}),
+    ],
+)
+def test_control_anything_else_behind_the_bracket_reads_as_before(
+    behind: str, count: list[float], named: set[float], before
+) -> None:
+    text = f"Minimum under section 4.3B(18){behind}"
+    assert before(text) == (count, named)
+    assert gates(text) == (count, named)
+
+
+# Controls. No word of the list stands directly before the number.
+@pytest.mark.parametrize(
+    "words",
+    [
+        *("", "article ", "paragraph ", "Schedule ", "s. ", "regulations ", "rules "),
+        *("subsection ", "sub-section ", "cross-section ", "section\n", "section\r\n"),
+        *("section no. ", "sections 5(1) and ", "sections 5(1), ", "§ 5(1) or "),
+    ],
+)
+def test_control_without_a_cue_directly_before_it_the_number_stays(
+    words: str, before
+) -> None:
+    text = f"Under {words}6AA(7), pay £5."
+    assert before(text) == ([5.0, 7.0], {5.0, 7.0})
+    assert gates(text) == ([5.0, 7.0], {5.0, 7.0})
+
+
+@pytest.mark.parametrize("amount", ["20HKD", "20GHP", "20HA", "20USD", "10KG", "30PCT"])
+def test_control_an_amount_before_a_bracket_is_no_provision(
+    amount: str, before
+) -> None:
+    text = f"FEES (ADULT AND CHILD) {amount}(15)"
+    assert before(text) == ([15.0], {15.0})
+    assert gates(text) == ([15.0], {15.0})
+
+
+# Controls. What stands in the brackets or behind the digits is no lettered provision.
+@pytest.mark.parametrize(
+    ("provision", "number"),
+    [
+        *(("6A(500)", 500), ("6A(3.5)", 3.5), ("6A(30 days)", 30), ("6A(ten)", 10)),
+        *(("6ABCD(7)", 7), ("6bis(7)", 7), ("6AA( 7 )", 7), ("6AA(7)(500)", None)),
+        ("6AA(7)(3.5)", 7),
+    ],
+)
+def test_control_another_shape_reads_as_before(
+    provision: str, number: float | None, before
+) -> None:
+    text = f"Under section {provision}, pay £5."
+    numbers = [7.0, 500.0] if number is None else [number]
+    answers = (sorted([5.0, *numbers]), {5.0, *numbers})
+    assert before(text) == answers
+    assert gates(text) == answers
+
+
+# Controls: the third review's inputs, and what the versions before this one changed.
+@pytest.mark.parametrize(
+    ("text", "count", "named"),
+    [
+        ("Maximum duration under section 4.3B(30)\ndays", [30], {30}),
+        ("Minimum age under section 4.3B(18) years", [18], {18}),
+        ("The rate under section 4.3B(15)% of income.", [15], {15}),
+        ("§ 6A(a) 2.\nThe fee is $25.", [2, 25], {25}),
+        ("§ 6A(a) 2.\r\nThe fee is $25.", [2, 25], {25}),
+        ("REFERENCES UNDER § 6A(1) 122.6(a.1)", [122.6], set()),
+        (
+            "REFERENCES UNDER § 6A(1) 39-22-104(1.8)(a)",
+            [1.8, 22, 39, 104],
+            {1.8, 22, 104},
+        ),
+        ("Under sections 6A(1) and 7AM(2), pay £35.", [1, 2, 35], {1, 2, 35}),
+        ("MAXIMUM DAYS UNDER § 6A(a) 30", [30], set()),
+        ("MAXIMUM DAYS UNDER SEC. 6A(a) 30", [30], {30}),
+        ("PERCENTAGE OF BENEFIT PAYABLE\n§ 6A(1A) 15/100", [0.15, 15, 100], None),
+        ("PERCENTAGE OF BENEFIT PAYABLE\n§ 6A(1)15/100", [0.15, 15, 100], None),
+        ("§ 6A(1) 15/100\r\nNext row", [0.15, 15, 100], None),
+        ("Time limit under section 6A(ii)-30 days.", [-30, 30], None),
+        ("Regulation 12A(ii)-14 days", [14], None),
+        ("§ 6A(1) 2. The fee is $25.", [25], None),
+        ("§ 6A(a) 30. This limit may not be exceeded.", [], None),
+        ("Section 6A(a) 30. This limit may not be exceeded.", [30], None),
+    ],
+)
+def test_control_the_inputs_of_the_reviews_read_as_before(
+    text: str, count: list[float], named: set[float] | None, before
+) -> None:
+    answers = (count, set(count) if named is None else named)
     for citation in (CITATION, US):
-        assert values(text, citation) == []
+        assert before(text, citation) == answers
+        assert gates(text, citation) == answers
 
 
-@pytest.mark.parametrize(
-    "joiner", [" and ", ", ", ",", " to ", " through ", "-", "–", "—", " – "]
-)
-def test_a_list_names_a_provision_with_a_dot_in_its_number(joiner: str) -> None:
-    assert values(f"Under sections 4.2{joiner}4.3B(2) of the Act, pay $5.") == [5.0]
+def test_control_the_sentence_of_the_order_still_asks_for_its_number(before) -> None:
+    # Article 3 of S.I. 2022/365 (Open Government Licence v3.0) puts the title of the
+    # section behind the bracket. That form isn't on the list.
+    text = (
+        "the liability to the duty charged on biodiesel by section 6AA(1) (excise "
+        "duty on biodiesel) of the Oil Act;"
+    )
+    assert before(text) == ([1.0], {1.0})
+    assert gates(text) == ([1.0], {1.0})
 
 
-@pytest.mark.parametrize("letters", ["A", "AA", "ZA", "ZZA"])
-@pytest.mark.parametrize(
-    "text",
-    [
-        "section 6{}(1) sets 25 per cent",
-        "section 6{}(1) 25 per cent of the duty",
-        "sections 6{}(1), 500 pounds and 30 days",
-        "| section 6{}(1) | 0.5795 | 8.63 |",
-        "section 6{}(1)(b) and section 9(2), of £40",
-        "the 12 weeks in section 6{}(1) and 3 weeks more",
-    ],
-)
-def test_letters_change_no_amount(text: str, letters: str) -> None:
-    amounts = values(text.format(""))
-    assert amounts
-    assert values(text.format(letters)) == amounts
+def test_a_module_needs_no_name_for_the_reference_and_all_others() -> None:
+    text = "For each violation of section 4.3B(2), impose a fine of $250."
+    assert unnamed(text, US, (250,)) == set()
+    assert unnamed(text, US, (2,)) == {250}
 
 
-# What may follow a reference, on its line or on the next. None of these holds the
-# 7, 9 or 11 of the references.
-FOLLOWERS = (
-    # a hyphen and a number
-    *("-30 days.", "–30 days", " - 30 days", " −30 days", " -$30"),
-    # an amount
-    *(" 30 days", "30 days", ", 30 days", ": 30", " 30", " 30.", " $500", "$500"),
-    *(" 25 percent", " 0.5795", " 1,500", " | 30 | 45 |", " to 30 days"),
-    # a fraction
-    *(" 15/100", "15/100", " 15 / 100", " 15/100\r\nNext line", " 15/100 of it"),
-    # the end of a sentence and a new numbered item
-    *(" 1. The fee is $25.", " 2. The fee is $25.", " 10. The fee is $25."),
-    *(' 1. "Applicant" means a person of 20 years.', " 1. apply within 20 days"),
-    " 1. Apply within 20 days.\n2. Provide proof of residence.",
-    " 1. Apply within 20 days.\n§ 6A(9) 2. Provide proof within 30 days.",
-    *(" 2) The fee is $25", " 30. This limit may not be exceeded."),
-    # a new line
-    *("\n30 days", "\r\n30 days", "\n15/100", "\r\n2. The fee is $25."),
-    # a number in brackets that is no subdivision
-    *("(500)", "(3.5)", "(30 days)", " (30)", " (30 days)"),
-    # another reference
-    *(" and 6AB(9), 30 days", ", 6A(9) or (11)(b) 30 days"),
-)
-REFERENCES = (
-    *("§ 6A(7)", "§ 6A(7A)", "§ 6A(a)", "§ 12A(ii)", "§ 6AA(7)", "§ 422.12C(7)(b)"),
-    *("Section 6A(7)", "SEC. 6A(a)", "Regulation 12A(ii)", "section 4.3B(7)(9)"),
-    *("sections 6 and 6AA(11)", "RULE 12AB(7)", "rule 12AB(xi)", "12ZA(7)(a)"),
-)
+def test_control_checked_publisher_marks_decide_alone() -> None:
+    body = "For each violation of section 4.3B(2), impose a fine of $250."
+    path = "nz/statute/kites/section/8"
+    marks = parse_publisher_spans([], body=body, citation_path=path)
+    assert counted(body, path, publisher_spans=marks) == [2.0, 250.0]
+    assert unnamed(body, path, publisher_spans=marks) == {2.0, 250.0}
 
 
-@pytest.mark.parametrize("before", ["", "UNDER "])
-@pytest.mark.parametrize("reference", REFERENCES)
-def test_only_the_number_of_the_reference_goes(
-    reference: str, before: str, without_the_rule
-) -> None:
-    """Neither gate loses another number or asks for one that it didn't ask for.
-
-    The one exception is a number that only the count asked for ("UNDER § 6A(a) 30").
-    """
-
-    own = {7.0, 9.0, 11.0}
-    for index, follower in enumerate(FOLLOWERS):
-        text = before + reference + follower
-        citation = PATHS[index % len(PATHS)]
-        count_before, unnamed_before = without_the_rule(text, citation)
-        count, missing = counted(text, citation), unnamed(text, citation)
-        assert count == [value for value in count_before if value not in own], text
-        assert unnamed_before - own <= missing, text
-        assert missing - unnamed_before <= set(count), text
-
-
-@pytest.mark.parametrize(
-    ("text", "expected"),
-    [
-        ("section 5 A 10 per cent rate applies", [0.1]),
-        ("section 6A 10 per cent of the duty", [0.1]),
-        ("section 6A, 10 per cent of the duty", [0.1]),
-        ("section 6A, 500 households", [500.0]),
-        ("section 6A and 500 pounds", [500.0]),
-        ("section 290.9725 , 25 percent of the tax", [0.25]),
-        ("the rate AA(1) applies", [1.0]),
-        ("an amount of 8% (1)", [0.08]),
-        ("a grant of 500 (1)", [500.0]),
-        # More than three letters, or small ones, are no UK section suffix.
-        ("section 6ABCD(1) applies", [1.0]),
-        ("rule 6ABCD(1) applies", [1.0]),
-        ("section 6bis(1) applies", [1.0]),
-        # A subdivision has two digits at most and stands alone in its brackets.
-        ("The fine under section 6A(500) is due.", [500.0]),
-        ("The fine under rule 6AB(500) is due.", [500.0]),
-        ("The fine under section 6A(3.5) is due.", [3.5]),
-        ("a notice under rule 12AB(30 days)", [30.0]),
-        ("a notice under rule 12AB(ten) days", [10.0]),
-        ("the notice of rule 12AB(5th) applies", [5.0]),
-        # Letters that make the number before them an amount or a time of day.
-        ("FEE 20USD(15)", [15.0]),
-        ("SECTION 6 AND 20USD(15)", [15.0]),
-        ("A PARCEL OF 10KG(22) IS FREE", [22.0]),
-        ("A FEE OF $20AB(15) IS DUE", [15.0]),
-        ("AB12AA(15)", [15.0]),
-        # A number with a dot needs a citation word, and "Schedule" is none: both gates
-        # ask for the 7 of "under Schedule 4.3(7)" too.
-        ("under Schedule 4.3B(7) of the Act", [7.0]),
-        # A glued sentence number still goes, and its sentence keeps its amount.
-        ("1Der Satz beträgt 5 Euro", [5.0]),
-        ("1EStG gilt mit 5 Euro", [5.0]),
-        ("2AB gilt mit 5 Euro", [5.0]),
-        # U.S. forms read as before.
-        ("section 1396a(a)(10) of the Act pays 7 dollars", [7.0]),
-        ("42 U.S.C. 1396a(1) pays 7 dollars", [7.0]),
-        ("24A pays 7 dollars", [7.0]),
-    ],
-)
-def test_control_what_is_no_lettered_citation_reads_as_before(
-    text: str, expected: list[float], without_the_rule
-) -> None:
-    assert values(text) == expected
-    assert without_the_rule(text) == (expected, set(expected))
+def test_control_the_recall_text_is_that_of_main() -> None:
+    text = "income subject to section 6AA(a), § 6A(1), or rule 6AB(2)."
+    recall = sc.authoritative_numeric_recall_text(text)
+    assert recall == "income subject to AA(a), (1), or rule AB(2)."
 
 
 # The first sentence is the review's. In all four, what is left of the lettered number
@@ -441,248 +443,12 @@ def test_control_the_boundary_checks_answer_as_on_main(
         assert sign == polarity
 
 
-def test_control_the_recall_text_is_that_of_main() -> None:
-    text = "income subject to section 6AA(a) and § 6A(b) or rule 6AB(2)"
-    recall = sc.authoritative_numeric_recall_text(text)
-    assert recall == "income subject to AA(a) and (b) or rule AB(2)"
-
-
-def test_the_rule_and_the_title_of_a_cfr_citation_hold_together() -> None:
-    assert values("Rate under section 6A(1): 5 percent.") == [0.05]
-    title = "Under 7 CFR § 273.2 and section 6A(1), 30 days are allowed."
-    assert values(title, "us/regulation/7/273/2") == [30]
-
-
-@pytest.mark.parametrize(
-    ("text", "named", "missing"),
-    [
-        # A fraction in the row of a table.
-        ("PERCENTAGE OF BENEFIT PAYABLE\n§ 6A(1) 15/100", {15, 100}, {0.15}),
-        ("PERCENTAGE OF BENEFIT PAYABLE\n§ 6A(1A) 15/100", {15, 100}, {0.15}),
-        ("PERCENTAGE OF BENEFIT PAYABLE\n§ 6A(1)15/100", {15, 100}, {0.15}),
-        (
-            "PERCENTAGE OF BENEFIT PAYABLE\r\n§ 6A(1) 15/100\r\nNext row",
-            {15, 100},
-            {0.15},
-        ),
-        # A hyphen before a limit.
-        ("Time limit under section 6A(a)-30 days.", {-30}, {30}),
-        ("Time limit under section 6A(ii)-30 days.", {-30}, {30}),
-        ("TIME LIMIT FOR APPEALS UNDER RULE 12AB(3)-30 DAYS", {-30}, {30}),
-        ("Regulation 12A(ii)-14 days", set(), {14}),
-        ("Adjustment under section 6A(a) -30 days.", {-30}, set()),
-        ("Adjustment under rule 06AB(2)-30 days.", {-30}, set()),
-        ("Adjustment under rule 6A(2)-30 days.", {-30}, set()),
-        # A list number.
-        (
-            "§ 6A(1) 1. Apply within 20 days.\n2. Provide proof of residence.",
-            {20},
-            set(),
-        ),
-        (
-            "§ 6A(1) 1. Apply within 20 days.\n§ 6A(2) 2. Provide proof within 30 days.",
-            {20, 30},
-            set(),
-        ),
-        ("§ 143B(1) 1. The fee is $25.", {25}, set()),
-        ("§ 6A(1) 2. The fee is $25.", {25}, set()),
-        (
-            '§ 6A(1) 1. "Applicant" means a person who applies within 20 days.',
-            {20},
-            set(),
-        ),
-        # A dot in the number.
-        ("For each violation of section 4.3B(2), impose a fine of $250.", {250}, set()),
-        ("§ 422.12C(1) The credit is 75 percent of the credit.", {0.75}, set()),
-        ("Under § 422.12C(1), the credit is 75 percent.", {0.75}, set()),
-        # The same digit can separately state a real amount.
-        ("Under section 4.3B(2), pay $2.", {2}, set()),
-        ("Under section 6AA(2), pay $2.", set(), {2}),
-        # A limit in a row in capitals.
-        ("MAXIMUM DAYS UNDER § 6A(a) 30", {30}, set()),
-        ("MAXIMUM DAYS UNDER § 6A(a) 30", set(), {30}),
-        # A large number is no subdivision.
-        ("The fine under section 6A(500) is due.", set(), {500}),
-    ],
-)
-def test_both_gates_keep_the_amount_behind_the_citation(
-    text: str, named: set[int], missing: set[float]
-) -> None:
-    for citation in (CITATION, US):
-        # Sets alone cannot distinguish the two occurrences in "4.3B(2) ... $2".
-        assert values(text, citation) == sorted(named | missing)
-        assert unnamed(text, citation, tuple(sorted(named))) == missing
-
-
-@pytest.mark.parametrize("citation", PATHS)
-def test_a_limit_with_the_wrong_sign_is_refused(citation: str) -> None:
-    text = "Regulation 12A(ii)-14 days"
-    assert unnamed(text, citation, (14,)) == set()
-    assert unnamed(text, citation, (-14,)) == {14}
-
-
-def test_control_the_reader_of_capital_gifts_rebuilds_the_same_text() -> None:
-    text = "5202 is the year under section 6AA(1)."
-    first = "disposition_year"
-    records = [
-        SimpleNamespace(role=role, span=(0 if role == first else 1000, 0))
-        for role, *_rest in capital_gift_evidence._NUMERIC_SOURCE_ROLES
-    ]
-    context = SimpleNamespace(
-        live=lambda: True, source=SimpleNamespace(source=text, records=records)
-    )
-    recall = sc.authoritative_numeric_recall_text(text, corpus_citation_path=PARENT)
-    year = extract_typed_numeric_inventory_occurrences_from_text(recall)[0]
-    owner = capital_gift_evidence.CapitalGiftEvidence.numeric_owner
-    assert owner(context, year, recall_text=recall) == (first, 0, 4, "5202")
-
-
 def test_control_a_glyph_section_of_a_manual_keeps_its_span() -> None:
     text = "See SecƟon 6AA(1) and SecƟon 7."
     spans = sc._us_manual_page_role_spans(
         text, corpus_citation_path="us-zz/manual/agency/fns/fns-315-budgeting/page-16"
     )
     assert "".join(text[start:end] for start, end in spans) == "67"
-
-
-KEYWORDS = ("SEC.", "Sec.", "SECTION", "section", "Article", "§")
-
-
-@pytest.mark.parametrize("keyword", KEYWORDS)
-@pytest.mark.parametrize("number", ["6A(a)", "6A(1)", "6A(1)(b)"])
-@pytest.mark.parametrize(
-    "text",
-    [
-        "MAXIMUM DAYS UNDER {} 30",
-        "Article 2 {} 30. This limit may not be exceeded.",
-        "Maximum number of days\n{} 30. This limit may not be exceeded.",
-    ],
-)
-def test_a_limit_behind_a_lettered_citation_stays(
-    text: str, number: str, keyword: str
-) -> None:
-    # "§ 6A(a) 30." at the start of a line looks like "§ 6A(1) 2. The fee is $25.",
-    # and neither gate asked for either number before. "Article 2" goes too, so
-    # "§" opens the line there as well.
-    may_number_a_list = keyword == "§" and "30." in text and number != "6A(1)(b)"
-    text = text.format(f"{keyword} {number}")
-    expected = [] if may_number_a_list else [30.0]
-    assert values(text) == values(text, US) == expected
-
-
-@pytest.mark.parametrize(
-    "reference",
-    ["6A(a) ", "6A(1) ", "6A(1)(b) ", "6A(viii) ", "4.3B(1)\t", "6A(a)", "6A(1)(2) "],
-)
-def test_the_check_of_named_values_asks_for_what_the_count_asked_for(
-    reference: str, without_the_rule
-) -> None:
-    text = f"MAXIMUM DAYS UNDER § {reference}30"
-    count, missing = without_the_rule(text)
-    assert 30.0 in count
-    assert missing == set()
-    assert values(text) == [30.0]
-    # The sentence is evidence for it, so a module can answer the new demand.
-    evidence = extract_typed_numeric_occurrences_from_text(text)
-    assert 30.0 in [occurrence.value for occurrence in evidence]
-
-
-@pytest.mark.parametrize("reference", ["6A(1)", "6A(a)", "6A(1A)", "6A(1a)"])
-def test_both_gates_ask_for_a_number_that_ends_the_text(
-    reference: str, without_the_rule
-) -> None:
-    text = f"§ {reference} 30."
-    assert without_the_rule(text) == ([30.0], set())
-    assert values(text) == [30.0]
-
-
-def test_control_a_possible_list_number_stays_with_the_count(without_the_rule) -> None:
-    for number, item in ((2, "2. The"), (2, "2) The"), (30, "30. This")):
-        text = f"FEES DUE UNDER § 6A(a) {item} fee is $25."
-        answer = (sorted([number, 25.0]), {25.0})
-        assert without_the_rule(text) == answer
-        assert (counted(text), unnamed(text)) == answer
-
-
-def test_control_checked_publisher_marks_decide_alone() -> None:
-    body = "For each violation of section 4.3B(2), impose a fine of $250."
-    path = "nz/statute/kites/section/8"
-    marks = parse_publisher_spans([], body=body, citation_path=path)
-    assert counted(body, path, publisher_spans=marks) == [2.0, 250.0]
-    assert unnamed(body, path, publisher_spans=marks) == {2.0, 250.0}
-
-
-@pytest.mark.parametrize(
-    "text",
-    [
-        "within SEC. 6ZA(1)(b) 30",
-        "UNDER SECTION 44ZZA(3) 30",
-    ],
-)
-def test_a_limit_stays_behind_two_and_three_letters(text: str) -> None:
-    assert values(text) == [30.0]
-
-
-def test_control_a_small_letter_after_a_section_sign_reads_as_before(
-    without_the_rule,
-) -> None:
-    text = "Nach § 6a (1) und § 6a(1) 30 Tage."
-    assert values(text, GERMAN) == [30.0]
-    assert without_the_rule(text, GERMAN) == ([30.0], {30.0})
-
-
-@pytest.mark.parametrize(
-    ("text", "amounts"),
-    [
-        # Upper-case tables: a word that is no citation word, and a second provision.
-        ("MAXIMUM DAYS UNDER RULE 12AB(3) 30", [30]),
-        ("MAXIMUM DAYS UNDER SCHEDULE 2AA(1) 30", [30]),
-        ("RATE UNDER CLAUSE 5AA(1) 45", [45]),
-        ("MAXIMUM DAYS UNDER REG 12AB(3) 30", [30]),
-        ("MAXIMUM DAYS UNDER SECTIONS 6(1) AND 6AB(2) 30", [30]),
-        ("MAXIMUM DAYS UNDER SECTION 6AA(1) OR 6AB(2) 30", [30]),
-        ("PENALTY UNITS UNDER SECTION 6(1) 200 AND 6AB(1) 300", [300]),
-        ("12AB(3) 30 12AC(3) 45", [30, 45]),
-        ("A limit of 55 12ZA(3) 77", [55, 77]),
-    ],
-)
-def test_a_limit_stays_behind_a_provision_without_a_citation_word(
-    text: str, amounts: list[float]
-) -> None:
-    for citation in (CITATION, US, "de/statute/estg/1"):
-        assert values(text, citation) == amounts
-
-
-@pytest.mark.parametrize(
-    ("text", "count", "named"),
-    [
-        # No parenthesis stands right behind the letter.
-        ("§ 32A 1. Der Grundfreibetrag beträgt 500 Euro.", [500], {500}),
-        ("§ 20A 5. Fees. The fee is $25.", [25], {25}),
-        ("MAXIMUM DAYS UNDER § 6A 30", [30], set()),
-        ("Betrag nach § 32A(1) – 500 Euro", [500], {500}),
-    ],
-)
-def test_control_the_rule_changes_no_other_reading(
-    text: str, count: list[float], named: set[float], without_the_rule
-) -> None:
-    assert (counted(text, GERMAN), unnamed(text, GERMAN)) == (count, named)
-    assert without_the_rule(text, GERMAN) == (count, named)
-
-
-@pytest.mark.parametrize("text", ["2ALG(II) ist frei.", "Order 112AB(3) applies."])
-def test_control_a_form_that_asked_for_nothing_still_asks_for_nothing(
-    text: str, without_the_rule
-) -> None:
-    assert values(text) == []
-    assert without_the_rule(text) == ([], set())
-
-
-def test_an_amount_after_a_citation_at_the_start_of_a_line_stays() -> None:
-    text = "Maximum number of days\nSection 6A(a) 30. This limit may not be exceeded."
-    assert values(text) == [30.0]
-    assert values("Section 6AA(1) applies.\nSection 6A(1)(b) applies.") == []
-    assert values("Section 6A(1) 25 per cent of the duty") == [0.25]
 
 
 def test_control_a_german_sentence_that_starts_with_capitals_is_kept() -> None:
@@ -697,18 +463,14 @@ def test_control_a_german_sentence_that_starts_with_capitals_is_kept() -> None:
     assert sentences("(1) 1ALG(II) ist frei. 2Er gilt.") == 2
 
 
-def test_the_rule_drops_a_number_only_where_it_stands() -> None:
-    text = "Under section 6AA(2) and rule 6AB(2), 2 days and $2 are due."
-    assert Counter(values(text)) == {2.0: 2}
-
-
-def test_the_search_for_references_grows_with_the_text() -> None:
+@pytest.mark.parametrize("piece", ["section 6A", "§ 1.", "§ 6A(1)", "(1)", " "])
+def test_the_search_for_references_grows_with_the_text(piece: str) -> None:
     def work(count: int):
-        text = "1." * count
+        text = "section 6A" + piece * count + "x"
 
         def check(found) -> None:
-            assert found == ()
+            assert found == frozenset()
 
-        return lowest_work(lambda: sc._lettered_provisions(text), check)
+        return lowest_work(lambda: sc._lettered_provision_positions(text), check)
 
     assert_linear_growth(work(1_000), work(10_000), input_ratio=10)
