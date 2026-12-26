@@ -94,18 +94,30 @@ def _workspace_git_calls(checkout: Path, output: Path, calls: list) -> int:
     return len(calls)
 
 
-def test_git_calls_do_not_grow_with_the_modules_of_the_directory(
-    tmp_path, git_calls, monkeypatch
-):
+def test_git_calls_do_not_grow_with_the_modules_of_the_directory(tmp_path, git_calls):
     few = _checkout(tmp_path / "few", 8)
     many = _checkout(tmp_path / "many", 24)
     with_few = _workspace_git_calls(few, tmp_path / "out-1", git_calls)
     with_many = _workspace_git_calls(many, tmp_path / "out-2", git_calls)
     assert 0 < with_many == with_few <= 20
 
-    # The counter sees the old cost: at least two processes for each module.
+
+def test_the_list_of_names_looks_its_directory_up_once(
+    tmp_path, git_calls, monkeypatch
+):
+    """Also without the memory: a look-up checks many files, not only Git."""
+
     monkeypatch.setenv(SCAN_CACHE_ENVIRONMENT_VARIABLE, "0")
-    assert _workspace_git_calls(many, tmp_path / "out-3", git_calls) >= 2 * 24
+    counts = []
+    for modules in (1, 24):
+        root = _checkout(tmp_path / str(modules), modules) / "us-ga"
+        git_calls.clear()
+        listed = evals._same_directory_sibling_rule_names(
+            DIRECTORY / "block-2.yaml", root
+        )
+        assert len(listed) == modules
+        counts.append(len(git_calls))
+    assert 0 < counts[0] == counts[1]
 
 
 def test_the_prompt_is_the_same_byte_for_byte(tmp_path, monkeypatch):
