@@ -119,7 +119,6 @@ from axiom_encode.repair_candidate_contract import (
     VALIDATION_RETRY_CANDIDATE_MAX_TOTAL_BYTES,
 )
 from axiom_encode.repo_routing import (
-    _checkout_identity_memo_scope,
     canonical_rulespec_repo_name,
     canonical_rulespec_root_identity,
     find_policy_repo_root,
@@ -161,7 +160,6 @@ from axiom_encode.rulespec_citation_paths import (  # noqa: F401
     _resolve_eval_output_path,
     _source_identifier_to_relative_rulespec_path,
 )
-from axiom_encode.scan_memo import scan_cache_enabled
 from axiom_encode.signing_broker import SigningBroker
 from axiom_encode.statute import (
     CitationParts,
@@ -7557,26 +7555,6 @@ def select_context_files(
     return selected
 
 
-@contextlib.contextmanager
-def _workspace_checkout_identity_scope() -> Iterator[None]:
-    """Ask Git once for a checkout's identity while one workspace is prepared.
-
-    Each context file asks for its content root several times, and each answer
-    takes two Git processes. Inside this scope an answer is reused only while
-    the checkout's fingerprint is unchanged (`_checkout_identity_memo_scope`).
-    The scope ends with the workspace, so whatever runs later asks Git again.
-    ``AXIOM_ENCODE_SCAN_CACHE=0`` turns it off.
-    """
-
-    with (
-        _checkout_identity_memo_scope()
-        if scan_cache_enabled()
-        else contextlib.nullcontext()
-    ):
-        yield
-
-
-@_workspace_checkout_identity_scope()
 def prepare_eval_workspace(
     citation: str,
     runner: EvalRunnerSpec,
@@ -9016,26 +8994,30 @@ def _same_directory_sibling_rule_names(
     if not named_modules:
         return ()
 
-    # The modules share one directory, so one look-up gives every import path.
-    # A look-up starts about ten Git processes, and a directory can hold
-    # hundreds of modules. It runs after the files are read and is used at
-    # once, so it hides no change of the checkout.
-    first_module = named_modules[0][0]
-    try:
-        first_import_path = _context_import_target(
-            first_module,
-            _context_import_relative_target(first_module, policy_root),
+    # Every module stands in `target_parent`, so the content root is looked up
+    # once for that directory, not once for each module: a look-up starts Git
+    # processes, and a directory can hold hundreds of modules. It runs after the
+    # files are read and is used at once, and each module is checked again when
+    # its entry is written.
+    content_root = find_policy_repo_root(target_parent)
+    if content_root is None:
+        prefix, directory = None, Path("external")
+    else:
+        prefix, directory = content_root.name, target_parent.relative_to(content_root)
+        if directory.parts[:1] == (RULESPEC_COMPOSITION_SPEC_ROOT,):
+            return ()
+    inventory: list[SiblingModuleRuleNames] = []
+    for sibling, names in named_modules:
+        if sibling.is_symlink() or not sibling.is_file():
+            continue
+        import_path = _relative_rulespec_path_to_import_target(
+            directory / sibling.name, prefix=prefix
         )
-    except UnsafeRulespecContextPath:
-        return ()
-    import_directory = first_import_path.removesuffix(first_module.stem)
-    return tuple(
-        SiblingModuleRuleNames(import_path=import_path, names=names)
-        for sibling, names in named_modules
-        if _SIBLING_IMPORT_PATH_PATTERN.fullmatch(
-            import_path := import_directory + sibling.stem
-        )
-    )
+        if _SIBLING_IMPORT_PATH_PATTERN.fullmatch(import_path):
+            inventory.append(
+                SiblingModuleRuleNames(import_path=import_path, names=names)
+            )
+    return tuple(inventory)
 
 
 def _context_selector_priorities(

@@ -1,0 +1,1 @@
+Preparing a try asks Git once for the target's directory, not ten times for each module in it. Pages of the South Carolina SNAP manual, whose directory holds 361 modules, spent most of their 6 to 7 minutes of preparation there before every model call. The prompt stays the same.
