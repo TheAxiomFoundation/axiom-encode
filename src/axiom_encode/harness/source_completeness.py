@@ -33848,6 +33848,9 @@ def _companion_test_issues(
         return schedule_incomes.get((branch.start, branch.end), ())
 
     allocation_gaps = {}
+    used_evidence: dict[
+        SourceStructureBranch, dict[tuple[str, str], SourceStructureBranch]
+    ] = {}
     missing_formula_branches = _unwitnessed_formula_branches(
         tuple(
             branch
@@ -33869,6 +33872,7 @@ def _companion_test_issues(
             )
         ),
         allocation_gaps=allocation_gaps,
+        used_evidence=used_evidence,
         execution_evidence=execution_evidence,
         local_relation_context=local_relation_context,
         execution_content=partnership_content,
@@ -34102,14 +34106,18 @@ def _companion_test_issues(
                 f"{_branch_citation(corpus_citation_path, branch)}. Exact source "
                 f"computation ({source_location}): `{source_excerpt}`. "
                 f"{witness_requirement}{observed_period_detail}"
-                f"{source_binding_detail}{dependency_detail}{row_count_detail} "
+                f"{source_binding_detail}"
+                f"{_used_evidence_feedback(used_evidence.get(branch, {}))}"
+                f"{dependency_detail}{row_count_detail} "
                 "Each formula branch needs distinct executed "
                 "test evidence; an internal formula-clause ordinal is not a legal "
                 "paragraph number.",
                 check=CHECK_TESTS_FORMULA_BRANCH_UNWITNESSED,
                 subject=_branch_subject(corpus_citation_path, branch),
                 expected="executed case reaching the branch computation",
-                found="no executed case reaches it",
+                found="the evidence that fits is assigned to other clauses"
+                if branch in used_evidence
+                else "no executed case reaches it",
                 evidence=source_excerpt,
             )
         )
@@ -36679,6 +36687,10 @@ def _unwitnessed_formula_branches(
     branches: Sequence[SourceStructureBranch],
     *,
     allocation_gaps: dict[SourceStructureBranch, set[str]] | None = None,
+    used_evidence: dict[
+        SourceStructureBranch, dict[tuple[str, str], SourceStructureBranch]
+    ]
+    | None = None,
     source_text: str = "",
     represented_annual_spans: set[tuple[int, int]] | None = None,
     measurement_roles: BoundMeasurementRoles | None = None,
@@ -36814,20 +36826,60 @@ def _unwitnessed_formula_branches(
             # A case that shows the subtraction may be used up by another sentence.
             if allocation_gaps is not None and not witnesses:
                 allocation_gaps[branch] = missing
-    return _unmatched_evidence_obligations(candidate_witnesses)
+    holders: dict[tuple[str, str], SourceStructureBranch] = {}
+    missing_branches = _unmatched_evidence_obligations(
+        candidate_witnesses,
+        holders=holders,
+        order=_evidence_order(principal_rules, asserted_by_rule),
+    )
+    if used_evidence is not None:
+        # Each piece of evidence that fits a missing clause is assigned to another one.
+        for branch in missing_branches:
+            if pieces := candidate_witnesses[branch]:
+                used_evidence[branch] = {piece: holders[piece] for piece in pieces}
+    return missing_branches
+
+
+def _evidence_order(
+    principal_rules: Mapping[str, Any],
+    asserted_by_rule: Mapping[str, Sequence[Mapping[str, Any]]],
+) -> Callable[[tuple[str, str]], tuple[Any, ...]]:
+    """Order evidence by the places of its rule and its case in their files.
+
+    A case is known by its object's id, which differs between runs. The order can't
+    change which clauses are left over, but it changes which clause holds what.
+    """
+
+    rules = {name: place for place, name in enumerate(principal_rules)}
+    cases = {
+        (name, f"case:{id(case)}"): place
+        for name, rule_cases in asserted_by_rule.items()
+        for place, case in enumerate(rule_cases)
+    }
+
+    def order(evidence: tuple[str, str]) -> tuple[Any, ...]:
+        name, key = evidence
+        case, _, rest = key.partition("|")
+        if (name, case) in cases:
+            return rules[name], cases[name, case], rest
+        return rules[name], -1, key
+
+    return order
 
 
 def _unmatched_evidence_obligations(
     candidate_witnesses: dict[Any, set[Any]],
     *,
     previously_missing: Sequence[Any] = (),
+    holders: dict[Any, Any] | None = None,
+    order: Callable[[Any], Any] | None = None,
 ) -> tuple[Any, ...]:
     """Return obligations excluded by a maximum one-witness-per-item match."""
 
-    assigned_obligation_by_witness: dict[Any, Any] = {}
+    assigned_obligation_by_witness = {} if holders is None else holders
 
     def assign(obligation: Any, visited: set[Any]) -> bool:
-        for witness in sorted(candidate_witnesses[obligation]):
+        for witness in sorted(candidate_witnesses[obligation], key=order):
             if witness in visited:
                 continue
             visited.add(witness)
@@ -39510,6 +39562,58 @@ def _unbound_formula_binding_feedback(
             "reported names."
         )
     return detail
+
+
+def _used_evidence_feedback(
+    assigned_to: Mapping[tuple[str, str], SourceStructureBranch],
+) -> str:
+    """Name the clauses that hold the evidence which fits a missing clause too.
+
+    ``assigned_to`` maps that evidence to the clause that holds it. To fit isn't to be
+    right: the clause may be meant for a branch that is missing, wrong or untested. So
+    the words state facts and ask for a case, and they give no other advice.
+    """
+
+    if not assigned_to:
+        return ""
+    by_case = [name for name, key in assigned_to if key.startswith("case:")]
+    by_branch = [name for name, key in assigned_to if not key.startswith("case:")]
+    counts = []
+    if by_case:
+        counts.append(
+            f"each case of {_bounded_identifier_feedback(by_case)} counts once "
+            "among clauses settled by cases"
+        )
+    if by_branch:
+        counts.append(
+            "a computation in a rule with `if` or `match` in any version "
+            f"({_bounded_identifier_feedback(by_branch)}) counts for one such clause "
+            "only, however many cases reach it at the same rates"
+        )
+    holders = [
+        f"`{_bounded_source_feedback_excerpt(clause.text, limit=80)}`"
+        for clause in sorted(
+            set(assigned_to.values()),
+            # Clauses can start at the same character, and a set has no fixed order.
+            key=lambda clause: (clause.start, clause.end, clause.text),
+        )
+    ]
+    if len(holders) > 3:
+        holders[3:] = [f"{len(holders) - 3} more"]
+    rules = _bounded_identifier_feedback([name for name, _ in assigned_to])
+    return (
+        f" A formula of {rules} fits this clause, but {', and '.join(counts)}. "
+        + (
+            "A rule without `if` or `match` in any version counts in each case that "
+            "shows the computation with a result other than zero. "
+            if by_branch
+            else ""
+        )
+        + f"All evidence that fits is assigned to other clauses: {', '.join(holders)}. "
+        "If no case has this clause apply yet, add one, with the amount that you work "
+        "out from the text, other than zero if the text of the law permits that, and check "
+        "what the module gives there."
+    )
 
 
 def _uncorroborated_formula_dependency_diagnostic(
