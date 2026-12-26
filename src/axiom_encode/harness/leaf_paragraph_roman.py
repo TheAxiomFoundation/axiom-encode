@@ -43,6 +43,13 @@ from a regulation:
   that does not (skipped, repeated, attached as ``(ii)(I)``, bracketed) proves
   the reading wrong or partial, so the whole unit keeps the other readers'
   reading.
+
+A U.S. Code paragraph opens the same rule one level higher. The list directly
+under ``us/statute/20/9999/z/1`` can only be subparagraphs, so its ``(A)``,
+``(B)``, ... are the first level and the clauses under ``(A)`` are ``(A)(i)``,
+``(A)(ii)``. This holds only for a body whose first two labels are ``(A)`` and
+its ``(i)``. A body that opens otherwise, also with the paragraph's own marker,
+keeps the other readers' reading.
 """
 
 from __future__ import annotations
@@ -82,6 +89,11 @@ _US_CODE_UNIT = re.compile(
     r"(?:(?P<subsection>(?P<letter>[a-z])(?P=letter){0,2})/)?"
     r"(?P<paragraph>[1-9]\d*)/"
     r"(?P<subparagraph>(?P<capital>[A-Z])(?P=capital)?)(?:/(?P<clause>[ivxl]+))?"
+)
+# us/statute/<title>/<section>[/<subsection>]/<paragraph>
+_US_CODE_PARAGRAPH_UNIT = re.compile(
+    r"us/statute/\d+/\d[0-9A-Za-z\u2013-]*/(?:(?P<letter>[a-z])(?P=letter){0,2}/)?"
+    r"[1-9]\d*"
 )
 # Any label that leads a line, with whatever follows it.
 _US_CODE_LINE_LABEL = re.compile(
@@ -290,6 +302,7 @@ def _subitem(ordinal: int) -> str:
 _Levels = tuple[Callable[[int], str], ...]
 _CFR_LEVELS: _Levels = (_clause, _capital)
 _US_CODE_LEVELS: _Levels = (_clause, _subclause, _item, _subitem)
+_US_CODE_PARAGRAPH_LEVELS: _Levels = (_capital, *_US_CODE_LEVELS)
 
 
 def us_code_unit_chain(corpus_citation_path: str) -> tuple[str, ...] | None:
@@ -445,8 +458,13 @@ def _read_run(
 
 
 def _us_code_unit_items(
-    text: str, chain: tuple[str, ...], start: int, stop: int
+    text: str, own_label: str | None, levels: _Levels, start: int, stop: int
 ) -> tuple[LeafRomanItem, ...]:
+    """Read every line label of a U.S. Code unit into ``levels``, or none.
+
+    ``own_label`` is the unit's own marker, which may open the text.
+    """
+
     markers = list(_US_CODE_LINE_LABEL.finditer(text, start, stop))
     if any(m.group("open") or m.group("plain") is None for m in markers):
         return ()
@@ -459,15 +477,11 @@ def _us_code_unit_items(
     own = None
     if (
         markers
-        and markers[0].group("label") == chain[-1]
+        and markers[0].group("label") == own_label
         and not text[start : markers[0].start()].strip()
     ):
         own = markers.pop(0).group("label").lower()
-    items = _read_run(
-        markers,
-        _US_CODE_LEVELS[len(chain) - _us_code_clause_depth(chain) :],
-        whole=True,
-    )
+    items = _read_run(markers, levels, whole=True)
     # The flat reader gives the unit's own marker a path beside its items'. One
     # that reads like an item's, as clause (i) and its (I), would share it.
     if any(item.path == (own,) for item in items):
@@ -491,6 +505,17 @@ def _us_code_unit_items(
     return items
 
 
+def _us_code_paragraph_items(
+    text: str, start: int, stop: int
+) -> tuple[LeafRomanItem, ...]:
+    """Read a paragraph's subparagraphs when ``(i)`` opens under ``(A)``."""
+
+    items = _us_code_unit_items(text, None, _US_CODE_PARAGRAPH_LEVELS, start, stop)
+    if [item.path for item in items[:2]] != [("a",), ("a", "i")]:
+        return ()
+    return items
+
+
 def leaf_paragraph_roman_items(
     text: str,
     corpus_citation_path: str,
@@ -498,7 +523,7 @@ def leaf_paragraph_roman_items(
     start: int = 0,
     end: int | None = None,
 ) -> tuple[LeafRomanItem, ...]:
-    """Return the items of a leaf unit's own roman list in ``text[start:end]``.
+    """Return the items of a leaf unit's own list in ``text[start:end]``.
 
     Offsets are offsets of ``text``. The result is empty unless every part of
     the rule in the module docstring holds.
@@ -509,7 +534,14 @@ def leaf_paragraph_roman_items(
     stop = len(text) if end is None else end
     us_code_chain = us_code_unit_chain(corpus_citation_path)
     if us_code_chain is not None:
-        return _us_code_unit_items(text, us_code_chain, start, stop)
+        depth = len(us_code_chain) - _us_code_clause_depth(us_code_chain)
+        return _us_code_unit_items(
+            text, us_code_chain[-1], _US_CODE_LEVELS[depth:], start, stop
+        )
+    if isinstance(corpus_citation_path, str) and _US_CODE_PARAGRAPH_UNIT.fullmatch(
+        corpus_citation_path
+    ):
+        return _us_code_paragraph_items(text, start, stop)
     chain = leaf_paragraph_unit_chain(corpus_citation_path)
     if chain is None:
         return ()
