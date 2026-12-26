@@ -73,6 +73,8 @@ def test_control_every_other_sentence_of_the_reviews_reads_as_on_main(source):
         ("Under section 273.2, 30 calendar days after the notice.", [30]),
         # Every citation.
         ("Under chapter 51, 30 days after the notice.", [30]),
+        ("§ 273.2, 30 days after the notice the agency acts.", [30]),
+        ("7 CFR 273.2, 30 days after the notice the agency acts.", [30]),
         ("Under section 5, 90 calendar days after the notice.", [90]),
         ("Under Sec. 5, 90 calendar days after the notice.", [90]),
         ("Under § 5(b)(1), 30 days after the notice.", [30]),
@@ -143,6 +145,9 @@ def test_the_amount_behind_one_citation_and_a_comma_is_asked_for(source, amounts
         ("Under part 225, 226 day care homes need a license.", []),
         # A number with a point can be the next section.
         ("Under 7 CFR 273.2, 273.10 days before that do not count.", []),
+        # At the start of a line these two words open a heading.
+        ("Part 2, 12 months for claims under the 1996 Act and rules 7 and 8.", []),
+        ("The rules.\n  Chapter 5, 30 days, §§ 6, 7 and 8 apply.", []),
         # Another name.
         ("Under 42 U.S.C. 1395, 30 days after the notice.", []),
         ("Under subsection 12, 30 days after the notice.", []),

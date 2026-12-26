@@ -1929,6 +1929,8 @@ exceptions read the citation as before: the 30 is no part of a computation besid
 `under § 273.2, 30 days` is no limit of 30. The number of the code's title goes with its
 citation: in `7 CFR part 273, 30 days` neither the 7 is asked for nor the 273.
 
+At the start of a line `Part 273, 30 days` is read as a heading, as before.
+
 In every other text the citation stays as the patterns read it. So the check still misses the
 100 of `chapter 51 and 100 hours`, amounts of money and counts of people behind a citation,
 and the numbers of `chapter 51, 30, 60, and 90 days`. The size of the numbers is not compared:

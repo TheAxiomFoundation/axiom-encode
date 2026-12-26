@@ -58,6 +58,9 @@ def set_amounts_apart(text: str) -> str:
         start, comma = found.start(), found.start("amount")
         if found["percent"] and not _is_only_percentage(text, comma, found.end()):
             return found.group()
+        line = text[text.rfind("\n", 0, start) + 1 : start]
+        if not line.strip() and found.group()[:1] in "CcPp":
+            return found.group()  # `Part 2, 12 months` opens a heading.
         return " " * (comma - start) + ";" + found.group()[comma - start + 1 :]
 
     return _ONE_CITATION_AND_AN_AMOUNT.sub(blank, text)
