@@ -115,6 +115,11 @@ from axiom_encode.harness.non_computational import (
     is_delegates_record,
     non_computational_unit_issues,
 )
+from axiom_encode.harness.numeric_recall_label_numbers import (
+    label_number_discharges,
+    label_number_issues,
+    ready_list,
+)
 from axiom_encode.harness.numeric_recall_requirement_references import (
     requirement_reference_discharges,
 )
@@ -3959,6 +3964,11 @@ def complete_source_numeric_recall_occurrences(
     )
     if rulespec_content is not None:
         label_discharges = label_discharges + requirement_reference_discharges(
+            source_text,
+            rulespec_content,
+            corpus_citation_path=corpus_citation_path,
+        )
+        label_discharges = label_discharges + label_number_discharges(
             source_text,
             rulespec_content,
             corpus_citation_path=corpus_citation_path,
@@ -11934,6 +11944,9 @@ def _analyze_rulespec_payload(
     ) + requirement_reference_discharges(
         source_text, content, corpus_citation_path=corpus_citation_path
     )
+    label_discharges = label_discharges + label_number_discharges(
+        source_text, content, corpus_citation_path=corpus_citation_path
+    )
     applied_discharges: list[StructuralLabelDischarge] = []
     if label_discharges:
         undischarged = []
@@ -11976,6 +11989,7 @@ def _analyze_rulespec_payload(
     )
     missing_source_values: list[float] = []
     missing_occurrences: list[NumericOccurrenceLike] = []
+    missing_spans: list[tuple[int, int] | None] = []
     for occurrence in unrepresented_occurrences:
         if investment_evidence.numeric_owner(occurrence) is not None:
             covered_source_values += 1
@@ -12038,6 +12052,7 @@ def _analyze_rulespec_payload(
         else:
             missing_source_values.append(float(occurrence.value))
             missing_occurrences.append(occurrence)
+            missing_spans.append(raw_span)
     missing_values = sorted(set(missing_source_values))
     repair_context = _numeric_recall_repair_context(
         missing_occurrences,
@@ -12046,6 +12061,8 @@ def _analyze_rulespec_payload(
         branches=branches,
         corpus_citation_path=corpus_citation_path,
         extract_numeric_occurrences=extract_numeric_occurrences,
+    ) + ready_list(
+        source_text, content, missing_spans, corpus_citation_path=corpus_citation_path
     )
     for index, value in enumerate(missing_values):
         # One issue per value keeps obligation counts and issue identity; only
@@ -12064,6 +12081,14 @@ def _analyze_rulespec_payload(
                 found="no named scalar",
             )
         )
+    issues.extend(
+        label_number_issues(
+            source_text,
+            content,
+            corpus_citation_path=corpus_citation_path,
+            excerpt=_numeric_recall_excerpt,
+        )
+    )
 
     issues.extend(companion_issues)
     reviewed_readings.explain(issues, reading_failures)

@@ -271,6 +271,9 @@ RULE_DIGIT_JOINER = "digit-joiner/not-a-sign"
 #: requirement"); the grammar and the module test are in
 #: `numeric_recall_requirement_references`.
 RULE_REQUIREMENT_REFERENCE = "requirement-reference/module-named-compound"
+#: A number that the module lists under `module.label_numbers`; the kinds and
+#: their forms are in `numeric_recall_label_numbers`.
+RULE_LISTED_LABEL = "label-number/listed-by-the-module"
 RULE_FOOTNOTE_MARKER = "footnote/table-cell-marker"
 RULE_FOOTNOTE_DEFINITION = "footnote/definition-label"
 RULE_SENTENCE_ENUMERATION = "list-ordinal/sentence-enumeration"
@@ -310,6 +313,7 @@ STRUCTURAL_LABEL_RULES: Mapping[str, str] = {
     RULE_REQUIREMENT_REFERENCE: (
         "the number of a definite requirement phrase that the module names"
     ),
+    RULE_LISTED_LABEL: "a number that the module lists and a form of its kind proves",
     RULE_FOOTNOTE_MARKER: (
         "a one-digit table cell between two amounts that a footnote 1..k defines"
     ),

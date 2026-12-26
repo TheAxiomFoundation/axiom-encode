@@ -182,6 +182,7 @@ def test_every_rule_is_registered():
         labels.RULE_SECTION_LABEL,
         labels.RULE_DIGIT_JOINER,
         labels.RULE_REQUIREMENT_REFERENCE,
+        labels.RULE_LISTED_LABEL,
         labels.RULE_FOOTNOTE_MARKER,
         labels.RULE_FOOTNOTE_DEFINITION,
         labels.RULE_SENTENCE_ENUMERATION,

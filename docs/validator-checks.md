@@ -160,9 +160,10 @@ Rules (each has a test in `tests/test_check_enforcement.py`):
   blocks.
 - `declare_check` refuses a second declaration of a check id with another
   `enforcement`.
-- Three checks are advisory:
+- Four checks are advisory:
   `complete-source-unit:source-explicit-conditions/gates-collapsed` (issue
-  #2300), `complete-source-unit:structure/marked-labels-unread` (issue #2904)
+  #2300), `complete-source-unit:structure/marked-labels-unread` (issue #2904),
+  `complete-source-unit:numeric-recall/label-numbers-listed` (issue #3142)
   and `program:entity/cross-entity-read` (a report-only check of a compiled
   program, `axiom-encode program-entity-reads`; no validation path calls it).
   A test pins that list.
@@ -2004,6 +2005,56 @@ meaning, so a module isn't asked for the value in made-up texts like these:
 - a value before a citation in a column of another name: `Term in months Authority`, then
   `Under 18 U.S.C. Sec. 921`;
 - two rates in force inside the amended provision itself, one of them in brackets.
+
+## Numbers that a module lists as labels
+
+Other printed numbers name something too, but only the page can show it: the `2.` before an
+item of a list, `24.13` before the title of a section, `911` in `911 fees`. A module of a US
+unit lists them:
+
+```yaml
+module:
+  label_numbers:
+    - {kind: list_number, number: 2, quote: "recipients; 2. Families First recipients"}
+```
+
+The list frees nothing by itself. For each kind the check finds the numbers in the source
+text, by one closed printed form
+([`numeric_recall_label_numbers.py`](../src/axiom_encode/harness/numeric_recall_label_numbers.py)),
+and an entry only picks from them:
+
+| Kind | Printed form |
+|---|---|
+| `list_number` | `2.`, `2)` or `(2)` before an item, in a series 1, 2, ... without a gap or a stray number. The five pages on each side are read for the series. |
+| `section_number` | `10.1 Uniform Standards ...` in a chapter that the citation path or the page names; `5500 - Vehicles`; the later numbers of `106 CMR 364.950 and 364.970` |
+| `part_number` | `Appendix 2:`, `Attachment 3.`, `Steps 1-10` |
+| `page_number` | the page of the citation path as the last word, behind `REVISED AUGUST 2026` |
+| `telephone_number` | `911` before fees, service or charges; `2-1-1` behind `call` or `dial` |
+| `notice_number` | `CHANGE NO. 12-18`, `LETTER NO: 01-23`, `Release # 26-3`, `OMTL - 715`, `SR 26-26 Dated 10/26` |
+| `print_date` | the year of a copyright line, `Revised 10/2026`, `21 U.S.C. 812 (12/2018)` |
+| `citation_number` | `LIHEAA of 1981`, `139 Stat. 72 (2025)` behind its public law, `9/19/88` in the brackets of a public law |
+| `calendar_day` | `10-1-2026`, `after 09-23-97`, `10/01 through 09/30` |
+
+**What always refuses an entry**, whatever its kind: a currency or percent sign, `percent`
+or a unit of time or age at the number; such a sign or word elsewhere in the quote; another
+number in the quote that is no label; a quote that also stands where the number is no label.
+The entry is then a finding (`numeric-recall/label-number-refused`), and the number stays
+asked for. So does the same number at its other places on the page: in `2. Sign the form.
+Up to 2 adults`, only the first 2 is free.
+
+**What the encoder sees.** When a number has no named scalar, the finding prints the ready
+list for the numbers that have one of these forms.
+
+**What the reviewer sees.** Each list that holds gives an advisory finding
+(`numeric-recall/label-numbers-listed`). It asks "Is any of these numbers an amount, a
+limit, an age, a share or a time?" and shows each number in its line.
+
+**A further kind** is one entry in `KINDS`, with its form, and its cases in
+`tests/test_numeric_recall_label_numbers.py`.
+
+**What a form can still misread.** An amount that takes the place of a missing label in an
+unbroken series, or that equals a section number of its own chapter before a title. The
+reviewer's list is there for these.
 
 ## A dated share of the poverty level
 

@@ -339,6 +339,31 @@
     {
       "category": "complete-source-unit:numeric-recall",
       "cause": "encoder_output",
+      "fix": "Correct the entry as the finding says. If the number is an amount, a limit, an age, a share or a time, remove the entry and name the number in a rule.",
+      "gate": "ci",
+      "id": "complete-source-unit:numeric-recall/label-number-refused",
+      "requires": "Each entry of `module.label_numbers` quotes a number that the source prints in the form of the entry's kind, without a sign or word of an amount, a percentage, a time or an age.",
+      "severity": "important",
+      "site": "axiom_encode/harness/numeric_recall_label_numbers.py:label_number_issues",
+      "title": "The source doesn't prove a listed label number",
+      "why": "A number on this list needs no rule, so an entry without that proof could leave an amount out."
+    },
+    {
+      "category": "complete-source-unit:numeric-recall",
+      "cause": "encoder_output",
+      "enforcement": "advisory",
+      "fix": "Read each listed number in its line. Remove an entry that is wrong.",
+      "gate": "ci",
+      "id": "complete-source-unit:numeric-recall/label-numbers-listed",
+      "requires": "No number under `module.label_numbers` is an amount, a limit, an age, a share or a time.",
+      "severity": "important",
+      "site": "axiom_encode/harness/numeric_recall_label_numbers.py:label_number_issues",
+      "title": "The module lists numbers of the source as labels",
+      "why": "The check proves the printed form of a listed number, not its meaning. A wrong entry would leave out law."
+    },
+    {
+      "category": "complete-source-unit:numeric-recall",
+      "cause": "encoder_output",
       "fix": "Add a parameter (or bind the value in an existing one) for the missing value, grounded in the source text. `module.summary` does not count.",
       "gate": "ci",
       "id": "complete-source-unit:numeric-recall/value-unnamed",

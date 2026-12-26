@@ -56,6 +56,8 @@
     "complete-source-unit:formula-output/unit-without-output": "structure",
     "complete-source-unit:list/lead-in-unjoined": "structure",
     "complete-source-unit:non-computational/unproven": "structure",
+    "complete-source-unit:numeric-recall/label-number-refused": "values",
+    "complete-source-unit:numeric-recall/label-numbers-listed": "values",
     "complete-source-unit:numeric-recall/value-unnamed": "values",
     "complete-source-unit:schedule-n-evidence/missing": "tests",
     "complete-source-unit:source-explicit-conditions/gates-collapsed": "structure",

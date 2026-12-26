@@ -25101,10 +25101,18 @@ def _overlay_validation_retry_candidate(
     repairs.extend(f"rule:{name}" for name in restored_rules)
     repairs.extend(f"removed_rule:{name}" for name in removed_rules)
 
-    generated_module = generated.get("module")
     preserved_module = preserved.get("module")
     if not isinstance(preserved_module, dict):
         preserved_module = {}
+    # An answer that writes the list of label numbers replaces it as a whole.
+    if label_numbers := preserved_module.get("label_numbers"):
+        generated_module = generated.setdefault("module", {})
+        if isinstance(generated_module, dict) and (
+            "label_numbers" not in generated_module
+        ):
+            generated_module["label_numbers"] = label_numbers
+            repairs.append("label_numbers")
+    generated_module = generated.get("module")
     retained = preserved_module.get("interpretations", [])
     if retained:
         generated_module = generated.setdefault("module", {})
