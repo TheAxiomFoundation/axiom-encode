@@ -26278,7 +26278,10 @@ _CMR_SEPARATOR = re.compile(r"[\s,;]+|(?:and|or|plus)\b")
 
 def _cmr_end(text: str, pos: int) -> int | None:
     if names := _CMR_NAMES.match(text, pos):
-        return names.end() if re.search(r"[A-Z]{4}", names[0]) else None
+        if not re.search(r"[A-Z]{4}", names[0]):
+            return None
+        # The names close nothing by themselves: `(TAFDC and SSI only) a month`.
+        pos = names.end()
     if text.startswith(")", pos):
         pos += 1
     if pos == len(text):

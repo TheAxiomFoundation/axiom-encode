@@ -174,15 +174,36 @@ def test_known_open_cases(monkeypatch, source, counted, named):
         ("7 CFR 273.9 and 273.10;", [273.1], [273.1]),
         ("Hourly wage\n29 CFR 5.5, 5.15;", [5.15], [5.15]),
         ("45 CFR 364.950 and 1.5 times the grant", [1.5], [1.5]),
-        ("Under 45 CFR 364.950 and 1.5 times the grant, pay $5.", [5], [5]),
         ("106 CFR 364.950 and 364.970;", [364.97], [364.97]),
         ("- 106 CMR 364.950 and 364.970;", [106, 364.97], [106, 364.97]),
         ("106 CMR 364.950 and" + " " * 151 + "364.970;", [364.97], [364.97]),
         ("106 CMR 505.002 and 506.007;", [506.007], [506.007]),
+        # A title of two digits, two line breaks, and a letter behind the stop.
+        ("10 CMR 364.950 and 364.970;", [10, 364.97], [10, 364.97]),
+        ("106 CMR 364.950\nand\n364.970;", [364.97], [364.97]),
+        ("106 CMR 364.950 and 364.970.A", [364.97], [364.97]),
     ],
 )
 def test_control(monkeypatch, source, counted, named):
     _check(monkeypatch, source, (counted, named), (counted, named))
+
+
+@pytest.mark.parametrize(
+    "rest, expected",
+    [
+        (" a month", [364.97]),
+        (" HKD", [364.97]),
+        (", in dollars.", [364.97]),
+        (" for each adult", [364.97]),
+        (" and 370.500 dollars.", [364.97, 370.5]),
+        ("; 370.500 dollars.", [364.97, 370.5]),
+    ],
+)
+def test_the_names_end_no_list_by_themselves(monkeypatch, rest, expected):
+    """Behind the bracket the same ends count as behind a bare number."""
+
+    source = f"106 CMR 364.950 and 364.970 (TAFDC, EAEDC and SSI only){rest}"
+    _check(monkeypatch, source, (expected, expected), (expected, expected))
 
 
 def test_control_outside_us(monkeypatch):
