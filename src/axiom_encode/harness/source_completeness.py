@@ -308,11 +308,6 @@ class SourceStructureBranch:
         default=frozenset(), compare=False, repr=False
     )
 
-    # Whether the unit also speaks of a first or a second party, so that the 3
-    # of a "third party" may count (`_nonnumeric_ordinal_spans`). A clause whose
-    # unit nobody looked at counts it. No part of the identity either.
-    counts_parties: bool = dataclass_field(default=True, compare=False, repr=False)
-
     @property
     def computation_chapeau(self) -> tuple[int, int, str] | None:
         """The nearest authenticated cue, when a computation inherits context."""
@@ -863,6 +858,12 @@ _PROVEN_HOUSEHOLD_SIZE_LABELS: contextvars.ContextVar[frozenset[tuple[str, str]]
 # path of the text the condition-cue reader sees. An empty path names no corpus.
 _CONDITION_CUE_CITATION_PATH: contextvars.ContextVar[str] = contextvars.ContextVar(
     "_CONDITION_CUE_CITATION_PATH", default=""
+)
+# Whether the unit under analysis also speaks of a first or a second party, so
+# that the 3 of a "third party" may count (`_nonnumeric_ordinal_spans`).
+# `_counted_party_scope` looks at the whole unit. Outside it the 3 counts.
+_UNIT_COUNTS_PARTIES: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "_UNIT_COUNTS_PARTIES", default=True
 )
 _MANUAL_WORD_SLASH = re.compile(r"(?<=[A-Za-z])[ \t]*/[ \t]*(?=[A-Za-z])")
 # A text that states an equation or a division keeps its slashes and dashes,
@@ -10615,6 +10616,7 @@ def _unit_reading_scopes(
         _proven_household_size_row_scope(unit_source_text),
         _proven_printed_size_table_scope(corpus_citation_path, unit_source_text),
         _condition_cue_scope(corpus_citation_path),
+        _counted_party_scope(unit_source_text),
     ):
         yield
 
@@ -11429,9 +11431,8 @@ def _analyze_rulespec_payload(
         example_spans=example_spans,
         application_heading=application_heading,
     )
-    counts_parties = bool(_COUNTED_PARTY.search(raw_source_text or source_text))
     formula_branches = tuple(
-        replace(branch, counts_parties=counts_parties)
+        branch
         for branch in formula_branches
         if not _in_example_span((branch.start, branch.end), example_spans)
     )
@@ -38569,12 +38570,22 @@ _COUNTED_PARTY = re.compile(
 )
 
 
-def _nonnumeric_ordinal_spans(
-    branch: SourceStructureBranch,
-) -> Iterator[tuple[int, int]]:
-    text = branch.text
+@contextlib.contextmanager
+def _counted_party_scope(unit_source_text: str) -> Iterator[None]:
+    """Read "third party" with an eye to the unit's first and second party."""
+
+    token = _UNIT_COUNTS_PARTIES.set(
+        _COUNTED_PARTY.search(unit_source_text) is not None
+    )
+    try:
+        yield
+    finally:
+        _UNIT_COUNTS_PARTIES.reset(token)
+
+
+def _nonnumeric_ordinal_spans(text: str) -> Iterator[tuple[int, int]]:
     for match in _NONNUMERIC_ORDINAL.finditer(text):
-        if match["party"] and branch.counts_parties:
+        if match["party"] and _UNIT_COUNTS_PARTIES.get():
             continue
         if not re.search(
             r"\b(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)[- ]$",
@@ -38606,7 +38617,7 @@ def _formula_branch_computation_occurrences(
             ),
             (
                 *_method_sequence_adverb_spans(branch.text),
-                *_nonnumeric_ordinal_spans(branch),
+                *_nonnumeric_ordinal_spans(branch.text),
             ),
         )
     )
@@ -38706,7 +38717,6 @@ def _chapeau_computation_occurrences(
         cue_text,
         cue_start,
         cue_end,
-        counts_parties=branch.counts_parties,
     )
     cue_occurrences = _formula_branch_computation_occurrences(
         cue,

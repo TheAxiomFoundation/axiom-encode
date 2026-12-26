@@ -1,5 +1,7 @@
 """The numbers that the formula check asks for, on made-up rules (#3217)."""
 
+import contextlib
+
 import pytest
 import yaml
 
@@ -237,28 +239,33 @@ def test_places_in_a_row_still_count(source, noun):
     assert not findings(nothing_for_anybody_after, beyond=0)
 
 
-def numbers(text, **fields):
+def numbers(text, *, unit=None, **fields):
+    """The numbers that a clause asks for, in a unit or by itself."""
+
     branch = sc.SourceStructureBranch(
         (), "formula-clause", "clause", text, 200, 200 + len(text), **fields
     )
-    occurrences = sc._formula_branch_computation_occurrences(
-        branch,
-        interval=None,
-        extract_numeric_occurrences=extract_typed_numeric_occurrences_from_text,
-    )
+    with sc._counted_party_scope(unit) if unit else contextlib.nullcontext():
+        occurrences = sc._formula_branch_computation_occurrences(
+            branch,
+            interval=None,
+            extract_numeric_occurrences=extract_typed_numeric_occurrences_from_text,
+        )
     return sorted({item.value for item in occurrences})
 
 
 def test_household_position():
     text = "for the third person in the household, add $50"
-    assert numbers(text, counts_parties=False) == [3, 50]
+    assert numbers(text, unit=text) == [3, 50]
 
 
 def test_third_party_in_the_opening_words_of_a_list():
     opening = "After third party verification the amount is multiplied by 2:"
     fields = {"computation_chapeaux": ((0, len(opening), opening),)}
-    assert numbers("add $50", counts_parties=False, **fields) == [2, 50]
-    # A clause whose unit nobody looked at asks for the 3.
+    assert numbers("add $50", unit=opening, **fields) == [2, 50]
+    counted = opening + " the first party pays."
+    assert numbers("add $50", unit=counted, **fields) == [2, 3, 50]
+    # A clause whose unit nobody looked at asks for the 3. So does one after a unit.
     assert numbers("add $50", **fields) == [2, 3, 50]
 
 
