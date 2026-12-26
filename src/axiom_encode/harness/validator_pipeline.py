@@ -37239,7 +37239,8 @@ def _cited_page_text(content: str) -> str | None:
     """
     try:
         return _extract_source_verification_text(content)
-    except CorpusResolutionError:
+    except (CorpusResolutionError, KeyError, IndexError, AttributeError):
+        # The last three: what PyYAML raises for a value that it can't build.
         return None
 
 

@@ -25,8 +25,8 @@ be checked without a reader:
 * the rule is a yes/no rule (``kind: derived``, ``dtype: Judgment``) about the
   entity that it puts out;
 * ``quote`` stands word for word on the page and is at least one whole sentence
-  or list item of it, so that no "unless" is left out (:class:`_Page`). The page
-  is the cited one in the bound law release, never a text that a caller hands in.
+  of it, so that no "unless" is left out (:class:`_Page`). The page is the cited
+  one in the bound law release, never a text that a caller hands in.
 
 It never asks for a mark. Whether a sentence states a requirement, whether the
 rule holds for whoever passes, and whether a mark is missing are questions for
@@ -36,10 +36,14 @@ without them nobody answers.
 
 ``requirement: null`` is no mark. A repair writes it to take a mark away,
 because leaving the mark out keeps it (:func:`keep_requirement_marks`).
+
+A rule with a mark is read from the parsed nodes (:func:`_marked_rules`). A
+loaded file no longer shows a key that stood twice or came in by a merge.
 """
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import re
 from bisect import bisect_left, bisect_right
@@ -54,8 +58,6 @@ from axiom_encode.checks import (
     ValidationIssue,
     declare_check,
 )
-
-from .unique_key_yaml import safe_load_unique_keys_with_position
 
 #: The rule ``metadata`` key that holds the mark.
 MARK_KEY = "requirement"
@@ -152,104 +154,102 @@ CHECK_QUOTE = declare_check(
 
 # --- the page and its sentences ---------------------------------------------------
 
-_MARKER = (
-    r"(?:\((?:\d{1,3}|[A-Za-z]|[ivxIVX]{1,6})\)|(?:\d{1,3}|[A-Za-z])[.)]|[•●▪◦–-])"
+_BULLETS = "•●▪◦*–—-"
+_MARKER = re.compile(
+    rf"(?:^|(?<= ))(?:\((?:\d{{1,3}}|[A-Za-z]|[ivxIVX]{{1,6}})\)"
+    rf"|(?:\d{{1,3}}|[A-Za-z]|[ivxIVX]{{1,6}})[.)]|[{_BULLETS}])(?= )"
 )
 _CLOSERS = "[\"'”’)\\]]*"
-# A stored paragraph or list item: after a blank line, or on a line with a marker.
-_BLOCK_GAP = re.compile(rf"\n\s*\n|\n(?=\s*{_MARKER}\s)")
-_OWN_MARKER = re.compile(rf"{_MARKER} ")
 # A full stop, unless the text goes on in lower case ("U.S. unless"); a next item
 # may begin with a small letter as its marker ("b. ").
 _FULL_STOP = re.compile(rf"(?<=\S)[.?!]{_CLOSERS}(?=$| (?:[a-z][.)] |[^a-z]))")
-_NO_FULL_STOP = re.compile(r"\b(?:[A-Za-z]|Nos?|Secs?|Art|Ch|Vol|Mrs?|Ms|Dr|St)$")
-# "...; or (B) ..." on one line.
-_RUN_IN_ITEM = re.compile(
-    rf"(?P<before>[.?!:;,]){_CLOSERS}(?: (?:and|or))? (?P<item>{_MARKER}) "
+# What stands before a full stop that may belong to a list marker or a shortened
+# word. "By March 31." is one too: then a quote has to go on to a clear end.
+_UNCLEAR_STOP = re.compile(
+    r"(?:(?:^|[ (])\d{1,3}|(?:^|[ (.])(?:[A-Za-z]|[ivxIVX]{1,6})|(?<![A-Za-z])(?i:"
+    "adm|amt|apr|approx|appx|ariz|ark|art|assn|assoc|aug|ave|avg|bldg|calif|ch|"
+    "chap|cl|co|colo|comm|conn|corp|dec|del|dep|dept|dist|div|dr|ed|eff|est|etc|"
+    "excl|exec|feb|fed|fig|fla|ga|gen|gov|govt|hr|hrs|ill|inc|incl|ind|jan|jr|jul|"
+    "jun|kan|ky|lb|lbs|ltd|mar|max|md|mich|min|minn|miss|mo|mont|mr|mrs|ms|natl|"
+    "neb|nev|no|nos|nov|oct|okla|op|org|oz|pa|par|para|pg|pp|prev|pt|pub|reg|regs|"
+    "rev|sec|secs|sect|sen|sept|sep|sr|st|stat|subch|subd|subpt|subsec|supp|tenn|"
+    "tex|tit|treas|univ|va|vol|vs|vt|wis|yr|yrs))$"
 )
-_SMALL_WORDS = frozenset("a an and at by for from in of on or the to with".split())
-# Words that change what a sentence says, so that text with one is no heading.
-_TURNING_WORDS = frozenset(
-    "after all any before certain during each every except few if many most neither "
-    "never no nor not only other some such under unless until upon when where while "
-    "without".split()
+# Words that take back or narrow what stands before them.
+_TAKES_BACK = re.compile(
+    rf"[ {re.escape(_BULLETS)}\"'“”‘’(\[]*(?:\(?\w{{1,4}}[.)] +)?(?i:note:? +)?"
+    r"(?i:except|exceptions?|excepted|excepting|excluding|"  # an exception
+    r"unless|provided|otherwise|or|"  # a condition or another way
+    r"but|yet|however|though|although|nonetheless|nevertheless|notwithstanding)\b"
+)
+# A paragraph that ends like this goes on in the next one.
+_GOES_ON = re.compile(
+    r"(?:[,;:–—-]|\b(?i:a|an|and|any|are|as|at|be|by|can|each|except|for|from|has|"
+    r"have|if|in|is|may|must|neither|no|nor|not|of|on|only|or|shall|some|such|than|"
+    r"that|the|this|to|under|unless|until|was|were|when|where|which|who|will|with|"
+    r"without))$"
 )
 _SAME_PRINT = str.maketrans("“”„‘’‚‐‑‒–—", "\"\"\"'''-----")
 _MAX_SHOWN_SENTENCE = 700
+
+
+_GAP = re.compile(r"\n\s*\n")
 
 
 def _one_line(text: str) -> str:
     return " ".join(text.split())
 
 
-class _Page:
-    """The text of a page on one line, with the places where sentences part.
+def _shown(value: Any) -> str:
+    """A value of a model in a message: on one line, cut at 80 characters."""
+    return _one_line(str(value))[:80]
 
-    It reads punctuation, line breaks and list markers, no grammar. A place that
-    it does not know makes a quote longer, never impossible: from the page's
-    beginning, and to its end, every quote is whole. Built once for each check,
+
+class _Page:
+    """The text of a page on one line, with the places where a quote may begin or end.
+
+    It reads punctuation, paragraphs and list markers, no grammar, and it refuses
+    where it would have to guess:
+
+    * A quote begins at the beginning of a paragraph or after the end of a
+      sentence. After a heading without a full stop, after a marker such as
+      "(a)" or on a wrapped line it doesn't.
+    * It ends at the end of a sentence, but not where "except", "unless" or the
+      like comes next, and not between the items of a list.
+    * An item needs the introduction of its list ("must not: (a) ... (b) ..."). Only
+      where the page itself begins with a marker nothing is known of one.
+
+    So a quote may have to be longer than one sentence. Built once for each check,
     so that a long page is read once however many quotes it has.
     """
 
     def __init__(self, text: str) -> None:
-        blocks = [block for raw in _BLOCK_GAP.split(text) if (block := _one_line(raw))]
-        self.text = " ".join(blocks)
-        self.same_print = self.text.translate(_SAME_PRINT)
-        starts, stops = {0}, {len(self.text)}
-        # Where a list item begins and ends without a full stop.
-        self.item_starts: set[int] = set()
-        self.item_ends: set[int] = set()
+        paragraphs = [one for raw in _GAP.split(text) if (one := _one_line(raw))]
+        self.text = text = " ".join(paragraphs)
+        self.same_print = text.translate(_SAME_PRINT)
+        starts: set[int] = set()
+        ends: set[int] = set()
         position = 0
-        for index, block in enumerate(blocks):
-            marker = _OWN_MARKER.match(block)
-            if marker or not block[0].islower():
+        for paragraph in paragraphs:
+            goes_on = paragraph[0].islower() or _GOES_ON.search(text, 0, position - 1)
+            if position == 0 or not (goes_on or _MARKER.match(paragraph)):
                 starts.add(position)
-            if marker:
-                self.item_starts |= {position, position + marker.end()}
-            end = position + len(block)
-            following = blocks[index + 1] if index + 1 < len(blocks) else ""
-            goes_on = following[:1].islower() and not _OWN_MARKER.match(following)
-            if block[-1] != ":" and not goes_on:
-                listed = marker or block[-1] in ";," or block.endswith((" and", " or"))
-                (self.item_ends if listed else stops).add(end)
-            position = end + 1
-        for stop in _FULL_STOP.finditer(self.text):
-            before = self.text[max(0, stop.start() - 8) : stop.start()]
-            if not _NO_FULL_STOP.search(before):
-                stops.add(stop.end())
+            position += len(paragraph) + 1
+        for stop in _FULL_STOP.finditer(text):
+            if not _UNCLEAR_STOP.search(text, max(0, stop.start() - 9), stop.start()):
                 starts.add(stop.end() + 1)
-        for run_in in _RUN_IN_ITEM.finditer(self.text):
-            self.item_starts |= {run_in.start("item"), run_in.end()}
-            if run_in["before"] in ";,":
-                self.item_ends.add(run_in.end("before"))
-        self.starts = sorted(starts | self.item_starts)
-        self.stops = sorted(stops)
-        self._start_set, self._stop_set = set(self.starts), stops
-
-    def _after_heading(self, start: int) -> bool:
-        """Whether only a heading without a full stop stands before ``start``.
-
-        "7.1 Residency A household must ..." begins at "A". Text that can belong to
-        the sentence ("No Household may ...", "In Ohio Guests may ...") is no
-        heading.
-        """
-        heading = self.text[self.starts[bisect_right(self.starts, start) - 1] : start]
-        words = heading.split()
-        return (
-            not self.text[start].islower()
-            and heading.endswith(" ")
-            and words[-1][-1] not in ",:;"
-            and words[0].lower() not in _SMALL_WORDS
-            and all(w in _SMALL_WORDS or not w[0].islower() for w in words)
-            and not any(w.lower().strip(".,:;()") in _TURNING_WORDS for w in words)
-        )
-
-    def _is_whole(self, start: int, end: int) -> bool:
-        if start in self.item_starts and end in self.item_ends:
-            return True
-        return end in self._stop_set and (
-            start in self._start_set or self._after_heading(start)
-        )
+                if not _TAKES_BACK.match(text, stop.end()):
+                    ends.add(stop.end())
+        # A marker in the middle of a sentence opens a list. Where that list ends is
+        # not known, so from there on no marker is a border of a quote.
+        in_list = False
+        for marker in _MARKER.finditer(text):
+            in_list = in_list or marker.start() not in starts
+            if in_list:
+                starts.discard(marker.start())
+                ends.discard(marker.start() - 1)
+        self.starts, self.ends = sorted(starts), sorted(ends)
+        self._start_set, self._end_set = starts, ends
 
     @staticmethod
     def _places(quote: str, text: str) -> Iterator[tuple[int, int]]:
@@ -261,13 +261,18 @@ class _Page:
     def quote_problem(self, quote: str) -> str | None:
         """What is wrong with a quote, with the printed sentence if one fits."""
         quote = _one_line(quote)
-        if any(self._is_whole(*place) for place in self._places(quote, self.text)):
+        if any(
+            start in self._start_set and end in self._end_set
+            for start, end in self._places(quote, self.text)
+        ):
             return None
         on_page = quote in self.text
         printed: set[str] = set()
         for start, end in self._places(quote.translate(_SAME_PRINT), self.same_print):
-            first = self.starts[bisect_right(self.starts, start) - 1]
-            printed.add(self.text[first : self.stops[bisect_left(self.stops, end)]])
+            first = bisect_right(self.starts, start) - 1
+            last = bisect_left(self.ends, end)
+            if first >= 0 and last < len(self.ends):
+                printed.add(self.text[self.starts[first] : self.ends[last]])
             if len(printed) > 1:
                 break
         shown = printed.pop() if len(printed) == 1 else ""
@@ -294,40 +299,143 @@ def requirement_mark(rule: Any) -> Any:
 
 
 def _shown_name(rule: Mapping[Any, Any]) -> str:
-    """The rule's name on one line: it comes from a model and goes into messages."""
-    return _one_line(str(rule.get("name") or "?"))[:80]
+    """The rule's name for a message."""
+    return _shown(rule.get("name") or "?")
 
 
-def repeated_mark_problem(content: str) -> str | None:
-    """Which rule writes its mark twice, asked before anything loads the text.
+_MERGE = "tag:yaml.org,2002:merge"
+# What PyYAML raises for a value that does not fit its type (`!!bool nope`).
+_UNREADABLE = (
+    yaml.YAMLError,
+    ValueError,
+    TypeError,
+    KeyError,
+    IndexError,
+    AttributeError,
+    RecursionError,
+)
 
-    YAML keeps the last of two equal keys. After the first step that loads and
-    writes a file nobody could see that it had held another mark.
+
+def _entries(node: yaml.Node | None) -> list[tuple[yaml.Node, yaml.Node]]:
+    """The entries of a mapping, with those that its merge keys bring in."""
+    if not isinstance(node, yaml.MappingNode):
+        return []
+    entries = list(node.value)
+    for key, value in node.value:
+        if key.tag == _MERGE:
+            sources = value.value if isinstance(value, yaml.SequenceNode) else [value]
+            for source in sources:
+                entries += _entries(source)
+    return entries
+
+
+def _mappings(node: yaml.Node) -> Iterator[yaml.MappingNode]:
+    """Every mapping in a node, the outer ones first."""
+    pending, seen = [node], set()
+    while pending:
+        node = pending.pop()
+        if id(node) in seen or isinstance(node, yaml.ScalarNode):
+            continue
+        seen.add(id(node))
+        children = node.value
+        if isinstance(node, yaml.MappingNode):
+            yield node
+            children = [child for entry in node.value for child in entry]
+        pending.extend(reversed(children))
+
+
+def _marked_rules(
+    content: str,
+) -> tuple[yaml.SafeLoader, yaml.Node | None, list[tuple[int, str, yaml.Node]]]:
+    """The rules that write a mark somewhere, each with its index and its name.
+
+    Read from the parsed nodes: there a key is as YAML reads it, however it is
+    spelled, and nothing is lost yet. A text that YAML can't parse has none.
     """
-
-    def values(node: yaml.Node, key: str) -> list[yaml.Node]:
-        entries = node.value if isinstance(node, yaml.MappingNode) else ()
-        return [value for name, value in entries if name.value == key]
-
-    if MARK_KEY not in content:
-        return None  # Most files have none; reading a large one takes seconds.
     try:
-        root = yaml.compose(content, Loader=yaml.SafeLoader)
+        loader = yaml.SafeLoader(content)
+        root = loader.get_single_node()
+        rules = [
+            rule
+            for key, value in _entries(root)
+            if key.value == "rules" and isinstance(value, yaml.SequenceNode)
+            for rule in value.value
+        ]
+        marked = []
+        for index, rule in enumerate(rules):
+            if any(
+                key.value in (MARK_KEY, "requirements")
+                for mapping in _mappings(rule)
+                for key, _value in mapping.value
+            ):
+                names = [v.value for k, v in _entries(rule) if k.value == "name"]
+                name = names[0] if names and isinstance(names[0], str) else ""
+                marked.append((index, _shown(name) or f"rules[{index}]", rule))
+        return loader, root, marked
     except (yaml.YAMLError, RecursionError):
-        return None
-    for listed in values(root, "rules") if root is not None else ():
-        for index, rule in enumerate(listed.value):
-            blocks = values(rule, "metadata")
-            found = [mark for block in blocks for mark in values(block, MARK_KEY)]
-            if found and (len(blocks) > 1 or len(found) > 1):
-                names = [str(name.value) for name in values(rule, "name")]
-                name = _shown_name({"name": names[0]}) if names else f"rules[{index}]"
-                twice = MARK_KEY if len(found) > 1 else "metadata"
-                return (
-                    f"The requirement mark of rule `{name}` is not clear, because the "
-                    f"rule writes `{twice}` twice. Write it once."
-                )
+        return yaml.SafeLoader(""), None, []
+
+
+def unclear_mark_problem(content: str) -> str | None:
+    """Which rule with a mark holds a doubled key or a merge key.
+
+    Asked before anything loads the text: YAML keeps the last of two equal keys
+    and lets a written key win over a merged one. After the first step that loads
+    and writes a file nobody could see that it had held another mark.
+    """
+    _loader, root, marked = _marked_rules(content)
+    for _index, name, rule in marked:
+        opening = f"The requirement mark of rule `{name}` is not clear, because the "
+        top = [root] if isinstance(root, yaml.MappingNode) else []
+        for mapping in (*top, *_mappings(rule)):
+            holder = "file" if mapping is root else "rule"
+            found: set[object] = set()
+            for key, _value in mapping.value:
+                if key.tag == _MERGE:
+                    return (
+                        f"{opening}{holder} holds a merge key `<<`. Write out what it "
+                        "brings in."
+                    )
+                if not isinstance(key, yaml.ScalarNode):
+                    return f"{opening}{holder} holds a key that is not a text."
+                if key.value in found:
+                    return (
+                        f"{opening}{holder} writes `{_shown(key.value)}` twice. "
+                        "Write it once."
+                    )
+                found.add(key.value)
     return None
+
+
+def has_requirement_mark(content: str) -> bool:
+    """Whether a rule of the text carries a mark. ``requirement: null`` is none."""
+    loader, _root, marked = _marked_rules(content)
+    for _index, _name, node in marked:
+        with contextlib.suppress(*_UNREADABLE):
+            if requirement_mark(loader.construct_object(node, deep=True)) is not None:
+                return True
+    return False
+
+
+def mark_quote_spans(content: str) -> list[tuple[int, int]]:
+    """Where the quotes of the marks stand in the text, so that no step edits them."""
+    return [
+        (quote.start_mark.index, quote.end_mark.index)
+        for _index, _name, rule in _marked_rules(content)[2]
+        for mapping in _mappings(rule)
+        for key, mark in mapping.value
+        if key.value == MARK_KEY and isinstance(mark, yaml.MappingNode)
+        for field, quote in mark.value
+        if field.value == "quote"
+    ]
+
+
+def without_mark(rule: Any) -> Any:
+    """The rule without its mark. The words of a quote refer to no input."""
+    if requirement_mark(rule) is None:
+        return rule
+    metadata = {k: v for k, v in rule["metadata"].items() if k != MARK_KEY}
+    return {**rule, "metadata": metadata}
 
 
 def _shape_problem(metadata: Mapping[Any, Any]) -> tuple[str, str] | None:
@@ -338,7 +446,7 @@ def _shape_problem(metadata: Mapping[Any, Any]) -> tuple[str, str] | None:
     if not isinstance(mark, Mapping):
         return "is not a mapping", type(mark).__name__
     missing = [name for name in FIELDS if name not in mark]
-    unknown = sorted(str(key) for key in mark if key not in FIELDS)
+    unknown = sorted(_shown(key) for key in mark if key not in FIELDS)
     if missing or unknown:
         return (
             "has "
@@ -347,15 +455,15 @@ def _shape_problem(metadata: Mapping[Any, Any]) -> tuple[str, str] | None:
                 for label, names in (("no", missing), ("the unknown key", unknown))
                 if names
             ),
-            ", ".join(map(str, mark)) or "nothing",
+            ", ".join(map(_shown, mark)) or "nothing",
         )
     for name in FIELDS:
         if not isinstance(mark[name], str) or not mark[name].strip():
             return f"has a `{name}` that is not a text", repr(mark[name])[:80]
     if mark["puts_out"] not in PUTS_OUT_ENTITY:
         return (
-            f"puts out `{mark['puts_out']}`, not `household` or `person`",
-            mark["puts_out"][:80],
+            f"puts out `{_shown(mark['puts_out'])}`, not `household` or `person`",
+            _shown(mark["puts_out"]),
         )
     return None
 
@@ -399,17 +507,17 @@ def _mark_issues(
     if mark["benefit"] not in BENEFITS:
         yield issue(
             CHECK_BENEFIT,
-            f"names the benefit `{mark['benefit'][:80]}`. Known: "
+            f"names the benefit `{_shown(mark['benefit'])}`. Known: "
             + ", ".join(f"`{known}`" for known in BENEFITS)
             + f". Write the known name, or {_NONE}.",
             expected=", ".join(BENEFITS),
-            found=mark["benefit"][:80],
+            found=_shown(mark["benefit"]),
             key=".benefit",
         )
     whom = mark["puts_out"]
     expected = f"kind derived, dtype Judgment, entity {PUTS_OUT_ENTITY[whom]}"
     found = ", ".join(
-        f"{key} {str(rule.get(key) or 'none')[:80]}"
+        f"{key} {_shown(rule.get(key) or 'none')}"
         for key in ("kind", "dtype", "entity")
     )
     if found != expected:
@@ -454,24 +562,26 @@ def find_requirement_mark_issues(
     once, and only for a mark whose form is right. Without a text no quote can be
     confirmed, so the mark is refused. A document that does not parse or is no
     ``rulespec/v1`` mapping gives no issue: other steps report it. A rule without
-    a mark gives no issue either; no check asks for one.
+    a mark gives no issue either; no check asks for one. A rule with a mark that
+    holds a value that YAML can't build gives one, and no error.
     """
-    if MARK_KEY not in content:
+    loader, root, marked = _marked_rules(content)
+    if not marked or "rulespec/v1" not in [
+        value.value for key, value in _entries(root) if key.value == "format"
+    ]:
         return []
-    if (repeated := repeated_mark_problem(content)) is not None:
-        return [
-            ValidationIssue(
-                f"[{_CATEGORY}] {repeated}",
-                check=CHECK_SHAPE,
-                subject=IssueSubject(module=module, field=f"metadata.{MARK_KEY}"),
-                expected="one mapping with benefit, puts_out and quote",
-                found="two",
-            )
-        ]
-    try:
-        payload = safe_load_unique_keys_with_position(content)
-    except (yaml.YAMLError, RecursionError):
-        return []
+
+    def shape_issue(message: str, field: str, found: str) -> ValidationIssue:
+        return ValidationIssue(
+            f"[{_CATEGORY}] {message}",
+            check=CHECK_SHAPE,
+            subject=IssueSubject(module=module, field=field),
+            expected="one mapping with benefit, puts_out and quote",
+            found=found,
+        )
+
+    if (unclear := unclear_mark_problem(content)) is not None:
+        return [shape_issue(unclear, f"metadata.{MARK_KEY}", "two")]
 
     pages: list[_Page | None] = []
 
@@ -481,11 +591,22 @@ def find_requirement_mark_issues(
             pages.append(None if text is None else _Page(text))
         return pages[0]
 
-    if not isinstance(payload, dict) or payload.get("format") != "rulespec/v1":
-        return []
-    rules = payload.get("rules")
     issues: list[ValidationIssue] = []
-    for index, rule in enumerate(rules if isinstance(rules, list) else ()):
+    for index, name, node in marked:
+        try:
+            rule = loader.construct_object(node, deep=True)
+        except _UNREADABLE as exc:
+            issues.append(
+                shape_issue(
+                    f"The requirement mark of rule `{name}` can't be read, because the "
+                    "rule holds a value that YAML can't build "
+                    f"({_shown(f'{type(exc).__name__}: {exc}')}). Write the value as "
+                    "its type asks, or without the type.",
+                    f"rules[{index}]",
+                    "a value that YAML can't build",
+                )
+            )
+            continue
         metadata = rule.get("metadata") if isinstance(rule, dict) else None
         if isinstance(metadata, dict) and (
             metadata.get(MARK_KEY) is not None or "requirements" in metadata
@@ -508,8 +629,9 @@ def keep_requirement_marks(rules: Iterable[Any], earlier: Any) -> list[str]:
     A repair that sends a rule again replaces the earlier rule whole. A mark
     that it leaves out would be lost without a word, and the program would
     then lack a test. So the earlier mark comes back; ``requirement: null``
-    takes it away. A rule whose ``metadata`` is no mapping has no place for the
-    mark: ``ValueError``. ``rules`` are changed in place.
+    takes it away. Where there is no mark to take away, ``null`` stays as it was
+    written. A rule whose ``metadata`` is no mapping has no place for the mark:
+    ``ValueError``. ``rules`` are changed in place.
 
     Returns one label for each mark that is not what it was before the repair or
     in it: ``requirement:<rule>`` for one that came back, and
@@ -532,15 +654,11 @@ def keep_requirement_marks(rules: Iterable[Any], earlier: Any) -> list[str]:
         if isinstance(metadata, dict) and MARK_KEY in metadata:
             mark = metadata[MARK_KEY]
             if mark is None:
-                del metadata[MARK_KEY]
-            if mark != marks.get(name):
-                change = (
-                    "removed"
-                    if mark is None
-                    else "changed"
-                    if name in marks
-                    else "added"
-                )
+                if name in marks:
+                    del metadata[MARK_KEY]
+                    labels.append(f"removed_requirement:{shown}")
+            elif mark != marks.get(name):
+                change = "changed" if name in marks else "added"
                 labels.append(f"{change}_requirement:{shown}")
         elif name in marks:
             if metadata is not None and not isinstance(metadata, dict):

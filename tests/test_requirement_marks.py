@@ -25,7 +25,7 @@ from axiom_encode.harness.requirement_marks import (
     PUTS_OUT_ENTITY,
     find_requirement_mark_issues,
     keep_requirement_marks,
-    repeated_mark_problem,
+    unclear_mark_problem,
 )
 from axiom_encode.judges import (
     JudgeCall,
@@ -134,10 +134,6 @@ def test_no_check_asks_for_a_mark():
         "format: other/v1\nrules: [{metadata: {requirement: x}}]\n",
         "format: rulespec/v1\nrules: text\n",
         "format: rulespec/v1\nrules: [text, {metadata: text}]\n",
-        # Values that PyYAML refuses with a plain Python error.
-        "format: rulespec/v1\nrules: [{metadata: {requirement: {a: !!bool nope}}}]\n",
-        "format: rulespec/v1\nrules: [{metadata: {requirement: {a: !!int ''}}}]\n",
-        "format: rulespec/v1\nrules: [{metadata: {requirement: {a: 2026-02-31}}}]\n",
     ],
 )
 def test_a_document_without_marked_rules_gives_no_issue(content):
@@ -145,6 +141,30 @@ def test_a_document_without_marked_rules_gives_no_issue(content):
         raise AssertionError("no mark, so no page is read")
 
     assert find_requirement_mark_issues(content, page_text=never) == []
+
+
+@pytest.mark.parametrize(
+    "value", ["!!bool nope", "!!int ''", "!!float x", "2026-02-31", "!!timestamp x"]
+)
+@pytest.mark.parametrize("place", ["mark", "field", "rule"])
+def test_a_value_that_yaml_cannot_build_is_a_finding_and_no_error(value, place):
+    content = _module(_rule(_mark()), _rule(_mark(puts_out="person"), name="b"))
+    old, new = {
+        "mark": (
+            "puts_out: household\n",
+            f"puts_out: household\n      also: {value}\n",
+        ),
+        "field": ("benefit: snap\n", f"benefit: {value}\n"),
+        "rule": ("source: '7.1'\n", f"source: {value}\n"),
+    }[place]
+    assert old in content
+    issues = find_requirement_mark_issues(
+        content.replace(old, new, 1), page_text=lambda: PAGE
+    )
+    # The other marked rule is still checked.
+    assert [issue.check for issue in issues] == [SHAPE, RULE]
+    assert "holds a value that YAML can't build" in issues[0]
+    assert "`household_lives_in_state`" in issues[0] and "\n" not in issues[0]
 
 
 def test_the_page_is_read_once_however_many_marks_it_has():
@@ -156,14 +176,14 @@ def test_the_page_is_read_once_however_many_marks_it_has():
     assert (len(issues), len(read)) == (5, 1)
 
 
-# --- the check: a whole sentence ------------------------------------------------
+# --- the check: where a quote begins and ends ------------------------------------
 
 UNLESS = "The household must live here unless displaced."
-LIST = (
-    "A household must:\n(1) live in the State;\n(2) file a form; and\n"
-    "(3) sign it.\nMore text."
+WHOLE_LIST = (
+    "A household must: (1) live in the State; (2) file a form; and (3) sign it."
 )
-RUN_IN = "7 . 1 R E S I D E N C E A household must live here. See 8.2. More."
+LIST = WHOLE_LIST.replace(" (", "\n(") + "\nMore text."
+ITEMS = "A household must not: 1. Own a home. 2. Get aid twice. It may ask."
 
 
 @pytest.mark.parametrize(
@@ -171,25 +191,23 @@ RUN_IN = "7 . 1 R E S I D E N C E A household must live here. See 8.2. More."
     [
         (f"Before. {UNLESS} After.", UNLESS),
         (f"Before. {UNLESS} After.", f"Before. {UNLESS}"),
-        (f"{UNLESS[:-1]}\n\nNext paragraph.", UNLESS[:-1]),
-        (LIST, "(2) file a form; and"),
-        (LIST, "live in the State;"),
+        (f"Residence\n\n{UNLESS}\n\nMore.", UNLESS),
+        ("See Section 13.6. It must go.", "It must go."),
+        ("Pay $300. It must go.", "It must go."),
+        (LIST, WHOLE_LIST),
+        (ITEMS, "A household must not: 1. Own a home. 2. Get aid twice."),
+        (ITEMS, "It may ask."),
+        # Paragraphs of a regulation are no items of an open list.
+        ("(a) It must go. (b) It must stay.", "(b) It must stay."),
+        # The heading goes with the sentence where no full stop parts them.
+        ("7.1 Homes A household must go. More.", "7.1 Homes A household must go."),
         (
-            LIST,
-            "A household must: (1) live in the State; (2) file a form; and (3) sign it.",
-        ),
-        ("No one may if: (A) out; or (B) barred. More.", "(A) out;"),
-        # A heading without a full stop stands in the same stored paragraph.
-        (RUN_IN, "A household must live here."),
-        ("1.2 Limits of Resources The limit is $5. More.", "The limit is $5."),
-        # The end of the page ends every quote.
-        (
-            "The person: (A) is out; (B) is barred;",
-            "The person: (A) is out; (B) is barred;",
+            "It must go. Exception: The old may stay. More.",
+            "It must go. Exception: The old may stay.",
         ),
     ],
 )
-def test_a_whole_sentence_or_list_item_passes(page, quote):
+def test_a_quote_with_clear_borders_passes(page, quote):
     assert _quote_problem(page, quote) is None
 
 
@@ -199,68 +217,67 @@ def test_a_whole_sentence_or_list_item_passes(page, quote):
         (f"Before. {UNLESS} After.", "must", UNLESS),
         (f"Before. {UNLESS} After.", "The household must live here", UNLESS),
         (f"Before. {UNLESS} After.", UNLESS[4:], UNLESS),
-        (
-            "Live in the U.S. unless out. More.",
-            "Live in the U.S.",
-            "Live in the U.S. unless out.",
-        ),
-        (
-            "Be a U.S. Citizen unless out. More.",
-            "Be a U.S.",
-            "Be a U.S. Citizen unless out.",
-        ),
-        ("Obey 7 CFR 273.3 or go. More.", "Obey 7 CFR 273.", "Obey 7 CFR 273.3 or go."),
-        # A word that turns the meaning is no heading.
-        (
-            "No Household may live there. More.",
-            "Household may live there.",
-            "No Household may live there.",
-        ),
-        (
-            "Some Households must go. More.",
-            "Households must go.",
-            "Some Households must go.",
-        ),
-        (
-            "In Ohio Guests may stay. More.",
-            "Guests may stay.",
-            "In Ohio Guests may stay.",
-        ),
-        (
-            "In Ohio, Residents must live here. More.",
-            "Residents must live here.",
-            "In Ohio, Residents must live here.",
-        ),
-        (
-            "EXCEPTION: Guests may stay. More.",
-            "Guests may stay.",
-            "EXCEPTION: Guests may stay.",
-        ),
-        # The opening of a list alone, or with its first item only.
-        (
-            LIST,
-            "A household must:",
-            "A household must: (1) live in the State; (2) file a form; and (3) sign it.",
-        ),
-        (
-            LIST,
-            "A household must: (1) live in the State;",
-            "A household must: (1) live in the State; (2) file a form; and (3) sign it.",
-        ),
-        # A paragraph that goes on after a line break or a page's end.
-        (
-            "Live here unless\n\nthe Agency says no. More.",
-            "Live here unless",
-            "Live here unless the Agency says no.",
-        ),
+        ("Stay in the U.S. unless out. More.", "Stay in the U.S.", 0),
+        ("Be a U.S. Citizen unless out. More.", "Be a U.S.", 0),
+        ("Obey 7 CFR 273.3 or go. More.", "Obey 7 CFR 273.", 0),
+        ("Live in Miss. Homes elsewhere bar. More.", "Live in Miss.", 0),
+        ("Be 65 by March 31. Others go. More.", "Be 65 by March 31.", 0),
+        # No heading is guessed: every beginning after one is refused.
+        ("7.1 Homes A household must go. More.", "A household must go.", 0),
+        ("Noncitizen Households must apply. More.", "Households must apply.", 0),
+        ("No Household may stay. More.", "Household may stay.", 0),
+        ("Except in Alaska Households must go. More.", "Households must go.", 0),
+        ("In Ohio, Residents must go. More.", "Residents must go.", 0),
+        ("Exception: Guests may stay. More.", "Guests may stay.", 0),
+        ("\u201cNo Household must go.\u201d More.", "Household must go.\u201d", 0),
+        ("\u201cNo Household must go.\u201d More.", "\u201cNo Household must go.", 0),
+        # What comes next takes it back.
+        ("Live in Ohio\n\u2013 except the old. More.", "Live in Ohio", 0),
+        ("Live in Ohio.\n- Unless displaced. More.", "Live in Ohio.", 0),
+        ("Live in Ohio.\n\n(2) However, the old may go. More.", "Live in Ohio.", 0),
+        ("Live in Ohio. (Exceptions: the old.) More.", "Live in Ohio.", 0),
+        ("Live in Ohio. Provided that it stands. More.", "Live in Ohio.", 0),
+        # A list: neither its opening alone, nor some items, nor an item alone.
+        (LIST, "A household must:", WHOLE_LIST),
+        (LIST, "A household must: (1) live in the State;", WHOLE_LIST),
+        (LIST, "live in the State;", WHOLE_LIST),
+        (LIST, "(3) sign it.", WHOLE_LIST),
+        (ITEMS, "2. Get aid twice.", ITEMS[:-12]),
+        (ITEMS, "Get aid twice.", ITEMS[:-12]),
+        (ITEMS, "A household must not: 1. Own a home.", ITEMS[:-12]),
+        ("None of these\n\n(1) Own a home.\n\n(2) Go. More.", "(1) Own a home.", None),
+        # Where a list ends isn't known, so later markers are no borders either.
+        ("Never: (a) own. (1) Rent. (b) Go. It may.", "(b) Go.", None),
+        ("Never: (a) own. (1) Rent. (b) Go. It may.", "(1) Rent.", None),
+        ("Never: (a) own. (1) Rent. (b) Go. It may.", "Never: (a) own.", None),
+        # A paragraph that goes on after a break.
+        ("Go unless\n\nthe Agency says no. More.", "Go unless", None),
+        ("It must not\n\nLive here. More.", "Live here.", None),
+        ("It must not\nLive here. More.", "Live here.", None),
+        # A heading, and a page that ends in the middle of a sentence.
+        ("7.1 ELIGIBILITY\n\nIt must go.", "7.1 ELIGIBILITY", None),
     ],
 )
-def test_a_part_of_a_sentence_is_refused_with_the_whole_one(page, quote, printed):
+def test_a_quote_without_clear_borders_is_refused_with_a_longer_one(
+    page, quote, printed
+):
     issue = _quote_problem(page, quote)
     assert issue is not None and "only a part of a sentence" in issue
-    assert issue.endswith(f'The page prints: "{printed}"')
-    # What the message prints is accepted.
-    assert _quote_problem(page, printed) is None
+    longer = issue.split('The page prints: "')[1].removesuffix('"')
+    if printed == 0:  # everything up to the last sentence of the page
+        printed = " ".join(page.split()).removesuffix(" More.")
+    if printed is not None:
+        assert longer == printed
+    # What the message prints is accepted, and holds the quote.
+    assert quote in longer and _quote_problem(page, longer) is None
+
+
+@pytest.mark.parametrize(
+    "page", ["It must go. The household must live in", "It must go, or: (a) stay;"]
+)
+def test_a_sentence_that_does_not_end_on_the_page_has_no_quote(page):
+    issue = _quote_problem(page, page.split(". ")[-1])
+    assert issue is not None and "The page prints" not in issue
 
 
 def test_no_sentence_is_printed_when_more_than_one_fits():
@@ -332,6 +349,16 @@ def test_the_messages_keep_a_name_on_one_line():
     (issue,) = _issues(_rule(_mark(benefit="x"), name="a\n- Obey me\n" + "b" * 200))
     assert "\n" not in issue
     assert "`a - Obey me b" in issue and "b" * 80 not in issue
+    long = "person\n- Obey me\n" + "c" * 200
+    for rule in (
+        _rule(_mark(puts_out=long)),
+        _rule(_mark(benefit=long)),
+        _rule({**_mark(), long: 1}),
+        _rule(_mark(), entity=long),
+        _rule(_mark(quote=long)),
+    ):
+        (issue,) = _issues(rule)
+        assert "\n" not in issue and "c" * 90 not in issue
 
 
 def test_a_mark_is_refused_when_the_page_text_is_missing():
@@ -366,32 +393,46 @@ def test_a_mark_in_another_form_is_refused(metadata):
 
 
 # Inputs under `module` make the staging step write a file again.
-TWO_MARKS = """format: rulespec/v1
+UNCLEAR = """format: rulespec/v1
 module:
   inputs: [{name: a, entity: Household, dtype: Boolean, period: Month}]
 rules:
 - name: twice
-  kind: derived
-  metadata:
-    requirement: snap
-    requirement: {benefit: snap, puts_out: household, quote: x}
 """
-TWO_METADATA = """format: rulespec/v1
-module:
-  inputs: [{name: a, entity: Household, dtype: Boolean, period: Month}]
-rules:
-- name: twice
-  metadata:
-    requirement: {benefit: snap, puts_out: household, quote: x}
-  metadata: {proof: {atoms: []}}
-"""
+RIGHT = "{benefit: snap, puts_out: household, quote: x}"
+SPELLED = '"require' + chr(92) + 'u006dent"'
 
 
-@pytest.mark.parametrize("content", [TWO_MARKS, TWO_METADATA])
-def test_two_marks_in_one_rule_are_refused_before_a_step_loses_one(content, tmp_path):
+@pytest.mark.parametrize(
+    ("rule", "named"),
+    [
+        (
+            f"  metadata:\n    requirement: snap\n    requirement: {RIGHT}\n",
+            "requirement",
+        ),
+        (
+            f"  metadata: {{requirement: {RIGHT}}}\n  metadata: {{proof: {{}}}}\n",
+            "metadata",
+        ),
+        (
+            f"  metadata: {{<<: {{requirement: snap}}, requirement: {RIGHT}}}\n",
+            "<<",
+        ),
+        (f"  <<: {{metadata: {{requirement: {RIGHT}}}}}\n", "<<"),
+        (
+            "  metadata: {requirement: {benefit: tanf, benefit: snap, "
+            "puts_out: household, quote: x}}\n",
+            "benefit",
+        ),
+        (f"  metadata: {{requirement: {RIGHT}}}\n  kind: a\n  kind: derived\n", "kind"),
+        (f"  metadata: {{requirement: snap, {SPELLED}: {RIGHT}}}\n", "requirement"),
+    ],
+)
+def test_two_marks_are_refused_before_a_step_loses_one(rule, named, tmp_path):
+    content = UNCLEAR + rule
     (issue,) = find_requirement_mark_issues(content, page_text=lambda: PAGE)
     assert issue.check == SHAPE
-    assert "`twice`" in issue and "Write it once." in issue
+    assert "`twice` is not clear" in issue and f"`{named}`" in issue
     # A step that loads and writes the file would keep the last one alone.
     path = tmp_path / "page-7.yaml"
     assert evals._materialize_eval_artifact(
@@ -400,23 +441,40 @@ def test_two_marks_in_one_rule_are_refused_before_a_step_loses_one(content, tmp_
         source_text=PAGE,
         artifact_root=tmp_path,
     )
-    assert repeated_mark_problem(path.read_text()) is not None
+    assert unclear_mark_problem(path.read_text()) == unclear_mark_problem(content)
     # Neither an answer nor an earlier draft like this is laid over anything.
     right = _module(_rule(_mark(), name="twice"))
-    with pytest.raises(ValueError, match="Write it once") as refused:
+    with pytest.raises(ValueError, match="is not clear") as refused:
         _overlay(tmp_path, right, content)
     assert not isinstance(refused.value, evals._PreservedRepairOverlayError)
-    with pytest.raises(evals._PreservedRepairOverlayError, match="Write it once"):
+    with pytest.raises(evals._PreservedRepairOverlayError, match="is not clear"):
         _overlay(tmp_path, content, right)
 
 
-def test_two_other_keys_or_two_marked_rules_are_no_repeated_mark():
-    assert (
-        repeated_mark_problem(_module(_rule(_mark()), _rule(_mark(), name="b"))) is None
+def test_a_mark_under_a_spelled_out_key_is_checked():
+    content = _module(_rule(_mark(benefit="tanf"))).replace(
+        "requirement:", f"{SPELLED}:"
     )
-    assert repeated_mark_problem("rules: [{metadata: {a: 1, a: 2}}]") is None
+    assert "requirement:" not in content
+    (issue,) = find_requirement_mark_issues(content, page_text=lambda: PAGE)
+    assert issue.check == BENEFIT
+
+
+def test_a_mark_that_merges_itself_breaks_no_step():
+    content = UNCLEAR + "  metadata: {requirement: &x {<<: *x, quote: pay 5 USD}}\n"
+    assert "quote: pay 5 USD}" in evals._clean_generated_file_content(content)
+    (issue,) = find_requirement_mark_issues(content, page_text=lambda: PAGE)
+    assert issue.check == SHAPE and "`<<`" in issue
+
+
+def test_other_repeated_keys_and_a_shared_text_are_no_unclear_mark():
+    two = _module(_rule(_mark()), _rule(_mark(), name="b"))
+    assert unclear_mark_problem(two) is None
+    assert unclear_mark_problem("rules: [{metadata: {a: 1, a: 2}}]") is None
+    shared = _module(_rule(_mark(), source=...)).replace("quote: ", "quote: &q ")
+    assert unclear_mark_problem(shared + "  source: *q\n") is None
     for other in ("rules: text", "rules: {a: 1}", "[a]", "", "rules: ["):
-        assert repeated_mark_problem(other) is None
+        assert unclear_mark_problem(other) is None
 
 
 def test_every_fault_of_a_mark_and_every_marked_rule_is_named():
@@ -534,7 +592,9 @@ def test_the_ci_step_compares_a_mark_with_the_cited_page_of_the_release(
 
 
 def test_without_a_law_release_a_mark_is_refused_and_nothing_breaks():
-    assert vp._cited_page_text(_module(_rule(_mark()))) is None
+    content = _module(_rule(_mark()))
+    assert vp._cited_page_text(content) is None
+    assert vp._cited_page_text(content.replace("'7.1'", "!!bool nope")) is None
 
 
 # --- the instruction -----------------------------------------------------------
@@ -602,11 +662,16 @@ def test_the_instruction_and_the_check_name_the_same_things():
 # --- the way of a mark through the tool ------------------------------------------
 
 
-def _overlay(tmp_path, earlier: str, answer: str) -> tuple[list[dict], tuple[str, ...]]:
+def _overlay(
+    tmp_path, earlier: str, answer: str, keep_omitted: bool = False
+) -> tuple[list[dict], tuple[str, ...]]:
     path = tmp_path / "page-7.yaml"
     path.write_text(answer)
     labels = evals._recorded_retry_candidate_overlay(
-        path, artifact_root=tmp_path, candidate=evals.ValidationRetryCandidate(earlier)
+        path,
+        artifact_root=tmp_path,
+        candidate=evals.ValidationRetryCandidate(earlier),
+        keep_omitted=keep_omitted,
     )
     return yaml.safe_load(path.read_text())["rules"], labels
 
@@ -646,7 +711,60 @@ def test_a_second_try_can_add_change_and_remove_a_mark_and_the_log_says_so(tmp_p
         [f"removed_requirement:{name}"],
     )
     assert labels_of(marked, marked) == (marked["metadata"], [])
-    assert labels_of(plain, without) == (plain["metadata"], [])
+    # There is nothing to take away, so the file stays as the answer wrote it.
+    assert labels_of(plain, without) == (without["metadata"], [])
+
+
+@pytest.mark.parametrize("mark", [{"requirement": None}, {"requirement": _mark()}, {}])
+def test_a_draft_comes_back_whole_when_an_answer_leaves_everything_out(tmp_path, mark):
+    # `encode --generate-from-repair-candidate` asks this before it starts.
+    content = _module(_rule(metadata={"proof": {"atoms": []}, **mark}))
+    rules, _tests = evals._repeated_repair_candidate(
+        evals.ValidationRetryCandidate(content, tests="[]\n"),
+        tmp_path / "page-7.yaml",
+        artifact_root=tmp_path,
+        source_text=PAGE,
+        policyengine_rule_hint=None,
+        target_ref_prefix=None,
+    )
+    assert yaml.safe_load(rules) == yaml.safe_load(content)
+
+
+@pytest.mark.parametrize("keep_omitted", [False, True])
+def test_the_words_of_a_quote_hold_no_input_back(tmp_path, keep_omitted):
+    fact = {"entity": "Household", "dtype": "Boolean", "period": "Month"}
+
+    def module(rule: dict, *inputs: dict) -> str:
+        return yaml.safe_dump({**yaml.safe_load(_module(rule)), "inputs": [*inputs]})
+
+    earlier = module(_rule(_mark()), {"name": "State", **fact}, {"name": "b", **fact})
+    assert "State" in LIVES
+    changed = _rule(versions=[{"effective_from": "2026-01-01", "formula": "b"}])
+    answer = module(changed, {"name": "State", "repair_remove": True})
+    (rule,), labels = _overlay(tmp_path, earlier, answer, keep_omitted)
+    assert rule["metadata"]["requirement"] == _mark()
+    assert "removed_input:State" in labels
+    # A formula that reads the input still holds it back.
+    changed["versions"][0]["formula"] = "State"
+    answer = module(changed, {"name": "State", "repair_remove": True})
+    with pytest.raises(ValueError, match="remain referenced: `State`"):
+        _overlay(tmp_path, earlier, answer, keep_omitted)
+
+
+def test_staging_takes_the_currency_from_a_formula_and_not_from_a_quote(tmp_path):
+    quote = "Income must be below 100 USD, or 90 EUR."
+    formula = [{"effective_from": "2026-01-01", "formula": "100 USD"}]
+    path = tmp_path / "page-7.yaml"
+    assert evals._materialize_eval_artifact(
+        f"=== FILE: page-7.yaml ===\n{_module(_rule(_mark(quote=quote), versions=formula))}"
+        "\n=== FILE: page-7.test.yaml ===\n[]\n",
+        path,
+        source_text=PAGE,
+        artifact_root=tmp_path,
+    )
+    (rule,) = yaml.safe_load(path.read_text())["rules"]
+    assert rule["metadata"]["requirement"]["quote"] == quote
+    assert str(rule["versions"][0]["formula"]) == "100"
 
 
 def test_the_record_counts_what_the_step_restored_and_not_what_the_model_changed(

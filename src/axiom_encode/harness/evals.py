@@ -282,9 +282,11 @@ from .repair_answer import (
 )
 from .requirement_marks import (
     MARK_KEY,
+    has_requirement_mark,
     keep_requirement_marks,
-    repeated_mark_problem,
-    requirement_mark,
+    mark_quote_spans,
+    unclear_mark_problem,
+    without_mark,
 )
 from .source_completeness import (
     _deferral_anchor_bases,
@@ -309,7 +311,6 @@ from .start_date_evidence import (
     start_date_evidence_from_metadata,
     version_bound,
 )
-from .unique_key_yaml import safe_load_unique_keys_with_position
 from .validator_pipeline import (
     ExistingTargetOracleContract,
     NumericOccurrence,
@@ -23239,9 +23240,12 @@ def _normalize_main_eval_content_steps(
                 "count": 0,
             }
         )
+    if unclear_mark_problem(content) is not None:
+        # The next steps would write one of two marks. The check names the problem.
+        return content
     content = _expand_generated_yaml_anchors(content, target=target_path)
     try:
-        if find_interpretation_yaml_issues(content) or repeated_mark_problem(content):
+        if find_interpretation_yaml_issues(content):
             return content
     except (yaml.YAMLError, RecursionError):
         pass
@@ -23502,9 +23506,12 @@ def _clean_generated_file_content(
         stripped = unfenced
     before = stripped
     currency_suffixes = 0
+    quotes = functools.cache(functools.partial(mark_quote_spans, stripped))
 
     def drop_currency_suffix(match: re.Match[str]) -> str:
         nonlocal currency_suffixes
+        if any(start <= match.start() < end for start, end in quotes()):
+            return match.group()  # Page text, word for word.
         currency_suffixes += 1
         return match.group(1)
 
@@ -24916,17 +24923,7 @@ def _requirement_mark_repair_note(rulespec: str) -> str:
 
     The names of the marked rules come from a model, so the note has none.
     """
-    if MARK_KEY not in rulespec:
-        return ""
-    try:
-        payload = safe_load_unique_keys_with_position(rulespec)
-    except (yaml.YAMLError, RecursionError):
-        return ""
-    rules = payload.get("rules") if isinstance(payload, dict) else None
-    marked = isinstance(rules, list) and any(
-        requirement_mark(rule) is not None for rule in rules
-    )
-    return _REQUIREMENT_MARK_REPAIR_NOTE if marked else ""
+    return _REQUIREMENT_MARK_REPAIR_NOTE if has_requirement_mark(rulespec) else ""
 
 
 def _preserve_repair_proof_requirement(
@@ -25540,7 +25537,7 @@ def _overlay_validation_retry_candidate(
         )
     base_issue = _repair_overlay_candidate_base_issue(
         candidate
-    ) or repeated_mark_problem(candidate.rulespec)
+    ) or unclear_mark_problem(candidate.rulespec)
     if base_issue is not None:
         raise _PreservedRepairOverlayError(base_issue)
     try:
@@ -25553,8 +25550,8 @@ def _overlay_validation_retry_candidate(
                 "generated repair overlay has invalid interpretation syntax: "
                 + "; ".join(generated_interpretation_issues)
             )
-        if (repeated_mark := repeated_mark_problem(generated_content)) is not None:
-            raise ValueError(repeated_mark)
+        if (unclear_mark := unclear_mark_problem(generated_content)) is not None:
+            raise ValueError(unclear_mark)
         generated = yaml.safe_load(generated_content)
     except (OSError, UnicodeError, yaml.YAMLError, RecursionError) as exc:
         raise ValueError(
@@ -25866,7 +25863,9 @@ def _overlay_validation_retry_candidate(
 
     if removed_inputs:
         # A reading's prose may name a removed input. Its `affects` names rules only.
+        # So may the page's words in the quote of a requirement mark.
         checked = dict(generated)
+        checked["rules"] = [without_mark(rule) for rule in rules]
         module = generated.get("module")
         if isinstance(module, dict):
             checked["module"] = {

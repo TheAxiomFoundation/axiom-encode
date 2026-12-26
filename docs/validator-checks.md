@@ -2463,20 +2463,32 @@ refuse a wrong one:
 
 | Check | Refuses |
 | --- | --- |
-| `rulespec:requirement-mark/shape` | a mark that isn't one mapping with exactly the three keys, each a text; a `puts_out` other than the two; a mark under `requirements`; two marks in one rule |
+| `rulespec:requirement-mark/shape` | a mark that isn't one mapping with exactly the three keys, each a text; a `puts_out` other than the two; a mark under `requirements`; a doubled key or a merge key `<<` anywhere in a rule with a mark or at the top of its file; a marked rule with a value that YAML can't build |
 | `rulespec:requirement-mark/benefit` | a benefit that isn't on the list |
 | `rulespec:requirement-mark/rule` | a mark on anything but a `derived` rule of dtype `Judgment` about the entity that it puts out (`Household` or `Person`) |
 | `rulespec:requirement-mark/quote` | a quote that doesn't stand word for word on the page that `corpus_citation_path` names in the bound law release, or that is only a part of a sentence; also every mark when the release has no such text |
 
 - The page always comes from the law release, never from a text that a caller
   hands in.
-- The quote is at least one whole sentence, from its first word to its full stop,
-  or one whole list item. Otherwise "unless displaced" could be left out. The
-  check reads full stops, list markers and line breaks, no grammar. It takes a
-  heading without a full stop before the sentence for a heading, and it can take
-  a break inside a paragraph for its end. Where it finds no end, it asks for a
-  longer quote, and the message prints the text that it accepts. The rule isn't
-  "a whole paragraph", because some manuals store a page as one paragraph.
+- The quote is at least one whole sentence. Otherwise "unless displaced" could be
+  left out. The check reads punctuation, paragraphs and list markers, no grammar,
+  and refuses where it would have to guess:
+  - A quote begins at the beginning of a paragraph or after the end of a
+    sentence. It doesn't begin after a heading without a full stop, because "7.1
+    Homes A household must" and "Noncitizen Households must" look alike.
+  - It ends at the end of a sentence, and not where "except", "unless", "but",
+    "however", "provided", "exception" or the like comes next. A full stop after a
+    number of a list, a single letter or a shortened word ("U.S.", "Miss.") is no
+    clear end.
+  - A list item needs the introduction of its list, and a list is quoted whole.
+    Where a list ends can't be told, so after it has begun no marker such as "(b)"
+    is a border on that page.
+
+  Where a longer quote has clear borders, the message prints it. It can hold a
+  heading or a second sentence. The rule isn't "a whole paragraph", because some
+  manuals store a page as one paragraph.
+- A rule with a mark is read as YAML parses it, before a step loads the file and
+  writes it again. Such a step keeps the last of two equal keys and says nothing.
 - No check asks for a mark. The validator can't know whether a sentence states a
   requirement, whether the next sentence takes something back, whether the rule
   holds for whoever passes, or whether a mark is missing. The reviewer and the
@@ -2484,13 +2496,16 @@ refuse a wrong one:
   neither blocks on it. An encode with `--skip-reviewers` has no reviewer, and
   the referee runs only when somebody starts it: then nobody has judged the marks,
   and a passing file says only that their form and quotes are right.
-- `requirement: null` is no mark. In a repair it takes an earlier mark away. A
+- `requirement: null` is no mark. In a repair it takes an earlier mark away; where
+  there is none, it stays as written. A
   rule that a repair sends again without its mark keeps the mark, because the
   new rule replaces the earlier one whole. A repair that writes such a rule's
   `metadata` as a list or a text is refused, because the mark would be lost. A
   rule under a new name needs its mark written again. The run's
   `repair_candidate_overlay` line names each mark that came back or that the
   repair added, changed or removed.
+- The staging step that takes "USD" out of an amount leaves the quote as it is. A
+  repair can remove an input whose name stands only in a quote.
 - The rules engine reads over a rule's `metadata`: a marked module compiles to
   the same artifact as the module without the mark.
 - `replacement-check` counts the mark as part of a rule's interface. A
