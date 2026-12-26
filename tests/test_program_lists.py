@@ -14,6 +14,7 @@ import pytest
 
 from axiom_encode import program_assemble as pa
 from axiom_encode.program_facts import FACTS_FILE, FactsError, load_lists
+from tests.eval_evidence_fixtures import TEST_APPLY_PUBLIC_KEY_B64
 from tests.test_program_assemble import STATE, write_facts
 from tests.test_program_assemble_check import COMMIT
 from tests.test_program_assemble_joins import (
@@ -258,6 +259,7 @@ def test_a_page_outside_the_pool_that_works_a_fact_out_is_named(
     away = program.root / "us-xx/regulations/part.yaml"
     away.parent.mkdir(parents=True)
     part.rename(away)
+    write_facts(program.root, FACTS)
     # A test file and another name are none.
     away.with_name("part.test.yaml").write_bytes(away.read_bytes())
     away.with_name("more.yaml").write_text("rules:\n  - name: asked_more\n")
@@ -285,6 +287,39 @@ def test_an_unreadable_file_outside_the_pool_stops_nothing(program: Program) -> 
         "asked is asked as a fact, and outside the slot map's pool "
         "us-xx:regulations/part can't be read, so it may work it out"
     ]
+
+
+def test_a_name_that_is_no_rule_of_a_file_is_not_worked_out_there(
+    program: Program,
+) -> None:
+    program.file("root", _usd("out", "asked + 1"))
+    program.map()
+    away = program.root / "us-xx/regulations/part.yaml"
+    away.parent.mkdir(parents=True)
+    away.write_text("inputs:\n  - name: asked\nrules:\n  - name: other\n")
+    assert program.assemble().report["notes"] == []
+
+
+@pytest.mark.parametrize("kind", ["link", "folder"])
+def test_a_link_to_nothing_or_a_folder_gets_a_sentence(
+    program: Program, kind: str
+) -> None:
+    program.file("root", _usd("out", "asked + 1"))
+    program.map()
+    away = program.root / "us-xx/regulations/part.yaml"
+    away.parent.mkdir(parents=True)
+    away.symlink_to("gone") if kind == "link" else away.mkdir()
+    # Outside the pool it stops nothing.
+    result = program.assemble()
+    assert result.refusals == []
+    assert result.report["notes"] == [
+        "asked is asked as a fact, and outside the slot map's pool "
+        "us-xx:regulations/part can't be read, so it may work it out"
+    ]
+    # Inside, a name may need it.
+    program.map(pool=["us-xx:policies/agency", "us-xx:regulations"])
+    with pytest.raises(pa.AssembleError, match=r"part\.yaml: cannot be read: "):
+        program.assemble()
 
 
 # --- one fact for several inputs --------------------------------------------------------
@@ -357,9 +392,46 @@ def test_a_fact_for_one_file_needs_no_more_words(program: Program) -> None:
     write_facts(program.root, AMOUNT, fills={"countable_amount": None})
     assert program.reasons() == []
     # Said, and wrong.
-    write_facts(program.root, AMOUNT, fills={"countable_amount": [CASH]})
+    other = f"{MANUAL}/other#input.countable_amount"
+    write_facts(program.root, AMOUNT, fills={"countable_amount": [other]})
     [reason] = program.reasons()
     assert f"add under fills: {MANUAL}/root#input.countable_amount" in reason
+
+
+def test_check_says_what_a_fact_and_a_list_fill(program: Program, capsys) -> None:
+    out = _yes("out", "len(member_of_home) > 1 and countable_amount > 5 and part")
+    program.file("root", RELATION, out, imports=("part",))
+    program.file("part", _yes("part", "countable_amount < 9"))
+    program.map()
+    write_facts(program.root, AMOUNT)
+    program.check()
+    argv = ["assemble", "--root", str(program.root), "--slot-map", str(program.slots)]
+    pa.run_programs([*argv, "--check", "--apply-public-key", TEST_APPLY_PUBLIC_KEY_B64])
+    said = capsys.readouterr().out.splitlines()
+    inputs = [f"{MANUAL}/{file}#input.countable_amount" for file in ("part", "root")]
+    assert f"fact countable_amount fills {', '.join(inputs)}" in said
+    assert f"list member_of_home fills {HOME}" in said
+
+
+@pytest.mark.parametrize(
+    ("load", "what"), [(pa.load_facts, "fact"), (load_lists, "list")]
+)
+def test_what_is_filled_stands_in_a_file(program: Program, load, what: str) -> None:
+    program.file("root", RELATION, _usd("out", "countable_amount"))
+    gone = {"fact": [CASH], "list": [KIN]}[what]
+    write_facts(
+        program.root,
+        AMOUNT,
+        [stated_list("people", *(gone if what == "list" else [HOME]))],
+        fills={"countable_amount": gone if what == "fact" else None},
+    )
+    with pytest.raises(FactsError) as caught:
+        load(program.root)
+    name = {"fact": "countable_amount", "list": "people"}[what]
+    assert str(caught.value) == (
+        f".axiom/composer/facts.yaml: {what} {name} fills {gone[0]}, and there is no "
+        "such file"
+    )
 
 
 @pytest.mark.parametrize(

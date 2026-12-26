@@ -262,9 +262,9 @@ def test_output_is_byte_reproducible_across_runs_and_checkouts(
 
 def _compare(root: Path, slots: Path) -> dict:
     loaded = pa.load_slot_map(slots)
-    modules, *listed = pa._load_inputs(root, loaded)
-    result = pa.assemble(loaded, modules, *listed)
-    return pa.compare(loaded, modules, result, root / loaded.program_file)
+    modules, *listed, years = pa._load_inputs(root, loaded)
+    result = pa.assemble(loaded, modules, *listed, years)
+    return pa.compare(loaded, modules, result, root / loaded.program_file, years)
 
 
 def test_comparison_maps_each_removed_hand_node(repo: Path, tmp_path: Path) -> None:
@@ -358,10 +358,9 @@ def test_cli_is_dry_run_only_and_never_writes_into_the_checkout(
 
     out = tmp_path / "generated.yaml"
     report = tmp_path / "report.json"
-    assert (
-        pa.run_programs([*base, "--dry-run", "--emit", str(out), "--json", str(report)])
-        == 0
-    )
+    record = ["--emit-record", str(tmp_path / "record.json")]
+    argv = [*base, "--dry-run", "--emit", str(out), *record, "--json", str(report)]
+    assert pa.run_programs(argv) == 0
     after = {p: p.read_bytes() for p in sorted(repo.rglob("*")) if p.is_file()}
     assert after == before
     payload = json.loads(report.read_text())
@@ -390,7 +389,8 @@ def _second_base_amount(root: Path) -> None:
 def test_cli_exits_1_on_an_open_name(repo: Path, tmp_path: Path, capsys) -> None:
     slots, out = _slot_map(tmp_path / "slots.yaml"), tmp_path / "generated.yaml"
     argv = ["assemble", "--root", str(repo), "--slot-map", str(slots), "--dry-run"]
-    assert pa.run_programs([*argv, "--emit", str(out)]) == 1
+    record = ["--emit-record", str(tmp_path / "record.json")]
+    assert pa.run_programs([*argv, "--emit", str(out), *record]) == 1
     assert "REFUSED open rent_paid: read by" in capsys.readouterr().out
     write_facts(repo, FACTS)
     assert pa.run_programs(argv) == 0

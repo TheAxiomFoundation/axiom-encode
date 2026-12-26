@@ -23,7 +23,7 @@ from axiom_encode.program_facts import (
 )
 from tests.eval_evidence_fixtures import TEST_APPLY_PUBLIC_KEY_B64
 from tests.test_program_assemble import STATE, _assemble, _module, _rule, write_facts
-from tests.test_program_assemble_check import COMMIT, _pin, _sign
+from tests.test_program_assemble_check import COMMIT, _pin, _sign, commit_program
 
 PROGRAM_FILE = "programs/us-xx/relief/fy-2026.yaml"
 MANUAL = "us-xx:policies/agency/manual"
@@ -165,9 +165,7 @@ class Program:
         """Sign the files, commit what the tool writes, and run the check."""
 
         _sign(self.root, skip=tuple(f"{STATE}/{name}.yaml" for name in unsigned))
-        path = self.root / PROGRAM_FILE
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(self.assemble().text)
+        commit_program(self.root, self.assemble())
         return self.checked()
 
     def checked(self) -> list[str]:
