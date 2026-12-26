@@ -137,6 +137,23 @@ def test_a_deferred_part_ends_the_amount(monkeypatch, change, passes):
     assert (not found) is passes
 
 
+@pytest.mark.parametrize(
+    "year,paid,passes",
+    [
+        (2023, 7, True),
+        (2022, 4150, True),
+        # Another rule still gives the unraised amount, or the case has no day.
+        (2023, 4150, False),
+        ("2023-06-01", 4150, False),
+        ("later", 4150, False),
+    ],
+)
+def test_a_deferred_part_leaves_no_later_case(monkeypatch, year, paid, passes):
+    payload = defer(made_up.nested(AMOUNT, ("paid", "net_cost", "(a)")))
+    cases = cases_of((2021, 7, dict(award=4150)), (year, paid, dict(paid=paid)))
+    assert (not asks(monkeypatch, payload, cases)) is passes
+
+
 def test_a_deferred_part_has_no_rule(monkeypatch):
     """Here the module defers the part, and gives the amount before it all the same."""
     payload = defer(made_up.nested(AMOUNT, ("paid", "net_cost", "(b)(1)", PART)))
@@ -427,6 +444,14 @@ def test_the_flat_amount_for_2026_is_refused(monkeypatch):
     assert set(findings(monkeypatch, payload, cases, None)) == {PAIR}
 
 
+def test_a_quote_of_the_subclause_alone_is_no_answer(monkeypatch):
+    """The paying rule quotes (II) and pays the amount of (I)."""
+    payload, cases, named, _case = unit()
+    named[PAID]["metadata"]["proof"]["atoms"] += quoting((CITE, SUBCLAUSE))
+    assert set(findings(monkeypatch, payload, cases)) == {PAIR}
+    assert set(findings(monkeypatch, payload, cases, None)) == {PAIR}
+
+
 @pytest.mark.parametrize("quote", [SUBCLAUSE, "shall be increased", None])
 def test_the_raised_amount_passes(monkeypatch, quote):
     payload, cases, named, case = unit(RAISED_AMOUNT, amount=5300)
@@ -440,6 +465,7 @@ def test_a_raised_amount_that_nobody_pays_is_refused(monkeypatch):
     payload, cases, named, case = unit()
     raising(payload, named, case)
     assert set(findings(monkeypatch, payload, cases)) == {PAIR}
+    assert set(findings(monkeypatch, payload, cases, None)) == {PAIR}
 
 
 def test_a_deferral_of_the_subclause_passes(monkeypatch):
@@ -475,12 +501,17 @@ def test_another_deferral_is_refused(monkeypatch, part, reason, row):
     assert set(findings(monkeypatch, payload, cases, row)) == {IMPRECISE, PAIR}
 
 
-def test_a_deferral_and_the_flat_amount_for_2026_are_refused(monkeypatch):
-    payload, cases, _named, _case = unit()
+@pytest.mark.parametrize("ends", [False, True])
+def test_a_deferral_and_the_flat_amount_for_2026_are_refused(monkeypatch, ends):
+    """Also if both versions end in 2018 and a case for 2026 still asserts the amount."""
+    payload, cases, named, _case = unit()
     deferring(payload, "iii/II")
+    if ends:
+        ending(named)
     found = findings(monkeypatch, payload, cases)
     assert set(found) == {PAIR}
     assert "end both versions before 2019-01-01" in found[PAIR]
+    assert set(findings(monkeypatch, payload, cases, None)) == {IMPRECISE, PAIR}
 
 
 def test_an_entry_that_leaves_the_subclause_out_is_not_read(monkeypatch):

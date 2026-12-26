@@ -112,8 +112,9 @@ rules that cite the unit. One covering rule is enough, and `fixed_by_law` takes 
     * `module.deferred_outputs` names the part by its path, such as
       `us:statutes/26/642/b/2/C/iii/II#...`, with a reason that the part's own words
       bear out. The check reads those words from the entry, so the path works even if it
-      finds no such branch in the text. No rule cites or quotes the part, and both
-      versions end before `raises_from`.
+      finds no such branch in the text. No rule cites or quotes the part, both versions
+      end before `raises_from`, and no case from that day on asserts the printed amount
+      for any rule of the module.
 
     With neither, the finding stays and names the part.
 

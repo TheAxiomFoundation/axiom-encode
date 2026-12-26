@@ -552,7 +552,8 @@ def goes_on(row, text, both, named, amount, cases, deferred):
 
     Either each rule that reads the clause's amount cites the part, and a case from the
     part's day on asserts that rule above the printed amount. Or the part has an accepted
-    deferral of its own and no rule, and the amount ends before that day.
+    deferral of its own and no rule, the amount ends before that day, and no case from
+    that day on asserts the printed amount for any rule.
     """
     from . import source_completeness as sc
 
@@ -578,9 +579,22 @@ def goes_on(row, text, both, named, amount, cases, deferred):
             for case in cases
         )
 
+    def unraised(day):
+        return any(
+            sc._asserted_formula_runtime_values_equal(
+                named[name], amount, sc._test_case_asserted_output_value(case, name)
+            )
+            for case in cases
+            # A case with no readable day counts as a later one.
+            if not sc._is_iso_calendar_date(sc._normalized_case_period(case))
+            or day <= sc._normalized_case_period(case)
+            for name in named.keys() & sc._test_case_output_names(case)
+        )
+
     return all(
         (
             path in deferred
+            and not unraised(part["raises_from"])
             and not any(path in parts_of(rule, row, text) for rule in named.values())
             and all(
                 str(rule["versions"][0].get("effective_to") or part["raises_from"])
@@ -1004,7 +1018,8 @@ def explain(issues, failures):
                     + " Let every other rule that reads the amount cite that part or quote"
                     " its words, and nothing else of the clause, and assert it above"
                     f" {law['result']} in a case from that day on. Or end both versions"
-                    f" before {day}, cite the part in no rule, and defer"
+                    f" before {day}, cite the part in no rule, assert {law['result']} in no"
+                    " case from that day on, and defer"
                     f" `{output}#...` until a provision that its own words cite is encoded."
                 )
         else:
