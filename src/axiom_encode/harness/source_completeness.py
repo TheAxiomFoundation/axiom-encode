@@ -52954,7 +52954,7 @@ def _exception_witnesses_for_branch(
     )
     # Recognized but unresolved residence statements cannot escape through a
     # generic/composite semantic shortcut below.
-    from .case_opening import opening_pairs
+    from .case_opening import sentence_pairs
     from .pair_input_names import named_witnesses
 
     return (
@@ -53067,9 +53067,9 @@ def _exception_witnesses_for_branch(
             principal_rules=principal_rules,
             asserted_by_rule=asserted_by_rule,
         )
-        | opening_pairs(
+        | sentence_pairs(
             toggled_exception_selectors,
-            branch,
+            source_text[branch.start :],
             principal_rules=principal_rules,
             asserted_by_rule=asserted_by_rule,
         )

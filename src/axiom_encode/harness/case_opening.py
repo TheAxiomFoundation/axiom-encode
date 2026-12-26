@@ -1,12 +1,11 @@
-"""Pairs of cases on an opening that states a duty and its breach.
+"""Pairs of cases for one sentence whose condition is a duty and its breach.
 
-"In the case of a member who is required by the Board to report the harvest, and who
-does not report such harvest, the yearly dues of the member shall be the late dues,
-based on the balance of the account when such account entered the register." The
-exception-pair check takes the first "when" for the condition. Here it only says as of
-which day the balance counts, so a right module has nothing to show for it. In this one
-form a pair counts for the opening as well, if the module's cases show both of its
-parts. Nothing that the check took before is lost, and no other clause is read anew.
+The exception-pair check takes the first "when" of a clause for its condition. In the
+sentence below that "when" only says as of which day the principal counts, and the
+condition is the opening: who had to provide information, and didn't. For this one
+sentence, word for word, a pair on the opening counts as well, if the module's cases
+show both of its parts. The check loses nothing that it took before, and any other
+clause is read as before. The form is narrow on purpose.
 """
 
 from __future__ import annotations
@@ -21,98 +20,63 @@ from typing import Any
 from . import source_completeness as sc
 from .pair_version import _asserted
 
-# "Balance" and "principal" are the amounts that federal law dates in these words, and
-# "entered" is its verb for it. With another amount or verb the clause stays as it was.
-_CLAUSE = re.compile(
-    r"(?:[A-Z][a-z]+(?: [a-z]+){0,5} )?"
-    r"In the case of (?P<opening>an? (?P<who>[a-z]+) "
-    r"who is required(?: by the \w+)? to (?P<act>[a-z]+) (?P<what>[^.;:,()—]+), and "
-    r"who does not (?P<breach>comply with such requirement|(?P=act) such (?P<same>[a-z]+))), "
-    r"the (?P<subject>[a-z]+(?: [a-z]+){0,3}) of the (?P=who) shall be"
-    r"(?:— \([A-Z]+\))? (?P<result>the [^.;:()—]+), "
-    r"based on the (?:[a-z]+ )?(?:balance|principal) (?:of|due on) (?:the|such) "
-    r"(?P<thing>[a-z]+) when such (?P=thing) entered (?:the )?"
-    r"(?!payment|receipt)[a-z]+[.;]"
+# Only the words in capitals and the number vary. Each is one word, and the same word
+# wherever it comes back.
+_SENTENCE = (
+    "Special rule In the case of a PERSON who is required by the AUTHORITY to provide "
+    "information to the AUTHORITY to determine the applicable monthly payment of the "
+    "PERSON under this subparagraph, and who does not comply with such requirement, "
+    "the applicable monthly payment of the PERSON shall be— (I) the sum of the monthly "
+    "payment amounts the PERSON would have paid for each of the PERSON’s THINGs made "
+    "under this part under a standard repayment plan with a fixed monthly repayment "
+    "amount, paid over a period of 10 years, based on the outstanding principal due on "
+    "such THING when such THING entered repayment; and (II) determined pursuant to "
+    "this clause until the date on which the PERSON provides such information to the "
+    "AUTHORITY."
 )
-# With one of these words the clause says more than a duty, its breach and one result.
-_MORE = re.compile(
-    r"\b(?:after|and|before|except|if|may|must|no|not|only|or|provided|shall|that|unless|"
-    r"until|upon|when|whenever|where|which|while|who|(?:begin|ceas|end|terminat)\w*)\b",
-    re.IGNORECASE,
+_OUTPUT = "applicable_monthly_payment"
+# The words that may make up the name of the stated result. "Standard" has to be there.
+_RESULT_WORDS = frozenset(
+    "noncompliance total standard fixed monthly payment repayment plan amount".split()
 )
 
-_SMALL = frozenset(
-    "a an are been by did do does for had has have in is no not of the to was were".split()
-)
-# Words of a result that don't tell it from another one.
-_GENERIC = "amount sum total value each under over this part period year month paid"
+
+def _pattern() -> re.Pattern[str]:
+    seen: set[str] = set()
+
+    def varied(match: re.Match[str]) -> str:
+        name = match[0]
+        if name in seen:
+            return f"(?P={name})"
+        seen.add(name)
+        return f"(?P<{name}>{'[A-Z]' if name == 'AUTHORITY' else ''}[a-z]+)"
+
+    text = re.escape(_SENTENCE).replace("10", r"\d+").replace("’", "['’]")
+    return re.compile(re.sub(r"PERSON|AUTHORITY|THING", varied, text))
 
 
-def read_clause(text: str) -> dict[str, str] | None:
-    """The parts of the clause, or ``None`` if it hasn't exactly this form."""
-
-    clause = _CLAUSE.fullmatch(sc._collapse_text(sc._strip_source_clause_marker(text)))
-    if (
-        clause is None
-        or any(_MORE.search(clause[part]) for part in ("what", "result"))
-        or (clause["same"] and clause["same"] not in clause["what"].split())
-    ):
-        return None
-    return {part: words.lower() for part, words in clause.groupdict("").items()}
+_CLAUSE = _pattern()
 
 
-def _stems(text: str) -> set[str]:
-    """The words of a text or a name, without small words and endings.
+def read_sentence(text: str) -> re.Match[str] | None:
+    """The sentence at the start of a text, up to the text's end or the next clause."""
 
-    "Requires", "required" and "requirement" are one word here, and so are "comply"
-    and "complied", or "determine" and "determination".
-    """
-
-    return {
-        re.sub(
-            r"(?<=\w{5})(?:ements?|ations?)$|(?<=\w{3})(?:ie[sd]|ing|e[sd]?|y|(?<!s)s)$",
-            "",
-            word,
-        )
-        for word in re.findall(r"[a-z]+|\d+", text.lower())
-        if word not in _SMALL
-    }
+    text = sc._collapse_text(sc._strip_source_clause_marker(text))
+    clause = _CLAUSE.match(text)
+    rest = text[clause.end() :] if clause else ""
+    return clause if not rest or re.match(r" \([a-z]+\) ", rest) else None
 
 
-def _breached(clause: Mapping[str, str], duty: str, act: str) -> dict[str, bool] | None:
-    """The values of the two facts when the duty exists and isn't done.
-
-    Every word of both names stands in the opening. The first name says "required". The
-    second has the verb of the duty, or "comply", as something done: "required to
-    report" is no report.
-    """
-
-    done = _stems(re.sub(r"_to_[a-z]+", "", act))
-    if (
-        not _stems(f"{duty} {act}") <= _stems(clause["opening"])
-        or "requir" not in _stems(duty)
-        or not done & _stems(f"{clause['act']} comply")
-    ):
-        return None
-    says_not = sc._selector_identifier_negation_count
-    return {duty: says_not(duty) % 2 == 0, act: says_not(act) % 2 == 1}
-
-
-def _formula(rule: dict[str, Any]) -> str:
-    """The one formula of a rule, or nothing if its versions differ."""
-
-    return sc._unambiguous_rule_formula_text(rule) or ""
-
-
-def _facts(text: str, rules: dict[str, dict[str, Any]], depth: int = 0) -> set[str]:
-    """The inputs that a condition reads, also through the module's own rules."""
+def _reads(text: str, rules: Mapping[str, dict[str, Any]]) -> set[str]:
+    """Every name that a formula reads, also behind the module's own rules."""
 
     found: set[str] = set()
-    for name in sc._formula_read_names(text):
-        if name in rules and depth < 5:
-            found |= _facts(_formula(rules[name]), rules, depth + 1)
-        else:
+    pending = [text]
+    while pending:
+        for name in sc._formula_read_names(pending.pop()) - found:
             found.add(name)
+            if name in rules:
+                pending.append(sc._rule_formula_text(rules[name]))
     return found
 
 
@@ -125,7 +89,7 @@ def _holds(
         if isinstance(node, ast.Name) and node.id in facts:
             return facts[node.id]
         if isinstance(node, ast.Name) and node.id in rules:
-            return _holds(_formula(rules[node.id]), facts, rules)
+            return _holds(sc._rule_formula_text(rules[node.id]), facts, rules)
         if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
             return not value(node.operand)
         if isinstance(node, ast.BoolOp):
@@ -136,17 +100,24 @@ def _holds(
     return value(sc._parse_formula_expression(text))
 
 
-def _breach_with_the_stated_result(
-    clause: Mapping[str, str], formula: str, rules: dict[str, dict[str, Any]]
+def _names_the_result(name: str) -> bool:
+    words = set(name.split("_"))
+    return "standard" in words and words <= _RESULT_WORDS
+
+
+def _breach(
+    clause: re.Match[str], rules: dict[str, dict[str, Any]]
 ) -> dict[str, bool] | None:
     """The values of the two facts for which the formula gives the stated result.
 
-    The formula is one "if" on these two facts alone. It gives one result for the
-    breach and the other for the three other combinations. The result for the breach is
-    a single name with a telling word of the clause's result ("late" in "the late
-    dues"), without a further condition. The other result has no such word.
+    The formula is one "if" on two facts. One says that the person had to provide the
+    information, or that the authority required it, and the other that the person
+    provided it. Only a duty that isn't done gives the stated result. That is a single
+    name in the words of the sentence, with no further condition behind it. Nothing
+    that it rests on can be reached from the other result.
     """
 
+    formula = sc._rule_formula_text(rules[_OUTPUT])
     node = sc._first_formula_branch_node(formula)
     if (
         node is None
@@ -155,21 +126,26 @@ def _breach_with_the_stated_result(
         or (formula[: node.start] + formula[node.end :]).strip()
     ):
         return None
-    condition = node.selectors[0]
-    facts = sorted(_facts(condition, rules))
-    if len(facts) != 2:
-        return None
-    ways = [
-        breach
-        for duty, act in (facts, facts[::-1])
-        if (breach := _breached(clause, duty, act)) is not None
-    ]
-    if len(ways) != 1:
+    person, authority = clause["PERSON"], clause["AUTHORITY"].lower()
+    told = "(?:payment_determination_)?information"
+    duty = (
+        f"{authority}_requires_{told}(?:_from_{person})?|"
+        f"{person}_is_required_to_provide_{told}(?:_to_{authority})?"
+    )
+    done = f"{person}_has_provided_(?:required_)?{told}(?:_to_{authority})?"
+    facts = sorted(_reads(node.selectors[0], rules) - rules.keys())
+    breach = {
+        fact: value
+        for form, value in ((duty, True), (done, False))
+        for fact in facts
+        if re.fullmatch(form, fact)
+    }
+    if sorted(breach.values()) != [False, True]:
         return None
     try:
         first = {
-            _holds(condition, row, rules) == (row == ways[0])
-            for values in itertools.product((False, True), repeat=2)
+            _holds(node.selectors[0], row, rules) == (row == breach)
+            for values in itertools.product((False, True), repeat=len(facts))
             for row in [dict(zip(facts, values, strict=True))]
         }
     except ValueError:
@@ -177,46 +153,37 @@ def _breach_with_the_stated_result(
     if len(first) != 1:
         return None
     stated, other = node.choices if first == {True} else node.choices[::-1]
-
-    name = stated.strip()
-    telling = _stems(clause["result"]) - _stems(
-        f"{clause['opening']} {clause['subject']} {_GENERIC}"
-    )
+    behind, elsewhere = _reads(stated, rules), _reads(other, rules)
     if (
-        sc._formula_read_names(stated) != {name}
-        or not _stems(name) & telling
-        or _stems(" ".join(sc._formula_read_names(other))) & telling
+        not _names_the_result(stated.strip())
+        or behind & elsewhere
+        or any(_names_the_result(name) for name in elsewhere)
+        or any(
+            sc._first_formula_branch_node(sc._rule_formula_text(rules[name]))
+            for name in behind & rules.keys()
+        )
     ):
         return None
-    behind = {name, *sc._rule_transitive_read_names(name, rules)} & rules.keys()
-    if any(
-        sc._first_formula_branch_node(sc._rule_formula_text(rules[read])) is not None
-        for read in behind
-    ):
-        return None
-    return ways[0]
+    return breach
 
 
-def opening_pairs(
+def sentence_pairs(
     witnesses: set[Any],
-    branch: Any,
+    text: str,
     *,
     principal_rules: dict[str, dict[str, Any]],
     asserted_by_rule: Mapping[str, Sequence[dict[str, Any]]],
 ) -> set[Any]:
     """The pairs that show both parts of the opening, or none.
 
-    Two pairs share the case with the breach. One switches the duty and the other the
-    act, each as the only input that differs. All three cases assert the output that the
-    clause names, and it changes in both pairs.
+    ``text`` starts with the clause and goes on to the end of the source. Two pairs
+    share the case with the breach. One switches the duty and the other the act, each
+    as the only input that differs. All three cases assert the output that the sentence
+    names, and it changes in both pairs.
     """
 
-    clause = read_clause(branch.text)
-    output = clause["subject"].replace(" ", "_") if clause else ""
-    if clause is None or output not in principal_rules:
-        return set()
-    formula = _formula(principal_rules[output])
-    breach = _breach_with_the_stated_result(clause, formula, principal_rules)
+    clause = read_sentence(text) if _OUTPUT in principal_rules else None
+    breach = _breach(clause, principal_rules) if clause else None
     if breach is None:
         return set()
     cases = {id(case): case for rows in asserted_by_rule.values() for case in rows}
@@ -228,7 +195,7 @@ def opening_pairs(
                 sc._case_input_formula_environment(c) or {} for c in (case, other)
             )
             before, after = (
-                _asserted(c, output, principal_rules) for c in (case, other)
+                _asserted(c, _OUTPUT, principal_rules) for c in (case, other)
             )
             if (
                 breach.items() <= here.items()
