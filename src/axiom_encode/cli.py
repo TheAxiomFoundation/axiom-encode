@@ -341,6 +341,7 @@ from .harness.non_computational import (
     NON_COMPUTATIONAL_STATUS,
     non_computational_admission_refusal,
     zero_rule_admission_refusal,
+    zero_rule_block,
 )
 from .harness.policyengine_runtime import (
     PolicyEngineRuntime,
@@ -14260,8 +14261,8 @@ def _validate_reviewed_candidate_unit(
     refusal = zero_rule_admission_refusal(before[rulespec_relative])
     if refusal is not None:
         # Before any validation, review or signature: a module with zero
-        # rules (non_computational or deferred_only) never enters either
-        # promotion lane, new module or replacement.
+        # rules (non_computational, deferred_only or only pointers) never
+        # enters either promotion lane, new module or replacement.
         raise ValueError(refusal)
     require_pinned_engine_ref(axiom_rules_engine_ref, repo_path)
     _pinned_apply_engine_binding(
@@ -52375,19 +52376,13 @@ def _run_encode_attempt(
                     empty_refusal = _encode_apply_non_computational_refusal(result)
                     if empty_refusal is not None:
                         can_apply = False
-                        blocked = (
-                            "deferred_only"
-                            if empty_refusal.startswith(
-                                "[admission:zero-rule-module/deferred-only]"
-                            )
-                            else "non_computational"
-                        )
+                        blocked = zero_rule_block(empty_refusal)
                         outcome["status"] = f"apply_blocked_{blocked}"
                         outcome["apply_error"] = empty_refusal
                         outcome["final_success"] = False
                         print(f"  apply=blocked_{blocked}")
                         if (
-                            blocked == "deferred_only"
+                            blocked != NON_COMPUTATIONAL
                             and review_findings_paths
                             and replacement_target is not None
                         ):
