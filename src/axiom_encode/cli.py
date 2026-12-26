@@ -114,6 +114,8 @@ from axiom_encode.companion_entities import (
     require_distinct_entity_ids,
 )
 from axiom_encode.companion_relations import executable_relation_directions
+from axiom_encode.yaml_anchor_expansion import write_repeats_as_aliases
+from axiom_encode.yaml_anchor_limit import MAX_WRITTEN_OUT_BYTES
 from axiom_encode.yaml_serialization import (
     Yaml12SafeDumper,
     represent_yaml12_string,
@@ -44157,17 +44159,24 @@ def _capture_validation_retry_candidate(
     result: Any,
     *,
     output_root: Path,
+    for_retry: bool = False,
 ) -> ValidationRetryCandidate:
-    """Read one generated candidate through contained, bounded file handles."""
+    """Read one generated candidate through contained, bounded file handles.
+
+    ``for_retry`` also takes a companion test over the size limit, if a short
+    form of it fits the next prompt. A bundle on disk never holds one: the
+    command that repairs it reads no larger file.
+    """
 
     generated_root, output_file, _relative_output = (
         _validation_retry_candidate_location(result, output_root=output_root)
     )
+    limit = VALIDATION_RETRY_CANDIDATE_MAX_FILE_BYTES
     rulespec = read_bounded_regular_file(
         generated_root,
         output_file,
         label="validator-rejected retry RuleSpec",
-        max_bytes=VALIDATION_RETRY_CANDIDATE_MAX_FILE_BYTES,
+        max_bytes=limit,
     ).decode("utf-8", errors="strict")
     test_file = _rulespec_test_path(output_file)
     tests = (
@@ -44175,15 +44184,24 @@ def _capture_validation_retry_candidate(
             generated_root,
             test_file,
             label="validator-rejected retry companion tests",
-            max_bytes=VALIDATION_RETRY_CANDIDATE_MAX_FILE_BYTES,
+            max_bytes=MAX_WRITTEN_OUT_BYTES if for_retry else limit,
         ).decode("utf-8", errors="strict")
         if test_file.exists() or test_file.is_symlink()
         else None
     )
+    prompt_tests = None
+    if tests is not None and len(tests.encode("utf-8")) > limit:
+        prompt_tests = write_repeats_as_aliases(tests)
+        if prompt_tests is None or len(prompt_tests.encode("utf-8")) > limit:
+            raise UnsafeCorpusPathError(
+                f"validator-rejected retry companion tests exceed the {limit}-byte "
+                "limit of a prompt"
+            )
     records = getattr(result, "pipeline_repairs", None)
     return ValidationRetryCandidate(
         rulespec=rulespec,
         tests=tests,
+        prompt_tests=prompt_tests,
         pipeline_repairs=tuple(
             dict(record)
             for record in (records if isinstance(records, list) else ())
@@ -45159,6 +45177,7 @@ def _encode_validation_retry_context(
             candidate.tests,
             tuple(sorted(initial_rule_names - current_rule_names)),
             tuple(sorted(initial_test_names - current_test_names)),
+            prompt_tests=candidate.prompt_tests,
             pipeline_repairs=candidate.pipeline_repairs,
         )
     return _encode_validation_retry_feedback(prior_attempts), candidate
@@ -48575,6 +48594,7 @@ def _run_encode_attempts_with_retries(
                 candidate = _capture_validation_retry_candidate(
                     execution.result,
                     output_root=args.output,
+                    for_retry=True,
                 )
             except (OSError, UnicodeError, ValueError, RuntimeError) as exc:
                 execution.outcome["generation_retry_blocked"] = {
@@ -48641,7 +48661,12 @@ def _run_encode_attempts_with_retries(
             )
             # The verdict and its findings are already in ``outcome``. A pair that
             # can't be read back costs the bundle, never the recorded refusal.
-            emittable = failed_attempts
+            # Nor does a bundle hold an earlier pair with an over-size companion.
+            emittable = tuple(
+                attempt
+                for attempt in failed_attempts
+                if getattr(attempt.candidate, "prompt_tests", None) is None
+            )
             try:
                 terminal_candidate = _capture_validation_retry_candidate(
                     execution.result,
@@ -48655,7 +48680,7 @@ def _run_encode_attempts_with_retries(
                 print(f"  final_rejected_candidate_blocked={type(exc).__name__}")
             else:
                 emittable = (
-                    *failed_attempts,
+                    *emittable,
                     _FailedEncodeAttempt(
                         result=execution.result,
                         error=_encode_outcome_issue(execution.result, outcome),
