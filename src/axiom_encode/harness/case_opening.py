@@ -1,11 +1,11 @@
-"""Pairs of cases for one sentence whose condition is a duty and its breach.
+"""Pairs of cases for one sentence that opens with a duty and its breach.
 
 The exception-pair check takes the first "when" of a clause for its condition. In the
-sentence below that "when" only says as of which day the principal counts, and the
-condition is the opening: who had to provide information, and didn't. For this one
-sentence, word for word, a pair on the opening counts as well, if the module's cases
-show both of its parts. The check loses nothing that it took before, and any other
-clause is read as before. The form is narrow on purpose.
+sentence below that "when" stands beside the amount, and the sentence opens with who had
+to provide information and didn't. If a whole clause is this sentence, word for word, a
+pair on the opening counts as well, if the module's cases show both of its parts. The
+check loses nothing that it took before, and any other clause is read as before. The
+form is narrow on purpose.
 """
 
 from __future__ import annotations
@@ -52,19 +52,27 @@ def _pattern() -> re.Pattern[str]:
         return f"(?P<{name}>{'[A-Z]' if name == 'AUTHORITY' else ''}[a-z]+)"
 
     text = re.escape(_SENTENCE).replace("10", r"\d+").replace("’", "['’]")
-    return re.compile(re.sub(r"PERSON|AUTHORITY|THING", varied, text))
+    return re.compile(r"\([a-z]+\) " + re.sub(r"PERSON|AUTHORITY|THING", varied, text))
 
 
 _CLAUSE = _pattern()
 
 
-def read_sentence(text: str) -> re.Match[str] | None:
-    """The sentence at the start of a text, up to the text's end or the next clause."""
+def read_sentence(source: str, start: int = 0) -> re.Match[str] | None:
+    """The sentence, if it is the whole clause that starts at ``start``.
 
-    text = sc._collapse_text(sc._strip_source_clause_marker(text))
-    clause = _CLAUSE.match(text)
-    rest = text[clause.end() :] if clause else ""
-    return clause if not rest or re.match(r" \([a-z]+\) ", rest) else None
+    The clause begins with its marker, and the source ends with it. It opens a line of
+    its own, and the line before belongs to another marked clause, if there is one. So
+    no other words stand before, between or after the sentence.
+    """
+
+    before = source[:start]
+    if before.strip() and not (
+        re.search(r"\n[ \t]*\Z", before)
+        and re.match(r"\s*\([A-Za-z0-9]+\)\s", before.rstrip().splitlines()[-1])
+    ):
+        return None
+    return _CLAUSE.fullmatch(sc._collapse_text(source[start:]))
 
 
 def _reads(text: str, rules: Mapping[str, dict[str, Any]]) -> set[str]:
@@ -83,7 +91,10 @@ def _reads(text: str, rules: Mapping[str, dict[str, Any]]) -> set[str]:
 def _holds(
     text: str, facts: Mapping[str, bool], rules: dict[str, dict[str, Any]]
 ) -> bool:
-    """Work out a condition of names, "and", "or" and "not"; else a ``ValueError``."""
+    """Work out a condition of names, "and", "or" and "not"; else a ``ValueError``.
+
+    No rule that it reads may lead back to itself.
+    """
 
     def value(node: ast.AST | None) -> bool:
         if isinstance(node, ast.Name) and node.id in facts:
@@ -110,14 +121,20 @@ def _breach(
 ) -> dict[str, bool] | None:
     """The values of the two facts for which the formula gives the stated result.
 
-    The formula is one "if" on two facts. One says that the person had to provide the
-    information, or that the authority required it, and the other that the person
-    provided it. Only a duty that isn't done gives the stated result. That is a single
-    name in the words of the sentence, with no further condition behind it. Nothing
-    that it rests on can be reached from the other result.
+    The formula is one "if" on two facts and no third. One says that the person had to
+    provide the information, or that the authority required it, and the other that the
+    person provided it. Only a duty that isn't done gives the stated result. That is a
+    single name in the words of the sentence, with no further condition behind it.
+    Nothing that it rests on can be reached from the other result, and no rule behind
+    the formula leads back to itself.
     """
 
     formula = sc._rule_formula_text(rules[_OUTPUT])
+    if any(
+        name in _reads(sc._rule_formula_text(rules[name]), rules)
+        for name in _reads(formula, rules) & rules.keys()
+    ):
+        return None
     node = sc._first_formula_branch_node(formula)
     if (
         node is None
@@ -140,7 +157,7 @@ def _breach(
         for fact in facts
         if re.fullmatch(form, fact)
     }
-    if sorted(breach.values()) != [False, True]:
+    if len(facts) != 2 or sorted(breach.values()) != [False, True]:
         return None
     try:
         first = {
@@ -169,20 +186,21 @@ def _breach(
 
 def sentence_pairs(
     witnesses: set[Any],
-    text: str,
+    source: str,
+    start: int,
     *,
     principal_rules: dict[str, dict[str, Any]],
     asserted_by_rule: Mapping[str, Sequence[dict[str, Any]]],
 ) -> set[Any]:
     """The pairs that show both parts of the opening, or none.
 
-    ``text`` starts with the clause and goes on to the end of the source. Two pairs
-    share the case with the breach. One switches the duty and the other the act, each
-    as the only input that differs. All three cases assert the output that the sentence
-    names, and it changes in both pairs.
+    The clause starts at ``start`` of the source. Two pairs share the case with the
+    breach. One switches the duty and the other the act, each as the only input that
+    differs. All three cases assert the output that the sentence names, and it changes
+    in both pairs.
     """
 
-    clause = read_sentence(text) if _OUTPUT in principal_rules else None
+    clause = read_sentence(source, start) if _OUTPUT in principal_rules else None
     breach = _breach(clause, principal_rules) if clause else None
     if breach is None:
         return set()

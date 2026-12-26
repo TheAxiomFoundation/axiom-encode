@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import functools
 import itertools
+import re
 
 import pytest
 import yaml
@@ -259,6 +260,41 @@ WRONG_RULES = {
         f"{STANDARD}\nelse: {ORDINARY}",
         "pays": lambda required, provided, third: required != provided,
     },
+    # The formula never gives the standard payment, whatever its cases say.
+    "a third fact in a condition that always holds": {
+        "formula": f"if {HELPER} or not {HELPER} or farm_is_leased: {ORDINARY}\n"
+        f"else: {STANDARD}",
+        "facts": LEASED,
+        "helpers": [APPLIES],
+    },
+    "a third fact that decides nothing": {
+        "formula": f"if {HELPER} and (farm_is_leased or not farm_is_leased): "
+        f"{STANDARD}\nelse: {ORDINARY}",
+        "facts": LEASED,
+        "helpers": [APPLIES],
+    },
+    "a condition that leads back to itself": {
+        "formula": BY_HELPER,
+        "helpers": [judged(HELPER, f"{CONDITION} or {HELPER}", breached)],
+    },
+    "a condition that leads back to itself through another": {
+        "formula": BY_HELPER,
+        "helpers": [
+            judged(HELPER, f"{CONDITION} and duty_exists", breached),
+            judged("duty_exists", f"{REQUIRED} or {HELPER}", lambda *row: row[0]),
+        ],
+    },
+    "a stated result that leads back to itself": {
+        "formula": f"if {HELPER}: standard_plan_payment\nelse: {ORDINARY}",
+        "helpers": [
+            APPLIES,
+            amount("standard_plan_payment", "standard_plan_payment", lambda *row: 90),
+        ],
+    },
+    "another result that leads back to itself": {
+        "formula": f"if {HELPER}: {STANDARD}\nelse: other_charge",
+        "helpers": [APPLIES, amount("other_charge", "other_charge", lambda *row: 40)],
+    },
     "two duties": {
         "formula": f"if {REQUIRED} and member_is_required_to_provide_information: "
         f"{STANDARD}\nelse: {ORDINARY}",
@@ -391,6 +427,8 @@ EVERY_RULE = {**RIGHT_RULES, **WRONG_RULES}
 
 @pytest.mark.parametrize("rule", EVERY_RULE)
 def test_the_sentence_is_checked_at_least_as_strictly_as_plain_words(rule):
+    # The new reading has no part in the verdict on the plain sentence.
+    assert read_sentence(PLAIN) is None
     refused_in_plain_words = bool(findings(**EVERY_RULE[rule], source=PLAIN))
     assert findings(**EVERY_RULE[rule]) or not refused_in_plain_words
 
@@ -461,10 +499,10 @@ def test_a_right_rule_without_its_pairs_or_in_another_form_stays_refused(module)
 def test_the_pairs_add_to_the_older_ones_and_need_their_cases(monkeypatch):
     found = []
 
-    def spy(witnesses, text, **given):
-        pairs = sentence_pairs(witnesses, text, **given)
+    def spy(*args, **given):
+        pairs = sentence_pairs(*args, **given)
         found.append(pairs)
-        assert not sentence_pairs(witnesses, text, **{**given, "asserted_by_rule": {}})
+        assert not sentence_pairs(*args, **{**given, "asserted_by_rule": {}})
         return pairs
 
     monkeypatch.setattr(case_opening, "sentence_pairs", spy)
@@ -487,7 +525,11 @@ def test_the_when_counts_as_before():
         [("member", "holder")],
         [("Board", "Agency")],
         [("advance", "grant"), ("5 years", "12 years"), ("member’s", "member's")],
-        [("to the Board.", "to the Board. (vii) Another clause The fee is $5.")],
+        [
+            ("(vi)", "(c)"),
+            (" and who", "\n  and who"),
+            ("to the Board.", "to the Board.\n"),
+        ],
     ],
 )
 def test_only_four_words_and_the_number_vary(changes):
@@ -497,6 +539,29 @@ def test_only_four_words_and_the_number_vary(changes):
     assert clause != SOURCE and read_sentence(clause)
 
 
+def test_every_word_and_mark_is_fixed():
+    marker, sentence = SOURCE.split(" ", 1)
+    parts = re.findall(r"\w+|\s|[^\w\s]", sentence)
+    runs = itertools.combinations(range(len(parts) + 1), 2)
+    shorter = ("".join(parts[:i] + parts[j:]) for i, j in runs)
+    words = [i for i, part in enumerate(parts) if part[0].isalnum()]
+    longer = ("".join([*parts[:i], "more ", *parts[i:]]) for i in words)
+    other = ("".join([*parts[:i], "Else", *parts[i + 1 :]]) for i in words)
+    # Without any run of words and marks, and with any one more or another one.
+    for changed in itertools.chain(shorter, longer, other, [sentence + " more"]):
+        assert read_sentence(f"{marker} {changed}") is None, changed
+
+
+BEFORE = "(v) Advance The term advance means money that a member owes.\n\n"
+
+
+def test_the_sentence_follows_another_clause_on_a_line_of_its_own():
+    assert read_sentence(BEFORE + SOURCE, len(BEFORE))
+    assert not findings(source=BEFORE + SOURCE)
+
+
+LIMIT = "This rule applies only to members in default."
+EXCEPTION = "This rule does not apply to members in default."
 NAMED = {
     "member": (
         "In the case of a member",
@@ -513,7 +578,26 @@ FURTHER = (
     "but solely for delinquent members",
 )
 OTHERS = {
-    # The four further conditions of the last review, each at two places.
+    # Something before, between or after the parts of the clause.
+    "a limit after the marker": ("(vi) ", f"(vi) {LIMIT} "),
+    "a limit on a line after the marker": ("(vi) ", f"(vi)\n{LIMIT}\n"),
+    "a limit after the heading": ("Special rule ", f"Special rule {LIMIT} "),
+    "a limit before the marker": ("(vi) ", f"{LIMIT} (vi) "),
+    "a limit on a line before the marker": ("(vi) ", f"{LIMIT}\n\n(vi) "),
+    "a limit after another clause": ("(vi) ", f"{BEFORE}{LIMIT}\n(vi) "),
+    "another clause on the same line": ("(vi) ", f"{BEFORE.strip()} (vi) "),
+    "no marker": ("(vi) ", ""),
+    "an exception at the end": ("to the Board.", f"to the Board. {EXCEPTION}"),
+    "an exception on the next line": ("to the Board.", f"to the Board.\n\n{EXCEPTION}"),
+    "an exception in brackets": (
+        "to the Board.",
+        "to the Board. (except) members in default",
+    ),
+    "a later clause": (
+        "to the Board.",
+        f"to the Board.\n\n(vii) Exception {EXCEPTION}",
+    ),
+    # Four further conditions, each at three places.
     **{
         f"{words}, {place}": (old, new.format(words))
         for words in FURTHER
@@ -581,7 +665,7 @@ def test_every_other_sentence_is_left_alone(change, monkeypatch):
     before = without_the_reading(monkeypatch, source=source)
     assert [str(issue) for issue in findings(source=source)] == before
     # Only a condition before the whole sentence is one that the check can read.
-    assert before or change == "a condition before it"
+    assert before or change == "a condition before it", change
 
 
 # Each sentence with a yes-or-no output, its effect words as the output's name, the fact

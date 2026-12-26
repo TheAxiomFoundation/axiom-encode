@@ -162,8 +162,8 @@ current one reports nothing.
 
 `local-made-up-information-duty-20261226` is made up too. Its law pays another amount
 to a member who had to provide information and didn't, and dates that amount with a
-"when". The analyzer at `encoder_commit` asked for a pair of cases on this "when", which
-no right rule has. The current one also takes the pairs on the duty and its breach
+"when". The analyzer at `encoder_commit` asked for a pair of cases on this "when", and the
+fixture has none. The current one also takes its pairs on the duty and its breach
 (`docs/validator-checks.md`, "One sentence on a duty and its breach").
 
 ### Advisory findings

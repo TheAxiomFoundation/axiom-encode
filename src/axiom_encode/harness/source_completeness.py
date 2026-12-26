@@ -53223,7 +53223,8 @@ def _exception_witnesses_for_branch(
         )
         | sentence_pairs(
             toggled_exception_selectors,
-            source_text[branch.start :],
+            source_text,
+            branch.start,
             principal_rules=principal_rules,
             asserted_by_rule=asserted_by_rule,
         )
