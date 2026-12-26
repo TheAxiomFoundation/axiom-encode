@@ -307,6 +307,11 @@ class SourceStructureBranch:
         default=frozenset(), compare=False, repr=False
     )
 
+    # Whether the unit also speaks of a first or a second party, so that the 3
+    # of a "third party" may count (`_nonnumeric_ordinal_spans`). A clause whose
+    # unit nobody looked at counts it. No part of the identity either.
+    counts_parties: bool = dataclass_field(default=True, compare=False, repr=False)
+
     @property
     def computation_chapeau(self) -> tuple[int, int, str] | None:
         """The nearest authenticated cue, when a computation inherits context."""
@@ -11381,8 +11386,9 @@ def _analyze_rulespec_payload(
         example_spans=example_spans,
         application_heading=application_heading,
     )
+    counts_parties = bool(_COUNTED_PARTY.search(raw_source_text or source_text))
     formula_branches = tuple(
-        branch
+        replace(branch, counts_parties=counts_parties)
         for branch in formula_branches
         if not _in_example_span((branch.start, branch.end), example_spans)
     )
@@ -38454,14 +38460,27 @@ def _method_sequence_adverb_spans(text: str) -> tuple[tuple[int, int], ...]:
 
 
 _NONNUMERIC_ORDINAL = re.compile(
-    r"\b(?:(?:a\s+)?third(?=(?:-\s*|\s+)(?:parties|party)\b)"
+    r"\b(?:(?P<party>(?:a\s+)?third)(?=(?:-\s*|\s+)(?:parties|party)\b)"
     r"|second(?=\s+opinions?\b))",
+    re.IGNORECASE,
+)
+# "first party", "2nd parties", "the first, the second and the third party",
+# "the first contracting party"
+_COUNTED_PARTY = re.compile(
+    r"\b(?:first|second|1st|2nd)"
+    r"(?:\W+(?:and|or|the|a|first|second|third|1st|2nd|3rd))*"
+    r"(?:\W+\w+)?\W+(?:parties|party)\b",
     re.IGNORECASE,
 )
 
 
-def _nonnumeric_ordinal_spans(text: str) -> Iterator[tuple[int, int]]:
+def _nonnumeric_ordinal_spans(
+    branch: SourceStructureBranch,
+) -> Iterator[tuple[int, int]]:
+    text = branch.text
     for match in _NONNUMERIC_ORDINAL.finditer(text):
+        if match["party"] and branch.counts_parties:
+            continue
         if not re.search(
             r"\b(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)[- ]$",
             text[: match.start()],
@@ -38492,7 +38511,7 @@ def _formula_branch_computation_occurrences(
             ),
             (
                 *_method_sequence_adverb_spans(branch.text),
-                *_nonnumeric_ordinal_spans(branch.text),
+                *_nonnumeric_ordinal_spans(branch),
             ),
         )
     )
@@ -38592,6 +38611,7 @@ def _chapeau_computation_occurrences(
         cue_text,
         cue_start,
         cue_end,
+        counts_parties=branch.counts_parties,
     )
     cue_occurrences = _formula_branch_computation_occurrences(
         cue,

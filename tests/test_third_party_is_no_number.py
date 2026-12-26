@@ -137,6 +137,12 @@ def verification(source):
         "verification by a third person is required.",
         "verification by third persons is required.",
         "second-party verification is required.",
+        # Where the unit speaks of a first or a second party, too, the 3 may count.
+        "third party verification is required. A second party reads the file.",
+        "third party verification is required. The\nfirst-\nparty may object.",
+        "verification by a third party is required. All 2nd parties get a copy.",
+        "third party verification is required. The 1st and the third party sign.",
+        "third party verification is required by the second contracting party.",
     ],
 )
 def test_missing_quantity_stays_refused(ending):
@@ -153,6 +159,8 @@ def test_missing_quantity_stays_refused(ending):
         "verification by third parties is required.",
         "a second opinion is required.",
         "second opinions are required.",
+        "a second opinion or third party verification is required.",
+        "third party verification is required. The first page names the party.",
         "written verification is required.",
     ],
 )
@@ -180,6 +188,16 @@ def test_georgia_verification():
             "benefit for the second person is 75 percent of the base amount. The benefit "
             "for the third person is 50 percent of the base amount.",
             "person",
+        ),
+        (
+            "First party: 100 percent of the base amount; second party: 75 percent of "
+            "the base amount; third party: 50 percent of the base amount.",
+            "party",
+        ),
+        (
+            "Third party: 50 percent of the base amount.\nSecond party: 75 percent of "
+            "the base amount.\nFirst party: 100 percent of the base amount.",
+            "party",
         ),
         # Why "second party" stays asked for.
         (
@@ -219,17 +237,29 @@ def test_places_in_a_row_still_count(source, noun):
     assert not findings(nothing_for_anybody_after, beyond=0)
 
 
-def test_household_position():
-    text = "for the third person in the household, add $50"
+def numbers(text, **fields):
     branch = sc.SourceStructureBranch(
-        (), "formula-clause", "clause", text, 0, len(text)
+        (), "formula-clause", "clause", text, 200, 200 + len(text), **fields
     )
     occurrences = sc._formula_branch_computation_occurrences(
         branch,
         interval=None,
         extract_numeric_occurrences=extract_typed_numeric_occurrences_from_text,
     )
-    assert sorted(item.value for item in occurrences) == [3, 50]
+    return sorted({item.value for item in occurrences})
+
+
+def test_household_position():
+    text = "for the third person in the household, add $50"
+    assert numbers(text, counts_parties=False) == [3, 50]
+
+
+def test_third_party_in_the_opening_words_of_a_list():
+    opening = "After third party verification the amount is multiplied by 2:"
+    fields = {"computation_chapeaux": ((0, len(opening), opening),)}
+    assert numbers("add $50", counts_parties=False, **fields) == [2, 50]
+    # A clause whose unit nobody looked at asks for the 3.
+    assert numbers("add $50", **fields) == [2, 3, 50]
 
 
 @pytest.mark.parametrize(

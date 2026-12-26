@@ -2011,14 +2011,19 @@ The formula check (`complete-source-unit:tests/formula-branch-unwitnessed`) asks
 for the numbers that its clause prints. In two phrases the ordinal isn't a number:
 
 - "third" or "a third" before "party" or "parties", with a space or a hyphen between them,
-  also at the end of a line;
+  also at the end of a line, unless the unit also speaks of a first or a second party;
 - "second" before "opinion" or "opinions".
 
 Other ordinals and fractions are read as before, so the check asks for the number in "a third
 of the limit", "the third month", "the third child" and "the third person", and also in "second
-party", "3rd party", "second-opinion" and "a second medical opinion". Where a text counts its
-parties ("First party: 100 percent ...; second party: 75 percent ...; third party: 50 percent
-..."), nothing asks for the 3, so a formula that gives every later party 50 percent passes.
+party", "3rd party", "second-opinion" and "a second medical opinion".
+
+A text can count its parties: "First party: 100 percent ...; second party: 75 percent ...;
+third party: 50 percent ...". So "first party", "second parties", "1st party", "2nd party" or
+"the first and third parties" anywhere in the unit, before or after the clause, keeps the 3 of
+"third party", also with one word between, as in "the first contracting party". That also holds
+where the word means something else, as in "second-party review". Parties counted in other
+words, such as "party A", don't keep it.
 
 If no formula has one of the numbers, the finding names the first such number and quotes the
 words around it. It names no number if
