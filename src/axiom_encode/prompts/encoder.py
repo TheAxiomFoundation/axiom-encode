@@ -313,10 +313,10 @@ REQUIREMENT_MARK_PROTOCOL = """Requirement marks:
   imported or deferred.
 """
 
-#: The pages on SNAP, by corpus path: 7 U.S.C. 2011 to 2036, 7 CFR part 273 and the
-#: States' SNAP manuals. North Carolina, Vermont and Wisconsin have other names for
-#: the program. A manual on several programs is on the list only if its name in the
-#: path begins with `snap`, as Indiana's does.
+#: The corpus paths of the pages that get the instruction, each with everything below
+#: it. Only the path decides, not the program that the corpus names for the page. Some
+#: pages on SNAP are missing, and some that are on the list are on something else:
+#: docs/validator-checks.md names them.
 _SNAP_PAGE = re.compile(
     r"(?:us/statute/7/20(?:(?:1[1-9]|2\d|3[0-5])[a-z]?|36)"
     r"|us/regulation/7/273"
@@ -327,7 +327,7 @@ _SNAP_PAGE = re.compile(
 
 
 def requirement_mark_guidance(citation_path: str | None) -> str:
-    """The instruction on requirement marks for a page on SNAP, else ``""``."""
+    """The instruction on requirement marks for a page on the list, else ``""``."""
     return (
         REQUIREMENT_MARK_PROTOCOL if _SNAP_PAGE.fullmatch(citation_path or "") else ""
     )
