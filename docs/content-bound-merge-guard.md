@@ -502,7 +502,8 @@ The code at `main` wins where the two disagree.
   evaluator has its own effective-review code and binds by numeric id.
 - Admission requires `pr.base.sha` to equal the `main` tip. The evaluator uses
   the live `main` tip as `B` and does not rely on `pr.base.sha`.
-- Admission reads files through the contents API. The evaluator reads
+- Admission reads files through the contents API, and files over 1 MB as
+  `git/blobs/<id>` with the hash checked. The evaluator always reads
   `git/blobs/<id>` and recomputes the object id from the bytes.
 - Added beyond the first design: the index is excluded; every commit author is
   excluded; the candidate and base named by the manifest are bound; the
