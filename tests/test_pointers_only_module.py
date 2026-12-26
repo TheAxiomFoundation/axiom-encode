@@ -17,12 +17,20 @@ from axiom_encode.harness.non_computational import (
     zero_rule_admission_refusal,
     zero_rule_block,
 )
+from tests.test_encode_review_finding_apply import (
+    BASE_CASES,
+    BASE_RULESPEC,
+    RELATIVE_OUTPUT,
+    run_encode_apply,
+)
 from tests.test_non_computational_outcome import (
     DEFERRAL,
     MANUAL,
     WITH_RULE,
     _committed_unit,
 )
+
+__all__ = ["run_encode_apply"]
 
 TARGET = "us:policies/example-agency/2030-amounts#standard_amount"
 PREFIX = f"[{CHECK_ZERO_RULE_POINTERS_ONLY_ADMISSION.id}] "
@@ -77,6 +85,17 @@ def test_only_pointers_are_refused(rules):
     assert refusal is not None and refusal.startswith(PREFIX)
     assert zero_rule_admission_refusal(_module(rules).encode()) == refusal
     assert zero_rule_block(refusal) == "pointers_only"
+
+
+def test_the_refusal_names_the_rules_and_the_next_step():
+    refusal = zero_rule_admission_refusal(POINTERS_ONLY)
+    assert f"(`{TARGET}`)" in refusal
+    assert "request the whole one" in refusal and "needs no module" in refusal
+    refusal = zero_rule_admission_refusal(_module([_pointer()] * 5))
+    assert refusal.count(TARGET) == 3 and " and 2 more)" in refusal
+    # A record without a target has its own finding elsewhere.
+    bare = {**_pointer(), "source_relation": {"type": "restates"}}
+    assert "another rule, so" in zero_rule_admission_refusal(_module([bare]))
 
 
 def test_a_deferral_beside_the_pointers_is_no_rule_either():
@@ -169,3 +188,37 @@ def test_apply_reads_the_candidate_bytes(tmp_path: Path):
     assert refusal is not None and refusal.startswith(PREFIX)
     module.write_text(_module([_pointer(), PARAMETER]))
     assert cli._encode_apply_non_computational_refusal(result) is None
+
+
+@pytest.mark.parametrize("replaced", [False, True])
+def test_a_module_that_a_repair_reduced_to_pointers_is_not_applied(
+    run_encode_apply, capsys, replaced
+):
+    """The repair works in the overlay: the candidate file still has its rules."""
+
+    def validate(result, **_kwargs):
+        assert not holds_only_pointers(
+            yaml.safe_load(Path(result.output_file).read_text())
+        )
+        return True, [], {RELATIVE_OUTPUT: POINTERS_ONLY}
+
+    attempt = run_encode_apply(
+        BASE_RULESPEC,
+        BASE_CASES,
+        replaced_rulespec=BASE_RULESPEC if replaced else None,
+        replaced_tests=BASE_CASES if replaced else None,
+        finding=False,
+        validate=validate,
+    )
+
+    assert attempt.exit_code == 1
+    outcome = attempt.run.outcome
+    assert outcome["status"] == "apply_blocked_pointers_only"
+    assert outcome["final_success"] is False
+    assert outcome["apply_error"].startswith(PREFIX)
+    assert TARGET in outcome["apply_error"]
+    printed = f"apply=blocked_pointers_only:{outcome['apply_error']}"
+    assert printed in capsys.readouterr().out
+    attempt.apply.assert_not_called()
+    if replaced:
+        assert attempt.target.read_text() == BASE_RULESPEC

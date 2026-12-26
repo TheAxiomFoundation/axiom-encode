@@ -895,6 +895,19 @@ def zero_rule_block(refusal: str) -> str:
     )
 
 
+def _pointer_targets(payload: Mapping[str, Any]) -> str:
+    """The first targets of the records, in brackets, for the refusal."""
+
+    targets = [
+        f"`{target}`"
+        for rule in payload["rules"]
+        if isinstance(target := rule["source_relation"].get("target"), str)
+    ]
+    shown = ", ".join(targets[:3])
+    more = f" and {len(targets) - 3} more" if len(targets) > 3 else ""
+    return f" ({shown}{more})" if shown else ""
+
+
 def zero_rule_admission_refusal(rulespec: str | bytes) -> str | None:
     """The landing refusal of a module with zero rules, or None.
 
@@ -922,10 +935,12 @@ def zero_rule_admission_refusal(rulespec: str | bytes) -> str | None:
             return None
         return (
             f"[{CHECK_ZERO_RULE_POINTERS_ONLY_ADMISSION.id}] Every entry of `rules` "
-            "is a `source_relation` record that points to another rule, so the "
-            "module states no rule of its own and cannot be applied, promoted or "
-            "signed. Encode the whole section, page or letter, with its own rules "
-            "beside these records."
+            "is a `source_relation` record that points to another rule"
+            f"{_pointer_targets(payload)}, so the module states no rule of its own "
+            "and cannot be applied, promoted or signed. If this text is a part of "
+            "a section, page or letter, request the whole one: its module holds "
+            "the text's own rules beside these records. If the whole text only "
+            "repeats the named rules, it needs no module."
         )
     return (
         f"[{CHECK_ZERO_RULE_DEFERRED_ONLY_ADMISSION.id}] The module has no rules "
