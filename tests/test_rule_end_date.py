@@ -661,6 +661,28 @@ def test_imports_that_are_no_list_of_texts_refuse_the_plan(written):
     assert f"cannot read the imports of {SECOND}" in refusal(files={SECOND: text})
 
 
+@pytest.mark.parametrize(
+    ("written", "escaped"),
+    [
+        (
+            "income_share <= pregnant_effective_limit",
+            '"income_share <= \\x70regnant_effective_limit"',
+        ),
+        (
+            "imports:\n  - us:policies/example/income-limits\n",
+            '"\\x69mports": ["us:policies/example/income\\x2dlimits"]\n',
+        ),
+        ("format: rulespec/v1", 'format: "rulespec\\/v1"'),
+    ],
+    ids=["name", "imports", "format"],
+)
+def test_an_escape_hides_no_reader(written, escaped):
+    text = READER_TEXT.replace("#pregnant_effective_limit", "")
+    assert text.count(written) == 1
+    text = text.replace(written, escaped)
+    assert f"{READER} (is_eligible)" in refusal(files={READER: text})
+
+
 def test_a_rule_file_without_imports_or_with_an_empty_key_is_read():
     files = {SECOND: HEAD + "imports:\nrules: []\n", OTHER: HEAD + "imports: []\n"}
     assert build(files=files)[0].files
