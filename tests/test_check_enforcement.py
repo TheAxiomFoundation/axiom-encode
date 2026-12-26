@@ -43,6 +43,7 @@ from axiom_encode.harness.source_completeness import (
 from axiom_encode.harness.validator_pipeline import ValidationResult, ValidatorPipeline
 from axiom_encode.run_log import Severity, StageStatus
 from scripts import replay_us_failure_bundles as replay
+from tests.surrounding_context_fixtures import no_surrounding_context
 
 GATES = "complete-source-unit:source-explicit-conditions/gates-collapsed"
 # Report-only program check (axiom-encode#2625): no validation path calls it.
@@ -1013,15 +1014,17 @@ def _evaluate(tmp_path, monkeypatch, ci_result, *, prompts=None, **kwargs):
 
     monkeypatch.setattr(validator_pipeline, "run_claude_code", fake_reviewer_cli)
     kwargs.setdefault("skip_reviewers", prompts is None)
-    return evals._evaluate_artifact_in_scope(
-        rulespec_file=rules_file,
-        policy_repo_root=pipeline.policy_repo_path,
-        axiom_rules_path=tmp_path / "axiom-rules-engine",
-        source_text=SOURCE,
-        source_citation_path=CITATION,
-        local_corpus_release=None,
-        **kwargs,
-    )
+    # The unit is a manual page, so the reviewer's context would read the release.
+    with no_surrounding_context():
+        return evals._evaluate_artifact_in_scope(
+            rulespec_file=rules_file,
+            policy_repo_root=pipeline.policy_repo_path,
+            axiom_rules_path=tmp_path / "axiom-rules-engine",
+            source_text=SOURCE,
+            source_citation_path=CITATION,
+            local_corpus_release=None,
+            **kwargs,
+        )
 
 
 def _advisory_ci_result(*extra_blocking):
