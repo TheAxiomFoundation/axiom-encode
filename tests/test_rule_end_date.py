@@ -1,4 +1,4 @@
-"""An end date for named rules of a signed file, and nothing else (#3138).
+"""An end date for named rules of one file, and nothing else (#3138).
 
 The modules, sources and amounts here are made up.
 """
@@ -7,7 +7,9 @@ import copy
 import hashlib
 import json
 import os
+import re
 from datetime import date
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -15,8 +17,13 @@ import yaml
 
 import axiom_encode.cli as cli
 import axiom_encode.retired_source_metadata_workflow as signing_run
-from axiom_encode import rule_end_date, validation_waiver_migration
+from axiom_encode import (
+    reviewed_replacement_pin_cascade,
+    rule_end_date,
+    validation_waiver_migration,
+)
 from axiom_encode.dated_rule_join import SERIES_FORMAT, SERIES_PATH
+from axiom_encode.harness import start_date_evidence, validator_pipeline
 from axiom_encode.retired_source_metadata import (
     PLAN_SCHEMA,
     PLAN_SCHEMA_END_DATE,
@@ -29,6 +36,8 @@ from axiom_encode.retired_source_metadata import (
     verify_migration_replay,
 )
 from axiom_encode.rules_engine_compat import run_rulespec_compile
+from scripts.enforce_attempt_budget import is_retired_source_metadata_plan
+from scripts.expand_source_bundle_input import compact, expand
 from tests.environment_assertions import Names
 from tests.test_cli import TestGuardGenerated as _GuardFixtures
 from tests.test_cli import _bind_test_corpus_release
@@ -65,7 +74,11 @@ CITATION = "us/statute/26/1"
 OLD_TABLE = "The limit for pregnant people is 160 percent of the poverty line."
 FIRST_DAY = "This amendment takes effect on January 1, 2024."
 NEW_AMOUNT = "The limit for pregnant people is 185 percent of the poverty line."
-BODY = "\n".join((OLD_TABLE, "Older people keep 90 percent.", FIRST_DAY, NEW_AMOUNT))
+CHANGED = "The State replaced this group with a new one for all adults."
+NEW_TABLE = "One person: $1,150. Two persons: $1,500."
+BODY = "\n".join(
+    (OLD_TABLE, "Older people keep 90 percent.", FIRST_DAY, NEW_AMOUNT, CHANGED)
+)
 
 RULES = """rules:
   - name: pregnant_limit
@@ -137,10 +150,19 @@ AMOUNT = {
     "corpus_citation_path": CITATION,
     "quote": NEW_AMOUNT,
 }
-PROGRAM_CHANGED = {
-    "kind": "program-changed",
-    "statement": "The State replaced this group on that day.",
-}
+
+
+def program_changed(*readers):
+    return {
+        "kind": "program-changed",
+        "corpus_citation_path": CITATION,
+        "quote": CHANGED,
+        "readers": [{"path": path, "rule": rule} for path, rule in readers],
+    }
+
+
+PROGRAM_CHANGED = program_changed()
+READER_RULE = (READER, "is_eligible")
 
 
 def section(**changes):
@@ -322,9 +344,11 @@ def test_the_quote_stands_once_in_the_stored_text(body, found):
         ({}, "must give the new amounts"),
         ({"kind": "amounts", "amounts": []}, "must name the new amount"),
         (
-            {"kind": "program-changed", "statement": "changed"},
-            "how the program changed",
+            {"kind": "program-changed", "statement": "The amounts are different now."},
+            "must contain exactly corpus_citation_path, kind, quote, readers",
         ),
+        ({**PROGRAM_CHANGED, "quote": "from 2024 on"}, "how the program changed"),
+        ({**PROGRAM_CHANGED, "readers": None}, "must be a list"),
         (
             {"kind": "amounts", "amounts": [{**AMOUNT, "rule": "aged_limit"}]},
             "names a rule that this plan does not end",
@@ -334,7 +358,7 @@ def test_the_quote_stands_once_in_the_stored_text(body, found):
                 "kind": "amounts",
                 "amounts": [{**AMOUNT, "rule": "pregnant_effective_limit"}],
             },
-            "gives no new amount for pregnant_limit",
+            "gives nothing new for pregnant_limit",
         ),
         (
             {"kind": "amounts", "amounts": [{**AMOUNT, "amount": "1.90"}]},
@@ -353,16 +377,42 @@ def test_the_receipt_says_what_changed(state, reason):
     assert reason in refusal(new_state=state)
 
 
-def test_a_table_has_no_single_new_amount():
-    text = TEXT.replace(
-        "        formula: '1.60'\n", "        values:\n          1: 1.60\n"
-    ).replace(
-        "    dtype: Rate\n    versions:\n      - effective_from: '2023-12-01'\n        values",
-        "    dtype: Rate\n    indexed_by: size\n    versions:\n"
-        "      - effective_from: '2023-12-01'\n        values",
-    )
-    assert "table of amounts" in refusal(text)
-    assert build(text, new_state=PROGRAM_CHANGED)[0].files
+TABLE_TEXT = TEXT.replace(
+    "    dtype: Rate\n    versions:\n      - effective_from: '2023-12-01'\n"
+    "        formula: '1.60'\n",
+    "    dtype: Money\n    indexed_by: size\n    versions:\n"
+    "      - effective_from: '2023-12-01'\n        values:\n"
+    "          1: 1100\n          2: 1500\n",
+)
+
+
+def new_table(quote=NEW_TABLE):
+    entry = {"rule": "pregnant_limit", "corpus_citation_path": CITATION, "quote": quote}
+    return {"kind": "tables", "tables": [entry]}
+
+
+def test_a_table_has_a_kind_of_its_own():
+    assert "is of the kind tables" in refusal(TABLE_TEXT)
+    migration, _ = build(TABLE_TEXT, new_state=new_table())
+    assert migration.receipt["primaries"][0]["cited_sources"] == [CITATION]
+    assert "is of the kind amounts" in refusal(new_state=new_table())
+
+
+@pytest.mark.parametrize(
+    "quote", ["One person: $1,100.", "New table for 2024", "none", "1500 is 150,000%"]
+)
+def test_the_quote_of_a_table_prints_an_amount_that_the_old_one_lacks(quote):
+    assert "prints no amount" in refusal(TABLE_TEXT, new_state=new_table(quote))
+
+
+def test_an_amount_that_looks_like_a_year_counts_with_a_currency():
+    quote = "One person: $2,024. Two persons: $1950."
+    assert build(TABLE_TEXT, new_state=new_table(quote))[0].files
+
+
+def test_a_changed_table_keeps_the_refusal_for_readers_in_other_files():
+    text = refusal(TABLE_TEXT, files={READER: READER_TEXT}, new_state=new_table())
+    assert f"{READER} (is_eligible)" in text
 
 
 def test_a_reader_in_the_same_file_ends_on_the_same_day():
@@ -387,25 +437,56 @@ def test_a_reader_in_another_file_needs_the_new_rule_in_the_same_change():
     assert f"{READER} (is_eligible)" in text
     assert "the new rule must land in the same change" in text
 
-    # When the program itself changed, no answer is lost. The file is listed.
-    migration, _ = build(files={READER: READER_TEXT}, new_state=PROGRAM_CHANGED)
-    assert migration.receipt["primaries"][0]["files_that_name_the_module"] == [
-        {"path": READER, "readers_after_last_day": ["is_eligible"]}
+
+def test_a_changed_program_names_exactly_the_readers_that_lose_their_answer():
+    files = {READER: READER_TEXT}
+    migration, _ = build(files=files, new_state=program_changed(READER_RULE))
+    [primary] = migration.receipt["primaries"]
+    assert primary["readers_in_other_files"] == [
+        {"path": READER, "rule": "is_eligible"}
     ]
+    assert primary["files_that_name_the_module"] == [READER]
+    assert f"missing: {READER} (is_eligible)" in refusal(
+        files=files, new_state=program_changed()
+    )
+    extra = program_changed(READER_RULE, (READER, "another_rule"))
+    assert f"not a reader: {READER} (another_rule)" in refusal(
+        files=files, new_state=extra
+    )
+    assert "names a rule twice" in refusal(
+        files=files, new_state=program_changed(READER_RULE, READER_RULE)
+    )
+
+
+def test_the_corpus_must_hold_the_quote_of_a_changed_program():
+    migration, _ = build(new_state=PROGRAM_CHANGED)
+    rule_end_date.require_quotes_in_corpus(migration, {CITATION: BODY}.get)
+    with pytest.raises(RetiredSourceMetadataError, match="stands 0 times"):
+        rule_end_date.require_quotes_in_corpus(
+            migration, {CITATION: BODY.replace("replaced", "kept")}.get
+        )
+
+
+def test_the_corpus_must_hold_the_quote_of_a_table():
+    migration, _ = build(TABLE_TEXT, new_state=new_table())
+    rule_end_date.require_quotes_in_corpus(
+        migration, {CITATION: f"{BODY} {NEW_TABLE}"}.get
+    )
+    with pytest.raises(RetiredSourceMetadataError, match="stands 0 times"):
+        rule_end_date.require_quotes_in_corpus(migration, {CITATION: BODY}.get)
+
+
+SECOND = "us/policies/example/benefit.yaml"
 
 
 def test_a_reader_through_another_file_is_found():
-    second = "us/policies/example/benefit.yaml"
     text = (
         READER_TEXT.replace("income-limits#pregnant_effective_limit", "eligibility")
         .replace("is_eligible", "benefit")
         .replace("income_share <= pregnant_effective_limit", "is_eligible")
     )
-    migration, _ = build(
-        files={READER: READER_TEXT, second: text}, new_state=PROGRAM_CHANGED
-    )
-    listed = migration.receipt["primaries"][0]["files_that_name_the_module"]
-    assert {"path": second, "readers_after_last_day": ["benefit"]} in listed
+    readers = program_changed(READER_RULE, (SECOND, "benefit"))
+    assert build(files={READER: READER_TEXT, SECOND: text}, new_state=readers)[0].files
 
 
 def test_a_file_that_only_names_the_module_is_listed_and_no_reason_to_refuse():
@@ -413,9 +494,307 @@ def test_a_file_that_only_names_the_module_is_listed_and_no_reason_to_refuse():
         "income_share <= pregnant_effective_limit", "income_share <= 1"
     )
     migration, _ = build(files={READER: text})
-    assert migration.receipt["primaries"][0]["files_that_name_the_module"] == [
-        {"path": READER, "readers_after_last_day": []}
+    [primary] = migration.receipt["primaries"]
+    assert primary["files_that_name_the_module"] == [READER]
+    assert primary["readers_in_other_files"] == []
+
+
+PROGRAM = "programs/us-xx/medical/fy-2026.yaml"
+PROGRAM_TEXT = """program: us-xx/medical
+period: 2026-01
+outputs:
+  - aged_limit
+scope:
+  federal:
+    - policies/example/income-limits
+"""
+JOINING_PROGRAM = PROGRAM_TEXT + "    - policies/example/eligibility\n"
+
+
+COMPUTED = """  - name: pregnant_limit_percent
+    kind: parameter
+    dtype: Rate
+    versions:
+      - effective_from: '2023-12-01'
+        formula: pregnant_limit * 100
+"""
+
+
+@pytest.mark.parametrize(
+    "rule",
+    [
+        COMPUTED,
+        COMPUTED.replace("kind: parameter", "kind: derived_relation"),
+        COMPUTED.replace("kind: parameter", "kind: a_later_kind"),
+        "  - name: pregnant_limit_percent\n    kind: parameter\n    dtype: Rate\n"
+        "    formula: pregnant_limit * 100\n",
+        COMPUTED.replace("formula: pregnant_limit * 100", "values: {1: pregnant_limit}"),
+        COMPUTED.replace("    versions", "    indexed_by: pregnant_limit\n    versions")
+        .replace("formula: pregnant_limit * 100", "values: {1: 5}"),
+        COMPUTED.replace("pregnant_limit * 100", "'\"\\x70regnant_limit\" * 100'")
+        .replace("'\"\\x70", '"\\x70').replace('limit" * 100\'', 'limit * 100"'),
+    ],
+    ids=["parameter", "relation", "any-kind", "no-versions", "cell", "index", "escape"],
+)  # fmt: skip
+def test_a_reader_of_any_kind_counts(rule):
+    text = refusal(TEXT + rule)
+    assert "must end with it: pregnant_limit_percent" in text
+    # The same rule in a file that only a program joins.
+    alone = READER_TEXT.split("imports:")[0] + "rules:\n" + rule
+    files = {READER: alone, PROGRAM: JOINING_PROGRAM}
+    assert f"{READER} (pregnant_limit_percent)" in refusal(files=files)
+
+
+def test_a_repeated_key_hides_no_reader():
+    text = READER_TEXT + "    versions: []\n"
+    assert f"cannot read {READER}" in refusal(files={READER: text})
+
+
+def test_two_rules_with_one_name_hide_no_reader():
+    text = READER_TEXT + READER_TEXT.split("rules:\n")[1].replace(
+        "pregnant_effective_limit", "1"
+    )
+    assert f"{READER} has two rules with the name is_eligible" in refusal(
+        files={READER: text}
+    )
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        "us:policies/example/./income-limits#pregnant_effective_limit",
+        "us:/policies/example/income-limits.yaml#pregnant_effective_limit",
+        '"us: policies/example/income-limits"',
+        '"us:policies/example/income\\x2dlimits"',
+    ],
+)
+def test_every_spelling_that_the_engine_reads_joins_the_files(written):
+    alone = READER_TEXT.replace(
+        "imports:\n  - us:policies/example/income-limits#pregnant_effective_limit\n", ""
+    )
+    third = HEAD + (
+        f"imports:\n  - {written}\n  - us:policies/example/eligibility\nrules: []\n"
+    )
+    assert f"{READER} (is_eligible)" in refusal(files={READER: alone, SECOND: third})
+
+
+@pytest.mark.parametrize(
+    "formula", ["0.90 # as pregnant_limit", "'\"pregnant_limit\"'"]
+)
+def test_a_comment_or_a_string_excuses_no_missing_amount(formula):
+    text = TEXT.replace("formula: '0.90'", f"formula: |-\n          {formula}")
+    without_later_case = {COMPANION: CASES.split("- name: another")[0]}
+    assert "gives nothing new for aged_limit" in refusal(
+        text, files=without_later_case, rules=[*section()["rules"], "aged_limit"]
+    )
+
+
+def test_a_named_computed_parameter_needs_no_amount_of_its_own():
+    rules = [*section()["rules"], "pregnant_limit_percent"]
+    migration, _ = build(TEXT + COMPUTED, rules=rules)
+    assert len(migration.receipt["primaries"][0]["ended_rules"]) == 3
+
+
+def test_an_ended_version_that_read_the_rule_excuses_no_missing_amount():
+    first = COMPUTED.replace(
+        "        formula", "        effective_to: '2023-12-15'\n        formula"
+    )
+    text = (
+        TEXT
+        + first
+        + ("      - effective_from: '2023-12-16'\n        formula: '160'\n")
+    )
+    rules = [*section()["rules"], "pregnant_limit_percent"]
+    assert "gives nothing new for pregnant_limit_percent" in refusal(text, rules=rules)
+
+
+NOT_READING = "        formula: income_share <= 1\n"
+VERSIONS = {
+    "ends on the last day": (
+        "        effective_to: '2023-12-31'\n",
+        "      - effective_from: '2024-01-01'\n" + NOT_READING,
+        False,
+    ),
+    "replaced for good": (
+        "",
+        "      - effective_from: '2023-12-20'\n" + NOT_READING,
+        False,
+    ),
+    "comes back later": (
+        "",
+        "      - effective_from: '2023-12-20'\n        effective_to: '2025-06-30'\n"
+        + NOT_READING,
+        True,
+    ),
+    "starts later": (
+        "        effective_to: '2023-12-31'\n",
+        "      - effective_from: '2026-01-01'\n"
+        "        formula: income_share <= pregnant_limit\n",
+        True,
+    ),
+    "a day that can't be read": ("        effective_to: soon\n", "", True),
+}
+
+
+@pytest.mark.parametrize("label", VERSIONS)
+def test_only_versions_after_the_last_day_make_a_reader(label):
+    end, later, reads = VERSIONS[label]
+    text = READER_TEXT.replace(
+        "        formula: income", end + "        formula: income"
+    )
+    files = {READER: text + later}
+    if reads:
+        assert f"{READER} (is_eligible)" in refusal(files=files)
+    else:
+        assert build(files=files)[0].files
+
+
+OTHER = "us/policies/example/other-limits.yaml"
+
+
+def test_a_reader_that_only_another_file_or_a_program_joins_counts():
+    alone = READER_TEXT.replace(
+        "imports:\n  - us:policies/example/income-limits#pregnant_effective_limit\n", ""
+    )
+    joins = READER_TEXT.replace("eligible", "benefit").replace(
+        "imports:\n", "imports:\n  - us:policies/example/eligibility\n"
+    ).replace("income_share <= pregnant_effective_limit", "1")  # fmt: skip
+    for third in ({SECOND: joins}, {PROGRAM: JOINING_PROGRAM}):
+        assert f"{READER} (is_eligible)" in refusal(files={READER: alone, **third})
+    # Nothing puts the two files together, so the name can't be this rule.
+    assert build(files={READER: alone})[0].files
+
+
+def test_a_name_that_the_file_has_from_elsewhere_makes_no_reader():
+    other = HEAD + (
+        "rules:\n  - name: pregnant_effective_limit\n    kind: parameter\n"
+        "    dtype: Rate\n    versions:\n      - effective_from: '2020-01-01'\n"
+        "        formula: '2.00'\n"
+    )
+    elsewhere = READER_TEXT.replace("income-limits#", "other-limits#")
+    joins = {PROGRAM: JOINING_PROGRAM}
+    assert build(files={READER: elsewhere, OTHER: other, **joins})[0].files
+    # Its own rule with the name, too.
+    own = (
+        READER_TEXT.replace(
+            "imports:\n  - us:policies/example/income-limits#pregnant_effective_limit\n",
+            "",
+        )
+        + other.split("rules:\n")[1]
+    )
+    assert build(files={READER: own, **joins})[0].files
+    # Without either, the program gives the file the ended rule.
+    none = own.split("  - name: pregnant_effective_limit\n")[0]
+    assert f"{READER} (is_eligible)" in refusal(files={READER: none, **joins})
+    # An import that isn't in the tree could bring in anything.
+    unknown = elsewhere.replace("rules:", "  - uk:policies/unknown\nrules:")
+    assert f"{READER} (is_eligible)" in refusal(files={READER: unknown, OTHER: other})
+
+
+FEDERAL = "us/regulations/1-cfr/1/1.yaml"
+OPTION = "us:regulations/1-cfr/1/1#allowance_state_option"
+SETS = f"""  - name: allowance_setting
+    kind: source_relation
+    source_relation:
+      type: sets
+      target: {OPTION}
+      value: us:policies/example/income-limits#pregnant_effective_limit
+"""
+FEDERAL_TEXT = (
+    HEAD
+    + """rules:
+  - name: allowance_state_option
+    kind: parameter
+    dtype: Rate
+  - name: allowance
+    kind: derived
+    entity: Person
+    dtype: Rate
+    period: Month
+    versions:
+      - effective_from: '2020-01-01'
+        formula: allowance_state_option * 2
+"""
+)
+
+
+def test_a_rule_that_another_file_sets_and_its_readers_count():
+    files = {FEDERAL: FEDERAL_TEXT}
+    text = refusal(TEXT + SETS, files=files)
+    assert f"{FEDERAL} (allowance), {FEDERAL} (allowance_state_option)" in text
+    readers = program_changed(
+        (FEDERAL, "allowance"), (FEDERAL, "allowance_state_option")
+    )
+    assert build(TEXT + SETS, files=files, new_state=readers)[0].files
+
+
+def test_a_set_rule_loses_its_answer_only_where_the_ended_file_is_included():
+    """Another State sets the federal rule for itself."""
+
+    another = HEAD + (
+        "imports:\n  - us:regulations/1-cfr/1/1\nrules:\n  - name: benefit\n"
+        "    kind: derived\n    entity: Person\n    dtype: Rate\n    period: Month\n"
+        "    versions:\n      - effective_from: '2020-01-01'\n"
+        "        formula: allowance_state_option\n"
+    )
+    files = {FEDERAL: FEDERAL_TEXT, "us-ga/policies/example/benefit.yaml": another}
+    readers = program_changed(
+        (FEDERAL, "allowance"), (FEDERAL, "allowance_state_option")
+    )
+    assert build(TEXT + SETS, files=files, new_state=readers)[0].files
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        PROGRAM_TEXT.replace("- aged_limit", "- pregnant_effective_limit"),
+        PROGRAM_TEXT.replace("- aged_limit", "- us:x#pregnant_effective_limit"),
+        PROGRAM_TEXT + "transformations:\n  - pattern: derived_formula\n"
+        "    name: aged_limit\n    formula: pregnant_effective_limit * 2\n",
+        PROGRAM_TEXT + "transformations:\n  - pattern: all_of\n"
+        "    name: bridged_input\n    conditions:\n      - pregnant_effective_limit\n",
+        PROGRAM_TEXT.replace("/income-limits", "").replace("- aged", "- pregnant"),
+    ],
+    ids=["output", "full-output", "formula", "pattern", "folder"],
+)
+def test_no_program_may_show_an_ended_rule(text):
+    assert f"the program {PROGRAM} shows pregnant" in refusal(files={PROGRAM: text})
+
+
+def test_a_program_that_includes_the_file_is_listed_and_another_is_not():
+    other = PROGRAM.replace("us-xx", "us-yy")
+    files = {
+        PROGRAM: PROGRAM_TEXT,
+        other: PROGRAM_TEXT.replace("income-limits", "elsewhere").replace(
+            "aged", "pregnant"
+        ),
+    }
+    migration, _ = build(files=files)
+    assert migration.receipt["primaries"][0]["programs_that_include_the_module"] == [
+        PROGRAM
     ]
+    # A program that includes a file which imports the module includes the module.
+    files[other] = files[other].replace("elsewhere", "overview")
+    files[PINNER] = (
+        HEAD + "imports:\n  - us:policies/example/income-limits\nrules: []\n"
+    )
+    assert f"the program {other} shows pregnant_limit" in refusal(files=files)
+
+
+def test_no_companion_of_any_file_asks_for_a_later_day():
+    quiet = READER_TEXT.replace("income_share <= pregnant_effective_limit", "1")
+    case = "- name: too late\n  period: 2024-03\n  output:\n    {}pregnant_limit: 1.6\n"
+    companion = READER.replace(".yaml", ".test.yaml")
+    for key in ("us:policies/example/income-limits#", ""):
+        files = {READER: quiet, companion: case.format(key)}
+        assert f"{companion} case too late" in refusal(files=files)
+    # The same name of another file is another rule.
+    files = {
+        READER: quiet,
+        companion: case.format("us:policies/example/other-limits#"),
+        OTHER: TEXT,
+    }
+    assert build(files=files)[0].files
 
 
 def test_no_earlier_version_comes_back_into_force():
@@ -451,7 +830,7 @@ def test_no_case_of_a_reader_asks_for_a_later_day():
     )
     files = {READER: READER_TEXT, READER.replace(".yaml", ".test.yaml"): cases}
     assert "eligibility.test.yaml case too late" in refusal(
-        files=files, new_state=PROGRAM_CHANGED
+        files=files, new_state=program_changed(READER_RULE)
     )
 
 
@@ -465,6 +844,12 @@ def test_no_case_of_a_reader_asks_for_a_later_day():
         ),
         ("'2023-12-01'\n        formula: '1.60'", "'2024-05-01'\n        formula: '1.60'", "after the last day"),
         ("name: pregnant_limit", "name: another_limit", "0 rules with the name"),
+        (
+            "        formula: '1.60'\n",
+            "        formula: '1.60'\n      - effective_from: '2023-12-01'\n"
+            "        formula: '1.70'\n",
+            "two versions that start on 2023-12-01",
+        ),
         ("name: aged_limit", "name: pregnant_limit", "2 rules with the name"),
         (
             "      - effective_from: '2023-12-01'\n        formula: '1.60'\n",
@@ -694,7 +1079,7 @@ def _resign(checkout, path):
     target.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
 
 
-def _rewrite_receipt(checkout, report, path, raw):
+def _rewrite_receipt(checkout, report, path, raw, **changes):
     """Name other bytes in a receipt with a right identity, and bind it."""
 
     old = checkout.repo / report["receipt_path"]
@@ -702,6 +1087,7 @@ def _rewrite_receipt(checkout, report, path, raw):
     for item in receipt["files"]:
         if item["path"] == path:
             item["after_sha256"] = hashlib.sha256(raw).hexdigest()
+    receipt.update(changes)
     receipt["identity_sha256"] = receipt_identity_sha256(receipt)
     data = canonical_json_bytes(receipt) + b"\n"
     old.unlink()
@@ -778,6 +1164,66 @@ def test_the_guard_refuses_every_other_difference_even_when_it_is_signed(
         for name, raw in signed.items():
             (checkout.repo / name).write_bytes(raw)
     assert wrongly_admitted == []
+
+
+def test_the_guard_refuses_a_signed_receipt_without_its_corpus_rows(
+    tmp_path, monkeypatch, capsys
+):
+    """The rows are the only trace of the quotes that a replay can see."""
+
+    checkout = make_checkout(tmp_path, monkeypatch)
+    report = sign(checkout, capsys)
+    raw = (checkout.repo / MODULE).read_bytes()
+    paths = _rewrite_receipt(checkout, report, MODULE, raw, corpus_binding=None)
+    cli._RETIRED_SOURCE_METADATA_REPLAY_CACHE.clear()
+    issues = cli._retired_source_metadata_change_set_issues(
+        checkout.repo, paths, base_ref=checkout.base
+    )
+    assert any("no corpus release binding" in str(issue) for issue in issues)
+    assert guard(checkout, paths)
+
+
+STORED = Path(__file__).parent / "fixtures/rule_end_date/receipts-v1.json"
+
+
+def stored_receipts():
+    for case in json.loads(STORED.read_text()):
+        base_files = {path: text.encode() for path, text in case["base_files"].items()}
+        yield case["name"], case["receipt"].encode(), base_files
+
+
+def test_a_stored_receipt_replays_whatever_the_validator_reads(monkeypatch):
+    """A landed receipt can't be edited, so its verdict must not move.
+
+    If this fails, the change needs a new plan version. Never write the fixture new.
+    """
+
+    for name in (
+        "_blank_formula_strings_and_comments",
+        "_formula_local_identifiers",
+        "_rule_effective_intervals",
+        "local_rule_uses",
+    ):
+        monkeypatch.setattr(validator_pipeline, name, None)
+    monkeypatch.setattr(start_date_evidence, "text_prints_date", None)
+    monkeypatch.setattr(reviewed_replacement_pin_cascade, "import_closure", None)
+    names = []
+    for name, receipt, base_files in stored_receipts():
+        migration = verify_migration_replay(receipt, base_files=base_files)
+        assert migration.receipt_bytes == receipt
+        names.append(name)
+    assert names == ["amounts", "tables", "program-changed"]
+
+
+def test_the_two_scripts_before_the_signing_run_know_the_plan():
+    raw = json.dumps(payload())
+    assert is_retired_source_metadata_plan(raw)
+    assert expand(compact(raw.encode()).encode()) == raw.encode()
+
+
+def test_the_plan_reads_files_without_the_validator():
+    source = Path(rule_end_date.__file__).read_text()
+    assert not re.search(r"^\s*(?:from|import)\s.*(?:harness|cascade)", source, re.M)
 
 
 def test_a_replay_refuses_a_plan_that_no_longer_fits_the_receipt():
@@ -857,7 +1303,7 @@ def test_a_waived_reader_in_another_file_must_fail_as_before(tmp_path, monkeypat
         monkeypatch,
         waived={READER: FAILS},
         files={READER: READER_TEXT},
-        new_state=PROGRAM_CHANGED,
+        new_state=program_changed(READER_RULE),
     )
     command_refuses(checkout, f"needs --axiom-rules-engine-path: .*{READER}")
     checkout.args.axiom_rules_path = tmp_path / "engine"
@@ -901,24 +1347,26 @@ def test_a_member_of_a_dated_series_is_refused(tmp_path, monkeypatch):
     command_refuses(checkout, "is a member of the dated series limits")
 
 
-def test_a_program_is_listed_and_may_not_put_out_an_ended_rule(
-    tmp_path, monkeypatch, capsys
-):
-    program = "programs/us-xx/medical/fy-2026.yaml"
-    text = (
-        "program: us-xx/medical\nperiod: 2026-01\noutputs:\n  - pregnant_limit\n"
-        "scope:\n  federal:\n    - policies/example/income-limits\n"
-    )
-    checkout = make_checkout(tmp_path, monkeypatch, files={program: text})
-    command_refuses(checkout, f"{program} puts out pregnant_limit")
+def test_the_command_and_the_guard_read_the_programs(tmp_path, monkeypatch, capsys):
+    shown = PROGRAM_TEXT.replace("aged", "pregnant")
+    checkout = make_checkout(tmp_path, monkeypatch, files={PROGRAM: shown})
+    command_refuses(checkout, f"the program {PROGRAM} shows pregnant_limit")
 
-    (checkout.repo / program).write_text(text.replace("pregnant", "aged"))
+    (checkout.repo / PROGRAM).write_text(PROGRAM_TEXT)
     git(checkout.repo, "commit", "-am", "another output")
+    checkout.base = git(checkout.repo, "rev-parse", "HEAD")
     plan = json.loads(checkout.args.plan.read_text())
-    plan["base_commit"] = git(checkout.repo, "rev-parse", "HEAD")
-    checkout.args.plan.write_text(json.dumps(plan))
-    report = prepare(checkout, capsys)
-    assert report["programs_that_name_the_module"] == [program]
+    checkout.args.plan.write_text(json.dumps({**plan, "base_commit": checkout.base}))
+    report = sign(checkout, capsys)
+    receipt = json.loads((checkout.repo / report["receipt_path"]).read_bytes())
+    [primary] = receipt["primaries"]
+    assert primary["programs_that_include_the_module"] == [PROGRAM]
+    assert (
+        cli._retired_source_metadata_change_set_issues(
+            checkout.repo, changed(report), base_ref=checkout.base
+        )
+        == []
+    )
 
 
 def test_each_command_takes_its_own_plan_and_the_signing_run_takes_no_end_date(
@@ -940,7 +1388,7 @@ def test_each_command_takes_its_own_plan_and_the_signing_run_takes_no_end_date(
             }
         )
     )
-    command_refuses(checkout, "nothing-to-migrate|takes only an end date plan")
+    command_refuses(checkout, "migrate-rule-end-date takes only an end date plan")
 
 
 # --- the answers --------------------------------------------------------------------

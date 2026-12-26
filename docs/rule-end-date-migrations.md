@@ -1,8 +1,14 @@
-# End dates for signed rules
+# End dates for rules
 
 `migrate-rule-end-date` adds an `effective_to` line to the last version of named
-rules in one signed RuleSpec file. It changes nothing else, calls no model and
-signs nothing.
+rules in one RuleSpec file of the base commit. It changes nothing else, calls no
+model and signs nothing.
+
+The file doesn't need a verified signature of its own. As with
+[plan v3](retired-source-metadata-migrations.md#owner-states-plan-v3), it can belong
+to the encoder or to an earlier migration, have only an old v1 record, whose
+signature nobody checks, or have no record at all. The receipt names which. Every
+file that the plan changes gets a new signed record from the signing run.
 
 A yearly or dated table often doesn't print its last day, so the rule made from it
 has no end. When another document later changes the amount, the old rule goes on
@@ -46,12 +52,31 @@ uv run axiom-encode migrate-rule-end-date \
 ```
 
 `first_new_day` quotes the source that states the first day of the new law.
-`new_state` keeps the end from hiding what changed. It gives the new amount, in the
-unit of the rule, or says how the program changed:
+`new_state` keeps the end from hiding what changed. It has one of three kinds, and
+each names a stored source with its exact words.
 
-```json
-"new_state": {"kind": "program-changed", "statement": "<what happened>"}
-```
+- `amounts`, as above: the new amount of each rule, in the unit of the rule.
+- `tables`: the same for a rule with a table. The quote prints an amount of the new
+  table that the present one lacks.
+
+  ```json
+  "new_state": {"kind": "tables", "tables": [
+    {"rule": "payment_standard", "corpus_citation_path": "...", "quote": "..."}]}
+  ```
+
+- `program-changed`: the program itself changed, so no new amount takes the place of
+  the old one. `readers` lists every rule of another file that has no answer from the
+  first new day on. The command finds these rules itself, refuses a list that differs
+  in either direction, and prints the difference. An empty list is right only when
+  there is none.
+
+  ```json
+  "new_state": {"kind": "program-changed", "corpus_citation_path": "...", "quote": "...",
+    "readers": [{"path": "us-xx/policies/agency/eligibility.yaml", "rule": "is_eligible"}]}
+  ```
+
+A rule whose formula reads another named rule needs no entry of its own. A plan has
+one kind, so a table and a single amount take two plans.
 
 ## What it writes
 
@@ -59,8 +84,8 @@ unit of the rule, or says how the program changed:
 - the hash pins of the file in other modules, as
   `migrate-retired-source-metadata` does
 - a receipt in `.axiom/retired-source-metadata-migrations/`, which holds the plan,
-  each inserted line, the files that name the module, and the corpus rows that hold
-  the quotes
+  each inserted line, the readers in other files, the files that name the module, the
+  programs that include it, and the corpus rows that hold the quotes
 
 ## What it refuses
 
@@ -70,22 +95,22 @@ unit of the rule, or says how the program changed:
   English.
 - **The source.** The cited path has no row of its own in the pinned release, or
   the quote doesn't stand there exactly once. White space may differ.
-- **What changed.** A named rule that reads no other named rule has no new amount,
-  the quote doesn't print the amount (185 percent counts for 1.85), or the amount
-  is the present one. A table has no single amount, so it takes only
-  `program-changed`.
+- **What changed.** A named rule whose formula reads no other named rule has no new
+  amount or table, the quote doesn't print the amount (185 percent counts for 1.85),
+  or the amount is the present one.
 - **Readers in the same file.** A rule reads an ended rule after the last day and
   isn't named. The message lists all of them.
-- **Readers in other files.** With a new amount, any reader after the last day.
-  Such a file would refuse people whom the old amount still answers right, so the
-  new rule has to land in the same change. That is a new encoding. With
-  `program-changed`, the receipt lists the readers.
-- **Programs.** A file in `programs/` that names the module puts out an ended rule
-  or a reader of one. The report lists the other programs that name it.
+- **Readers in other files.** With a new amount or table, any reader after the last
+  day. Such a file would refuse people whom the old amount still answers right, so
+  the new rule has to land in the same change. That is a new encoding. With
+  `program-changed`, a list of readers that isn't exact.
+- **Programs.** A program that includes the file shows an ended rule or a reader of
+  one, in its outputs or in any transformation, whatever period the program has. The
+  receipt lists the other programs that include the file.
 - **Earlier versions.** An earlier version that has no end, or ends later, would be
   in force again.
-- **Tests.** A companion case asks an ended rule, or a reader of one, for a period
-  that begins after the last day.
+- **Tests.** A companion case of any file asks an ended rule, or a reader of one, for
+  a period that begins after the last day.
 - **Validator findings.** A changed file gains or loses a finding of the checks
   that need no engine.
 - **Waivers.** A waived file that is changed, or imports a changed file, no longer
@@ -100,8 +125,28 @@ Up to the last day every answer stays the same: the engine chooses a version by 
 first day of the period, and the edit takes away none before that day.
 
 **A person or a second agent has to confirm that the quoted day and amount belong to
-these rules.** No check can see that. A notice often names several groups, and an
+these rules, and that a quote for `program-changed` really says that the program
+changed.** No check can see that. A notice often names several groups, and an
 approval, a first payment and a legal start can be three different days.
+
+## Who counts as a reader
+
+The search would rather find a reader too many. A refused plan costs a new encoding; a
+missed reader costs an answer. A rule reads an ended one when
+
+- its kind is any, also a computed parameter;
+- the name stands in a version that is in force on some day after the last one, or in
+  a formula beside the name of the rule. A name in a comment or in a string counts;
+- its file neither has a rule with the name nor imports one from somewhere else;
+- something puts the two files together: an import, a third file that names both, or
+  the scope of a program. A file with an import that isn't in the tree always counts.
+
+A relation with a `target` hands its value to a rule of another file. That rule and
+its readers count too, in the files that some file or program puts together with the
+ended one. A reader of a reader counts like a reader.
+
+If a file that holds the name can't be read, repeats a key or has two rules with one
+name, the plan is refused.
 
 ## The guard and the signature
 
@@ -113,15 +158,24 @@ signature: another amount, formula, start day, source, version, companion or fil
 The change must land alone and whole. Afterwards the file is owned and locked as
 after any plan of that migration.
 
-The replay repeats the refusals that follow from the plan and the base files: the
-day in the quote, the new amount, readers, earlier versions, tests and shapes. It
-doesn't repeat five others, which only the command checks: that the quotes stand in
-the stored text, the dated series, the programs, the validator findings and the
-waivers. For the quotes it checks that the receipt binds the cited rows of the
-release that the base pins.
+The replay repeats every refusal that follows from the plan and the base files: the
+day in the quote, what changed, readers, programs, earlier versions, tests and shapes.
+It doesn't repeat four others, which only the command checks: that the quotes stand
+in the stored text, the dated series, the validator findings and the waivers. For the
+quotes it checks that the receipt binds the cited rows of the release that the base
+pins.
+
+A landed receipt can't be edited, and every full guard run replays it. So
+`rule_end_date.py` reads rules, formulas, days and imports with its own code and
+takes nothing from the validator. `tests/fixtures/rule_end_date/receipts-v1.json`
+holds a receipt of each kind. A change that gives one of them another verdict needs a
+new plan version.
 
 The command prepares the change for a reader. The signature comes only from the
 signing run, which would do the same work again from the plan. The signing run
 lists the plans that it takes by name, in `resolve_request` of
 `retired_source_metadata_workflow.py`, and an end date plan isn't among them. Until
-somebody adds it there, no end date can be signed.
+somebody adds it there, no end date can be signed. The two scripts that run before it
+know the plan already: `enforce_attempt_budget.py`, because the plan calls no model,
+and `expand_source_bundle_input.py`, because a plan with many quotes can be longer
+than GitHub's limit for an input.

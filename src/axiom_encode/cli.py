@@ -690,10 +690,10 @@ from .retry_feedback import (
     bounded_validation_retry_feedback_item,
 )
 from .rule_end_date import (
-    READER_CONFIRMATION as RULE_END_DATE_READER_CONFIRMATION,
+    PROGRAM_ROOT as RULE_END_DATE_PROGRAM_ROOT,
 )
 from .rule_end_date import (
-    programs_that_name_the_module as rule_end_date_programs,
+    READER_CONFIRMATION as RULE_END_DATE_READER_CONFIRMATION,
 )
 from .rule_end_date import (
     require_no_dated_series as require_rule_end_date_no_dated_series,
@@ -4121,7 +4121,7 @@ def main():
     rule_end_date_parser = subparsers.add_parser(
         "migrate-rule-end-date",
         help=(
-            "Prepare an end date for named rules of one signed file, without a "
+            "Prepare an end date for named rules of one RuleSpec file, without a "
             "model and without a signature"
         ),
     )
@@ -28003,8 +28003,13 @@ def cmd_migrate_rulespec_paths(args) -> None:
 def _retired_source_metadata_base_files(
     repo_path: Path,
     commit: str,
+    *,
+    plan_schema: object = None,
 ) -> dict[str, bytes]:
-    """Read the full atomic YAML inventory from immutable regular Git blobs."""
+    """Read the full atomic YAML inventory from immutable regular Git blobs.
+
+    An end date plan also reads ``programs/``: a program can show an ended rule.
+    """
 
     if re.fullmatch(r"[0-9a-f]{40}", commit) is None:
         raise RetiredSourceMetadataError(
@@ -28033,6 +28038,11 @@ def _retired_source_metadata_base_files(
         if not (
             _is_protected_rulespec_yaml_path(relative, roots=roots)
             or _is_applied_encoding_manifest_path(relative, roots=roots)
+            or (
+                plan_schema == RULE_END_DATE_PLAN_SCHEMA
+                and path_text.startswith(RULE_END_DATE_PROGRAM_ROOT)
+                and relative.suffix == ".yaml"
+            )
         ):
             continue
         if (
@@ -28734,9 +28744,11 @@ def _retired_source_metadata_replay(
         raise RetiredSourceMetadataError(
             "migration receipt base tree does not match its base commit"
         )
-    base_files = _retired_source_metadata_base_files(repo_path, commit)
     plan = load_retired_source_metadata_plan_bytes(
         json.dumps(payload.get("plan")).encode()
+    )
+    base_files = _retired_source_metadata_base_files(
+        repo_path, commit, plan_schema=plan.payload["schema_version"]
     )
     unbound = build_retired_source_metadata_migration(
         plan, base_tree=actual_tree, base_files=base_files
@@ -29874,11 +29886,12 @@ def _cmd_migrate_retired_source_metadata(args, *, prepare: bool = False) -> None
             )
         if end_date:
             require_rule_end_date_no_dated_series(repo_path, plan.modules[0])
-        base_files = _retired_source_metadata_base_files(repo_path, commit)
+        base_files = _retired_source_metadata_base_files(
+            repo_path, commit, plan_schema=plan.payload["schema_version"]
+        )
         migration = build_retired_source_metadata_migration(
             plan, base_tree=tree, base_files=base_files
         )
-        programs = rule_end_date_programs(repo_path, migration) if end_date else []
     except (OSError, ValueError, RuntimeError, UnsafeCorpusPathError) as exc:
         raise SystemExit(
             f"Cannot plan retired source metadata migration: {exc}"
@@ -30167,7 +30180,6 @@ def _cmd_migrate_retired_source_metadata(args, *, prepare: bool = False) -> None
                 **(
                     {
                         "signed": signed,
-                        "programs_that_name_the_module": programs,
                         "waived_files_measured": waived_files,
                         "to_confirm": RULE_END_DATE_READER_CONFIRMATION,
                     }

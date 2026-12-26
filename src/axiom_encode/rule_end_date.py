@@ -1,4 +1,4 @@
-"""Add an end date to named rules of a signed RuleSpec file (#3138).
+"""Add an end date to named rules of a RuleSpec file (#3138).
 
 A yearly or dated table often doesn't print its last day, so the rule made from
 it has no ``effective_to``. When another document later changes the amount, the
@@ -9,11 +9,18 @@ It is one more plan of the retired source metadata migration
 (``retired_source_metadata``): that module owns the plan and receipt files, the
 hash pins and the replay, and ``cli`` owns the owner records, the guard and the
 installation. Here are only the parts of an end date: the plan section, the
-edit, and the reasons to refuse it. ``build_end_dates`` is a function of the
-plan and the base bytes, so the guard's replay repeats it. Three checks are not
-part of it and the guard doesn't repeat them: ``require_quotes_in_corpus`` reads
-the corpus, ``require_no_dated_series`` and ``programs_that_name_the_module``
-read files of the checkout that a replay doesn't load.
+edit, and the reasons to refuse it.
+
+``build_end_dates`` is a function of the plan and the base bytes, so the guard's
+replay repeats it. A landed receipt can't be edited, so its verdict must not
+move: this module reads rules, formulas, days and imports itself and takes
+nothing from the validator, whose parser changes. **A change here that could
+change a verdict needs a new plan version.** Where the reading is in doubt, it
+finds a reader too many: a refused plan costs a new encoding, a missed reader
+costs an answer.
+
+Two checks are not part of the replay: ``require_quotes_in_corpus`` reads the
+corpus, and ``require_no_dated_series`` reads a file that a replay doesn't load.
 
 No check here can see whether the quoted day belongs to this rule. A person or
 a second agent has to confirm that.
@@ -21,6 +28,7 @@ a second agent has to confirm that.
 
 from __future__ import annotations
 
+import posixpath
 import re
 from collections.abc import Callable, Mapping, Sequence
 from datetime import date, timedelta
@@ -34,13 +42,6 @@ from yaml.tokens import AliasToken, AnchorToken
 
 from .corpus_resolver import require_canonical_corpus_citation_path
 from .dated_rule_join import SERIES_PATH, load_series
-from .harness.start_date_evidence import text_prints_date
-from .harness.validator_pipeline import (
-    _blank_formula_strings_and_comments,
-    _formula_local_identifiers,
-    _rule_effective_intervals,
-    local_rule_uses,
-)
 from .retired_source_metadata import (
     _NUMERIC_LITERAL,
     END_DATE_KEY,
@@ -49,14 +50,14 @@ from .retired_source_metadata import (
     _node_shape,
     _yaml,
 )
-from .reviewed_replacement_pin_cascade import PinCascadeError, _Tree, import_closure
-from .rulespec_path_migration import companion_path
 
 NEW_STATE_AMOUNTS: Final = "amounts"
+NEW_STATE_TABLES: Final = "tables"
 NEW_STATE_PROGRAM_CHANGED: Final = "program-changed"
 READER_CONFIRMATION: Final = (
-    "No check can see whether the quoted day and amount belong to these rules. "
-    "A person or a second agent must confirm it."
+    "No check can see whether the quoted day and amount belong to these rules, or "
+    "whether a quote for program-changed really says that the program changed. A "
+    "person or a second agent must confirm it."
 )
 
 _MAX_TEXT = 2000
@@ -87,6 +88,10 @@ _FULL_DATES = tuple(
 _NUMERIC_DATE = re.compile(
     r"(?<![\d/-])(?P<m>\d{1,2})[/-](?P<day>\d{1,2})[/-](?P<year>\d{4}|\d{2})(?![\d/-])"
 )
+# "effective January 2024" states the first day of the month.
+_MONTH_AND_YEAR = re.compile(rf"\b{_MONTH},?\s+(?P<year>\d{{4}})(?!\d)", re.IGNORECASE)
+# A bare year; $2,024 and 2024.50 are amounts.
+_YEAR = re.compile(r"(?<![\d$.,])(?:19|20)\d\d(?![\d%]|[.,]\d)")
 _NUMBER = re.compile(
     r"(?<![\w.,])(?P<number>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)"
     r"(?P<percent>\s*(?:%|percent\b|per\s+cent(?:um)?\b))?",
@@ -126,6 +131,10 @@ def _source(value: Mapping[str, Any], where: str) -> tuple[str, str]:
     return citation, _plain_text(value["quote"], f"{where} quote")
 
 
+def _month_number(name: str) -> int:
+    return [month[:3] for month in _MONTHS].index(name.lower()[:3]) + 1
+
+
 def _full_days(text: str, *, month_first: bool) -> set[date]:
     """Every whole calendar day that the text prints."""
 
@@ -135,16 +144,7 @@ def _full_days(text: str, *, month_first: bool) -> set[date]:
             group = match.groupdict()
             year = int(group["year"])
             month = (
-                _MONTHS.index(
-                    next(
-                        name
-                        for name in _MONTHS
-                        if name.startswith(group["month"].lower()[:3])
-                    )
-                )
-                + 1
-                if group.get("month")
-                else int(group["m"])
+                _month_number(group["month"]) if group.get("month") else int(group["m"])
             )
             try:
                 found.add(
@@ -156,9 +156,21 @@ def _full_days(text: str, *, month_first: bool) -> set[date]:
 
 
 def _without_dates(text: str) -> str:
-    for pattern in (*_FULL_DATES, _NUMERIC_DATE):
+    for pattern in (*_FULL_DATES, _NUMERIC_DATE, _MONTH_AND_YEAR):
         text = pattern.sub(" ", text)
     return text
+
+
+def _months(text: str) -> set[date]:
+    """First day of every month that the text prints with a year and no day."""
+
+    for pattern in _FULL_DATES:
+        text = pattern.sub(" ", text)
+    return {
+        date(int(match["year"]), _month_number(match["month"]), 1)
+        for match in _MONTH_AND_YEAR.finditer(text)
+        if int(match["year"]) > 0
+    }
 
 
 def quote_states_day(quote: str, day: date, *, jurisdiction: str) -> str | None:
@@ -166,25 +178,30 @@ def quote_states_day(quote: str, day: date, *, jurisdiction: str) -> str | None:
 
     month_first = jurisdiction.split("-", 1)[0] == "us"
     text = quote if month_first else _NUMERIC_DATE.sub(" ", quote)
-    if not text_prints_date(text, day):
+    stated = _full_days(text, month_first=month_first) | _months(text)
+    if day not in stated:
         return f"does not state {day}, the day after the last valid day"
-    others = _full_days(text, month_first=month_first) - {day}
-    if others:
-        return f"also states {min(others)}; quote only the words of {day}"
+    if stated != {day}:
+        return f"also states {min(stated - {day})}; quote only the words of {day}"
     if not re.search(r"[^\W\d_]{3}", _without_dates(text)):
         return "holds nothing but the date; quote the words that say what starts then"
     return None
 
 
+def _amounts(text: str) -> list[set[Decimal]]:
+    """Every number that the text prints; a percentage also as its fraction."""
+
+    found = []
+    for match in _NUMBER.finditer(text):
+        number = Decimal(match["number"].replace(",", ""))
+        found.append({number, number / 100} if match["percent"] else {number})
+    return found
+
+
 def quote_states_amount(quote: str, amount: str) -> bool:
     """Whether the quote prints the amount, or the amount as a percentage."""
 
-    wanted = Decimal(amount)
-    for match in _NUMBER.finditer(quote):
-        number = Decimal(match["number"].replace(",", ""))
-        if number == wanted or (match["percent"] and number / 100 == wanted):
-            return True
-    return False
+    return any(Decimal(amount) in forms for forms in _amounts(quote))
 
 
 def load_end_date(payload: Mapping[str, Any], module: Path) -> Mapping[str, Any]:
@@ -218,9 +235,36 @@ def load_end_date(payload: Mapping[str, Any], module: Path) -> Mapping[str, Any]
     state = section["new_state"]
     kind = state.get("kind") if isinstance(state, dict) else None
     if kind == NEW_STATE_PROGRAM_CHANGED:
-        _exact_mapping(state, {"kind", "statement"}, "new_state")
-        if len(_plain_text(state["statement"], "new_state statement").split()) < 4:
-            raise _refuse("the new_state statement must say how the program changed")
+        _exact_mapping(
+            state, {"kind", "corpus_citation_path", "quote", "readers"}, "new_state"
+        )
+        _citation, quote = _source(state, "new_state")
+        if len(re.findall(r"[^\W\d_]{2,}", quote)) < 4:
+            raise _refuse("the new_state quote must say how the program changed")
+        readers = state["readers"]
+        if not isinstance(readers, list):
+            raise _refuse("new_state readers must be a list; it can be empty")
+        for index, raw in enumerate(readers):
+            entry = _exact_mapping(raw, {"path", "rule"}, f"new_state readers[{index}]")
+            if not all(isinstance(value, str) for value in entry.values()):
+                raise _refuse(f"new_state readers[{index}] must name a file and a rule")
+        if len({(entry["path"], entry["rule"]) for entry in readers}) != len(readers):
+            raise _refuse("new_state readers names a rule twice")
+    elif kind == NEW_STATE_TABLES:
+        _exact_mapping(state, {"kind", "tables"}, "new_state")
+        tables = state["tables"]
+        if not isinstance(tables, list) or not tables:
+            raise _refuse("new_state tables must name the new table of a rule")
+        for index, raw in enumerate(tables):
+            where = f"new_state tables[{index}]"
+            entry = _exact_mapping(
+                raw, {"rule", "corpus_citation_path", "quote"}, where
+            )
+            _source(entry, where)
+            if entry["rule"] not in rules:
+                raise _refuse(f"{where} names a rule that this plan does not end")
+        if len({entry["rule"] for entry in tables}) != len(tables):
+            raise _refuse("new_state tables names a rule twice")
     elif kind == NEW_STATE_AMOUNTS:
         _exact_mapping(state, {"kind", "amounts"}, "new_state")
         amounts = state["amounts"]
@@ -244,8 +288,8 @@ def load_end_date(payload: Mapping[str, Any], module: Path) -> Mapping[str, Any]
             raise _refuse("new_state amounts names a rule twice")
     else:
         raise _refuse(
-            "new_state must give the new amounts with their source, or say that "
-            "the program changed"
+            "new_state must give the new amounts or tables with their source, or "
+            "the source that says how the program changed"
         )
     return section
 
@@ -265,7 +309,13 @@ def last_day(section: Mapping[str, Any]) -> date:
 def cited_sources(section: Mapping[str, Any]) -> list[tuple[str, str]]:
     """Each stored source that the plan quotes, with the quote, in plan order."""
 
-    entries = [section["first_new_day"], *section["new_state"].get("amounts", ())]
+    state = section["new_state"]
+    entries = [
+        section["first_new_day"],
+        *state.get("amounts", ()),
+        *state.get("tables", ()),
+        *([state] if state["kind"] == NEW_STATE_PROGRAM_CHANGED else []),
+    ]
     return [(entry["corpus_citation_path"], entry["quote"]) for entry in entries]
 
 
@@ -283,55 +333,6 @@ def require_no_dated_series(repo_path: Path, module: Path) -> None:
                 f"{module.as_posix()} is a member of the dated series {item.id} in "
                 f"{SERIES_PATH}, which states the last day of its period"
             )
-
-
-def _strings(value: object) -> set[str]:
-    if isinstance(value, dict):
-        return {str(key) for key in value} | _strings(list(value.values()))
-    if isinstance(value, list):
-        return {text for item in value for text in _strings(item)}
-    return {value} if isinstance(value, str) else set()
-
-
-def programs_that_name_the_module(repo_path: Path, migration: Any) -> list[str]:
-    """Program files that name the module or a file that names it.
-
-    A program that puts out an ended rule, or a reader of one, would refuse it for
-    every later period, so it is refused here. ``programs/`` isn't part of the
-    base files of a replay: the command reads it, the guard doesn't.
-    """
-
-    [primary] = migration.receipt["primaries"]
-    listed = primary["files_that_name_the_module"]
-    # A scope writes the path without its jurisdiction.
-    names = {
-        path.removesuffix(".yaml").split("/", 1)[1]
-        for path in (primary["path"], *(item["path"] for item in listed))
-    }
-    ended = {entry["rule"] for entry in primary["ended_rules"]} | {
-        name for item in listed for name in item["readers_after_last_day"]
-    }
-    found = []
-    for path in sorted((repo_path / "programs").rglob("*.yaml")):
-        text = path.read_text(encoding="utf-8")
-        if not any(name in text for name in names):
-            continue
-        relative = path.relative_to(repo_path).as_posix()
-        try:
-            payload = yaml.safe_load(text)
-        except yaml.YAMLError as exc:
-            raise _refuse(f"cannot read the program {relative}") from exc
-        outputs = (
-            _strings(payload.get("outputs")) if isinstance(payload, dict) else set()
-        )
-        shown = {name for name in outputs if name.rsplit("#", 1)[-1] in ended}
-        if shown:
-            raise _refuse(
-                f"the program {relative} puts out {', '.join(sorted(shown))}, which has "
-                "no answer after the last day"
-            )
-        found.append(relative)
-    return found
 
 
 def _one_space(text: str) -> str:
@@ -416,24 +417,6 @@ def _version_to_end(name: str, rule: Mapping[str, Any], last: date) -> int:
     return index
 
 
-def _late_readers(content: str, named: Sequence[str], last: date) -> list[str]:
-    """Rules of the same file that read an ended rule after its last day."""
-
-    ended = set(named)
-    uses = list(local_rule_uses(content))
-    while True:
-        more = {
-            use.rule
-            for use in uses
-            if use.used in ended
-            and use.rule not in ended
-            and (use.effective_to is None or use.effective_to > last)
-        }
-        if not more:
-            return sorted(ended - set(named))
-        ended |= more
-
-
 def rewrite_module(
     raw: bytes, *, rules: Sequence[str], last: date
 ) -> tuple[bytes, list[dict[str, object]]]:
@@ -502,12 +485,6 @@ def rewrite_module(
     after = text
     for offset, line in sorted(inserts, reverse=True):
         after = after[:offset] + line + after[offset:]
-    late = _late_readers(text, rules, last)
-    if late:
-        raise _refuse(
-            "these rules of the same file read an ended rule after the last day "
-            f"and must end with it: {', '.join(late)}"
-        )
     _require_only_ends(text, after, changed, last)
     new = yaml.safe_load(after)["rules"]
     for position, _index in changed:
@@ -520,16 +497,12 @@ def require_same_answers(
 ) -> None:
     """The same version holds on every day up to the last one, and none later."""
 
-    old = [
-        (index, start, min(end or date.max, last))
-        for index, _version, start, end in _rule_effective_intervals(before)
-        if start <= last
-    ]
-    new = [
-        (index, start, end)
-        for index, _version, start, end in _rule_effective_intervals(after)
-    ]
-    if old != new:
+    old, new = before["versions"], after["versions"]
+    days = {last, last + _DAY} | _turning_days(old) | _turning_days(new)
+    if any(
+        _in_force(new, day) != (_in_force(old, day) if day <= last else [])
+        for day in days
+    ):
         raise _refuse(
             f"rule {after.get('name')} would give another answer up to {last}, or "
             "still give one after it"
@@ -562,100 +535,436 @@ def _fields_of(rules: SequenceNode, position: int):
     return _fields(rules.value[position])
 
 
-# --- Other files -----------------------------------------------------------------
+# --- Who reads an ended rule -------------------------------------------------------
+
+_WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_STRING_OR_COMMENT = re.compile(r"'[^'\n]*'|\"[^\"\n]*\"|#[^\n]*")
+# The path of a file in a reference such as ``us:policies/x/y#name``.
+_REFERENCE = re.compile(r""":\s*([^\s#"']+/[^\s#"']+)""")
+_PREFIX = re.compile(r"[A-Za-z][A-Za-z0-9_-]*\Z")
+# Every escape of a quoted YAML text: it can hide a letter or stick one to a name.
+_ESCAPE = re.compile(
+    r"\\(?:x([0-9A-Fa-f]{2})|u([0-9A-Fa-f]{4})|U([0-9A-Fa-f]{8})|\r?\n[ \t]*|(.))"
+)
+_RULE_ID = re.compile(r"([A-Za-z][A-Za-z0-9_-]*):([^#\s]+)#([A-Za-z_][A-Za-z0-9_]*)")
+PROGRAM_ROOT: Final = "programs/"
+# Fields of a rule that describe it. A name in any other field counts as read.
+_DESCRIBING = frozenset(
+    "name kind dtype unit period entity metadata source description label title "
+    "notes reason verification source_relation versions".split()
+)
 
 
 def _module_id(path: str) -> str:
     return path.removesuffix(".yaml").replace("/", ":", 1)
 
 
-def _formulas_after(rule: Mapping[str, Any], last: date) -> list[str]:
-    return [
-        version["formula"]
-        for _index, version, _start, end in _rule_effective_intervals(rule)
-        if (end is None or end > last) and isinstance(version.get("formula"), str)
-    ]
+def _file_of(reference: str) -> str:
+    """The file that an import or a reference means, in the engine's reading."""
+
+    target = reference.strip().strip("'\"").partition("#")[0].strip()
+    prefix, _mark, path = target.partition(":")
+    path = path.strip().strip("/").strip().strip("'\"")
+    path = posixpath.normpath(path or ".").removesuffix(".yaml")
+    return f"{prefix}/{path}.yaml"
 
 
-def _declared(tree: _Tree, path: str) -> dict[str, Mapping[str, Any]]:
-    payload = tree.decoded(path)
-    rules = payload.get("rules") if isinstance(payload, dict) else None
-    return {
-        rule["name"]: rule
-        for rule in (rules if isinstance(rules, list) else [])
-        if isinstance(rule, dict) and isinstance(rule.get("name"), str)
+def _bound(version: object, side: str) -> date | None | bool:
+    """The day of ``from`` or ``to``, ``None`` without one, ``False`` if unreadable."""
+
+    if not isinstance(version, dict):
+        return False
+    raw = [version[key] for key in (f"effective_{side}", side) if key in version]
+    if not raw or raw == [None]:
+        return None
+    text = raw[0].isoformat() if type(raw[0]) is date else raw[0]
+    try:
+        return date.fromisoformat(text) if len(raw) == 1 else False
+    except (TypeError, ValueError):
+        return False
+
+
+def _turning_days(versions: Sequence[object]) -> set[date]:
+    """The days on which another version can come into force."""
+
+    starts = {_bound(version, "from") for version in versions}
+    ends = {_bound(version, "to") for version in versions}
+    return {day for day in starts if isinstance(day, date)} | {
+        day + _DAY for day in ends if isinstance(day, date) and day != date.max
     }
 
 
-def other_files(
-    base_files: Mapping[str, bytes], module: str, rules: Sequence[str], last: date
-) -> tuple[list[dict[str, object]], set[tuple[str, str]]]:
-    """The files that name the module, and every rule that reads an ended one.
+def _in_force(versions: Sequence[object], day: date) -> list[int]:
+    """The holding versions with the latest start, as the engine chooses one.
 
-    A formula reads an imported rule by its bare name, and an import brings in
-    everything that the imported file imports. So a reader is a formula, in
-    force after the last day, that holds the name of an ended rule (or of a
-    reader of one) whose file it reaches.
+    A version with an unreadable day counts as in force beside them.
     """
 
-    tree = _Tree(base_files)
-    affected = {(module, name) for name in rules}
-    closures: dict[str, set[str]] = {}
+    unreadable, holding = [], []
+    for index, version in enumerate(versions):
+        start, end = _bound(version, "from"), _bound(version, "to")
+        if start is False or end is False:
+            unreadable.append(index)
+        elif (start or date.min) <= day <= (end or date.max):
+            holding.append((start or date.min, index))
+    latest = max(holding)[0] if holding else None
+    return sorted([*unreadable, *(i for start, i in holding if start == latest)])
+
+
+def _words(value: object) -> set[str]:
+    """Every word in the keys and texts of a value."""
+
+    if isinstance(value, dict):
+        return _words(list(value)) | _words(list(value.values()))
+    if isinstance(value, list):
+        return {word for item in value for word in _words(item)}
+    return set(_WORD.findall(value)) if isinstance(value, str) else set()
+
+
+def names_read_after(rule: Mapping[str, Any], last: date) -> set[str]:
+    """Every name that the rule can read on some day after the last one.
+
+    A rule of any kind counts, a formula beside the versions too, and a name in a
+    comment or a string as well: no reading of formulas has to be right for it.
+    """
+
+    read = _words({key: item for key, item in rule.items() if key not in _DESCRIBING})
+    versions = rule.get("versions")
+    if not isinstance(versions, list):
+        return read | _words(versions)
+    days = {last + _DAY} | {day for day in _turning_days(versions) if day > last}
+    for index in {index for day in days for index in _in_force(versions, day)}:
+        read |= _words(versions[index])
+    return read
+
+
+class _Loader(getattr(yaml, "CSafeLoader", yaml.SafeLoader)):
+    """Refuses a repeated key: PyYAML keeps the last one, which could hide a reader."""
+
+
+def _mapping(loader: _Loader, node: MappingNode) -> dict[object, object]:
+    # The engine doesn't merge ``<<``; as a plain key, what it holds still counts.
+    pairs = [
+        (
+            key.value
+            if key.tag == "tag:yaml.org,2002:merge"
+            else loader.construct_object(key, deep=True),
+            loader.construct_object(value, deep=True),
+        )
+        for key, value in node.value
+    ]
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("a mapping repeats a key")
+    return result
+
+
+_Loader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _mapping)
+
+
+def _undone(match: re.Match[str]) -> str:
+    code = match[1] or match[2] or match[3]
+    if code:
+        return chr(int(code, 16)) if int(code, 16) < 0x110000 else " "
+    if match[4] is None:
+        return ""
+    return match[4] if match[4] in '"\\/' else " "
+
+
+class _Files:
+    """The base files of one plan, read once."""
+
+    def __init__(self, base_files: Mapping[str, bytes]):
+        self.raw = {
+            path: raw
+            for path, raw in base_files.items()
+            if path.endswith(".yaml") and not path.startswith(".")
+        }
+        self.modules = {
+            path
+            for path in self.raw
+            if not path.startswith(PROGRAM_ROOT) and not path.endswith(".test.yaml")
+        }
+        self._documents: dict[str, object] = {}
+        self._rules: dict[str, dict[str, Mapping[str, Any]]] = {}
+        self._imports: dict[str, set[str] | None] = {}
+        self._read: dict[str, dict[str, set[str]]] = {}
+        self._texts: dict[str, str] = {}
+        self._holding: dict[str, set[str]] = {}
+        self._references: dict[str, set[str]] | None = None
+
+    def document(self, path: str) -> object:
+        if path not in self._documents:
+            try:
+                self._documents[path] = yaml.load(  # noqa: S506
+                    self.raw[path].decode("utf-8"), Loader=_Loader
+                )
+            except (yaml.YAMLError, TypeError, ValueError) as exc:
+                raise _refuse(
+                    f"cannot read {path}, which may read an ended rule"
+                ) from exc
+        return self._documents[path]
+
+    def text(self, path: str) -> str:
+        """The file's text, and once more with its escapes undone.
+
+        This text only chooses the files to read, so what it holds twice or
+        wrongly costs time and nothing else.
+        """
+
+        if path not in self._texts:
+            text = self.raw[path].decode("utf-8", "replace")
+            if "\\" in text:
+                text += "\n" + _ESCAPE.sub(_undone, text)
+            self._texts[path] = text
+        return self._texts[path]
+
+    def holding(self, texts: set[str]) -> list[str]:
+        """Every file that holds one of the texts anywhere, in a longer word too."""
+
+        for text in texts - self._holding.keys():
+            self._holding[text] = {path for path in self.raw if text in self.text(path)}
+        return sorted({path for text in texts for path in self._holding[text]})
+
+    def rules(self, path: str) -> dict[str, Mapping[str, Any]]:
+        if path not in self._rules:
+            document = self.document(path)
+            rules = document.get("rules") if isinstance(document, dict) else None
+            found: dict[str, Mapping[str, Any]] = {}
+            for rule in rules if isinstance(rules, list) else [rules]:
+                if rule is None:
+                    continue
+                if not isinstance(rule, dict):
+                    raise _refuse(f"cannot read {path}, which has a rule of no fields")
+                name = str(rule.get("name"))
+                if name in found:
+                    raise _refuse(f"{path} has two rules with the name {name}")
+                found[name] = rule
+            self._rules[path] = found
+        return self._rules[path]
+
+    def _named_by(self) -> dict[str, set[str]]:
+        """For every file, the modules that hold a reference to it anywhere."""
+
+        if self._references is None:
+            self._references = {}
+            files: dict[tuple[str, str], str] = {}
+            for path in self.modules:
+                text = self.text(path)
+                for match in _REFERENCE.finditer(text):
+                    prefix = _PREFIX.search(
+                        text, max(0, match.start() - 40), match.start()
+                    )
+                    if prefix is None:
+                        continue
+                    key = prefix[0], match[1].rstrip(",;)]}")
+                    if key not in files:
+                        files[key] = _file_of(":".join(key))
+                    self._references.setdefault(files[key], set()).add(path)
+        return self._references
+
+    def naming(self, module: str) -> set[str]:
+        """The modules that name this one, directly or through another one."""
+
+        found: set[str] = set()
+        pending = [module]
+        while pending:
+            more = self._named_by().get(pending.pop(), set()) - found - {module}
+            found |= more
+            pending.extend(more)
+        return found
+
+    def setters(self, names: set[str]) -> list[dict[str, Any]]:
+        """The relations with a target, in every file that holds one of the names."""
+
+        return [
+            relation
+            for path in self.holding(names)
+            if path in self.modules and "source_relation" in self.text(path)
+            for rule in self.rules(path).values()
+            if isinstance(relation := rule.get("source_relation"), dict)
+            and "target" in relation
+        ]
+
+    def imports(self, path: str) -> set[str] | None:
+        """Every file that this one imports, or ``None`` if one of them is unknown."""
+
+        if path not in self.raw:
+            return None
+        if path not in self._imports:
+            seen: set[str] | None = set()
+            pending = [path]
+            while pending and seen is not None:
+                document = self.document(pending.pop())
+                items = document.get("imports") if isinstance(document, dict) else None
+                for item in items if isinstance(items, list) else [items]:
+                    if item is None:
+                        continue
+                    target = _file_of(str(item))
+                    if not isinstance(item, str) or target not in self.raw:
+                        seen = None
+                        break
+                    if target not in seen:
+                        seen.add(target)
+                        pending.append(target)
+            self._imports[path] = seen
+        return self._imports[path]
+
+    def gets_from_elsewhere(self, path: str, name: str, source: str) -> bool:
+        """Whether the name comes from an import, and not from the source."""
+
+        imports = self.imports(path)
+        return (
+            imports is not None
+            and source not in imports
+            and any(name in self.rules(target) for target in imports)
+        )
+
+    def read_after(self, path: str, last: date) -> dict[str, set[str]]:
+        """What each rule of the file can read after the last day."""
+
+        if path not in self._read:
+            self._read[path] = {
+                name: names_read_after(rule, last)
+                for name, rule in self.rules(path).items()
+            }
+        return self._read[path]
+
+
+def _texts(value: object) -> list[str]:
+    if isinstance(value, dict):
+        return _texts(list(value)) + _texts(list(value.values()))
+    if isinstance(value, list):
+        return [text for item in value for text in _texts(item)]
+    return [value] if isinstance(value, str) else []
+
+
+def _inside(path: str) -> str:
+    """The path as a program's scope writes it: without jurisdiction and ending."""
+
+    return path.removesuffix(".yaml").partition("/")[2]
+
+
+def programs_with(files: _Files, module: str) -> dict[str, dict[str, Any]]:
+    """Every program whose scope holds the file, or a file that names it."""
+
+    wanted = {_inside(path) for path in files.naming(module) | {module}}
+    found = {}
+    for program in sorted(files.raw):
+        if not program.startswith(PROGRAM_ROOT):
+            continue
+        document = files.document(program)
+        if not isinstance(document, dict):
+            raise _refuse(f"cannot read the program {program}")
+        if any(
+            path == entry or path.startswith(f"{entry}/") or "*" in entry
+            for entry in _scope(document)
+            for path in wanted
+        ):
+            found[program] = document
+    return found
+
+
+def _scope(program: Mapping[str, Any]) -> set[str]:
+    return {
+        text.removesuffix(".yaml").strip("/") for text in _texts(program.get("scope"))
+    }
+
+
+def _joined(
+    files: _Files, module: str, programs: Mapping[str, Mapping[str, Any]]
+) -> set[str]:
+    """Every file that some file or program puts together with this one."""
+
+    scope = {entry for program in programs.values() for entry in _scope(program)}
+    folders = tuple(f"{entry}/" for entry in scope)
+    roots = files.naming(module) | {module}
+    for path in files.modules:
+        inside = _inside(path)
+        if inside in scope or inside.startswith(folders):
+            roots.add(path)
+    joined = set(roots)
+    for path in roots:
+        imports = files.imports(path)
+        if imports is None or any("*" in entry for entry in scope):
+            return set(files.modules)
+        joined |= imports
+    return joined
+
+
+def rules_without_an_answer(
+    files: _Files,
+    module: str,
+    rules: Sequence[str],
+    last: date,
+    programs: Mapping[str, Mapping[str, Any]],
+) -> tuple[set[tuple[str, str]], set[tuple[str, str]]]:
+    """The ended rules with every rule that can lose its answer, and those by ``sets``.
+
+    A formula reads a rule of another file by its bare name, and the name can be
+    joined by that file's imports, by a third file or by a program. So a rule reads
+    an ended one when it holds the name after the last day, its file neither defines
+    the name nor gets it from somewhere else, and something joins the two files. A
+    file with an unknown import counts as joined.
+
+    A ``sets`` relation hands the value of a rule to a rule of another file, which
+    then answers as it does, wherever the ended file is included.
+    """
+
+    lost = {(module, name) for name in rules}
+    handed: set[tuple[str, str]] = set()
+    joined = _joined(files, module, programs)
     while True:
-        names = {name for _path, name in affected}
-        found: set[tuple[str, str]] = set()
-        for path in sorted(tree.files):
-            raw = tree.files[path]
-            if path == module or not (
-                b"\\" in raw or any(name.encode() in raw for name in names)
+        names = {name for _path, name in lost}
+        before = len(lost), len(handed)
+        for path in files.holding(names):
+            if path not in files.modules or (
+                path not in joined and files.imports(path) is not None
             ):
                 continue
-            try:
-                declared = _declared(tree, path)
-                if path not in closures:
-                    closures[path] = import_closure(tree, path)
-            except PinCascadeError as exc:
-                raise _refuse(
-                    f"cannot read {path}, which may read an ended rule: {exc}"
-                ) from exc
-            for name, rule in declared.items():
-                if (path, name) in affected:
+            for name, read in files.read_after(path, last).items():
+                rule = (path, name)
+                if not read & names or (rule in lost and rule not in handed):
                     continue
-                for formula in _formulas_after(rule, last):
-                    used = _formula_local_identifiers(
-                        _blank_formula_strings_and_comments(formula)
+                sources = {
+                    (source, used)
+                    for source, used in lost
+                    if used in read
+                    and (source, used) != rule
+                    and (
+                        path == source
+                        or used not in files.rules(path)
+                        and not files.gets_from_elsewhere(path, used, source)
                     )
-                    if any(
-                        target in used
-                        and (
-                            source == path
-                            or source in closures[path]
-                            and target not in declared
-                        )
-                        for source, target in affected
-                    ):
-                        found.add((path, name))
-        if not found:
-            break
-        affected |= found
-    marker = re.compile(re.escape(_module_id(module).encode()) + rb"(?![\w./-])")
-    listed = {path for path, _name in affected if path != module} | {
-        path
-        for path, raw in tree.files.items()
-        if path != module and marker.search(raw)
-    }
-    return (
-        [
-            {
-                "path": path,
-                "readers_after_last_day": sorted(
-                    name for owner, name in affected if owner == path
-                ),
+                }
+                if sources - handed:
+                    lost.add(rule)
+                    handed.discard(rule)
+                elif sources:
+                    lost.add(rule)
+                    handed.add(rule)
+        for relation in files.setters(names):
+            given = {
+                (_file_of(f"{prefix}:{path}"), name)
+                for prefix, path, name in _RULE_ID.findall(str(relation.get("value")))
             }
-            for path in sorted(listed)
-        ],
-        affected,
-    )
+            if not given & lost and (
+                given or not _words(relation.get("value")) & names
+            ):
+                continue
+            target = _RULE_ID.fullmatch(str(relation["target"]))
+            if target is None:
+                raise _refuse(
+                    f"a relation sets {relation['target']!r} from an ended rule, "
+                    "which is no rule of a file"
+                )
+            path = _file_of(target[0])
+            joined |= {path, *(files.imports(path) or ())} & files.modules
+            if (path, target[3]) not in lost:
+                handed.add((path, target[3]))
+                lost.add((path, target[3]))
+        if before == (len(lost), len(handed)):
+            return lost, handed
 
 
 def _period_start(value: object) -> date | None:
@@ -671,28 +980,46 @@ def _period_start(value: object) -> date | None:
         return None
 
 
-def _require_no_later_case(
-    base_files: Mapping[str, bytes], affected: set[tuple[str, str]], last: date
-) -> None:
-    """No companion case may ask an ended rule, or a reader, for a later day."""
+def _asks(files: _Files, own: str, key: str, rules: set[tuple[str, str]]) -> bool:
+    """Whether a companion's output key can mean one of the rules."""
 
-    outputs = {f"{_module_id(path)}#{name}" for path, name in affected}
-    for path in sorted({path for path, _name in affected}):
-        companion = companion_path(Path(path)).as_posix()
-        if companion not in base_files:
+    names = {name for _path, name in rules}
+    identity = _RULE_ID.fullmatch(key)
+    if identity is not None:
+        path, name = _file_of(key), identity[3]
+        return (path, name) in rules or (name in names and path not in files.raw)
+    name = key.rpartition("#")[2]
+    return (own, name) in rules or (
+        name in names and (own not in files.raw or name not in files.rules(own))
+    )
+
+
+def _require_no_later_case(
+    files: _Files,
+    module: str,
+    lost: set[tuple[str, str]],
+    handed: set[tuple[str, str]],
+    last: date,
+) -> None:
+    """No companion case of any file may ask one of these rules for a later day.
+
+    A rule that only ``sets`` reaches keeps its answer where the ended file isn't
+    included, so there only the cases of its State and of files that name it count.
+    """
+
+    naming, home = files.naming(module), module.split("/")[0]
+    for companion in files.holding({name for _path, name in lost}):
+        if not companion.endswith(".test.yaml"):
             continue
-        own = {name for owner, name in affected if owner == path}
-        try:
-            cases = yaml.safe_load(base_files[companion])
-        except yaml.YAMLError as exc:
-            raise _refuse(f"cannot read the companion cases {companion}") from exc
+        own = companion.removesuffix(".test.yaml") + ".yaml"
+        inside = companion.split("/")[0] == home or own in naming
+        counted = lost if inside else lost - handed
+        cases = files.document(companion)
         if isinstance(cases, dict):
             cases = cases.get("cases", cases.get("tests"))
-        for number, case in enumerate(cases or [], 1):
+        for number, case in enumerate(cases if isinstance(cases, list) else [], 1):
             asked = case.get("output") if isinstance(case, dict) else None
-            if not isinstance(asked, dict) or not any(
-                str(key) in outputs or str(key) in own for key in asked
-            ):
+            if not any(_asks(files, own, text, counted) for text in _texts(asked)):
                 continue
             start = _period_start(case.get("period"))
             if start is None or start > last:
@@ -702,39 +1029,97 @@ def _require_no_later_case(
                 )
 
 
+def _require_no_shown_name(
+    programs: Mapping[str, Mapping[str, Any]], lost: set[tuple[str, str]]
+) -> None:
+    """No program with the ended file may show a rule that loses its answer.
+
+    A name counts anywhere outside the scope: in the outputs and in every
+    transformation, whether an output needs that one or not.
+    """
+
+    names = {name for _path, name in lost}
+    for path, program in programs.items():
+        shown = names & _words({k: v for k, v in program.items() if k != "scope"})
+        if shown:
+            raise _refuse(
+                f"the program {path} shows {', '.join(sorted(shown))}, which has no "
+                "answer after the last day"
+            )
+
+
 # --- One plan ----------------------------------------------------------------------
 
 
-def _require_new_state(
-    raw: bytes, section: Mapping[str, Any], rules: Sequence[str]
-) -> None:
-    """Every ended rule that reads no other ended rule has its new amount."""
+def _last_version(name: str, rule: Mapping[str, Any]) -> Mapping[str, Any]:
+    days = _version_starts(name, rule)
+    return rule["versions"][max(range(len(days)), key=lambda i: days[i][0])]
 
-    state = section["new_state"]
-    if state["kind"] != NEW_STATE_AMOUNTS:
+
+def _require_new_state(
+    own: Mapping[str, Mapping[str, Any]], section: Mapping[str, Any]
+) -> None:
+    """Every ended rule whose formula reads no other ended rule has its new state.
+
+    Here a name in a comment or a string must not count: it would excuse a rule
+    from naming what changed.
+    """
+
+    state, rules = section["new_state"], section["rules"]
+    if state["kind"] == NEW_STATE_PROGRAM_CHANGED:
         return
-    content = raw.decode("utf-8")
-    amounts = {entry["rule"]: Decimal(entry["amount"]) for entry in state["amounts"]}
-    readers = {use.rule for use in local_rule_uses(content) if use.used in rules}
-    missing = [name for name in rules if name not in readers and name not in amounts]
+    entries = {entry["rule"]: entry for entry in state[state["kind"]]}
+    missing = [
+        name
+        for name in rules
+        if name not in entries
+        and not _formula_names(_last_version(name, own[name])) & (set(rules) - {name})
+    ]
     if missing:
         raise _refuse(
-            "new_state gives no new amount for "
-            f"{', '.join(missing)}; an end must not hide what changed"
+            f"new_state gives nothing new for {', '.join(missing)}; an end must not "
+            "hide what changed"
         )
-    decoded = {rule["name"]: rule for rule in yaml.safe_load(content)["rules"]}
-    for name, amount in amounts.items():
-        rule = decoded[name]
-        days = _version_starts(name, rule)
-        version = rule["versions"][max(range(len(days)), key=lambda i: days[i][0])]
-        if "values" in version or rule.get("indexed_by") is not None:
+    for name, entry in entries.items():
+        version = _last_version(name, own[name])
+        table = "values" in version or own[name].get("indexed_by") is not None
+        if table != (state["kind"] == NEW_STATE_TABLES):
             raise _refuse(
-                f"rule {name} has a table of amounts; one new amount can't state "
-                "what changed"
+                f"rule {name} has {'a' if table else 'no'} table of amounts; its new "
+                f"state is of the kind {NEW_STATE_TABLES if table else NEW_STATE_AMOUNTS}"
             )
+        if table:
+            leaves = " ".join(map(str, _leaves(version.get("values"))))
+            present = set().union(*_amounts(leaves))
+            quote = _YEAR.sub(" ", _without_dates(entry["quote"]))
+            if all(forms & present for forms in _amounts(quote)):
+                raise _refuse(
+                    f"the quote for the table {name} prints no amount that its present "
+                    "table lacks"
+                )
+            continue
         old = str(version.get("formula")).strip()
-        if _NUMERIC_LITERAL.fullmatch(old) and Decimal(old) == amount:
+        if _NUMERIC_LITERAL.fullmatch(old) and Decimal(old) == Decimal(entry["amount"]):
             raise _refuse(f"the new amount of rule {name} is its present amount {old}")
+
+
+def _formula_names(version: Mapping[str, Any]) -> set[str]:
+    formula = version.get("formula")
+    if not isinstance(formula, str):
+        return set()
+    return set(_WORD.findall(_STRING_OR_COMMENT.sub(" ", formula)))
+
+
+def _leaves(value: object) -> list[object]:
+    if isinstance(value, dict):
+        value = list(value.values())
+    if isinstance(value, list):
+        return [leaf for item in value for leaf in _leaves(item)]
+    return [value]
+
+
+def _named(readers: Sequence[tuple[str, str]]) -> str:
+    return ", ".join(f"{path} ({name})" for path, name in sorted(readers))
 
 
 def build_end_dates(
@@ -746,24 +1131,43 @@ def build_end_dates(
     rules, last = section["rules"], last_day(section)
     path = module.as_posix()
     after, ended = rewrite_module(base_files[path], rules=rules, last=last)
-    _require_new_state(base_files[path], section, rules)
-    listed, affected = other_files(base_files, path, rules, last)
-    readers = [item for item in listed if item["readers_after_last_day"]]
-    if readers and section["new_state"]["kind"] == NEW_STATE_AMOUNTS:
+    files = _Files(base_files)
+    _require_new_state(files.rules(path), section)
+
+    programs = programs_with(files, path)
+    lost, handed = rules_without_an_answer(files, path, rules, last, programs)
+    late = sorted(name for owner, name in lost if owner == path and name not in rules)
+    if late:
         raise _refuse(
-            "other files read an ended rule after the last day: "
-            + "; ".join(
-                f"{item['path']} ({', '.join(item['readers_after_last_day'])})"
-                for item in readers
-            )
-            + ". An end alone would refuse people whom the old amount still answers "
-            "right, so the new rule must land in the same change. That is a new "
-            "encoding, not this command"
+            "these rules of the same file read an ended rule after the last day "
+            f"and must end with it: {', '.join(late)}"
         )
-    _require_no_later_case(base_files, affected, last)
+    readers = {(owner, name) for owner, name in lost if owner != path}
+    state = section["new_state"]
+    if state["kind"] == NEW_STATE_PROGRAM_CHANGED:
+        listed = {(entry["path"], entry["rule"]) for entry in state["readers"]}
+        if listed != readers:
+            raise _refuse(
+                "new_state readers must be exactly the rules of other files that lose "
+                f"their answer; missing: {_named(readers - listed) or 'none'}; not a "
+                f"reader: {_named(listed - readers) or 'none'}"
+            )
+    elif readers:
+        raise _refuse(
+            f"other files read an ended rule after the last day: {_named(readers)}. An "
+            "end alone would refuse people whom the old amount still answers right, so "
+            "the new rule must land in the same change. That is a new encoding, not "
+            "this command"
+        )
+    _require_no_later_case(files, path, lost, handed, last)
+    _require_no_shown_name(programs, lost)
     return after, {
         "path": path,
         "ended_rules": ended,
-        "files_that_name_the_module": listed,
+        "readers_in_other_files": [
+            {"path": owner, "rule": name} for owner, name in sorted(readers)
+        ],
+        "files_that_name_the_module": sorted(files.naming(path)),
+        "programs_that_include_the_module": sorted(programs),
         "cited_sources": sorted({citation for citation, _ in cited_sources(section)}),
     }
