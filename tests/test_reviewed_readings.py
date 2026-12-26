@@ -58,6 +58,7 @@ def entry(text, phrase=CLASS):
         label = re.search(r"(?:\(\w\) )?$", text[: text.index(phrase)])
         row |= dict(physical_start=label.start(), text=label[0] + phrase)
         row |= dict(fixed_by=FIX, operand_words=[["base", "amount"]])
+        row |= dict(must_also_answer=[])
     return row
 
 
