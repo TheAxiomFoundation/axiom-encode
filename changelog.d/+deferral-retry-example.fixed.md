@@ -1,0 +1,1 @@
+The retry message for an imprecise deferral now shows an example that the deferral check accepts, for U.S. law (`Cannot be computed until 26 U.S.C. 152(c) is encoded.`) and for the example that every other country gets (`Cannot be computed until § 26 is encoded.`).
