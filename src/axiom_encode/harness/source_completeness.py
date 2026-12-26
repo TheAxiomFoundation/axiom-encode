@@ -46319,8 +46319,7 @@ _POVERTY_ACRONYM_WORDS = {
 }
 
 
-# Postal abbreviations are significant even when ordinary short selector
-# words are ignored. Multiword names must match as a unit.
+# States and territories by postal code, and two names of the 48 adjoining States.
 _POVERTY_PLACES = dict(
     entry.split("=")
     for entry in """
@@ -46340,11 +46339,7 @@ _POVERTY_PLACES = dict(
 _POVERTY_PLACE_CODES = {name: code for code, name in _POVERTY_PLACES.items()}
 _POVERTY_PLACE_PATTERN = re.compile(
     r"(?:^|_)(?P<place>"
-    + "|".join(
-        sorted(
-            _POVERTY_PLACE_CODES.keys() | _POVERTY_PLACES.keys(), key=len, reverse=True
-        )
-    )
+    + "|".join(sorted(_POVERTY_PLACE_CODES.keys() | _POVERTY_PLACES.keys()))
     + r")(?=_|$)"
 )
 
@@ -46363,26 +46358,61 @@ def _percentage_place_evidence(
     return f"{heading} {clause_start}{clause_end}", citation
 
 
+def _poverty_name_places(name: str) -> list[re.Match[str]]:
+    """The places in the name of a poverty amount.
+
+    A place written out counts anywhere. A postal code counts only at either end of
+    the name or beside the amount's own words (``fpg_ak``): "in", "or" and "as" are
+    ordinary words as well (``fpg_for_individual_or_household``).
+    """
+
+    places = []
+    for match in _POVERTY_PLACE_PATTERN.finditer(name):
+        before = name[: match.start()].rpartition("_")[2]
+        after = name[match.end() :].removeprefix("_").partition("_")[0]
+        if (
+            match["place"] in _POVERTY_PLACE_CODES
+            or not (before and after)
+            or _POVERTY_NAME_WORD.fullmatch(before)
+            or _POVERTY_NAME_WORD.fullmatch(after)
+        ):
+            places.append(match)
+    return places
+
+
 def _percentage_place_named(place: str, evidence: tuple[str, str]) -> bool:
     text, citation = evidence
     code = _POVERTY_PLACE_CODES.get(place, place)
-    # Read whole names ("West Virginia" is not Virginia). Codes in prose
-    # must be uppercase so "in" and "or" do not name states.
-    if re.search(rf"\b{code.upper()}\b", text):
+    # A code counts in capitals, so that "in" and "or" name no State, and as the
+    # jurisdiction of the citation path.
+    if re.search(rf"\b{code.upper()}\b", text) or code in re.split(
+        r"[-/]", citation.partition("/")[0]
+    ):
         return True
-    for words, allow_codes in ((text, False), (citation, True)):
-        normalized = re.sub(r"\W+", "_", words.lower())
-        for match in _POVERTY_PLACE_PATTERN.finditer(normalized):
-            found = match["place"]
-            if found == _POVERTY_PLACES[code] or (allow_codes and found == code):
-                return True
-    return False
+    # Read whole names ("West Virginia" is not Virginia).
+    words = re.sub(r"\W+", "_", f"{text} {citation}".lower())
+    return any(
+        match["place"] == _POVERTY_PLACES[code]
+        for match in _POVERTY_PLACE_PATTERN.finditer(words)
+    )
 
 
+_POVERTY_NAME_WORD = re.compile(r"federal|poverty|fp[gl]|guidelines?|levels?")
+# Behind "of", only these words may stand before the poverty amount: "60% of state
+# median income (200% FPG)" and "60% of SMI or the FPG" take another base. Behind the
+# amount, only its household size still belongs to it.
 _POVERTY_BASE = re.compile(
-    r"\s*(?:%|percent)?\s*"
-    r"(?P<base>FP[GL]\b(?:\s+for\s+(?:(?:a|the)\s+)?"
-    r"(?:family|household)(?:\s+of\s+(?:the\s+same|that))?\s+size\b)?)",
+    r"\s*(?:%|percent)?\s*(?P<base>(?:FP[GL]|of\s+"
+    r"(?:(?:the|current|applicable|appropriate|annual|monthly|federal|income|HHS|"
+    r"(?:FY\s*)?(?:19|20)\d\d)\s+)*"
+    r"(?:FP[GL]|poverty\s+(?:income\s+)?(?:guidelines?|levels?)))\b"
+    r"(?:\s+for\s+(?:(?:a|the)\s+)?(?:family|household)"
+    r"(?:\s+of\s+(?:the\s+same|that))?\s+size\b)?)",
+    re.IGNORECASE,
+)
+# Not the second number of "5% of 100% FPL", which has no other base before it.
+_NEXT_PERCENTAGE = re.compile(
+    r"(?<![\d.])(?<!\bof\s)(?<!\bof\sthe\s)\d+(?:\.\d+)?\s*(?:%|percent\b)",
     re.IGNORECASE,
 )
 
@@ -46396,56 +46426,54 @@ def _source_percentage_base_matches(
 ) -> bool:
     """Require an explicit ``percent of`` base when the source provides one.
 
-    ``FPG`` or ``FPL`` directly behind the percentage is such a base without the
-    ``of``. Only "for ... size" still belongs to it: an amount printed further on
-    is another base.
+    The words of the input's name are looked for in the base as it is printed, up to
+    the next percentage. Only where that fails, ``FPG`` and ``FPL`` are read as their
+    words, in the text and in the name, also directly behind the percentage.
     """
 
     trailing_text = source_text[boundary.end :]
-    direct = _POVERTY_BASE.match(trailing_text)
-    explicit_base = direct or re.match(
+    next_percentage = _NEXT_PERCENTAGE.search(trailing_text)
+    if next_percentage is not None:
+        trailing_text = trailing_text[: next_percentage.start()]
+    explicit_base = re.match(
         r"\s*(?:%|percent)?\s+of\b(?P<base>[^,.;:]{1,160}?)"
-        r"(?=\s+(?:\d+(?:\.\d+)?\s*(?:%|percent\b)|"
-        r"\b(?:at\s+(?:least|most)|above|below|over|under|greater|more|"
-        r"exceed\w*|equal|after|before|less|minus|plus|subtract\w*|add\w*|"
-        r"reduc\w*|increas\w*)\b)|[,.;:]|$)",
+        r"(?=\s+\b(?:after|before|less|minus|plus|subtract\w*|add\w*|"
+        r"reduc\w*|increas\w*)\b|[,.;:]|$)",
         trailing_text,
         flags=re.IGNORECASE,
     )
-    if explicit_base is None:
-        return False
-    collapsed = _collapse_text(explicit_base.group("base")).lower()
-    if not direct and re.match(r"(?:the )?fp[gl]\s+for\b", collapsed):
-        # Apply the same size grammar to "of FPG for ..." before matching
-        # short input names that may rely only on the words "family size".
-        short = _POVERTY_BASE.match(collapsed.removeprefix("the "))
-        if short:
-            collapsed = short["base"]
     normalized = _normalized_selector_name(base_name)
-    places = list(_POVERTY_PLACE_PATTERN.finditer(normalized))
+    if explicit_base is not None and _percentage_tokens_match(
+        _collapse_text(explicit_base.group("base")).lower(),
+        tuple(normalized.split("_")),
+    ):
+        return True
+
+    poverty_base = _POVERTY_BASE.match(trailing_text)
+    if poverty_base is None:
+        return False
+    places = _poverty_name_places(normalized)
     if places:
         evidence = _percentage_place_evidence(
             source_text, boundary.start, place_context
         )
         if not all(_percentage_place_named(m["place"], evidence) for m in places):
             return False
-        normalized = _POVERTY_PLACE_PATTERN.sub("", normalized).strip("_")
-    selector_tokens = tuple(normalized.split("_"))
-    # Try the original words first. Expanding a short input name can add
-    # requirements absent from a reference such as "the guidelines".
-    if _percentage_tokens_match(collapsed, selector_tokens):
-        return True
-    collapsed = re.sub(
-        r"\bfp[gl]\b",
-        lambda acronym: " ".join(_POVERTY_ACRONYM_WORDS[acronym.group()]),
-        collapsed,
-    )
+    for place in reversed(places):
+        normalized = normalized[: place.start()] + normalized[place.end() :]
     selector_tokens = tuple(
         word
-        for token in selector_tokens
+        for token in normalized.strip("_").split("_")
         for word in _POVERTY_ACRONYM_WORDS.get(token, (token,))
     )
-    return _percentage_tokens_match(collapsed, selector_tokens)
+    return "poverty" in selector_tokens and _percentage_tokens_match(
+        re.sub(
+            r"\bfp[gl]\b",
+            lambda acronym: " ".join(_POVERTY_ACRONYM_WORDS[acronym.group()]),
+            _collapse_text(poverty_base["base"]).lower(),
+        ),
+        selector_tokens,
+    )
 
 
 def _percentage_tokens_match(collapsed: str, selector_tokens: tuple[str, ...]) -> bool:

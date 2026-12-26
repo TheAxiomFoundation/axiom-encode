@@ -14,6 +14,7 @@ import re
 import pytest
 
 from axiom_encode.harness.source_completeness import (
+    _percentage_place_named,
     _source_percentage_base_matches,
     analyze_complete_source_unit,
     collect_artifact_numeric_bindings,
@@ -316,15 +317,19 @@ def test_size_cannot_swallow_another_amount(middle):
         ("of state income 150 percent FPG", "fpg", False),
         ("of state income at most FPG", "fpg", False),
         ("of state income above FPG", "fpg", False),
-        ("of the aboveground FPG", "fpg", True),
-        ("of FPG for family 2 size", "family_size_fpg", False),
+        ("of the 2026 FPG", "fpg", True),
+        ("of the FY 2027 federal income poverty guidelines", "fpg", True),
+        ("of the Federal Poverty Income Guidelines (FPIG)", "fpg", True),
+        ("of the state income FPG", "fpg", False),
+        ("of the 20 FPG", "fpg", False),
+        # The words of the name are printed there, and that is enough.
+        ("of FPG for family 2 size", "family_size_fpg", True),
         ("of FPG for family size", "family_size_fpg", True),
         ("of FPG in Alaska", "fpg_ak", True),
         ("FPG. Alaska has other rules", "fpg_ak", False),
         ("FPG", "fpg_oh", False),
         ("FPG", "fpg_as", False),
         ("FPG", "fpg_vi", False),
-        ("of the lesser FPG", "fpg", True),
         ("of family size", "family_size", True),
         ("of the guidelines", "fpg", False),
         ("of the federal poverty guideline", "fpg", True),
@@ -336,6 +341,28 @@ def test_size_cannot_swallow_another_amount(middle):
         ("FPG in the lower 48", "lower_48_fpg", True),
         ("FPG in contiguous states", "contiguous_fpg", True),
         ("FPG in the state", "fpg_in", False),
+        # A place written out counts anywhere in the name.
+        ("FPG in Alaska", "fpg_for_alaska_household", True),
+        # A code counts at either end of the name and beside the amount.
+        ("FPG", "ak_household_fpg", False),
+        ("FPG", "fpg_for_household_ak", False),
+        ("FPG", "household_ak_poverty_guideline", False),
+        ("FPG", "household_ak_federal_poverty_guideline", False),
+        ("FPG", "federal_poverty_guideline_ak_household", False),
+        ("FPL", "poverty_level_ak_household", False),
+        ("FPG for family size", "fpg_ak_for_family_size", False),
+        ("FPG for family size", "family_size_ak_fpg", False),
+        ("FPG in Alaska for a family", "household_fpg_ak", True),
+        # Everywhere else it is a word: no Indiana, no Oregon.
+        ("FPG", "fpg_for_individual_or_household", True),
+        ("FPG", "fpg_for_person_in_household", True),
+        ("of the FPG in effect", "fpg_in_effect", True),
+        # A name that doesn't say poverty isn't its amount.
+        ("FPG for family size", "family_size", False),
+        ("FPG", "guideline_amount", False),
+        # The second number belongs to the same base.
+        ("of 100% FPL", "fpl", True),
+        ("of the 100% FPL", "fpl", True),
     ],
 )
 def test_base_at_a_numeric_token(suffix, base, matches):
@@ -348,6 +375,146 @@ def test_base_at_a_numeric_token(suffix, base, matches):
         _source_percentage_base_matches(text, boundary=boundary, base_name=base)
         is matches
     )
+
+
+@pytest.mark.parametrize(
+    "word",
+    [
+        "the",
+        "current",
+        "applicable",
+        "appropriate",
+        "annual",
+        "monthly",
+        "federal",
+        "HHS",
+    ],
+)
+def test_a_word_that_may_stand_before_the_amount(word):
+    text = f"133 percent of {word} FPG"
+    [boundary] = extract_typed_numeric_occurrences_from_text(text, profile="en-US")
+
+    assert _source_percentage_base_matches(text, boundary=boundary, base_name="fpg")
+
+
+@pytest.mark.parametrize(
+    ("citation", "place", "named"),
+    [
+        ("us-or/manual/fpg", "or", True),
+        ("us-mn/manual/or/or-1", "or", False),
+        ("us/guidance/poverty-guidelines/new-york", "ny", True),
+    ],
+)
+def test_the_citation_path_names_its_jurisdiction_or_a_whole_place(
+    citation, place, named
+):
+    evidence = ("income at or below 133% FPG", citation)
+
+    assert _percentage_place_named(place, evidence) is named
+
+
+# Pieces of stored pages and of the U.S. Code. Each prints the words of the name.
+STORED = (
+    (  # Louisiana, SNAP, E-0280, page 4
+        "When a BBCE household reports or the agency learns that their gross monthly "
+        "income exceeds 130% of the FPL for their household size, verification of the "
+        "household’s income must be requested.",
+        (("130% of the FPL for their household size", 1.3),),
+        "fpl_for_household_size",
+        ((">",), []),
+        ((">=",), [1.3]),
+    ),
+    (  # Georgia, SNAP, 3720, block 6
+        "When an AU reports income changes that exceed 130% of the FPL for the AU’s "
+        "size, the agency must reestablish the AU’s eligibility.",
+        (("130% of the FPL for the AU’s size", 1.3),),
+        "fpl_for_au_size",
+        ((">",), []),
+        ((">=",), [1.3]),
+    ),
+    (  # Wisconsin, FoodShare handbook, release 26-01, page 268
+        "A sponsored immigrant is considered indigent if the sum of the immigrant's "
+        "own income plus any cash, food, housing, in-kind assistance, or other "
+        "assistance provided by other individuals, including their sponsor does not "
+        "exceed 130% of the FPL for the FoodShare assistance group's size.",
+        (("130% of the FPL for the FoodShare assistance group's size", 1.3),),
+        "fpl_for_assistance_group_size",
+        (("<=",), []),
+        (("<",), [1.3]),
+    ),
+    (  # 26 USC 36B(c)(1)(A). Its first number has no base of its own.
+        "The term “applicable taxpayer” means, with respect to any taxable year, a "
+        "taxpayer whose household income for the taxable year equals or exceeds 100 "
+        "percent but does not exceed 400 percent of an amount equal to the poverty "
+        "line for a family of the size involved.",
+        (
+            ("equals or exceeds 100 percent", 1.0),
+            ("400 percent of an amount equal to the poverty line", 4.0),
+        ),
+        "poverty_line_for_family_size_involved",
+        ((">=", "<="), [1.0]),
+        ((">=", "<"), [1.0, 4.0]),
+    ),
+    (  # Nebraska, 475 NAC 1-002.64
+        "The training wage of at least 85% of the federal or state minimum wage may "
+        "be paid to employees under age 20 for up to 90 days under certain "
+        "conditions.",
+        (("85% of the federal or state minimum wage", 0.85),),
+        "federal_or_state_minimum_wage",
+        ((">=",), []),
+        ((">",), [0.85]),
+    ),
+)
+
+
+@pytest.mark.parametrize(("sentence", "limits", "base", "right", "wrong"), STORED)
+def test_what_main_reads_in_stored_law_stays_read(sentence, limits, base, right, wrong):
+    around = {
+        round(rate * 1000) + step for _excerpt, rate in limits for step in (-1, 0, 1)
+    }
+    for relations, missing in (right, wrong):
+        assert (
+            _missing_boundaries(
+                sentence,
+                limits,
+                *relations,
+                base=base,
+                incomes=(0, 500, *sorted(around), 9000),
+            )
+            == missing
+        )
+
+
+@pytest.mark.parametrize(
+    "rest",
+    [
+        " (200% FPG)",
+        "/200% FPG",
+        " or the FPG",
+        " and FPG",
+        "\n- the FPG table lists the family sizes",
+    ],
+)
+@pytest.mark.parametrize("median", ["state median income", "SMI"])
+def test_a_later_amount_does_not_lend_its_name(median, rest):
+    assert _missing_boundaries(
+        f"A family may enroll if its income is at or below 60% of {median}{rest}",
+        ((f"60% of {median}", 0.6),),
+        "<=",
+        base="fpg",
+        incomes=(0, 500, 599, 600, 601, 9000),
+    ) == [0.6]
+
+
+@pytest.mark.parametrize("between", [" but at most ", " (", "/"])
+def test_the_name_printed_behind_the_next_percentage_does_not_count(between):
+    """FPL is the base of the second percentage only."""
+
+    text = f"at least 100% of state median income{between}133% of FPL"
+    first, second = extract_typed_numeric_occurrences_from_text(text, profile="en-US")
+
+    assert not _source_percentage_base_matches(text, boundary=first, base_name="fpl")
+    assert _source_percentage_base_matches(text, boundary=second, base_name="fpl")
 
 
 def test_a_case_beside_the_limit_does_not_count():
