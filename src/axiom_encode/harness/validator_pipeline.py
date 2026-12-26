@@ -28703,10 +28703,22 @@ def _whole_notice_in_source(quote: str, source_texts: Mapping[str, str]) -> bool
             # Abbreviations such as D.C. can occur mid-sentence.
             if before.strip() and not match.group()[0].isupper():
                 continue
-            if re.match(r"\.?\s+[a-z]", after):
+            if re.search(r"\b(?:[A-Z]\.){2,}\s+$", before):
+                continue
+            # A list marker can look like the end of a sentence.
+            lead = re.sub(
+                r"(?<!\S)(?:[-*•]|\(?(?:\d{1,3}|[A-Za-z])[.)])[ \t]+$", "", before
+            )
+            if lead.rstrip(" \t\r\n*_").endswith((":", ",", ";", "–", "—", "-")):
+                continue
+            if quote.lower().endswith("d.c.") and not re.match(
+                r"\s*$|\s+The\b|\s*\n\s*\n", after
+            ):
+                continue
+            if re.match(r"\.?\s+(?!\([Aa]ttachment\b)[^A-Z\d\s]", after):
                 continue
             # A heading can govern intervening prose and numbered items.
-            if any(line.rstrip().endswith(":") for line in before.splitlines()):
+            if any(line.rstrip(" *_\t").endswith(":") for line in before.splitlines()):
                 continue
             return True
     return False

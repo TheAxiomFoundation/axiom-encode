@@ -181,6 +181,7 @@ def test_age_can_coincide_with_old_allowance(amount):
 
 
 _NOTICE = "The allowance is increased to $500."
+_DC_NOTICE = "The allowance is increased to $500 for the 48 States and D.C."
 
 
 @pytest.mark.parametrize(
@@ -190,6 +191,17 @@ _NOTICE = "The allowance is increased to $500."
         ("For elderly households:\n\n1. ", _NOTICE, ""),
         ("In Washington, D.C. ", _NOTICE.lower(), ""),
         ("In the U.S. ", _NOTICE.lower(), ""),
+        ("For refugees in the U.S. ", "SUA is increased to $686.", ""),
+        ("For elderly households: 1. ", "The allowance will increase to $500.", ""),
+        ("**For elderly households:**\n\n", _NOTICE, ""),
+        ("__For elderly households:__\nDetails follow.\n", _NOTICE, ""),
+        ("Provided the household is elderly,\n\n", _NOTICE, ""),
+        ("", _NOTICE, " (elderly households only)"),
+        ("", _NOTICE[:-1], " (elderly households only)"),
+        ("", _NOTICE[:-1], " Only for elderly households."),
+        ("", _DC_NOTICE, " (elderly households only)."),
+        ("", _DC_NOTICE, " - elderly households only."),
+        ("", _DC_NOTICE, " Only for elderly households."),
         (
             "",
             "The allowance is increased to $500 for the 48 states and D.C.",
