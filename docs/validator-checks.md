@@ -1929,6 +1929,68 @@ In every other text the citation stays as the patterns read it. So the check sti
 and the numbers of `chapter 51, 30, 60, and 90 days`. The size of the numbers is not compared:
 in `29 CFR 785.11, 786 hours worked` the 786 is asked for, also if it names a section.
 
+## Numbers that only name something
+
+Section numbers, act and form numbers, the year of a date, footnote marks and the count of
+a printed list mostly name something. Numeric recall doesn't ask a module for them in these
+printed forms
+([`numeric_recall_identifier_forms.py`](../src/axiom_encode/harness/numeric_recall_identifier_forms.py)):
+
+| Text | Not asked for | What has to be there |
+|---|---|---|
+| `OMB Control Number: 0938-1148` | both halves | the label, and four digits on each side; without a word for "number" one half needs a leading zero |
+| `Public Act 24-81`, `P.A. 24-81` in a Connecticut or Illinois unit | both halves | the label |
+| `Effective October 1, 2026 $616` | the 2026 | the word `Effective`, then month, day, comma and year directly before the dollar sign, and none of the three signs below that the date decides who gets the amount |
+| `CHANGE #04-2026 OCTOBER 01, 2026 360.01 DEDUCTIONS AND MAXIMUM ...` in a manual | the 360.01 | the citation path names section 360, the page's change notice stands directly before, a title follows that names no rate, factor or size and opens with no amount, and no other section's number stands before a title |
+| `referenced in 220.04 Loss of ...` in a manual or regulation of section 220 | the 220.04 | the citation path names section 220, the words before the number point to a section, and a word with a capital, a subdivision or the end of the sentence follows |
+| `provided at 364.400 (G)` in a regulation of section 364 | the 364.400 | the subdivision in brackets |
+| `Page 1 1.1 Standards ... 1.2 Formula ...` in a manual | each number of the run | the page's own header directly before, no gap, eight words or more between two numbers, titles that open differently, and no other `1.<n>` on the page |
+| `1 For SNAP purposes, ...` at the start of a line | the 1 | marks from 1 up to this number stand earlier, each glued to a word in small letters (`an elderly1 member`); no second line below starts with this number, no line beside it with the next one, and no numbered note is without its mark; the note opens with a function word and has eight words or more |
+| `four (4) criteria ... all of the following criteria: 1. ... 4. ...` | the four | the noun is requirements, criteria, conditions or tests, `all of the following` names the same noun, exactly four numbered items follow, and the sentences hold no word for a visit, service, treatment, item, unit, period of time, pregnancy, admission, person or amount |
+| `Digitally signed by ... Date: 2026.08.21 ... 10:39:52 -04'00'` | the 04 | the signature and its date stand before the clock time |
+| `(42 U.S.C. Sec. 8621`, `under 42 U.S.C. Sec. 8621` | the 42 | a bracket, a comma or a word like `under` stands before the title, and neither of the two lines above names an age, a limit or a rate |
+
+The number is left out only in that place. When a part is missing, the check goes on asking:
+`October 1, 2026 $616`, `360.01 Basic Grant`, `provided at 360.01 a month`, `four (4) visits
+per year`.
+
+**A date that decides.** The year before an amount stays when
+
+- the text has a second, different date behind `Effective` or directly before a dollar sign,
+  in a row, in a column or alone on its line. A date doesn't count when its sentence goes on
+  in small letters and holds no amount or percentage. So Colorado's 4.407.31, which opens
+  with `Effective October 1, 2008, a four-tiered ... allowance deduction was implemented`,
+  isn't asked for the 2025 of `Effective October 1, 2025 $594`, and the 2008 is read as
+  before;
+- the date's sentence, the sentence it follows or the heading above it has a word of a claim
+  or a comparison: claim, filed, date of service, contract, coverage, balance, born, prior
+  to, before, after, through, until, since, as of, between;
+- the words behind the amount go on with `for`, `if`, `when`, `and`, `or` or `to`.
+
+**Two readings of a page.** In a text without line breaks, a footnote opens behind a full
+stop, a space and a capital letter or a digit. `FNS unit` and `FNS units`, North Carolina's
+name for the household, don't count as the word "unit".
+
+An amending text prints the old amount in brackets: `amended to read as follows: ... is
+[$1,062] $1,100`. Behind these words the number reader drops a bracket that holds one
+dollar amount of 1,000 or more when a new dollar amount follows directly. The words hold up
+to the next heading, appendix, schedule or section. Elsewhere both amounts stay, and so does
+`[1,062]` without the sign, which can be a list of two numbers.
+
+**What these forms can still misread.** They read the text around a number, not its
+meaning, so a module isn't asked for the value in made-up texts like these:
+
+- one single date behind a condition in other words: `Households certified`, then
+  `Effective January 1, 2026 $625`;
+- an amount that equals a number of the page's own section: `360.01 GRANT PER MONTH` behind
+  the change notice of section 360, or `the amount found in 360.01 Basic Grant`;
+- a table of one row under a glued mark: `Number of cars excluded1`, then `1 If the car is
+  used to get to work on every day.`;
+- a number of tests to carry out: `must run four (4) tests`, with the four listed;
+- a value before a citation in a column of another name: `Term in months Authority`, then
+  `Under 18 U.S.C. Sec. 921`;
+- two rates in force inside the amended provision itself, one of them in brackets.
+
 ## The heading of a tax form
 
 In the marking "Protected B when completed" on a form of the Canada Revenue

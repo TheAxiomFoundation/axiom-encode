@@ -95,7 +95,7 @@ def test_control_every_other_sentence_of_the_reviews_reads_as_on_main(source):
         ("Under chapter 51, 30 days or 60 days after the notice.", [30, 60]),
         ("Under 7 CFR 273.9, 60 percent of income is counted.", [0.6]),
         ("Under 7 CFR 273.9, 7.5% of income is counted.", [0.075]),
-        ("Under 7 CFR 273.9, 60 % of income is counted.", [0.6]),
+        ("Under § 273.9, 60 % of income is counted.", [0.6]),
         # A percentage of another clause does not count.
         ("Pay 5 percent. Under 7 CFR 273.9, 60 percent is due.", [0.05, 0.6]),
         ("Under 7 CFR 273.9, 60 percent is due; 5 percent is not.", [0.05, 0.6]),

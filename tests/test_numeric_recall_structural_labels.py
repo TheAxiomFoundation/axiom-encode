@@ -204,6 +204,15 @@ def test_every_rule_is_registered():
         "citation/cfr-part-list",
         "form-code/virginia-full",
         "address/state-zip",
+        "form-code/omb-control-number",
+        "citation/public-act-number",
+        "date/year-before-amount",
+        "heading/own-section-number",
+        "reference/own-section-number",
+        "heading/section-run",
+        "footnote/marked-note",
+        "list-count/written-twice",
+        "date/signature-time-zone",
     }
 
 
