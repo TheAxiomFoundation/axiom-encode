@@ -238,8 +238,6 @@ SENTENCES = (
     "Effective October 1, 2025, the net income limit is {} of the FPL.",
     "Section 12: Standards A. Income 1. The gross standard is 200% of the yearly level "
     "divided by 12. 2. The net standard is {} of the yearly level divided by 12.",
-    "Each amount below is multiplied by the number of members:\n(a) The net income "
-    "limit is {} of the FPL.",
     "Double each amount:\n(a) The asset limit is the amount in the table.\n(b) The net "
     "income limit is {} of the FPL.",
     "The resource test counts {} of cash on hand.\n\nThe net income limit is {} of the "
@@ -387,6 +385,23 @@ def test_two_shares_in_one_sentence(second: str, mixed_up: bool):
     assert checks("100") == checks("130")
 
 
+@pytest.mark.parametrize(
+    ("sentence", "formula"),
+    (
+        ("The net income limit is sixfold {} of the FPL.", "level * share"),
+        ("The net limit is twice {} of the FPL for six months.", "level * share * 6"),
+    ),
+)
+def test_a_worded_stand_in_is_no_worded_multiple(sentence: str, formula: str):
+    """Six or two hundred percent stands in for "one hundred percent"."""
+
+    for printed, rate in (
+        ("one hundred thirty percent", 1.3),
+        ("one hundred percent", 1.0),
+    ):
+        assert _outcome(sentence, printed, rate, formula) == [UNWITNESSED]
+
+
 def test_only_one_of_two_shares_in_the_formula():
     for second in ("131", "150"):
         sentence = f"The limit is 100% of the FPL and {second}% of the other level."
@@ -473,6 +488,52 @@ def test_a_finding_does_not_move_to_another_clause(monkeypatch, clauses):
     assert sum(BY_TWELVE[0] in text for text in here if "formula branch" in text) == 1
 
 
+def test_findings_that_stay_keep_their_order(monkeypatch):
+    other = "The other income limit is 75% of the yearly poverty level."
+    source = " ".join((*BY_TWELVE, other))
+    rules = [
+        _share(quote=BY_TWELVE[0]),
+        _share("12", source, "months", "Count"),
+        _limit("level * share / months", source),
+    ]
+    cases = _cases(lambda row: row["level"] / 12)[:1]
+    here = [str(issue) for issue in _issues(rules, cases, source)]
+    assert _checks(rules, cases, source) == [UNWITNESSED] * 2
+    _as_on_main(monkeypatch)
+    assert here == [str(issue) for issue in _issues(rules, cases, source)]
+
+
+DOWN = "rounded down to the next lower dollar."
+
+
+def test_a_rounding_that_shows_one_clause_does_not_show_two(monkeypatch):
+    source = f"The net limit is 100% of the level, {DOWN} The other limit is {DOWN}"
+    rules = [_share(quote=source), _limit("floor(level * share)", source)]
+    cases = _cases(lambda row: math.floor(row["level"]))
+    here = [str(i) for i in _issues(rules, cases, source) if i.check == ROUNDING]
+    _as_on_main(monkeypatch)
+    assert here == [
+        str(i) for i in _issues(rules, cases, source) if i.check == ROUNDING
+    ]
+    assert len(here) == 1
+
+
+@pytest.mark.parametrize("percent", ("130", "100"))
+def test_two_roundings_with_a_share_each_in_one_formula(percent: str):
+    net = f"The net part is {percent}% of the level, {DOWN}"
+    other = f"The other part is {percent}% of the level, {DOWN}"
+    rate = int(percent) / 100
+    rules = [
+        _share(str(rate), net, "net_share"),
+        _share(str(rate), other, "other_share"),
+        _limit(
+            "floor(level * net_share) + floor(level * other_share)", f"{net} {other}"
+        ),
+    ]
+    cases = _cases(lambda row: 2 * math.floor(row["level"] * rate))
+    assert ROUNDING not in _checks(rules, cases, f"{net} {other}")
+
+
 @pytest.mark.parametrize("reverse", (False, True))
 def test_a_rounding_finding_does_not_move_to_another_clause(monkeypatch, reverse):
     clauses = [
@@ -535,6 +596,23 @@ def test_a_share_with_another_value():
 def test_a_one_that_nothing_names():
     for formula in ("level", "level * 1", "level * 1.00", "level + 0"):
         assert _refused([_share(), _limit(formula)], _cases(_level)), formula
+
+
+def test_a_clause_without_the_percentage_is_read_as_on_main(monkeypatch):
+    """The one place where 130 percent gets more: a 1.3 also shows this multiplication."""
+
+    above = "Each amount below is multiplied by the number of members:"
+    for percent, rate, refused in (("130%", 1.3, False), ("100%", 1.0, True)):
+        source = f"{above}\n(a) {SENTENCE.format(percent)}"
+        rules = [_share(str(rate), source), _limit("level * share", source)]
+        cases = _cases(lambda row: row["level"] * rate)
+        texts = [
+            str(i) for i in _issues(rules, cases, source) if i.check == UNWITNESSED
+        ]
+        assert bool(texts) is refused
+    assert len(texts) == 1 and above in texts[0]
+    _as_on_main(monkeypatch)
+    assert texts[0] in [str(issue) for issue in _issues(rules, cases, source)]
 
 
 @pytest.mark.parametrize("dtype", ("Count", "Integer", "Boolean", "Money", "Decimal"))

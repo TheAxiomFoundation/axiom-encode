@@ -70,7 +70,7 @@ def quoted_whole_shares(
 ) -> dict[str, tuple[str, ...]]:
     """The rates worth 1 in this case, with the "100 percent" that each quotes.
 
-    Only quotations count that the page itself has for the version in force.
+    ``environment`` holds the constants, so an input or a computed rate is none. Only quotations count that the page itself has for the version in force.
     """
 
     from . import source_completeness as sc
@@ -78,8 +78,7 @@ def quoted_whole_shares(
     shares = {}
     for name, declaration in declarations.items():
         if (
-            declaration.get("kind") != "parameter"
-            or str(declaration.get("dtype")).lower() != "rate"
+            str(declaration.get("dtype")).lower() != "rate"
             or sc._rulespec_runtime_decimal(environment.get(name)) != 1
         ):
             continue
