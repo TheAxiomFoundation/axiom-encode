@@ -146,11 +146,14 @@ def test_a_deferred_part_ends_the_amount(monkeypatch, change, passes):
         (2023, 4150, False),
         ("2023-06-01", 4150, False),
         ("later", 4150, False),
+        # A row can hold it too.
+        (2023, [4150], False),
     ],
 )
 def test_a_deferred_part_leaves_no_later_case(monkeypatch, year, paid, passes):
     payload = defer(made_up.nested(AMOUNT, ("paid", "net_cost", "(a)")))
-    cases = cases_of((2021, 7, dict(award=4150)), (year, paid, dict(paid=paid)))
+    cost = 7 if paid == 7 else 4150
+    cases = cases_of((2021, 7, dict(award=4150)), (year, cost, dict(paid=paid)))
     assert (not asks(monkeypatch, payload, cases)) is passes
 
 

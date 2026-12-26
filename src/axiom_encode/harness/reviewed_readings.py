@@ -579,11 +579,18 @@ def goes_on(row, text, both, named, amount, cases, deferred):
             for case in cases
         )
 
+    def printed(case, name):
+        # A row, or a rule named twice, can hold the amount too.
+        value = sc._test_case_asserted_output_value(case, name)
+        return (
+            value is sc._UNRESOLVED_CONDITION_VALUE
+            or isinstance(value, (list, dict))
+            or sc._asserted_formula_runtime_values_equal(named[name], amount, value)
+        )
+
     def unraised(day):
         return any(
-            sc._asserted_formula_runtime_values_equal(
-                named[name], amount, sc._test_case_asserted_output_value(case, name)
-            )
+            printed(case, name)
             for case in cases
             # A case with no readable day counts as a later one.
             if not sc._is_iso_calendar_date(sc._normalized_case_period(case))
