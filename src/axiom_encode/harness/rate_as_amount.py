@@ -61,6 +61,7 @@ class _Use(NamedTuple):
     cell: str | None = None  # None: no cell, or one that the formula doesn't tell.
     choices: tuple[frozenset[_Use], ...] = ()
     asks: tuple[str, ...] = ()  # What decides between the choices.
+    guarded: bool = False  # An enclosing selector reads this name or its index.
 
 
 _Uses = frozenset[_Use]
@@ -137,10 +138,11 @@ def _terms(formula: str) -> tuple[_Uses, tuple[_Uses, ...]]:
     compared: list[_Uses] = []
     branches: dict[str, tuple[_Uses, list[_Uses]]] = {}
 
-    def terms(node: ast.AST) -> _Uses:
+    def terms(node: ast.AST, guards: frozenset[str]) -> _Uses:
         match node:
             case ast.Name():
-                uses, inside = branches.get(node.id, (frozenset([_Use(node.id)]), []))
+                use = _Use(node.id, guarded=node.id in guards)
+                uses, inside = branches.get(node.id, (frozenset([use]), []))
                 together.extend(inside)
                 return uses
             case ast.Constant():
@@ -151,7 +153,7 @@ def _terms(formula: str) -> tuple[_Uses, tuple[_Uses, ...]]:
         start = len(together)
         # Not the operator, and not the name of a function.
         inside = node.args if isinstance(node, ast.Call) else ast.iter_child_nodes(node)
-        parts = [terms(part) for part in inside if isinstance(part, ast.expr)]
+        parts = [terms(part, guards) for part in inside if isinstance(part, ast.expr)]
         uses = frozenset().union(*parts)
         match node:
             case ast.BinOp(op=ast.Mult() | ast.Div()):
@@ -160,7 +162,12 @@ def _terms(formula: str) -> tuple[_Uses, tuple[_Uses, ...]]:
                 if any(all(map(_is_open, part)) for part in parts):
                     return frozenset([_NOTHING])
             case ast.Subscript(value=ast.Name(id=table), slice=ast.Constant(value=key)):
-                return frozenset([_Use(table, str(key))])
+                return frozenset([_Use(table, str(key), guarded=table in guards)])
+            case ast.Subscript(value=ast.Name(id=table), slice=index):
+                guarded = table in guards or any(
+                    isinstance(n, ast.Name) and n.id in guards for n in ast.walk(index)
+                )
+                return frozenset([_Use(table, guarded=guarded)])
             case ast.Subscript():
                 return parts[0]
             case ast.Compare():
@@ -178,21 +185,23 @@ def _terms(formula: str) -> tuple[_Uses, tuple[_Uses, ...]]:
                 return uses
         return frozenset([_OTHER])
 
-    def result(text: str) -> _Uses:
+    def result(text: str, guards: frozenset[str] = frozenset()) -> _Uses:
         while branch := s._first_formula_branch_node(text):
             for condition in branch.selectors:
-                result(condition)
+                result(condition, guards)
             start = len(together)
             # The arms of two matches can stand in another order.
             questions = (*branch.selectors, *branch.patterns)
             asks = tuple(" ".join(question.split()) for question in questions)
-            choice = _Use(choices=tuple(map(result, branch.choices)), asks=asks)
+            reads = guards.union(re.findall(r"\b\w+\b", " ".join(branch.selectors)))
+            choices = tuple(result(arm, reads) for arm in branch.choices)
+            choice = _Use(choices=choices, asks=asks)
             place = f"_branch_{len(branches)}"
             branches[place] = frozenset([choice]), together[start:]
             del together[start:]
             text = f"{text[: branch.start]}{place}{text[branch.end :]}"
         expression = s._parse_formula_expression(text)
-        return terms(expression) if expression else frozenset()
+        return terms(expression, guards) if expression else frozenset()
 
     try:
         return result(formula), (*together, *compared)
@@ -359,7 +368,10 @@ def rate_as_amount_issues(
         # Not a `Decimal`: 0.5 is 50 percent, but also what `floor(amount + 0.5)` adds.
         if types.get(use.name) != "rate":
             return False
-        cells = _held(applies[place][use.name], use.cell)
+        version = applies[place][use.name]
+        if use.guarded and 0 in _held(version, None):
+            return False
+        cells = _held(version, use.cell)
         # A cell of "0 percent" has the unit of the percentages beside it.
         whole = printed | ({0} & percentages - money)
         return (

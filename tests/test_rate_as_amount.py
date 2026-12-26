@@ -324,6 +324,29 @@ def test_money_can_give_the_same_value_as_a_printed_percentage(amount):
     assert not _asked("paid: income + fee_rate[1]", text)
 
 
+@pytest.mark.parametrize(
+    ("condition", "refused"),
+    [
+        ("sized_rate[size] == 0", False),
+        ("size == 1", False),
+        ("sized_rate[1] == 0", False),
+        ("is_member", True),
+    ],
+)
+def test_guard_on_a_rate_with_zero_or_its_index(condition, refused):
+    text = "The contribution rate is 0 percent for one member and 5 percent for two."
+    rules = f"paid: if {condition}: sized_rate[size] else: income * sized_rate[size]"
+    module = _dated(rules, "sized_rate", ("2020-01-01", {1: 0, 2: 0.05}))
+    assert bool(_asked(module, text)) is refused
+
+
+def test_a_guard_does_not_cover_another_use_of_the_rate():
+    text = "The contribution rate is 0 percent for one member and 5 percent for two."
+    rules = "paid: (if size == 1: sized_rate[size] else: 0) + sized_rate[size] + income"
+    module = _dated(rules, "sized_rate", ("2020-01-01", {1: 0, 2: 0.05}))
+    assert _asked(module, text)
+
+
 def test_a_cell_of_a_table_with_zero_percent():
     text = "The part is 0 percent for one member and 5 percent for two."
     module = _module("paid: income + sized_rate[size]")
