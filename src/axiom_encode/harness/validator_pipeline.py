@@ -23087,6 +23087,109 @@ def _existing_target_input_contract(
     )
 
 
+def _formula_without_strings_and_comments(formula: str) -> str:
+    """Blank out strings and comments, and keep every other character in its place."""
+
+    executable_formula = _QUOTED_STRING_PATTERN.sub(
+        lambda match: " " * len(match.group()), formula
+    )
+    return "\n".join(
+        (
+            line[:comment_start] + " " * (len(line) - comment_start)
+            if (comment_start := line.find("#")) >= 0
+            else line
+        )
+        for line in executable_formula.split("\n")
+    )
+
+
+def _relation_entity_names(relation: object) -> tuple[str, ...]:
+    """Return the two entity names of a relation, one for each slot, or nothing."""
+
+    spec = relation.get("data_relation") if isinstance(relation, Mapping) else None
+    arguments = spec.get("arguments") if isinstance(spec, Mapping) else None
+    if not isinstance(arguments, list) or len(arguments) != 2:
+        return ()
+    names = tuple(str(argument or "").strip() for argument in arguments)
+    return names if names[1] else ()
+
+
+def _counted_entities(
+    arguments: Sequence[str],
+    names: Sequence[str],
+    rules: Mapping[str, Mapping[str, object]],
+    infer: Callable[[Mapping[str, object]], tuple[str, ...]] = lambda _item: (),
+) -> set[str]:
+    """Return which of the two entities the counted rules and facts are about.
+
+    A count inside a condition is about the counted rows too. So if its relation shares
+    one entity with this one, the rows are of that entity.
+    """
+
+    slots = {name.lower() for name in names}
+    counted: set[str] = set()
+    for text in (arguments[0].partition(".")[2], *arguments[1:]):
+        inner_relations = _RELATION_AGGREGATE_PATTERN.findall(text)
+        for relation_name in inner_relations:
+            shared = slots & {
+                name.lower()
+                for name in _relation_entity_names(rules.get(relation_name))
+            }
+            counted |= shared if len(shared) == 1 else set()
+        for name in () if inner_relations else _formula_local_identifiers(text):
+            item = rules.get(name)
+            if isinstance(item, Mapping):
+                entities = infer(item) or (str(item.get("entity") or "").strip(),)
+                counted |= slots & {entity.lower() for entity in entities}
+    return counted
+
+
+def _aggregate_current_entity(
+    call: str,
+    relation_name: str,
+    owner: str,
+    rules: Mapping[str, Mapping[str, object]],
+    infer: Callable[[Mapping[str, object]], tuple[str, ...]],
+) -> str:
+    """Return the entity that must own one aggregate, or nothing if it isn't known.
+
+    By convention the second name of a relation counts the rows of the first. But the
+    names only give the entity of each slot (#1763), and a file can list them the other
+    way round. So two things set the convention aside:
+
+    - What is counted is about the second entity. Then the first one counts.
+    - Nothing says what is counted, and the owner is about the first entity. Then it
+      stays, unless the file's other counts over this relation follow the convention.
+
+    An owner about the second entity, or evidence for both, leaves it in place.
+    """
+
+    names = _relation_entity_names(rules.get(relation_name))
+    if not names:
+        return ""
+    first, second = (name.lower() for name in names)
+    if owner == second:
+        return names[1]
+    _, arguments = next(_relation_aggregate_call_arguments(call))
+    counted = _counted_entities(arguments, names, rules, infer)
+    if counted == {second}:
+        return names[0]
+    if counted or owner != first:
+        return names[1]
+    for rule in rules.values():
+        versions = rule.get("versions")
+        for version in versions if isinstance(versions, list) else ():
+            formula = version.get("formula") if isinstance(version, Mapping) else None
+            if not isinstance(formula, str):
+                continue
+            for _, arguments in _relation_aggregate_call_arguments(
+                _formula_without_strings_and_comments(formula)
+            ):
+                if arguments[0].partition(".")[0].strip() == relation_name:
+                    counted |= _counted_entities(arguments, names, rules)
+    return names[1] if counted == {first} else ""
+
+
 def _surface_inferred_relation_entities(
     rule: Mapping[str, object],
     rules: Mapping[str, Mapping[str, object]],
@@ -23120,17 +23223,7 @@ def _surface_inferred_relation_entities(
         formula = version.get("formula") if isinstance(version, Mapping) else None
         if not isinstance(formula, str):
             continue
-        executable_formula = _QUOTED_STRING_PATTERN.sub(
-            lambda match: " " * len(match.group()), formula
-        )
-        executable_formula = "\n".join(
-            (
-                line[:comment_start] + " " * (len(line) - comment_start)
-                if (comment_start := line.find("#")) >= 0
-                else line
-            )
-            for line in executable_formula.split("\n")
-        )
+        executable_formula = _formula_without_strings_and_comments(formula)
         aggregate_calls: list[tuple[str, int, int]] = []
         for aggregate_match in _RELATION_AGGREGATE_PATTERN.finditer(executable_formula):
             if any(
@@ -23159,19 +23252,22 @@ def _surface_inferred_relation_entities(
                             )
                         )
                         break
-        for relation_name, _, _ in aggregate_calls:
-            relation = rules.get(relation_name)
-            if not isinstance(relation, Mapping):
-                continue
-            relation_spec = relation.get("data_relation")
-            if not isinstance(relation_spec, Mapping):
-                continue
-            arguments = relation_spec.get("arguments")
-            if not isinstance(arguments, list) or len(arguments) != 2:
-                continue
-            current_entity = str(arguments[1] or "").strip().lower()
+        for relation_name, start, end in aggregate_calls:
+            current_entity = _aggregate_current_entity(
+                executable_formula[start:end],
+                relation_name,
+                entity,
+                rules,
+                functools.partial(
+                    _surface_inferred_relation_entities,
+                    rules=rules,
+                    seen=next_seen,
+                    memo=memo,
+                    cyclic_names=cyclic_names,
+                ),
+            )
             if current_entity:
-                required_entities[current_entity] = str(arguments[1]).strip()
+                required_entities[current_entity.lower()] = current_entity
         same_scope_formula = executable_formula
         for _, start, end in reversed(aggregate_calls):
             same_scope_formula = (
@@ -23305,12 +23401,19 @@ def build_existing_target_oracle_contract(
         if (mapping := exact_mappings.get(f"{target}#{name}")) is not None
         and getattr(mapping, "mapping_type", None) != "not_comparable"
     )
+    raw_inputs = payload.get("inputs")
+    # A fact can be counted as well as a rule.
+    facts_and_rules = {
+        str(item.get("name") or "").strip(): item
+        for item in (raw_inputs if isinstance(raw_inputs, list) else [])
+        if isinstance(item, dict)
+    } | rules
     entity_inference_memo: dict[str, tuple[str, ...]] = {}
     cyclic_entity_rules: set[str] = set()
     inferred_entities_by_name = {
         name: _surface_inferred_relation_entities(
             rules[name],
-            rules,
+            facts_and_rules,
             memo=entity_inference_memo,
             cyclic_names=cyclic_entity_rules,
         )
@@ -23340,7 +23443,6 @@ def build_existing_target_oracle_contract(
         return None
 
     explicit_inputs: dict[str, ExistingTargetInputContract] = {}
-    raw_inputs = payload.get("inputs")
     if isinstance(raw_inputs, list):
         for item in raw_inputs:
             if not isinstance(item, dict):
