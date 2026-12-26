@@ -684,8 +684,6 @@ _RECALL_UNIT_WORD = (
 _GLUED_SENTENCE_MARKER = re.compile(
     r"(?<![\w])(?P<label>[1-9]\d?)"
     r"(?![A-ZÄÖÜ](?:\d+)?\b)"
-    # `6AB(2)` numbers an inserted provision and starts no sentence; `2ALG(II)` does.
-    r"(?![A-Z]{2,3}\(\d)"
     r"(?!(?i:st|nd|rd|th)\b)"
     rf"(?!{_RECALL_UNIT_WORD}\b|(?i:per[ \t\u00a0\u202f]+cent)\b)"
     r"(?=[A-ZÄÖÜ](?!:)(?![ \t]*[.:/\-\u2010-\u2015\u2212\ufe58\ufe63\uff0d]"
@@ -2975,13 +2973,9 @@ _ENGLISH_LEGAL_CITATION_QUANTITY_FOLLOWS = (
     rf"[ \t]*(?:%|-?{_RECALL_UNIT_WORD}\b|(?i:per[ \t\u00a0\u202f]+cent)\b)"
 )
 # The number is read whole (atomic), so a refused `25 percent` cannot be
-# shortened to a locator `2` that leaves `5 percent` behind. An inserted UK
-# provision carries capital letters (`section 6AA(1)`): left behind, `AA(1)`
-# reads as a value 1. They go with their digits only right before a parenthesis,
-# so `6AA(1)` reads as `6(1)` does and no list runs on past a lettered number.
+# shortened to a locator `2` that leaves `5 percent` behind.
 _ENGLISH_LEGAL_CITATION_NUMBER = (
     rf"(?>\d+(?:\.\d+)*)(?!{_ENGLISH_LEGAL_CITATION_QUANTITY_FOLLOWS})"
-    r"(?:(?-i:[A-Z]{1,3})(?=\())?"
 )
 # `section 290.9725 , 25 percent of`, `this article 3% of the amount` and
 # `under section 8 and 50 percent of` keep their rate: neither the number
@@ -2993,16 +2987,34 @@ _ENGLISH_LEGAL_CITATION = re.compile(
     flags=re.IGNORECASE,
 )
 
+# The two patterns that numeric recall alone uses instead of the shared ones.
+# An inserted UK provision carries capital letters (`section 6AA(1)`): left
+# behind, `AA(1)` reads as a value 1. They go with their digits only right before
+# a parenthesis, so no list runs on past a lettered number. The other readers keep
+# the shared patterns: there, what is left of `section 6AA(a)` keeps a condition
+# from passing as nothing but a reference.
+_RECALL_ENGLISH_LEGAL_CITATION = re.compile(
+    _ENGLISH_LEGAL_CITATION.pattern.replace(
+        _ENGLISH_LEGAL_CITATION_NUMBER,
+        rf"{_ENGLISH_LEGAL_CITATION_NUMBER}(?:(?-i:[A-Z]{{1,3}})(?=\())?",
+    ),
+    flags=re.IGNORECASE,
+)
+# `6AB(2)` numbers an inserted provision and starts no sentence; `2ALG(II)` does.
+_RECALL_GLUED_SENTENCE_MARKER = re.compile(
+    rf"(?!\d+[A-Z]{{2,3}}\(\d){_GLUED_SENTENCE_MARKER.pattern}"
+)
 
-def _drop_english_legal_citation(match: re.Match[str]) -> str:
-    """Take a citation out, but let no parenthesis move to the start of a line.
 
-    There, `(a)` reads as a list label and goes too, and after it a `30.` as a
-    list number. `section 6A(a) 30.` would lose its amount.
+def _drop_citation(match: re.Match[str]) -> str:
+    """Take a citation out, but leave a mark for a lettered one.
+
+    Without it, `(a)` moves to the start of a line in `section 6A(a) 30.` and goes
+    as a list label, and the `30.` after it as a list number. In `UNDER SEC. 6A(a)
+    30` and `UNDER § 6A(a) 30` the 30 would read as the number of a document
+    `UNDER 30`.
     """
-    lettered = match.group()[-1].isupper()
-    line_start = not match.string[: match.start()].rpartition("\n")[2].strip()
-    return ";" if lettered and line_start else ""
+    return ";" if match.group()[-1].isupper() else ""
 
 
 # A coordinated list of titled references, as UK instruments print them:
@@ -27260,12 +27272,12 @@ def authoritative_numeric_recall_text(
     cleaned = sub(_EU_REGULATION_NUMERIC_RECALL_CITATION, "", cleaned)
     cleaned = sub(_GERMAN_GAZETTE_NUMERIC_RECALL_CITATION, "", cleaned)
     cleaned = sub(_BFH_DECISION_NUMERIC_RECALL_CITATION, "", cleaned)
-    cleaned = sub(_GERMAN_LEGAL_CITATION, "", cleaned)
+    cleaned = sub(_GERMAN_LEGAL_CITATION, _drop_citation, cleaned)
     cleaned = sub(_TITLE_SUFFIX_LEGAL_CITATION, "", cleaned)
     # Before _ENGLISH_LEGAL_CITATION removes "regulation 15", the keyword that
     # anchors the rest of a titled list.
     cleaned = sub(_ENGLISH_TITLED_REFERENCE_LIST, _blank_titled_reference_list, cleaned)
-    cleaned = sub(_ENGLISH_LEGAL_CITATION, _drop_english_legal_citation, cleaned)
+    cleaned = sub(_RECALL_ENGLISH_LEGAL_CITATION, _drop_citation, cleaned)
     cleaned = sub(_STRUCTURAL_REFERENCE, "", cleaned)
     cleaned = sub(
         r"(?m)^[ \t]*\((?:\d+[a-z]?|[a-z])\)(?:[ \t]+bis[ \t]+\(\d+[a-z]?\))?",
@@ -27279,7 +27291,7 @@ def authoritative_numeric_recall_text(
         cleaned,
         flags=re.IGNORECASE,
     )
-    cleaned = sub(_GLUED_SENTENCE_MARKER, "", cleaned)
+    cleaned = sub(_RECALL_GLUED_SENTENCE_MARKER, "", cleaned)
     return cleaned
 
 

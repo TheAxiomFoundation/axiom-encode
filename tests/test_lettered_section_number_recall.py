@@ -8,8 +8,12 @@ asked for a named value 1 that the text doesn't state and that the grounding
 readers don't find. The pass for glued sentence numbers ("1Der Satz") did the
 same without the word "section": it took the 6 of "6AB(2)" as a sentence number.
 
-Pinned here: "6AA(1)" reads as "6(1)" does; amounts beside it stay; one to
-three capital letters count, and only right before a parenthesis.
+Pinned here: in numeric recall "6AA(1)" reads as "6(1)" does; amounts beside it
+stay; one to three capital letters count, and only right before a parenthesis. The
+other readers of the shared patterns answer as on main.
+
+A test that is called a control, or a case below the comment "Controls", passes on
+main too: it guards what must not change.
 """
 
 from __future__ import annotations
@@ -22,6 +26,7 @@ from axiom_encode.harness import source_completeness as sc
 from axiom_encode.harness.validator_pipeline import (
     _numeric_profile_for_citation_path,
     extract_typed_numeric_inventory_occurrences_from_text,
+    extract_typed_numeric_occurrences_from_text,
 )
 
 CITATION = "uk/regulation/uksi/2022/365/article/3"
@@ -56,6 +61,7 @@ def values(text: str, citation: str = CITATION) -> list[float]:
     )
 
 
+# Controls: the first and the last lead-in cite no lettered section.
 @pytest.mark.parametrize("text", LEAD_INS)
 def test_a_lead_in_of_the_order_states_no_amount(text: str) -> None:
     assert values(text) == []
@@ -79,7 +85,6 @@ def test_the_article_asks_only_for_its_table_amounts() -> None:
         "under section 12ZA(1) of the Act",
         "under section 44ZZA(3) of the Act",
         "section 6AA(1)(b) applies",
-        "section 6AA(1A)(b) applies",
         "(see section 6AA(1))",
         "SECTION 6AA(1) applies",
         "s. 6AA(1) applies",
@@ -92,6 +97,8 @@ def test_the_article_asks_only_for_its_table_amounts() -> None:
         "sections 6 and 6A(1) apply",
         "sections 6(1) and 6AB(2) apply",
         "section 6A(1) or 12ZA(2) applies",
+        # Controls.
+        "section 6AA(1A)(b) applies",
         "section 44ZZA applies",
     ],
 )
@@ -131,6 +138,7 @@ def test_letters_change_no_amount(text: str, letters: str) -> None:
         ("a grant of 500 (1)", [500.0]),
         # More than three letters, or small ones, are no UK section suffix.
         ("section 6ABCD(1) applies", [1.0]),
+        ("rule 6ABCD(1) applies", [1.0]),
         ("section 6bis(1) applies", [1.0]),
         # A glued sentence number still goes, and its sentence keeps its amount.
         ("1Der Satz beträgt 5 Euro", [5.0]),
@@ -142,23 +150,119 @@ def test_letters_change_no_amount(text: str, letters: str) -> None:
         ("24A pays 7 dollars", [7.0]),
     ],
 )
-def test_what_is_no_lettered_citation_reads_as_before(
+def test_control_what_is_no_lettered_citation_reads_as_before(
     text: str, expected: list[float]
 ) -> None:
     assert values(text) == expected
 
 
-def test_a_lettered_number_starts_no_sentence() -> None:
-    def kinds(text: str) -> list[str]:
-        return [
-            branch.kind
-            for branch in sc.recognize_source_structure(
-                text, corpus_citation_path=CITATION
-            )
-        ]
+# The first sentence is the review's. In all four, what is left of the lettered number
+# keeps the condition from passing as nothing but a reference.
+CONDITIONS = (
+    "The credit is allowed only if the taxpayer has income subject to section 6AA(a).",
+    "The credit is allowed only if the taxpayer has income subject to section 6AA(1).",
+    "A person is eligible only if the person holds a licence subject to section 12ZA(b).",
+    "The fee is due only if the vehicle is used subject to sections 6AA(1) and 6AB(2).",
+)
 
-    assert "sentence" not in kinds(LEAD_INS[1])
-    assert "sentence" in kinds("1Der Satz beträgt 5 Euro. 2Er gilt.")
+
+@pytest.mark.parametrize("text", CONDITIONS)
+def test_control_a_condition_on_a_lettered_section_still_needs_its_test_pair(
+    text: str,
+) -> None:
+    # The two users of the shared citation pattern in the exception-pair check.
+    assert sc._source_exception_requires_paired_witness(text)
+    assert not sc._source_reference_reservation_is_only_references(text)
+    assert sc._source_has_formal_cross_reference(text)
+
+
+@pytest.mark.parametrize(
+    ("text", "sentences"),
+    list(
+        zip(
+            CONDITIONS,
+            (["6AA(a)."], ["6AA(1)."], ["12ZA(b)."], ["6AA(1) and", "6AB(2)."]),
+        )
+    ),
+)
+def test_control_the_reader_of_the_structure_answers_as_on_main(
+    text: str, sentences: list[str]
+) -> None:
+    structure = sc.recognize_source_structure(text, corpus_citation_path=CITATION)
+    assert [branch.text for branch in structure] == sentences
+
+
+@pytest.mark.parametrize(
+    ("text", "answers"),
+    [
+        (CONDITIONS[0], {"6": True, "6AA": True}),
+        (CONDITIONS[1], {"6": True, "6AA": True, "1": True}),
+        (CONDITIONS[2], {"12": True, "12ZA": True}),
+        (CONDITIONS[3], {"6": True, "6AA": False, "6AB": False, "1": True, "2": True}),
+    ],
+)
+def test_control_a_base_value_in_a_lettered_citation_answers_as_on_main(
+    text: str, answers: dict[str, bool]
+) -> None:
+    for number, expected in answers.items():
+        match = re.search(rf"(?<!\d){number}(?!\d)", text)
+        assert match is not None
+        found = sc._looks_like_temporal_or_structural_number(text, match)
+        assert found is expected, number
+
+
+def test_control_a_glyph_section_of_a_manual_keeps_its_span() -> None:
+    text = "See SecƟon 6AA(1) and SecƟon 7."
+    spans = sc._us_manual_page_role_spans(
+        text, corpus_citation_path="us-zz/manual/agency/fns/fns-315-budgeting/page-16"
+    )
+    assert "".join(text[start:end] for start, end in spans) == "67"
+
+
+# Main keeps the 30 of "6A(a)" after a word, and of "§ 6A(1)(b)" if more text follows.
+KEYWORDS = ("SEC.", "Sec.", "SECTION", "section", "Article", "§")
+
+
+@pytest.mark.parametrize("keyword", KEYWORDS)
+@pytest.mark.parametrize("number", ["6A(a)", "6A(1)", "6A(1)(b)"])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "MAXIMUM DAYS UNDER {} 30",
+        "Article 2 {} 30. This limit may not be exceeded.",
+        "Maximum number of days\n{} 30. This limit may not be exceeded.",
+    ],
+)
+def test_a_limit_behind_a_lettered_citation_stays(
+    text: str, number: str, keyword: str
+) -> None:
+    text = text.format(f"{keyword} {number}")
+    assert values(text) == values(text, "us/statute/26/21") == [30.0]
+    if keyword == "§":
+        # Main does not ask for this one. The sentence is evidence for it, so a
+        # module can answer the new demand.
+        evidence = extract_typed_numeric_occurrences_from_text(text)
+        assert [occurrence.value for occurrence in evidence] == [30.0]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "within SEC. 6ZA(1)(b) 30",
+        "UNDER SECTION 44ZZA(3) 30",
+        # Without a parenthesis the section sign takes the letter along too.
+        "MAXIMUM DAYS UNDER § 6A 30",
+    ],
+)
+def test_a_limit_stays_behind_two_and_three_letters(text: str) -> None:
+    assert values(text) == [30.0]
+
+
+def test_control_a_small_letter_after_a_section_sign_leaves_no_mark() -> None:
+    recall = sc.authoritative_numeric_recall_text(
+        "Nach § 6a (1) und § 6a(1) 30 Tage.", corpus_citation_path="de/statute/estg/6a"
+    )
+    assert ";" not in recall
 
 
 def test_an_amount_after_a_citation_at_the_start_of_a_line_stays() -> None:
@@ -170,7 +274,7 @@ def test_an_amount_after_a_citation_at_the_start_of_a_line_stays() -> None:
     assert values("Section 6A(1) 25 per cent of the duty") == [0.25]
 
 
-def test_a_german_sentence_that_starts_with_capitals_is_kept() -> None:
+def test_control_a_german_sentence_that_starts_with_capitals_is_kept() -> None:
     def sentences(text: str) -> int:
         structure = sc.recognize_source_structure(
             text, corpus_citation_path="de/statute/estg/1"
@@ -183,42 +287,49 @@ def test_a_german_sentence_that_starts_with_capitals_is_kept() -> None:
 
 
 CITATION_LETTERS = r"(?:(?-i:[A-Z]{1,3})(?=\())?"
-SENTENCE_GUARD = r"(?![A-Z]{2,3}\(\d)"
+SENTENCE_GUARD = r"(?!\d+[A-Z]{2,3}\(\d)"
 
 
 @pytest.mark.parametrize(
     ("name", "part", "replacement", "text", "wrong"),
     [
-        ("_ENGLISH_LEGAL_CITATION", CITATION_LETTERS, "", LEAD_INS[1], [1.0]),
+        ("_RECALL_ENGLISH_LEGAL_CITATION", CITATION_LETTERS, "", LEAD_INS[1], [1.0]),
         (
-            "_ENGLISH_LEGAL_CITATION",
+            "_RECALL_ENGLISH_LEGAL_CITATION",
             r"(?-i:[A-Z]{1,3})",
             r"[A-Z]{1,3}",
             "section 6bis(1) applies",
             [],
         ),
-        ("_ENGLISH_LEGAL_CITATION", "{1,3}", "{1,2}", "section 44ZZA(3)", [3.0]),
-        ("_ENGLISH_LEGAL_CITATION", "{1,3}", "{1,4}", "section 6ABCD(1)", []),
+        ("_RECALL_ENGLISH_LEGAL_CITATION", "{1,3}", "{1,2}", "section 44ZZA(3)", [3.0]),
+        ("_RECALL_ENGLISH_LEGAL_CITATION", "{1,3}", "{1,4}", "section 6ABCD(1)", []),
         (
-            "_ENGLISH_LEGAL_CITATION",
+            "_RECALL_ENGLISH_LEGAL_CITATION",
             r"(?=\()",
             "",
             "section 6A, 500 households",
             [],
         ),
         (
-            "_GLUED_SENTENCE_MARKER",
+            "_RECALL_GLUED_SENTENCE_MARKER",
             SENTENCE_GUARD,
             "",
             "sections 6AA(1) and 6AB(2)",
             [2.0],
         ),
         (
-            "_GLUED_SENTENCE_MARKER",
+            "_RECALL_GLUED_SENTENCE_MARKER",
             "{2,3}",
             "{2}",
             "section 9(1) and 44ZZA(3)",
             [3.0],
+        ),
+        (
+            "_RECALL_GLUED_SENTENCE_MARKER",
+            "{2,3}",
+            "{2,4}",
+            "rule 6ABCD(1) applies",
+            [],
         ),
     ],
 )
