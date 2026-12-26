@@ -1620,8 +1620,14 @@ of any label in it:
   conviction—" open no list of the last item.
 - It stands right below a dash and isn't of the next level. Only a list of letters,
   numerals or capitals may go on below closing words that end with a dash.
-- It stands below the heading of an example ("Example", "Example 1—Kites"), or below a
-  line that quotes other law ("After section 8(2), insert:").
+- It stands below a line that starts an example ("Example", "Example of a late claim"),
+  or below a lead-in with a colon or a dash that names one, but for "for example".
+- It stands below a lead-in that quotes other law ("After section 8(2), insert:") or
+  reads wording into it ("Section 9 applies as if subsection (2) were worded as
+  follows:").
+- It is a paragraph or deeper part that is repealed, and other words stand behind it,
+  such as the closing words of the list. The same holds for a repealed subsection, unless
+  the words are one line that can be the heading of the next one.
 - A line without a mark starts with an inserted label that comes after it ("3A This is
   new.").
 
@@ -1687,8 +1693,7 @@ holds a label, for none), and a
 quote of a heading alone counts for the part above it. If the publisher leaves out the mark of a plain number, letter or
 numeral that ends its list, the text of that label belongs to the part before it. So
 does the text of a capital that ends its list. The closing words of a subsection, and a
-definition below its paragraphs, belong to its last paragraph, also where that one is
-repealed. If all of the list below (h) but (i) is repealed, that (i) can read as
+definition below its paragraphs, belong to its last paragraph. If all of the list below (h) but (i) is repealed, that (i) can read as
 paragraph (i). And no list of the lines that quote other law is complete.
 
 **A deferral of a part.** `complete-source-unit:deferral/reason-imprecise` accepts it
@@ -1711,6 +1716,13 @@ or in a heading right above the first label that names another section, as in
 colon, semicolon or dash and no such word as "must", "is" or "applies". In a repealed
 part that isn't asked for, only such a heading counts too. Any other sentence keeps its
 demand, such as "2Carry a receipt" in "1Pay.2Carry a receipt."
+
+In a row that needs one of the four habits, such a sentence also keeps its demand if it
+can limit a rule: "Section 80KW overrides this subsection", "despite", "instead",
+"prevails", "is subject to", "does not apply" and the like. The words count from stop to
+stop within one subsection. A quote answers the demand as before, and so do quotes that
+hold the section's number and each of those words. The lists are `_OVERRIDE_LANGUAGE` and
+`_EXCEPTION_LANGUAGE`; an override in other words goes unseen.
 
 ## Publisher marks in New Zealand formula and condition clauses
 

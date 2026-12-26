@@ -276,13 +276,21 @@ Example. A kite is late if it lands by night.
 EXAMPLE
 The following is an example of a late claim:
 Section 9 applies as if subsection (2) were worded as follows:
+Section 9 applies as if subsection (2) were worded\u2014
 Section 9 applies as if it were written\u2014
 Section 9 applies as if it provided:
 Section 9 applies as if it contained these words:
 Section 9 has effect as follows:
 Subsection (2) has effect as follows:
 Paragraph (a) has effect as follows:
+Clause 7 has effect as follows:
+Part A has effect as follows:
+Regulation 5 has effect as follows:
+Rule 5 has effect as follows:
+Article 5 has effect as follows:
 Schedule 4 has effect as follows:
+Section 9 has effect with this new wording, the following wording:
+Section 9 has effect with the following words:
 Section 9 has effect with the following text:"""
 OWN_TEXT = """The levy is found by adding these amounts:
 In addition to the duties of section 9,\u2014
@@ -299,6 +307,7 @@ The board may insert a date.
 Gliders are examples of kites.
 A kite is, for example, one of these:
 In this section, the rates are as follows:
+In this Part the rates are as follows:
 Section 9 applies as if\u2014"""
 
 
@@ -497,9 +506,13 @@ CREDIT = "1\nThe board must allow the credit.\n3\nThe credit is refundable. {}\n
         "This subsection does not apply if section 80KW applies.",
         "Subsections (1) and (3) do not apply to a credit of section 80KW.",
         "Section 80KW shall not apply to it.",
+        "Section 80KW is not to apply to it.",
+        "Section 80KW takes precedence over this subsection.",
+        "Section 80KW has priority over this subsection.",
+        "The rule of section 80KW is an overriding one.",
         "Notwithstanding section 80KW, the board pays it.",
         # The words stand behind a stop that ends no sentence, or in a lead-in.
-        "This subsection is subject to s. 80KW.",
+        "This subsection is subject to r. 4 and section 80KW.",
         "The following override this subsection:\na\nthe rules; and\nb\nsection 80KW.",
     ],
 )
@@ -528,12 +541,17 @@ def test_each_word_of_an_override_has_to_be_quoted():
     ):
         rules = [rule("The board must allow the credit.", quote)]
         assert asked(analyze(body, rules, marks_of(body))) == missing
-    # A quote that the row prints twice names no place.
-    twice = body.replace("The credit is refundable.", "Section 80KW overrides it.")
-    twice = twice.replace("Unless it is late, section", "Section")
-    twice = twice.replace("overrides this subsection", "overrides it")
-    rules = [rule("The board must allow the credit.", "Section 80KW overrides it.")]
-    assert "satz-80" in asked(analyze(twice, rules, marks_of(twice)))
+    # The words that limit don't answer for the section, and a quote that the row
+    # prints twice names no place.
+    first = "This subsection is subject to section 80KW."
+    body = CREDIT.format(f"{first} The board pays it under section 80KW.")
+    for quotes, missing in (
+        (("This subsection is subject to",), ["satz-80"]),
+        (("This subsection is subject to", "section 80KW"), ["satz-80"]),
+        ((first,), []),
+    ):
+        rules = [rule("The board must allow the credit.", *quotes)]
+        assert asked(analyze(body, rules, marks_of(body))) == missing
 
 
 @pytest.mark.parametrize(
@@ -549,6 +567,18 @@ def test_a_reference_without_an_override_is_no_sentence_of_its_own(words):
     body = CREDIT.format(words)
     quotes = "The board must allow the credit.", "The credit is refundable."
     assert asked(analyze(body, [rule(*quotes)], marks_of(body))) == []
+
+
+def test_the_sentence_of_an_override_ends_with_its_subsection():
+    # The words that limit stand in another subsection, or below a heading.
+    for body in (
+        "1\nThis section does not apply to kites\n3\nThe board pays it under section "
+        "80KW.\n",
+        "Relationship with section 80KW\n1\nThis section does not apply to kites.\n3\n"
+        "Stop.\n",
+    ):
+        rules = [rule(source=f"{NZ}(1), {NZ}(3)")]
+        assert asked(analyze(body, rules, marks_of(body))) == []
 
 
 def test_an_override_in_a_row_without_a_habit_reads_as_before():

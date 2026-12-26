@@ -13107,7 +13107,7 @@ def _places_of_quotes(
     collapsed = "".join(characters)
     for wanted in quotes:
         at = collapsed.find(wanted)
-        if wanted and at >= 0 and collapsed.find(wanted, at + 1) < 0:
+        if at >= 0 and collapsed.find(wanted, at + 1) < 0:
             yield offsets[at], offsets[at + len(wanted) - 1] + 1
 
 
