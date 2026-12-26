@@ -603,6 +603,18 @@
       "why": "A signed module speaks for the texts it was encoded from. A text that differs at the new pin, or that cannot be compared, leaves the module without that evidence."
     },
     {
+      "category": "guard:files",
+      "cause": "encoder_output",
+      "fix": "Replace the link or submodule with the regular files themselves, with each rule module and its companion test listed in the module's encoder manifest, or move it out of the protected folder.",
+      "gate": "guard-generated",
+      "id": "guard:files/regular-only",
+      "requires": "No symbolic link and no submodule at a jurisdiction folder, at a protected root or anywhere below one, in the head and in the index.",
+      "severity": "important",
+      "site": "axiom_encode/cli.py:_guard_provenance_inventory_git_issues",
+      "title": "Protected folders hold regular files only",
+      "why": "The guard compares the bytes of each protected file with the manifest that lists it. A link or a submodule entry holds no such bytes of its own."
+    },
+    {
       "category": "guard:migration",
       "cause": "encoder_output",
       "fix": "Do not edit the receipt, the manifest or a migrated file by hand. Discard the change, and run migrate-retired-source-metadata again on the current base commit with a plan of the same modules.",
