@@ -5,7 +5,8 @@ it does not land (:mod:`axiom_encode.harness.non_computational`). There is one
 exception: a page or letter that only repeats amounts of signed rules. Its module
 lands when it is the module of the whole page or letter, every amount that the page
 prints is quoted in a ``restates`` record and confirmed
-(:mod:`axiom_encode.harness.restated_amounts`), and the page has no rule in words.
+(:mod:`axiom_encode.harness.restated_amounts`) or is the former one of a confirmed
+change (:mod:`axiom_encode.harness.amount_changes`), and the page has no rule in words.
 
 :func:`restated_page_gap` reads the page in the corpus release and the rules in the
 checkout, and says what is missing. It counts every dollar sign of the page and every
@@ -33,6 +34,7 @@ from axiom_encode.corpus_resolver import (
     resolve_local_corpus_source,
 )
 
+from .amount_changes import former_amount_spans
 from .restated_amounts import (
     _AMOUNT,
     DOLLAR_SIGN,
@@ -141,9 +143,10 @@ def restated_page_gap(
     )
     if restated.issues:
         return restated.issues[0].partition("] ")[2].removesuffix(f". {NEEDS_A_RULE}")
+    owned = (*restated.spans, *former_amount_spans(text, restated.spans))
     left: dict[str, float | None] = {}
     for match in DOLLAR_SIGN.finditer(text):
-        if not any(start <= match.start() < end for start, end in restated.spans):
+        if not any(start <= match.start() < end for start, end in owned):
             amount = _AMOUNT.match(text, match.start())
             left[amount[0] if amount else match[0]] = (
                 float(amount[1].replace(",", "")) if amount else None
@@ -156,7 +159,7 @@ def restated_page_gap(
         text,
         corpus_citation_path=citation,
         extract_numeric_occurrences=numbers,
-        exempt_source_spans=restated.spans,
+        exempt_source_spans=owned,
         rulespec_content=content,
     ):
         value = float(occurrence.value)

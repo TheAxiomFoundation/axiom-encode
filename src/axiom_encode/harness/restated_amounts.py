@@ -50,6 +50,7 @@ from typing import Any
 import yaml
 
 from axiom_encode.checks import IssueSubject, ValidationIssue, declare_check
+from axiom_encode.harness.amount_changes import printed_changes
 from axiom_encode.harness.non_computational import quoted
 from axiom_encode.harness.restated_rules import (
     EVERYBODY,
@@ -119,12 +120,6 @@ _LIMIT_BEHIND = re.compile(
     r"(?:\s+[a-z]+){0,2}?\s+\(?(?:or|and)\s+(?:fewer|less|under|below|smaller|younger)\b",
     re.IGNORECASE,
 )
-_CHANGE = re.compile(
-    r"\b(?:increas|decreas|ris|rose|rais|lower|reduc|chang|adjust|go(?:es)?\s+up)\w*"
-    r"\b.*\bfrom\s*\Z",
-    re.IGNORECASE | re.DOTALL,
-)
-_CHANGE_TO = re.compile(r"[^.;$\d]{0,60}\bto\s*\Z", re.IGNORECASE)
 _FORMER = re.compile(r"\b(?:from|was|previously|formerly)\s*\(?\Z", re.IGNORECASE)
 _SENTENCE_END = re.compile(r"[.;!?](?=\s)|\n[^\S\n]*\n")
 
@@ -422,14 +417,25 @@ def _entry_spans(
     table = rule.is_table
     wanted = _wanted(entry.get("keys"), len(amounts), table)
     lead = gaps[0][1]
-    change = len(amounts) == 2 and _CHANGE.search(lead) and _CHANGE_TO.match(gaps[1][1])
+    change = next(
+        (
+            change
+            for change in printed_changes(text)
+            if sorted((change.former, change.new)) == [item.span() for item in amounts]
+        ),
+        None,
+    )
     columns = entry.get("columns")
     numbers: list[_Size] | None = None
     if columns is not None:
         rows, label = _columns(gaps, columns)
         shared = f"{_above(source_text, start)}\n{label}"
     elif not table and (len(amounts) == 1 or change):
-        if wanted[0] is not None if change else _FORMER.search(lead):
+        if change is None:
+            is_former = _FORMER.search(lead) is not None
+        else:
+            is_former = wanted[int(change.former > change.new)] is not None
+        if is_former:
             raise NotThatRule(
                 "a former amount isn't compared; quote it with the new one"
             )

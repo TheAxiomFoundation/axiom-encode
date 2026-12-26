@@ -1908,6 +1908,13 @@ does so even where the text of that page or of the other pages says that the num
 else, such as "The number immediately before Approval Date is the maximum household size eligible
 for benefits."
 
+Without an effective date, the only accepted form is the first line of an Oklahoma CMS CHIP
+plan page, for example `Effective Date: 2 Approval Date: Oklahoma Title XXI Revised`.
+The same four-page minimum and constant offset apply. On each page used, the line must occur
+only once. A year, month, day or digit cue on the next nonblank line, or a reference to the
+“Effective Date above” anywhere below, rules that page out. An existing top-edge proof takes
+precedence. Other explanations in prose can still escape these checks.
+
 ## Amounts that a page repeats from a signed rule
 
 A State's letter often repeats amounts that a federal rule sets. The module then points
@@ -1950,14 +1957,14 @@ without an owner. In doubt an entry is refused: the amount then needs a rule of 
 | Words | the sentence around a single amount, or the heading, the line above and the row of a table, have a word of the rule's name for each other dollar rule of its file that doesn't have it, and no word that only the other one has. A printed number such as 18 stands for the name of the file's rule with that number |
 | Turning words | "without", "other", "no", "not", "except", "unless", "gross" for a net amount, or another area: refused, unless the rule's name or source has the word. Another date or year than that of `effective` is refused too |
 | `columns` | the printed headings from the start of the excerpt, one for each amount, above one row. The page shows where each one begins. The words and dates of a heading count like those of a row |
-| "from $400 to $411" | only the new amount can be confirmed: `[other, this]` |
+| "increased from $400 to $411" | only the new amount can be confirmed: `[other, this]`, in either order |
 | The amount | equal, not rounded and not multiplied |
 
 What it doesn't decide, or refuses although the page is right:
 
 - whether the page means that rule. Words can agree by chance, so a reviewer reads the
   excerpt and the rule;
-- an amount of an earlier year, also in "increased from $400";
+- an amount of an earlier year, also in a table column headed as the old amount;
 - an amount with a condition of the page ("for households without an elderly member"),
   which is a rule of its own;
 - a sentence about a table ("the minimum increased to $25", when the rule has it for sizes
@@ -1968,11 +1975,30 @@ What it doesn't decide, or refuses although the page is right:
   numbers wherever an equal number stands;
 - a federal rule that is replaced later. Nothing compares the pointers again.
 
+**The former amount of a change** needs no rule once the new one is covered at its place, by
+a confirmed record or by a rule of the module with that amount
+([`amount_changes.py`](../src/axiom_encode/harness/amount_changes.py)). In "The deduction
+increased from $400 to $411." a rule for $411 is enough. This holds for every module, with
+or without a record, and only for the $400 in that sentence: an equal number elsewhere
+still needs a rule, and the former amount is no witness for the new one or for anything
+else. The sentence has to be plain:
+
+- the verb stands directly before the amounts: increased, decreased, rose, risen, changed
+  or adjusted, or "will" with one of them, then "from $400 to $411" or "to $411 from $400".
+  "From $400 to $411" without the verb is a range;
+- nothing in front makes it a condition, an example or an exception ("if", "may", "for a
+  couple", "is increased"), and there is no introduction with a comma;
+- behind the amounts the sentence ends, or it goes on to the next change. "For households
+  with an infant" or a date keeps the demand, because the former amount can still be in
+  force.
+
+"The allowance of $400 will increase to $411" isn't read.
+
 **A module of pointers alone** lands only for a page or letter that does nothing but repeat
 such amounts ([`restated_page.py`](../src/axiom_encode/harness/restated_page.py)). It has to
 be the module of the whole page or letter, or of a section of a law, and not of a part; each
-`restates` record has to be confirmed; no dollar amount and no other number that numeric
-recall asks for may be left; and the page has no word of duty, permission, condition,
+`restates` record has to be confirmed; no dollar amount (but the former one of a confirmed change) and
+no other number that numeric recall asks for may be left; and the page has no word of duty, permission, condition,
 exclusion or multiple ("must", "may", "if", "only", "eligible", "half"). Some harmless pages
 stay out for such a word. Otherwise apply, the promotions and `review-record create` refuse
 the module with `admission:zero-rule-module/pointers-only` and name what is missing.

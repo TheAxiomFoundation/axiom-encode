@@ -25,6 +25,7 @@ from tests.test_encode_review_finding_apply import (
 from tests.test_evals import _write_test_corpus_release
 from tests.test_non_computational_outcome import MANUAL, _committed_unit
 from tests.test_restated_amounts import (
+    CHANGE,
     DEDUCTION,
     PAGE,
     SHELTER,
@@ -200,6 +201,24 @@ def test_a_page_with_a_rule_in_words_needs_a_rule(tmp_path, words, found):
         assert gap == (
             f'the page has a rule of its own, or a word that can state one: "{found}"'
         )
+
+
+def test_the_former_amount_of_a_confirmed_change_is_left_out(tmp_path):
+    record = pointer("maximum_shelter_deduction", entry(CHANGE, ["other", "this"]))
+    assert _gap(tmp_path / "a", module(record), _row(CHANGE)) is None
+    # It proves nothing at another place, and a change with a condition isn't read.
+    text = f"{CHANGE}\n\nFee $744"
+    assert _gap(tmp_path / "b", module(record), _row(text)) == (
+        "the page also prints $744"
+    )
+    text = CHANGE.replace("$769.", "$769 for infants.")
+    record = pointer(
+        "maximum_shelter_deduction",
+        entry(text.removesuffix(" for infants."), ["other", "this"]),
+    )
+    assert _gap(tmp_path / "c", module(record), _row(text)) == (
+        "the page also prints $744"
+    )
 
 
 def test_every_kind_of_dollar_sign_is_counted(tmp_path):
