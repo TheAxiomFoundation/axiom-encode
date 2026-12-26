@@ -1,0 +1,412 @@
+format: rulespec/v1
+module:
+  proof_validation:
+    required: true
+  source_verification:
+    corpus_citation_path: us-az/manual/des/faa6/na-200-percent-fpl-standard/block-1
+    source_sha256: 890b2de22e53df09d4de515e8473162b9845ce24999799d28ea44e0a3844455d
+  summary: '200% of the current Federal Poverty Level (FPL) is used for all of the
+    following:
+
+
+    ● Effective 03/01/2026, the maximum gross monthly income of categorically eligible
+    NA budgetary units.'
+  interpretations:
+  - id: first-table-start
+    status: open
+    question: Which printed date supports the start of the first table?
+    texts:
+    - corpus_citation_path: us-az/manual/des/faa6/na-200-percent-fpl-standard/block-1
+      excerpt: Effective 10/01/2025, determining the NA Overpayment Compromise.
+    - corpus_citation_path: us-az/manual/des/faa6/na-200-percent-fpl-standard/block-1
+      excerpt: Effective 03/01/2026, the maximum gross monthly income of categorically
+        eligible NA budgetary units.
+    reading: Use the first table starting October 1, 2025 for the shared standard,
+      with each listed use beginning on its own printed date.
+    alternatives:
+    - id: march-start
+      reading: Start the first table on March 1, 2026, when the categorical eligibility
+        and Simplified Reporting uses begin.
+    basis: The first table has no separate date heading. The page states that the
+      shared standard is used for overpayment compromise starting October 1, 2025
+      and expressly dates the replacement table October 1, 2026.
+    affects:
+    - az_gross_monthly_income_limit_by_unit_size
+    - az_additional_participant_increment
+    - az_maximum_gross_monthly_income
+    - az_gross_monthly_income_within_limit
+rules:
+- name: az_categorical_eligibility_gross_monthly_income_standard
+  kind: derived
+  entity: Household
+  dtype: Money
+  period: Month
+  unit: USD
+  source: Arizona DES FAA6 NA 200% of the Federal Poverty Level, lead-in and categorical
+    eligibility bullet
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].formula
+        kind: formula
+        source:
+          corpus_citation_path: us-az/manual/des/faa6/na-200-percent-fpl-standard/block-1
+          excerpt: 'Previous Years
+
+
+            200% of the current Federal Poverty Level (FPL) is used for all of the
+            following:
+
+
+            ● Effective 03/01/2026, the maximum gross monthly income of categorically
+            eligible NA budgetary units.'
+      - path: versions[0].formula
+        kind: formula
+        source:
+          corpus_citation_path: us-az/manual/des/faa6/na-200-percent-fpl-standard/block-1
+          excerpt: '200% of the current Federal Poverty Level (FPL) is used for all
+            of the following:'
+      - path: versions[0].formula
+        kind: formula
+        source:
+          corpus_citation_path: us-az/manual/des/faa6/na-200-percent-fpl-standard/block-1
+          excerpt: Effective 03/01/2026, the maximum gross monthly income of categorically
+            eligible NA budgetary units.
+      - path: versions[0].effective_from
+        kind: effective_period
+        source:
+          corpus_citation_path: us-az/manual/des/faa6/na-200-percent-fpl-standard/block-1
+          excerpt: Effective 03/01/2026, the maximum gross monthly income of categorically
+            eligible NA budgetary units.
+  versions:
+  - effective_from: '2026-03-01'
+    formula: expanded_categorical_eligibility_fpl_limit_rate * az_current_monthly_federal_poverty_level
+- name: az_categorical_eligibility_gross_monthly_income_within_limit
+  kind: derived
+  entity: Household
+  dtype: Judgment
+  period: Month
+  source: Arizona DES FAA6 NA 200% of the Federal Poverty Level, maximum gross monthly
+    income of categorically eligible NA budgetary units
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].formula
+        kind: formula
+        source:
+          corpus_citation_path: us-az/manual/des/faa6/na-200-percent-fpl-standard/block-1
+          excerpt: '200% of the current Federal Poverty Level (FPL) is used for all
+            of the following:
+
+
+            ● Effective 03/01/2026, the maximum gross monthly income of categorically
+            eligible NA budgetary units.'
+      - path: versions[0].effective_from
+        kind: effective_period
+        source:
+          corpus_citation_path: us-az/manual/des/faa6/na-200-percent-fpl-standard/block-1
+          excerpt: Effective 03/01/2026, the maximum gross monthly income of categorically
+            eligible NA budgetary units.
+  versions:
+  - effective_from: '2026-03-01'
+    formula: az_gross_monthly_income <= az_categorical_eligibility_gross_monthly_income_standard
+- name: az_simplified_reporting_gross_monthly_income_standard
+  kind: derived
+  entity: Household
+  dtype: Money
+  unit: USD
+  period: Month
+  source: Arizona DES FAA6 NA 200% of the Federal Poverty Level, Simplified Reporting
+    change reporting requirement
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].formula
+        kind: formula
+        source:
+          corpus_citation_path: us-az/manual/des/faa6/na-200-percent-fpl-standard/block-1
+          excerpt: '200% of the current Federal Poverty Level (FPL) is used for all
+            of the following:'
+      - path: versions[0].formula
+        kind: formula
+        source:
+          corpus_citation_path: us-az/manual/des/faa6/na-200-percent-fpl-standard/block-1
+          excerpt: Effective 03/01/2026, the maximum gross monthly income limit for
+            the change reporting requirement of NA budgetary units assigned to Simplified
+            Reporting.
+      - path: versions[0].effective_from
+        kind: effective_period
+        source:
+          corpus_citation_path: us-az/manual/des/faa6/na-200-percent-fpl-standard/block-1
+          excerpt: Effective 03/01/2026, the maximum gross monthly income limit for
+            the change reporting requirement of NA budgetary units assigned to Simplified
+            Reporting.
+  versions:
+  - effective_from: '2026-03-01'
+    formula: az_simplified_reporting_fpl_limit_rate * az_current_monthly_federal_poverty_level
+- name: az_overpayment_compromise_monthly_income_standard
+  kind: derived
+  entity: Household
+  dtype: Money
+  unit: USD
+  period: Month
+  source: Arizona DES FAA6 NA 200% of the Federal Poverty Level, NA Overpayment Compromise
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].formula
+        kind: formula
+        source:
+          corpus_citation_path: us-az/manual/des/faa6/na-200-percent-fpl-standard/block-1
+          excerpt: '200% of the current Federal Poverty Level (FPL) is used for all
+            of the following:'
+      - path: versions[0].formula
+        kind: formula
+        source:
+          corpus_citation_path: us-az/manual/des/faa6/na-200-percent-fpl-standard/block-1
+          excerpt: Effective 10/01/2025, determining the NA Overpayment Compromise.
+      - path: versions[0].effective_from
+        kind: effective_period
+        source:
+          corpus_citation_path: us-az/manual/des/faa6/na-200-percent-fpl-standard/block-1
+          excerpt: Effective 10/01/2025, determining the NA Overpayment Compromise.
+  versions:
+  - effective_from: '2025-10-01'
+    formula: az_overpayment_compromise_fpl_rate * az_current_monthly_federal_poverty_level
+- name: az_maximum_gross_monthly_income
+  kind: derived
+  entity: Household
+  dtype: Money
+  period: Month
+  unit: USD
+  source: Arizona DES FAA6 NA 200% of the Federal Poverty Level, lead-in and Maximum
+    Gross Monthly Income tables
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].formula
+        kind: formula
+        source:
+          corpus_citation_path: us-az/manual/des/faa6/na-200-percent-fpl-standard/block-1
+          excerpt: '200% of the current Federal Poverty Level (FPL) is used for all
+            of the following:'
+      - path: versions[0].formula
+        kind: formula
+        source:
+          corpus_citation_path: us-az/manual/des/faa6/na-200-percent-fpl-standard/block-1
+          excerpt: Effective 03/01/2026, the maximum gross monthly income of categorically
+            eligible NA budgetary units.
+      - path: versions[0].formula
+        kind: formula
+        source:
+          corpus_citation_path: us-az/manual/des/faa6/na-200-percent-fpl-standard/block-1
+          excerpt: 8 $9026 Each Additional Participant, add $918
+      - path: versions[0].formula
+        kind: formula
+        source:
+          corpus_citation_path: us-az/manual/des/faa6/na-200-percent-fpl-standard/block-1
+          excerpt: 8 $9,288 Each Additional Participant, add $948
+      - path: versions[0].effective_from
+        kind: effective_period
+        source:
+          corpus_citation_path: us-az/manual/des/faa6/na-200-percent-fpl-standard/block-1
+          excerpt: Effective 10/01/2025, determining the NA Overpayment Compromise.
+  versions:
+  - effective_from: '2025-10-01'
+    formula: "if az_na_budgetary_unit_size <= 8:\n  az_gross_monthly_income_limit_by_unit_size[az_na_budgetary_unit_size]\n\
+      else:\n  az_gross_monthly_income_limit_by_unit_size[8]\n  + (az_na_budgetary_unit_size\
+      \ - 8) * az_additional_participant_increment"
+- name: expanded_categorical_eligibility_fpl_limit_rate
+  kind: parameter
+  dtype: Rate
+  source: Arizona DES FAA6 NA 200% of the Federal Poverty Level, categorical eligibility
+    bullet
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].formula
+        kind: amount
+        source:
+          corpus_citation_path: us-az/manual/des/faa6/na-200-percent-fpl-standard/block-1
+          excerpt: '200% of the current Federal Poverty Level (FPL) is used for all
+            of the following:'
+      - path: versions[0].effective_from
+        kind: effective_period
+        source:
+          corpus_citation_path: us-az/manual/des/faa6/na-200-percent-fpl-standard/block-1
+          excerpt: Effective 03/01/2026, the maximum gross monthly income of categorically
+            eligible NA budgetary units.
+  versions:
+  - effective_from: '2026-03-01'
+    formula: "2.00"
+- name: az_simplified_reporting_fpl_limit_rate
+  kind: parameter
+  dtype: Rate
+  source: Arizona DES FAA6 NA 200% of the Federal Poverty Level, Simplified Reporting
+    bullet
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].formula
+        kind: amount
+        source:
+          corpus_citation_path: us-az/manual/des/faa6/na-200-percent-fpl-standard/block-1
+          excerpt: '200% of the current Federal Poverty Level (FPL) is used for all
+            of the following:'
+      - path: versions[0].effective_from
+        kind: effective_period
+        source:
+          corpus_citation_path: us-az/manual/des/faa6/na-200-percent-fpl-standard/block-1
+          excerpt: Effective 03/01/2026, the maximum gross monthly income limit for
+            the change reporting requirement of NA budgetary units assigned to Simplified
+            Reporting.
+  versions:
+  - effective_from: '2026-03-01'
+    formula: "2.00"
+- name: az_overpayment_compromise_fpl_rate
+  kind: parameter
+  dtype: Rate
+  source: Arizona DES FAA6 NA 200% of the Federal Poverty Level, overpayment compromise
+    bullet
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].formula
+        kind: amount
+        source:
+          corpus_citation_path: us-az/manual/des/faa6/na-200-percent-fpl-standard/block-1
+          excerpt: '200% of the current Federal Poverty Level (FPL) is used for all
+            of the following:'
+      - path: versions[0].effective_from
+        kind: effective_period
+        source:
+          corpus_citation_path: us-az/manual/des/faa6/na-200-percent-fpl-standard/block-1
+          excerpt: Effective 10/01/2025, determining the NA Overpayment Compromise.
+  versions:
+  - effective_from: '2025-10-01'
+    formula: "2.00"
+- name: az_gross_monthly_income_limit_by_unit_size
+  kind: parameter
+  dtype: Money
+  unit: USD
+  indexed_by: az_na_budgetary_unit_size
+  source: Arizona DES FAA6 NA 200% of the Federal Poverty Level, Maximum Gross Monthly
+    Income tables
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].values
+        kind: parameter_table
+        source:
+          corpus_citation_path: us-az/manual/des/faa6/na-200-percent-fpl-standard/block-1
+          excerpt: NA Budgetary Unit Size Maximum Gross Monthly Income 1 $2610 2 $3526
+            3 $4442 4 $5360 5 $6276 6 $7192 7 $8110 8 $9026
+      - path: versions[0].effective_from
+        kind: effective_period
+        source:
+          corpus_citation_path: us-az/manual/des/faa6/na-200-percent-fpl-standard/block-1
+          excerpt: Effective 10/01/2025, determining the NA Overpayment Compromise.
+      - path: versions[1].values
+        kind: parameter_table
+        source:
+          corpus_citation_path: us-az/manual/des/faa6/na-200-percent-fpl-standard/block-1
+          excerpt: NA Budgetary Unit Size Maximum Gross Monthly Income 1 $2660 2 $3608
+            3 $4554 4 $5500 5 $6448 6 $7394 7 $8340 8 $9,288
+      - path: versions[1].effective_from
+        kind: effective_period
+        source:
+          corpus_citation_path: us-az/manual/des/faa6/na-200-percent-fpl-standard/block-1
+          excerpt: Effective 10/01/2026
+  versions:
+  - effective_from: '2025-10-01'
+    values:
+      1: 2610
+      2: 3526
+      3: 4442
+      4: 5360
+      5: 6276
+      6: 7192
+      7: 8110
+      8: 9026
+  - effective_from: '2026-10-01'
+    values:
+      1: 2660
+      2: 3608
+      3: 4554
+      4: 5500
+      5: 6448
+      6: 7394
+      7: 8340
+      8: 9288
+- name: az_additional_participant_increment
+  kind: parameter
+  dtype: Money
+  unit: USD
+  source: Arizona DES FAA6 NA 200% of the Federal Poverty Level, Each Additional Participant
+    rows
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].formula
+        kind: amount
+        source:
+          corpus_citation_path: us-az/manual/des/faa6/na-200-percent-fpl-standard/block-1
+          excerpt: Each Additional Participant, add $918
+      - path: versions[0].effective_from
+        kind: effective_period
+        source:
+          corpus_citation_path: us-az/manual/des/faa6/na-200-percent-fpl-standard/block-1
+          excerpt: Effective 10/01/2025, determining the NA Overpayment Compromise.
+      - path: versions[1].formula
+        kind: amount
+        source:
+          corpus_citation_path: us-az/manual/des/faa6/na-200-percent-fpl-standard/block-1
+          excerpt: Each Additional Participant, add $948
+      - path: versions[1].effective_from
+        kind: effective_period
+        source:
+          corpus_citation_path: us-az/manual/des/faa6/na-200-percent-fpl-standard/block-1
+          excerpt: Effective 10/01/2026
+  versions:
+  - effective_from: '2025-10-01'
+    formula: "918"
+  - effective_from: '2026-10-01'
+    formula: "948"
+- name: az_gross_monthly_income_within_limit
+  kind: derived
+  entity: Household
+  dtype: Judgment
+  period: Month
+  source: Arizona DES FAA6 NA 200% of the Federal Poverty Level, Maximum Gross Monthly
+    Income column
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].formula
+        kind: formula
+        source:
+          corpus_citation_path: us-az/manual/des/faa6/na-200-percent-fpl-standard/block-1
+          excerpt: NA Budgetary Unit Size Maximum Gross Monthly Income
+      - path: versions[0].effective_from
+        kind: effective_period
+        source:
+          corpus_citation_path: us-az/manual/des/faa6/na-200-percent-fpl-standard/block-1
+          excerpt: Effective 10/01/2025, determining the NA Overpayment Compromise.
+  versions:
+  - effective_from: '2025-10-01'
+    formula: az_gross_monthly_income <= az_maximum_gross_monthly_income
+inputs:
+- name: az_current_monthly_federal_poverty_level
+  entity: Household
+  dtype: Money
+  period: Month
+  unit: USD
+- name: az_na_budgetary_unit_size
+  entity: Household
+  dtype: Count
+  period: Month
+- name: az_gross_monthly_income
+  entity: Household
+  dtype: Money
+  period: Month
+  unit: USD

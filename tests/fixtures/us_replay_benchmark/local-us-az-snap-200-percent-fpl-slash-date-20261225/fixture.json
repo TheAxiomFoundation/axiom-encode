@@ -1,0 +1,31 @@
+{
+  "schema": "axiom-encode/us-replay-fixture/v1",
+  "origin": "local-diagnostic",
+  "run_id": "local-us-az-snap-200-percent-fpl-slash-date-20261225",
+  "citation": "us-az/manual/des/faa6/na-200-percent-fpl-standard/block-1",
+  "module_path": "policies/des/faa6/na-200-percent-fpl-standard/block-1.yaml",
+  "policy_prefix": "us-az",
+  "split": "visible",
+  "recorded_verdict": "rejected",
+  "encoder_commit": "ca0b3b2cbbc1a7a981d757d4c850679b251f2e62",
+  "encoder_tree": "296ce3d5518deb57c882640369bcc08956fa2adc",
+  "encoder_version": "0.2.2544",
+  "diagnostic_command": "python scripts/replay_us_failure_bundles.py replay --fixtures tests/fixtures/us_replay_benchmark --jobs 1 --out replay.json",
+  "input_origins": {
+    "candidate.yaml": "tests/fixtures/us-az-snap-200-percent-fpl-slash-date/candidate.yaml",
+    "candidate.test.yaml": "tests/fixtures/us-az-snap-200-percent-fpl-slash-date/candidate.test.yaml",
+    "source.txt": "tests/fixtures/us-az-snap-200-percent-fpl-slash-date/source.txt"
+  },
+  "context_imports": {},
+  "context_origins": {},
+  "provider_git_blob_sha1": {},
+  "recorded_rules": [
+    "complete-source-unit:tests"
+  ],
+  "files": {
+    "candidate.test.yaml": "e248027bdb3ec44cb114217d0113105d803f2f8dc81f08653df60e2a9c751521",
+    "candidate.yaml": "93ed065585e5dfa50da9bc8ae92192612045da87e9128ad048bd654e23baf925",
+    "issues.json": "42426bcccef66122d30ab14b4f4f7dfa9aaa8aacc9cac4e1b724cde9008cdfde",
+    "source.txt": "890b2de22e53df09d4de515e8473162b9845ce24999799d28ea44e0a3844455d"
+  }
+}
