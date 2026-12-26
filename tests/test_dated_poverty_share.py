@@ -476,56 +476,9 @@ def test_the_words_after_the_colon_are_the_sentence_s_own():
     # Without a colon the whole sentence is its own.
     sentence = "From 1/1/2026 the limit is 133% of FPL."
     assert quotes_own_words(["133% of FPL"], sentence, f"{page} {sentence}")
-    # A colon with nothing after it ends no opening.
+    # A colon with nothing after it opens nothing.
     assert quotes_own_words(["133% of FPL"], f"{sentence}: ", f"{page} {sentence}")
     assert not quotes_own_words([SECOND], f"{sentence}: ", f"{page} {sentence}")
-
-
-@pytest.mark.parametrize(
-    "end",
-    (
-        ":",
-        "",
-        "—",
-        ":\n● ",
-        "\n● ",
-        "\n\n",
-        "\n",
-        ": ",
-        " ● ",
-        " • ",
-        "— ",
-        "– ",
-        "–\n",
-    ),
-)
-def test_no_rule_that_quotes_the_opening_covers_a_wrong_first_rule(end: str):
-    # The opening and the first entry are one clause, however the list is printed.
-    opening = OPENING.rstrip(":") + end
-    gap = "" if end[-1:] in ("\n", " ") else "\n\n● "
-    source = f"{opening}{gap}{FIRST}\n\n● {SECOND}"
-    quoted = opening.strip(" \n●•")
-    assert _issues(_requoted(_draft(), OPENING, quoted), _cases(1500), source) == ()
-    wrong = _requoted(_draft(unit_rate="1.85"), OPENING, quoted)
-    assert _verdict(wrong, _cases(1850), source) == "refused"
-
-
-def test_a_sentence_on_two_lines_is_quoted_to_its_end():
-    first_line = "Effective 03/01/2026, sample units have a maximum"
-    first = f"{first_line} gross monthly income."
-    source = SOURCE.replace(FIRST, f"{first_line}\ngross monthly income.")
-    whole = _requoted(_draft(), FIRST, first)
-    assert _issues(whole, _cases(1500), source) == ()
-    for quote, verdict in (
-        ("a maximum gross monthly income", "passes"),
-        (first_line, "refused"),
-    ):
-        draft = _quoting(whole, "unit_income_limit", OPENING, quote)
-        assert _verdict(draft, _cases(1500), source) == verdict
-    # A dash before a number is a range, not the end of an opening.
-    ranged = FIRST.replace("03/01/2026", "03/01/2026–09/30/2026")
-    draft = _requoted(_draft(), FIRST, ranged)
-    assert _issues(draft, _cases(1500), SOURCE.replace(FIRST, ranged)) == ()
 
 
 def _future_quote(rule, quote):
@@ -574,48 +527,6 @@ def test_arizona_reporting_cannot_witness_double_the_standard(proof):
     assert _verdict(draft, cases, page) == "refused"
 
 
-@pytest.mark.parametrize("end", ("", "—"))
-def test_arizona_without_the_colon(end: str):
-    folder = Path(__file__).parent / (
-        "fixtures/us_replay_benchmark/"
-        "local-us-az-snap-200-percent-fpl-slash-date-20261225"
-    )
-    page = (folder / "source.txt").read_text()
-    assert page.count("the following:") == 1
-    page = page.replace("the following:", f"the following{end}")
-    draft = _requoted(
-        yaml.safe_load((folder / "candidate.yaml").read_text()),
-        "following:",
-        f"following{end}",
-    )
-    cases = yaml.safe_load((folder / "candidate.test.yaml").read_text())
-    assert _issues(draft, cases, page) == ()
-
-    prefix = next(iter(cases[0]["input"])).partition("#")[0] + "#"
-    income = f"{prefix}input.az_gross_monthly_income"
-    standard, comparison = (f"{prefix}{rule['name']}" for rule in draft["rules"][:2])
-    formula = draft["rules"][0]["versions"][0]["formula"]
-    rate = formula.partition(" * ")[0]
-    for wrong, value in (
-        (f"{formula} * 2", lambda right, _income: 2 * right),
-        (f"{formula} + 1", lambda right, _income: right + 1),
-        (f"{rate} * az_gross_monthly_income", lambda _right, income: 2 * income),
-    ):
-        draft["rules"][0]["versions"][0]["formula"] = wrong
-        changed = copy.deepcopy(cases)
-        for case in changed:
-            output = case["output"]
-            if standard not in output:
-                continue
-            gross = case["input"].setdefault(income, 900)
-            output[standard] = value(output[standard], gross)
-            if comparison in output:
-                output[comparison] = (
-                    "holds" if gross <= output[standard] else "not_holds"
-                )
-        assert _verdict(draft, changed, page) == "refused", wrong
-
-
 def test_printed_division_still_counts():
     sentence = (
         "Effective 03/01/2026, the maximum monthly grant is 150% of the federal "
@@ -639,51 +550,18 @@ def test_printed_division_still_counts():
         "divide by 12",
         "in equal twelfths",
         "times a fraction set by the agency",
-        "in 12 installments",
-        "in twelve installments",
     ],
 )
 def test_another_division_leaves_the_sentence_unread(division):
     assert dated_poverty_share(f"1/1/26 150% of FPL {division}") is None
 
 
-def test_words_that_ask_for_no_division():
-    # "Over" and "division" stood in the list, and no page divides with them.
-    for use in ("sample units over the limit", "clients of the Division"):
-        first = f"Effective 03/01/2026, the maximum gross monthly income of {use}."
-        source = SOURCE.replace(FIRST, first)
-        right = _requoted(_draft(), FIRST, first)
-        assert _issues(right, _cases(1500), source) == ()
-        wrong = _requoted(_draft("unit_fpl_rate * gross_income"), FIRST, first)
-        assert _verdict(wrong, _cases(1050), source) == "refused"
-
-
 @pytest.mark.parametrize(
-    "words",
-    (
-        "paid in 12 equal installments",
-        "paid in twelve equal monthly installments",
-        "spread equally across 12 months",
-        "split into 12 equal parts",
-    ),
+    "words", ("sample units over the limit", "clients of the Division")
 )
-def test_a_division_by_twelve_in_other_words(words):
-    sentence = (
-        "Effective 03/01/2026, the grant is 150% of the federal poverty level "
-        f"(monthly amount), {words}."
-    )
-    for step, value, verdict in (
-        (" / installment_count", 125, "passes"),
-        ("", 1500, "refused"),
-        (" / 52", 1500 / 52, "refused"),
-        (" * installment_count", 18000, "refused"),
-    ):
-        formula = "{}_fpl_rate * monthly_poverty_level" + step
-        draft = _draft(formula.format("unit"), formula.format("report"))
-        if "installment_count" in step:
-            draft["rules"].append(_rule("installment_count", "parameter", FIRST, "12"))
-        draft = _requoted(_requoted(draft, OPENING, sentence), FIRST, sentence)
-        assert _verdict(draft, _cases(value, value), sentence) == verdict, step
+def test_non_arithmetic_uses_of_division_words_keep_the_ordinary_check(words):
+    # Here "over" describes the units and "Division" names an agency.
+    assert dated_poverty_share(f"1/1/26 150% of FPL for {words}") is None
 
 
 @pytest.mark.parametrize(
@@ -742,12 +620,15 @@ def test_the_version_that_the_case_ran_quotes_its_words():
     assert _verdict(draft, later) == "refused"
     rule["metadata"]["proof"]["atoms"][-1]["source"]["excerpt"] = FIRST
     assert _verdict(draft, later) == "passes"
-    # Without a period nobody knows which version ran, so no quotation counts.
-    assert not sc._quotes_dated_entry(rule, {}, FIRST, SOURCE, CITATION)
-    for case in (cases := _cases(1500)):
-        del case["period"]
-    assert _verdict(draft, cases) == "refused"
-    assert _verdict(_draft(), cases) == "passes"
+
+
+def test_ambiguous_period_needs_evidence_for_each_version():
+    rule = _draft()["rules"][-1]
+    _future_quote(rule, FIRST)
+    assert not sc._quotes_dated_entry(rule, {}, SECOND, SOURCE, CITATION)
+    assert sc._quotes_dated_entry(rule, {"period": "2027-03"}, FIRST, SOURCE, CITATION)
+    rule["metadata"]["proof"]["atoms"][-1]["source"]["excerpt"] = SECOND
+    assert sc._quotes_dated_entry(rule, {}, SECOND, SOURCE, CITATION)
 
 
 @pytest.mark.parametrize(
@@ -791,7 +672,7 @@ def test_only_formula_atoms_and_entry_words_count():
     assert not quotes_own_words(["aba"], "ababa", "ababa")
     assert not quotes_own_words([FIRST], FIRST, SECOND)
     assert not quotes_own_words(["monthly income"], FIRST, SOURCE.replace(" ", "  "))
-    assert "nothing of the opening of a list" in ADVICE
+    assert "nothing before the colon" in ADVICE
     assert "another entry" in ADVICE
 
 

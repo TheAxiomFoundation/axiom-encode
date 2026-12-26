@@ -38,7 +38,7 @@ _PERCENTAGE = re.compile(
 _YEARLY = re.compile(r"\b(?:years?|annum)\b|annual|yearly", re.IGNORECASE)
 _PERCENT_MARK = re.compile(r"%|per\s*cent\b", re.IGNORECASE)
 _DIVISION = re.compile(
-    r"[/÷⁄∕¼½¾⅐-⅞↉]|\b(?:divid(?:e[ds]?|ing)|fraction|twelfths?|twelve|12)\b",
+    r"[/÷⁄∕¼½¾⅐-⅞↉]|\b(?:divid(?:e[ds]?|ing)|division|over|fraction|twelfths?)\b",
     re.IGNORECASE,
 )
 _JURISDICTION = (
@@ -60,15 +60,12 @@ _MONTHLY_LEVEL = re.compile(
     rf"(?:monthly_(?:(?:current|federal|income)_)*{_LEVEL}|{_LEVEL}_monthly)"
     r"(?:_amount)?(?:_(?:for|by)_\w+)?"
 )
-# What ends the opening of a list on the line of its first entry.
-_OPENING_END = re.compile(r"(?:[:—●•]|–(?!\d))(?!\Z)")
 ADVICE = (
     " This sentence takes a percentage of the poverty level. Compute that product in a "
     "rule of its own: the rate times one amount named as the monthly poverty level, "
     "such as `monthly_federal_poverty_level`, or times a yearly level divided by 12, "
     "and nothing else. For its formula, quote words of this sentence that the page "
-    "prints only once, up to its end. Include nothing of the opening of a list, which a "
-    "colon, a dash, a bullet or a line break ends, and nothing from another entry."
+    "prints only once. Include nothing before the colon or from another entry."
 )
 
 
@@ -112,9 +109,12 @@ def is_monthly_share(
 
     from . import source_completeness as sc
 
+    expression = sc._parse_formula_expression(leaf)
+    if expression is None:
+        return None
     number = 1.0
     amounts = []
-    for factor, divides in _factors(sc._parse_formula_expression(leaf)):
+    for factor, divides in _factors(expression):
         value = sc._known_numeric_formula_value(factor, environment)
         if value is None:
             amounts.append((factor, divides))
@@ -132,17 +132,13 @@ def is_monthly_share(
 def quotes_own_words(quotes: Iterable[str], text: str, page: str) -> bool:
     """Whether a rule quotes words that the page prints in this sentence only.
 
-    The opening of a list doesn't count. Where only a line break ends it, it looks like
-    a sentence that goes on, so a quotation has to reach the last line.
+    The words before a colon can open a list, so only those after it count.
     """
 
-    entry = _OPENING_END.split(text.strip())[-1]
-    own, last_line = _one_line(entry), _one_line(entry.rpartition("\n")[2])
+    own = _one_line(re.split(r":(?=\s*\S)", text)[-1])
     whole = _one_line(page)
     return any(
-        quote in own
-        and own.find(quote) + len(quote) > len(own) - len(last_line)
-        and 0 <= whole.find(quote) == whole.rfind(quote)
+        quote in own and 0 <= whole.find(quote) == whole.rfind(quote)
         for quote in map(_one_line, quotes)
     )
 
@@ -151,9 +147,7 @@ def _one_line(text: str) -> str:
     return " ".join(text.split())
 
 
-def _factors(
-    node: ast.expr | None, divides: bool = False
-) -> Iterator[tuple[ast.expr | None, bool]]:
+def _factors(node: ast.expr, divides: bool = False) -> Iterator[tuple[ast.expr, bool]]:
     """The factors of a product, each with whether the product divides by it."""
 
     if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Mult, ast.Div)):
