@@ -348,8 +348,10 @@ def test_the_pull_request_shows_what_a_reader_has_to_confirm(tmp_path):
     body = request["body"]
     assert "**To confirm before this draft is marked ready:**" in body
     assert "Rules: `pregnant_limit`, `pregnant_effective_limit`" in body
-    assert "Last valid day: 2023-12-31" in body
-    assert f"    {json.dumps(FIRST_DAY)}\n" in body
+    # The quote gives the day after the last one, or the last one itself.
+    words = f"The words that give this day, from `{CITATION}`:\n\n"
+    quote = f"    {json.dumps(FIRST_DAY)}\n"
+    assert f"Last valid day: 2023-12-31\n\n{words}{quote}" in body
     assert "New amount of `pregnant_limit`: 1.85" in body
     assert f"    {json.dumps(NEW_AMOUNT)}\n" in body
     assert "retired source_verification" not in body

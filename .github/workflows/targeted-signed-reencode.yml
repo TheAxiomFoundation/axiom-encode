@@ -6773,7 +6773,7 @@ jobs:
              + "**To confirm before this draft is marked ready:** the quoted day and amount belong to these rules. No check can see that.\n\n"
              + "Rules: " + (.end_date.rules | map("`" + . + "`") | join(", ")) + "\n"
              + "Last valid day: " + .end_date.last_day + "\n\n"
-             + "First day of the new law, from `" + .end_date.first_new_day.corpus_citation_path + "`:\n\n"
+             + "The words that give this day, from `" + .end_date.first_new_day.corpus_citation_path + "`:\n\n"
              + (.end_date.first_new_day.quote | quoted) + "\n"
              + (.end_date.new_state | if .kind == "amounts" then
                  (.amounts | map(

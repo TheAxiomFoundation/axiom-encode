@@ -51,9 +51,9 @@ uv run axiom-encode migrate-rule-end-date \
 }
 ```
 
-`first_new_day` quotes the source that states the first day of the new law.
-`new_state` keeps the end from hiding what changed. It has one of three kinds, and
-each names a stored source with its exact words.
+`first_new_day` quotes the source that states the first day of the new law, or the
+last day of the old one. `new_state` keeps the end from hiding what changed. It has one
+of three kinds, and each names a stored source with its exact words.
 
 - `amounts`, as above: the new amount of each rule, in the unit of the rule.
 - `tables`: the same for a rule with a table. The quote prints an amount of the new
@@ -90,12 +90,22 @@ one kind, so a table and a single amount take two plans.
 
 ## What it refuses
 
-- **The day.** The quote doesn't state the day after `last_day`, states another
-  day too, or holds nothing but the date. A day needs its day, month and year. A
-  month and year means the first of that month only right after "effective",
-  "effective in", "starting", "starting in", "beginning", "beginning in" or
-  "beginning with", as in "for months beginning with January 2024". "January 2024"
-  alone, "after January 2024" and "the fifteenth day of January, 2024" state no day.
+- **The day.** The quote doesn't state the last day or the day after it, states
+  another day too, or holds nothing but the date. The words right before the date say
+  which of the two it is. After "effective (on)", "effective date (of, is, :)", "takes
+  effect (on)", "goes into effect (on)", "comes into force (on)", "beginning (on,
+  with)", "starting (on, with)", "on or after", "as of", "until" and "before", the
+  last day is the day before. After "through", "until and including", "ends (on)",
+  "ending (on)", "expires (on)" and "after", it is that day itself. Any other word
+  is refused, and the message names it: "from", "on" alone, "on and after", "from and
+  after", "on or before", "begins", "by", "30 days after", "the month after" and "does
+  not end on" too, and "months beginning after" a day that isn't the last of its month.
+  A day needs its day, month and year, and a number that belongs to a name, as in
+  "Table 1 October 2026" or "Section 12.1 October 2026", is no day. A month and year
+  means the first of that month only right after "effective", "effective in",
+  "starting", "starting in", "beginning", "beginning in" or "beginning with", as in
+  "for months beginning with January 2024". "January 2024" alone, "after January 2024"
+  and "the fifteenth day of January, 2024" state no day.
   A date such as 1/4/2024 counts only in a United States file, where the month comes
   first. A date in words counts only in English.
 - **The source.** The cited path has no row of its own in the pinned release, or
