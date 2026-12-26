@@ -2058,18 +2058,23 @@ formula is read for certain: plain numbers and rates times one amount whose name
 that it is the monthly poverty level.
 
 - If the numbers come to the printed percentage, the date asks for no division. The rest
-  of the check goes on as if the date weren't printed. The formula version used by the
-  case must quote words printed once on the cited page, wholly inside this entry
-  after any opening colon. No part of the opening or another entry may appear in
-  that quotation. If the version is unclear, each formula version needs such a quote.
+  of the check goes on as if the date weren't printed. The formula version the case
+  ran must quote a passage that occurs only once on the cited page. The entire passage
+  must occur in the clause after the last colon followed by text, or anywhere in the
+  clause if there is no such colon. Whitespace is normalized. If the version is unclear,
+  each formula version needs a qualifying quotation.
 - If the numbers come to a twelfth of the percentage, the formula is refused.
 
-Both decisions apply only when the date accounts for the division. A division
-instruction or fraction left after blanking dates keeps the ordinary check. So does
-a second percent sign, “percent” or “per cent”, even with a repeated or unrecognized
-number. The words “year”, “years”, “annual”, “annually”, “annum” and “yearly”
-also keep the ordinary check. The standalone “Previous Years” heading is outside
-the sentence.
+The ordinary check applies if a slash, division sign or recognized fraction remains
+after dates are removed. Forms of “divide”, “division”, “over”, “fraction”, “twelfth”
+and “twelfths” also trigger it, even in “members over 60” and “the Division”.
+Neither “12” nor “twelve” alone signals division. The check can therefore refuse a
+correct division in “paid in 12 equal installments”. It also misses other wording
+such as “prorated”.
+The ordinary check also decides if there is a second percent sign, “percent” or “per
+cent”, even with a repeated or unrecognized number. The words “year”, “years”, “annual”,
+“annually”, “annum” and “yearly” also keep the ordinary check. The standalone “Previous
+Years” heading is outside the sentence.
 
 | Formula of the reached rule, for 200% | Result |
 |---|---|
@@ -2086,12 +2091,15 @@ also be the name of a table that the formula looks up. Only `current`, `federal`
 `the` and US jurisdiction names or codes may prefix the name. For example,
 `az_current_monthly_federal_poverty_level` qualifies and `half_monthly_fpl` does not.
 
-Limits: names are trusted. A right rule stays refused if it compares, limits or rounds the
-product in place, or builds the level from a first amount and an addition for each person;
-put the product, or the level, in a rule of its own. A clause with another percentage or a
-yearly amount, a clause on any other amount, and the caption of a table of incomes are read
-as before, so their date still asks for a division. That demand also lets some wrong
-formulas pass, such as the rate times another amount divided by 12.
+The check trusts names and quotations. A line break, dash or bullet alone does not
+separate a list opening from the first entry in the same clause. A second rule can
+quote that opening, alone or with a shared date, and mask a wrong first formula.
+A correct rule can still be refused if it compares, limits or rounds the product in place, or
+builds the level from a first amount and an addition for each person; put the product,
+or the level, in a rule of its own. A clause with another percentage or a yearly amount,
+a clause on any other amount, and the caption of a table of incomes are read as before,
+so their date still asks for a division. That demand also lets some wrong formulas pass,
+such as the rate times another amount divided by 12.
 
 ## The heading of a tax form
 
