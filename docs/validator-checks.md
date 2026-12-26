@@ -2064,6 +2064,25 @@ precedence. Other explanations in prose can still escape these checks.
 
 ## Numbers that only name something
 
+On US paths, both numeric recall checks ignore the later references in
+`106 CMR 364.950 and 364.970;` by position. The recall text stays intact.
+A three-digit title and CMR must precede a three-digit section with three
+decimal places on one line. Each later section repeats the same three digits
+before the point. A comma, `and`, `or`, `through`, `, and` or `, or` can
+join sections across at most one line break.
+
+The whole list must end at a sentence stop, a semicolon or the end of the text,
+optionally after a closing parenthesis. A semicolon followed by another quantity
+through separators keeps the list. A parenthetical such as
+`(TAFDC, EAEDC and SSI only)` also closes the list when it contains at least
+two uppercase names of two to six letters, including one of at least four.
+The usual quantity guard applies to each later section and the entire citation.
+CFR, hyphens, paragraph brackets after the first section, a trailing comma,
+a colon and a following word keep their previous treatment.
+
+Two ambiguities remain. After `106 CMR 364.950 and`, both
+`364.970 (NET and GROSS only);` and `364.970; in dollars` count as references.
+
 Section numbers, act and form numbers, the year of a date, footnote marks and the count of
 a printed list mostly name something. Numeric recall doesn't ask a module for them in these
 printed forms
