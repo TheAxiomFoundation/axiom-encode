@@ -35,6 +35,7 @@ import yaml
 
 from . import dated_rule_join
 from .dated_rule_join import DatedRuleJoinError
+from .program_last_days import LastDaysError, end_versions, recorded_stops
 from .yaml_serialization import safe_dump_yaml
 
 # The build's own copy of the rule, relative to a country checkout.
@@ -70,8 +71,11 @@ def stage_joined_checkout(
 ) -> JoinedCheckout | None:
     """Stage the checkout for one ProgramSpec, or None when nothing is joined.
 
+    A program that ``programs assemble`` wrote has a record of last days. Its rules
+    end with them here too, also when nothing is joined.
+
     Raises ``DatedRuleJoinError`` when the program reaches two years and the
-    rule does not allow the join. ``work`` holds at most one staged checkout;
+    rule does not allow the join, or when a generated program lacks its record. ``work`` holds at most one staged checkout;
     one of an earlier program is removed first.
     """
     checkout, spec = Path(checkout).resolve(), Path(spec).resolve()
@@ -82,21 +86,34 @@ def stage_joined_checkout(
     if stage_parent.exists():
         shutil.rmtree(stage_parent)
 
+    try:
+        stops = recorded_stops(checkout, spec) if spec.is_file() else {}
+    except LastDaysError as error:
+        raise DatedRuleJoinError(str(error)) from error
     declaration = checkout / dated_rule_join.SERIES_PATH
-    if not declaration.exists() and not declaration.is_symlink():
+    declared = declaration.exists() or declaration.is_symlink()
+    if not declared and not stops:
         return None
     try:
-        series = dated_rule_join.load_series(checkout)
+        series = dated_rule_join.load_series(checkout) if declared else ()
     except (OSError, ValueError) as error:
         raise DatedRuleJoinError(f"{dated_rule_join.SERIES_PATH}: {error}") from error
 
     modules = _Modules((checkout, *dependency_roots))
     scope = dated_rule_join.import_closure(_spec_targets(spec), _Imports(modules))
     join = _join_scope(checkout, series, scope, modules)
-    if join is None:
+    if join is None and not stops:
         return None
+    joined = dict(join.payloads) if join is not None else {}
+    changed = {**joined}
+    for target, ends in stops.items():
+        if target not in scope:
+            raise DatedRuleJoinError(f"the record stops {target}, which isn't loaded")
+        if (found := changed.get(target, modules.get(target))) is None:
+            raise DatedRuleJoinError(f"{target} has no readable module")
+        changed[target] = end_versions(found, ends)
 
-    for target in join.payloads:
+    for target in changed:
         source = modules.files[target]
         if source != _module_file(checkout, target):
             raise DatedRuleJoinError(f"{target} is not a module of this checkout")
@@ -111,7 +128,7 @@ def stage_joined_checkout(
             # Below a directory that the tree copy leaves out.
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source, destination)
-    for target, payload in join.payloads.items():
+    for target, payload in changed.items():
         _module_file(root, target).write_text(
             safe_dump_yaml(dict(payload), sort_keys=False, width=4096)
         )
@@ -121,10 +138,10 @@ def stage_joined_checkout(
         scope=frozenset(scope),
         year_names=frozenset(
             str(rule["name"])
-            for target in join.payloads
+            for target in joined
             for rule in modules[target].get("rules") or ()
         ),
-        report=join.report,
+        report=join.report if join is not None else (),
     )
 
 
