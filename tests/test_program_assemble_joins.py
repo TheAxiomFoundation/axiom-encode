@@ -308,6 +308,16 @@ def test_a_name_that_the_engine_would_bind_by_itself_is_refused(
     assert program.check() == []
 
 
+def test_names_are_checked_in_rules_that_no_output_reads_too(
+    program: Program,
+) -> None:
+    program.file("root", _usd("out", "12"), _usd("aside", "part + 1"))
+    program.file("part", _usd("part", "asked"), _usd("other", "asked"))
+    program.map(roots=("root", "part"), outputs=("out", "other"))
+    [reason] = program.reasons()
+    assert reason.startswith(f"name part: {MANUAL}/root#aside would get {MANUAL}/part")
+
+
 @pytest.mark.parametrize("imports", [("part",), ("middle",)])
 def test_an_import_ties_the_rule_to_its_reader(program: Program, imports) -> None:
     program.file("root", _reader(), imports=imports)

@@ -1548,16 +1548,22 @@ def _name_bindings(
     The engine puts all loaded files into one program and binds a name to the
     one rule that has it, wherever that stands. A read counts only when the
     reader's imports bring that file, both rest on one page, or the slot map
-    selects the rule. Whatever ties them, the rule has to be what the reader
-    needs.
+    selects the rule. That goes for every rule of every loaded file, also for
+    one that no output reads. Where an output reads the rule, it also has to be
+    what the reader needs, whatever ties them.
     """
 
     refusals: list[Refusal] = []
     brought: dict[str, set[str]] = {}
-    known = result.known()
-    for _, reader in sorted(result.reached.items()):
-        if reader.module not in modules:
-            continue
+    loaded = [
+        rule
+        for target in sorted(result.scoped)
+        if target in modules
+        for rule in modules[target].rules
+    ]
+    known = {**{rule.name: rule for rule in loaded}, **result.known()}
+    for reader in loaded:
+        read = result.reached.get(reader.name) == reader
         for name in reader.reads:
             rule = known.get(name)
             if rule is None or rule.module not in modules:
@@ -1583,7 +1589,7 @@ def _name_bindings(
             else:
                 misfits = (
                     []
-                    if _is_relation(rule)
+                    if _is_relation(rule) or not read
                     else _misfits(rule, _need(name, [reader], known, result.relations))
                 )
                 if not misfits:
