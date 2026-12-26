@@ -10,9 +10,12 @@ import pytest
 import yaml
 
 from axiom_encode import program_assemble as pa
+from axiom_encode.program_facts import FACTS_FILE, FACTS_SCHEMA
 
 FEDERAL = "us/regulations/7-cfr/999/1.yaml"
 STATE = "us-xx/policies/agency/manual"
+#: The page of the federal rules.
+PAGE = "us/regulation/7/999/1"
 
 
 def _rule(name, entity, dtype, formula, kind="derived", period="Month", unit=None):
@@ -59,9 +62,9 @@ def _tree(root: Path, *, order=None) -> None:
                 _rule("eligible", "Household", "Judgment", "state_eligible"),
             ],
         ),
-        # Defines the slot by its own name: a by-name fill.
+        # Defines the slot by its own name, on the reader's page: a by-name fill.
         f"{STATE}/allowance.yaml": _module(
-            "us-xx/manual/agency/allowance",
+            PAGE,
             [_rule("state_allowance", "Household", "Money", "rent_paid", unit="USD")],
         ),
         # Defines the eligibility test under another name: an alias candidate.
@@ -79,11 +82,10 @@ def _tree(root: Path, *, order=None) -> None:
                 _rule("xx_unit_rate", None, "Rate", "0.5", kind="parameter"),
             ],
         ),
-        # The hand-written root composition that defines the outputs.
+        # The page that defines the outputs.
         f"{STATE}/root.yaml": _module(
             "us-xx/manual/agency/root",
             [_rule("program_benefit", "Household", "Money", "benefit", unit="USD")],
-            kind="composition",
             imports=["us:regulations/7-cfr/999/1"],
         ),
     }
@@ -121,13 +123,24 @@ def _tree(root: Path, *, order=None) -> None:
     )
 
 
+def write_facts(root: Path, facts: dict[str, tuple[str, str]]) -> None:
+    """The list of facts: each name with whom it is about and its kind."""
+
+    path = root.joinpath(*FACTS_FILE)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    entries = [
+        {"name": name, "about": about, "kind": kind}
+        for name, (about, kind) in facts.items()
+    ]
+    path.write_text(json.dumps({"schema": FACTS_SCHEMA, "facts": entries}))
+
+
 def _slot_map(path: Path, fills=None, unfilled=None) -> Path:
     payload = {
         "schema": pa.SLOT_MAP_SCHEMA,
         "program": "us-xx/snap",
         "period": "2026-01",
         "program_file": "programs/us-xx/snap/fy-2026.yaml",
-        "effective_from": "2026-01-01",
         "outputs": ["program_benefit"],
         "roots": ["us-xx:policies/agency/manual/root"],
         "pool": ["us-xx:policies/agency", "us:regulations/7-cfr"],
@@ -152,7 +165,11 @@ def _slot_map(path: Path, fills=None, unfilled=None) -> Path:
 def _assemble(root: Path, slot_map: Path) -> pa.Assembly:
     loaded = pa.load_slot_map(slot_map)
     prefixes = sorted({*loaded.pool, *loaded.roots, *loaded.report_unread})
-    return pa.assemble(loaded, pa.index_modules(root, prefixes))
+    return pa.assemble(
+        loaded,
+        pa.index_modules(root, prefixes),
+        pa.load_facts(root),
+    )
 
 
 def _twins(root: Path) -> None:
@@ -176,6 +193,15 @@ def _twins(root: Path) -> None:
                 _rule("xx_rent_a", "Household", "Money", "rent_a", unit="USD"),
                 _rule("xx_rent_b", "Household", "Money", "rent_b", unit="USD"),
             ],
+        ),
+    )
+    _write(
+        root,
+        f"{STATE}/by-hand.yaml",
+        _module(
+            "us-xx/manual/agency/eligibility",
+            [_rule("xx_joined_test", "Household", "Judgment", "income_low")],
+            kind="composition",
         ),
     )
 
@@ -230,6 +256,7 @@ def test_by_name_fill_and_alias_make_modules_read(repo: Path, tmp_path: Path) ->
             "rules": ["xx_unit_passes_test"],
             "cause": "name mismatch: us-xx:policies/agency/manual/eligibility"
             "#xx_unit_passes_test fills slot state_eligible",
+            "starts": "2026-01-01",
             "removed_by": "re-encode of us-xx/manual/agency/eligibility naming the "
             "rule 'state_eligible' (entity Household, period Month)",
         }
@@ -319,14 +346,14 @@ def test_an_unread_landed_module_is_reported(repo: Path, tmp_path: Path) -> None
                 ],
                 "stated_by": "us-xx/manual/agency/eligibility",
             },
-            "sum adds Money rules",
+            "operation 'sum' is not in the closed set",
         ),
         (
             {
                 "slot": "state_eligible",
                 "op": "alias",
-                "from": "us-xx:policies/agency/manual/root#program_benefit",
-                "stated_by": "us-xx/manual/agency/root",
+                "from": "us-xx:policies/agency/manual/by-hand#xx_joined_test",
+                "stated_by": "us-xx/manual/agency/eligibility",
             },
             "has no provision home",
         ),
@@ -338,30 +365,6 @@ def test_an_unread_landed_module_is_reported(repo: Path, tmp_path: Path) -> None
                 "stated_by": "us-xx/manual/agency/eligibility",
             },
             "overriding a defined name is legal content",
-        ),
-        (
-            {
-                "slot": "state_eligible",
-                "op": "sum",
-                "from": [
-                    "us-xx:policies/agency/manual/eligibility#xx_unit_passes_test",
-                    "us-xx:policies/agency/manual/twins#xx_other_test",
-                ],
-                "stated_by": "us-xx/manual/agency/eligibility",
-            },
-            "sum adds Money rules",
-        ),
-        (
-            {
-                "slot": "state_eligible",
-                "op": "sum",
-                "from": [
-                    "us-xx:policies/agency/manual/allowance#state_allowance",
-                    "us-xx:policies/agency/manual/allowance#state_allowance",
-                ],
-                "stated_by": "us-xx/manual/agency/allowance",
-            },
-            "repeating a term is arithmetic",
         ),
         (
             {
@@ -401,15 +404,6 @@ def test_an_unread_landed_module_is_reported(repo: Path, tmp_path: Path) -> None
                 "stated_by": "us-xx/manual/agency/eligibility",
             },
             "alias names exactly one source",
-        ),
-        (
-            {
-                "slot": "rent_paid",
-                "op": "sum",
-                "from": ["us-xx:policies/agency/manual/twins#xx_rent_a"],
-                "stated_by": "us-xx/manual/agency/twins",
-            },
-            "sum names two or more sources",
         ),
         (
             {
@@ -487,8 +481,7 @@ def test_comparison_maps_each_removed_hand_node(repo: Path, tmp_path: Path) -> N
         "us-xx:policies/agency/manual/payments",
     ]
     assert comparison["reach_before"]["by_kind"] == {
-        "hand-written composition": 1,
-        "provision": 4,
+        "provision": 5,
         "wiring": 1,
     }
     assert "-  - xx_unit_passes_test" in comparison["diff"]
@@ -754,7 +747,7 @@ def test_a_name_defined_twice_in_the_program_is_refused(
         repo,
         f"{STATE}/allowance.yaml",
         _module(
-            "us-xx/manual/agency/allowance",
+            PAGE,
             [
                 _rule("state_allowance", "Household", "Money", "rent_paid", unit="USD"),
                 _rule("base_amount", None, "Money", "200", kind="parameter"),
@@ -790,7 +783,6 @@ def _probe_slots(path: Path, fills) -> Path:
                 "program": "us-xx/snap",
                 "period": "2026-01",
                 "program_file": "programs/us-xx/snap/fy-2026.yaml",
-                "effective_from": "2026-01-01",
                 "outputs": ["out"],
                 "roots": ["us-xx:policies/agency/manual/root"],
                 "pool": ["us-xx:policies/agency", "us:regulations/7-cfr"],
@@ -826,7 +818,6 @@ def test_a_fill_refused_late_does_not_decide_other_fills(tmp_path: Path) -> None
             f"{STATE}/root.yaml": _module(
                 "r",
                 [_money("out", "Household", "a_slot + x_slot + b_slot")],
-                kind="composition",
             ),
             f"{STATE}/mx.yaml": _module(
                 "mx",
@@ -871,7 +862,6 @@ def test_a_fill_whose_module_redefines_a_program_name_is_refused(
                     _money("n_name", "Household", "a_slot"),
                     _rule("k", None, "Money", "1", kind="parameter"),
                 ],
-                kind="composition",
             ),
             # Defines n_name too: accepting the fill would unbind n_name.
             f"{STATE}/ma.yaml": _module(
@@ -908,7 +898,6 @@ def test_a_select_over_a_defined_name_is_refused(tmp_path: Path) -> None:
                     _money("out", "Household", "s_name"),
                     _money("s_name", "Household", "y"),
                 ],
-                kind="composition",
             ),
             f"{STATE}/ms.yaml": _module("ms", [_money("s_name", "Household", "z")]),
         },
@@ -955,28 +944,6 @@ def test_comparison_shows_refusal_reasons_and_dropped_settings(
     assert node["replaced_by"].startswith("unfilled: fill refused (operation 'any_of'")
 
 
-def test_a_sum_of_money_rules_is_accepted(repo: Path, tmp_path: Path) -> None:
-    _twins(repo)
-    fills = [
-        {
-            "slot": "rent_paid",
-            "op": "sum",
-            "from": [
-                "us-xx:policies/agency/manual/twins#xx_rent_a",
-                "us-xx:policies/agency/manual/twins#xx_rent_b",
-            ],
-            "stated_by": "us-xx/manual/agency/twins",
-        }
-    ]
-    result = _assemble(repo, _slot_map(tmp_path / "slots.yaml", fills=fills))
-
-    assert result.refusals == []
-    [item] = result.spec["transformations"]
-    assert item["pattern"] == "sum_terms"
-    assert item["terms"] == ["xx_rent_a", "xx_rent_b"]
-    assert item["unit"] == "USD"
-
-
 def test_a_fill_that_removes_its_own_readers_is_refused(tmp_path: Path) -> None:
     # Accepting the fill brings a Person reader of its own slot, which refuses
     # it, which removes that reader again.
@@ -984,9 +951,7 @@ def test_a_fill_that_removes_its_own_readers_is_refused(tmp_path: Path) -> None:
     _probe_tree(
         root,
         {
-            f"{STATE}/root.yaml": _module(
-                "r", [_money("out", "Household", "a_slot")], kind="composition"
-            ),
+            f"{STATE}/root.yaml": _module("r", [_money("out", "Household", "a_slot")]),
             f"{STATE}/ma.yaml": _module(
                 "ma",
                 [
@@ -1011,7 +976,7 @@ def test_two_fills_that_exclude_each_other_keep_the_first(tmp_path: Path) -> Non
         root,
         {
             f"{STATE}/root.yaml": _module(
-                "r", [_money("out", "Household", "a_slot + b_slot")], kind="composition"
+                "r", [_money("out", "Household", "a_slot + b_slot")]
             ),
             f"{STATE}/ma.yaml": _module(
                 "ma", [_money("a_src", "Household", "h"), _money("h", "Household", "x")]
@@ -1039,9 +1004,7 @@ def test_a_fill_importing_outside_the_pool_is_refused(tmp_path: Path) -> None:
     _probe_tree(
         root,
         {
-            f"{STATE}/root.yaml": _module(
-                "r", [_money("out", "Household", "a_slot")], kind="composition"
-            ),
+            f"{STATE}/root.yaml": _module("r", [_money("out", "Household", "a_slot")]),
             f"{STATE}/ma.yaml": _module(
                 "ma",
                 [_money("a_src", "Household", "x")],
@@ -1058,18 +1021,18 @@ def test_a_fill_importing_outside_the_pool_is_refused(tmp_path: Path) -> None:
 
 
 def test_the_footprint_includes_what_discovery_brings(tmp_path: Path) -> None:
-    # Fill a's source reads x, which only mx defines (by name); mx also
+    # Fill a's source reads x, which mx defines on the same page; mx also
     # defines h, which fill b's module defines. b comes first and is kept.
     root = tmp_path / "rulespec-us"
     _probe_tree(
         root,
         {
             f"{STATE}/root.yaml": _module(
-                "r", [_money("out", "Household", "a_slot + b_slot")], kind="composition"
+                "r", [_money("out", "Household", "a_slot + b_slot")]
             ),
             f"{STATE}/ma.yaml": _module("ma", [_money("a_src", "Household", "x")]),
             f"{STATE}/mx.yaml": _module(
-                "mx", [_money("x", "Household", "w"), _money("h", "Household", "w")]
+                "ma", [_money("x", "Household", "w"), _money("h", "Household", "w")]
             ),
             f"{STATE}/mb.yaml": _module(
                 "mb", [_money("b_src", "Household", "w"), _money("h", "Household", "w")]
@@ -1092,8 +1055,8 @@ def test_the_footprint_includes_what_discovery_brings(tmp_path: Path) -> None:
 def test_a_fill_clashing_with_the_program_without_fills_is_refused(
     tmp_path: Path,
 ) -> None:
-    # md is in the program without fills (by name, for the root) and defines
-    # h; fill b's module defines h too. Fill a imports md and stays valid.
+    # md is in the program without fills (the root imports it) and defines h;
+    # fill b's module defines h too. Fill a imports md and stays valid.
     root = tmp_path / "rulespec-us"
     _probe_tree(
         root,
@@ -1101,7 +1064,7 @@ def test_a_fill_clashing_with_the_program_without_fills_is_refused(
             f"{STATE}/root.yaml": _module(
                 "r",
                 [_money("out", "Household", "a_slot + b_slot + d_name")],
-                kind="composition",
+                imports=["us-xx:policies/agency/manual/md"],
             ),
             f"{STATE}/md.yaml": _module(
                 "md",
@@ -1135,7 +1098,7 @@ def test_a_module_defining_an_earlier_fill_name_is_refused(tmp_path: Path) -> No
         root,
         {
             f"{STATE}/root.yaml": _module(
-                "r", [_money("out", "Household", "a_slot + b_slot")], kind="composition"
+                "r", [_money("out", "Household", "a_slot + b_slot")]
             ),
             f"{STATE}/ma.yaml": _module("ma", [_money("a_src", "Household", "w")]),
             f"{STATE}/mb.yaml": _module(
@@ -1162,7 +1125,6 @@ def test_the_report_lists_imports_outside_the_pool(tmp_path: Path) -> None:
             f"{STATE}/root.yaml": _module(
                 "r",
                 [_money("out", "Household", "w")],
-                kind="composition",
                 imports=["us:statutes/26/1/a"],
             ),
         },
@@ -1176,14 +1138,13 @@ def test_the_report_lists_imports_outside_the_pool(tmp_path: Path) -> None:
 def test_a_fill_that_brings_a_duplicate_with_it_is_refused(
     tmp_path: Path, via: str
 ) -> None:
-    # ma defines h; the module it brings (by name, or by import) defines h too.
+    # ma defines h; the module it brings (from its page, or by import) does too.
     root = tmp_path / "rulespec-us"
     files = {
-        f"{STATE}/root.yaml": _module(
-            "r", [_money("out", "Household", "a_slot")], kind="composition"
-        ),
+        f"{STATE}/root.yaml": _module("r", [_money("out", "Household", "a_slot")]),
         f"{STATE}/md.yaml": _module(
-            "md", [_money("d_name", "Household", "w"), _money("h", "Household", "w")]
+            "ma" if via == "discovery" else "md",
+            [_money("d_name", "Household", "w"), _money("h", "Household", "w")],
         ),
         f"{STATE}/ma.yaml": _module(
             "ma",
@@ -1203,26 +1164,6 @@ def test_a_fill_that_brings_a_duplicate_with_it_is_refused(
     assert result.report["scope"] == ["us-xx:policies/agency/manual/root"]
 
 
-def test_a_sum_wiring_node_names_the_missing_total(repo: Path, tmp_path: Path) -> None:
-    _twins(repo)
-    fills = [
-        {
-            "slot": "rent_paid",
-            "op": "sum",
-            "from": [
-                "us-xx:policies/agency/manual/twins#xx_rent_a",
-                "us-xx:policies/agency/manual/twins#xx_rent_b",
-            ],
-            # A reader unit states the fill; the remedy still names the source.
-            "stated_by": "us-xx/manual/agency/allowance",
-        }
-    ]
-    result = _assemble(repo, _slot_map(tmp_path / "slots.yaml", fills=fills))
-
-    [node] = result.report["wiring_nodes"]
-    assert node["cause"] == "no unit states the total; terms xx_rent_a, xx_rent_b"
-
-
 @pytest.mark.parametrize("via", ["own", "import"])
 def test_a_fill_whose_footprint_defines_the_slot_is_refused(
     tmp_path: Path, via: str
@@ -1232,9 +1173,7 @@ def test_a_fill_whose_footprint_defines_the_slot_is_refused(
     root = tmp_path / "rulespec-us"
     slot_param = _rule("a_slot", None, "Money", "5", kind="parameter")
     files = {
-        f"{STATE}/root.yaml": _module(
-            "r", [_money("out", "Household", "a_slot")], kind="composition"
-        ),
+        f"{STATE}/root.yaml": _module("r", [_money("out", "Household", "a_slot")]),
         f"{STATE}/ma.yaml": _module(
             "ma",
             [
@@ -1295,13 +1234,10 @@ def test_an_unbound_fill_on_the_final_walk_is_refused_without_effect(
     repo: Path, tmp_path: Path, monkeypatch
 ) -> None:
     _twins(repo)
-    sum_fill = {
+    rent = {
         "slot": "rent_paid",
-        "op": "sum",
-        "from": [
-            "us-xx:policies/agency/manual/twins#xx_rent_a",
-            "us-xx:policies/agency/manual/twins#xx_rent_b",
-        ],
+        "op": "alias",
+        "from": "us-xx:policies/agency/manual/twins#xx_rent_a",
         "stated_by": "us-xx/manual/agency/twins",
     }
     real = pa._unbound_fills
@@ -1314,7 +1250,7 @@ def test_an_unbound_fill_on_the_final_walk_is_refused_without_effect(
         return real(slot_map, result, accepted)
 
     monkeypatch.setattr(pa, "_unbound_fills", once)
-    forced = _assemble(repo, _slot_map(tmp_path / "a.yaml", fills=[sum_fill]))
+    forced = _assemble(repo, _slot_map(tmp_path / "a.yaml", fills=[rent]))
     monkeypatch.setattr(pa, "_unbound_fills", real)
     without = _assemble(repo, _slot_map(tmp_path / "b.yaml", fills=[]))
 
