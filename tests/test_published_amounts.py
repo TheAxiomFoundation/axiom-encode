@@ -129,6 +129,15 @@ def test_changes_still_need_an_affected_output(verb, source):
     assert _modifiers(source.format(verb=verb))
 
 
+@pytest.mark.parametrize(
+    "fragment",
+    ("is increased to $2,050", "increased to $1", "will be increased to $1"),
+)
+def test_unlabelled_change_still_needs_an_output(fragment):
+    assert _modifiers(fragment)
+    assert _modifiers("Annual adjustments", fragment)
+
+
 def test_a_published_amount_cannot_hide_a_different_modifier():
     assert _modifiers("The allowance increases to $914.", "Replace $914 with $950.")
     assert _modifiers("Substitute $950 for $914.", "The allowance increases to $914.")

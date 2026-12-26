@@ -1783,7 +1783,7 @@ _REPORTED_ROUNDING = (
     r"\$(?P<rounded>[1-9]\d{0,2}(?:,\d{3})+|[1-9]\d*)"
 )
 _PUBLISHED_AMOUNT = re.compile(
-    rf"(?:{_NOTICE_LABEL})?{_NOTICE_CHANGE}(?P<amount>{_NOTICE_DOLLARS})"
+    rf"{_NOTICE_LABEL}{_NOTICE_CHANGE}(?P<amount>{_NOTICE_DOLLARS})"
     rf"(?: \(which {_REPORTED_ROUNDING}\)| for the 48 states and d\.c\.)?\.?",
     re.IGNORECASE,
 )
