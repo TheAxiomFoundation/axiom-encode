@@ -452,6 +452,158 @@ def test_a_changed_copy_behind_a_derived_section_stops_the_run(
         _complete_source_prompt(workspace, backend)
 
 
+_ANSWER_CHANGES = {
+    None: None,
+    "module": "context/statutes/99/2.yaml",
+    "companion test": "context/statutes/99/1.test.yaml",
+    "findings": "review-findings/01-findings.md",
+}
+
+
+@pytest.mark.parametrize("changed", list(_ANSWER_CHANGES))
+@pytest.mark.parametrize(
+    "runner",
+    [
+        "claude:claude-opus-5-5",
+        "claude-api:claude-opus-5-5",
+        "codex:gpt-5.5",
+        "openai:gpt-5.5",
+    ],
+)
+def test_validation_gets_the_files_that_were_checked(
+    tmp_path, monkeypatch, runner, changed
+):
+    """The model answers without a companion test, so the prepared one is copied."""
+    content = _canonical_rulespec_content_root(tmp_path, "us")
+    folder = content / "statutes/99"
+    folder.mkdir(parents=True)
+    module, companion = folder / "2.yaml", folder / "1.test.yaml"
+    (folder / "1.yaml").write_text(_TARGET)
+    module.write_text(_PRECEDENT.format(name="2"))
+    companion.write_bytes(b"- name: synthetic\r\n  output: {}\n")
+    findings = content / "findings.md"
+    findings.write_text('Keep "the exact wording" as it is.\n')
+    prepare = evals.prepare_eval_workspace
+    workspaces, validated = [], []
+
+    def prepared(**kwargs):
+        workspaces.append(prepare(**kwargs))
+        return workspaces[0]
+
+    def answer(runner, workspace, prompt, **kwargs):
+        if changed is not None:
+            copy = workspace.root / _ANSWER_CHANGES[changed]
+            copy.write_bytes(copy.read_bytes() + b'# "changed" while it answered\n')
+        text = f"=== FILE: 1.yaml ===\n{_TARGET}"
+        return evals.EvalPromptResponse(text=text, duration_ms=1)
+
+    def validate(*, rulespec_file, protected_review_excerpts, **kwargs):
+        root = rulespec_file.parent
+        files = {path.name: path.read_bytes() for path in root.iterdir()}
+        validated.append((files, protected_review_excerpts))
+
+    monkeypatch.setattr(evals, "prepare_eval_workspace", prepared)
+    monkeypatch.setattr(evals, "_context_import_probe", lambda *a, **k: None)
+    monkeypatch.setattr(
+        evals._surrounding_context, "surrounding_context", lambda *a: None
+    )
+    monkeypatch.setattr(evals, "_run_prompt_eval", answer)
+    monkeypatch.setattr(evals, "_evaluate_generated_artifact_with_repairs", validate)
+
+    def run():
+        return evals._run_single_source_eval(
+            source_identifier="us/statute/99/1",
+            source_text="The synthetic total applies.",
+            runner=evals.parse_runner_spec(runner),
+            output_root=tmp_path / "out",
+            policy_path=content,
+            source_metadata_payload=None,
+            provision_metadata={},
+            amendment_documents=(),
+            runtime_axiom_rules_path=content,
+            mode="repo-augmented",
+            extra_context_paths=[folder / "1.yaml", companion, module],
+            oracle="none",
+            policyengine_runtime=None,
+            policyengine_rule_hint=None,
+            local_corpus_release=None,
+            review_findings_paths=[findings],
+        )
+
+    if changed is not None:
+        with pytest.raises(ValueError, match="changed after it was prepared") as error:
+            run()
+        assert str(error.value).endswith(f": {_ANSWER_CHANGES[changed]}")
+        assert validated == []
+        return
+    run()
+    ((files, excerpts),) = validated
+    assert files.pop("1.yaml").decode().strip() == _TARGET.strip()
+    assert files == {
+        "2.yaml": module.read_bytes(),
+        "1.test.yaml": companion.read_bytes(),
+    }
+    assert excerpts == {"the exact wording"}
+
+
+def test_the_checked_bytes_of_every_copy_are_the_ones_used(tmp_path, monkeypatch):
+    """Copies that change right after their check, a withheld one among them."""
+    workspace, target = _complete_source_workspace(tmp_path, target_fits=False)
+    findings = workspace.root / workspace.review_findings_files[0].workspace_path
+    findings.write_text('Keep "the exact wording" as it is.\n')
+    workspace.context_copy_sha256[workspace.review_findings_files[0].workspace_path] = (
+        hashlib.sha256(findings.read_bytes()).hexdigest()
+    )
+    read = evals._read_prepared_context_copy
+
+    def read_then_replace(workspace, root, item):
+        raw = read(workspace, root, item)
+        (root / item.workspace_path).write_text('"substituted"\n')
+        return raw
+
+    monkeypatch.setattr(evals, "_read_prepared_context_copy", read_then_replace)
+    eval_root = tmp_path / "eval-root"
+    eval_root.mkdir()
+
+    evals._hydrate_eval_root(eval_root, workspace)
+
+    sources = target.parents[2]
+    copied = {
+        path.relative_to(eval_root): path.read_bytes()
+        for path in eval_root.rglob("*")
+        if path.is_file()
+    }
+    assert target.relative_to(sources) in copied
+    assert copied == {name: (sources / name).read_bytes() for name in copied}
+    assert evals._workspace_quoted_review_finding_excerpts(workspace) == {
+        "the exact wording"
+    }
+
+
+@pytest.mark.parametrize("withheld", [False, True])
+@pytest.mark.parametrize("change", ["changed", "missing", "linked"])
+def test_a_copy_that_is_not_the_prepared_one_never_reaches_the_eval_root(
+    tmp_path, withheld, change
+):
+    workspace, target = _complete_source_workspace(tmp_path, target_fits=not withheld)
+    root = workspace.withheld_context_root if withheld else workspace.root
+    copy = root / "context/statutes/99/1.yaml"
+    raw = copy.read_bytes()
+    assert raw == target.read_bytes()
+    copy.unlink()
+    if change == "changed":
+        copy.write_bytes(raw + b"\n")
+    elif change == "linked":
+        copy.symlink_to(target)
+    eval_root = tmp_path / "eval-root"
+    eval_root.mkdir()
+
+    with pytest.raises(ValueError, match="[Ee]val context copy"):
+        evals._hydrate_eval_root(eval_root, workspace)
+
+    assert not (eval_root / "statutes/99/1.yaml").exists()
+
+
 def test_a_claude_prompt_is_never_made_from_unchecked_files(tmp_path):
     workspace, items = _prompt_workspace(tmp_path, ["context\n"])
     with pytest.raises(ValueError, match="needs the verified context copies"):
@@ -634,6 +786,22 @@ def test_a_claude_cli_result_with_a_repeated_key_is_an_error(
     tmp_path, monkeypatch, local_encode, output
 ):
     assert json.loads(output) == _RESULT  # The last value wins without a check.
+    _install_fake_claude(tmp_path, monkeypatch, output=output)
+    workspace, _items = _workspace(tmp_path)
+
+    response = _run(workspace, "synthetic prompt")
+
+    assert response.text == ""
+    assert response.error == "Claude CLI returned no valid JSON result"
+
+
+@pytest.mark.parametrize("constant", ["NaN", "Infinity", "-Infinity"])
+def test_a_claude_cli_result_with_a_constant_that_json_lacks_is_an_error(
+    tmp_path, monkeypatch, local_encode, constant
+):
+    output = json.dumps({**_RESULT, "extra": float(constant)})
+    assert f'"extra": {constant}' in output
+    json.loads(output)  # Python alone accepts it.
     _install_fake_claude(tmp_path, monkeypatch, output=output)
     workspace, _items = _workspace(tmp_path)
 

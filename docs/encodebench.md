@@ -84,11 +84,14 @@ context file whole: the CLI runs without tools, so it can't open a file that the
 prompt only names. The system prompts differ: the Messages route sends its own
 system message and the CLI adds its own. The prompt goes to the CLI on standard
 input, which has no argument length limit; CLI 2.1.332 refuses a prompt of more
-than 10,485,760 UTF-16 code units there. Both routes read each context copy once,
-check it against the digest recorded when the workspace was prepared, and make
-every section of the prompt from that reading. This holds for amendments,
-interface views, review findings and files withheld by the context budget too. A
-missing, linked or changed copy stops the run. Context files keep their exact
+than 10,485,760 UTF-16 code units there. While a prompt is made, both routes read
+each context copy once, check it against the digest recorded when the workspace
+was prepared, and make every section of the prompt from that reading. This holds
+for amendments, interface views, review findings and files withheld by the context
+budget too. Before validation, for every backend, the context modules and tests
+that go beside the output, and the review findings whose quoted wording is
+protected, are read again and checked against the same digests. A missing, linked
+or changed copy stops the run. Context files keep their exact
 whitespace; review findings lose blanks and line breaks at their end. A CLI run
 counts as answered only with a completed result of one turn: a refusal, a cut-off
 or interrupted answer, a full context window, or output that is not valid JSON or

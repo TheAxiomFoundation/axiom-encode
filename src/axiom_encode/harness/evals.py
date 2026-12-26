@@ -1382,7 +1382,8 @@ class EvalWorkspace:
     # SHA-256 of each context copy, interface view, review findings copy and
     # withheld file as it was prepared, by workspace path (a withheld file and
     # its view have different ones); `_read_prepared_context_copy` checks a
-    # copy against it before a Claude prompt is made from the copy.
+    # copy against it before a Claude prompt is made from the copy and, for
+    # every backend, before the copy goes into the eval root.
     context_copy_sha256: Mapping[str, str] = field(default_factory=dict)
     # `importer-interface.txt`: the names that readers on the base tree use
     # from the existing target (`importer_interface.py`); None when the unit
@@ -14514,7 +14515,9 @@ def _workspace_quoted_review_finding_excerpts(
     """Return quoted phrases whose verbatim review wording must not broaden."""
     excerpts: set[str] = set()
     for item in workspace.review_findings_files:
-        findings_text = (workspace.root / item.workspace_path).read_text()
+        findings_text = _file_text(
+            _read_prepared_context_copy(workspace, workspace.root, item)
+        )
         excerpts.update(
             match.group("excerpt").strip()
             for match in re.finditer(
@@ -17778,9 +17781,14 @@ def _context_bytes(path: str | Path) -> bytes:
     return Path(path).read_bytes() if raw is None else raw
 
 
+def _file_text(raw: bytes) -> str:
+    """Return a file's bytes as the text that `Path.read_text` gives."""
+    return io.TextIOWrapper(io.BytesIO(raw)).read()
+
+
 def _context_text(path: str | Path) -> str:
     """Return a context file's text as `Path.read_text` gives it."""
-    return io.TextIOWrapper(io.BytesIO(_context_bytes(path))).read()
+    return _file_text(_context_bytes(path))
 
 
 def _format_inline_context_snippets(
@@ -20913,7 +20921,12 @@ def _hydrate_eval_root(
     *,
     protected_paths: Sequence[Path] = (),
 ) -> None:
-    """Copy allowed precedent files into the eval root so imports resolve."""
+    """Copy allowed precedent files into the eval root so imports resolve.
+
+    The bytes written are the bytes checked against the digest taken when the
+    workspace was prepared, for every backend. Validation reads them there, so a
+    copy that changed while the model answered stops the run.
+    """
 
     protected = {Path(path) for path in protected_paths}
     if any(
@@ -20924,8 +20937,7 @@ def _hydrate_eval_root(
     ):
         raise ValueError("Protected eval artifact paths must be canonical and relative")
 
-    def copy_context(source: Path, target_relative: Path) -> None:
-        source_raw = source.read_bytes()
+    def copy_context(source_raw: bytes, target_relative: Path) -> None:
         try:
             existing_raw = _secure_eval_read(eval_root, target_relative)
         except FileNotFoundError:
@@ -20962,14 +20974,15 @@ def _hydrate_eval_root(
         target_relative = _import_target_to_path(item.import_path)
         if target_relative in protected:
             continue
-        source = item_root / workspace_path
         prefix = _import_target_prefix(item.import_path)
         if prefix and prefix != workspace.policy_prefix:
             # Cross-authority imports resolve only through explicitly declared
             # canonical dependency roots. Never materialize a hidden `_axiom`
             # checkout inside generated output.
             continue
-        copy_context(source, target_relative)
+        copy_context(
+            _read_prepared_context_copy(workspace, item_root, item), target_relative
+        )
 
 
 def _run_prompt_eval(
@@ -21026,6 +21039,11 @@ def _json_object_without_duplicate_keys(
     if len(value) != len(pairs):
         raise ValueError("duplicate key in a JSON object")
     return value
+
+
+def _refuse_nonstandard_json_constant(name: str) -> object:
+    """Refuse NaN and the infinities, which Python accepts and JSON doesn't."""
+    raise ValueError(f"{name} is not JSON")
 
 
 def _claude_cli_result_error(payload: Mapping[str, object]) -> str | None:
@@ -21209,7 +21227,9 @@ def _run_claude_prompt_eval(
     try:
         # The result is the whole of stdout; a warning on stderr is not part of it.
         payload = json.loads(
-            result.stdout, object_pairs_hook=_json_object_without_duplicate_keys
+            result.stdout,
+            object_pairs_hook=_json_object_without_duplicate_keys,
+            parse_constant=_refuse_nonstandard_json_constant,
         )
     except ValueError:
         payload = None

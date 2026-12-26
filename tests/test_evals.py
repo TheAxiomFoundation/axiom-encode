@@ -24920,6 +24920,11 @@ rules:
                 ),
             ],
             policy_prefix="us-la",
+            context_copy_sha256={
+                Path("context/statutes/47/295.yaml"): hashlib.sha256(
+                    sibling.read_bytes()
+                ).hexdigest()
+            },
         )
         eval_root = tmp_path / "eval-root"
         generated_target = eval_root / "statutes" / "47" / "294.yaml"
