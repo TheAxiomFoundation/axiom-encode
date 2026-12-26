@@ -41,7 +41,6 @@ from fractions import Fraction
 from typing import TYPE_CHECKING, Any, Mapping, Protocol
 
 import yaml
-
 from axiom_encode.bare_structure import (
     bare_definition_headers,
     bare_outline,
@@ -60,6 +59,8 @@ from axiom_encode.bound_schedule_structure import (
     recognize_bound_schedule_structure,
 )
 from axiom_encode.checks import (
+    BLOCKING,
+    Enforcement,
     IssueSubject,
     ValidationIssue,
     declare_check,
@@ -68,8 +69,6 @@ from axiom_encode.checks import (
 )
 from axiom_encode.form_numeric_structure import form_numeric_locator_spans
 from axiom_encode.form_source_structure import mask_form_display
-from axiom_encode.harness import bracket_schedule_rows as brackets
-from axiom_encode.harness import reviewed_readings
 from axiom_encode.harness.bound_form_operands import (
     OrderedFormBinding,
     bind_ordered_form,
@@ -184,6 +183,9 @@ from axiom_encode.taiwan_article_structure import (
     taiwan_article_branches,
     taiwan_source_citations,
 )
+
+from axiom_encode.harness import bracket_schedule_rows as brackets
+from axiom_encode.harness import reviewed_readings
 
 from .allocation_sentence import allocation_subject, allocation_witness
 from .dated_poverty_share import (
@@ -32517,6 +32519,7 @@ def _declare_companion_test_check(
     requires: str,
     fix: str,
     site: str = _SITE_COMPANION_TESTS,
+    enforcement: Enforcement = BLOCKING,
 ):
     return declare_check(
         f"complete-source-unit:tests/{name}",
@@ -32527,6 +32530,7 @@ def _declare_companion_test_check(
         cause="encoder_output",
         gate="ci",
         site=site,
+        enforcement=enforcement,
     )
 
 
@@ -32614,6 +32618,32 @@ CHECK_TESTS_EXCEPTION_PAIR_MISSING = _declare_companion_test_check(
         "For each listed condition, add two same-period cases that differ only "
         "in its controlling input: one where it applies and one where it blocks."
     ),
+)
+CHECK_TESTS_LIMIT_GROUP_MISMATCH = _declare_companion_test_check(
+    "limit-group-mismatch",
+    title="A printed limit is not used for the group that its words name",
+    requires=(
+        "Where the source prints one limit for each of two groups, the companion "
+        "cases show each limit for the group that its own words name."
+    ),
+    fix=(
+        "Give each group its own printed limit, and show it with four cases: with a "
+        "yes and with a no of the group's fact, one at that group's limit and one "
+        "just beyond it."
+    ),
+)
+CHECK_TESTS_LIMIT_GROUP_UNCLEAR = _declare_companion_test_check(
+    "limit-group-unclear",
+    title="The words don't settle which group each printed limit belongs to",
+    requires=(
+        "A reviewer compares the two printed limits and their words with the limit "
+        "that the companion cases show for each group."
+    ),
+    fix=(
+        "Read both limits in the source with the group each is printed for. Naming "
+        "the group's fact with the source's own words can make the note unnecessary."
+    ),
+    enforcement="advisory",
 )
 CHECK_TESTS_NONAPPLICABILITY_UNWITNESSED = _declare_companion_test_check(
     "nonapplicability-unwitnessed",
@@ -34757,6 +34787,41 @@ def _companion_test_issues(
                         end,
                     ),
                 )
+    from . import two_group_limits
+
+    group_limits = two_group_limits.read_two_group_limits(
+        module_payload or {}, cases, source_text
+    )
+    issues.extend(
+        ValidationIssue(
+            message(reading),
+            check=check,
+            subject=IssueSubject(citation=corpus_citation_path, rule=reading.name),
+            expected="each printed limit for the group its words name",
+            found=found,
+        )
+        for readings, message, check, found in (
+            (
+                group_limits.against,
+                two_group_limits.against_message,
+                CHECK_TESTS_LIMIT_GROUP_MISMATCH,
+                "the cases show each limit for the other group",
+            ),
+            (
+                group_limits.unshown,
+                two_group_limits.unshown_message,
+                CHECK_TESTS_LIMIT_GROUP_MISMATCH,
+                "no cases show which limit each group has",
+            ),
+            (
+                group_limits.unclear,
+                two_group_limits.unclear_message,
+                CHECK_TESTS_LIMIT_GROUP_UNCLEAR,
+                "the words don't settle it",
+            ),
+        )
+        for reading in readings
+    )
     if exception_branches:
         independently_covered_paths = {
             path
@@ -34952,6 +35017,9 @@ def _companion_test_issues(
             corpus_citation_path=corpus_citation_path,
             payload=module_payload or {},
             cases=cases,
+        )
+        missing_exception_branches = group_limits.conditions_left(
+            missing_exception_branches
         )
         if (
             missing_exception_branches

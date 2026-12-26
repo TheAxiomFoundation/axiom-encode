@@ -160,10 +160,11 @@ Rules (each has a test in `tests/test_check_enforcement.py`):
   blocks.
 - `declare_check` refuses a second declaration of a check id with another
   `enforcement`.
-- Four checks are advisory:
+- Five checks are advisory:
   `complete-source-unit:source-explicit-conditions/gates-collapsed` (issue
   #2300), `complete-source-unit:structure/marked-labels-unread` (issue #2904),
-  `complete-source-unit:structure/paragraph-after-reference` (issue #3216)
+  `complete-source-unit:structure/paragraph-after-reference` (issue #3216),
+  `complete-source-unit:tests/limit-group-unclear`
   and `program:entity/cross-entity-read` (a report-only check of a compiled
   program, `axiom-encode program-entity-reads`; no validation path calls it).
   A test pins that list.
@@ -2062,6 +2063,14 @@ doesn't read the input that differs, so the import is the same in both cases, an
 one yes or no for the import gives both asserted results. This covers formulas of
 `and`, `or` and `not` with a `Judgment` result. An import that may differ, or that
 either value would fit, stays refused.
+
+**Two printed limits for two groups.** Where the source prints one limit for each of two
+groups, such as households with and without a disabled member, the check compares the limit
+that the companion cases show for each group with the words around each limit
+(`harness/two_group_limits.py`): it takes the condition as shown when they agree, and
+refuses the module (`complete-source-unit:tests/limit-group-mismatch`) when they contradict
+each other or when no cases show the limits. In any doubt the reviewer gets a question with
+both limits, their words and the cases (`complete-source-unit:tests/limit-group-unclear`).
 
 **The phaseout definitions of Rev. Proc. 2026-35, section 3.06.** The section says twice
 that an amount is met by "adjusted gross income (or, if greater, earned income)". For

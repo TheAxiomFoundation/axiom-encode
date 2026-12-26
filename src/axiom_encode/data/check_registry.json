@@ -498,6 +498,31 @@
     {
       "category": "complete-source-unit:tests",
       "cause": "encoder_output",
+      "fix": "Give each group its own printed limit, and show it with four cases: with a yes and with a no of the group's fact, one at that group's limit and one just beyond it.",
+      "gate": "ci",
+      "id": "complete-source-unit:tests/limit-group-mismatch",
+      "requires": "Where the source prints one limit for each of two groups, the companion cases show each limit for the group that its own words name.",
+      "severity": "important",
+      "site": "axiom_encode/harness/source_completeness.py:_companion_test_issues",
+      "title": "A printed limit is not used for the group that its words name",
+      "why": "Companion tests are the executed evidence that the encoding behaves as the source says. A source-stated output, branch, boundary, exception or rounding rule without a test can be wrong without any gate noticing."
+    },
+    {
+      "category": "complete-source-unit:tests",
+      "cause": "encoder_output",
+      "enforcement": "advisory",
+      "fix": "Read both limits in the source with the group each is printed for. Naming the group's fact with the source's own words can make the note unnecessary.",
+      "gate": "ci",
+      "id": "complete-source-unit:tests/limit-group-unclear",
+      "requires": "A reviewer compares the two printed limits and their words with the limit that the companion cases show for each group.",
+      "severity": "important",
+      "site": "axiom_encode/harness/source_completeness.py:_companion_test_issues",
+      "title": "The words don't settle which group each printed limit belongs to",
+      "why": "Companion tests are the executed evidence that the encoding behaves as the source says. A source-stated output, branch, boundary, exception or rounding rule without a test can be wrong without any gate noticing."
+    },
+    {
+      "category": "complete-source-unit:tests",
+      "cause": "encoder_output",
       "fix": "Add a case with the clamped input below zero that asserts the clamped rule (and the downstream principal output when one exists), with a selected formula path that reaches the clamp. A zero input does not exercise the clamp. If guards prevent every below-zero input from reaching it, restate the formula or remove the redundant clamp rather than adding an impossible witness. For an entity output tested through `tables:`, write a separate case with exactly one row, an empty `input:`, and a one-item list assertion of the clamped rule.",
       "gate": "ci",
       "id": "complete-source-unit:tests/negative-clamp-unwitnessed",
