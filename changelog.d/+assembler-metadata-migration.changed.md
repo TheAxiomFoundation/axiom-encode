@@ -1,0 +1,1 @@
+`axiom-encode programs assemble --check` takes a file whose newest signed record is a metadata migration, if its receipt replays, if the contents before and after are the signed ones, and if the record before it goes back to an encoder run.
