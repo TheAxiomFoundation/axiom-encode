@@ -1763,15 +1763,20 @@ _STATED_CONVERSION_DATE = re.compile(
 # Keep both ends closed: a condition before the label or an operation
 # after the amount must still reach the usual checks.
 _NOTICE_DOLLARS = r"\$(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{2})?"
+_SHELTER_GROUP = r"for households without an elderly or disabled member"
 _NOTICE_LABEL = (
     r"(?:the )?(?:heating/cooling sua|(?:homeless )?shelter/utility deduction|"
+    r"(?:sua|lua|tua) amount|lua|tua|minimum benefit allotment amount|"
+    r"maximum resource limit|"
+    r"(?P<shelter>maximum (?:excess )?shelter deduction)|"
+    r"(?P<utility>standard utility allowance \(sua\))|"
     r"(?:(?:maximum|minimum|standard|monthly|annual|new|basic|homeless|shelter|"
     r"utility|snap|phone|non-heating|bay state cap) ){0,5}"
     r"(?:sua|allowance|allotment|amount|benefit(?: level)?|cap(?: value)?|"
     r"credit|deduction|limit|payment|threshold|rate)s?) "
     r"(?:for the 48 states and d\.c\. |for a family of four in hawaii |"
     r"for eligible one- and two-person households |"
-    r"\(for households without an elderly or disabled member\) )?"
+    rf"(?(shelter)\({_SHELTER_GROUP}\) ))?"
 )
 _NOTICE_CHANGE = (
     r"(?:(?:will |is |are |was |were |will be )?(?:in|de)crease[sd]? "
@@ -1783,8 +1788,11 @@ _REPORTED_ROUNDING = (
     r"\$(?P<rounded>[1-9]\d{0,2}(?:,\d{3})+|[1-9]\d*)"
 )
 _PUBLISHED_AMOUNT = re.compile(
-    rf"{_NOTICE_LABEL}{_NOTICE_CHANGE}(?P<amount>{_NOTICE_DOLLARS})"
-    rf"(?: \(which {_REPORTED_ROUNDING}\)| for the 48 states and d\.c\.)?\.?",
+    rf"{_NOTICE_LABEL}(?(utility)of (?P<initial>{_NOTICE_DOLLARS}) )?"
+    rf"{_NOTICE_CHANGE}(?P<amount>{_NOTICE_DOLLARS})"
+    rf"(?: \(which {_REPORTED_ROUNDING}\)| for the 48 states and d\.c\."
+    rf"|(?(shelter) {_SHELTER_GROUP}))?"
+    r"(?: \(attachment (?:I|1)\))?\.?",
     re.IGNORECASE,
 )
 
@@ -1805,6 +1813,9 @@ def _published_amounts(text: str) -> list[tuple[Decimal | None, Decimal]]:
             if abs(Decimal(rounded.replace(",", "")) - printed) >= 1:
                 return []
         old = match["old"] or match["prior"]
+        if old and match["initial"]:
+            return []
+        old = old or match["initial"]
         amounts.append((Decimal(old[1:].replace(",", "")) if old else None, printed))
     return amounts
 

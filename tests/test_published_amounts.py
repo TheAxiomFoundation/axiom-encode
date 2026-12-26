@@ -130,6 +130,34 @@ def test_derived_output_cannot_keep_only_the_old_amount(formula):
 
 
 @pytest.mark.parametrize(
+    "notice",
+    (
+        "The SUA amount will increase from $663 to $686 (Attachment I).",
+        "The LUA amount will increase from $187 to $193 (Attachment I).",
+        "The TUA amount will increase from $20 to $21.",
+        "The LUA will increase to $193.",
+        "The TUA will increase to $21 (Attachment 1).",
+        "The minimum benefit allotment amount will increase from $24 to $25 (Attachment I).",
+        "The maximum shelter deduction will increase from $744 to $769 "
+        "for households without an elderly or disabled member (Attachment I).",
+        "The maximum excess shelter deduction will increase to $769.",
+        "The maximum resource limit will increase to $3,000.",
+        "The Standard Utility Allowance (SUA) of $663.00 will increase to $686.00.",
+    ),
+)
+def test_california_notice_and_conditional_neighbors(notice):
+    assert not _modifiers(notice)
+    assert not _modifiers("Notice", notice, source_texts={"letter": notice})
+    amount = notice.split(" (Attachment")[0].split(" for households")[0].rstrip(".")
+    for group in (
+        "for households with children",
+        "for elderly households",
+        "for households where at least one person is 60",
+    ):
+        assert _modifiers(f"{amount} {group}.")
+
+
+@pytest.mark.parametrize(
     "source",
     (
         *ALLOWANCES.split("\n\n"),

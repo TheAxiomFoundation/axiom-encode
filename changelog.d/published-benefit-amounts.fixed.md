@@ -1,1 +1,1 @@
-Accept printed dollar amounts in benefit notices such as “will increase to $199”. Recognize the Heating/Cooling SUA and Shelter/Utility Deduction labels and reported whole-dollar rounding results without requiring invented formulas.
+Accept labelled benefit amounts, including California utility allowances, and nearby whole-dollar results in parentheses. Check quoted notices in context and flag formulas that use only a superseded amount.
