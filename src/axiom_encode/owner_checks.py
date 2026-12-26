@@ -77,8 +77,9 @@ REGULAR_FILES_CHECK = declare_check(
         "that lists it. A link or a submodule entry holds no such bytes of its own."
     ),
     fix=(
-        "Replace the link or submodule with the regular files themselves, each "
-        "listed in its own encoder manifest, or move it out of the protected folder."
+        "Replace the link or submodule with the regular files themselves, with each "
+        "rule module and its companion test listed in the module's encoder "
+        "manifest, or move it out of the protected folder."
     ),
     cause="encoder_output",
     gate="guard-generated",
