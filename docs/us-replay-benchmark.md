@@ -8,7 +8,7 @@ snapshot and guards clean fixtures against regressions.
 ## What it measures
 
 `scripts/replay_us_failure_bundles.py` runs `analyze_complete_source_unit`
-(the `[complete-source-unit:*]` checks in the CI validator) over 82 fixtures in
+(the `[complete-source-unit:*]` checks in the CI validator) over 83 fixtures in
 `tests/fixtures/us_replay_benchmark/`. It supplies the citation's numeric
 profile, companion test cases, imported symbol contents, resolved deferral
 providers and same-act aliases from source metadata, as
@@ -249,13 +249,13 @@ grant no full release-bound proof authentication.
 
 ### Snapshot and fixture size
 
-The fixture inventory covers 67 distinct citations, including federal
+The fixture inventory covers 68 distinct citations, including federal
 statutes, CFR regulations, IRS and FNS guidance, state statutes, manuals,
-Canadian guidance and forms, and one Israeli statute. Its 82 fixtures include
+Canadian guidance and forms, and one Israeli statute. Its 83 fixtures include
 one unit with a made-up law and one Arizona control whose candidate passed validation before a provenance
 guard refused the run.
 
-The snapshot pins 28 clean fixtures and 54 refused fixtures, with 2,799
+The snapshot pins 29 clean fixtures and 54 refused fixtures, with 2,799
 blocking findings, 15 advisory findings, no replay errors and no regression
 allowances.
 
@@ -298,11 +298,12 @@ separately:
 | `local-usc-26-661-imported-gate-20261222` | 92,801 | 131,072 |
 | `local-rev-proc-2026-35-page-6-tax-tables-20261222` | 56,285 | 65,536 |
 | `local-us-az-snap-200-percent-fpl-slash-date-20261225` | 32,270 | 65,536 |
+| `local-mn-fpg-3162` | 8,035 | 65,536 |
 
 The Schedule N allowance rounds its unchanged diagnostic up to four 64 KiB
 blocks. All other fixture directories total 5,242,827 bytes under their
-unchanged 5 MiB cap of 5,242,880 bytes. The full set occupies 7,025,351 bytes
-under 7,536,640. The test checks each named fixture and the shared subtotal;
+unchanged 5 MiB cap of 5,242,880 bytes. The full set occupies 7,033,386 bytes
+under 7,602,176. The test checks each named fixture and the shared subtotal;
 other fixtures cannot consume a named allowance. It counts files inside
 fixture directories and excludes the root snapshot.
 
@@ -358,6 +359,13 @@ page dates each use of the percentage, as in "Effective 03/01/2026". The checker
 slashes for a division and found no case that shows it. The draft multiplies the rate by
 the monthly level, and has no blocking finding now (`docs/validator-checks.md`, "A dated
 share of the poverty level").
+
+### A percentage of the poverty amount by its acronym
+
+`local-mn-fpg-3162` holds one sentence of Minnesota's manual, "equal to or greater than
+100% FPG, but equal to or less than 133% FPG", with a made-up candidate. The checker
+didn't take "FPG" for the base of the two percentages, so it missed a case at each limit
+although the test file has both. The candidate has no blocking finding now.
 
 ## Public fixtures and the private held-out set
 
