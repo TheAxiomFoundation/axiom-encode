@@ -39,7 +39,6 @@ from axiom_encode.program_check.change import REGULAR, Change, CheckError, Commi
 
 RECORDS = ".axiom/program-years/"
 SERIES = ".axiom/dated-rule-series.json"
-REQUESTS = ".axiom/composer/"
 #: What the YAML loader raises for a text that isn't readable, besides its own error.
 UNREADABLE = (ValueError, RecursionError, LookupError, AttributeError, TypeError)
 CHAPTERS = "programs/us/us-tariff-schedule/"
@@ -204,22 +203,21 @@ def _links(change: Change) -> Iterator[str]:
             yield f"{path}: {kind}; this repository holds ordinary files only"
 
 
-def _is_request(path: str, content: bytes) -> bool:
-    """A request of the composer: in its folder, and in the form that it reads.
+def _place_of_request(content: bytes) -> str | None:
+    """Where a request of the composer with this content stands; None if it is none.
 
-    Such a file names the program and its outputs too. The composer's own reader
-    decides, and it takes no key that it doesn't know, so no program passes as one.
+    A request (slot map) names the program and its outputs too. The composer's own
+    reader decides, and it takes no key that it doesn't know, so no program passes
+    as one. The place is the one where ``programs assemble --check-all`` looks.
     """
-    if not path.startswith(REQUESTS):
-        return False
     with tempfile.TemporaryDirectory() as folder:
         file = Path(folder, "request.yaml")
         file.write_bytes(content)
         try:
-            program_assemble.load_slot_map(file)
+            named = program_assemble.load_slot_map(file).program_file
+            return program_assemble.slot_map_of(named)
         except (yaml.YAMLError, *UNREADABLE):
-            return False
-    return True
+            return None
 
 
 def _programs_elsewhere(change: Change) -> Iterator[str]:
@@ -233,8 +231,11 @@ def _programs_elsewhere(change: Change) -> Iterator[str]:
             document
         ):
             continue
-        if not _is_request(path, change.after.read(path) or b""):
+        place = _place_of_request(change.after.read(path) or b"")
+        if place is None:
             yield f"{path}: a program file; they stand under programs/ only"
+        elif place != path:
+            yield f"{path}: a request of the composer; this one stands at {place}"
 
 
 # --- marked tests -----------------------------------------------------------

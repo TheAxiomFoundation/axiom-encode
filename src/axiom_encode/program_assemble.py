@@ -87,9 +87,11 @@ passes only when all of these hold, and lists every reason otherwise:
 * every name that nothing answers is a listed fact, about the entity and of the
   kind that its readers need, for one period and in one unit.
 
-``--check-all`` runs ``--check`` for every ``<period>.slot-map.yaml`` under
-``programs/`` (its ``program_file`` must be the sibling ``<period>.yaml``) and
-fails on a generated program file without its slot map. It names every other file
+``--check-all`` runs ``--check`` for every slot map under ``.axiom/composer/``.
+``programs/<program>/<period>.yaml`` has its slot map at
+``.axiom/composer/<program>/<period>.slot-map.yaml``, because ``programs/`` holds
+program files only. It fails on a slot map in another place and on a generated
+program file without its slot map. It names every other file
 under ``programs/`` that it does not check. With ``--base-ref``
 it also fails when a slot map of the base was removed while its program
 file stays. Both refuse a checkout whose ``.axiom/workflow-toolchain.toml``
@@ -2465,8 +2467,8 @@ def _parser() -> argparse.ArgumentParser:
         "--check-all",
         action="store_true",
         help=(
-            "run --check for every slot map under programs/ (<period>.slot-map.yaml "
-            "next to <period>.yaml), and fail on a generated file without one"
+            "run --check for every slot map under .axiom/composer/ (at the path that "
+            "its program has under programs/), and fail on a generated file without one"
         ),
     )
     parser.add_argument(
@@ -2533,6 +2535,27 @@ def _print_report(
 
 
 SLOT_MAP_SUFFIX = ".slot-map.yaml"
+#: Where the slot maps stand, each at the path that its program file has under
+#: ``programs/``. The facts stand there too.
+SLOT_MAPS_ROOT = ".axiom/composer"
+
+
+def slot_map_of(program_file: str) -> str:
+    """Where the slot map of a program file stands."""
+
+    inside = program_file.removeprefix(f"{PROGRAMS_ROOT}/")
+    if inside == program_file or not inside.endswith(RULESPEC_FILE_SUFFIX):
+        raise AssembleError(f"{program_file} is no .yaml file under {PROGRAMS_ROOT}/")
+    return (
+        f"{SLOT_MAPS_ROOT}/{inside.removesuffix(RULESPEC_FILE_SUFFIX)}{SLOT_MAP_SUFFIX}"
+    )
+
+
+def _program_of(slot_map: str) -> str:
+    """The program file that belongs to a path under ``.axiom/composer/``."""
+
+    inside = slot_map.removeprefix(f"{SLOT_MAPS_ROOT}/").removesuffix(SLOT_MAP_SUFFIX)
+    return f"{PROGRAMS_ROOT}/{inside}{RULESPEC_FILE_SUFFIX}"
 
 
 _JURISDICTION = re.compile(r"[a-z]{2}(-[a-z0-9]+)*")
@@ -2658,9 +2681,9 @@ def _base_files(root: Path, base_ref: str, folder: str) -> list[tuple[str, str]]
 
 
 def _base_slot_maps(root: Path, base_ref: str) -> list[str]:
-    """The slot maps under programs/ at ``base_ref`` (immutable Git objects)."""
+    """The slot maps at ``base_ref`` (immutable Git objects)."""
 
-    files = _base_files(root, base_ref, PROGRAMS_ROOT)
+    files = _base_files(root, base_ref, SLOT_MAPS_ROOT)
     return sorted(path for _, path in files if path.endswith(SLOT_MAP_SUFFIX))
 
 
@@ -2697,33 +2720,37 @@ def _base_records(root: Path, base_ref: str | None) -> list[tuple[str, Any]]:
 def not_checked(root: Path) -> list[str]:
     """Every file under programs/ that ``--check-all`` does not look into.
 
-    It checks a slot map and the program file beside it, and nothing else.
+    It checks the program file of each slot map, and nothing else.
     """
 
-    base = root / PROGRAMS_ROOT
     files = {
-        path.relative_to(root).as_posix() for path in base.rglob("*") if path.is_file()
+        path.relative_to(root).as_posix()
+        for path in (root / PROGRAMS_ROOT).rglob("*")
+        if path.is_file() and not path.name.endswith(SLOT_MAP_SUFFIX)
     }
-    maps = {name for name in files if name.endswith(SLOT_MAP_SUFFIX)}
-    checked = {name[: -len(SLOT_MAP_SUFFIX)] + RULESPEC_FILE_SUFFIX for name in maps}
-    return sorted(files - maps - checked)
+    maps = (root / SLOT_MAPS_ROOT).rglob(f"*{SLOT_MAP_SUFFIX}")
+    return sorted(
+        files - {_program_of(path.relative_to(root).as_posix()) for path in maps}
+    )
 
 
 def check_all(
     root: Path, verifier: Any, base_ref: str | None = None
 ) -> dict[str, list[str]]:
-    """``--check-all``: failures per program file or slot map under programs/.
+    """``--check-all``: failures per program file or slot map.
 
-    Each ``<period>.slot-map.yaml`` must name its sibling ``<period>.yaml`` and
+    Each slot map must name the program file of its own path (``slot_map_of``) and
     pass ``--check``. A program file with the generated header must have its
     slot map, so a generated file is never left unchecked. Hand-written
     program files without a slot map are not this check's subject.
     """
 
     results: dict[str, list[str]] = {}
-    base = root / PROGRAMS_ROOT
-    if base.is_symlink():
-        return {PROGRAMS_ROOT: [f"{PROGRAMS_ROOT}/ is a symlink"]}
+    base, slot_maps_root = root / PROGRAMS_ROOT, root / SLOT_MAPS_ROOT
+    for folder in (base, slot_maps_root.parent, slot_maps_root):
+        if folder.is_symlink():
+            label = folder.relative_to(root).as_posix()
+            return {label: [f"{label}/ is a symlink"]}
     if not base.is_dir() or not root.joinpath(*SIGNED_MANIFEST_DIR).is_dir():
         return {
             str(root): [
@@ -2738,16 +2765,16 @@ def check_all(
         records = _base_records(root, base_ref)
     except (AssembleError, OSError, ValueError) as exc:
         return {**results, f"{PROGRAMS_ROOT}@{base_ref}": [str(exc)]}
-    # rglob does not enter a symlinked directory: refuse every symlink under
-    # programs/, so no generated file or slot map can hide behind one.
-    for folder, dirs, files in os.walk(base, followlinks=False):
-        for name in sorted([*dirs, *files]):
-            path = Path(folder) / name
-            if path.is_symlink():
-                label = path.relative_to(root).as_posix()
-                results[label] = [
-                    f"{label} is a symlink: refused under {PROGRAMS_ROOT}/"
-                ]
+    # rglob does not enter a symlinked directory: refuse every symlink in both
+    # folders, so no generated file or slot map can hide behind one.
+    for tree in (base, slot_maps_root):
+        for folder, dirs, files in os.walk(tree, followlinks=False):
+            for name in sorted([*dirs, *files]):
+                path = Path(folder) / name
+                if path.is_symlink():
+                    label = path.relative_to(root).as_posix()
+                    under = tree.relative_to(root).as_posix()
+                    results[label] = [f"{label} is a symlink: refused under {under}/"]
     if base_ref is not None:
         # A slot map is sticky: removing it would turn its generated file
         # into an unchecked hand-written one.
@@ -2757,8 +2784,8 @@ def check_all(
                     continue
                 # Sticky per program directory: a rename of the program file
                 # must not turn it into a hand-written one either.
-                folder = (root / label).parent
-                remaining = sorted(
+                folder = (root / _program_of(label)).parent
+                programs = sorted(
                     path.relative_to(root).as_posix()
                     for path in (
                         folder.glob(f"*{RULESPEC_FILE_SUFFIX}")
@@ -2766,11 +2793,13 @@ def check_all(
                         else ()
                     )
                     if not path.name.endswith(SLOT_MAP_SUFFIX)
-                    # A file with its own current slot map is fully checked.
-                    and not path.with_name(
-                        path.name[: -len(RULESPEC_FILE_SUFFIX)] + SLOT_MAP_SUFFIX
-                    ).is_file()
                 )
+                # A file with its own current slot map is fully checked.
+                remaining = [
+                    name
+                    for name in programs
+                    if not (root / slot_map_of(name)).is_file()
+                ]
                 if remaining:
                     results.setdefault(label, []).append(
                         f"slot map removed while {', '.join(remaining)} stay: a "
@@ -2778,10 +2807,10 @@ def check_all(
                     )
         except (AssembleError, OSError) as exc:
             results.setdefault(f"{PROGRAMS_ROOT}@{base_ref}", []).append(str(exc))
-    slot_maps = sorted(base.rglob(f"*{SLOT_MAP_SUFFIX}"))
+    slot_maps = sorted(slot_maps_root.rglob(f"*{SLOT_MAP_SUFFIX}"))
     for path in slot_maps:
         label = path.relative_to(root).as_posix()
-        sibling = label[: -len(SLOT_MAP_SUFFIX)] + RULESPEC_FILE_SUFFIX
+        sibling = _program_of(label)
         failures: list[str] = []
         try:
             named = load_slot_map(path).program_file
@@ -2797,10 +2826,12 @@ def check_all(
         # Merge: a symlink failure recorded above must never be overwritten.
         results.setdefault(label, []).extend(failures)
     for path in sorted(base.rglob(f"*{RULESPEC_FILE_SUFFIX}")):
-        if path.name.endswith(SLOT_MAP_SUFFIX):
-            continue
         label = path.relative_to(root).as_posix()
-        slot_map = label[: -len(RULESPEC_FILE_SUFFIX)] + SLOT_MAP_SUFFIX
+        if path.name.endswith(SLOT_MAP_SUFFIX):
+            why = f"a slot map stands under {SLOT_MAPS_ROOT}/, not {PROGRAMS_ROOT}/"
+            results.setdefault(label, []).append(why)
+            continue
+        slot_map = slot_map_of(label)
         if slot_map in results:
             continue
         try:

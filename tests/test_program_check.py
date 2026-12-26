@@ -254,15 +254,22 @@ REQUEST = {
     "outputs": ["snap_benefit"],
     "roots": ["us-zz:policies/manual/page-1"],
 }
-IN_ITS_FOLDER = ".axiom/composer/us-zz/snap/fy-2026.yaml"
+ITS_PLACE = ".axiom/composer/us-zz/snap/fy-2026.slot-map.yaml"
 
 
-def test_a_request_of_the_composer_may_stand_in_its_folder(repo) -> None:
+def test_a_request_of_the_composer_has_one_place(repo) -> None:
     text = yaml.safe_dump(REQUEST)
-    assert repo.refused({IN_ITS_FOLDER: text}) == []
-    for path in ("other/fy-2026.yaml", ".axiom/fy-2026.yaml", ".axiom/composer.yaml"):
+    assert repo.refused({ITS_PLACE: text}) == []
+    other = ("snap.yaml", ".axiom/composer/fy-2026.yaml", ITS_PLACE.replace("6", "7"))
+    for path in other:
         repo.again()
-        assert "a program file; they stand" in one(repo.refused({path: text}))
+        said = one(repo.refused({path: text}))
+        assert (
+            said == f"{path}: a request of the composer; this one stands at {ITS_PLACE}"
+        )
+    repo.again()
+    beside = SNAP.replace(".yaml", ".slot-map.yaml")
+    assert beside in one(repo.refused({beside: text}))
 
 
 @pytest.mark.parametrize(
@@ -274,13 +281,12 @@ def test_a_request_of_the_composer_may_stand_in_its_folder(repo) -> None:
         {**REQUEST, "transformations": []},
         {**REQUEST, "schema": "x"},
         {key: value for key, value in REQUEST.items() if key != "roots"},
+        {**REQUEST, "program_file": "us-zz/snap.yaml"},
     ],
 )
 def test_nothing_else_with_outputs_stands_there(repo, document) -> None:
-    refused = one(repo.refused({IN_ITS_FOLDER: yaml.safe_dump(document)}))
-    assert (
-        refused == f"{IN_ITS_FOLDER}: a program file; they stand under programs/ only"
-    )
+    refused = one(repo.refused({ITS_PLACE: yaml.safe_dump(document)}))
+    assert refused == f"{ITS_PLACE}: a program file; they stand under programs/ only"
 
 
 @pytest.mark.parametrize("text", ["!!bool x", "!!int x", "? [a]\n: 1", "!!timestamp x"])
