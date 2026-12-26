@@ -17,7 +17,7 @@ import axiom_encode.retired_source_metadata as plans
 import axiom_encode.retired_source_metadata_workflow as signing_run
 from axiom_encode.retired_source_metadata import RetiredSourceMetadataError
 from scripts.enforce_attempt_budget import is_retired_source_metadata_plan
-from scripts.expand_source_bundle_input import CompactInputError, compact
+from scripts.expand_source_bundle_input import CompactInputError, compact, expand
 from tests.test_retired_source_metadata_cli import git, repository_bytes
 from tests.test_rule_end_date import (
     AMOUNT,
@@ -28,10 +28,15 @@ from tests.test_rule_end_date import (
     FIRST_DAY,
     MODULE,
     NEW_AMOUNT,
+    NEW_TABLE,
     PINNER,
     PROGRAM_CHANGED,
+    READER,
+    READER_RULE,
     make_checkout,
+    new_table,
     payload,
+    program_changed,
     section,
     sign,
 )
@@ -133,11 +138,14 @@ def test_an_end_date_mixes_with_no_other_input(name):
         resolve(payload(), environment={name: value})
 
 
-def test_the_compact_form_stays_closed():
-    """It is for plans over GitHub's input limit; one file's end dates are short."""
+def test_the_compact_form_carries_the_same_plan():
+    """It is for a plan with so many quotes that GitHub's input limit stops it."""
 
-    with pytest.raises(CompactInputError, match="must carry a retired source"):
-        compact(json.dumps(payload()).encode())
+    raw = json.dumps(payload()).encode()
+    assert resolve(expand(compact(raw).encode()).decode()) == payload()
+    another = json.dumps({**payload(), "schema_version": "another/v1"}).encode()
+    with pytest.raises(CompactInputError):
+        compact(another)
 
 
 # --- what the run signs and packages -----------------------------------------------
@@ -349,14 +357,30 @@ def test_the_pull_request_shows_what_a_reader_has_to_confirm(tmp_path):
 
 def test_a_changed_program_and_a_strange_quote_stay_on_one_code_line(tmp_path):
     odd = "# heading\n@someone <b>x</b> `y` " + "z" * 400
-    changed = {"kind": "program-changed", "statement": odd}
+    changed = {**program_changed(READER_RULE), "quote": odd}
     body = published(tmp_path, {**CHANGES, "end_date": section(new_state=changed)})[
         "body"
     ]
     [line] = [line for line in body.splitlines() if "@someone" in line]
     assert line.startswith('    "# heading\\n@someone')
     assert line.endswith(' ..."')
-    assert "The program changed:" in body
+    assert f"The program changed, from `{CITATION}`:" in body
+    # A reader sees which rules stop.
+    assert f"after the last valid day: `{READER}` (`is_eligible`)\n" in body
+
+
+def test_the_pull_request_shows_a_new_table_and_an_empty_list(tmp_path):
+    tables = tmp_path / "tables"
+    changed = tmp_path / "changed"
+    for folder in (tables, changed):
+        folder.mkdir()
+    end_date = section(new_state=new_table())
+    body = published(tables, {**CHANGES, "end_date": end_date})["body"]
+    assert f"New table of `pregnant_limit`, from `{CITATION}`:\n" in body
+    assert f"    {json.dumps(NEW_TABLE)}\n" in body
+    end_date = section(new_state=PROGRAM_CHANGED)
+    body = published(changed, {**CHANGES, "end_date": end_date})["body"]
+    assert "with no answer after the last valid day: none\n" in body
 
 
 def test_the_text_of_the_other_migrations_stays(tmp_path):

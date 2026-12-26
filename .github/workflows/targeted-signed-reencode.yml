@@ -6775,11 +6775,20 @@ jobs:
              + "Last valid day: " + .end_date.last_day + "\n\n"
              + "First day of the new law, from `" + .end_date.first_new_day.corpus_citation_path + "`:\n\n"
              + (.end_date.first_new_day.quote | quoted) + "\n"
-             + (if .end_date.new_state.kind == "amounts" then
-                 (.end_date.new_state.amounts | map(
+             + (.end_date.new_state | if .kind == "amounts" then
+                 (.amounts | map(
                    "New amount of `" + .rule + "`: " + .amount + ", from `" + .corpus_citation_path + "`:\n\n"
                    + (.quote | quoted)) | join("\n"))
-               else "The program changed:\n\n" + (.end_date.new_state.statement | quoted) end)
+               elif .kind == "tables" then
+                 (.tables | map(
+                   "New table of `" + .rule + "`, from `" + .corpus_citation_path + "`:\n\n"
+                   + (.quote | quoted)) | join("\n"))
+               else
+                 "The program changed, from `" + .corpus_citation_path + "`:\n\n" + (.quote | quoted)
+                 + "\nRules of other files with no answer after the last valid day: "
+                 + (if .readers == [] then "none"
+                    else (.readers | map("`" + .path + "` (`" + .rule + "`)") | join(", ")) end) + "\n"
+               end)
              + "\nBase commit: `" + $base + "`\n"
              + "Receipt with the whole plan: `" + .receipt_path + "`\n"
              + "Receipt SHA-256: `" + .receipt_sha256 + "`\n"
