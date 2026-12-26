@@ -1,0 +1,23 @@
+{
+  "id": "local-mn-fpg-3162",
+  "run_id": "local-mn-fpg-3162",
+  "citation": "us-mn/manual/dhs/chip/epm-2-2-3-3/block-6",
+  "module": "manual/dhs/chip/epm-2-2-3-3/block-6.yaml",
+  "imports_resolved": 0,
+  "imports_unresolved": [],
+  "deferral_providers_resolved": [],
+  "deferral_providers_unresolved": [],
+  "split": "visible",
+  "control": false,
+  "expected_class": null,
+  "expected_subclass": null,
+  "issues": [
+    "[complete-source-unit:tests] Companion tests do not exercise every source-stated boundary input; missing: source unit=1, source unit=1.33. Boundary details: source unit=1 at us-mn/manual/dhs/chip/epm-2-2-3-3/block-6 [source unit]; source `People whose PAI is equal to or greater than 100% FPG, but equal to or less than 133% FPG using...`; covering principal output(s) `person_eligible`; no input is compared directly with 1; numeric input(s) the covering formulas select on `federal_poverty_guideline`, `income` | source unit=1.33 at us-mn/manual/dhs/chip/epm-2-2-3-3/block-6 [source unit]; source `People whose PAI is equal to or greater than 100% FPG, but equal to or less than 133% FPG using the MinnesotaCare income methodology...`; covering principal output(s) `person_eligible`; no input is compared directly with 1.33; numeric input(s) the covering formulas select on `federal_poverty_guideline`, `income`. For each listed boundary, first establish from the source which input represents its quantity; the formula-derived hints do not prove that identity. Write a case at exactly the listed source value and assert the covering principal output with the value the source requires at that boundary (whether the source includes or excludes the value itself). When no principal output covers the branch, first encode the source comparison in a principal derived rule whose `versions[N].formula` proof excerpt quotes that branch, with the threshold as a source-bound parameter or formula constant."
+  ],
+  "advisory": [],
+  "rules": {
+    "complete-source-unit:tests": 1
+  },
+  "error": null,
+  "seconds": 0.177
+}

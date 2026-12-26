@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import functools
 import itertools
+
 import pytest
 import yaml
 

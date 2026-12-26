@@ -2,8 +2,8 @@
  "schema": "axiom-encode/us-replay-snapshot/v2",
  "context": "workspace",
  "totals": {
-  "cases": 83,
-  "clean": 29,
+  "cases": 84,
+  "clean": 30,
   "issues": 2799,
   "rules": {
    "complete-source-unit:declaration-collision": 2,
@@ -3202,6 +3202,14 @@
   },
   "local-made-up-information-duty-20261226": {
    "citation": "us/statute/7/9998",
+   "control": false,
+   "issues": 0,
+   "rules": {},
+   "error": null,
+   "findings": []
+  },
+  "local-mn-fpg-3162": {
+   "citation": "us-mn/manual/dhs/chip/epm-2-2-3-3/block-6",
    "control": false,
    "issues": 0,
    "rules": {},

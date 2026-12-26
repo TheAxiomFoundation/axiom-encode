@@ -172,11 +172,19 @@ from axiom_encode.toolchain import (
     load_rulespec_toolchain,
     verify_rulespec_validation_waiver_set,
 )
-from axiom_encode.yaml_anchor_expansion import expand_yaml_anchors, same_data
+from axiom_encode.yaml_anchor_expansion import (
+    expand_yaml_anchors,
+    same_data,
+    write_repeats_as_aliases,
+)
 from axiom_encode.yaml_serialization import safe_dump_yaml
 
 from ..replacement_check import _load_yaml as load_replacement_record_yaml
-from ..yaml_anchor_limit import OversizedDraftError, check_written_out_size
+from ..yaml_anchor_limit import (
+    MAX_WRITTEN_OUT_BYTES,
+    OversizedDraftError,
+    check_written_out_size,
+)
 from . import import_load_guard as _import_load_guard
 from . import surrounding_context as _surrounding_context
 from .amendment_timing import amendment_timing_issues
@@ -359,7 +367,8 @@ class ValidationRetryCandidate:
     )
     # What the prompt shows in place of ``tests`` that are over the size limit:
     # the same cases, with a YAML alias for each repeated row. Everything else,
-    # such as the overlay of a partial answer, reads ``tests``.
+    # such as the overlay of a partial answer, reads ``tests``. It has to be the
+    # text that ``write_repeats_as_aliases`` makes of ``tests``.
     prompt_tests: str | None = field(default=None, compare=False, repr=False)
     rulespec_sha256: str = field(init=False)
     tests_sha256: str | None = field(init=False)
@@ -399,6 +408,13 @@ class ValidationRetryCandidate:
             > VALIDATION_RETRY_CANDIDATE_MAX_TOTAL_BYTES
         ):
             raise ValueError("Validation retry candidate exceeds aggregate size limit")
+        if self.prompt_tests is not None and (
+            len(tests_bytes) > MAX_WRITTEN_OUT_BYTES
+            or self.prompt_tests != write_repeats_as_aliases(self.tests or "")
+        ):
+            raise ValueError(
+                "Validation retry candidate short form is not the one of its tests"
+            )
         object.__setattr__(
             self,
             "rulespec_sha256",
@@ -15258,11 +15274,12 @@ Existing canonical replacement baseline (not a rejected generated candidate):
     if passing and (tests_only or candidate.tests is None):
         raise ValueError("A passing repair candidate needs its tests and both files")
     marker = "REPAIR CANDIDATE" if passing else "REJECTED CANDIDATE"
-    shown_tests = candidate.prompt_tests or candidate.tests or ""
+    # Only line breaks: a no-break space at the end belongs to the last value.
+    shown_tests = (candidate.prompt_tests or candidate.tests or "").rstrip("\n")
     test_section = (
         f"""\
 === BEGIN UNTRUSTED {marker} TESTS {candidate_digest}: {test_file_name} ===
-{shown_tests.rstrip()}
+{shown_tests}
 === END UNTRUSTED {marker} TESTS {candidate_digest}: {test_file_name} ===
 """
         if candidate.tests is not None
@@ -23177,8 +23194,14 @@ def _expand_generated_yaml_anchors(
     escaped apostrophe, joined excerpt) and before the interpretation check, the
     later staging steps and the review digest. A file that is not written out
     goes on unchanged, and the later steps treat it as they treat any other file.
+
+    A companion test may be as large as a draft may stand for: a case can need
+    hundreds of rows. A shared list or mapping left in it would end every try,
+    because the review digest refuses the file.
     """
-    expanded = expand_yaml_anchors(content)
+    expanded = expand_yaml_anchors(
+        content, max_bytes=MAX_WRITTEN_OUT_BYTES if companion else None
+    )
     if companion and not _comma_step_reads_the_same(content, expanded):
         return content
     _record_pipeline_repair(
@@ -25538,7 +25561,9 @@ def _materialize_tests_only_repair_artifact(
     if test_content is None:
         return False
     written_test_content = test_content
-    test_content = expand_yaml_anchors(written_test_content)
+    test_content = expand_yaml_anchors(
+        written_test_content, max_bytes=MAX_WRITTEN_OUT_BYTES
+    )
     model_test_content = test_content
     if not _preserves_companion_test_cases(
         repair_candidate.tests, test_content, required_test_case_contracts
