@@ -140,8 +140,6 @@ def test_every_rule_is_registered():
         "The OMB control number for this project is 0938-1188 (no fee).",
         "(Approved by the Office of Management and Budget under control number "
         "0584-0064)",
-        "(Approved by the Office of Management and Budget under control numbers "
-        "0584-0064 and 0584-0083)",
     ],
 )
 def test_an_omb_control_number_is_no_value(source):
@@ -170,6 +168,8 @@ def test_an_omb_control_number_is_no_value(source):
         ("OMB No. 0938-118", {938.0, 118.0}),
         ("The code is 0938-1188.", {938.0, 1188.0}),
         ("OMB form 7 costs 215 dollars", {215.0}),
+        # Only the first number of a list goes: what follows can be a range.
+        ("OMB control numbers 0584-0064 and 0584-0083 apply.", {584.0, 83.0}),
     ],
 )
 def test_a_value_beside_an_omb_number_stays(without_forms, source, kept):
@@ -186,7 +186,6 @@ def test_a_value_beside_an_omb_number_stays(without_forms, source, kept):
         (CT, "Section 2 of public act 17-2 of the June special session"),
         (CT, "Public Act No. 05-280 applies."),
         (CT, "Under P.A. 24-81, the limit falls."),
-        (CT, "Public Acts 23-204 and 24-81 apply."),
         (IL, "the effective date of Public Act 99-170."),
         (IL, "amended by Public Act 103-592;"),
     ],
@@ -205,6 +204,8 @@ def test_the_number_of_a_public_act_is_no_value(citation, source):
         (CT, "Under the Public Act 18-64 adults pay.", {18.0, 64.0}),
         (CT, "Under the act 18-64 pay.", {18.0, 64.0}),
         (CT, "P.A. 18-64 members pay.", {18.0, 64.0}),
+        # Only the first number of a list goes.
+        (CT, "Public Acts 23-204 and 24-81 apply.", {24.0, 81.0}),
         # Another State does not number its acts so.
         (RULE, "Public Act 24-81 applies.", {24.0, 81.0}),
     ],
@@ -222,8 +223,7 @@ def test_a_value_beside_a_public_act_stays(without_forms, citation, source, kept
         ("Effective October 1, 2026 $616", {616.0}),
         ("Effective October 1, 2026 $217 $229", {217.0, 229.0}),
         ("Effective Oct. 1, 2026\n$ 616", {616.0}),
-        ("October 1, 2025 – September 30, 2026 $616", {616.0}),
-        ("January 1st, 2026 $50.25 per month", {50.25}),
+        ("Effective Date: January 1st, 2026 $50.25 per month", {50.25}),
         # The same number as an amount, directly behind the date.
         ("Effective October 1, 2026 $2,026", {2026.0}),
         ("Effective October 1, 2026 $616 or 2026 meals", {616.0, 2026.0}),
@@ -248,10 +248,38 @@ def test_the_year_of_a_full_date_is_no_amount(source, kept):
         "October 1 2026 $616",
         "size 1, 2026 $616",
         "By October 1, 2,026 dollars $616",
+        # Without `Effective` the date can be three columns of a table.
+        "October 1, 2026 $616",
+        "October 1, 2025 – September 30, 2026 $616",
     ],
 )
 def test_a_number_without_the_whole_date_stays(without_forms, source):
     _assert_kept(without_forms, source, RULE, {2026.0})
+    assert _rules(source, RULE) == set()
+
+
+@pytest.mark.parametrize(
+    ("source", "year"),
+    [
+        # A birth date and a contract date that decide who gets the amount.
+        ("Married, one spouse born before January 2, 1960 $16,525", 1960.0),
+        ("For contracts signed on or after January 1, 1983 $50 is excluded.", 1983.0),
+        ("Contracts signed between May 1, 1982 and January 1, 1983 $50", 1983.0),
+        # The same with `effective` beside the condition.
+        ("Contracts effective January 1, 1983 $50", 1983.0),
+        ("If born before the date: Effective January 2, 1960 $16,525", 1960.0),
+        ("Contracts signed on or after, Effective Date: January 1, 1983 $50", 1983.0),
+        ("Issued before or after Effective January 1, 1983 $50", 1983.0),
+        ("Issued between dates, Effective January 1, 1983 $50", 1983.0),
+        # Other words for a limit in time, and a range in a row of a table.
+        ("Contracts signed prior to January 1, 1983 $50", 1983.0),
+        ("Effective October 1, 2025 through September 30, 2026 $616", 2026.0),
+        ("Rates as of January 1, 2026 $616", 2026.0),
+        ("Date Irrevocable July 16, 1977 - Aug. 14, 1991 $1,500", 1991.0),
+    ],
+)
+def test_the_year_of_a_date_that_decides_stays(without_forms, source, year):
+    _assert_kept(without_forms, source, RULE, {year})
     assert _rules(source, RULE) == set()
 
 
@@ -266,12 +294,15 @@ def test_a_number_without_the_whole_date_stays(without_forms, source):
             "CHANGE #04-2026 OCTOBER 01, 2026 360.01 DEDUCTIONS AND MAXIMUM "
             "ALLOWABLE RESOURCES",
         ),
-        (OWN, "Section 106 Page 1 106.1 Standards and Limits"),
-        (WHOLE, "707.05 Penalties for the Card\n\nThe office"),
+        (
+            OWN,
+            "Change #3 - 2026 May 1, 2026\n106.14 WORK REGISTRATION RULES\nThe office "
+            "reads 106.15 COUNTING MONTHS WORKED",
+        ),
     ],
 )
 def test_the_own_section_number_before_its_title_is_no_value(citation, source):
-    assert not {360.01, 106.1, 106.4, 707.05} & _demanded(source, citation)
+    assert not {360.01, 106.14} & _demanded(source, citation)
     assert _rules(source, citation) == {forms.RULE_OWN_SECTION_HEADING}
 
 
@@ -328,6 +359,18 @@ def test_the_own_section_number_before_its_title_is_no_value(citation, source):
             "The rule ends here. 200.5 Work Registration",
             200.5,
         ),
+        # The header of a page and the whole number in the path don't prove it: a row
+        # of a table can stand there.
+        (OWN, "Section 106 Page 1 106.14 Standards and Limits", 106.14),
+        (WHOLE, "707.05 Penalties for the Card\n\nThe office", 707.05),
+        # Behind the change notice, rows of two sections, and a title in small letters.
+        (
+            NC,
+            "CHANGE #04-2026 OCTOBER 01, 2026 360.01 BASIC GRANT AMOUNT\n420.01 "
+            "SUPPLEMENTAL GRANT AMOUNT",
+            360.01,
+        ),
+        (NC, "CHANGE #04-2026 OCTOBER 01, 2026 360.01 Basic Grant", 360.01),
         # A regulation: only a manual has such pages.
         (RULE, "9.1 Purpose and Scope", 9.1),
     ],
@@ -347,6 +390,7 @@ def test_a_value_in_the_place_of_a_section_number_stays(
         (OWN, "The time limit applies (see 106.14 below)."),
         (OWN, "For the exceptions refer to 106.14C for more."),
         (NC, "The conditions referenced in 360.04 Loss of eligibility apply."),
+        (NC, "Use the allowance provided at 360.04 (G) instead."),
     ],
 )
 def test_the_own_section_number_in_a_reference_is_no_value(citation, source):
@@ -364,6 +408,11 @@ def test_the_own_section_number_in_a_reference_is_no_value(citation, source):
         (OWN, "The unit pays in 106.14 parts.", 106.14),
         (OWN, "The sum described in $106.14 is paid.", 106.14),
         (OWN, "The conditions described in 107.14 apply.", 107.14),
+        # `provided at` stands before amounts too; a range and a rate go on.
+        (NC, "Benefits are provided at 360.04.", 360.04),
+        (NC, "The grant is found at 360.04 Dollar Hall.", 360.04),
+        (NC, "The sums described in 360.04 to 425.25 count.", 360.04),
+        (NC, "The sum described in 360.04 a month counts.", 360.04),
         # One digit behind the point: a decimal is printed so, a section isn't.
         (OWN, "Count it; see 106.5; then stop.", 106.5),
         (OWN, "The conditions described in 106.4 apply.", 106.4),
@@ -424,6 +473,8 @@ def test_a_broken_run_keeps_its_numbers(without_forms, old, new, kept):
         "Section 600\n\nPage 1 1.1 1.2 1.3 are the factors.",
         "Section 600\n\nPage 1 Factor 1.1 Household Size 1.2 Household Size",
         "Section 600\n\nPage 1 1.1 Adult One. 1.2 Adult Two. 1.3 Adult Three.",
+        "Section 600\n\nPage 1 1.1 Rural homes pay the whole rent. 1.2 Urban homes pay a "
+        "small part.",
     ],
 )
 def test_a_row_of_rates_is_no_run(without_forms, source):
@@ -439,12 +490,18 @@ def test_a_run_under_a_quantity_caption_is_a_table(without_forms):
 
 def test_two_headings_behind_the_header_are_a_run():
     source = (
-        "Section 600 Page 1 1.1 Standards for All The office reads them. "
+        "Section 600 Page 1 1.1 Standards for All The office reads them aloud each day. "
         "1.2 Formula Calculation The office adds $25."
     )
     assert _demanded(source, RUN) == {25.0}
     # Without the header two of them prove nothing.
     assert {1.1, 1.2} <= _demanded(source.replace(" Page 1", "\n"), RUN)
+
+
+def test_a_run_of_three_on_its_own_lines_stays(without_forms):
+    text = "The office reads them aloud on the first day of the month."
+    rows = f"1.1 Shelter {text}\n1.2 Phone {text}\n1.3 Water {text}"
+    _assert_kept(without_forms, rows, RUN, {1.1, 1.2, 1.3})
 
 
 # -- a footnote ---------------------------------------------------------------------
@@ -460,9 +517,18 @@ MEMO = "us/guidance/usda/fns/energy-memo/page-1"
             "1 For SNAP purposes, an elderly member is 60 years of age or older.",
             {20.0, 60.0},
         ),
-        ("It counts every vehicle.2 It pays $50.\n2 See the rule on cars.", {50.0}),
+        (
+            "It counts every vehicle.1 It pays $50 to a driver.2\n1 See the rule on cars "
+            "that the office wrote this spring.\n2 A driver is a member who has a "
+            "license and drives the car.",
+            {50.0},
+        ),
         # The same number as an amount or a count, also inside the note.
-        ("An elderly1 member lives there. 1 The limit is 1 car.", {1.0}),
+        (
+            "An elderly1 member lives there. 1 The limit is 1 car for each of the "
+            "members.",
+            {1.0},
+        ),
     ],
 )
 def test_the_mark_of_a_footnote_is_no_value(source, kept):
@@ -480,7 +546,11 @@ def test_the_mark_of_a_footnote_is_no_value(source, kept):
         # The number counts what follows, or stands inside a sentence.
         ("An elderly1 member lives there. 1 Vehicle is excluded.", {1.0}),
         ("An elderly1 member lives there. 1 Member pays $5.", {1.0, 5.0}),
-        ("An elderly1 member lives there.\n1 For each child in school", {1.0}),
+        (
+            "An elderly1 member lives there.\n1 For each child in school the unit gets a "
+            "meal on every day.",
+            {1.0},
+        ),
         # Two notes of one number: the page doesn't say which one the mark means.
         ("An elderly1 member lives there.\n1 For SNAP, ask.\n1 For TANF, ask.", {1.0}),
         ("An elderly1 member lives there.\n1 In 5 units pays.", {1.0, 5.0}),
@@ -488,6 +558,30 @@ def test_the_mark_of_a_footnote_is_no_value(source, kept):
         ("An elderly1 member lives there. It pays $1 For all.", {1.0}),
         # Two such numbers: the page doesn't say which one the mark means.
         ("An elderly1 member. 1 For all it holds. 1 For none it holds.", {1.0}),
+        (
+            "An elderly1 member lives there.\n1 For SNAP the office asks for a card of the "
+            "member.\n1 For TANF the office asks for a letter of the member.",
+            {1.0},
+        ),
+        # A mark whose lower numbers are missing.
+        (
+            "A member18 lives there.\n18 If the member works the unit counts every "
+            "dollar of it.",
+            {18.0},
+        ),
+        # Rows of a table: the name of the table is no mark, a short row, and a number
+        # without its mark.
+        (
+            "See Table1 for ages.\n1 If the member is employed and lives in the unit all "
+            "year.",
+            {1.0},
+        ),
+        ("See table1 for ages.\n1 If employed.", {1.0}),
+        (
+            "See table1 for ages.\n1 If the member is employed and lives in the unit all "
+            "year.\n2 If the member is unemployed.",
+            {1.0, 2.0},
+        ),
     ],
 )
 def test_a_count_in_the_place_of_a_footnote_stays(without_forms, source, kept):
@@ -501,18 +595,14 @@ ITEMS = (
     " 1. The unit is not barred; and 2. The unit has income; and 3. The unit is here; "
     "and 4. The unit has a notice."
 )
+ALL = " to be eligible. The unit must meet all of the following criteria:"
 
 
 @pytest.mark.parametrize(
     ("source", "kept"),
     [
-        ("The unit must meet four (4) criteria:" + ITEMS, set()),
-        (
-            "Units must meet four (4) criteria to be eligible. The unit must meet all "
-            "of the following criteria:" + ITEMS,
-            set(),
-        ),
-        ("The unit must meet four (4) criteria:" + ITEMS + " It has 4 cars.", {4.0}),
+        ("Units must meet four (4) criteria" + ALL + ITEMS, set()),
+        ("Units must meet four (4) criteria" + ALL + ITEMS + " It has 4 cars.", {4.0}),
     ],
 )
 def test_the_count_of_the_list_behind_it_is_no_value(source, kept):
@@ -524,29 +614,38 @@ def test_the_count_of_the_list_behind_it_is_no_value(source, kept):
     ("source", "kept"),
     [
         # A period, a number of people, a limit.
-        ("The unit must wait four (4) months:" + ITEMS, 4.0),
+        ("The unit must wait four (4) months" + ALL + ITEMS, 4.0),
         ("The unit must wait ten (10) days.", 10.0),
-        ("The unit has four (4) members:" + ITEMS, 4.0),
-        ("The unit has four (4) or more conditions:" + ITEMS, 4.0),
-        ("The unit must meet at least four (4) criteria:" + ITEMS, 4.0),
-        ("The unit must meet any four (4) criteria:" + ITEMS, 4.0),
+        ("The unit has four (4) members" + ALL + ITEMS, 4.0),
+        ("The unit has four (4) or more criteria" + ALL + ITEMS, 4.0),
+        ("The unit must meet at least four (4) criteria" + ALL + ITEMS, 4.0),
+        ("The unit must meet any four (4) criteria" + ALL + ITEMS, 4.0),
         ("The unit must meet four (4) of the following criteria:" + ITEMS, 4.0),
-        # A limit, whose list has another lead-in; a list of something else.
+        # A period of time in the sentence makes the count a limit.
+        ("Each year units must meet four (4) criteria" + ALL + ITEMS, 4.0),
+        ("Units must meet four (4) criteria per month" + ALL + ITEMS, 4.0),
+        # The list isn't said to be all of them, or is a list of something else.
+        ("The unit must meet four (4) criteria:" + ITEMS, 4.0),
         (
             "Four (4) visits are allowed per year. These are the only allowed visits:"
             + ITEMS,
             4.0,
         ),
-        ("The unit must make four (4) contacts. The steps are:" + ITEMS, 4.0),
+        (
+            "Units must meet four (4) criteria. Choose from the following criteria:"
+            + ITEMS,
+            4.0,
+        ),
+        ("The unit must make four (4) contacts" + ALL + ITEMS, 4.0),
         ("The unit must meet four (4) criteria. All of these apply:" + ITEMS, 4.0),
         # No list, or a list with another number of items.
         ("The unit must meet four (4) criteria.", 4.0),
-        ("The unit must meet five (5) criteria:" + ITEMS, 5.0),
-        ("The unit must meet four (4) criteria:" + ITEMS + " 5. It pays.", 4.0),
-        ("The unit must meet four (4) criteria:" + ITEMS.replace("3. ", ""), 4.0),
+        ("Units must meet five (5) criteria" + ALL + ITEMS, 5.0),
+        ("Units must meet four (4) criteria" + ALL + ITEMS + " 5. It pays.", 4.0),
+        ("Units must meet four (4) criteria" + ALL + ITEMS.replace("3. ", ""), 4.0),
         # Word and number differ.
-        ("The unit must meet four (5) criteria:" + ITEMS, 4.0),
-        ("The unit must meet five (4) criteria:" + ITEMS, 5.0),
+        ("Units must meet four (5) criteria" + ALL + ITEMS, 4.0),
+        ("Units must meet five (4) criteria" + ALL + ITEMS, 5.0),
     ],
 )
 def test_a_count_that_is_a_rule_stays(without_forms, source, kept):
@@ -561,6 +660,7 @@ def test_a_count_that_is_a_rule_stays(without_forms, source, kept):
 )
 def test_the_time_zone_of_a_signature_is_no_value(zone):
     source = f"Signed by A. Date: 2026.08.21 PERSON 10:39:52 {zone} It pays $217."
+    assert _demanded(source.replace("Signed by A.", "It is"), MEMO) > {217.0}
     assert _demanded(source, MEMO) == {217.0}
     assert _rules(source, MEMO) == {forms.RULE_SIGNATURE_ZONE}
 
@@ -568,7 +668,10 @@ def test_the_time_zone_of_a_signature_is_no_value(zone):
 @pytest.mark.parametrize(
     ("source", "kept"),
     [
-        ("Date: 2026.08.21 10:39:52 -04'00' It pays $4 for 4 days.", {4.0}),
+        (
+            "Signed by A. Date: 2026.08.21 10:39:52 -04'00' It pays $4 for 4 days.",
+            {4.0},
+        ),
         # No clock time, or no whole offset behind it.
         ("The board is 14'06' long.", {14.0}),
         ("At 10:39:52 -04 pay 14 dollars.", {14.0}),
@@ -608,6 +711,92 @@ def test_the_title_before_sec_is_no_value():
         )
     ] == [" pays for "]
     assert 42.0 in _demanded("It pays $42 U.S.C. Sec. 8621", RULE)
+
+
+@pytest.mark.parametrize(
+    "before", ["under ", "pursuant to\n", "the Act, ", "[", "Title "]
+)
+def test_a_word_or_a_mark_before_the_title_proves_the_citation(before):
+    assert _demanded(f"It is paid {before}42 U.S.C. sec. 8621.", RULE) == set()
+
+
+@pytest.mark.parametrize("gap", ["\n", " "])
+def test_a_value_beside_a_column_of_laws_stays(gap):
+    source = f"Delay in days Authority{gap}42 U.S.C. Sec. 8621"
+    assert _demanded(source, RULE) == {42.0}
+
+
+# -- made-up texts of an outside review, in which each number is a value ------------------
+
+FNS_360 = "us-nc/manual/dhhs/fns/fns-360-benefit-levels/page-1"
+
+
+@pytest.mark.parametrize(
+    ("citation", "source", "kept"),
+    [
+        (
+            FNS_360,
+            "Section 360 Page 1\n360.01 Basic Grant\n420.01 Supplemental Grant",
+            [360.01, 420.01],
+        ),
+        (FNS_360, "Benefits are provided at 360.01 a month.", [360.01]),
+        (FNS_360, "The grant is provided at 360.01 to 425.25.", [360.01, 425.25]),
+        (
+            RUN,
+            "Multiply the grant by the number shown.\n1.1 Rural.\n1.2 Urban.\n1.3 Remote.",
+            [1.1, 1.2, 1.3],
+        ),
+        (
+            CT,
+            "Under Public Acts 24-81 and 24-82, 30-60 minutes of care are covered.",
+            [30.0, 60.0],
+        ),
+        (
+            MEMO,
+            "OMB control numbers 0938-1188 and 0584-0064; 1500-2000 applications weekly.",
+            [1500.0, 2000.0],
+        ),
+        (
+            MEMO,
+            "See Table18.\nMinimum age\n18 If employed.\n21 If unemployed.",
+            [18.0, 21.0],
+        ),
+        (
+            MEMO,
+            "Allow four (4) visits per year. Choose from the following visits: "
+            "1. Dental. 2. Vision. 3. Medical. 4. Therapy.",
+            [4.0],
+        ),
+        (
+            MEMO,
+            "Month and size, income cap, benefit\nOctober 1, 2026 $616",
+            [616.0, 2026.0],
+        ),
+        (MEMO, "Apply a correction of 10:39:52 -04'30' minutes.", [4.0, 30.0]),
+        (MEMO, "Delay in days Authority\n42 U.S.C. Sec. 8621", [42.0]),
+    ],
+)
+def test_the_values_of_the_outside_review_stay(without_forms, citation, source, kept):
+    typed, counted = without_forms(source, citation)
+    assert set(kept) <= counted
+    assert _counted(source, citation) >= set(kept)
+    assert _typed(source, citation) >= set(kept) & typed
+    if "Public Acts" not in source and "OMB" not in source:
+        assert _typed(source, citation) == typed
+
+
+def test_a_released_heading_does_not_take_an_equal_amount_with_it():
+    source = (
+        "CHANGE #04-2026 OCTOBER 01, 2026 360.01 DEDUCTIONS AND MAXIMUM ALLOWABLE "
+        "RESOURCES\nBenefits are provided at 360.01 a month."
+    )
+    view = sc.complete_source_numeric_recall_occurrences(
+        source, corpus_citation_path=FNS_360, extract_numeric_occurrences=INVENTORY
+    )
+    assert [item.start for item in view if item.value == 360.01] == [
+        source.rindex("360.01")
+    ]
+    assert 360.01 in _typed(source, FNS_360)
 
 
 # -- pieces of public State pages ---------------------------------------------------------

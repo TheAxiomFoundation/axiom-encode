@@ -35,11 +35,13 @@ Rules (registered in ``numeric_recall_structural_labels``):
     ``Section <n><letters>-<n> et seq. of [the] [U.S. Code] Title <n>``: the
     section number (``300x-21``).
 ``citation/us-code-title``
-    ``<title> U.S.C. chapter <n>`` (also ``part``, ``section``, their plurals and
-    ``Sec.``) or ``<title> United States Code section <n>`` (also ``U.S.
+    ``<title> U.S.C. chapter <n>`` (also ``part``, ``section`` and their
+    plurals) or ``<title> United States Code section <n>`` (also ``U.S.
     Code``; singular words only, because ``3 United States Code sections`` counts
     sections): the title, a number from 1 to 54, one space before the name. The
-    number behind the word is not touched.
+    number behind the word is not touched. ``<title> U.S.C. Sec. <n>`` needs an open
+    bracket, a comma or a word like ``under`` before the title: in a table, ``42`` can
+    be the value of a row whose next column names the law.
 ``citation/federal-guidance-number``
     ``Admin. Notice A-<n>-<n>`` and ``Policy Memo <n>-<n>-<n>``, with ``No.`` or
     ``#``. A number of two parts (``Administrative Notice 97-44``, ``Policy Memo
@@ -249,10 +251,15 @@ _US_CODE_SECTION = re.compile(
 _ONE_GAP = r"(?: | ?\n ?)"
 _US_CODE_TITLE = re.compile(
     r"(?<!\w)(?P<title>[1-9]|[1-4][0-9]|5[0-4]) "
-    rf"(?:U\. ?S\. ?C\.,?{_ONE_GAP}(?:(?:chapter|part|section)s?|[Ss]ecs?\.)"
+    rf"(?:U\. ?S\. ?C\.,?{_ONE_GAP}(?:chapter|part|section)s?"
     rf"|(?:U\.S\.|United{_ONE_GAP}States){_ONE_GAP}Code,?{_ONE_GAP}"
     rf"(?:chapter|part|section)){_ONE_GAP}[1-9]"
     r"[0-9]{0,4}(?![0-9])"
+)
+_US_CODE_TITLE_BEFORE_SEC = re.compile(
+    r"(?:[(\[,;]\s*|\b(?i:under|in|by|to|of|with|from|at|and|or|see|title)\s+)"
+    r"(?P<title>[1-9]|[1-4][0-9]|5[0-4]) "
+    rf"U\. ?S\. ?C\.,?{_ONE_GAP}[Ss]ecs?\.{_ONE_GAP}[1-9][0-9]{{0,4}}(?![0-9])"
 )
 
 
@@ -412,7 +419,7 @@ def citation_and_address_spans(
         if _is_free(text, match.start(), match.end()):
             yield RULE_US_CODE_SECTION, match.span("section"), match.span()
     for rule, patterns in (
-        (RULE_US_CODE_TITLE, (_US_CODE_TITLE,)),
+        (RULE_US_CODE_TITLE, (_US_CODE_TITLE, _US_CODE_TITLE_BEFORE_SEC)),
         (RULE_FEDERAL_GUIDANCE, _FEDERAL_GUIDANCE),
         (RULE_AMENDMENTS_YEAR, (_AMENDMENTS_YEAR,)),
         (RULE_LOWER_CASE_ACT_YEAR, (_LOWER_CASE_ACT_YEAR,)),

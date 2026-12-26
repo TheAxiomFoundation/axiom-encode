@@ -1864,29 +1864,36 @@ for benefits."
 ## Numbers that only name something
 
 A section number, the number of an act or a form, the year of a date, the mark of a
-footnote and the count of a printed list are no rule, so numeric recall doesn't ask a module for them in these printed forms
+footnote and the count of a printed list are no rule. Numeric recall doesn't ask a module
+for them in these printed forms
 ([`numeric_recall_identifier_forms.py`](../src/axiom_encode/harness/numeric_recall_identifier_forms.py)):
 
 | Text | Not asked for | What proves it |
 |---|---|---|
 | `OMB Control Number: 0938-1148` | both halves | the label, and four digits on each side; without a word for "number" one half needs a leading zero |
 | `Public Act 24-81`, `P.A. 24-81` in a Connecticut or Illinois unit | both halves | the label, in a State that numbers its acts so |
-| `Effective October 1, 2026 $616` | the 2026 | month, day, comma and year directly before the dollar sign |
-| `Section 106 Page 1 106.1 Purpose` in a manual | the 106.1 | the citation path names section 106, and the number stands directly behind the page's own header; or the path names the whole number |
-| `referenced in 220.04`, `see 220.04` in a manual or regulation of section 220 | the 220.04 | the citation path names section 220, the words before the number point to a section, and at least two digits stand behind the point (`see 130.5` can be a decimal) |
-| `1.1 Standards ... 1.2 Formula ... 1.3 Deduction ...` in a manual | all three | a run from 1 with no gap, titles that open differently, sentences between them, and no other `1.<n>` on the page; two are enough behind the page's own header, else three |
-| `1 For SNAP purposes, ...` at the start of a sentence | the 1 | the mark stands earlier, glued to a word (`an elderly1 member`), and the note opens with a function word, which no number can count |
-| `four (4) criteria ... all of the following criteria: 1. ... 4. ...` | the four | a list with exactly four numbered items follows, and its colon stands directly behind the counted noun or behind "following" and the same noun |
-| `10:39:52 -04'00'` | the 04 and 00 | a clock time with seconds stands directly before |
+| `Effective October 1, 2026 $616` | the 2026 | the word `Effective`, then month, day, comma and year directly before the dollar sign, in a sentence without `born`, `before`, `after`, `between`, `until` or `since`, since such a date decides who gets the amount |
+| `CHANGE #04-2026 OCTOBER 01, 2026 360.01 DEDUCTIONS AND MAXIMUM ...` in a manual | the 360.01 | the citation path names section 360, the page's change notice stands directly before, a title of capital words follows, and no other section's number stands before a title |
+| `referenced in 220.04 Loss of ...` in a manual or regulation of section 220 | the 220.04 | the citation path names section 220, the words before the number point to a section, and a word with a capital, a subdivision or the end of the sentence follows |
+| `provided at 364.400 (G)` in a regulation of section 364 | the 364.400 | the subdivision in brackets; without it, `provided at 364.40` can be an amount |
+| `Page 1 1.1 Standards ... 1.2 Formula ...` in a manual | each number of the run | the page's own header directly before, no gap, eight words or more between two numbers, titles that open differently, and no other `1.<n>` on the page |
+| `1 For SNAP purposes, ...` at the start of a sentence | the 1 | marks from 1 up to this number stand earlier, each glued to a word in small letters (`an elderly1 member`); the note opens with a function word and has eight words or more; every number that opens a note has its mark |
+| `four (4) criteria ... all of the following criteria: 1. ... 4. ...` | the four | the list has exactly four numbered items, `all of the following` names the same noun, and the sentences name no period of time |
+| `Digitally signed by ... Date: 2026.08.21 ... 10:39:52 -04'00'` | the 04 | the signature and its date stand before the clock time |
+| `(42 U.S.C. Sec. 8621`, `under 42 U.S.C. Sec. 8621` | the 42 | a bracket, a comma or a word like `under` stands before the title |
 
-The number is left out only in that place. The same value elsewhere in the unit is still
-asked for, and so is a number with a dollar sign, a percent sign or a unit beside it.
-When the form isn't complete, the check goes on asking: `October 1 2026 $616` can be a
-row of a table, `106.50 Basic Grant` can be an amount, and `four (4) months` is a period.
+The number is left out only in that place, and only when the whole form is there. When a
+part is missing, the check goes on asking: `October 1, 2026 $616` can be a row of a table,
+`360.01 Basic Grant` and `provided at 360.01 a month` can be amounts, `four (4) visits per
+year` is a limit, and of `Public Acts 24-81 and 24-82, 30-60 minutes` only 24-81 goes.
+These forms read the text around a number, not its meaning. A text that prints a value in
+one of these exact forms would lose it.
 
-An amending text prints the old amount in brackets: `[$1,062] $1,100`. The number reader
-drops a bracket that holds one dollar amount when a new dollar amount follows directly.
-`[1,062]` without the sign can be a list of two numbers, so it stays.
+An amending text prints the old amount in brackets: `amended to read as follows: ... is
+[$1,062] $1,100`. Behind these words the number reader drops a bracket that holds one
+dollar amount of 1,000 or more when a new dollar amount follows directly. In another text
+both amounts stay, and so does `[1,062]` without the sign, which can be a list of two
+numbers.
 
 ## The heading of a tax form
 

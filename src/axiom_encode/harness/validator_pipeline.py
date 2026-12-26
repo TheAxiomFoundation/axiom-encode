@@ -15245,9 +15245,11 @@ def _blank_match(match: re.Match[str]) -> str:
     return " " * len(match.group(0))
 
 
-# A rule text that prints the old amount in brackets and the new one behind it:
-# `[$1,062] $1,100`. The dollar sign decides: without it, `[1,062]` can be a list of
-# two numbers, and without a new amount the old one still stands.
+# An amending text prints the old amount in brackets and the new one behind it:
+# `amended to read as follows: ... is [$1,062] $1,100`. Without the dollar sign,
+# `[1,062]` can be a list of two numbers; without a new amount the old one still
+# stands; and in another text both amounts can be in force.
+_AMENDING_TEXT_PATTERN = re.compile(r"(?i)\bamended\s+to\s+read\s+as\s+follows\b")
 _SUPERSEDED_DOLLAR_AMOUNT_PATTERN = re.compile(
     r"\[\s*\$\s?\d{1,3}(?:,\d{3})+(?:\.\d+)?\s*\](?=\s*\$\s?\d)"
 )
@@ -15256,7 +15258,9 @@ _SUPERSEDED_DOLLAR_AMOUNT_PATTERN = re.compile(
 def _strip_superseded_bracketed_numeric_text(match: re.Match[str]) -> str:
     """Drop superseded bracketed numerics but preserve bracketed formulas."""
     bracketed = match.group(0)
-    if _SUPERSEDED_DOLLAR_AMOUNT_PATTERN.match(match.string, match.start()):
+    if _SUPERSEDED_DOLLAR_AMOUNT_PATTERN.match(
+        match.string, match.start()
+    ) and _AMENDING_TEXT_PATTERN.search(match.string, 0, match.start()):
         return " " * len(bracketed)
     inner = bracketed[1:-1]
     if re.search(r"\d+,\d+", inner):
