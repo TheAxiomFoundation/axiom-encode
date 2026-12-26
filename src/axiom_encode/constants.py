@@ -6,8 +6,8 @@
 CLAUDE_BACKENDS = frozenset({"claude", "claude-api"})
 
 # Full model ID that `encode` uses for both Claude backends when none is named
-DEFAULT_MODEL = "claude-opus-5-5"
-# Opus 5.5 defaults to medium effort; encoding is intelligence-sensitive, so the
+DEFAULT_MODEL = "claude-opus-5-6"
+# Opus 5.6 defaults to medium effort; encoding is intelligence-sensitive, so the
 # API backend asks for high explicitly (override with AXIOM_API_ENCODER_EFFORT).
 DEFAULT_API_ENCODER_EFFORT = "high"
 

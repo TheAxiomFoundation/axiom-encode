@@ -219,7 +219,7 @@ overrides the directory and `OPENAI_API_KEY` in the environment also satisfies
 the check. When neither is present `encode` stops with a clear error before
 starting a run. Other backends stay available explicitly with
 `--backend claude`, `--backend claude-api` or `--backend openai`. Without
-`--model` and `--escalation-model`, both Claude backends use `claude-opus-5-5`
+`--model` and `--escalation-model`, both Claude backends use `claude-opus-5-6`
 for each. Both put every context file whole in the prompt and stop if a copy
 changed after it was prepared; `--backend claude` runs the Claude CLI without
 tools and sends the prompt on standard input. It ends with a clear error when
@@ -333,6 +333,49 @@ answer, or after one that it cannot lay over the candidate, the next try starts
 from the candidate again. The encoder can write both files anew, so their
 comments can be lost. The switch is not available with `--apply`,
 `--repair-candidate-tests-only` or `--replace-rulespec-path`.
+
+In such a run, a rule whose start alone changes can come as a short answer:
+
+```yaml
+format: rulespec/v1
+rules:
+- name: first_rate
+  repair_start: '2025-04-01'
+  repair_start_proof:
+    corpus_citation_path: <bound amendment document>
+    excerpt: <the words that date this paragraph>
+```
+
+The encoder keeps every other word of the rule, an old proof of its start
+included. It sets the start of the rule's one version and adds the quote as an
+`effective_period` proof, which the proof check then reads in the cited
+document. A rule that the answer does not name keeps its start. The encoder
+refuses the answer, and names the rule, when the rule has more than one version
+or is not in the candidate, when the proof is missing, when the day is not a real
+one written as `YYYY-MM-DD`, when the answer says anything else about the rule,
+and when `repair_start` comes in any other run.
+
+A short answer is also refused when its own `rules`, or those of the candidate,
+hold a YAML anchor, an alias or a merge key (`<<`), because one line can then
+belong to several rules. For a candidate that an earlier try of the run wrote, the
+text that the model sent decides, not the staged copy with its anchors written
+out. Write the whole rule in that case; the prompt of a try on such a candidate
+doesn't offer the short form.
+
+In such a run the encoder refuses every answer that has two sections for one
+file, every answer that writes its rules as one mapping, without a dash before each
+rule, and every answer whose module writes a key twice in one mapping; for the key
+it names both values. In a short answer a key that a merge brings in counts too.
+Repeated keys in the companion test file are not looked for here.
+
+The log (`repair_start:first_rate:2024-01-01->2025-04-01`) and `repair_starts` in
+the run's `pipeline_repairs` record name each rule that a short answer moved. A
+rule written whole with another start is not among them. When a later try writes
+a moved rule whole, its entry stays; `start_now` or `quote_now` in it says what
+stands there if the start or the quote is no longer the recorded one. A rule that a
+try removes loses its entry. A new short answer for the same rule removes the proof
+entry of the earlier one only if nobody changed it. No check proves that the quote
+dates the rule's own paragraph: read that for each moved rule.
 
 ## Run telemetry and repair manifests
 
