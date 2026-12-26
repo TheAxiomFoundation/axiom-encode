@@ -19,10 +19,10 @@ registers and applies these rules.
     Acts``, ``No.``) in a unit of Connecticut or Illinois, whose acts are numbered so. A
     second number of a list keeps its demand: ``24-81 and 24-82, 30-60 minutes``.
 ``citation/state-rule-number``
-    A rule number of Ohio or Oklahoma, on that State's pages only: ``rule 5101:4-5-07
-    of the Administrative Code``, ``OAC 340:50-11-111;``. The word before it and the
-    end that the State prints behind it hold the number, or the whole list, on both
-    sides. A list with anything else behind it keeps its demand.
+    A rule number of Ohio, on that State's pages only: ``rule 5101:4-5-07 of the
+    Administrative Code``. The word before it and the end that the State prints behind
+    it hold the number, or the whole list, on both sides. A list with anything else
+    behind it keeps its demand.
 ``citation/cfr-title-before-sign``
     The second 7 in ``Title 7 of the Code of Federal Regulations (7 § C.F.R. 273.4)``,
     as Oklahoma prints it: the words before the bracket name the same title.
@@ -89,7 +89,7 @@ RULE_SIGNATURE_ZONE = "date/signature-time-zone"
 IDENTIFIER_FORM_RULES = {
     RULE_OMB_NUMBER: "an OMB control number behind its label",
     RULE_PUBLIC_ACT: "the number of a Public Act of Connecticut or Illinois",
-    RULE_STATE_RULE: "the number of a rule of Ohio or Oklahoma",
+    RULE_STATE_RULE: "the number of a rule of Ohio",
     RULE_CFR_TITLE: "the title of a federal regulation before a section sign",
     RULE_DATE_YEAR: "the year of an effective date that stands before a dollar amount",
     RULE_OWN_SECTION_HEADING: "a section of the unit's own path behind its page header",
@@ -129,29 +129,15 @@ _PUBLIC_ACT_STATES = ("us-ct/", "us-il/")
 # Every dash counts as a hyphen.
 _AS_HYPHEN = str.maketrans(dict.fromkeys("‐‑‒–—―−﹘﹣－", "-"))
 # A State's rule numbers: the word before a list, the number, what a later number needs
-# if the word doesn't stand before it again (in Oklahoma the full form, since `100:1`
-# can be a ratio), and the end behind the list. The ends are those that the State's own
-# pages print, so that no unit, sign, colon or further digit can stand behind a number
-# that goes.
+# if the word doesn't stand before it again, and the end behind the list. The end is the
+# one that the State's own pages print, so that no unit, sign, colon or further digit
+# can stand behind a number that goes.
 _STATE_RULES = {
     "us-oh": (
         r"(?i:rules?|chapters?|divisions?)\s+",
         r"(?>[0-9]{4}:[0-9](?:-[0-9]{1,2}(?:-[0-9]{2}(?:\.[0-9]{1,2})?)?)?)",
         r"(?=[0-9]{4}:)",
         r"\s+of\s+the\s+(?i:Administrative\s+Code)\b",
-    ),
-    "us-ok": (
-        r"(?:\(?OAC\)?|Oklahoma\s+Administrative\s+Code)\s+",
-        r"(?>[0-9]{3}(?::[0-9]{1,3}(?:-[0-9]{1,2}(?:-[0-9]{1,3}(?:\.[0-9]{1,2})?)?)?"
-        r"|-[0-9]{1,3}-[0-9]{1,2}-[0-9]{1,3}))",
-        r"(?=[0-9]{3}[:-][0-9]{1,3}-[0-9]{1,2}-[0-9])",
-        r"\s*(?:\.(?!\s*[0-9])|[;\])]|\Z)"
-        r"|,?\s+(?:(?:and|or|to)\s+)?(?:applies|are|before|cannot|determine|during|has"
-        r"|is|may|must|the|verify|when|who|whose|within|without)\b"
-        r"|,?\s+(?:in\s+)?which\b"
-        r"|,?\s+for\s+(?:(?:head\s+of\s+household|more|resource)\s+)?information\b"
-        r"|,?\s+(?:for\s+non-)?categorically\b"
-        r"|\s+and\s+\([0-9]{1,2}\)\s+of\s+this\s+subsection\b",
     ),
 }
 _PARAGRAPH = r"(?: ?\([A-Za-z]\))?+(?:\((?:[A-Za-z]|[ivxIVX]{2,5}|[0-9]{1,2})\))*+"
@@ -627,8 +613,8 @@ def _heading_spans(
 def _state_rule_spans(
     text: str, *, corpus_citation_path: str
 ) -> Iterator[tuple[str, _Span, _Span]]:
-    """The rule numbers of each closed list in a unit of Ohio or Oklahoma. Each one is
-    its own evidence, so a long list stays short in the records."""
+    """The rule numbers of each closed list in a unit of Ohio. Each one is its own
+    evidence, so a long list stays short in the records."""
 
     state = corpus_citation_path.partition("/")[0]
     if state not in _STATE_RULE:
@@ -645,9 +631,6 @@ def _state_rule_spans(
         for match in number.finditer(text, start, position):
             yield RULE_STATE_RULE, match.span(), (start, match.end())
             start = match.end()
-    if state == "us-ok":
-        for match in _CFR_TITLE.finditer(text):
-            yield RULE_CFR_TITLE, match.span("number"), match.span()
 
 
 def identifier_form_spans(
@@ -673,6 +656,9 @@ def identifier_form_spans(
             if not _value_follows(text, match.end()):
                 yield RULE_PUBLIC_ACT, match.span("number"), match.span()
     yield from _state_rule_spans(text, corpus_citation_path=corpus_citation_path)
+    if corpus_citation_path.startswith("us-ok/"):
+        for match in _CFR_TITLE.finditer(text):
+            yield RULE_CFR_TITLE, match.span("number"), match.span()
     dates = list(_DATE_BEFORE_AMOUNT.finditer(text))
     # Another date of the text can decide who gets the amount.
     if dates and len(set(_date_values(text))) > 1:

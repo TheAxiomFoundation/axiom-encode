@@ -900,9 +900,18 @@ def test_rule_releases_the_locator(monkeypatch, rule, citation, source, value):
 
 @pytest.mark.parametrize("ending", ["\n", "\r\n", "\n\n"])
 @pytest.mark.parametrize(
-    "following", ["The fee is", "Days of eligibility cost", "Percent of income over"]
+    ("following", "read_across"),
+    [
+        ("The fee is", set()),
+        ("Days of eligibility cost", set()),
+        # The count reads `2026` and the next line's `Percent` as 20.26 too. That
+        # reading stays as it was.
+        ("Percent of income over", {20.26}),
+    ],
 )
-def test_the_head_of_a_reference_table_names_its_bulletin(ending, following):
+def test_the_head_of_a_reference_table_names_its_bulletin(
+    monkeypatch, ending, following, read_across
+):
     citation = "us-mi/manual/agency/reference/250/page-3"
     head = "ABC 250 3 of 8 INCOME LIMITS RFB 2026-007 10-1-2026"
     source = f"{head}{ending}{following} $25."
@@ -921,8 +930,11 @@ def test_the_head_of_a_reference_table_names_its_bulletin(ending, following):
         for match in re.finditer("[0-9]+", head)
         if match.start() > head.index("RFB")
     ]
-    for left in _readings(source, citation):
-        assert 25.0 in left and not left & {2026.0, 7.0, 10.0, 1.0}
+    # Of the head, only the page and the total are still asked for.
+    typed, counted = _readings(source, citation)
+    assert typed == {3.0, 8.0, 25.0}
+    assert counted == {3.0, 8.0, 25.0} | read_across
+    assert read_across <= _main_readings(monkeypatch, source, citation)[1]
 
 
 @pytest.mark.parametrize(
