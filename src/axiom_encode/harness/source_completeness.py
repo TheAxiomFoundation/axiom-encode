@@ -10962,6 +10962,14 @@ def _analyze_rulespec_payload(
     test_cases = _typed_numeric_expected_cases(test_cases, named_rules)
     test_cases = _typed_date_cases(test_cases, payload)
     deferred_clauses: list[SourceStructureBranch] = []
+    marked = _marked_structure(
+        payload,
+        source_text=source_text,
+        corpus_citation_path=corpus_citation_path,
+        publisher_spans=publisher_spans,
+        authenticated_same_act_aliases=authenticated_same_act_aliases,
+        resolved_dependency_outputs=resolved_dependency_outputs,
+    )
     imprecise_deferral_paths: list[tuple[int, tuple[str, ...]]] = []
     deferred_paths, imprecise_deferrals = _deferred_coverage(
         payload,
@@ -10973,19 +10981,12 @@ def _analyze_rulespec_payload(
         reviewed_duty_rows=reviewed_duty_rows,
         deferred_clauses=deferred_clauses,
         imprecise_paths=imprecise_deferral_paths,
+        marked_words=marked.own_words,
     )
     if not (deferred_paths or imprecise_deferrals or deferred_clauses):
         imprecise_deferrals = _no_rule_foreign_deferral_issues(
             payload, corpus_citation_path=corpus_citation_path
         )
-    marked = _marked_structure(
-        payload,
-        source_text=source_text,
-        corpus_citation_path=corpus_citation_path,
-        publisher_spans=publisher_spans,
-        authenticated_same_act_aliases=authenticated_same_act_aliases,
-        resolved_dependency_outputs=resolved_dependency_outputs,
-    )
     # Like a source-bound proof excerpt, a precise clause accounts for its
     # structural owner. It does not defer that owner's other obligations.
     all_covered_paths.update(clause.path for clause in deferred_clauses)
@@ -12531,6 +12532,8 @@ class _StructureReading:
         default_factory=dict
     )
     marks: PublisherSpans | None = None
+    # What a deferral of a part can rest on: its label and words, no heading.
+    own_words: dict[tuple[str, ...], str] = dataclass_field(default_factory=dict)
     # Why a New Zealand row with numbered label marks has no parts here.
     refusal: str = ""
 
@@ -12582,7 +12585,7 @@ def _marked_structure(
 ) -> _StructureReading:
     """The subsections that the publisher's labels prove, for the structure check.
 
-    Only that check reads them. ``publisher_spans`` belong to this very text.
+    The precision check reads ``own_words`` for a deferral of one of them.
     """
 
     if publisher_spans is None or publisher_spans.numbered_label_count() < 2:
@@ -12646,11 +12649,24 @@ def _marked_structure(
         authenticated_same_act_aliases=authenticated_same_act_aliases,
         resolved_dependency_outputs=resolved_dependency_outputs,
     )
+    # The publisher marks some headings only. So the words of a part end here with
+    # its last line that has a stop.
+    own_words = {
+        branch.path: _bracketed_part_text(
+            replace(
+                branch,
+                end=_own_words_end(unlabelled_law, branch.start, branch.end),
+            ),
+            law,
+        )
+        for branch in branches
+    }
     return _StructureReading(
         branches,
         unlabelled_law,
         encoded_paths,
         deferred_paths,
+        own_words=own_words,
         repealed=_repealed_parts(branches, unlabelled_law),
         marks=publisher_spans,
     )
@@ -14303,12 +14319,16 @@ def _deferred_coverage(
     reviewed_duty_rows: UnitDutyRows | None = None,
     deferred_clauses: list[SourceStructureBranch] | None = None,
     imprecise_paths: list[tuple[int, tuple[str, ...]]] | None = None,
+    marked_words: Mapping[tuple[str, ...], str] | None = None,
 ) -> tuple[set[tuple[str, ...]], list[str]]:
     """Return precisely deferred paths and the deferral findings.
 
     ``imprecise_paths`` receives ``(finding index, path)`` for each deferral
     rejected only because its reason is imprecise: the path it would cover
     once the reason names an exact missing dependency.
+
+    ``marked_words`` holds the words of the parts that only the publisher's marks
+    show. A reason that they prove gets no finding, and its path isn't returned.
     """
 
     module = payload.get("module")
@@ -14337,6 +14357,9 @@ def _deferred_coverage(
     base_target = deferral_anchors[0]
     preferred_anchor = deferral_anchors[-1]
     uncredited_anchor = _manual_or_form_module_target(corpus_citation_path)
+    # A sweep can evict every branch from re's cache before the next record.
+    # Keep the patterns only for this coverage pass.
+    root_patterns = functools.cache(_current_statute_branch_patterns)
     covered: set[tuple[str, ...]] = set()
     issues: list[str] = []
     for index, record in enumerate(records):
@@ -14516,11 +14539,11 @@ def _deferred_coverage(
                 branch.path
                 for branch in branches
                 if branch.path
-                and _reason_cites_exact_current_statute_branch(
-                    reason,
-                    corpus_citation_path=corpus_citation_path,
-                    path=branch.path,
-                    strict_terminal=True,
+                and any(
+                    pattern.search(reason)
+                    for pattern in root_patterns(
+                        corpus_citation_path, branch.path, strict_terminal=True
+                    )
                 )
             }
             most_specific_cited_branches = {
@@ -14670,10 +14693,26 @@ def _deferred_coverage(
             )
         elif precise:
             covered.add(path)
+        elif (
+            marked_words is not None
+            and path in marked_words
+            and path in _cited_marked_paths(reason, corpus_citation_path)
+            and reason_is_precise_for(marked_words[path], path)
+        ):
+            # The formula and condition checks read the text alone, so they must
+            # still see this part as uncovered.
+            continue
         else:
             branch_label = path[0] if path else "source unit"
             rendered_path = "/".join(path) or "<source-unit>"
             unread_branch_note = _unread_deferral_branch_note(path, branches)
+            if unread_branch_note and marked_words and path in marked_words:
+                labels = "".join(f"({part})" for part in display_path or path)
+                unread_branch_note = (
+                    "\nOnly the publisher's label marks show this branch. Its "
+                    f"`reason` must cite it in full, as `{corpus_citation_path}{labels}`, "
+                    "and name a missing provision that the branch's own words cite."
+                )
             if output_anchor == uncredited_anchor:
                 # No reason earns credit at this target, so the required
                 # reason shape would send the retry to
@@ -21427,6 +21466,26 @@ def _reason_cites_exact_current_statute_branch(
 ) -> bool:
     """Bind a runtime-gap reason to one complete current-source branch."""
 
+    return any(
+        pattern.search(reason)
+        for pattern in _current_statute_branch_patterns(
+            corpus_citation_path,
+            path,
+            strict_terminal=strict_terminal,
+            citation_must_end=citation_must_end,
+            citation_must_start=citation_must_start,
+        )
+    )
+
+
+def _current_statute_branch_patterns(
+    corpus_citation_path: str,
+    path: tuple[str, ...],
+    *,
+    strict_terminal: bool = False,
+    citation_must_end: bool = False,
+    citation_must_start: bool = False,
+) -> tuple[re.Pattern[str], ...]:
     dash_pattern = (
         "[-\\u2010\\u2011\\u2012\\u2013\\u2014\\u2015\\u2212\\ufe58\\ufe63\\uff0d]"
     )
@@ -21450,7 +21509,7 @@ def _reason_cites_exact_current_statute_branch(
         try:
             citation = parse_usc_citation(corpus_citation_path)
         except ValueError:
-            return False
+            return ()
         complete_usc_branch = (*citation.fragments, *path)
         usc_branch_pattern = r"\s*".join(
             rf"\(\s*{re.escape(normalize_rulespec_path_segment(part))}\s*\)"
@@ -21466,15 +21525,14 @@ def _reason_cites_exact_current_statute_branch(
         )
         start_guard = r"^\s*" if citation_must_start else ""
         end_guard = r"\s*$" if citation_must_end else ""
-        return bool(
-            re.search(
+        return (
+            re.compile(
                 rf"{start_guard}\b{re.escape(citation.title)}\s+"
                 rf"U\.?\s*S\.?\s*C\.?\s*"
                 rf"(?:§{{1,2}}\s*)?{section_pattern}\s*{usc_branch_pattern}"
                 rf"{usc_terminal_guard}{end_guard}",
-                reason,
                 flags=re.IGNORECASE,
-            )
+            ),
         )
 
     start_guard = r"^\s*" if citation_must_start else ""
@@ -21485,26 +21543,25 @@ def _reason_cites_exact_current_statute_branch(
         rf"\s*{branch_pattern}{state_branch_terminal_guard}{end_guard}",
         flags=re.IGNORECASE,
     )
-    if canonical_pattern.search(reason):
-        return True
+    canonical = (canonical_pattern,)
 
     citation_parts = [
         part for part in corpus_citation_path.strip("/").split("/") if part
     ]
     if len(citation_parts) < 3 or citation_parts[0].lower() != "us-la":
-        return False
+        return canonical
     statute_tail = citation_parts[2:]
     if not statute_tail:
-        return False
+        return canonical
     if ":" in statute_tail[0]:
         title_section = statute_tail[0].split(":")
         if len(title_section) != 2 or not all(title_section):
-            return False
+            return canonical
         title, section = title_section
         existing_scope = statute_tail[1:]
     else:
         if len(statute_tail) < 2:
-            return False
+            return canonical
         title, section, *existing_scope = statute_tail
     complete_louisiana_branch = (*existing_scope, *path)
     louisiana_branch_pattern = r"\s*".join(
@@ -21518,7 +21575,7 @@ def _reason_cites_exact_current_statute_branch(
         rf"{state_branch_terminal_guard}{end_guard}",
         flags=re.IGNORECASE,
     )
-    return bool(louisiana_rs_pattern.search(reason))
+    return canonical_pattern, louisiana_rs_pattern
 
 
 def _rulespec_target_base(corpus_citation_path: str) -> str:

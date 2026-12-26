@@ -4,14 +4,20 @@ The engine selects one version of an output, the one in force on the first day
 of the case's period. A rule that starts on 2026-04-02 has no version on
 2026-04-01, so a case with ``period: 2026-04`` cannot run. The engine then says
 only "no formula version at 2026-04-01". This module finds the same case from
-the compiled program before the engine runs, and names the first full period of
-the same length on which every asserted output is in force.
+the compiled program, and names the first full period of the same length on
+which every asserted output is in force.
 
-The finding refuses no case that could pass: it stands only where every version
-of an asserted output starts after the first day of the period. There the engine
-always refuses a derived output, and the runner a parameter. A case that begins in a gap between two
-versions, after the last one, or before the start of a rule that the asserted
-output only reads stays with the engine. Nothing is rewritten here.
+It refuses nothing and changes no message. The case runs, the engine refuses a
+late derived output and the runner a late parameter, and their words stay as
+they are: a waiver binds the exact text of a finding, so new words would change
+the fingerprint of every waiver that holds it. The advice travels beside the
+text, in ``expected`` and ``found`` of the typed finding, and the feedback for
+the next try shows both with the fix of the check.
+
+It speaks only where every version of an asserted output starts after the first
+day of the period. A case that begins in a gap between two versions, after the
+last one, or before the start of a rule that the asserted output only reads
+stays with the engine.
 """
 
 from __future__ import annotations
@@ -19,6 +25,7 @@ from __future__ import annotations
 import contextlib
 from calendar import monthrange
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Any
 
@@ -38,13 +45,14 @@ CHECK_PERIOD_BEFORE_START = declare_check(
         "that month, so the case cannot run."
     ),
     fix=(
-        "If the issue names a period, set the case's `period` to it. Otherwise, "
-        "choose a period beginning on or after the stated date when every asserted "
-        "output is in force. Keep the rule's source-based start date."
+        "If the expected value names a period, set the case's `period` to it: it is "
+        "the first full period after the start. Otherwise, choose a period that "
+        "begins on or after the stated date, while every asserted output is in "
+        "force. Keep the rule's source-based start date."
     ),
     cause="encoder_output",
     gate="tests",
-    site=("axiom_encode/harness/companion_period_start.py:period_before_start_issue"),
+    site=("axiom_encode/harness/companion_period_start.py:period_before_start"),
 )
 
 
@@ -122,20 +130,56 @@ def _written(written: object, period: Mapping[str, Any], start: date, end: date)
     return start.isoformat() if start == end else start.isoformat()[:7]
 
 
-def period_before_start_issue(
+@dataclass(frozen=True)
+class PeriodBeforeStart:
+    """What to tell the next try about a case that begins before a start."""
+
+    case_name: str
+    start: date
+    named: str | None  # the period to use, in the case's own form
+    first: date  # the latest start among the late outputs
+    found: str
+
+    def typed(self, message: str) -> ValidationIssue:
+        """``message``, letter for letter, with the advice in its typed fields."""
+
+        return ValidationIssue(
+            message,
+            check=CHECK_PERIOD_BEFORE_START,
+            subject=IssueSubject(test_case=self.case_name, field="period"),
+            expected=self.named
+            or f"a period that begins on or after {self.first}, while every "
+            "asserted output is in force",
+            found=self.found,
+        )
+
+    def of_refusal(self, message: str) -> str:
+        """The advice with the engine's refusal of the case's first day.
+
+        Any other failure of the run keeps its own form: the period does not
+        explain it.
+        """
+
+        prefix = f"Test case `{self.case_name}` execution failed: derived `"
+        refused = f"` has no formula version at {self.start}"
+        if message.startswith(prefix) and message.endswith(refused):
+            return self.typed(message)
+        return message
+
+
+def period_before_start(
     *,
     case_name: str,
     written: object,
     period: Mapping[str, Any],
     derived: Sequence[Mapping[str, Any]],
     parameters: Sequence[Mapping[str, Any]] = (),
-) -> ValidationIssue | None:
-    """The finding for a case that begins before an asserted output starts.
+) -> PeriodBeforeStart | None:
+    """The advice for a case that begins before an asserted output starts.
 
     ``written`` is the case's own ``period`` value and ``period`` its engine
     form. ``derived`` and ``parameters`` are the compiled items that the case
-    asserts. The message keeps the engine's words "has no formula version at"
-    for a derived output, because other code reads them.
+    asserts.
     """
 
     try:
@@ -175,18 +219,12 @@ def period_before_start_issue(
                 if all(any(a <= begin <= b for a, b in days) for days in versions):
                     named = _written(written, period, begin, last)
                     break
-    use = (
-        f"use `{named}`, the first full period after the start"
-        if named is not None
-        else f"use a period that begins on or after `{first}`, while every "
-        "asserted output is in force"
-    )
     begins = _written(written, period, start, end)
-    return ValidationIssue(
-        f"Test case `{case_name}`: the period `{begins}` begins on {start}, before "
-        f"the start {first}: {outputs} at {start}. In this case, {use}.",
-        check=CHECK_PERIOD_BEFORE_START,
-        subject=IssueSubject(test_case=case_name, field="period"),
-        expected=named,
-        found=begins,
+    return PeriodBeforeStart(
+        case_name=case_name,
+        start=start,
+        named=named,
+        first=first,
+        found=f"{begins}, which begins on {start}, before the start {first}: "
+        f"{outputs} at {start}",
     )

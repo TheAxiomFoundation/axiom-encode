@@ -532,7 +532,8 @@ The rule is one positive structural test. Code computes a basis for each
 distinct `effective_from` (including the `from` alias and rule-level implicit
 versions), in this order (`start_basis`):
 
-- `printed`: the unit text prints the date (`text_prints_date`), or the
+- `printed`: the unit text prints the date (`text_prints_date`; in a manual, not
+  where the words around it deny a start, see the limits below), or the
   evidence text of an `effective_period` proof atom of the same rule whose
   `source.corpus_citation_path` is the unit's requested path prints it, and
   that text lies outside the unit text (`start_date_proof_texts`, such as a
@@ -827,6 +828,23 @@ Known limits of the rule:
   (`us-in/manual/dfr/snap-tanf-program-policy-manual/page-240` and `page-271`).
   Limit: a dating phrase with no listed word beside an accepted form is not seen
   (`approved`, `implemented`).
+- In a manual, the words directly in front of a printed date can deny a start on it
+  (`_words_deny_start`, #2941). Code has to read every place that prints the date.
+  Either one of them is an end: "before", "prior to", "until", "through", "by", "no
+  later than", "1/1/2024 to", or a negated beginning ("no longer effective", "does not
+  begin"). "Shall not begin prior to August 1, 2016" is no end, and neither is a day
+  with "effective date" right behind it: both name the first day. So "prior to July 1,
+  2004 ... on or after July 1, 2004" gives no start: the page holds two rules, and
+  code cannot tell which one the start belongs to. Or the places tell of one person:
+  "entered on 5/16/80 ... beginning 5/16/80", both inside a sentence. One place in any
+  other form keeps the date, such as "effective", "Beginning January 1, 2011, we", the
+  stamp of a page ("Change #1-2026 February 1, 2026") or the first day of a period. A
+  single line break is a wrap, and a blank line ends the sentence.
+  Limits: a date that no word denies counts whatever it is for ("Paid July 1, 2024", a
+  birth date, "after December 31, 1996", "not eligible until January 3, 2000"). A
+  right start is refused where the page prints it only as the border between two
+  rules, or only as the end of the old one. It then needs another basis. Every other
+  document class is read without this rule.
 - A manual number has the shape of a date (`WAG 06-20-00`, `PM 03-02-00`). It
   is read as a number, so it bars no snapshot and supports no start, only where
   the unit's row names the prefix (`text_number_forms.py`, #2781): a metadata key
@@ -1564,7 +1582,8 @@ New Zealand rows print a subsection's number alone on its line. The text alone
 doesn't prove that such a number is a label, but the publisher's marks do. With
 them, `complete-source-unit:structure/branch-unencoded` asks for each part as for
 one in brackets: `(2)`, `(3)(a)`, `(3)(a)(i)`. `marked_outline` in
-`harness/publisher_spans.py` reads the parts. Only this check uses them.
+`harness/publisher_spans.py` reads the parts. This check uses them, and
+`complete-source-unit:deferral/reason-imprecise` for a deferral of a part.
 
 **What counts as an outline.** A marked number, with capitals after it for an
 inserted one, is a subsection. Marked small letters below it are its paragraphs,
@@ -1612,10 +1631,15 @@ two parts counts for the shorter one (if the quote holds a label, for none), and
 quote of a heading alone counts for the part above it. If the publisher leaves out the mark of a plain number, letter or
 numeral that ends its list, the text of that label belongs to the part before it.
 
-**A deferral still gets a finding.** This check accepts a precise deferral of a part.
-But `complete-source-unit:deferral/reason-imprecise` reads the text without the marks.
-It finds no subsection (2) there and refuses every deferral of one, a precise one too.
-So a file has to encode or cite each subsection: neither silence nor a deferral passes.
+**A deferral of a part.** `complete-source-unit:deferral/reason-imprecise` accepts it
+if the reason cites the part in full, such as `nz/statute/.../8(2)`, and is precise for
+the part's own words: "`nz/statute/.../8(2)` cannot be encoded until section 9 is
+encoded" needs section 9 in subsection (2). A marked heading at the end of a part is
+none of its words, nor are lines there without a stop, such as an unmarked heading or
+the last lines of a table. Where the text alone shows the part, its deferral is read as
+before, and the reason needs no citation. The formula and condition checks read the
+text alone, so they keep their demands on a deferred part. A reviewed duty row doesn't
+count for a part that only the marks show.
 
 **German sentences.** The reader of the text takes "section 80KW" for a German
 sentence 80. With an outline, the check doesn't ask for such a sentence if two things
@@ -1952,25 +1976,25 @@ The engine runs the version in force on the first day of a case's period. A
 rule that starts on 2026-04-02 has no version on 2026-04-01, so a case with
 `period: 2026-04` cannot run. The check `tests:period/before-start`
 ([`companion_period_start.py`](../src/axiom_encode/harness/companion_period_start.py),
-issue #2940) finds this before the engine runs the case. When possible, it
-names the first full period of the same kind and length whose first day falls
-within a version of every asserted output, here `2026-05`. The case still fails, and nothing
-rewrites it.
+issue #2940) recognizes this. The case runs and fails with the engine's words, as
+before. Beside them, the feedback for the next try gets the start date and, when
+possible, the first full period of the same kind and length whose first day falls
+within a version of every asserted output, here `2026-05`. Nothing rewrites the case.
 
-- It reports only a case in which an asserted output has no version yet. Such a
-  case can't pass: the engine refuses a late derived output, and the runner a
-  late parameter. The other outputs of the case are still judged when no derived
-  output is late, and its parameters always. A gap between two versions, a day after
-  the last version, and a rule that the asserted output only reads stay with
-  the engine and its own message.
-- A missing output keeps its own finding unless its late start explains the
-  omission. Replay counts both parameter-only and derived period findings as
-  `tests:execution-failed`.
+- It speaks only about a case in which an asserted output has no version yet. Such
+  a case can't pass: the engine refuses a late derived output, and the runner a
+  late parameter. A gap between two versions, a day after the last version, and a
+  rule that the asserted output only reads get no advice.
+- **A finding's text stays as it is.** It is part of the fingerprint of every waiver
+  that holds the finding, so new words change all of those waivers, and the verifier
+  of a rules repository can then not move on. A better hint for the encoder goes
+  into the `fix`, `expected` and `found` of the typed finding, which only the
+  feedback shows. Tests pin the texts of this finding and of
+  `temporal-dependency-coverage`.
 - The search follows days, weeks, whole months and years. It preserves custom
   names as YAML text. If the interval is irregular, a version is unreadable or
-  no common period fits, the finding gives only the earliest known date.
+  no common period fits, the advice gives only the earliest known date.
   Check each output's versions before choosing a period.
-- The runner of `axiom-encode test` still shows the engine's message.
 
 ## The engine's record of a test case
 

@@ -19525,7 +19525,11 @@ def _import_target_to_statute_citation(import_path: str) -> _StatuteCitation | N
         if len(parts) <= regulations_index + 2:
             return None
         regulation_root = parts[regulations_index + 1]
-        if re.fullmatch(r"\d+-ccr-\d+-\d+", regulation_root, flags=re.IGNORECASE):
+        if re.fullmatch(
+            r"\d+-ccr-\d+-\d+(?:--edition-\d{4}-\d{2})?",
+            regulation_root,
+            flags=re.IGNORECASE,
+        ):
             section = parts[regulations_index + 2]
             fragments = tuple(parts[regulations_index + 3 :])
         elif (
