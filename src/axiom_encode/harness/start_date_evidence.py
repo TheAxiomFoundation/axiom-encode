@@ -172,7 +172,8 @@ START_KINDS_OF_BASIS: Mapping[str, tuple[str, ...]] = {
 # nothing. Every other metadata value that holds an ISO date bars the
 # snapshot too (the exemptions are :data:`MECHANICAL_DATE_FIELDS`, on a US Code
 # row only :data:`US_CODE_CAPTURE_DATE_FIELDS`, a capture note
-# (:data:`CAPTURE_NOTE_FIELDS`) and the row's own section number) and supports
+# (:data:`CAPTURE_NOTE_FIELDS`), the day a page was last saved
+# (:data:`SITEMAP_DATE_FIELD`) and the row's own section number) and supports
 # nothing: its meaning for the start is not known.
 EFFECTIVE_DATE_FIELDS = (
     "effective_date_printed",
@@ -229,6 +230,18 @@ MECHANICAL_DATE_FIELDS = (
 # under the same name.
 US_CODE_SOURCE_HOST = "uscode.house.gov"
 US_CODE_CAPTURE_DATE_FIELDS = ("created_date",)
+# The day on which the publisher last saved the page, from the site's sitemap
+# (#3151). It doesn't say from when a rule of the page counts, and it leaves the
+# snapshot alone only where the page was last saved on the snapshot day or before.
+# A later date bars: the stored text can be older or newer than that change. So
+# does any copy from a web archive (``archive_timestamp``): the page can have been
+# saved again after the copy was made, on the same day too.
+SITEMAP_DATE_FIELD = "sitemap_lastmod"
+ARCHIVE_TIME_FIELD = "archive_timestamp"
+_SITEMAP_DATE = re.compile(
+    r"(?P<day>\d{4}-\d{2}-\d{2})"
+    r"(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})?)?"
+)
 _ANY_ISO_DATE = re.compile(r"(?<!\d)\d{4}-\d{2}-\d{2}(?!\d)")
 # Top-level notes that the corpus ingest writes about how it found or fetched
 # the document ("program-bundle-gaps-2026-10-06 wave 6 ..."). An ISO date is the
@@ -316,6 +329,19 @@ def _states_another_date(value: object, source_as_of: date | None) -> bool:
     if isinstance(value, date):
         return value != source_as_of
     return False
+
+
+def _is_capture_sitemap_date(
+    metadata: Mapping[str, object], source_as_of: date | None
+) -> bool:
+    """Whether ``sitemap_lastmod`` leaves the snapshot (:data:`SITEMAP_DATE_FIELD`)."""
+
+    value = metadata.get(SITEMAP_DATE_FIELD)
+    match = _SITEMAP_DATE.fullmatch(value) if isinstance(value, str) else None
+    touched = _strict_iso_date(match["day"]) if match else None
+    if touched is None or source_as_of is None:
+        return False
+    return touched <= source_as_of and ARCHIVE_TIME_FIELD not in metadata
 
 
 def _is_capture_note(value: object) -> bool:
@@ -409,7 +435,8 @@ def metadata_start_dates(
     unreadable: they bar the snapshot and support nothing. On a row whose
     ``source_url`` is a US Code URL (:func:`is_us_code_source_url`), the
     top-level :data:`US_CODE_CAPTURE_DATE_FIELDS` with a strict ISO date are
-    skipped too. So are a top-level capture note
+    skipped too. So are a top-level ``sitemap_lastmod`` that leaves the snapshot
+    (:func:`_is_capture_sitemap_date`), a top-level capture note
     (:data:`CAPTURE_NOTE_FIELDS`) that states only when the corpus found or
     fetched the document (:func:`_is_capture_note`), unless the heading, the
     ``title``, the ``source_url`` or the ``citation_path`` of the row prints a
@@ -448,6 +475,8 @@ def metadata_start_dates(
         )
     if source_as_of is None:
         source_as_of = _strict_iso_date(metadata.get("source_as_of"))
+    if _is_capture_sitemap_date(metadata, source_as_of):
+        capture.add(SITEMAP_DATE_FIELD)
     # Without the row's path its heading and URL are not known here either.
     named_year = citation_path is None or _names_a_year(
         (row_heading, metadata.get("title"), source_url, citation_path), source_as_of

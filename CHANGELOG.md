@@ -1,3 +1,10 @@
+## 0.2.2547
+
+- Join State pages by date, as rulespec-us now does (#3140)
+- Refuse a printed date of a manual only where its words deny a start (#3088)
+- Flat Roman ancestry drops an uppercase level: (b)(1)(A)(i) is owned as (b)(1)(i) (#3126)
+- A precise deferral of a New Zealand subsection is refused as imprecise (#3114)
+
 ## 0.2.2546
 
 - Compare a replacement's review with its receipt, and read a landed pin refresh as an owner (#3139)
