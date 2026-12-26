@@ -68,6 +68,19 @@ INFANT = "for households with an infant"
         ("The allowance increased from $24 to $30 (households with an infant).", []),
         ("The allowance increased from $24 to $30 and only for infants.", []),
         ("The allowance increased from $24 to $30 and, for infants, to $40.", []),
+        (
+            "The allowance increased from $24 to $30 and only for infants, and the "
+            "fee increased from $4 to $5.",
+            ["$4"],
+        ),
+        ("Report it when the\nSUA increased from $663 to $686.", []),
+        ("Report it if the rent under No. 5 increased from $24 to $30.", []),
+        ("Report it if the U.S. Benefit increased from $24 to $30.", []),
+        ("The allowance increased from $24 to $30\n12 months after the birth.", []),
+        (
+            "The SUA increased from $5 to $6\nThe LUA increased from $3 to $4",
+            ["$5", "$3"],
+        ),
         ("The allowance increased from $24 to $30 on October 1, 2027.", []),
         ("The allowance increased from $24 to $30 when a child is born.", []),
         ("In the case of a joint return, the limit increased from $5 to $10.", []),

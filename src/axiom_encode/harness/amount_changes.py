@@ -30,9 +30,12 @@ _CHANGE = re.compile(
     r"(?:\s+(?:per|an?|each)\s+month\b|\s+monthly\b)?",
     re.IGNORECASE,
 )
-# Where the sentence began: behind a full stop, a blank line, or a line break that a
-# capital, a digit or a bullet follows. Any other line break is a wrap.
-_START = re.compile(r"[.;!?](?=\s)|\n(?=\s*[^\sa-z])")
+# Where the sentence began: behind a full stop (not the one of "No. 5" or "U.S."), a
+# blank line, or a line break in front of a bullet. Any other line break is a wrap.
+_START = re.compile(
+    r"(?<!\bNo)(?<!\b[A-Z])\.(?=\s+[^\sa-z\d])|[;!?](?=\s)"
+    r"|\n(?=[^\S\n]*(?:\n|[^\w\s]))"
+)
 # In front of the verb: an introduction, a condition, or "is increased".
 _NOT_PLAIN = re.compile(
     r"\A\W*(?:for|in|with|where|under|at|as|by)\b|,(?!\d)"
@@ -47,8 +50,11 @@ _POINTER = re.compile(
     r"\s*\((?:see\s+)?(?:attachment|appendix|exhibit|table|chart)\b[^()$]{0,20}\)",
     re.IGNORECASE,
 )
-_END = re.compile(r"\s*(?:\Z|[.;](?=\s|\Z)|\n(?=\s*[^\sa-z]))")
+_END = re.compile(r"\s*(?:\Z|[.;](?=\s|\Z)|\n(?=\s*[^\sa-z\d]))")
 _AND = re.compile(r",?\s+and\b", re.IGNORECASE)
+_NARROWS = re.compile(
+    r"[$.;!?]|\b(?:only|for|if|when|where|with|until|unless|except)\b", re.IGNORECASE
+)
 
 
 @dataclass(frozen=True)
@@ -70,7 +76,7 @@ def _goes_on_plainly(text: str, position: int, following: int | None) -> bool:
         return False
     between = text[joined.end() : following] if following is not None else ""
     return _END.match(text, joined.end()) is not None or bool(
-        between and not re.search(r"[$.;!?]", between)
+        between and not _NARROWS.search(between)
     )
 
 
