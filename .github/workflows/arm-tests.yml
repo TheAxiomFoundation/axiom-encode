@@ -1,0 +1,30 @@
+# PROPOSAL, not pushed anywhere: all of the encoder's tests on a GitHub Mac with an ARM processor, same lock file, same Python as the new environment.
+# Would stand as .github/workflows/arm-tests.yml on a branch of its own (cut from the commit in COMMIT), which is never merged. The steps are those of the job "test" in ci.yml.
+name: ARM tests
+on:
+  push:
+    branches: [hub/arm-tests-1226]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: macos-15
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        with:
+          version: "0.11.7"
+      - run: uv python install cpython-3.13.9-macos-aarch64-none
+      - run: uv sync --locked --python 3.13.9 --extra dev
+      - run: .venv/bin/python -c "import platform; assert (platform.machine(), platform.python_version()) == ('arm64', '3.13.9')"
+      - env:
+          AXIOM_ENCODE_TEST_SHARD: ${{ matrix.shard }}/8
+        run: .venv/bin/pytest -m "not real_engine" tests/
