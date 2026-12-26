@@ -160,9 +160,10 @@ Rules (each has a test in `tests/test_check_enforcement.py`):
   blocks.
 - `declare_check` refuses a second declaration of a check id with another
   `enforcement`.
-- Three checks are advisory:
+- Four checks are advisory:
   `complete-source-unit:source-explicit-conditions/gates-collapsed` (issue
-  #2300), `complete-source-unit:structure/marked-labels-unread` (issue #2904)
+  #2300), `complete-source-unit:structure/marked-labels-unread` (issue #2904),
+  `complete-source-unit:tests/boundary-one-sided`
   and `program:entity/cross-entity-read` (a report-only check of a compiled
   program, `axiom-encode program-entity-reads`; no validation path calls it).
   A test pins that list.
@@ -1680,6 +1681,25 @@ The check reads only the last clause before the product. It misses other
 openings and can mistake a list item for a condition. It does not read a
 sentence after the product.
 A formula that takes the number of days as an input is unchanged.
+
+## A limit that the tests try on one side only
+
+A case at exactly $500 shows the amount there. It doesn't show that anything changes at
+$500. The advisory check `complete-source-unit:tests/boundary-one-sided`
+(`harness/both_sides_of_an_edge.py`) notes this for whoever judges the file: "The tests of
+`grant` have `monthly_income` = 500 and nothing above it." It refuses nothing. The other
+case may not exist, such as a fourth month in a quarter, and the file may be right.
+
+The note names the input, the limit and the open side, once for each. Any case on the other
+side closes it, at any distance, if it asserts the same output. It comes only if:
+
+- the output is new, as with the check that every dated version is tested;
+- `tests/boundary-unexercised` asks for a case at the limit, as after "more than", "less
+  than" and "at least", and one counts. The limit is printed in figures;
+- the rule has one formula, and exactly one comparison in it reads the input: the plain
+  input against a named amount or a number that is the printed one.
+
+There is no note for a range with two ends, a calendar year or a percentage.
 
 ## Names that hold "family"
 

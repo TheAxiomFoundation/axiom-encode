@@ -49,7 +49,9 @@ GATES = "complete-source-unit:source-explicit-conditions/gates-collapsed"
 PROGRAM_READS = "program:entity/cross-entity-read"
 # New Zealand rows whose label marks form no outline (axiom-encode#2904).
 MARKED_LABELS = "complete-source-unit:structure/marked-labels-unread"
-ADVISORY_IDS = (GATES, MARKED_LABELS, PROGRAM_READS)
+# A printed limit that the companion cases try on one side only.
+ONE_SIDED = "complete-source-unit:tests/boundary-one-sided"
+ADVISORY_IDS = (GATES, MARKED_LABELS, ONE_SIDED, PROGRAM_READS)
 OTHER = "complete-source-unit:tests/output-unasserted"
 CITATION = "us-or/manual/odhs/open/page-644"
 SOURCE = "Households are eligible unless a member is disqualified."

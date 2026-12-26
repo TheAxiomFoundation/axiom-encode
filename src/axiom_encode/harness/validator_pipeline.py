@@ -40191,6 +40191,8 @@ class ValidatorPipeline:
             resolved_dependency_outputs=self._complete_source_unit_deferred_outputs(
                 content, rules_file
             ),
+            # Signed files and refreshes keep their cases; only new output is asked.
+            both_sides_of_edges=getattr(self, "require_version_coverage", False),
             authenticated_same_act_aliases=(
                 _authenticated_same_act_aliases_from_metadata(self.source_metadata)
             ),

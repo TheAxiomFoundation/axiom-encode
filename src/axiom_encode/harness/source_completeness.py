@@ -10648,6 +10648,7 @@ def analyze_complete_source_unit(
     unit_heading: str | None = None,
     sibling_headings: SiblingHeadings = None,
     reviewed_duty_rows: UnitDutyRows | None = None,
+    both_sides_of_edges: bool = False,
 ) -> CompleteSourceUnitAnalysis:
     """Analyze one artifact against its authoritative, resolver-owned body.
 
@@ -10674,6 +10675,9 @@ def analyze_complete_source_unit(
     ``reviewed_duty_rows`` are the reviewed duty rows of this unit text
     (`reviewed_unit_rows.load_unit_duty_rows`). Without them no deferral is
     accepted as an agency or staff duty.
+
+    ``both_sides_of_edges`` notes each printed limit that the cases try on one
+    side only. The validator sets it for new output; the note never refuses.
     """
 
     with _unit_reading_scopes(corpus_citation_path, authoritative_source_text):
@@ -10748,6 +10752,7 @@ def analyze_complete_source_unit(
                     resolved_dependency_outputs=resolved_dependency_outputs,
                     reviewed_duty_rows=reviewed_duty_rows,
                     source_context=source_context,
+                    both_sides_of_edges=both_sides_of_edges,
                 )
                 analysis = None
                 if brackets.schedules(source_text):
@@ -10982,6 +10987,7 @@ def _analyze_rulespec_payload(
     execution_evidence: SameCaseEvidence | None = None,
     local_relation_context: object | None = None,
     referral_context: Any = None,
+    both_sides_of_edges: bool = False,
 ) -> CompleteSourceUnitAnalysis:
     example_spans = nz_example_spans(
         source_text, corpus_citation_path=corpus_citation_path
@@ -11645,6 +11651,7 @@ def _analyze_rulespec_payload(
             _companion_test_issues(
                 principal_rules,
                 publisher_spans=publisher_spans,
+                both_sides_of_edges=both_sides_of_edges,
                 execution_test_cases=execution_test_cases,
                 execution_evidence=execution_evidence,
                 investment_evidence=investment_evidence,
@@ -32405,6 +32412,28 @@ CHECK_TESTS_BOUNDARY_UNEXERCISED = _declare_companion_test_check(
         "every case that sets the capped amount."
     ),
 )
+CHECK_TESTS_BOUNDARY_ONE_SIDED = declare_check(
+    "complete-source-unit:tests/boundary-one-sided",
+    title="Companion cases try a source-stated limit on one side only",
+    requires=(
+        "In new output, a rule with a case at a printed limit, such as $500, also has "
+        "a case on the other side of it. This is about the tests only: the rule may be "
+        "right without that case."
+    ),
+    why=(
+        "A case at $500 doesn't show that anything changes there. Only two cases, one "
+        "on each side, show which side $500 itself belongs to."
+    ),
+    fix=(
+        "Compare the sign in the formula with the words of the source. If the input "
+        "can have a value on the open side, a case there would settle it."
+    ),
+    cause="encoder_output",
+    gate="ci",
+    site=_SITE_COMPANION_TESTS,
+    # The case may not exist: a quarter has no fourth month.
+    enforcement="advisory",
+)
 CHECK_TESTS_EXCEPTION_PAIR_MISSING = _declare_companion_test_check(
     "exception-pair-missing",
     title="Source exception or condition has no positive/blocking case pair",
@@ -33718,6 +33747,7 @@ def _companion_test_issues(
     local_rules: Mapping[str, Mapping[str, Any]] | None = None,
     module_payload: Mapping[str, Any] | None = None,
     module_imports_nothing: bool = False,
+    both_sides_of_edges: bool = False,
 ) -> list[str]:
     from .student_loan_schedule_evidence import _student_loan_context
 
@@ -34245,6 +34275,8 @@ def _companion_test_issues(
     missing_boundaries: list[tuple[SourceStructureBranch, NumericOccurrenceLike]] = []
     first_missing_boundary = None
     direct_boundary_inputs: dict[int, tuple[str, ...]] = {}
+    open_limits: dict[Any, list[str]] = {}
+    first_open_limit = None
     for branch, boundary in (
         *boundary_obligations,
         *(
@@ -34261,7 +34293,7 @@ def _companion_test_issues(
             source_text[max(0, branch.start - 256) : branch.start],
             corpus_citation_path,
         )
-        if _branch_boundary_test_witnesses(
+        if edge_witnesses := _branch_boundary_test_witnesses(
             branch,
             boundary,
             place_context=place_context,
@@ -34278,6 +34310,28 @@ def _companion_test_issues(
                 (id(branch), boundary.start, boundary.end)
             ),
         ):
+            if both_sides_of_edges:
+                from .both_sides_of_an_edge import open_sides
+
+                interval, _polarity = conjoined_sources.get(
+                    (id(branch), boundary.start, boundary.end)
+                ) or _source_interval_and_polarity_for_boundary(
+                    branch,
+                    boundary,
+                    extract_numeric_occurrences=extract_numeric_occurrences,
+                )
+                for one, names in open_sides(
+                    authoritative_numeric_recall_text(branch.text),
+                    boundary,
+                    interval,
+                    rule_names=sorted({name for name, _case in edge_witnesses}),
+                    cases_by_rule=asserted_by_rule,
+                    rules=local_rules or {},
+                    key_names=_input_key_names,
+                ).items():
+                    first_open_limit = first_open_limit or branch
+                    known = open_limits.setdefault(one, [])
+                    known.extend(name for name in names if name not in known)
             continue
         if execution_evidence is not None and partnership_content is not None:
             from .actual_repayment_boundary_evidence import (
@@ -34463,6 +34517,20 @@ def _companion_test_issues(
                     f"{subject_branch.label}={_boundary_value_text(subject_boundary.value)}"
                 ),
                 found=f"no case at {rendered}",
+            )
+        )
+    if first_open_limit is not None:
+        from .both_sides_of_an_edge import note_text
+
+        issues.append(
+            ValidationIssue(
+                "[complete-source-unit:tests] "
+                + note_text(open_limits, limit=_MISSING_BOUNDARY_DETAIL_LIMIT),
+                check=CHECK_TESTS_BOUNDARY_ONE_SIDED,
+                subject=_branch_subject(corpus_citation_path, first_open_limit),
+                expected="a case on each side of a printed limit",
+                found="cases on one side of "
+                + ", ".join(dict.fromkeys(one.figure for one in open_limits)),
             )
         )
 
