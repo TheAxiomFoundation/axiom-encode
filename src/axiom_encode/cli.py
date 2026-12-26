@@ -380,6 +380,7 @@ from .harness.proof_validator import (
     proof_source_citation_paths,
     validate_rulespec_proofs,
 )
+from .harness.repair_answer import RULES_SHARED_TEXT
 from .harness.same_case_execution import (
     UNUSED_RECORD_ATTR,
     bind_execution_overlay_origin,
@@ -80964,6 +80965,7 @@ def _initial_encode_outcome(result, *, apply_requested: bool) -> dict:
         # bytes in this attempt (name, phase, file, before/after sha256,
         # count). Recorded only; nothing reads it to decide an outcome. A
         # kept module with unknown earlier repairs makes the count unknown.
+        # A note changed no byte and is not counted.
         outcome["pipeline_repair_count"] = (
             None
             if any(
@@ -80971,7 +80973,10 @@ def _initial_encode_outcome(result, *, apply_requested: bool) -> dict:
                 and item.get("repair") == "earlier_repairs_unknown"
                 for item in pipeline_repairs
             )
-            else len(pipeline_repairs)
+            else sum(
+                not isinstance(item, Mapping) or item.get("repair") != RULES_SHARED_TEXT
+                for item in pipeline_repairs
+            )
         )
         if pipeline_repairs:
             outcome["pipeline_repairs"] = [dict(item) for item in pipeline_repairs]

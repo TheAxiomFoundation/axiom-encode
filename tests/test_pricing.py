@@ -137,6 +137,34 @@ def test_claude_5_5_rates_trace_to_vendor_page():
     )
 
 
+def test_claude_5_6_rates_trace_to_vendor_page():
+    opus = get_model_pricing("claude-opus-5-6")
+    sonnet = get_model_pricing("claude-sonnet-5-6")
+    assert (
+        opus.input_per_million,
+        opus.output_per_million,
+        opus.cache_read_per_million,
+        opus.cache_create_per_million,
+        opus.max_input_tokens,
+    ) == (4.0, 20.0, 0.20, 5.0, None)
+    assert (
+        sonnet.input_per_million,
+        sonnet.output_per_million,
+        sonnet.cache_read_per_million,
+        sonnet.cache_create_per_million,
+        sonnet.max_input_tokens,
+    ) == (2.0, 10.0, 0.10, 2.50, None)
+    for pricing in (opus, sonnet):
+        assert pricing.source_url == (
+            "https://platform.claude.com/docs/en/about-claude/pricing"
+        )
+        assert pricing.captured_at == "2026-12-26"
+        assert pricing.promotional_until is None
+    # Variant boundary: lexical lookalikes never inherit the 5.6 rates.
+    for lookalike in ("claude-opus-5-60", "claude-opus-5-6x", "claude-sonnet-5-60"):
+        assert get_model_pricing(lookalike) is None, lookalike
+
+
 def test_anthropic_refusal_billing_matches_vendor_table():
     # "Billed before any output" column of
     # platform.claude.com/docs/en/build-with-claude/refusals-and-fallback,
