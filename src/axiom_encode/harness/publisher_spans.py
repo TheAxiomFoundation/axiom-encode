@@ -70,7 +70,7 @@ _ANNOUNCES_LAW = re.compile(
 # "Example", "Example 1\u2014Kites", "This example shows" or "For example, a claim\u2014".
 _EXAMPLE = re.compile(
     r"\A(?:(?:worked|an|this|the following) )?(?:example|illustration)s?\b"
-    r"|\bis an example of\b"
+    r"|\bis an (?:example|illustration) of\b"
     r"|(?:\A|[.] )(?:for|by way of) (?:example|illustration)\b.*[:\u2014]\Z",
     re.IGNORECASE,
 )

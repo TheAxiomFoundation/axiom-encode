@@ -1621,7 +1621,8 @@ of any label in it:
 - It stands right below a dash and isn't of the next level. Only a list of letters,
   numerals or capitals may go on below closing words that end with a dash.
 - It stands below a line that opens an example ("Example of a late claim", "This example
-  shows", "Illustration", or a sentence that starts with "For example" and ends with a colon or a dash), or below a
+  shows", "Illustration", "The following is an illustration of the discretion",
+  or a sentence that starts with "For example" and ends with a colon or a dash), or below a
   lead-in with a colon or a dash that names one, but for "for example" inside a clause.
 - A single letter follows a printed formula, a variable introduction such as
   "where—" or "in which—", or a table heading. It may identify an operand or a row.

@@ -684,6 +684,12 @@ def test_an_override_in_a_row_without_a_habit_reads_as_before():
     "body, quotes",
     [
         (
+            "1\nThe credit is refundable.\n3\nThe Commissioner may extend the time "
+            "for payment.\nThe following is an illustration of the discretion:\n"
+            "a\na flood delays payment; or\nb\nthe bank is closed.\n",
+            (),
+        ),
+        (
             "1\nA claim must be filed electronically.\n3\nThe Commissioner may accept a "
             "late claim.\nExample of a late claim\nA claim may be late because—\na\nthe "
             "applicant was ill; or\nb\nthe applicant was overseas.\n",
