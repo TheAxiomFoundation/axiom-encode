@@ -2,9 +2,11 @@
 
 `Under § 273.2, 30 days after the notice` cites one section and states an amount. The
 citation patterns of the tokenizer and of numeric recall also read lists (`§§ 5, 30`),
-so they take the 30 along. `citation_end` gives it back in one form only: a citation
-with one number, a comma, a number, and right behind it a unit of time or `percent`.
-In any other text the citation stays as the pattern read it.
+so they take the 30 along. `set_amounts_apart` prevents that in one form only: a
+citation with one number, a comma, a number, and right behind it a unit of time or
+`percent`. Two readers use it: the two gates of numeric recall, and the reader of
+evidence. The others read the text as before: for them `under § 273.2, 30 days` could
+become the limit `under 30`, and the 30 a part of the computation beside it.
 """
 
 from __future__ import annotations
@@ -17,7 +19,7 @@ _CFR = r"\d+\s+C\.?\s*F\.?\s*R\.?\s+"
 _PERCENT = rf"{_BLANK}?(?:percent\b|%)"
 _ONE_CITATION_AND_AN_AMOUNT = re.compile(
     # A plural (`§§`, `parts`) needs a second number, so it is not read here.
-    rf"\s*(?:(?i:{_CODE})?(?:§(?!§)\s*|(?i:section|sec\.?|chapter|part)\s+)"
+    rf"(?<![\w§.,-])(?:(?i:{_CODE})?(?:§(?!§)\s*|(?i:section|sec\.?|chapter|part)\s+)"
     rf"|(?i:{_CFR}))"
     # One number with its paragraphs: `273.2(a)(1)`, `1396a`, `26-2-108`. `785.11-785.13`
     # is two.
@@ -45,28 +47,17 @@ def _is_only_percentage(text: str, start: int, end: int) -> bool:
     return len(_ANY_PERCENTAGE.findall(clause)) == 1
 
 
-def citation_end(match: re.Match[str]) -> int:
-    """Where the citation that a pattern matched ends: at its end, or before the comma
-    of an amount that it took along."""
+def set_amounts_apart(text: str) -> str:
+    """The text with each such citation blanked, and a semicolon for its comma.
 
-    text = match.string
-    found = _ONE_CITATION_AND_AN_AMOUNT.match(text, match.start())
-    if found is None or (
-        found["percent"]
-        and not _is_only_percentage(text, found.start("amount"), found.end())
-    ):
-        return match.end()
-    return min(found.start("amount"), match.end())
+    No reader takes the amount for a further number of a citation then, also not of an
+    earlier one: `paragraph (a) of 7 CFR 273.2, 30 days`. Every character keeps its place.
+    """
 
+    def blank(found: re.Match[str]) -> str:
+        start, comma = found.start(), found.start("amount")
+        if found["percent"] and not _is_only_percentage(text, comma, found.end()):
+            return found.group()
+        return " " * (comma - start) + ";" + found.group()[comma - start + 1 :]
 
-def blank_citation(match: re.Match[str]) -> str:
-    """The citation as blanks. The amount that it took along stays."""
-
-    width = citation_end(match) - match.start()
-    return " " * width + match.group()[width:]
-
-
-def delete_citation(match: re.Match[str]) -> str:
-    """Nothing, or the comma and the amount that the citation took along."""
-
-    return match.group()[citation_end(match) - match.start() :]
+    return _ONE_CITATION_AND_AN_AMOUNT.sub(blank, text)

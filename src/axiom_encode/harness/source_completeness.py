@@ -77,7 +77,7 @@ from axiom_encode.harness.bound_form_operands import (
 )
 from axiom_encode.harness.bound_schedule_execution import observe_schedule
 from axiom_encode.harness.bound_schedule_operands import ScheduleBinding, bind_schedule
-from axiom_encode.harness.citation_amounts import delete_citation
+from axiom_encode.harness.citation_amounts import set_amounts_apart
 from axiom_encode.harness.dated_heading_sequence import dated_heading_sequence_spans
 from axiom_encode.harness.imported_export_evidence import ResolvedImportedExport
 from axiom_encode.harness.imported_judgment_resolution import (
@@ -3961,6 +3961,7 @@ def complete_source_numeric_recall_occurrences(
             source_text,
             corpus_citation_path=corpus_citation_path,
             _source_map=source_map,
+            _amounts_after_citations=True,
         )
         inventory = _us_locator_filtered_inventory(
             recall_text,
@@ -3978,7 +3979,9 @@ def complete_source_numeric_recall_occurrences(
                 occurrence, recall_text
             )
         )
-    source_occurrences = tuple(extract_numeric_occurrences(source_text))
+    source_occurrences = tuple(
+        extract_numeric_occurrences(set_amounts_apart(source_text))
+    )
     if len(source_map.offsets) != len(recall_text):
         # Positions cannot be followed: remove nothing, demand everything.
         return source_occurrences + demanded
@@ -4702,6 +4705,7 @@ def _us_cfr_title_recall_spans(
         corpus_citation_path=corpus_citation_path,
         _source_map=source_map,
         _blank_us_cfr_titles=True,
+        _amounts_after_citations=True,
     )
     if len(blanked) != len(recall_text) or len(source_map.offsets) != len(blanked):
         return ()
@@ -11736,7 +11740,10 @@ def _analyze_rulespec_payload(
         if publisher_spans is not None:
             return text
         return authoritative_numeric_recall_text(
-            text, corpus_citation_path=corpus_citation_path, _source_map=mapping
+            text,
+            corpus_citation_path=corpus_citation_path,
+            _source_map=mapping,
+            _amounts_after_citations=True,
         )
 
     numeric_recall_text = recall_text(source_text, recall_map)
@@ -11765,7 +11772,7 @@ def _analyze_rulespec_payload(
 
     @functools.cache
     def read_source_occurrences() -> tuple[NumericOccurrenceLike, ...]:
-        return tuple(extract_numeric_occurrences(source_text))
+        return tuple(extract_numeric_occurrences(set_amounts_apart(source_text)))
 
     recall_views = [(source_text, numeric_recall_text)]
     if unrepresented_recall_text is not numeric_recall_text:
@@ -25123,9 +25130,7 @@ class _NumericRecallSourceMap:
                 else match.expand(replacement)
             )
             offsets.extend(self.offsets[cursor : match.start()])
-            if match.group().endswith(result):  # Only the start is deleted.
-                offsets.extend(self.offsets[match.end() - len(result) : match.end()])
-            elif len(result) == len(match.group()):
+            if len(result) == len(match.group()):
                 offsets.extend(
                     self.offsets[match.start() + index]
                     if character == text[match.start() + index]
@@ -26986,6 +26991,7 @@ def authoritative_numeric_recall_text(
     corpus_citation_path: str = "",
     _source_map: _NumericRecallSourceMap | None = None,
     _blank_us_cfr_titles: bool = False,
+    _amounts_after_citations: bool = False,
 ) -> str:
     """Remove structural/citation ordinals, never substantive source values.
 
@@ -26993,6 +26999,8 @@ def authoritative_numeric_recall_text(
     deletions without changing the returned recall text. `_blank_us_cfr_titles`
     serves `_us_cfr_title_recall_spans` only: it locates the titles of CFR
     section-sign citations and never produces a text that is tokenized.
+    `_amounts_after_citations` keeps the amounts that `citation_amounts` reads. Only
+    the two gates of numeric recall set it.
     """
 
     sub = re.sub if _source_map is None else _source_map.sub
@@ -27244,12 +27252,15 @@ def authoritative_numeric_recall_text(
     cleaned = sub(_EU_REGULATION_NUMERIC_RECALL_CITATION, "", cleaned)
     cleaned = sub(_GERMAN_GAZETTE_NUMERIC_RECALL_CITATION, "", cleaned)
     cleaned = sub(_BFH_DECISION_NUMERIC_RECALL_CITATION, "", cleaned)
-    cleaned = sub(_GERMAN_LEGAL_CITATION, delete_citation, cleaned)
+    if _amounts_after_citations:
+        apart = set_amounts_apart(cleaned)
+        cleaned = sub(r"(?s)\A.*\Z", lambda _match: apart, cleaned)
+    cleaned = sub(_GERMAN_LEGAL_CITATION, "", cleaned)
     cleaned = sub(_TITLE_SUFFIX_LEGAL_CITATION, "", cleaned)
     # Before _ENGLISH_LEGAL_CITATION removes "regulation 15", the keyword that
     # anchors the rest of a titled list.
     cleaned = sub(_ENGLISH_TITLED_REFERENCE_LIST, _blank_titled_reference_list, cleaned)
-    cleaned = sub(_ENGLISH_LEGAL_CITATION, delete_citation, cleaned)
+    cleaned = sub(_ENGLISH_LEGAL_CITATION, "", cleaned)
     cleaned = sub(_STRUCTURAL_REFERENCE, "", cleaned)
     cleaned = sub(
         r"(?m)^[ \t]*\((?:\d+[a-z]?|[a-z])\)(?:[ \t]+bis[ \t]+\(\d+[a-z]?\))?",

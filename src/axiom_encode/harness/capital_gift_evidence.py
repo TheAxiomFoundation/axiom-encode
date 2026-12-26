@@ -475,6 +475,7 @@ class CapitalGiftEvidence:
                 self.source.source,
                 corpus_citation_path=PARENT,
                 _source_map=source_map,
+                _amounts_after_citations=True,
             )
             if recall_text != expected:
                 return None

@@ -600,7 +600,9 @@ def replay_case(case: ReplayCase, *, use_context: bool = True) -> dict[str, Any]
                 extract_typed_numeric_inventory_occurrences_from_text, profile=profile
             ),
             extract_numeric_grounding_occurrences=functools.partial(
-                extract_typed_numeric_occurrences_from_text, profile=profile
+                extract_typed_numeric_occurrences_from_text,
+                profile=profile,
+                amounts_after_citations=False,
             ),
             extract_named_scalars=extract_named_scalar_occurrences,
             numeric_value_is_grounded=numeric_value_is_grounded,

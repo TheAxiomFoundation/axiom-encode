@@ -8,19 +8,16 @@ guard what must not change. The sentences are made up or quoted from the issues.
 
 from __future__ import annotations
 
+import ast
 import json
-import re
+from functools import partial
 from pathlib import Path
 
 import pytest
 
 from axiom_encode.harness import source_completeness as sc
 from axiom_encode.harness import validator_pipeline as vp
-from axiom_encode.harness.citation_amounts import (
-    blank_citation,
-    citation_end,
-    delete_citation,
-)
+from axiom_encode.harness.citation_amounts import set_amounts_apart
 from tests.scaling import assert_linear_growth, lowest_work
 from tests.test_numeric_recall_closed_forms import (
     INVENTORY,
@@ -78,8 +75,8 @@ def test_control_every_other_sentence_of_the_reviews_reads_as_on_main(source):
         ("Under § 5(b)(1), 30 days after the notice.", [30]),
         ("Under §5, 30 days after the notice.", [30]),
         ("Under 7 C.F.R. 273.2(a)(1), 30 days after the notice.", [30]),
-        ("Under 42 U.S.C. § 1396a, 30 days after the notice.", [30, 42]),
-        ("Under 7 CFR part 273, 30 days after the notice.", [7, 30]),
+        ("Under 42 U.S.C. § 1396a, 30 days after the notice.", [30]),
+        ("Under 7 CFR part 273, 30 days after the notice.", [30]),
         ("Under § 26-2-108, 30 days after the notice.", [30]),
         ("Under 26 CFR 1.32-2, 30 days after the notice.", [30]),
         ("Under chapter 5 or chapter 7, 30 days after the notice.", [30]),
@@ -96,6 +93,8 @@ def test_control_every_other_sentence_of_the_reviews_reads_as_on_main(source):
         ("Under 7 CFR 273.9, 60 percent of income is counted.", [0.6]),
         ("Under 7 CFR 273.9, 7.5% of income is counted.", [0.075]),
         ("Under § 273.9, 60 % of income is counted.", [0.6]),
+        ("Under chapter 51, 7.5 percent of income is due.", [0.075]),
+        ("Under § 273.9, 7.5 percent of income is due.", [0.075]),
         # A percentage of another clause does not count.
         ("Pay 5 percent. Under 7 CFR 273.9, 60 percent is due.", [0.05, 0.6]),
         ("Under 7 CFR 273.9, 60 percent is due; 5 percent is not.", [0.05, 0.6]),
@@ -110,7 +109,7 @@ def test_the_amount_behind_one_citation_and_a_comma_is_asked_for(source, amounts
     )
     assert _demanded(source, REGULATION, naming) == set()
     # The sentence is evidence for it. For a rate, the reader counts both numbers.
-    assert {a for a in amounts if a not in {7, 42}} <= set(_answers(source)["evidence"])
+    assert set(amounts) <= set(_answers(source)["evidence"])
 
 
 @pytest.mark.parametrize(
@@ -153,28 +152,148 @@ def test_control_every_other_form_reads_as_on_main(source, amounts):
     assert _demanded(source, REGULATION) == set(amounts)
 
 
-ENGLISH = sc._ENGLISH_LEGAL_CITATION
-CHAPTER = vp._SOURCE_REFERENCE_PATTERNS[0]
-
-
 def test_only_the_citation_leaves_the_text():
-    match = CHAPTER.search("Under chapter 51, 30 days.")
-    assert match.group() == "chapter 51, 30"
-    assert blank_citation(match) == " " * len("chapter 51") + ", 30"
-    assert delete_citation(match) == ", 30"
-    match = CHAPTER.search("See chapters 51, 30 days.")
-    assert citation_end(match) == match.end()
-    assert blank_citation(match) == " " * len("chapters 51, 30")
-    assert delete_citation(match) == ""
+    source = "Under chapter 51, 30 days; see §§ 5, 30 days."
+    apart = "Under           ; 30 days; see §§ 5, 30 days."
+    assert set_amounts_apart(source) == apart
 
 
 def test_the_amount_keeps_its_place_in_the_source():
     source = "Under § 5, 30 days."
     source_map = sc._NumericRecallSourceMap(list(range(len(source))))
-    text = source_map.sub(sc._GERMAN_LEGAL_CITATION, delete_citation, source)
-    assert text == "Under , 30 days."
+    text = sc.authoritative_numeric_recall_text(
+        source, _source_map=source_map, _amounts_after_citations=True
+    )
     start = text.index("30")
     assert source_map.source_span(start, start + 2) == (11, 13)
+    (occurrence,) = vp.extract_typed_numeric_occurrences_from_text(source)
+    assert (occurrence.start, occurrence.end, occurrence.raw) == (11, 13, "30")
+
+
+@pytest.mark.parametrize("citation", ["§ 273.2", "7 CFR 273.2", "7 CFR § 273.2"])
+@pytest.mark.parametrize(
+    "before",
+    [
+        "paragraph (a) of",
+        "paragraph (b)(1) of",
+        "subparagraph (A) of",
+        "paragraph (a) in",
+        "paragraph (c) and",
+        "paragraph (a) or",
+        "sections 4, 5, and",
+    ],
+)
+def test_words_before_the_citation_leave_the_gates_and_the_evidence_alike(
+    before, citation
+):
+    source = f"Under {before} {citation}, 30 days after the notice the claim lapses."
+    answers = _answers(source)
+    assert 30 in answers["evidence"]
+    assert 30 in answers["counted"] and 30 in answers["named"]
+
+
+def test_control_the_text_for_every_other_reader_is_that_of_main():
+    source = "Under § 273.2, 30 days, and under section 5, 90 calendar days."
+    assert sc.authoritative_numeric_recall_text(source) == (
+        "Under  days, and under  calendar days."
+    )
+
+
+CITATIONS = ["§ 273.2", "7 CFR 273.2", "chapter 51"]
+
+
+@pytest.mark.parametrize("citation", CITATIONS)
+@pytest.mark.parametrize(
+    "source",
+    [
+        "Under {}, 30 days after the notice, the credit is 5 percent of income.",
+        "The credit is 5 percent of income under {}, 30 days after filing.",
+        "The credit is 5 percent of income and is paid under {}, 30 days later.",
+    ],
+)
+def test_control_the_amount_is_no_part_of_the_computation(source, citation):
+    credit = {
+        "name": "credit",
+        "kind": "derived",
+        "entity": "TaxUnit",
+        "source": REGULATION,
+        "period": "Year",
+        "dtype": "Money",
+        "versions": [{"effective_from": "2020-01-01", "formula": "income * rate"}],
+    }
+    module = _module(
+        {**_parameter("0.05"), "name": "rate", "dtype": "Rate", "source": REGULATION},
+        {**_parameter("30"), "name": "wait", "dtype": "Integer", "source": REGULATION},
+        credit,
+    )
+    issues = sc.analyze_complete_source_unit(
+        module,
+        source.format(citation),
+        corpus_citation_path=REGULATION,
+        test_cases=[
+            {"period": "2024", "input": {"income": 5000}, "output": {"credit": 250}}
+        ],
+        extract_numeric_occurrences=INVENTORY,
+        # As the pipeline calls it.
+        extract_numeric_grounding_occurrences=partial(
+            vp.extract_typed_numeric_occurrences_from_text,
+            amounts_after_citations=False,
+        ),
+        extract_named_scalars=vp.extract_named_scalar_occurrences,
+        numeric_value_is_grounded=vp.numeric_value_is_grounded,
+    ).issues
+    assert [str(issue) for issue in issues] == []
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "src/axiom_encode/harness/validator_pipeline.py",
+        "src/axiom_encode/harness/encodebench_check_cases.py",
+        "scripts/replay_us_failure_bundles.py",
+    ],
+)
+def test_each_caller_keeps_the_amount_from_the_computation_readers(path):
+    tree = ast.parse((Path(__file__).parents[1] / path).read_text())
+    partials = [
+        {keyword.arg: ast.unparse(keyword.value) for keyword in call.keywords}
+        for call in ast.walk(tree)
+        if isinstance(call, ast.Call)
+        and call.args
+        and ast.unparse(call.func) == "functools.partial"
+        and ast.unparse(call.args[0]).endswith(
+            "extract_typed_numeric_occurrences_from_text"
+        )
+    ]
+    assert [found["amounts_after_citations"] for found in partials] == ["False"]
+
+
+@pytest.mark.parametrize("citation", CITATIONS)
+@pytest.mark.parametrize(
+    ("source", "limits"),
+    [
+        (
+            "The credit is 5 percent of income up to $10,000 and, under {}, 60 months "
+            "later, is repaid.",
+            [10000],
+        ),
+        (
+            "The credit is 5 percent of income if income is not more than $10,000 and, "
+            "under {}, 60 months have passed.",
+            [10000],
+        ),
+    ],
+)
+def test_control_the_amount_is_no_limit(source, limits, citation):
+    text = source.format(citation)
+    branch = sc.SourceStructureBranch((), "source-unit", "", text, 0, len(text))
+    found = sc._source_boundary_obligations(
+        (branch,),
+        extract_numeric_occurrences=INVENTORY,
+        source_text=text,
+        corpus_citation_path=REGULATION,
+    )
+    assert [occurrence.value for _branch, occurrence in found] == limits
 
 
 @pytest.mark.parametrize(
@@ -190,21 +309,14 @@ def test_the_amount_keeps_its_place_in_the_source():
 def test_a_long_citation_stays_linear(text):
     def work(size: int):
         source = text(size)
-        return lowest_work(
-            lambda: [p.sub(blank_citation, source) for p in (CHAPTER, ENGLISH)],
-            lambda left: left,
-        )
+        return lowest_work(lambda: set_amounts_apart(source), lambda left: left)
 
     assert_linear_growth(work(500), work(8_000), input_ratio=16)
 
 
 def test_many_percentages_behind_citations_stay_linear():
-    pattern = re.compile(r"7 CFR 1, 5")
-
     def work(size: int):
         source = "7 CFR 1, 5 percent. Pay. " * size
-        return lowest_work(
-            lambda: pattern.sub(blank_citation, source), lambda left: left
-        )
+        return lowest_work(lambda: set_amounts_apart(source), lambda left: left)
 
     assert_linear_growth(work(100), work(1_600), input_ratio=16)

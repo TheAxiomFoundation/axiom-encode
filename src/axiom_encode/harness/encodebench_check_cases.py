@@ -279,7 +279,9 @@ def _paired_case_findings(case: CheckCase, texts: Mapping[str, str]) -> int:
             profile=profile,
         ),
         extract_numeric_grounding_occurrences=functools.partial(
-            pipeline.extract_typed_numeric_occurrences_from_text, profile=profile
+            pipeline.extract_typed_numeric_occurrences_from_text,
+            profile=profile,
+            amounts_after_citations=False,
         ),
         extract_named_scalars=pipeline.extract_named_scalar_occurrences,
         numeric_value_is_grounded=pipeline.numeric_value_is_grounded,

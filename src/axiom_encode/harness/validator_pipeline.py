@@ -168,7 +168,7 @@ from axiom_encode.harness.amendment_start_evidence import (
     release_page_text,
 )
 from axiom_encode.harness.amendment_timing import amendment_timing_issues
-from axiom_encode.harness.citation_amounts import blank_citation, citation_end
+from axiom_encode.harness.citation_amounts import set_amounts_apart
 from axiom_encode.harness.coverage_exemptions import (
     CoverageDemand,
     filter_coverage_demands,
@@ -15206,7 +15206,7 @@ def _clean_source_text_for_numeric_extraction_tracked(
     tracked = tracked.sub(_STRUCTURAL_SOURCE_FORM_LINE_PATTERN, _blank_match)
     tracked = tracked.sub(_STRUCTURAL_SOURCE_FORM_LINES_PATTERN, _blank_match)
     tracked = tracked.sub(_STRUCTURAL_SOURCE_PAGE_COUNTER_PATTERN, _blank_match)
-    tracked = tracked.sub(_STRUCTURAL_SOURCE_CODE_CITATION_PATTERN, blank_citation)
+    tracked = tracked.sub(_STRUCTURAL_SOURCE_CODE_CITATION_PATTERN, _blank_match)
     tracked = tracked.sub(_STRUCTURAL_SOURCE_LEGAL_EDITION_PATTERN, _blank_match)
     tracked = tracked.sub(_STRUCTURAL_SOURCE_STATE_CODE_CITATION_PATTERN, _blank_match)
     tracked = tracked.sub(
@@ -15227,7 +15227,7 @@ def _clean_source_text_for_numeric_extraction_tracked(
     )
     tracked = tracked.sub(_TABLE_KEY_ASSIGNMENT_PATTERN, _blank_match)
     for pattern in _SOURCE_REFERENCE_PATTERNS:
-        tracked = tracked.sub(pattern, blank_citation)
+        tracked = tracked.sub(pattern, _blank_match)
     return _blank_orphaned_digit_joiners(tracked, text)
 
 
@@ -17880,12 +17880,10 @@ def _structural_numeric_component_spans(
     profile: str = "legacy",
 ) -> tuple[tuple[int, int], ...]:
     """Classify source spans whose numbers are only legal structural labels."""
-    citations = [
-        _GERMAN_STRUCTURAL_REFERENCE_PATTERN,
-        _ENGLISH_STRUCTURAL_REFERENCE_PATTERN,
-    ]
     patterns = [
         _GERMAN_STRUCTURAL_LABEL_PATTERN,
+        _GERMAN_STRUCTURAL_REFERENCE_PATTERN,
+        _ENGLISH_STRUCTURAL_REFERENCE_PATTERN,
         _ENGLISH_STRUCTURAL_DIGIT_LABEL_PATTERN,
         _HEBREW_STRUCTURAL_REFERENCE_PATTERN,
         _HEBREW_WEEKDAY_PATTERN,
@@ -17903,11 +17901,6 @@ def _structural_numeric_component_spans(
             ),
         )
     spans = {match.span() for pattern in patterns for match in pattern.finditer(text)}
-    spans.update(
-        (match.start(), citation_end(match))
-        for pattern in citations
-        for match in pattern.finditer(text)
-    )
     spans.update(_hebrew_structural_word_reference_spans(text))
     # A spelled reference the fraction reader reads as a fraction, in its
     # own clause context ("תוספת חמישית מהתקבולים תשולם", "הקצבה כוללת
@@ -19597,8 +19590,15 @@ def extract_typed_numeric_occurrences_from_text(
     text: str,
     *,
     profile: str = "legacy",
+    amounts_after_citations: bool = True,
 ) -> list[NumericOccurrence]:
-    """Extract typed numeric grounding candidates with exact source metadata."""
+    """Extract typed numeric grounding candidates with exact source metadata.
+
+    The readers of computations and limits turn `amounts_after_citations` off: the 30 of
+    `under § 273.2, 30 days` is evidence for a value, but no part of a formula.
+    """
+    if amounts_after_citations:
+        text = set_amounts_apart(text)
     return list(
         _tokenize_numeric_occurrences_from_text(text, profile=profile).grounding
     )
@@ -19624,7 +19624,7 @@ def extract_numbers_from_text(
     return {
         occurrence.value
         for occurrence in _tokenize_numeric_occurrences_from_text(
-            text,
+            set_amounts_apart(text),
             profile=profile,
         ).grounding
     }
@@ -40144,6 +40144,7 @@ class ValidatorPipeline:
         numeric_grounding_occurrence_extractor = functools.partial(
             extract_typed_numeric_occurrences_from_text,
             profile=numeric_profile,
+            amounts_after_citations=False,
         )
         from .floor_retained_referral_evidence import collect_referral_context
 
