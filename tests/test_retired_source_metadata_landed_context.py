@@ -609,11 +609,12 @@ def test_a_prior_owner_does_not_reach_the_attestation_carry(
     move_pin(migrated.repo)
     commit(migrated.repo, "re-pin")
     asked = []
-    monkeypatch.setattr(
-        cli._attestation_carry,
-        "guard_carry_accepts",
-        lambda *_, manifest_label, **__: asked.append(manifest_label) or False,
-    )
+    for name in ("guard_carry_accepts", "guard_pin_move_issues"):
+        monkeypatch.setattr(
+            cli._attestation_carry,
+            name,
+            lambda *_, manifest_label, **__: asked.append(manifest_label) or [],
+        )
     guard(migrated, migrated.landing)
     assert set(asked) & set(report["manifest_paths"]) == set()
 

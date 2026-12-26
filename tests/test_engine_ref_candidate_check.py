@@ -30,7 +30,7 @@ from axiom_encode.harness.admission_cli import (
     run_admission_score,
 )
 from axiom_encode.toolchain import load_rulespec_local_corpus_release
-from tests.environment_assertions import hides_environment
+from tests.environment_assertions import hides_environment, raising
 from tests.real_engine import binding_receipt
 from tests.release_object_fixtures import (
     TEST_RELEASE_PUBLIC_KEY,
@@ -940,6 +940,316 @@ def test_two_callers_that_refuse_builds_do_not_release_each_other(engine, monkey
             pool.submit(resolve).result()
     second.__exit__(None, None, None)
     assert resolve() == "built"
+
+
+# --- An engine that the law checkout does not pin -------------------------------
+
+
+def pin(world, text):
+    """Write the workflow pins of the law checkout; None leaves the file out."""
+    if text is None:
+        return
+    path = world.checkout / ".axiom/workflow-toolchain.toml"
+    path.write_text(text)
+    git(world.checkout, "add", ".")
+    git(world.checkout, "commit", "-qm", "pins")
+
+
+def pins(commit):
+    return f'[workflow_toolchain]\naxiom_rules_engine_ref = "{commit}"\n'
+
+
+# The law checkout pins no engine for its workflows, or the named one.
+NO_OTHER_PIN = {
+    "no file": None,
+    "empty file": "",
+    "other pins only": '[workflow_toolchain]\naxiom_encode_version = "0.2.1"\n',
+    "program engine only": (
+        f'[workflow_toolchain]\naxiom_artifact_rules_engine_ref = "{OTHER_COMMIT}"\n'
+    ),
+    "the named one": "",
+}
+
+# (the pins file, the refusal says)
+UNREADABLE_PIN = {
+    "not TOML": ("[workflow_toolchain", "not valid UTF-8 TOML"),
+    "no table": ('workflow_toolchain = "x"\n', "must be a TOML table"),
+    "branch name": (pins("main"), "must be a full lowercase 40-hex"),
+    "short commit": (pins("b" * 12), "must be a full lowercase 40-hex"),
+}
+
+
+def names_both(message, commit):
+    return (
+        f"names engine commit {commit}, but the RuleSpec checkout pins {OTHER_COMMIT}"
+        in message
+    )
+
+
+def pin_none_or_the_named_one(world, engine, case):
+    pin(world, pins(engine.commit) if case == "the named one" else NO_OTHER_PIN[case])
+
+
+@pytest.fixture
+def judged(monkeypatch):
+    """The checks of the module, replaced by one that refuses with its own words."""
+    seen = []
+
+    @hides_environment
+    def validate(*_arguments, **options):
+        seen.append(options["axiom_rules_engine_ref"])
+        return False, ["the module was judged"], {}
+
+    monkeypatch.setattr(cli, OVERLAY_VALIDATION, validate)
+    return seen
+
+
+def test_the_candidate_check_refuses_an_engine_that_the_checkout_does_not_pin(
+    world, engine, judged, capsys
+):
+    receipt(engine, engine.commit)
+    pin(world, pins(OTHER_COMMIT))
+    status, result, said = score(world, engine.root, engine.commit, capsys)
+    assert status == 2 and result["admitted"] is False
+    assert result["prerequisite_categories"] == ["unresolvable-ref"]
+    (issue,) = result["issues"]
+    assert names_both(issue, engine.commit)
+    assert result["identity"]["engine"]["declared_ref"] == engine.commit
+    assert judged == [] and said == []
+
+
+@pytest.mark.parametrize("case", NO_OTHER_PIN)
+def test_the_candidate_check_judges_with_the_pinned_engine_or_without_a_pin(
+    world, engine, judged, capsys, case
+):
+    receipt(engine, engine.commit)
+    pin_none_or_the_named_one(world, engine, case)
+    status, result, _said = score(world, engine.root, engine.commit, capsys)
+    assert (status, result["issues"]) == (1, ["the module was judged"])
+    assert judged == [engine.commit]
+
+
+def test_without_a_named_engine_the_candidate_check_reads_no_workflow_pin(
+    world, engine, judged, capsys
+):
+    pin(world, pins(OTHER_COMMIT))
+    status, result, _said = score(world, engine.root, None, capsys)
+    assert (status, result["issues"]) == (1, ["the module was judged"])
+    assert "declared_ref" not in result["identity"]["engine"]
+
+
+@pytest.mark.parametrize("case", UNREADABLE_PIN)
+def test_the_candidate_check_refuses_a_pin_that_it_cannot_read(
+    world, engine, judged, capsys, case
+):
+    receipt(engine, engine.commit)
+    text, says = UNREADABLE_PIN[case]
+    pin(world, text)
+    status, result, _said = score(world, engine.root, engine.commit, capsys)
+    assert status == 2 and says in result["issues"][0]
+    assert result["prerequisite_categories"] == ["unresolvable-ref"]
+    assert judged == []
+
+
+def test_the_pin_is_read_from_anywhere_in_the_checkout_and_through_a_link(world):
+    pin(world, pins(OTHER_COMMIT))
+    link = world.root / "link"
+    link.symlink_to(world.checkout)
+    for path in (world.checkout, world.checkout / "ca/policies", link, link / "ca"):
+        assert engine_binding.load_workflow_engine_pin(path).sha == OTHER_COMMIT
+        # The other pins file has a pin of its own; this one never stands in for it.
+        assert engine_binding.load_declared_engine_pin(path.resolve()) is None
+
+
+def test_a_promotion_refuses_an_engine_that_the_checkout_does_not_pin(
+    world, engine, monkeypatch
+):
+    receipt(engine, engine.commit)
+    pin(world, pins(OTHER_COMMIT))
+    monkeypatch.setattr(cli, "resolve_corpus_source_unit", None)
+    with pytest.raises(engine_binding.EngineBindingError) as refused:
+        promote(world, engine.root, engine.commit)
+    assert names_both(str(refused.value), engine.commit)
+
+
+@pytest.mark.parametrize("case", [*NO_OTHER_PIN, "no named engine"])
+def test_a_promotion_goes_on_with_the_pinned_engine_or_without_a_pin(
+    world, engine, monkeypatch, case
+):
+    receipt(engine, engine.commit)
+    ref = engine.commit
+    if case == "no named engine":
+        ref = None
+        pin(world, pins(OTHER_COMMIT))
+    else:
+        pin_none_or_the_named_one(world, engine, case)
+    monkeypatch.setattr(cli, "resolve_corpus_source_unit", raising(_Seen))
+    with pytest.raises(_Seen):
+        promote(world, engine.root, ref)
+
+
+def test_the_replacement_promotion_compares_the_named_engine_with_the_pin(
+    replacement, engine, monkeypatch
+):
+    pins_file = replacement.repo / ".axiom/workflow-toolchain.toml"
+    pins_file.parent.mkdir(exist_ok=True)
+    pins_file.write_text(pins(OTHER_COMMIT))
+    with pytest.raises(engine_binding.EngineBindingError) as refused:
+        replacement.run(monkeypatch)
+    assert names_both(str(refused.value), engine.commit)
+    assert replacement.stages == []
+    pins_file.write_text(pins(engine.commit))
+    # The next check: a file that the admitted commit doesn't have.
+    with pytest.raises(ValueError, match="requires a clean checkout"):
+        replacement.run(monkeypatch)
+
+
+def validate_until_the_corpus(world, engine, ref, monkeypatch, capsys):
+    """Run ``validate`` until it would load the corpus; return what it said."""
+    monkeypatch.setattr(cli, "load_rulespec_local_corpus_release", raising(_Seen))
+    named = [] if ref is None else ["--axiom-rules-engine-ref", ref]
+    arguments = [
+        "axiom-encode",
+        "validate",
+        str(world.checkout / "ca/policies/test/provider.yaml"),
+        "--json",
+        "--skip-reviewers",
+        "--corpus-path",
+        str(world.corpus),
+        "--axiom-rules-engine-path",
+        str(engine.root),
+        *named,
+    ]
+    monkeypatch.setattr(sys, "argv", arguments)
+    with pytest.raises(_Seen):
+        cli.main()
+    printed = capsys.readouterr()
+    # The JSON of the command stays alone on standard output.
+    assert printed.out == ""
+    return printed.err
+
+
+def test_validate_goes_on_with_another_engine_and_says_so(
+    world, engine, monkeypatch, capsys
+):
+    """A draft may be checked with a newer engine than the pin; nothing is signed."""
+    pin(world, pins(OTHER_COMMIT))
+    said = validate_until_the_corpus(world, engine, engine.commit, monkeypatch, capsys)
+    assert said.startswith("validate: note: ") and names_both(said, engine.commit)
+    assert said.endswith("this run goes on with the named engine\n")
+
+
+@pytest.mark.parametrize("case", [*NO_OTHER_PIN, "no named engine"])
+def test_validate_says_nothing_with_the_pinned_engine_or_without_a_pin(
+    world, engine, monkeypatch, capsys, case
+):
+    ref = engine.commit
+    if case == "no named engine":
+        ref = None
+        pin(world, pins(OTHER_COMMIT))
+    else:
+        pin_none_or_the_named_one(world, engine, case)
+    assert validate_until_the_corpus(world, engine, ref, monkeypatch, capsys) == ""
+
+
+def test_validate_goes_on_beside_a_pins_file_that_is_a_link(
+    world, engine, monkeypatch, capsys
+):
+    elsewhere = world.root / "pins.toml"
+    elsewhere.write_text(pins(engine.commit))
+    (world.checkout / ".axiom/workflow-toolchain.toml").symlink_to(elsewhere)
+    said = validate_until_the_corpus(world, engine, engine.commit, monkeypatch, capsys)
+    assert "cannot tell which engine the RuleSpec checkout pins" in said
+    assert "must not be a symlink" in said
+
+
+def test_a_promotion_refuses_a_pins_file_that_is_a_link(world, engine, monkeypatch):
+    receipt(engine, engine.commit)
+    elsewhere = world.root / "pins.toml"
+    elsewhere.write_text(pins(engine.commit))
+    (world.checkout / ".axiom/workflow-toolchain.toml").symlink_to(elsewhere)
+    monkeypatch.setattr(cli, "resolve_corpus_source_unit", None)
+    with pytest.raises(engine_binding.EngineBindingError, match="not be a symlink"):
+        promote(world, engine.root, engine.commit)
+
+
+def encode_until_the_roots(world, ref, monkeypatch, capsys, *, apply):
+    """Start an encode, stop it before any work; return what it said."""
+    monkeypatch.setattr(cli, "_authoritative_rulespec_dependency_scope", raising(_Seen))
+    args = SimpleNamespace(
+        axiom_rules_engine_ref=ref, policy_repo_path=world.checkout, apply=apply
+    )
+    with pytest.raises(_Seen):
+        cli._cmd_encode_under_current_trust(args)
+    printed = capsys.readouterr()
+    assert printed.out == ""
+    return printed.err
+
+
+@pytest.mark.parametrize("apply", [False, True])
+def test_an_encode_goes_on_with_another_engine_and_says_so(
+    world, engine, monkeypatch, capsys, apply
+):
+    """A signing run may name an engine that is ahead of the pin, as drafts do."""
+    pin(world, pins(OTHER_COMMIT))
+    said = encode_until_the_roots(
+        world, engine.commit, monkeypatch, capsys, apply=apply
+    )
+    assert said.startswith("encode: note: ") and names_both(said, engine.commit)
+    assert said.endswith("this run goes on with the named engine\n")
+
+
+@pytest.mark.parametrize("case", [*NO_OTHER_PIN, "no named engine"])
+def test_an_encode_says_nothing_with_the_pinned_engine_or_without_a_pin(
+    world, engine, monkeypatch, capsys, case
+):
+    ref = engine.commit
+    if case == "no named engine":
+        ref = None
+        pin(world, pins(OTHER_COMMIT))
+    else:
+        pin_none_or_the_named_one(world, engine, case)
+    assert encode_until_the_roots(world, ref, monkeypatch, capsys, apply=False) == ""
+
+
+@pytest.mark.parametrize("case", UNREADABLE_PIN)
+def test_an_encode_goes_on_beside_a_pin_that_it_cannot_read(
+    world, engine, monkeypatch, capsys, case
+):
+    text, says = UNREADABLE_PIN[case]
+    pin(world, text)
+    said = encode_until_the_roots(world, engine.commit, monkeypatch, capsys, apply=True)
+    assert "cannot tell which engine the RuleSpec checkout pins" in said
+    assert says in said
+
+
+def test_compile_does_not_compare_the_named_engine_with_the_pin(
+    world, engine, monkeypatch
+):
+    """The checkout pins a second engine for programs, and ``compile`` serves both."""
+    pin(world, pins(OTHER_COMMIT))
+    seen = []
+
+    @hides_environment
+    def pipeline(**options):
+        seen.append(options["axiom_rules_engine_ref"])
+        raise _Seen
+
+    monkeypatch.setattr(cli, "ValidatorPipeline", pipeline)
+    arguments = [
+        "axiom-encode",
+        "compile",
+        str(world.checkout / "ca/policies/test/provider.yaml"),
+        "--axiom-rules-engine-path",
+        str(engine.root),
+        "--axiom-rules-engine-ref",
+        engine.commit,
+    ]
+    monkeypatch.setattr(sys, "argv", arguments)
+    # The command turns every error into its exit status.
+    with pytest.raises(SystemExit):
+        cli.main()
+    assert seen == [engine.commit]
 
 
 # --- Why there is no record -----------------------------------------------------
