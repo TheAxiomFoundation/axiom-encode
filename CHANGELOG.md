@@ -1,3 +1,8 @@
+## 0.2.2558
+
+- Compare a State's own amount with the federal rule that it repeats (#3270)
+- Don't read "third party" as the number 3 (#3224)
+
 ## 0.2.2557
 
 - Connect the rules of a program file only through what the files say (#3238)
