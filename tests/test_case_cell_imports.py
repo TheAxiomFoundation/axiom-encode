@@ -13,8 +13,6 @@ import os
 
 import pytest
 import yaml
-from case_cell_samples import AMOUNT, INCOME, LOCAL, PROVIDER, cases, module
-from case_cell_samples import findings as shown
 
 from axiom_encode.harness.asserted_import_amounts import (
     imported_amounts,
@@ -23,6 +21,8 @@ from axiom_encode.harness.asserted_import_amounts import (
 from axiom_encode.harness.imported_export_evidence import ResolvedImportedExport
 from axiom_encode.harness.validator_pipeline import ValidatorPipeline
 from axiom_encode.rules_engine_compat import run_rulespec_compile
+from tests.case_cell_samples import AMOUNT, INCOME, LOCAL, PROVIDER, cases, module
+from tests.case_cell_samples import findings as shown
 
 ALL = {2, 3, 4}, {5000, 9000, 15000}
 NONE = set(), set()

@@ -10,7 +10,12 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
-from case_cell_samples import (
+
+from axiom_encode.harness import case_cell_reading as cells
+from axiom_encode.harness.allocation_sentence import allocation_subject
+from axiom_encode.harness.source_completeness import SourceStructureBranch
+from axiom_encode.harness.validator_pipeline import ValidatorPipeline
+from tests.case_cell_samples import (
     DUES,
     LOCAL,
     RATES,
@@ -20,11 +25,6 @@ from case_cell_samples import (
     module,
     table,
 )
-
-from axiom_encode.harness import case_cell_reading as cells
-from axiom_encode.harness.allocation_sentence import allocation_subject
-from axiom_encode.harness.source_completeness import SourceStructureBranch
-from axiom_encode.harness.validator_pipeline import ValidatorPipeline
 
 ALL = {2, 3, 4}, {5000, 9000, 15000}
 NONE = set(), set()
