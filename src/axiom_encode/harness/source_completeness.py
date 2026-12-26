@@ -11204,7 +11204,7 @@ def _analyze_rulespec_payload(
         for branch in branches
         if not (marked.branches and _is_false_sentence(branch, marked, source_text))
         # A row with a habit had this demand before it was readable.
-        or _is_an_unstated_override(branch, marked, source_text)
+        or (marked.has_a_habit and _sentence_is_unquoted(branch, marked, source_text))
     ] + [
         (marked, branch)
         for branch in marked.branches
@@ -13053,20 +13053,10 @@ def _is_false_sentence(
     )
 
 
-# With `_EXCEPTION_LANGUAGE`, the words by which one provision limits another.
-_OVERRIDE_LANGUAGE = re.compile(
-    r"\b(?:overrid(?:e[sn]?|den|ing)|despite|instead|in\s+place\s+of|prevails?|"
-    r"precedence|priority|no(?!\s+[0-9])|not|\w+n['\u2019]t|cannot|nil|only|other\s+than|"
-    r"modif(?:y|ies|ied)|limit(?:s|ed)?|supersede[sd]?|exclu(?:d\w+|sion)|"
-    r"reduc\w+|cease[sd]?)\b",
-    flags=re.IGNORECASE,
-)
-
-
-def _is_an_unstated_override(
+def _sentence_is_unquoted(
     branch: SourceStructureBranch, marked: _StructureReading, source_text: str
 ) -> bool:
-    """Whether the sentence around a section's number can limit a rule, unquoted.
+    """Whether any words around the section number remain unquoted.
 
     The sentence runs from stop to stop within one subsection, so the lead-in of a
     list belongs to the sentence of each item. The module states it if its excerpts
@@ -13082,10 +13072,7 @@ def _is_an_unstated_override(
             end = stop.end()
             break
         start = stop.end()
-    return any(
-        words.search(source_text, start, end)
-        for words in (_OVERRIDE_LANGUAGE, _EXCEPTION_LANGUAGE)
-    ) and any(map(str.isalnum, marked.unquoted[start:end]))
+    return any(map(str.isalnum, marked.unquoted[start:end]))
 
 
 def _excerpts_of_the_unit(

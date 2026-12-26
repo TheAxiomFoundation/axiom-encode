@@ -590,6 +590,25 @@ def test_an_override_by_another_section_keeps_its_demand(override):
         assert asked(analyze(body, [rule(allowed[0], whole)], marks)) == []
 
 
+@pytest.mark.parametrize(
+    "sentence",
+    [
+        "A claim must be made within the period specified in section 80KW.",
+        "A claimant must give notice under section 80KW.",
+        "The Commissioner must recover any overpayment under section 80KW.",
+        "Section 80KW excludes this credit.",
+    ],
+)
+def test_a_marked_reference_keeps_the_demand_until_quoted(sentence):
+    first = "The Commissioner must allow the credit."
+    second = "The credit is refundable."
+    body = f"1\n{first}\n3\n{second} {sentence}\n"
+    at = body.index("80KW")
+    marks = marks_of(body, extra=[[at, at + 4, "intref"]])
+    assert asked(analyze(body, [rule(first, second)], marks)) == ["satz-80"]
+    assert asked(analyze(body, [rule(first, second, sentence)], marks)) == []
+
+
 def test_each_word_of_an_override_has_to_be_quoted():
     body = CREDIT.format(
         "For a kite that is late, section 80KW overrides this subsection."
@@ -610,7 +629,7 @@ def test_each_word_of_an_override_has_to_be_quoted():
     for quotes, missing in (
         (("This subsection is subject to",), ["satz-80"]),
         (("This subsection is subject to", "section 80KW"), ["satz-80"]),
-        ((first,), []),
+        ((first,), ["satz-80"]),
     ):
         rules = [rule("The board must allow the credit.", *quotes)]
         assert asked(analyze(body, rules, marks_of(body))) == missing
@@ -627,10 +646,10 @@ def test_each_word_of_an_override_has_to_be_quoted():
         "\nCompare: 1994 No 166 s 80KW",
     ],
 )
-def test_a_reference_without_an_override_is_no_sentence_of_its_own(words):
+def test_an_unquoted_reference_keeps_its_demand_even_without_an_override(words):
     body = CREDIT.format(words)
     quotes = "The board must allow the credit.", "The credit is refundable."
-    assert asked(analyze(body, [rule(*quotes)], marks_of(body))) == []
+    assert asked(analyze(body, [rule(*quotes)], marks_of(body))) == ["satz-80"]
 
 
 def test_each_section_of_an_override_has_to_be_quoted():
@@ -643,8 +662,7 @@ def test_each_section_of_an_override_has_to_be_quoted():
         assert asked(analyze(body, rules, marks_of(body))) == missing
 
 
-def test_the_sentence_of_an_override_ends_with_its_subsection():
-    # The words that limit stand in another subsection, or below a heading.
+def test_subsection_citations_leave_references_in_text_and_headings_unquoted():
     for body in (
         "1\nThis section does not apply to kites\n3\nThe board pays it under section "
         "80KW.\n",
@@ -652,7 +670,7 @@ def test_the_sentence_of_an_override_ends_with_its_subsection():
         "Stop.\n",
     ):
         rules = [rule(source=f"{NZ}(1), {NZ}(3)")]
-        assert asked(analyze(body, rules, marks_of(body))) == []
+        assert asked(analyze(body, rules, marks_of(body))) == ["satz-80"]
 
 
 def test_an_override_in_a_row_without_a_habit_reads_as_before():

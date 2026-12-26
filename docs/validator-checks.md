@@ -1719,13 +1719,11 @@ colon, semicolon or dash and no such word as "must", "is" or "applies". In a rep
 part that isn't asked for, only such a heading counts too. Any other sentence keeps its
 demand, such as "2Carry a receipt" in "1Pay.2Carry a receipt."
 
-In a row that needs one of the four habits, such a sentence also keeps its demand if it
-can limit a rule: "Section 80KW overrides this subsection", "despite", "instead",
-"prevails", "is subject to", "does not apply", "no", "not", "only", "limits", "modifies"
-and the like. The words count from stop to stop within one subsection. A quote from
-inside the German sentence answers the demand as before, also a short one. So do quotes
-that together hold the whole sentence. The lists are `_OVERRIDE_LANGUAGE` and
-`_EXCEPTION_LANGUAGE`; an override in other words goes unseen.
+In a row that needs one of the four habits, the check keeps the text reader's
+demand for an unquoted reference, including one in a heading or publisher's note.
+This protects deadlines and duties as well as overrides. Evidence that satisfies
+the text reader still counts. Excerpts can also cover the entire sentence around
+the reference, from stop to stop within a subsection.
 
 ## Publisher marks in New Zealand formula and condition clauses
 
