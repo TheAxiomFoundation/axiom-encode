@@ -2153,6 +2153,25 @@ words around it. It names no number if
 - a formula fits, but the evidence is assigned to other clauses
   ("Evidence that another clause needs").
 
+## Printed last days in poverty tables
+
+`complete-source-unit:tests/formula-branch-unwitnessed` takes a rate in a
+caption, such as "130% of the Federal Poverty Level", as a label if the rules
+hold exactly the rows of the table under it. The rules may state the last day
+that a row prints. For a row marked `1/1/25 - 12/31/25`:
+
+- the size table and the additional amount both state
+  `effective_to: 2025-12-31`, or neither does;
+- the lookup rule and its aliases may run over rows that follow each other
+  without a gap, and then end with the last of them;
+- a test case on the last day counts. A case after it doesn't, if the rules
+  state an end.
+
+Refused: any other end, an end on the largest size or the rate, and an end for a
+row that prints none. If the rules state an end, the check also refuses a table
+with overlapping or repeated rows, or with a printed end that isn't one
+readable date, such as `12/31/26*` or `9/31/26`.
+
 ## A dated share of the poverty level
 
 The formula check (`complete-source-unit:tests/formula-branch-unwitnessed`) reads the
