@@ -37955,10 +37955,10 @@ def _relation_entries(node: yaml.Node, key: str) -> list[yaml.Node]:
         if current in seen or not isinstance(current, yaml.MappingNode):
             continue
         seen.add(current)
-        for field, value in current.value:
-            if field.value == key:
+        for key_node, value in current.value:
+            if key_node.value == key:
                 found.append(value)
-            elif field.value == "<<":
+            elif key_node.value == "<<":
                 pending.extend(
                     value.value if isinstance(value, yaml.SequenceNode) else [value]
                 )
