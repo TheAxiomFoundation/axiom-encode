@@ -14778,13 +14778,6 @@ _COMPLETENESS_ENCODE_FIRST_FIXES = {
         "defer it only on a deferral ground listed there. Descendant citations "
         "do not cover a substantive parent chapeau."
     ),
-    "complete-source-unit:structure/paragraph-after-reference": (
-        "Encode the paragraphs that the finding lists, each in a rule that quotes "
-        "a passage from its own words, printed once in the unit, or that names its "
-        "label in `source:`, as the Completeness repair guidance above orders; "
-        "defer one only on a deferral ground listed there, with a `reason` that "
-        "names the paragraph or quotes such a passage."
-    ),
     "complete-source-unit:formula-output/branch-without-output": (
         "Add a principal derived rule whose formula implements the branch and "
         "whose source or formula proof cites the branch, or add the proof atom "
@@ -14836,11 +14829,6 @@ _MANUAL_OR_FORM_UNIT_ENCODE_FIRST_FIXES = {
         "locator or a proof excerpt from its own text; `corpus_citation_path` "
         "stays the unit path). Descendant citations do not cover a "
         f"substantive parent chapeau. {_MANUAL_OR_FORM_UNIT_NO_CREDIT}"
-    ),
-    "complete-source-unit:structure/paragraph-after-reference": (
-        "Encode the paragraphs that the finding lists, each in a rule that quotes "
-        "a passage from its own words, printed once in the unit, or that names its "
-        f"label in `source:`. {_MANUAL_OR_FORM_UNIT_NO_CREDIT}"
     ),
     "complete-source-unit:formula-output/branch-without-output": (
         "Add a principal derived rule whose formula implements the branch and "

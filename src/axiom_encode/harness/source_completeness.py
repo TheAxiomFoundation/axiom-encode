@@ -10791,8 +10791,7 @@ def analyze_complete_source_unit(
             if rate_issues:
                 analysis = replace(analysis, issues=(*analysis.issues, *rate_issues))
             if analysis.non_computational is None:
-                # It reads the outline and never changes it, so every finding above
-                # stays as it is.
+                # It reads the outline and never changes it. Its finding is advisory.
                 from .paragraph_after_reference import paragraph_after_reference_issues
 
                 analysis = replace(

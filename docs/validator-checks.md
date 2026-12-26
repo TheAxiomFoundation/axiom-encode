@@ -160,9 +160,10 @@ Rules (each has a test in `tests/test_check_enforcement.py`):
   blocks.
 - `declare_check` refuses a second declaration of a check id with another
   `enforcement`.
-- Three checks are advisory:
+- Four checks are advisory:
   `complete-source-unit:source-explicit-conditions/gates-collapsed` (issue
-  #2300), `complete-source-unit:structure/marked-labels-unread` (issue #2904)
+  #2300), `complete-source-unit:structure/marked-labels-unread` (issue #2904),
+  `complete-source-unit:structure/paragraph-after-reference` (issue #3216)
   and `program:entity/cross-entity-read` (a report-only check of a compiled
   program, `axiom-encode program-entity-reads`; no validation path calls it).
   A test pins that list.
@@ -1704,9 +1705,10 @@ of references split across lines.
 
 In U.S. units the outline can leave out a paragraph that begins inside a line, when
 words of a reference stand shortly before it: in `(a) Rent under this section. (b) Fees.`
-it has (a) alone. `complete-source-unit:structure/paragraph-after-reference` asks for
-such a paragraph. It is a step of its own beside the outline. The outline and every
-other finding stay as they are.
+it has (a) alone. `complete-source-unit:structure/paragraph-after-reference` lists such
+paragraphs if no rule cites or quotes them. It is advisory, so a reviewer sees the list
+and nothing is refused. It is a step of its own beside the outline. The outline and
+every other finding stay as they are.
 
 **What is listed.** Only this form: a full stop that ends a sentence, one space, a
 label in brackets, one space and a capital letter. The label is the next one after
@@ -1714,24 +1716,25 @@ exactly one open paragraph, which the outline or this list has. The outline has 
 paragraph there and none with the same address. A listed paragraph goes from its
 label to the next paragraph of the outline or of the list.
 
-**What answers for it.** One of these is enough:
+**What takes a paragraph off the list.** One of these is enough:
 
+- a rule's `source:` that names this address in this unit. The part around it or a part
+  below it doesn't count;
 - a proof excerpt of a rule that the unit prints once, inside the paragraph, with a
   word beside the label;
-- a rule's `source:` that names the paragraph itself, not only the part around it;
 - an entry of `module.deferred_outputs` for a part that holds the paragraph, with a
-  `reason` that names the paragraph or holds such a passage in quotation marks.
+  `reason` that cites this address in the form that the deferral check reads;
+- the paragraph is repealed, omitted or reserved.
 
-A deferral of a larger part alone doesn't answer for it. The finding then says so. There
-is one finding for the unit, with a line for each open paragraph. It prints at most
-20 lines and counts the rest. "Reserved." and the like are not asked for.
+For every other paragraph the finding names the nearest deferral around it, and the
+reader judges whether it covers the paragraph. There is one finding for the unit. It
+prints at most 20 paragraphs and counts the rest.
 
-The outline can have a level too many or too few above such a paragraph: 42 U.S.C.
-1437f(o)(15) stands there as (o)(O)(15). So an address with levels left out or added
-names the paragraph too, unless it is another paragraph's address or fits two of the
-list. Where the outline has a different part above it, only a passage answers.
+Above its last label an address can differ from the law's, since the outline can have
+a level too many or too few there: 42 U.S.C. 1437f(o)(15) stands as (o)(O)(15). A rule
+that cites the law's own address leaves such a paragraph on the list.
 
-**Not found**, since it isn't clear:
+**Not listed**, since it isn't clear:
 
 - a paragraph after a shortened word: `col. (2)`, `Pt. (b)`, `5 p.m. (c)`. A word in
   capitals counts as shortened too, except for a short list of agencies and programs;
@@ -1739,6 +1742,8 @@ list. Where the outline has a different part above it, only a passage answers.
   sentence with a closing quotation mark;
 - a paragraph that begins with a small letter, a quotation mark or two labels, as in
   `(b)(1)`;
+- a paragraph inside double quotation marks, and every paragraph of a unit in which a
+  quotation never ends;
 - a first label, such as (1) or (i), and everything after a gap in its series;
 - (i) after (h) if (ii) comes before (j), and a label that fits two open series.
 

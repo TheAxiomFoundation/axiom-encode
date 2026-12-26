@@ -261,8 +261,8 @@ Canadian guidance and forms, and one Israeli statute. Its 84 fixtures include
 two units with a made-up law and one Arizona control whose candidate passed validation before a provenance
 guard refused the run.
 
-The snapshot pins 30 clean fixtures and 54 refused fixtures, with 2,800
-blocking findings, 15 advisory findings, no replay errors and no regression
+The snapshot pins 30 clean fixtures and 54 refused fixtures, with 2,799
+blocking findings, 16 advisory findings, no replay errors and no regression
 allowances.
 
 At merge `0ec934377`, all 62 snapshot rows from

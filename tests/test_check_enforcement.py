@@ -49,7 +49,9 @@ GATES = "complete-source-unit:source-explicit-conditions/gates-collapsed"
 PROGRAM_READS = "program:entity/cross-entity-read"
 # New Zealand rows whose label marks form no outline (axiom-encode#2904).
 MARKED_LABELS = "complete-source-unit:structure/marked-labels-unread"
-ADVISORY_IDS = (GATES, MARKED_LABELS, PROGRAM_READS)
+# U.S. paragraphs that the outline leaves out (axiom-encode#3216).
+LEFT_OUT = "complete-source-unit:structure/paragraph-after-reference"
+ADVISORY_IDS = (GATES, MARKED_LABELS, LEFT_OUT, PROGRAM_READS)
 OTHER = "complete-source-unit:tests/output-unasserted"
 CITATION = "us-or/manual/odhs/open/page-644"
 SOURCE = "Households are eligible unless a member is disqualified."

@@ -5,6 +5,7 @@ import random
 
 import pytest
 
+from axiom_encode import checks
 from axiom_encode.harness import paragraph_after_reference as step
 from axiom_encode.harness import source_completeness as completeness
 from tests.test_source_completeness_us_structure import (
@@ -28,7 +29,10 @@ def _deferral(output, reason):
 
 def _content(unit, cited, deferral="", excerpts=()):
     prefix = "7 U.S.C. 2020" if unit == STATUTE else "7 CFR 273.4"
-    content = _module(unit, *(prefix + label for label in cited))
+    # A label alone is one of this unit; anything else is a whole `source:`.
+    content = _module(
+        unit, *(prefix + cite if cite.startswith("(") else cite for cite in cited)
+    )
     content = content.replace("rules:\n", deferral + "rules:\n")
     for index, excerpt in enumerate(excerpts):
         content += (
@@ -44,11 +48,16 @@ def _content(unit, cited, deferral="", excerpts=()):
     return content
 
 
+def _records(issues):
+    return [checks.issue_record(issue, gate="ci") for issue in issues]
+
+
 def _findings(source, cited=(), unit=UNIT, deferral="", excerpts=()):
     """Main's structure findings and the lines of the new one.
 
     The outline and every finding of the analysis without this step stay the
-    same list; the step adds at most one finding.
+    same, with their fields; the step adds at most one finding, and nothing that
+    refuses.
     """
 
     content = _content(unit, cited, deferral, excerpts)
@@ -57,9 +66,15 @@ def _findings(source, cited=(), unit=UNIT, deferral="", excerpts=()):
         before = _analyze(content, source, unit)
     after = _analyze(content, source, unit)
     new = [issue for issue in after.issues if getattr(issue, "check", None) == CHECK]
-    assert [issue for issue in after.issues if issue not in new] == list(before.issues)
+    assert _records(issue for issue in after.issues if issue not in new) == _records(
+        before.issues
+    )
     assert after.branches == before.branches
     assert after.companion_test_obligations == before.companion_test_obligations
+    refusing, _recorded = checks.partition_by_enforcement(after.issues)
+    assert _records(refusing) == _records(
+        checks.partition_by_enforcement(before.issues)[0]
+    )
     assert len(new) <= 1
     lines = new[0].splitlines()[1:] if new else []
     return _structure_issues(before), lines
@@ -82,97 +97,279 @@ NESTED = (
 REASON = "Cannot be computed until 7 U.S.C. 2014(e) is encoded."
 
 
-def test_a_deferral_covers_no_duty_that_it_does_not_name():
+def test_the_finding_refuses_nothing():
+    source = "(a) Pay under this section. (b) File."
+    result = _analyze(_content(UNIT, ["(a)"]), source, UNIT)
+    (issue,) = [i for i in result.issues if getattr(i, "check", None) == CHECK]
+    assert checks.issue_is_advisory(issue)
+    assert issue == (
+        "[complete-source-unit:structure] us/regulation/7/273/4 has 1 paragraph that "
+        "the outline leaves out and that no rule cites by this address or quotes. "
+        "Above its last label an address can differ from the law's.\n"
+        "- paragraph (b) of us/regulation/7/273/4 (characters 28:37): `(b) File.`"
+    )
+
+
+# What the analysis said before this step was added: the outline, and each finding's
+# check, fingerprint and message. The step may add its own finding, nothing else.
+UNENCODED = "complete-source-unit:structure/branch-unencoded"
+NO_SUITE = (
+    "[complete-source-unit:tests] Complete source-unit controls require a companion "
+    "test suite covering outputs, branches, boundaries, exceptions, and rounding rules."
+)
+SAME_ROW = "(1) Rent under this section. (2) Fees.\n(3) File."
+SAME_OUTLINE = [(("1",), 0, 39), (("3",), 39, 48)]
+
+
+def _missing(label, place, cite=""):
+    unit = cite and (
+        f" To cite this branch in `reason` or `source:`, write `{cite}`; "
+        f"`corpus_citation_path` stays `{place.split(' of ')[1]}`."
+    )
+    return (
+        f"[complete-source-unit:structure] Source branch ({label}) at {place} is "
+        f"neither encoded nor precisely deferred.{unit}"
+    )
+
+
+@pytest.mark.parametrize(
+    ("unit", "source", "cited", "deferral", "outline", "missing", "suite", "added"),
+    [
+        (
+            STATUTE,
+            NESTED,
+            "(1)",
+            _deferral("/2#expenses", REASON),
+            [
+                (("1",), 0, 17),
+                (("2",), 17, 162),
+                (("2", "a"), 91, 162),
+                (("2", "a", "1"), 123, 162),
+                (("3",), 162, 185),
+            ],
+            (
+                "e456c97cdc626fa8",
+                _missing("3", "provision (3) of us/statute/7/2020", "7 U.S.C. 2020(3)"),
+            ),
+            "3953d908ecc1c9c9",
+            True,
+        ),
+        (
+            UNIT,
+            "(A) Rates (Cont.) (D) gross income. (B) The agency must verify wages.",
+            "(A)",
+            "",
+            [(("a",), 0, 36), (("b",), 36, 69)],
+            (
+                "d00b9c98c659568a",
+                _missing("B", f"paragraph (B) of {UNIT}", f"{UNIT}(b)"),
+            ),
+            "5a23e3d7d9563b58",
+            False,
+        ),
+        (
+            UNIT,
+            "(a) Rent under this section. (b) Fees.\n(c) File.",
+            "(a)",
+            "",
+            [(("a",), 0, 39), (("c",), 39, 48)],
+            (
+                "d79d06f2377297ef",
+                _missing("c", f"paragraph (c) of {UNIT}", f"{UNIT}(c)"),
+            ),
+            "5a23e3d7d9563b58",
+            True,
+        ),
+        *(
+            (
+                unit,
+                SAME_ROW,
+                f"{unit}(1)",
+                "",
+                SAME_OUTLINE,
+                (structure, _missing("3", f"{unit}(3) [Absatz 3]")),
+                suite,
+                False,
+            )
+            for unit, structure, suite in (
+                ("uk/statute/ukpga/2007/3/4", "4f79ffa5e2d6cbcb", "895ade68bab19392"),
+                (
+                    "nz/statute/public/2018/32/68",
+                    "c804ff55df18ef4e",
+                    "f2a7a579ae4254a7",
+                ),
+                ("ca/statute/i-3.3/118", "3c29db9e2a7f5dfd", "6fe564b2c4e7e495"),
+            )
+        ),
+    ],
+)
+def test_the_outline_and_its_findings_are_pinned(
+    unit, source, cited, deferral, outline, missing, suite, added
+):
+    result = _analyze(_content(unit, [cited], deferral), source, unit)
+    assert [(b.path, b.start, b.end) for b in result.branches] == outline
+    found = [(i.check, i.fingerprint, str(i)) for i in result.issues]
+    assert found[:2] == [
+        (UNENCODED, *missing),
+        ("complete-source-unit:tests/no-suite", suite, NO_SUITE),
+    ]
+    assert [check for check, _fingerprint, _message in found[2:]] == [CHECK] * added
+
+
+KNOWN = ["(1)", "(2)", "(2)(A)", "(2)(A)(1)", "(3)"]
+
+
+def test_a_deferral_that_does_not_name_the_paragraph_stands_beside_it():
     main, new = _findings(NESTED, ["(1)"], STATUTE, _deferral("/2#expenses", REASON))
     assert len(main) == 1 and "Source branch (3)" in main[0]
     assert len(new) == 1 and "provision (2)(A)(2) of" in new[0]
-    assert "`(2) Fees.`" in new[0]
-    assert "The deferral `us:statutes/7/2020/2#expenses` is of a larger part" in new[0]
+    assert new[0].endswith(
+        "`(2) Fees.` Deferral around it: `us:statutes/7/2020/2#expenses`."
+    )
+
+
+def test_a_deferral_of_the_whole_unit_stands_beside_it():
+    source = "(a) Pay as directed under section 2014(e) of this title. (b) File."
+    main, new = _findings(source, ["(a)"], STATUTE, _deferral("#expenses", REASON))
+    assert main == []
+    assert len(new) == 1
+    assert new[0].endswith("Deferral around it: `us:statutes/7/2020#expenses`.")
+    for words, count in (
+        (" See 7 U.S.C. 2020(b).", 0),
+        (" See 7 U.S.C. 2020(b)(1).", 1),
+    ):
+        deferral = _deferral("#expenses", REASON + words)
+        assert len(_findings(source, ["(a)"], STATUTE, deferral)[1]) == count
+
+
+def test_the_nearest_deferral_stands_beside_the_paragraph():
+    whole, part = (_deferral(output, REASON) for output in ("#all", "/2#expenses"))
+    both = whole + part.removeprefix("  deferred_outputs:\n")
+    _main, new = _findings(NESTED, ["(1)", "(3)"], STATUTE, both)
+    assert len(new) == 1
+    assert new[0].endswith("Deferral around it: `us:statutes/7/2020/2#expenses`.")
 
 
 @pytest.mark.parametrize(
-    ("words", "answered"),
+    ("words", "counts"),
     [
         (" It also holds 7 U.S.C. 2020(2)(A)(2).", True),
-        (" It also holds “(2) Fees.”", True),
-        (' It also holds "Fees".', True),
+        (" It also holds 7 U.S.C. § 2020(2)(A)(2).", True),
+        (" It also holds 7 U.S.C. 2020(2)(a)(2).", True),
+        # Another branch, or another title.
         (" It also holds 7 U.S.C. 2020(2)(A).", False),
         (" It also holds 7 U.S.C. 2020(2)(A)(2)(B).", False),
-        (" It also holds “Rent under this section. (2) Fees.”", False),
-        (" It also holds “this section”.", False),
-        (" It also holds “(2)”.", False),
+        (" It also holds 7 U.S.C. 2020(2)(A)(2) (B).", False),
+        (" It also holds 8 U.S.C. § 2020(2)(A)(2).", False),
+        # A quotation names no address, so the reader compares it.
+        (" It also holds “(2) Fees.”", False),
+        (" It also holds ‘(2) Fees.’", False),
     ],
 )
-def test_a_deferral_answers_by_name_or_by_quote(words, answered):
-    main, new = _findings(
-        NESTED,
-        ["(1)", "(3)"],
-        STATUTE,
-        _deferral("/2#expenses", REASON + words),
-    )
+def test_a_deferral_counts_if_its_reason_cites_the_address(words, counts):
+    deferral = _deferral("/2#expenses", REASON + words)
+    main, new = _findings(NESTED, ["(1)", "(3)"], STATUTE, deferral)
     # Main accepts the deferral with these words too.
     assert main == []
-    assert (new == []) is answered
+    assert (new == []) is counts
 
 
-def test_the_reason_of_another_part_does_not_answer():
-    _main, new = _findings(
-        NESTED,
-        ["(1)", "(2)", "(2)(A)", "(2)(A)(1)"],
-        STATUTE,
-        _deferral("/3#citizens", REASON + " See 7 U.S.C. 2020(2)(A)(2)."),
-    )
+def test_the_reason_of_another_part_does_not_count():
+    deferral = _deferral("/3#citizens", REASON + " See 7 U.S.C. 2020(2)(A)(2).")
+    _main, new = _findings(NESTED, KNOWN[:4], STATUTE, deferral)
     assert len(new) == 1
-    assert "larger part" not in new[0]
-
-
-def test_an_output_that_names_the_paragraph_leaves_it_to_the_deferral_check():
-    known = ["(1)", "(2)", "(2)(A)", "(2)(A)(1)", "(3)"]
-    deferral = _deferral("/2/A/2#fees", REASON)
-    content = _content(STATUTE, known, deferral)
-    checks = {
-        getattr(issue, "check", None)
-        for issue in _analyze(content, NESTED, STATUTE).issues
-    }
-    assert "complete-source-unit:deferral/reason-imprecise" in checks
-    assert CHECK not in checks
-
-
-def test_a_rule_answers_by_name_or_by_quote():
-    named = ["(1)", "(2)", "(2)(A)", "(2)(A)(1)", "(3)"]
-    assert len(_findings(NESTED, named, STATUTE)[1]) == 1
-    assert _findings(NESTED, [*named, "(2)(A)(2)"], STATUTE) == ([], [])
-    assert _findings(NESTED, named, STATUTE, excerpts=["(2) Fees."]) == ([], [])
-    for quote in ("Rent under this section.", "this section. (2) Fees.", "(2)"):
-        assert len(_findings(NESTED, named, STATUTE, excerpts=[quote])[1]) == 1
+    assert "Deferral" not in new[0]
 
 
 @pytest.mark.parametrize(
-    ("quote", "answered"),
+    ("cited", "counts"),
+    [
+        ("(2)(A)(2)", True),
+        ("(2)(A)(1), (2)", True),
+        ("7 U.S.C. § 2020(2)(A)(2)", True),
+        ("7 U.S.C. § 2020(2)(A)(1), (2)", True),
+        ("7 U.S.C. § 2020(2)(A)(1), (2); 7 U.S.C. § 2014(e)", True),
+        ("7 U.S.C. § 2020(3); 7 U.S.C. § 2020(2)(A)(2)", True),
+        ("(2)(A)(2)(B)", False),
+        ("8 U.S.C. § 2020(2)(A)(2)", False),
+        ("7 U.S.C. § 2020(3); 8 U.S.C. § 2020(2)(A)(2)", False),
+    ],
+)
+def test_a_rule_counts_if_its_source_names_the_address(cited, counts):
+    main, new = _findings(NESTED, [*KNOWN, cited], STATUTE)
+    assert main == []
+    assert (new == []) is counts
+
+
+def test_a_section_sign_in_a_state_unit():
+    source = "(a) Pay under this section. (b) File."
+    unit = "us-al/statute/40-18-19"
+    known = f"{unit}(a)"
+    assert _findings(source, [known, "Ala. Code § 40-18-19(b)"], unit) == ([], [])
+    assert len(_findings(source, [known, "7 U.S.C. § 40-18-19(b)"], unit)[1]) == 1
+
+
+def test_a_citation_of_a_descendant_does_not_count():
+    source = (
+        "(a) File under this section. (b) Exclude the following: (1) Cash, "
+        "including: (A) Banknotes. (B) Coins."
+    )
+    for below in ("(b)(1)(A)", "(b)(1)(B)"):
+        _main, new = _findings(source, ["(a)", below])
+        assert len(new) == 1 and "- paragraph (b) of" in new[0]
+
+
+@pytest.mark.parametrize(
+    ("quote", "counts"),
     [
         ("(b) Notify the State.", True),
-        ("Notify", True),
-        # No word, a part of one, and words of the next paragraph.
+        ("Notify   the", True),
+        # No word, a part of one, words of a neighbour, and words not printed.
         ("(b)", False),
         ("otif", False),
         ("the State. (c) Sign", False),
         ("this section. (b) Notify", False),
+        ("Notify nobody", False),
     ],
 )
-def test_a_quote_lies_inside_the_paragraph(quote, answered):
+def test_a_rule_counts_if_it_quotes_the_paragraph(quote, counts):
     source = "(a) Pay under this section. (b) Notify the State. (c) Sign."
     main, new = _findings(source, ["(a)", "(c)"], excerpts=[quote])
     assert main == []
-    assert (new == []) is answered
+    assert (new == []) is counts
 
 
 def test_a_quote_that_is_printed_twice_names_no_place():
     source = "(a) File under this section. (b) Pay $5. (c) Pay $5 again."
     assert len(_findings(source, ["(a)", "(c)"], excerpts=["Pay $5"])[1]) == 1
-    source = "(a) Pay $5 under this section. (b) Pay $5 again. (c) File."
-    cited = ["(a)", "(c)"]
-    assert len(_findings(source, cited, excerpts=["Pay $5"])[1]) == 1
-    assert _findings(source, cited, excerpts=["Pay $5 again"])[1] == []
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        "Repealed.",
+        "Repealed;",
+        "Repealed by Acts 2020, No. 12, § 1.",
+        "Omitted.",
+        "Reserved.",
+    ],
+)
+def test_a_paragraph_that_states_nothing_is_left_out(words):
+    source = f"(a) Pay under this section. (b) {words}"
+    assert _listed(source) == ["b"]
+    unit = "us-la/statute/47/12"
+    assert _findings(source, [f"{unit}(a)"], unit) == ([], [])
+    source = source.replace(words, "Repealed rules stay in force.")
+    assert len(_findings(source, [f"{unit}(a)"], unit)[1]) == 1
+
+
+def test_a_quoted_sample_holds_no_paragraph():
+    sample = "(a) Apply under this section. (b) Submit proof."
+    source = f"(a) Print the following sample: “{sample}”"
+    assert _findings(source, ["(a)"]) == ([], [])
+    assert _listed(source.replace("“", "").replace("”", "")) != []
+    # A quotation that never ends doesn't show what it holds.
+    assert _listed(f"(a) Print “this. {sample[4:]}") == []
 
 
 def test_a_header_hides_no_paragraph():
@@ -196,6 +393,7 @@ def test_a_cited_column_is_no_paragraph():
         "(a) See S. (b) [Wisconsin law]",
         "(a) See S. (b) Wisconsin law.",
         "(a) See CL. (b) Exceptions.",
+        "(a) See PO. (b) Eligibility.",
         "(a) See Pt. (b) Exceptions.",
         "(a) See U.S. (b) Exceptions.",
         "(a) File by 5 p.m. (b) Notify.",
@@ -315,14 +513,6 @@ def test_a_label_that_the_outline_has_elsewhere_is_not_listed():
     assert _listed(source) == []
 
 
-def test_a_reserved_paragraph_is_no_duty():
-    source = "(a) Pay under this section. (b) Reserved. (c) File."
-    assert _listed(source) == ["b", "c"]
-    main, new = _findings(source, ["(a)"])
-    assert main == []
-    assert len(new) == 1 and "paragraph (c) of" in new[0]
-
-
 def test_a_paragraph_below_a_listed_one_keeps_its_place():
     source = "(a) Pay under this section. (b) File these: (1) a report. (2) A receipt."
     # The outline has (1) below (a), since it doesn't have (b).
@@ -360,39 +550,11 @@ def test_blanks_before_a_label_change_nothing():
         "this section. (2) The receipt.\n(c) Sign."
     )
     assert _listed(source) == ["b", "2"]
-    # The outline has (1) as a top paragraph, so the law's (b)(2) is a plain (2).
-    assert _findings(source, ["(a)", "(1)", "(b)", "(b)(2)", "(c)"]) == ([], [])
-
-
-@pytest.mark.parametrize(
-    ("cited", "answered"),
-    [
-        ("(2)(A)(2)", True),
-        ("(A)(2)", True),
-        ("(2)(2)", True),
-        ("(4)(2)(A)(2)", True),
-        ("(2)(A)(3)", False),
-        ("(3)(2)", False),
-        ("(2)", False),
-        ("(2)(A)", False),
-    ],
-)
-def test_an_address_may_leave_a_level_out(cited, answered):
-    known = ["(1)", "(2)", "(2)(A)", "(2)(A)(1)", "(3)"]
-    main, new = _findings(NESTED, [*known, cited], STATUTE)
-    assert main == []
-    assert (new == []) is answered
-
-
-def test_an_address_that_fits_two_paragraphs_names_neither():
-    source = (
-        "(1) One:\n  (A) Pay under this section. (B) File.\n"
-        "(2) Two:\n  (A) Sign under this section. (B) Notify."
-    )
-    assert _listed(source) == ["1/B", "2/B"]
-    known = ["(1)", "(1)(A)", "(2)", "(2)(A)"]
-    assert len(_findings(source, [*known, "(B)"])[1]) == 2
-    assert len(_findings(source, [*known, "(1)(B)"])[1]) == 1
+    # The outline has (1) as a top paragraph, so the law's (b)(2) is a plain (2)
+    # here. Only its words show that a rule has it.
+    cited = ["(a)", "(1)", "(b)", "(b)(2)", "(c)"]
+    assert len(_findings(source, cited)[1]) == 1
+    assert _findings(source, cited, excerpts=["The receipt."]) == ([], [])
 
 
 def test_other_countries_keep_their_findings():
@@ -403,7 +565,7 @@ def test_other_countries_keep_their_findings():
     assert CHECK not in {getattr(issue, "check", None) for issue in result.issues}
 
 
-def test_an_excerpt_of_another_unit_does_not_answer():
+def test_an_excerpt_of_another_unit_does_not_count():
     source = "(a) Pay under this section. (b) File."
     content = _content(UNIT, ["(a)"], excerpts=["(b) File."])
     assert CHECK not in {
@@ -420,7 +582,7 @@ def test_an_excerpt_of_another_unit_does_not_answer():
     }
 
 
-def test_a_record_of_who_may_set_a_value_does_not_answer():
+def test_a_record_of_who_may_set_a_value_does_not_count():
     source = "(a) Pay under this section. (b) File."
     record = (
         "  - name: authority\n    kind: source_relation\n    source: 7 CFR 273.4(b)\n"
@@ -442,15 +604,6 @@ def test_a_unit_that_is_proven_to_compute_nothing_has_no_finding(monkeypatch):
     assert CHECK not in {getattr(issue, "check", None) for issue in after.issues}
 
 
-def test_a_manual_unit_is_offered_no_deferral():
-    unit = "us/manual/ssa/poms/si/01320.430"
-    source = "(a) Pay under this section. (b) File."
-    result = _analyze(_content(unit, ["(a)"]), source, unit)
-    (issue,) = [i for i in result.issues if getattr(i, "check", None) == CHECK]
-    assert "a rule's `source:`" in issue
-    assert "`reason`" not in issue and "deferral whose" not in issue
-
-
 def test_the_finding_is_bounded_and_counts_the_rest():
     count = step.MAX_LISTED_PARAGRAPHS + 3
     source = "(1) Pay under this section. " + " ".join(
@@ -459,7 +612,7 @@ def test_the_finding_is_bounded_and_counts_the_rest():
     )
     _main, new = _findings(source, ["(1)"])
     assert len(new) == step.MAX_LISTED_PARAGRAPHS + 1
-    assert new[-1] == "- and 3 more, not printed here."
+    assert new[-1] == "- and 3 more."
 
 
 # 106 CMR 362.340, one line as stored, cut to the sentences beside the marks.

@@ -1,12 +1,13 @@
-"""Ask for paragraphs that stand on one line after a finished sentence.
+"""List paragraphs that begin inside a line after a finished sentence.
 
 `recognize_source_structure` leaves out a label inside a line when words of a
 reference stand shortly before it: in "(a) Rent under this section. (b) Fees."
-it reads (a) alone. So nothing asks for (b).
+it reads (a) alone. So no check asks for (b).
 
 This step stands beside that outline and never changes it. It lists such
-beginnings by one closed form, and one finding of its own names each of them
-that no rule and no deferral answers for. What isn't clear isn't listed.
+beginnings by one closed form; what isn't clear isn't listed. Its finding is
+advisory: a reader compares the listed paragraphs with the module, and nothing
+is refused.
 """
 
 from __future__ import annotations
@@ -23,24 +24,20 @@ from . import source_completeness as sc
 
 CHECK_PARAGRAPH_AFTER_REFERENCE = declare_check(
     "complete-source-unit:structure/paragraph-after-reference",
-    title="A paragraph after a finished sentence is not answered",
+    title="The outline leaves a paragraph out and no rule cites it",
     requires=(
-        "Each paragraph that begins inside a line, after a full stop that ends "
-        "a sentence, and that carries the next label of its series, is answered "
-        "by a rule or by a deferral that names it or quotes its own words."
+        "A rule cites or quotes each paragraph that begins inside a line after a "
+        "finished sentence and that the unit's outline doesn't have."
     ),
     why=(
-        "The outline of the unit leaves such a paragraph out when a reference "
-        "stands shortly before it. Then no other structure finding asks for it, "
-        "and a deferral of the part around it covers a duty that it never names."
+        "The outline leaves such a paragraph out when a reference stands shortly "
+        "before it. Then no other finding asks for it, and a deferral of the part "
+        "around it can cover a duty that it never names."
     ),
     fix=(
-        "Encode each listed paragraph in a rule that quotes a passage from its "
-        "own words, printed once in the unit, or that names its label in "
-        "`source:`. Or add a "
-        "`module.deferred_outputs` entry for a part that holds it, with a "
-        "`reason` that names the paragraph or quotes such a passage. A deferral "
-        "of a larger part alone doesn't answer for it."
+        "Compare the module with each listed paragraph. Encode one that states a "
+        "rule, and cite its address in the rule's `source:` or quote its words in a "
+        "proof excerpt."
     ),
     cause="encoder_output",
     gate="ci",
@@ -48,9 +45,10 @@ CHECK_PARAGRAPH_AFTER_REFERENCE = declare_check(
         "axiom_encode/harness/paragraph_after_reference.py:"
         "paragraph_after_reference_issues"
     ),
+    enforcement="advisory",
 )
 
-# The finding prints so many open paragraphs and counts the rest.
+# The finding prints so many paragraphs and counts the rest.
 MAX_LISTED_PARAGRAPHS = 20
 
 _BEGINNING = re.compile(r"\. (?P<mark>\((?P<label>[A-Za-z0-9]{1,6})\)) (?=[A-Z])")
@@ -79,13 +77,7 @@ _AGENCIES_AND_PROGRAMS = frozenset(
     "AFDC CHIP CMS CSFP DHS DOL DSS EBT EITC FDPIR FNS HHS HUD INS IRS LIHEAP OMB "
     "RSDI SNAP SSA SSDI SSI SSN TANF UI USCIS USDA VA WIC".split()
 )
-# A paragraph with no more words than this states no duty.
-_NO_DUTY = re.compile(
-    r"(?:Reserved|Repealed|Omitted|Deleted|Removed|Revoked|Rescinded|Vacant|Expired)"
-    r"\s*\.?\s*",
-    flags=re.IGNORECASE,
-)
-_QUOTED_WORDS = re.compile('["\u201c]([^"\u201c\u201d]+)["\u201d]')
+_RESERVED = re.compile(r"reserved\s*[.;]?", flags=re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -199,10 +191,15 @@ def paragraph_beginnings(
         key=lambda entry: (entry[0], len(entry[1].path)),
     )
     starts = {start for start, _branch in outline}
+    quoted = sc._outline_quote_spans(source_text)
+    if quoted is None:
+        # A quotation that never ends doesn't show what it holds.
+        return ()
     found = [
         (match.start("mark"), match)
         for match in _BEGINNING.finditer(source_text)
         if match.start("mark") not in starts
+        and not any(start < match.start("mark") < end for start, end in quoted)
         and _ends_a_sentence(source_text[max(0, match.start() - 60) : match.start()])
     ]
     if not found or not outline:
@@ -283,102 +280,78 @@ def paragraph_beginnings(
     )
 
 
-@dataclass(frozen=True)
-class _Row:
-    """The unit's text with single spaces, to find quotes in it."""
+def _states_nothing(paragraph: str) -> bool:
+    """Whether a paragraph, with its label, is repealed, omitted or reserved."""
 
-    text: str
-    offsets: tuple[int, ...]
-
-    @classmethod
-    def of(cls, source_text: str) -> _Row:
-        characters, offsets = [], []
-        for match in re.finditer(r"\s+|\S", source_text):
-            blank = match.group().isspace()
-            characters.append(" " if blank else match.group())
-            offsets.append(match.start())
-        return cls("".join(characters), tuple(offsets))
-
-    def paragraph_quoted(
-        self, quote: str, paragraphs: Sequence[ParagraphBeginning]
-    ) -> ParagraphBeginning | None:
-        """The paragraph that holds ``quote``, if the unit prints it once.
-
-        The quote needs a whole word beside the paragraph's label.
-        """
-
-        quote = sc._collapse_text(quote)
-        first = self.text.find(quote) if quote else -1
-        if first < 0 or self.text.find(quote, first + 1) >= 0:
-            return None
-        last = first + len(quote)
-        for item in paragraphs:
-            if item.start <= self.offsets[first] and self.offsets[last - 1] < item.end:
-                while first < last and self.offsets[first] < item.words_start:
-                    first += 1
-                return item if sc._holds_a_whole_word(self.text, first, last) else None
-        return None
-
-
-def _branch_of(paragraph: ParagraphBeginning, text: str) -> sc.SourceStructureBranch:
-    return sc.SourceStructureBranch(
-        path=paragraph.path,
-        kind="paragraph",
-        label=paragraph.labels[-1],
-        text=text[paragraph.start : paragraph.end].strip(),
-        start=paragraph.start,
-        end=paragraph.end,
-        display_path=paragraph.labels,
+    return (
+        sc._source_branch_is_explicit_repeal_tombstone(paragraph)
+        or sc._is_editorial_omission(paragraph)
+        or _RESERVED.fullmatch(sc._strip_source_clause_marker(paragraph)) is not None
     )
 
 
-def _has_the_levels_of(short: tuple[str, ...], long: tuple[str, ...]) -> bool:
-    levels = iter(long)
-    return all(label in levels for label in short)
+def _rule_sources(payload: Mapping[str, Any]) -> Iterator[tuple[dict[str, Any], str]]:
+    for rule in payload.get("rules") or ():
+        if isinstance(rule, dict) and not sc.is_delegates_record(rule):
+            yield rule, str(rule.get("source") or "")
 
 
-def _paragraph_named(
-    cited: tuple[str, ...],
-    paragraphs: Sequence[ParagraphBeginning],
-    outline: set[tuple[str, ...]],
-) -> ParagraphBeginning | None:
-    """The one paragraph of the list that ``cited`` names by its own label.
+def _sign_names_this_unit(prefix: str, corpus_citation_path: str) -> bool:
+    """Whether a section sign after ``prefix`` can cite this unit.
 
-    The outline can have a level too many or too few above a paragraph: it reads
-    subsection (k)(6) of a U.S. Code section as (k)(B)(6) when (6) follows a
-    subparagraph on the same line. So the cited address may leave levels out or
-    add some, unless it is another paragraph's address or fits two.
+    A federal unit needs its own title there. A State's code has many names, so
+    there only a title of the U.S. Code shows another unit.
     """
 
-    for item in paragraphs:
-        if item.path == cited:
-            return item
-    if not cited or cited in outline:
-        return None
-    fitting = [
-        item
-        for item in paragraphs
-        if item.path[-1] == cited[-1]
-        and (
-            _has_the_levels_of(cited, item.path) or _has_the_levels_of(item.path, cited)
-        )
-    ]
-    return fitting[0] if len(fitting) == 1 else None
+    if corpus_citation_path.lower().startswith("us/"):
+        return sc._section_sign_names_this_unit(prefix, corpus_citation_path)
+    return sc._US_CODE_TITLE_BEFORE_SECTION_SIGN.search(prefix) is None
 
 
-def _addresses_in(reason: str, corpus_citation_path: str) -> set[tuple[str, ...]]:
-    """The addresses inside this unit that a deferral's reason spells out."""
+def _cited_paths(
+    payload: Mapping[str, Any],
+    *,
+    corpus_citation_path: str,
+    branches: Sequence[sc.SourceStructureBranch],
+) -> set[tuple[str, ...]]:
+    """The addresses in this unit that the rules' `source:` strings name."""
 
-    return {
-        tuple(re.findall(r"[a-z0-9]+", match["address"].lower()))
-        for alias in sc._authoritative_source_unit_aliases(corpus_citation_path)
-        for match in re.finditer(
-            rf"(?<![A-Za-z0-9_]){re.escape(alias)}"
-            r"(?P<address>(?:\([A-Za-z0-9]+\))+)",
-            reason,
-            flags=re.IGNORECASE,
-        )
+    section = corpus_citation_path.rstrip("/").rsplit("/", 1)[-1]
+    paths: set[tuple[str, ...]] = set()
+    for rule, source in _rule_sources(payload):
+        # "§ 2020" can also stand in a citation of another title.
+        if all(
+            _sign_names_this_unit(source[: sign.start()], corpus_citation_path)
+            for sign in re.finditer(rf"§+\s*{re.escape(section)}", source)
+        ):
+            paths |= sc._paths_from_source_reference(
+                source,
+                corpus_citation_path=corpus_citation_path,
+                branches=branches,
+                list_continuations=str(rule.get("kind") or "").strip().lower()
+                in {"derived", "derived_relation"},
+            )
+    return paths
+
+
+def _quoted_passages(
+    payload: Mapping[str, Any], source_text: str, *, corpus_citation_path: str
+) -> list[tuple[int, int]]:
+    """Where the unit prints each proof excerpt that it prints once."""
+
+    excerpts = {
+        excerpt
+        for rule, _source in _rule_sources(payload)
+        for citation, excerpt in sc._rule_source_excerpts(rule)
+        if citation.strip("/").lower() == corpus_citation_path.strip("/").lower()
     }
+    passages = []
+    for excerpt in excerpts:
+        pattern = r"\s+".join(re.escape(word) for word in excerpt.split())
+        places = [match.span() for match in re.finditer(pattern, source_text)]
+        if len(places) == 1:
+            passages += places
+    return passages
 
 
 def _deferrals(
@@ -409,104 +382,88 @@ def paragraph_after_reference_issues(
     corpus_citation_path: str,
     branches: Sequence[sc.SourceStructureBranch],
 ) -> tuple[ValidationIssue, ...]:
-    """One finding for the listed paragraphs of a U.S. unit that nothing answers for."""
+    """One advisory finding for the listed paragraphs of a U.S. unit."""
 
     if sc._US_CORPUS_CITATION_PATH.match(corpus_citation_path) is None:
         return ()
     listed = paragraph_beginnings(source_text, branches)
-    paragraphs = [
-        item
-        for item in listed
-        if _NO_DUTY.fullmatch(source_text, item.words_start, item.end) is None
-    ]
-    if not paragraphs:
+    if not listed:
         return ()
-    row = _Row.of(source_text)
-    outline = {branch.path for branch in branches}
-    cited: set[tuple[str, ...]] = set()
-    quotes: set[str] = set()
-    for rule in payload.get("rules") or ():
-        if not isinstance(rule, dict) or sc.is_delegates_record(rule):
-            continue
-        cited |= sc._paths_from_source_reference(
-            str(rule.get("source") or ""),
-            corpus_citation_path=corpus_citation_path,
-            branches=branches,
-            list_continuations=str(rule.get("kind") or "").strip().lower()
-            in {"derived", "derived_relation"},
-        )
-        quotes |= {
-            excerpt
-            for citation, excerpt in sc._rule_source_excerpts(rule)
-            if citation.strip("/").lower() == corpus_citation_path.strip("/").lower()
-        }
-    answered = {_paragraph_named(path, listed, outline) for path in cited}
-    answered |= {row.paragraph_quoted(quote, listed) for quote in quotes}
-    deferrals = list(_deferrals(payload, corpus_citation_path))
-    for place, _output, reason in deferrals:
-        answered.add(_paragraph_named(place, listed, outline))
-        named = {
-            _paragraph_named(path, listed, outline)
-            for path in _addresses_in(reason, corpus_citation_path)
-        } | {
-            row.paragraph_quoted(match[1], listed)
-            for match in _QUOTED_WORDS.finditer(reason)
-        }
-        # A reason speaks for the paragraphs inside the part that is deferred.
-        answered |= {
-            item for item in named if item and item.path[: len(place)] == place
-        }
-    missing = [item for item in paragraphs if item not in answered]
-    if not missing:
-        return ()
+    sources = [source for _rule, source in _rule_sources(payload)]
+    cited = _cited_paths(
+        payload, corpus_citation_path=corpus_citation_path, branches=branches
+    )
+    passages = _quoted_passages(
+        payload, source_text, corpus_citation_path=corpus_citation_path
+    )
+    # The deferral nearest to a paragraph comes first.
+    deferrals = sorted(
+        _deferrals(payload, corpus_citation_path),
+        key=lambda entry: len(entry[0]),
+        reverse=True,
+    )
     lines: list[str] = []
-    for item in missing[:MAX_LISTED_PARAGRAPHS]:
-        branch = _branch_of(item, source_text)
-        larger = [
-            output
-            for place, output, _reason in deferrals
-            if place and place == item.path[: len(place)]
+    for item in listed:
+        text = source_text[item.start : item.end].strip()
+        around = [
+            (output, reason)
+            for place, output, reason in deferrals
+            if place == item.path[: len(place)]
         ]
-        lines.append(
-            f"- {sc._branch_citation(corpus_citation_path, branch)} (characters "
-            f"{item.start}:{item.end}): "
-            f"`{sc._bounded_source_feedback_excerpt(branch.text, limit=160)}`"
-            + (
-                f" The deferral `{larger[0]}` is of a larger part and doesn't "
-                "answer for it by itself."
-                if larger
-                else ""
-            )
+        # A `source:` or a reason names a paragraph as the deferral check reads one
+        # of a branch: this unit, the whole address and no label after it.
+        patterns = sc._current_statute_branch_patterns(
+            corpus_citation_path, item.path, strict_terminal=True
         )
-    count = len(missing)
-    rest = count - len(lines)
-    if rest:
-        lines.append(f"- and {rest} more, not printed here.")
-    form = sc._branch_reason_citation_form(
-        corpus_citation_path, _branch_of(missing[0], source_text)
-    )
-    # A manual or form unit gets no credit for a deferral, so none is offered.
-    deferral = (
-        ", or by a deferral whose `reason` holds that passage in quotation marks or "
-        "the address"
-        if sc._manual_or_form_module_target(corpus_citation_path) is None
-        else ""
-    )
+        if (
+            _states_nothing(text)
+            or item.path in cited
+            or any(
+                pattern.search(words)
+                for pattern in patterns
+                for words in (*sources, *(reason for _output, reason in around))
+            )
+            or any(
+                item.start <= start
+                and end <= item.end
+                and sc._holds_a_whole_word(
+                    source_text, max(start, item.words_start), end
+                )
+                for start, end in passages
+            )
+        ):
+            continue
+        address = sc._branch_citation(
+            corpus_citation_path,
+            sc.SourceStructureBranch(
+                path=item.path,
+                kind="paragraph",
+                label=item.labels[-1],
+                text=text,
+                start=item.start,
+                end=item.end,
+                display_path=item.labels,
+            ),
+        )
+        lines.append(
+            f"- {address} (characters {item.start}:{item.end}): "
+            f"`{sc._bounded_source_feedback_excerpt(text, limit=120)}`"
+            + (f" Deferral around it: `{around[0][0]}`." if around else "")
+        )
+    if not lines:
+        return ()
+    count, rest = len(lines), len(lines) - MAX_LISTED_PARAGRAPHS
+    if rest > 0:
+        lines = [*lines[:MAX_LISTED_PARAGRAPHS], f"- and {rest} more."]
     return (
         ValidationIssue(
-            "[complete-source-unit:structure] "
-            f"{count} paragraph{'s' if count > 1 else ''} of {corpus_citation_path} "
-            f"begin{'' if count > 1 else 's'} inside a line after a finished "
-            "sentence, and no rule and no deferral names or quotes "
-            f"{'them' if count > 1 else 'it'}. Answer for each by a proof excerpt of "
-            "its own words that the unit prints once, or by a rule's `source:` with "
-            f"its address, in the form `{form or corpus_citation_path}`{deferral}. "
-            "The outline can be wrong above a paragraph's last label: where the law "
-            "gives another address than the one here, use a passage.\n"
-            + "\n".join(lines),
+            f"[complete-source-unit:structure] {corpus_citation_path} has {count} "
+            f"paragraph{'s' if count > 1 else ''} that the outline leaves out and that "
+            "no rule cites by this address or quotes. Above its last label an address "
+            "can differ from the law's.\n" + "\n".join(lines),
             check=CHECK_PARAGRAPH_AFTER_REFERENCE,
             subject=IssueSubject(citation=corpus_citation_path),
-            expected="a rule or a deferral that names or quotes each paragraph",
-            found=f"{count} unanswered",
+            expected="a rule that cites or quotes each paragraph",
+            found=f"{count} not cited",
         ),
     )
