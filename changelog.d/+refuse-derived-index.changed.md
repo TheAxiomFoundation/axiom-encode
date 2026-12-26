@@ -1,0 +1,1 @@
+The reviewed-candidate promotion refuses a candidate that changes the derived index `.axiom/index/provisions_to_rules.json`, for one unit and for a batch. `rulespec-us` no longer tracks that file and refuses a tracked copy, so such a candidate could not land.

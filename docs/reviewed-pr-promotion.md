@@ -11,9 +11,10 @@ approval.
 
 The central `targeted-signed-reencode.yml` workflow, dispatched on encoder main,
 can promote one new primary and companion from a same-repository RuleSpec PR
-based on current RuleSpec main. The optional derived reverse index is the only
-other permitted changed file. Existing-module replacements, stacked PR bases,
-forks, workflow changes, manifests, imports, queues and repair inputs are refused.
+based on current RuleSpec main. No other file may change; the derived reverse
+index (`.axiom/index/provisions_to_rules.json`) is refused too. Existing-module
+replacements, stacked PR bases, forks, workflow changes, manifests, imports,
+queues and repair inputs are refused.
 Admission compares every changed leaf by path, type, mode and object ID.
 Both the PR file list and the immutable comparison file list must agree
 exactly with that difference. Later live revalidation checks mutable
@@ -523,10 +524,8 @@ whose change set is exactly `k` units, `1 <= k <= MAX_PROMOTION_UNITS`:
 - Each unit is a complete pair: its new primary and its new companion. A unit
   without its companion, or a companion without its primary, is refused.
 - Every path is new on `main` and has status `added`.
-- No other file is changed, added, deleted or renamed. The one exception is the
-  derived reverse index (`.axiom/index/provisions_to_rules.json`), which is
-  permitted as for a single unit. It is one file for the repository, not one
-  per unit.
+- No other file is changed, added, deleted or renamed. This includes the
+  derived reverse index (`.axiom/index/provisions_to_rules.json`).
 - No primary and no citation is named twice, so no path belongs to two units.
 - Every unit is checked as the selector of a single-unit promotion is
   (country, canonical path, primary YAML).
@@ -841,7 +840,7 @@ off again (see "Known limit" under "Admission basis"); look at the recent runs
 of the workflow after a rollback.
 
 **State of the review's items.** Each item was named as necessary before the
-switch goes on; items 3 to 5 were open when it did, and item 5 still is.
+switch goes on; items 3 to 5 were open when it did.
 
 1. **No unit passes because of another unit, and no unit is refused beside
    another.** Done: each unit is validated twice ("Each unit is validated
@@ -876,9 +875,10 @@ switch goes on; items 3 to 5 were open when it did, and item 5 still is.
    routes on the overlay with a probe validator.
    CI runs the test on the engine commit of `ci.yml`; on 2026-12-24 it was
    also run on the commit that the signing runs use, `89571cc2a938`.
-5. **The derived index.** **Open.** Decide whether its content must reflect
-   exactly the `k` units. Today nothing in this lane checks the content of
-   the index, for a batch as for a single unit.
+5. **The derived index.** Done: the lane refuses it, for a batch and for a
+   single unit. `rulespec-us` builds the index from the modules, does not track
+   it, and has a test that fails when anything under `.axiom/index/` is
+   tracked, so a candidate that carried it could not land.
 
 ### What is not built
 

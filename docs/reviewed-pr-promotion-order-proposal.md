@@ -84,7 +84,7 @@ What changes:
    All three must describe an unreviewed promotion truthfully.
 2. **Every scope check stays, including the base binding.** Same repository,
    PR open and unmerged, base `main` at its current head, candidate strictly
-   ahead, new primary plus companion only (optional reverse index), target
+   ahead, new primary plus companion only, target
    paths absent from main, complete tree delta, regular blobs, branch tip
    equals head, no outstanding changes-requested review, central workflow run
    on encoder main. Scope is judged against the base tree, so the base must
@@ -101,7 +101,7 @@ What changes:
    maintainers have not settled: a trusted guard that branch protection
    requires. It binds to the
    approved content hashes over the complete final PR delta (primary,
-   companion, manifest and any permitted reverse index), not to the head
+   companion and manifest), not to the head
    SHA, because "update branch" under strict protection creates a new
    head with the same content. An approval survives a base-only update only
    when the approved content and the permitted scope are unchanged.

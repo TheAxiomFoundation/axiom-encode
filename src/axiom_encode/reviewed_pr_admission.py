@@ -1197,7 +1197,7 @@ def _require_immutable_delta(
             if new is not None and (new["type"] != "blob" or new["mode"] != "100644"):
                 raise AdmissionError("changed candidate file is not a regular blob")
     # PR files can race or contradict an immutable comparison. Neither can
-    # substitute a permitted index for a workflow changed at the approved SHA.
+    # hide a workflow changed at the approved SHA.
     for evidence in (files, comparison.get("files")):
         if not isinstance(evidence, list):
             raise AdmissionError("immutable comparison lacks its file delta")
@@ -1897,9 +1897,9 @@ def _batch_scope_issue(
     """Name the unit or the file that makes a batch's change set wrong.
 
     The change set of the candidate must be exactly the named units: each
-    unit's primary and companion, both added, and at most the derived index
-    besides. A unit the operator did not name shows as a file of no named
-    unit; a named unit the candidate lacks shows as a missing file.
+    unit's primary and companion, both added, and nothing else. A unit the
+    operator did not name shows as a file of no named unit; a named unit the
+    candidate lacks shows as a missing file.
     """
     status = {}
     for item in files:
@@ -1917,7 +1917,7 @@ def _batch_scope_issue(
             if status[path] != "added":
                 return f"candidate PR does not add {path} of {label}"
     for path in sorted(status):
-        if path not in owned and path != INDEX_PATH:
+        if path not in owned:
             return (
                 f"candidate PR changes {path}, which belongs to no unit named "
                 "in the dispatch"
@@ -2044,9 +2044,10 @@ def verify_reviewed_pr(
     of the run (``False``) or an independent enrolled owner's approval of the
     exact head (``True``). The admission names its basis.
 
-    New modules only. The exact primary/companion and optional derived index
-    are the only allowed changes. No fork, stacked base, deleted/renamed file,
-    signed-manifest change, workflow change or unrelated candidate is admitted.
+    New modules only. The exact primary and companion are the only allowed
+    changes; the derived index (``INDEX_PATH``) is refused like any other file.
+    No fork, stacked base, deleted/renamed file, signed-manifest change,
+    workflow change or unrelated candidate is admitted.
 
     A ``BatchPromotionSelector`` (``MULTI_UNIT_PROMOTION_ENABLED``) names every
     unit of the candidate. The same reads and rules apply; the change set must
@@ -2320,15 +2321,9 @@ def _verify_reviewed_pr_once(
             raise AdmissionError(issue)
     if (
         len(set(paths)) != len(paths)
-        or not expected.issubset(paths)
-        or not set(paths).issubset(expected | {INDEX_PATH})
+        or set(paths) != expected
         or before.get("changed_files") != len(files)
-        or any(
-            item.get("status") != "added"
-            for item in files
-            if item.get("filename") in expected
-        )
-        or any(item.get("status") not in {"added", "modified"} for item in files)
+        or any(item.get("status") != "added" for item in files)
     ):
         raise AdmissionError("candidate PR changes files outside its new module scope")
 
