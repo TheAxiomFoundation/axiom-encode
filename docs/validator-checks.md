@@ -1623,6 +1623,8 @@ of any label in it:
 - It stands below a line that opens an example ("Example of a late claim", "This example
   shows", "Illustration", or a sentence that starts with "For example" and ends with a colon or a dash), or below a
   lead-in with a colon or a dash that names one, but for "for example" inside a clause.
+- A single letter follows a printed formula, a variable introduction such as
+  "where—" or "in which—", or a table heading. It may identify an operand or a row.
 - It stands below a lead-in that quotes other law ("After section 8(2), insert:") or
   reads wording into it ("Section 9 applies as if subsection (2) were worded as
   follows:"), also with the start of the quotation behind it, or below a sentence such as

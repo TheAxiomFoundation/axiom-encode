@@ -708,6 +708,35 @@ def test_examples_and_quoted_wording_are_no_paragraphs(body, quotes):
     assert "can be of other text" in str(unread)
 
 
+@pytest.mark.parametrize(
+    "intro",
+    [
+        "The amount is calculated using the formula—\na + b\nwhere—",
+        "where—",
+        "The total is defined below, in which—",
+        "a + b",
+    ],
+)
+def test_formula_operands_are_no_paragraphs(intro):
+    body = (
+        f"1\nA notice must be given.\n3\n{intro}\na\nis the annual charge\n"
+        "b\nis the late payment fee.\n"
+    )
+    analysis = analyze(body, [rule(source=f"{NZ}(1), {NZ}(3)")], marks_of(body))
+    assert asked(analysis) == []
+    assert found(analysis, UNREAD)
+
+
+def test_licence_fee_rows_are_no_paragraphs():
+    body = (
+        "1\nA notice must be given.\n3\nThe following table sets out the fees:\n"
+        "Licence type    Fee\na\nAnnual $50\nb\nTemporary $20\n"
+    )
+    analysis = analyze(body, [rule(source=f"{NZ}(1), {NZ}(3)")], marks_of(body))
+    assert asked(analysis) == []
+    assert found(analysis, UNREAD)
+
+
 def test_a_repealed_item_with_words_behind_it_gives_no_parts():
     row = (
         "1\nA person who—\na\nknowingly makes a false statement; or\nb\n{}\n3\n"

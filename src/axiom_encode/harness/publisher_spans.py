@@ -74,6 +74,15 @@ _EXAMPLE = re.compile(
     r"|(?:\A|[.] )(?:for|by way of) (?:example|illustration)\b.*[:\u2014]\Z",
     re.IGNORECASE,
 )
+# A letter below a formula or a column heading may name a variable or a row.
+_FORMULA_OR_TABLE = re.compile(
+    r"\b(?:where|in which|formula)\s*[:,—-]?\Z"
+    r"|\b[a-z]\s*[-+×÷*/=−]\s*(?:\(|[a-z]\b|\d)"
+    r"|^table\b|^\w[^.;:—]*(?:\t| {2,}|\|)\s*\w[^.;:—]*\Z"
+    r"|^(?:item|description|class|type|licence|category)\b.*\b(?:fee|amount|rate)\b"
+    r"|^(?:fee|amount|rate)(?:\s*\([^)]*\))?\Z",
+    re.IGNORECASE,
+)
 _ENDS_AN_ITEM = re.compile(r"(?:[;.\]]|[;,] (?:and|or|but))\Z")
 _DASH, _TWO_LEVELS = "\u2014", "can be read at two levels"
 _BELOW_AN_OPENING = "stands below words that open another list or a quotation"
@@ -320,14 +329,22 @@ class _Habits:
         self.other_text = ""
         marked, unmarked = {*self._starts}, set()
         opening = stop = end = sentence = ""
+        possible_data = ""
         above: dict[int, _Words] = {}
         for line in re.finditer(r"\S[^\r\n]*", text):
             if line.start() in marked:
+                if possible_data and re.fullmatch(r"[a-zA-Z]", line.group().strip()):
+                    self.other_text = (
+                        f"labels below `{possible_data}` can be of other text"
+                    )
+                possible_data = ""
                 # A label without words of its own opens the list below it.
                 above[line.start()] = _Words(opening or _DASH, stop, end)
                 opening = stop = end = sentence = ""
                 continue
             words = line.group().rstrip().replace("\u2013", _DASH)
+            if _FORMULA_OR_TABLE.search(words[-300:]):
+                possible_data = words[-40:]
             if found := _LABEL_OF_A_LINE.match(words):
                 unmarked.add(found[found.lastindex])
             # A lead-in can run over two lines. Its last 300 characters are enough.
