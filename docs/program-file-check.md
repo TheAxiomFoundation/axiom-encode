@@ -28,7 +28,7 @@ These are refused anywhere in the repository, because a path could lead around t
 1. A new or changed YAML file that holds rules has to stand under `legislation`, `policies`, `regulations` or `statutes`. `guard-generated` looks only there.
 2. A new or changed file in these folders needs a signed record in `.axiom/encoding-manifests/` with its path and its sha256. The record has to go back to work that `guard-generated` accepts.
 
-The second lock reads records with `program_assemble.signing_evidence` and asks the guard's own functions what a record goes back to. These count:
+The second lock takes the signature check from `program_assemble` and asks the guard's own functions what a record goes back to. These count:
 
 - a run of the encoder, a reviewed candidate, a reviewed repair, or a legacy migration,
 - a pin refresh of a file that the encoder made,
