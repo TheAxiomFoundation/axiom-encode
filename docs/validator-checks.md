@@ -2484,6 +2484,62 @@ rule belongs to each amount. A computation can read another local parameter
 while the record names a correct copy. Swapped limits can pass if their
 records also swap targets. A later upstream change triggers no recheck.
 
+## Requirement marks
+
+A page can state a requirement: "A household must live in the State in which it
+files an application." The rule says who passes. The mark says that nobody gets
+the benefit without passing, so that a tool that joins rules into a program can
+tell a requirement from a definition:
+
+```yaml
+rules:
+  - name: household_lives_in_state
+    kind: derived
+    entity: Household
+    dtype: Judgment
+    metadata:
+      requirement:
+        benefit: snap
+        puts_out: household
+        quote: "A household must live in the State in which it files an application."
+```
+
+- `benefit` is one of a closed list, today only `snap`.
+- `puts_out` is `household` or `person`: whom a failed test puts out.
+- `quote` is the page's sentence.
+
+The encoder's prompt asks for the mark only on a page on SNAP: 7 U.S.C. 2011 to
+2036, 7 CFR part 273, and the States' SNAP manuals by their corpus path
+(`_SNAP_PAGE` in [`encoder.py`](../src/axiom_encode/prompts/encoder.py)). A manual on
+several programs is on that list only if its name in the path begins with `snap`,
+as Indiana's does.
+
+`rulespec:requirement-mark/invalid`
+([`requirement_marks.py`](../src/axiom_encode/harness/requirement_marks.py)) refuses a
+finished file in the CI step if a mark
+
+- isn't one mapping with exactly the three keys, each a text, or has a `puts_out`
+  other than the two;
+- names a benefit that isn't on the list;
+- stands on anything but a `derived` rule of dtype `Judgment` about the entity that it
+  puts out (`Household` or `Person`);
+- quotes words that don't stand word for word on the page that
+  `corpus_citation_path` names in the bound law release, white space aside. A text
+  that a caller hands in doesn't count.
+
+What the check can't tell, and a reader has to look at on the page:
+
+- whether the sentence states a requirement for SNAP, and not a definition or an
+  option of the State;
+- whether the quote leaves out a "No", an "Only" or an exception beside it;
+- whether the rule holds for whoever passes, and not for whoever is barred;
+- whether a requirement of the page has no mark. No check asks for one.
+
+`requirement: null` is no mark. A repair that sends a rule again without its mark
+loses the mark, as it loses anything else that it leaves out of a rule. The rules
+engine reads over a rule's `metadata`. The review digest and `replacement-check` see a
+mark as they see other `metadata` of a rule.
+
 ## Publish the registry
 
 - `axiom-encode checks` lists the checks; `axiom-encode checks --json` prints

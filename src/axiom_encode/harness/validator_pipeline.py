@@ -265,6 +265,7 @@ from .proof_validator import (
 )
 from .publisher_history_notes import corpus_publisher_history_notes
 from .publisher_spans import corpus_publisher_spans
+from .requirement_marks import find_requirement_mark_issues
 from .same_case_execution import (
     ExecutionCapture,
     ExecutionOverlayOrigin,
@@ -37229,6 +37230,18 @@ def _extract_source_verification_text(
     )
 
 
+def _cited_page_text(content: str) -> str | None:
+    """The body of the module's own page in the bound law release.
+
+    Never a text that a caller hands in: that one can be another page. ``None``
+    when the module names no page, or the release has none under that name.
+    """
+    try:
+        return _extract_source_verification_text(content)
+    except CorpusResolutionError:
+        return None
+
+
 def _format_source_verification_paths(citation_paths: tuple[str, ...]) -> str:
     if len(citation_paths) == 1:
         return f"`{citation_paths[0]}`"
@@ -43840,6 +43853,15 @@ class ValidatorPipeline:
         manual_advice = self._manual_outcome_exception_advice(
             content,
             validation_source_texts=validation_source_texts,
+        )
+
+        # Last, because some steps above ask whether there is an issue already.
+        issues.extend(
+            find_requirement_mark_issues(
+                content,
+                page_text=lambda: _cited_page_text(content),
+                module=self._compile_issue_module(rules_file),
+            )
         )
 
         # A finding of a check declared advisory is kept, apart from the

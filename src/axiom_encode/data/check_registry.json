@@ -2392,6 +2392,18 @@
       "why": "Without the flag the test-input check skips the module, and its own repository no longer asks for a proof on each policy rule."
     },
     {
+      "category": "rulespec:requirement-mark",
+      "cause": "encoder_output",
+      "fix": "Correct what the message names. If the page states no requirement for the benefit, write `requirement: null`.",
+      "gate": "ci",
+      "id": "rulespec:requirement-mark/invalid",
+      "requires": "`metadata.requirement` is one mapping with exactly `benefit` (`snap`), `puts_out` (`household` or `person`) and `quote`. It stands on a rule of `kind: derived` and `dtype: Judgment` about the entity that it puts out (`Household` or `Person`). The quote stands word for word in the text of the module's own `corpus_citation_path`.",
+      "severity": "important",
+      "site": "axiom_encode/harness/requirement_marks.py:find_requirement_mark_issues",
+      "title": "A requirement mark is wrong",
+      "why": "A program joins the marked rules and answers no when one of them fails. A wrong mark refuses a household or a person that the law lets in."
+    },
+    {
       "category": "rulespec:source-relation",
       "cause": "encoder_output",
       "fix": "Read the page again. If the file misread it, correct the file. If the page prints something different from the federal rule, keep what the page prints and leave the record out.",
