@@ -1002,8 +1002,9 @@ def explain(issues, failures):
                     + " No rule and no accepted deferral answers it."
                     * (path in row.get("silent", ()))
                     + " Let every other rule that reads the amount cite that part or quote"
-                    f" its words, and assert it above {law['result']} in a case from that"
-                    f" day on. Or end both versions before {day}, and defer"
+                    " its words, and nothing else of the clause, and assert it above"
+                    f" {law['result']} in a case from that day on. Or end both versions"
+                    f" before {day}, cite the part in no rule, and defer"
                     f" `{output}#...` until a provision that its own words cite is encoded."
                 )
         else:
