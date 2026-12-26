@@ -1252,7 +1252,9 @@ MISREAD_ANCHORS = (
 
 
 def analyze(
-    cases: tuple[dict[str, object], ...], module: str = PARAGRAPH_LIMBS
+    cases: tuple[dict[str, object], ...],
+    module: str = PARAGRAPH_LIMBS,
+    source: str = REGULATION_14,
 ) -> list[str]:
     bindings = vp.collect_artifact_numeric_bindings(
         module,
@@ -1262,7 +1264,7 @@ def analyze(
     profile = vp._numeric_profile_for_citation_path(CITATION)
     result = sc.analyze_complete_source_unit(
         module,
-        REGULATION_14,
+        source,
         corpus_citation_path=CITATION,
         test_cases=list(cases),
         extract_numeric_occurrences=functools.partial(
@@ -1449,6 +1451,136 @@ def test_a_right_model_clears_the_gate_under_another_rule_name() -> None:
         yaml.safe_dump([*SIX_CASES, LIMB_B_PAIR, LIMB_C_PAIR]).replace(old, new)
     )
     assert analyze(tuple(cases), PARAGRAPH_LIMBS.replace(old, new)) == []
+
+
+def test_only_branch_discovery_reads_the_exclusion_wording() -> None:
+    text = "The claimant is not a person who pays rent."
+    with sc._condition_cue_scope(CITATION):
+        assert sc._source_exception_or_applicability_matches(text) == ()
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "regulation_14_3_b_regulation_{}_applies",
+        "regulation_14_3_b_applies_regulation_{}",
+        "excluded_by_regulation_{}",
+    ],
+)
+def test_an_input_may_name_its_own_place_before_the_regulation(name: str) -> None:
+    module = PARAGRAPH_LIMBS
+    cases = yaml.safe_dump([*SIX_CASES, LIMB_B_PAIR, LIMB_C_PAIR])
+    for number in (15, 16, 19):
+        old, new = f"regulation_{number}_applies", name.format(number)
+        module, cases = module.replace(old, new), cases.replace(old, new)
+    assert analyze(tuple(yaml.safe_load(cases)), module) == []
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["regulation_20_applies", "regulation_14_3_b_excluded_by_regulation_20"],
+)
+def test_a_toggle_named_after_another_regulation_does_not_count(name: str) -> None:
+    module = PARAGRAPH_LIMBS
+    cases = yaml.safe_dump([*SIX_CASES, LIMB_B_PAIR, LIMB_C_PAIR])
+    for number in (15, 16, 19):
+        old, new = f"regulation_{number}_applies", f"{name}_{number}x"
+        module, cases = module.replace(old, new), cases.replace(old, new)
+    [issue] = analyze(tuple(yaml.safe_load(cases)), module)
+    assert "is not a person to whom" in issue
+
+
+def condition_module(formula: str, *inputs: str) -> str:
+    return yaml.safe_dump(
+        {
+            "format": "rulespec/v1",
+            "module": {"source_verification": {"corpus_citation_path": CITATION}},
+            "inputs": [
+                {"name": name, "entity": "Person", "dtype": "Boolean", "period": "Day"}
+                for name in inputs
+            ],
+            "rules": [
+                {
+                    "name": "person_is_entitled_to_reduction",
+                    "kind": "derived",
+                    "entity": "Person",
+                    "dtype": "Judgment",
+                    "period": "Day",
+                    "source": CITATION,
+                    "metadata": {
+                        "proof": {
+                            "atoms": [
+                                {
+                                    "path": "versions[0].formula",
+                                    "kind": "condition",
+                                    "source": {"corpus_citation_path": CITATION},
+                                }
+                            ]
+                        }
+                    },
+                    "versions": [{"effective_from": "0001-01-01", "formula": formula}],
+                }
+            ],
+        }
+    )
+
+
+@pytest.mark.parametrize(
+    ("source", "inputs", "right", "wrong"),
+    [
+        (
+            "A person is not entitled to a reduction if the person is in custody "
+            "and is not a person to whom regulation 5 applies.",
+            ("person_is_in_custody", "regulation_5_applies"),
+            (
+                "not (person_is_in_custody and not regulation_5_applies)",
+                lambda custody, applies: not (custody and not applies),
+            ),
+            (
+                "person_is_in_custody and not regulation_5_applies",
+                lambda custody, applies: custody and not applies,
+            ),
+        ),
+        (
+            "A person is entitled to a reduction if the person is a resident and "
+            "is not a person who is in custody.",
+            ("person_is_resident", "person_is_in_custody"),
+            (
+                "person_is_resident and not person_is_in_custody",
+                lambda resident, custody: resident and not custody,
+            ),
+            (
+                "not person_is_resident and not person_is_in_custody",
+                lambda resident, custody: not resident and not custody,
+            ),
+        ),
+    ],
+)
+def test_the_exclusion_wording_does_not_cut_an_if_branch(
+    source: str, inputs: tuple[str, str], right: tuple, wrong: tuple
+) -> None:
+    found = {}
+    for label, (formula, holds) in (("right", right), ("wrong", wrong)):
+        cases = tuple(
+            {
+                "name": f"{first}_{second}",
+                "period": case("x")["period"],
+                "input": {
+                    f"{MODULE}#input.{name}": value
+                    for name, value in zip(inputs, (first, second), strict=True)
+                },
+                "output": {
+                    f"{MODULE}#person_is_entitled_to_reduction": (
+                        "holds" if holds(first, second) else "not_holds"
+                    )
+                },
+            }
+            for first in (True, False)
+            for second in (True, False)
+        )
+        found[label] = analyze(cases, condition_module(formula, *inputs), source)
+    assert found["right"] == []
+    assert any("require paired positive/blocking cases" in i for i in found["wrong"])
 
 
 def test_regulation_14_condition_branches() -> None:

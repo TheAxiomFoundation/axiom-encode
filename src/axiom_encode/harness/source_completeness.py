@@ -48159,6 +48159,14 @@ def _source_exception_branches(
         )
         matches_by_clause.setdefault(clause, []).append(match)
 
+    # A clause with another condition word is one branch per such word, as before
+    # the UK exclusion wording. Cut at "is not a person who", its "if" branch would
+    # lose the words that say what the condition does.
+    for clause, found in matches_by_clause.items():
+        matches_by_clause[clause] = [
+            match for match in found if match.re is not _UK_CONDITION
+        ] or found
+
     for (
         clause_start,
         clause_end,
@@ -52781,13 +52789,16 @@ def _exception_witnesses_for_branch(
                     references.group()
                 )
             }
+            # `regulation_14_3_b_regulation_15_applies` names its own place first.
             toggled_exception_selectors = {
                 witness
                 for witness in toggled_exception_selectors
                 if not (
-                    ref := re.match(r"regulation_(\d+[a-z]*)_", witness.selector_name)
+                    named := re.findall(
+                        r"regulation_(\d+[a-z]*)(?![a-z0-9])", witness.selector_name
+                    )
                 )
-                or ref[1] in numbers
+                or not numbers.isdisjoint(named)
             }
     # Pairs proven only by the module's reads bind through the clause-owned
     # comparison route below, never through the name or cue routes.

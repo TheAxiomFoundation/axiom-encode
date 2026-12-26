@@ -1,1 +1,1 @@
-Ask for a case pair where UK law excludes a person by the words "is not a person who" or "is not a person to whom" (#2153).
+Ask for a case pair where UK law excludes a person by the words "is not a person who" or "is not a person to whom" (#2153). A clause that holds another condition word keeps its branches. For a list of regulations, an input named after another regulation does not count.
