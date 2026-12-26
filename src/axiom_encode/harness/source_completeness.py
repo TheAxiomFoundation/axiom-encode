@@ -2747,19 +2747,24 @@ _SOURCE_BOUND_RUNTIME_GAP_LANGUAGE = re.compile(
     r")[a-z-]*\b",
     flags=re.IGNORECASE,
 )
+# Each example prints a branch that is nothing but a cross-reference. A branch
+# with a condition of its own would teach the model to defer that condition too.
 _IMPRECISE_DEFERRAL_RETRY_EXAMPLE = """\
-    - output: de:statutes/estg/32a/6#surviving_spouse_splitting_tax
-      reason: Cannot be computed until the joint-assessment conditions cited in EStG § 26 are encoded."""
-# U.S. encodes get a U.S. example: 26 U.S.C. 24(c)(1) defines a qualifying
-# child by reference to section 152(c).
+    # made-up branch: "(1) Die Veranlagung von Ehegatten richtet sich nach § 26."
+    - output: de:statutes/estg/99/1#spousal_assessment
+      reason: Cannot be computed until de/statute/estg/26 is encoded."""
+# U.S. encodes get a U.S. example.
 _US_IMPRECISE_DEFERRAL_RETRY_EXAMPLE = """\
-    - output: us:statutes/26/24/c/1#ctc_qualifying_child
-      reason: Cannot be computed until the qualifying child definition cited in 26 U.S.C. 152(c) is encoded."""
+    # branch: "(g) For purposes of this section, marital status shall be determined under section 7703."
+    - output: us:statutes/26/63/g#marital_status
+      reason: Cannot be computed until 26 U.S.C. 7703 is encoded."""
 _IMPRECISE_DEFERRAL_RETRY_SHAPE = """\
 Required shape (adapt the output and cited dependency to the omitted branch):
 module:
   deferred_outputs:
 {example}
+The example's branch only refers to another provision; a condition that the branch \
+states itself is encoded, not deferred. \
 `output` and `reason` are required; `blocked_by` is optional and, when present, \
 must list exact absolute upstream RuleSpec outputs. When no external legal dependency \
 exists, cite the exact current source branch and name its concrete source-stated missing \
