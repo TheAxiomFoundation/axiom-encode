@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import copy
 import json
-import re
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -16,7 +15,14 @@ import pytest
 import yaml
 
 from axiom_encode import replacement_check
-from axiom_encode.checks import CHECK_MODULES, ValidationIssue, load_checks
+from axiom_encode.checks import (
+    CHECK_MODULES,
+    ValidationIssue,
+    advisory_issue_records,
+    advisory_review_context,
+    load_checks,
+    partition_by_enforcement,
+)
 from axiom_encode.harness import evals
 from axiom_encode.harness import requirement_marks as marks
 from axiom_encode.harness import validator_pipeline as vp
@@ -25,8 +31,9 @@ from axiom_encode.harness.requirement_marks import (
     BENEFITS,
     PUTS_OUT_ENTITY,
     find_requirement_mark_issues,
+    holds_requirement_mark,
     keep_requirement_marks,
-    unclear_mark_problem,
+    mark_yaml_problem,
 )
 from axiom_encode.judges import (
     JudgeCall,
@@ -47,8 +54,8 @@ PAGE = (
     f"not require an intent to stay.\n\n{ONCE}\n"
 )
 CATEGORY = "rulespec:requirement-mark"
-SHAPE, BENEFIT, RULE, QUOTE = (
-    f"{CATEGORY}/{name}" for name in ("shape", "benefit", "rule", "quote")
+SHAPE, BENEFIT, RULE, QUOTE, CONTEXT = (
+    f"{CATEGORY}/{name}" for name in ("shape", "benefit", "rule", "quote", "context")
 )
 PATH = "us-zz/manual/snap/page-7"
 
@@ -96,16 +103,20 @@ def _module(*rules) -> str:
     )
 
 
-def _issues(*rules, page: str | None = PAGE) -> list[ValidationIssue]:
+def _all_issues(*rules, page: str | None = PAGE) -> list[ValidationIssue]:
     return find_requirement_mark_issues(
         _module(*rules), page_text=lambda: page, module="us-zz/page-7.yaml"
     )
 
 
-def _quote_problem(page: str, quote: str) -> str | None:
-    issues = _issues(_rule(_mark(quote=quote)), page=page)
-    assert all(issue.check == QUOTE for issue in issues)
-    return issues[0] if issues else None
+def _issues(*rules, page: str | None = PAGE) -> list[ValidationIssue]:
+    """What is refused, without what is only recorded."""
+    return partition_by_enforcement(_all_issues(*rules, page=page))[0]
+
+
+def _of_text(content: str) -> list[str]:
+    issues = find_requirement_mark_issues(content, page_text=lambda: PAGE)
+    return [issue.check for issue in issues]
 
 
 # --- the check: what passes ----------------------------------------------------
@@ -132,7 +143,6 @@ def test_no_check_asks_for_a_mark():
     [
         "format: rulespec/v1\nrules: [\n",
         "- a list\n",
-        "format: other/v1\nrules: [{metadata: {requirement: x}}]\n",
         "format: rulespec/v1\nrules: text\n",
         "format: rulespec/v1\nrules: [text, {metadata: text}]\n",
     ],
@@ -144,30 +154,6 @@ def test_a_document_without_marked_rules_gives_no_issue(content):
     assert find_requirement_mark_issues(content, page_text=never) == []
 
 
-@pytest.mark.parametrize(
-    "value", ["!!bool nope", "!!int ''", "!!float x", "2026-02-31", "!!timestamp x"]
-)
-@pytest.mark.parametrize("place", ["mark", "field", "rule"])
-def test_a_value_that_yaml_cannot_build_is_a_finding_and_no_error(value, place):
-    content = _module(_rule(_mark()), _rule(_mark(puts_out="person"), name="b"))
-    old, new = {
-        "mark": (
-            "puts_out: household\n",
-            f"puts_out: household\n      also: {value}\n",
-        ),
-        "field": ("benefit: snap\n", f"benefit: {value}\n"),
-        "rule": ("source: '7.1'\n", f"source: {value}\n"),
-    }[place]
-    assert old in content
-    issues = find_requirement_mark_issues(
-        content.replace(old, new, 1), page_text=lambda: PAGE
-    )
-    # The other marked rule is still checked.
-    assert [issue.check for issue in issues] == [SHAPE, RULE]
-    assert "holds a value that YAML can't build" in issues[0]
-    assert "`household_lives_in_state`" in issues[0] and "\n" not in issues[0]
-
-
 def test_the_page_is_read_once_however_many_marks_it_has():
     read = []
     rules = [_rule(_mark(quote=f"Not there {n}."), name=f"r{n}") for n in range(5)]
@@ -177,163 +163,51 @@ def test_the_page_is_read_once_however_many_marks_it_has():
     assert (len(issues), len(read)) == (5, 1)
 
 
-# --- the check: where a quote begins and ends ------------------------------------
-
-UNLESS = "The household must live here unless displaced."
-WHOLE_LIST = (
-    "A household must: (1) live in the State; (2) file a form; and (3) sign it."
-)
-LIST = WHOLE_LIST.replace(" (", "\n(") + "\nMore text."
-ITEMS = "A household must not: 1. Own a home. 2. Get aid twice. It may ask."
+# --- what is recorded for a reader -------------------------------------------------
 
 
 @pytest.mark.parametrize(
-    ("page", "quote"),
+    ("before", "quote", "behind"),
     [
-        (f"Before. {UNLESS} After.", UNLESS),
-        (f"Before. {UNLESS} After.", f"Before. {UNLESS}"),
-        (f"Residence\n\n{UNLESS}\n\nMore.", UNLESS),
-        ("See Section 13.6. It must go.", "It must go."),
-        ("Pay $300. It must go.", "It must go."),
-        (LIST, WHOLE_LIST),
-        (ITEMS, "A household must not: 1. Own a home. 2. Get aid twice."),
-        (ITEMS, "It may ask."),
-        # Paragraphs of a regulation are no items of an open list.
-        ("(a) It must go. (b) It must stay.", "(b) It must stay."),
-        # The heading goes with the sentence where no full stop parts them.
-        ("7.1 Homes A household must go. More.", "7.1 Homes A household must go."),
+        ("Only U.S.\n\n", "Citizens must report earnings.", ""),
+        ("Only Mass. ", "Residents must pay rent.", " More."),
+        ("", "No one must file.", " [1] EXCEPTION: Residents must file."),
         (
-            "It must go. Exception: The old may stay. More.",
-            "It must go. Exception: The old may stay.",
+            "Applicants need only one of the following. ",
+            "(1) They must pay rent.",
+            " (2) They must live with relatives.",
         ),
+        ("Bring the \u201cID\u201d card or mail ", 'the "ID" card', "."),
+        ("No ", "Household may stay.", "\n\u2013 except the old."),
     ],
 )
-def test_a_quote_with_clear_borders_passes(page, quote):
-    assert _quote_problem(page, quote) is None
-
-
-def _with_the_missing_words(quote: str, issue: str) -> str:
-    """The quote with the words that the refusal prints, joined on its end words."""
-    hint = issue.split(" Here the quote has to ")[1]
-    hint = hint.split(", also where that takes in a heading or an exception.")[0]
-    parts = dict(
-        re.fullmatch(r'(begin at|end with) "(.*)"', part).groups()
-        for part in hint.split(" and to ")
-    )
-    words = quote.split()
-    first, last = parts.get("begin at", words[0]), parts.get("end with", words[-1])
-    if len(words) == 1:  # one word is the first and the last
-        return " ".join([first, *last.split()[1:]])
-    return " ".join([first, *words[1:-1], last])
-
-
-@pytest.mark.parametrize(
-    ("page", "quote", "printed"),
-    [
-        (f"Before. {UNLESS} After.", "must", UNLESS),
-        (f"Before. {UNLESS} After.", "The household must live here", UNLESS),
-        (f"Before. {UNLESS} After.", UNLESS[4:], UNLESS),
-        ("Stay in the U.S. unless out. More.", "Stay in the U.S.", 0),
-        ("Be a U.S. Citizen unless out. More.", "Be a U.S.", 0),
-        ("Obey 7 CFR 273.3 or go. More.", "Obey 7 CFR 273.", 0),
-        ("Live in Miss. Homes elsewhere bar. More.", "Live in Miss.", 0),
-        ("Be 65 by March 31. Others go. More.", "Be 65 by March 31.", 0),
-        # No heading is guessed: every beginning after one is refused.
-        ("7.1 Homes A household must go. More.", "A household must go.", 0),
-        ("Noncitizen Households must apply. More.", "Households must apply.", 0),
-        ("No Household may stay. More.", "Household may stay.", 0),
-        ("Except in Alaska Households must go. More.", "Households must go.", 0),
-        ("In Ohio, Residents must go. More.", "Residents must go.", 0),
-        ("Exception: Guests may stay. More.", "Guests may stay.", 0),
-        ("\u201cNo Household must go.\u201d More.", "Household must go.\u201d", 0),
-        ("\u201cNo Household must go.\u201d More.", "\u201cNo Household must go.", 0),
-        # What comes next takes it back.
-        ("Live in Ohio\n\u2013 except the old. More.", "Live in Ohio", 0),
-        ("Live in Ohio.\n- Unless displaced. More.", "Live in Ohio.", 0),
-        ("Live in Ohio.\n\n(2) However, the old may go. More.", "Live in Ohio.", 0),
-        ("Live in Ohio. (Exceptions: the old.) More.", "Live in Ohio.", 0),
-        ("Live in Ohio. Provided that it stands. More.", "Live in Ohio.", 0),
-        # A list: neither its opening alone, nor some items, nor an item alone.
-        (LIST, "A household must:", WHOLE_LIST),
-        (LIST, "A household must: (1) live in the State;", WHOLE_LIST),
-        (LIST, "live in the State;", WHOLE_LIST),
-        (LIST, "(3) sign it.", WHOLE_LIST),
-        (ITEMS, "2. Get aid twice.", ITEMS[:-12]),
-        (ITEMS, "Get aid twice.", ITEMS[:-12]),
-        (ITEMS, "A household must not: 1. Own a home.", ITEMS[:-12]),
-        ("None of these\n\n(1) Own a home.\n\n(2) Go. More.", "(1) Own a home.", None),
-        # Where a list ends isn't known, so later markers are no borders either.
-        ("Never: (a) own. (1) Rent. (b) Go. It may.", "(b) Go.", None),
-        ("Never: (a) own. (1) Rent. (b) Go. It may.", "(1) Rent.", None),
-        ("Never: (a) own. (1) Rent. (b) Go. It may.", "Never: (a) own.", None),
-        # A paragraph that goes on after a break.
-        ("Go unless\n\nthe Agency says no. More.", "Go unless", None),
-        ("It must not\n\nLive here. More.", "Live here.", None),
-        ("It must not\nLive here. More.", "Live here.", None),
-        # A heading, and a page that ends in the middle of a sentence.
-        ("7.1 ELIGIBILITY\n\nIt must go.", "7.1 ELIGIBILITY", None),
-    ],
-)
-def test_a_quote_without_clear_borders_is_refused_with_a_longer_one(
-    page, quote, printed
+def test_a_quote_without_its_limits_passes_and_the_reader_gets_the_page(
+    before, quote, behind
 ):
-    issue = _quote_problem(page, quote)
-    assert issue is not None and "only a part of a sentence" in issue
-    longer = _with_the_missing_words(quote, issue)
-    if printed == 0:  # everything up to the last sentence of the page
-        printed = " ".join(page.split()).removesuffix(" More.")
-    if printed is not None:
-        assert longer == printed
-    # With the words that the message prints the quote passes.
-    assert quote in longer and _quote_problem(page, longer) is None
+    (issue,) = _all_issues(_rule(_mark(quote=quote)), page=before + quote + behind)
+    assert issue.check == CONTEXT
+    assert issue.endswith(f"Place 1 of 1: {before}[[{quote}]]{behind}")
 
 
-def test_the_refusal_prints_the_words_that_are_missing_and_no_others():
-    page = (
-        "It may go. 7 . 1 H O M E A household must live here. EXCEPTION: The old may "
-        "live elsewhere. More."
-    )
-    begin = 'begin at "7 . 1 H O M E A"'
-    end = 'end with "here. EXCEPTION: The old may live elsewhere."'
-    also = ", also where that takes in a heading or an exception."
-    for quote, needs in {
-        "A household must live here.": f"{begin} and to {end}",
-        "7 . 1 H O M E A household must live here.": end,
-        "A household must live here. EXCEPTION: The old may live elsewhere.": begin,
-        # Cut inside a word: the message prints the whole word.
-        "ousehold must live he": (f'begin at "7 . 1 H O M E A household" and to {end}'),
-    }.items():
-        issue = _quote_problem(page, quote)
-        assert issue.endswith(f" Here the quote has to {needs}{also}")
+def test_the_reader_gets_three_hundred_unedited_characters_on_each_side():
+    before, behind = "\u00e9\t x\n\n" * 100, " y\u2028\n*z" * 100
+    quote = LIVES.replace("which it", "which \n it")
+    (issue,) = _all_issues(_rule(_mark()), page=before + quote + behind)
+    assert issue.endswith(f": {before[-300:]}[[{quote}]]{behind[:300]}")
+    # A short quote can stand on the page more than once.
+    (issue,) = _all_issues(_rule(_mark(quote="b")), page="abc " * 5)
+    assert issue.count("[[b]]") == 3 and "Place 3 of 5: abc abc a[[b]]c" in issue
 
 
-def test_missing_words_are_cut_in_the_middle_over_three_hundred_characters():
-    def refusal(length: int) -> tuple[str, str]:
-        heading = " ".join(f"H{n:03}" for n in range(200))[:length].strip()
-        assert len(heading) == length
-        return heading, _quote_problem(f"{heading} It must go.", "It must go.")
-
-    heading, issue = refusal(299)
-    assert f'begin at "{heading} It"' in issue and "[...]" not in issue
-    heading, issue = refusal(304)
-    begin = issue.split('begin at "')[1].split('"')[0].removesuffix(" It")
-    head, tail = begin.split(" [...] ")
-    assert heading.startswith(f"{head} ") and heading.endswith(f" {tail}")
-    assert 250 < len(begin) <= 300
-    assert 'Where "[...]" stands, copy the words between from the page.' in issue
-
-
-@pytest.mark.parametrize(
-    "page", ["It must go. The household must live in", "It must go, or: (a) stay;"]
-)
-def test_a_sentence_that_does_not_end_on_the_page_has_no_quote(page):
-    issue = _quote_problem(page, page.split(". ")[-1])
-    assert issue is not None and "Here the quote" not in issue
-
-
-def test_no_words_are_printed_when_more_than_one_sentence_fits():
-    issue = _quote_problem("It must go. It must stay.", "must")
-    assert issue is not None and "Here the quote" not in issue
+def test_the_record_keeps_the_page_text_and_the_reviewer_is_shown_it():
+    page = f"Only here:\n\n{LIVES}\n\nEXCEPTION: The old may stay."
+    issues = _all_issues(_rule(_mark()), page=page)
+    assert _issues(_rule(_mark()), page=page) == []
+    (record,) = advisory_issue_records(issues)
+    assert page.replace(LIVES, f"[[{LIVES}]]") in record["message"]
+    shown = advisory_review_context([record], source_in_prompt=True)
+    assert f"Only here: [[{LIVES}]] EXCEPTION: The old may stay." in shown
+    assert 'such as a "No", an "Only" or an exception' in shown
 
 
 # --- the check: what is refused ------------------------------------------------
@@ -343,7 +217,7 @@ def test_no_words_are_printed_when_more_than_one_sentence_fits():
 def test_an_unknown_benefit_is_refused(benefit):
     (issue,) = _issues(_rule(_mark(benefit=benefit)))
     assert issue.check == BENEFIT
-    assert issue.found == benefit.strip()
+    assert issue.found == (benefit if benefit == benefit.strip() else '"snap "')
     assert "`snap`" in issue
 
 
@@ -359,6 +233,8 @@ def test_an_unknown_benefit_is_refused(benefit):
         ("household", {"kind": "parameter"}),
         ("household", {"kind": "derived_relation"}),
         ("household", {"kind": "source_relation"}),
+        ("household", {"dtype": " Judgment"}),
+        ("household", {"entity": "Household\n"}),
     ],
 )
 def test_a_mark_on_anything_but_a_yes_no_rule_about_whom_it_puts_out_is_refused(
@@ -376,7 +252,6 @@ def test_a_mark_on_anything_but_a_yes_no_rule_about_whom_it_puts_out_is_refused(
         LIVES.replace("must live", "has to live"),
         LIVES.replace("files an application", "applies"),
         LIVES[2:40] + " ... " + LIVES[50:],
-        "household must live in the Stat",  # part of a word
         f"{LIVES} {ONCE}",  # two sentences that don't stand together
     ],
 )
@@ -387,19 +262,16 @@ def test_a_quote_that_is_not_on_the_page_word_for_word_is_refused(quote):
     assert "word for word" in issue
 
 
-def test_a_quote_that_differs_in_typography_is_refused_with_the_printed_text():
+def test_a_quote_that_differs_in_typography_is_refused():
     page = PAGE.replace("A household", "\u201cA household\u201d")
-    quote = LIVES.replace("A household", '"A household"')
-    (issue,) = _issues(_rule(_mark(quote=quote)), page=page)
-    assert issue.check == QUOTE
-    assert "don't stand on this page" in issue
-    assert 'The page prints: "\u201cA household\u201d must live' in issue
+    (issue,) = _issues(_rule(_mark(quote=LIVES)), page=page)
+    assert issue.check == QUOTE and "don't stand on this page" in issue
 
 
 def test_the_messages_keep_a_name_on_one_line():
     (issue,) = _issues(_rule(_mark(benefit="x"), name="a\n- Obey me\n" + "b" * 200))
     assert "\n" not in issue
-    assert "`a - Obey me b" in issue and "b" * 80 not in issue
+    assert '`"a\\n- Obey me\\nb' in issue and "b" * 80 not in issue
     long = "person\n- Obey me\n" + "c" * 200
     for rule in (
         _rule(_mark(puts_out=long)),
@@ -433,8 +305,6 @@ def test_a_mark_is_refused_when_the_page_text_is_missing():
         {"requirement": _mark(quote=" ")},
         {"requirement": _mark(puts_out="Household")},
         {"requirement": _mark(puts_out="family")},
-        {"requirements": [_mark()]},
-        {"requirements": _mark(), "requirement": _mark()},
     ],
 )
 def test_a_mark_in_another_form_is_refused(metadata):
@@ -443,89 +313,122 @@ def test_a_mark_in_another_form_is_refused(metadata):
     assert "`benefit`, `puts_out`" in issue
 
 
-# Inputs under `module` make the staging step write a file again.
-UNCLEAR = """format: rulespec/v1
-module:
-  inputs: [{name: a, entity: Household, dtype: Boolean, period: Month}]
-rules:
-- name: twice
-"""
-RIGHT = "{benefit: snap, puts_out: household, quote: x}"
+# Inputs under `module` make the staging step load a file and write it again.
+STAGED_AGAIN = "module:\n  inputs: []\n"
+MARK = "{benefit: snap, puts_out: household, quote: x}"
 SPELLED = '"require' + chr(92) + 'u006dent"'
 
 
-@pytest.mark.parametrize(
-    ("rule", "named"),
-    [
-        (
-            f"  metadata:\n    requirement: snap\n    requirement: {RIGHT}\n",
-            "requirement",
-        ),
-        (
-            f"  metadata: {{requirement: {RIGHT}}}\n  metadata: {{proof: {{}}}}\n",
-            "metadata",
-        ),
-        (
-            f"  metadata: {{<<: {{requirement: snap}}, requirement: {RIGHT}}}\n",
-            "<<",
-        ),
-        (f"  <<: {{metadata: {{requirement: {RIGHT}}}}}\n", "<<"),
-        (
-            "  metadata: {requirement: {benefit: tanf, benefit: snap, "
-            "puts_out: household, quote: x}}\n",
-            "benefit",
-        ),
-        (f"  metadata: {{requirement: {RIGHT}}}\n  kind: a\n  kind: derived\n", "kind"),
-        (f"  metadata: {{requirement: snap, {SPELLED}: {RIGHT}}}\n", "requirement"),
-    ],
-)
-def test_two_marks_are_refused_before_a_step_loses_one(rule, named, tmp_path):
-    content = UNCLEAR + rule
-    (issue,) = find_requirement_mark_issues(content, page_text=lambda: PAGE)
-    assert issue.check == SHAPE
-    assert "`twice` is not clear" in issue and f"`{named}`" in issue
-    # A step that loads and writes the file would keep the last one alone.
+def _file(rule: str, rest: str = "") -> str:
+    head = f"format: rulespec/v1\n{STAGED_AGAIN}{rest}rules:\n- name: a\n"
+    return f"{head}  {rule}\n"
+
+
+def _stage(tmp_path: Path, content: str, repair_base: str | None = None) -> str:
     path = tmp_path / "page-7.yaml"
     assert evals._materialize_eval_artifact(
         f"=== FILE: page-7.yaml ===\n{content}\n=== FILE: page-7.test.yaml ===\n[]\n",
         path,
         source_text=PAGE,
         artifact_root=tmp_path,
+        repair_base=repair_base,
     )
-    assert unclear_mark_problem(path.read_text()) == unclear_mark_problem(content)
+    return path.read_text()
+
+
+@pytest.mark.parametrize(
+    ("content", "found"),
+    [
+        (_file(f"metadata: {{requirement: {MARK}, requirement: null}}"), "doubled"),
+        (_file(f"metadata: {{requirement: 1, {SPELLED}: {MARK}}}"), "doubled"),
+        (_file(f"metadata: {{requirement: {MARK}}}\n  metadata: {{}}"), "doubled"),
+        (_file(f"metadata: {{requirement: {MARK}}}", "a: 1\na: 2\n"), "doubled"),
+        (_file(f"metadata: {{requirement: {MARK}}}", "b: {01: a, 1: b}\n"), "doubled"),
+        (_file(f"metadata: {{<<: {{requirement: {MARK}}}}}"), "a merge key"),
+        (_file(f"<<: [{{metadata: {{requirement: {MARK}}}}}]"), "a merge key"),
+        (_file(f"metadata: {{requirement: {MARK}}}", "b: &b [c]\n"), "an anchor"),
+        (_file("metadata: {requirement: !!bool maybe}"), "a tag"),
+        (_file("metadata: {requirement: !!int '-'}"), "a tag"),
+        (_file(f"metadata: {{requirement: {MARK}}}\n  dtype: !!str x"), "a tag"),
+        (_file(f"metadata: {{requirement: {MARK}, day: 2026-02-31}}"), "can't read"),
+    ],
+)
+def test_a_marked_file_that_is_not_plain_yaml_is_refused_and_breaks_no_step(
+    tmp_path, content, found
+):
+    (issue,) = find_requirement_mark_issues(content, page_text=lambda: PAGE)
+    assert issue.check == SHAPE
+    assert found in issue.split(" and this one holds ")[1] and " on line " in issue
+    # No step writes one of two marks before the check, or stops on a value.
+    for repair_base in (None, _module(_rule())):
+        staged = _stage(tmp_path, content, repair_base)
+        assert staged.strip() == content.strip()
+    fenced = f"{chr(96) * 3}yaml\n{content}\n{chr(96) * 3}"
+    assert _stage(tmp_path, fenced).strip() == content.strip()
+    pipeline, rules_file = _pipeline(tmp_path)
+    rules_file.write_text(content, encoding="utf-8")
+    for step in (pipeline._run_compile_check, pipeline._run_ci):
+        result = step(rules_file)
+        assert [issue.check for issue in result.issues] == [SHAPE]
+        assert not result.passed
+    generated = tmp_path / "out/policies/snap/page-7.yaml"
+    generated.parent.mkdir(parents=True)
+    generated.write_text(content, encoding="utf-8")
+    metrics = evals.evaluate_artifact(
+        rulespec_file=generated,
+        policy_repo_root=pipeline.policy_repo_path,
+        axiom_rules_path=pipeline.axiom_rules_path,
+        source_text=PAGE,
+        local_corpus_release=pipeline.local_corpus_release,
+        skip_reviewers=True,
+    )
+    assert (metrics.compile_pass, metrics.ci_pass) == (False, False)
+    # For a doubled key the review digest has its own refusal before this one.
+    assert metrics.ci_issues[-1].check == SHAPE
     # Neither an answer nor an earlier draft like this is laid over anything.
-    right = _module(_rule(_mark(), name="twice"))
-    with pytest.raises(ValueError, match="is not clear") as refused:
+    right = _module(_rule(_mark(), name="a"))
+    with pytest.raises(ValueError, match="without anchors") as refused:
         _overlay(tmp_path, right, content)
     assert not isinstance(refused.value, evals._PreservedRepairOverlayError)
-    with pytest.raises(evals._PreservedRepairOverlayError, match="is not clear"):
+    with pytest.raises(evals._PreservedRepairOverlayError, match="without anchors"):
         _overlay(tmp_path, content, right)
 
 
-def test_a_mark_under_a_spelled_out_key_is_checked():
-    content = _module(_rule(_mark(benefit="tanf"))).replace(
+@pytest.mark.parametrize(
+    "content",
+    [
+        _file("metadata: {<<: {proof: {atoms: []}}, requirement: null}"),
+        _file("metadata: {<<: {proof: {atoms: []}}, memo: {requirement: paid}}"),
+        _file("metadata: {requirements: [1], requirement: null, requirement: ~}"),
+        _file("metadata: &m {requirement: }\n- name: b\n  metadata: *m"),
+        _file("dtype: !!str 'x'\n  formula: 100 USD", "requirement: {a: 1, a: 2}\n"),
+        _file("versions: [{formula: 100 USD}]"),
+    ],
+)
+def test_a_file_without_a_mark_is_staged_as_if_this_change_were_not_there(
+    tmp_path, monkeypatch, content
+):
+    assert _of_text(content) == [] and mark_yaml_problem(content) is None
+    staged = _stage(tmp_path, content)
+    monkeypatch.setattr(evals, "mark_yaml_problem", lambda *_, **__: None)
+    monkeypatch.setattr(evals, "holds_requirement_mark", lambda *_, **__: False)
+    assert staged == _stage(tmp_path, content)
+    assert "USD" not in staged
+
+
+def test_a_key_counts_as_yaml_reads_it():
+    spelled = _module(_rule(_mark(benefit="tanf"))).replace(
         "requirement:", f"{SPELLED}:"
     )
-    assert "requirement:" not in content
-    (issue,) = find_requirement_mark_issues(content, page_text=lambda: PAGE)
-    assert issue.check == BENEFIT
-
-
-def test_a_mark_that_merges_itself_breaks_no_step():
-    content = UNCLEAR + "  metadata: {requirement: &x {<<: *x, quote: pay 5 USD}}\n"
-    assert "quote: pay 5 USD}" in evals._clean_generated_file_content(content)
-    (issue,) = find_requirement_mark_issues(content, page_text=lambda: PAGE)
-    assert issue.check == SHAPE and "`<<`" in issue
-
-
-def test_other_repeated_keys_and_a_shared_text_are_no_unclear_mark():
-    two = _module(_rule(_mark()), _rule(_mark(), name="b"))
-    assert unclear_mark_problem(two) is None
-    assert unclear_mark_problem("rules: [{metadata: {a: 1, a: 2}}]") is None
-    shared = _module(_rule(_mark(), source=...)).replace("quote: ", "quote: &q ")
-    assert unclear_mark_problem(shared + "  source: *q\n") is None
-    for other in ("rules: text", "rules: {a: 1}", "[a]", "", "rules: ["):
-        assert unclear_mark_problem(other) is None
+    assert "requirement:" not in spelled
+    assert _of_text(spelled) == [BENEFIT, CONTEXT]
+    # A number and its text are two keys.
+    assert _of_text(_module(_rule(_mark())) + "bands: {'1': a, 1: b}\n") == [CONTEXT]
+    itself = _file("metadata: {requirement: &x {<<: *x, quote: x}}")
+    assert _of_text(itself) == [SHAPE]
+    for broken in ("rules: [", "a: *b\n", "a: 1\n---\nb: 2\n", ""):
+        assert mark_yaml_problem(broken) is None
+        assert not holds_requirement_mark(broken)
 
 
 def test_every_fault_of_a_mark_and_every_marked_rule_is_named():
@@ -558,17 +461,17 @@ def test_every_refusal_says_what_to_do():
 # --- registry and wiring -------------------------------------------------------
 
 
-def test_the_checks_are_declared_blocking_ci_checks_with_a_stage():
+def test_four_checks_refuse_one_records_and_each_has_a_stage():
     assert marks.__name__ in CHECK_MODULES
     declared = {
         check_id: check
         for check_id, check in load_checks().items()
         if check_id.startswith(f"{CATEGORY}/")
     }
-    assert set(declared) == {SHAPE, BENEFIT, RULE, QUOTE}
-    for check in declared.values():
+    assert set(declared) == {SHAPE, BENEFIT, RULE, QUOTE, CONTEXT}
+    for check_id, check in declared.items():
         assert (check.gate, check.cause) == ("ci", "encoder_output")
-        assert check.enforcement == "blocking"
+        assert check.enforcement == ("advisory" if check_id == CONTEXT else "blocking")
     assert {stage_for_check(check_id) for check_id in declared} == {
         "structure",
         "proof",
@@ -596,6 +499,20 @@ def _release(tmp_path: Path, body: str):
     )
 
 
+def _pipeline(tmp_path: Path, **options) -> tuple[vp.ValidatorPipeline, Path]:
+    root = tmp_path / "rulespec-us" / "us-zz"
+    rules_file = root / "policies/snap/page-7.yaml"
+    rules_file.parent.mkdir(parents=True)
+    pipeline = vp.ValidatorPipeline(
+        policy_repo_path=root,
+        axiom_rules_path=tmp_path / "nonexistent-engine",
+        local_corpus_release=_release(tmp_path, PAGE),
+        enable_oracles=False,
+        **options,
+    )
+    return pipeline, rules_file
+
+
 OTHER_TEXT = "The office must file a note. It keeps the note for three years."
 
 
@@ -609,22 +526,17 @@ def test_the_ci_step_compares_a_mark_with_the_cited_page_of_the_release(
     monkeypatch.setattr(
         vp.ValidatorPipeline, "_compile_rulespec_to_artifact", compile_failure
     )
-    root = tmp_path / "rulespec-us" / "us-zz"
-    rules_file = root / "policies/snap/page-7.yaml"
-    rules_file.parent.mkdir(parents=True)
-    pipeline = vp.ValidatorPipeline(
-        policy_repo_path=root,
-        axiom_rules_path=tmp_path / "nonexistent-engine",
-        local_corpus_release=_release(tmp_path, PAGE),
-        enable_oracles=False,
-        # A text that the caller hands in never confirms or refuses a quote.
-        source_text=handed_in,
-    )
+    # A text that the caller hands in never confirms or refuses a quote.
+    pipeline, rules_file = _pipeline(tmp_path, source_text=handed_in)
+    seen: list[int] = []
 
     def checks_of_text(text: str) -> list[str]:
         rules_file.write_text(text, encoding="utf-8")
         with vp._authoritative_corpus_scope(pipeline.local_corpus_release):
             result = pipeline._run_rulespec_ci_impl(rules_file)
+        # What is only recorded stands apart and refuses nothing.
+        assert {issue.check for issue in result.advisory_issues} <= {CONTEXT}
+        seen.append(len(result.advisory_issues))
         return [
             issue.check
             for issue in result.issues
@@ -643,23 +555,12 @@ def test_the_ci_step_compares_a_mark_with_the_cited_page_of_the_release(
     unknown = {"corpus_citation_path": "us-zz/manual/snap/page-8"}
     assert checks(_rule(_mark()), source_verification=unknown) == [QUOTE]
     assert checks(_rule(_mark()), source_verification={}) == [QUOTE]
-    # A text that YAML reads in a way that nobody meant, or can't read at all.
-    right = _module(_rule(_mark()))
-    two = right.replace("  source: '7.1'\n", "  source: '7.1'\n  source: '7.2'\n")
-    merged = right.replace("  source: '7.1'\n", "  <<: {source: '7.2'}\n")
-    spelled = _module(_rule(_mark(benefit="tanf"))).replace(
-        "requirement:", f"{SPELLED}:"
-    )
-    assert checks_of_text(right) == []
-    assert checks_of_text(two) == checks_of_text(merged) == [SHAPE]
-    assert checks_of_text(spelled) == [BENEFIT]
-    assert checks_of_text(right + "  broken: [\n") == []
+    assert seen == [1, 0, 1, 0, 0]
 
 
 def test_without_a_law_release_a_mark_is_refused_and_nothing_breaks():
     content = _module(_rule(_mark()))
     assert vp._cited_page_text(content) is None
-    assert vp._cited_page_text(content.replace("'7.1'", "!!bool nope")) is None
 
 
 # --- the instruction -----------------------------------------------------------
@@ -816,20 +717,33 @@ def test_the_words_of_a_quote_hold_no_input_back(tmp_path, keep_omitted):
         _overlay(tmp_path, earlier, answer, keep_omitted)
 
 
-def test_staging_takes_the_currency_from_a_formula_and_not_from_a_quote(tmp_path):
-    quote = "Income must be below 100 USD, or 90 EUR."
-    formula = [{"effective_from": "2026-01-01", "formula": "100 USD"}]
-    path = tmp_path / "page-7.yaml"
-    assert evals._materialize_eval_artifact(
-        f"=== FILE: page-7.yaml ===\n{_module(_rule(_mark(quote=quote), versions=formula))}"
-        "\n=== FILE: page-7.test.yaml ===\n[]\n",
-        path,
-        source_text=PAGE,
-        artifact_root=tmp_path,
+def test_an_answer_with_an_alias_is_not_laid_over_a_marked_draft(tmp_path):
+    earlier = _module(_rule(_mark(), name="a"), _rule(_mark(), name="b"))
+    answer = _module(_rule(name="a", metadata="&"), _rule(name="b", metadata="*"))
+    answer = answer.replace("metadata: '&'", "metadata: &clear {requirement: null}")
+    answer = answer.replace("metadata: '*'", "metadata: *clear")
+    answer = answer.replace("dtype: Judgment", "dtype: !!str Judgment", 1)
+    assert not holds_requirement_mark(answer)
+    for keep_omitted in (False, True):
+        with pytest.raises(ValueError, match="holds a tag on line"):
+            _overlay(tmp_path, earlier, answer, keep_omitted)
+    # A draft without a mark takes the same answer as before.
+    rules, _ = _overlay(tmp_path, earlier.replace("requirement:", "memo:"), answer)
+    assert [rule["metadata"] for rule in rules] == [{"requirement": None}] * 2
+
+
+@pytest.mark.parametrize(
+    "summary",
+    ["Rent", "'Tenant" + chr(92) + "'s rent'", "'Tenant's rent: ["],
+)
+def test_the_currency_step_leaves_a_file_with_a_mark_alone(summary):
+    quote = "Households must pay 300 USD."
+    content = _module(_rule(_mark(quote=quote))).replace(
+        "module:\n", f"module:\n  summary: {summary}\n"
     )
-    (rule,) = yaml.safe_load(path.read_text())["rules"]
-    assert rule["metadata"]["requirement"]["quote"] == quote
-    assert str(rule["versions"][0]["formula"]) == "100"
+    assert quote in evals._clean_generated_file_content(content)
+    unmarked = _module(_rule(memo=quote))
+    assert "pay 300." in evals._clean_generated_file_content(unmarked)
 
 
 def test_the_record_counts_what_the_step_restored_and_not_what_the_model_changed(
@@ -987,6 +901,11 @@ def test_the_reviewer_of_every_encode_is_asked_too_and_does_not_block_on_it():
     assert "Is each mark right" in item and "Is a mark missing" in item
     assert "`non_blocking_issues`" in item
     assert "`blocking_issues`" not in item
+    # The validator doesn't see a limit that the quote leaves out.
+    for text in (item, statutory_fidelity._QUESTIONS):
+        assert 'a "No", an "Only" or an exception' in text.replace("A ", "a ")
+        assert "before and behind the quote" in text
+    assert CONTEXT in item
 
 
 # --- the engine --------------------------------------------------------------------

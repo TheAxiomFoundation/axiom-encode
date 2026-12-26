@@ -95,7 +95,10 @@ _QUESTIONS = (
     "(only SNAP, `snap`) without passing that rule. Is each mark right? The "
     "quoted sentence has to say so, the rule has to hold for whoever passes and "
     "not for whoever is barred, and `puts_out` has to name whom the sentence "
-    "puts out: the household or one person. A rule that only defines or "
+    "puts out: the household or one person. Read in the provision what stands "
+    'before and behind the quote. A "No", an "Only" or an exception that the '
+    "quote and the rule leave out makes the mark wrong; no other check looks "
+    "for it. A rule that only defines or "
     "verifies, or that a State may adopt but need not, takes no mark. Flag a "
     "wrong mark (requirement_mark_wrong).\n"
     "6. Is a mark missing? If the provision says that nobody gets SNAP without "

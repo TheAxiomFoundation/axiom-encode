@@ -37,7 +37,9 @@ Beside its four questions on branches, clauses, boundaries and amounts, the
 referee (`judges/statutory_fidelity.py`) gets three more:
 
 - Is each [requirement mark](validator-checks.md#requirement-marks) right? A
-  wrong one is a `requirement_mark_wrong` finding.
+  wrong one is a `requirement_mark_wrong` finding. That includes a "No", an
+  "Only" or an exception that stands beside the quote on the page and that the
+  quote and the rule leave out: the validator doesn't see it.
 - Is a mark missing? The finding is `requirement_mark_missing` and names the
   sentence. The validator never asks for a mark, so this finding is where a
   reader learns of it.
@@ -49,7 +51,10 @@ The referee runs only when somebody starts `judge-fidelity`. The reviewer of an
 encode (`GENERALIST_REVIEWER_PROMPT` in `harness/validator_pipeline.py`) gets the
 two questions on marks as well and reports them as non-blocking issues. An encode
 with `--skip-reviewers` runs without it. If neither ran, nobody has judged the
-marks: the validator looks only at their form and their quotes.
+marks: the validator looks only at their form and whether the quote is on the page.
+The reviewer also gets the page around each quote, as the advisory finding
+`rulespec:requirement-mark/context`. So do the four reviewers of `validate`, with the
+general instruction for such findings: they can fail their review over a mark.
 
 The screen below isn't asked about marks. In cascade mode a screen that skips the
 referee also skips these questions.

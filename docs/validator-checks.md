@@ -160,11 +160,13 @@ Rules (each has a test in `tests/test_check_enforcement.py`):
   blocks.
 - `declare_check` refuses a second declaration of a check id with another
   `enforcement`.
-- Three checks are advisory:
+- Four checks are advisory:
   `complete-source-unit:source-explicit-conditions/gates-collapsed` (issue
-  #2300), `complete-source-unit:structure/marked-labels-unread` (issue #2904)
-  and `program:entity/cross-entity-read` (a report-only check of a compiled
-  program, `axiom-encode program-entity-reads`; no validation path calls it).
+  #2300), `complete-source-unit:structure/marked-labels-unread` (issue #2904),
+  `program:entity/cross-entity-read` (a report-only check of a compiled
+  program, `axiom-encode program-entity-reads`; no validation path calls it) and
+  `rulespec:requirement-mark/context` (the page around each quote of a
+  [requirement mark](#requirement-marks), written for right and wrong marks alike).
   A test pins that list.
 
 `checks.partition_by_enforcement(issues)` gives `(blocking, advisory)`. The CI
@@ -2455,59 +2457,56 @@ rules:
 
 - `benefit` is one of a closed list, today only `snap`.
 - `puts_out` is `household` or `person`: whom a failed test puts out.
-- `quote` is the whole sentence of the module's own page.
+- `quote` is the whole sentence of the module's own page. The check can't tell
+  whether it is whole.
 
-The encoder's prompt asks for the mark on a U.S. page. Four blocking checks of
-the CI step ([`requirement_marks.py`](../src/axiom_encode/harness/requirement_marks.py))
-refuse a wrong one:
+The encoder's prompt asks for the mark on a U.S. page. Five checks of the CI gate
+([`requirement_marks.py`](../src/axiom_encode/harness/requirement_marks.py)) look at
+it. Four refuse, and the last one only records:
 
-| Check | Refuses |
+| Check | What it does |
 | --- | --- |
-| `rulespec:requirement-mark/shape` | a mark that isn't one mapping with exactly the three keys, each a text; a `puts_out` other than the two; a mark under `requirements`; a doubled key or a merge key `<<` anywhere in a rule with a mark or at the top of its file; a marked rule with a value that YAML can't build |
-| `rulespec:requirement-mark/benefit` | a benefit that isn't on the list |
-| `rulespec:requirement-mark/rule` | a mark on anything but a `derived` rule of dtype `Judgment` about the entity that it puts out (`Household` or `Person`) |
-| `rulespec:requirement-mark/quote` | a quote that doesn't stand word for word on the page that `corpus_citation_path` names in the bound law release, or that is only a part of a sentence; also every mark when the release has no such text |
+| `rulespec:requirement-mark/shape` | refuses a mark that isn't one mapping with exactly the three keys, each a text; a `puts_out` other than the two; a file with a mark that isn't plain YAML |
+| `rulespec:requirement-mark/benefit` | refuses a benefit that isn't on the list |
+| `rulespec:requirement-mark/rule` | refuses a mark on anything but a `derived` rule of dtype `Judgment` about the entity that it puts out (`Household` or `Person`), each compared as it is written |
+| `rulespec:requirement-mark/quote` | refuses a quote that doesn't stand letter for letter and in one piece on the page that `corpus_citation_path` names in the bound law release; also every mark when the release has no such text |
+| `rulespec:requirement-mark/context` | advisory: records for each mark the quote with 300 characters of the page before and behind it, for at most three places |
 
 - The page always comes from the law release, never from a text that a caller
-  hands in.
-- The quote is at least one whole sentence. Otherwise "unless displaced" could be
-  left out. The check reads punctuation, paragraphs and list markers, no grammar,
-  and refuses where it would have to guess:
-  - A quote begins at the beginning of a paragraph or after the end of a
-    sentence. It doesn't begin after a heading without a full stop, because "7.1
-    Homes A household must" and "Noncitizen Households must" look alike.
-  - It ends at the end of a sentence, and not where "except", "unless", "but",
-    "however", "provided", "exception" or the like comes next. A full stop after a
-    number of a list, a single letter or a shortened word ("U.S.", "Miss.") is no
-    clear end.
-  - A list item needs the introduction of its list, and a list is quoted whole.
-    Where a list ends can't be told, so after it has begun no marker such as "(b)"
-    is a border on that page.
-
-  The refusal prints the words that are missing: from the border before the quote
-  up to its first word, and from its last word to the next border. Each part is cut
-  in the middle over 300 characters. So a quote can hold a heading or an exception.
-  The rule isn't "a whole paragraph", because some manuals store a page as one
-  paragraph.
-- A rule with a mark is read as YAML parses it, before a step loads the file and
-  writes it again. Such a step keeps the last of two equal keys and says nothing.
+  hands in. White space in the quote and on the page counts as one space.
+- **What the quote check doesn't see:** whether the quote is the whole sentence. A
+  part of a sentence passes, also one without the "No", the "Only" or the "except"
+  that changes it, and so does one item of a list. The context check shows these
+  words to the reviewer, who is asked about them.
+- The record of the context check holds the page text unedited. The reviewer sees
+  it on one line, like every advisory finding, and at most ten such findings. The
+  encoder never gets it.
+- Plain YAML means: no anchor, alias, merge key, tag, doubled key or value that
+  YAML can't read, anywhere in the file. YAML keeps the last of two equal keys, so
+  a step that loads the file and writes it again could change a mark without a
+  word. Such a file goes through staging as it is and is refused before a step
+  loads it. A repair answer for a file with a mark has to be plain too.
+- A file has a mark if a rule's `metadata` holds `requirement` with a value other
+  than `null`. A file without one is staged and checked as before.
 - No check asks for a mark. The validator can't know whether a sentence states a
   requirement, whether the next sentence takes something back, whether the rule
   holds for whoever passes, or whether a mark is missing. The reviewer and the
   statutory-fidelity referee are asked ([judge-stages.md](judge-stages.md));
-  neither blocks on it. An encode with `--skip-reviewers` has no reviewer, and
+  an encode doesn't stop over their answer. An encode with `--skip-reviewers` has no reviewer, and
   the referee runs only when somebody starts it: then nobody has judged the marks,
-  and a passing file says only that their form and quotes are right.
+  and a passing file says only that their form is right and that the quotes stand on
+  the page.
 - `requirement: null` is no mark. In a repair it takes an earlier mark away; where
-  there is none, it stays as written. A
-  rule that a repair sends again without its mark keeps the mark, because the
-  new rule replaces the earlier one whole. A repair that writes such a rule's
-  `metadata` as a list or a text is refused, because the mark would be lost. A
-  rule under a new name needs its mark written again. The run's
-  `repair_candidate_overlay` line names each mark that came back or that the
-  repair added, changed or removed.
-- The staging step that takes "USD" out of an amount leaves the quote as it is. A
-  repair can remove an input whose name stands only in a quote.
+  there is none, it stays as written. A rule that a repair sends again without its
+  mark keeps the mark, because the new rule replaces the earlier one whole. A
+  repair that writes such a rule's `metadata` as a list or a text is refused,
+  because the mark would be lost. A rule under a new name needs its mark written
+  again. The run's `repair_candidate_overlay` line names each mark that came back or
+  that the repair added, changed or removed.
+- The staging step that takes "USD" out of an amount is left out for a file with a
+  mark, because a quote can hold an amount. A formula there has to be written
+  without a currency. A repair can remove an input whose name stands only in a
+  quote.
 - The rules engine reads over a rule's `metadata`: a marked module compiles to
   the same artifact as the module without the mark.
 - `replacement-check` counts the mark as part of a rule's interface. A

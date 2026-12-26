@@ -142,6 +142,7 @@
     "rulespec:engine-unread-key/version": "structure",
     "rulespec:proof-requirement-dropped": "proof",
     "rulespec:requirement-mark/benefit": "structure",
+    "rulespec:requirement-mark/context": "proof",
     "rulespec:requirement-mark/quote": "proof",
     "rulespec:requirement-mark/rule": "structure",
     "rulespec:requirement-mark/shape": "structure",

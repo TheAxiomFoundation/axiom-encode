@@ -282,10 +282,10 @@ from .repair_answer import (
 )
 from .requirement_marks import (
     MARK_KEY,
-    has_requirement_mark,
+    holds_requirement_mark,
     keep_requirement_marks,
-    mark_quote_spans,
-    unclear_mark_problem,
+    mark_yaml_issue,
+    mark_yaml_problem,
     without_mark,
 )
 from .source_completeness import (
@@ -11506,6 +11506,22 @@ def _evaluate_artifact_in_scope(
     importer_interface_record_path: Path | None = None,
 ) -> EvalArtifactMetrics:
     """Evaluate one RuleSpec artifact with deterministic checks plus optional oracles."""
+    mark_issue = mark_yaml_issue(
+        rulespec_file.read_text(errors="replace") if rulespec_file.is_file() else "",
+        str(_relative_rulespec_source_path(rulespec_file) or rulespec_file.name),
+    )
+    if mark_issue is not None:
+        # The steps below load the file, and that can stop on one of its values.
+        return EvalArtifactMetrics(
+            compile_pass=False,
+            compile_issues=[mark_issue],
+            ci_pass=False,
+            ci_issues=[mark_issue],
+            embedded_source_present=False,
+            grounded_numeric_count=0,
+            ungrounded_numeric_count=0,
+            grounding=[],
+        )
     existing_target_oracle_contract = _eval_existing_target_oracle_contract(
         rulespec_file, policy_repo_root
     )
@@ -23240,9 +23256,6 @@ def _normalize_main_eval_content_steps(
                 "count": 0,
             }
         )
-    if unclear_mark_problem(content) is not None:
-        # The next steps would write one of two marks. The check names the problem.
-        return content
     content = _expand_generated_yaml_anchors(content, target=target_path)
     try:
         if find_interpretation_yaml_issues(content):
@@ -23364,7 +23377,7 @@ def _rulespec_rule_names(content: str) -> set[str]:
 
 
 def _removed_rulespec_rule_names(original: str, normalized: str) -> set[str]:
-    if original == normalized:
+    if original == normalized or _refused_repair_answer(normalized, None):
         return set()
     return _rulespec_rule_names(original) - _rulespec_rule_names(normalized)
 
@@ -23506,12 +23519,19 @@ def _clean_generated_file_content(
         stripped = unfenced
     before = stripped
     currency_suffixes = 0
-    quotes = functools.cache(functools.partial(mark_quote_spans, stripped))
+
+    @functools.cache
+    def has_mark() -> bool:
+        # A quote holds the page's own words, also "300 USD". The two steps below
+        # repair YAML, so the question is asked of what they make of the text.
+        text = _normalize_backslash_escaped_yaml_apostrophes(before)
+        text = _normalize_semicolon_separated_yaml_excerpts(text)
+        return holds_requirement_mark(text, unread=True)
 
     def drop_currency_suffix(match: re.Match[str]) -> str:
         nonlocal currency_suffixes
-        if any(start <= match.start() < end for start, end in quotes()):
-            return match.group()  # Page text, word for word.
+        if has_mark():
+            return match.group()
         currency_suffixes += 1
         return match.group(1)
 
@@ -24382,8 +24402,13 @@ def _candidate_shares_rules(candidate: ValidationRetryCandidate) -> bool:
 
 
 def _refused_repair_answer(content: str | None, repair_base: str | None) -> bool:
-    """Whether the overlay refuses this answer, so that no test step may load it."""
+    """Whether the overlay refuses this answer, so that no test step may load it.
 
+    Also a file that the check of requirement marks refuses for its YAML.
+    """
+
+    if content and mark_yaml_problem(content) is not None:
+        return True
     return bool(
         repair_base is not None and content and repair_answer_issue(content) is not None
     )
@@ -24923,7 +24948,7 @@ def _requirement_mark_repair_note(rulespec: str) -> str:
 
     The names of the marked rules come from a model, so the note has none.
     """
-    return _REQUIREMENT_MARK_REPAIR_NOTE if has_requirement_mark(rulespec) else ""
+    return _REQUIREMENT_MARK_REPAIR_NOTE if holds_requirement_mark(rulespec) else ""
 
 
 def _preserve_repair_proof_requirement(
@@ -25524,6 +25549,8 @@ def _overlay_validation_retry_candidate(
     ``repair_starts`` gets each start that such an answer moved, now or before.
     """
 
+    if (mark_problem := mark_yaml_problem(candidate.rulespec)) is not None:
+        raise _PreservedRepairOverlayError(mark_problem)
     try:
         preserved_interpretation_issues = find_interpretation_yaml_issues(
             candidate.rulespec
@@ -25535,13 +25562,16 @@ def _overlay_validation_retry_candidate(
             "preserved repair overlay has invalid interpretation syntax: "
             + "; ".join(preserved_interpretation_issues)
         )
-    base_issue = _repair_overlay_candidate_base_issue(
-        candidate
-    ) or unclear_mark_problem(candidate.rulespec)
+    base_issue = _repair_overlay_candidate_base_issue(candidate)
     if base_issue is not None:
         raise _PreservedRepairOverlayError(base_issue)
     try:
         generated_content = rulespec_file.read_text(encoding="utf-8")
+        mark_problem = mark_yaml_problem(
+            generated_content, marked=holds_requirement_mark(candidate.rulespec)
+        )
+        if mark_problem is not None:
+            raise ValueError(mark_problem)
         generated_interpretation_issues = find_interpretation_yaml_issues(
             generated_content
         )
@@ -25550,8 +25580,6 @@ def _overlay_validation_retry_candidate(
                 "generated repair overlay has invalid interpretation syntax: "
                 + "; ".join(generated_interpretation_issues)
             )
-        if (unclear_mark := unclear_mark_problem(generated_content)) is not None:
-            raise ValueError(unclear_mark)
         generated = yaml.safe_load(generated_content)
     except (OSError, UnicodeError, yaml.YAMLError, RecursionError) as exc:
         raise ValueError(

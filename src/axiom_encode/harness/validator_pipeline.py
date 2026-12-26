@@ -265,7 +265,7 @@ from .proof_validator import (
 )
 from .publisher_history_notes import corpus_publisher_history_notes
 from .publisher_spans import corpus_publisher_spans
-from .requirement_marks import find_requirement_mark_issues
+from .requirement_marks import find_requirement_mark_issues, mark_yaml_issue
 from .same_case_execution import (
     ExecutionCapture,
     ExecutionOverlayOrigin,
@@ -2299,7 +2299,7 @@ Review the file holistically for:
 10. **Unsupported ontology fallback**: A file that honestly declares `status: entity_not_supported` is not automatically a blocking failure. If the source slice genuinely depends on an unsupported ontology or granularity, treat that explicit fallback as acceptable so long as the file does not pretend to compute the rule and the unsupported reason is plausible from the source text.
 11. **Editorial omission fallback**: If the embedded source text is only an editorial omission or dotted ellipsis with no operative rule content for the target slice, a top-level `status: deferred` fallback is acceptable and should not be failed merely for lacking a computable rule body.
 12. **Subject-to qualification placeholders**: When a slice says `Subject to paragraphs ...` and the cited provisions are not available in the workspace, paragraph-specific local inputs can be acceptable for an isolated slice artifact so long as they preserve the cited paragraph numbers and the branch-specific legal effect. Prefer imports when available, but do not fail solely because the file cannot import unavailable cited paragraphs.
-13. **Requirement marks (SNAP only)**: `metadata.requirement` says that nobody gets the benefit without passing this rule. Is each mark right: does the quoted sentence say so, does the rule hold for whoever passes and not for whoever is barred, and does `puts_out` name whom the sentence puts out (the household or one person)? Is a mark missing: does the source say that nobody gets SNAP without passing a test, and no rule carries the mark? A rule that only defines or verifies, or that a State may adopt but need not, takes no mark. Report a wrong or a missing mark in `non_blocking_issues`, beginning with `Requirement mark:` and naming the rule and the sentence.
+13. **Requirement marks (SNAP only)**: `metadata.requirement` says that nobody gets the benefit without passing this rule. Is each mark right: does the quoted sentence say so, does the rule hold for whoever passes and not for whoever is barred, and does `puts_out` name whom the sentence puts out (the household or one person)? Is a mark missing: does the source say that nobody gets SNAP without passing a test, and no rule carries the mark? A rule that only defines or verifies, or that a State may adopt but need not, takes no mark. The validator only looks whether the quote stands on the page. Its warning `rulespec:requirement-mark/context` shows for each mark what stands before and behind the quote: is a "No", an "Only" or an exception missing from the quote and from the rule? Report a wrong or a missing mark in `non_blocking_issues`, beginning with `Requirement mark:` and naming the rule and the sentence. That holds for that warning too: a mark alone is no reason to fail the review.
 
 Scoring rubric:
 - 9-10: strong, promotion-ready
@@ -37239,8 +37239,7 @@ def _cited_page_text(content: str) -> str | None:
     """
     try:
         return _extract_source_verification_text(content)
-    except (CorpusResolutionError, KeyError, IndexError, AttributeError):
-        # The last three: what PyYAML raises for a value that it can't build.
+    except CorpusResolutionError:
         return None
 
 
@@ -40882,7 +40881,13 @@ class ValidatorPipeline:
     def _rulespec_yaml_preflight_issue(self, rules_file: Path) -> str | None:
         """Return a parse/shape issue before invoking compile or CI validators."""
         try:
-            payload = _safe_load_unique_keys(rules_file.read_text())
+            content = rules_file.read_text()
+            mark_issue = mark_yaml_issue(
+                content, self._compile_issue_module(rules_file)
+            )
+            if mark_issue is not None:
+                return mark_issue
+            payload = _safe_load_unique_keys(content)
         except OSError as exc:
             return f"RuleSpec YAML read failed: {exc}"
         except (yaml.YAMLError, ValueError) as exc:
