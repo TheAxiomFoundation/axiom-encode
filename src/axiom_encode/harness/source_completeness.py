@@ -2996,23 +2996,45 @@ _LETTERED_ENGLISH_LEGAL_CITATION = re.compile(
     _ENGLISH_LEGAL_CITATION.pattern.replace(
         _ENGLISH_LEGAL_CITATION_NUMBER,
         rf"{_ENGLISH_LEGAL_CITATION_NUMBER}(?:(?-i:[A-Z]{{1,3}})(?=\())?",
-    ),
+    )
+    + r"(?:(?<=(?-i:[A-Z]))\((?:\d+[a-z]?|[a-z])\))?",
     flags=re.IGNORECASE,
 )
 # `6AB(2)` without a word before it numbers a provision too, and starts no sentence as
 # `2ALG(II)` does.
-_LETTERED_PROVISION = re.compile(r"(?<![\w.])[1-9]\d?[A-Z]{2,3}(?=\(\d)")
+_LETTERED_PROVISION = re.compile(
+    r"(?<![\w.])[1-9]\d?[A-Z]{2,3}(?=\(\d)(?:\(\d+[a-zA-Z]?\))?"
+)
 # What a lettered citation leaves behind. Without it, `(a)` moves to the start of a
 # line in `section 6A(a) 30.` and goes as a list label, and the `30.` after it as a
 # list number. In `UNDER SEC. 6A(a) 30` the 30 reads as the number of a document
 # `UNDER 30`.
 _LETTERED_CITATION_MARK = "_"
+_SECTION_SIGN_ROW = re.compile(
+    r"\((?:\d+[a-z]?|[a-z])\)[ \t]+"
+    r"(?:\d+[ \t]*/[ \t]*\d+[ \t]*$|1\.[ \t]+[A-Z])",
+    re.MULTILINE,
+)
 
 
 def _drop_citation(match: re.Match[str]) -> str:
     """Take a citation out, but leave a mark for a lettered one with parentheses."""
 
+    # Consume the subdivision at its own position, including in dotted
+    # citations. Empty parentheses preserve the boundary before a hyphen.
+    if match.group().endswith(")"):
+        return _LETTERED_CITATION_MARK + "()"
     lettered = match.group()[-1].isupper() and match.string.startswith("(", match.end())
+    # Let the existing line-start passes strip the subdivision before a
+    # standalone fraction or an opening list item, as they do without a mark.
+    if (
+        lettered
+        and match.group().startswith("§")
+        and _SECTION_SIGN_ROW.match(match.string, match.end())
+    ):
+        line_start = match.string.rfind("\n", 0, match.start()) + 1
+        if not match.string[line_start : match.start()].strip():
+            return ""
     return _LETTERED_CITATION_MARK if lettered else ""
 
 
@@ -27304,7 +27326,7 @@ def authoritative_numeric_recall_text(
         flags=re.IGNORECASE,
     )
     if _lettered_citations:
-        cleaned = sub(_LETTERED_PROVISION, _LETTERED_CITATION_MARK, cleaned)
+        cleaned = sub(_LETTERED_PROVISION, _drop_citation, cleaned)
     cleaned = sub(_GLUED_SENTENCE_MARKER, "", cleaned)
     return cleaned
 

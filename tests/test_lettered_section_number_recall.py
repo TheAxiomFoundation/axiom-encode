@@ -32,7 +32,12 @@ from axiom_encode.harness.validator_pipeline import (
     extract_typed_numeric_inventory_occurrences_from_text,
     extract_typed_numeric_occurrences_from_text,
 )
-from tests.test_numeric_recall_closed_forms import _demanded
+from tests.test_numeric_recall_closed_forms import (
+    INVENTORY,
+    _demanded,
+    _module,
+    _parameter,
+)
 
 CITATION = "uk/regulation/uksi/2022/365/article/3"
 # The lead-ins of article 3, S.I. 2022/365 (Open Government Licence v3.0).
@@ -291,6 +296,46 @@ def test_the_two_gates_of_numeric_recall_read_the_lettered_citation() -> None:
     assert _demanded("Rate under section 6A(1): 5 percent.", CITATION) == {0.05}
     title = "Under 7 CFR § 273.2 and section 6A(1), 30 days are allowed."
     assert _demanded(title, "us/regulation/7/273/2") == {30}
+
+
+@pytest.mark.parametrize(
+    ("text", "named", "missing"),
+    [
+        ("PERCENTAGE OF BENEFIT PAYABLE\n§ 6A(1) 15/100", {15, 100}, {0.15}),
+        ("Time limit under section 6A(a)-30 days.", {-30}, {30}),
+        ("TIME LIMIT FOR APPEALS UNDER RULE 12AB(3)-30 DAYS", {-30}, {30}),
+        (
+            "§ 6A(1) 1. Apply within 20 days.\n2. Provide proof of residence.",
+            {20},
+            set(),
+        ),
+        ("§ 143B(1) 1. The fee is $25.", {25}, set()),
+        ("For each violation of section 4.3B(2), impose a fine of $250.", {250}, set()),
+        # The same digit can separately state a real amount.
+        ("Under section 4.3B(2), pay $2.", {2}, set()),
+        ("MAXIMUM DAYS UNDER § 6A(a) 30", {30}, set()),
+        ("Adjustment under section 6A(a) -30 days.", {-30}, set()),
+        ("Adjustment under rule 06AB(2)-30 days.", {-30}, set()),
+        ("Adjustment under rule 6A(2)-30 days.", {-30}, set()),
+    ],
+)
+def test_both_gates_keep_the_amount_behind_the_citation(
+    text: str, named: set[int], missing: set[float]
+) -> None:
+    # Sets alone cannot distinguish the two occurrences in "4.3B(2) ... $2".
+    counted = sc.complete_source_numeric_recall_occurrences(
+        text, corpus_citation_path=CITATION, extract_numeric_occurrences=INVENTORY
+    )
+    assert sorted(item.value for item in counted) == sorted(named | missing)
+    # Without content the helper checks the count and typed gates agree.
+    assert _demanded(text, CITATION) == named | missing
+    content = _module(
+        *(
+            dict(_parameter(str(value)), name=f"amount_{index}")
+            for index, value in enumerate(sorted(named))
+        )
+    )
+    assert _demanded(text, CITATION, content) == missing
 
 
 def test_the_reader_of_capital_gifts_rebuilds_the_same_text() -> None:
