@@ -41,6 +41,7 @@ from fractions import Fraction
 from typing import TYPE_CHECKING, Any, Mapping, Protocol
 
 import yaml
+
 from axiom_encode.bare_structure import (
     bare_definition_headers,
     bare_outline,
@@ -69,6 +70,8 @@ from axiom_encode.checks import (
 )
 from axiom_encode.form_numeric_structure import form_numeric_locator_spans
 from axiom_encode.form_source_structure import mask_form_display
+from axiom_encode.harness import bracket_schedule_rows as brackets
+from axiom_encode.harness import reviewed_readings
 from axiom_encode.harness.bound_form_operands import (
     OrderedFormBinding,
     bind_ordered_form,
@@ -183,9 +186,6 @@ from axiom_encode.taiwan_article_structure import (
     taiwan_article_branches,
     taiwan_source_citations,
 )
-
-from axiom_encode.harness import bracket_schedule_rows as brackets
-from axiom_encode.harness import reviewed_readings
 
 from .allocation_sentence import allocation_subject, allocation_witness
 from .dated_poverty_share import (

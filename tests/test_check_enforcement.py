@@ -20,6 +20,8 @@ from pathlib import Path
 
 import pytest
 import yaml
+
+from axiom_encode import checks, cli, run_log_export
 from axiom_encode.checks import (
     ADVISORY,
     BLOCKING,
@@ -32,17 +34,15 @@ from axiom_encode.checks import (
     partition_by_enforcement,
 )
 from axiom_encode.corpus_resolver import LocalCorpusRelease
-from axiom_encode.harness.evals import EvalArtifactMetrics, EvalResult
-from axiom_encode.harness.validator_pipeline import ValidationResult, ValidatorPipeline
-from axiom_encode.run_log import Severity, StageStatus
-from scripts import replay_us_failure_bundles as replay
-
-from axiom_encode import checks, cli, run_log_export
 from axiom_encode.harness import evals, validator_pipeline
+from axiom_encode.harness.evals import EvalArtifactMetrics, EvalResult
 from axiom_encode.harness.source_completeness import (
     CHECK_SOURCE_EXPLICIT_CONDITIONS_COLLAPSED,
     analyze_complete_source_unit,
 )
+from axiom_encode.harness.validator_pipeline import ValidationResult, ValidatorPipeline
+from axiom_encode.run_log import Severity, StageStatus
+from scripts import replay_us_failure_bundles as replay
 
 GATES = "complete-source-unit:source-explicit-conditions/gates-collapsed"
 # Report-only program check (axiom-encode#2625): no validation path calls it.

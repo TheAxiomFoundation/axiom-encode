@@ -10,10 +10,10 @@ from types import SimpleNamespace
 
 import pytest
 import yaml
-from axiom_encode.checks import get_check
-from scripts.replay_us_failure_bundles import ReplayCase, replay_case
 
+from axiom_encode.checks import get_check
 from axiom_encode.harness import two_group_limits
+from scripts.replay_us_failure_bundles import ReplayCase, replay_case
 
 CITATION = "us/manual/fns/synthetic-handbook/page-9"
 MODULE = "policies/fns/synthetic-handbook/page-9"
