@@ -61,6 +61,7 @@ class _Use(NamedTuple):
     choices: tuple[frozenset[_Use], ...] = ()
     asks: tuple[str, ...] = ()  # What decides between the choices.
     guarded: bool = False  # An enclosing selector reads this name or its index.
+    guards: frozenset[str] = frozenset()  # All that the enclosing selectors read.
 
 
 _Uses = frozenset[_Use]
@@ -140,7 +141,7 @@ def _terms(formula: str) -> tuple[_Uses, tuple[_Uses, ...]]:
     def terms(node: ast.AST, guards: frozenset[str]) -> _Uses:
         match node:
             case ast.Name():
-                use = _Use(node.id, guarded=node.id in guards)
+                use = _Use(node.id, guarded=node.id in guards, guards=guards)
                 uses, inside = branches.get(node.id, (frozenset([use]), []))
                 together.extend(inside)
                 return uses
@@ -161,12 +162,13 @@ def _terms(formula: str) -> tuple[_Uses, tuple[_Uses, ...]]:
                 if any(all(map(_is_open, part)) for part in parts):
                     return frozenset([_NOTHING])
             case ast.Subscript(value=ast.Name(id=table), slice=ast.Constant(value=key)):
-                return frozenset([_Use(table, str(key), guarded=table in guards)])
+                guarded = table in guards
+                return frozenset([_Use(table, str(key), (), (), guarded, guards)])
             case ast.Subscript(value=ast.Name(id=table), slice=index):
                 guarded = table in guards or any(
                     isinstance(n, ast.Name) and n.id in guards for n in ast.walk(index)
                 )
-                return frozenset([_Use(table, guarded=guarded)])
+                return frozenset([_Use(table, guarded=guarded, guards=guards)])
             case ast.Subscript():
                 return parts[0]
             case ast.Compare():
@@ -255,38 +257,140 @@ def _holds_a_period(start: date, end: date | None, period: str) -> bool:
     return date(year, month + 1, 1) + timedelta(days=start.day - 1) <= end
 
 
-_CURRENCY = re.compile(
-    r"\b(?:cents?|dollars?|euros?|pounds?|francs?|pesos?|rupees?|yen|yuan|"
-    r"shekels?|kroner|kronor|krona|rand|won|reais|reals?|dinars?|dirhams?|"
-    r"shillings?|roubles?|rubles?|baht|naira|cedis?|pence|penny|pennies|"
-    r"usd|cad|aud|nzd|eur|gbp|chf|jpy|inr|cny)\b",
-    re.IGNORECASE,
+# The one list of currencies of this check. The first part names what is a hundredth of
+# another unit: "5 pesewas" is 0.05, as 5 percent is. Left out are names that are also a
+# label or a common word: "para", "ban", "ore".
+_HUNDREDTHS = (
+    r"¢|(?:euro)?cents?|cts?|pence|penny|pennies|centavos?|c[eé]ntimos?|c[eê]ntimos?|"
+    r"centimes?|centesim[io]|santims?|santeem|senti|sen|sene|seniti|rappen|"
+    r"pfennige?|groschen|[øö]re|pesewas?|ghp|kobo|ngwee|tambala|thebe|butut|lisente|"
+    r"pais[ae]|poisha|satang|toea|laari|fen|fils|halalas?|piast(?:re|er)s?|qirsh|"
+    r"kopecks?|kope[jy]?ks?|kopiykas?|grosz[ye]?|hal[eé]ř[eůu]?|hellers?|bani|"
+    r"stotink[ai]|lipa|kuru[sş]|tetri|luma|q[aə]pik|tiyin|agora|agorot|אגורה|אגורות"
 )
+_CURRENCIES = (
+    rf"(?:{_HUNDREDTHS}|dollars?|euros?|pounds?|francs?|pesos?|rupees?|yen|yuan|"
+    r"shekels?|kroner|kronor|krona|rand|won|reais|reals?|dinars?|dirhams?|"
+    r"shillings?|roubles?|rubles?|baht|naira|cedis?|"
+    r"usd|cad|aud|nzd|eur|gbp|chf|jpy|inr|cny)"
+)
+_LETTER = r"[^\W\d_]"
+_CURRENCY = rf"(?<!{_LETTER})(?P<name>{_CURRENCIES})(?!{_LETTER})"
+_PER_CENT = re.compile(r"\b(?:per|pour|pro)[\s-]+cent(?:um)?\b", re.IGNORECASE)
+
+
+class _Beside(NamedTuple):
+    """What tells the unit of a number, read from its end or up to its start."""
+
+    percent: re.Pattern[str]
+    shared_percent: re.Pattern[str]  # Also that of the numbers after it in a list.
+    after: re.Pattern[str]
+    before: re.Pattern[str]
+
+
+@functools.cache
+def _beside() -> _Beside:
+    """The unit can follow a hyphen, a bracket, the number again or the rest of a list.
+
+    "5-cent", "five (5) cents", "5 to 10 cents", "5, 7 or 9 cents", "5 U.S. cents".
+    """
+    from . import source_completeness as s
+
+    blank = r"(?:[^\S\n]|&nbsp;)"
+    number = rf"(?:\d++(?:[.,]\d++)*+|{s._ENGLISH_CARDINAL_SEQUENCE})"
+    again = rf"(?:{blank}*[(\[]\s*{number}\s*[)\]])?"
+    joined = r"(?:,(?:\s*(?:and|or))?|[-–—]|\b(?:and|or|to|through|et|ou|à|a|y|o|e|und|oder|bis)\b)"
+    others = rf"[*_)\]]*(?:\s*{joined}\s*[(\[]?{number}{again}[*_)\]]*){{0,9}}"
+    gap = rf"(?:{blank}|[-‐‑–*_†‡()\[\]])*"
+    country = (
+        rf"(?:(?!{s._ENGLISH_NUMBER_WORD}\b)"
+        rf"(?-i:[A-Z][\w.]*|euro|new|old){blank}+){{0,2}}"
+    )
+    # "5p", but not "5 p.m." or the label in "5(c)".
+    letter = rf"{blank}*(?-i:[pc])(?!\w|[)\]]|\.?{blank}?[cm]\b)"
+    # Only a name in small letters is read on the next line, as in running text.
+    name = rf"{gap}(?:{country}|\n{blank}*(?-i:(?=[a-z]))){_CURRENCY}"
+    percent = rf"{gap}\s*(?:[%‰]|percent|pct\b|p\.?{blank}*c\b|prozent|vom\s+hundert)"
+    return _Beside(
+        re.compile(percent, re.IGNORECASE),
+        re.compile(rf"{again}{others}{percent}", re.IGNORECASE),
+        re.compile(rf"{again}{others}(?:{name}|{letter})", re.IGNORECASE),
+        # In "(4) 10 cents (5) 12 cents" the unit isn't that of the 5.
+        re.compile(
+            rf"(?P<other>\d{gap})?{_CURRENCY}[\s:)\]-]*(?P<bracket>[(\[]\s*)?[*_]*$",
+            re.IGNORECASE,
+        ),
+    )
+
+
+def _around(text: str, start: int, end: int) -> tuple[str, str, str]:
+    """What stands before a number in its cell or line, the number, and what follows.
+
+    The last part goes on to the end of the cell or of the paragraph.
+    """
+
+    def plain(part: str) -> str:
+        # The "cent" in "per cent" is no currency, and GH¢ is the cedi, not the pesewa.
+        part = re.sub("(?<=GH)¢", "₵", part, flags=re.IGNORECASE)
+        return _PER_CENT.sub(lambda m: "percent".ljust(len(m.group())), part)
+
+    before = re.split(r"[|\n]", text[max(0, start - 60) : start])[-1]
+    after = re.split(r"\||\n\s*\n", text[end : end + 90], maxsplit=1)[0]
+    return plain(before), plain(text[start:end]), plain(after)
 
 
 def _money_marker(text: str, start: int, end: int) -> str:
-    """Inspect the token and its immediate units, outside the reader's rate context."""
-    before = text[max(0, start - 40) : start].rstrip()
-    after = text[end : end + 40].lstrip()
-    for char in before[-1:] + text[start:end] + after[:1]:
+    """The sign or the name of the currency beside a number, or nothing.
+
+    It stands in the table cell and the line of the number; in running text a name can
+    also begin the next line. A number with a percent sign or word right after it is no
+    money, whatever follows.
+    """
+    before, token, after = _around(text, start, end)
+    beside = _beside()
+    marker = re.search(_CURRENCY, token, re.IGNORECASE)
+    if not marker and (beside.percent.search(token) or beside.percent.match(after)):
+        return ""
+    signs = before.rstrip(" \t*_")[-1:] + token + after.lstrip(" \t\xa0\u202f*_")[:1]
+    for char in signs:
         if unicodedata.category(char) == "Sc":
             return char
-    token = re.sub(r"\bper[\s-]+cent\b", "percent", text[start:end], flags=re.I)
-    marker = _CURRENCY.search(token) or _CURRENCY.match(after)
+    marker = marker or beside.after.match(after)
     if not marker:
-        marker = _CURRENCY.fullmatch(before.split()[-1]) if before else None
-    return marker.group().lower() if marker else ""
+        marker = beside.before.search(before)
+        if marker and marker["other"] and marker["bracket"]:
+            return ""
+    return (marker["name"] or "cent").lower() if marker else ""
+
+
+def _is_a_hundredth(marker: str) -> bool:
+    return bool(re.fullmatch(_HUNDREDTHS, marker, re.IGNORECASE))
+
+
+def _may_be_a_small_amount(text: str, start: int, end: int) -> bool:
+    """Whether the cell or line of a number without a unit of its own names a small one.
+
+    "5 each, in cents". Or a scan ran two columns together: "a specific duty of 50 Tariff
+    Schedules, 2022 pesewas per millilitre".
+    """
+    before, token, after = _around(text, start, end)
+    percent = _beside().shared_percent
+    if percent.search(token) or percent.match(after):
+        return False
+    line = f"{before}|{after}".split("\n")[0]
+    names = re.finditer(_CURRENCY, line, re.IGNORECASE)
+    return any(_is_a_hundredth(name["name"]) for name in names)
 
 
 def _money_values(text: str) -> set[float]:
     # A symbol can hide a token from the reader, or a currency can change
     # its decimal convention. Keep the literal reading as well.
     values = set()
-    for token in re.finditer(r"\d+(?:\.\d+)?", text):
+    for token in re.finditer(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?", text):
         if marker := _money_marker(text, token.start(), token.end()):
-            value = float(token.group())
+            value = float(token.group().replace(",", ""))
             values.add(round(value, 6))
-            if marker in {"¢", "cent", "cents", "pence", "penny", "pennies"}:
+            if _is_a_hundredth(marker):
                 values.add(round(value / 100, 6))
     return values
 
@@ -312,12 +416,18 @@ def rate_as_amount_issues(
     # A percentage is read as a hundredth. "A rate of $0.05" is an amount, and it equals 5
     # percent. Zero percent of an amount is zero.
     percentages, amounts, money = set(), {0}, _money_values(source_text)
+    unclear: set[float] = set()
     occurrences = {}
+    small: dict[int, float] = {}
     for number in numbers(source_text):
-        if _money_marker(source_text, number.start, number.end):
-            money.add(round(number.value, 6))
-            if number.source_value is not None:
-                money.add(round(number.source_value, 6))
+        span = number.start, number.end
+        if marker := _money_marker(source_text, *span):
+            read = {number.value, number.source_value} - {None}
+            money.update(round(value, 6) for value in read)
+            if _is_a_hundredth(marker):
+                # "Five cents" is read as 5, and "5 cents" as 5 and as 0.05.
+                figure = max(small.get(number.start, 0), *read, key=abs)
+                small[number.start] = figure
             continue
         if not number.requires_rate_context:
             amounts.add(round(number.value, 6))
@@ -327,9 +437,13 @@ def rate_as_amount_issues(
             candidates = {round(number.value, 6)}
             if number.source_value is not None:
                 candidates.add(round(number.source_value / 100, 6))
+            if _may_be_a_small_amount(source_text, *span):
+                unclear.update(candidates)
+                continue
             for value in candidates:
                 occurrences.setdefault(value, number)
             percentages.update(candidates)
+    money.update(round(value / 100, 6) for value in small.values())
     printed = percentages - amounts - money
     if not printed:
         return ()
@@ -367,17 +481,22 @@ def rate_as_amount_issues(
             where.setdefault((name, id(version)), []).append(place)
             texts[name, id(version)] = str(version.get("formula"))
     passed_on: dict[tuple[int, str], _Use] = {}
+    # The names that such a rate depends on: the rate behind it, and its index.
+    behind: dict[tuple[int, str], set[str]] = {}
 
     def is_percentage(place: int, use: _Use) -> bool:
         # Not a `Decimal`: 0.5 is 50 percent, but also what `floor(amount + 0.5)` adds.
         if types.get(use.name) != "rate":
             return False
         version = applies[place][use.name]
-        if use.guarded and 0 in _held(version, None):
+        guarded = use.guarded or use.guards & behind.get((place, use.name), set())
+        if guarded and 0 in _held(applies[place][origin(place, use).name], None):
             return False
         cells = _held(version, use.cell)
         # A cell of "0 percent" has the unit of the percentages beside it.
         whole = printed | ({0} & percentages - money)
+        if cells & unclear and not _held(version, None) <= whole:
+            return False  # A table of small amounts, one of them without its unit.
         return (
             (place, use.name) in passed_on or bool(cells & printed) and cells <= whole
         )
@@ -453,6 +572,9 @@ def rate_as_amount_issues(
                     if _passes_on(part, known.__contains__):
                         source = min(known.intersection(_leaves([part])), key=repr)
                         more[place, key[0]] = origin(place, source)
+                        read = named.keys() & re.findall(r"\w+", texts[key])
+                        read |= behind.get((place, source.name), set())
+                        behind[place, key[0]] = read
                         break
         if not more:
             break

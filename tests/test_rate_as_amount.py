@@ -10,9 +10,12 @@ import yaml
 
 from axiom_encode.harness import source_completeness as sc
 from axiom_encode.harness import validator_pipeline as vp
+from axiom_encode.harness.proof_validator import MONEY_UNITS
 from axiom_encode.harness.rate_as_amount import (
     _holds_a_period,
     _leaves,
+    _money_marker,
+    _money_values,
     _terms,
     rate_as_amount_issues,
 )
@@ -340,6 +343,139 @@ def test_minimum_fee_in_a_rate_column(amount, formula, refused):
     assert bool(_asked(module, text)) is refused
 
 
+# The unit follows a hyphen, a bracket, the number again, the rest of a list or the name
+# of a country. The small units of other currencies are a hundredth too.
+SMALL = """
+5-cent stamp | a 5-cent fee | five cents | five-cent stamp | (5) cents
+five (5) cents | 5 (five) cents | five cents (5) | five cents (5¢) | 5 [cents]
+5 (cents) | **5** cents | 5* cents | 5&nbsp;cents | 5 to 10 cents | 5-10 cents
+5–10 cents | five to ten cents | 5 (five) to 10 (ten) cents | 5 or 10-cent stamps
+5, 7 or 9 cents | 5 U.S. cents | 5 US cents | 5 United States cents
+5 Canadian cents | 5 euro cents | 5 eurocents | 5 new pence | 5p per litre | 5 p
+5c | 5 cts | cents 5 | ¢ 5 | 5 pesewas | five (5) pesewas | 5-pesewa stamp
+5 Ghana pesewas | GHp 5 | 5 kobo | 5 ngwee | 5 santim | 5 senti | 5 agorot
+5 אגורות | 5 luma | 5 øre | 5 öre | 5 Rappen | 5 centavos | 5 céntimos | 5 centimes
+5 piastres | 5 bis 10 Rappen | 5 a 10 centavos | 5 ou 10 centimes | 5 paise
+5 groszy | 5 to 10¢ | 5, 7 or 9¢ | (5)¢ | five (5)¢ | 5 [¢] | (¢) 5
+"""
+
+
+@pytest.mark.parametrize(
+    "amount",
+    [cell.strip() for line in SMALL.split("\n") for cell in line.split("|") if cell],
+)
+def test_a_small_unit_beside_a_number_is_money(amount):
+    text = MIXED.replace("5 percent", "3 percent").replace("$5", amount)
+    for formula, refused in (("income * ", False), ("income + ", True)):
+        module = _dated(
+            f"paid: max({formula}fee_rate[1], fee_rate[2])",
+            "fee_rate",
+            ("2020-01-01", {1: 0.03, 2: 0.05}),
+        )
+        assert bool(_asked(module, text)) is refused
+    # The source can print the same value as a percentage too.
+    also = f"The fee is 5 percent, and at least\n{amount}\neach."
+    module = _dated("paid: credit_rate", "credit_rate", ("2020-01-01", 0.05))
+    assert not _asked(module, also)
+
+
+def test_the_excise_duty_of_a_cigarette():
+    # Ghana, Excise Duty (Amendment) (No. 2) Act, 2023 (Act 1108), first schedule.
+    price = "50 per centum of the ex-factory price and a specific duty of"
+    text = (
+        f"| Goods | Duty |\n| --- | --- |\n| Cigarette | {price} 28 pesewas per stick |"
+    )
+    versions = "sized_rate", ("2020-01-01", {1: 0.5, 2: 0.28})
+    # On a price of 1.00 the duty is 0.50 + 0.28 = 0.78.
+    right = _dated("paid: income * sized_rate[1] + sized_rate[2]", *versions)
+    assert not _asked(right, text)
+    wrong = _dated("paid: income + sized_rate[1] + sized_rate[2]", *versions)
+    assert _asked(wrong, text)
+
+
+def test_a_small_unit_elsewhere_in_the_cell():
+    text = MIXED.replace("5 percent", "3 percent")
+    versions = "fee_rate", ("2020-01-01", {1: 0.03, 2: 0.05})
+    right = _dated("paid: max(income * fee_rate[1], fee_rate[2])", *versions)
+    wrong = _dated("paid: max(income + fee_rate[1], fee_rate[2])", *versions)
+    for amount in ("5 each, in cents", "in cents each: 5", "5 each (in ¢)"):
+        assert not _asked(right, text.replace("$5", amount))
+        assert _asked(wrong, text.replace("$5", amount))
+    # Without a unit in its cell the 5 is one more percentage of the column.
+    for amount in ("5 each", "5 each | in cents", "3, 4, 5 or 7 percent, not cents"):
+        assert _asked(right, text.replace("$5", amount))
+
+
+def test_a_scan_that_ran_two_columns_together():
+    # The stored text of the same schedule: the heading of the goods, "Harmonised System
+    # and Custom Tariff Schedules, 2022", cuts the duty in two.
+    price = "50 per centum of the ex-factory price and a specific duty of"
+    text = (
+        f"| Goods | Duty |\n| --- | --- |\n| Cigarette | {price} 28 pesewas per stick |"
+        f"\n| Liquids | {price} 50 Tariff Schedules, 2022 pesewas per millilitre |"
+    )
+    versions = "sized_rate", ("2020-01-01", {1: 0.28, 2: 0.5})
+    # On a price of 1.00 the duty of a millilitre is 0.50 + 0.50 = 1.00.
+    right = _dated("paid: income * credit_rate + sized_rate[2]", *versions)
+    wrong = _dated("paid: income + credit_rate + sized_rate[2]", *versions)
+    for module, refused in ((right, False), (wrong, True)):
+        module["rules"][0]["versions"][0]["formula"] = 0.5
+        assert [issue.subject.rule for issue in _asked(module, text)] == (
+            ["paid"] * refused
+        )
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Not over $1,000: 5 percent\n$1,000 or more: 7 percent",
+        "| Rate | Base |\n| 5 percent | $1,000 |",
+        "Rate Base\n5 percent $1,000",
+        "Rate Base\n5% $1,000",
+        "Satz Betrag\n5 Prozent €1.000",
+        "Rate Base\n5 p.c. £1,000",
+        "3 per cent 5 per cent 7 per cent",
+        "3 per cent\n5 per cent\n7 per cent",
+        "| Fee | Percent |\n| 3 cents | 5 |\n| 3 cents | 7 |",
+        "| Percent | Base |\n| --- | --- |\n| 5 | $1,000 |",
+        "(4) 10 cents (5) 5 percent",
+        "5 percent or 3 cents",
+        "a charge of 3 cents and 5 percent",
+        "Fee Rate\n3 cents 5 percent",
+        "On the first GH¢5 nil, on the next GH¢20 5 per cent",
+        "| Band | Per cent |\n| --- | --- |\n| Next | 5, above GH¢1,320 |",
+        "5 percent, at most 10 cents, from 11 p.m. under section 5(c)",
+        "5 percent under section 5 (c) or article 5 C",
+    ],
+)
+def test_an_amount_beside_a_percentage_is_not_its_unit(text):
+    assert _asked("paid: income + credit_rate", text)
+
+
+def test_the_groups_of_a_large_amount_are_one_number():
+    assert _money_values("$1,000 and 1,000,000.50 dollars") == {1000, 1000000.5}
+    module = _dated("paid: income + credit_rate", "credit_rate", ("2020-01-01", 1.0))
+    assert _asked(module, "The credit is 100 percent of the income over $1,000.")
+
+
+def test_a_name_on_the_next_line_is_read_in_running_text():
+    for text, name in (
+        ("a duty of 28\npesewas per stick", "pesewas"),
+        ("a duty of 28\n  cents per stick", "cents"),
+        ("Rate\n28\nCents per gallon", ""),
+        ("Rate\n28\n\ncents", ""),
+        ("Cents\n28", ""),
+        ("28\n$1,000", ""),
+    ):
+        start = text.index("28")
+        assert _money_marker(text, start, start + 2) == name
+
+
+@pytest.mark.parametrize("code", sorted(MONEY_UNITS))
+def test_the_list_has_the_currencies_that_a_proof_can_name(code):
+    assert _money_marker(f"5 {code}", 0, 1) == code
+
+
 @pytest.mark.parametrize(
     "amount", ["5¢", "5 cents", "0.05 dollars", "0.05 euros", "₩0.05"]
 )
@@ -362,6 +498,32 @@ def test_guard_on_a_rate_with_zero_or_its_index(condition, refused):
     rules = f"paid: if {condition}: sized_rate[size] else: income * sized_rate[size]"
     module = _dated(rules, "sized_rate", ("2020-01-01", {1: 0, 2: 0.05}))
     assert bool(_asked(module, text)) is refused
+
+
+@pytest.mark.parametrize("on", ["now_rate", "kept_rate"])
+@pytest.mark.parametrize(
+    ("condition", "zero", "refused"),
+    [
+        ("now_rate == 0", 0, False),
+        ("sized_rate[size] == 0", 0, False),
+        ("size == 1", 0, False),
+        ("is_member", 0, True),
+        ("income > 0", 0, True),
+        ("is_member and income > 0", 0, True),
+        # Without a zero in the table no guard matters.
+        ("now_rate == 0", 0.03, True),
+        ("size == 1", 0.03, True),
+    ],
+)
+def test_guard_on_a_rate_that_another_rule_passes_on(on, condition, zero, refused):
+    text = f"The rate is {100 * zero:g} percent for one member and 5 percent for two."
+    # With an income of 1,000: 0 for one member, 50 for two.
+    choice = f"if {condition}: {on} else: income * {on}"
+    # The guard doesn't cover a use outside it.
+    for formula, expected in ((choice, refused), (f"({choice}) + {on}", True)):
+        rules = f"now_rate: sized_rate[size]; kept_rate: now_rate; paid: {formula}"
+        module = _dated(rules, "sized_rate", ("2020-01-01", {1: zero, 2: 0.05}))
+        assert bool(_asked(module, text)) is expected
 
 
 def test_a_guard_does_not_cover_another_use_of_the_rate():

@@ -442,12 +442,21 @@ nothing in these cases:
 
 - A dynamic index or a missing constant key makes the check examine every cell.
   If any value lacks percentage evidence or could be money, the check abstains.
-  Currency symbols and recognized currency names count as money. For example,
-  `5¢`, `5 cents` and `$0.05` can all give 0.05. In a table of 3 percent and 5¢,
-  only a constant selecting the 3 percent cell can trigger a finding.
-- A rate version contains zero and an enclosing condition reads the rate or its
-  index. Both `if r[size] == 0: r[size] else: income * r[size]` and the same rule
-  guarded by `size == 1` pass. The check does not prove which arm selects zero.
+  In a table of 3 percent and 5¢, only a constant selecting the 3 percent cell can
+  trigger a finding.
+- The source prints the value as money too. That is a number with the sign or the
+  name of a currency beside it, in its own table cell or line: `$0.05`, `5¢`, "a
+  5-cent fee", "five (5) cents", "5 to 10 cents", "28 pesewas". The names are one list
+  in the module. In running text a name can also begin the next line. A number with a
+  percent sign or word right after it is a percentage, also if an amount follows.
+- A number has no percent sign or word, and its cell or line names cents or another
+  small unit near it ("5 each, in cents"). It is no evidence for a percentage.
+- A rate version contains zero and an enclosing condition of the same formula reads
+  the rate or its index. Both `if r[size] == 0: r[size] else: income * r[size]` and
+  the same rule guarded by `size == 1` pass. So they do with a rule `h` that passes
+  `r[size]` on, if the condition reads `h`, `r` or `size`. The check does not prove
+  which arm selects zero, and it does not follow a condition into another rule: with
+  a `Judgment` rule for `size == 1` in the condition, the formula is refused.
 - A formula with a choice, such as `if` or `match`, names the rate, and the rate is a
   percentage in one version and an amount in another. This also holds for a `Rate` rule
   that would pass the percentage on. A version of zero counts as an amount only if the
@@ -463,8 +472,7 @@ nothing in these cases:
   rule. The engine reads the versions at the start of a period.
 - The sum or the limit is multiplied or divided, as in
   `price * (tax_per_dollar + city_rate)`, or another rule multiplies the rate first.
-- The source also prints the value as a plain number, such as $0.05, or 2 beside 200
-  percent.
+- The source also prints the value as a plain number, such as 2 beside 200 percent.
 - The rate is a `Decimal`, is written as `1 / 3` or comes from an import, or the module
   doesn't say that the other value is `Money`.
 - The rate stands in another function, such as `sum_where`, `only` or `sum_over_periods`.
@@ -478,11 +486,12 @@ miss `if eligible: income + h else: 0` because it does not carry that condition
 between rules.
 
 False positives remain possible. A share per dollar declared as `Money` can make a
-valid sum of shares look wrong. An unfamiliar currency word under a rate heading
-can leave a monetary value looking like a percentage. The check can also flag an
-unreachable arm or a use that is zero for reasons outside the guard it sees.
-Check the cited unit and version before changing a type. A branch known to return
-zero can say `0` explicitly.
+valid sum of shares look wrong. Under a heading or a cell that says percent, each
+number of the column counts as a percentage. So a small amount that is declared as a
+`Rate` is refused there if its cell names no unit, or one that is not in the list. The
+check can also flag an unreachable arm or a use that is zero for reasons outside the
+guard it sees. Check the cited unit and version before changing a type. A branch known
+to return zero can say `0` explicitly.
 
 ## Bounded physical allowance alternatives
 
