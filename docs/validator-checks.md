@@ -1910,51 +1910,24 @@ for benefits."
 
 ## Amounts after a citation
 
-`Under chapter 51 and 100 hours of work` cites one chapter and states an amount. The number
-check asks a rule to name the 100, and the sentence is evidence for it. The same holds for the 30
-in `Under § 273.2, 30 days after the notice`. Before, the check asked for neither: it read each as
-the next number of the citation.
+`Under § 273.2, 30 days after the notice` cites one section and states an amount. The
+patterns that read citations also read lists (`§§ 5, 30`), so they took the 30 for a second
+section. `harness/citation_amounts.py` gives such an amount back, so that the number check
+asks for it and the sentence is evidence for it. It does so in one form only:
 
-`citation_end` in `harness/citation_amounts.py` decides where the citation ends. The examples below
-stand inside a sentence; at the start of a line, `chapter 51` is a heading. The unit after a number
-decides first:
+- one citation: `§`, `section`, `sec.`, `chapter` or `part` with one number, or a CFR
+  number, each with its paragraphs, such as `7 CFR 273.2(a)`. A number behind `rule 5,` is
+  read without this, because no pattern takes it along;
+- then a comma and a blank;
+- then a number and right behind it `day`, `calendar day`, `business day`, `working day`,
+  `month`, `year` or `hour`, also in the plural. The number has no point, because
+  `7 CFR 273.2, 273.10 days` can name two sections;
+- or then `percent` or `%`, if the clause names no other percentage.
 
-- **A rate** makes its number an amount in every place: `sections 651, 661, and 60 percent`. So does
-  `or more`: `parts 3, 4, and 6 or more members`.
-- **A time or a currency** can also belong to the words that follow: `parts 271 and 273 months before
-  that do not count`. It makes an amount only where the citation needs no further number:
-  - after a singular with one number: `chapter 51 and 100 hours`, `chapter 85, 5 dollars`;
-  - after a list that `and` or `or` has closed, and a comma: `chapter 7, 12, or 13, 70 days`. A second
-    `and` counts like the comma: `chapters 51 and 52 and 100 hours`;
-  - after a section with a point, and a comma: `45 CFR 98.21, 120 days`;
-  - if the number is less than a fifth of the one before it: `42 U.S.C. 1396a and 100 hours`. After a
-    section with a point, less than half is enough (`7 CFR 273.2 or 90 days`). After a singular it
-    only has to be lower (`chapter 51, 30, 60, and 90 days`);
-  - in `§ 273.9-7 days`, if the clause ends there.
-- **People** are the subject just as often: `part 271 and 273 households must report`. They make an
-  amount only after a comma, of a number that is that much lower: `7 CFR § 273.9, 7 persons`.
-
-The numbers of a rising series go with the last one: `30, 60, and 90 days`. The second number of a
-plural stays in the citation, and so does a number that is at most three higher than the one before
-it: `part 206 and 207 hours worked`.
-
-Everywhere else the text leaves it open, and the check reads it as before. So it still misses:
-
-- the numbers of `chapter 51 and 100 to 120 hours`, because `the limit in part 2 and 6 to 40 hours`
-  has the same form. It finds `chapter 51, 100 to 120 hours` and `chapter 51 and 30 to 45 days`;
-- the numbers of `chapter 5, 30, 60, and 90 days` and the 90 of `parts 3, 4, and 90 days`, because
-  `chapter 7, 12, and 13` has the same form;
-- the 7 of `chapter 5 and 7 days`, which is so close that it can be the next chapter;
-- people after `and` (`chapter 51 and 3 dependents`), and people who are not much fewer than the
-  number of the citation (`part 2, 5 members`);
-- a time after a name that the module does not list (`Artikel 5, 30 Tage`), or after a section of a
-  code without a point if it is not much lower (`26 U.S.C. 21, 30 days`);
-- a number after a comma without a blank (`51,30 days` reads as 51.3) or after a dash with blanks (the
-  German reader takes `§ 10 – 30 Tage` for -30);
-- a unit that the module does not list, such as seconds and miles.
-
-A citation in an unusual form can still lose a number to this rule: `part 206 and 213 hours worked`, a
-singular with two numbers, and `parts 1613, 1641, and 206 hours worked`, a list that falls.
+In every other text the citation stays as the patterns read it. So the check still misses the
+100 of `chapter 51 and 100 hours`, amounts of money and counts of people behind a citation,
+and the numbers of `chapter 51, 30, 60, and 90 days`. The size of the numbers is not compared:
+in `29 CFR 785.11, 786 hours worked` the 786 is asked for, also if it names a section.
 
 ## The heading of a tax form
 

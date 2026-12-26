@@ -15162,7 +15162,7 @@ def _clean_source_text_for_numeric_extraction_tracked(
                 _TABLE_HEADING_PREFIX_PATTERN, _blank_match, count=1
             )
         normalized = normalized.sub(
-            _STRUCTURAL_SOURCE_CITATION_PREFIX_PATTERN, blank_citation, count=1
+            _STRUCTURAL_SOURCE_CITATION_PREFIX_PATTERN, _blank_match, count=1
         )
         value_row_match = _VALUE_BEARING_TABLE_ROW_PATTERN.match(normalized.text)
         schedule_row_match = (
@@ -15205,7 +15205,7 @@ def _clean_source_text_for_numeric_extraction_tracked(
     tracked = tracked.sub(
         _STRUCTURAL_SOURCE_BARE_DOTTED_REFERENCE_PATTERN, _blank_match
     )
-    tracked = tracked.sub(_STRUCTURAL_SOURCE_SECTION_PATTERN, blank_citation)
+    tracked = tracked.sub(_STRUCTURAL_SOURCE_SECTION_PATTERN, _blank_match)
     tracked = tracked.sub(GROUNDING_DATE_PATTERN, _blank_match)
     tracked = tracked.sub(GROUNDING_MONTH_PERIOD_PATTERN, _blank_match)
     tracked = tracked.sub(_DOTTED_DATE_PATTERN, _blank_match)

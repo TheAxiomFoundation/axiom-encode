@@ -2984,9 +2984,7 @@ _ENGLISH_LEGAL_CITATION_NUMBER = (
 _ENGLISH_LEGAL_CITATION = re.compile(
     r"\b(?:articles?|sections?|secs?\.?|regulations?|paragraphs?)\s+"
     rf"{_ENGLISH_LEGAL_CITATION_NUMBER}"
-    rf"(?:\s*(?:through|to|[-–—]|and|,)\s*{_ENGLISH_LEGAL_CITATION_NUMBER})*"
-    # The dash before a refused number would read as its sign: `section 273.9-7 days`.
-    r"(?P<dash>[-–—](?=\d))?",
+    rf"(?:\s*(?:through|to|[-–—]|and|,)\s*{_ENGLISH_LEGAL_CITATION_NUMBER})*",
     flags=re.IGNORECASE,
 )
 # A coordinated list of titled references, as UK instruments print them:
@@ -27252,7 +27250,7 @@ def authoritative_numeric_recall_text(
     # anchors the rest of a titled list.
     cleaned = sub(_ENGLISH_TITLED_REFERENCE_LIST, _blank_titled_reference_list, cleaned)
     cleaned = sub(_ENGLISH_LEGAL_CITATION, delete_citation, cleaned)
-    cleaned = sub(_STRUCTURAL_REFERENCE, delete_citation, cleaned)
+    cleaned = sub(_STRUCTURAL_REFERENCE, "", cleaned)
     cleaned = sub(
         r"(?m)^[ \t]*\((?:\d+[a-z]?|[a-z])\)(?:[ \t]+bis[ \t]+\(\d+[a-z]?\))?",
         "",
