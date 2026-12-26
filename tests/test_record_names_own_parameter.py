@@ -265,6 +265,7 @@ def test_dead_amount(check, versions):
         "true",
         "010",
         "1 + 2",
+        "1 / 2",
         "other",
         "3 000",
         "+3",
@@ -333,6 +334,7 @@ def test_metadata(check, field, other):
     [
         version(start="bad"),
         version(end="bad"),
+        version(end="null"),
         version().replace("effective_from", "missing"),
         version() * 2,
         version(start=END, end=START),

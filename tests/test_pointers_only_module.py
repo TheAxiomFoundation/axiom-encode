@@ -91,7 +91,7 @@ def test_the_refusal_names_the_rules_and_the_next_step():
     refusal = zero_rule_admission_refusal(POINTERS_ONLY)
     assert f'("{TARGET}")' in refusal
     assert "request the whole one" in refusal and "needs no module" in refusal
-    assert "has to quote each amount at its place" in refusal
+    assert "has to hold each amount as a parameter of its own" in refusal
     refusal = zero_rule_admission_refusal(_module([_pointer()] * 5))
     assert refusal.count(TARGET) == 3 and " and 2 more)" in refusal
     # A record without a target has its own finding elsewhere.

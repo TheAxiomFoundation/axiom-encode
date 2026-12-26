@@ -2443,6 +2443,10 @@ contiguous run of upstream intervals. A local end may bound an open final
 interval. Every version must be effective. Duplicate and merge keys in either
 file header, the record or either parameter make the comparison ambiguous.
 Any `verification.values` must name only the target and is checked separately.
+Amounts must be plain decimals on both sides, so a federal fraction such as
+`1 / 2` can't be named in `value`: keep the amount and leave the record out.
+An open end is a version without `effective_to`; `effective_to: null` is
+refused.
 
 The record gives no credit for source coverage, proof or tests. Neither the
 record nor the field is required. Values on `sets`, `cites`, `defines` and

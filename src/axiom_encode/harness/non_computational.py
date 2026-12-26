@@ -941,9 +941,9 @@ def zero_rule_admission_refusal(rulespec: str | bytes) -> str | None:
             "and cannot be applied, promoted or signed. If this text is a part of "
             "a section, page or letter, request the whole one: its module holds "
             "the text's own rules beside these records. A page that only repeats "
-            "amounts of such a rule has to quote each amount at its place, so that "
-            "each one is compared with the rule. A text that only refers to other "
-            "law needs no module."
+            "amounts of such a rule has to hold each amount as a parameter of its "
+            "own, under another name than the rule's, with the record beside it. A "
+            "text that only refers to other law needs no module."
         )
     return (
         f"[{CHECK_ZERO_RULE_DEFERRED_ONLY_ADMISSION.id}] The module has no rules "
