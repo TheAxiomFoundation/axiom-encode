@@ -176,13 +176,6 @@ def test_the_acronym_fpg_follows_the_boundary_check():
     assert (UNWITNESSED in found) == ("boundary input" in found)
 
 
-def test_other_conditions_may_be_joined_by_and():
-    formula = f"{RIGHT} and resident"
-    assert (
-        _issues(SOURCE, formula, _at_or_below, extra_inputs={"resident": "holds"}) == ""
-    )
-
-
 def test_a_case_at_the_limit_alone_is_within_an_inclusive_limit_only():
     assert _issues(SOURCE, RIGHT, _at_or_below, incomes=(1330, 1331)) == ""
     below = SOURCE.replace("at or below", "below")
@@ -246,19 +239,84 @@ def test_a_case_at_the_limit_alone_is_within_an_inclusive_limit_only():
             {"extra_inputs": {"assets": 100}},
             id="a second comparison",
         ),
+        pytest.param(
+            f"{RIGHT} and resident",
+            _at_or_below,
+            {"extra_inputs": {"resident": "holds"}},
+            id="a condition the text never states",
+        ),
     ],
 )
 def test_wrong_or_other_rule_stays_unwitnessed(formula, rule, options):
     assert UNWITNESSED in _issues(SOURCE, formula, rule, **options)
 
 
+PERSON = SOURCE.removesuffix(" may enroll.")
+SHARE = "133% of the federal poverty guideline"
+
+
 @pytest.mark.parametrize(
-    "ending",
-    ["may not enroll.", "is ineligible.", "may enroll unless the person is a minor."],
+    "source",
+    [
+        # Barred at or below the limit.
+        *(
+            PERSON + ending
+            for ending in (
+                " may not enroll.",
+                "\nmay not enroll.",
+                " may\nnot enroll.",
+                "\nis ineligible.",
+                " shall be refused enrollment.",
+                " shall be terminated.",
+                " ceases to be eligible.",
+                " may no longer enroll.",
+                " can't enroll.",
+            )
+        ),
+        "No" + SOURCE.removeprefix("A"),
+        f"No person may enroll if income is at or below {SHARE}.",
+        f"Coverage ends if income is at or below {SHARE}.",
+        f"The agency shall deny enrollment if income is at or below {SHARE}.",
+        f"A person whose income isn't at or below {SHARE} may enroll.",
+        f"A person with no income at or below {SHARE} may enroll.",
+        # Another base.
+        *(
+            SOURCE.replace("the federal poverty guideline", base)
+            for base in (
+                "the need standard rather than the federal poverty guideline",
+                "the greater of the federal poverty guideline and the median income",
+                "the federal poverty guideline and the state supplement",
+            )
+        ),
+        # Another condition or another amount.
+        PERSON + " and who is a citizen may enroll.",
+        PERSON + " may enroll, other than a minor.",
+        PERSON + " may enroll unless the person is a minor.",
+        PERSON + " may enroll provided the person is a citizen.",
+        "A person whose income exceeds the federal poverty guideline but is at or "
+        f"below {SHARE} may enroll.",
+        SOURCE.replace("income", "assets"),
+        SOURCE.replace("income is", "assets for the income year are"),
+    ],
 )
-def test_a_sentence_that_bars_people_below_the_limit_is_judged_as_before(ending):
-    source = SOURCE.replace("may enroll.", ending)
-    assert UNWITNESSED in _issues(source, RIGHT, _at_or_below)
+def test_a_sentence_that_grants_less_is_judged_as_before(source):
+    assert UNWITNESSED in _issues(source.replace("\n", " "), RIGHT, _at_or_below)
+    assert not _within(500, 1331, source=source)
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        SOURCE.replace(" may", "\nmay"),
+        "(1) " + SOURCE,
+        f"Individuals with countable income not more than {SHARE} are eligible for "
+        "medical assistance.",
+        f"The household's income for the month must not exceed {SHARE}.",
+        f"To be eligible, income must be at or below {SHARE} for the family size.",
+    ],
+)
+def test_plain_grants_are_read(source):
+    assert _within(500, 1331, source=source)
 
 
 def test_a_limit_that_floating_point_moves_is_no_case_above():
@@ -288,11 +346,12 @@ def _within(income, *others, trace=(), source=SOURCE, leaf=RIGHT) -> bool:
     """The new reading alone, for one case and the other cases of its rule."""
 
     interval = sc._formula_interval_from_text(
-        source,
+        sc.authoritative_numeric_recall_text(source.splitlines()[0]),
         extract_numeric_occurrences=functools.partial(
             extract_typed_numeric_inventory_occurrences_from_text, profile="legacy"
         ),
     )
+    assert interval is not None
     case, *rest = ({"input": {"income": x, BASE: 1000}} for x in (income, *others))
     return sc._case_amount_reaches_printed_share(
         case,
@@ -300,7 +359,7 @@ def _within(income, *others, trace=(), source=SOURCE, leaf=RIGHT) -> bool:
         interval,
         rule_cases=(case, *rest),
         selector_names={"income", BASE},
-        source_text=source,
+        branch_text=source,
         numeric_value_is_grounded=numeric_value_is_grounded,
     )
 
@@ -329,7 +388,8 @@ def test_a_formula_with_branches_is_judged_as_before():
 @pytest.mark.parametrize(
     "leaf",
     [
-        f"{RIGHT} and not resident",
+        f"{RIGHT} and resident",
+        f"not {RIGHT.replace('<=', '>')}",
         f"0 <= income <= {BASE} * rate_0",
         f"{RIGHT} and assets <= 50000",
     ],

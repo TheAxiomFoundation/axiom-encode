@@ -187,6 +187,7 @@ from axiom_encode.taiwan_article_structure import (
 from .allocation_sentence import allocation_subject, allocation_witness
 from .physical_allowance_conditions import read_physical_allowance_condition
 from .printed_product import row_count_advice
+from .printed_share_limit import grants_up_to_share_of
 from .same_case_execution import SameCaseEvidence, formula_witnesses
 from .signed_condition_paths import signed_granting_paths
 from .week_counts import missing_week_count_note, read_week_counts_as_printed
@@ -39379,21 +39380,9 @@ def _formula_execution_is_source_branch_witness(
         interval,
         rule_cases=rule_cases,
         selector_names=_rule_numeric_selector_names(rule),
-        # The text that `_formula_branch_interval` reads the range from.
-        source_text=authoritative_numeric_recall_text(branch.text.splitlines()[0]),
+        branch_text=branch.text,
         numeric_value_is_grounded=numeric_value_is_grounded,
     )
-
-
-#: Words that turn "at or below 133% ..." into a bar or an exception. "Must not
-#: exceed" and its like only word the limit itself.
-_PRINTED_SHARE_REVERSED = re.compile(
-    r"\b(?:cannot|unless|except|denied|barred|disqualif\w*|"
-    r"(?:may|shall|must|will|can|is|are|does|do)\s+not)\b"
-    r"(?!\s+(?:exceed|be\s+(?:more|greater|higher|over|above)|"
-    r"more|greater|higher|over|above)\b)",
-    re.IGNORECASE,
-)
 
 
 def _case_amount_reaches_printed_share(
@@ -39403,38 +39392,29 @@ def _case_amount_reaches_printed_share(
     *,
     rule_cases: Sequence[dict[str, Any]],
     selector_names: set[str],
-    source_text: str,
+    branch_text: str,
     numeric_value_is_grounded: NumericGroundingPredicate,
 ) -> bool:
     """Whether a case's amount is within "up to 133% of the guideline".
 
     The range is one of shares, and the case holds dollars. The reading of
     ``amount OP rate * base`` is the one of the boundary check. It counts only if
-    that comparison is the formula's only one, joined to plain names by ``and`` at
-    most, if the sentence doesn't bar the person below the limit, and if another
-    case of the rule lies above the limit.
+    the formula is that one comparison, the sentence plainly grants something up to
+    the limit, and another case of the rule lies above the limit.
     """
 
     boundary = interval.upper
-    expression = _parse_formula_expression(execution.leaf)
     if (
         boundary is None
-        or interval.lower is not None
-        or expression is None
         or execution.trace
-        or _source_boundary_boolean_polarity(source_text) < 0
-        or _PRINTED_SHARE_REVERSED.search(source_text)
+        or not isinstance(
+            comparison := _parse_formula_expression(execution.leaf), ast.Compare
+        )
+        or len(comparison.ops) != 1
     ):
         return False
-    conditions = (
-        expression.values
-        if isinstance(expression, ast.BoolOp) and isinstance(expression.op, ast.And)
-        else [expression]
-    )
-    if [len(node.ops) for node in conditions if isinstance(node, ast.Compare)] != [
-        1
-    ] or not all(isinstance(node, (ast.Compare, ast.Name)) for node in conditions):
-        return False
+    # The text that `_formula_branch_interval` reads the range from.
+    source_text = authoritative_numeric_recall_text(branch_text.splitlines()[0])
 
     def within_limit(tested_case: dict[str, Any]) -> bool | None:
         evidence = _case_scaled_percentage_boundary_evidence(
@@ -39450,7 +39430,9 @@ def _case_amount_reaches_printed_share(
         )
         if not evidence:
             return None
-        _key, _names, amount, _held, scaled_interval, _polarity = evidence[0]
+        _key, names, amount, _held, scaled_interval, _polarity = evidence[0]
+        if not all(grants_up_to_share_of(branch_text, name) for name in names):
+            return None
         limit = float(scaled_interval.upper.value)
         if math.isclose(amount, limit, rel_tol=1e-9, abs_tol=1e-9):
             return interval.upper_inclusive
