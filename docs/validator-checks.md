@@ -1494,6 +1494,47 @@ Limits:
 - Months have no such check. The number reader takes "26 months" as 26 only, so a
   constant of 26 days meets it.
 
+## Evidence that another clause needs
+
+`complete-source-unit:tests/formula-branch-unwitnessed` wants evidence of its own for each
+computation clause. What counts as one piece of evidence depends on the rule:
+
+- A rule without `if` or `match` in any version gives one in each case that shows the
+  computation, except when it gives a result that the check can establish as zero.
+  An asserted zero alone does not establish that result. For example, if the check
+  cannot resolve imported income, it may count a credit calculated from that income
+  for 26 weeks and again for 13 weeks. Multiplying by zero weeks establishes zero
+  even without the income.
+- A rule with `if` or `match` in any version gives one for each different computation,
+  however many cases reach it. That holds for its versions without `if` too. Two branches
+  with the same computation give one together. A computation with a rate that changes over
+  time can give one for each rate that the clause prints.
+- If the first line of a clause prints a range that the check can read, such as "if the
+  income is more than $1,000", each qualifying case counts once among clauses settled
+  by cases. The same case can also show a computation for an ordinary clause in a rule
+  with branches.
+
+So a formula can fit a clause while all evidence that fits is assigned to other clauses.
+The finding then says that instead of "no executed case reaches it". It names the rules,
+how each kind of evidence counts, and the clauses that hold it, in the order of the law.
+It names three of them at most and gives the number of the others. Each is cut to 80
+characters, so long clauses can look alike. Which clause holds what follows the order of
+the rules and cases in their files, and the text of the computation inside one rule with
+branches. So the words are the same in each run.
+
+If no case has this clause apply yet, the finding asks for one, with a result other than
+zero if the text of the law permits that. A formula that fits isn't proof: the clause may be
+meant for a branch that is missing, wrong or untested. One more case can show such an
+error, but it needn't. A case that returns zero cannot normally supply this
+evidence. Another case may satisfy the check without showing that the clause applies.
+
+A list of items can be read as a clause of its own, such as "In the formula, … net income
+is …, calculated using the formula in section ME 3". A right module whose only fitting
+formula stands in one branch lacks evidence for it. Once a case tests every alternative
+and limit of the list, the printed formula can stand in a rule without branches that
+quotes the formula and the list, and the rule with the condition reads that rule. It
+still needs a case of its own for each clause that it is evidence for.
+
 ## Counts of rows
 
 A rule can count related rows, for example the days on which something holds:
@@ -2017,18 +2058,23 @@ formula is read for certain: plain numbers and rates times one amount whose name
 that it is the monthly poverty level.
 
 - If the numbers come to the printed percentage, the date asks for no division. The rest
-  of the check goes on as if the date weren't printed. The formula version used by the
-  case must quote words printed once on the cited page, wholly inside this entry
-  after any opening colon. No part of the opening or another entry may appear in
-  that quotation. If the version is unclear, each formula version needs such a quote.
+  of the check goes on as if the date weren't printed. The formula version the case
+  ran must quote a passage that occurs only once on the cited page. The entire passage
+  must occur in the clause after the last colon followed by text, or anywhere in the
+  clause if there is no such colon. Whitespace is normalized. If the version is unclear,
+  each formula version needs a qualifying quotation.
 - If the numbers come to a twelfth of the percentage, the formula is refused.
 
-Both decisions apply only when the date accounts for the division. A division
-instruction or fraction left after blanking dates keeps the ordinary check. So does
-a second percent sign, “percent” or “per cent”, even with a repeated or unrecognized
-number. The words “year”, “years”, “annual”, “annually”, “annum” and “yearly”
-also keep the ordinary check. The standalone “Previous Years” heading is outside
-the sentence.
+The ordinary check applies if a slash, division sign or recognized fraction remains
+after dates are removed. Forms of “divide”, “division”, “over”, “fraction”, “twelfth”
+and “twelfths” also trigger it, even in “members over 60” and “the Division”.
+Neither “12” nor “twelve” alone signals division. The check can therefore refuse a
+correct division in “paid in 12 equal installments”. It also misses other wording
+such as “prorated”.
+The ordinary check also decides if there is a second percent sign, “percent” or “per
+cent”, even with a repeated or unrecognized number. The words “year”, “years”, “annual”,
+“annually”, “annum” and “yearly” also keep the ordinary check. The standalone “Previous
+Years” heading is outside the sentence.
 
 | Formula of the reached rule, for 200% | Result |
 |---|---|
@@ -2045,12 +2091,15 @@ also be the name of a table that the formula looks up. Only `current`, `federal`
 `the` and US jurisdiction names or codes may prefix the name. For example,
 `az_current_monthly_federal_poverty_level` qualifies and `half_monthly_fpl` does not.
 
-Limits: names are trusted. A right rule stays refused if it compares, limits or rounds the
-product in place, or builds the level from a first amount and an addition for each person;
-put the product, or the level, in a rule of its own. A clause with another percentage or a
-yearly amount, a clause on any other amount, and the caption of a table of incomes are read
-as before, so their date still asks for a division. That demand also lets some wrong
-formulas pass, such as the rate times another amount divided by 12.
+The check trusts names and quotations. A line break, dash or bullet alone does not
+separate a list opening from the first entry in the same clause. A second rule can
+quote that opening, alone or with a shared date, and mask a wrong first formula.
+A correct rule can still be refused if it compares, limits or rounds the product in place, or
+builds the level from a first amount and an addition for each person; put the product,
+or the level, in a rule of its own. A clause with another percentage or a yearly amount,
+a clause on any other amount, and the caption of a table of incomes are read as before,
+so their date still asks for a division. That demand also lets some wrong formulas pass,
+such as the rate times another amount divided by 12.
 
 ## The heading of a tax form
 
