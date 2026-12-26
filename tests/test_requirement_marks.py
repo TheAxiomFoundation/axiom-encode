@@ -377,6 +377,7 @@ SNAP_PAGES = (
     "us-tn/manual/dhs/snap/page-7",
     "us-in/manual/dfr/snap-tanf-program-policy-manual/page-7",
     "us-nc/manual/dhhs/fns/200",
+    "us-nh/manual/dhhs/fsm/121-01-division-delay-fsm",
     "us-vt/manual/dcf/3squaresvt/page-7",
     "us-wi/manual/dhs/foodshare/1.1",
 )
@@ -390,6 +391,7 @@ OTHER_PAGES = (
     "us/regulation/7/2731",
     "us-me/manual/example/program-manual/page-1",
     "us-ga/manual/dfcs/tanf/page-1",
+    "us-nh/manual/dhhs/fam/page-1",
     "us-zz/manual/example/snapshots/page-1",
     "us-zz/regulation/snap/1",
     "uk/statute/2020/1/section/1",

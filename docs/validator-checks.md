@@ -2536,15 +2536,15 @@ or lies below it (`_SNAP_PAGE` in
 - `us/regulation/7/273`;
 - `us-<state>/manual/<agency>/<manual>`, if the manual's name there is `snap` or
   begins with `snap-`;
-- `us-nc/manual/dhhs/fns`, `us-vt/manual/dcf/3squaresvt` and
-  `us-wi/manual/dhs/foodshare`.
+- `us-nc/manual/dhhs/fns`, `us-nh/manual/dhhs/fsm`, `us-vt/manual/dcf/3squaresvt`
+  and `us-wi/manual/dhs/foodshare`.
 
 Only the path decides, not the program that the corpus names for the page. So the
 list is not the same as the pages on SNAP:
 
-- **Missing:** New Hampshire's Food Stamp Manual (`us-nh/manual/dhhs/fsm`), manuals on
-  several programs with another name, such as Texas's and Michigan's, and every State
-  regulation. The prompt for such a page has no instruction, and nothing says so.
+- **Missing:** manuals on several programs with another name, such as Texas's and
+  Michigan's, and every State regulation. The prompt for such a page has no
+  instruction, and nothing says so.
 - **On it without being on SNAP:** 7 U.S.C. 2028 and 2034, and what Indiana's and
   Wyoming's manuals say about their other program. The instruction itself says that a
   page on anything else gets no mark.
