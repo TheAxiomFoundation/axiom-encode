@@ -74,7 +74,9 @@ INFANT = "for households with an infant"
             ["$4"],
         ),
         ("Report it when the\nSUA increased from $663 to $686.", []),
-        ("Report it if the rent under No. 5 increased from $24 to $30.", []),
+        ("Report it if the rent under No. B-5 increased from $24 to $30.", []),
+        ("Report it if the rent under Sec. B increased from $24 to $30.", []),
+        ("Report it if the rent under part. 5 increased from $24 to $30.", []),
         ("Report it if the U.S. Benefit increased from $24 to $30.", []),
         ("The allowance increased from $24 to $30\n12 months after the birth.", []),
         (
@@ -85,6 +87,8 @@ INFANT = "for households with an infant"
         ("The allowance increased from $24 to $30 when a child is born.", []),
         ("In the case of a joint return, the limit increased from $5 to $10.", []),
         ("For a couple the limit increased from $5 to $10.", []),
+        ("Except for students, the limit increased from $5 to $10.", []),
+        ("Effective October 1, 2027, the limit increased from $5 to $10.", []),
         ("The limit is increased from $5 to $10.", []),
         ("The limit may have increased from $5 to $10.", []),
         ("If the rent changed from $500 to $700, report it.", []),
@@ -101,6 +105,8 @@ def test_only_a_plain_change_has_a_former_amount(text, former):
     found = former_amount_spans(text, (), lambda place: True)
     assert [text[start:end] for start, end in found] == former
     assert former_amount_spans(text, ()) == ()
+    # A confirmed place covers only the amount that stands there.
+    assert former_amount_spans(text, ((0, 1),)) == ()
 
 
 def _asked(text, *rules, read_rule=None):

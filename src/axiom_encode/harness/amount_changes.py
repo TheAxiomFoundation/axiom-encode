@@ -30,10 +30,11 @@ _CHANGE = re.compile(
     r"(?:\s+(?:per|an?|each)\s+month\b|\s+monthly\b)?",
     re.IGNORECASE,
 )
-# Where the sentence began: behind a full stop (not the one of "No. 5" or "U.S."), a
-# blank line, or a line break in front of a bullet. Any other line break is a wrap.
+# Where the sentence began: behind a full stop (not the one of "U.S.", "Sec." or
+# "No. 5"), a blank line, or a line break in front of a bullet. Any other line break is
+# a wrap.
 _START = re.compile(
-    r"(?<!\bNo)(?<!\b[A-Z])\.(?=\s+[^\sa-z\d])|[;!?](?=\s)"
+    r"(?<!\b[A-Z])(?<!\b[A-Z][a-z])(?<!\b[A-Z][a-z]{2})\.(?=\s+[^\sa-z\d])|[;!?](?=\s)"
     r"|\n(?=[^\S\n]*(?:\n|[^\w\s]))"
 )
 # In front of the verb: an introduction, a condition, or "is increased".

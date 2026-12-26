@@ -75,6 +75,7 @@ SHELTER = "Maximum Shelter Deduction $769"
 
 THIS_YEAR = "policies/example/amounts-2027"
 LAST_YEAR = "policies/example/amounts-2026"
+AREAS = "policies/example/amounts-of-areas"
 SIZES = list(range(1, 9))
 MAXIMUMS = [306, 562, 808, 1023, 1217, 1463, 1616, 1841]
 THRESHOLDS = [1729, 2345, 2960, 3575, 4191, 4806, 5421, 6037]
@@ -124,6 +125,10 @@ FEDERAL = {
             ("asset_limit_elderly_or_disabled_member", 4500),
             ("standard_deduction_table", {1: 209, 2: 209, 3: 209, 4: 223, 5: 261}),
         )
+    ],
+    AREAS: [
+        _parameter("shelter_cap_48_states_dc", 769),
+        _parameter("shelter_cap_alaska", 1229),
     ],
 }
 
@@ -948,6 +953,31 @@ def test_a_rule_of_an_area_counts_there_only(checkout, page, rule, text, reason)
         assert issues == [] and len(spans) == 1
     else:
         assert spans == [] and reason in issues[0]
+
+
+@pytest.mark.parametrize(
+    ("page", "rule", "text", "confirmed"),
+    [
+        # The mainland's rule names its States, and a letter from there doesn't.
+        (PAGE, "shelter_cap_48_states_dc", "Shelter cap $769", True),
+        # A page of Alaska has to name it, because the file has both rules.
+        ("us-ak/manual/snap/1", "shelter_cap_alaska", "Shelter cap $1,229", False),
+        (
+            "us-ak/manual/snap/1",
+            "shelter_cap_alaska",
+            "Alaska shelter cap $1,229",
+            True,
+        ),
+    ],
+)
+def test_the_words_tell_the_rules_of_two_areas_apart(
+    checkout, page, rule, text, confirmed
+):
+    record = pointer(rule, entry(text), file=AREAS)
+    spans, issues = _read(checkout, DATED + text, record, page=page)
+    assert (len(spans), issues == []) == (int(confirmed), confirmed)
+    if not confirmed:
+        assert "don't tell `shelter_cap_alaska` from" in issues[0]
 
 
 @pytest.mark.parametrize("change", ["unsigned", "edited", "no-manifest"])

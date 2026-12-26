@@ -1965,6 +1965,8 @@ What it doesn't decide, or refuses although the page is right:
 - whether the page means that rule. Words can agree by chance, so a reviewer reads the
   excerpt and the rule;
 - an amount of an earlier year, also in a table column headed as the old amount;
+- a page of Alaska, Hawaii, Guam or the Virgin Islands that doesn't name the area beside the
+  amount, when the rule's file has the mainland's amount too;
 - an amount with a condition of the page ("for households without an elderly member"),
   which is a rule of its own;
 - a sentence about a table ("the minimum increased to $25", when the rule has it for sizes
@@ -1987,7 +1989,8 @@ else. The sentence has to be plain:
   or adjusted, or "will" with one of them, then "from $400 to $411" or "to $411 from $400".
   "From $400 to $411" without the verb is a range;
 - nothing in front makes it a condition, an example or an exception ("if", "may", "for a
-  couple", "is increased"), and there is no introduction with a comma;
+  couple", "is increased"), and there is no introduction with a comma, so "Effective
+  October 1, 2030, the deduction increased from $400 to $411" keeps the demand;
 - behind the amounts the sentence ends, or it goes on to the next change. "For households
   with an infant" or a date keeps the demand, because the former amount can still be in
   force.

@@ -271,7 +271,7 @@ def refuse_another_rule(
     """Refuse words that don't tell the rule from the other dollar rules of its file.
 
     A printed number stands for the name of the file's rule that is this number: 18
-    for the size from which the cap counts. Rules of another area aren't meant.
+    for the size from which the cap counts. A rule of another area is refused.
     """
 
     own = said_words(rule.name)
@@ -279,11 +279,8 @@ def refuse_another_rule(
     area = _AREAS.get(region)
     apart = [name - {area, "island"} for name in others.values() if area in name]
 
-    def is_local(name: set[str]) -> bool:
-        # A rule without an area counts where the file has no such rule for the area.
-        return area in name if name & _AREA_WORDS else name not in apart
-
-    if not is_local(own):
+    # A rule without an area counts where the file has no such rule for the area.
+    if area not in own if own & _AREA_WORDS else own in apart:
         raise NotThatRule(f"`{rule.name}` is a rule of another area")
     said = said_words(words)
     for number in numbers:
@@ -300,8 +297,6 @@ def refuse_another_rule(
         )
     plain = _plain(words)
     for name, other in others.items():
-        if not is_local(other):
-            continue
         mine, theirs = own - other, other - own - EVERYBODY
         told = bool(mine & said) if mine else bool(theirs)
         if mine & said and not mine & said - EVERYBODY and plain & _CONDITION:
