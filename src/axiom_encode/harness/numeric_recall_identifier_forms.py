@@ -19,13 +19,13 @@ registers and applies these rules.
     Acts``, ``No.``) in a unit of Connecticut or Illinois, whose acts are numbered so. A
     second number of a list keeps its demand: ``24-81 and 24-82, 30-60 minutes``.
 ``citation/state-rule-number``
-    A rule number in the full form that its State prints, on that State's pages only:
-    ``rule 5101:4-5-07`` in Ohio, ``OAC 340:50-11-111`` or ``OAC 340-50-7-1`` in
-    Oklahoma. A list goes on only with a number in the full form too: in ``rule
-    5101:4-5-07, 100:1 is the ratio`` the 100 keeps its demand.
+    A rule number of Ohio or Oklahoma, on that State's pages only: ``rule 5101:4-5-07
+    of the Administrative Code``, ``OAC 340:50-11-111;``. The word before it and the
+    end that the State prints behind it hold the number, or the whole list, on both
+    sides. A list with anything else behind it keeps its demand.
 ``citation/cfr-title-before-sign``
-    The title in ``7 § C.F.R. 273.2``, where the section sign stands before the code,
-    under the guard of the titles that stand before ``CFR §``.
+    The second 7 in ``Title 7 of the Code of Federal Regulations (7 § C.F.R. 273.4)``,
+    as Oklahoma prints it: the words before the bracket name the same title.
 ``date/year-before-amount``
     ``Effective <Month> <day>, <year>`` directly before a currency sign and its digits
     (``Effective October 1, 2026 $616``): the year. The number reader takes the
@@ -126,40 +126,52 @@ _PUBLIC_ACT = re.compile(
     rf"(?P<number>{_ACT_NUMBER}){_END}"
 )
 _PUBLIC_ACT_STATES = ("us-ct/", "us-il/")
-_HYPHEN = r"[-‐‑]"
-_RULE_END = rf"(?:\([A-Za-z0-9]{{1,5}}\))*+{_END}(?!\s*:)"
-# The words before a State's rule number, and its full form. It is read whole or not
-# at all: `340:50-9` is no part of `340:50-9-5 percent`.
+# Every dash counts as a hyphen.
+_AS_HYPHEN = str.maketrans(dict.fromkeys("‐‑‒–—―−﹘﹣－", "-"))
+# A State's rule numbers: the word before a list, the number, what a later number needs
+# if the word doesn't stand before it again (in Oklahoma the full form, since `100:1`
+# can be a ratio), and the end behind the list. The ends are those that the State's own
+# pages print, so that no unit, sign, colon or further digit can stand behind a number
+# that goes.
 _STATE_RULES = {
     "us-oh": (
-        r"(?i:rules?)\s+",
-        rf"[0-9]{{4}}:[0-9]{_HYPHEN}[0-9]{{1,2}}{_HYPHEN}[0-9]{{2}}(?![0-9])",
+        r"(?i:rules?|chapters?|divisions?)\s+",
+        r"(?>[0-9]{4}:[0-9](?:-[0-9]{1,2}(?:-[0-9]{2}(?:\.[0-9]{1,2})?)?)?)",
+        r"(?=[0-9]{4}:)",
+        r"\s+of\s+the\s+(?i:Administrative\s+Code)\b",
     ),
     "us-ok": (
-        r"\(?OAC\)?\s+",
-        rf"(?>[0-9]{{3}}(?::[0-9]{{1,3}}|{_HYPHEN}[0-9]{{1,3}}){_HYPHEN}[0-9]{{1,2}}"
-        rf"{_HYPHEN}[0-9]{{1,3}}(?:\.[0-9]{{1,2}})?)",
+        r"(?:\(?OAC\)?|Oklahoma\s+Administrative\s+Code)\s+",
+        r"(?>[0-9]{3}(?::[0-9]{1,3}(?:-[0-9]{1,2}(?:-[0-9]{1,3}(?:\.[0-9]{1,2})?)?)?"
+        r"|-[0-9]{1,3}-[0-9]{1,2}-[0-9]{1,3}))",
+        r"(?=[0-9]{3}[:-][0-9]{1,3}-[0-9]{1,2}-[0-9])",
+        r"\s*(?:\.(?!\s*[0-9])|[;\])]|\Z)"
+        r"|,?\s+(?:(?:and|or|to)\s+)?(?:applies|are|before|cannot|determine|during|has"
+        r"|is|may|must|the|verify|when|who|whose|within|without)\b"
+        r"|,?\s+(?:in\s+)?which\b"
+        r"|,?\s+for\s+(?:(?:head\s+of\s+household|more|resource)\s+)?information\b"
+        r"|,?\s+(?:for\s+non-)?categorically\b"
+        r"|\s+and\s+\([0-9]{1,2}\)\s+of\s+this\s+subsection\b",
     ),
 }
+_PARAGRAPH = r"(?: ?\([A-Za-z]\))?+(?:\((?:[A-Za-z]|[ivxIVX]{2,5}|[0-9]{1,2})\))*+"
+_LIST_GOES_ON = r"(?:\s*,\s*(?:(?:and|or)\s+)?|\s+(?:and|or|through|to)\s+)"
 _STATE_RULE = {
     state: (
-        re.compile(rf"(?<![A-Za-z]){cue}(?P<number>{form}){_RULE_END}"),
         re.compile(
-            r"\s*(?:,\s*(?:(?:and|or)\s+)?|\s(?:and|or|through|to)\s+)"
-            rf"(?P<number>{form}){_RULE_END}"
+            rf"(?<![A-Za-z]){cue}{number}{_PARAGRAPH}"
+            rf"(?:{_LIST_GOES_ON}(?:{cue}|{later}){number}{_PARAGRAPH})*+"
         ),
+        re.compile(number),
+        re.compile(end),
     )
-    for state, (cue, form) in _STATE_RULES.items()
+    for state, (cue, number, later, end) in _STATE_RULES.items()
 }
-_SHORT_TIME_AFTER = re.compile(
-    r"\s*-?\s*(?i:minutes?|mins?|seconds?|secs?)(?![A-Za-z])"
-)
 _CFR_TITLE = re.compile(
-    r"(?P<number>[0-9]+)\s*§{1,2}\s*C\.?\s?F\.?\s?R\.?\s+[1-9][0-9]{0,3}\.[0-9]+"
-    rf"(?:\([A-Za-z0-9]{{1,5}}\))*+{_END}"
+    r"(?<![A-Za-z])Title (?P<title>[1-9][0-9]?) of the Code of Federal Regulations "
+    r"\((?P<number>(?P=title)) §{1,2} ?C\.F\.R\. [1-9][0-9]{0,3}\.[0-9]{1,4}"
+    r"(?:\([A-Za-z0-9]{1,5}\))*+\)"
 )
-_WORD_BEFORE = re.compile(r"(?P<word>[A-Za-z]+)[\s:]*\Z")
-_WORD_WINDOW = 64
 _MONTH = (
     r"(?i:jan(?:uary|\.)?|feb(?:ruary|\.)?|mar(?:ch|\.)?|apr(?:il|\.)?|may"
     r"|june?\.?|july?\.?|aug(?:ust|\.)?|sept?(?:ember|\.)?|oct(?:ober|\.)?"
@@ -615,47 +627,26 @@ def _heading_spans(
 def _state_rule_spans(
     text: str, *, corpus_citation_path: str
 ) -> Iterator[tuple[str, _Span, _Span]]:
-    """The rule numbers behind each citation in a unit of Ohio or Oklahoma. Each one
-    is its own evidence, so a long list stays short in the records."""
+    """The rule numbers of each closed list in a unit of Ohio or Oklahoma. Each one is
+    its own evidence, so a long list stays short in the records."""
 
-    first, following = _STATE_RULE.get(
-        corpus_citation_path.partition("/")[0], (None, None)
-    )
-    for match in first.finditer(text) if first else ():
-        start = match.start()
-        while (
-            match is not None
-            and not _value_follows(text, match.end())
-            and _SHORT_TIME_AFTER.match(text, match.end()) is None
-        ):
-            yield RULE_STATE_RULE, match.span("number"), (start, match.end())
-            match = following.match(text, match.end())
-            start = match.start("number") if match is not None else 0
-
-
-def _cfr_title_spans(text: str) -> Iterator[tuple[str, _Span, _Span]]:
-    from axiom_encode.harness.numeric_recall_structural_labels import (
-        _word_takes_a_number,
-    )
-    from axiom_encode.harness.source_completeness import (
-        _US_CFR_TITLE,
-        _US_LOCATOR_QUANTITY_WORD,
-        _us_cfr_title_is_bound,
-    )
-
-    for match in _CFR_TITLE.finditer(text):
-        start = match.start()
-        window = text[max(0, start - _WORD_WINDOW) : start]
-        word = _WORD_BEFORE.search(window)
-        if (
-            _US_CFR_TITLE.fullmatch(match["number"])
-            and not _us_cfr_title_is_bound(text, start)
-            # Blanks that fill the window hide what stands before them.
-            and (window.strip() or start <= _WORD_WINDOW)
-            and not (word and _word_takes_a_number(word["word"]))
-            and not (word and _US_LOCATOR_QUANTITY_WORD.fullmatch(word["word"]))
-            and not _value_follows(text, match.end())
-        ):
+    state = corpus_citation_path.partition("/")[0]
+    if state not in _STATE_RULE:
+        return
+    text = text.translate(_AS_HYPHEN)
+    numbers, number, end = _STATE_RULE[state]
+    # The search goes on behind a list, never inside it: each part is read once.
+    position = 0
+    while (found := numbers.search(text, position)) is not None:
+        position = found.end()
+        if end.match(text, position) is None:
+            continue
+        start = found.start()
+        for match in number.finditer(text, start, position):
+            yield RULE_STATE_RULE, match.span(), (start, match.end())
+            start = match.end()
+    if state == "us-ok":
+        for match in _CFR_TITLE.finditer(text):
             yield RULE_CFR_TITLE, match.span("number"), match.span()
 
 
@@ -682,7 +673,6 @@ def identifier_form_spans(
             if not _value_follows(text, match.end()):
                 yield RULE_PUBLIC_ACT, match.span("number"), match.span()
     yield from _state_rule_spans(text, corpus_citation_path=corpus_citation_path)
-    yield from _cfr_title_spans(text)
     dates = list(_DATE_BEFORE_AMOUNT.finditer(text))
     # Another date of the text can decide who gets the amount.
     if dates and len(set(_date_values(text))) > 1:

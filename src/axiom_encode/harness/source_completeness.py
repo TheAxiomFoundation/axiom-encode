@@ -26537,7 +26537,9 @@ def _us_structural_locator_spans(
                 and head["page"] == number
                 and int(head["total"]) >= int(number)
             ):
-                take_groups(head, ["n1", "n2"])
+                # The head fills its line, so the next line is no part of it.
+                for name in ("n1", "n2"):
+                    found.extend(_structural_digit_spans(text, *head.span(name)))
     found.extend(
         _us_structural_locator_spans_more(
             text, corpus_citation_path=corpus_citation_path

@@ -898,11 +898,14 @@ def test_rule_releases_the_locator(monkeypatch, rule, citation, source, value):
         assert 25.0 in typed and 25.0 in occurrences
 
 
-@pytest.mark.parametrize("ending", ["\n", "\r\n"])
-def test_the_head_of_a_reference_table_names_its_bulletin(ending):
+@pytest.mark.parametrize("ending", ["\n", "\r\n", "\n\n"])
+@pytest.mark.parametrize(
+    "following", ["The fee is", "Days of eligibility cost", "Percent of income over"]
+)
+def test_the_head_of_a_reference_table_names_its_bulletin(ending, following):
     citation = "us-mi/manual/agency/reference/250/page-3"
     head = "ABC 250 3 of 8 INCOME LIMITS RFB 2026-007 10-1-2026"
-    source = f"{head}{ending}{ending}The fee is $25."
+    source = f"{head}{ending}{following} $25."
     spans = sorted(
         span
         for span in sc._us_structural_locator_spans(
@@ -918,8 +921,8 @@ def test_the_head_of_a_reference_table_names_its_bulletin(ending):
         for match in re.finditer("[0-9]+", head)
         if match.start() > head.index("RFB")
     ]
-    left = _occurrence_values(source, citation)
-    assert 25.0 in left and not left & {2026.0, 7.0, 10.0, 1.0}
+    for left in _readings(source, citation):
+        assert 25.0 in left and not left & {2026.0, 7.0, 10.0, 1.0}
 
 
 @pytest.mark.parametrize(
@@ -946,6 +949,21 @@ def test_the_head_of_a_reference_table_names_its_bulletin(ending):
 def test_a_bulletin_outside_such_a_head_keeps_its_demand(citation, head):
     for rest in ("2026-007 10-15-2027", "2026-007 10-15-2027 or 30 days"):
         source = f"{head} {rest}\n\nThe fee is $25."
+        spans = sc._us_structural_locator_spans(source, corpus_citation_path=citation)
+        assert not [span for span in spans if span[0] >= source.index("RFB")]
+
+
+def test_a_bulletin_with_more_on_its_line_keeps_its_demand(monkeypatch):
+    citation = "us-mi/manual/agency/reference/250/page-3"
+    head = "ABC 250 3 of 8 INCOME LIMITS RFB 2026-007 10-15-2027"
+    # Main names the first 2026 already.
+    bulletin = {7.0, 10.0, 15.0, 2027.0}
+    for more in (" or 30 days", " 30 days", " and later"):
+        source = f"{head}{more}\n\nThe fee is $25."
+        main = _main_readings(monkeypatch, source, citation)
+        assert bulletin <= main[1]
+        for before, after in zip(main, _readings(source, citation), strict=True):
+            assert bulletin & before <= after
         spans = sc._us_structural_locator_spans(source, corpus_citation_path=citation)
         assert not [span for span in spans if span[0] >= source.index("RFB")]
 

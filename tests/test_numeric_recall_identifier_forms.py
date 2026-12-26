@@ -9,6 +9,8 @@ the form, in the same shape.
 from __future__ import annotations
 
 import functools
+import time
+import timeit
 
 import pytest
 import yaml
@@ -218,83 +220,121 @@ def test_a_value_beside_a_public_act_stays(without_forms, citation, source, kept
 
 # -- a rule number with a colon ----------------------------------------------------
 
+CODE = "of the Administrative Code"
+
 
 @pytest.mark.parametrize(
     ("citation", "source"),
     [
-        (OH, "in accordance with rule 5101:4-5-07 of the Administrative Code."),
-        (OH, "See rules 5101:4-6-13 and 5101:4-6-15 of the Code."),
-        (OH, "rules 5101:4-3-11 , 5101:4-3-19 and\n5101:4-3-09"),
-        (OH, "Under rule 5101:4-2-07(B)(2)."),
+        (OH, f"in accordance with rule 5101:4-5-07 {CODE}."),
+        (OH, f"See rules 5101:4-6-13 and 5101:4-6-15 {CODE}."),
+        (OH, f"rules 5101:4-3-11.1 , 5101:4-3-19 and\n5101:4-3-09 {CODE}"),
+        (OH, f"rules 5101:4-3-11,5101:4-3-19 {CODE}"),
+        (OH, f"See rules 5101:4-6-13,\n5101:4-6-15 {CODE}."),
+        (OH, f"Under rule 5101:4-2-07(B)(2) {CODE}."),
+        (OH, f"provided in rules 5101:9-9-21 to 5101:9-9-21.1 {CODE}"),
+        (OH, f"as described in rule 5101:1-3-12.12 {CODE}"),
+        (OH, "with division 5101:6 of the\n Administrative Code;"),
+        (OH, f"in Chapters 5101:4-2, 5101:4-5, and 5101:6-20 {CODE}"),
         (OK, "Refer to OAC 340:50-5-85 through 340:50-5-89."),
-        (OK, "as shown in OAC 340:50-9-5(j) and 340:50-7-6"),
+        (OK, "Refer to OAC 340:50-5-85 through OAC 340:50-5-89."),
+        (OK, "as shown in OAC 340:50-9-5(j) and 340:50-7-6; and"),
         (OK, "as shown in (OAC) 340:50‑5‑7.1"),
-        (OK, "per OAC 340-50-7-1"),
+        (OK, "as shown in OAC 340:50–5–85, the worker decides"),
+        (OK, "per OAC 340-50-7-1."),
+        (OK, "per OAC 340:50-5-7.\nThe worker decides."),
+        (OK, "Oklahoma Administrative Code 340:10-4-1."),
+        (OK, "(per OAC 340:65-5) or OAC 340:2."),
+        (OK, "per OAC 340:50-9-4 to determine the date"),
+        (OK, "Refer to OAC 340:50-7-6 for resource information."),
+        (OK, "OAC 340:50-11-20, in which all receive it"),
+        (OK, "OAC 340:50-11-111(d), categorically eligible households"),
+        (OK, "OAC 340:50-11-111(f) for non-categorically eligible ones"),
+        (OK, "OAC 340:50-11-111(b) and (2) of this subsection"),
+        (OK, "OAC 340:50-9-1 (b)(1). The table follows."),
     ],
 )
 def test_the_number_of_a_state_rule_is_no_value(citation, source):
-    assert _demanded(source, citation) == set()
-    assert _rules(source, citation) == {forms.RULE_STATE_RULE}
+    spans = list(forms.identifier_form_spans(source, corpus_citation_path=citation))
+    assert {rule for rule, _number, _match in spans} == {forms.RULE_STATE_RULE}
+    left = list(source)
+    for _rule, (start, end), _match in spans:
+        left[start:end] = "x" * (end - start)
+    # No part of a number stays behind: only the paragraphs in brackets do.
+    assert ":" not in "".join(left) and "-1" not in "".join(left)
+    asked = _demanded(source, citation)
+    assert not asked & {5101.0, 340.0, 50.0, 85.0, 89.0, 111.0, 11.1, 7.1}
+
+
+# What may stand behind a number that is a quantity after all, or behind a list.
+QUANTITY_ENDS = [
+    *(
+        f"{dash}{unit}"
+        for dash in "-‐‑–—−"
+        for unit in ("day period", "minute break", "year‑old children", "bed home")
+    ),
+    *(f" {unit}" for unit in ("percent", "days", "hrs", "points", "USD", "€", "%")),
+    *("/day", "€", "¢", "%", "½", " 1/2", " (days)", "(days)", " (percent)", " - 6"),
+    *(" consecutive months", " a month", " monthly", " times the grant", " adults"),
+    *(", in days", ", 6 days", " to 6 days", " or 6 days", " to ten days", " or more"),
+    *(" and a half", " for each child", " x 3", ":1", " : 1", ":2-1", "\n1", "-\n1"),
+    *(".\n1", ". 1", " .01", ".111", ".1.2", "-1", "1111", ", 100:1"),
+]
+
+
+@pytest.mark.parametrize("ending", QUANTITY_ENDS)
+@pytest.mark.parametrize(
+    ("citation", "number"),
+    [
+        (OH, "rule 5101:4-3-11"),
+        (OH, "rules 5101:4-5-07 and 5101:4-3-11"),
+        (OK, "OAC 340:50-9-5"),
+        (OK, "OAC 340-50-9-5"),
+        (OK, "OAC 340:50-5-85 through 340:50-9-5"),
+    ],
+)
+def test_a_list_with_another_end_is_left_alone(citation, number, ending):
+    # The end that the State prints stands there too, but not behind the number.
+    source = (
+        f"Under {number}{ending} {CODE}." if citation == OH else f"{number}{ending}."
+    )
+    spans = forms.identifier_form_spans(source, corpus_citation_path=citation)
+    assert forms.RULE_STATE_RULE not in {rule for rule, _number, _match in spans}
 
 
 @pytest.mark.parametrize(
     ("citation", "source", "kept"),
     [
         (OH, "a ratio of 5101:4 applies; 4 members", {5101.0, 4.0}),
-        (OH, "rule 5101:4-5-07 pays $5 for 7 days", {5.0, 7.0}),
-        (OH, "Under rule 5101:4-5-07, 35 per cent of earnings", {0.35}),
-        # A ratio behind a rule number is no rule number.
+        (OH, f"rule 5101:4-5-07 {CODE} pays $5 for 7 days", {5.0, 7.0}),
+        (OH, f"Under rule 5101:4-5-07 {CODE}, 35 per cent of earnings", {0.35}),
+        (OH, f"Rule 5101:4-5-07 {CODE}: 100:1 is the ratio.", {100.0}),
         (OH, "Under rule 5101:4-5-07, 100:1 is the maximum ratio.", {100.0}),
+        (OH, "rule 5101:4-3-11‑year‑old children", {3.0, 11.0}),
         (OK, "Under OAC 340:50-5-89, 120:1 is the staffing ratio.", {120.0}),
         (OK, "a ratio of 340:50 and 11 members", {340.0, 11.0}),
+        (OK, "Refer to OAC 340:50-5-89 and 120:1.", {120.0}),
+        (OK, "Refer to OAC 340:50, 120:1; and wait", {120.0}),
         (OK, "per OAC 340:50-5-89. The limit is $340.", {340.0}),
+        (OK, "$9,730 OAC 317:35-5-42(g)(3).", {9730.0}),
         (OK, "Under OAC 340:50-5-89 and 100 hours of work", {100.0}),
-        (OK, "Under OAC 340:50-5-89, 100 hours of work", {100.0}),
-        # Whole or not at all: no shorter number is read out of it.
+        (OK, "within OAC 340:50-5-89, within 100 hours of work", {100.0}),
         (OK, "OAC 340:50-9-5 percent of income", {0.05, 9.0}),
         (OK, "OAC 340:50-9-5 days", {9.0}),
         (OK, "OAC 340-50-9-5 dollars", {50.0, 9.0, 5.0}),
-        (OK, "OAC 340-50-9-5 minutes", {50.0, 9.0, 5.0}),
-        (OK, "OAC 340-50-9-5 seconds", {50.0, 9.0, 5.0}),
+        (OK, "OAC 340-50-9-5‑day period", {50.0, 9.0, 5.0}),
+        (OK, "OAC 340:50-5-7.\n1 member", {7.0, 1.0}),
         # Another State's page.
-        (RULE, "per OAC 340:50-5-85", {5.0, 85.0}),
-        (OK, "in accordance with rule 5101:4-5-07 of the Code.", {5.0, 7.0}),
+        (RULE, "per OAC 340:50-5-85.", {5.0, 85.0}),
+        (OK, f"in accordance with rule 5101:4-5-07 {CODE}.", {5.0, 7.0}),
     ],
 )
 def test_a_value_beside_a_state_rule_stays(without_forms, citation, source, kept):
     _assert_kept(without_forms, source, citation, kept)
 
 
-@pytest.mark.parametrize(
-    ("citation", "source"),
-    [
-        # A chapter, a division, a part of a number, a number with a further part.
-        (OH, "Under chapter 5101:4-2, or division 5101:6."),
-        (OH, "Under rule 5101:4-2."),
-        (OH, "Under rule 5101:4-3-11.1."),
-        (OH, "Under rule 5101:4-3-111."),
-        (OK, "Under OAC 340:50."),
-        (OK, "Under OAC 340:50-9."),
-        (OK, "Under OAC 340-50 dollars."),
-        # A further colon.
-        (OH, "Under rule 5101:4-5-07:1."),
-        (OH, "Under rule 5101:4-5-07 : 1."),
-        (OK, "Under OAC 340:50-5-89:2."),
-        # A unit on a hyphen.
-        *(
-            (OK, f"OAC 340:50-9-5{joint}{unit} of work")
-            for joint in ("-", " ")
-            for unit in ("minute", "seconds", "hour", "days", "month", "percent")
-        ),
-    ],
-)
-def test_only_the_full_form_of_a_state_rule_counts(citation, source):
-    spans = forms.identifier_form_spans(source, corpus_citation_path=citation)
-    assert forms.RULE_STATE_RULE not in {rule for rule, _number, _match in spans}
-
-
 def test_each_number_of_a_long_list_is_its_own_evidence():
-    source = "rules " + ", ".join(["5101:4-5-07"] * 1000)
+    source = f"rules {', '.join(['5101:4-5-07'] * 1000)} {CODE}"
     found = [
         source[slice(*match)]
         for rule, _number, match in forms.identifier_form_spans(
@@ -302,28 +342,82 @@ def test_each_number_of_a_long_list_is_its_own_evidence():
         )
         if rule == forms.RULE_STATE_RULE
     ]
-    assert found == ["rules 5101:4-5-07"] + ["5101:4-5-07"] * 999
+    assert found == ["rules 5101:4-5-07"] + [", 5101:4-5-07"] * 999
 
 
-def test_the_title_before_a_section_sign_is_no_value(without_forms):
-    source = "Applicants sign the form. (7 § C.F.R. 273.2(j)(2))"
-    assert _demanded(source, OK) == set()
+TITLE = "Title 7 of the Code of Federal Regulations (7 § C.F.R. 273.2(j)(2))"
+
+
+def test_a_title_that_the_text_names_twice_is_no_value(without_forms):
+    source = f"They sign the form, per section 273.2(j)(2) of {TITLE}, and wait."
     assert _rules(source, OK) == {forms.RULE_CFR_TITLE}
-    for source, kept in (
-        ("It pays 7 members (§ C.F.R. 273.2(j)(2))", {7.0}),
-        ("It pays $7 § C.F.R. 273.2", {7.0}),
+    assert all(7.0 in gate for gate in without_forms(source, OK))
+    assert 7.0 not in _demanded(source, OK)
+    # Oklahoma prints it so. No other State's page has shown a need.
+    _assert_kept(without_forms, source, RULE, {7.0})
+
+
+@pytest.mark.parametrize(
+    ("source", "kept"),
+    [
+        # Without the words before the bracket, or with another title in them.
+        ("Applicants sign the form. (7 § C.F.R. 273.2(j)(2))", {7.0}),
+        ("They sign the form, per 7 § C.F.R. 273.2(j)(2).", {7.0}),
+        (TITLE.replace("Title 7", "Title 45"), {7.0}),
+        (TITLE.replace("(7 §", "($7 §"), {7.0}),
+        (TITLE.replace("(7 §", "(5 to 7 §"), {7.0}),
+        (TITLE.replace("(7 §", "(7\n§"), {7.0}),
+        (TITLE.replace("273.2(j)(2)", "273"), {7.0}),
+        ("Children qualify until they turn 7 § C.F.R. 273.2", {7.0}),
+        ("The fee is USD\n7 § C.F.R. 273.2", {7.0}),
+        ("The ratio must be 5 : 7 § C.F.R. 273.2", {7.0}),
+        ("Age (years)\tAuthority\n7\t§ C.F.R. 273.2", {7.0}),
         ("The fee is $ 7 § C.F.R. 273.2(j)(2).", {7.0}),
-        ("The fee is USD 7 § C.F.R. 273.2(j)(2)", {7.0}),
-        ("USD 75 § C.F.R. 273.2(j)(2)", {75.0}),
-        ("Under 75 § C.F.R. 273.2(j)(2)", {75.0}),
         ("Children aged 5 to 7 § C.F.R. 273.2(j)(2).", {5.0, 7.0}),
-        ("Children aged 7 § C.F.R. 273.2(j)(2).", {7.0}),
-        ("Children aged" + " " * 90 + "7 § C.F.R. 273.2(j)(2).", {7.0}),
-        ("Within days 7 § C.F.R. 273.2(j)(2).", {7.0}),
-        ("It pays 7 § A.B.C. 273.2", {7.0}),
-        ("It pays 7 § C.F.R. 273", {7.0}),
-    ):
-        _assert_kept(without_forms, source, OK, kept)
+        ("USD 75 § C.F.R. 273.2(j)(2)", {75.0}),
+    ],
+)
+def test_another_number_before_a_section_sign_stays(without_forms, source, kept):
+    for citation in (OK, "us-ca/regulation/agency/chapter-9/block-4"):
+        assert forms.RULE_CFR_TITLE not in _rules(source, citation)
+        _assert_kept(without_forms, source, citation, kept)
+
+
+@pytest.mark.parametrize("citation", [OH, OK])
+@pytest.mark.parametrize(
+    "piece",
+    [
+        "9",
+        " ",
+        "(1)",
+        ".\n",
+        "rules ",
+        "OAC ",
+        "7 § ",
+        "Title 7 of the ",
+        ", OAC 340:50-5-7",
+        ", rule 5101:4-5-07",
+    ],
+)
+def test_the_work_grows_with_the_length_of_the_text(citation, piece):
+    cue = "rule 5101:4-5-07" if citation == OH else "OAC 340:50-5-89"
+
+    def elapsed(size: int) -> float:
+        # The end closes no list, so each start would read the rest again.
+        source = f"{cue}{piece * size} 5 days"
+        return min(
+            timeit.repeat(
+                lambda: list(
+                    forms._state_rule_spans(source, corpus_citation_path=citation)
+                ),
+                timer=time.process_time,
+                number=1,
+                repeat=5,
+            )
+        )
+
+    # Eight times the text takes about eight times as long, not 64 times.
+    assert elapsed(4_000) < 32 * max(elapsed(500), 1e-3)
 
 
 # -- the year of a date before an amount ------------------------------------------
@@ -1216,7 +1310,38 @@ MD_600 = "us-md/manual/dhs/snap/600-standards--edition-2026-10/page-1"
 IA = "us-ia/policy/cms/medicaid-state-plan/spa/ia-25-0019/approval-document/page-14"
 CO = "us-co/regulation/10-ccr-2506-1/4.407.31"
 
+# Two passages of the Ohio page on categorical eligibility.
+T_OH = (
+    "(1) SNAP one hundred\n thirty per cent gross income limit;\n"
+    "(b) Any member of the assistance group is ineligible because of a\n failure to "
+    "comply with requirement of rules 5101:4-3-11.1 , 5101:4-3-19 and\n 5101:4-3-09 "
+    "of the Administrative Code;\nThe county agency is to issue restored benefits "
+    "within ten days, if necessary,\n and begin regular issuances. A certification "
+    "period is to be established as\n described in rule 5101:4-5-03 of the "
+    "Administrative Code."
+)
+T_OK = (
+    "The household is included in determining eligibility for the Supplemental "
+    "Nutrition Assistance Program (SNAP) for categorically eligible households, per "
+    "Section 273.2(j)(2) of Title 7 of the Code of Federal Regulations (7 § C.F.R. "
+    "273.2(j)(2)) and Oklahoma Administrative Code (OAC) 340:50-11-111 through "
+    "340:50-11-115."
+)
 PAGES = [
+    pytest.param(
+        "us-oh/regulation/agency-5101-4/chapter-5101-4-2/rule-5101-4-2-02",
+        T_OH,
+        {3.0, 5.0, 9.0, 11.1, 19.0, 5101.0},
+        {1.3, 10.0},
+        id="oh-categorical",
+    ),
+    pytest.param(
+        "us-ok/regulation/oac/340/50/340-50-7-1",
+        T_OK,
+        {7.0, 11.0, 111.0, 115.0, 340.0},
+        set(),
+        id="ok-categorical",
+    ),
     pytest.param(NC, T1, {360.01}, {217.0, 308.0, 659.0, 584.0}, id="nc-360"),
     pytest.param(NC_220, T2, {220.04}, {2.0}, id="nc-220"),
     pytest.param(NC_220, T2_LIST, {4.0}, {2.0}, id="nc-220-list"),
