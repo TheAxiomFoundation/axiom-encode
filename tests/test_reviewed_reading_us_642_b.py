@@ -126,12 +126,19 @@ def test_a_second_rule_for_the_clause_is_refused():
 
 
 def test_a_changed_source_text_is_refused():
-    """The entry holds for the text that was reviewed, so any change ends it."""
+    """The entry holds for the text that was reviewed, so any change ends it.
+
+    The new word is as long as the old one. The clause keeps its place, and only the
+    fingerprint of the whole text can tell the two apart.
+    """
     text, payload, cases = unit()
-    text = text.replace("An estate shall", "Each estate shall")
+    text = text.replace("An estate shall", "No estate shall")
     payload = json.loads(
-        json.dumps(payload).replace("An estate shall", "Each estate shall")
+        json.dumps(payload).replace("An estate shall", "No estate shall")
     )
+    row = the_entry()
+    assert text != unit()[0]
+    assert text.startswith(row["text"], row["physical_start"])
     found = finding(text, payload, cases)
     assert found
     # A stale entry gives no advice either.

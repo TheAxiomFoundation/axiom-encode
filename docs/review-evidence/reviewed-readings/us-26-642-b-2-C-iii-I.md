@@ -26,6 +26,7 @@ First date: 2018-01-01. No last date.
 - **What the reviewer had:** the facts of the entry, the stored texts of sections 642(b) and 151(d), and `docs/reviewed-readings.md`. It did not have the author's reasons.
 - **First reading, by another run of the same model:** it agreed on the law and asked for one change. The quotation of section 151(d)(5) lacked the line breaks of the stored row. That is corrected.
 - **Second reading, of the corrected entry:** approved without findings. The reason, `not_examined` and `reviewer_must_verify` were not in front of either reader. The last item of each list was added from the second report.
+- **Third reading, the outside review of the pull request** ([comment](https://github.com/TheAxiomFoundation/axiom-encode/pull/3227#issuecomment-8097978945)): it confirmed the law, the place, the dates and the quotations. It found that the check itself accepts a module that pays $4,150 for 2026 and says nothing about subclause (II). That needs a change of the code. It also asked for changes to the two lists: clause (i)(I) and (II), the publisher's note, later changes of section 151(d), and what a module does for years after 2018. Those are in.
 
 ### The second report, in full
 
