@@ -174,7 +174,7 @@ def test_a_rule_without_branches_gives_evidence_in_each_case():
         "All evidence that fits is assigned to other clauses: `1 The kite credit"
     ) in finding
     assert "in any version" not in finding
-    # A result of zero shows nothing.
+    # Zero weeks makes the result zero regardless of the imported income.
     zero = [_kites(26, credit=15000), _kites(0, credit=0)]
     assert _missing(KITES, {"credit": CREDIT}, *zero)
     cases = [_kites(26, credit=15000), _kites(13, credit=7500)]
@@ -212,6 +212,17 @@ def test_one_case_can_cover_a_range_and_an_ordinary_clause():
     assert "2 If the income is more than $1,000, the benefit of a pensioner" in finding
     assert "each case of `benefit` counts once among clauses settled by cases" in finding
     assert "assigned to other clauses: `1 If the income is more than $1,000" in finding
+
+
+def test_asserted_zero_does_not_resolve_imported_income():
+    # These assertions probe the source check alone. Zero weeks forces zero even
+    # without the imported income, but 26 and 13 weeks leave the result unknown.
+    rules = {"credit": CREDIT}
+    first = _kites(26, credit=0)
+    (finding,) = _missing(KITES, rules, first)
+    assert finding.found == USED
+    assert _missing(KITES, rules, first, _kites(0, credit=0))
+    assert not _missing(KITES, rules, first, _kites(13, credit=0))
 
 
 def test_the_case_that_is_asked_for_shows_an_untested_branch():

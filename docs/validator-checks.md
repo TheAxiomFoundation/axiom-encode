@@ -1500,7 +1500,11 @@ Limits:
 computation clause. What counts as one piece of evidence depends on the rule:
 
 - A rule without `if` or `match` in any version gives one in each case that shows the
-  computation with a result other than zero.
+  computation, except when it gives a result that the check can establish as zero.
+  An asserted zero alone does not establish that result. For example, if the check
+  cannot resolve imported income, it may count a credit calculated from that income
+  for 26 weeks and again for 13 weeks. Multiplying by zero weeks establishes zero
+  even without the income.
 - A rule with `if` or `match` in any version gives one for each different computation,
   however many cases reach it. That holds for its versions without `if` too. Two branches
   with the same computation give one together. A computation with a rate that changes over
