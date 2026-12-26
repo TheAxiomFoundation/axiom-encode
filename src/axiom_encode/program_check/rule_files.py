@@ -8,9 +8,9 @@
    from a run of the encoder, a reviewed repair, a migration, or a pin refresh. A
    record that says ``manual_exception`` doesn't count.
 
-What a valid record is stands elsewhere, once: ``program_assemble.signing_evidence``
-reads the records and verifies their signatures, and the guard's own functions say
-what a record goes back to. The corpus release, the waivers, the encoder's version
+What a valid record is stands elsewhere, once: ``program_assemble`` says which files a
+record lists and whether its signature counts, and the guard's own functions say what
+a record goes back to. The corpus release, the waivers, the encoder's version
 and the replay of a migration stay with the guard.
 
 Files that a change leaves alone are never looked at.
@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import tempfile
 from base64 import b64encode
 from collections.abc import Iterator, Mapping
 from pathlib import Path
@@ -138,6 +137,16 @@ def _sha256(commit: Commit, path: str) -> str:
     return hashlib.sha256(commit.read(path) or b"").hexdigest()
 
 
+def _payload(change: Change, record: str) -> dict[str, Any]:
+    try:
+        payload = json.loads(change.after.read(record) or b"")
+    except (ValueError, RecursionError) as error:
+        raise CheckError(f"the record {record} does not parse: {error}") from None
+    if not isinstance(payload, dict):
+        raise CheckError(f"{record} is no record of signed files")
+    return payload
+
+
 def unsigned(change: Change, public_key: str | None) -> list[str]:
     paths = [path for path in _present(change) if _guarded(path)]
     if not paths:
@@ -145,27 +154,30 @@ def unsigned(change: Change, public_key: str | None) -> list[str]:
     verifier = _verifier(public_key)
     change.after.fetch(paths)
     wanted = {path: _sha256(change.after, path) for path in paths}
-    records = _records(change, list(wanted.values()))
-    with tempfile.TemporaryDirectory() as name:
-        folder = Path(name).resolve()
-        for path in records:
-            file = folder / path
-            file.parent.mkdir(parents=True, exist_ok=True)
-            file.write_bytes(change.after.read(path) or b"")
-        evidence = program_assemble.signing_evidence(folder, wanted, verifier)
-    if evidence.failures:
-        raise CheckError("; ".join(evidence.failures))
+    signed: dict[tuple[str, str], list[str]] = {}
+    weak: dict[tuple[str, str], str] = {}
+    for record in _records(change, list(wanted.values())):
+        payload = _payload(change, record)
+        # Any signed record counts here, also one that names no run of the encoder:
+        # ``_not_taken`` asks the guard about it.
+        why = program_assemble._signature_issue(payload, verifier)
+        for path, digests in program_assemble._claims(payload, wanted).items():
+            if wanted[path] not in digests:
+                continue
+            if why is None:
+                signed.setdefault((path, wanted[path]), []).append(record)
+            else:
+                weak.setdefault((path, wanted[path]), f"{record} ({why})")
     found = []
     for path, digest in wanted.items():
-        records = evidence.signed.get((path, digest), [])
-        reasons = [_not_taken(change, path, r, evidence.signed) for r in records]
+        records = signed.get((path, digest), [])
+        reasons = [_not_taken(change, path, r, signed) for r in records]
         if None in reasons:
             continue
-        weak = evidence.weak.get((path, digest))
         if reasons:
             reason = reasons[0]
-        elif weak:
-            reason = f"no signed record; {weak[0]}"
+        elif (path, digest) in weak:
+            reason = f"no signed record; {weak[path, digest]}"
         else:
             reason = "no signed record names it with this content"
         if path.startswith(f"{CHAPTER_RULES}/"):

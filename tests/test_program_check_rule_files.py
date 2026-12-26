@@ -212,6 +212,19 @@ def test_a_record_that_renews_one_of_a_run_counts(repo) -> None:
         repo.again()
 
 
+@pytest.mark.parametrize(
+    "tool",
+    [
+        cli.APPLIED_ENCODING_REVIEWED_CANDIDATE_TOOL,
+        cli.APPLIED_ENCODING_REVIEWED_REPAIR_TOOL,
+        cli.APPLIED_ENCODING_LEGACY_EXACT_DEPENDENT_TOOL,
+    ],
+)
+def test_a_signed_record_that_names_no_run_counts_as_for_the_guard(repo, tool) -> None:
+    text = record({NEW: TEXT}, backend=None, tool=tool)
+    assert repo.refused({NEW: TEXT, record_path(NEW): text}) == []
+
+
 @pytest.mark.parametrize("kind", ["legacy", "absent", "old-layout"])
 def test_a_migration_counts_with_its_receipt_and_only_once(repo, kind) -> None:
     """The guard admits it in the change that brings the receipt, and replays it."""
