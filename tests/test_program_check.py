@@ -404,7 +404,6 @@ def test_a_chapter_changed_by_hand_is_refused(repo) -> None:
 
 
 @pytest.mark.parametrize("chapter", ["02", "77"])
-@pytest.mark.parametrize("chapter", ["02", "77"])
 def test_a_new_chapter_needs_its_rule_file_and_the_generator(repo, chapter) -> None:
     new = CHAPTER.replace("01", chapter)
     text = repo.read(CHAPTER).replace("01", chapter)
