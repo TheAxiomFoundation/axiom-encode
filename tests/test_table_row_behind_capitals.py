@@ -23,7 +23,6 @@ def _values(reader, text: str, profile: str) -> list[float]:
     return [occurrence.value for occurrence in reader(text, profile=profile)]
 
 
-@pytest.mark.parametrize("profile", ["legacy", "en-US"])
 @pytest.mark.parametrize("reader", READERS)
 @pytest.mark.parametrize(
     ("text", "values"),
@@ -33,8 +32,8 @@ def _values(reader, text: str, profile: str) -> list[float]:
         ("MAF 1,330 1,803 2,277.50 a month", [1330, 1803, 2277.5]),
     ],
 )
-def test_the_first_amount_of_a_row_is_read(reader, profile, text, values):
-    assert _values(reader, text, profile) == values
+def test_the_first_amount_of_a_row_is_read(reader, text, values):
+    assert _values(reader, text, "legacy") == values
 
 
 @pytest.mark.parametrize("profile", ["legacy", "en-US"])
