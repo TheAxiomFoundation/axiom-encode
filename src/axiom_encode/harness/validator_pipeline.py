@@ -28727,7 +28727,7 @@ def find_unused_modifier_parameter_issues(
         return []
 
     modifier_parameters: list[str] = []
-    changes: set[tuple[Decimal, Decimal]] = set()
+    changes: dict[tuple[Decimal, Decimal], set[str]] = {}
     rules = payload.get("rules")
     if not isinstance(rules, list):
         return []
@@ -28748,7 +28748,9 @@ def find_unused_modifier_parameter_issues(
             if notices and (
                 source_texts is None or _whole_notice_in_source(text, source_texts)
             ):
-                changes.update((old, new) for old, new in notices if old is not None)
+                for old, new in notices:
+                    if old is not None:
+                        changes.setdefault((old, new), set()).add(name)
             else:
                 remaining.append(text)
         if _MODIFIER_PARAMETER_SOURCE_PATTERN.search("\n".join(remaining)):
@@ -28759,8 +28761,10 @@ def find_unused_modifier_parameter_issues(
 
     deferred_source_value_symbols = _deferred_output_source_value_symbols(payload)
     numeric_derived_formulas: dict[str, str] = {}
-    referenced: set[str] = set()
-    used: set[Decimal] = set()
+    numeric_names: set[str] = set()
+    condition_names: set[str] = set()
+    numeric: set[Decimal] = set()
+    conditions: set[Decimal] = set()
     parameters: list[tuple[str, Decimal]] = []
     for name, kind, formula, _source, rule in _rulespec_rule_formula_rule_records(
         payload
@@ -28769,11 +28773,16 @@ def find_unused_modifier_parameter_issues(
             parameters.append((name, Decimal(formula.strip().replace(",", ""))))
         if kind != "derived":
             continue
-        if changes:
-            referenced.update(_formula_local_identifiers(formula))
-            used.update(Decimal(raw) for raw, _ in _formula_numeric_literals(formula))
         dtype = str(rule.get("dtype") or "").strip().lower()
-        if dtype in {"bool", "boolean", "judgment"}:
+        is_condition = dtype in {"bool", "boolean", "judgment"}
+        if changes:
+            names = condition_names if is_condition else numeric_names
+            amounts = conditions if is_condition else numeric
+            names.update(_formula_local_identifiers(formula))
+            amounts.update(
+                Decimal(raw) for raw, _ in _formula_numeric_literals(formula)
+            )
+        if is_condition:
             continue
         unit = str(rule.get("unit") or "").strip()
         if (
@@ -28783,13 +28792,35 @@ def find_unused_modifier_parameter_issues(
         ):
             numeric_derived_formulas[name] = formula
 
-    used.update(value for name, value in parameters if name in referenced)
+    deferred: set[Decimal] = set()
+    for name, value in parameters:
+        if name in numeric_names:
+            numeric.add(value)
+        if name in condition_names:
+            conditions.add(value)
+        if name in deferred_source_value_symbols:
+            deferred.add(value)
+
+    # A literal in a condition may be unrelated (e.g. age >= 60). A named
+    # parameter quoting this notice ties the condition to the change.
+    named_conditions = {(n, v) for n, v in parameters if n in condition_names}
+    numeric_reads = numeric | deferred
+    condition_reads = conditions | deferred
     issues = [
         "Source-stated modifier parameter is not used by any numeric derived "
-        f"output: a formula uses the old amount ${old} but none uses the "
-        f"published amount ${new}."
-        for old, new in sorted(changes)
-        if old in used and new not in used
+        f"output: a formula uses the old amount ${old} without a corresponding "
+        f"read of the published amount ${new}."
+        for (old, new), sources in sorted(changes.items())
+        if (old in numeric and new not in numeric_reads)
+        or (
+            new not in condition_reads
+            and any((name, old) in named_conditions for name in sources)
+        )
+        or (
+            old in conditions
+            and new not in condition_reads
+            and new not in numeric_reads
+        )
     ]
     if not numeric_derived_formulas:
         for parameter_name in sorted(set(modifier_parameters)):

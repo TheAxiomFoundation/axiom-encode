@@ -120,6 +120,66 @@ def test_eligibility_cannot_use_only_the_old_limit(dtype):
     assert not find_unused_modifier_parameter_issues(yaml.safe_dump({"rules": rules}))
 
 
+def _notice_uses(notice, old, new, amount, condition, dtype):
+    rules = [
+        {
+            "name": name,
+            "kind": "parameter",
+            "source": notice,
+            "versions": [{"formula": value}],
+        }
+        for name, value in (("old", old), ("new", new))
+    ]
+    payload = {"rules": rules}
+    if amount is None:
+        payload["module"] = {
+            "deferred_outputs": [{"source_values": ["us:guidance/notice#new"]}]
+        }
+    else:
+        rules.append(
+            {
+                "name": "amount",
+                "kind": "derived",
+                "dtype": "Money",
+                "versions": [{"formula": amount}],
+            }
+        )
+    rules.append(
+        {
+            "name": "eligible",
+            "kind": "derived",
+            "dtype": dtype,
+            "versions": [{"formula": condition}],
+        }
+    )
+    return find_unused_modifier_parameter_issues(yaml.safe_dump(payload))
+
+
+@pytest.mark.parametrize("dtype", ["Judgment", "Boolean", "bool"])
+@pytest.mark.parametrize(
+    "amount, condition", [("old", "new > 0"), ("new", "income <= old")]
+)
+@pytest.mark.parametrize(
+    "notice, old, new",
+    [
+        ("The allowance will increase from $712 to $744.", 712, 744),
+        ("The maximum resource limit will increase from $2,750 to $3,000.", 2750, 3000),
+    ],
+)
+def test_rules_cannot_mask_a_superseded_amount(
+    notice, old, new, amount, condition, dtype
+):
+    issues = _notice_uses(notice, old, new, amount, condition, dtype)
+    assert len(issues) == 1
+    assert f"old amount ${old}" in issues[0] and f"${new}" in issues[0]
+
+
+@pytest.mark.parametrize("amount", [None, "64"])
+def test_age_can_coincide_with_old_allowance(amount):
+    notice = "The allowance will increase from $60 to $64."
+    assert not _notice_uses(notice, 60, 64, amount, "age >= 60", "Judgment")
+
+
 _NOTICE = "The allowance is increased to $500."
 
 
