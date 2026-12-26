@@ -23,7 +23,10 @@ import yaml
 
 from axiom_encode import cli
 from axiom_encode.corpus_resolver import UnsafeCorpusPathError
-from axiom_encode.generalist_review_record import review_content_issues
+from axiom_encode.generalist_review_record import (
+    review_content_issues,
+    review_content_sha256,
+)
 from axiom_encode.harness import evals
 from axiom_encode.harness.encoding_db import EncodingDB
 from axiom_encode.repair_candidate_contract import (
@@ -244,8 +247,10 @@ def test_cases_that_an_answer_leaves_out_come_back_as_they_were_checked(
     assert after == before
 
 
-def test_an_answer_without_tests_keeps_every_case(encode):
-    answers = [answer("first", five_cases()), answer("second", "[]\n")]
+@pytest.mark.parametrize("tests", ["=== FILE: 2.test.yaml ===\n[]\n", ""])
+def test_an_answer_without_tests_keeps_every_case(encode, tests):
+    second = f"=== FILE: 2.yaml ===\n{module('second')}{tests}"
+    answers = [answer("first", five_cases()), second]
 
     run = encode(answers, [FINDINGS, ()])
 
@@ -440,13 +445,44 @@ def test_a_repair_run_hands_the_short_form_on(tmp_path):
 
 
 def test_the_size_limits_count_what_the_prompt_shows():
-    text = "x" * (3 * LIMIT)
+    text = plain(300)
+    short = write_repeats_as_aliases(text)
 
-    assert evals.ValidationRetryCandidate("a", text, prompt_tests="[]").tests == text
+    assert evals.ValidationRetryCandidate("a", text, prompt_tests=short).tests == text
     with pytest.raises(ValueError, match="tests exceed size limit"):
         evals.ValidationRetryCandidate("a", text)
     with pytest.raises(ValueError, match="tests exceed size limit"):
-        evals.ValidationRetryCandidate("a", "[]", prompt_tests=text)
+        evals.ValidationRetryCandidate("a", "[]", prompt_tests="x" * (3 * LIMIT))
+
+
+def test_a_candidate_holds_no_short_form_of_another_file(monkeypatch):
+    text = plain(300)
+    short = write_repeats_as_aliases(text)
+    other = short.replace("- name: two", "- name: three")
+    assert other != short
+
+    for tests, shown in ((text, other), (text, "[]\n"), (None, short)):
+        with pytest.raises(ValueError, match="not the one of its tests"):
+            evals.ValidationRetryCandidate("a", tests, prompt_tests=shown)
+    monkeypatch.setattr(evals, "MAX_WRITTEN_OUT_BYTES", len(text) - 1)
+    with pytest.raises(ValueError, match="not the one of its tests"):
+        evals.ValidationRetryCandidate("a", text, prompt_tests=short)
+
+
+@pytest.mark.parametrize("rows", [2, 300], ids=["short file", "long file"])
+def test_the_prompt_keeps_a_no_break_space_at_the_end(rows):
+    tests = plain(rows) + "  output:\n    status: Head\u00a0\n"
+    candidate = evals.ValidationRetryCandidate(
+        module("first"),
+        tests,
+        prompt_tests=write_repeats_as_aliases(tests) if rows > 2 else None,
+    )
+
+    prompt = evals._format_validation_retry_candidate(
+        candidate, target_file_name="2.yaml"
+    )
+
+    assert "    status: Head\u00a0\n=== END UNTRUSTED" in prompt
 
 
 # -- the short form --------------------------------------------------------------------
@@ -464,6 +500,43 @@ def test_equal_rows_become_aliases_of_their_own_case():
         assert yaml.safe_load("- name: " + item)
 
 
+LONG_FORMS = {
+    "a date in each row": five_cases().replace(
+        f"{REF}input.c: true", f"{REF}input.c: 2026-07-01"
+    ),
+    "a date in two cases": case(
+        "a", "&h " + history(360, "p"), more="    d: &d 2007-10-01\n"
+    )
+    + case("b", "*h", more="    d: *d\n")
+    + case("c", "*h")
+    + case("d", "*h"),
+    "rows of a table": five_cases()
+    + f"  tables:\n    Payment: [&t {{{REF}input.gross: 100}}, *t, *t]\n",
+    "a period": five_cases()
+    .replace("2026-07\n", "&m {start: 2026-07-01, end: 2026-07-31}\n", 1)
+    .replace("period: 2026-07\n", "period: *m\n"),
+}
+
+
+@pytest.mark.parametrize("draft", LONG_FORMS.values(), ids=LONG_FORMS)
+def test_each_case_of_the_short_form_can_be_sent_back_alone(tmp_path, draft):
+    def staged(tests: str) -> str:
+        path = tmp_path / "2.yaml"
+        assert evals._materialize_eval_artifact(answer("draft", tests), path)
+        return path.with_name("2.test.yaml").read_text()
+
+    checked = staged(draft)
+    assert len(checked) > LIMIT
+    assert review_content_sha256(checked.encode(), rulespec=False)
+
+    short = write_repeats_as_aliases(checked)
+
+    parts = ["- name: " + part for part in short.split("- name: ")[1:]]
+    assert [yaml.safe_load(part)[0] for part in parts] == yaml.safe_load(checked)
+    # An answer may copy all of it: staging writes the aliases out again.
+    assert staged(short) == checked
+
+
 def test_values_that_are_equal_only_in_python_stay_apart():
     rows = ["{a: 1}", "{a: 1.0}", "{a: true}", "{a: '1'}", "{a: 1, b: 2}"]
     rows += ["{b: 2, a: 1}", "{a: 0.0}", "{a: -0.0}", "{a: []}", "{a: '[]'}", "{}"]
@@ -474,6 +547,36 @@ def test_values_that_are_equal_only_in_python_stay_apart():
 
     assert short.count("&id") == short.count("*id") == len(rows) - 1
     assert repr(yaml.safe_load(short)) == repr(yaml.safe_load(text))
+
+
+def test_a_date_has_no_alias():
+    text = "- {d: &d 2007-10-01, r: [&r {a: *d}, *r]}\n- {d: *d, r: [&s {a: *d}, *s]}\n"
+
+    short = write_repeats_as_aliases(text)
+
+    assert short.count("2007-10-01") == 4
+    assert short.count("*id") == 2
+    assert yaml.safe_load(short) == yaml.safe_load(text)
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["{b: 1, b: 2}", "{<<: {b: 1}, c: 2}", "010", "1e5", "0x10", "1_000", "yes"],
+)
+def test_a_file_that_the_short_form_would_show_otherwise_has_none(value):
+    assert write_repeats_as_aliases("- [{a: 1}, {a: 1}]\n- 1\n")
+    assert write_repeats_as_aliases(f"- [{{a: 1}}, {{a: 1}}]\n- {value}\n") is None
+
+
+def test_quotes_may_differ_in_the_short_form():
+    text = (
+        "- [{a: 'x', b: \"y \\xA7 1\"}, {a: x, b: 'y § 1'}, '1e5', '010', 'null', '']\n"
+    )
+
+    short = write_repeats_as_aliases(text)
+
+    assert short.count("*id") == 1
+    assert yaml.safe_load(short) == yaml.safe_load(text)
 
 
 @pytest.mark.parametrize(
@@ -496,7 +599,10 @@ def test_a_text_without_a_short_form(text):
 def test_a_short_form_that_loads_as_other_data_is_not_used(monkeypatch):
     from axiom_encode import yaml_anchor_expansion
 
+    text = "- [{a: 1}, {a: 1}]\n"
+    make = write_repeats_as_aliases.__wrapped__
+    assert make(text)
     monkeypatch.setattr(
-        yaml_anchor_expansion, "safe_dump_yaml", lambda *_, **__: "- [{a: 1}]\n"
+        yaml_anchor_expansion.yaml, "dump", lambda *_, **__: "- [{a: 1}]\n"
     )
-    assert write_repeats_as_aliases("- [{a: 1}, {a: 1}]\n") is None
+    assert make(text) is None
