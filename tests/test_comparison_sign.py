@@ -391,6 +391,8 @@ def test_the_page_must_print_the_number_only_like_that(page):
         "An income of $850 or more counts.",
         "An income equal to the standard counts.",
         "The income test runs each month in 2026.",
+        "An income that reaches the standard counts.",
+        "Amounts in excess of the standard count.",
     ],
 )
 def test_a_second_excerpt_can_only_silence(second):
@@ -421,6 +423,24 @@ def test_a_second_excerpt_on_something_else_changes_nothing():
 )
 def test_the_named_amount_must_be_plain(rules):
     assert not _find(WRONG, EXCEEDS, rules=rules)
+
+
+@pytest.mark.parametrize(
+    "formula",
+    ["earnings + 1", "ceil(earnings)", "earnings * 1.05", "higher_income + pension"],
+)
+def test_an_offset_in_the_compared_rule_counts_as_one(formula):
+    """In whole dollars, ``earnings + 1 <= 850`` is the same as "less than $850"."""
+
+    quote = "The income is less than $850."
+    rules = [
+        _amount(),
+        _rule("counted_income", formula, "x", dtype="Money"),
+        _rule("higher_income", "earnings + 1", "x", dtype="Money"),
+    ]
+    assert not _find("counted_income <= income_limit", quote, rules=rules)
+    rules[1] = _rule("counted_income", "max(0, earnings)", "x", dtype="Money")
+    assert _find("counted_income <= income_limit", quote, rules=rules)
 
 
 @pytest.mark.parametrize(

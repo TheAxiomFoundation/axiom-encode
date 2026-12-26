@@ -2277,13 +2277,15 @@ every other case:
 - The formula compares an input or a rule of the module with a named amount (a
   `parameter`), both money, with nothing else on either side. The named amount has the
   printed value on all dates of that formula version.
+- A compared rule has no number of its own and doesn't round, itself or in a rule it reads.
 - The comparison decides a yes/no result, or which of two fixed amounts is given. No
   other fact in the formula hangs on the same quantity.
 - The rule's own excerpt on that version holds one number and one of the phrases above
   directly beside it. It holds no other word of comparison and no word of a percentage,
   an age, a date, rounding or an amount that adds up over time (`_OTHER_WORDS`).
 - The excerpt and the name of the quantity name the same one of these: income, earnings,
-  wages, resources, assets, capital, savings, rent.
+  wages, resources, assets, capital, savings, rent. No other excerpt of the rule on that
+  version names it.
 - The page prints the number only like that, the named amount is quoted from the same
   page, and the module compares it in only one way.
 - The page is a source of the US, the UK, New Zealand or Canada, in English.

@@ -208,6 +208,11 @@ class Comparison:
         return _SIDE[sign if written_first else _MIRRORED[sign]]
 
 
+_OWN_NUMBER: Final = re.compile(
+    r"(?<![\w.])(?!0(?![\d.]))\d|\b(?:floor|ceil\w*|round\w*|trunc\w*)\b"
+)
+
+
 class _Module:
     """The rules, the inputs and the dates of one module."""
 
@@ -239,20 +244,31 @@ class _Module:
             or (span[0] < dates[1] and dates[0] < span[1])
         }
 
-    def reaches(self, name: str, target: str) -> bool:
-        """Whether a rule of the module reads ``target``, itself or through others."""
+    def reached(self, name: str) -> set[str]:
+        """``name`` and every name that its rule reads, itself or through others."""
         seen: set[str] = set()
         pending = [name]
         while pending:
             here = pending.pop()
-            if here == target:
-                return True
-            if here in seen or here not in self.rules:
+            if here in seen:
                 continue
             seen.add(here)
-            for _version, formula in ss._rule_formulas(self.rules[here]):
+            for _version, formula in ss._rule_formulas(self.rules.get(here, {})):
                 pending.extend(re.findall(r"[A-Za-z_]\w*", formula))
-        return False
+        return seen
+
+    def is_plain_amount(self, name: str) -> bool:
+        """An input, or a rule without a number of its own and without rounding.
+
+        ``income + 1 <= limit`` is right for "less than" in whole dollars, also if the
+        1 stands in the rule that the comparison names.
+        """
+        return not any(
+            _OWN_NUMBER.search(formula)
+            for here in self.reached(name)
+            if here in self.rules and not self.is_parameter(here)
+            for _version, formula in ss._rule_formulas(self.rules[here])
+        )
 
 
 def _dates(rule: Mapping[str, Any], version: int) -> tuple[str, str] | None:
@@ -353,7 +369,7 @@ def _comparison(
     # No other fact of the condition may hang on the same quantity.
     if any(
         (name not in module.inputs and name not in module.rules)
-        or module.reaches(name, found.quantity)
+        or found.quantity in module.reached(name)
         for name in names
     ):
         return None
@@ -413,6 +429,18 @@ def _atoms(rule: Mapping[str, Any]) -> tuple[_Atom, ...]:
     )
 
 
+def _speaks_of_something_else(
+    excerpt: str, other: Reading | None, reading: Reading
+) -> bool:
+    """A second excerpt of the rule says nothing about the amount or the number."""
+    text = ss._normalized_wording(excerpt)
+    if reading.amounts & frozenset(_AMOUNTS.findall(text)):
+        return False
+    if other is not None:
+        return other.value != reading.value
+    return not re.search(r"\d", text) and _OTHER_WORDS.search(text) is None
+
+
 def _is_read(citation: str, currency: str) -> bool:
     match = _READ_SOURCES.match(citation)
     if match is None or _FRENCH.search(citation):
@@ -459,18 +487,12 @@ def _finding(
             and not module.is_parameter(comparison.quantity)
             and module.is_money(comparison.quantity)
             and module.is_money(comparison.limit)
+            and module.is_plain_amount(comparison.quantity)
             and frozenset(_AMOUNTS.findall(name)) == reading.amounts
             and _OTHER_WORDS.search(name) is None
-            # Another excerpt may only speak of another amount.
             and all(
                 other == reading
-                or (
-                    other is not None
-                    and other.value != reading.value
-                    and not other.amounts & reading.amounts
-                )
-                or not re.search(r"\d", text := ss._normalized_wording(one.excerpt))
-                and _OTHER_WORDS.search(text) is None
+                or _speaks_of_something_else(one.excerpt, other, reading)
                 for one, other in readings
             )
             and limit_atoms
