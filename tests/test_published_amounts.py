@@ -233,7 +233,9 @@ def test_ci_checks_notice_against_source_page(tmp_path, monkeypatch):
     assert any("Source-stated modifier parameter" in issue for issue in result.issues)
     pages[GUIDANCE] = quote
     result = pipeline._run_ci(rules_file)
-    assert not any("Source-stated modifier parameter" in issue for issue in result.issues)
+    assert not any(
+        "Source-stated modifier parameter" in issue for issue in result.issues
+    )
 
 
 def test_shelter_group_before_verb():
