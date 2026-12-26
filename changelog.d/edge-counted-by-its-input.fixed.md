@@ -1,1 +1,1 @@
-Count a companion case at exactly a printed edge when a second amount is zero there and a case across the edge shows the change; name a case at the edge that doesn't count.
+Count a case at a printed edge also when a second amount is zero there, if a case across the edge shows the change. One closed form of rule and words gets this credit.

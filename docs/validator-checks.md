@@ -1566,25 +1566,32 @@ A formula that takes the number of days as an input is unchanged.
 
 The edge check (`complete-source-unit:tests/boundary-unexercised`) wants a case whose
 input is exactly the printed number. It moves that input by a tiny step, and the
-result has to change. One right case can't show a change. Rev. Proc. 2026-35, section
-3.27, adds an amount "for each percentage point" above 25 percent, and the points are an
-input of their own: `if cost_reduction > threshold: points_above_threshold else: 0`. At
-exactly 25 percent there are 0 points, so the result is the same on both sides.
+result has to change. One right case can't always show a change. Rev. Proc. 2026-35,
+section 3.27, adds an amount "for each percentage point" above 25 percent, and the points
+are an input of their own: `if cost_reduction > threshold: points_above_threshold else: 0`.
+At exactly 25 percent there are 0 points, so the result is the same on both sides.
 
-Such a case now counts if another case shows the change. All of this must hold:
+If the check finds no such case, `harness/edge_by_two_cases.py` looks for two cases that
+show the edge together. It counts the edge only if all of this holds:
 
-- Moving the input alone already makes the rule take another branch. A case that another
-  fact blocks takes the same branch and doesn't count.
-- The other case has the same period, the same inputs and the same facts. Only
-  numbers differ, and its input lies across the edge.
-- With the numbers of the other case, and its input put back on the edge, the rule gives
-  the result of the case at the edge. A tiny step across then changes it.
+- The source prints the number with one phrase directly beside it: more than, greater
+  than, exceeds, exceeding, less than, at least, or more, or less, with or without a "not".
+- The rule covers that text and has one formula, `if CONDITION: AMOUNT else: AMOUNT`. The
+  condition is `input SIGN limit` with the sign that the phrase asks for, alone or joined
+  by `and` with yes/no inputs. The limit is a named amount or a number, and on the date of
+  the case it is exactly the printed number. The amounts are inputs, named amounts and
+  numbers, joined by `+`, `-`, `*` and `/`.
+- One case has exactly the number, and another lies across it. Period, facts and inputs
+  are the same, except numbers that no condition of the module reads. The yes/no inputs
+  are true in both.
+- The formula gives the asserted output of both, and the outputs differ. With the amounts
+  of the second case it still gives the first output at the number.
+- No other rule of the module reads that input or that limit, unless it has the same form
+  and shows the edge with its own output.
 
-The sign is still compared with the source's words. With `>=` in place of `>`, the same
-cases stay refused, although every amount in them is right.
-
-If a case has the printed number and doesn't count, the finding names the case and says
-what is missing. Conditions joined by `and` or `or` in a yes/no rule are read as before.
+Everything else is judged as before. So a second numeric condition, an `or`, a `not`, a
+nested `if`, the same rule written the other way round and a limit on a computed amount
+(`net > limit` with `net = income - deduction`) get no credit here.
 
 ## Names that hold "family"
 
