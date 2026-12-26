@@ -1096,6 +1096,18 @@ def test_the_record_reads_the_other_spellings_of_a_start_and_a_quote(
     assert records == [[MOVE], [{**MOVE, **now}]]
 
 
+def test_other_quotation_marks_make_no_other_quote(tmp_path, monkeypatch):
+    printed = "Effective April 1, 2025, the \u2018first rate\u2019 is 3 percent."
+    typed = printed.replace("\u2018", "'").replace("\u2019", "'")
+    records, _rule_now = _tries(
+        tmp_path,
+        monkeypatch,
+        _rules(_short(quote=printed)),
+        _rules(MOVED.replace(FIRST_QUOTE, typed)),
+    )
+    assert records == [[{**MOVE, "excerpt": printed}]] * 2
+
+
 @pytest.mark.parametrize("path", ["[versions, 0]", "{versions: 0}"])
 def test_a_proof_path_that_is_no_text_is_no_quote_of_the_start(
     tmp_path, monkeypatch, path
