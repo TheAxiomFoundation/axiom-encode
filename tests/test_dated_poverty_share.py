@@ -433,6 +433,7 @@ def test_only_whole_dates_are_blanked(text: str, blanked: str):
         ("rate * az_current_monthly_federal_poverty_level", True),
         ("rate * federal_poverty_level_monthly_for_family_size", True),
         ("rate * monthly_fpl_by_size[size]", True),
+        ("rate * monthly_federal_income_poverty_guideline", True),
         ("monthly_poverty_guideline_amount * 300 / 200", True),
         ("monthly_poverty_guideline_amount / (2 / 3)", True),
         ("rate * monthly_fpg / 12", False),
@@ -539,10 +540,28 @@ def test_printed_division_still_counts():
 
 
 @pytest.mark.parametrize(
-    "division", ["one-twelfth", "two-thirds", "1/12", "÷ 12", "½", "divide by 12"]
+    "division",
+    [
+        "one-twelfth",
+        "two-thirds",
+        "1/12",
+        "÷ 12",
+        "½",
+        "divide by 12",
+        "in equal twelfths",
+        "times a fraction set by the agency",
+    ],
 )
 def test_another_division_leaves_the_sentence_unread(division):
     assert dated_poverty_share(f"1/1/26 150% of FPL {division}") is None
+
+
+@pytest.mark.parametrize(
+    "words", ("sample units over the limit", "clients of the Division")
+)
+def test_non_arithmetic_uses_of_division_words_keep_the_ordinary_check(words):
+    # Here "over" describes the units and "Division" names an agency.
+    assert dated_poverty_share(f"1/1/26 150% of FPL for {words}") is None
 
 
 @pytest.mark.parametrize(
@@ -592,6 +611,17 @@ def test_count_even_unparsed_percentages(extra):
     assert dated_poverty_share(f"1/1/26 100% of FPL plus {extra} of FPL") is None
 
 
+def test_the_version_that_the_case_ran_quotes_its_words():
+    draft = _draft()
+    rule = draft["rules"][2]
+    _future_quote(rule, OPENING)
+    assert _issues(draft, _cases(1500)) == ()
+    later = [_case(1500, period=period) for period in ("2027-03", "2027-10")]
+    assert _verdict(draft, later) == "refused"
+    rule["metadata"]["proof"]["atoms"][-1]["source"]["excerpt"] = FIRST
+    assert _verdict(draft, later) == "passes"
+
+
 def test_ambiguous_period_needs_evidence_for_each_version():
     rule = _draft()["rules"][-1]
     _future_quote(rule, FIRST)
@@ -599,6 +629,40 @@ def test_ambiguous_period_needs_evidence_for_each_version():
     assert sc._quotes_dated_entry(rule, {"period": "2027-03"}, FIRST, SOURCE, CITATION)
     rule["metadata"]["proof"]["atoms"][-1]["source"]["excerpt"] = SECOND
     assert sc._quotes_dated_entry(rule, {}, SECOND, SOURCE, CITATION)
+
+
+@pytest.mark.parametrize(
+    ("step", "without_rule", "with_rule", "with_known_operations"),
+    (("", False, True, False), (" / 12", True, False, True)),
+)
+def test_the_date_is_read_only_for_a_known_rule_and_its_own_text(
+    step, without_rule, with_rule, with_known_operations
+):
+    # Three other callers name no rule. A form can say which operations it asks for.
+    profile = _numeric_profile_for_citation_path(CITATION)
+    text = SOURCE.partition(
+        "\n\n● Effective 03/01/2026, the maximum gross monthly income for"
+    )[0]
+    matches = functools.partial(
+        sc._formula_execution_matches_source_branch,
+        sc._FormulaExecution((), "1.5 * monthly_poverty_level" + step, None, False, {}),
+        sc.SourceStructureBranch((), "formula-clause", "clause", text, 0, len(text)),
+        interval=None,
+        formula_environment={},
+        extract_numeric_occurrences=functools.partial(
+            extract_typed_numeric_inventory_occurrences_from_text, profile=profile
+        ),
+        numeric_value_is_grounded=numeric_value_is_grounded,
+        source_text=SOURCE,
+        corpus_citation_path=CITATION,
+        case=_case(1500),
+    )
+    rule = _draft()["rules"][2]
+    assert matches() is without_rule
+    assert matches(source_rule=rule) is with_rule
+    kinds = frozenset({"multiply", "divide"})
+    known = matches(source_rule=rule, source_operation_kinds=kinds)
+    assert known is with_known_operations
 
 
 def test_only_formula_atoms_and_entry_words_count():

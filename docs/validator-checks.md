@@ -415,6 +415,84 @@ later version, a `match` arm or an `else` that skips the deductions. It doesn't
 ask whether another rule reads the net amount. A clause with any other wording
 keeps the usual formula checks.
 
+## A percentage as an amount of money
+
+`complete-source-unit:formula/rate-as-amount` refuses a formula that uses a printed
+percentage as an amount of money
+([`harness/rate_as_amount.py`](../src/axiom_encode/harness/rate_as_amount.py)). "The credit
+is 5 percent of the income" means `income * credit_rate`. The check of formula branches
+asks for the number, but it reads no operation in "5 percent of". So the sentence was also
+met by `income + credit_rate`, by `max(income, credit_rate)` and by `credit_rate` alone.
+
+The check compares declared types with numeric candidates from the source. A percent
+sign, words such as “per cent” or a table heading can supply rate context. It matches
+values rounded to six decimal places and follows a `Rate` that passes a percentage on.
+The finding names the rate version, a cell and a matching source occurrence. When the
+lookup is unresolved, the cell is an example. The check flags the following uses.
+
+- a sum, a difference, a limit or a comparison of such a rate with a `Money` value, also
+  through `min`, `max`, `sum`, `floor`, `ceil`, `round` and `abs`;
+- a `Money` rule whose result is such a rate.
+
+The unit belongs to the cell that the formula picks, in the version that applies on the
+day. One table can hold 5 percent and $5, and a premium can change from 5 percent to $25.
+
+A right formula that is refused is worse than a wrong one that passes. So the check says
+nothing in these cases:
+
+- A dynamic index or a missing constant key makes the check examine every cell.
+  If any value lacks percentage evidence or could be money, the check abstains.
+  In a table of 3 percent and 5¢, only a constant selecting the 3 percent cell can
+  trigger a finding.
+- The source prints the value as money too. That is a number with the sign or the
+  name of a currency beside it, in its own table cell or line: `$0.05`, `5¢`, "a
+  5-cent fee", "five (5) cents", "5 to 10 cents", "28 pesewas". The names are one list
+  in the module. In running text a name can also begin the next line. A number with a
+  percent sign or word right after it is a percentage, also if an amount follows.
+- A number has no percent sign or word, and its cell or line names cents or another
+  small unit near it ("5 each, in cents"). It is no evidence for a percentage.
+- A rate version contains zero and an enclosing condition of the same formula reads
+  the rate or its index. Both `if r[size] == 0: r[size] else: income * r[size]` and
+  the same rule guarded by `size == 1` pass. So they do with a rule `h` that passes
+  `r[size]` on, if the condition reads `h`, `r` or `size`. The check does not prove
+  which arm selects zero, and it does not follow a condition into another rule: with
+  a `Judgment` rule for `size == 1` in the condition, the formula is refused.
+- A formula with a choice, such as `if` or `match`, names the rate, and the rate is a
+  percentage in one version and an amount in another. This also holds for a `Rate` rule
+  that would pass the percentage on. A version of zero counts as an amount only if the
+  formula names the rate more than once.
+- A `Rate` rule chooses between a percentage and something else than 0 or 1.
+- A `Rate` rule can give 0 or 1 in place of the percentage, and a formula with a choice
+  names it.
+- An amount and a percentage are compared or added, at least one of them is in a choice,
+  and neither side has its unit in every case. A result of 0 or 1 fits both units. Two
+  choices with the same questions, and a `match` with the same patterns in the same order,
+  are read answer by answer.
+- The formula and the version of the rate apply together for less than a period of the
+  rule. The engine reads the versions at the start of a period.
+- The sum or the limit is multiplied or divided, as in
+  `price * (tax_per_dollar + city_rate)`, or another rule multiplies the rate first.
+- The source also prints the value as a plain number, such as 2 beside 200 percent.
+- The rate is a `Decimal`, is written as `1 / 3` or comes from an import, or the module
+  doesn't say that the other value is `Money`.
+- The rate stands in another function, such as `sum_where`, `only` or `sum_over_periods`.
+- The product or the quotient is wrong, such as `income / credit_rate`.
+
+Two choices can hide errors. If a `match size` returns `1 => wages / income` and
+`2 => wages`, comparing it with another that returns `2 => r` and `1 => income`
+can miss the comparison of wages with a percentage at size 2. The patterns are in
+different orders. Likewise, with `Rate h = if eligible: r else: 0`, the check can
+miss `if eligible: income + h else: 0` because it does not carry that condition
+between rules.
+
+False positives remain possible. A share per dollar declared as `Money` can make a
+valid sum of shares look wrong. Under a heading or a cell that says percent, each
+number of the column counts as a percentage. So a small amount that is declared as a
+`Rate` is refused there if its cell names no unit, or one that is not in the list. The
+check can also flag an unreachable arm or a use that is zero for reasons outside the
+guard it sees. Check the cited unit and version before changing a type. A branch known
+to return zero can say `0` explicitly.
+
 ## Bounded physical allowance alternatives
 
 The source-explicit-condition factual-gate check has a closed reader for a
@@ -1494,6 +1572,47 @@ Limits:
 - Months have no such check. The number reader takes "26 months" as 26 only, so a
   constant of 26 days meets it.
 
+## Evidence that another clause needs
+
+`complete-source-unit:tests/formula-branch-unwitnessed` wants evidence of its own for each
+computation clause. What counts as one piece of evidence depends on the rule:
+
+- A rule without `if` or `match` in any version gives one in each case that shows the
+  computation, except when it gives a result that the check can establish as zero.
+  An asserted zero alone does not establish that result. For example, if the check
+  cannot resolve imported income, it may count a credit calculated from that income
+  for 26 weeks and again for 13 weeks. Multiplying by zero weeks establishes zero
+  even without the income.
+- A rule with `if` or `match` in any version gives one for each different computation,
+  however many cases reach it. That holds for its versions without `if` too. Two branches
+  with the same computation give one together. A computation with a rate that changes over
+  time can give one for each rate that the clause prints.
+- If the first line of a clause prints a range that the check can read, such as "if the
+  income is more than $1,000", each qualifying case counts once among clauses settled
+  by cases. The same case can also show a computation for an ordinary clause in a rule
+  with branches.
+
+So a formula can fit a clause while all evidence that fits is assigned to other clauses.
+The finding then says that instead of "no executed case reaches it". It names the rules,
+how each kind of evidence counts, and the clauses that hold it, in the order of the law.
+It names three of them at most and gives the number of the others. Each is cut to 80
+characters, so long clauses can look alike. Which clause holds what follows the order of
+the rules and cases in their files, and the text of the computation inside one rule with
+branches. So the words are the same in each run.
+
+If no case has this clause apply yet, the finding asks for one, with a result other than
+zero if the text of the law permits that. A formula that fits isn't proof: the clause may be
+meant for a branch that is missing, wrong or untested. One more case can show such an
+error, but it needn't. A case that returns zero cannot normally supply this
+evidence. Another case may satisfy the check without showing that the clause applies.
+
+A list of items can be read as a clause of its own, such as "In the formula, … net income
+is …, calculated using the formula in section ME 3". A right module whose only fitting
+formula stands in one branch lacks evidence for it. Once a case tests every alternative
+and limit of the list, the printed formula can stand in a rule without branches that
+quotes the formula and the list, and the rule with the condition reads that rule. It
+still needs a case of its own for each clause that it is evidence for.
+
 ## Counts of rows
 
 A rule can count related rows, for example the days on which something holds:
@@ -2075,18 +2194,23 @@ formula is read for certain: plain numbers and rates times one amount whose name
 that it is the monthly poverty level.
 
 - If the numbers come to the printed percentage, the date asks for no division. The rest
-  of the check goes on as if the date weren't printed. The formula version used by the
-  case must quote words printed once on the cited page, wholly inside this entry
-  after any opening colon. No part of the opening or another entry may appear in
-  that quotation. If the version is unclear, each formula version needs such a quote.
+  of the check goes on as if the date weren't printed. The formula version the case
+  ran must quote a passage that occurs only once on the cited page. The entire passage
+  must occur in the clause after the last colon followed by text, or anywhere in the
+  clause if there is no such colon. Whitespace is normalized. If the version is unclear,
+  each formula version needs a qualifying quotation.
 - If the numbers come to a twelfth of the percentage, the formula is refused.
 
-Both decisions apply only when the date accounts for the division. A division
-instruction or fraction left after blanking dates keeps the ordinary check. So does
-a second percent sign, “percent” or “per cent”, even with a repeated or unrecognized
-number. The words “year”, “years”, “annual”, “annually”, “annum” and “yearly”
-also keep the ordinary check. The standalone “Previous Years” heading is outside
-the sentence.
+The ordinary check applies if a slash, division sign or recognized fraction remains
+after dates are removed. Forms of “divide”, “division”, “over”, “fraction”, “twelfth”
+and “twelfths” also trigger it, even in “members over 60” and “the Division”.
+Neither “12” nor “twelve” alone signals division. The check can therefore refuse a
+correct division in “paid in 12 equal installments”. It also misses other wording
+such as “prorated”.
+The ordinary check also decides if there is a second percent sign, “percent” or “per
+cent”, even with a repeated or unrecognized number. The words “year”, “years”, “annual”,
+“annually”, “annum” and “yearly” also keep the ordinary check. The standalone “Previous
+Years” heading is outside the sentence.
 
 | Formula of the reached rule, for 200% | Result |
 |---|---|
@@ -2103,12 +2227,15 @@ also be the name of a table that the formula looks up. Only `current`, `federal`
 `the` and US jurisdiction names or codes may prefix the name. For example,
 `az_current_monthly_federal_poverty_level` qualifies and `half_monthly_fpl` does not.
 
-Limits: names are trusted. A right rule stays refused if it compares, limits or rounds the
-product in place, or builds the level from a first amount and an addition for each person;
-put the product, or the level, in a rule of its own. A clause with another percentage or a
-yearly amount, a clause on any other amount, and the caption of a table of incomes are read
-as before, so their date still asks for a division. That demand also lets some wrong
-formulas pass, such as the rate times another amount divided by 12.
+The check trusts names and quotations. A line break, dash or bullet alone does not
+separate a list opening from the first entry in the same clause. A second rule can
+quote that opening, alone or with a shared date, and mask a wrong first formula.
+A correct rule can still be refused if it compares, limits or rounds the product in place, or
+builds the level from a first amount and an addition for each person; put the product,
+or the level, in a rule of its own. A clause with another percentage or a yearly amount,
+a clause on any other amount, and the caption of a table of incomes are read as before,
+so their date still asks for a division. That demand also lets some wrong formulas pass,
+such as the rate times another amount divided by 12.
 
 ## The heading of a tax form
 
