@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+from pathlib import Path
 
 import pytest
 from cryptography.hazmat.primitives import serialization
@@ -192,3 +193,37 @@ def test_without_a_key_nothing_counts_as_signed(repo, key) -> None:
     repo.signed({NEW: TEXT})
     with pytest.raises(CheckError, match="public key"):
         repo.refused(key=key)
+
+
+# --- real records -----------------------------------------------------------
+
+#: Copies from rulespec-us: a page from a run of the encoder, and one whose
+#: signature only renews a record from before the signatures of today.
+REAL = Path(__file__).parent / "fixtures" / "program_check"
+RUN = "us/statutes/7/2029/e.yaml"
+RENEWED = "us/statutes/7/2017/a.yaml"
+#: The public half of the key that signed them.
+REAL_KEY = "Z49/3S0xAyn0yMWhSB/pfDt48B96Z4wwU+NuNnZNSdg="
+
+
+def test_real_records_are_read_as_the_guard_reads_them(repo) -> None:
+    files = {
+        path.relative_to(REAL).as_posix(): path.read_text(encoding="utf-8")
+        for path in REAL.rglob("*")
+        if path.is_file()
+    }
+    assert {RUN, RENEWED, record_path(RUN), record_path(RENEWED)} <= files.keys()
+    reason = f"{record_path(RENEWED)} only renews a record that no run of the encoder"
+    refused = repo.refused(files, key=REAL_KEY)
+    assert [point.split(": ")[0] for point in refused] == [
+        RENEWED.replace(".yaml", ".test.yaml"),
+        RENEWED,
+    ]
+    assert all(reason in point for point in refused)
+
+
+def test_one_byte_beside_a_real_record_is_refused(repo) -> None:
+    text = (REAL / RUN).read_text(encoding="utf-8")
+    real = (REAL / record_path(RUN)).read_text(encoding="utf-8")
+    edit = {RUN: text + "\n", record_path(RUN): real}
+    assert "no signed record names it" in one(repo.refused(edit, key=REAL_KEY))
