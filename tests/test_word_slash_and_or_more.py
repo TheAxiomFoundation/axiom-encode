@@ -64,7 +64,7 @@ JOINED = (
     # The line of the New York register breaks after the slash.
     "A household is not entitled to the standard allowance for heating/\n"
     "cooling unless it receives a payment.",
-    "The medical/surgical limit is $500.",
+    "The medical/surgical limit is $500 or less.",
     "Each applicant/recipient pays $5 and signs the form him/herself.",
     "The premium is N/A for a child, and $30 for an adult.",
     "Enter Y/N for each member.",
@@ -114,6 +114,7 @@ DIVISIONS = (
     "The average is payments/number of paid weeks.",
     "The share is benefit days/days in the month.",
     "Het bedrag per dag is de toelage/aantal dagen.",
+    "Le montant par jour est la prime/nombre de jours.",
     "The share is the deficit/total deficit of the group.",
     "The average is income/months worked.",
     "The share is rent_paid/months_counted.",
@@ -126,6 +127,9 @@ DIVISIONS = (
     "The result is (income/expenses) × 100.",
     "Take the ratio income/expenses of the unit.",
     "The wage is 40 hours x $15/hour.",
+    "The share is income/expenses x rate.",
+    # Main sees this subtraction through the slash alone.
+    "The deduction is rent/mortgage less $50.",
     # Block 9 of Arizona's page: the monthly part of a quarterly bill.
     "($75 ÷ 3 months = $25/month)",
     "Mileage: 50 miles × 23.5¢/mile = $11.75",
@@ -384,6 +388,13 @@ def test_an_open_ended_row_asks_for_a_case_above_it():
         }
     )
     assert OPEN_END in {i.check for i in _issues(content, cases, FL_ROW, MANUAL)}
+
+
+def test_a_size_of_another_number_type_counts_by_its_name():
+    content, cases = _deduction(range(1, 7), dtype="Decimal")
+    assert OPEN_END in {i.check for i in _issues(content, cases, FL_ROW, MANUAL)}
+    content, cases = _deduction(range(1, 8), dtype="Decimal")
+    assert OPEN_END not in {i.check for i in _issues(content, cases, FL_ROW, MANUAL)}
 
 
 def test_a_closed_last_row_asks_for_no_further_case():

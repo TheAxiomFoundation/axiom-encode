@@ -813,10 +813,11 @@ _SLASH_SENTENCE_END = re.compile(r";|[.!?](?=[ \t]+[A-ZÄÖÜ(]|[ \t]*(?:\r?\n|\
 _SLASH_SENTENCE_REACH = 600
 # A sentence that prints an operator or names an operation keeps every slash.
 _SLASH_SENTENCE_OPERATION = re.compile(
-    r"[\w)%|][ \t]*=|[×÷]|[\w)][ \t]*\*[ \t]*[\w($]|\bx(?=\s*[$(\d])|"
+    r"[\w)%|][ \t]*=|[×÷]|[\w)][ \t]*\*[ \t]*[\w($]|(?<!\S)x(?=[\s$(\d])|"
     r"\b(?:formula|ratio|quotient|fraction|proportion|numerator|denominator|"
     r"divid(?:e[ds]?|ing)|multipl(?:y|ied|ies|ying|ication)|"
     r"times(?=\s+(?:the|an?|\$|\d))|plus|minus|add(?:s|ed|ing)?|"
+    r"(?<!or\s)less(?!\s+(?:than|often))|"
     r"subtract(?:s|ed|ing|ion)?|sum|difference|geteilt)\b",
     flags=re.IGNORECASE,
 )
@@ -826,7 +827,7 @@ _SLASH_SENTENCE_OPERATION = re.compile(
 # ("income/months worked").
 _SLASH_DIVISOR = re.compile(
     r"(?:the\s+)?(?:total|(?:average\s+|total\s+)?numbers?\s+of|"
-    r"aantal|Anzahl|nombre\s+d|n[úu]mero\s+de|(?:hours|days|weeks|months)\s+in|"
+    r"aantal|Anzahl|nombre\s+d(?:e|es|u)?|n[úu]mero\s+de|(?:hours|days|weeks|months)\s+in|"
     r"(?:(?:household|family|unit|group|assistance|filing|budget)\s+){0,3}size)\b",
     flags=re.IGNORECASE,
 )

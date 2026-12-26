@@ -1452,8 +1452,8 @@ slashes and plus signs are no operators, in any source:
 
 In doubt a slash divides. It stays a division
 
-- in a sentence that prints "=", "×", "÷" or "x" before a number, or that names an
-  operation ("ratio", "divided", "multiply", "plus", "added");
+- in a sentence that prints "=", "×", "÷" or "x", or that names an operation
+  ("ratio", "divided", "multiply", "plus", "added", "less $50");
 - before a total, a number, a size or the time in a period: "excess/Total excess",
   "payments/number of paid weeks", "income/household size", "benefit days/days in
   the month". The Dutch, German, French and Spanish words for "number of" count too.

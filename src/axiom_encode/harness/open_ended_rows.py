@@ -24,6 +24,8 @@ _COUNT_NAME = re.compile(
     r"size|count|number|member|person|people|child|adult|individual|participant"
 )
 _COUNT_DTYPES = frozenset({"integer", "int", "count"})
+# A number of another type counts by its name ("household_size", a Decimal).
+_NO_COUNT_DTYPES = frozenset({"money", "rate", "percentage", "boolean", "judgment"})
 
 
 def _givens(case: Mapping[str, Any]) -> Iterator[Mapping[str, Any]]:
@@ -53,7 +55,9 @@ def _counts(
                 counts.append(len(value))
             elif isinstance(value, int | float) and not isinstance(value, bool):
                 dtype = str((declarations.get(name) or {}).get("dtype") or "").lower()
-                if dtype in _COUNT_DTYPES or (not dtype and _COUNT_NAME.search(name)):
+                if dtype in _COUNT_DTYPES or (
+                    dtype not in _NO_COUNT_DTYPES and _COUNT_NAME.search(name)
+                ):
                     counts.append(value)
     return counts
 
