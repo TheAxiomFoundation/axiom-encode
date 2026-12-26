@@ -1,5 +1,6 @@
 """Prompt fidelity and infrastructure boundaries for the API exam."""
 
+import hashlib
 import json
 from pathlib import Path
 from unittest.mock import patch
@@ -35,7 +36,15 @@ def _prompt_workspace(root, contents):
                 kind="precedent",
             )
         )
-    return evals.EvalWorkspace(root, source, root / "manifest.json"), items
+    workspace = evals.EvalWorkspace(root, source, root / "manifest.json")
+    # As `prepare_eval_workspace` records them.
+    workspace.context_copy_sha256 = {
+        item.workspace_path: hashlib.sha256(
+            (root / item.workspace_path).read_bytes()
+        ).hexdigest()
+        for item in items
+    }
+    return workspace, items
 
 
 def _prompt(workspace, items, backend):

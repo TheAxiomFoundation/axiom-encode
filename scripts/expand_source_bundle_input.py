@@ -9,7 +9,8 @@ size. This script accepts one additional, compact form of the input:
      "sha256": "<sha256 hex of the expanded bytes>",
      "gzip_base64": "<base64 of one gzip member>"}
 
-The compact form only carries a retired source metadata migration plan. Every
+The compact form only carries a retired source metadata migration plan or an end
+date plan. Every
 other input (including an empty one) is written to the output file byte for
 byte, so the plain path is unchanged.
 
@@ -43,12 +44,14 @@ COMPACT_SCHEMA_PREFIX = "axiom-encode/compressed-source-bundle/"
 COMPACT_SCHEMA = COMPACT_SCHEMA_PREFIX + "v1"
 COMPACT_KEYS = frozenset({"schema", "sha256", "gzip_base64"})
 # The plan schemas of axiom_encode.retired_source_metadata (PLAN_SCHEMA,
-# PLAN_SCHEMA_V2, PLAN_SCHEMA_V3); a test keeps this set equal to them.
+# PLAN_SCHEMA_V2, PLAN_SCHEMA_V3, PLAN_SCHEMA_END_DATE); a test keeps this set
+# equal to them.
 MIGRATION_PLAN_SCHEMAS = frozenset(
     {
         "axiom-encode/retired-source-metadata-migration-plan/v1",
         "axiom-encode/retired-source-metadata-migration-plan/v2",
         "axiom-encode/retired-source-metadata-migration-plan/v3",
+        "axiom-encode/rule-end-date-migration-plan/v1",
     }
 )
 MAX_EXPANDED_BYTES = 8 * 1024 * 1024
