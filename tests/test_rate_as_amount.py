@@ -8,7 +8,7 @@ import yaml
 
 from axiom_encode.harness import source_completeness as sc
 from axiom_encode.harness import validator_pipeline as vp
-from axiom_encode.harness.rate_as_amount import _terms, rate_as_amount_issues
+from axiom_encode.harness.rate_as_amount import _leaves, _terms, rate_as_amount_issues
 
 ROW = "us/statute/99/9999"
 MODULE = "us:statutes/99/9999"
@@ -17,7 +17,7 @@ TEXT = "The credit of a member is 5 percent of the income of the member."
 TYPES = {"income": "Money", "wages": "Money", "is_member": "Judgment", "size": "Count"}
 PARAMETERS = {"credit_rate": 0.05, "other_rate": 0.02, "zero_rate": 0}
 PARAMETERS |= {"third_rate": 0.33333333333, "sized_rate": {1: 0.05, 2: 0.03}}
-PARAMETERS |= {"weekly_rate": 450}
+PARAMETERS |= {"weekly_rate": 450, "fee_rate": {1: 0.05, 2: 5}}
 
 
 def _module(rules):
@@ -45,6 +45,10 @@ def _module(rules):
             *(rule(name, formula) for name, formula in pairs),
         ],
     }
+
+
+def _names(uses):
+    return {use.name for use in _leaves(uses) if use.name}
 
 
 def _asked(rules, text=TEXT, **types):
@@ -120,6 +124,12 @@ def test_the_whole_check_refuses_a_percentage_as_an_amount(formula, result, refu
         refused  paid: if wages > income + credit_rate: wages else: 0
         refused  paid: if wages > (if is_member: credit_rate else: 0): wages else: 0
         refused  is_poor: wages <= income + credit_rate
+        # Two results of one choice don't stand together, nor do those of two choices.
+        passes   is_poor: undeclared > (if is_member: income else: credit_rate)
+        passes   is_poor: (if is_member: wages else: size) > (if is_member: income else: credit_rate)
+        refused  is_poor: (if is_member: wages else: size) > (if is_member: sized_rate[2] else: credit_rate)
+        refused  is_poor: (if is_member: wages else: income) > (if is_member: size else: credit_rate)
+        refused  is_poor: wages > (if is_member: income else: credit_rate)
         refused  is_poor: not (is_member and wages <= credit_rate)
         # A cell of a table, and the rate that applies.
         passes   paid: income * sized_rate[size]
@@ -148,7 +158,14 @@ def test_the_whole_check_refuses_a_percentage_as_an_amount(formula, result, refu
     ],
 )
 def test_where_a_percentage_can_stand(verdict, rules):
-    assert len(_asked(rules)) == (verdict == "refused")
+    text = f"{TEXT} With two members it is 3 percent."
+    assert len(_asked(rules, text)) == (verdict == "refused")
+
+
+def test_a_table_with_a_cell_that_is_not_printed_as_a_percentage():
+    assert not _asked("paid: income + sized_rate[size]")
+    assert _asked("paid: income + sized_rate[1]")
+    assert not _asked("paid: income + sized_rate[2]")
 
 
 def test_the_finding_names_the_rate_and_the_amount():
@@ -156,6 +173,8 @@ def test_the_finding_names_the_rate_and_the_amount():
     said = "uses the rate `credit_rate` as an amount of money"
     assert f"`paid` {said}, together with `income`: `income + credit_rate`." in issue
     assert (issue.subject.rule, issue.subject.citation) == ("paid", ROW)
+    (issue,) = _asked("paid: if is_member: wages + credit_rate + income else: 0")
+    assert f"`paid` {said}, together with `income`: " in issue
     (issue,) = _asked("paid: credit_rate")
     assert f"`paid` {said}: `credit_rate`." in issue
 
@@ -198,19 +217,219 @@ def test_only_a_rate_and_money_are_asked_about():
 
 def test_every_version_counts():
     module = _module("paid: income * credit_rate")
-    module["rules"][-1]["versions"].append({"formula": "income + credit_rate"})
+    later = {"effective_from": "2026-01-01", "formula": "income + credit_rate"}
+    module["rules"][-1]["versions"].append(later)
     assert len(_asked(module)) == 1
+
+
+# The dollar cell of this table is declared as a `Rate` too.
+MIXED = """
+| Item | Rate |
+| --- | --- |
+| 1. Fee on unpaid tax | 5 percent |
+| 2. Minimum fee | $5 |
+"""
+
+
+@pytest.mark.parametrize(
+    ("verdict", "rules"),
+    [
+        # $5 on an income of $40, and $10 on $200.
+        ("passes", "paid: max(income * fee_rate[1], fee_rate[2])"),
+        ("refused", "paid: max(income + fee_rate[1], fee_rate[2])"),
+        ("refused", "paid: max(income * fee_rate[2], fee_rate[1])"),
+        # Nothing tells which cell these pick.
+        ("passes", "paid: income + fee_rate[size]"),
+        ("passes", "paid: income + fee_rate[3]"),
+        ("passes", "now_rate: fee_rate[size]; paid: income + now_rate"),
+        # The rate of another rule takes the unit of the cell that it passes on.
+        ("passes", "least_rate: fee_rate[2]; paid: max(income, least_rate)"),
+        ("refused", "now_rate: fee_rate[1]; paid: max(income, now_rate)"),
+        # The unit of a choice is known only where all its results have it.
+        (
+            "passes",
+            "now_rate: if is_member: fee_rate[1] else: fee_rate[2]; "
+            "paid: if is_member: income * now_rate else: now_rate",
+        ),
+        ("refused", "now_rate: if is_member: fee_rate[1] else: 0; paid: now_rate"),
+        ("passes", "now_rate: if is_member: fee_rate[1] else: 5; paid: now_rate"),
+        (
+            "passes",
+            "now_rate: if is_member: fee_rate[1] else: size * fee_rate[2]; "
+            "paid: now_rate",
+        ),
+    ],
+)
+def test_the_unit_belongs_to_the_cell(verdict, rules):
+    assert len(_asked(rules, MIXED)) == (verdict == "refused")
+
+
+def test_a_cell_of_a_table_with_zero_percent():
+    text = "The part is 0 percent for one member and 5 percent for two."
+    module = _module("paid: income + sized_rate[size]")
+    table = next(rule for rule in module["rules"] if rule["name"] == "sized_rate")
+    table["versions"][0]["values"] = {1: 0, 2: 0.05}
+    assert _asked(module, text)
+    # Here no percentage of zero is printed, so the first cell can be an amount.
+    assert not _asked(module, text.replace("0 percent", "nothing", 1))
+
+
+def _dated(rules, name, *versions):
+    """The module, with these versions of the rule in place of its own."""
+    module = _module(rules)
+    (rule,) = (rule for rule in module["rules"] if rule["name"] == name)
+    kept = rule["versions"][0]
+    holds = "values" if "values" in kept else "formula"
+    rule["versions"] = [
+        {**kept, "effective_from": start, holds: value, **dict(end)}
+        for start, value, *end in versions
+    ]
+    return module
+
+
+CHANGED = (
+    "Through 2025 the premium is 5 percent of income. "
+    "Beginning in 2026 the premium is $25."
+)
+
+
+@pytest.mark.parametrize(
+    ("verdict", "earlier", "later"),
+    [
+        ("passes", "income * credit_rate", "credit_rate"),
+        ("refused", "credit_rate", "credit_rate"),
+        ("refused", "income + credit_rate", "credit_rate"),
+    ],
+)
+def test_the_unit_belongs_to_the_version(verdict, earlier, later):
+    versions = ("2020-01-01", 0.05), ("2026-01-01", 25)
+    module = _dated("paid: credit_rate", "credit_rate", *versions)
+    paid = module["rules"][-1]["versions"]
+    paid[0]["formula"] = earlier
+    paid.append({"effective_from": "2026-01-01", "formula": later})
+    issues = _asked(module, CHANGED)
+    assert [issue.evidence for issue in issues] == [earlier] * (verdict == "refused")
+
+
+def test_a_formula_is_read_in_each_version_of_its_rate():
+    # Right until 2025, wrong from then on, and one finding for both later versions.
+    text = "The premium is $25. Later it is 5 percent of income, then 6 percent."
+    versions = ("2020-01-01", 25), ("2025-01-01", 0.05), ("2026-01-01", 0.06)
+    assert len(_asked(_dated("paid: credit_rate", "credit_rate", *versions), text)) == 1
+    # The rate that applies has the unit of the day too.
+    passed = "now_rate: credit_rate; paid: now_rate"
+    assert len(_asked(_dated(passed, "credit_rate", *versions), text)) == 1
+    assert not _asked(_dated(passed, "credit_rate", versions[0]), text)
+
+
+def test_a_formula_that_asks_for_the_date_itself():
+    # Which version the arm sees isn't known here, so it says nothing.
+    versions = ("2020-01-01", 0.05), ("2026-01-01", 25)
+    right = "if size > 2025: credit_rate else: income * credit_rate"
+    assert not _asked(_dated(f"paid: {right}", "credit_rate", *versions), CHANGED)
+    # A percentage in every version is one in every arm, also before it begins.
+    versions = ("2021-01-01", 0.05), ("2026-01-01", 0.05)
+    assert _asked(_dated(f"paid: {right}", "credit_rate", *versions), CHANGED)
+
+
+def test_a_version_ends_where_it_says_so():
+    # The open version applies again after the one that ends.
+    end = ("effective_to", "2024-12-31")
+    versions = ("2020-01-01", 0.05), ("2024-01-01", 25, end)
+    module = _dated("paid: income", "paid", ("2020-01-01", "income"))
+    module["rules"].insert(
+        0, _dated("paid: credit_rate", "credit_rate", *versions)["rules"][0]
+    )
+    paid = module["rules"][-1]["versions"]
+    paid.append(
+        {"effective_from": "2024-01-01", "formula": "credit_rate", **dict([end])}
+    )
+    assert not _asked(module, CHANGED)
+    del paid[-1]["effective_to"]
+    assert _asked(module, CHANGED)
+
+
+@pytest.mark.parametrize("start", [None, "soon", "2026-01-01T00:00:00"])
+def test_a_version_without_a_plain_date_does_not_stop_the_check(start):
+    module = _dated("paid: income + credit_rate", "paid", (start, "income"))
+    assert not _asked(module)
+
+
+@pytest.mark.parametrize(
+    ("verdict", "first"),
+    [("passes", "wages * credit_rate"), ("refused", "credit_rate")],
+)
+def test_the_arms_of_a_match_are_read(verdict, first):
+    formula = f"match size:\n  1 => {first}\n  2 => wages"
+    module = _dated("paid: credit_rate", "paid", ("2020-01-01", formula))
+    assert len(_asked(module)) == (verdict == "refused")
+
+
+def test_a_match_that_picks_a_rate():
+    text = MIXED
+    arms = "match size:\n  1 => fee_rate[1]\n  2 => {}"
+    for second, refused in (("fee_rate[1]", True), ("fee_rate[2]", False)):
+        module = _dated(
+            "now_rate: fee_rate[1]; paid: income + now_rate",
+            "now_rate",
+            ("2020-01-01", arms.format(second)),
+        )
+        assert bool(_asked(module, text)) is refused
+
+
+@pytest.mark.parametrize("holds", ["formula", "value", "values"])
+def test_the_field_that_holds_the_percentage(holds):
+    module = _module("paid: income + credit_rate")
+    version = module["rules"][0]["versions"][0]
+    version[holds] = version.pop("formula")
+    if holds == "values":
+        version[holds] = {1: version[holds]}
+    assert len(_asked(module)) == 1
+
+
+# The engine at the pinned commit knows these. It knows no `round` and no `abs`.
+@pytest.mark.parametrize(
+    ("right", "wrong"),
+    [
+        ("wages + abs(income * credit_rate)", "wages + abs(credit_rate)"),
+        ("wages + round(income * credit_rate)", "wages + round(credit_rate)"),
+        ("wages + floor(income * credit_rate)", "wages + floor(credit_rate)"),
+        ("wages + ceil(income * credit_rate)", "wages + ceil(credit_rate)"),
+        ("wages + min(income * credit_rate, 9)", "wages + min(credit_rate, 9)"),
+        ("wages + max(income * credit_rate, 9)", "wages + max(credit_rate, 9)"),
+        ("sum(members.wages) * credit_rate", "sum(members.wages) + credit_rate"),
+        ("wages * sum(members.credit_rate)", "wages + sum(members.credit_rate)"),
+        ("wages * max(members.credit_rate)", "wages + max(members.credit_rate)"),
+        ("min(members.wages) * credit_rate", "min(members.wages) + credit_rate"),
+    ],
+)
+def test_a_function_that_keeps_the_unit(right, wrong):
+    assert not _asked(f"paid: {right}")
+    assert len(_asked(f"paid: {wrong}")) == 1
+
+
+def test_a_percentage_under_a_heading_that_says_percent():
+    rows = "| Coverage | Percent of wages |\n| --- | --- |\n| Employee | 1 |"
+    module = _dated("paid: wages + credit_rate", "credit_rate", ("2020-01-01", 0.01))
+    assert len(_asked(module, rows)) == 1
+    module["rules"][-1]["versions"][0]["formula"] = "wages * credit_rate"
+    assert not _asked(module, rows)
+    module["rules"][-1]["versions"][0]["formula"] = "wages + credit_rate"
+    # Without the word the 1 is a number like any other.
+    assert not _asked(module, rows.replace("Percent of wages", "Part of wages"))
 
 
 def test_a_sum_in_an_inner_branch_is_read():
     inner = "if a:\n  if b:\n    income + credit_rate\n  else:\n    0\nelse:\n  wages"
-    pair = {"income", "credit_rate"}
-    assert _terms(inner) == ({*pair, "wages"}, (pair,))
+    result, (pair,) = _terms(inner)
+    assert _names(pair) == {"income", "credit_rate"}
+    assert _names(result) == {"income", "credit_rate", "wages"}
 
 
 @pytest.mark.parametrize("formula", ["a +", "", "a" + " + a" * 5000, "(" * 90 + "a"])
 def test_a_formula_that_cannot_be_read_says_nothing(formula):
-    assert _terms(formula) == (frozenset(), ())
+    result, together = _terms(formula)
+    assert not _names(result) and not together
 
 
 @pytest.mark.parametrize(
