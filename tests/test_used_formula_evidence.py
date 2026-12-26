@@ -63,12 +63,12 @@ def _rule(name, formula, quotes, kind="derived", dtype="Money"):
     }
 
 
-def _missing(clauses, rules, *cases, quotes=None, earlier=None):
+def _missing(clauses, rules, *cases, quotes=None, earlier=None, label_sep="\n"):
     """The clauses that no case shows. A case has its facts and its results."""
     text, labels = "", []
     for number, clause in enumerate(clauses, 1):
         labels.append([len(text), len(text) + 1, "label"])
-        text += f"{number}\n{clause}\n"
+        text += f"{number}{label_sep}{clause}\n"
     text = text.rstrip("\n")
     constants = [
         _rule("prescribed_amount", "36000", clauses[1:], "parameter"),
@@ -170,8 +170,8 @@ def test_a_rule_without_branches_gives_evidence_in_each_case():
     (finding,) = _missing(KITES, {"credit": CREDIT}, _kites(26, credit=15000))
     assert finding.found == USED
     assert (
-        "but each case of `credit` counts for one such clause only. All evidence that "
-        "fits is assigned to other clauses: `1 The kite credit"
+        "but each case of `credit` counts once among clauses settled by cases. "
+        "All evidence that fits is assigned to other clauses: `1 The kite credit"
     ) in finding
     assert "in any version" not in finding
     # A result of zero shows nothing.
@@ -196,6 +196,22 @@ def test_another_case_can_count_without_meeting_the_equality_condition():
     (finding,) = _missing(clauses, rules, *cases[:2])
     assert "2 If the receipts equal the expenses" in finding
     assert not _missing(clauses, rules, *cases)
+
+
+def test_one_case_can_cover_a_range_and_an_ordinary_clause():
+    clauses = (
+        "If the income is more than $1,000, the benefit of a worker is the income "
+        "minus the allowance.",
+        "If the income is more than $1,000, the benefit of a pensioner is the income "
+        "minus the allowance.",
+        "The benefit of a student is the income minus the allowance.",
+    )
+    rules = {"benefit": "if income > 1000: income - allowance else: 0"}
+    case = ({"income": 1200, "allowance": 200}, {"benefit": 1000})
+    (finding,) = _missing(clauses, rules, case, label_sep=" ")
+    assert "2 If the income is more than $1,000, the benefit of a pensioner" in finding
+    assert "each case of `benefit` counts once among clauses settled by cases" in finding
+    assert "assigned to other clauses: `1 If the income is more than $1,000" in finding
 
 
 def test_the_case_that_is_asked_for_shows_an_untested_branch():
@@ -281,7 +297,7 @@ def test_mixed_evidence_is_described_in_both_ways():
     assert "`3 The childcare subsidy for a foster parent" in finding
     assert (
         " A formula of `grant`, `subsidy` fits this clause, but each case of `subsidy` "
-        "counts for one such clause only, and a computation in a rule with `if` or "
+        "counts once among clauses settled by cases, and a computation in a rule with `if` or "
         "`match` in any version (`grant`) counts for one such clause only, however many "
         "cases reach it at the same rates."
     ) in finding

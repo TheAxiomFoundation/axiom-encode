@@ -39557,8 +39557,8 @@ def _used_evidence_feedback(
     counts = []
     if by_case:
         counts.append(
-            f"each case of {_bounded_identifier_feedback(by_case)} counts for one "
-            "such clause only"
+            f"each case of {_bounded_identifier_feedback(by_case)} counts once "
+            "among clauses settled by cases"
         )
     if by_branch:
         counts.append(

@@ -1506,7 +1506,9 @@ computation clause. What counts as one piece of evidence depends on the rule:
   with the same computation give one together. A computation with a rate that changes over
   time can give one for each rate that the clause prints.
 - If the first line of a clause prints a range that the check can read, such as "if the
-  income is more than $1,000", each case counts for that clause, whatever the rule.
+  income is more than $1,000", each qualifying case counts once among clauses settled
+  by cases. The same case can also show a computation for an ordinary clause in a rule
+  with branches.
 
 So a formula can fit a clause while all evidence that fits is assigned to other clauses.
 The finding then says that instead of "no executed case reaches it". It names the rules,
