@@ -2380,14 +2380,26 @@
       "why": "A candidate is promoted and signed as the bytes it is. Without the attested source pin the protected binding check refuses it, after the signing approval, and a pin that names another source would bind the rule to text it was not encoded from."
     },
     {
+      "category": "temporal-dependency-coverage",
+      "cause": "encoder_output",
+      "fix": "Align the interval of the derived rule with the rules that it reads, or extend those rules with authoritative coverage. Add another version to the derived rule only when a law replaces the whole computation from a stated date, and date that version from the source.",
+      "gate": "ci",
+      "id": "temporal-dependency-coverage",
+      "requires": "Each version of a derived rule applies only in periods in which every local rule that its formula names has a version.",
+      "severity": "important",
+      "site": "axiom_encode/harness/validator_pipeline.py:find_local_dependency_temporal_coverage_issues",
+      "title": "A derived rule outlasts a local rule that it reads",
+      "why": "The engine picks the version of each rule by the date of the case. On a day that the named rule does not cover, the formula has no value to read."
+    },
+    {
       "category": "tests:period",
       "cause": "encoder_output",
-      "fix": "If the issue names a period, set the case's `period` to it. Otherwise, choose a period beginning on or after the stated date when every asserted output is in force. Keep the rule's source-based start date.",
+      "fix": "If the expected value names a period, set the case's `period` to it: it is the first full period after the start. Otherwise, choose a period that begins on or after the stated date, while every asserted output is in force. Keep the rule's source-based start date.",
       "gate": "tests",
       "id": "tests:period/before-start",
       "requires": "The first day of a companion case's period is on or after the first start of every output that the case asserts.",
       "severity": "important",
-      "site": "axiom_encode/harness/companion_period_start.py:period_before_start_issue",
+      "site": "axiom_encode/harness/companion_period_start.py:period_before_start",
       "title": "A companion case begins before the rule that it asserts starts",
       "why": "The engine runs the version in force on the first day of the period. A rule that starts inside a month has no version on the first day of that month, so the case cannot run."
     },
