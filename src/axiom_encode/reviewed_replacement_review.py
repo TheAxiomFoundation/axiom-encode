@@ -32,6 +32,11 @@ it on here.
    review did not pass, or when the review did not read the new primary and
    companion in full at their manifest paths.
 
+3. **The reader's comparison**, :func:`receipt_problems`. A reader of the
+   signed manifest holds neither the bytes nor the report nor the review
+   record. It compares the binding with the replacement receipt of the same
+   manifest, value for value, wherever both state one.
+
 The exact field list, the verification order and what each reader must do
 are in ``docs/reviewed-replacement-review-record.md``.
 """
@@ -503,6 +508,102 @@ def binding_problems(
         problems.append(
             "the review did not read the new companion test in full at its path"
         )
+    return problems
+
+
+#: What the binding and the receipt of one manifest both state:
+#: (name in a refusal, keys in the binding, keys in the receipt, may be null).
+#: The two digests of the replacement-check report are not here: the receipt
+#: digests it in another canonical form.
+_RECEIPT_COMPARISONS = (
+    ("module path", ("rulespec_path",), ("rulespec_path",), False),
+    ("base commit", ("base_commit",), ("base_commit",), False),
+    (
+        "old module digest",
+        ("old", "rulespec_sha256"),
+        ("predecessor", "primary_sha256"),
+        False,
+    ),
+    (
+        "old companion digest",
+        ("old", "companion_sha256"),
+        ("predecessor", "companion_sha256"),
+        True,
+    ),
+    (
+        "new module digest",
+        ("new", "rulespec_sha256"),
+        ("candidate", "primary_sha256"),
+        False,
+    ),
+    (
+        "new companion digest",
+        ("new", "companion_sha256"),
+        ("candidate", "companion_sha256"),
+        False,
+    ),
+    (
+        "behaviour-change record",
+        ("behavior_change_record_sha256",),
+        ("replacement_check", "declared_changes_sha256"),
+        True,
+    ),
+)
+
+
+def receipt_problems(binding: Mapping[str, Any], receipt: object) -> list[str]:
+    """Every value of ``binding`` that the receipt of its manifest contradicts.
+
+    ``binding`` has exactly the binding fields; ``receipt`` is the
+    ``reviewed_replacement`` field of the same signed manifest, not yet
+    checked. A value that the receipt does not state is a difference: a missing
+    field never equals a missing or a null one. The generator is compared by
+    the digest of the receipt's ``generator``. The three digests that no field
+    of the receipt can confirm must at least be digests, so a binding that
+    names no review record, report or context refuses.
+    """
+
+    def stated(value: object, keys: tuple[str, ...]) -> tuple[bool, object]:
+        for key in keys:
+            if not isinstance(value, Mapping) or key not in value:
+                return False, None
+            value = value[key]
+        return True, value
+
+    problems: list[str] = []
+    for side in ("old", "new"):
+        if not isinstance(binding[side], Mapping) or set(binding[side]) != PAIR_FIELDS:
+            problems.append(f"{side} pair is malformed")
+    for name, own_keys, receipt_keys, nullable in _RECEIPT_COMPARISONS:
+        has_own, own = stated(binding, own_keys)
+        has_other, other = stated(receipt, receipt_keys)
+        if (
+            not (has_own and has_other)
+            or not (isinstance(own, str) or (nullable and own is None))
+            or type(own) is not type(other)
+            or own != other
+        ):
+            problems.append(f"{name} differs from the receipt of its manifest")
+    _found, generator = stated(receipt, ("generator",))
+    try:
+        generator_digest = (
+            canonical_sha256(generator)
+            if isinstance(generator, Mapping) and generator
+            else None
+        )
+    except (TypeError, ValueError, RecursionError):
+        generator_digest = None
+    if generator_digest is None or binding["generator_sha256"] != generator_digest:
+        problems.append("generator differs from the receipt of its manifest")
+    if binding["context_schema"] != CONTEXT_SCHEMA:
+        problems.append(f"context schema is not {CONTEXT_SCHEMA}")
+    for key in (
+        "replacement_check_sha256",
+        "context_sha256",
+        "generalist_review_sha256",
+    ):
+        if not isinstance(binding[key], str) or _SHA256.fullmatch(binding[key]) is None:
+            problems.append(f"{key} is not a digest")
     return problems
 
 

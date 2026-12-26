@@ -577,6 +577,9 @@ admission, not from its arguments, and processes them in path order:
    validation must run. It is not required. With the same engine binary it
    changes no verdict on the module
    ([validator checks](validator-checks.md#the-engines-record-of-a-test-case)).
+   It must be the engine that the checkout pins for its workflows, if it pins
+   one: naming a commit does not approve it
+   ([validator checks](validator-checks.md#the-commit-that-the-law-checkout-pins)).
 4. The admission is read live again, once.
 5. Every unit: the signature.
 6. One transaction installs every manifest, then verifies every installed
@@ -1455,13 +1458,14 @@ record and its binding stand in its place (see "Trusted review status"
 above). An oracle comparison of old, new and reference values is not part of
 this lane.
 
-**Pin cascade publication (inactive).** A receipt with `pin_cascade` is
-published by one check, `reviewed_replacement_pin_cascade.verify_publication`,
-which reads the checkout through
-`prepare_signed_backfill.verify_cascade_publication`. The checkpoint calls it
-before it stages the signed changes, and the packaging step calls it again on
-the committed result. It refuses unless all four switches of the cascade are
-on, also for a signed receipt. The receipt alone says what may change:
+**Pin cascade publication (inactive).** A receipt, with `pin_cascade` or
+without, is published by one check,
+`reviewed_replacement_pin_cascade.verify_publication`, which reads the checkout
+through `prepare_signed_backfill.verify_cascade_publication`. The checkpoint
+calls it before it stages the signed changes, and the packaging step calls it
+again on the committed result of a cascade. It refuses unless all four switches
+of the cascade are on, also for a signed receipt. The receipt alone says what
+may change:
 
 | Side | Path | Change |
 | --- | --- | --- |
@@ -1485,9 +1489,16 @@ check verifies no signature; the guard does, before staging and again before pac
 lists each pin refresh and each deleted owner, and the manifest inventory has
 one item per pin refresh, without the citation of the unit.
 
-A replacement without a cascade does not take this path. The checkpoint still
-refuses such a replacement when it deletes an owner in an older layout
-("deleted manifests require exactly one receipt-linked legacy replacement").
+A replacement without a cascade takes the same check at the checkpoint, with no
+pinner: the run writes the canonical owner and deletes exactly the other owners
+that the receipt supersedes, also those in an older layout
+(`<jurisdiction>/.axiom/encoding-manifests/` or the historical root). Its
+candidate may also add or modify the derived index, as its admission permits;
+the receipt binds the bytes of the index in the read set of the candidate. The
+packaging step compares the receipt with the written and deleted owners itself.
+Two receipts, a deleted owner that the receipt does not name, a named owner
+that is still there, and a receipt next to an ordinary promotion refuse. An
+ordinary promotion still deletes no owner.
 
 **Installer.** The provisioner takes the new flag
 `--reviewed-replacement-selector` and can write the two new attestation keys.
