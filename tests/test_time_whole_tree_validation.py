@@ -699,6 +699,7 @@ def test_one_more_changed_file_refuses_with_its_name(checkout, path, value):
         # ``ls-tree -r`` alone does not show an empty directory.
         (f"040000 tree {EMPTY_TREE_SHA}\tempty", "the candidate changes 'empty'"),
         (f"100644 blob {SHA}\tprograms", "'programs' is twice in"),
+        (f"040000 tree {SHA}\tgone", "git cannot list the tree"),
     ],
 )
 def test_a_tree_that_no_checkout_shows_right_refuses(checkout, entry, issue):
@@ -756,6 +757,13 @@ def test_a_removed_test_and_a_large_file_refuse(checkout, monkeypatch):
     assert _check(checkout, {MODULE: NEW})
     with pytest.raises(trial.TimingRefused, match=f"'{MODULE}' is over the size"):
         _check(checkout, {MODULE: NEW + "\n"})
+
+
+def test_a_module_without_a_test_on_either_side_refuses(checkout):
+    root, base = checkout
+    base = _commit(root, {MODULE_TEST: None}, branch="main", base=base)
+    with pytest.raises(trial.TimingRefused, match=f"has no '{MODULE_TEST}'"):
+        _check((root, base), {MODULE: NEW})
 
 
 def test_the_size_limit_is_the_one_of_the_lane():
@@ -882,11 +890,15 @@ def test_the_declared_changes_are_those_of_the_exact_record(
     candidate = tmp_path / "candidate"
     (candidate / MODULE).parent.mkdir(parents=True)
     (candidate / MODULE).write_text(new)
-    declared, to_declare, refusals = trial.find_declared_changes(
+    declared, lists, refusals = trial.find_declared_changes(
         universe, root, candidate, MODULE
     )
     assert (declared, refusals) == (expected, [])
-    assert sorted(item.partition(":")[0] for item in to_declare) == sorted(codes)
+    to_declare = [item.partition(":")[0] for item in lists["record_must_declare"]]
+    assert sorted(to_declare) == sorted(codes)
+    # An added rule is in no issue, so it has a list of its own.
+    added = [name for name, granted in expected.items() if granted.appear]
+    assert lists["added_rules"] == added
 
     files = {MODULE: candidate / MODULE}
     record = _record(replacement_check.check_replacement(root, MODULE, files))
@@ -897,9 +909,10 @@ def test_the_declared_changes_are_those_of_the_exact_record(
     assert report["passed"], report["issues"]
     assert universe.declared_changes(report) == declared
 
-    # A record that declares one change more than there is never passes.
+    # A record that declares one change more than there is never passes, and an
+    # added rule is one: the lane refuses its declaration.
     present = {item["output"] for item in record["changes"]}
-    extra = min({"demo_unread", "demo_amount"} - present)
+    extra = min(added or {"demo_unread", "demo_amount"} - present)
     record["changes"].append(
         {"output": extra, "effective_from": "2026-01-01", "reason": "not there"}
     )
@@ -910,6 +923,97 @@ def test_the_declared_changes_are_those_of_the_exact_record(
     [issue] = report["issues"]
     assert issue["code"].startswith("declared_change_")
     assert issue["code"] not in trial.RECORD_SETTLES
+
+
+RELATION = """\
+  - name: {name}
+    kind: source_relation
+    source_relation:
+      type: {kind}
+      target: us/statute/7/9999/z
+"""
+STRICT = "module:\n  proof_validation:\n    required: true\n"
+WITH_RELATION = _module(
+    AMOUNT, ONE, RELATION.format(name="demo_link", kind="sets")
+).replace("module:\n", STRICT)
+ZERO = _module().replace("rules:\n", "rules: []\n")
+
+
+@pytest.mark.parametrize(
+    ("new", "refusals"),
+    [
+        pytest.param(
+            _module(AMOUNT, ONE).replace("module:\n", STRICT),
+            ["dropped existing source_relation `demo_link`"],
+            id="relation-dropped",
+        ),
+        pytest.param(
+            WITH_RELATION.replace("type: sets", "type: amends"),
+            ["dropped existing source_relation `demo_link`"],
+            id="relation-changed",
+        ),
+        pytest.param(
+            _module(AMOUNT, ONE, RELATION.format(name="demo_link", kind="sets")),
+            ["dropped `module.proof_validation.required: true`"],
+            id="proof-requirement",
+        ),
+        pytest.param(
+            _module(AMOUNT, ONE),
+            ["dropped existing source_relation", "proof_validation.required"],
+            id="both",
+        ),
+    ],
+)
+def test_the_lane_refuses_from_the_two_modules_whatever_the_record_says(
+    monkeypatch, tmp_path, checkout, new, refusals
+):
+    """The lane's own words, before any compile, and no advice to declare it."""
+    root, base = checkout
+    base = _commit(root, {MODULE: WITH_RELATION}, branch="main", base=base)
+    _git(root, "reset", "--quiet", "--hard", base)
+    # The right side: the writer's two calls on the same texts.
+    lane = [
+        *cli._source_relation_preservation_issues(WITH_RELATION, new),
+        *cli.proof_requirement_preservation_issues(WITH_RELATION, new),
+    ]
+    assert len(lane) == len(refusals)
+    code, data, _commit_id = _candidate_run(
+        monkeypatch,
+        tmp_path,
+        (root, base),
+        {MODULE: new},
+        raising(AssertionError("compiled")),
+    )
+    assert (code, data["result"], data["refusal_count"]) == (1, "refused", len(lane))
+    for shown, words, part in zip(data["refusals"], lane, refusals):
+        assert shown.startswith(words) and part in shown
+        assert ("Do not declare it" in shown) == ("source_relation `" in words)
+    assert not any("demo_link" in x for x in _must_declare(data))
+
+
+def _must_declare(data: dict) -> list[str]:
+    return data["declared_changes"]["record_must_declare"]
+
+
+@pytest.mark.parametrize("deferred", [False, True])
+def test_a_module_left_without_rules_refuses(monkeypatch, tmp_path, checkout, deferred):
+    root, base = checkout
+    # Nobody reads it, so the record could declare the removal of each rule.
+    changes = {IMPORTER: None, MODULE: OLD}
+    base = _commit(root, changes, branch="main", base=base)
+    _git(root, "reset", "--quiet", "--hard", base)
+    entry = "module:\n  deferred_outputs:\n    - name: demo_amount\n"
+    new = ZERO.replace("module:\n", entry) if deferred else ZERO
+    lane = cli.zero_rule_admission_refusal(new.encode())
+    assert lane is not None and ("deferred_only" in lane) is deferred
+    code, data, _commit_id = _candidate_run(
+        monkeypatch,
+        tmp_path,
+        (root, base),
+        {MODULE: new},
+        raising(AssertionError("compiled")),
+    )
+    assert (code, data["result"], data["refusals"]) == (1, "refused", [lane])
 
 
 def test_a_record_settles_the_undeclared_issues_and_no_other():
@@ -959,8 +1063,10 @@ def _report(statuses: dict, refusals: list) -> dict:
         {"kind": "program", "status": status, "holds_primary": True, "path": path}
         for path, status in statuses.items()
     ]
+    other = {"kind": "module", "status": "identical", "holds_primary": False}
+    other["path"] = COMPOSITION.replace("demo", "other")
     return {
-        "units": [{**module, "path": MODULE}, *programs],
+        "units": [{**module, "path": MODULE}, *programs, other],
         "refusals": refusals,
         "passed": not refusals,
         "companion_test_selection": {"test_files": 0, "runs": 0, "skipped": 0},
@@ -1016,7 +1122,9 @@ def test_a_real_candidate_goes_through_the_validation(
         "changed_files": {MODULE: "modified"},
     }
     assert data["declared_changes"]["names"] == ["demo_amount"]
-    [must] = data["declared_changes"]["record_must_declare"]
+    assert data["declared_changes"]["added_rules"] == []
+    assert data["units_holding_the_module"] == [MODULE, *statuses]
+    [must] = _must_declare(data)
     assert must.startswith("undeclared_change: demo_amount differs from 2026-01-01")
     assert data["counts"]["units_holding_the_primary"] == {
         "module": 1,
@@ -1082,6 +1190,46 @@ def _cases(*names: str | None) -> str:
     return json.dumps([{"name": name} if name else {} for name in names]) + "\n"
 
 
+def _own_companion_stage(monkeypatch, failing: list[tuple[str, str]]):
+    """A ``validate_replacement`` that is the lane's own companion stage alone.
+
+    ``failing`` names the cases that fail, each with its side (``b`` or ``c``)."""
+
+    def run_jobs(_checkout, jobs, _workers, _composer):
+        results = []
+        for _kind, tree, module, _owner in jobs:
+            path = tree / module.replace(".yaml", ".test.yaml")
+            names = [
+                case.get("name") or f"case_{index}"
+                for index, case in enumerate(json.loads(path.read_text()))
+            ]
+            cases = {
+                f"{index}:{name}": (
+                    "fail" if (tree.parent.name, name) in failing else "pass"
+                )
+                for index, name in enumerate(names)
+            }
+            results.append({**RAN, "cases": cases, "tree_reads": []})
+        return results
+
+    def validate(tools, base_tree, candidate_tree, *, workers, companion_tests, **_):
+        report = _report({"p1": "changed"}, [])
+        served = {"modules": {}, "unknown_programs": []}
+        report["served_by"] = {"base": served, "candidate": served}
+        return universe.check_companion_tests(
+            tools.validation_engine_checkout,
+            base_tree,
+            candidate_tree,
+            report,
+            composer=tools.composer,
+            workers=workers,
+            tests=companion_tests,
+        )
+
+    monkeypatch.setattr(universe, "_run_tests_in_workers", run_jobs)
+    return validate
+
+
 DIFFER = f"{MODULE}: companion cases differ between trees"
 ONE_SIDE = f"{MODULE}: its companion test exists on one tree only"
 
@@ -1106,41 +1254,16 @@ def test_the_report_shows_the_refusal_of_changed_cases_with_both_lists(
     base = _commit(root, {MODULE_TEST: text}, branch="main", base=base)
     _git(root, "reset", "--quiet", "--hard", base)
 
-    def run_jobs(_checkout, jobs, _workers, _composer):
-        """Every case passes on the base; the last one fails on the candidate."""
-        results = []
-        for _kind, tree, module, _owner in jobs:
-            path = tree / module.replace(".yaml", ".test.yaml")
-            names = [
-                case.get("name") or f"case_{index}"
-                for index, case in enumerate(json.loads(path.read_text()))
-            ]
-            cases = {f"{index}:{name}": "pass" for index, name in enumerate(names)}
-            if refusal is not None and tree.parent.name == "c":
-                cases[list(cases)[-1]] = "fail"
-            results.append({**RAN, "cases": cases, "tree_reads": []})
-        return results
-
-    def validate(tools, base_tree, candidate_tree, *, workers, companion_tests, **_):
-        report = _report({"p1": "changed"}, [])
-        served = {"modules": {}, "unknown_programs": []}
-        report["served_by"] = {"base": served, "candidate": served}
-        return universe.check_companion_tests(
-            tools.validation_engine_checkout,
-            base_tree,
-            candidate_tree,
-            report,
-            composer=tools.composer,
-            workers=workers,
-            tests=companion_tests,
-        )
-
-    monkeypatch.setattr(universe, "_run_tests_in_workers", run_jobs)
+    named = [name or f"case_{index}" for index, name in enumerate(after)]
+    failing = [] if refusal is None else [("c", named[-1])]
     changes = {MODULE: NEW, MODULE_TEST: _cases(*after)}
     code, data, _commit_id = _candidate_run(
-        monkeypatch, tmp_path, (root, base), changes, validate
+        monkeypatch,
+        tmp_path,
+        (root, base),
+        changes,
+        _own_companion_stage(monkeypatch, failing),
     )
-    named = [name or f"case_{index}" for index, name in enumerate(after)]
     shown = data["companion_cases"]
     assert shown.pop("note") == trial.CASES_NOTE
     assert shown == {
@@ -1150,7 +1273,7 @@ def test_the_report_shows_the_refusal_of_changed_cases_with_both_lists(
         "only_on_base": gone,
         "only_on_candidate": new,
         "refusal": refusal,
-        "other_refusals": 0,
+        "other_refusals": int(refusal == DIFFER),
         "failing_on_base": None if before is None else [],
         # What the lane does not compare is still shown.
         "failing_on_candidate": (
@@ -1158,12 +1281,65 @@ def test_the_report_shows_the_refusal_of_changed_cases_with_both_lists(
         ),
     }
     # A result of the trial and red, and not a run that measured nothing.
-    expected = (0, "passed", []) if refusal is None else (1, "refused", [refusal])
-    assert (code, data["result"], data["refusals"]) == expected
+    expected = (0, "passed") if refusal is None else (1, "refused")
+    assert (code, data["result"]) == expected
+    first, *others = data["refusals"] or [None]
+    assert first == refusal
+    # The lane compared no outcome, so the failing case is a refusal of its own.
+    assert len(others) == int(refusal == DIFFER)
+    assert all(f"companion case {named[-1]} fails on" in item for item in others)
     assert {item["stage"] for item in data["stages"]} >= {
         "static_checks",
         "companion_tests",
     }
+
+
+@pytest.mark.parametrize(
+    ("failing", "result", "words"),
+    [
+        pytest.param([("b", "two")], "passed", [], id="repaired"),
+        pytest.param([("c", "two")], "refused", ["fails on C"], id="broken"),
+        # The whole-tree validation passes this one.
+        pytest.param(
+            [("b", "two"), ("c", "two")],
+            "refused",
+            ["fails on the candidate. The whole-tree validation does not refuse"],
+            id="fails-on-both",
+        ),
+    ],
+)
+def test_no_green_run_holds_a_failing_case_of_the_module(
+    monkeypatch, tmp_path, checkout, failing, result, words
+):
+    root, base = checkout
+    tests = {MODULE_TEST: _cases("one", "two")}
+    base = _commit(root, tests, branch="main", base=base)
+    _git(root, "reset", "--quiet", "--hard", base)
+    code, data, _commit_id = _candidate_run(
+        monkeypatch,
+        tmp_path,
+        (root, base),
+        {MODULE: NEW},
+        _own_companion_stage(monkeypatch, failing),
+    )
+    assert (code, data["result"]) == (int(result != "passed"), result)
+    assert len(data["refusals"]) == len(words)
+    for shown, part in zip(data["refusals"], words):
+        assert shown.startswith(f"{MODULE}: companion case two {part}")
+    assert data["companion_cases"]["other_refusals"] == len(words)
+
+
+def test_the_run_checks_the_commit_itself(monkeypatch, tmp_path, checkout):
+    """Not only the step before the builds."""
+    code, data, _commit_id = _candidate_run(
+        monkeypatch,
+        tmp_path,
+        checkout,
+        {MODULE: NEW, COMPOSITION: "rules: []\n"},
+        raising(AssertionError("compiled")),
+    )
+    assert (code, data["result"]) == (1, "incomplete")
+    assert "candidate" not in data and not (tmp_path / "w").exists()
 
 
 def test_a_test_that_cannot_be_read_stops_before_any_compile(

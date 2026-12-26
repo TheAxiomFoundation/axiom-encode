@@ -593,17 +593,29 @@ module can meet the whole-tree validation before the signing run is approved.
   the author writes and the dispatch carries; no code builds it, and the trial
   does not see it. `replacement_check` passes only a record that declares every
   difference exactly, so each record that passes gives the declared changes that
-  the trial uses. The report lists what the record must declare. A difference
-  that nobody meant stands in that list too, so the author reads it. An issue
-  that no record can settle (for example a removed rule that another module
-  reads) refuses before anything is compiled.
+  the trial uses. The report lists what the record must declare
+  (`record_must_declare`) and, apart from it, the rules that the candidate adds
+  (`added_rules`): the lane asks for no declaration of an added rule and refuses
+  one. A difference that nobody meant stands in one of the two lists, so the
+  author reads both. A rule's source, summary and proof are not compared.
+- What no record can settle refuses before anything is compiled: for example a
+  removed rule that another module reads, a dropped or changed `source_relation`
+  rule, a dropped `module.proof_validation.required: true`, or a module with no
+  rules. The lane's own functions decide each of them.
 - Anything but a pass ends red. The report gives the result, the refusals, the
-  units that hold the module and the times.
+  paths of the units that hold the module and the times.
 - The validation refuses a candidate whose own companion test gains, loses,
   renames or moves a case, or has no counterpart on main. A real correction often
   changes its test, so expect this refusal. It is a result, not a fault of the
   trial: `companion_cases` in the report gives it, the case names of both sides,
   the cases that fail and the number of other refusals.
+- A case of that test which fails on both trees passes the whole-tree
+  validation. The signing run's validation of the module refuses every failing
+  case, so the trial refuses it too.
+- A module that another module pins cannot be tried. The lane also has a form of
+  candidate that refreshes those pins (the pin cascade). The trial refuses such a
+  commit by the path of the pinning module, and without the refresh the
+  validation stops at the pin.
 - A pass covers `replacement_check` and the whole-tree validation only. The
   signing run also checks the pull request and its review, the owner manifests,
   the behaviour-change record itself, and the module's proof and source text

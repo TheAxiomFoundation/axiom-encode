@@ -23,7 +23,8 @@ runs. The engines and the test executor read its module and test as data.
   and the derived index, a changed file that is not a regular file or is over
   the lane's size limit, and a citation that is not the module's.
 - ``find_declared_changes`` finds the declared changes with the writer's own
-  ``replacement_check``.
+  ``replacement_check``, and makes three more refusals of the lane that need
+  only the two modules.
 
 - The report gives the case names of the module's own companion test on both
   sides beside the times: the lane refuses a candidate whose test gains, loses,
@@ -128,7 +129,11 @@ CASE_REFUSALS = (
     "companion cases differ between trees",
     "its companion test exists on one tree only",
 )
-NOT_VALIDATED = "replacement_check refused the candidate, so nothing was compiled"
+NOT_VALIDATED = "the two files alone refuse the candidate, so nothing was compiled"
+NO_RECORD_SETTLES = (
+    "Do not declare it in the behaviour-change record: the lane never accepts a "
+    "dropped or changed source_relation."
+)
 CANDIDATE_NOTE = (
     "The candidate tree is the tree of candidate.commit. It differs from the tree "
     "of rulespec_commit in candidate.changed_files only. The signing run also "
@@ -139,8 +144,10 @@ CANDIDATE_NOTE = (
 DECLARED_NOTE = (
     "What replacement_check finds between the two modules. The signing run takes "
     "a behaviour-change record from its dispatch and refuses one that does not "
-    "declare exactly what record_must_declare lists. Read the list: a change here "
-    "that nobody meant is a fault of the candidate."
+    "declare exactly what record_must_declare lists. It asks for no declaration of "
+    "an added rule and refuses one, so added_rules is a list of its own. Read both: "
+    "a change here that nobody meant is a fault of the candidate. A rule's source, "
+    "summary and proof are not compared."
 )
 WORK_NOTE = (
     "work.*.*.seconds is summed over parallel workers, so it can exceed the "
@@ -605,41 +612,56 @@ def companion_cases(base_tree: Path, candidate_tree: Path, module: str) -> dict:
     }
 
 
-def record_case_refusal(recorder: Recorder, report: dict, module: str) -> None:
-    """Beside the case names: the lane's refusal of them, and what else it found.
-
-    The lane compares no outcome of a test whose cases differ, so the cases that
-    fail are listed here.
-    """
-    refusals = [f"{module}: {text}" for text in CASE_REFUSALS]
-    own = [item for item in report["refusals"] if item in refusals]
+def failing_cases(report: dict, module: str) -> dict[str, list[str] | None]:
+    """The cases of the module's own test that fail; ``None`` where it did not run."""
     [tests] = [
         item.get("tests", {}) for item in report["units"] if item["path"] == module
     ]
-    failing = {}
+    failing: dict[str, list[str] | None] = {}
     for side in ("base", "candidate"):
         ran = tests.get(side)
-        failing[f"failing_on_{side}"] = (
-            None
-            if ran is None or ran["file_error"] is not None
-            else [
+        failing[side] = None
+        if ran is not None and ran["file_error"] is None:
+            failing[side] = [
                 key.partition(":")[2]
                 for key, outcome in ran["cases"].items()
                 if outcome == "fail"
             ]
-        )
+    return failing
+
+
+def record_cases(recorder: Recorder, report: dict, module: str) -> None:
+    """Beside the case names: which fail, the lane's refusal of the names, the rest.
+
+    The whole-tree validation refuses a case that passes on main and fails on the
+    candidate, not one that fails on both or that it did not compare. The signing
+    run's validation of the module refuses every failing case, so this adds a
+    refusal for those: a green run holds no failing case of the module.
+    """
+    failing, refusals = failing_cases(report, module), report["refusals"]
+    for name in failing["candidate"] or []:
+        if f"{module}: companion case {name} fails on C" not in refusals:
+            refusals.append(
+                f"{module}: companion case {name} fails on the candidate. The "
+                "whole-tree validation does not refuse that; the signing run's "
+                "validation of the module refuses every failing case"
+            )
+            report["passed"] = False
+    of_names = {f"{module}: {text}" for text in CASE_REFUSALS}
+    own = [item for item in refusals if item in of_names]
     recorder.update(
         "companion_cases",
         refusal=own[0] if own else None,
-        other_refusals=len(report["refusals"]) - len(own),
-        **failing,
+        other_refusals=len(refusals) - len(own),
+        failing_on_base=failing["base"],
+        failing_on_candidate=failing["candidate"],
     )
 
 
 def find_declared_changes(
     universe, base_tree: Path, candidate_tree: Path, module: str
-) -> tuple[dict, list[str], list[str]]:
-    """(declared changes, what the record must declare, refusals).
+) -> tuple[dict, dict[str, list[str]], list[str]]:
+    """(declared changes, the lists that the author reads, refusals).
 
     The writer runs ``check_replacement`` with the behaviour-change record of
     its dispatch and hands ``declared_changes`` of the passed report to the
@@ -649,15 +671,42 @@ def find_declared_changes(
     reads the differences, so every record that passes gives the answer given
     here. An issue that such a record settles is what it must declare; any
     other issue refuses here as it does there.
+
+    The lane also refuses three things whatever the record says, from the two
+    modules alone. Its own functions decide them here, on the same bytes.
     """
+    from axiom_encode import cli
+    from axiom_encode.encode_apply_checks import proof_requirement_preservation_issues
+    from axiom_encode.harness.non_computational import zero_rule_admission_refusal
     from axiom_encode.replacement_check import check_replacement
 
     report = check_replacement(base_tree, module, {module: candidate_tree / module})
-    to_declare, refusals = [], []
+    new = (candidate_tree / module).read_bytes()
+    texts = (base_tree / module).read_bytes().decode("utf-8"), new.decode("utf-8")
+    relations = cli._source_relation_preservation_issues(*texts)
+    refusals = [f"{issue} {NO_RECORD_SETTLES}" for issue in relations]
+    refusals.extend(map(str, proof_requirement_preservation_issues(*texts)))
+    if (no_rules := zero_rule_admission_refusal(new)) is not None:
+        refusals.append(no_rules)
+    # The names of those relations: ``check_replacement`` would let the record
+    # declare them, and every issue of a rule starts with the rule's name.
+    lost = tuple(
+        f"{record['name']} "
+        for record in cli._source_relation_records(texts[0])
+        if any(f"source_relation `{record['name']}` (" in item for item in relations)
+    )
+    to_declare = []
     for issue in report["issues"]:
-        kind = to_declare if issue["code"] in RECORD_SETTLES else refusals
-        kind.append(f"{issue['code']}: {issue['message']}")
-    return universe.declared_changes(report), to_declare, refusals
+        text = f"{issue['code']}: {issue['message']}"
+        if issue["code"] not in RECORD_SETTLES:
+            refusals.append(text)
+        elif not issue["message"].startswith(lost):
+            to_declare.append(text)
+    lists = {
+        "record_must_declare": to_declare,
+        "added_rules": report["exports"]["added"],
+    }
+    return universe.declared_changes(report), lists, refusals
 
 
 def file_error_stages(units: list[dict]) -> tuple[dict, bool]:
@@ -834,14 +883,14 @@ def run(args: argparse.Namespace) -> int:
             declared: dict = {}
             if candidate is not None:
                 recorder.begin("replacement_check")
-                declared, to_declare, refusals = find_declared_changes(
+                declared, lists, refusals = find_declared_changes(
                     universe, base_tree, candidate_tree, primary
                 )
                 recorder.update(
                     declared_changes={
                         "note": DECLARED_NOTE,
                         "names": sorted(declared),
-                        "record_must_declare": to_declare,
+                        **lists,
                     },
                     companion_cases=companion_cases(base_tree, candidate_tree, primary),
                 )
@@ -869,9 +918,14 @@ def run(args: argparse.Namespace) -> int:
             recorder.write()
             print(json.dumps(recorder.data, indent=2), flush=True)
             return 1
-        record_report(recorder, report, shown)
         if candidate is not None:
-            record_case_refusal(recorder, report, primary)
+            record_cases(recorder, report, primary)
+            recorder.update(
+                units_holding_the_module=[
+                    item["path"] for item in report["units"] if item["holds_primary"]
+                ]
+            )
+        record_report(recorder, report, shown)
         recorder.end()
     print(json.dumps(recorder.data, indent=2), flush=True)
     result = recorder.data["result"]
