@@ -2128,7 +2128,7 @@ meaning, so a module isn't asked for the value in made-up texts like these:
 ## Numbers that a module lists as labels
 
 Other printed numbers name something too, but only the page can show it: `24.13` before the
-title of a section, `12-18` behind `CHANGE NO.`. A module of a US unit lists them:
+title of a section, the 2 of `Appendix 2:`. A module of a US unit lists them:
 
 ```yaml
 module:
@@ -2143,13 +2143,9 @@ and an entry only picks from them. No form reads a sentence:
 
 | Kind | Printed form |
 |---|---|
-| `list_number` | `2. Report changes;` where each number opens a line of the stored page: 1, 2, ... without a gap, the line above each ended by a stop or a colon. No line of the series, nor the line above it, holds another number or a word for people, a household, a size or an amount. A number inside a line never counts. |
-| `section_number` | `10.1 Uniform Standards ...` in a chapter that the citation path or the page names; `5500 - Vehicles`; the later numbers of `106 CMR 364.950 and 364.970` |
-| `part_number` | `Appendix 2:`, `Attachment 3.`, `(Exhibit 4)` |
-| `page_number` | the page of the citation path, alone on the first or last line, when a bound page beside it has its own number in the same place |
-| `notice_number` | `CHANGE NO. 12-18`, `LETTER NO: 01-23`, `Release # 26-3`, `OMTL - 715`, `SR 26-26 Dated 10/26` |
-| `print_date` | the year of a copyright line, `Revised 10/2026`, `21 U.S.C. 812 (12/2018)` |
-| `citation_number` | `LIHEAA of 1981`, `139 Stat. 72 (2025)` behind its public law, `9/19/88` in the brackets of a public law |
+| `section_number` | `10.1 Uniform Standards ...` in a chapter that the citation path or the page names; the later numbers of `106 CMR 364.950 and 364.970` |
+| `appendix_number` | `Appendix 2:`, `(Appendix 36)` |
+| `citation_number` | the year in `LIHEAA of 1981`, `139 Stat. 72` behind its public law, `9/19/88` in the brackets of a public law |
 
 **What always refuses an entry**, whatever its kind: what binds a number for the other
 locators of a US page (`_us_locator_is_bound`), which is a currency or percent sign before or
@@ -2160,8 +2156,10 @@ is then a finding (`numeric-recall/label-number-refused`), and the number stays 
 does the same number at its other places on the page: in `Appendix 2: Up to 2 adults`, only
 the first 2 is free.
 
-**Not a kind, so asked for as before:** a list number inside a line, a day (`after 09-23-97`),
-a short telephone number (`911 fees`), a range of steps, and the row numbers of a table.
+**Not a kind, so asked for as before:** the number of a list item, a page or a notice, a day
+(`after 09-23-97`), a short telephone number (`911 fees`), a range of steps, the row numbers
+of a table, and what stands in the brackets of a section number: the 18 of
+`section 4.3B(18)` can be an age, a rate or a day.
 
 **What the encoder sees.** When a number has no named scalar, the finding prints the ready
 list for the numbers that have one of these forms. A page with more than 150 labels gets no
@@ -2173,12 +2171,11 @@ ready list. An answer that leaves the list out keeps it, one that writes it repl
 an amount, a limit, an age, a share or a time?" and show each number with its line and its
 place. A list that needs more than five findings frees nothing.
 
-**A further kind** is one entry in `KINDS`, with its form, and its cases in
-`tests/test_numeric_recall_label_numbers.py`.
+**A further kind** is one entry in `KINDS`, with its form, its cases in
+`tests/test_numeric_recall_label_numbers.py`, and a count of what it frees on stored pages.
 
 **What a form can still misread.** An amount that equals a section number of its own chapter
-and stands before a title; a list whose numbers mean something that no word of its lines
-says. The reviewer's list is there for these.
+and stands before a title. The reviewer's list shows it in its line.
 
 ## A dated share of the poverty level
 
