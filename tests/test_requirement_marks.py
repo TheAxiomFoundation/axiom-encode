@@ -324,14 +324,14 @@ def _file(rule: str, rest: str = "") -> str:
     return f"{head}  {rule}\n"
 
 
-def _stage(tmp_path: Path, content: str, repair_base: str | None = None) -> str:
+def _stage(tmp_path: Path, content: str, **options) -> str:
     path = tmp_path / "page-7.yaml"
     assert evals._materialize_eval_artifact(
         f"=== FILE: page-7.yaml ===\n{content}\n=== FILE: page-7.test.yaml ===\n[]\n",
         path,
         source_text=PAGE,
         artifact_root=tmp_path,
-        repair_base=repair_base,
+        **options,
     )
     return path.read_text()
 
@@ -361,10 +361,16 @@ def test_a_marked_file_that_is_not_plain_yaml_is_refused_and_breaks_no_step(
     assert found in issue.split(" and this one holds ")[1] and " on line " in issue
     # No step writes one of two marks before the check, or stops on a value.
     for repair_base in (None, _module(_rule())):
-        staged = _stage(tmp_path, content, repair_base)
+        staged = _stage(tmp_path, content, repair_base=repair_base)
         assert staged.strip() == content.strip()
-    fenced = f"{chr(96) * 3}yaml\n{content}\n{chr(96) * 3}"
-    assert _stage(tmp_path, fenced).strip() == content.strip()
+    # The same when the answer is a file that the model wrote itself.
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    fence = chr(96) * 3
+    (workspace / "page-7.yaml").write_text(f"{fence}yaml\n{content}\n{fence}")
+    (workspace / "page-7.test.yaml").write_text("[]\n")
+    staged = _stage(tmp_path, "", workspace_root=workspace)
+    assert staged.strip() == content.strip()
     pipeline, rules_file = _pipeline(tmp_path)
     rules_file.write_text(content, encoding="utf-8")
     for step in (pipeline._run_compile_check, pipeline._run_ci):
@@ -424,7 +430,7 @@ def test_a_key_counts_as_yaml_reads_it():
     assert _of_text(spelled) == [BENEFIT, CONTEXT]
     # A number and its text are two keys.
     assert _of_text(_module(_rule(_mark())) + "bands: {'1': a, 1: b}\n") == [CONTEXT]
-    itself = _file("metadata: {requirement: &x {<<: *x, quote: x}}")
+    itself = _file("metadata: &x {<<: *x, requirement: {quote: x}}")
     assert _of_text(itself) == [SHAPE]
     for broken in ("rules: [", "a: *b\n", "a: 1\n---\nb: 2\n", ""):
         assert mark_yaml_problem(broken) is None
@@ -744,6 +750,14 @@ def test_the_currency_step_leaves_a_file_with_a_mark_alone(summary):
     assert quote in evals._clean_generated_file_content(content)
     unmarked = _module(_rule(memo=quote))
     assert "pay 300." in evals._clean_generated_file_content(unmarked)
+
+
+def test_the_currency_step_asks_for_a_mark_once_yaml_can_read_the_file():
+    summary = "summary: 'Tenant" + chr(92) + "'s rent'\n"
+    content = _file("metadata: {requirement: null}\n  formula: 100 USD", summary)
+    assert not holds_requirement_mark(content)
+    assert holds_requirement_mark(content, unread=True)
+    assert "formula: 100\n" in evals._clean_generated_file_content(content)
 
 
 def test_the_record_counts_what_the_step_restored_and_not_what_the_model_changed(
