@@ -7,6 +7,8 @@ after a run of the engine without a finding.
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 from case_cell_samples import (
     DUES,
@@ -199,6 +201,50 @@ def test_a_cell_never_takes_a_name_that_exists():
                 )
                 is None
             )
+
+
+def test_a_fixed_index_is_named_and_the_band_waits_for_its_case():
+    formula = "if income <= dues_rate[1]: 0 else: income * dues_rate[dues_band]"
+    band = derived("dues_band", formula, "Integer")
+    case = {"name": "one", "period": "2026", "input": {}, "output": {}}
+    with cells.engine_passed_cases([case]):
+        read = cells.case_cell_reading(
+            {"rules": [band, table("dues_rate", RATES, "Rate")]},
+            {"dues_band": band},
+            {},
+            run_cases=[case],
+            cases=[case],
+        )
+    assert read.rules["dues_band"]["versions"][0]["formula"] == (
+        "if income <= dues_rate__1: 0 else: income * dues_rate[dues_band]"
+    )
+
+
+@pytest.mark.parametrize(
+    ("leaf", "text", "rates", "numbers", "printed"),
+    [
+        ("a * r", "3 percent of a", {0.03}, [{0.03}], True),
+        ("max(a, r)", "3 percent of a", {0.03}, [{0.03}], False),
+        ("a * r * b", "3 percent of a", {0.03}, [{0.03}], False),
+        ("a + b", "the sum of a and b", set(), [], True),
+        ("a + b", "the greater of a and b", set(), [], False),
+        (
+            "(a - 40) * r",
+            "3 percent of a in excess of 40",
+            {0.03},
+            [{40}, {0.03}],
+            True,
+        ),
+        ("(a - 40) * r", "3 percent of a over 40", {0.03}, [{40}, {0.03}], False),
+        ("max(0, a)", "the amount a", set(), [], True),
+        ("max(1, a)", "the amount a", set(), [], False),
+    ],
+)
+def test_the_result_holds_only_what_the_clause_prints(
+    leaf, text, rates, numbers, printed
+):
+    run = SimpleNamespace(leaf=leaf, constant_environment={"r": 0.03})
+    assert cells._is_printed_arithmetic(run, text, rates, numbers) is printed
 
 
 def test_only_a_plain_index_is_replaced():
