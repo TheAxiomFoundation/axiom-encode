@@ -1,22 +1,25 @@
-"""A printed "100 percent of" one amount, computed with a named share of 1.
+"""A printed "100 percent" with a named share of 1 is read like 130 percent.
 
-The formula check simplified ``level * share`` with a share of 1 to ``level`` before it
-looked for the multiplication. So "The net income limit is 100% of the FPL" refused
-every formula, while the same sentence with 99 or 130 percent accepted the right one.
+The checks for a witnessed computation and a witnessed rounding simplified
+``level * share`` with a share of 1 to ``level`` before they compared it with the clause.
+So "The net income limit is 100% of the FPL" refused the product that the same sentence
+with 130 percent accepts. The yardstick here is that sentence: whatever a page with 130
+percent and a rate of 1.3 gets, the page with 100 percent and a rate of 1 gets too.
 
-All pages and drafts here are made up. Several sentences have the form of a State's
-SNAP manual.
+The drafts are made up. The sentences are made up or come from State manuals.
 """
 
 from __future__ import annotations
 
 import functools
+import math
+from types import SimpleNamespace
 
 import pytest
 import yaml
 
 from axiom_encode.harness import source_completeness as sc
-from axiom_encode.harness.hundred_percent_share import whole_share_divisor
+from axiom_encode.harness.hundred_percent_share import at_another_percentage
 from axiom_encode.harness.validator_pipeline import (
     _numeric_profile_for_citation_path,
     extract_named_scalar_occurrences,
@@ -30,6 +33,7 @@ CITATION = "us-ga/manual/sample/net-income/block-1"
 PREFIX = "us-ga:policies/sample/net-income/block-1#"
 SENTENCE = "The net income limit is {} of the FPL."
 HUNDRED = SENTENCE.format("100%")
+ROUNDING = "complete-source-unit:tests/rounding-unwitnessed"
 MONEY = {"entity": "Household", "dtype": "Money", "period": "Month", "unit": "USD"}
 SPELLINGS = ("100%", "100 %", "100 percent", "100 per cent", "one hundred percent")
 
@@ -114,232 +118,303 @@ def _cases(value, **inputs) -> list[tuple[dict, dict]]:
 
     given = [
         {"level": level, "other_level": level + 300, "extra": 50, **inputs}
-        for level in (1200, 1800, 2220)
+        for level in (1200.5, 1800.7, 2220.3)
     ]
     return [(row, {"net_income_limit": value(row)}) for row in given]
-
-
-def _refused(rules: list[dict], cases, source: str = HUNDRED) -> bool:
-    return UNWITNESSED in [issue.check for issue in _issues(rules, cases, source)]
 
 
 def _level(row: dict) -> float:
     return row["level"]
 
 
-# --- What passes now -----------------------------------------------------------
+def _value(formula: str, rate: float):
+    names = {"min": min, "max": max, "floor": math.floor, "ceil": math.ceil}
+    return lambda row: eval(formula, names, {**row, "share": rate, "months": 12})  # noqa: S307
 
 
-@pytest.mark.parametrize("formula", ("level * share", "share * level"))
-@pytest.mark.parametrize("printed", SPELLINGS)
-def test_a_named_share_of_one_is_the_printed_100_percent(printed: str, formula: str):
-    sentence = SENTENCE.format(printed)
-    rules = [_share(quote=sentence), _limit(formula, sentence)]
-    assert _issues(rules, _cases(_level), sentence) == ()
+def _checks(rules: list[dict], cases, source: str = HUNDRED) -> list[str]:
+    """The two checks that this is about, among all findings."""
+
+    found = [issue.check for issue in _issues(rules, cases, source)]
+    return sorted(check for check in found if check in (UNWITNESSED, ROUNDING))
+
+
+def _refused(rules: list[dict], cases, source: str = HUNDRED) -> bool:
+    return UNWITNESSED in _checks(rules, cases, source)
+
+
+def _as_on_main(monkeypatch) -> None:
+    monkeypatch.setattr(sc, "prints_hundred_percent", lambda *_args: False)
+
+
+# --- Parity with 130 percent ----------------------------------------------------
+
+STATE_MANUALS = (
+    # Georgia, Oklahoma, Delaware, Mississippi, Louisiana, Rhode Island, New York
+    "The net income limit is {} of the FPL.",
+    "Net monthly income is set at {} of the FPL.",
+    "The net income eligibility will be {} of the Federal income poverty level.",
+    "The net income eligibility standard is {} of the annual Federal income poverty "
+    "level.",
+    "The net income eligibility standard is {} of the non-farm Federal income poverty "
+    "level (see Chart in J-300-SNAP).",
+    "The net income eligibility standards for the Supplemental Nutrition Assistance "
+    "Program for the contiguous forty-eight (48) States, the District of Columbia, the "
+    "Virgin Islands and Guam is {} of the Federal income poverty level.",
+    "The monthly net income eligibility standard is {} of the annual federal income "
+    "poverty level divided by 12.",
+    # Washington, Indiana, Illinois, Massachusetts, Pennsylvania, Florida, Hawaii
+    "The net income standard is based on {} of the federal poverty level.",
+    "The countable net income standard is {} of the Federal Poverty Level.",
+    "The QMB income standard is {} of the Federal Poverty Level (FPL).",
+    "A client who is eligible for SNAP benefits will receive {} of the SNAP benefit "
+    "allotment listed in the Program Issuance Tables.",
+    "Households must pass the net income test of {} of the FPIG.",
+    "If the SFU does not meet the 200% income limit, the SFU must meet the net income "
+    "limit of {} of the federal poverty level for the AG size and the asset limit of "
+    "$4,500.",
+    "For persons in independent living arrangements, the monthly standard of need shall "
+    "be {} of the federal poverty level established by the federal government in 2006.",
+    # 7 CFR 273.10(e)(4)
+    "The maximum SNAP allotments must be based on {} of the cost of the TFP as defined "
+    "in \u00a7 271.2 of this chapter for the preceding June, rounded to the nearest lower "
+    "dollar increment.",
+)
+OUTSIDE_REVIEW = (
+    "The net income limit is {} of the FPL capped by the gross income limit.",
+    "The net income limit is {} of the FPL subject to a ceiling.",
+    "Double each amount below.\nThe net income limit is {} of the FPL.",
+    "The benefit is {} of the FPL (see the table and add the supplement).",
+    "The net income limit mustn't be {} of the FPL.",
+)
+ENDS = (
+    # A bound, a condition, a doubt.
+    "is not less than {} of the FPL.",
+    "is at least {} of the FPL.",
+    "is a minimum of {} of the FPL.",
+    "is up to {} of the FPL.",
+    "is not {} of the FPL.",
+    "is less than or equal to {} of the FPL.",
+    "must be at or below {} of the FPL.",
+    "cannot exceed {} of the FPL.",
+    "may be {} of the FPL.",
+    "is approximately {} of the FPL.",
+    "is the lesser of {} of the FPL and the need standard.",
+    "applies if income is {} of the FPL.",
+    # Another number, amount or step.
+    "is {} of the FPL plus $1.",
+    "is {} of the FPL plus $20.",
+    "is {} of the FPL plus the disregard.",
+    "is {} of the FPL and the disregard.",
+    "is {} of the FPL less the disregard.",
+    "is {} of the FPL reduced by the disregard.",
+    "is {} of the FPL for each member.",
+    "is {} of half the FPL.",
+    "is twice {} of the FPL.",
+    "is {} of the FPL for a household of 1.",
+    "is {} of the FPL for one person.",
+    "is {} of the FPL for the first person.",
+    "is {} of the FPL for six months.",
+    "is {} of the FPL for two or six months.",
+    "is {} of the FPL. It is then doubled.",
+    "is {} of the FPL, rounded to the nearest dollar.",
+    "is {} of the FPL, rounded up to the next whole dollar.",
+    "is {} or 150% of the FPL.",
+    "is 150% of the FPL. The other limit is {} of the FPL.",
+    "is {} of the yearly level divided by 4.",
+    "is {} of the yearly level divided by twelve.",
+    "is {} of the yearly level divided by 12, rounded up.",
+    "is one-twelfth of {} of the yearly level.",
+    # Dates and tables.
+    "is {} of the federal poverty level effective 03/01/2026.",
+    "is {}.",
+    "(({}) of Federal Poverty Level)",
+    "{} of Poverty 1 $1,305 2 $1,763",
+)
+SENTENCES = (
+    *STATE_MANUALS,
+    *OUTSIDE_REVIEW,
+    *(f"The net income limit {end}" for end in ENDS),
+    "Effective October 1, 2025, the net income limit is {} of the FPL.",
+    "Section 12: Standards A. Income 1. The gross standard is 200% of the yearly level "
+    "divided by 12. 2. The net standard is {} of the yearly level divided by 12.",
+    "Each amount below is multiplied by the number of members:\n(a) The net income "
+    "limit is {} of the FPL.",
+    "Double each amount:\n(a) The asset limit is the amount in the table.\n(b) The net "
+    "income limit is {} of the FPL.",
+    "The resource test counts {} of cash on hand.\n\nThe net income limit is {} of the "
+    "FPL.",
+)
+SPELLED = (
+    ("100%", "130%"),
+    ("100 percent", "130 percent"),
+    ("one hundred percent", "one hundred thirty percent"),
+    ("one hundred percent (100%)", "one hundred thirty percent (130%)"),
+)
+
+
+def _outcome(sentence: str, printed: str, rate: float, formula: str) -> list[str]:
+    source = sentence.replace("{}", printed)
+    rules = [
+        _share(str(rate), source),
+        _share("12", source, "months", "Count"),
+        _limit(formula, source),
+    ]
+    return _checks(rules, _cases(_value(formula, rate)), source)
+
+
+@pytest.mark.parametrize("sentence", SENTENCES)
+def test_a_sentence_gets_what_it_gets_with_130_percent(sentence: str):
+    for formula in ("level * share", "level * share / months", "ceil(level * share)"):
+        with_130 = _outcome(sentence, "130%", 1.3, formula)
+        assert _outcome(sentence, "100%", 1.0, formula) == with_130, formula
+    for hundred, other in SPELLED[1:]:
+        with_130 = _outcome(sentence, other, 1.3, "level * share")
+        assert _outcome(sentence, hundred, 1.0, "level * share") == with_130, hundred
 
 
 @pytest.mark.parametrize(
     "sentence",
     (
-        "Eligibility is based on the net monthly income limit which is 100% of the FPL.",
-        "Net monthly income is set at 100 percent of the FPL.",
-        "The net income eligibility will be 100 percent of the Federal poverty level.",
-        "The net income standard is based on 100% of the federal poverty level.",
-        "Households must pass the net income test of 100% of the FPIG.",
-        "A client who is eligible will receive 100% of the benefit allotment listed "
-        "in the Program Issuance Tables.",
-        "Effective October 1, 2025, the net income limit is 100% of the FPL.",
-        "The fee for a full day of care shall be equal to 100 percent of the base rate.",
+        SENTENCE,
+        "The net income limit is {} of the yearly FPL divided by 12.",
+        "The net income limit is {} of the FPL, rounded down to the next lower dollar.",
     ),
 )
-def test_the_forms_in_which_manuals_print_it(sentence: str):
-    rules = [_share(quote=sentence), _limit("level * share", sentence)]
-    assert not _refused(rules, _cases(_level), sentence)
-
-
-def test_a_share_that_quotes_only_the_percentage():
-    rules = [_share(quote="100% of the FPL"), _limit("level * share")]
-    assert _issues(rules, _cases(_level), HUNDRED) == ()
-
-
-def test_a_share_beside_the_level_in_a_table():
-    levels = _rule(
-        "level_by_size", "parameter", "0", HUNDRED, dtype="Money", indexed_by="size"
-    )
-    del levels["versions"][0]["formula"]
-    levels["versions"][0]["values"] = {1: 1200, 2: 1800, 3: 2220}
-    rules = [_share(), levels, _limit("level_by_size[size] * share")]
-    cases = [
-        ({"size": size}, {"net_income_limit": value})
-        for size, value in levels["versions"][0]["values"].items()
-    ]
-    assert not _refused(rules, cases)
-
-
-@pytest.mark.parametrize("percent", ("100%", "130%"))
 @pytest.mark.parametrize(
     "formula",
-    ("level * share / months", "level / months * share", "share * (level / months)"),
-)
-def test_a_printed_division_by_twelve_is_part_of_it(percent: str, formula: str):
-    sentence = (
-        f"The monthly net income limit is {percent} of the yearly FPL divided by 12."
-    )
-    rate = 1.3 if percent == "130%" else 1.0
-    rules = [
-        _share(str(rate), sentence),
-        _share("12", sentence, "months", "Count"),
-        _limit(formula, sentence),
-    ]
-    assert not _refused(rules, _cases(lambda r: r["level"] * rate / 12), sentence)
-    # The same product without the division, and a division by another number.
-    without = [*rules[:2], _limit("level * share", sentence)]
-    assert _refused(without, _cases(lambda r: r["level"] * rate), sentence)
-
-
-# --- What stays refused ---------------------------------------------------------
-
-
-def test_other_percentages_are_judged_as_before():
-    for printed, share, formula, refused in (
-        ("130%", 1.3, "level * share", False),
-        ("99%", 0.99, "level * share", False),
-        ("130%", 1.3, "level", True),
-        ("130%", 1.0, "level * share", True),
-        ("99%", 1.0, "level * share", True),
-        ("1000%", 1.0, "level * share", True),
-        ("1.00%", 1.0, "level * share", True),
-    ):
-        sentence = SENTENCE.format(printed)
-        rules = [_share(str(share), sentence), _limit(formula, sentence)]
-        cases = _cases(lambda r: r["level"] * (share if "share" in formula else 1.0))
-        assert _refused(rules, cases, sentence) is refused, (printed, share, formula)
-
-
-@pytest.mark.parametrize(
-    ("formula", "value"),
     (
-        ("level", _level),
-        ("level * 1", _level),
-        ("level * 1.00", _level),
-        ("level / share", _level),
-        ("level + 0", _level),
-        ("share", lambda r: 1),
-        # A step or an amount that the sentence doesn't state.
-        ("level * share + extra", lambda r: r["level"] + 50),
-        ("level * share - extra", lambda r: r["level"] - 50),
-        ("(level + extra) * share", lambda r: r["level"] + 50),
-        ("level * share + other_level", lambda r: 2 * r["level"] + 300),
-        ("level * share * extra", lambda r: r["level"] * 50),
-        ("level * share * 2", lambda r: r["level"] * 2),
-        ("level * share * share", _level),
-        ("level * share / 12", lambda r: r["level"] / 12),
-        ("min(level * share, 5000)", _level),
-        ("max(level, extra) * share", _level),
-        ("if extra > 100: level * share else: level", _level),
-        ("-level * share", lambda r: -r["level"]),
+        "level",
+        "share",
+        "share * level",
+        "level / share",
+        "level * share + extra",
+        "level * share - extra",
+        "(level + extra) * share",
+        "level * share * 2",
+        "level * share * share",
+        "level * (share - share)",
+        "level * share / 12",
+        "level * share / 6",
+        "level / months * share",
+        "level / months",
+        "floor(level * share)",
+        "floor(level) * share",
+        "floor(level * share / months)",
+        "floor(level)",
+        "min(level * share, 5000)",
+        "max(level, extra) * share",
+        "-level * share",
     ),
 )
-def test_a_formula_that_does_not_compute_the_sentence(formula: str, value):
-    assert _refused([_share(), _limit(formula)], _cases(value))
+def test_a_formula_gets_what_it_gets_with_130_percent(sentence: str, formula: str):
+    with_130 = _outcome(sentence, "130%", 1.3, formula)
+    assert _outcome(sentence, "100%", 1.0, formula) == with_130
 
 
-def test_a_share_with_another_value():
-    for value in ("1.30", "0.99", "100"):
-        rules = [_share(value), _limit("level * share")]
-        cases = _cases(lambda r: r["level"] * float(value))
-        assert _refused(rules, cases), value
+@pytest.mark.parametrize("sentence", STATE_MANUALS)
+def test_the_right_product_passes_for_state_manuals(sentence: str):
+    """In the spelling and with the formula that pass with 130 percent."""
+
+    right = "level * share"
+    if "divided" in sentence:
+        right = "level * share / months"
+    elif "rounded" in sentence:
+        right = "floor(level * share)"
+    spelled = "100%" if "(48)" not in sentence else "one hundred percent (100%)"
+    if any(number in sentence for number in ("$4,500", "J-300", "2006")):
+        # The second number is asked of this formula too, as with 130 percent.
+        assert _outcome(sentence, spelled, 1.0, right) == [UNWITNESSED]
+        return
+    assert _outcome(sentence, spelled, 1.0, right) == []
 
 
-@pytest.mark.parametrize("dtype", ("Count", "Integer", "Boolean", "Money", "Decimal"))
-def test_a_one_that_is_no_rate(dtype: str):
-    rules = [_share("1", name="smallest_household", dtype=dtype)]
-    rules.append(_limit("level * smallest_household"))
-    assert _refused(rules, _cases(_level))
+def test_a_wrong_divisor():
+    sentence = "The net income limit is 100% of the yearly FPL divided by 12."
+    for divisor, refused in ((12, False), (6, True)):
+        rules = [
+            _share(quote=sentence),
+            _share(str(divisor), sentence, "months", "Count"),
+            _limit("level * share / months", sentence),
+        ]
+        cases = _cases(lambda row: row["level"] / divisor)
+        assert _refused(rules, cases, sentence) is refused, divisor
+        written = [rules[0], _limit(f"level * share / {divisor}", sentence)]
+        assert _refused(written, cases, sentence) is refused, divisor
 
 
-def test_a_one_that_is_an_input_or_a_rule():
-    derived = _rule("share", "derived", "1", HUNDRED, **MONEY | {"dtype": "Rate"})
-    cases = [(row, {**out, "share": 1}) for row, out in _cases(_level)]
-    assert _refused([derived, _limit("level * share")], cases)
-    assert _refused([_limit("level * share")], _cases(_level, share=1))
+@pytest.mark.parametrize("printed", ("100%", "100 %", "100 per cent", "100.0%"))
+def test_other_spellings(printed: str):
+    sentence = SENTENCE.format(printed)
+    for formula in ("level * share", "share * level"):
+        rules = [_share(quote=sentence), _limit(formula, sentence)]
+        assert _issues(rules, _cases(_level), sentence) == ()
 
 
-@pytest.mark.parametrize(
-    "quote",
-    (
-        "The resource test counts 100% of cash on hand.",
-        "The gross income limit is 130% of the FPL.",
-        # The right words with a second percentage, and without the percentage.
-        f"The gross income limit is 130% of the FPL. {HUNDRED}",
-        "The net income limit",
-    ),
-)
-def test_a_one_that_quotes_other_words(quote: str):
-    source = (
-        "The resource test counts 100% of cash on hand.\n\n"
-        f"The gross income limit is 130% of the FPL. {HUNDRED}"
-    )
-    gross = SENTENCE.replace("net", "gross").format("130%")
-    rules = [
-        _share("1.30", gross, "gross_share"),
-        _limit("level * gross_share", gross, "gross_income_limit"),
-        _share(),
-        _limit("level * share"),
-    ]
-    cases = [
-        (row, {**out, "gross_income_limit": row["level"] * 1.3})
-        for row, out in _cases(_level)
-    ]
-
-    def net_issue(rules):
-        return any(
-            issue.check == UNWITNESSED and HUNDRED in issue
-            for issue in _issues(rules, cases, source)
-        )
-
-    assert not net_issue(rules)
-    rules[2] = _share(quote=quote)
-    assert net_issue(rules)
+# --- Two shares ------------------------------------------------------------------
 
 
-def test_a_one_that_quotes_another_page():
-    share = _share()
-    share["metadata"]["proof"]["atoms"][0]["source"]["corpus_citation_path"] += "0"
-    assert _refused([share, _limit("level * share")], _cases(_level))
-
-
-def test_a_one_whose_share_has_another_version():
-    share = _share()
-    later = {"effective_from": "2025-12-01", "formula": "1.00"}
-    share["versions"].append(later)
-    # The case reads the later version, which has no quotation of its own.
-    assert _refused([share, _limit("level * share")], _cases(_level))
-
-
+@pytest.mark.parametrize("second", ("131", "150"))
 @pytest.mark.parametrize("mixed_up", (False, True))
-def test_two_shares_in_one_sentence_are_read_as_before(mixed_up: bool):
-    sentence = (
-        "The limit is 100 percent of the FPL for households without an elderly member, "
-        "130 percent of the FPL for households with an elderly member."
-    )
-    rules = [_share(quote=sentence), _share("1.30", sentence, "elderly_share")]
-    names = ("share", "elderly_share") if mixed_up else ("elderly_share", "share")
-    rules.append(
-        _limit(
-            f"if elderly_members > 0: level * {names[0]} else: level * {names[1]}",
-            sentence,
+def test_two_shares_in_one_sentence(second: str, mixed_up: bool):
+    """131 is the first percentage that stands in for 100: here it must be another."""
+
+    def checks(first: str) -> list[str]:
+        sentence = (
+            f"The limit is {first}% of the FPL for households without an elderly "
+            f"member, {second}% of the FPL for households with an elderly member."
         )
-    )
+        rates = int(first) / 100, int(second) / 100
+        names = ("share", "elderly_share") if mixed_up else ("elderly_share", "share")
+        worth = dict(zip(("share", "elderly_share"), rates))
+        rules = [
+            _share(str(rates[0]), sentence),
+            _share(str(rates[1]), sentence, "elderly_share"),
+            _limit(
+                f"if elderly > 0: level * {names[0]} else: level * {names[1]}", sentence
+            ),
+        ]
+        cases = [
+            case
+            for elderly in (0, 1)
+            for case in _cases(
+                lambda row: row["level"] * worth[names[0 if elderly else 1]],
+                elderly=elderly,
+            )
+        ]
+        return _checks(rules, cases, sentence)
+
+    assert checks("100") == checks("130")
+
+
+def test_only_one_of_two_shares_in_the_formula():
+    for second in ("131", "150"):
+        sentence = f"The limit is 100% of the FPL and {second}% of the other level."
+        rules = [_share(quote=sentence), _limit("level * share", sentence)]
+        assert _refused(rules, _cases(_level), sentence)
+
+
+@pytest.mark.parametrize("percent", ("130", "100"))
+def test_two_clauses_with_a_share_each_in_one_rule(percent: str):
+    """Simplified, both branches of the rule are the level, one witness for two."""
+
+    old = f"The limit for elderly households is {percent}% of the FPL."
+    new = f"The limit for other households is {percent}% of the FPL."
+    rate = int(percent) / 100
+    rules = [
+        _share(str(rate), old, "elderly_share"),
+        _share(str(rate), new, "other_share"),
+        _limit(
+            "if elderly > 0: level * elderly_share else: level * other_share",
+            f"{old} {new}",
+        ),
+    ]
     cases = [
         case
         for elderly in (0, 1)
-        for case in _cases(
-            lambda r: r["level"] * (1.3 if bool(elderly) != mixed_up else 1.0),
-            elderly_members=elderly,
-        )
+        for case in _cases(lambda row: row["level"] * rate, elderly=elderly)
     ]
-    assert _refused(rules, cases, sentence)
+    assert not _refused(rules, cases, f"{old} {new}")
 
 
 def test_two_sentences_with_their_shares_mixed_up():
@@ -364,7 +439,7 @@ def test_two_sentences_with_their_shares_mixed_up():
             )
             for row, _out in _cases(_level)
         ]
-        return [issue.check for issue in _issues(rules, cases, source)]
+        return _checks(rules, cases, source)
 
     assert checks("gross_share", "share") == []
     assert checks("share", "gross_share").count(UNWITNESSED) == 2
@@ -372,176 +447,228 @@ def test_two_sentences_with_their_shares_mixed_up():
     assert checks("share", "share").count(UNWITNESSED) == 1
 
 
-# --- Sentences that say more, or less -------------------------------------------
+# --- Findings that main has --------------------------------------------------------
 
-
-@pytest.mark.parametrize(
-    ("sentence", "divisor"),
-    (
-        *((SENTENCE.format(printed), 1) for printed in SPELLINGS),
-        ("The net standard is 100% of the FPL (see Chart in J-300-SNAP).", 1),
-        ("The limit is 100% of the yearly level divided by 12.", 12),
-        ("The limit is 100% of the yearly level divided by twelve.", 12),
-        # Another division, or more after it.
-        ("The limit is 100% of the yearly level divided by 4.", None),
-        ("The limit is 100% of the yearly level divided by the months.", None),
-        ("The limit is 100% of the yearly level divided by 12, rounded up.", None),
-        ("The limit is 100% of the level over 12.", None),
-        ("The limit is one-twelfth of 100% of the yearly level.", None),
-        # A bound, a condition, a doubt.
-        ("The limit is not less than 100 percent of the FPL.", None),
-        ("The limit is at least 100% of the FPL.", None),
-        ("The limit is a minimum of 100% of the FPL.", None),
-        ("The minimum standard is 100% of the FPL.", None),
-        ("The limit is up to 100% of the FPL.", None),
-        ("The limit is up to a standard of 100% of the FPL.", None),
-        ("The limit is not 100% of the FPL.", None),
-        ("The limit is less than or equal to 100% of the FPL.", None),
-        ("Net income must be at or below 100% of the FPL.", None),
-        ("Net income cannot exceed 100% of the FPL.", None),
-        ("The limit may be 100% of the FPL.", None),
-        ("The limit is approximately 100% of the FPL.", None),
-        ("The limit is the lesser of 100% of the FPL.", None),
-        ("The limit applies if income is 100% of the FPL.", None),
-        ("Households whose income is 100% of the FPL come first.", None),
-        # Another number, amount or step.
-        ("The limit is 100% of the FPL plus $20.", None),
-        ("The limit is 100% of the FPL plus the disregard.", None),
-        ("The limit is 100% of the FPL and the disregard.", None),
-        ("The limit is 100% of the FPL or the need standard.", None),
-        ("The limit is 100% of the FPL, the need standard.", None),
-        ("The limit is 100% of the FPL less the disregard.", None),
-        ("The limit is 100% of the FPL reduced by the disregard.", None),
-        ("The limit is 100% of the FPL for each member.", None),
-        ("The limit is 100% of half the FPL.", None),
-        ("The limit is 100% of the FPL for a household of 1.", None),
-        ("The limit is 100% of the FPL for one person.", None),
-        ("The limit for the first person is 100% of the FPL.", None),
-        ("The limit is 100% of the FPL. It is then doubled.", None),
-        ("The limit is 100% of the FPL, rounded to the nearest dollar.", None),
-        ("Twice the limit is 100% of the FPL.", None),
-        ("The limit is 100% or 130% of the FPL.", None),
-        ("The limit is 130% of the FPL. The other is 100% of the FPL.", None),
-        # No share of an amount.
-        ("The limit is 100%.", None),
-        ("The account is 100% available.", None),
-        ("The limit is 130% of the FPL.", None),
-        ("The limit is 1100% of the FPL.", None),
-        ("The limit is 1,100% of the FPL.", None),
-        ("The limit is 0.100% of the FPL.", None),
-        ("The limit is 130-100% of the FPL.", None),
-        ("The limit is two hundred percent of the FPL.", None),
-        ("The limit is one hundred one percent of the FPL.", None),
-        ("Net Monthly Income Limit (100% of Federal Poverty Level)", None),
-        ("Net Monthly Income Limit 100% of Poverty 1 $1,305 2 $1,763", None),
-    ),
+BY_TWELVE = (
+    "The net income limit is 100% of the yearly poverty level divided by 12.",
+    "The monthly income limit is the yearly poverty level divided by 12.",
 )
-def test_which_sentences_are_read(sentence: str, divisor: int | None):
-    assert whole_share_divisor(sentence) == divisor
 
 
-@pytest.mark.parametrize(
-    "sentence",
-    (
-        "The net income limit is not less than 100 percent of the FPL.",
-        "The net income limit is up to 100% of the FPL.",
-        "The net income limit is 100% of the FPL plus the disregard.",
-        "The net income limit is 100% of the FPL less the disregard.",
-        "The net income limit is the lesser of 100% of the FPL and the need standard.",
-        "The net income limit is 100% of the FPL for a household of 1.",
-    ),
-)
-def test_a_sentence_that_says_more_stays_refused(sentence: str):
-    rules = [_share(quote=sentence), _limit("level * share", sentence)]
-    assert _refused(rules, _cases(_level), sentence)
+@pytest.mark.parametrize("clauses", (BY_TWELVE, BY_TWELVE[::-1]))
+def test_a_finding_does_not_move_to_another_clause(monkeypatch, clauses):
+    """One case can show one clause. It stays with the clause that main gives it to."""
 
-
-def test_a_share_in_a_table_is_judged_as_before(monkeypatch):
-    table = (
-        "Net Monthly Income Limit (100% of Federal Poverty Level)\n\n"
-        "Household Size Limit\n1 $1,200\n2 $1,800\n3 $2,220"
-    )
+    source = " ".join(clauses)
     rules = [
-        _share(quote="100% of Federal Poverty Level"),
-        _limit("level * share", "Net Monthly Income Limit"),
+        _share(quote=BY_TWELVE[0]),
+        _share("12", source, "months", "Count"),
+        _limit("level * share / months", source),
     ]
-    here = _issues(rules, _cases(_level), table)
-    monkeypatch.setattr(sc, "whole_share_formula", lambda *_args, **_kwargs: None)
-    assert here == _issues(rules, _cases(_level), table)
+    cases = _cases(lambda row: row["level"] / 12)
+    here = [str(issue) for issue in _issues(rules, cases[:1], source)]
+    assert not _refused(rules, cases[:2], source)
+    _as_on_main(monkeypatch)
+    assert here == [str(issue) for issue in _issues(rules, cases[:1], source)]
+    assert sum(BY_TWELVE[0] in text for text in here if "formula branch" in text) == 1
 
 
-def test_a_sentence_without_a_percentage_is_judged_as_before(monkeypatch):
-    sentence = "The net income limit is the FPL multiplied by the share."
-    rules = [_share(quote=sentence), _limit("level * share", sentence)]
-    assert _refused(rules, _cases(_level), sentence)
-    monkeypatch.setattr(sc, "whole_share_formula", lambda *_args, **_kwargs: None)
-    assert _refused(rules, _cases(_level), sentence)
-
-
-def _net_limit_refused(rules: list[dict], cases, source: str) -> bool:
-    return any(
-        issue.check == UNWITNESSED and "The net" in issue
-        for issue in _issues(rules, cases, source)
-    )
-
-
-@pytest.mark.parametrize("label", ("", "(a) ", "• "))
-@pytest.mark.parametrize(
-    ("above", "refused"),
-    (
-        ("Each amount below is multiplied by the number of members:\n", True),
-        ("Add the disregard to each amount below:\n", True),
-        ("These limits apply:\n", False),
-    ),
-)
-def test_a_step_above_the_sentence_leaves_it_unread(above, refused, label):
-    rules = [_share(), _limit("level * share")]
-    source = f"{above}{label}{HUNDRED}"
-    assert _net_limit_refused(rules, _cases(_level), source) is refused
-
-
-def test_a_step_above_an_earlier_item_of_the_list():
-    first = "(a) The asset limit is the amount in the table.\n"
-    rules = [_share(), _limit("level * share")]
-    for above, refused in (("Double each amount:\n", True), ("Limits:\n", False)):
-        source = f"{above}{first}(b) {HUNDRED}"
-        assert _net_limit_refused(rules, _cases(_level), source) is refused
-
-
-def test_a_step_for_something_else_further_up():
-    source = (
-        "Subtract all deductions from these:\n\n"
-        f"Gross income is counted in full.\n\n{HUNDRED}"
-    )
-    rules = [_share(), _limit("level * share")]
-    assert not _net_limit_refused(rules, _cases(_level), source)
-
-
-@pytest.mark.parametrize("net_percent", (130, 100))
-def test_a_page_with_one_standard_after_the_other(net_percent: int):
-    """The form of New York's page: numbered sentences, each divided by 12."""
-
-    sentence = (
-        "The {} income standard is {}% of the yearly poverty level divided by 12."
-    )
-    gross, net = sentence.format("gross", 200), sentence.format("net", net_percent)
-    source = f"Section 12: Standards A. Income 1. {gross} 2. {net}"
-    rate = net_percent / 100
+@pytest.mark.parametrize("reverse", (False, True))
+def test_a_rounding_finding_does_not_move_to_another_clause(monkeypatch, reverse):
+    clauses = [
+        "The net limit is 100% of the level, rounded down to the next lower dollar.",
+        "The gross limit is the level times 1.5, rounded down to the next lower dollar.",
+    ]
+    source = " ".join(clauses[::-1] if reverse else clauses)
     rules = [
-        _share("2.00", gross, "gross_share"),
-        _share(str(rate), net),
-        _share("12", net, "months", "Count"),
-        _limit("level * gross_share / months", gross, "gross_income_limit"),
-        _limit("level * share / months", net),
+        _share(quote=clauses[0]),
+        _limit("floor(level * share)", clauses[0]),
+        _limit("floor(level * 1.5)", clauses[1], "gross_income_limit"),
     ]
     cases = [
         (
             row,
             {
-                "gross_income_limit": row["level"] * 2 / 12,
-                "net_income_limit": row["level"] * rate / 12,
+                "net_income_limit": math.floor(row["level"]),
+                "gross_income_limit": math.floor(row["level"] * 1.5),
             },
         )
         for row, _out in _cases(_level)
     ]
-    assert not _net_limit_refused(rules, cases, source)
+    assert _checks(rules, cases, source) == []
+    left_open = [issue.check for issue in _issues(rules, cases, source)]
+    _as_on_main(monkeypatch)
+    assert ROUNDING in [issue.check for issue in _issues(rules, cases, source)]
+    assert ROUNDING not in left_open
+
+
+def test_what_passed_on_main_still_passes():
+    """These never lost their number, so the finding never hit them."""
+
+    for formula in (
+        "level * (share + share) - level * share",
+        "level * share + level * extra - level * extra",
+    ):
+        rules = [_share(), _limit(formula)]
+        assert not _refused(rules, _cases(_level))
+
+
+# --- Which 1 is the printed 100 percent ----------------------------------------------
+
+
+def test_a_share_with_another_value():
+    for printed, value in (
+        ("100%", "1.30"),
+        ("100%", "0.99"),
+        ("100%", "100"),
+        ("130%", "1.00"),
+        ("99%", "1.00"),
+        ("1,100%", "1.00"),
+        ("0.100%", "1.00"),
+    ):
+        sentence = SENTENCE.format(printed)
+        rules = [_share(value, sentence), _limit("level * share", sentence)]
+        cases = _cases(lambda row: row["level"] * float(value))
+        assert _refused(rules, cases, sentence), (printed, value)
+
+
+def test_a_one_that_nothing_names():
+    for formula in ("level", "level * 1", "level * 1.00", "level + 0"):
+        assert _refused([_share(), _limit(formula)], _cases(_level)), formula
+
+
+@pytest.mark.parametrize("dtype", ("Count", "Integer", "Boolean", "Money", "Decimal"))
+def test_a_one_that_is_no_rate(dtype: str):
+    rules = [_share("1", name="smallest_household", dtype=dtype)]
+    rules.append(_limit("level * smallest_household"))
+    assert _refused(rules, _cases(_level))
+
+
+def test_a_one_that_is_an_input_or_a_rule():
+    derived = _rule("share", "derived", "1", HUNDRED, **MONEY | {"dtype": "Rate"})
+    cases = [(row, {**out, "share": 1}) for row, out in _cases(_level)]
+    assert _refused([derived, _limit("level * share")], cases)
+    assert _refused([_limit("level * share")], _cases(_level, share=1))
+
+
+@pytest.mark.parametrize(
+    "quote",
+    (
+        "The resource test counts 100% of cash on hand.",
+        "The gross income limit is 130% of the FPL.",
+        "The net income limit",
+    ),
+)
+def test_a_one_that_quotes_other_words(quote: str):
+    gross = SENTENCE.replace("net", "gross").format("130%")
+    source = f"The resource test counts 100% of cash on hand.\n\n{gross} {HUNDRED}"
+    rules = [_share(), _limit("level * share")]
+
+    def net_issue(rules):
+        return any(
+            issue.check == UNWITNESSED and HUNDRED in issue
+            for issue in _issues(rules, _cases(_level), source)
+        )
+
+    assert not net_issue(rules)
+    assert net_issue([_share(quote=quote), rules[1]])
+
+
+def test_a_one_that_quotes_another_page():
+    share = _share()
+    share["metadata"]["proof"]["atoms"][0]["source"]["corpus_citation_path"] += "0"
+    assert _refused([share, _limit("level * share")], _cases(_level))
+
+
+def test_a_one_whose_version_in_force_quotes_nothing():
+    share = _share()
+    share["versions"].append({"effective_from": "2025-12-01", "formula": "1.00"})
+    assert _refused([share, _limit("level * share")], _cases(_level))
+
+
+def test_a_share_beside_the_level_in_a_table():
+    levels = _rule(
+        "level_by_size", "parameter", "0", HUNDRED, dtype="Money", indexed_by="size"
+    )
+    del levels["versions"][0]["formula"]
+    levels["versions"][0]["values"] = {1: 1200, 2: 1800, 3: 2220}
+    rules = [_share(), levels, _limit("level_by_size[size] * share")]
+    cases = [
+        ({"size": size}, {"net_income_limit": value})
+        for size, value in levels["versions"][0]["values"].items()
+    ]
+    assert not _refused(rules, cases)
+
+
+# --- The parts of a clause ------------------------------------------------------------
+
+
+@pytest.mark.parametrize("percent", ("150", "100"))
+def test_a_sentence_with_a_slash_date(percent: str):
+    """The rule's own quotation is compared with the page, so it changes along."""
+
+    sentence = (
+        f"Effective 03/01/2026, the net income limit is {percent}% of the federal "
+        "poverty level."
+    )
+    rate = int(percent) / 100
+    formula = "share * monthly_poverty_level"
+    rules = [_share(str(rate), sentence), _limit(formula, sentence)]
+    cases = [
+        ({"monthly_poverty_level": level}, {"net_income_limit": level * rate})
+        for level in (1200, 1800)
+    ]
+    assert not _refused(rules, cases, sentence)
+    rules[1] = _limit(f"{formula} / 12", sentence)
+    cases = [
+        (row, {"net_income_limit": out["net_income_limit"] / 12}) for row, out in cases
+    ]
+    assert _refused(rules, cases, sentence)
+
+
+def _match(percent: int, rate: float, shares: dict, printed_operations=None) -> bool:
+    cue = f"{percent}% of the following amount:"
+    child = "(a) the level."
+    execution = sc._FormulaExecution(
+        (), "level * share", ("float", "9"), False, {"share": rate}
+    )
+    branch = sc.SourceStructureBranch(
+        ("a",), "clause", "(a)", child, 40, 54, computation_chapeaux=((0, 40, cue),)
+    )
+    extract = extract_typed_numeric_inventory_occurrences_from_text
+    context = {
+        "interval": None,
+        "formula_environment": {},
+        "extract_numeric_occurrences": extract,
+        "numeric_value_is_grounded": numeric_value_is_grounded,
+        "source_text": f"{cue}\n{child}",
+    }
+    if printed_operations is not None:
+        context["printed_operations"] = printed_operations
+        return at_another_percentage(execution, branch, shares, context) is not None
+    return sc._formula_execution_matches_source_branch(
+        execution, branch, whole_shares=shares, **context
+    )
+
+
+def test_a_percentage_in_the_words_above_a_clause():
+    assert _match(130, 1.3, {})
+    assert not _match(100, 1.0, {})
+    assert _match(100, 1.0, {"share": ("100% of the following amount",)})
+    # A quotation of the clause alone, and one of other words.
+    assert not _match(100, 1.0, {"share": ("the level",)})
+    assert not _match(100, 1.0, {"share": ("100% of the assets",)})
+
+
+def test_the_rows_of_a_recognized_form_are_read_as_before():
+    shares = {"share": ("100% of the following amount",)}
+
+    def printed(bound_form, projection):
+        return SimpleNamespace(
+            bound_form=bound_form,
+            operation_projection=lambda *_args, **_kwargs: projection,
+        )
+
+    assert _match(100, 1.0, shares, printed(None, None))
+    assert not _match(100, 1.0, shares, printed(object(), None))
+    assert not _match(100, 1.0, shares, printed(None, object()))

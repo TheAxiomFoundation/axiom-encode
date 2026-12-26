@@ -194,7 +194,12 @@ from .dated_poverty_share import (
     quotes_own_words,
     without_slash_dates,
 )
-from .hundred_percent_share import whole_share_formula
+from .hundred_percent_share import (
+    at_another_percentage,
+    prints_hundred_percent,
+    quoted_whole_shares,
+    with_shares_kept,
+)
 from .physical_allowance_conditions import read_physical_allowance_condition
 from .printed_product import row_count_advice
 from .same_case_execution import SameCaseEvidence, formula_witnesses
@@ -35240,12 +35245,46 @@ def _companion_test_issues(
         tuple[SourceStructureBranch, str], set[tuple[str, str, str]]
     ] = {}
     require_rounding_clause_binding = len(rounding_obligations) > 1
+    rounding_rules: dict[tuple[SourceStructureBranch, str], set[str]] = {}
+
+    def rounding_evidence(
+        obligation: tuple[SourceStructureBranch, str],
+        *,
+        read_whole_shares: bool = False,
+    ) -> set[tuple[str, str, str]]:
+        branch, direction = obligation
+        return set().union(
+            *(
+                _fractional_rounding_case_witnesses(
+                    name,
+                    principal_rules[name],
+                    principal_rules=principal_rules,
+                    parameter_rules=parameter_rules,
+                    asserted_by_rule=asserted_by_rule,
+                    direction=direction,
+                    formula_environment=formula_environment,
+                    imported_input_reads=imported_input_reads,
+                    local_module=local_module,
+                    source_formula_branches=_rounding_source_formula_branches(
+                        branch,
+                        formula_branches=formula_branches,
+                    ),
+                    rounding_refers_to_result=(
+                        _rounding_text_refers_to_result(branch.text)
+                    ),
+                    require_clause_binding=require_rounding_clause_binding,
+                    extract_numeric_occurrences=extract_numeric_occurrences,
+                    numeric_value_is_grounded=numeric_value_is_grounded,
+                    corpus_citation_path=(
+                        corpus_citation_path if read_whole_shares else None
+                    ),
+                )
+                for name in rounding_rules[obligation]
+            )
+        )
+
     for obligation in rounding_obligations:
         branch, direction = obligation
-        source_formula_branches = _rounding_source_formula_branches(
-            branch,
-            formula_branches=formula_branches,
-        )
         rule_names = {
             name
             for name in _rules_covering_branch(branch, principal_rule_paths)
@@ -35265,29 +35304,8 @@ def _companion_test_issues(
         if not rule_names:
             missing_rounding_formula.append(obligation)
             continue
-        rounding_witnesses[obligation] = set().union(
-            *(
-                _fractional_rounding_case_witnesses(
-                    name,
-                    principal_rules[name],
-                    principal_rules=principal_rules,
-                    parameter_rules=parameter_rules,
-                    asserted_by_rule=asserted_by_rule,
-                    direction=direction,
-                    formula_environment=formula_environment,
-                    imported_input_reads=imported_input_reads,
-                    local_module=local_module,
-                    source_formula_branches=source_formula_branches,
-                    rounding_refers_to_result=(
-                        _rounding_text_refers_to_result(branch.text)
-                    ),
-                    require_clause_binding=require_rounding_clause_binding,
-                    extract_numeric_occurrences=extract_numeric_occurrences,
-                    numeric_value_is_grounded=numeric_value_is_grounded,
-                )
-                for name in rule_names
-            )
-        )
+        rounding_rules[obligation] = rule_names
+        rounding_witnesses[obligation] = rounding_evidence(obligation)
     for branch, direction in missing_rounding_formula:
         issues.append(
             ValidationIssue(
@@ -35303,6 +35321,26 @@ def _companion_test_issues(
             )
         )
     missing_rounding_tests = _unmatched_evidence_obligations(rounding_witnesses)
+    if any(
+        prints_hundred_percent(source.computation_text, extract_numeric_occurrences)
+        for branch, _direction in missing_rounding_tests
+        for source in _rounding_source_formula_branches(
+            branch, formula_branches=formula_branches
+        )
+    ):
+        # As for the clauses above: a second round that can only take some away.
+        still_missing = _unmatched_evidence_obligations(
+            {
+                obligation: rounding_evidence(obligation, read_whole_shares=True)
+                for obligation in rounding_witnesses
+            },
+            previously_missing=missing_rounding_tests,
+        )
+        missing_rounding_tests = tuple(
+            obligation
+            for obligation in missing_rounding_tests
+            if obligation in still_missing
+        )
     if missing_rounding_tests:
         rendered = ", ".join(
             _branch_citation(corpus_citation_path, branch)
@@ -36720,7 +36758,33 @@ def _most_specific_containing_branch(
 
 def _unwitnessed_formula_branches(
     branches: Sequence[SourceStructureBranch],
+    **context: Any,
+) -> tuple[SourceStructureBranch, ...]:
+    """Consume each executed rule/case witness for at most one source formula.
+
+    A clause that prints 100 percent is read again if it is left over. The second
+    round can only take clauses off the list. It doesn't move evidence from one clause
+    to another that then is left over, and it changes no finding that stays.
+    """
+
+    left = _formula_branches_left_over(branches, **context)
+    extract = context["extract_numeric_occurrences"]
+    if not any(
+        prints_hundred_percent(branch.computation_text, extract) for branch in left
+    ):
+        return left
+    context.update(allocation_gaps=None, used_evidence=None)
+    still_left = _formula_branches_left_over(
+        branches, **context, read_whole_shares=True, previously_missing=left
+    )
+    return tuple(branch for branch in left if branch in still_left)
+
+
+def _formula_branches_left_over(
+    branches: Sequence[SourceStructureBranch],
     *,
+    read_whole_shares: bool = False,
+    previously_missing: Sequence[SourceStructureBranch] = (),
     allocation_gaps: dict[SourceStructureBranch, set[str]] | None = None,
     used_evidence: dict[
         SourceStructureBranch, dict[tuple[str, str], SourceStructureBranch]
@@ -36748,8 +36812,6 @@ def _unwitnessed_formula_branches(
     execution_content: str | None = None,
     local_module: str | None = None,
 ) -> tuple[SourceStructureBranch, ...]:
-    """Consume each executed rule/case witness for at most one source formula."""
-
     candidate_witnesses = {
         branch: _formula_branch_test_witnesses(
             branch,
@@ -36771,6 +36833,7 @@ def _unwitnessed_formula_branches(
             dependency_cache=dependency_cache,
             execution_cache=execution_cache,
             local_module=local_module,
+            read_whole_shares=read_whole_shares,
         )
         for branch in branches
     }
@@ -36796,6 +36859,7 @@ def _unwitnessed_formula_branches(
                     extract_numeric_occurrences=extract_numeric_occurrences,
                     numeric_value_is_grounded=numeric_value_is_grounded,
                     formula_environment=formula_environment,
+                    read_whole_shares=read_whole_shares,
                 )
             )
     if local_relation_context is not None and execution_content is not None:
@@ -36829,6 +36893,7 @@ def _unwitnessed_formula_branches(
                     extract_numeric_occurrences=extract_numeric_occurrences,
                     numeric_value_is_grounded=numeric_value_is_grounded,
                     formula_environment=formula_environment,
+                    read_whole_shares=read_whole_shares,
                 )
             )
             apply_operation_replacements(
@@ -36864,6 +36929,7 @@ def _unwitnessed_formula_branches(
     holders: dict[tuple[str, str], SourceStructureBranch] = {}
     missing_branches = _unmatched_evidence_obligations(
         candidate_witnesses,
+        previously_missing=previously_missing,
         holders=holders,
         order=_evidence_order(principal_rules, asserted_by_rule),
     )
@@ -37742,6 +37808,7 @@ def _formula_branch_test_witnesses(
     local_corroboration: object | None = None,
     local_module: str | None = None,
     recorded_counts: Mapping[str, int] | None = None,
+    read_whole_shares: bool = False,
 ) -> set[tuple[str, str]]:
     # A good execution must never hide another invalid source-owned version,
     # alternative, operand or alias after the closed credit demand removal.
@@ -37830,8 +37897,20 @@ def _formula_branch_test_witnesses(
                 if measurement_roles is not None
                 else ()
             )
+            whole_shares = (
+                quoted_whole_shares(
+                    operand_declarations or {},
+                    execution.constant_environment,
+                    case=case,
+                    citation=corpus_citation_path,
+                    extract=extract_numeric_occurrences,
+                )
+                if read_whole_shares and execution is not None
+                else {}
+            )
             if not _formula_execution_is_source_branch_witness(
                 execution,
+                whole_shares=whole_shares,
                 printed_operations=printed_operations,
                 branch=branch,
                 operand_declarations=operand_declarations,
@@ -37885,7 +37964,9 @@ def _formula_branch_test_witnesses(
                     "leaf:"
                     + _formula_leaf_semantic_key(
                         execution.leaf,
-                        formula_environment=execution.constant_environment,
+                        formula_environment=with_shares_kept(
+                            execution.constant_environment, whole_shares
+                        ),
                     )
                     + (f"|temporal:{temporal_bindings!r}" if temporal_bindings else "")
                     if has_branching_formula
@@ -39215,6 +39296,7 @@ def _formula_execution_is_source_branch_witness(
     printed_operations: _PrintedOperationContext | None = None,
     local_corroboration: object | None = None,
     recorded_counts: Mapping[str, int] | None = None,
+    whole_shares: Mapping[str, Sequence[str]] | None = None,
 ) -> bool:
     """Return whether one resolved execution proves the exact source branch.
 
@@ -39316,6 +39398,7 @@ def _formula_execution_is_source_branch_witness(
             _formula_execution_matches_source_branch(
                 binding_execution,
                 reading,
+                whole_shares=whole_shares,
                 source_operation_kinds=operation_kinds,
                 printed_operations=printed_operations,
                 source_text=source_text,
@@ -39323,7 +39406,6 @@ def _formula_execution_is_source_branch_witness(
                 source_rule=rule,
                 principal_rules=principal_rules,
                 case=case,
-                operand_declarations=operand_declarations,
                 interval=interval,
                 annual_evidence=annual_evidence,
                 measurement_evidence=measurement_evidence,
@@ -40736,6 +40818,31 @@ def _formula_execution_matches_source_branch(
     execution: _FormulaExecution,
     branch: SourceStructureBranch,
     *,
+    whole_shares: Mapping[str, Sequence[str]] | None = None,
+    **context: Any,
+) -> bool:
+    """Bind a reached leaf to numeric evidence in its exact source formula.
+
+    ``whole_shares`` are the rates worth 1 that quote a "100 percent". With them the
+    clause passes also if it would pass with another percentage and that rate.
+    """
+
+    if _formula_execution_matches_printed_branch(execution, branch, **context):
+        return True
+    other = (
+        at_another_percentage(execution, branch, whole_shares, context)
+        if whole_shares
+        else None
+    )
+    return other is not None and _formula_execution_matches_printed_branch(
+        other[0], other[1], **other[2]
+    )
+
+
+def _formula_execution_matches_printed_branch(
+    execution: _FormulaExecution,
+    branch: SourceStructureBranch,
+    *,
     annual_evidence: tuple[_AnnualSourceEvidence, ...] = (),
     measurement_evidence: tuple[MeasurementSourceEvidence, ...] = (),
     interval: _NumericInterval | None,
@@ -40750,10 +40857,7 @@ def _formula_execution_matches_source_branch(
     source_rule: Mapping[str, Any] | None = None,
     principal_rules: Mapping[str, dict[str, Any]] | None = None,
     case: Mapping[str, Any] | None = None,
-    operand_declarations: Mapping[str, dict[str, Any]] | None = None,
 ) -> bool:
-    """Bind a reached leaf to numeric evidence in its exact source formula."""
-
     # Row segmentation is not an operand certificate. A recognized form row
     # must satisfy the ordered source/AST gate before any generic witness path.
     if printed_operations is not None and printed_operations.bound_form is not None:
@@ -40824,26 +40928,6 @@ def _formula_execution_matches_source_branch(
         execution.leaf,
         environment=binding_environment,
     )
-    if (
-        operand_declarations is not None
-        and case is not None
-        and projection is None
-        and source_operation_kinds is None
-        and (
-            whole_share := whole_share_formula(
-                execution.leaf,
-                branch,
-                environment=binding_environment,
-                declarations=operand_declarations,
-                case=case,
-                citation=corpus_citation_path,
-                source_text=source_text,
-            )
-        )
-        is not None
-    ):
-        # Simplified, the "times 1" is gone that "100 percent of" asks for.
-        operative_leaf = whole_share
     if (
         source_rule is not None
         and source_operation_kinds is None
@@ -59451,7 +59535,14 @@ def _fractional_rounding_case_witnesses(
     numeric_value_is_grounded: NumericGroundingPredicate,
     imported_input_reads: _ImportedInputReads | None = None,
     local_module: str | None = None,
+    corpus_citation_path: str | None = None,
 ) -> set[tuple[str, str, str]]:
+    """The cases that show the rounding.
+
+    With ``corpus_citation_path`` a rate worth 1 that quotes this page's "100 percent"
+    counts as a share (``hundred_percent_share``).
+    """
+
     evidence: set[tuple[str, str, str]] = set()
     functions = {
         "nearest"
@@ -59528,9 +59619,23 @@ def _fractional_rounding_case_witnesses(
             execution.evaluates_to_zero,
             execution.constant_environment,
         )
+        whole_shares = (
+            quoted_whole_shares(
+                parameter_rules,
+                execution.constant_environment,
+                case=case,
+                citation=corpus_citation_path,
+                extract=extract_numeric_occurrences,
+            )
+            if corpus_citation_path is not None
+            else {}
+        )
+        simplifying_environment = with_shares_kept(
+            execution.constant_environment, whole_shares
+        )
         operative_leaf = _simplified_formula_text(
             execution.leaf,
-            environment=execution.constant_environment,
+            environment=simplifying_environment,
         )
         input_environment = _case_input_formula_environment(case)
         if input_environment is None:
@@ -59612,6 +59717,7 @@ def _fractional_rounding_case_witnesses(
                     rule_name=rule_name,
                     execution=source_binding_execution,
                     source_formula_branch=reading,
+                    whole_shares=whole_shares,
                     source_operation_kinds=operation_kinds,
                     formula_environment=case_formula_environment,
                     rounding_refers_to_result=rounding_refers_to_result,
@@ -59630,7 +59736,7 @@ def _fractional_rounding_case_witnesses(
                 continue
             call_key = f"{function_name}:" + _formula_leaf_semantic_key(
                 effective_operand,
-                formula_environment=execution.constant_environment,
+                formula_environment=simplifying_environment,
             )
             evidence.add(
                 (
@@ -59894,6 +60000,7 @@ def _rounding_call_matches_source_formula(
     operand_value: float,
     execution: _FormulaExecution,
     source_formula_branch: SourceStructureBranch,
+    whole_shares: Mapping[str, Sequence[str]] | None = None,
     source_operation_kinds: frozenset[str] | None = None,
     formula_environment: dict[str, Any],
     extract_numeric_occurrences: NumericOccurrenceExtractor,
@@ -59913,6 +60020,7 @@ def _rounding_call_matches_source_formula(
     return _formula_execution_matches_source_branch(
         operand_execution,
         source_formula_branch,
+        whole_shares=whole_shares,
         source_operation_kinds=source_operation_kinds,
         interval=interval,
         formula_environment=formula_environment,
@@ -59930,6 +60038,7 @@ def _rounding_call_binds_source_clause(
     rule_name: str,
     execution: _FormulaExecution,
     source_formula_branch: SourceStructureBranch,
+    whole_shares: Mapping[str, Sequence[str]] | None = None,
     source_operation_kinds: frozenset[str] | None = None,
     formula_environment: dict[str, Any],
     rounding_refers_to_result: bool,
@@ -59942,6 +60051,7 @@ def _rounding_call_binds_source_clause(
         operand_value=operand_value,
         execution=execution,
         source_formula_branch=source_formula_branch,
+        whole_shares=whole_shares,
         source_operation_kinds=source_operation_kinds,
         formula_environment=formula_environment,
         extract_numeric_occurrences=extract_numeric_occurrences,

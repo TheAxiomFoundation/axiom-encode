@@ -1,233 +1,238 @@
-"""A printed "100 percent of" one amount, shown by a named share of 1.
+"""A printed "100 percent" and its named share of 1, read like any other percentage.
 
-The check for a witnessed computation simplifies a formula before it compares it with
-the sentence. ``level * share`` with a share of 1 became ``level``, so a rule for "The
-net income limit is 100% of the FPL" was refused in every form, while 99 and 130
-percent passed.
+The checks for a witnessed computation and for a witnessed rounding simplify a formula
+before they compare it with a clause. ``level * share`` with a share of 1 became
+``level``, so "The net income limit is 100% of the FPL" refused the product of the level
+and its named share. With 99 or 130 percent that product passed.
 
-This module reads one closed form of sentence and one closed form of formula. The
-sentence says that something is 100 percent of one amount, and nothing else: no other
-number, no bound, no second step or amount except a printed "divided by 12". The
-formula multiplies one amount by one parameter worth 1 that quotes this percentage,
-and does nothing else. If both fit, the check keeps the share in the formula and goes
-on as it does for 130 percent. It decides about every other sentence and every other
-formula as if this module didn't exist.
+Here the same checks get the same question about another percentage. One that the clause
+and the formula don't use stands in for each "100 percent" of the clause, and its value
+for each share that quotes it. The checks then decide with their own code. So a clause
+with 100 percent passes where it would pass with 130 percent, and no other number in it
+can be taken for the share. Nothing else in the clause is read here.
 """
 
 from __future__ import annotations
 
-import ast
+import functools
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
-from .dated_poverty_share import _factors
-
 if TYPE_CHECKING:
-    from .source_completeness import SourceStructureBranch
+    from .source_completeness import SourceStructureBranch, _FormulaExecution
 
-_PERCENT_MARK = re.compile(r"[%‰]|\bper\s*cent|\bpct\b", re.IGNORECASE)
-_HUNDRED = (
-    r"(?:(?<![\w.,/$+−–-])100(?:\.0+)?\s*(?:%|per\s?cent\b)"
-    r"|(?<![\w-])one[\s-]hundred\s+per\s?cent\b)"
-)
-_HUNDRED_PERCENT = re.compile(_HUNDRED, re.IGNORECASE)
-_SHARE_OF = re.compile(rf"{_HUNDRED}\s+of\s+(?=[a-z])", re.IGNORECASE)
-# The words that make the share the amount itself, directly before it. "Equal to"
-# follows no "than or", and "of" only a word for the amount.
-_IS = re.compile(
-    r"(?:\b(?:is|are|be|equals?|receives?|set\s+at|based\s+on|(?:limit|standard|test)\s+of)"
-    r"|(?<!\bor)\s(?:is\s+)?equal\s+to)\s+\Z",
-    re.IGNORECASE,
-)
-# What the sentence compares with the share is no amount that a rule computes.
-_CONDITION = re.compile(
-    r"\b(?:if|when|where|whose|whether|unless|until|while)\b[^,;:]*\Z", re.IGNORECASE
-)
-# The rest of the sentence after "of": the name of one amount and no list, further
-# clause or sentence.
-_ONE_AMOUNT = re.compile(r"[^\W\d_](?:[^\W\d_]|[\s()'’-](?!-))*\.?\s*\Z")
-# A pointer to another page is no part of the amount.
-_POINTER = re.compile(r"\s*\(see\s[^()$%]*\)", re.IGNORECASE)
-_BY_TWELVE = re.compile(r"\s+divided\s+by\s+(?:12|twelve)(?=\.?\s*\Z)", re.IGNORECASE)
-_SECOND_AMOUNT = re.compile(
-    r"\n\s*\n|\b(?:and|or|nor|but|with|without|each|every|as\s+well|together"
-    r"|in\s+addition|except|excluding|including|then|after|before|unless|if|when)\b",
-    re.IGNORECASE,
-)
-# Bounds, permissions and approximations, and words for a number.
-_IN_DOUBT = re.compile(
-    r"\b(?:no|not|never|nor|neither|cannot|least|most|min(?:imum)?|up\s+to|exceed\w*"
-    r"|excess|above|below|under|over|beyond|within|between|more|less|fewer|greater"
-    r"|lesser|higher|lower|smaller|larger|whichever|either"
-    r"|may|might|can|could|should|would|optional\w*|options?"
-    r"|approximately|about|around|nearly|almost|roughly|estimated"
-    r"|first|single)\b",
-    re.IGNORECASE,
-)
-# Multiples that the check's own list of operations leaves out.
-_MULTIPLE = re.compile(
-    r"\b(?:half|halves|quarters?|twice|double|triple|dozen|times)\b", re.IGNORECASE
-)
+_Extractor = Callable[[str], Sequence[Any]]
 
-_BULLETS = "•●○▪■◦*"
-_LABEL_ABOVE = re.compile(rf"(?:\A|\n)\s*(?:\(?\w{{1,5}}[.)]|[{_BULLETS}–-])\s*\Z")
-_ANY_SHARE_OF = re.compile(r"\d\s*(?:%|per\s?cent)\s+of\b", re.IGNORECASE)
+# Each has the length of what it stands for, so every place in a text stays where it is.
+_IN_DIGITS = ("131", "137", "139", "149", "151", "157", "163")
+# "One hundred percent", also with "(100%)" after it, and the words that rule each out.
+_IN_WORDS = {
+    "600": ("six", re.compile(r"\bsix|sechs", re.IGNORECASE)),
+    "200": (
+        "two",
+        re.compile(
+            r"\b(?:two|twi|doubl|second|hal[fv])|zwei|doppel|hälfte|halb", re.IGNORECASE
+        ),
+    ),
+}
+_WRITTEN = re.compile(r"100|one[\s-]+hundred", re.IGNORECASE)
 
 
-def whole_share_divisor(text: str) -> int | None:
-    """What the sentence divides 100 percent of its one amount by: 1 or 12.
+@functools.lru_cache(maxsize=256)
+def _places(text: str, extract: _Extractor) -> tuple[int, ...]:
+    """Where the text prints 100 percent, as the shared extractor reads numbers."""
 
-    ``None`` leaves the sentence unread.
-    """
-
-    from . import source_completeness as sc
-
-    text = sc._strip_source_clause_marker(text.strip().lstrip(f"{_BULLETS} "))
-    share = _SHARE_OF.search(text)
-    if share is None or not _prints_only_100_percent(text):
-        return None
-    before = text[: share.start()]
-    for start, end in sc._formula_applicability_preface_spans(text):
-        # "Effective October 1, 2025," says when, not how much.
-        if end <= len(before):
-            before = before[:start] + " " * (end - start) + before[end:]
-    after = _POINTER.sub("", text[share.end() :])
-    amount = _BY_TWELVE.sub("", after)
-    if (
-        not _IS.search(before)
-        or _CONDITION.search(before)
-        or not _ONE_AMOUNT.match(amount)
-        or _SECOND_AMOUNT.search(amount)
-    ):
-        return None
-    rest = f"{before} # {amount}"
-    if (
-        re.search(r"[\d½¼¾⅓⅔]", rest)
-        or _IN_DOUBT.search(rest)
-        or re.search(
-            rf"\b(?:{sc._ENGLISH_NUMBER_WORD}|{sc._ENGLISH_ORDINAL_WORD})\b",
-            rest,
-            re.IGNORECASE,
-        )
-        or _states_a_step(rest)
-    ):
-        return None
-    return 1 if amount == after else 12
+    if _WRITTEN.search(text) is None:
+        return ()
+    return tuple(
+        number.start
+        for number in extract(text)
+        if number.has_rate_context
+        and number.value == 1
+        and number.source_value == 100
+        and _WRITTEN.match(text, number.start)
+    )
 
 
-def whole_share_formula(
-    leaf: str,
-    branch: SourceStructureBranch,
-    *,
-    environment: Mapping[str, Any],
+def prints_hundred_percent(text: str, extract: _Extractor) -> bool:
+    return bool(_places(text, extract))
+
+
+def quoted_whole_shares(
     declarations: Mapping[str, dict[str, Any]],
-    case: Mapping[str, Any],
-    citation: str,
-    source_text: str,
-) -> str | None:
-    """The formula with its share, if it computes what the sentence says.
-
-    ``None`` leaves the formula to the check's own reading.
-    """
-
-    from . import source_completeness as sc
-
-    if (
-        branch.computation_chapeaux
-        or sc._captioned_poverty_income_tables(branch.text)
-        or _is_introduced_by_a_step(branch, source_text)
-    ):
-        return None
-    expression = sc._parse_formula_expression(leaf)
-    if not isinstance(expression, ast.BinOp):
-        return None
-    amounts, shares, divisors = [], [], []
-    for factor, divides in _factors(expression):
-        name = factor.id if isinstance(factor, ast.Name) else ""
-        value = sc._known_numeric_formula_value(factor, dict(environment))
-        if divides:
-            divisors.append(value)
-        elif value == 1 and _quotes_whole_share(
-            declarations.get(name), branch, case=dict(case), citation=citation
-        ):
-            shares.append(name)
-        elif value is None and (
-            name
-            or isinstance(factor, ast.Subscript)
-            and isinstance(factor.value, ast.Name)
-        ):
-            amounts.append(factor)
-        else:
-            return None
-    if len(amounts) != 1 or len(shares) != 1:
-        return None
-    if divisors != {1: [], 12: [12]}.get(whole_share_divisor(branch.text)):
-        return None
-    return ast.unparse(expression)
-
-
-def _is_introduced_by_a_step(branch: SourceStructureBranch, source_text: str) -> bool:
-    """Whether "Each of these is multiplied by ...:" stands over the sentence.
-
-    That can be the line above, or the line over the list that the sentence is in.
-    """
-
-    from . import source_completeness as sc
-
-    above = source_text[: branch.start]
-    own = branch.text.lstrip()
-    in_list = (
-        bool(branch.path)
-        or own.startswith(tuple(_BULLETS))
-        or sc._strip_source_clause_marker(own) != own
-        or _LABEL_ABOVE.search(above) is not None
-    )
-    colon = max(above.rfind(":"), above.rfind("—"))
-    if colon < 0 or not (in_list or not above[colon + 1 :].strip()):
-        return False
-    words = re.split(r";|\n\s*\n|\.(?!\d)", above[:colon])[-1]
-    return _states_a_step(_ANY_SHARE_OF.sub(" # ", words))
-
-
-def _states_a_step(words: str) -> bool:
-    from . import source_completeness as sc
-
-    return bool(
-        _MULTIPLE.search(words)
-        or sc._UNREAD_OPERATION.search(words)
-        or any(sign.search(words) for sign in sc._MARKED_CLAUSE_OPERATIONS.values())
-        or sc._formula_operation_kinds(words)
-        or sc._ROUNDING_LANGUAGE.search(words)
-    )
-
-
-def _quotes_whole_share(
-    declaration: Mapping[str, Any] | None,
-    branch: SourceStructureBranch,
+    environment: Mapping[str, Any],
     *,
     case: dict[str, Any],
     citation: str,
-) -> bool:
-    """Whether a parameter is a rate that quotes the percentage of this sentence."""
+    extract: _Extractor,
+) -> dict[str, tuple[str, ...]]:
+    """The rates worth 1 in this case, with the "100 percent" that each quotes.
+
+    Only quotations count that the page itself has for the version in force.
+    """
 
     from . import source_completeness as sc
 
-    if (
-        declaration is None
-        or declaration.get("kind") != "parameter"
-        or str(declaration.get("dtype")).lower() != "rate"
+    shares = {}
+    for name, declaration in declarations.items():
+        if (
+            declaration.get("kind") != "parameter"
+            or str(declaration.get("dtype")).lower() != "rate"
+            or sc._rulespec_runtime_decimal(environment.get(name)) != 1
+        ):
+            continue
+        selected = sc._selected_rule_formula_version_index(declaration, case)
+        quotes = tuple(
+            quote
+            for path, source, quote in sc._rule_source_excerpt_atoms(declaration)
+            if selected is not None
+            and sc._formula_proof_version_index(path) == selected
+            and source.strip("/").casefold() == citation.strip("/").casefold()
+            and prints_hundred_percent(quote, extract)
+        )
+        if quotes:
+            shares[name] = quotes
+    return shares
+
+
+def with_shares_kept(
+    environment: dict[str, Any], shares: Iterable[str]
+) -> dict[str, Any]:
+    """The constants for simplifying a formula in which these shares must stay."""
+
+    return {**environment, **dict.fromkeys(shares, int(_IN_DIGITS[0]) / 100)}
+
+
+def at_another_percentage(
+    execution: _FormulaExecution,
+    branch: SourceStructureBranch,
+    shares: Mapping[str, Sequence[str]],
+    context: Mapping[str, Any],
+) -> tuple[_FormulaExecution, SourceStructureBranch, dict[str, Any]] | None:
+    """The same formula, clause and context with another percentage for the 100.
+
+    ``None`` if no share in the formula quotes a "100 percent" of this clause.
+    """
+
+    from . import source_completeness as sc
+
+    extract = context["extract_numeric_occurrences"]
+    source_text = context.get("source_text", "")
+    printed = context.get("printed_operations")
+    clause = branch.computation_text
+    evidence = "\n".join(
+        (execution.leaf, *(text for step in execution.trace for text in step.selectors))
+    )
+    names = set(sc._FORMULA_IDENTIFIER.findall(evidence))
+    own = [
+        name
+        for name in sorted(names & shares.keys())
+        if any(_shares_words(quote, branch, extract) for quote in shares[name])
+    ]
+    if not own or (
+        # The operands of a recognized form are bound to its text as printed.
+        printed is not None
+        and (
+            printed.bound_form is not None
+            or printed.operation_projection(
+                branch,
+                source_text=source_text,
+                citation_path=context.get("corpus_citation_path", ""),
+            )
+            is not None
+        )
     ):
-        return False
-    selected = sc._selected_rule_formula_version_index(dict(declaration), case)
-    return selected is not None and any(
-        sc._formula_proof_version_index(path) == selected
-        and source.strip("/").casefold() == citation.strip("/").casefold()
-        and sc._formula_source_excerpt_matches(branch, excerpt)
-        and _prints_only_100_percent(excerpt)
-        for path, source, excerpt in sc._rule_source_excerpt_atoms(dict(declaration))
+        return None
+    percent = _unused_percentage(clause, evidence, names, execution, extract)
+    if percent is None:
+        return None
+
+    word = _IN_WORDS.get(percent, ("",))[0]
+
+    def swapped(text: str) -> str:
+        for start in _places(text, extract):
+            # Another part of the page can have words where the clause has digits.
+            if new := percent if text[start] == "1" else word:
+                text = text[:start] + new + text[start + 3 :]
+        return text
+
+    def requoted(value: Any) -> Any:
+        if isinstance(value, Mapping):
+            return {
+                key: swapped(item)
+                if key == "excerpt" and isinstance(item, str)
+                else requoted(item)
+                for key, item in value.items()
+            }
+        return [requoted(item) for item in value] if isinstance(value, list) else value
+
+    branch = replace(
+        branch,
+        text=swapped(branch.text),
+        computation_chapeaux=tuple(
+            (start, end, swapped(text))
+            for start, end, text in branch.computation_chapeaux
+        ),
+    )
+    constants = {
+        **execution.constant_environment,
+        **dict.fromkeys(own, int(percent) / 100),
+    }
+    return (
+        replace(execution, constant_environment=constants),
+        branch,
+        {
+            **context,
+            "printed_operations": None,
+            "source_text": swapped(source_text),
+            "source_rule": requoted(context.get("source_rule")),
+        },
     )
 
 
-def _prints_only_100_percent(text: str) -> bool:
-    return bool(_HUNDRED_PERCENT.search(text)) and len(_PERCENT_MARK.findall(text)) == 1
+def _shares_words(
+    quote: str, branch: SourceStructureBranch, extract: _Extractor
+) -> bool:
+    """Whether the words that quotation and clause have in common say 100 percent."""
+
+    from . import source_completeness as sc
+
+    quoted = sc._normalized_formula_clause_text(quote)
+    texts = (branch.text, *(text for _, _, text in branch.computation_chapeaux))
+    return any(
+        prints_hundred_percent(quoted if quoted in text else text, extract)
+        for text in map(sc._normalized_formula_clause_text, texts)
+        if text and quoted and (quoted in text or text in quoted)
+    )
+
+
+def _unused_percentage(
+    clause: str,
+    evidence: str,
+    names: Iterable[str],
+    execution: _FormulaExecution,
+    extract: _Extractor,
+) -> str | None:
+    from . import source_completeness as sc
+
+    used = {
+        float(value)
+        for number in (*extract(clause), *extract(evidence))
+        for value in (number.value, number.source_value, *number.alternative_values)
+        if value is not None
+    }
+    for name in names:
+        value = sc._rulespec_runtime_decimal(execution.constant_environment.get(name))
+        if value is not None:
+            used.add(float(value))
+    in_words = any(clause[start] != "1" for start in _places(clause, extract))
+    for percent in (
+        [percent for percent, (_, near) in _IN_WORDS.items() if not near.search(clause)]
+        if in_words
+        else _IN_DIGITS
+    ):
+        if used.isdisjoint({float(percent), int(percent) / 100}):
+            return percent
+    return None
