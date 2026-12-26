@@ -181,6 +181,18 @@ def test_the_opening_is_the_condition(clause, condition):
             "$5.",
             "when the farm",
         ),
+        # The opening ends at another mark than the comma before a result.
+        (
+            "In the case of a farm that is sold; and in any other year, the dues shall "
+            "be the rate in force when the year began.",
+            "when the year",
+        ),
+        # The part after the comma is no result of its own.
+        (
+            "In the case of a member who left, a former member, the rate in force when "
+            "the member left.",
+            "when the member",
+        ),
         # A later sentence.
         (
             "The dues are $5. In the case of a member who left, the dues shall be the "
