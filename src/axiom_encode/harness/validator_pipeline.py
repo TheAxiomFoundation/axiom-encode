@@ -2605,8 +2605,7 @@ _STRUCTURAL_SOURCE_LINE_PATTERN = re.compile(
 # split. The two-line table row key and the value-bearing table row avoid the
 # split in other ways, each noted where it appears.
 _STRUCTURAL_SOURCE_HEADING_PATTERN = re.compile(
-    r"^(?:(?:PART|CHAPTER|SCHEDULE|REGULATION)\b|"
-    r"ARTICLE\b\s*(?:\d+[A-Za-z]?\s*)?$)",
+    r"^(?:PART|CHAPTER|SCHEDULE|REGULATION|ARTICLE)\b\s*(?:\d+[A-Za-z]?\s*)?$",
     re.IGNORECASE,
 )
 _STRUCTURAL_SOURCE_CITATION_PATTERN = re.compile(
@@ -2675,6 +2674,110 @@ _STRUCTURAL_LOCATOR_END = (
     r"(?!\s*(?:%|percent\b|dollars?\b|euros?\b|pounds?\b|"
     r"CAD\b|USD\b|EUR\b|years?\b|months?\b|days?\b|hours?\b|weeks?\b|"
     r"kg\b|kilograms?\b|grams?\b|metres?\b|meters?\b|litres?\b|liters?\b|[+*/=]|-\s*\d))"
+)
+# A longer line that begins with "Part", "Chapter", "Schedule" or "Regulation"
+# is a heading only where it has one of the printed forms below. Only the parts
+# that a form names are removed; every other number on the line counts, also in
+# a title: `_structural_heading_spans` lists the forms.
+_HEADING_WORD = r"(?i:PART|CHAPTER|SCHEDULE|REGULATION)"
+# A number before a unit is a quantity, not a label. A title has a capital
+# (`Part 2 Hours of work`), so only a small letter makes a unit.
+_HEADING_NO_UNIT_AFTER = (
+    r"(?!(?:\s*-)?\s*(?:\([a-z -]{3,30}\)\s*)?"
+    r"(?:%|per\s?cent|cents?\b|dollars?\b|pounds?\b|euros?\b|"
+    r"(?:calendar\s+|working\s+|business\s+|consecutive\s+)?"
+    r"(?:years?|months?|weeks?|days?|hours?|minutes?)\b|"
+    r"persons?\b|people\b|members\b|member(?![\w'’])|times\b))"
+)
+_HEADING_LABEL_END = r"(?![\w$£€%]|[.,:-]\d)" + _HEADING_NO_UNIT_AFTER
+# `67:46:04`, `67 : 46 : 15`, `273`, `10-B`, `5.3`, `182-513`, `13A(1)(c)`. Two
+# numbers around a colon are no label: `Schedule 2: 500`.
+_HEADING_NUMBER = (
+    r"(?:\d{1,3}(?:\s?:\s?\d{1,3}){2,}"
+    r"|\d{1,5}[A-Za-z]{0,2}(?:[.-]\d{1,5}[A-Za-z]{0,2}|-[A-Z]\b)*"
+    r"(?:\([0-9A-Za-z]{1,5}\))*)"
+)
+_HEADING_LABEL = (
+    rf"(?:{_HEADING_NUMBER}{_HEADING_LABEL_END}"
+    # a list of numbers: `Part 3, 4 and 5`, `Schedule 5 or 5A`
+    r"(?:(?:\s*,\s*(?:(?:and|or)\s+)?|\s+(?:and|or|to)\s+)"
+    rf"{_HEADING_NUMBER}{_HEADING_LABEL_END})*"
+    # `K-1`, `M01`, `P5`, `MA-2A`; `K50` and `N50` print kwacha and naira
+    rf"|(?![KN]\d)[A-Z]{{1,2}}-?\d{{1,2}}[A-Za-z]?{_HEADING_LABEL_END}"
+    # `He-W 702`
+    rf"|[A-Z][a-z]{{1,2}}-[A-Z][a-z]?\s\d{{3,4}}{_HEADING_LABEL_END}"
+    # `IV`, `B`
+    r"|(?:[IVXLCDM]{1,7}|[A-Z])(?![\w-]|\.\d)"
+    # `CHAPTER SEVEN: ...`
+    r"|(?:ONE|TWO|THREE|FOUR|FIVE|SIX|SEVEN|EIGHT|NINE|TEN|ELEVEN|TWELVE|"
+    r"(?:THIR|FOUR|FIF|SIX|SEVEN|EIGH|NINE)TEEN|"
+    r"TWENTY(?:[ -](?:ONE|TWO|THREE|FOUR|FIVE|SIX|SEVEN|EIGHT|NINE))?)(?=\s*(?::|$))"
+    r")"
+)
+_STRUCTURAL_HEADING_LABEL_PATTERN = re.compile(
+    rf"{_HEADING_WORD}\s+{_HEADING_LABEL}"
+    # `Regulation .07N`, `Regulation .05-1`
+    rf"|(?i:REGULATION)\s+\.\d{{2}}[A-Z]?(?:-\d{{1,2}}[A-Z]?)?{_HEADING_LABEL_END}"
+    # A page head's number behind a colon or in the next table cell.
+    r"|(?i:CHAPTER)(?::\s*\d{4}(?=\s+[A-Z])|\s*\|\s*\d{3}(?=\s*$))"
+)
+_STRUCTURAL_NESTED_HEADING_PATTERN = re.compile(
+    r"[^\d.;!?$£€%]{0,160}(?<!\S)(?P<label>(?:PART|Part|CHAPTER|Chapter)\s+"
+    rf"{_HEADING_NUMBER}{_HEADING_LABEL_END})"
+)
+_STRUCTURAL_HEADING_WORD_BEFORE_QUANTITY_PATTERN = re.compile(
+    rf"{_HEADING_WORD}\s+(?=\d[\d.,]*(?!{_HEADING_NO_UNIT_AFTER}))"
+)
+# A page head that the stored text runs into the page ends at the page number
+# behind its program codes (`Chapter: 2000 Coverage Groups Program: FS 2`); the
+# page prints its section numbers with four and four digits (`2010.0105`).
+_STRUCTURAL_PROGRAM_PAGE_HEAD_PATTERN = re.compile(
+    r"(?i:CHAPTER):\s+\d{4}\s+[A-Z][^\d$%:]{2,80}?\s(?:Program|Definitions):\s+"
+    r"[A-Z]{1,5}(?:(?:,\s?|[/-])[A-Z]{1,5})*(?!\S)"
+    r"(?:\s+\d{1,3}(?!\S)" + _HEADING_NO_UNIT_AFTER + ")?"
+)
+_STRUCTURAL_PROGRAM_PAGE_SECTION_PATTERN = re.compile(
+    r"(?<![\w.,$-])\d{4}\.\d{4}(?:\.\d{2})*(?![\w%]|[.,]\d)"
+)
+# `Chapter 660-2-4 Human Resources Supp. 3/31/95 4-56`
+_STRUCTURAL_SUPPLEMENT_PAGE_HEAD_PATTERN = re.compile(
+    r"[^\d$%]{2,80}\sSupp\.\s+\d{1,2}/\d{1,2}/\d{2,4}\s+\d{1,3}-\d{1,3}\s*$"
+)
+# `(Chapters 100 through 900)`, `(CATEGORIES 006, 017 and 086)`
+_STRUCTURAL_HEADING_BRACKET_PATTERN = re.compile(
+    r"\((?:chapters?|categor(?:y|ies))\s+\d{2,4}"
+    r"(?:(?:\s*,\s*(?:(?:and|or)\s+)?|\s+(?:and|or|to|through)\s+|\s*&\s*)\d{2,4})*\)",
+    re.IGNORECASE,
+)
+# A year in a short title: `Part IV Special rules for 2027`.
+_STRUCTURAL_HEADING_YEAR_PATTERN = re.compile(
+    r"(?:(?<=\bfor )|(?<=\bin )|(?<=\byour ))(?:19|20)\d{2}"
+    r"(?![\w%/–-]|[.,]\d)" + _HEADING_NO_UNIT_AFTER +
+    # Two years in a row: `2026/27`, `2026-2027`.
+    r"|(?<![\w.,$£€/–-])(?P<first>(?:19|20)\d{2})[/–-](?P<second>(?:20)?\d{2})"
+    r"(?![\w%/–-]|[.,]\d)"
+)
+_STRUCTURAL_HEADING_TITLE_PATTERN = re.compile(
+    r"\s*(?:[.:,–—-]+\s*)?(?=[A-Z(])[^.;!?$£€%]{1,160}\s*$"
+)
+# The year and page of a tax form: `Schedule 8812 (Form 1040) 2025 Page 2`.
+_STRUCTURAL_HEADING_FORM_YEAR_PATTERN = re.compile(
+    r"(?i:SCHEDULE)\s+[A-Z\d-]{1,6}\s+\(Form\s[^()]{1,60}\)\s+"
+    r"(?P<year>(?:19|20)\d{2}(?:\s+Page\s+\d{1,3})?)(?!\S)" + _HEADING_NO_UNIT_AFTER
+)
+# The section number behind a chapter's title that starts with the chapter's
+# own number: `Chapter 7 Eligibility factors 7 . 1 RESIDENCY`.
+_STRUCTURAL_HEADING_SECTION_PATTERN = re.compile(
+    r"(?i:CHAPTER)\s+(?P<chapter>\d{1,3})[.:]?\s+"
+    r"(?:[A-Z][^\d.;!?$£€%]{0,120}\s)?[A-Z(][^\s\d.;!?$£€%]*\s+"
+    r"(?P<section>(?P=chapter)\s?\.\s?\d{1,2})(?=\s+[A-Z])"
+    rf"(?i:{_HEADING_NO_UNIT_AFTER})"
+)
+# The paragraph number of a United Kingdom instrument right behind the title:
+# `CHAPTER 7 Capital 63.— Calculation of capital`.
+_STRUCTURAL_HEADING_PARAGRAPH_PATTERN = re.compile(
+    r"[^\d.;!?$£€%]{0,160}(?<!\S)(?P<number>\d{1,3}[A-Z]{0,2})"
+    r"(?=\.\s?[–—]\s?(?:\(\d|[A-Z]))"
 )
 _STRUCTURAL_SOURCE_FORM_NUMBER_PATTERN = re.compile(
     r"\b(?:Form\s+(?:[A-Z]{1,8}-?\d+[A-Za-z0-9]*(?:\.\d+)*(?:-[A-Za-z0-9]+)*|"
@@ -14506,6 +14609,10 @@ def _danish_equal_length_numeric_mask(text: str) -> _EqualLengthNumericMask:
             line_offset += len(line_with_ending)
             continue
 
+        mask_spans.extend(
+            (line_offset + start, line_offset + end)
+            for start, end in _structural_heading_spans(line)
+        )
         quote_prefix_length = len(line) - len(
             line.lstrip(_STRUCTURAL_SOURCE_QUOTE_CHARS)
         )
@@ -14908,6 +15015,78 @@ def _hebrew_move_percent_across_marks(
     )
 
 
+def _structural_heading_spans(line: str) -> list[tuple[int, int]]:
+    """The parts of a line that belong to the heading at its start.
+
+    A line that begins with "Part", "Chapter", "Schedule" or "Regulation" has
+
+    - its label: the word with a number, a letter, a Roman numeral or a rule
+      code, or with a list of numbers;
+    - a page head up to its page number, and the page's own section numbers;
+    - the chapters or categories that it lists in brackets;
+    - a year in a title that is short, has no sentence end and no other number,
+      and the year and page of a tax form;
+    - the number that directly follows the title: a section number that starts
+      with the chapter's own, or a paragraph number with a dash.
+
+    Everything else on the line is text, and its numbers count. So do those of
+    a line with none of these forms, such as "Part of the fee is $10".
+    """
+
+    text = line.lstrip().lstrip(_STRUCTURAL_SOURCE_QUOTE_CHARS)
+    start = len(line) - len(text)
+    head = _STRUCTURAL_PROGRAM_PAGE_HEAD_PATTERN.match(text)
+    if head is not None:
+        found = [head.span()]
+        found.extend(
+            match.span()
+            for match in _STRUCTURAL_PROGRAM_PAGE_SECTION_PATTERN.finditer(
+                text, head.end()
+            )
+        )
+        return [(start + low, start + high) for low, high in found]
+    label = _STRUCTURAL_HEADING_LABEL_PATTERN.match(text)
+    if label is None:
+        # `Schedule 10 days ...`: without its word the number can't be read as
+        # a reference.
+        word = _STRUCTURAL_HEADING_WORD_BEFORE_QUANTITY_PATTERN.match(text)
+        return [(start, start + word.end())] if word is not None else []
+    title = text[label.end() :]
+    if _STRUCTURAL_SUPPLEMENT_PAGE_HEAD_PATTERN.fullmatch(title):
+        return [(start, len(line))]
+    found = [label.span()]
+    after = label.end()
+    found.extend(
+        (after + match.start(), after + match.end())
+        for match in _STRUCTURAL_HEADING_BRACKET_PATTERN.finditer(title)
+    )
+    section = _STRUCTURAL_HEADING_SECTION_PATTERN.match(text)
+    if section is not None:
+        found.append(section.span("section"))
+    form = _STRUCTURAL_HEADING_FORM_YEAR_PATTERN.match(text)
+    if form is not None:
+        found.append(form.span("year"))
+    elif _STRUCTURAL_HEADING_TITLE_PATTERN.fullmatch(title):
+        years = [
+            match
+            for match in _STRUCTURAL_HEADING_YEAR_PATTERN.finditer(title)
+            if match["first"] is None
+            or (int(match["first"]) + 1) % 100 == int(match["second"]) % 100
+        ]
+        if sum(map(str.isdigit, title)) == sum(
+            sum(map(str.isdigit, match[0])) for match in years
+        ):
+            found.extend((after + m.start(), after + m.end()) for m in years)
+    # A second heading may follow the first: `PART 11 Students CHAPTER 1 General`.
+    while nested := _STRUCTURAL_NESTED_HEADING_PATTERN.match(text, after):
+        after = nested.end()
+        found.append((nested.start("label"), after))
+    paragraph = _STRUCTURAL_HEADING_PARAGRAPH_PATTERN.match(text, after)
+    if paragraph is not None:
+        found.append(paragraph.span("number"))
+    return [(start + low, start + high) for low, high in found]
+
+
 def _clean_source_text_for_numeric_extraction(
     text: str,
     *,
@@ -15157,6 +15336,8 @@ def _clean_source_text_for_numeric_extraction_tracked(
         normalized = content.blank(
             0, len(line) - len(line.lstrip(_STRUCTURAL_SOURCE_QUOTE_CHARS))
         )
+        for start, end in _structural_heading_spans(line):
+            normalized = normalized.blank(start, end)
         # PDF extraction may flatten a table title with currency cells or
         # explicit "size N V" rows. In those recognized cases only the table
         # number is structural; bare numeric grids remain ambiguous and fail
