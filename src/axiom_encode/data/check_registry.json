@@ -425,7 +425,7 @@
     {
       "category": "complete-source-unit:tests",
       "cause": "encoder_output",
-      "fix": "Add a case just across each listed boundary, with the same period and the same other facts, and assert the same output with the amount that the source gives there. One cent or one dollar, one person, one day, one month or one hundredth of a percent is enough.",
+      "fix": "Add a case just across each listed boundary, with the same period and the same other facts, and assert the same output with the amount that the source gives there. One cent or one dollar, one person, one day, one month or one hundredth of a percent is enough. If the amount is the same on both sides, put the comparison into a yes-or-no rule of its own and assert that rule in both cases.",
       "gate": "ci",
       "id": "complete-source-unit:tests/boundary-one-sided",
       "requires": "In new output, each source-stated boundary value that a companion case gives an input also has a case that asserts the same output and gives that input a value just across the boundary: at most one unit away (a dollar, a person, a day, a month, a percentage point).",
@@ -437,7 +437,7 @@
     {
       "category": "complete-source-unit:tests",
       "cause": "encoder_output",
-      "fix": "Add cases at each listed boundary value (and just across it) that assert the affected principal output. If the listed value is a cap whose `min(...)` shares a formula with a comparison, move the clamp into its own derived rule with no comparison and assert that rule in every case that sets the capped amount. If the rule gives an amount only across the value and that amount is an input of its own, the case at the value has 0 there and shows no change: add a case across the value with the same period and the same other facts, give it an amount above 0 and assert the same output.",
+      "fix": "Add cases at each listed boundary value (and just across it) that assert the affected principal output. If the listed value is a cap whose `min(...)` shares a formula with a comparison, move the clamp into its own derived rule with no comparison and assert that rule in every case that sets the capped amount.",
       "gate": "ci",
       "id": "complete-source-unit:tests/boundary-unexercised",
       "requires": "Every source-stated boundary value is exercised by a companion case.",

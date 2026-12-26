@@ -32402,11 +32402,7 @@ CHECK_TESTS_BOUNDARY_UNEXERCISED = _declare_companion_test_check(
         "assert the affected principal output. If the listed value is a cap "
         "whose `min(...)` shares a formula with a comparison, move the clamp "
         "into its own derived rule with no comparison and assert that rule in "
-        "every case that sets the capped amount. If the rule gives an amount only "
-        "across the value and that amount is an input of its own, the case at the "
-        "value has 0 there and shows no change: add a case across the value with the "
-        "same period and the same other facts, give it an amount above 0 and assert "
-        "the same output."
+        "every case that sets the capped amount."
     ),
 )
 CHECK_TESTS_BOUNDARY_ONE_SIDED = _declare_companion_test_check(
@@ -32422,7 +32418,9 @@ CHECK_TESTS_BOUNDARY_ONE_SIDED = _declare_companion_test_check(
         "Add a case just across each listed boundary, with the same period and the "
         "same other facts, and assert the same output with the amount that the "
         "source gives there. One cent or one dollar, one person, one day, one month "
-        "or one hundredth of a percent is enough."
+        "or one hundredth of a percent is enough. If the amount is the same on both "
+        "sides, put the comparison into a yes-or-no rule of its own and assert that "
+        "rule in both cases."
     ),
 )
 CHECK_TESTS_EXCEPTION_PAIR_MISSING = _declare_companion_test_check(
@@ -34285,8 +34283,17 @@ def _companion_test_issues(
                 covering = _rules_covering_branch(branch, principal_rule_paths)
                 one_sided = missing_neighbour(
                     authoritative_numeric_recall_text(branch.text),
-                    boundary.start,
-                    float(boundary.value),
+                    boundary,
+                    (
+                        conjoined_sources.get(
+                            (id(branch), boundary.start, boundary.end)
+                        )
+                        or _source_interval_and_polarity_for_boundary(
+                            branch,
+                            boundary,
+                            extract_numeric_occurrences=extract_numeric_occurrences,
+                        )
+                    )[0],
                     at_edge=[
                         (name, case)
                         for name in covering
@@ -34400,24 +34407,6 @@ def _companion_test_issues(
                     if branch in formula_output_reported_branches
                     else (None, branch.path)
                 )
-            continue
-        from .edge_by_two_cases import shown_by_two_cases
-
-        if shown_by_two_cases(
-            authoritative_numeric_recall_text(branch.text),
-            boundary.start,
-            float(boundary.value),
-            covering=_rules_covering_branch(branch, principal_rule_paths),
-            rules=local_rules or {},
-            cases=asserted_by_rule,
-            key_names=_input_key_names,
-            day_of=_normalized_case_period,
-            gives=functools.partial(
-                _formula_value_for_case, formula_environment=formula_environment
-            ),
-            asserted=_test_case_asserted_output_value,
-            equal=_asserted_formula_runtime_values_equal,
-        ):
             continue
         if first_missing_boundary is None:
             first_missing_boundary = branch, boundary
@@ -58971,22 +58960,6 @@ def _case_formula_execution_with_boolean_selector(
             return None
         pending.update(reads & frozen_dependency_rules.keys() - visited)
     return execution
-
-
-def _formula_value_for_case(
-    rule: dict[str, Any],
-    case: dict[str, Any],
-    *,
-    formula_environment: dict[str, Any],
-) -> Any:
-    """What a rule that reads only inputs and named amounts gives for a case."""
-
-    execution = _case_formula_execution(
-        rule, case, formula_environment=formula_environment
-    )
-    if execution is None:
-        return _UNRESOLVED_CONDITION_VALUE
-    return _formula_execution_runtime_value(execution)
 
 
 def _formula_execution_runtime_value(execution: _FormulaExecution) -> Any:

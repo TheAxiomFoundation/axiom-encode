@@ -15089,9 +15089,7 @@ The previous answer was refused, and the repair candidate below is the original 
   that exact occurrence. Add an applicable ISO-date case that supplies the
   selector at the named value and asserts both the reached rule and the
   affected principal output. If the occurrence is a threshold, add its
-  contrasting side as a same-period case with otherwise identical inputs, just
-  across it: at most one unit away (one cent or one dollar, one person, one day,
-  one month, one hundredth of a percent).
+  contrasting side as a same-period case with otherwise identical inputs.
   Merely placing the number in an unrelated input or test name is not credited.
   The issue's `Boundary details` quote the source text of each boundary and
   name its covering principal output(s) and the numeric input(s) their

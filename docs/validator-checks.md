@@ -1681,60 +1681,36 @@ openings and can mistake a list item for a condition. It does not read a
 sentence after the product.
 A formula that takes the number of days as an input is unchanged.
 
-## A case at an edge where a second amount is zero
-
-The edge check (`complete-source-unit:tests/boundary-unexercised`) wants a case whose
-input is exactly the printed number. It moves that input by a tiny step, and the
-result has to change. One right case can't always show a change. Rev. Proc. 2026-35,
-section 3.27, adds an amount "for each percentage point" above 25 percent, and the points
-are an input of their own: `if cost_reduction > threshold: points_above_threshold else: 0`.
-At exactly 25 percent there are 0 points, so the result is the same on both sides.
-
-If the check finds no such case, `harness/edge_by_two_cases.py` looks for two cases that
-show the edge together. It counts the edge only if all of this holds:
-
-- The source prints the number with one phrase directly beside it: more than, greater
-  than, exceeds, exceeding, less than, at least, or more, or less, with or without a "not".
-- The rule covers that text and has one formula, `if CONDITION: AMOUNT else: AMOUNT`. The
-  condition is `input SIGN limit` with the sign that the phrase asks for, alone or joined
-  by `and` with yes/no inputs. The limit is a named amount or a number, and on the date of
-  the case it is exactly the printed number. The amounts are inputs, named amounts and
-  numbers, joined by `+`, `-`, `*` and `/`.
-- One case has exactly the number, and another lies across it. Period, facts and inputs
-  are the same, except numbers that no condition of the module reads. The yes/no inputs
-  are true in both.
-- The formula gives the asserted output of both, and the outputs differ. With the amounts
-  of the second case it still gives the first output at the number.
-- No other rule of the module reads that input or that limit, unless it has the same form
-  and shows the edge with its own output.
-
-Everything else is judged as before. So a second numeric condition, an `or`, a `not`, a
-nested `if`, the same rule written the other way round and a limit on a computed amount
-(`net > limit` with `net = income - deduction`) get no credit here.
-
 ## A case on both sides of an edge
 
 A case at exactly $500 shows the amount there. It doesn't show that anything changes at
 $500. So new output needs a second case just across a printed edge that a case exercises
 (`complete-source-unit:tests/boundary-one-sided`, `harness/both_sides_of_an_edge.py`). The
 second case asserts an output for the same text and gives the same input a value on the
-other side: above it for "more than $500" and "not more than $500", below it for "at least
-$500" and "less than $500". It is at most one unit away: a dollar, a person, a day, a
+other side: above it for "more than $500", "exceeds $500" and "$500 or less", below it for
+"at least $500", "less than $500" and "$500 or more". A "not" before the words doesn't
+change the side. The second case is at most one unit away: a dollar, a person, a day, a
 month. For a printed percentage it is at most one percentage point.
 
 The check asks in one closed form and is silent in every other case:
 
-- The source prints the number in figures with one phrase directly beside it, as in the
-  section above.
+- The source prints the number in figures with one of these phrases directly beside it:
+  more than, greater than, exceed, exceeds, exceeding, less than, at least, or more, or
+  less. The companion check reads the same side from the sentence.
 - The rule has one formula, and exactly one comparison in it reads the input. The input
-  stands alone against a named amount or a number that is exactly the printed one.
-- The other side can exist. Nothing is asked below zero, for a household or family of
-  nobody, above 100 percent, above a full day, week, month or year of time, or for a
-  calendar year.
+  stands alone against a named amount or a number that is exactly the printed one, and the
+  sign puts the number on the side of the words.
+- The other side can exist. Nothing is asked below 1 or a printed 0 percent, above 100
+  percent, above a full day, week, month or year of time, or for a calendar year.
 
 So it doesn't ask for a computed amount, a percentage of an amount, a range, a row of a
-printed schedule, a count of rows or a limit from another file. An edge without a case of
-its own is only reported as unexercised.
+printed schedule, a count of rows, a limit from another file or a number in words.
+
+The check gives no credit. An edge without a case that counts is reported by
+`tests/boundary-unexercised` alone. That happens to a right case too if its amount is 0 at
+the edge and an input of its own across it, as with "$2 for each percentage point" above 25
+percent. The way out is a yes-or-no rule for the comparison, `share > threshold`, that the
+amount rule reads and both cases assert.
 
 Only new output is asked, as with the check that every dated version is tested. A signed
 file and a refresh of its manifest keep their cases.

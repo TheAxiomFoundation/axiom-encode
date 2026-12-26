@@ -6,12 +6,13 @@ output.
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 import yaml
 
 from axiom_encode.checks import load_checks
 from axiom_encode.harness import both_sides_of_an_edge as sides
-from axiom_encode.harness import evals
 from axiom_encode.harness import source_completeness as sc
 from axiom_encode.harness import validator_pipeline as vp
 
@@ -237,30 +238,28 @@ def test_an_edge_without_a_case_is_only_reported_once():
     assert not _of(issues, CHECK)
 
 
-def _missing(name, value, *others, words="at least", formula=None, **rules):
-    """The neighbour that is missing if the cases give ``value`` and ``others``."""
+WORDS = {"at least": ">=", "more than": ">", "not more than": "<=", "less than": "<"}
 
-    number = str(value).lstrip("$").rstrip("%")
-    limit = str(float(number) / 100) if str(value).endswith("%") else number
-    sign = {"at least": ">=", "more than": ">", "not more than": "<="}[words]
-    text = f"Aid is due if the amount is {words} {value} in all."
-    rules["tested"] = {
-        "versions": [
-            {
-                "effective_from": "2026-01-01",
-                "formula": formula or f"if {name} {sign} {limit}: 90 else: 0",
-            }
-        ]
+
+def _ask(text, figure, value, sign, cases, rules, *, interval=True, tested="tested"):
+    """What the module asks for the number ``figure`` of ``text``.
+
+    ``sign`` is the side that the companion check reads from the sentence.
+    """
+
+    start = text.index(figure)
+    boundary = SimpleNamespace(value=value, start=start, end=start + len(figure))
+    bounds = {
+        ">": (boundary, False, None, False),
+        ">=": (boundary, True, None, False),
+        "<": (None, False, boundary, False),
+        "<=": (None, False, boundary, True),
     }
-    cases = [
-        {"name": f"case {given}", "period": "2026-01", "input": {name: given}}
-        for given in (float(limit), *others)
-    ]
     return sides.missing_neighbour(
         text,
-        text.index(number),
-        float(limit),
-        at_edge=[("tested", cases[0])],
+        boundary,
+        sc._NumericInterval(*bounds[sign]) if interval else None,
+        at_edge=[(tested, cases[0])],
         cases=cases,
         rules=rules,
         key_names=lambda key: {key},
@@ -268,47 +267,55 @@ def _missing(name, value, *others, words="at least", formula=None, **rules):
     )
 
 
+def _plain(formula, **fields):
+    return {
+        "versions": [{"effective_from": "2026-01-01", "formula": formula}],
+        **fields,
+    }
+
+
+def _missing(name, value, *others, words="at least", formula=None, after="", **rules):
+    """The neighbour that is missing if the cases give ``value`` and ``others``."""
+
+    figure = str(value).lstrip("$")
+    percent = figure.endswith("%")
+    limit = float(figure.rstrip("%")) / (100 if percent else 1)
+    cases = [
+        {"name": f"case {given}", "period": "2026-01", "input": {name: given}}
+        for given in (limit, *others)
+    ]
+    formula = formula or f"if {name} {WORDS[words]} {limit:g}: 90 else: 0"
+    return _ask(
+        f"Aid is due if the amount is {words} {value}{after} in all.",
+        figure.rstrip("%"),
+        limit,
+        WORDS[words],
+        cases,
+        {"tested": _plain(formula), **rules},
+    )
+
+
 @pytest.mark.parametrize(
-    ("name", "value"),
+    ("name", "value", "words", "after"),
     [
-        ("household_size", 1),
-        ("family_size", 1),
-        ("household_member_count", 1),
-        ("number_of_persons_in_household", 1),
-        ("size_of_the_assistance_unit", 1),
+        ("monthly_income", 0, "at least", ""),
+        ("household_size", 1, "at least", " person"),
+        ("ownership_share", "100%", "not more than", ""),
+        ("months_of_residence", 12, "not more than", ""),
+        ("residence_length", 12, "not more than", " months"),
+        ("days_in_month", 31, "not more than", ""),
+        ("care_time", 24, "not more than", " hours"),
+        ("tax_year", 1986, "at least", ""),
+        ("birth_year", 1986, "more than", ""),
     ],
 )
-def test_no_household_of_nobody(name, value):
-    assert _missing(name, value) is None
-    assert _missing(name, value, words="more than")
-
-
-@pytest.mark.parametrize(
-    ("name", "value", "words"),
-    [
-        ("monthly_income", 0, "at least"),
-        ("ownership_share", "100%", "not more than"),
-        ("months_of_residence", 12, "not more than"),
-        ("days_in_month", 31, "not more than"),
-        ("hours_of_care", 24, "not more than"),
-        ("months_of_residence", 12, "more than"),
-        ("tax_year", 1986, "at least"),
-        ("birth_year", 1986, "more than"),
-    ],
-)
-def test_a_value_that_may_not_exist_is_not_asked(name, value, words):
-    assert _missing(name, value, words=words) is None
+def test_a_value_that_may_not_exist_is_not_asked(name, value, words, after):
+    assert _missing(name, value, words=words, after=after) is None
 
 
 @pytest.mark.parametrize(
     ("name", "value"),
-    [
-        ("household_size", 2),
-        ("child_count", 1),
-        ("number_of_children_in_household", 1),
-        ("months_worked", 1),
-        ("months_worked", 12),
-    ],
+    [("household_size", 2), ("months_worked", 12), ("head_age", 60)],
 )
 def test_one_less_can_exist(name, value):
     assert _missing(name, value).suggestion("Count") == str(value - 1)
@@ -328,6 +335,7 @@ def test_a_value_that_is_no_number_is_no_neighbour():
         ("$500", 501.01, "more than", False),
         ("$500", 499, "more than", False),
         ("$500", 499, "at least", True),
+        ("$500", 499, "less than", True),
         ("25%", 0.26, "more than", True),
         ("25%", 0.2501, "more than", True),
         ("25%", 0.27, "more than", False),
@@ -350,74 +358,78 @@ def test_the_suggested_value_suits_the_input(value, dtype, text):
     assert _missing("tested_amount", value, words="more than").suggestion(dtype) == text
 
 
-LIMIT = {
-    "kind": "parameter",
-    "versions": [{"effective_from": "2026-01-01", "formula": "500"}],
-}
-
-
 @pytest.mark.parametrize(
     ("formula", "asked"),
     [
         ("if amount > limit: 90 else: 0", True),
         ("amount > limit and resident", True),
         ("not limit >= amount", True),
-        # Another form: silent.
+        # Another form, or the number on the other side: silent.
+        ("if amount >= limit: 90 else: 0", False),
         ("if amount + 1 > limit: 90 else: 0", False),
         ("if amount > limit * 2: 90 else: 0", False),
         ("if amount > limit and amount < 900: 90 else: 0", False),
         ("if amount > limit or rent > limit: 90 else: 0", False),
         ("if amount > other_limit: 90 else: 0", False),
+        ("if derived_amount > limit: 90 else: 0", False),
         ("max(amount - limit, 0)", False),
     ],
 )
 def test_only_one_plain_comparison_is_asked(formula, asked):
-    other = {
-        "kind": "parameter",
-        "versions": [{"effective_from": "2026-01-01", "formula": "499"}],
-    }
     found = _missing(
         "amount",
         "$500",
         words="more than",
         formula=formula,
-        limit=LIMIT,
-        other_limit=other,
+        limit=_plain("500", kind="parameter"),
+        other_limit=_plain("499", kind="parameter"),
+        derived_amount=_plain("amount"),
     )
     assert (found is not None) is asked
 
 
+def test_the_limit_is_read_on_the_date_of_the_case():
+    limit = _plain("400", kind="parameter")
+    limit["versions"].append({"effective_from": "2027-01-01", "formula": "500"})
+    options = {"words": "more than", "formula": "amount > limit"}
+    assert _missing("amount", "$500", limit=limit, **options) is None
+    limit["versions"][1]["effective_from"] = "2025-01-01"
+    assert _missing("amount", "$500", limit=limit, **options) is None
+    limit["versions"][0]["effective_from"] = "2024-01-01"
+    assert _missing("amount", "$500", limit=limit, **options)
+
+
 @pytest.mark.parametrize(
-    "text",
+    ("text", "sign", "asked"),
     [
-        "The aid is due over $500.",
-        "The aid is due between $500 and $600.",
-        "The limit is $500.",
-        "The aid is due for more than $500 or equal.",
+        ("Aid is due for more than $500.", ">", True),
+        ("Aid is due for more than $500 and only once.", ">", True),
+        ("Aid must not in any case be more than $500.", "<=", True),
+        ("Aid can never exceed $500.", "<=", True),
+        ("Aid is due for $500 or less.", "<=", True),
+        # Other words, or a second phrase.
+        ("Aid is due over $500.", ">", False),
+        ("Aid is due between $500 and $600.", ">", False),
+        ("The limit is $500.", "<=", False),
+        ("Aid is due for more than $500 or equal.", ">", False),
+        ("Aid is due for equal to or more than $500.", ">", False),
+        # The companion check reads the other side, or none.
+        ("Aid is due for more than $500.", ">=", False),
+        ("Aid is due for more than $500.", None, False),
     ],
 )
-def test_other_words_are_silent(text):
+def test_the_words_and_the_companion_check_settle_the_side(text, sign, asked):
     case = {"name": "at", "period": "2026-01", "input": {"amount": 500}}
-    rule = {
-        "versions": [
-            {"effective_from": "2026-01-01", "formula": "if amount > 500: 90 else: 0"}
-        ]
-    }
-
-    def ask(words):
-        return sides.missing_neighbour(
-            words,
-            words.index("500"),
-            500.0,
-            at_edge=[("tested", case)],
-            cases=[case],
-            rules={"tested": rule},
-            key_names=lambda key: {key},
-            day_of=lambda _case: "2026-01-01",
-        )
-
-    assert ask(text) is None
-    assert ask("The aid is due for more than $500.")
+    found = _ask(
+        text,
+        "500",
+        500.0,
+        sign or ">",
+        [case],
+        {"tested": _plain(f"amount {'<=' if sign == '<=' else '>'} 500")},
+        interval=sign is not None,
+    )
+    assert (found is not None) is asked
 
 
 def test_a_long_list_is_cut():
@@ -425,6 +437,97 @@ def test_a_long_list_is_cut():
     text = sides.finding_text([(f"({n})=500", one) for n in range(5)], {}, limit=2)
     assert text.count("has `income` = 500") == 2
     assert "3 more edge(s)" in text
+
+
+# --------------------------------------------------------------------------
+# A demand that can be met
+# --------------------------------------------------------------------------
+
+
+def test_a_not_far_from_the_words_asks_for_the_same_side():
+    rule = (
+        "To get the grant of $90, the monthly income must not be more than $500.",
+        *NOT_MORE_THAN[1:],
+    )
+    (issue,) = _of(_issues(*rule, {500: 90}, both_sides_of_edges=True), CHECK)
+    assert "just above, such as 500.01 or 501" in issue
+    met = _issues(*rule, {500: 90, 500.01: 0}, both_sides_of_edges=True)
+    assert not _of(met, CHECK) and not _of(met, BOUNDARY)
+
+
+def test_a_comparison_of_another_quantity_is_left_to_the_edge_check():
+    """The rent stands at the edge and the income doesn't: no case counts there."""
+
+    module = yaml.safe_load(_module(*MORE_THAN))
+    module["inputs"].append({**module["inputs"][0], "name": "monthly_rent"})
+    cases = _cases("monthly_income", {50: 0})
+    cases[0]["input"][f"{PREFIX}input.monthly_rent"] = 500
+    issues = _analyse(
+        MORE_THAN[0], yaml.safe_dump(module), cases, both_sides_of_edges=True
+    )
+    assert _of(issues, BOUNDARY)
+    assert not _of(issues, CHECK)
+
+
+POINTS = "The bonus is $2 for each percentage point by which the share is more than 25 percent."
+
+
+def _points(with_comparison, *cases):
+    """An amount for each point across the edge; the points are an input of their own."""
+
+    module = yaml.safe_load(
+        _module(POINTS, "if share > 0.25: points * 2 else: 0", "share", "Rate")
+    )
+    module["inputs"].append({**module["inputs"][0], "name": "points"})
+    names = ["grant"]
+    if with_comparison:
+        names.append("share_is_greater")
+        module["rules"].append(
+            {
+                key: value
+                for key, value in _rule(
+                    "share_is_greater", "share > 0.25", POINTS, dtype="Judgment"
+                ).items()
+                if key != "unit"
+            }
+        )
+    companion = [
+        {
+            "name": f"share {share}",
+            "period": "2026-01",
+            "input": {
+                f"{PREFIX}input.share": share,
+                f"{PREFIX}input.points": points,
+            },
+            "output": {
+                name: value
+                for name, value in {
+                    f"{PREFIX}grant": points * 2,
+                    f"{PREFIX}share_is_greater": (
+                        "holds" if share > 0.25 else "not_holds"
+                    ),
+                }.items()
+                if name.removeprefix(PREFIX) in names
+            },
+        }
+        for share, points in cases
+    ]
+    return _analyse(POINTS, yaml.safe_dump(module), companion, both_sides_of_edges=True)
+
+
+def test_an_amount_of_zero_at_the_edge_needs_a_yes_or_no_rule():
+    """Without it the edge check finds no case at 25 percent, and nothing is asked here.
+
+    With it the case at 25 percent counts, and the finding names what is missing.
+    """
+
+    alone = _points(False, (0.25, 0), (0.26, 1))
+    assert _of(alone, BOUNDARY) and not _of(alone, CHECK)
+    met = _points(True, (0.25, 0), (0.26, 1))
+    assert not _of(met, BOUNDARY) and not _of(met, CHECK)
+    (issue,) = _of(_points(True, (0.25, 0), (0.3, 5)), CHECK)
+    assert "`share` = 0.25" in issue and "such as 0.2501" in issue
+    assert "put the comparison into a yes-or-no rule of its own" in issue
 
 
 @pytest.mark.parametrize("new_output", [True, False])
@@ -463,13 +566,6 @@ def test_the_validator_asks_new_output_only(tmp_path, monkeypatch, new_output):
     )
     assert result == "analysis"
     assert seen["both_sides_of_edges"] is new_output
-
-
-def test_the_retry_text_asks_for_the_same_case():
-    text = evals._format_validation_retry_feedback(
-        ["[complete-source-unit:tests] Companion tests stop at the edge: (a)=500"]
-    )
-    assert "just across it: at most one unit away" in " ".join(text.split())
 
 
 def test_the_check_is_declared_and_blocks():
