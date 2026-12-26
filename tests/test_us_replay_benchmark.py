@@ -137,6 +137,9 @@ FOOTNOTE_MARK_FIXTURE_ALLOWANCE = 64 * 1024
 # formula-branch check read as subtraction.
 SIZE_RANGE_FIXTURE = "local-usda-snap-fy2027-cola-household-size-range-20261222"
 SIZE_RANGE_FIXTURE_ALLOWANCE = 64 * 1024
+# Minnesota's two FPG limits were refused despite cases at both exact amounts.
+MN_FPG_FIXTURE = "local-mn-fpg-3162"
+MN_FPG_FIXTURE_ALLOWANCE = 64 * 1024
 # "At least one member", answered by a count in an imported statute module.
 EXISTENCE_FIXTURE = "local-usda-snap-fy2027-cola-asset-limit-existence-20261222"
 EXISTENCE_FIXTURE_ALLOWANCE = 64 * 1024
@@ -152,6 +155,14 @@ IMPORTED_GATE_FIXTURE_ALLOWANCE = 2 * 64 * 1024
 # them without its first row and title, which are on page 5.
 TAX_TABLES_FIXTURE = "local-rev-proc-2026-35-page-6-tax-tables-20261222"
 TAX_TABLES_FIXTURE_ALLOWANCE = 64 * 1024
+# The refused draft of Arizona's 200 percent page. The formula-branch check read
+# the slashes of `Effective 03/01/2026` as a division.
+SLASH_DATE_FIXTURE = "local-us-az-snap-200-percent-fpl-slash-date-20261225"
+SLASH_DATE_FIXTURE_ALLOWANCE = 64 * 1024
+# A made-up law whose condition is a duty and its breach. The exception-pair check
+# took the "when" that dates an amount for the condition.
+INFORMATION_DUTY_FIXTURE = "local-made-up-information-duty-20261226"
+INFORMATION_DUTY_FIXTURE_ALLOWANCE = 64 * 1024
 MAX_FIXTURE_BYTES = (
     BASE_MAX_FIXTURE_BYTES
     + RAW_MERGE_FIXTURE_ALLOWANCE
@@ -166,10 +177,13 @@ MAX_FIXTURE_BYTES = (
     + YEAR_LABEL_FIXTURE_ALLOWANCE
     + FOOTNOTE_MARK_FIXTURE_ALLOWANCE
     + SIZE_RANGE_FIXTURE_ALLOWANCE
+    + MN_FPG_FIXTURE_ALLOWANCE
     + EXISTENCE_FIXTURE_ALLOWANCE
     + PAGE_NUMBER_FIXTURE_ALLOWANCE
     + IMPORTED_GATE_FIXTURE_ALLOWANCE
     + TAX_TABLES_FIXTURE_ALLOWANCE
+    + SLASH_DATE_FIXTURE_ALLOWANCE
+    + INFORMATION_DUTY_FIXTURE_ALLOWANCE
 )
 LABEL_KEYS = ("expected_class", "expected_subclass", "class_evidence", "class_source")
 # Private corpus: never committed (see docs/us-replay-benchmark.md).
@@ -466,6 +480,15 @@ def test_fixtures_carry_provenance_and_stay_small():
     assert SIZE_RANGE_FIXTURE_ALLOWANCE == (
         (size_range_bytes + 64 * 1024 - 1) // (64 * 1024)
     ) * (64 * 1024)
+    mn_fpg_bytes = sum(
+        path.stat().st_size
+        for path in (FIXTURES / MN_FPG_FIXTURE).rglob("*")
+        if path.is_file()
+    )
+    assert 0 < mn_fpg_bytes <= MN_FPG_FIXTURE_ALLOWANCE
+    assert MN_FPG_FIXTURE_ALLOWANCE == (
+        (mn_fpg_bytes + 64 * 1024 - 1) // (64 * 1024)
+    ) * (64 * 1024)
     existence_bytes = sum(
         path.stat().st_size
         for path in (FIXTURES / EXISTENCE_FIXTURE).rglob("*")
@@ -502,6 +525,24 @@ def test_fixtures_carry_provenance_and_stay_small():
     assert TAX_TABLES_FIXTURE_ALLOWANCE == (
         (tax_tables_bytes + 64 * 1024 - 1) // (64 * 1024)
     ) * (64 * 1024)
+    slash_date_bytes = sum(
+        path.stat().st_size
+        for path in (FIXTURES / SLASH_DATE_FIXTURE).rglob("*")
+        if path.is_file()
+    )
+    assert 0 < slash_date_bytes <= SLASH_DATE_FIXTURE_ALLOWANCE
+    assert SLASH_DATE_FIXTURE_ALLOWANCE == (
+        (slash_date_bytes + 64 * 1024 - 1) // (64 * 1024)
+    ) * (64 * 1024)
+    information_duty_bytes = sum(
+        path.stat().st_size
+        for path in (FIXTURES / INFORMATION_DUTY_FIXTURE).rglob("*")
+        if path.is_file()
+    )
+    assert 0 < information_duty_bytes <= INFORMATION_DUTY_FIXTURE_ALLOWANCE
+    assert INFORMATION_DUTY_FIXTURE_ALLOWANCE == (
+        (information_duty_bytes + 64 * 1024 - 1) // (64 * 1024)
+    ) * (64 * 1024)
     assert (
         total
         - raw_merge_bytes
@@ -516,10 +557,13 @@ def test_fixtures_carry_provenance_and_stay_small():
         - year_label_bytes
         - footnote_mark_bytes
         - size_range_bytes
+        - mn_fpg_bytes
         - existence_bytes
         - page_number_bytes
         - imported_gate_bytes
         - tax_tables_bytes
+        - slash_date_bytes
+        - information_duty_bytes
         <= BASE_MAX_FIXTURE_BYTES
     )
 
