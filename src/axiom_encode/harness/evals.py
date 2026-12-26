@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 import bisect
 import contextlib
+import ctypes
 import functools
 import hashlib
 import json
@@ -15,6 +16,7 @@ import shutil
 import signal
 import stat
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -12715,6 +12717,43 @@ def _validation_overlay_ignore(directory: str, names: list[str]) -> set[str]:
     return ignored
 
 
+_CLONE_NOFOLLOW = 0x0001  # <sys/clonefile.h>
+
+
+def _overlay_copy_function() -> Callable[[str, str], object]:
+    """Return a copy-on-write file copy on macOS, ``shutil.copy2`` elsewhere.
+
+    A checkout holds thousands of files and an overlay changes a few of them.
+    A clone shares the source's blocks until one side is written, so it copies
+    no contents. It carries the times, the flags and the mode like ``copy2``,
+    but never setuid or setgid. Every clone that the system refuses (another
+    volume, a file system without clones, an existing destination, an unreadable
+    source) goes to ``copy2``, which copies the file or raises its own error.
+    """
+    if sys.platform != "darwin":
+        return shutil.copy2
+    try:
+        clonefile = ctypes.CDLL(None).clonefile
+    except (AttributeError, OSError):
+        return shutil.copy2
+    clonefile.argtypes = (ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint32)
+    clonefile.restype = ctypes.c_int
+
+    def clone_or_copy(source: str, destination: str) -> str:
+        if clonefile(os.fsencode(source), os.fsencode(destination), _CLONE_NOFOLLOW):
+            return shutil.copy2(source, destination)
+        # ``copytree`` calls this for what was a file when it listed the
+        # directory. A symlink or a directory put in its place since then is
+        # cloned as it is, where ``copy2`` would read the symlink's target.
+        if not stat.S_ISREG(os.lstat(destination).st_mode):
+            raise UnsafeRulespecContextPath(
+                f"Validation overlay source is no longer a regular file: {source}"
+            )
+        return destination
+
+    return clone_or_copy
+
+
 def _copy_validation_overlay_tree(
     source: Path,
     destination: Path,
@@ -12733,6 +12772,7 @@ def _copy_validation_overlay_tree(
         destination,
         symlinks=True,
         ignore=ignore,
+        copy_function=_overlay_copy_function(),
         dirs_exist_ok=dirs_exist_ok,
     )
 
