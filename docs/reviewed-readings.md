@@ -146,11 +146,30 @@ A stale binding, unreadable registry or uncertain position retains the demand.
 When a module doesn't meet an entry, today's demands stay, and one of today's
 findings says what would meet it. A module that meets today's demands passes.
 
+## Slashes that join words
+
+A `joined_words` entry supplies `pairs` instead of `operand_words` and needs no
+case pair. Copy the entire formula clause, including punctuation and literal
+square brackets. List each occurrence in order and in its printed case, omitting
+a line break after the slash. Only `heating/cooling`, `elderly/disabled` and
+`emergency/proposed` qualify. Leave out `and/or`.
+
+The parser rejects percentages and digits except for parenthesized labels,
+§ 387.12, Title 18, the listed October dates, FFY 2026 and one stated amount
+such as “is [$1,062] $1,100;”. Only the listed slashes disappear from the
+computation check, and only if no computation remains in that clause.
+Amounts still need names, conditions keep their tests and proven readings
+still apply at the same place.
+
+The parser reads no sentences, so each entry depends on an independent reader
+checking the whole clause and its neighbors for arithmetic in words, sharing,
+per-member amounts and continuations across punctuation.
+
 ## Readings that need no entry
 
 `src/axiom_encode/harness/proven_readings.py` holds the few words that have one
 meaning wherever the named law uses them. They are read without an entry, and an
-entry for the same place takes precedence.
+entry with operand words for the same place takes precedence.
 
 * `names_a_class`: "28-percent rate gain" in a unit of title 26 of the U.S. Code.
   26 U.S.C. 1(h)(4) defines it as a class of gain. The operand's name holds `28` or

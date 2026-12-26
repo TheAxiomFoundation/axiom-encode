@@ -1,1 +1,1 @@
-Note a printed limit that the companion cases of new output try on one side only. The note refuses nothing.
+Note in new output a printed limit, such as $500, that the companion cases try on one side only: "The tests of `grant` have `monthly_income` = 500 and nothing above it." The new check, `complete-source-unit:tests/boundary-one-sided`, is advisory and for people only. It names the input and the comparison with which `tests/boundary-unexercised` accepted the case, and it is silent if one of them isn't certain.

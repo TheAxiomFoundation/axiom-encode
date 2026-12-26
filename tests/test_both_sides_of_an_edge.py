@@ -12,10 +12,10 @@ import yaml
 from axiom_encode.checks import (
     advisory_check_ids,
     issue_is_advisory,
+    issue_record,
     load_checks,
     partition_by_enforcement,
 )
-from axiom_encode.harness import both_sides_of_an_edge as sides
 from axiom_encode.harness import source_completeness as sc
 from axiom_encode.harness import validator_pipeline as vp
 
@@ -195,6 +195,12 @@ def test_a_case_on_the_other_side_closes_it(rule, amounts):
     assert not _notes(rule, amounts)
 
 
+def _records(issues):
+    """The typed records in their order; two issues with one text can differ in them."""
+
+    return [issue_record(issue, gate="ci") for issue in issues]
+
+
 @pytest.mark.parametrize("rule", [MORE_THAN, NOT_MORE_THAN, AT_LEAST, LESS_THAN])
 def test_the_note_adds_nothing_that_refuses(rule):
     """Without the switch there is no note, and with it the refusals are the same."""
@@ -206,8 +212,47 @@ def test_the_note_adds_nothing_that_refuses(rule):
         _issues(*rule, {edge: paid}, both_sides_of_edges=True)
     )
     assert not _of(before, CHECK)
-    assert refusals == list(before)
+    assert _records(refusals) == _records(before)
+    assert all(record["fingerprint"] for record in _records(before))
     assert [issue.check for issue in notes] == [CHECK]
+
+
+def _named(formula, cases, *, source=MORE_THAN[0], inputs=("monthly_income",)):
+    """A module with the limit $500 and the amount $90 as named parameters."""
+
+    module = yaml.safe_load(_module(source, formula, inputs[0], "Money"))
+    module["inputs"] = [{**module["inputs"][0], "name": name} for name in inputs]
+    for number, (name, amount) in enumerate({"limit": "500", "amount": "90"}.items()):
+        rule = _rule(name, amount, source, kind="parameter")
+        del rule["entity"]
+        module["rules"].insert(number, rule)
+    return source, yaml.safe_dump(module, sort_keys=False), cases
+
+
+def _income_cases(*rows):
+    """Cases from the values of the inputs and the grant that they give."""
+
+    return [
+        {
+            "name": f"case {number}",
+            "period": "2026-01",
+            "input": {f"{PREFIX}input.{name}": value for name, value in given.items()},
+            "output": {f"{PREFIX}grant": paid},
+        }
+        for number, (given, paid) in enumerate(rows)
+    ]
+
+
+GRANT = "if monthly_income > limit: amount else: 0"
+
+
+def test_a_clean_file_stays_clean():
+    both = _named(
+        GRANT,
+        _income_cases(({"monthly_income": 500}, 0), ({"monthly_income": 501}, 90)),
+    )
+    assert _records(_analyse(*both)) == []
+    assert _records(_analyse(*both, both_sides_of_edges=True)) == []
 
 
 def test_a_case_that_may_not_exist_is_only_noted():
@@ -312,11 +357,11 @@ def test_two_thousand_dollars_is_no_year():
     [
         ("if monthly_income > limit: 90 else: 0", True),
         ("if limit < monthly_income: 90 else: 0", True),
-        ("if monthly_income > limit and monthly_income < 900: 90 else: 0", False),
+        ("if monthly_income > limit and monthly_income < 900: 90 else: 0", True),
         ("if monthly_income > limit * 1: 90 else: 0", False),
     ],
 )
-def test_the_rule_compares_the_input_with_the_limit_once(formula, noted):
+def test_the_input_is_compared_with_the_limit_itself(formula, noted):
     source, _formula, name, dtype = MORE_THAN
     module = yaml.safe_load(_module(source, formula, name, dtype))
     limit = _rule("limit", "500", "$500", kind="parameter")
@@ -404,8 +449,9 @@ def test_an_input_that_nothing_compares_is_not_named():
     cases[0]["output"][f"{PREFIX}aid_and_rent"] = 500
     issues = _analyse(source, yaml.safe_dump(module), cases, both_sides_of_edges=True)
     (issue,) = _of(issues, CHECK)
-    assert _note("monthly_income", 500, "above") in issue
-    assert "monthly_rent" not in issue
+    # Both outputs rest on the comparison in `grant`.
+    both = "aid_and_rent`, `grant"
+    assert issue.endswith("] " + _note("monthly_income", 500, "above", output=both))
 
 
 def test_a_limit_without_a_case_is_left_to_the_edge_check():
@@ -414,21 +460,148 @@ def test_a_limit_without_a_case_is_left_to_the_edge_check():
     assert not _of(issues, CHECK)
 
 
-def test_a_value_that_is_no_number_closes_nothing():
-    source, formula, name, dtype = MORE_THAN
-    cases = _cases(name, {500: 0, 501: 90})
-    for given in ("501", True, float("inf"), None):
-        cases[1]["input"][f"{PREFIX}input.{name}"] = given
-        issues = _analyse(
-            source,
-            _module(source, formula, name, dtype),
-            cases,
-            both_sides_of_edges=True,
-        )
-        assert _of(issues, CHECK)
+@pytest.mark.parametrize("given", ["501", True, float("inf"), None, [501], "missing"])
+def test_a_case_without_one_plain_number_makes_it_silent(given):
+    # Nobody can say that such a case lies on neither side.
+    cases = _income_cases(({"monthly_income": 500}, 0), ({"monthly_income": given}, 90))
+    if given == "missing":
+        cases[1]["input"] = {}
+    assert not _of(_analyse(*_named(GRANT, cases), both_sides_of_edges=True), CHECK)
+
+
+@pytest.mark.parametrize("huge", [10**350, -(10**350)])
+def test_a_very_large_integer_is_read_exactly(huge):
+    other = ("monthly_income", "assets")
+    at_limit = {"monthly_income": 500, "assets": huge}
+    cases = _income_cases((at_limit, 0))
+    (issue,) = _of(
+        _analyse(*_named(GRANT, cases, inputs=other), both_sides_of_edges=True), CHECK
+    )
+    assert _note("monthly_income", 500, "above") in issue
+    cases += _income_cases(
+        ({"monthly_income": huge, "assets": 0}, 90 if huge > 0 else 0)
+    )
+    notes = _of(
+        _analyse(*_named(GRANT, cases, inputs=other), both_sides_of_edges=True), CHECK
+    )
+    assert bool(notes) is (huge < 0)
+
+
+def _table_case(*rows):
+    """The encoder's form for rows: one table, and a list of amounts."""
+
+    return {
+        "name": "a table",
+        "period": "2026-01",
+        "tables": {
+            "Household": [
+                {f"{PREFIX}input.monthly_income": given} for given, _paid in rows
+            ]
+        },
+        "output": {f"{PREFIX}grant": [paid for _given, paid in rows]},
+    }
+
+
+@pytest.mark.parametrize(
+    ("rows", "noted"),
+    [
+        (((501, 90),), False),
+        (((400, 0),), True),
+        # Two rows are not read as one case, so nothing is certain.
+        (((400, 0), (501, 90)), False),
+        (((400, 0), (450, 0)), False),
+    ],
+)
+def test_a_row_of_a_table_is_a_case_too(rows, noted):
+    cases = [*_income_cases(({"monthly_income": 500}, 0)), _table_case(*rows)]
+    issues = _analyse(*_named(GRANT, cases), both_sides_of_edges=True)
+    assert not _of(issues, BOUNDARY)
+    assert bool(_of(issues, CHECK)) is noted
+
+
+@pytest.mark.parametrize(
+    ("formula", "rows", "note"),
+    [
+        # The rent has the number of the limit too, but its comparison decides nothing.
+        (
+            "if monthly_income > limit * 1 or monthly_rent < limit: amount else: 0",
+            (((500, 500), 0), ((501, 500), 90)),
+            None,
+        ),
+        (
+            "if monthly_income > limit or monthly_rent < limit: amount else: 0",
+            (((500, 500), 0), ((501, 500), 90)),
+            None,
+        ),
+        (
+            "if monthly_income > limit or monthly_rent < limit: amount else: 0",
+            (((500, 500), 0),),
+            "monthly_income",
+        ),
+        # Either input could be the one that the sentence means.
+        (
+            "if monthly_income > limit or monthly_rent > limit: amount else: 0",
+            (((500, 500), 0),),
+            None,
+        ),
+        (
+            "if monthly_income > limit or monthly_rent > limit: amount else: 0",
+            (((500, 300), 0), ((300, 500), 0)),
+            None,
+        ),
+        # The first case leaves that open, so the second one alone settles nothing.
+        (
+            "if monthly_income > limit or monthly_rent > limit: amount else: 0",
+            (((500, 500), 0), ((500, 300), 0)),
+            None,
+        ),
+        # The second comparison has the same input and number, but decides nothing here.
+        (
+            "if monthly_income > limit or (monthly_income > 500 and monthly_rent > 900)"
+            ": amount else: 0",
+            (((500, 300), 0),),
+            "monthly_income",
+        ),
+        # The same comparison stands there twice: neither decides alone.
+        (
+            "if monthly_income > limit or monthly_income > limit: amount else: 0",
+            (((500, 300), 0),),
+            None,
+        ),
+    ],
+)
+def test_the_note_names_the_input_and_side_that_the_case_tested(formula, rows, note):
+    names = ("monthly_income", "monthly_rent")
+    cases = _income_cases(
+        *((dict(zip(names, given, strict=True)), paid) for given, paid in rows)
+    )
+    issues = _analyse(*_named(formula, cases, inputs=names), both_sides_of_edges=True)
+    assert not _of(issues, BOUNDARY)
+    found = _of(issues, CHECK)
+    if note is None:
+        assert not found
+    else:
+        (issue,) = found
+        assert issue.endswith("] " + _note(note, 500, "above"))
+
+
+def test_an_error_in_the_step_costs_only_the_note(monkeypatch):
+    def fails(*_args, **_options):
+        raise RuntimeError
+
+    clean = _named(GRANT, _income_cases(({"monthly_income": 500}, 0)))
+    before = _records(_analyse(*clean))
+    assert len(_analyse(*clean, both_sides_of_edges=True)) == len(before) + 1
+    for name in ("open_side", "Tested"):
+        with monkeypatch.context() as patch:
+            patch.setattr(sc, name, fails)
+            assert _records(_analyse(*clean, both_sides_of_edges=True)) == before
 
 
 def test_a_long_list_is_cut():
+    # Imported here, so that the file can be collected without the module.
+    from axiom_encode.harness import both_sides_of_an_edge as sides
+
     found = {
         sides.OpenSide(f"input_{number}", "500", True): ["grant"] for number in range(5)
     }
@@ -475,6 +648,7 @@ def test_the_validator_looks_at_new_output_only(tmp_path, monkeypatch, new_outpu
     assert seen["both_sides_of_edges"] is new_output
 
 
-def test_the_check_is_advisory():
+def test_the_check_is_advisory_and_for_people_only():
     assert load_checks()[CHECK].enforcement == "advisory"
+    assert load_checks()[CHECK].people_only is True
     assert CHECK in advisory_check_ids()

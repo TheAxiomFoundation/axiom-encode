@@ -1,34 +1,34 @@
 """Note a printed limit that the companion tests try on one side only.
 
 A case at exactly $500 shows what the rule gives there. It doesn't show that anything
-changes at $500. ``open_sides`` names the input, the limit and the side that no case tries,
-for whoever judges the file. The note refuses nothing: a case on the other side may not
-exist, and the file may be right without it.
+changes at $500. ``open_side`` names the input, the limit and the side that no case tries,
+for a person who judges the file. The note refuses nothing: a case on the other side may
+not exist, and the file may be right without it.
 
-It looks at a limit whose own case already counts
-(``complete-source-unit:tests/boundary-unexercised``) and speaks in one closed form:
+It guesses nothing. ``complete-source-unit:tests/boundary-unexercised`` accepts a case at
+the limit when it finds the input there and a comparison that decides the result. The note
+speaks of that input and that comparison (:class:`Tested`), and only if
 
-* the source prints the limit in figures, and the companion check reads from the sentence
-  on which side of it the number itself lies, as in "more than $500";
-* a rule whose case counts there has one formula, and exactly one comparison in it reads
-  the input: the plain input against a named amount or a number that is the printed one;
-* a case that asserts this rule gives the input the printed number, and none gives it a
-  value on the other side.
+* each case that counts at the limit has one such input and one such comparison, and all of
+  them agree;
+* the comparison is between the plain input and a named amount or a number that is the
+  printed one, and its sign leaves the same side open as the words of the source;
+* every case that asserts one of these rules gives the input one number, and none of the
+  numbers lies on the open side.
 
-It is silent about a range with two ends, a calendar year and a percentage.
+Otherwise it is silent, and so it is about a range with two ends, a calendar year and a
+percentage.
 """
 
 from __future__ import annotations
 
+import ast
 import math
 import re
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
 from typing import Any, Final
-
-from . import formula_nodes as fn
-from . import source_statement_checks as ss
 
 _NUMBER: Final = re.compile(
     r"(?P<currency>[$£€])?"
@@ -38,108 +38,20 @@ _NUMBER: Final = re.compile(
 )
 _YEAR: Final = re.compile(r"(?:19|20)\d\d")
 
+KeyNames = Callable[[object], Collection[str]]
+
 
 @dataclass(frozen=True)
-class _Printed:
-    """A printed limit. ``above``: the other side lies above it."""
+class Tested:
+    """The input and the comparison with which one case counts at a limit.
 
-    figure: str
-    above: bool
-
-    @property
-    def number(self) -> Fraction:
-        return Fraction(self.figure)
-
-
-def _printed(text: str, boundary: Any, interval: Any) -> _Printed | None:
-    """The limit, unless it is a percentage, a calendar year or one end of two."""
-
-    number = _NUMBER.match(text, boundary.start)
-    above = _other_side(interval, boundary.start, boundary.end)
-    if number is None or number["percent"] or above is None:
-        return None
-    currency = number["currency"] or text[: boundary.start].endswith(("$", "£", "€"))
-    if not currency and _YEAR.fullmatch(number["figure"]):
-        return None
-    printed = _Printed(number["figure"].replace(",", ""), above)
-    return printed if float(printed.number) == float(boundary.value) else None
-
-
-def _other_side(interval: Any, start: int, end: int) -> bool | None:
-    """Whether the other side lies above, as the companion check reads the sentence.
-
-    ``None`` if it reads no range, one with two ends, or the end of another number.
+    ``limits`` are the constants of the rule on the day of the case.
     """
 
-    if interval is None or (interval.lower is None) == (interval.upper is None):
-        return None
-    bound = interval.upper if interval.lower is None else interval.lower
-    if (bound.start, bound.end) != (start, end):
-        return None
-    if interval.lower is None:
-        return interval.upper_inclusive
-    return not interval.lower_inclusive
-
-
-def _tree(rule: Mapping[str, Any]) -> fn.Node | None:
-    """The one formula of a rule, or ``None``."""
-
-    versions = rule.get("versions")
-    formulas = ss._rule_formulas(rule)
-    if (
-        not isinstance(versions, list)
-        or len(versions) != 1
-        or len(formulas) != 1
-        or len(formulas[0][1]) > ss.MAX_FORMULA_CHARS
-    ):
-        return None
-    try:
-        return ss.formula_tree(formulas[0][1])
-    except (ss._ParseExhausted, RecursionError):
-        return None
-
-
-def _compared_input(
-    rule: Mapping[str, Any], number: Fraction, rules: Mapping[str, Mapping[str, Any]]
-) -> str | None:
-    """The one input that the rule compares with the limit, if it has the form.
-
-    The edge check has already settled that the sign fits the words and that a named
-    amount has this number on the day of the case.
-    """
-
-    tree = _tree(rule)
-    if tree is None:
-        return None
-
-    def is_limit(node: fn.Node) -> bool:
-        if isinstance(node, fn.Num):
-            return node.value == number
-        limit = rules.get(node.id, {}) if isinstance(node, fn.Name) else {}
-        return str(limit.get("kind") or "").strip() == "parameter" and any(
-            ss._parameter_value(formula) == number
-            for _path, formula in ss._rule_formulas(limit)
-        )
-
-    compares = [node for node in fn.walk(tree) if isinstance(node, fn.Compare)]
-    found = {
-        side.id
-        for node in compares
-        if len(node.ops) == 1
-        for side, other in (
-            (node.left, node.comparators[0]),
-            (node.comparators[0], node.left),
-        )
-        if isinstance(side, fn.Name) and side.id not in rules and is_limit(other)
-    }
-    if len(found) != 1:
-        return None
-    (name,) = found
-    readers = sum(
-        any(isinstance(part, fn.Name) and part.id == name for part in fn.walk(node))
-        for node in compares
-    )
-    return name if readers == 1 else None
+    rule: str
+    input_key: str
+    comparison: ast.Compare
+    limits: Mapping[str, Any]
 
 
 @dataclass(frozen=True)
@@ -155,49 +67,140 @@ class OpenSide:
         return "above" if self.above else "below"
 
 
-def open_sides(
+def _number(value: Any) -> Fraction | None:
+    """The exact number of a plain value, or ``None``."""
+
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return Fraction(value)
+    if isinstance(value, float) and math.isfinite(value):
+        return Fraction(str(value))
+    return None
+
+
+def _printed(text: str, boundary: Any) -> tuple[str, Fraction] | None:
+    """The figure, unless it is a percentage or a calendar year."""
+
+    found = _NUMBER.match(text, boundary.start)
+    if found is None or found["percent"]:
+        return None
+    currency = found["currency"] or text[: boundary.start].endswith(("$", "£", "€"))
+    if not currency and _YEAR.fullmatch(found["figure"]):
+        return None
+    figure = found["figure"].replace(",", "")
+    return (
+        (figure, Fraction(figure))
+        if _number(boundary.value) == Fraction(figure)
+        else None
+    )
+
+
+def _open_above(interval: Any, boundary: Any) -> bool | None:
+    """Whether the source leaves the side above open, as the companion check reads it.
+
+    ``None`` if it reads no range, one with two ends, or the end of another number.
+    """
+
+    if interval is None or (interval.lower is None) == (interval.upper is None):
+        return None
+    bound = interval.upper if interval.lower is None else interval.lower
+    if (bound.start, bound.end) != (boundary.start, boundary.end):
+        return None
+    if interval.lower is None:
+        return interval.upper_inclusive
+    return not interval.lower_inclusive
+
+
+def _compared(
+    tested: Tested, number: Fraction, key_names: KeyNames
+) -> tuple[str, bool] | None:
+    """The input, and whether the result changes above the limit or below it."""
+
+    node = tested.comparison
+    if len(node.ops) != 1:
+        return None
+    left, right = node.left, node.comparators[0]
+    names = key_names(tested.input_key)
+    on_left = isinstance(left, ast.Name) and left.id in names
+    if on_left == (isinstance(right, ast.Name) and right.id in names):
+        return None
+    side, limit = (left, right) if on_left else (right, left)
+    if isinstance(limit, ast.Name):
+        value = _number(tested.limits.get(limit.id))
+    else:
+        value = _number(limit.value) if isinstance(limit, ast.Constant) else None
+    if value != number:
+        return None
+    # At the limit `>` and `<=` have the value that they have below it.
+    if isinstance(node.ops[0], (ast.Gt, ast.LtE)):
+        return side.id, on_left
+    if isinstance(node.ops[0], (ast.GtE, ast.Lt)):
+        return side.id, not on_left
+    return None
+
+
+def _given(case: Mapping[str, Any], name: str, key_names: KeyNames) -> Fraction | None:
+    """The one number that a case gives the input, or ``None`` if that isn't certain."""
+
+    found: list[Any] = []
+
+    def collect(value: Any) -> None:
+        if isinstance(value, Mapping):
+            for key, item in value.items():
+                if name in key_names(key):
+                    found.append(item)
+                collect(item)
+        elif isinstance(value, (list, tuple)):
+            for item in value:
+                collect(item)
+
+    for part, value in case.items():
+        if part != "output":
+            collect(value)
+    # A table with one row stands beside the plain case that is read from it.
+    numbers = {_number(item) for item in found}
+    return numbers.pop() if len(numbers) == 1 else None
+
+
+def open_side(
     text: str,
     boundary: Any,
     interval: Any,
     *,
-    rule_names: Iterable[str],
+    tested: Sequence[Tested | None],
     cases_by_rule: Mapping[str, Sequence[Mapping[str, Any]]],
-    rules: Mapping[str, Mapping[str, Any]],
-    key_names: Callable[[object], Collection[str]],
-) -> dict[OpenSide, list[str]]:
-    """Each open side of one printed limit, with the rules whose cases leave it open.
+    key_names: KeyNames,
+) -> tuple[OpenSide, list[str]] | None:
+    """The open side of one printed limit, with the rules whose cases leave it open.
 
     ``boundary`` is the limit in ``text`` and ``interval`` the range that the companion
-    check reads around it. ``rule_names`` are the rules with a case that counts at the
-    limit, ``cases_by_rule`` the cases that assert a rule.
+    check reads around it. ``tested`` has one entry for each case that counts at the
+    limit, ``None`` where the input or the comparison isn't certain. ``cases_by_rule``
+    are the cases that assert a rule, a table with one row read as a plain case.
     """
 
-    printed = _printed(text, boundary, interval)
-    found: dict[OpenSide, list[str]] = {}
-    for rule_name in rule_names if printed is not None else ():
-        name = _compared_input(rules.get(rule_name, {}), printed.number, rules)
-        if name is None:
-            continue
-        given = {
-            Fraction(str(value))
-            for case in cases_by_rule.get(rule_name, ())
-            if isinstance(case.get("input"), dict)
-            for key, value in case["input"].items()
-            if isinstance(value, (int, float))
-            and not isinstance(value, bool)
-            and math.isfinite(value)
-            and name in key_names(key)
-        }
-        if printed.number in given and not any(
-            value > printed.number if printed.above else value < printed.number
-            for value in given
-        ):
-            side = OpenSide(name, printed.figure, printed.above)
-            found.setdefault(side, []).append(rule_name)
-    return found
+    printed = _printed(text, boundary)
+    above = _open_above(interval, boundary)
+    if printed is None or above is None or not tested or None in tested:
+        return None
+    figure, number = printed
+    found = {_compared(one, number, key_names) for one in tested if one is not None}
+    if len(found) != 1 or None in found:
+        return None
+    ((name, changes_above),) = found
+    if changes_above != above:
+        return None
+    rules = sorted({one.rule for one in tested if one is not None})
+    for rule in rules:
+        for case in cases_by_rule.get(rule, ()):
+            value = _given(case, name, key_names)
+            if value is None or (value > number if above else value < number):
+                return None
+    return OpenSide(name, figure, above), rules
 
 
-def note_text(found: Mapping[OpenSide, Sequence[str]], *, limit: int) -> str:
+def note_text(found: Mapping[OpenSide, Iterable[str]], *, limit: int) -> str:
     """One sentence for each open side."""
 
     lines = [

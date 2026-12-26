@@ -423,6 +423,20 @@
       "why": "Without such an outline the check can't ask for each subsection by its number, so a module can leave one out without a finding."
     },
     {
+      "category": "complete-source-unit:structure",
+      "cause": "encoder_output",
+      "enforcement": "advisory",
+      "fix": "Look at each place. If a paragraph begins there that states a rule, and the module doesn't have the rule, encode it.",
+      "gate": "ci",
+      "id": "complete-source-unit:structure/paragraph-after-reference",
+      "people_only": true,
+      "requires": "The module covers each place where a paragraph may begin inside a line after a finished sentence and that the unit's outline doesn't have.",
+      "severity": "important",
+      "site": "axiom_encode/harness/paragraph_after_reference.py:paragraph_after_reference_issues",
+      "title": "The check couldn't tell whether a rule covers a place in the source",
+      "why": "The outline leaves a paragraph out when a reference stands shortly before it, so no other finding asks for it. This check reads few forms of citation, and the place can be no paragraph at all."
+    },
+    {
       "category": "complete-source-unit:t1170-evidence",
       "cause": "encoder_output",
       "fix": "Correct the complete source-bound module and companion, then rerun ordinary validation with the authenticated release and pinned engine. Keep source roles, exact provider lineage, and failed evidence intact.",
@@ -441,6 +455,7 @@
       "fix": "Compare the sign in the formula with the words of the source. If the input can have a value on the open side, a case there would settle it.",
       "gate": "ci",
       "id": "complete-source-unit:tests/boundary-one-sided",
+      "people_only": true,
       "requires": "In new output, a rule with a case at a printed limit, such as $500, also has a case on the other side of it. This is about the tests only: the rule may be right without that case.",
       "severity": "important",
       "site": "axiom_encode/harness/source_completeness.py:_companion_test_issues",
@@ -2403,6 +2418,18 @@
       "site": "axiom_encode/encode_apply_checks.py:proof_requirement_preservation_issues",
       "title": "Replacement drops the strict-proof requirement",
       "why": "Without the flag the test-input check skips the module, and its own repository no longer asks for a proof on each policy rule."
+    },
+    {
+      "category": "rulespec:source-relation",
+      "cause": "encoder_output",
+      "fix": "Read the page again. If the file misread it, correct the file. If the page prints something different from the federal rule, keep what the page prints and leave the record out.",
+      "gate": "ci",
+      "id": "rulespec:source-relation/named-parameter-differs",
+      "requires": "A restatement naming a local parameter must match one upstream parameter in kind, effective intervals and exact amounts.",
+      "severity": "important",
+      "site": "axiom_encode/harness/validator_pipeline.py:find_source_relation_issues",
+      "title": "Named parameter differs from the rule it restates",
+      "why": "A correct verification record can conceal swapped or rounded local amounts."
     },
     {
       "category": "rulespec:unread-input",

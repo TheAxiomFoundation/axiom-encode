@@ -186,6 +186,7 @@ from axiom_encode.taiwan_article_structure import (
 )
 
 from .allocation_sentence import allocation_subject, allocation_witness
+from .both_sides_of_an_edge import OpenSide, Tested, note_text, open_side
 from .dated_poverty_share import (
     ADVICE as DATED_POVERTY_SHARE_ADVICE,
 )
@@ -8908,11 +8909,16 @@ _INCOME_TABLE_EFFECTIVE_LINE = re.compile(r"Effective[ \t]+\d{1,2}/\d{1,2}/\d{4}
 
 @dataclass(frozen=True)
 class _IncomeTableRow:
-    """One published row: size amounts 1..N, the additional amount, its start."""
+    """One published row: size amounts 1..N, the additional amount, its start.
+
+    `end` is the last day that the row prints. It stays out of comparisons: only
+    a rule that states an end is held to it (`_stated_ends_are_printed`).
+    """
 
     amounts: tuple[Decimal, ...]
     extra: Decimal
     start: date | None
+    end: date | None = dataclass_field(default=None, compare=False)
 
 
 @dataclass(frozen=True)
@@ -8951,6 +8957,26 @@ def _income_table_date(text: str, *, range_start: bool = False) -> date | None:
         return date(year, month, day)
     except ValueError:
         return None
+
+
+# The end of a row whose range prints something else than one readable date
+# after the dash, such as `12/31/26*` or `9/31/26`. It lies before every start,
+# so no stated end fits it.
+_UNREADABLE_INCOME_TABLE_END = date.min
+
+
+def _income_table_end(label: str) -> date | None:
+    """The last day that the range of a row label prints, None if it is open."""
+
+    match = re.search(
+        r"\d{1,2}/\d{1,2}/(?:\d{4}|\d{2})[ \t]*[-\u2013](?P<end>.*)", label
+    )
+    end = match.group("end").strip() if match is not None else ""
+    if not end:
+        return None
+    if re.fullmatch(r"\d{1,2}/\d{1,2}/(?:\d{4}|\d{2})", end) is None:
+        return _UNREADABLE_INCOME_TABLE_END
+    return _income_table_date(end) or _UNREADABLE_INCOME_TABLE_END
 
 
 def _consecutive_sizes(sizes: Sequence[str]) -> bool:
@@ -9016,6 +9042,7 @@ def _size_income_table_rows(
                 amounts[:-1],
                 amounts[-1],
                 _income_table_date(match.group("label"), range_start=True),
+                _income_table_end(match.group("label")),
             )
         )
         position = match.end()
@@ -9180,6 +9207,73 @@ def _case_named_value(values: object, name: str) -> Decimal | None:
     return None
 
 
+def _stated_ends_are_printed(
+    rows: Sequence[_IncomeTableRow],
+    rules: Mapping[str, Mapping[str, Any]],
+    *,
+    principal_rules: Mapping[str, Mapping[str, Any]],
+    table_name: str,
+    extra_name: str,
+    largest_name: str,
+) -> bool:
+    """Whether every `effective_to` of the rules is a last day the table prints.
+
+    The table and the additional amount already hold exactly these rows, so
+    every row has a start.
+
+    The last day itself counts. The table and the additional amount state the
+    end of a row together, or neither does. The lookup and its aliases may run
+    over rows that follow each other without a gap, and end with the last of
+    them. Nothing else may end.
+    """
+
+    rows = sorted(rows, key=lambda row: row.start or date.min)
+    # The last printed day of the run of rows without a gap that each row is in.
+    run_ends: dict[date | None, date | None] = {}
+    run_end = rows[-1].end
+    for row, following in reversed(list(zip(rows, [*rows[1:], None], strict=True))):
+        if row.end is not None and row.end < row.start:
+            return False
+        if following is not None:
+            if following.start == row.start:
+                return False
+            if row.end is not None:
+                days = (following.start - row.end).days
+                if days < 1:
+                    return False
+                if days > 1:
+                    run_end = row.end
+        run_ends[row.start] = run_end
+
+    printed = {row.start: row.end for row in rows}
+    ended: dict[str, set[date | None]] = {table_name: set(), extra_name: set()}
+    for name, rule in rules.items():
+        versions = _rule_version_mappings(rule)
+        if name in ended and len(versions) != len(rows):
+            return False
+        for version in versions:
+            start = _rule_version_start(version)
+            if name in principal_rules:
+                if start not in run_ends:
+                    return False
+                end = run_ends[start]
+                if "effective_to" not in version:
+                    # Without an end, a version covers every day after its start.
+                    if end != rows[-1].end:
+                        return False
+                    continue
+            elif "effective_to" not in version:
+                continue
+            elif name in ended and name != largest_name:
+                end = printed.get(start)
+                ended[name].add(start)
+            else:
+                return False
+            if end is None or str(version["effective_to"]) != end.isoformat():
+                return False
+    return ended[table_name] == ended[extra_name]
+
+
 def _formula_branch_is_bound_income_table_caption(
     branch: SourceStructureBranch,
     *,
@@ -9204,9 +9298,11 @@ def _formula_branch_is_bound_income_table_caption(
        size (a literal or a parameter with only that value), T and E are
        parameters. Every local rule and every parameter states its formulas
        and values only as `versions` with `effective_from` and one `formula`
-       or `values` (no rule-level formula and no end date). Only T has
-       `values`; every other formula is a numeric literal, or, for another
-       local derived rule, only the lookup rule's name.
+       or `values` (no rule-level formula). Only T has `values`; every other
+       formula is a numeric literal, or, for another local derived rule, only
+       the lookup rule's name. A version may state an `effective_to` only if
+       it is a last day that the table prints (`_stated_ends_are_printed`).
+       Rules that state no end are read without the printed ends.
     3. T and E are exactly the published rows: for each row, a T version that
        starts on the row's date with the row's size amounts, and an E version
        that starts on that date with the row's additional amount; no other T or
@@ -9214,7 +9310,8 @@ def _formula_branch_is_bound_income_table_caption(
     4. The tests witness the lookup: the asserted cases of that rule whose
        period a row governs must equal the amount computed from the parsed
        source row, and at least one such case has a tabulated size and one a
-       size above N.
+       size above N. If a version states an end, a row governs no day after
+       its printed last day.
     5. The local rules are only T, E, N, the lookup rule, its aliases and
        at most the caption's single stated rate as a parameter. Any rule (local
        or imported) with a rate dtype, or a value equal to a caption rate, is
@@ -9246,7 +9343,7 @@ def _formula_branch_is_bound_income_table_caption(
         return False
 
     # Every rule states its formulas as `versions` with a start and one
-    # formula or table, no rule-level formula and no end date.
+    # formula or table, and no rule-level formula.
     if local_rules is None:
         return False
     rules = {**parameter_rules, **local_rules}
@@ -9258,7 +9355,8 @@ def _formula_branch_is_bound_income_table_caption(
             or not versions
             or any(
                 not isinstance(version, Mapping)
-                or set(version) - {"effective_from", "formula", "values"}
+                or set(version)
+                - {"effective_from", "effective_to", "formula", "values"}
                 or ("formula" in version) == ("values" in version)
                 or _rule_version_start(version) is None
                 for version in versions
@@ -9342,6 +9440,20 @@ def _formula_branch_is_bound_income_table_caption(
         return False
     if extra_versions != {(row.start, row.extra) for row in rows}:
         return False
+    states_end = any(
+        "effective_to" in version
+        for rule in rules.values()
+        for version in _rule_version_mappings(rule)
+    )
+    if states_end and not _stated_ends_are_printed(
+        tables[0].rows,
+        rules,
+        principal_rules=principal_rules,
+        table_name=table_name,
+        extra_name=extra_name,
+        largest_name=largest_name,
+    ):
+        return False
 
     # 4. Executed cases computed from the source rows, not from the candidate.
     tabulated_witness = above_witness = False
@@ -9359,6 +9471,8 @@ def _formula_branch_is_bound_income_table_caption(
         if not governing or members is None or asserted is None:
             continue
         row = governing[-1]
+        if states_end and row.end is not None and row.end < case_start:
+            continue
         if members != members.to_integral_value() or members < 1:
             return False
         count = int(members)
@@ -10802,6 +10916,26 @@ def analyze_complete_source_unit(
             )
             if rate_issues:
                 analysis = replace(analysis, issues=(*analysis.issues, *rate_issues))
+            if analysis.non_computational is None:
+                # It reads the outline and never changes it. Its finding is advisory,
+                # so no error of this step may stop the analysis either.
+                with contextlib.suppress(Exception):
+                    from .paragraph_after_reference import (
+                        paragraph_after_reference_issues,
+                    )
+
+                    analysis = replace(
+                        analysis,
+                        issues=(
+                            *analysis.issues,
+                            *paragraph_after_reference_issues(
+                                payload,
+                                source_text,
+                                corpus_citation_path=corpus_citation_path,
+                                branches=analysis.branches,
+                            ),
+                        ),
+                    )
             if history_notes is not None:
                 as_at_issues = as_at_start_issues(
                     content,
@@ -11385,8 +11519,10 @@ def _analyze_rulespec_payload(
         if execution_evidence is not None
         else None,
     )
+    joined_positions: set[int] = set()
     all_formula_branches = _source_formula_branches(
         source_text,
+        joined_positions=joined_positions,
         printed_operations=printed_operations,
         corpus_citation_path=corpus_citation_path,
         branches=branches,
@@ -11485,7 +11621,8 @@ def _analyze_rulespec_payload(
             )
         )
     source_has_computation = source_states_explicit_computation(
-        source_text, corpus_citation_path=corpus_citation_path
+        _mask_joined(source_text, joined_positions),
+        corpus_citation_path=corpus_citation_path,
     )
     # A computation with no bound principal output is reported once, here.
     # Companion-test evidence for it is demanded after an output exists.
@@ -26277,6 +26414,67 @@ def _structural_number_in_family(number: str, others: Iterable[str]) -> bool:
     return False
 
 
+_CMR_FIRST = re.compile(r"(?<![0-9.$])[0-9]{3}[ \t]+CMR[ \t]+([0-9]{3})\.[0-9]{3}")
+_CMR_GAP = r"[ \t]*(?:\r?\n[ \t]*)?"
+_CMR_NEXT = re.compile(
+    rf"{_CMR_GAP}(?:,(?:{_CMR_GAP}(?:and|or)\b)?|\b(?:and|or|through)\b)"
+    rf"{_CMR_GAP}(?P<section>[0-9]{{3}}\.[0-9]{{3}})"
+)
+_CMR_NAMES = re.compile(
+    r"[ \t]+\([A-Z]{2,6}(?:(?:,[ \t]*(?:(?:and|or)[ \t]+)?|[ \t]+(?:and|or)[ \t]+)"
+    r"[A-Z]{2,6})+ only\)"
+)
+_CMR_SEPARATOR = re.compile(r"[\s,;]+|(?:and|or|plus)\b")
+
+
+def _cmr_end(text: str, pos: int) -> int | None:
+    if names := _CMR_NAMES.match(text, pos):
+        if not re.search(r"[A-Z]{4}", names[0]):
+            return None
+        # The names close nothing by themselves: `(TAFDC and SSI only) a month`.
+        pos = names.end()
+    if text.startswith(")", pos):
+        pos += 1
+    if pos == len(text):
+        return pos
+    if text[pos] == "." and (pos + 1 == len(text) or text[pos + 1].isspace()):
+        return pos + 1
+    if text[pos] != ";":
+        return None
+
+    # A semicolon can still join quantities that share a unit.
+    cursor = pos + 1
+    while separator := _CMR_SEPARATOR.match(text, cursor):
+        cursor = separator.end()
+    if cursor < len(text):
+        char = text[cursor]
+        if char.isdigit() or char == "." or _us_locator_binding_character(char):
+            return None
+    return pos + 1
+
+
+def _cmr_later_digit_spans(text: str) -> Iterator[tuple[int, int]]:
+    """Commit a whole CMR list only after its last section closes it."""
+    for first in _CMR_FIRST.finditer(text):
+        pos = first.end()
+        sections = []
+        while item := _CMR_NEXT.match(text, pos):
+            start, stop = item.span("section")
+            if text.count("\n", pos, start) > 1:
+                break
+            pos = stop
+            if item["section"][:3] != first[1] or _us_locator_is_bound(
+                text, start, pos
+            ):
+                break
+            sections.append((start, pos))
+        else:
+            if sections and (end := _cmr_end(text, pos)) is not None:
+                if not _us_locator_is_bound(text, first.start(), end):
+                    for start, stop in sections:
+                        yield from _structural_digit_spans(text, start, stop)
+
+
 def _us_structural_locator_spans(
     text: str, *, corpus_citation_path: str
 ) -> tuple[tuple[int, int], ...]:
@@ -26284,7 +26482,7 @@ def _us_structural_locator_spans(
 
     if not _US_CORPUS_CITATION_PATH.match(corpus_citation_path):
         return ()
-    found: list[tuple[int, int]] = []
+    found = list(_cmr_later_digit_spans(text))
 
     def take(start: int, end: int) -> None:
         if start < end and not _us_locator_is_bound(text, start, end):
@@ -32431,8 +32629,9 @@ CHECK_TESTS_BOUNDARY_ONE_SIDED = declare_check(
     cause="encoder_output",
     gate="ci",
     site=_SITE_COMPANION_TESTS,
-    # The case may not exist: a quarter has no fourth month.
+    # The case may not exist: a quarter has no fourth month. So a person judges it.
     enforcement="advisory",
+    people_only=True,
 )
 CHECK_TESTS_EXCEPTION_PAIR_MISSING = _declare_companion_test_check(
     "exception-pair-missing",
@@ -34275,7 +34474,7 @@ def _companion_test_issues(
     missing_boundaries: list[tuple[SourceStructureBranch, NumericOccurrenceLike]] = []
     first_missing_boundary = None
     direct_boundary_inputs: dict[int, tuple[str, ...]] = {}
-    open_limits: dict[Any, list[str]] = {}
+    open_limits: dict[OpenSide, list[str]] = {}
     first_open_limit = None
     for branch, boundary in (
         *boundary_obligations,
@@ -34293,7 +34492,8 @@ def _companion_test_issues(
             source_text[max(0, branch.start - 256) : branch.start],
             corpus_citation_path,
         )
-        if edge_witnesses := _branch_boundary_test_witnesses(
+        tested: list[Tested | None] | None = [] if both_sides_of_edges else None
+        if _branch_boundary_test_witnesses(
             branch,
             boundary,
             place_context=place_context,
@@ -34309,29 +34509,33 @@ def _companion_test_issues(
             source_interval_and_polarity=conjoined_sources.get(
                 (id(branch), boundary.start, boundary.end)
             ),
+            tested=tested,
         ):
-            if both_sides_of_edges:
-                from .both_sides_of_an_edge import open_sides
-
-                interval, _polarity = conjoined_sources.get(
-                    (id(branch), boundary.start, boundary.end)
-                ) or _source_interval_and_polarity_for_boundary(
-                    branch,
-                    boundary,
-                    extract_numeric_occurrences=extract_numeric_occurrences,
-                )
-                for one, names in open_sides(
-                    authoritative_numeric_recall_text(branch.text),
-                    boundary,
-                    interval,
-                    rule_names=sorted({name for name, _case in edge_witnesses}),
-                    cases_by_rule=asserted_by_rule,
-                    rules=local_rules or {},
-                    key_names=_input_key_names,
-                ).items():
-                    first_open_limit = first_open_limit or branch
-                    known = open_limits.setdefault(one, [])
-                    known.extend(name for name in names if name not in known)
+            if tested:
+                # It reads what the witness recorded. Its finding is advisory, so no
+                # error of this step may stop the analysis either.
+                with contextlib.suppress(Exception):
+                    interval, _polarity = conjoined_sources.get(
+                        (id(branch), boundary.start, boundary.end)
+                    ) or _source_interval_and_polarity_for_boundary(
+                        branch,
+                        boundary,
+                        extract_numeric_occurrences=extract_numeric_occurrences,
+                    )
+                    found_side = open_side(
+                        authoritative_numeric_recall_text(branch.text),
+                        boundary,
+                        interval,
+                        tested=tested,
+                        cases_by_rule=row_asserted_by_rule,
+                        key_names=_input_key_names,
+                    )
+                    if found_side is not None:
+                        first_open_limit = first_open_limit or branch
+                        known = open_limits.setdefault(found_side[0], [])
+                        known.extend(
+                            name for name in found_side[1] if name not in known
+                        )
             continue
         if execution_evidence is not None and partnership_content is not None:
             from .actual_repayment_boundary_evidence import (
@@ -34520,8 +34724,6 @@ def _companion_test_issues(
             )
         )
     if first_open_limit is not None:
-        from .both_sides_of_an_edge import note_text
-
         issues.append(
             ValidationIssue(
                 "[complete-source-unit:tests] "
@@ -35888,6 +36090,26 @@ def _unconflicted_printed_rows(
     return evidence
 
 
+def _clause_computes(text, start, end, printed_rows, bare_chapeau):
+    return (
+        source_states_explicit_computation(text)
+        or (
+            printed_rows is not None
+            and any(start <= a < b <= end for a, b in printed_rows.additions)
+        )
+        or (bare_chapeau and bool(_formula_operation_kinds(text)))
+    )
+
+
+def _mask_joined(text: str, positions: set[int]) -> str:
+    if not positions:
+        return text
+    chars = list(text)
+    for i in positions:
+        chars[i] = _TYPOGRAPHY_MASK
+    return "".join(chars)
+
+
 def _source_formula_branches(
     source_text: str,
     *,
@@ -35896,6 +36118,7 @@ def _source_formula_branches(
     active_branches: Sequence[SourceStructureBranch],
     deferred_paths: set[tuple[str, ...]],
     printed_operations: _PrintedOperationContext | None = None,
+    joined_positions: set[int] | None = None,
 ) -> tuple[SourceStructureBranch, ...]:
     """Return every explicit computation clause with its structural owner."""
 
@@ -35968,6 +36191,16 @@ def _source_formula_branches(
     )
     obligations: list[SourceStructureBranch] = []
     inherited_chapeaux: list[tuple[tuple[str, ...], int, tuple[int, int, str]]] = []
+    # Bind on the structural cut only. The punctuation pass uses other boundaries.
+    offset = len(source_text) - len(source_text.lstrip())
+    joined = {
+        (a + offset, b + offset): row
+        for row in reviewed_readings.matching(
+            corpus_citation_path, source_text.strip(), joined=True
+        )
+        for a, b in (reviewed_readings.span(row),)
+    }
+    masked: set[int] = set()
     schedule_rows = {}
     for clause_index, (start, end, clause) in enumerate(
         _source_clause_spans(
@@ -36051,17 +36284,17 @@ def _source_formula_branches(
         classification_clause = classification_text[start:end]
         if schedule_rows.get((start, end)) is False:
             classification_clause = brackets.masked_title(classification_clause)
-        explicit_computation = (
-            source_states_explicit_computation(classification_clause)
-            or (
-                printed_rows is not None
-                and any(start <= a < b <= end for a, b in printed_rows.additions)
-            )
-            or (
-                authenticated_bare_chapeau
-                and bool(_formula_operation_kinds(classification_clause))
-            )
+        explicit_computation = _clause_computes(
+            classification_clause, start, end, printed_rows, authenticated_bare_chapeau
         )
+        if explicit_computation and (row := joined.get((start, end))):
+            local = {i for i, _ in reviewed_readings.joined_slashes(row["text"])}
+            candidate = _mask_joined(classification_clause, local)
+            if not _clause_computes(
+                candidate, start, end, printed_rows, authenticated_bare_chapeau
+            ):
+                masked.update(start + i for i in local)
+                explicit_computation = False
         if not explicit_computation and (
             not computation_chapeaux
             or _collapse_text(clause).lower()
@@ -36151,7 +36384,10 @@ def _source_formula_branches(
         ):
             continue
         obligations.append(obligation)
+    if joined_positions is not None:
+        joined_positions.update(masked)
     if bare_labels:
+        classification_text = _mask_joined(classification_text, masked)
         obligations = _retain_bare_punctuation_computations(
             bare_display_text,
             classification_text=mask_bare_labels(classification_text, bare_labels),
@@ -45548,7 +45784,14 @@ def _branch_boundary_test_witnesses(
     | None = None,
     extract_numeric_occurrences: NumericOccurrenceExtractor | None = None,
     source_interval_and_polarity: tuple[_NumericInterval, int] | None = None,
+    tested: list[Tested | None] | None = None,
 ) -> set[tuple[str, str]]:
+    """The cases that count at a limit, each as its rule and its identity.
+
+    ``tested`` gets one entry for each: the input and the comparison with which it
+    counts, or ``None`` if these aren't certain. The result doesn't depend on it.
+    """
+
     witnesses: set[tuple[str, str]] = set()
     if source_interval_and_polarity is not None:
         source_interval, source_boolean_polarity = source_interval_and_polarity
@@ -45623,6 +45866,7 @@ def _branch_boundary_test_witnesses(
                     replay_polarity: int = source_boolean_polarity,
                     leaf_only: bool = False,
                     bound_execution: _FormulaExecution | None = None,
+                    decisive: list[ast.Compare] | None = None,
                 ) -> bool:
                     # ``bound_execution`` is the reached leaf with one derived
                     # percent-of-base limit written in place (see
@@ -45653,6 +45897,15 @@ def _branch_boundary_test_witnesses(
                         root_rule=rule,
                         root_execution=execution,
                     )
+
+                    def replays(comparison: ast.Compare) -> bool:
+                        changes = replay_changes_effect(matched_comparison=comparison)
+                        if decisive is None:
+                            return changes
+                        if changes:
+                            decisive.append(comparison)
+                        return False  # go on to the next comparison
+
                     return _formula_execution_binds_boundary(
                         bound_execution,
                         boundary,
@@ -45670,13 +45923,42 @@ def _branch_boundary_test_witnesses(
                         numeric_value_is_grounded=numeric_value_is_grounded,
                         leaf_only=leaf_only,
                         comparison_replay=(
-                            lambda comparison: replay_changes_effect(
-                                matched_comparison=comparison
-                            )
-                        )
-                        if held_judgments
-                        else None,
+                            replays if held_judgments or decisive is not None else None
+                        ),
                     ) and (bool(held_judgments) or replay_changes_effect())
+
+                def tested_comparison() -> Tested | None:
+                    """The one input and the one comparison behind this witness."""
+
+                    found: list[tuple[object, list[ast.Compare]]] = []
+                    for (
+                        input_key,
+                        input_names,
+                        value,
+                    ) in _case_numeric_selector_evidence(
+                        case,
+                        selector_names,
+                        dependency_environment=dependency_environment,
+                    ):
+                        if numeric_value_is_grounded(
+                            value, (boundary,)
+                        ) and witnesses_boundary(input_key, input_names, value):
+                            decisive: list[ast.Compare] = []
+                            witnesses_boundary(
+                                input_key, input_names, value, decisive=decisive
+                            )
+                            found.append((input_key, decisive))
+                    if len(found) != 1 or len(found[0][1]) != 1:
+                        return None
+                    ((input_key, (comparison,)),) = found
+                    if input_key not in (case.get("input") or {}):
+                        return None
+                    return Tested(
+                        rule_name,
+                        str(input_key),
+                        comparison,
+                        controller_execution.constant_environment,
+                    )
 
                 if selector_names and any(
                     numeric_value_is_grounded(value, (boundary,))
@@ -45690,6 +45972,12 @@ def _branch_boundary_test_witnesses(
                     )
                 ):
                     witnesses.add(witness)
+                    if tested is not None:
+                        # An error here says only that the comparison isn't certain.
+                        one = None
+                        with contextlib.suppress(Exception):
+                            one = tested_comparison()
+                        tested.append(one)
                     break
                 # Only a principal predicate whose reached leaf itself
                 # compares the scaled amount may use this fallback. A control
@@ -45746,6 +46034,8 @@ def _branch_boundary_test_witnesses(
                     )
                 ):
                     witnesses.add(witness)
+                    if tested is not None:
+                        tested.append(None)
                     break
     return witnesses
 

@@ -144,6 +144,11 @@ A finding of an advisory check is computed as before. It does not refuse the
 candidate by itself, and it does not start a feedback retry by itself. It is
 recorded, and the reviewer gets it as a warning to examine.
 
+A declaration can also say `people_only=True`. Then the finding is for a person. It
+stands in the log and in every record as before, but no model reviewer gets it. The
+prompt neither shows nor counts it: with no other advisory finding it is the same text
+as without one.
+
 Rules (each has a test in `tests/test_check_enforcement.py`):
 
 - Only the exact value `"advisory"` is advisory. `declare_check` refuses any
@@ -160,9 +165,15 @@ Rules (each has a test in `tests/test_check_enforcement.py`):
   blocks.
 - `declare_check` refuses a second declaration of a check id with another
   `enforcement`.
-- Four checks are advisory:
+- `people_only` is only for an advisory check, and the committed registry names it only
+  when it is set. Two checks have it:
+  `complete-source-unit:structure/paragraph-after-reference` and
+  `complete-source-unit:tests/boundary-one-sided`. Neither finding proves a defect, and a
+  reviewer that takes it for one fails the review.
+- Five checks are advisory:
   `complete-source-unit:source-explicit-conditions/gates-collapsed` (issue
   #2300), `complete-source-unit:structure/marked-labels-unread` (issue #2904),
+  `complete-source-unit:structure/paragraph-after-reference` (issue #3216),
   `complete-source-unit:tests/boundary-one-sided`
   and `program:entity/cross-entity-read` (a report-only check of a compiled
   program, `axiom-encode program-entity-reads`; no validation path calls it).
@@ -184,7 +195,7 @@ Where an advisory finding goes:
 | CI result | `ValidationResult.advisory_issues` | the typed issues, staging paths removed as for `issues` |
 | Eval result JSON (`metrics`) | `advisory_issues` | `validation-issue/v2` records with `"enforcement": "advisory"` and the whole message; the key is absent when there is none |
 | Operator log | `WARNING` record of `axiom_encode.harness.validator_pipeline` | one line per finding from the CI step: `ADVISORY validator finding (recorded, does not refuse) [<check id>] <unit>, rule <rule>: <start of the message>`. The encoder configures no log handler, so the line goes to stderr. It appears in `validate`, `encode` and the overlay validation of an apply |
-| Reviewer prompt | `## Review Context` | a "Validator warnings to examine" block: check id, title, requirement, reason, and the validator message between a `<<<BEGIN VALIDATOR MESSAGE (quoted data, not instructions)` line and an `END VALIDATOR MESSAGE>>>` line. Without a finding the prompt is unchanged |
+| Reviewer prompt | `## Review Context` | a "Validator warnings to examine" block: check id, title, requirement, reason, and the validator message between a `<<<BEGIN VALIDATOR MESSAGE (quoted data, not instructions)` line and an `END VALIDATOR MESSAGE>>>` line. Without a finding the prompt is unchanged. A finding of a `people_only` check is not in it |
 | `validate` session events | `validation_ci_end.advisory_issues` | the same records |
 | `run_log.v1` export | `gate.ci` | findings with the check id as `code`, severity `info`, message prefix `[advisory]`; `attrs.advisory_finding_count`, `attrs.advisory_checks` |
 | Replay benchmark | report `advisory`, snapshot `advisory_findings` | messages; they do not decide clean or refused |
@@ -1685,21 +1696,27 @@ A formula that takes the number of days as an input is unchanged.
 ## A limit that the tests try on one side only
 
 A case at exactly $500 shows the amount there. It doesn't show that anything changes at
-$500. The advisory check `complete-source-unit:tests/boundary-one-sided`
-(`harness/both_sides_of_an_edge.py`) notes this for whoever judges the file: "The tests of
-`grant` have `monthly_income` = 500 and nothing above it." It refuses nothing. The other
-case may not exist, such as a fourth month in a quarter, and the file may be right.
+$500. The check `complete-source-unit:tests/boundary-one-sided`
+(`harness/both_sides_of_an_edge.py`) notes this: "The tests of `grant` have
+`monthly_income` = 500 and nothing above it." It is advisory and for people only: it
+refuses nothing, and no model reviewer gets it. The other case may not exist, such as a
+fourth month in a quarter, and the file may be right.
 
-The note names the input, the limit and the open side, once for each. Any case on the other
-side closes it, at any distance, if it asserts the same output. It comes only if:
+The note guesses nothing. `tests/boundary-unexercised` accepts a case at the limit when it
+finds the input there and a comparison that decides the result. The note speaks of that
+input and that comparison. A case of the same output on the other side closes it, at any
+distance, also as the only row of a table. It comes only if all of this holds:
 
 - the output is new, as with the check that every dated version is tested;
-- `tests/boundary-unexercised` asks for a case at the limit, as after "more than", "less
-  than" and "at least", and one counts. The limit is printed in figures;
-- the rule has one formula, and exactly one comparison in it reads the input: the plain
-  input against a named amount or a number that is the printed one.
+- the source prints the limit in figures, as in "more than $500", "less than 19" or "at
+  least 3", and it is no percentage, no calendar year and not one of two ends;
+- every case that counts at the limit has one such input and one such comparison, and they
+  are the same in all of them;
+- the comparison is between the plain input and a named amount or a number that is the
+  printed one, and its sign leaves the same side open as the words of the source;
+- every case that asserts one of these rules gives the input one number.
 
-There is no note for a range with two ends, a calendar year or a percentage.
+If one of these isn't certain, there is no note.
 
 ## Names that hold "family"
 
@@ -1719,6 +1736,57 @@ For `complete-source-unit:structure/branch-unencoded`, a clause ending in
 “this clause (ii), or” can refer to itself. The reader continues to (iii).
 It still treats “clause (i), (ii), or” at the end of (ii) as a possible list
 of references split across lines.
+
+## Paragraphs after a finished sentence on the same line
+
+In U.S. units the outline can leave out a paragraph that begins inside a line, when
+words of a reference stand shortly before it: in `(a) Rent under this section. (b) Fees.`
+it has (a) alone. `complete-source-unit:structure/paragraph-after-reference` lists such
+places if it can't tell whether a rule covers them. It is advisory and for people only:
+the log and the records hold the list, a person looks, and nothing is refused. No model
+reviewer gets it. It is a step of its own beside the outline. The
+outline and every other finding stay as they are, also if the step fails.
+
+The list proves nothing. A rule can cover a place by a citation that this step doesn't
+read, such as `7 CFR § 273.4(b)`, or by an excerpt that is longer than the paragraph. A
+quoted sample can have the form of a paragraph.
+
+**What is listed.** Only this form: a full stop that ends a sentence, one space, a
+label in brackets, one space and a capital letter. The label is the next one after
+exactly one open paragraph, which the outline or this list has. The outline has no
+paragraph there and none with the same address. A listed paragraph goes from its
+label to the next paragraph of the outline or of the list.
+
+**What takes a place off the list.** One of these is enough:
+
+- a rule's `source:` that names this address in this unit. The part around it or a part
+  below it doesn't count;
+- a proof excerpt of a rule that the unit prints once, inside the paragraph, with a
+  word beside the label;
+- an entry of `module.deferred_outputs` for a part that holds the paragraph, with a
+  `reason` that cites this address in the form that the deferral check reads;
+- the paragraph says only "Omitted" or "Reserved". A repealed one is listed.
+
+For every other place the finding names the nearest citation: a `source:` that prints
+the label, or else the deferral around the place. There is one finding for the unit. It
+prints at most 20 places and counts the rest.
+
+Above its last label an address can differ from the law's, since the outline can have
+a level too many or too few there: 42 U.S.C. 1437f(o)(15) stands as (o)(O)(15). A rule
+that cites the law's own address leaves such a place on the list.
+
+**Not listed**, since it isn't clear:
+
+- a paragraph after a shortened word: `col. (2)`, `Pt. (b)`, `5 p.m. (c)`. A word in
+  capitals counts as shortened too, except for a short list of agencies and programs;
+- a paragraph after a semicolon, a colon, a page header such as "(Cont.)", or a
+  sentence with a closing quotation mark;
+- a paragraph that begins with a small letter, a quotation mark or two labels, as in
+  `(b)(1)`;
+- a paragraph inside double quotation marks, and every paragraph of a unit in which a
+  quotation never ends;
+- a first label, such as (1) or (i), and everything after a gap in its series;
+- (i) after (h) if (ii) comes before (j), and a label that fits two open series.
 
 ## Numbered subsections from the publisher's marks in New Zealand
 
@@ -2084,6 +2152,26 @@ precedence. Other explanations in prose can still escape these checks.
 
 ## Numbers that only name something
 
+On US paths, both numeric recall checks ignore the later references in
+`106 CMR 364.950 and 364.970;` by position. The recall text stays intact.
+A three-digit title and CMR must precede a three-digit section with three
+decimal places on one line. Each later section repeats the same three digits
+before the point. A comma, `and`, `or`, `through`, `, and` or `, or` can
+join sections across at most one line break.
+
+The whole list must end at a sentence stop, a semicolon or the end of the text,
+optionally after a closing parenthesis. If another quantity follows the
+semicolon, all numbers stay asked for. A parenthetical such as
+`(TAFDC, EAEDC and SSI only)` may stand between the last section and that end
+when it contains at least two uppercase names of two to six letters, including
+one of at least four. Any other words behind it keep the numbers asked for.
+The usual quantity guard applies to each later section and the entire citation.
+CFR, hyphens, paragraph brackets after the first section, a trailing comma,
+a colon and a following word keep their previous treatment.
+
+Two ambiguities remain. After `106 CMR 364.950 and`, both
+`364.970 (NET and GROSS only);` and `364.970; in dollars` count as references.
+
 Section numbers, act and form numbers, the year of a date, footnote marks and the count of
 a printed list mostly name something. Numeric recall doesn't ask a module for them in these
 printed forms
@@ -2172,6 +2260,25 @@ words around it. It names no number if
 - a formula or a table of values anywhere in the module prints the number, or
 - a formula fits, but the evidence is assigned to other clauses
   ("Evidence that another clause needs").
+
+## Printed last days in poverty tables
+
+`complete-source-unit:tests/formula-branch-unwitnessed` takes a rate in a
+caption, such as "130% of the Federal Poverty Level", as a label if the rules
+hold exactly the rows of the table under it. The rules may state the last day
+that a row prints. For a row marked `1/1/25 - 12/31/25`:
+
+- the size table and the additional amount both state
+  `effective_to: 2025-12-31`, or neither does;
+- the lookup rule and its aliases may run over rows that follow each other
+  without a gap, and then end with the last of them;
+- a test case on the last day counts. A case after it doesn't, if the rules
+  state an end.
+
+Refused: any other end, an end on the largest size or the rate, and an end for a
+row that prints none. If the rules state an end, the check also refuses a table
+with overlapping or repeated rows, or with a printed end that isn't one
+readable date, such as `12/31/26*` or `9/31/26`.
 
 ## A dated share of the poverty level
 
@@ -2481,6 +2588,28 @@ with the refused shape compiles to the same artifact as the module without it.
   module on its base branch that holds such a key is not edited by hand: it
   gets a pending validation fingerprint until its re-encode, or a generated
   migration.
+
+## Named parameters in restatements
+
+`rulespec:source-relation/named-parameter-differs` checks a `restates` record
+with `source_relation.value`. The local and parent references must each name
+one parameter defined in that file. Each may occur in only one pairing.
+Metadata, table rows and exact decimal amounts must agree throughout a
+contiguous run of upstream intervals. A local end may bound an open final
+interval. Every version must be effective. Duplicate and merge keys in either
+file header, the record or either parameter make the comparison ambiguous.
+Any `verification.values` must name only the target and is checked separately.
+Amounts must be plain decimals on both sides, so a federal fraction such as
+`1 / 2` can't be named in `value`: keep the amount and leave the record out.
+An open end is a version without `effective_to`; `effective_to: null` is
+refused.
+
+The record gives no credit for source coverage, proof or tests. Neither the
+record nor the field is required. Values on `sets`, `cites`, `defines` and
+`implements` remain outside this comparison. A reviewer must check which
+rule belongs to each amount. A computation can read another local parameter
+while the record names a correct copy. Swapped limits can pass if their
+records also swap targets. A later upstream change triggers no recheck.
 
 ## Publish the registry
 
