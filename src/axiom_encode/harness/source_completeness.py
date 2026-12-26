@@ -144,6 +144,7 @@ from axiom_encode.harness.publisher_spans import (
     PublisherSpans,
     marked_outline,
 )
+from axiom_encode.harness.rate_as_amount import rate_as_amount_issues
 from axiom_encode.harness.repayment_alternative_evidence import (
     RepaymentAlternativeCoverage,
     certify_repayment_alternatives,
@@ -10781,6 +10782,14 @@ def analyze_complete_source_unit(
             )
             if list_issues:
                 analysis = replace(analysis, issues=(*analysis.issues, *list_issues))
+            rate_issues = rate_as_amount_issues(
+                payload,
+                source_text,
+                corpus_citation_path=corpus_citation_path,
+                numbers=extract_grounding,
+            )
+            if rate_issues:
+                analysis = replace(analysis, issues=(*analysis.issues, *rate_issues))
             if history_notes is not None:
                 as_at_issues = as_at_start_issues(
                     content,
