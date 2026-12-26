@@ -20,6 +20,7 @@ NZ_STORED = "nz/statute/act/public/2007/0097/section/mc-10"
 UNIT = "complete-source-unit:"
 BOUNDARY = UNIT + "tests/boundary-unexercised"
 PAIR = UNIT + "tests/exception-pair-missing"
+BRANCH = UNIT + "tests/formula-branch-unwitnessed"
 SHARES = {
     "one-third": 1 / 3,
     "one-half": 0.5,
@@ -232,7 +233,9 @@ def test_levy(requirement):
     options = dict(
         multiple=True, compound=True, values=(150, 200, 300, 600, 2999, 3000, 3001)
     )
-    assert findings(source, **options) == {UNIT + "tests/formula-branch-unwitnessed"}
+    # "One" of the requirements still counts as a number of the clause (#3190).
+    left = {BRANCH} if requirement == "one of the requirements" else set()
+    assert findings(source, **options) == left
     assert BOUNDARY in findings(source, **options, omit=True)
     assert BOUNDARY in findings(source, **options, relation="<=")
 
@@ -244,6 +247,38 @@ def test_word_multiple():
     options = dict(base="monthly_rate", rate=3, multiple=True)
     assert not findings(source, **options)
     assert BOUNDARY in findings(source, **options, omit=True)
+
+
+@pytest.mark.parametrize("words,factor", [("10 times", 10), ("3 times", 3)])
+def test_a_case_below_the_product_reaches_the_clause(words, factor):
+    source = MULTIPLE.replace("10 times", words)
+    options = dict(multiple=True, rate=factor)
+    assert not findings(source, **options)
+    # No case below the limit, so none in the range that the clause is about.
+    over = 300 * factor + 1
+    assert BRANCH in findings(source, **options, values=(over, over + 1))
+    for wrong in (
+        dict(base="monthly_wages"),
+        dict(rate=factor + 1),
+        dict(product="+"),
+        dict(product="alone", values=(factor, factor + 1)),
+    ):
+        assert findings(source, **{**options, **wrong}) & {BRANCH, BOUNDARY}
+
+
+def test_a_limit_in_a_rule_of_its_own():
+    limit = "levy_limit"
+    cases = [
+        ({"income": income}, {limit: 3000, "levy_applies": 300 < income < 3000})
+        for income in (299, 300, 301, 2999, 3000, 3001)
+    ]
+    source = LEVY.replace("one of the requirements", "a requirement")
+    parameters = {"factor": ("Rate", 10), "base_amount": ("Money", 300)}
+    derived = {
+        limit: ("Money", "base_amount * factor"),
+        "levy_applies": ("Judgment", f"income > base_amount and income < {limit}"),
+    }
+    assert not issues(source, US, parameters, derived, ("income",), cases)
 
 
 def test_twice_asks_for_no_case():

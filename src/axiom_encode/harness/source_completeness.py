@@ -39471,7 +39471,118 @@ def _formula_execution_is_source_branch_witness(
             selector_names,
             dependency_environment=dependency_environment,
         )
-    return any(_interval_contains(interval, value) for value in selector_values)
+    return any(
+        _interval_contains(interval, value) for value in selector_values
+    ) or _case_reaches_scaled_range(
+        execution,
+        branch,
+        interval,
+        rule=rule,
+        case=case,
+        principal_rules=principal_rules,
+        dependency_environment=dependency_environment,
+        formula_environment=formula_environment,
+        execution_environment=execution_environment,
+        operand_declarations=operand_declarations or {},
+        source_text=source_text,
+    )
+
+
+def _case_reaches_scaled_range(
+    execution: _FormulaExecution,
+    branch: SourceStructureBranch,
+    interval: _NumericInterval,
+    *,
+    rule: dict[str, Any],
+    case: dict[str, Any],
+    principal_rules: dict[str, dict[str, Any]],
+    dependency_environment: dict[str, Any],
+    formula_environment: dict[str, Any],
+    execution_environment: dict[str, Any],
+    operand_declarations: Mapping[str, dict[str, Any]],
+    source_text: str,
+) -> bool:
+    """Read "less than 10 times that amount" as a range below 10 times the amount.
+
+    The case must give the amount that the leaf compares with factor * base a value in
+    the range times the base. A range with two printed bounds stays as it is.
+    """
+
+    bound = interval.lower or interval.upper
+    if bound is None or (interval.lower and interval.upper):
+        return False
+    bases = {
+        limit.base_name
+        for _owners, limit in _scaled_boundary_limits(
+            branch,
+            bound,
+            source_text=source_text,
+            amount_names=functools.partial(
+                _module_amount_names,
+                operand_declarations,
+                principal_rules,
+                formula_environment,
+                cases={"": (case,)},
+            ),
+            clause=branch.text.splitlines()[0],
+        )
+    }
+    if not bases:
+        return False
+
+    def value(node: ast.expr) -> float | None:
+        number = _rulespec_runtime_decimal(
+            _evaluate_condition_expression(node, execution_environment)
+        )
+        return None if number is None else float(number)
+
+    for written in (
+        execution,
+        *_derived_percent_of_base_executions(
+            rule,
+            execution,
+            case,
+            principal_rules=principal_rules,
+            dependency_environment=dependency_environment,
+            execution_environment=execution_environment,
+        ),
+    ):
+        expression = _parse_formula_expression(written.leaf)
+        if expression is None:
+            continue
+        for comparison, _negated in _formula_comparisons_with_polarity(expression):
+            operands = (comparison.left, *comparison.comparators)
+            for left, right in zip(operands, operands[1:]):
+                for amount, product in ((left, right), (right, left)):
+                    if not (
+                        isinstance(product, ast.BinOp)
+                        and isinstance(product.op, ast.Mult)
+                    ):
+                        continue
+                    for factor, base in (
+                        (product.left, product.right),
+                        (product.right, product.left),
+                    ):
+                        if not (isinstance(base, ast.Name) and base.id in bases):
+                            continue
+                        numbers = value(amount), value(factor), value(base)
+                        if (
+                            None in numbers
+                            or numbers[2] <= 0
+                            or not math.isclose(numbers[1], float(bound.value))
+                        ):
+                            continue
+                        limit = replace(bound, value=numbers[1] * numbers[2])
+                        if _interval_contains(
+                            replace(
+                                interval,
+                                lower=limit if interval.lower else None,
+                                upper=limit if interval.upper else None,
+                            ),
+                            numbers[0],
+                        ):
+                            return True
+    return False
 
 
 def _unbound_matching_formula_rules(
