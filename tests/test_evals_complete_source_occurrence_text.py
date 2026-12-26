@@ -855,7 +855,7 @@ def test_us_locator_numbers_leave_the_view(window):
         # (an age, a period, an amount) does not cover it.
         (
             "us-co/statute/39/39-37-103",
-            "A person under age 18 who is licensed pursuant to 18 U.S.C. sec. 921 "
+            "A person under age 18 who is licensed pursuant to 18 U.S.C. § 921 "
             "et seq. is exempt.",
             18.0,
         ),
@@ -874,6 +874,15 @@ def test_us_locator_numbers_leave_the_view(window):
 )
 def test_a_same_value_elsewhere_does_not_cover_a_recall_demand(citation, window, value):
     assert _recall_values(window, citation).count(value) == 2
+
+
+def test_us_code_sec_title_is_not_a_recall_demand():
+    # The first window of the test above printed `18 U.S.C. sec. 921`. That title is
+    # no longer a demand; the age is demanded once. With `§` the title still is.
+    citation = "us-co/statute/39/39-37-103"
+    window = "A person under age 18 who is licensed pursuant to 18 U.S.C. sec. 921."
+    assert _recall_values(window, citation) == [18.0]
+    assert _recall_values("Licensed pursuant to 18 U.S.C. sec. 921.", citation) == []
 
 
 def test_cfr_section_sign_title_is_not_a_recall_demand():
