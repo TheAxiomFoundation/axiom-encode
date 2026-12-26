@@ -66,7 +66,7 @@ def test_claude_encode_config_uses_opus_escalation_default(backend):
     )
 
     assert config.initial_model == "claude-sonnet-5-5"
-    assert config.escalation_model == "claude-opus-5-5"
+    assert config.escalation_model == "claude-opus-5-6"
 
 
 @pytest.mark.parametrize("backend", ["codex", "openai"])
