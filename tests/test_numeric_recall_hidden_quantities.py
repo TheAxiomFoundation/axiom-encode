@@ -9,6 +9,7 @@ or its first number opens like a row label.
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -144,10 +145,92 @@ def test_the_words_at_a_number_call_it_a_quantity(words, amount):
     assert _demanded(f"(b) Part B {words}", MASSACHUSETTS) == {amount}
 
 
+THRESHOLD = "(b) Part B applies in a county with a population of {} or more."
+
+
+@pytest.mark.parametrize(
+    ("number", "amount"),
+    [
+        ("one million", 1_000_000),
+        ("two thousand", 2_000),
+        ("three hundred thousand", 300_000),
+        ("1 million", 1_000_000),
+    ],
+)
+def test_a_scale_word_inside_the_number_calls_it_a_quantity(number, amount):
+    source = THRESHOLD.format(number)
+    assert _demanded(source, "us-ma/statute/62/4/block-2") == {amount}
+
+
+@pytest.mark.parametrize(
+    ("words", "amount"),
+    [
+        (". Enter on this form 2,000 if married filing jointly.", 2_000),
+        (" requires the contractor to form 1,200 new training groups.", 1_200),
+        (". Enter on this Form 2,000 if married.", 2_000),
+        (". Enter on the Form 2,000 if married.", 2_000),
+        (". Enter on that Form 2,000 if married.", 2_000),
+        (". Enter on a Form 2,000 if married.", 2_000),
+        (" allows a county To Form 1,200 groups.", 1_200),
+        (". Enter on the form 2,000 if married.", 2_000),
+        (". Enter on each form 2,000 if married.", 2_000),
+        (" uses the Platform 1,500 times.", 1_500),
+    ],
+)
+def test_a_number_that_goes_on_a_form_does_not_name_it(words, amount):
+    # Controls: main asks for each of these too.
+    assert _demanded(f"(b) Part B{words}", MASSACHUSETTS) == {amount}
+
+
+@pytest.mark.parametrize(
+    ("words", "asked"),
+    [
+        # The name is read in the eight characters before the number.
+        ("is on page    1,234.", ()),
+        ("is on page     1,234.", (1_234,)),
+    ],
+)
+def test_a_name_far_from_the_number_does_not_name_it(words, asked):
+    analysis = _analysis(f"(b) Part B {words}", MASSACHUSETTS)
+    assert analysis.source_numeric_occurrence_values == asked
+
+
+@pytest.mark.parametrize(
+    ("words", "quantity"),
+    [
+        ("in Schedule 1,040", False),
+        ("in schedule 1,040", True),
+        ("on the Schedule 1,040", True),
+        ("in Forms 1,040", False),
+        ("on\n            this\n            Form 1,040", True),
+        ("under a LandForm 1,040", True),
+    ],
+)
+def test_which_words_make_a_number_the_name_of_a_form(words, quantity):
+    number = SimpleNamespace(
+        start=len(words) - 5, end=len(words), has_rate_context=False
+    )
+    assert sc._states_a_quantity(words, number) is quantity
+
+
+def test_a_counted_noun_wins_over_the_name_before_the_number():
+    # A control and a limit, as on main: `for each` calls the 1,040 a quantity.
+    source = (
+        "(b) Part B. If eligible, enter the amount from Form 1,040 for each dependent."
+    )
+    assert _demanded(source, MASSACHUSETTS) == {1_040}
+
+
 @pytest.mark.parametrize(
     "words",
     [
         "pays the fee in Form 1,040.",
+        "pays the fee in Forms 1,040.",
+        "pays the fee in Form No. 1,040.",
+        "pays the fee in Schedule 1,040.",
+        "applies under Ordinance Nos. 12,345.",
+        "is on pages 1,234.",
+        "applies under Executive Order No. 14,028.",
         "applies under Ordinance No. 12,345.",
         "follows 100 Stat. 2,085.",
         "is on page 1,234 of volume 12.",

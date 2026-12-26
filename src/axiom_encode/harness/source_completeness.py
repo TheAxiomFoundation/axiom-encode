@@ -3770,9 +3770,12 @@ _CURRENCY_BEFORE = re.compile(
     r"(?:[$€£¥₪]|(?<![A-Za-z])(?:USD|EUR|GBP|CAD|AUD|NZD|CHF|DKK|FRW|kr\.?))\s*\Z"
 )
 _GROUPED_NUMBER = re.compile(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?")
-# `Form 1,040`, `Ordinance No. 12,345`, `100 Stat. 2,085`, `page 1,234`.
-_NAME_BEFORE = re.compile(
-    r"(?<![a-z])(?:nos?\.|stat\.|form|pages?)\s*\Z", re.IGNORECASE
+# `Ordinance No. 12,345`, `100 Stat. 2,085`, `page 1,234`.
+_NAME_BEFORE = re.compile(r"(?<![a-z])(?:nos?\.|stat\.|pages?)\s*\Z", re.IGNORECASE)
+# `Form 1,040`, but not `on this Form 2,000`: there the number is the amount that
+# goes on the form. `form` without a capital names none (`to form 1,200 groups`).
+_FORM_BEFORE = re.compile(
+    r"(?P<used>\b(?i:this|that|the|a|to)\s+)?(?<![A-Za-z])(?:Forms?|Schedule)\s*\Z"
 )
 # The numbers after one that share its unit (`1 and 2 person households`).
 _JOINED_NUMBERS = re.compile(
@@ -3800,14 +3803,17 @@ def _states_a_quantity(text: str, occurrence: NumericOccurrenceLike) -> bool:
         )
 
     joined = _JOINED_NUMBERS.match(text, end)
+    form = _FORM_BEFORE.search(text, max(0, start - 40), start)
     return bool(
         getattr(occurrence, "has_rate_context", False)
+        or _US_LOCATOR_QUANTITY_WORD.search(text, start, end)
         or has_a_unit(end)
         or (joined is not None and has_a_unit(joined.end()))
         or _CURRENCY_BEFORE.search(text, max(0, start - 8), start)
         or (
             _GROUPED_NUMBER.fullmatch(text, start, end)
             and not _NAME_BEFORE.search(text, max(0, start - 8), start)
+            and (form is None or form["used"])
         )
     )
 

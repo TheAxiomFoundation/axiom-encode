@@ -11,6 +11,7 @@ import pytest
 import yaml
 
 from axiom_encode.harness.validator_pipeline import (
+    _unquoted_ancestor_literal_hint,
     evaluate_numeric_grounding_values_scoped,
     find_ungrounded_numeric_issues_scoped,
 )
@@ -113,6 +114,57 @@ def test_the_hint_speaks_only_of_the_rule_that_states_the_number():
     assert "literal: 40" in issue and HINT not in issue
 
 
+def _two_rules(first, second):
+    content = yaml.safe_load(first)
+    content["rules"] += yaml.safe_load(second)["rules"]
+    return find_ungrounded_numeric_issues_scoped(
+        yaml.safe_dump(content),
+        module_source_text=OWN,
+        module_citation_path=UNIT,
+        proof_source_texts=TEXTS,
+    )
+
+
+def test_an_equal_number_of_another_rule_attracts_no_hint():
+    # The atom on the sibling grounds the 40 of `b`; the first rule's 40 is refused.
+    grounded = _module(40, {"corpus_citation_path": SIBLING}, PARENT_ONLY, name="b")
+    (issue,) = _two_rules(_module(40, OWN_QUOTE), grounded)
+    assert "literal: 40" in issue and HINT not in issue
+
+
+def test_equal_numbers_of_two_refused_rules_get_the_hint_once_where_it_belongs():
+    # Control for the hint itself: the second rule's own atom names the unit above.
+    first, second = _two_rules(
+        _module(40, OWN_QUOTE), _module(40, PARENT_ONLY, name="b")
+    )
+    assert HINT not in first and HINT in second
+
+
+def test_a_number_that_no_rule_owns_gets_no_hint():
+    # The reader falls back to one list for the module when it can't tell.
+    paths = frozenset({UNIT})
+    (rule,) = yaml.safe_load(_module(40, PARENT_ONLY))["rules"]
+    owned = (rule, "versions[0].formula")
+    assert HINT in _unquoted_ancestor_literal_hint(40.0, owned, TEXTS, paths)
+    assert _unquoted_ancestor_literal_hint(40.0, None, TEXTS, paths) == ""
+
+
+def test_the_hint_speaks_only_of_an_atom_at_the_path_of_the_number():
+    content = yaml.safe_load(_module(40, OWN_QUOTE))
+    (rule,) = content["rules"]
+    rule["versions"].append({"effective_from": "2021-01-01", "formula": "25"})
+    rule["metadata"]["proof"]["atoms"].append(
+        {"path": "versions[1].formula", "kind": "parameter", "source": PARENT_ONLY}
+    )
+    (issue,) = find_ungrounded_numeric_issues_scoped(
+        yaml.safe_dump(content),
+        module_source_text=OWN,
+        module_citation_path=UNIT,
+        proof_source_texts=TEXTS,
+    )
+    assert "literal: 40" in issue and HINT not in issue
+
+
 @pytest.mark.parametrize(
     "source",
     [
@@ -124,7 +176,8 @@ def test_the_hint_speaks_only_of_the_rule_that_states_the_number():
 def test_the_hint_speaks_only_of_an_unquoted_unit_above(source):
     content = yaml.safe_load(_module(40, OWN_QUOTE))
     atoms = content["rules"][0]["metadata"]["proof"]["atoms"]
-    atoms.append({"path": "source", "kind": "parameter", "source": source})
+    path = "versions[0].formula"
+    atoms.append({"path": path, "kind": "parameter", "source": source})
     (issue,) = _issues(yaml.safe_dump(content))
     assert "A proof atom cites" not in issue
 
