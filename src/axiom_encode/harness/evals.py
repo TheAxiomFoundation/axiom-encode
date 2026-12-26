@@ -22859,8 +22859,8 @@ def _expand_generated_yaml_anchors(
     goes on unchanged, and the later steps treat it as they treat any other file.
 
     A companion test may be as large as a draft may stand for: a case can need
-    hundreds of rows. An alias left in it would end every try, because the review
-    digest refuses the file.
+    hundreds of rows. A shared list or mapping left in it would end every try,
+    because the review digest refuses the file.
     """
     expanded = expand_yaml_anchors(
         content, max_bytes=MAX_WRITTEN_OUT_BYTES if companion else None

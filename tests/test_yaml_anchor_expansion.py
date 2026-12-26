@@ -288,6 +288,7 @@ def test_a_companion_over_the_limit_of_a_module_is_written_out(
     main, written, records = _stage(tmp_path, module, tests)
 
     assert _typed(yaml.safe_load(written)) == _typed(yaml.safe_load(tests))
+    assert "&" not in written and "*" not in written
     assert review_content_sha256(written.encode(), rulespec=False)
     assert [r["file"] for r in records] == ["example.test.yaml"]
     # A module keeps its limit.
@@ -311,6 +312,7 @@ def test_a_history_of_360_rows_with_a_date_is_written_out(tmp_path):
 
     assert len(written) > expansion.MAX_EXPANDED_BYTES > 50 * len(tests)
     assert written.count("fact_0: true") == 4 * 360
+    assert "&" not in written and "*" not in written
     assert yaml.safe_load(written) == yaml.safe_load(tests)
     assert review_content_sha256(written.encode(), rulespec=False)
 
