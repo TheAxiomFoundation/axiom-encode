@@ -123,8 +123,28 @@ _DATE_BEFORE_AMOUNT = re.compile(
     rf"(?<![\w-])(?:Effective|EFFECTIVE)(?:\s+(?i:date))?:?\s+{_MONTH}\s+(?:0?[1-9]|[12][0-9]|3[01])(?:st|nd|rd|th)?,\s*"
     r"(?P<number>(?:19|20)[0-9]{2})(?=\s*\$\s?[0-9])"
 )
+# Any date behind the label, and any full date before an amount.
+_LABELLED_DATE = re.compile(
+    r"(?<![\w-])(?i:(?:effective|eff\.)(?:\s+(?:date|on))?)\s*:?\s*"
+    rf"(?:(?P<month>{_MONTH})\s+(?:(?P<day>[0-9]{{1,2}})(?:st|nd|rd|th)?,?\s+)?"
+    r"(?P<year>(?:19|20)[0-9]{2})"
+    r"|(?P<figures>[0-9]{1,2}/[0-9]{1,2}/(?:[0-9]{4}|[0-9]{2})))(?![0-9])"
+    rf"|(?<![\w-])(?P<month_2>{_MONTH})\s+(?P<day_2>[0-9]{{1,2}})(?:st|nd|rd|th)?,\s*"
+    r"(?P<year_2>(?:19|20)[0-9]{2})(?=\s*\$\s?[0-9])"
+)
 # A date that decides who gets the amount is a rule: `born before January 2, 1960`.
-_DECIDING_DATE = re.compile(r"(?i:\b(?:born|before|after|between|until|since)\b)")
+_DECIDING_WORD = re.compile(
+    r"(?i:\b(?:claims?|filed|dates?\s+of\s+service|contracts?|coverage|balances?|born"
+    r"|prior\s+to|before|after|through|until|since|as\s+of|between)\b)"
+)
+_DATE_GOES_ON = re.compile(r"\b(?:for|if|when|and|or|to)\b")
+# The rest of the date's own line, and the lines that go on with a small letter.
+_REST_OF_LINE = re.compile(r"[^\n]*(?:\n\s*(?=[a-z(])[^\n]*)*")
+_FULL_STOP = re.compile(r"(?<=[a-z0-9)”\"’'][.?!])\s+(?=[A-Z0-9(“\"])")
+_PROSE_GOES_ON = re.compile(r",?\s+[a-z]")
+_AMOUNT_IN_SENTENCE = re.compile(
+    r"[$%¢£€]|(?i:\b(?:percent|per\s+cent|dollars?|cents?)\b)"
+)
 
 # -- footnotes and list counts -------------------------------------------------
 
@@ -139,26 +159,31 @@ _NOTE = re.compile(
     r"(?:An?|The|This|These|That|Those|It|They|For|In|Under|By|To|As|If|When|Where"
     r"|While|Unless|Although|Because|See)\s+[A-Za-z(]"
 )
+_ROW_NUMBER = re.compile(r"(?P<number>[1-9][0-9]?)(?![0-9]|[.,][0-9])")
 _COUNT_WORDS = {
     word: value
     for value, word in enumerate(
         ("two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"), 2
     )
 }
+# Only what a unit must meet is counted here. A count of visits or units is a limit.
 _LIST_COUNT = re.compile(
     rf"(?<![\w-])(?P<number>(?P<word>(?i:{'|'.join(_COUNT_WORDS)}))\s+"
-    r"\((?P<digits>[0-9]{1,2})\))\s+(?P<noun>[a-z]{4,})\b"
+    r"\((?P<digits>[0-9]{1,2})\))\s+(?:[a-z]{3,}\s+)?"
+    r"(?P<noun>requirements?|criteri(?:a|on)|conditions?|tests?)\b"
 )
 _SOME_OF_THEM = re.compile(
     r"(?i:\b(?:least|most|any|than|to|minimum|maximum|of|first|last|other|additional))"
     r"\s+\Z"
 )
-# A count for a period is a limit, wherever the period stands in the sentence.
-_PERIOD = re.compile(
-    r"(?i:\b(?:(?:per|each|every|an?|one|any|within)\s+(?:[a-z]+\s+)?"
-    r"(?:days?|weeks?|months?|quarters?|years?)|daily|weekly|monthly|quarterly"
-    r"|annual(?:ly)?|yearly)\b)"
+# Words of an allowance: with one of them in its sentences, a count is a limit.
+_ALLOWANCE = re.compile(
+    r"(?i:\b(?:visits?|services?|treatments?|items?|units?|days?|weeks?|months?|quarters?"
+    r"|years?|periods?|pregnanc(?:y|ies)|admissions?|persons?|amounts?|daily|weekly"
+    r"|monthly|quarterly|annual(?:ly)?|yearly)\b)"
 )
+# North Carolina's name for the SNAP household.
+_HOUSEHOLD_NAME = re.compile(r"\bFNS units?\b")
 _ITEM_LABELS = (
     re.compile(r"(?<![\w.,$/#&‐-―−(-])(?P<n>[1-9][0-9]?)\.(?=\s+[A-Z(“\"])"),
     re.compile(r"(?<![\w.,$/#&‐-―−(-])(?P<n>[1-9][0-9]?)\)(?=\s+\S)"),
@@ -256,34 +281,117 @@ def _value_follows(text: str, end: int) -> bool:
     )
 
 
+def _date_values(text: str) -> Iterator[tuple[int, int, int]]:
+    """Each date that stands behind the label or before an amount: year, month, day.
+
+    A date that running text goes on from, in a sentence without an amount, belongs to
+    no row or column (``Effective October 1, 2008, a four-tiered ... was implemented``).
+    """
+
+    for match in _LABELLED_DATE.finditer(text):
+        if _PROSE_GOES_ON.match(text, match.end()):
+            stop = _FULL_STOP.search(text, match.end())
+            sentence = text[match.end() : stop.start() if stop else len(text)]
+            if _AMOUNT_IN_SENTENCE.search(sentence) is None:
+                continue
+        if match["figures"]:
+            month, day, year = (int(part) for part in match["figures"].split("/"))
+            yield year if year > 99 else 2000 + year, month, day
+            continue
+        name = (match["month"] or match["month_2"])[:3].lower()
+        yield (
+            int(match["year"] or match["year_2"]),
+            "janfebmaraprmayjunjulaugsepoctnovdec".index(name) // 3 + 1,
+            int(match["day"] or match["day_2"] or 0),
+        )
+
+
+def _date_decides(text: str, date: re.Match[str]) -> bool:
+    """Whether the date's sentence or the heading above it says who gets the amount.
+
+    A word of a claim or a comparison does, and so do words behind the amount that go on
+    from the date (``for each new member``).
+    """
+
+    start = date.start()
+    line = text.rfind("\n", 0, start) + 1
+    heading = text.rfind("\n", 0, len(text[:line].rstrip())) + 1
+    window = max(0, start - _LEAD_IN_WINDOW)
+    # Where the date opens its sentence, the sentence before it counts too.
+    opening = max(
+        (stop.end() for stop in _FULL_STOP.finditer(text, window, start)),
+        default=window,
+    )
+    before = text[min(opening, heading if line else opening) : start]
+    rest = _REST_OF_LINE.match(text, date.end())[0]
+    stop = _FULL_STOP.search(rest)
+    rest = rest[: stop.start()] if stop else rest
+    return (
+        _DECIDING_WORD.search(before) is not None
+        or _DECIDING_WORD.search(rest) is not None
+        or _DATE_GOES_ON.search(rest) is not None
+    )
+
+
 def _first_sentence_is_prose(text: str, start: int) -> bool:
     sentence = _SENTENCE_END.split(text[start : start + 400].lstrip(), maxsplit=1)[0]
     return len(_WORD.findall(sentence)) >= _PROSE_WORDS
 
 
-def _note_spans(text: str) -> Iterator[tuple[str, _Span, _Span]]:
-    from axiom_encode.harness.source_completeness import (
-        _us_locator_opens_line_or_sentence,
-    )
+def _numbered_rows(text: str) -> list[tuple[int, int | None]]:
+    """Where each line starts, with the number it starts with.
 
-    notes = [
-        match
-        for match in _NOTE.finditer(text)
-        if _us_locator_opens_line_or_sentence(text, match.start())
-    ]
+    A text without line breaks is read by sentences: a full stop, a space, and a capital
+    letter or a digit.
+    """
+
+    if "\n" in text.strip():
+        starts = [
+            match.start("row") for match in re.finditer(r"(?m)^\s*(?P<row>\S)", text)
+        ]
+    else:
+        starts = [0, *(match.end() for match in re.finditer(r"\. +(?=[A-Z0-9])", text))]
+    rows = []
+    for start in starts:
+        number = _ROW_NUMBER.match(text, start)
+        rows.append((start, int(number["number"]) if number else None))
+    return rows
+
+
+def _note_spans(text: str) -> Iterator[tuple[str, _Span, _Span]]:
+    notes = list(_NOTE.finditer(text))
     marks: dict[int, int] = {}
     for mark in _NOTE_MARK.finditer(text) if notes else ():
         marks.setdefault(int(mark["mark"]), mark.start())
-    numbers = [int(note["number"]) for note in notes]
-    # A number without its mark opens a row of a table, and so can its neighbours. Two
-    # notes of one number: the page doesn't say which one the mark means.
-    if len(set(numbers)) != len(numbers) or not set(numbers) <= set(marks):
+    if not marks:
         return
-    for number, note in zip(numbers, notes):
+    rows = _numbered_rows(text)
+    places = {start: index for index, (start, _number) in enumerate(rows)}
+    # A number without its mark opens a row of a table, and so can its neighbours.
+    if not {int(note["number"]) for note in notes if note.start() in places} <= set(
+        marks
+    ):
+        return
+    for note in notes:
+        index, number = places.get(note.start()), int(note["number"])
         if (
-            all(
+            index is not None
+            and all(
                 marks.get(other, len(text)) < note.start()
                 for other in range(1, number + 1)
+            )
+            # Two rows with the number, or the next number beside it: a table.
+            and [
+                start for start, row in rows if row == number and start > marks[number]
+            ]
+            == [note.start()]
+            and all(
+                row != number + 1 for _start, row in rows[max(0, index - 1) : index + 2]
+            )
+            # The next row can stand behind a wrapped line.
+            and (
+                number + 1 in marks
+                or next((row for _, row in rows[index + 1 :] if row), 0) != number + 1
             )
             # `1 For each child` counts.
             and not _value_follows(text, note.end("number"))
@@ -295,8 +403,8 @@ def _note_spans(text: str) -> Iterator[tuple[str, _Span, _Span]]:
 def _list_follows(text: str, count: re.Match[str]) -> bool:
     """Whether ``all of the following <noun>:`` opens a list of exactly that length.
 
-    The noun is the counted one, and no period of time stands from the sentence of the
-    count to the colon (``Allow four (4) visits per year``).
+    The noun is the counted one, and no word of an allowance stands from the sentence
+    of the count to the colon (``four (4) criteria per month``).
     """
 
     start, end = count.start(), count.end("noun")
@@ -315,7 +423,7 @@ def _list_follows(text: str, count: re.Match[str]) -> bool:
         if (
             first["n"] != "1"
             or not lead_in.fullmatch(text, end, first.start())
-            or _PERIOD.search(text, opening, first.start())
+            or _ALLOWANCE.search(_HOUSEHOLD_NAME.sub("", text[opening : first.start()]))
         ):
             continue
         values, last = [1], first.end()
@@ -480,11 +588,12 @@ def identifier_form_spans(
         for match in _PUBLIC_ACT.finditer(text):
             if not _value_follows(text, match.end()):
                 yield RULE_PUBLIC_ACT, match.span("number"), match.span()
-    for match in _DATE_BEFORE_AMOUNT.finditer(text):
-        opening = text.rfind("\n", 0, match.start()) + 1
-        for sentence_end in _SENTENCE_END.finditer(text, opening, match.start()):
-            opening = sentence_end.end()
-        if not _DECIDING_DATE.search(text, opening, match.start()):
+    dates = list(_DATE_BEFORE_AMOUNT.finditer(text))
+    # Another date of the text can decide who gets the amount.
+    if dates and len(set(_date_values(text))) > 1:
+        dates = []
+    for match in dates:
+        if not _date_decides(text, match):
             yield RULE_DATE_YEAR, match.span("number"), match.span()
     for match in _SIGNATURE_TIME.finditer(text):
         window = (text, max(0, match.start() - _SIGNATURE_WINDOW), match.start())

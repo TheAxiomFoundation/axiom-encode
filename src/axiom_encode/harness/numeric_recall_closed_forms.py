@@ -262,6 +262,20 @@ _US_CODE_TITLE_BEFORE_SEC = re.compile(
     rf"U\. ?S\. ?C\.,?{_ONE_GAP}[Ss]ecs?\.{_ONE_GAP}[1-9][0-9]{{0,4}}(?![0-9])"
 )
 
+# A column of ages, limits or rates: `Age limit Authority` above `Under 18 U.S.C. Sec.`
+_VALUE_HEADING = re.compile(r"(?i:\b(?:ages?|limits?|rates?)\b)")
+
+
+def _is_under_a_value_heading(text: str, start: int) -> bool:
+    """Whether one of the two lines above names an age, a limit or a rate."""
+
+    above = text[: text.rfind("\n", 0, start) + 1].rstrip()
+    lines = [line for line in above[-_HEADING_WINDOW:].split("\n") if line.strip()]
+    return any(_VALUE_HEADING.search(line) for line in lines[-2:])
+
+
+_HEADING_WINDOW = 2000
+
 
 # What may stand after a citation whose number alone does not prove it: the end
 # of the text, a closing mark, or a word that goes on with the citation. A unit
@@ -427,6 +441,10 @@ def citation_and_address_spans(
     ):
         for pattern in patterns:
             for match in pattern.finditer(text):
+                if pattern is _US_CODE_TITLE_BEFORE_SEC and _is_under_a_value_heading(
+                    text, match.start()
+                ):
+                    continue
                 if _is_free(text, match.start(), match.end()):
                     yield rule, match.span(match.lastgroup), match.span()
     for match in _CFR_LIST.finditer(text):
