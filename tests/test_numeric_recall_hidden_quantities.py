@@ -217,6 +217,45 @@ def test_which_words_make_a_number_the_name_of_a_form(words, quantity):
     assert sc._states_a_quantity(words, number) is quantity
 
 
+@pytest.mark.parametrize(
+    ("instruction", "amounts"),
+    [
+        ("Enter on this page 3,500 if you are blind.", {3_500}),
+        (
+            "Write on the back of this page 1,000 if you are single or 2,000 if married.",
+            {1_000, 2_000},
+        ),
+        (
+            "Enter on each Form 2,000 or the amount on line 7, whichever is less.",
+            {2_000},
+        ),
+        ("Enter on your Form 2,000 if single.", {2_000}),
+        ("Enter on the first page 2,000 if single.", {2_000}),
+        ("Enter on the preceding page 2,000 if single.", {2_000}),
+        ("Enter on the second Form 2,000 if single.", {2_000}),
+    ],
+)
+def test_amounts_entered_on_pages_and_forms(instruction, amounts):
+    assert _demanded(f"(b) Part B. {instruction}", MASSACHUSETTS) == amounts
+
+
+@pytest.mark.parametrize("spaces", [31, 32])  # 31 is a control on the old head.
+def test_spacing_after_form_keeps_the_amount(spaces):
+    source = f"(b) Part B. Enter on this Form{' ' * spaces}2,000 if married."
+    assert _demanded(source, MASSACHUSETTS) == {2_000}
+
+
+@pytest.mark.parametrize("label", ["page", "Form"])
+@pytest.mark.parametrize(
+    "word",
+    "this that the a an each every any your our their its both either 2nd twenty-first".split(),
+)
+def test_word_before_label_across_whitespace(word, label):
+    text = f"on {word}\t{' ' * 45}{label} 2,000"
+    number = SimpleNamespace(start=len(text) - 5, end=len(text))
+    assert sc._states_a_quantity(text, number)
+
+
 def test_a_counted_noun_wins_over_the_name_before_the_number():
     # Control: passes on main too.
     # A limit: `for each` calls the 1,040 a quantity.
@@ -230,6 +269,7 @@ def test_a_counted_noun_wins_over_the_name_before_the_number():
     "words",
     [
         "pays the fee in Form 1,040.",
+        "refers to the instructions in Form 2,106.",  # control on the old head
         "pays the fee in Forms 1,040.",
         "pays the fee in Form No. 1,040.",
         "pays the fee in Schedule 1,040.",  # control: main drops it too

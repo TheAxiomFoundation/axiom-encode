@@ -3771,17 +3771,41 @@ _CURRENCY_BEFORE = re.compile(
 )
 _GROUPED_NUMBER = re.compile(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?")
 # `Ordinance No. 12,345`, `100 Stat. 2,085`, `page 1,234`.
-_NAME_BEFORE = re.compile(r"(?<![a-z])(?:nos?\.|stat\.|pages?)\s*\Z", re.IGNORECASE)
+_NAME_BEFORE = re.compile(r"(?<![a-z])(?:nos?\.|stat\.|(?P<page>pages?))\s*\Z", re.I)
 # `Form 1,040`, but not `on this Form 2,000`: there the number is the amount that
 # goes on the form. `form` without a capital names none (`to form 1,200 groups`).
-_FORM_BEFORE = re.compile(
-    r"(?P<used>\b(?i:this|that|the|a|to)\s+)?(?<![A-Za-z])(?:Forms?|Schedule)\s*\Z"
+_FORM_BEFORE = re.compile(r"(?<![A-Za-z])(?:Forms?|Schedule)\s*\Z")
+_ENTRY_WORD = re.compile(
+    rf"this|that|the|a|an|each|every|any|your|our|their|its|both|either|"
+    rf"preceding|first|{_ENGLISH_ORDINAL_WORD}|\d+(?:st|nd|rd|th)",
+    re.IGNORECASE,
 )
 # The numbers after one that share its unit (`1 and 2 person households`).
 _JOINED_NUMBERS = re.compile(
     r"(?:\s*+(?:,(?:\s*+(?i:and|or)\b)?|[-–]|\b(?i:and|or|to|through)\b)\s*+"
     r"\d++(?:[.,]\d++)*+){1,12}+"
 )
+
+
+def _names_grouped_number(text: str, start: int) -> bool:
+    # Keep the proximity limits for bare names. The word qualifying a page
+    # or form can be outside those limits, especially in fixed-width text.
+    name = _NAME_BEFORE.search(text, max(0, start - 8), start)
+    if name and not name["page"]:
+        return True
+    label = name or _FORM_BEFORE.search(text, max(0, start - 40), start)
+    if not label:
+        return False
+    end = label.start()
+    while end and text[end - 1].isspace():
+        end -= 1
+    begin = end
+    while begin and (text[begin - 1].isalnum() or text[begin - 1] == "_"):
+        begin -= 1
+    word = text[begin:end]
+    if name is None and word.lower() == "to":
+        return False
+    return not _ENTRY_WORD.fullmatch(word)
 
 
 def _states_a_quantity(text: str, occurrence: NumericOccurrenceLike) -> bool:
@@ -3803,7 +3827,6 @@ def _states_a_quantity(text: str, occurrence: NumericOccurrenceLike) -> bool:
         )
 
     joined = _JOINED_NUMBERS.match(text, end)
-    form = _FORM_BEFORE.search(text, max(0, start - 40), start)
     return bool(
         getattr(occurrence, "has_rate_context", False)
         or _US_LOCATOR_QUANTITY_WORD.search(text, start, end)
@@ -3812,8 +3835,7 @@ def _states_a_quantity(text: str, occurrence: NumericOccurrenceLike) -> bool:
         or _CURRENCY_BEFORE.search(text, max(0, start - 8), start)
         or (
             _GROUPED_NUMBER.fullmatch(text, start, end)
-            and not _NAME_BEFORE.search(text, max(0, start - 8), start)
-            and (form is None or form["used"])
+            and not _names_grouped_number(text, start)
         )
     )
 
