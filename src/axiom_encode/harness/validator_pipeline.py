@@ -28715,7 +28715,7 @@ def _whole_notice_in_source(quote: str, source_texts: Mapping[str, str]) -> bool
 def find_unused_modifier_parameter_issues(
     content: str, *, source_texts: Mapping[str, str] | None = None
 ) -> list[str]:
-    """Reject monetary formulas that ignore source-stated modifier parameters."""
+    """Check numeric modifiers and derived formulas using superseded amounts."""
     payload = _rulespec_payload(content)
     if payload is None:
         return []
@@ -28769,6 +28769,9 @@ def find_unused_modifier_parameter_issues(
             parameters.append((name, Decimal(formula.strip().replace(",", ""))))
         if kind != "derived":
             continue
+        if changes:
+            referenced.update(_formula_local_identifiers(formula))
+            used.update(Decimal(raw) for raw, _ in _formula_numeric_literals(formula))
         dtype = str(rule.get("dtype") or "").strip().lower()
         if dtype in {"bool", "boolean", "judgment"}:
             continue
@@ -28779,11 +28782,6 @@ def find_unused_modifier_parameter_issues(
             or _NUMERIC_DERIVED_OUTPUT_NAME_PATTERN.search(name)
         ):
             numeric_derived_formulas[name] = formula
-            if changes:
-                referenced.update(_formula_local_identifiers(formula))
-                used.update(
-                    Decimal(raw) for raw, _ in _formula_numeric_literals(formula)
-                )
 
     used.update(value for name, value in parameters if name in referenced)
     issues = [

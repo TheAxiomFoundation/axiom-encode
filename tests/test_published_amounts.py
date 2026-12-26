@@ -95,6 +95,28 @@ def test_partial_or_missing_notice_is_a_modifier(page):
     assert _modifiers(quote, source_texts={"page": page})
 
 
+@pytest.mark.parametrize("dtype", ["Judgment", "Boolean", "bool"])
+def test_eligibility_cannot_use_only_the_old_limit(dtype):
+    notice = "The maximum resource limit will increase from $2,750 to $3,000."
+    rules = [
+        {
+            "kind": "parameter",
+            "name": name,
+            "source": notice,
+            "versions": [{"formula": value}],
+        }
+        for name, value in (("old_limit", 2750), ("new_limit", 3000))
+    ]
+    version = {"formula": "resources <= old_limit"}
+    rules.append(
+        {"kind": "derived", "name": "eligible", "dtype": dtype, "versions": [version]}
+    )
+    issues = find_unused_modifier_parameter_issues(yaml.safe_dump({"rules": rules}))
+    assert any("old amount $2750" in issue and "$3000" in issue for issue in issues)
+    version["formula"] = "resources <= new_limit"
+    assert not find_unused_modifier_parameter_issues(yaml.safe_dump({"rules": rules}))
+
+
 def test_quote_cannot_insert_a_paragraph_boundary():
     quote = "The allowance increases to $500\n\nThe payment decreases to $25."
     assert _modifiers(
