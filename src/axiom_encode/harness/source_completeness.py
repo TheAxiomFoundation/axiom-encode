@@ -42704,13 +42704,13 @@ def _case_dependency_environment(
                     if allow_bound_row_assertions
                     else None,
                 )
-                if (
-                    asserted is _UNRESOLVED_CONDITION_VALUE
-                    or not _asserted_formula_runtime_values_equal(
+                if asserted is _UNRESOLVED_CONDITION_VALUE or not (
+                    _asserted_formula_runtime_values_equal(
                         rule,
                         value,
                         asserted,
                     )
+                    or _asserted_repeating_fraction(rule, value, asserted)
                 ):
                     continue
             if judgment is not None and bridged_judgments is not None:
@@ -43016,6 +43016,27 @@ def _asserted_formula_runtime_values_equal(
         asserted_number,
         actual_kind="integer" if type(runtime) is int else "decimal",
         expected_kind="integer" if type(asserted) is int else "decimal",
+    )
+
+
+def _asserted_repeating_fraction(
+    rule: Mapping[str, Any], runtime: Any, asserted: Any
+) -> bool:
+    """Whether a case asserts a ratio such as 100 / 300 as exactly as YAML can hold it.
+
+    The replay has 28 digits of one-third and the case at most 17, so the two are never
+    equal. Only a plain fraction counts, and only its own nearest number: 0.3333 doesn't
+    stand for one-third, nor does 333333333 / 999999998. Money is asserted in cents.
+    """
+
+    replayed = _rulespec_runtime_decimal(runtime)
+    if replayed is None or rule.get("dtype") == "Money":
+        return False
+    fraction = Fraction(replayed).limit_denominator(9_999)
+    return asserted == float(fraction) and replayed == (
+        _rulespec_decimal_binary_operation(
+            Decimal(fraction.numerator), Decimal(fraction.denominator), "SLASH"
+        )
     )
 
 
