@@ -14,7 +14,7 @@ it. No program file and no copy of one may stand in another folder, and no symli
 or submodule may come in anywhere, because a path could then lead around this.
 
 A test that a page marks as a requirement (``metadata.requirement``) may not drop out
-of a program that uses it, whichever of these ways the change takes.
+of a program that uses it, whichever of these ways the change takes (``lost_tests``).
 """
 
 from __future__ import annotations
@@ -82,7 +82,7 @@ def problems(change: Change) -> list[str]:
             reason = str(error)
         if reason:
             found.append(f"{unit}: {reason}")
-    return [*found, *_lost_tests(change)]
+    return found
 
 
 # --- a program file and its record ------------------------------------------
@@ -291,7 +291,8 @@ def marked_tests(commit: Commit, program: str) -> set[Mark]:
     return found
 
 
-def _lost_tests(change: Change) -> list[str]:
+def lost_tests(change: Change) -> list[str]:
+    """Marked rules that a program on main uses and no longer uses after the change."""
     if not any(map(is_yaml, change.changed)):
         return []
     try:

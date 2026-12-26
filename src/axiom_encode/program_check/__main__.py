@@ -15,9 +15,11 @@ KEY = "AXIOM_ENCODE_APPLY_SIGNING_PUBLIC_KEY"
 
 def refusals(change: Change, public_key: str | None) -> list[str]:
     """Why the change can't go in; empty if it can."""
+    lost = programs.lost_tests(change)
     if change.restores_main:
-        return []
-    return [*programs.problems(change), *rule_files.problems(change, public_key)]
+        return lost
+    found = [*programs.problems(change), *rule_files.problems(change, public_key)]
+    return [*found, *lost]
 
 
 def main(argv: list[str] | None = None) -> int:

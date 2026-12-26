@@ -35,7 +35,7 @@ The second lock reads records with `program_assemble.signing_evidence` and the g
 
 The new state is GitHub's merge of the pull request with main, or the merge group. The old state is the newest commit on main's own line that the new state contains. Git's merge base would not do: it can name a commit of a merged branch that never stood on main. Without the whole history the check refuses.
 
-A change that puts back one of main's last 20 states, file for file, passes. The shared validator allows the same.
+A change that puts back one of main's last 20 states, file for file, passes if no marked test drops out. The shared validator allows such a change too.
 
 The check reads the pull request as Git objects. It runs scripts from main only, in an empty folder and without the run's environment.
 

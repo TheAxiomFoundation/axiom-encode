@@ -142,7 +142,7 @@ FIRST = {
     SERIES: '{"series": []}',
     YEARS_SCRIPT: YEARS,
     CHAPTER_SCRIPT: CHAPTERS,
-    SNAP: program("snap", "lives_here"),
+    SNAP: program("snap", "lives_here", "somebody"),
     TANF: program("tanf", "poor"),
     CHAPTER: "program: us/ch01\noutputs: [duty]\nscope:\n  - us:policies/table\n",
     CHAPTER_RULES: rules("duty", imports=("us:policies/table",)),

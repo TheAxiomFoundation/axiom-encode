@@ -29,7 +29,7 @@ from tests.program_check_repo import (
     rules,
 )
 
-BY_HAND = program("snap", "poor", "lives_here", "somebody")
+BY_HAND = program("snap", "poor", "lives_here")
 
 
 @pytest.fixture(scope="module")
@@ -358,13 +358,14 @@ def test_a_script_gets_nothing_of_the_runs_environment(repo, monkeypatch) -> Non
 
 
 def test_a_marked_test_may_not_drop_out(repo) -> None:
-    """Not by a change of the program, and not by an older version either."""
+    """Not by an older version of the program, also if all of main goes back with it."""
     repo.write({SNAP: program("snap", "poor")})
     repo.commit("before the test was there")
     repo.write({SNAP: program("snap", "poor", "lives_here")})
     repo.commit("with the test")
-    refused = one(repo.refused({SNAP: program("snap", "poor")}))
-    assert "lives_here" in refused and "drops out" in refused
+    for more in ({}, {"README.md": "x\n"}):
+        refused = one(repo.refused({SNAP: program("snap", "poor"), **more}))
+        assert "lives_here" in refused and "drops out" in refused
     repo.git("switch", "-q", "--detach", "main")
     assert repo.refused({SNAP: None}) == []
 
