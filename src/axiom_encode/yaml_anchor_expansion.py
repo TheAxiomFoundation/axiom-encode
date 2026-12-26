@@ -23,8 +23,9 @@ This compares parsers. It does not run the rules engine.
 
 Otherwise the text comes back unchanged. That holds for a merge key (``<<``), a
 repeated key, an alias inside its own anchor, an explicit tag, a file that does
-not parse, and a result larger than `MAX_EXPANDED_BYTES`. The later staging steps
-and checks treat such a text as they did before.
+not parse, and a result larger than the limit: `MAX_EXPANDED_BYTES`, or the
+``max_bytes`` of the caller. The later staging steps and checks treat such a text
+as they did before.
 """
 
 from __future__ import annotations
@@ -97,11 +98,17 @@ def _compose(text: str) -> tuple[yaml.Node | None, list[yaml.Node]]:
 class _Writer:
     """Write a node as text, up to a number of characters in total."""
 
-    def __init__(self, text: str, scalars: dict[int, tuple[int, int]], newline: str):
+    def __init__(
+        self,
+        text: str,
+        scalars: dict[int, tuple[int, int]],
+        newline: str,
+        limit: int,
+    ):
         self.text = text
         self.scalars = scalars
         self.newline = newline
-        self.left = MAX_EXPANDED_BYTES
+        self.left = limit
         self.quoted: dict[int, str] = {}
         #: False where a comment follows, which a literal block could swallow.
         self.literals = True
@@ -234,7 +241,9 @@ def _alias_text(alias: _Alias, writer: _Writer) -> str:
     return writer.value(node, alias.column + 2)
 
 
-def _edits(text: str, aliased: list[yaml.Node]) -> list[tuple[int, int, str]]:
+def _edits(
+    text: str, aliased: list[yaml.Node], limit: int
+) -> list[tuple[int, int, str]]:
     """The replacements that take every anchor and alias out of ``text``."""
 
     edits: list[tuple[int, int, str]] = []
@@ -291,7 +300,7 @@ def _edits(text: str, aliased: list[yaml.Node]) -> list[tuple[int, int, str]]:
                 end = blanks.end()
             aliases.append(_Alias(start, end, aliased[len(aliases)], place, column))
         previous = token
-    writer = _Writer(text, scalars, "\r\n" if "\r\n" in text else "\n")
+    writer = _Writer(text, scalars, "\r\n" if "\r\n" in text else "\n", limit)
     for alias in aliases:
         written, start = _alias_text(alias, writer), alias.start
         if alias.place == "value":
@@ -372,17 +381,19 @@ def _means_the_same(text: str, expanded: str) -> bool:
     )
 
 
-def expand_yaml_anchors(text: str) -> str:
+def expand_yaml_anchors(text: str, *, max_bytes: int | None = None) -> str:
     """Return ``text`` with every alias written out, or unchanged.
 
-    A text without an anchor comes back byte for byte.
+    A text without an anchor comes back byte for byte. So does one whose result
+    is larger than ``max_bytes``, by default `MAX_EXPANDED_BYTES`.
     """
 
     if "&" not in text:
         return text
+    limit = MAX_EXPANDED_BYTES if max_bytes is None else max_bytes
     try:
         root, aliased = _compose(text)
-        edits = _edits(text, aliased)
+        edits = _edits(text, aliased, limit)
         if root is None or not edits:
             return text
         parts: list[str] = []
@@ -391,7 +402,7 @@ def expand_yaml_anchors(text: str) -> str:
             parts += (text[position:start], written)
             position = end
         expanded = "".join((*parts, text[position:]))
-        if len(expanded.encode("utf-8")) > MAX_EXPANDED_BYTES:
+        if len(expanded.encode("utf-8")) > limit:
             return text
         return expanded if _means_the_same(text, expanded) else text
     except (_NotExpandable, yaml.YAMLError, ValueError, RecursionError):

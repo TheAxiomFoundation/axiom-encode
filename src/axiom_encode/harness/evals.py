@@ -172,7 +172,11 @@ from axiom_encode.yaml_anchor_expansion import expand_yaml_anchors, same_data
 from axiom_encode.yaml_serialization import safe_dump_yaml
 
 from ..replacement_check import _load_yaml as load_replacement_record_yaml
-from ..yaml_anchor_limit import OversizedDraftError, check_written_out_size
+from ..yaml_anchor_limit import (
+    MAX_WRITTEN_OUT_BYTES,
+    OversizedDraftError,
+    check_written_out_size,
+)
 from . import import_load_guard as _import_load_guard
 from . import surrounding_context as _surrounding_context
 from .amendment_timing import amendment_timing_issues
@@ -22853,8 +22857,14 @@ def _expand_generated_yaml_anchors(
     escaped apostrophe, joined excerpt) and before the interpretation check, the
     later staging steps and the review digest. A file that is not written out
     goes on unchanged, and the later steps treat it as they treat any other file.
+
+    A companion test may be as large as a draft may stand for: a case can need
+    hundreds of rows. An alias left in it would end every try, because the review
+    digest refuses the file.
     """
-    expanded = expand_yaml_anchors(content)
+    expanded = expand_yaml_anchors(
+        content, max_bytes=MAX_WRITTEN_OUT_BYTES if companion else None
+    )
     if companion and not _comma_step_reads_the_same(content, expanded):
         return content
     _record_pipeline_repair(
@@ -25214,7 +25224,9 @@ def _materialize_tests_only_repair_artifact(
     if test_content is None:
         return False
     written_test_content = test_content
-    test_content = expand_yaml_anchors(written_test_content)
+    test_content = expand_yaml_anchors(
+        written_test_content, max_bytes=MAX_WRITTEN_OUT_BYTES
+    )
     model_test_content = test_content
     if not _preserves_companion_test_cases(
         repair_candidate.tests, test_content, required_test_case_contracts
