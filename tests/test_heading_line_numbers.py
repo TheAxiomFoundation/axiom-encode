@@ -77,6 +77,9 @@ def _demanded(text: str) -> list[float]:
         ("Part .25 of a unit", [0.25]),
         ("Schedule 2: 500", [500]),
         ("Part K50 for rent", [50]),
+        ("Part 2, 18 and over", [18]),
+        ("Schedule 2, 65 or older", [65]),
+        ("Chapter: 3300 Sample Groups Program: QX 60 or over is exempt", [60]),
     ],
 )
 def test_a_line_of_text_keeps_its_numbers(line: str, numbers: list[float]) -> None:
@@ -97,7 +100,7 @@ def test_a_line_of_text_keeps_its_numbers(line: str, numbers: list[float]) -> No
         "Chapter 10-B",
         "CHAPTER 67:46:04",
         "CHAPTER 67 : 46 : 15",
-        "Chapter: 1600 Assets",
+        "Chapter: 3600 Samples",
         "Chapter | 704",
         "REGULATION 14(6)(a)",
         # The label and a title, with every separator.
@@ -112,6 +115,7 @@ def test_a_line_of_text_keeps_its_numbers(line: str, numbers: list[float]) -> No
         "CHAPTER M02 NONFINANCIAL REQUIREMENTS",
         "Schedule K-1 (Form 1065) Partner\u2019s share of income",
         "Regulation .07N adopted",
+        "Regulation .07",
         "CHAPTER SEVEN: INCOME",
         "PART 2 Hours of work",
         "Schedule 5 or 5A to the Act",
@@ -128,8 +132,8 @@ def test_a_line_of_text_keeps_its_numbers(line: str, numbers: list[float]) -> No
         "CHAPTER 206 MEDICAID (CATEGORIES 006, 017, 037 and 086)",
         # A page head, and a paragraph number with its dash.
         "Chapter 660-2-4 Human Resources Supp. 3/31/95 4-56",
-        "Chapter: 2000 Coverage Groups Program: FS 6",
-        "Chapter: 1800 Income Program: MSSI, SFP 14",
+        "Chapter: 3300 Sample Groups Program: QX 6",
+        "Chapter: 4100 Sample Money Program: QX, ZB 14",
         "CHAPTER 7 Capital 63.\u2014 Calculation of capital",
         "PART 11 Students CHAPTER 1 General 73.\u2014 Interpretation",
         "Chapter 4 Household Factors 4 . 2 H O U S I N G",
@@ -149,6 +153,7 @@ def test_a_heading_asks_for_no_number(line: str) -> None:
         ("Part B Resource limit (2000)", [2000]),
         ("Part 6 Income from 2000 to 3000", [3000]),
         ("Part 3 Payment for 2000 dollars", [2000]),
+        ("Part 4 The limit is set for 2027. It applies to all", [2027]),
         ("Part 3 Training in 2000 hours", [2000]),
         ("Schedule H 1950 per month", [1950]),
         ("Part 3 Fee CHF 15.\u2014 for adults", [15]),
@@ -168,22 +173,22 @@ def test_other_numbers_in_a_title_count(line: str, numbers: list[float]) -> None
     ("line", "numbers"),
     [
         (
-            "Chapter: 2000 Coverage Groups Program: FS 6 groups with less than $25 "
+            "Chapter: 3300 Sample Groups Program: QX 6 groups with less than $25 "
             "in assets qualify.",
             [25],
         ),
         (
-            "Chapter: 0600 Application Processing Program: MSSI, SFP 9 0640.0105 Time "
-            "Standards (MSSI) Decide by the 45th day. See passage 0610.0402.",
+            "Chapter: 0900 Sample Steps Program: QX, ZB 9 0940.0105 Time "
+            "Limits (QX) Decide by the 45th day. See passage 0910.0402.",
             [45],
         ),
         (
-            "Chapter: 1400 Technical Requirements Program: TCA 38 member\u2019s needs "
+            "Chapter: 5200 Sample Terms Program: ZB 38 member\u2019s needs "
             "are met for 14 days.",
             [14],
         ),
         # Without its page number the head ends at the program codes.
-        ("Chapter: 2600 Benefits Program: FS 30 days after the notice", [30]),
+        ("Chapter: 6600 Sample Pay Program: QX 30 days after the notice", [30]),
         ("PART 5 The components 18.\u2014(1) The component is \u00a337.95.", [37.95]),
         ("Part 1 (Chapters 100 to 900) covers 60 days.", [60]),
     ],
@@ -213,22 +218,22 @@ rules:
     ("line", "text_numbers", "heading_numbers"),
     [
         (
-            "Chapter: 1700 Work Rules Program: FS 28 3. people who retire under the "
+            "Chapter: 7700 Sample Work Program: QX 28 3. people who retire under the "
             "age of 58, take a job of 95 hours/month or earn at least $640 monthly",
             [58, 95, 640],
-            [1700, 28],
+            [7700, 28],
         ),
         (
-            "Chapter: 0700 Case Processing Program: FS 8 2. If the papers arrive after "
+            "Chapter: 0500 Sample Cases Program: QX 8 2. If the papers arrive after "
             "the 25th day but by the 55th day, approve the case.",
             [25, 55],
-            [700, 8],
+            [500, 8],
         ),
         (
-            "Chapter: 2100 Household Groups Program: FS 7 households, except for under "
+            "Chapter: 8100 Sample Homes Program: QX 7 households, except for under "
             "$15 cash cases, are in the first group.",
             [15],
-            [2100, 7],
+            [8100, 7],
         ),
         (
             "Chapter 6 Household Factors 6 . 5 H O U S I N G A person who stays for "
@@ -262,7 +267,7 @@ def test_the_danish_reading_does_the_same() -> None:
 
 
 def test_the_numbers_keep_their_places() -> None:
-    text = "The rule.\n  \u201cChapter: 2000 Groups Program: FS 6 Pay $25 for 14 days.\u201d"
+    text = "The rule.\n  \u201cChapter: 3300 Groups Program: QX 6 Pay $25 for 14 days.\u201d"
     found = extract_typed_numeric_inventory_occurrences_from_text(text)
 
     assert [text[item.start : item.end] for item in found] == ["25", "14"]
@@ -315,7 +320,7 @@ def test_a_line_without_a_label_reads_as_any_other_line(word: str, amount: int) 
     [
         lambda run: f"Part{run}x",
         lambda run: f"Part 3{run},{run}x",
-        lambda run: f"Chapter: 2000 A{run}x",
+        lambda run: f"Chapter: 3300 A{run}x",
         lambda run: f"Part 3 {'Title ' * len(run)}x 2027",
     ],
 )

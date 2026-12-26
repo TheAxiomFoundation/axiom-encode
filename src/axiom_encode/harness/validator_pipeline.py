@@ -2680,13 +2680,15 @@ _STRUCTURAL_LOCATOR_END = (
 # that a form names are removed; every other number on the line counts, also in
 # a title: `_structural_heading_spans` lists the forms.
 _HEADING_WORD = r"(?i:PART|CHAPTER|SCHEDULE|REGULATION)"
-# A number before a unit is a quantity, not a label. A title has a capital
-# (`Part 2 Hours of work`), so only a small letter makes a unit.
+# A number before a unit or a word for an age or limit (`18 and over`) is a
+# quantity, not a label. A title has a capital (`Part 2 Hours of work`), so only
+# a small letter makes a unit.
 _HEADING_NO_UNIT_AFTER = (
     r"(?!(?:\s*-)?\s*(?:\([a-z -]{3,30}\)\s*)?"
     r"(?:%|per\s?cent|cents?\b|dollars?\b|pounds?\b|euros?\b|"
     r"(?:calendar\s+|working\s+|business\s+|consecutive\s+)?"
     r"(?:years?|months?|weeks?|days?|hours?|minutes?)\b|"
+    r"(?:and|or)\s+(?:older|over|younger|under|more|less)\b|"
     r"persons?\b|people\b|members\b|member(?![\w'’])|times\b))"
 )
 _HEADING_LABEL_END = r"(?![\w$£€%]|[.,:-]\d)" + _HEADING_NO_UNIT_AFTER
@@ -2729,8 +2731,8 @@ _STRUCTURAL_HEADING_WORD_BEFORE_QUANTITY_PATTERN = re.compile(
     rf"{_HEADING_WORD}\s+(?=\d[\d.,]*(?!{_HEADING_NO_UNIT_AFTER}))"
 )
 # A page head that the stored text runs into the page ends at the page number
-# behind its program codes (`Chapter: 2000 Coverage Groups Program: FS 2`); the
-# page prints its section numbers with four and four digits (`2010.0105`).
+# behind its program codes (`Chapter: 3300 Sample Groups Program: QX 2`); the
+# page prints its section numbers with four and four digits (`3310.0105`).
 _STRUCTURAL_PROGRAM_PAGE_HEAD_PATTERN = re.compile(
     r"(?i:CHAPTER):\s+\d{4}\s+[A-Z][^\d$%:]{2,80}?\s(?:Program|Definitions):\s+"
     r"[A-Z]{1,5}(?:(?:,\s?|[/-])[A-Z]{1,5})*(?!\S)"
@@ -2766,7 +2768,8 @@ _STRUCTURAL_HEADING_FORM_YEAR_PATTERN = re.compile(
     r"(?P<year>(?:19|20)\d{2}(?:\s+Page\s+\d{1,3})?)(?!\S)" + _HEADING_NO_UNIT_AFTER
 )
 # The section number behind a chapter's title that starts with the chapter's
-# own number: `Chapter 7 Eligibility factors 7 . 1 RESIDENCY`.
+# own number, behind a word with a capital: `Chapter 7 Eligibility Factors
+# 7 . 1 RESIDENCY`.
 _STRUCTURAL_HEADING_SECTION_PATTERN = re.compile(
     r"(?i:CHAPTER)\s+(?P<chapter>\d{1,3})[.:]?\s+"
     r"(?:[A-Z][^\d.;!?$£€%]{0,120}\s)?[A-Z(][^\s\d.;!?$£€%]*\s+"
