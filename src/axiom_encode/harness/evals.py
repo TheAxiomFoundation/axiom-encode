@@ -24895,7 +24895,7 @@ def _without_repair_start(document: object, name: str) -> object:
     rest = copy.deepcopy(document)
     for rule in rest["rules"]:
         if isinstance(rule, dict) and rule.get("name") == name:
-            del rule["versions"][0]["effective_from"]
+            rule["versions"][0].pop("effective_from", None)
             rule.pop("proof", None)
             if isinstance(rule.get("metadata"), dict):
                 rule["metadata"].pop("proof", None)

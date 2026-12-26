@@ -609,7 +609,7 @@ def test_a_file_that_the_model_wrote_itself_is_read_the_same_way(
     "other",
     [
         _rules(_short(day="'2025-07-01'")),
-        _rules(FIRST).replace("FILE: 2.yaml", "FILE: statutes/26/1/j/2.yaml"),
+        "=== FILE: statutes/26/1/j/2.yaml ===\nformat: rulespec/v1\nrules:\n" + FIRST,
         f"=== FILE: 2.test.yaml ===\n{TESTS}",
         "=== FILE: 2.yaml ===\n",
     ],
@@ -715,6 +715,14 @@ def test_a_move_that_changes_more_than_the_start_and_the_proof_is_refused():
     ):
         with pytest.raises(ValueError, match="rule `first_rate`: .* write the whole"):
             evals._with_moved_rule(document, "first_rate", {**moved, **change})
+
+
+def test_the_move_itself_makes_the_comparison():
+    # Two rules of one name: the move of the first would replace the other one.
+    document = yaml.safe_load(MODULE)
+    document["rules"][1]["name"] = "first_rate"
+    with pytest.raises(ValueError, match="would change more than the start"):
+        evals._whole_repair_start_rules(yaml.safe_load(_short()), document, {})
 
 
 def test_the_candidate_itself_stays_as_it_is_when_a_rule_moves():
