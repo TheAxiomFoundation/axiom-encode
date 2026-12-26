@@ -274,6 +274,7 @@ from .publisher_history_notes import (
 from .publisher_spans import corpus_publisher_spans
 from .repair_answer import (
     REPAIR_START_KEYS,
+    RULES_SHARED_TEXT,
     repair_answer_issue,
     repair_start_day_issue,
     rules_share_text,
@@ -12063,7 +12064,8 @@ def generalist_review_source(
 #: builds on: old and new day, cited document and quote. `start_now` or `quote_now`
 #: says what a later whole rule put in their place. The entry `rules_shared_text`
 #: says that the rules of the model's text held an anchor, an alias or a merge key;
-#: the next try then takes no short answer. Recorded only: no gate reads it.
+#: the next try then takes no short answer, and its prompt offers none. It is a
+#: note, so no count of repairs includes it. Recorded only: no gate reads it.
 #: Trimming leading or trailing whitespace
 #: and binding `module.source_verification` are not repairs and are not
 #: recorded. `None` outside a recording invocation.
@@ -13535,9 +13537,15 @@ def _run_single_eval_once(
         relative_output,
         policy_repo_path=policy_path,
     )
-    # Only a run that generates from a repair candidate takes short answers.
+    # Only a run that generates from a repair candidate takes short answers, and the
+    # prompt offers none that the overlay would refuse whatever it says.
     repair_starts = (
-        {"repair_starts": True} if generate_from_candidate is not None else {}
+        {"repair_starts": True}
+        if generate_from_candidate is not None
+        and not _candidate_shares_rules(
+            validation_retry_candidate or generate_from_candidate
+        )
+        else {}
     )
     prompt = _build_eval_prompt(
         citation,
@@ -23213,7 +23221,7 @@ def _normalize_main_eval_content_steps(
         records.append(
             {
                 "phase": "staging",
-                "repair": _RULES_SHARED_TEXT,
+                "repair": RULES_SHARED_TEXT,
                 "file": target_path.name,
                 "before_sha256": digest,
                 "after_sha256": digest,
@@ -24338,14 +24346,21 @@ def _complete_oracle_hint_test_outputs(
     return safe_dump_yaml(normalized_cases, sort_keys=False).strip() + "\n"
 
 
-_RULES_SHARED_TEXT = "rules_shared_text"
-
-
 def _shares_rules(content: str) -> bool:
     try:
         return rules_share_text(content)
     except yaml.YAMLError:
         return False
+
+
+def _candidate_shares_rules(candidate: ValidationRetryCandidate) -> bool:
+    """Whether every short answer on this candidate is refused: its rules, or those of
+    the text that the model sent for it, hold an anchor, an alias or a merge key."""
+
+    return _shares_rules(candidate.rulespec) or any(
+        record.get("repair") == RULES_SHARED_TEXT
+        for record in candidate.pipeline_repairs or ()
+    )
 
 
 def _refused_repair_answer(content: str | None, repair_base: str | None) -> bool:
@@ -25568,11 +25583,7 @@ def _overlay_validation_retry_candidate(
             generated_rules,
             preserved,
             earlier_starts,
-            shared=rules_share_text(candidate.rulespec)
-            or any(
-                record.get("repair") == _RULES_SHARED_TEXT
-                for record in candidate.pipeline_repairs or ()
-            ),
+            shared=_candidate_shares_rules(candidate),
         )
     elif short := _repair_start_items(generated_rules):
         raise ValueError(

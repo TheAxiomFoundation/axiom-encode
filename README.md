@@ -359,10 +359,12 @@ A short answer is also refused when its own `rules`, or those of the candidate,
 hold a YAML anchor, an alias or a merge key (`<<`), because one line can then
 belong to several rules. For a candidate that an earlier try of the run wrote, the
 text that the model sent decides, not the staged copy with its anchors written
-out. Write the whole rule in that case.
+out. Write the whole rule in that case; the prompt of a try on such a candidate
+doesn't offer the short form.
 
 In such a run the encoder refuses every answer that has two sections for one
-file, and every answer whose module writes a key twice in one mapping; for the key
+file, every answer that writes its rules as one mapping, without a dash before each
+rule, and every answer whose module writes a key twice in one mapping; for the key
 it names both values. In a short answer a key that a merge brings in counts too.
 Repeated keys in the companion test file are not looked for here.
 

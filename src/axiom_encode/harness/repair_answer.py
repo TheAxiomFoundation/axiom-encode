@@ -15,6 +15,10 @@ import yaml
 from .unique_key_yaml import UniqueKeySafeLoader
 
 REPAIR_START_KEYS = frozenset({"repair_start", "repair_start_proof"})
+#: An entry of a run's ``pipeline_repairs`` that is a note, not a step that changed
+#: bytes, so ``pipeline_repair_count`` leaves it out: the rules of the model's text
+#: held an anchor, an alias or a merge key.
+RULES_SHARED_TEXT = "rules_shared_text"
 _MERGE_TAG = "tag:yaml.org,2002:merge"
 _SHOWN_CHARACTERS = 80
 _DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
@@ -41,8 +45,9 @@ def repair_start_day_issue(name: object, value: object) -> str:
 
 
 def repair_answer_issue(content: str) -> str | None:
-    """Why this answer is refused unread: a repeated key, a start that is no day, or
-    a short answer among rules with an anchor, an alias or a merge key.
+    """Why this answer is refused unread: a repeated key, ``rules`` as one mapping, a
+    start that is no day, or a short answer among rules with an anchor, an alias or a
+    merge key.
 
     A key is repeated when one mapping writes it twice. In a short answer
     (``repair_start``) a key that a merge (``<<``) brings in counts too; elsewhere
@@ -56,6 +61,7 @@ def repair_answer_issue(content: str) -> str | None:
         rules = _rule_items(loader, root)
         return (
             _repeated_key_issue(loader, content, root, rules)
+            or _unlisted_rules_issue(loader, root)
             or _start_issue(loader, content, rules)
             or _shared_text_issue(loader, content, rules)
         )
@@ -93,6 +99,15 @@ def _merged_entries(node: yaml.MappingNode) -> list[_Entry]:
     return entries
 
 
+def _name(loader: yaml.SafeLoader, entries: list[_Entry]) -> str | None:
+    names = [
+        value.value
+        for key, value in entries
+        if _key(loader, key) == "name" and isinstance(value, yaml.ScalarNode)
+    ]
+    return names[0] if len(names) == 1 else None
+
+
 def _rule_items(
     loader: yaml.SafeLoader, root: yaml.Node | None
 ) -> list[tuple[yaml.MappingNode, str, list[_Entry]]]:
@@ -106,13 +121,7 @@ def _rule_items(
             if not isinstance(item, yaml.MappingNode):
                 continue
             entries = _entries(item)
-            names = [
-                entry.value
-                for entry_key, entry in entries
-                if _key(loader, entry_key) == "name"
-                and isinstance(entry, yaml.ScalarNode)
-            ]
-            label = names[0] if len(names) == 1 else f"rules[{index}]"
+            label = _name(loader, entries) or f"rules[{index}]"
             items.append((item, label, entries))
     return items
 
@@ -192,6 +201,24 @@ def _repeated_key_issue(
             children = [child for entry in node.value for child in entry]
         # Last in, first out: the first repeated key of the text is reported.
         pending.extend((child, where, strict) for child in reversed(children))
+    return None
+
+
+def _unlisted_rules_issue(
+    loader: yaml.SafeLoader, root: yaml.Node | None
+) -> str | None:
+    """Rules without a dash: the step that lays the answer over reads none of them."""
+
+    for key, value in _entries(root) if isinstance(root, yaml.MappingNode) else ():
+        if _key(loader, key) != "rules" or not isinstance(value, yaml.MappingNode):
+            continue
+        if entries := _entries(value):
+            name = _name(loader, entries)
+            where = f"rule `{name}`: " if name else "the answer: "
+            return (
+                f"{where}`rules` is one mapping, so nothing in it would be read; write "
+                "a list, with a dash before each rule"
+            )
     return None
 
 

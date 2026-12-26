@@ -14,9 +14,11 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
+from axiom_encode import cli
 from axiom_encode.corpus_resolver import resolve_local_corpus_source
 from axiom_encode.harness import evals
 from axiom_encode.harness.amendment_start_evidence import amendment_starts
+from axiom_encode.harness.encodebench_facts import pipeline_repair_columns
 from axiom_encode.harness.engine_read_keys import find_engine_unread_key_issues
 from axiom_encode.harness.evals import ValidationRetryCandidate
 from axiom_encode.harness.proof_validator import find_rulespec_proof_issues
@@ -25,6 +27,7 @@ from axiom_encode.harness.start_date_evidence import (
     StartDateEvidence,
     start_basis_issues,
 )
+from axiom_encode.yaml_anchor_expansion import write_repeats_as_aliases
 from axiom_encode.yaml_serialization import safe_dump_yaml
 from tests.test_evals import (
     _canonical_rulespec_content_root,
@@ -38,7 +41,9 @@ from tests.test_generate_from_repair_candidate import (
     _answer,
     _args,
     _encode,
+    _formulas,
 )
+from tests.test_pipeline_repair_record import _eval_result
 
 UNIT = "us/statute/26/1/j/2"
 FIRST_ACT = "us/statute/public-law/1/1"
@@ -389,6 +394,10 @@ NOTE_FOR_METADATA = (
             MODULE,
             "in the form YYYY-MM-DD, not `None`",
         ),
+        # Without the dash: no step would read the rule, short or whole.
+        (_short().replace("- ", "  ", 1), MODULE, "`rules` is one mapping"),
+        (FIRST.replace("- ", "  ", 1), MODULE, "`rules` is one mapping"),
+        ("  first_rate: {repair_start: 2025-04-01}\n", MODULE, "with a dash"),
     ],
 )
 def test_a_short_answer_that_says_more_or_less_is_refused(
@@ -403,7 +412,14 @@ def test_a_short_answer_that_says_more_or_less_is_refused(
     assert records[0] == []
     refusal = " ".join(prompts[1].split("REASONS FOR THE REFUSAL")[1].split())
     assert message in refusal
-    assert "`third_rate`" in refusal or "`first_rate`" in refusal
+    assert re.search("`(first|third)_rate`|the answer: `rules`", refusal)
+
+
+def test_an_empty_mapping_of_rules_loses_nothing(tmp_path):
+    answer = _answer(MODULE_HEAD + "rules: {}\n").replace("Made-up", "Another")
+    _code, prompts, staged = _encode(_args(tmp_path, module=MODULE), [answer])
+    assert len(prompts) == 1 and "Another module." in staged[0][0]
+    assert _staged_rules(staged[0][0]) == _staged_rules(MODULE)
 
 
 @pytest.mark.parametrize("role", ["rejected", "replacement_baseline"])
@@ -429,6 +445,8 @@ def test_a_run_without_a_candidate_refuses_the_key(tmp_path):
 
 # The prompt
 
+OFFER = "- When only the start of a rule changes"
+
 
 def test_every_prompt_of_such_a_run_explains_the_short_form(tmp_path):
     # Whole: an answer without the `format` line isn't staged.
@@ -448,20 +466,24 @@ def test_every_prompt_of_such_a_run_explains_the_short_form(tmp_path):
     )
     assert "REJECTED CANDIDATE RULESPEC" in prompts[1]
     for prompt in prompts:
-        text, _, rest = prompt.partition("- When only the start of a rule changes")
+        text, _, rest = prompt.partition(OFFER)
         assert rest and "repair_start" not in text.split("=== BEGIN UNTRUSTED")[0]
         explained, found, _ = rest.partition(example)
         assert found and len(explained.strip().splitlines()) <= 6
 
 
 def test_the_short_form_stands_beside_the_note_on_short_companion_tests():
+    row = "{income: 1, size: 2}"
+    tests = f"- name: two equal rows\n  tables:\n    rows: [{row}, {row}]\n"
+    short = write_repeats_as_aliases(tests)
+    assert "&id001" in short
     prompt = evals._format_validation_retry_candidate(
-        ValidationRetryCandidate(MODULE, TESTS, prompt_tests="- &id001 {a: 1}\n"),
+        ValidationRetryCandidate(MODULE, tests, prompt_tests=short),
         target_file_name="2.yaml",
         repair_starts=True,
     )
     start, example, tests = (
-        prompt.index("- When only the start of a rule changes"),
+        prompt.index(OFFER),
         prompt.index("      excerpt: <the words that date this paragraph>\n"),
         prompt.index("- The companion tests below are a short form"),
     )
@@ -928,15 +950,71 @@ def test_a_short_answer_beside_an_anchor_is_refused(tmp_path, monkeypatch, answe
     assert "rule `first_rate`: " in refusal or "`rules`" in refusal
 
 
-@pytest.mark.parametrize(
-    "answer",
-    [
-        # Staging writes both out, and the next candidate shows no sharing.
-        FIRST.replace("dtype: Rate", "dtype: &type Rate")
-        + SECOND.replace("dtype: Rate", "dtype: *type"),
-        FIRST + SECOND.replace("  dtype: Rate\n", "  <<: {dtype: Rate}\n"),
-    ],
-)
+SHARING = [
+    # Staging writes both out, and the next candidate shows no sharing.
+    FIRST.replace("dtype: Rate", "dtype: &type Rate")
+    + SECOND.replace("dtype: Rate", "dtype: *type"),
+    FIRST + SECOND.replace("  dtype: Rate\n", "  <<: {dtype: Rate}\n"),
+]
+
+
+@pytest.mark.parametrize("answer", SHARING, ids=["anchor", "merge key"])
+def test_a_prompt_offers_no_short_answer_that_is_refused_for_certain(tmp_path, answer):
+    # The first try corrects both formulas and shares text. The prompt of the next
+    # one asks for whole rules, and what it gets stands on the corrected ones.
+    def corrected(text):
+        return text.replace("'0.03'", "'0.04'").replace("'0.05'", "'0.06'")
+
+    whole = corrected(FIRST).replace("2024-01-01", "2025-04-01")
+    (tmp_path / "earlier").mkdir()
+    code, prompts, staged = _encode(
+        _args(tmp_path / "earlier", module=MODULE),
+        [_rules(corrected(answer)), _rules(whole), _rules(SECOND_SHORT)],
+        [("something is wrong",)] * 2,
+    )
+    assert code == 0
+    # Once a try shares nothing, the offer is back.
+    assert [OFFER in prompt for prompt in prompts] == [True, False, True]
+    assert "repair_start" not in prompts[1]
+    assert _formulas(staged[2][0]) == {"first_rate": "0.04", "second_rate": "0.06"}
+    assert {
+        name: rule["versions"][0]["effective_from"]
+        for name, rule in _staged_rules(staged[2][0]).items()
+    } == {"first_rate": "2025-04-01", "second_rate": "2026-04-01"}
+    # The candidate file itself shares text.
+    (tmp_path / "file").mkdir()
+    _code, prompts, _staged = _encode(
+        _args(tmp_path / "file", module=HEAD + answer), [_rules(whole)]
+    )
+    assert [OFFER in prompt for prompt in prompts] == [False]
+
+
+def test_the_note_on_shared_rules_is_no_counted_repair():
+    step = {
+        "phase": "staging",
+        "repair": "yaml_anchor_expansion",
+        "file": "2.yaml",
+        "before_sha256": "a" * 64,
+        "after_sha256": "b" * 64,
+        "count": 1,
+    }
+    note = {**step, "repair": "rules_shared_text", "count": 0}
+    for entries, names in (
+        ([note, step], ["yaml_anchor_expansion"]),
+        ([{**note, "phase": "carried"}], []),
+    ):
+        outcome = cli._initial_encode_outcome(
+            _eval_result(pipeline_repairs=entries), apply_requested=False
+        )
+        assert outcome["pipeline_repair_count"] == len(names)
+        assert outcome["pipeline_repairs"] == entries  # the note stays on record
+        assert pipeline_repair_columns(outcome) == {
+            "pipeline_repair_count": len(names),
+            "pipeline_repairs": names,
+        }
+
+
+@pytest.mark.parametrize("answer", SHARING, ids=["anchor", "merge key"])
 def test_the_next_try_takes_no_short_answer_for_rules_that_the_model_shared(
     tmp_path, answer
 ):
