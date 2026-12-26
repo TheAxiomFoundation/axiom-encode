@@ -1,3 +1,15 @@
+## 0.2.2555
+
+- Write a right source hash or path again when only its form is wrong (#3219)
+- Refuse a printed percentage that a formula uses as an amount of money (#3112)
+- Add a condition cue for "is not a person who / to whom" in UK law (#3135)
+- Take a short answer for a rule whose start alone changes (#3164)
+- Default the Claude encoder backends to Opus 5.6 and price the 5.6 models (#3212)
+- Keep named numbers out of typed recall, and tie a hint to its rule (#3113)
+- Test the conditions of the check on dated poverty shares (#3185)
+- Say when a clause's evidence is needed for another clause (#3108)
+- Let the whole-tree trial take a real corrected file (#3166)
+
 ## 0.2.2554
 
 - Read one sentence on a duty and its breach (#3178)
