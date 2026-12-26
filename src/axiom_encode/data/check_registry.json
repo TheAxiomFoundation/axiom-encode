@@ -2392,6 +2392,18 @@
       "why": "Without the flag the test-input check skips the module, and its own repository no longer asks for a proof on each policy rule."
     },
     {
+      "category": "rulespec:source-relation",
+      "cause": "encoder_output",
+      "fix": "Read the page again. If the file misread it, correct the file. If the page prints something different from the federal rule, keep what the page prints and leave the record out.",
+      "gate": "ci",
+      "id": "rulespec:source-relation/named-parameter-differs",
+      "requires": "A restatement naming a local parameter must match one upstream parameter in kind, effective intervals and exact amounts.",
+      "severity": "important",
+      "site": "axiom_encode/harness/validator_pipeline.py:find_source_relation_issues",
+      "title": "Named parameter differs from the rule it restates",
+      "why": "A correct verification record can conceal swapped or rounded local amounts."
+    },
+    {
       "category": "rulespec:unread-input",
       "cause": "encoder_output",
       "fix": "If no rule should read an input, remove it with an item containing only name: <input> and repair_remove: true, and remove or rewrite any companion case that sets it. If a rule should read the input, make that rule read it.",
