@@ -93,7 +93,7 @@ class Program:
         path.write_text(yaml.safe_dump(payload, sort_keys=False))
         return path
 
-    def map(self, *fills: dict, roots=("root",), outputs=("out",), **extra) -> None:
+    def map(self, roots=("root",), outputs=("out",), **extra) -> None:
         self.slots.write_text(
             yaml.safe_dump(
                 {
@@ -104,7 +104,6 @@ class Program:
                     "outputs": list(outputs),
                     "roots": [f"{MANUAL}/{root}" for root in roots],
                     "pool": ["us-xx:policies/agency"],
-                    "fills": list(fills),
                     **extra,
                 },
                 sort_keys=False,
@@ -142,21 +141,6 @@ class Program:
 @pytest.fixture
 def program(tmp_path: Path) -> Program:
     return Program(tmp_path)
-
-
-def _alias(slot: str, ref: str, **extra) -> dict:
-    page = ref.partition("#")[0]
-    return {
-        "slot": slot,
-        "op": "alias",
-        "from": f"{MANUAL}/{ref}",
-        "stated_by": f"us-xx/manual/{page}",
-        **extra,
-    }
-
-
-def _select(ref: str, **extra) -> dict:
-    return {**_alias(ref.partition("#")[2], ref), "op": "select", **extra}
 
 
 # --- a program of two files that import each other's values, and no joins --------
@@ -224,7 +208,7 @@ def test_the_name_alone_fills_nothing(program: Program) -> None:
     assert "part, read by us-xx:policies/agency/manual/root#out" in failure
     assert f"{MANUAL}/part has the name alone" in failure
 
-    program.map(_select("part#part"))
+    program.file("root", _reader(), imports=("part",))
     assert program.check() == []
 
 
@@ -256,10 +240,6 @@ def test_a_rule_that_is_something_else_fills_nothing(
 
     assert program.assemble().report["fills"]["by_name"] == {}
     assert why in program.slot("part")[key][0]
-    # Naming the rule does not help: it still is something else.
-    program.map(_select("part#part", stated_by="us-xx/manual/one-page"))
-    [reason] = program.reasons()
-    assert reason.startswith("select part: source")
 
 
 @pytest.mark.parametrize(
@@ -304,7 +284,7 @@ def test_a_name_that_the_engine_would_bind_by_itself_is_refused(
     assert reason.startswith(f"name part: {MANUAL}/root#out would get {MANUAL}/part")
     assert "only because the names are equal" in reason
 
-    program.map(_select("part#part"), roots=("root", "part"), outputs=("out", "other"))
+    program.file("root", _reader(), imports=("part",))
     assert program.check() == []
 
 
@@ -337,11 +317,8 @@ def test_a_parameter_is_bound_by_name_alone_no_more_than_a_rule(
     [reason] = program.reasons()
     assert "only because the names are equal" in reason
 
-    # Naming its file is enough, also when nothing else of the file is read.
-    program.map(_select("part#part"))
-    result = program.assemble()
-    assert result.refusals == []
-    assert result.report["scope"] == [f"{MANUAL}/part", f"{MANUAL}/root"]
+    program.file("root", _reader(), imports=("part",))
+    assert program.reasons() == []
 
 
 def test_an_imported_rule_about_somebody_else_is_refused(program: Program) -> None:
@@ -357,12 +334,28 @@ def test_an_imported_rule_about_somebody_else_is_refused(program: Program) -> No
     ("relation", "filled"),
     [
         (RELATION, True),
+        # A tax return is named before its members, a home after them.
+        (
+            {
+                **RELATION,
+                "data_relation": {"arity": 2, "arguments": ["Household", "Person"]},
+            },
+            True,
+        ),
         # The file does not say who the members are.
         ({**RELATION, "data_relation": {"arity": 2}}, False),
         (
             {
                 **RELATION,
                 "data_relation": {"arity": 2, "arguments": ["Asset", "Household"]},
+            },
+            False,
+        ),
+        # A relation that the reader has no part in.
+        (
+            {
+                **RELATION,
+                "data_relation": {"arity": 2, "arguments": ["Person", "TaxUnit"]},
             },
             False,
         ),
@@ -402,90 +395,18 @@ def test_the_members_of_a_relation_are_not_taken_by_the_name_alone(
     assert program.reasons() == []
 
 
-# --- the closed set ---------------------------------------------------------------
+# --- no link is kept by hand --------------------------------------------------------
 
 
-@pytest.mark.parametrize("op", ["sum", "bar", "somebody", "any_of", "formula"])
-def test_every_other_operation_is_refused(program: Program, op: str) -> None:
+@pytest.mark.parametrize("op", ["alias", "select", "sum", "bar", "somebody"])
+def test_a_link_kept_by_hand_is_refused(program: Program, op: str) -> None:
     program.file("root", _reader())
-    program.file("part", _usd("piece", "asked"))
-    program.map({**_alias("part", "part#piece"), "op": op})
-    [reason] = program.reasons()
-    assert f"operation {op!r} is not in the closed set ['alias', 'select']" in reason
-
-
-def test_an_alias_answers_an_output(program: Program) -> None:
-    program.file("part", _usd("piece", "asked"))
-    program.map(_alias("out", "part#piece"), roots=("part",))
-    result = program.assemble()
-    assert result.refusals == []
-    assert [item["name"] for item in result.spec["transformations"]] == ["out"]
-
-
-def test_a_join_that_reads_its_own_answer_is_refused(program: Program) -> None:
-    program.file("root", _reader())
-    program.file("part", _usd("piece", "step"), _usd("step", "part"))
-    program.map(_alias("part", "part#piece"))
-    [reason] = program.reasons()
-    assert reason == (
-        "scope part: reads its own answer: part reads piece reads step reads part"
-    )
-
-
-# --- the first day ------------------------------------------------------------------
-
-
-def _started(program: Program) -> str:
-    [item] = program.assemble().spec["transformations"]
-    return item["effective_from"]
-
-
-@pytest.mark.parametrize("start", ["1990-01-01", "2026-04-29"])
-def test_a_join_starts_when_the_rule_it_reads_starts(
-    program: Program, start: str
-) -> None:
-    # The second one starts after the program: earlier months get no answer.
-    program.file("root", _reader())
-    program.file("part", _since(_usd("piece", "asked"), start))
-    program.map(_alias("part", "part#piece"))
-    assert _started(program) == start
-    assert program.assemble().report["wiring_nodes"][0]["starts"] == start
-
-
-def test_a_join_starts_with_the_first_version(program: Program) -> None:
-    rule = _since(_usd("piece", "asked"), "2027-01-01")
-    rule["versions"].append({"effective_from": "2026-02-01", "formula": "asked_before"})
-    program.file("root", _reader())
-    program.file("part", rule)
-    program.map(_alias("part", "part#piece"))
-    assert _started(program) == "2026-02-01"
-
-
-def test_a_rule_without_a_first_day_joins_nothing(program: Program) -> None:
-    program.file("root", _reader())
-    program.file("part", _since(_usd("piece", "asked"), None))
-    program.map(_alias("part", "part#piece"))
-    [reason] = program.reasons()
-    assert "us-xx:policies/agency/manual/part#piece states no first day" in reason
-
-
-def _dated(name: str, *days: tuple[str, str | None]) -> pa.Rule:
-    return pa.Rule(
-        name, "derived", "Household", "Money", "Month", "USD", (), "f", (), days
-    )
-
-
-def test_the_latest_first_day_counts() -> None:
-    early = _dated("early", ("2020-01-01", None))
-    late = _dated("late", ("2026-04-29", None))
-    ended = _dated("ended", ("2020-01-01", "2024-12-31"), ("2025-01-01", "2025-12-31"))
-    assert pa._join_start([early, late]) == ("2026-04-29", None)
-    assert pa._join_start([early, ended]) == ("2020-01-01", None)
-    start, why = pa._join_start([ended, late])
-    assert start == ""
-    assert why == (
-        "f#ended ends on 2025-12-31, before f#late begins on 2026-04-29: "
-        "there is no day on which the join applies"
+    program.file("part", _usd("part", "asked"))
+    link = {"slot": "part", "op": op, "from": f"{MANUAL}/part#part"}
+    program.map(fills=[link])
+    [failure] = program.checked()
+    assert failure.endswith(
+        "slot map has fills: only an encoded page connects one name with another"
     )
 
 
@@ -496,29 +417,16 @@ def test_the_slot_map_states_no_first_day(program: Program) -> None:
         program.assemble()
 
 
-def test_two_years_of_one_rule_are_refused_with_the_reason(program: Program) -> None:
-    program.file("root", _reader(), imports=("cola-2026", "cola-2027"))
-    program.file("cola-2026", _since(_usd("part", "12"), "2025-10-01", "2026-09-30"))
-    program.file("cola-2027", _since(_usd("part", "13"), "2026-10-01"))
-    program.map()
-    assert any(
-        f"than one scoped module: {MANUAL}/cola-2026, {MANUAL}/cola-2027. A program "
-        "holds one of them: the assembler does not join the files that publish one "
-        "rule for different years" in reason
-        for reason in program.reasons()
-    ), program.reasons()
-
-
 # --- what stands below the program ------------------------------------------------
 
 
 def _three_files(program: Program, **deep) -> None:
-    """The program's own file, the source of its alias, and a file below that."""
+    """The program's own file, one that it imports, and a file below that."""
 
-    program.file("root", _reader())
-    program.file("part", _usd("piece", "deep"), imports=("deep",))
+    program.file("root", _reader(), imports=("part",))
+    program.file("part", _usd("part", "deep"), imports=("deep",))
     program.file("deep", _usd("deep", "asked"), **deep)
-    program.map(_alias("part", "part#piece"))
+    program.map()
 
 
 @pytest.mark.parametrize("name", ["root", "part", "deep"])
@@ -628,15 +536,17 @@ def test_a_fact_about_somebody_or_something_else_is_no_answer(
 
 
 def _anybody(program: Program, reader: str, *more: dict) -> None:
-    """``anybody`` asks whether one member passes; ``reader`` reads that."""
+    """``somebody_there`` asks whether one member passes; ``reader`` reads that."""
 
-    program.file("root", _yes("out", reader), *more)
+    page = "us-xx/manual/one-page"
+    program.file("root", _yes("out", reader), *more, page=page)
     program.file(
         "anybody",
         RELATION,
-        _yes("anybody_passes", "count_where(member_of_home, adult) > 0"),
+        _yes("somebody_there", "count_where(member_of_home, adult) > 0"),
+        page=page,
     )
-    program.map(_alias("somebody_there", "anybody#anybody_passes"))
+    program.map()
 
 
 def test_a_no_about_a_home_without_stated_members_is_never_turned(
@@ -648,7 +558,7 @@ def test_a_no_about_a_home_without_stated_members_is_never_turned(
     _anybody(program, "lives_here and not somebody_there")
     [reason] = program.reasons()
     assert reason == (
-        f"alias somebody_there: {MANUAL}/anybody#anybody_passes says no about a "
+        f"name somebody_there: {MANUAL}/anybody#somebody_there says no about a "
         f"household whose members nobody stated, and {MANUAL}/root#out says yes when "
         "somebody_there is no"
     )
@@ -713,7 +623,7 @@ def _ask(engine: Path, artifact: Path, facts: dict, members=()) -> dict:
     return answer["outputs"][f"{MANUAL}/root#out"]
 
 
-def test_what_the_engine_answers_from_an_alias(
+def test_what_the_engine_answers_about_one_member(
     program: Program, tmp_path: Path, real_engine, real_composer
 ) -> None:
     """The three answers that the refusals above rest on."""

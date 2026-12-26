@@ -1,0 +1,320 @@
+"""Two years of one document in an assembled program: one rule, or a refusal.
+
+Made-up files with made-up names. The join itself is tested in
+``test_program_year_join``; here it is about which files the program names, which
+of them have to be signed, and what is said when two years are not declared.
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+from pathlib import Path
+
+import pytest
+import yaml
+
+from axiom_encode import dated_rule_join
+from axiom_encode import program_assemble as pa
+from axiom_encode.program_year_join import CHECKOUT_RULE_PATH, stage_joined_checkout
+from axiom_encode.program_years import Years, load_years
+from tests.process_limits import HANG_TIMEOUT_SECONDS
+from tests.test_program_assemble_check import COMMIT
+from tests.test_program_assemble_joins import (
+    MANUAL,
+    PROGRAM_FILE,
+    Program,
+    _reader,
+    _since,
+    _usd,
+)
+
+FIRST = ("2025-10-01", "2026-09-30")
+SECOND = ("2026-10-01", "2027-09-30")
+THIRD = ("2027-10-01", "2028-09-30")
+#: A name that no declared year may define again.
+OTHER = "another-page"
+
+
+@pytest.fixture(autouse=True)
+def _running(monkeypatch) -> None:
+    monkeypatch.setattr(pa, "running_commit", lambda: COMMIT)
+
+
+def _declare(root: Path, *years: tuple[tuple[str, str], list[str]], **carried) -> None:
+    """Declare the years of one document and put the build's copy of the join there."""
+
+    path = root / dated_rule_join.SERIES_PATH
+    path.parent.mkdir(parents=True, exist_ok=True)
+    periods = [
+        {
+            "from": days[0],
+            "to": days[1],
+            "source": "the first line of the page",
+            "modules": [f"{MANUAL}/{name}" for name in names],
+        }
+        for days, names in years
+    ]
+    if carried:
+        periods[0]["carried_forward"] = carried
+    path.write_text(
+        json.dumps(
+            {
+                "format": dated_rule_join.SERIES_FORMAT,
+                "series": [{"id": "relief-table", "periods": periods}],
+            }
+        )
+    )
+    rule = root / CHECKOUT_RULE_PATH
+    rule.parent.mkdir(parents=True, exist_ok=True)
+    rule.write_bytes(Path(dated_rule_join.__file__).read_bytes())
+
+
+@pytest.fixture
+def program(tmp_path: Path) -> Program:
+    """A program whose page reads the first year's table, and a second year."""
+
+    made = Program(tmp_path)
+    made.file("root", _reader(), imports=("table-one",))
+    made.file("table-one", _since(_usd("part", "12"), *FIRST))
+    made.file("table-two", _since(_usd("part", "13"), *SECOND))
+    made.map()
+    return made
+
+
+def _both(program: Program) -> None:
+    _declare(program.root, (FIRST, ["table-one"]), (SECOND, ["table-two"]))
+
+
+def test_a_later_declared_year_comes_along_as_the_same_rule(program: Program) -> None:
+    _both(program)
+    assert program.check() == []
+
+    result = program.assemble()
+    # Nothing imports the second table, so the program names it.
+    assert result.spec["scope"] == {
+        "state": [
+            f"policies/agency/manual/{n}" for n in ("root", "table-one", "table-two")
+        ]
+    }
+    [entry] = result.report["years"]
+    assert entry["joined_rules"] == ["part"]
+    assert [(p["from"], p["to"]) for p in entry["periods"]] == [FIRST, SECOND]
+
+
+def test_the_file_of_every_year_is_signed(program: Program) -> None:
+    _both(program)
+    [failure] = program.check(unsigned=["table-two"])
+    assert failure.startswith(f"input module {MANUAL}/table-two")
+    assert "is not signed" in failure
+
+
+def test_a_year_that_nobody_declared_is_refused_and_says_what_to_declare(
+    program: Program,
+) -> None:
+    program.file("root", _reader(), imports=("table-one", "table-two"))
+    [reason] = program.reasons()
+    assert reason == (
+        f"scope part: defined by more than one scoped module: {MANUAL}/table-one, "
+        f"{MANUAL}/table-two. A program holds one of them. If they are years of one "
+        "document, declare it in .axiom/dated-rule-series.json: for each year its "
+        "first and last day, the page that states them, and every module of that year"
+    )
+
+
+def test_a_third_year_beside_two_declared_ones_is_refused(program: Program) -> None:
+    _both(program)
+    program.file("table-three", _since(_usd("part", "14"), *THIRD))
+    program.file("root", _reader(), imports=("table-one", "table-three"))
+    reasons = program.reasons()
+    assert reasons[0] == (
+        "years .axiom/dated-rule-series.json: the declared years are not one rule: "
+        f"part is defined in series relief-table and {MANUAL}/table-three defines it too"
+    )
+    assert any("every module of that year" in reason for reason in reasons[1:])
+
+
+@pytest.mark.parametrize("own", [None, b"another join\n"])
+def test_the_build_has_to_join_by_the_same_code(program: Program, own) -> None:
+    _both(program)
+    path = program.root / CHECKOUT_RULE_PATH
+    path.unlink()
+    if own is not None:
+        path.write_bytes(own)
+    reason = program.reasons()[0]
+    assert reason.startswith("years .axiom/dated-rule-series.json: ")
+    assert "tools/dated_rule_join.py of the checkout" in reason
+
+
+def test_a_year_without_the_rule_needs_a_reason_and_the_report_gives_it(
+    program: Program,
+) -> None:
+    program.file(
+        "table-one",
+        _since(_usd("part", "12"), *FIRST),
+        _since(_usd("extra", "5"), FIRST[0]),
+    )
+    _both(program)
+    assert "are not listed under carried_forward" in program.reasons()[0]
+
+    years = (FIRST, ["table-one"]), (SECOND, ["table-two"])
+    _declare(program.root, *years, extra="The second table doesn't print it.")
+    result = program.assemble()
+    assert result.refusals == []
+    [entry] = result.report["years"]
+    assert entry["periods"][0]["carried_forward"] == {
+        "extra": "The second table doesn't print it."
+    }
+
+
+def test_all_pages_of_a_later_year_come_along(program: Program) -> None:
+    # The second year has two pages, and one reads the other through its import.
+    program.file(
+        "table-one",
+        _since(_usd("part", "12"), *FIRST),
+        _since(_usd("rest", "part"), *FIRST),
+    )
+    program.file(
+        "page-two", _since(_usd("rest", "part"), *SECOND), imports=("table-two",)
+    )
+    _declare(program.root, (FIRST, ["table-one"]), (SECOND, ["table-two", "page-two"]))
+    assert program.check() == []
+    assert f"{MANUAL}/page-two" in program.assemble().report["scope"]
+
+
+def test_a_page_of_a_later_year_is_tied_by_its_own_import(program: Program) -> None:
+    program.file(
+        "table-one",
+        _since(_usd("part", "12"), *FIRST),
+        _since(_usd("rest", "part"), *FIRST),
+    )
+    program.file("page-two", _since(_usd("rest", "part"), *SECOND))
+    _declare(program.root, (FIRST, ["table-one"]), (SECOND, ["table-two", "page-two"]))
+    [reason] = program.reasons()
+    assert reason.startswith(f"name part: {MANUAL}/page-two#rest would get")
+    assert "only because the names are equal" in reason
+
+
+def test_the_last_declared_year_alone_loads_no_other(program: Program) -> None:
+    _both(program)
+    program.file("root", _reader(), imports=("table-two",))
+    result = program.assemble()
+    assert result.refusals == []
+    assert result.report["years"] == []
+    assert f"{MANUAL}/table-one" not in result.report["scope"]
+
+
+def test_two_years_are_not_two_producers_of_a_name(program: Program) -> None:
+    # No import: the reader stands on the page of the first table.
+    program.file("root", _reader(), page="us-xx/manual/table-one")
+    assert len(program.slot("part")["ambiguous_producers"]) == 2
+    _both(program)
+    result = program.assemble()
+    assert result.refusals == []
+    assert result.report["fills"]["by_name"] == {"part": f"{MANUAL}/table-one"}
+
+    # On a page of its own only the name would tie it.
+    program.file("root", _reader())
+    assert program.slot("part")["same_name_alone"] == [
+        f"{MANUAL}/table-one",
+        f"{MANUAL}/table-two",
+    ]
+
+
+def test_two_homes_in_one_year_stay_two_producers() -> None:
+    raw = {
+        "format": dated_rule_join.SERIES_FORMAT,
+        "series": [
+            {
+                "id": "table",
+                "periods": [
+                    {"from": a, "to": b, "source": "page", "modules": modules}
+                    for (a, b), modules in (
+                        (FIRST, ["x:one", "x:one-more"]),
+                        (SECOND, ["x:two"]),
+                    )
+                ],
+            }
+        ],
+    }
+    years = Years(series=dated_rule_join.parse_series(raw))
+    assert years.one_rule(["x:one", "x:two"])
+    assert not years.one_rule(["x:one", "x:one-more"])
+    assert not years.one_rule(["x:one", OTHER])
+
+
+def test_a_bad_declaration_stops_the_check(program: Program) -> None:
+    _both(program)
+    path = program.root / dated_rule_join.SERIES_PATH
+    path.write_text("{")
+    [failure] = program.checked()
+    assert failure.startswith("inputs do not load: DatedRuleJoinError: ")
+    path.unlink()
+    path.symlink_to(program.root / "elsewhere.json")
+    with pytest.raises(dated_rule_join.DatedRuleJoinError, match="symbolic link"):
+        load_years(program.root)
+
+
+def test_the_engine_answers_for_both_years(
+    program: Program, tmp_path: Path, real_engine, real_composer
+) -> None:
+    """The program that names both years, built as the program build does it."""
+
+    _both(program)
+    assert program.check() == []
+    staged = stage_joined_checkout(program.root, program.root / PROGRAM_FILE, tmp_path)
+    composed, artifact = tmp_path / "composed.yaml", tmp_path / "program.json"
+    for command in (
+        [
+            *(real_composer, staged.spec, "-o", composed),
+            *("--rulespec-root", staged.root),
+        ],
+        [
+            *(real_engine.binary, "compile-composed", "--program", composed),
+            *("--rulespec-root", staged.root, "--output", artifact),
+        ],
+    ):
+        made = subprocess.run(
+            [str(part) for part in command],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=HANG_TIMEOUT_SECONDS,
+        )
+        assert made.returncode == 0, made.stderr
+
+    def ask(start: str, end: str) -> str:
+        output = f"{MANUAL}/root#out"
+        request = {
+            "mode": "explain",
+            "dataset": {"inputs": [], "relations": []},
+            "queries": [
+                {
+                    "entity_id": "home",
+                    "period": {"period_kind": "month", "start": start, "end": end},
+                    "outputs": [output],
+                }
+            ],
+        }
+        ran = subprocess.run(
+            [str(real_engine.binary), "run-compiled", "--artifact", str(artifact)],
+            input=json.dumps(request),
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=HANG_TIMEOUT_SECONDS,
+        )
+        assert ran.returncode == 0, ran.stderr
+        [answer] = json.loads(ran.stdout)["results"]
+        return str(answer["outputs"][output]["value"]["value"])
+
+    # The page adds 1 to the amount of the table.
+    assert ask("2026-01-01", "2026-01-31") == "13"
+    assert ask("2026-10-01", "2026-10-31") == "14"
+
+
+def test_the_program_file_holds_no_rule(program: Program) -> None:
+    _both(program)
+    assert program.check() == []
+    text = (program.root / PROGRAM_FILE).read_text()
+    assert set(yaml.safe_load(text)) == {"program", "period", "outputs", "scope"}
