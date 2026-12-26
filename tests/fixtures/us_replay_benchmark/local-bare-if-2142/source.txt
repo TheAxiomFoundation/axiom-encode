@@ -1,3 +1,0 @@
-Coverage is required if:
-(A) The license is current.
-(B) The permit is valid.

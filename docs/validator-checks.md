@@ -1397,6 +1397,15 @@ ground may also start with "excluded_by" or "excluded_under", or end with "appli
 The finding names the items that still lack a pair, or says that no rule is the list
 yet.
 
+Elsewhere, the check reads the items below an opening line that ends in "if:" or
+"if—" only where the line leaves no doubt about the direction. Either its one
+statement allows something ("A family is eligible for benefits if:"), or it is a
+definition ("means", "includes", "is treated as" or "is considered"). A pair of cases
+on one item is then enough. Below a line that allows, the pair must show the right
+direction. Below a definition, a change in either direction counts. Where the line
+holds "unless", a denial, a word such as "terminated" or "zero", or a second
+statement, its items stay unread and the finding stays.
+
 When a rule reads imported values in a condition or as a plain result, the finding also
 names them as a possible reason, since a test case can't set such a value directly. It doesn't work out
 whether an import is the reason.

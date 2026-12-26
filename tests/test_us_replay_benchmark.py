@@ -152,8 +152,6 @@ IMPORTED_GATE_FIXTURE_ALLOWANCE = 2 * 64 * 1024
 # them without its first row and title, which are on page 5.
 TAX_TABLES_FIXTURE = "local-rev-proc-2026-35-page-6-tax-tables-20261222"
 TAX_TABLES_FIXTURE_ALLOWANCE = 64 * 1024
-BARE_IF_FIXTURE = "local-bare-if-2142"
-BARE_IF_FIXTURE_ALLOWANCE = 64 * 1024
 MAX_FIXTURE_BYTES = (
     BASE_MAX_FIXTURE_BYTES
     + RAW_MERGE_FIXTURE_ALLOWANCE
@@ -172,7 +170,6 @@ MAX_FIXTURE_BYTES = (
     + PAGE_NUMBER_FIXTURE_ALLOWANCE
     + IMPORTED_GATE_FIXTURE_ALLOWANCE
     + TAX_TABLES_FIXTURE_ALLOWANCE
-    + BARE_IF_FIXTURE_ALLOWANCE
 )
 LABEL_KEYS = ("expected_class", "expected_subclass", "class_evidence", "class_source")
 # Private corpus: never committed (see docs/us-replay-benchmark.md).
@@ -505,12 +502,6 @@ def test_fixtures_carry_provenance_and_stay_small():
     assert TAX_TABLES_FIXTURE_ALLOWANCE == (
         (tax_tables_bytes + 64 * 1024 - 1) // (64 * 1024)
     ) * (64 * 1024)
-    bare_if_bytes = sum(
-        path.stat().st_size
-        for path in (FIXTURES / BARE_IF_FIXTURE).rglob("*")
-        if path.is_file()
-    )
-    assert 0 < bare_if_bytes <= BARE_IF_FIXTURE_ALLOWANCE
     assert (
         total
         - raw_merge_bytes
@@ -529,7 +520,6 @@ def test_fixtures_carry_provenance_and_stay_small():
         - page_number_bytes
         - imported_gate_bytes
         - tax_tables_bytes
-        - bare_if_bytes
         <= BASE_MAX_FIXTURE_BYTES
     )
 

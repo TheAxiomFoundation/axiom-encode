@@ -1,15 +1,14 @@
 """A bare condition cue takes its words from one listed item."""
 
-from pathlib import Path
-
 import pytest
 
 from axiom_encode.harness import source_completeness as sc
 from tests.test_exception_pair_non_condition_text import _case, _findings
 
-SOURCE = (
-    Path(__file__).parent / "fixtures/us_replay_benchmark/local-bare-if-2142/source.txt"
-).read_text()
+SOURCE = """A person is eligible for coverage if:
+(A) The license is current.
+(B) The permit is valid.
+"""
 
 
 def _missing(source, name="permit_valid", *, inverse=False):
@@ -22,11 +21,20 @@ def _missing(source, name="permit_valid", *, inverse=False):
     )
 
 
-@pytest.mark.parametrize("cue", ["if:", "if—", "unless:", "unless—"])
+def _reads(clause, items="\n(1) The license is current; or\n(2) The permit is valid."):
+    """Whether the right rule and the reversed one have the pair that the check asks."""
+
+    return (
+        not _missing(clause + items),
+        not _missing(clause + items, inverse=True),
+    )
+
+
+@pytest.mark.parametrize("cue", ["if:", "if—"])
 def test_item_after_period_can_supply_condition(cue):
     source = SOURCE.replace("if:", cue)
-    assert not _missing(source, inverse=True)
-    assert bool(_missing(source)) == cue.startswith("unless")
+    assert not _missing(source)
+    assert _missing(source, inverse=True)
 
 
 @pytest.mark.parametrize("name", ["license_current", "permit_valid"])
@@ -38,7 +46,7 @@ def test_one_item_suffices(name):
     "name", ["account_closed", "coverage_renewal", "license_valid"]
 )
 def test_selector_must_belong_to_one_item(name):
-    assert _missing(SOURCE.replace("Coverage", "Coverage renewal"), name)
+    assert _missing(SOURCE.replace("coverage", "coverage renewal"), name)
 
 
 def test_inline_condition_keeps_its_own_words():
@@ -54,37 +62,37 @@ LICENSE, PERMIT = "The license is current.", "The permit is valid."
     [
         # The next subsection.
         (
-            f"(a) Coverage is required if:\n(1) {LICENSE}\n(2) {PERMIT}\n"
+            f"(a) A person is eligible if:\n(1) {LICENSE}\n(2) {PERMIT}\n"
             "(b) The account is closed.",
             [(LICENSE, PERMIT)],
         ),
         # The same, where "(a)" isn't recognized and all labels stand side by side.
         (
-            f"Sec. 16. (a) Coverage is required if:\n(1) {LICENSE}\n(2) {PERMIT}\n"
+            f"Sec. 16. (a) A person is eligible if:\n(1) {LICENSE}\n(2) {PERMIT}\n"
             "(b) The county shall close the account.",
             [(LICENSE, PERMIT)],
         ),
         # The numbers run on in another clause, which stays unread.
         (
-            f"Coverage is required if:\n\n(1) {LICENSE}\n\n(2) The fee is paid;\n\n"
-            f"and a refund is due only if—\n\n(3) {PERMIT}\n\n(4) The lease is signed.",
+            f"A person is eligible if:\n\n(1) {LICENSE}\n\n(2) The fee is paid;\n\n"
+            f"and a refund is allowed only if—\n\n(3) {PERMIT}\n\n(4) The lease is signed.",
             [(LICENSE, "The fee is paid;"), ()],
         ),
         # Items below an item belong to it.
         (
-            "Coverage is required if:\n\n(1) The license is—\n\n(A) current; or\n\n"
+            "A person is eligible if:\n\n(1) The license is—\n\n(A) current; or\n\n"
             f"(B) renewed; and\n\n(2) {PERMIT}",
             [("The license is—", PERMIT)],
         ),
         # Another "(a)", later or earlier in the source.
         (
-            "(a) Coverage is required if:\n(b) Reserved.\n"
+            "(a) A person is eligible if:\n(b) Reserved.\n"
             f"(a) The account has these terms:\n(1) {PERMIT}",
             [()],
         ),
         (
             f"(a) The account has these terms:\n(1) {LICENSE}\n(b) Reserved.\n"
-            f"(a) Coverage is required if:\n(1) {PERMIT}",
+            f"(a) A person is eligible if:\n(1) {PERMIT}",
             [(PERMIT,)],
         ),
     ],
@@ -154,85 +162,145 @@ def test_a_deferred_first_item_leaves_the_other():
     assert clause.condition_items == (PERMIT,)
 
 
-@pytest.mark.parametrize("outcome", ["is eligible", "is not eligible"])
 @pytest.mark.parametrize(
     ("name", "shown"), [("license_revoked", True), ("license_not_revoked", False)]
 )
-def test_an_item_gives_the_direction(outcome, name, shown):
-    source = f"A person {outcome} if:\n(A) The license is revoked.\n(B) {PERMIT}"
-    right = shown == (outcome == "is eligible")
-    assert not _missing(source, name, inverse=not right)
-    assert _missing(source, name, inverse=right)
-
-
-# 26 U.S.C. 224(d)(2) and 25C(h)(1), shortened. The effect reader takes both for
-# "exclude".
-TIP = (
-    "Such term shall not include any amount received by an individual unless—\n\n"
-    "(A) such amount is paid voluntarily, and\n\n"
-    "(B) the trade or business is not a specified service trade or business."
-)
-PRODUCT = (
-    "No credit is allowed for any item of specified property placed in "
-    "service after December 31, 2024, unless—\n\n"
-    "(A) such item is produced by a qualified manufacturer, and\n\n"
-    "(B) the taxpayer includes the product identification number on the return."
-)
+def test_an_item_gives_the_direction(name, shown):
+    source = f"A person is eligible if:\n(A) The license is revoked.\n(B) {PERMIT}"
+    assert not _missing(source, name, inverse=not shown)
+    assert _missing(source, name, inverse=shown)
 
 
 @pytest.mark.parametrize(
-    ("source", "name"),
+    "clause",
     [
-        (TIP, "amount_paid_voluntarily"),
-        (PRODUCT, "item_produced_by_qualified_manufacturer"),
+        "A family is eligible for benefits if:",
+        "A homeowner shall be eligible for counseling under this subsection if—",
+        "A grandparent may be eligible to receive payments under this section if:",
+        "The household is to be considered to qualify as a tenant if—",
+        "The abatement in this section shall be allowed only if:",
+        "A person is allowed a credit against tax on a house, or a barn, if:",
+        "The credit applies if—",
+        "A credit is allowed, only if—",
     ],
 )
-def test_a_reversed_rule_does_not_count_after_no_unless(source, name):
-    # Neither the right rule nor the reversed one, as without the listed items.
+def test_a_clause_that_allows_accepts_the_right_rule_alone(clause):
+    assert _reads(clause) == (True, False)
+
+
+@pytest.mark.parametrize(
+    "clause",
+    [
+        "The term “coverage month” means any month if—",
+        "Income includes a gift if:",
+        "A fund is treated as a trust if—",
+        "A trust is considered a qualified trust if:",
+    ],
+)
+def test_a_definition_accepts_a_change_in_either_direction(clause):
+    # As main does when the same words stand in one sentence.
+    assert _reads(clause) == (True, True)
+
+
+@pytest.mark.parametrize(
+    "clause",
+    [
+        # Another cue.
+        "A household is eligible unless—",
+        "A household is eligible except if:",
+        "There shall be allowed a credit, but only if—",
+        # A statement that denies, 26 U.S.C. 224(d)(2) and 25C(h)(1) among them.
+        "A family is not eligible if:",
+        "Paragraph (1) shall not apply if—",
+        "Such term shall not include any amount received by an individual unless—",
+        "No credit is allowed for any item of specified property unless—",
+        # A bar in other words.
+        "A claim for refund is barred unless—",
+        "Nothing is paid to an applicant under this section unless—",
+        # The word of effect describes the subject.
+        "A person who is not entitled to benefits under part A may enroll if—",
+        "A household which would otherwise be ineligible may participate if—",
+        "A person who is entitled to benefits shall lose such benefits if—",
+        "The benefits to which a household is entitled end if—",
+        "An amount not allowed as a deduction shall be carried forward unless—",
+        # A double denial.
+        "A household shall not be treated as not eligible if—",
+        # Zero.
+        "The exemption amount is zero unless—",
+        "The applicable percentage equals 0 unless—",
+        # Neither a definition nor an effect that the check knows.
+        "Coverage is required if:",
+    ],
+)
+def test_any_other_clause_keeps_its_items_unread(clause):
+    # Both rules are refused, as on main. For most of these, a list that is read
+    # would accept the reversed rule alone.
+    assert _reads(clause) == (False, False)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "head_of_household_leaves_household",
+        "head_of_household_becomes_exempt_from_work_requirements",
+    ],
+)
+def test_a_disqualified_household_is_only_the_subject(name):
+    # 7 CFR 273.7(f)(5)(iii).
+    source = (
+        "A household disqualified under this provision may reestablish eligibility if:"
+        "\n\n(A) The head of the household leaves the household;\n\n(B) A new and "
+        "eligible person joins the household as the head of the household, as defined "
+        "in § 273.1(d)(2); or\n\n(C) The head of the household becomes exempt from "
+        "work requirements during the disqualification period."
+    )
     assert _missing(source, name)
     assert _missing(source, name, inverse=True)
 
 
-def test_a_plain_direction_still_counts():
-    plain = PRODUCT.replace("No credit", "A credit").replace("unless—", "if—")
-    name = "item_produced_by_qualified_manufacturer"
-    assert not _missing(plain, name)
-    assert _missing(plain, name, inverse=True)
+TURNS = """no non not nor never none neither cannot nothing nil zero 0 unless except
+without fails lacks refuses unable unwilling unlawful prohibited barred forbidden
+precluded deny denies denied denial disallowed withheld withholds terminated
+suspended revoked ceases lose loses losing lost forfeited ineligible ineligibility
+excluded excludes unqualified disqualified disqualifies disregarded reduced isn't
+isn’t"""
+
+
+@pytest.mark.parametrize("word", [*TURNS.split(), "but only"])
+def test_a_word_that_can_turn_a_clause_leaves_it_unread(word):
+    for clause in (
+        "A person {}is eligible for benefits if—",
+        "The term “benefit” means a sum {}paid if—",
+    ):
+        assert sc._plainly_allows_or_defines(clause.format(""))
+        assert not sc._plainly_allows_or_defines(clause.format(word + " "))
 
 
 @pytest.mark.parametrize(
-    ("clause", "fits"),
+    "clause",
     [
-        ("A person is eligible if—", True),
-        ("(2) a person is eligible if—", True),
-        ("A person is not eligible if—", True),
-        ("A person is ineligible if:", True),
-        ("The vehicle is excluded if:", True),
-        ("A person is disqualified if:", True),
-        ("A person is unqualified if:", True),
-        ("Coverage is required unless—", True),
-        ("The refund shall not be allowed unless:", True),
-        ("Coverage is required if:", True),
-        ("No credit is allowed for an item if—", False),
-        ("No credit is allowed for an item unless—", False),
-        ("The amendment may not take effect unless—", False),
-        ("Nor may the county pay a benefit unless—", False),
-        ("The county may never pay a benefit unless—", False),
-        ("None of the amount shall be paid unless—", False),
-        ("Neither parent may apply unless—", False),
-        ("The county cannot pay a benefit unless—", False),
-        ("The numbers shall not be released to the public, except if:", False),
-        ("Shares shall not be excluded if—", False),
-        ("Except as otherwise provided, the sale is exempt if:", False),
-        ("The credit amount shall be zero unless—", False),
-        ("The sale is void unless—", False),
-        ("The sale is invalid unless—", False),
-        ("The election shall be ineffective unless:", False),
-        ("(1) agricultural labor unless—", False),
+        *(
+            f"A person is eligible for benefits the county {verb} pay if—"
+            for verb in "shall may must is are does do will can".split()
+        ),
+        "A person is eligible for benefits and the payment ends if—",
+        "A person is eligible for benefits but the payment ends if—",
+        "A person is eligible for benefits. Payment ends if—",
+        "A person is eligible for benefits; payment ends if—",
+        "Where a person is eligible for benefits, payment ends if—",
+        "A person who is eligible for benefits repays them if—",
+        "A person whose child is eligible for benefits repays them if—",
+        "A person for whom a credit is allowed repays it if—",
+        "Benefits to which a person is entitled end if—",
+        "Benefits that a person is entitled to end if—",
+        # The effect reader finds no direction here, because of "subject to".
+        "A person is eligible for benefits subject to a yearly cap if—",
+        # It takes the word that is defined for an exclusion.
+        "The term “ausgeschlossen” means any person if—",
     ],
 )
-def test_the_effect_read_must_fit_the_wording(clause, fits):
-    assert sc._effect_fits_the_wording(clause) is fits
+def test_the_phrase_that_allows_must_be_the_only_statement(clause):
+    assert not sc._plainly_allows_or_defines(clause)
 
 
 @pytest.mark.parametrize(
@@ -275,7 +343,7 @@ def test_an_item_is_read_up_to_a_word_that_can_turn_it_round(item):
 @pytest.mark.parametrize(
     "source",
     [
-        "Coverage is required if:",
+        "A person is eligible for coverage if:",
         SOURCE.replace("if:", "when:"),
         SOURCE.replace("if:", "if-"),
         SOURCE.replace("The permit is valid.", "The fee is paid. The permit is valid."),

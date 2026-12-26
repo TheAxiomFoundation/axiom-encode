@@ -48018,31 +48018,44 @@ def _listed_item_starts(
     return {item.start for item in items}
 
 
-# "Unless" after such a word lifts a bar, as after "no". So it does in an item that only
-# goes on from its lead: "(1) agricultural labor unless—", below "except—".
-_BAR_BEFORE_UNLESS = re.compile(r"\A[a-z]|\b(?i:zero|void|invalid|ineffective)\b")
+# With one of these words a clause can deny, end or cut what it names.
+_CLAUSE_TURN = re.compile(
+    r"\b(?:no|non|not|nor|never|none|neither|cannot|nothing|nil|zero|0|unless|except|"
+    r"without|but\s+only|fail\w*|lack\w*|refus\w*|unable|unwilling|unlawful|"
+    r"prohibit\w*|barred|forbid\w*|preclud\w*|den(?:y|ies|ied|ial)|disallow\w*|"
+    r"withh[eo]ld\w*|terminat\w*|suspend\w*|revok\w*|ceas\w*|los(?:es?|ing|t)|"
+    r"forfeit\w*|ineligib\w*|exclud\w*|disqualif\w*|disregard\w*|reduc\w*)\b|n['’]t\b",
+    re.I,
+)
+_DEFINES = re.compile(r"\b(?:means|includes|is\s+(?:treated\s+as|considered))\b", re.I)
+_RELATIVE = re.compile(r"\b(?:who|whom|whose|which|that)\b", re.I)
+_SECOND_STATEMENT = re.compile(
+    r"[.;]\s|,(?!\s*(?:or|only|if)\b)|"
+    r"\b(?:shall|may|must|is|are|does|do|will|can|and|but)\b",
+    re.I,
+)
 
 
-def _effect_fits_the_wording(clause: str) -> bool:
-    """Whether the effect read from a bare clause is the one that its words give.
+def _plainly_allows_or_defines(clause: str) -> bool:
+    """Whether the items below a clause that ends in a bare "if" can be read.
 
-    "... if—" and "no ... unless—" allow; "no ... if—" and "... unless—" take away. Where
-    the effect reader has it the other way round, only the reversed rule would count.
+    Either the clause's one statement allows something ("A person is eligible if—"),
+    or the clause is a definition, where a change in either direction counts. The
+    effect reader takes many others the wrong way round, such as "The benefits to
+    which a household is entitled end if—". Only the reversed rule would count there.
     """
 
+    if _CLAUSE_TURN.search(clause):
+        return False
     effect = _source_exception_effect_requirement(clause)
-    if effect not in {"enable", "exclude"}:
-        return True
-    lifts = re.search(r"\b(?:unless|except\s+if)\s*[:—]\s*$", clause, re.I) is not None
-    denies = re.search(r"\b(?:no|not|nor|never|none|neither|cannot)\b", clause, re.I)
-    shuts_out = re.search(
-        r"\b(?:ineligible|excluded|disqualified|unqualified)\b", clause, re.I
+    allows = _source_positive_effect_matches(clause)
+    if not allows:
+        return effect == "change" and _DEFINES.search(clause) is not None
+    return (
+        effect == "enable"
+        and _RELATIVE.search(clause) is None
+        and _SECOND_STATEMENT.search(clause[allows[-1].end() :]) is None
     )
-    denied = (denies is None) != (shuts_out is None) or (
-        lifts
-        and _BAR_BEFORE_UNLESS.search(_strip_source_clause_marker(clause)) is not None
-    )
-    return (effect == "enable") == (denied == lifts)
 
 
 def _source_exception_branches(
@@ -48202,10 +48215,8 @@ def _source_exception_branches(
                 continue
             condition_items = ()
             if re.fullmatch(
-                r"(?:if|unless)\s*[:—]",
-                _source_exception_condition_text(branch_text),
-                re.I,
-            ) and _effect_fits_the_wording(branch_text):
+                r"if\s*[:—]", _source_exception_condition_text(branch_text), re.I
+            ) and _plainly_allows_or_defines(branch_text):
                 # Match each child separately. A period can end an item without
                 # ending the list, and later prose need not be a condition.
                 starts = _listed_item_starts(branches, owner, branch_end) & {

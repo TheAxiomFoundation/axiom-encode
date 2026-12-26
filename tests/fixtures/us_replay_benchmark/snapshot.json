@@ -2,9 +2,9 @@
  "schema": "axiom-encode/us-replay-snapshot/v2",
  "context": "workspace",
  "totals": {
-  "cases": 82,
+  "cases": 81,
   "clean": 27,
-  "issues": 2801,
+  "issues": 2799,
   "rules": {
    "complete-source-unit:declaration-collision": 2,
    "complete-source-unit:deferral": 197,
@@ -12,7 +12,7 @@
    "complete-source-unit:formula-output": 826,
    "complete-source-unit:numeric-recall": 413,
    "complete-source-unit:schedule-n-evidence": 19,
-   "complete-source-unit:structure": 1192,
+   "complete-source-unit:structure": 1190,
    "complete-source-unit:t1170-evidence": 28,
    "complete-source-unit:tests": 123
   },
@@ -3135,19 +3135,6 @@
    "error": null,
    "findings": [
     "[complete-source-unit:tests] Companion tests do not exercise every source-stated boundary input; missing: source unit=1. Boundary details: source unit=1 at us-az/manual/des/faa5/na-utility-expenses-and-allowances/block-4 [source unit]; source `...allowance based on utility expenses verified when either situation occurs: ● More than one budgetary unit lives in the same residence and...`; covering principal output(s) `monthly_contribution_recipient_utility_allowance_path`, `monthly_contributor_utility_allowance_path`, `nonrecipient_cooccupancy_utility_allowance_path`, `separate_housing_shared_meter_utility_allowance_path` (+1 more); no input is compared directly with 1. For each listed boundary, first establish from the source which input represents its quantity; the formula-derived hints do not prove that identity. Write a case at exactly the listed source value and assert the covering principal output with the value the source requires at that boundary (whether the source includes or excludes the value itself). When no principal output covers the branch, first encode the source comparison in a principal derived rule whose `versions[N].formula` proof excerpt quotes that branch, with the threshold as a source-bound parameter or formula constant."
-   ]
-  },
-  "local-bare-if-2142": {
-   "citation": "us/statute/99/9999/a",
-   "control": false,
-   "issues": 2,
-   "rules": {
-    "complete-source-unit:structure": 2
-   },
-   "error": null,
-   "findings": [
-    "[complete-source-unit:structure] Source branch (A) at provision (A) of us/statute/99/9999/a is neither encoded nor precisely deferred. To cite this branch in `reason` or `source:`, write `99 U.S.C. 9999(a)(a)`; `corpus_citation_path` stays `us/statute/99/9999/a`.",
-    "[complete-source-unit:structure] Source branch (B) at provision (B) of us/statute/99/9999/a is neither encoded nor precisely deferred. To cite this branch in `reason` or `source:`, write `99 U.S.C. 9999(a)(b)`; `corpus_citation_path` stays `us/statute/99/9999/a`."
    ]
   },
   "local-child-credit-form-20261113": {
