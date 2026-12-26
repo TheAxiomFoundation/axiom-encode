@@ -270,6 +270,32 @@ def test_a_value_beside_a_county_letter_stays(without_forms, citation, source, k
     _assert_kept(without_forms, source, citation, kept)
 
 
+# -- the edition of a form --------------------------------------------------------
+
+EDITION = "Resource Limits: CF 11 (9/26) Page 1 of 1"
+
+
+def test_the_edition_of_a_form_is_no_value_and_no_division():
+    assert _demanded(EDITION, COUNTY) == set()
+    assert _rules(EDITION, COUNTY) == {forms.RULE_FORM_EDITION}
+    assert not sc.source_states_explicit_computation(EDITION)
+
+
+@pytest.mark.parametrize(
+    ("source", "kept"),
+    [
+        # Without the page line, or without the code, it can be a share.
+        ("The share is CF 11 (9/26) of the rent.", {9.0, 26.0}),
+        ("The share is (9/26) Page 1 of 1", {9.0, 26.0}),
+        ("CF 11 (13/26) Page 1 of 1", {13.0, 26.0}),
+        ("CF 11 (9/26) Page 1 of 1 pays 9/26 of $26", {9.0, 26.0}),
+    ],
+)
+def test_a_share_beside_a_form_stays(without_forms, source, kept):
+    _assert_kept(without_forms, source, COUNTY, kept)
+    assert sc.source_states_explicit_computation(source)
+
+
 # -- the year of a date before an amount ------------------------------------------
 
 

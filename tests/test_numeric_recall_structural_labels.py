@@ -208,6 +208,7 @@ def test_every_rule_is_registered():
         "citation/public-act-number",
         "citation/county-letter-number",
         "citation/county-manual-section",
+        "form-code/edition-date",
         "date/year-before-amount",
         "heading/own-section-number",
         "reference/own-section-number",

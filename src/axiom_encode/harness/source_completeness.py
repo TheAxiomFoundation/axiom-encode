@@ -115,6 +115,7 @@ from axiom_encode.harness.non_computational import (
     is_delegates_record,
     non_computational_unit_issues,
 )
+from axiom_encode.harness.numeric_recall_identifier_forms import FORM_EDITION
 from axiom_encode.harness.numeric_recall_requirement_references import (
     requirement_reference_discharges,
 )
@@ -10308,6 +10309,7 @@ def _has_substantive_arithmetic_expression(source_text: str) -> bool:
     )
     for metadata_pattern in (
         _STATED_CONVERSION_DATE,
+        FORM_EDITION,
         _EU_REGULATION_NUMERIC_RECALL_CITATION,
         _BFH_DECISION_NUMERIC_RECALL_CITATION,
     ):

@@ -26,6 +26,9 @@ registers and applies these rules.
 ``citation/county-manual-section``
     One section of California's Manual of Policies and Procedures behind its
     abbreviation: ``(MPP) 63-504.39``, ``MPP Section 21-115.2``.
+``form-code/edition-date``
+    The month and year of a form's edition between its code and its page line:
+    ``CF 11 (9/26) Page 1 of 1``. It is no division either.
 ``date/year-before-amount``
     ``Effective <Month> <day>, <year>`` directly before a currency sign and its digits
     (``Effective October 1, 2026 $616``): the year. The number reader takes the
@@ -77,6 +80,7 @@ RULE_OMB_NUMBER = "form-code/omb-control-number"
 RULE_PUBLIC_ACT = "citation/public-act-number"
 RULE_COUNTY_LETTER = "citation/county-letter-number"
 RULE_COUNTY_MANUAL = "citation/county-manual-section"
+RULE_FORM_EDITION = "form-code/edition-date"
 RULE_DATE_YEAR = "date/year-before-amount"
 RULE_OWN_SECTION_HEADING = "heading/own-section-number"
 RULE_OWN_SECTION_REFERENCE = "reference/own-section-number"
@@ -91,6 +95,7 @@ IDENTIFIER_FORM_RULES = {
     RULE_PUBLIC_ACT: "the number of a Public Act of Connecticut or Illinois",
     RULE_COUNTY_LETTER: "the number of a California letter or notice to all counties",
     RULE_COUNTY_MANUAL: "a section of California's Manual of Policies and Procedures",
+    RULE_FORM_EDITION: "the month and year of a form's edition",
     RULE_DATE_YEAR: "the year of an effective date that stands before a dollar amount",
     RULE_OWN_SECTION_HEADING: "a section of the unit's own path behind its page header",
     RULE_OWN_SECTION_REFERENCE: "a section of the unit's own document in a reference",
@@ -126,6 +131,11 @@ _PUBLIC_ACT = re.compile(
     rf"(?P<number>{_ACT_NUMBER}){_END}"
 )
 _PUBLIC_ACT_STATES = ("us-ct/", "us-il/")
+# The code alone proves little: `PAY 11 (9/26)` could be a share. The page line does.
+FORM_EDITION = re.compile(
+    r"(?<![\w-])[A-Z]{2,6}[ -]?[0-9]{1,5}[A-Z]? "
+    r"\((?P<number>(?:0?[1-9]|1[0-2])/(?:20)?[0-9]{2})\)(?= Page [0-9]+ of [0-9]+\b)"
+)
 # A California letter is numbered by the year and its place in it, a notice with an `I`
 # before both. The Manual of Policies and Procedures numbers a section by its division.
 _NUMBER_WORD = r"(?:(?i:nos?\.?|numbers?)\s+)?"
@@ -615,6 +625,8 @@ def identifier_form_spans(
         for match in _PUBLIC_ACT.finditer(text):
             if not _value_follows(text, match.end()):
                 yield RULE_PUBLIC_ACT, match.span("number"), match.span()
+    for match in FORM_EDITION.finditer(text):
+        yield RULE_FORM_EDITION, match.span("number"), match.span()
     if corpus_citation_path.startswith("us-ca/"):
         for match in _COUNTY_LETTER.finditer(text):
             if not _value_follows(text, match.end()):

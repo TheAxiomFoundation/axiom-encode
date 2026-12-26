@@ -1921,6 +1921,7 @@ printed forms
 | `Public Act 24-81`, `P.A. 24-81` in a Connecticut or Illinois unit | both halves | the label |
 | `ACL NO. 15-42`, `All County Letter (ACL) No. 21-117E`, `ACIN I-40-26` in a California unit | the letter's number | the name of the letter or notice, its abbreviation or both |
 | `(MPP) 63-504.39`, `MPP 21-115.2` in a California unit | the section | the abbreviation of the Manual of Policies and Procedures |
+| `CF 11 (9/26) Page 1 of 1` | the form's edition; it is no division either | the form's code before it and the page line behind it |
 | `Effective October 1, 2026 $616` | the 2026 | the word `Effective`, then month, day, comma and year directly before the dollar sign, and none of the three signs below that the date decides who gets the amount |
 | `CHANGE #04-2026 OCTOBER 01, 2026 360.01 DEDUCTIONS AND MAXIMUM ...` in a manual | the 360.01 | the citation path names section 360, the page's change notice stands directly before, a title follows that names no rate, factor or size and opens with no amount, and no other section's number stands before a title |
 | `referenced in 220.04 Loss of ...` in a manual or regulation of section 220 | the 220.04 | the citation path names section 220, the words before the number point to a section, and a word with a capital, a subdivision or the end of the sentence follows |
