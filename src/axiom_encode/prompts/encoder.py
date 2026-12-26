@@ -970,6 +970,9 @@ _NAMING_PROTOCOL = """- Do not create standalone small-number parameters just to
 - Do not put source graph relationships in executable rule metadata. If a
   source `sets`, `amends`, `implements`, or `restates` another source, encode a
   separate `kind: source_relation` record in the same RuleSpec file.
+- When a State, county or city page repeats an amount from a federal rule named in context, import that rule and use it if a computed rule here uses the amount. Keep no second copy.
+- If no rule here uses it (for example, a printed table), give it a local `parameter` with a different name from the federal rule and with unit, dates and proof from this page. Add a `restates` record with absolute references in `source_relation.target` (federal parameter) and `source_relation.value` (local parameter). If the page gives no last day and the federal parameter has one, use that last day.
+- Otherwise never change an amount, date or target to make them agree. If the page prints a different amount, keep it and omit the record.
 - If supplied context for this target or a same-program sibling contains a
   `kind: source_relation` record, preserve that legal/provenance edge unless
   the source text proves it wrong; executable formula changes are not a reason
