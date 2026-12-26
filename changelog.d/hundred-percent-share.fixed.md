@@ -1,0 +1,1 @@
+Count a named share of 1 as the multiplication that "100 percent of" one amount asks for. The formula check simplified "times 1" away before it looked, so "The net income limit is 100% of the FPL" refused every formula while 99 and 130 percent passed.

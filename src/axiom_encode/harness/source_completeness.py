@@ -194,6 +194,7 @@ from .dated_poverty_share import (
     quotes_own_words,
     without_slash_dates,
 )
+from .hundred_percent_share import whole_share_formula
 from .physical_allowance_conditions import read_physical_allowance_condition
 from .printed_product import row_count_advice
 from .same_case_execution import SameCaseEvidence, formula_witnesses
@@ -39236,6 +39237,7 @@ def _formula_execution_is_source_branch_witness(
                 source_rule=rule,
                 principal_rules=principal_rules,
                 case=case,
+                operand_declarations=operand_declarations,
                 interval=interval,
                 annual_evidence=annual_evidence,
                 measurement_evidence=measurement_evidence,
@@ -40610,6 +40612,7 @@ def _formula_execution_matches_source_branch(
     source_rule: Mapping[str, Any] | None = None,
     principal_rules: Mapping[str, dict[str, Any]] | None = None,
     case: Mapping[str, Any] | None = None,
+    operand_declarations: Mapping[str, dict[str, Any]] | None = None,
 ) -> bool:
     """Bind a reached leaf to numeric evidence in its exact source formula."""
 
@@ -40683,6 +40686,25 @@ def _formula_execution_matches_source_branch(
         execution.leaf,
         environment=binding_environment,
     )
+    if (
+        operand_declarations is not None
+        and case is not None
+        and projection is None
+        and source_operation_kinds is None
+        and (
+            whole_share := whole_share_formula(
+                execution.leaf,
+                branch,
+                environment=binding_environment,
+                declarations=operand_declarations,
+                case=case,
+                citation=corpus_citation_path,
+            )
+        )
+        is not None
+    ):
+        # Simplified, the "times 1" is gone that "100 percent of" asks for.
+        operative_leaf = whole_share
     if (
         source_rule is not None
         and source_operation_kinds is None
