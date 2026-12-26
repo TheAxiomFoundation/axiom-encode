@@ -1,0 +1,1 @@
+Preparing a try walks a RuleSpec checkout for symlinks once for the workspace and once for the prompt, not once for each import of a context file. A passed walk is used again only while every directory of the checkout is unchanged, and a refusal is never kept; `AXIOM_ENCODE_SCAN_CACHE=0` turns that off. The prompt stays the same.

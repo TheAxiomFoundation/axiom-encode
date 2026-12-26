@@ -326,6 +326,7 @@ from .validator_pipeline import (
     _rulespec_rule_names_from_file,
     _source_text_looks_like_table,
     _strict_top_level_import_strings,
+    _symlink_audit_memo_scope,
     build_existing_target_oracle_contract,
     evaluate_numeric_grounding_values_scoped,
     extract_embedded_source_text,
@@ -7576,6 +7577,11 @@ def _workspace_checkout_identity_scope() -> Iterator[None]:
         yield
 
 
+# Each import of a context file is resolved through the checkout, and each
+# resolution walks the whole checkout for symlinks. A passed walk is used again
+# only while every directory it listed keeps its lstat stamp; a refusal is
+# never kept, and every file that is copied is still checked by itself.
+@_symlink_audit_memo_scope()
 @_workspace_checkout_identity_scope()
 def prepare_eval_workspace(
     citation: str,
@@ -18456,6 +18462,7 @@ The copied current target uses these local factual input names, but current Rule
 """.format(lines="\n".join(invalid_lines))
 
 
+@_symlink_audit_memo_scope()
 def _format_existing_target_validation_guidance(
     context_files: list[EvalContextFile],
 ) -> str:
