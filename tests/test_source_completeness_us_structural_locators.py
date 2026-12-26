@@ -145,6 +145,13 @@ RELEASED = [
         id="page-bulletin-and-date",
     ),
     pytest.param(
+        "page edge: bulletin of a reference table",
+        "us-zz/manual/agency/reference/page-3",
+        "ABC 250 3 of 8 INCOME LIMITS RFB 2026-007 10-1-2026\n\nThe fee is $25.",
+        2026.0,
+        id="page-reference-bulletin-and-date",
+    ),
+    pytest.param(
         "running header",
         POLICY_MANUAL,
         "TEST ASSISTANCE POLICY MANUAL, SECTION 7000 5000 Termination of Aid "

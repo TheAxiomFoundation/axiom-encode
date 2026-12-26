@@ -1,0 +1,1 @@
+Leave the numbers of Ohio and Oklahoma rules (`rule 5101:4-5-07`, `OAC 340:50-11-111`), the title in `7 § C.F.R. 273.2` and the bulletin number of Michigan's reference tables (`RFB 2026-007 10-1-2026`) out of numeric recall. They name a text and state no rule.

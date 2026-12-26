@@ -28,6 +28,8 @@ RULE = "us-zz/regulation/agency/chapter-9/block-4"
 PLAN = "us-zz/policy/cms/state-plan/approval-document/page-14"
 CT = "us-ct/guidance/dss/parents/block-1"
 IL = "us-il/statute/305/5/1"
+OH = "us-oh/regulation/admin-code/5101-4/5101-4-2-02"
+OK = "us-ok/regulation/title-340/50-7-1"
 NC = "us-nc/manual/dhhs/fns/fns-360-benefit-levels--edition-2026-10/page-1"
 OWN = "us-zz/manual/agency/snap/106-time-limits--edition-2026-08/page-1"
 RUN = "us-zz/manual/agency/snap/600-standards--edition-2026-10/page-1"
@@ -212,6 +214,63 @@ def test_the_number_of_a_public_act_is_no_value(citation, source):
 )
 def test_a_value_beside_a_public_act_stays(without_forms, citation, source, kept):
     _assert_kept(without_forms, source, citation, kept)
+
+
+# -- a rule number with a colon ----------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("citation", "source"),
+    [
+        (OH, "in accordance with rule 5101:4-5-07 of the Administrative Code."),
+        (OH, "See rules 5101:4-6-13 and 5101:4-6-15 of the Code."),
+        (OH, "rules 5101:4-3-11.1 , 5101:4-3-19 and\n5101:4-3-09"),
+        (OH, "division 5101:6 of the Administrative Code"),
+        (OH, "Under chapter 5101:4-2, or rule 5101:4-2-07(B)(2)."),
+        (OK, "Refer to OAC 340:50-5-85 through 340:50-5-89."),
+        (OK, "as shown in OAC 340:50-9-5(j) and 340:50-7-6"),
+        (OK, "as shown in (OAC) 340:50‑5‑7.1"),
+        (OK, "per OAC 340-50-7-1"),
+    ],
+)
+def test_the_number_of_a_state_rule_is_no_value(citation, source):
+    assert _demanded(source, citation) == set()
+    assert _rules(source, citation) == {forms.RULE_STATE_RULE}
+
+
+@pytest.mark.parametrize(
+    ("citation", "source", "kept"),
+    [
+        (OH, "a ratio of 5101:4 applies; 4 members", {5101.0, 4.0}),
+        (OH, "rule 5101:4-5-07 pays $5 for 7 days", {5.0, 7.0}),
+        (OH, "Under rule 5101:4-5-07, 35 per cent of earnings", {0.35}),
+        (OK, "a ratio of 340:50 and 11 members", {340.0, 11.0}),
+        (OK, "per OAC 340:50-5-89. The limit is $340.", {340.0}),
+        (OK, "Under OAC 340:50-5-89 and 100 hours of work", {100.0}),
+        (OK, "Under OAC 340:50-5-89, 100 hours of work", {100.0}),
+        # Whole or not at all: no shorter number is read out of it.
+        (OK, "OAC 340:50-9-5 percent of income", {0.05, 9.0}),
+        (OK, "OAC 340:50-9-5 days", {9.0}),
+        (OK, "OAC 340-50 dollars", {50.0}),
+        # Another State's page.
+        (RULE, "per OAC 340:50-5-85", {5.0, 85.0}),
+        (OK, "in accordance with rule 5101:4-5-07 of the Code.", {5.0, 7.0}),
+    ],
+)
+def test_a_value_beside_a_state_rule_stays(without_forms, citation, source, kept):
+    _assert_kept(without_forms, source, citation, kept)
+
+
+def test_the_title_before_a_section_sign_is_no_value(without_forms):
+    source = "Applicants sign the form. (7 § C.F.R. 273.2(j)(2))"
+    assert _demanded(source, OK) == set()
+    assert _rules(source, OK) == {forms.RULE_CFR_TITLE}
+    for source, kept in (
+        ("It pays 7 members (§ C.F.R. 273.2(j)(2))", {7.0}),
+        ("It pays $7 § C.F.R. 273.2", {7.0}),
+        ("It pays 7 § A.B.C. 273.2", {7.0}),
+    ):
+        _assert_kept(without_forms, source, OK, kept)
 
 
 # -- the year of a date before an amount ------------------------------------------

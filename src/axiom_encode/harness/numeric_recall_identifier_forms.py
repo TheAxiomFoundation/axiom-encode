@@ -18,6 +18,13 @@ registers and applies these rules.
     One number ``Public Act <year or General Assembly>-<n>`` (also ``P.A.``, ``Public
     Acts``, ``No.``) in a unit of Connecticut or Illinois, whose acts are numbered so. A
     second number of a list keeps its demand: ``24-81 and 24-82, 30-60 minutes``.
+``citation/state-rule-number``
+    A rule number with a colon, whole and in its own State: ``rule 5101:4-5-07`` behind
+    ``rule``, ``chapter`` or ``division`` in Ohio, ``OAC 340:50-11-111`` in Oklahoma,
+    which also prints ``OAC 340-50-7-1``. Further numbers of a list follow only with a
+    colon of their own: in ``OAC 340:50-5-89 and 100 hours`` the 100 keeps its demand.
+``citation/cfr-title-before-sign``
+    The title in ``7 § C.F.R. 273.2``, where the section sign stands before the code.
 ``date/year-before-amount``
     ``Effective <Month> <day>, <year>`` directly before a currency sign and its digits
     (``Effective October 1, 2026 $616``): the year. The number reader takes the
@@ -67,6 +74,8 @@ from collections.abc import Iterator
 
 RULE_OMB_NUMBER = "form-code/omb-control-number"
 RULE_PUBLIC_ACT = "citation/public-act-number"
+RULE_STATE_RULE = "citation/state-rule-number"
+RULE_CFR_TITLE = "citation/cfr-title-before-sign"
 RULE_DATE_YEAR = "date/year-before-amount"
 RULE_OWN_SECTION_HEADING = "heading/own-section-number"
 RULE_OWN_SECTION_REFERENCE = "reference/own-section-number"
@@ -79,6 +88,8 @@ RULE_SIGNATURE_ZONE = "date/signature-time-zone"
 IDENTIFIER_FORM_RULES = {
     RULE_OMB_NUMBER: "an OMB control number behind its label",
     RULE_PUBLIC_ACT: "the number of a Public Act of Connecticut or Illinois",
+    RULE_STATE_RULE: "the number of a rule of Ohio or Oklahoma",
+    RULE_CFR_TITLE: "the title of a federal regulation before a section sign",
     RULE_DATE_YEAR: "the year of an effective date that stands before a dollar amount",
     RULE_OWN_SECTION_HEADING: "a section of the unit's own path behind its page header",
     RULE_OWN_SECTION_REFERENCE: "a section of the unit's own document in a reference",
@@ -114,6 +125,28 @@ _PUBLIC_ACT = re.compile(
     rf"(?P<number>{_ACT_NUMBER}){_END}"
 )
 _PUBLIC_ACT_STATES = ("us-ct/", "us-il/")
+# The first number of a State's citation, and each number of a list. A number is read
+# whole or not at all: `340:50-9` is no part of `340:50-9-5 percent`.
+_COLON_RULE = r"(?>[0-9]{3,4}:[0-9]{1,3}(?:[-‐‑][0-9]{1,3}){0,2}(?:\.[0-9]{1,2})?)"
+_RULE_PARAGRAPHS = r"(?:\([A-Za-z0-9]{1,5}\))*+"
+_STATE_RULE = {
+    "us-oh/": re.compile(
+        r"(?<![A-Za-z])(?i:rules?|chapters?|divisions?)\s+"
+        rf"(?P<number>(?=[0-9]{{4}}:){_COLON_RULE}){_RULE_PARAGRAPHS}{_END}"
+    ),
+    "us-ok/": re.compile(
+        rf"(?<![A-Za-z])\(?OAC\)?\s+(?P<number>(?=[0-9]{{3}}:){_COLON_RULE}"
+        r"|(?>[0-9]{3}(?:[-‐‑][0-9]{1,3}){2,3}(?:\.[0-9]{1,2})?))"
+        rf"{_RULE_PARAGRAPHS}{_END}"
+    ),
+}
+_NEXT_STATE_RULE = re.compile(
+    r"\s*(?:,\s*(?:(?:and|or)\s+)?|\s(?:and|or|through|to)\s+)"
+    rf"(?P<number>{_COLON_RULE}){_RULE_PARAGRAPHS}{_END}"
+)
+_CFR_TITLE = re.compile(
+    r"(?<![\w.,/$¢£€‐-―−-])(?P<number>[1-9][0-9]?)\s*§{1,2}\s*C\.?\s?F\.?\s?R\.?\s+(?=[0-9])"
+)
 _MONTH = (
     r"(?i:jan(?:uary|\.)?|feb(?:ruary|\.)?|mar(?:ch|\.)?|apr(?:il|\.)?|may"
     r"|june?\.?|july?\.?|aug(?:ust|\.)?|sept?(?:ember|\.)?|oct(?:ober|\.)?"
@@ -566,6 +599,19 @@ def _heading_spans(
                 yield RULE_SECTION_RUN, number, number
 
 
+def _state_rule_spans(
+    text: str, *, corpus_citation_path: str
+) -> Iterator[tuple[str, _Span, _Span]]:
+    """The rule numbers behind each citation in a unit of Ohio or Oklahoma."""
+
+    form = _STATE_RULE.get(corpus_citation_path.partition("/")[0] + "/")
+    for first in form.finditer(text) if form else ():
+        match: re.Match[str] | None = first
+        while match is not None and not _value_follows(text, match.end()):
+            yield RULE_STATE_RULE, match.span("number"), (first.start(), match.end())
+            match = _NEXT_STATE_RULE.match(text, match.end())
+
+
 def identifier_form_spans(
     text: str, *, corpus_citation_path: str
 ) -> Iterator[tuple[str, _Span, _Span]]:
@@ -588,6 +634,9 @@ def identifier_form_spans(
         for match in _PUBLIC_ACT.finditer(text):
             if not _value_follows(text, match.end()):
                 yield RULE_PUBLIC_ACT, match.span("number"), match.span()
+    yield from _state_rule_spans(text, corpus_citation_path=corpus_citation_path)
+    for match in _CFR_TITLE.finditer(text):
+        yield RULE_CFR_TITLE, match.span("number"), match.span()
     dates = list(_DATE_BEFORE_AMOUNT.finditer(text))
     # Another date of the text can decide who gets the amount.
     if dates and len(set(_date_values(text))) > 1:
