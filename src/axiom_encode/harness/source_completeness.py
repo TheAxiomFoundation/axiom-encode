@@ -11379,8 +11379,10 @@ def _analyze_rulespec_payload(
         if execution_evidence is not None
         else None,
     )
+    joined_positions: set[int] = set()
     all_formula_branches = _source_formula_branches(
         source_text,
+        joined_positions=joined_positions,
         printed_operations=printed_operations,
         corpus_citation_path=corpus_citation_path,
         branches=branches,
@@ -11479,7 +11481,8 @@ def _analyze_rulespec_payload(
             )
         )
     source_has_computation = source_states_explicit_computation(
-        source_text, corpus_citation_path=corpus_citation_path
+        _mask_joined(source_text, joined_positions),
+        corpus_citation_path=corpus_citation_path,
     )
     # A computation with no bound principal output is reported once, here.
     # Companion-test evidence for it is demanded after an output exists.
@@ -26270,6 +26273,67 @@ def _structural_number_in_family(number: str, others: Iterable[str]) -> bool:
     return False
 
 
+_CMR_FIRST = re.compile(r"(?<![0-9.$])[0-9]{3}[ \t]+CMR[ \t]+([0-9]{3})\.[0-9]{3}")
+_CMR_GAP = r"[ \t]*(?:\r?\n[ \t]*)?"
+_CMR_NEXT = re.compile(
+    rf"{_CMR_GAP}(?:,(?:{_CMR_GAP}(?:and|or)\b)?|\b(?:and|or|through)\b)"
+    rf"{_CMR_GAP}(?P<section>[0-9]{{3}}\.[0-9]{{3}})"
+)
+_CMR_NAMES = re.compile(
+    r"[ \t]+\([A-Z]{2,6}(?:(?:,[ \t]*(?:(?:and|or)[ \t]+)?|[ \t]+(?:and|or)[ \t]+)"
+    r"[A-Z]{2,6})+ only\)"
+)
+_CMR_SEPARATOR = re.compile(r"[\s,;]+|(?:and|or|plus)\b")
+
+
+def _cmr_end(text: str, pos: int) -> int | None:
+    if names := _CMR_NAMES.match(text, pos):
+        if not re.search(r"[A-Z]{4}", names[0]):
+            return None
+        # The names close nothing by themselves: `(TAFDC and SSI only) a month`.
+        pos = names.end()
+    if text.startswith(")", pos):
+        pos += 1
+    if pos == len(text):
+        return pos
+    if text[pos] == "." and (pos + 1 == len(text) or text[pos + 1].isspace()):
+        return pos + 1
+    if text[pos] != ";":
+        return None
+
+    # A semicolon can still join quantities that share a unit.
+    cursor = pos + 1
+    while separator := _CMR_SEPARATOR.match(text, cursor):
+        cursor = separator.end()
+    if cursor < len(text):
+        char = text[cursor]
+        if char.isdigit() or char == "." or _us_locator_binding_character(char):
+            return None
+    return pos + 1
+
+
+def _cmr_later_digit_spans(text: str) -> Iterator[tuple[int, int]]:
+    """Commit a whole CMR list only after its last section closes it."""
+    for first in _CMR_FIRST.finditer(text):
+        pos = first.end()
+        sections = []
+        while item := _CMR_NEXT.match(text, pos):
+            start, stop = item.span("section")
+            if text.count("\n", pos, start) > 1:
+                break
+            pos = stop
+            if item["section"][:3] != first[1] or _us_locator_is_bound(
+                text, start, pos
+            ):
+                break
+            sections.append((start, pos))
+        else:
+            if sections and (end := _cmr_end(text, pos)) is not None:
+                if not _us_locator_is_bound(text, first.start(), end):
+                    for start, stop in sections:
+                        yield from _structural_digit_spans(text, start, stop)
+
+
 def _us_structural_locator_spans(
     text: str, *, corpus_citation_path: str
 ) -> tuple[tuple[int, int], ...]:
@@ -26277,7 +26341,7 @@ def _us_structural_locator_spans(
 
     if not _US_CORPUS_CITATION_PATH.match(corpus_citation_path):
         return ()
-    found: list[tuple[int, int]] = []
+    found = list(_cmr_later_digit_spans(text))
 
     def take(start: int, end: int) -> None:
         if start < end and not _us_locator_is_bound(text, start, end):
@@ -35820,6 +35884,26 @@ def _unconflicted_printed_rows(
     return evidence
 
 
+def _clause_computes(text, start, end, printed_rows, bare_chapeau):
+    return (
+        source_states_explicit_computation(text)
+        or (
+            printed_rows is not None
+            and any(start <= a < b <= end for a, b in printed_rows.additions)
+        )
+        or (bare_chapeau and bool(_formula_operation_kinds(text)))
+    )
+
+
+def _mask_joined(text: str, positions: set[int]) -> str:
+    if not positions:
+        return text
+    chars = list(text)
+    for i in positions:
+        chars[i] = _TYPOGRAPHY_MASK
+    return "".join(chars)
+
+
 def _source_formula_branches(
     source_text: str,
     *,
@@ -35828,6 +35912,7 @@ def _source_formula_branches(
     active_branches: Sequence[SourceStructureBranch],
     deferred_paths: set[tuple[str, ...]],
     printed_operations: _PrintedOperationContext | None = None,
+    joined_positions: set[int] | None = None,
 ) -> tuple[SourceStructureBranch, ...]:
     """Return every explicit computation clause with its structural owner."""
 
@@ -35900,6 +35985,16 @@ def _source_formula_branches(
     )
     obligations: list[SourceStructureBranch] = []
     inherited_chapeaux: list[tuple[tuple[str, ...], int, tuple[int, int, str]]] = []
+    # Bind on the structural cut only. The punctuation pass uses other boundaries.
+    offset = len(source_text) - len(source_text.lstrip())
+    joined = {
+        (a + offset, b + offset): row
+        for row in reviewed_readings.matching(
+            corpus_citation_path, source_text.strip(), joined=True
+        )
+        for a, b in (reviewed_readings.span(row),)
+    }
+    masked: set[int] = set()
     schedule_rows = {}
     for clause_index, (start, end, clause) in enumerate(
         _source_clause_spans(
@@ -35983,17 +36078,17 @@ def _source_formula_branches(
         classification_clause = classification_text[start:end]
         if schedule_rows.get((start, end)) is False:
             classification_clause = brackets.masked_title(classification_clause)
-        explicit_computation = (
-            source_states_explicit_computation(classification_clause)
-            or (
-                printed_rows is not None
-                and any(start <= a < b <= end for a, b in printed_rows.additions)
-            )
-            or (
-                authenticated_bare_chapeau
-                and bool(_formula_operation_kinds(classification_clause))
-            )
+        explicit_computation = _clause_computes(
+            classification_clause, start, end, printed_rows, authenticated_bare_chapeau
         )
+        if explicit_computation and (row := joined.get((start, end))):
+            local = {i for i, _ in reviewed_readings.joined_slashes(row["text"])}
+            candidate = _mask_joined(classification_clause, local)
+            if not _clause_computes(
+                candidate, start, end, printed_rows, authenticated_bare_chapeau
+            ):
+                masked.update(start + i for i in local)
+                explicit_computation = False
         if not explicit_computation and (
             not computation_chapeaux
             or _collapse_text(clause).lower()
@@ -36083,7 +36178,10 @@ def _source_formula_branches(
         ):
             continue
         obligations.append(obligation)
+    if joined_positions is not None:
+        joined_positions.update(masked)
     if bare_labels:
+        classification_text = _mask_joined(classification_text, masked)
         obligations = _retain_bare_punctuation_computations(
             bare_display_text,
             classification_text=mask_bare_labels(classification_text, bare_labels),
