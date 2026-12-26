@@ -24806,13 +24806,15 @@ def _repair_start_atom(source: Mapping[str, object]) -> dict[str, object]:
 
 
 def _repair_start_quotes(rule: dict) -> list[tuple[str, str]]:
-    """The document and each quote of the proof entries that date the start."""
+    """The document and each quote of the proof entries that date a start."""
 
     return [
         (str(source.get("corpus_citation_path") or "").strip(), text)
         for atom in rule_proof_atoms(rule)
-        # The engine reads `from` as `effective_from`.
-        if atom.get("path") in (_REPAIR_START_PROOF_PATH, "versions[0].from")
+        # The engine reads `from` as `effective_from`. A path may be no text.
+        if re.fullmatch(
+            r"versions\[\d+\]\.(?:effective_)?from", str(atom.get("path") or "")
+        )
         and isinstance(source := atom.get("source"), dict)
         for _field, text in proof_source_evidence_texts(source)
     ]
@@ -24870,17 +24872,23 @@ def _record_corrected_repair_start_quotes(rulespec_file: Path) -> None:
     }
 
     def corrected(move: dict[str, str]) -> dict[str, str]:
-        rule = rules.get(move["rule"], {})
-        for atom in rule_proof_atoms(rule):
-            source = atom.get("source")
-            text = source.get("excerpt") if isinstance(source, dict) else None
-            if (
-                isinstance(text, str)
-                and is_typographic_excerpt_alignment(move["excerpt"], text)
-                and same_data(atom, _repair_start_atom({**move, "excerpt": text}))
-            ):
-                return {**move, "excerpt": text}
-        return move
+        rule = rules.get(move["rule"])
+        if rule is None:
+            return move
+        atoms = rule_proof_atoms(rule)
+        if not any(same_data(atom, _repair_start_atom(move)) for atom in atoms):
+            # The program appends its entry, so the last match is its own.
+            for atom in reversed(atoms):
+                source = atom.get("source")
+                text = source.get("excerpt") if isinstance(source, dict) else None
+                if (
+                    isinstance(text, str)
+                    and is_typographic_excerpt_alignment(move["excerpt"], text)
+                    and same_data(atom, _repair_start_atom({**move, "excerpt": text}))
+                ):
+                    move = {**move, "excerpt": text}
+                    break
+        return _kept_repair_start(rule, move)
 
     for record in records:
         if record.get("repair_starts"):

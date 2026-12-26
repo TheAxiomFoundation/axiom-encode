@@ -1013,19 +1013,23 @@ def test_a_new_quote_replaces_only_the_one_that_a_short_answer_brought(
     ]
 
 
-def test_the_record_names_the_quote_as_the_encoder_corrected_it(tmp_path, monkeypatch):
-    printed = "Effective April 1, 2025, the \u2018first rate\u2019 is 3 percent."
-    typed = printed.replace("\u2018", "'").replace("\u2019", "'")
-    body = f"SECTION 1. {printed}"
-    row = {"citation_path": FIRST_ACT, "body": body}
-    release = _write_test_corpus_release(tmp_path / "corpus", [row])
-    records = _records(monkeypatch)
+CURLY = "Effective April 1, 2025, the \u2018first rate\u2019 is 3 percent."
+STRAIGHT = CURLY.replace("\u2018", "'").replace("\u2019", "'")
 
-    def corrected(file):
+
+def _correction(tmp_path, texts: dict[str, str], *expected: str):
+    """The encoder's own repair of proof excerpts, on a file that a run staged."""
+
+    release = _write_test_corpus_release(
+        tmp_path / "corpus",
+        [{"citation_path": path, "body": body} for path, body in texts.items()],
+    )
+
+    def correct(file):
         issues = [
             str(issue)
             for issue in find_rulespec_proof_issues(
-                file.read_text(), source_texts={**TEXTS, FIRST_ACT: body}
+                file.read_text(), source_texts={**TEXTS, **texts}
             )
         ]
         repairs = evals._apply_generated_eval_repairs(
@@ -1035,19 +1039,115 @@ def test_the_record_names_the_quote_as_the_encoder_corrected_it(tmp_path, monkey
             issues=issues,
             local_corpus_release=release,
         )
-        assert repairs == ["proof_excerpt:first_rate[1]"]
+        assert repairs == [f"proof_excerpt:{item}" for item in expected]
         return ("something is wrong",)
 
+    return correct
+
+
+def test_the_record_names_the_quote_as_the_encoder_corrected_it(tmp_path, monkeypatch):
+    records = _records(monkeypatch)
+    correct = _correction(tmp_path, {FIRST_ACT: f"SECTION 1. {CURLY}"}, "first_rate[1]")
     _code, _prompts, staged = _encode(
         _args(tmp_path, module=MODULE),
-        [_rules(_short(quote=typed)), _rules(SECOND_SHORT), _rules(_short())],
-        [corrected, ("something is wrong",)],
+        [_rules(_short(quote=STRAIGHT)), _rules(SECOND_SHORT), _rules(_short())],
+        [correct, ("something is wrong",)],
     )
     for moves in records[:2]:
         first = [move for move in moves if move["rule"] == "first_rate"]
-        assert first == [{**MOVE, "excerpt": printed}]
-    assert _start_quotes(_staged_rules(staged[1][0])["first_rate"]) == [printed]
+        assert first == [{**MOVE, "excerpt": CURLY}]
+    assert _start_quotes(_staged_rules(staged[1][0])["first_rate"]) == [CURLY]
     assert _start_quotes(_staged_rules(staged[2][0])["first_rate"]) == [FIRST_QUOTE]
+
+
+@pytest.mark.parametrize("own_is_corrected", [False, True])
+def test_a_correction_takes_no_older_entry_for_the_one_of_the_program(
+    tmp_path, monkeypatch, own_is_corrected
+):
+    # The candidate's own proof has the same words with a wider space.
+    printed = CURLY if own_is_corrected else FIRST_QUOTE
+    older = printed.replace("Effective ", "Effective  ", 1)
+    module = MODULE.replace(FIRST, MOVED.replace("2025-04-01", "2024-01-01"))
+    module = module.replace(FIRST_QUOTE, f"'{older}'")
+    second = SECOND_QUOTE.replace("second rate", "\u2018second rate\u2019")
+    typed = SECOND_QUOTE.replace("second rate", "'second rate'")
+    correct = _correction(
+        tmp_path,
+        {FIRST_ACT: f"SECTION 1. {printed}", SECOND_ACT: f"SECTION 1. {second}"},
+        *(["first_rate[2]"] if own_is_corrected else []),
+        "second_rate[1]",
+    )
+    records = _records(monkeypatch)
+    later = "Effective April 1, 2025"
+    _code, _prompts, staged = _encode(
+        _args(tmp_path, module=module),
+        [
+            _rules(
+                _short(quote=STRAIGHT if own_is_corrected else FIRST_QUOTE),
+                _short("second_rate", "'2026-04-01'", SECOND_ACT, typed),
+            ),
+            _rules(_short(quote=later)),
+        ],
+        [correct],
+    )
+    assert records[0][0] == {**MOVE, "excerpt": printed}
+    assert _start_quotes(_staged_rules(staged[1][0])["first_rate"]) == [older, later]
+
+
+def test_a_correction_leaves_the_record_of_an_entry_that_still_stands(
+    tmp_path, monkeypatch
+):
+    # The model put a copy with a wider space behind the entry of the program.
+    wider = START_ATOM.replace(
+        FIRST_QUOTE, "'" + FIRST_QUOTE.replace(" ", "  ", 1) + "'"
+    )
+    whole = MOVED.replace("  versions:", wider + "  versions:")
+    second = SECOND_QUOTE.replace("second rate", "\u2018second rate\u2019")
+    typed = SECOND_QUOTE.replace("second rate", "'second rate'")
+    correct = _correction(
+        tmp_path, {SECOND_ACT: f"SECTION 1. {second}"}, "second_rate[1]"
+    )
+    records = _records(monkeypatch)
+    _encode(
+        _args(tmp_path, module=MODULE),
+        [
+            _rules(_short()),
+            _rules(whole, _short("second_rate", "'2026-04-01'", SECOND_ACT, typed)),
+            _rules(SECOND_SHORT),
+        ],
+        [("something is wrong",), correct],
+    )
+    assert MOVE in records[1]
+
+
+def test_the_record_says_what_stands_there_after_a_correction(tmp_path, monkeypatch):
+    printed = "The \u2018other\u2019 words."
+    records = _records(monkeypatch)
+    _encode(
+        _args(tmp_path, module=MODULE),
+        [
+            _rules(_short()),
+            _rules(MOVED.replace(FIRST_QUOTE, "The 'other' words.")),
+            _rules(SECOND_SHORT),
+        ],
+        [
+            ("something is wrong",),
+            _correction(tmp_path, {FIRST_ACT: printed}, "first_rate[1]"),
+        ],
+    )
+    now = {**MOVE, "quote_now": f"{FIRST_ACT}: {printed}"}
+    assert records[1] == [now]
+    assert now in records[2]
+
+
+def test_the_record_reads_the_quotes_of_every_version(tmp_path, monkeypatch):
+    whole = MOVED.replace(
+        "  - effective_from: '2025-04-01'\n",
+        "  - effective_from: '2024-01-01'\n    formula: '0.02'\n"
+        "  - effective_from: '2025-04-01'\n",
+    ).replace("path: versions[0].effective_from", "path: versions[1].effective_from")
+    records, _rule_now = _tries(tmp_path, monkeypatch, _rules(_short()), _rules(whole))
+    assert records[1] == [{**MOVE, "start_now": "2024-01-01, 2025-04-01"}]
 
 
 def test_an_entry_that_the_model_extended_stays(tmp_path, monkeypatch):
