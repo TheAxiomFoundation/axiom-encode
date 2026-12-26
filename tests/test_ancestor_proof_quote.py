@@ -133,7 +133,7 @@ def test_an_equal_number_of_another_rule_attracts_no_hint():
 
 
 def test_equal_numbers_of_two_refused_rules_get_the_hint_once_where_it_belongs():
-    # Control for the hint itself: the second rule's own atom names the unit above.
+    # The second rule's own atom names the unit above; the first rule's doesn't.
     first, second = _two_rules(
         _module(40, OWN_QUOTE), _module(40, PARENT_ONLY, name="b")
     )
@@ -174,6 +174,7 @@ def test_the_hint_speaks_only_of_an_atom_at_the_path_of_the_number():
     ],
 )
 def test_the_hint_speaks_only_of_an_unquoted_unit_above(source):
+    # Control: passes on main too.
     content = yaml.safe_load(_module(40, OWN_QUOTE))
     atoms = content["rules"][0]["metadata"]["proof"]["atoms"]
     path = "versions[0].formula"
@@ -202,11 +203,13 @@ def test_the_path_that_the_module_records_is_enough():
 
 
 def test_the_path_that_the_caller_validates_is_enough():
+    # Control: passes on main too.
     assert _issues(_module(40, PARENT_ONLY, unit=None))
     assert _issues(_module(40, PARENT_ONLY, unit=None), unit=f" /{UNIT}/ ")
 
 
 def test_a_shorter_number_is_no_unit_above():
+    # Control: passes on main too.
     # `.../c/9` is not above `.../c/90`.
     texts = {f"{PARENT}/90": OWN, UNIT: BESIDE}
     content = _module(40, {"corpus_citation_path": UNIT}, unit=f"{PARENT}/90")

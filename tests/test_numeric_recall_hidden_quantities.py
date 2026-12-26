@@ -142,6 +142,7 @@ def test_a_number_that_shares_the_next_unit_is_asked_for():
     ],
 )
 def test_the_words_at_a_number_call_it_a_quantity(words, amount):
+    # Control: passes on main too.
     assert _demanded(f"(b) Part B {words}", MASSACHUSETTS) == {amount}
 
 
@@ -158,6 +159,7 @@ THRESHOLD = "(b) Part B applies in a county with a population of {} or more."
     ],
 )
 def test_a_scale_word_inside_the_number_calls_it_a_quantity(number, amount):
+    # Control: passes on main too.
     source = THRESHOLD.format(number)
     assert _demanded(source, "us-ma/statute/62/4/block-2") == {amount}
 
@@ -178,7 +180,7 @@ def test_a_scale_word_inside_the_number_calls_it_a_quantity(number, amount):
     ],
 )
 def test_a_number_that_goes_on_a_form_does_not_name_it(words, amount):
-    # Controls: main asks for each of these too.
+    # Control: passes on main too.
     assert _demanded(f"(b) Part B{words}", MASSACHUSETTS) == {amount}
 
 
@@ -187,7 +189,7 @@ def test_a_number_that_goes_on_a_form_does_not_name_it(words, amount):
     [
         # The name is read in the eight characters before the number.
         ("is on page    1,234.", ()),
-        ("is on page     1,234.", (1_234,)),
+        ("is on page     1,234.", (1_234,)),  # control
     ],
 )
 def test_a_name_far_from_the_number_does_not_name_it(words, asked):
@@ -199,9 +201,10 @@ def test_a_name_far_from_the_number_does_not_name_it(words, asked):
     ("words", "quantity"),
     [
         ("in Schedule 1,040", False),
+        ("in Forms 1,040", False),
+        # The rest are controls: main calls each of them a quantity.
         ("in schedule 1,040", True),
         ("on the Schedule 1,040", True),
-        ("in Forms 1,040", False),
         ("on\n            this\n            Form 1,040", True),
         ("under a LandForm 1,040", True),
     ],
@@ -214,7 +217,8 @@ def test_which_words_make_a_number_the_name_of_a_form(words, quantity):
 
 
 def test_a_counted_noun_wins_over_the_name_before_the_number():
-    # A control and a limit, as on main: `for each` calls the 1,040 a quantity.
+    # Control: passes on main too.
+    # A limit: `for each` calls the 1,040 a quantity.
     source = (
         "(b) Part B. If eligible, enter the amount from Form 1,040 for each dependent."
     )
@@ -227,14 +231,14 @@ def test_a_counted_noun_wins_over_the_name_before_the_number():
         "pays the fee in Form 1,040.",
         "pays the fee in Forms 1,040.",
         "pays the fee in Form No. 1,040.",
-        "pays the fee in Schedule 1,040.",
+        "pays the fee in Schedule 1,040.",  # control: main drops it too
         "applies under Ordinance Nos. 12,345.",
         "is on pages 1,234.",
         "applies under Executive Order No. 14,028.",
         "applies under Ordinance No. 12,345.",
         "follows 100 Stat. 2,085.",
         "is on page 1,234 of volume 12.",
-        "has the code abcUSD 45.",
+        "has the code abcUSD 45.",  # control
     ],
 )
 def test_a_number_that_only_names_something_does_not_come_back(words):
@@ -243,11 +247,13 @@ def test_a_number_that_only_names_something_does_not_come_back(words):
 
 
 def test_a_number_that_the_recall_text_shows_is_asked_for_once():
+    # Control: passes on main too.
     analysis = _analysis("(b) The plan pays 3 persons for 30 days.", MASSACHUSETTS)
     assert sorted(analysis.source_numeric_occurrence_values) == [3, 30]
 
 
 def test_a_number_of_a_worked_example_does_not_come_back():
+    # Control: passes on main too.
     source = (
         "1\nThe authority must pay $41.\nExample\nSection 5 Part 9 pays 61 dollars.\n"
     )
