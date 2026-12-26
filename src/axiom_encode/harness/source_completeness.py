@@ -77,6 +77,7 @@ from axiom_encode.harness.bound_form_operands import (
 )
 from axiom_encode.harness.bound_schedule_execution import observe_schedule
 from axiom_encode.harness.bound_schedule_operands import ScheduleBinding, bind_schedule
+from axiom_encode.harness.case_opening import opening_condition
 from axiom_encode.harness.dated_heading_sequence import dated_heading_sequence_spans
 from axiom_encode.harness.imported_export_evidence import ResolvedImportedExport
 from axiom_encode.harness.imported_judgment_resolution import (
@@ -54224,6 +54225,10 @@ def _source_exception_condition_text(text: str) -> str:
         None,
     )
     if condition_cue is not None:
+        if condition_cue.group().lower() == "when":
+            opening = opening_condition(clause, marker.start() + condition_cue.start())
+            if opening is not None:
+                return opening
         return suffix[condition_cue.start() :]
     prefix = clause[: marker.start()]
     preposed_since = re.match(

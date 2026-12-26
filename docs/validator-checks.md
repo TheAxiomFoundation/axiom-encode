@@ -1839,6 +1839,13 @@ excuse a drop even in a citation such as "Public Law 117-169, 2022". Numbers
 immediately after "section", "Act" or "Act," do not count. A correct last version
 that quotes both the old sentence and the one that repeals it is refused.
 
+**A clause that opens "In the case of a member who ...".** The condition is this
+opening, up to the comma before the result, if the first "when" stands in the result
+([`harness/case_opening.py`](../src/axiom_encode/harness/case_opening.py)). In "the
+dues shall be the rate in force when the farm was sold" the "when" only dates the
+rate. A later "if" is still read as the condition, because it often is one: "this
+section shall apply only if a joint return is filed".
+
 **A pair beside an imported value.** A rule such as `imported and not exception` has
 no value that the check can compute. For `complete-source-unit:tests/exception-pair-missing`
 its pair counts (`harness/pair_imported_value.py`) when the other module provably
