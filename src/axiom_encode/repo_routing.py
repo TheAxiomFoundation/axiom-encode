@@ -103,7 +103,10 @@ _RULESPEC_ROUTING_CACHE: ContextVar[_RuleSpecRoutingCache | None] = ContextVar(
 
 @contextmanager
 def _rulespec_routing_cache_scope() -> Iterator[_RuleSpecRoutingCache]:
-    """Reuse successful identity probes only for one explicit operation."""
+    """Reuse successful identity probes only for one explicit operation.
+
+    A checkout that ``_has_only_plain_git_inputs`` doubts is probed each time.
+    """
 
     current = _RULESPEC_ROUTING_CACHE.get()
     if current is not None:
@@ -134,7 +137,8 @@ def _checkout_identity_memo_scope() -> Iterator[None]:
     cache, this also admits the trusted supervisor's fixed Git environment
     (``GIT_CONFIG_GLOBAL=/dev/null``, ``GIT_CONFIG_NOSYSTEM=1``), where the
     only configuration files are the repository's own, and only when those
-    contain no include directive.
+    contain no include directive. A checkout that
+    ``_has_only_plain_git_inputs`` doubts is probed each time.
     """
 
     if _CHECKOUT_IDENTITY_MEMO.get() is not None:
@@ -307,6 +311,8 @@ def inspect_canonical_rulespec_checkout(
         if before_inputs is not None
         else None
     )
+    if before is not None and not _has_only_plain_git_inputs(before):
+        before = None
     inspection = _inspect_canonical_rulespec_checkout_routed(
         path,
         allow_composition_specs=allow_composition_specs,
@@ -345,6 +351,8 @@ def _memo_git_config_inputs(checkout: Path) -> tuple[Path, ...] | None:
         return ()
     try:
         return _git_config_input_paths(str(checkout))
+    except UnicodeError:
+        return None
     except _GitProbeError as exc:
         if exc.category != "custom-config-environment":
             return None
@@ -451,13 +459,13 @@ def _checkout_admission_snapshot(
         git_config_inputs = (
             _git_config_input_paths(str(checkout)) if git_boundary is not None else ()
         )
-    except _GitProbeError:
+    except (_GitProbeError, UnicodeError):
         return None
     fingerprint = _checkout_mutation_fingerprint(
         checkout,
         git_config_inputs=git_config_inputs,
     )
-    if fingerprint is None:
+    if fingerprint is None or not _has_only_plain_git_inputs(fingerprint):
         return None
     return _CheckoutAdmissionSnapshot(
         git_config_inputs=git_config_inputs,
@@ -478,7 +486,7 @@ def _cacheable_checkout_inspection(
         git_config_inputs = (
             _git_config_input_paths(str(checkout)) if git_boundary is not None else ()
         )
-    except _GitProbeError:
+    except (_GitProbeError, UnicodeError):
         return None
     if git_config_inputs != before.git_config_inputs:
         return None
@@ -547,6 +555,35 @@ def _checkout_mutation_fingerprint(
         git_input_stamps=git_input_stamps,
         git_environment=git_environment,
     )
+
+
+# The variable `worktree` where Git reads a name: at the start of a line or
+# after a section header. `extensions.worktreeConfig` is another variable.
+_GIT_WORKTREE_SETTING = re.compile(rb"(?im)(?:^|\])\s*worktree\s*(?:=|$)")
+
+
+def _has_only_plain_git_inputs(fingerprint: _CheckoutMutationFingerprint) -> bool:
+    """Return whether the fingerprint sees every change of these Git inputs.
+
+    It stamps a link by itself, not by the file behind it, and it doesn't stamp
+    the folder that ``core.worktree`` or ``GIT_WORK_TREE`` names. An inspection
+    of such a checkout is not kept.
+    """
+
+    if "GIT_WORK_TREE" in os.environ:
+        return False
+    for path, stamp in fingerprint.git_input_stamps:
+        if stamp is None or stat.S_ISDIR(stamp.mode):
+            continue
+        if not stat.S_ISREG(stamp.mode):
+            return False
+        try:
+            content = path.read_bytes()
+        except OSError:
+            return False
+        if _GIT_WORKTREE_SETTING.search(content):
+            return False
+    return True
 
 
 def _git_identity_input_paths(

@@ -1,0 +1,1 @@
+A RuleSpec checkout's identity is remembered during an operation or a scan only if every Git input is an ordinary file and neither `core.worktree` nor `GIT_WORK_TREE` is set. A link's target could change unseen. A Git setting that can't be decoded no longer stops the look-up; Git is asked each time instead.
