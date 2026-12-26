@@ -2126,6 +2126,35 @@ meaning, so a module isn't asked for the value in made-up texts like these:
   `Under 18 U.S.C. Sec. 921`;
 - two rates in force inside the amended provision itself, one of them in brackets.
 
+## Numbers that a formula clause asks for
+
+The formula check (`complete-source-unit:tests/formula-branch-unwitnessed`) asks a formula
+for the numbers that its clause prints. In two phrases the ordinal isn't a number:
+
+- "third" or "a third" before "party" or "parties", with a space or a hyphen between them,
+  also at the end of a line, unless the unit also speaks of a first or a second party;
+- "second" before "opinion" or "opinions".
+
+Other ordinals and fractions are read as before, so the check asks for the number in "a third
+of the limit", "the third month", "the third child" and "the third person", and also in "second
+party", "3rd party", "second-opinion" and "a second medical opinion".
+
+A text can count its parties: "First party: 100 percent ...; second party: 75 percent ...;
+third party: 50 percent ...". So "first party", "second parties", "1st party", "2nd party" or
+"the first and third parties" anywhere in the unit, before or after the clause, keeps the 3 of
+"third party", also with one word between, as in "the first contracting party". That also holds
+where the word means something else, as in "second-party review". Parties counted in other
+words, such as "party A", don't keep it.
+
+If no formula has one of the numbers, the finding names the first such number and quotes the
+words around it. It names no number if
+
+- a formula that was tried was refused before its numbers were compared,
+- no test case of one of the clause's rules got that far,
+- a formula or a table of values anywhere in the module prints the number, or
+- a formula fits, but the evidence is assigned to other clauses
+  ("Evidence that another clause needs").
+
 ## A dated share of the poverty level
 
 The formula check (`complete-source-unit:tests/formula-branch-unwitnessed`) reads the
@@ -2434,6 +2463,28 @@ with the refused shape compiles to the same artifact as the module without it.
   module on its base branch that holds such a key is not edited by hand: it
   gets a pending validation fingerprint until its re-encode, or a generated
   migration.
+
+## Named parameters in restatements
+
+`rulespec:source-relation/named-parameter-differs` checks a `restates` record
+with `source_relation.value`. The local and parent references must each name
+one parameter defined in that file. Each may occur in only one pairing.
+Metadata, table rows and exact decimal amounts must agree throughout a
+contiguous run of upstream intervals. A local end may bound an open final
+interval. Every version must be effective. Duplicate and merge keys in either
+file header, the record or either parameter make the comparison ambiguous.
+Any `verification.values` must name only the target and is checked separately.
+Amounts must be plain decimals on both sides, so a federal fraction such as
+`1 / 2` can't be named in `value`: keep the amount and leave the record out.
+An open end is a version without `effective_to`; `effective_to: null` is
+refused.
+
+The record gives no credit for source coverage, proof or tests. Neither the
+record nor the field is required. Values on `sets`, `cites`, `defines` and
+`implements` remain outside this comparison. A reviewer must check which
+rule belongs to each amount. A computation can read another local parameter
+while the record names a correct copy. Swapped limits can pass if their
+records also swap targets. A later upstream change triggers no recheck.
 
 ## Publish the registry
 

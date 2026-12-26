@@ -1,3 +1,8 @@
+## 0.2.2557
+
+- Connect the rules of a program file only through what the files say (#3238)
+- Admit candidate files over 1 MB by their Git blob ID (#3248)
+
 ## 0.2.2556
 
 - Refuse to land a module that only points to other rules (#3187)
