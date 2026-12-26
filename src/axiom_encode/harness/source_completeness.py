@@ -33206,6 +33206,7 @@ def _missing_boundary_repair_detail(
     missing_boundaries: Sequence[tuple[SourceStructureBranch, NumericOccurrenceLike]],
     *,
     direct_boundary_inputs: Mapping[int, tuple[str, ...]],
+    asserted_by_rule: Mapping[str, Sequence[dict[str, Any]]],
     principal_rules: dict[str, dict[str, Any]],
     principal_rule_paths: dict[str, set[tuple[str, ...]]],
     numeric_input_names: set[str],
@@ -33243,6 +33244,18 @@ def _missing_boundary_repair_detail(
                     f"formula-derived candidate input(s) compared directly with {value} "
                     f"{bounded(direct_inputs)}"
                 )
+                at_edge = _case_names_at_edge(
+                    direct_inputs, float(boundary.value), covering, asserted_by_rule
+                )
+                if at_edge:
+                    parts.append(
+                        f"case(s) {bounded(at_edge)} have {value} there and don't count: "
+                        "either the sign of the comparison isn't the source's, or no "
+                        "asserted result changes when that input alone moves just across "
+                        "the edge. If another amount is what matters across the edge, add "
+                        "a case across it with the same period and the same other facts "
+                        "that gives that amount and asserts the same output"
+                    )
             else:
                 selector_inputs = _boundary_selector_input_names(
                     covering,
@@ -33280,6 +33293,30 @@ def _missing_boundary_repair_detail(
         "first encode the source comparison in a principal derived rule whose "
         "`versions[N].formula` proof excerpt quotes that branch, with the "
         "threshold as a source-bound parameter or formula constant."
+    )
+
+
+def _case_names_at_edge(
+    input_names: Sequence[str],
+    value: float,
+    covering: Sequence[str],
+    asserted_by_rule: Mapping[str, Sequence[dict[str, Any]]],
+) -> tuple[str, ...]:
+    """Name the asserted cases that give a compared input exactly this value."""
+
+    wanted = set(input_names)
+    return tuple(
+        dict.fromkeys(
+            str(case.get("name") or "").replace("`", "'")
+            for rule_name in covering
+            for case in asserted_by_rule.get(rule_name, ())
+            if any(
+                _is_plain_number(given)
+                and math.isclose(float(given), value, rel_tol=1e-12)
+                and _input_key_names(key) & wanted
+                for key, given in (case.get("input") or {}).items()
+            )
+        )
     )
 
 
@@ -34355,6 +34392,7 @@ def _companion_test_issues(
                 + _missing_boundary_repair_detail(
                     missing_boundaries,
                     direct_boundary_inputs=direct_boundary_inputs,
+                    asserted_by_rule=asserted_by_rule,
                     principal_rules=principal_rules,
                     principal_rule_paths=principal_rule_paths,
                     numeric_input_names=numeric_input_names,
@@ -45301,6 +45339,7 @@ def _branch_boundary_test_witnesses(
                         source_boolean_polarity=replay_polarity,
                         root_rule=rule,
                         root_execution=execution,
+                        other_cases=asserted_by_rule.get(rule_name, ()),
                     )
                     return _formula_execution_binds_boundary(
                         bound_execution,
@@ -46794,6 +46833,7 @@ def _boundary_case_changes_formula_effect(
     held_judgments: Mapping[str, _BridgedJudgment] | None = None,
     dependency_environment: dict[str, Any] | None = None,
     matched_comparison: ast.Compare | None = None,
+    other_cases: Sequence[dict[str, Any]] = (),
 ) -> bool:
     inputs = case.get("input")
     if not isinstance(inputs, dict):
@@ -46970,7 +47010,160 @@ def _boundary_case_changes_formula_effect(
                     ):
                         continue
                 return True
-    return False
+    if held_judgments or matched_comparison is not None or source_interval is None:
+        return False
+    return any(
+        _boundary_case_changes_formula_effect(
+            rule,
+            twin,
+            input_key=input_key,
+            selector_names=selector_names,
+            boundary_value=boundary_value,
+            execution=twin_execution,
+            principal_rules=principal_rules,
+            dependency_names=dependency_names,
+            formula_environment=formula_environment,
+            source_interval=source_interval,
+            source_boolean_polarity=source_boolean_polarity,
+            root_rule=effect_rule,
+            root_execution=twin_root_execution,
+            imported_input_reads=imported_input_reads,
+        )
+        for twin, twin_execution, twin_root_execution in _edge_case_twins(
+            rule,
+            case,
+            input_key=input_key,
+            boundary_value=float(boundary_value),
+            boundary_step=boundary_step,
+            execution=execution,
+            root_rule=effect_rule,
+            root_execution=effect_execution,
+            principal_rules=principal_rules,
+            dependency_names=dependency_names,
+            formula_environment=formula_environment,
+            source_interval=source_interval,
+            other_cases=other_cases,
+        )
+    )
+
+
+def _edge_case_twins(
+    rule: dict[str, Any],
+    case: dict[str, Any],
+    *,
+    input_key: object,
+    boundary_value: float,
+    boundary_step: float,
+    execution: _FormulaExecution,
+    root_rule: dict[str, Any],
+    root_execution: _FormulaExecution,
+    principal_rules: dict[str, dict[str, Any]],
+    dependency_names: set[str],
+    formula_environment: dict[str, Any],
+    source_interval: _NumericInterval,
+    other_cases: Sequence[dict[str, Any]],
+) -> Iterator[tuple[dict[str, Any], _FormulaExecution, _FormulaExecution]]:
+    """Give the case at an edge the other amounts of a case across it (#3223).
+
+    ``if reduction > 25 percent: points_above else: 0`` reads a second amount only
+    across the edge. A right case at exactly 25 percent has 0 points, so its result is
+    0 on both sides and moving the reduction alone shows nothing. The case across the
+    edge, 26 percent and 1 point, has the amounts that show it.
+
+    A twin exists only if
+
+    * the edge input is a number of this case, and moving it alone by the step already
+      makes the comparing rule take another branch (a case that another fact blocks
+      takes the same one and gets no twin);
+    * the other case has the same period and inputs, lies across the edge by the
+      source's own interval, and differs in numbers alone;
+    * with the other case's amounts the rule still takes this case's branch at the
+      edge, and both rules still give this case's result.
+    """
+
+    inputs = case.get("input")
+    if (
+        not isinstance(inputs, dict)
+        or input_key not in inputs
+        or not _is_plain_number(inputs[input_key])
+    ):
+        return
+
+    def run(
+        candidate_inputs: dict[Any, Any],
+    ) -> tuple[dict[str, Any], _FormulaExecution | None, _FormulaExecution | None]:
+        candidate = {**case, "input": candidate_inputs}
+        dependencies = _case_dependency_environment(
+            principal_rules,
+            candidate,
+            formula_environment=formula_environment,
+            require_asserted_value=False,
+            allowed_names=dependency_names,
+        )
+        own, root = (
+            _case_formula_execution(
+                one,
+                candidate,
+                formula_environment=formula_environment,
+                dependency_environment=dependencies,
+            )
+            for one in (rule, root_rule)
+        )
+        return candidate, own, root
+
+    def path(one: _FormulaExecution) -> tuple[object, ...]:
+        return (one.leaf, *((step.kind, step.choice) for step in one.trace))
+
+    if not any(
+        moved is not None and path(moved) != path(execution)
+        for _candidate, moved, _root in (
+            run({**inputs, input_key: boundary_value + step})
+            for step in (-boundary_step, boundary_step)
+        )
+    ):
+        return
+    at_edge = _interval_contains(source_interval, boundary_value)
+    surroundings = {
+        key: value
+        for key, value in case.items()
+        if key not in {"name", "input", "output"}
+    }
+    for other in other_cases:
+        amounts = other.get("input")
+        if (
+            other is case
+            or not isinstance(amounts, dict)
+            or amounts.keys() != inputs.keys()
+            or not _is_plain_number(amounts[input_key])
+            or _interval_contains(source_interval, float(amounts[input_key])) == at_edge
+            or surroundings
+            != {
+                key: value
+                for key, value in other.items()
+                if key not in {"name", "input", "output"}
+            }
+            or any(
+                type(amounts[key]) is not type(value) or amounts[key] != value
+                for key, value in inputs.items()
+                if not (_is_plain_number(value) and _is_plain_number(amounts[key]))
+            )
+        ):
+            continue
+        twin, twin_execution, twin_root = run({**amounts, input_key: boundary_value})
+        if (
+            twin_execution is not None
+            and twin_root is not None
+            and path(twin_execution) == path(execution)
+            and _formula_execution_effect_signature(twin_execution)
+            == _formula_execution_effect_signature(execution)
+            and _formula_execution_effect_signature(twin_root)
+            == _formula_execution_effect_signature(root_execution)
+        ):
+            yield twin, twin_execution, twin_root
+
+
+def _is_plain_number(value: object) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
 def _causal_boundary_comparison_value(
