@@ -153,7 +153,7 @@ def test_a_review_without_a_verdict_gets_no_findings(review):
 
 def test_every_call_of_a_long_review_shows_the_places(review):
     record = pointer("maximum_shelter_deduction", entry(SHELTER))
-    text = f"{DATED}{SHELTER}\n\n" + "A sentence of the page.\n\n" * 400
+    text = f"{DATED}{SHELTER}\n\n" + "A sentence of the page.\n\n" * 1500
     prompts, result = review(module(OWN, record), text)
     assert len(prompts) > 1 and all(vp.RESTATED_PAIRS_QUESTION in p for p in prompts)
     assert len(_lines(result)) == 1
