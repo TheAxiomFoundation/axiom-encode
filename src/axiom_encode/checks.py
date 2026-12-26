@@ -40,8 +40,9 @@ Enforcement
 -----------
 A check is ``blocking`` unless its declaration says ``enforcement="advisory"``.
 A finding of an advisory check is still computed and recorded with the same
-detail, and it is shown to the reviewer as a warning to examine, but it does
-not refuse a candidate by itself. Only the CI gate applies this
+detail, and it is shown to the reviewer as a warning to examine (unless the
+check is declared ``people_only``), but it does not refuse a candidate by
+itself. Only the CI gate applies this
 (:func:`partition_by_enforcement`); everything that is not positively known to
 be advisory blocks: an untyped message, an unknown check id and a value other
 than ``"advisory"``. A registry entry or an issue record names the field only
@@ -155,7 +156,9 @@ class Check:
     usually comes from. ``site`` names the code that emits it
     (``<module path>:<function>``). ``enforcement`` says what a finding does:
     ``blocking`` (the default) refuses the candidate, ``advisory`` records the
-    finding and shows it to the reviewer without refusing.
+    finding and shows it to the reviewer without refusing. ``people_only`` keeps
+    an advisory finding out of every model prompt: the log and the records hold
+    it as before, for a person to look at.
     """
 
     id: str
@@ -168,6 +171,7 @@ class Check:
     site: str
     severity: Severity = "important"
     enforcement: Enforcement = BLOCKING
+    people_only: bool = False
 
     @property
     def category(self) -> str:
@@ -175,10 +179,15 @@ class Check:
         return self.id.partition("/")[0]
 
     def to_dict(self) -> dict[str, Any]:
-        """The published definition; ``enforcement`` appears only when advisory."""
+        """The published definition.
+
+        ``enforcement`` appears only when advisory, ``people_only`` only when set.
+        """
         data = {**asdict(self), "category": self.category}
         if self.enforcement == BLOCKING:
             del data["enforcement"]
+        if self.people_only is False:
+            del data["people_only"]
         return data
 
 
@@ -197,6 +206,7 @@ def declare_check(
     site: str,
     severity: Severity = "important",
     enforcement: Enforcement = BLOCKING,
+    people_only: bool = False,
 ) -> Check:
     """Declare a check once, at import time of the module that runs it."""
     check = Check(
@@ -210,6 +220,7 @@ def declare_check(
         site=site,
         severity=severity,
         enforcement=enforcement,
+        people_only=people_only,
     )
     problems = check_definition_problems(check)
     if problems:
@@ -240,6 +251,11 @@ def check_definition_problems(check: Check) -> list[str]:
             f"`enforcement` can be `{ADVISORY}` only for a check of the "
             f"`{ADVISORY_GATE}` gate"
         )
+    if not isinstance(check.people_only, bool):
+        problems.append("`people_only` must be True or False")
+    elif check.people_only and check.enforcement != ADVISORY:
+        # A model reads a blocking finding in its retry feedback.
+        problems.append(f"`people_only` is only for an `{ADVISORY}` check")
     if ":" not in check.site:
         problems.append("`site` must be `<module path>:<function>`")
     return problems
@@ -910,10 +926,36 @@ REVIEW_ADVISORY_INSTRUCTION_WITHOUT_SOURCE = (
 )
 
 
+def reviewer_advisory_records(
+    records: Iterable[Any],
+) -> list[Mapping[str, Any]]:
+    """The advisory finding records that a model reviewer may read.
+
+    A finding of a check that is declared ``people_only`` is left out.
+    """
+
+    def for_people_only(record: Mapping[str, Any]) -> bool:
+        check_id = str(record.get("check") or "")
+        # The module that declares the check may not be imported yet.
+        check = get_check(check_id) or load_checks().get(check_id)
+        return check is not None and check.people_only is True
+
+    return [
+        record
+        for record in records
+        if isinstance(record, Mapping)
+        and record.get("enforcement") == ADVISORY
+        and isinstance(record.get("message"), str)
+        and not for_people_only(record)
+    ]
+
+
 def advisory_review_context(
     records: Sequence[Mapping[str, Any]], *, source_in_prompt: bool = False
 ) -> str:
     """Reviewer-prompt text for advisory finding records; empty when none.
+
+    Findings of a ``people_only`` check are neither shown nor counted.
 
     The text names each check with its requirement and reason, then the
     validator's own message between two marker lines. ``source_in_prompt``
@@ -923,13 +965,7 @@ def advisory_review_context(
     structure, and to report when it could not verify the warning. Both tell
     the reviewer to fail the review when the finding is a real defect.
     """
-    shown: list[Mapping[str, Any]] = [
-        record
-        for record in records
-        if isinstance(record, Mapping)
-        and record.get("enforcement") == ADVISORY
-        and isinstance(record.get("message"), str)
-    ]
+    shown = reviewer_advisory_records(records)
     if not shown:
         return ""
     lines = [

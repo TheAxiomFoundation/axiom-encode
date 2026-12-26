@@ -43,6 +43,7 @@ from axiom_encode.checks import (
     advisory_issue_records,
     advisory_review_context,
     issue_fix_feedback,
+    reviewer_advisory_records,
     typed_issue_document,
 )
 from axiom_encode.codex_cli import (
@@ -11995,7 +11996,11 @@ def _evaluate_artifact_in_scope(
         setattr(metrics, GENERALIST_REVIEW_EVIDENCE_ATTR, dict(review_evidence))
     if reviewer_runs:
         setattr(metrics, GENERALIST_REVIEW_RESULT_ATTR, generalist_review_result)
-        setattr(metrics, GENERALIST_REVIEW_ADVISORY_ATTR, len(ci_advisory_records))
+        setattr(
+            metrics,
+            GENERALIST_REVIEW_ADVISORY_ATTR,
+            len(reviewer_advisory_records(ci_advisory_records)),
+        )
     return metrics
 
 

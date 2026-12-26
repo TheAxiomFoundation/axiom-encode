@@ -52,6 +52,8 @@ MARKED_LABELS = "complete-source-unit:structure/marked-labels-unread"
 # Places in U.S. units that the outline leaves out (axiom-encode#3216).
 LEFT_OUT = "complete-source-unit:structure/paragraph-after-reference"
 ADVISORY_IDS = (GATES, MARKED_LABELS, LEFT_OUT, PROGRAM_READS)
+# Their findings go to no model prompt.
+PEOPLE_ONLY_IDS = (LEFT_OUT,)
 OTHER = "complete-source-unit:tests/output-unasserted"
 CITATION = "us-or/manual/odhs/open/page-644"
 SOURCE = "Households are eligible unless a member is disqualified."
@@ -1347,6 +1349,247 @@ def test_validate_is_unchanged_without_an_advisory_finding(tmp_path, monkeypatch
     )
     assert set(seen.values()) == {None}
     assert set(events["validation_ci_end"]) == {"passed", "issues", "duration_ms"}
+
+
+# --------------------------------------------------------------------------
+# `people_only`: in the log and the records, in no model prompt
+# --------------------------------------------------------------------------
+
+LEFT_OUT_MESSAGE = (
+    "[complete-source-unit:structure] The check couldn't tell whether a rule covers "
+    "these places: (b) at 214."
+)
+
+
+def _left_out_issue(
+    message: str = LEFT_OUT_MESSAGE, check: str = LEFT_OUT
+) -> ValidationIssue:
+    return ValidationIssue(
+        message,
+        check=check,
+        subject=IssueSubject(citation=CITATION),
+        expected="a rule for each place",
+        found="1 place",
+    )
+
+
+def _with_advisory(*issues):
+    return ValidationResult("ci", passed=True, advisory_issues=list(issues))
+
+
+def _five_prompts(tmp_path, monkeypatch, *issues):
+    """The generalist prompt and the four of `validate`, without the temp path."""
+
+    generalist: list[str] = []
+    _evaluate(tmp_path / "e", monkeypatch, _with_advisory(*issues), prompts=generalist)
+    prompts = _rendered_validate_prompts(
+        tmp_path / "v", monkeypatch, _with_advisory(*issues)
+    )
+    (prompts["generalist"],) = generalist
+    assert sorted(prompts) == sorted([*VALIDATE_REVIEWERS, "generalist"])
+    return {name: text.replace(str(tmp_path), "") for name, text in prompts.items()}
+
+
+@pytest.fixture
+def without_the_mark(monkeypatch):
+    marked = checks.get_check(LEFT_OUT)
+    monkeypatch.setitem(checks._REGISTRY, LEFT_OUT, replace(marked, people_only=False))
+
+
+def test_people_only_is_off_unless_declared():
+    assert _check().people_only is False
+    assert "people_only" not in _check(enforcement="advisory").to_dict()
+    marked = _check(enforcement="advisory", people_only=True)
+    assert checks.check_definition_problems(marked) == []
+    assert marked.to_dict()["people_only"] is True
+
+
+@pytest.mark.parametrize("value", ["yes", 1, 0, None, "", [True]])
+def test_people_only_is_true_or_false(value):
+    problems = checks.check_definition_problems(
+        _check(enforcement="advisory", people_only=value)
+    )
+    assert problems == ["`people_only` must be True or False"]
+
+
+def test_people_only_is_refused_for_a_blocking_check(monkeypatch):
+    # A blocking finding goes to the encoder in its retry feedback.
+    monkeypatch.setattr(checks, "_REGISTRY", dict(checks._REGISTRY))
+    declaration = asdict(_check(id="example:enforcement/people", people_only=True))
+    check_id = declaration.pop("id")
+    with pytest.raises(ValueError, match="`people_only` is only for an `advisory`"):
+        checks.declare_check(check_id, **declaration)
+    assert checks.get_check(check_id) is None
+    declared = checks.declare_check(
+        check_id, **{**declaration, "enforcement": "advisory"}
+    )
+    assert declared.people_only is True
+    with pytest.raises(ValueError, match="declared twice"):
+        checks.declare_check(
+            check_id,
+            **{**declaration, "enforcement": "advisory", "people_only": False},
+        )
+
+
+def test_exactly_the_listed_checks_are_for_people_only():
+    declared = checks.load_checks()
+    marked = tuple(name for name, check in declared.items() if check.people_only)
+    assert marked == PEOPLE_ONLY_IDS
+    registry = json.loads(
+        (Path(checks.__file__).parent / checks.COMMITTED_REGISTRY_PATH).read_text()
+    )
+    assert {
+        entry["id"]: entry["people_only"]
+        for entry in registry["checks"]
+        if "people_only" in entry
+    } == dict.fromkeys(PEOPLE_ONLY_IDS, True)
+
+
+def test_a_finding_for_people_stays_in_the_log_and_the_records(
+    tmp_path, monkeypatch, caplog
+):
+    issue = _left_out_issue()
+    with caplog.at_level("WARNING"):
+        _p, _f, result = _ci(tmp_path / "ci", monkeypatch, [issue])
+    assert result.passed is True and result.advisory_issues == [issue]
+    (line,) = _warnings(caplog)
+    assert line == (
+        "ADVISORY validator finding (recorded, does not refuse) "
+        f"[{LEFT_OUT}] {CITATION}: {LEFT_OUT_MESSAGE}"
+    )
+    (record,) = advisory_issue_records([issue])
+    assert record["check"] == LEFT_OUT and record["message"] == LEFT_OUT_MESSAGE
+    assert record["enforcement"] == "advisory"
+    assert record["fingerprint"] == issue.fingerprint
+    metrics = _evaluate(tmp_path / "e", monkeypatch, _with_advisory(issue))
+    assert metrics.advisory_issues == [record]
+    _result_, _seen, events = _validate(
+        tmp_path / "v", monkeypatch, _with_advisory(issue)
+    )
+    assert events["validation_ci_end"]["advisory_issues"] == [record]
+
+
+@pytest.mark.parametrize("check", PEOPLE_ONLY_IDS)
+def test_a_finding_for_people_is_in_none_of_the_five_prompts(
+    tmp_path, monkeypatch, check
+):
+    issue = _left_out_issue(check=check)
+    plain = _five_prompts(tmp_path / "a", monkeypatch)
+    people = _five_prompts(tmp_path / "a", monkeypatch, issue)
+    # Not the message, not the check, not a count: the text is the same.
+    assert people == plain
+    gates = _five_prompts(tmp_path / "a", monkeypatch, _gates_issue())
+    both = _five_prompts(tmp_path / "a", monkeypatch, issue, _gates_issue())
+    assert both == gates
+    assert all(f"[{GATES}]" in text for text in gates.values())
+
+
+def _assert_the_five_prompts_hold(tmp_path, monkeypatch, check_id):
+    """Each prompt is the text without a finding plus exactly this one block."""
+
+    check = checks.get_check(check_id)
+    plain = _five_prompts(tmp_path, monkeypatch)
+    shown = _five_prompts(tmp_path, monkeypatch, _left_out_issue(check=check_id))
+    for name, text in shown.items():
+        block = "\n".join(
+            [
+                HEADER,
+                COMMON,
+                WITH_SOURCE if name == "generalist" else WITHOUT_SOURCE,
+                f"- [{check_id}] {check.title}. Requires: {check.requires} "
+                f"Why: {check.why}",
+                BEGIN,
+                LEFT_OUT_MESSAGE,
+                END,
+            ]
+        )
+        section = (
+            f"\n\n{block}"
+            if name == "generalist"
+            else f"\n## Review Context\n{block}\n"
+        )
+        assert text.count(section) == 1, name
+        assert text.replace(section, "") == plain[name], name
+
+
+@pytest.mark.parametrize(
+    "check", [check for check in ADVISORY_IDS if check not in PEOPLE_ONLY_IDS]
+)
+def test_every_other_advisory_finding_is_in_the_five_prompts(
+    tmp_path, monkeypatch, check
+):
+    _assert_the_five_prompts_hold(tmp_path, monkeypatch, check)
+
+
+def test_only_the_mark_keeps_a_finding_out(tmp_path, monkeypatch, without_the_mark):
+    _assert_the_five_prompts_hold(tmp_path, monkeypatch, LEFT_OUT)
+
+
+def test_findings_for_people_are_not_counted_as_not_shown():
+    shown = [_gates_issue(f"{GATES_MESSAGE} {n}") for n in range(12)]
+    people = [_left_out_issue(f"{LEFT_OUT_MESSAGE} {n}") for n in range(12)]
+    text = _context([*people, *shown])
+    assert text == _context(shown)
+    assert text.endswith("- ... 2 more advisory warning(s) not shown.")
+    assert _context(people) == ""
+
+
+def test_the_count_of_the_review_record_leaves_findings_for_people_out(
+    tmp_path, monkeypatch
+):
+    metrics = _evaluate(
+        tmp_path,
+        monkeypatch,
+        _with_advisory(_left_out_issue(), _gates_issue()),
+        prompts=[],
+    )
+    assert len(metrics.advisory_issues) == 2
+    assert getattr(metrics, evals.GENERALIST_REVIEW_ADVISORY_ATTR) == 1
+
+
+def test_the_review_before_an_apply_leaves_findings_for_people_out(
+    tmp_path, monkeypatch
+):
+    seen = []
+    path = Path("policies/guidance/candidate.yaml")
+
+    def review(*_args, advisory_context, **_kwargs):
+        seen.append(advisory_context)
+        return ValidationResult("generalist_reviewer", passed=True, score=9.0)
+
+    monkeypatch.setattr(cli, "_review_staged_rulespec_pair", review)
+    monkeypatch.setattr(
+        cli,
+        "_planned_generalist_review_bytes",
+        lambda *_args, **_kwargs: ({path: CONTENT.encode()}, path),
+    )
+    for issues in ([_left_out_issue()], [_left_out_issue(), _gates_issue()]):
+        result = _result(_metrics(advisory=advisory_issue_records(issues)))
+        setattr(result, cli._APPLY_VALIDATION_SNAPSHOT_ATTR, {})
+        cli._review_validated_apply_pair(
+            result,
+            output_root=tmp_path,
+            supplemental_files={},
+            source_text=SOURCE,
+            cwd=tmp_path,
+        )
+    assert seen == ["", _context([_gates_issue()], source_in_prompt=True)]
+
+
+def test_the_mark_is_found_before_the_declaring_module_is_imported():
+    # The analyzer imports the module only when it runs. Records from a stored
+    # result can be reviewed in a process that has not run it.
+    record = json.dumps(advisory_issue_records([_left_out_issue()]))
+    script = (
+        "import json, sys\n"
+        "from axiom_encode import checks\n"
+        f"assert checks.get_check({LEFT_OUT!r}) is None\n"
+        "print(repr(checks.advisory_review_context(json.load(sys.stdin))))\n"
+    )
+    done = subprocess.run(
+        [sys.executable, "-c", script], input=record, capture_output=True, text=True
+    )
+    assert (done.returncode, done.stdout.strip()) == (0, "''"), done.stderr
 
 
 # --------------------------------------------------------------------------
