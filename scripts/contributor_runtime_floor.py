@@ -104,6 +104,7 @@ ENCODE_INPUT_PATHS = (
     "src/axiom_encode/harness/evals.py",
     "src/axiom_encode/harness/eval_prompt_surface.py",
     "src/axiom_encode/harness/surrounding_context.py",
+    "src/axiom_encode/harness/page_breaks.py",
     "src/axiom_encode/harness/coverage_index.py",
     "src/axiom_encode/harness/context_budget.py",
     "src/axiom_encode/harness/importer_interface.py",
