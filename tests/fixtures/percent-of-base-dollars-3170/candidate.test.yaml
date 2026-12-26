@@ -1,0 +1,35 @@
+- name: income 500
+  period: 2026-01
+  input:
+    us:manual/made-up/percent-of-base/page-1#input.income: 500
+    us:manual/made-up/percent-of-base/page-1#input.federal_poverty_guideline: 1000
+  output:
+    us:manual/made-up/percent-of-base/page-1#person_eligible: holds
+- name: income 1329
+  period: 2026-01
+  input:
+    us:manual/made-up/percent-of-base/page-1#input.income: 1329
+    us:manual/made-up/percent-of-base/page-1#input.federal_poverty_guideline: 1000
+  output:
+    us:manual/made-up/percent-of-base/page-1#person_eligible: holds
+- name: income 1330
+  period: 2026-01
+  input:
+    us:manual/made-up/percent-of-base/page-1#input.income: 1330
+    us:manual/made-up/percent-of-base/page-1#input.federal_poverty_guideline: 1000
+  output:
+    us:manual/made-up/percent-of-base/page-1#person_eligible: holds
+- name: income 1331
+  period: 2026-01
+  input:
+    us:manual/made-up/percent-of-base/page-1#input.income: 1331
+    us:manual/made-up/percent-of-base/page-1#input.federal_poverty_guideline: 1000
+  output:
+    us:manual/made-up/percent-of-base/page-1#person_eligible: not_holds
+- name: income 9000
+  period: 2026-01
+  input:
+    us:manual/made-up/percent-of-base/page-1#input.income: 9000
+    us:manual/made-up/percent-of-base/page-1#input.federal_poverty_guideline: 1000
+  output:
+    us:manual/made-up/percent-of-base/page-1#person_eligible: not_holds

@@ -1,0 +1,35 @@
+{
+  "schema": "axiom-encode/us-replay-fixture/v1",
+  "origin": "local-diagnostic",
+  "run_id": "local-percent-of-base-dollars-3170",
+  "citation": "us/manual/made-up/percent-of-base/page-1",
+  "module_path": "manual/made-up/percent-of-base/page-1.yaml",
+  "policy_prefix": "us",
+  "split": "visible",
+  "recorded_verdict": "rejected",
+  "encoder_commit": "51ea53c1befc4e49c68f1a2578ed4cebc5dc3d2b",
+  "encoder_tree": "7372193e0669d2ddc6eb3363755d91f3e0561ae4",
+  "encoder_version": "0.2.2548",
+  "diagnostic_command": "python scripts/replay_us_failure_bundles.py replay --fixtures ../percent-replay --jobs 1 --out ../percent-report.json",
+  "synthetic": {
+    "not_encoder_output": true,
+    "purpose": "Issue 3170. The sentence, the rule, the cases and the citation are made up, as in tests/test_percent_of_base_branch_witness.py."
+  },
+  "context_imports": {},
+  "context_origins": {},
+  "provider_git_blob_sha1": {},
+  "files": {
+    "candidate.test.yaml": "3be0a7b1587823589804a6f1216f5637ca3dd66877f0a4a4fb846db955a4da79",
+    "candidate.yaml": "e8167143c3516f506ab03ba7940cdc86da5f69b3acc1d3b384d193a5263adf14",
+    "issues.json": "1445038743ca8b9c500f755a05f7465132fdc2c9d00680eed9b26bf312ef0743",
+    "source.txt": "885374d1f829e8566efb4099a3a8176e15a3ca4420fbb10427926c32f7abc711"
+  },
+  "input_origins": {
+    "candidate.test.yaml": "tests/fixtures/percent-of-base-dollars-3170/candidate.test.yaml",
+    "candidate.yaml": "tests/fixtures/percent-of-base-dollars-3170/candidate.yaml",
+    "source.txt": "tests/fixtures/percent-of-base-dollars-3170/source.txt"
+  },
+  "recorded_rules": [
+    "complete-source-unit:tests"
+  ]
+}

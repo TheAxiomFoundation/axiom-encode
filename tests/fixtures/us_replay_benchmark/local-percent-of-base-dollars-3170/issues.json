@@ -1,0 +1,23 @@
+{
+  "id": "local-percent-of-base-dollars-3170",
+  "run_id": "local-percent-of-base-dollars-3170",
+  "citation": "us/manual/made-up/percent-of-base/page-1",
+  "module": "manual/made-up/percent-of-base/page-1.yaml",
+  "imports_resolved": 0,
+  "imports_unresolved": [],
+  "deferral_providers_resolved": [],
+  "deferral_providers_unresolved": [],
+  "split": "visible",
+  "control": false,
+  "expected_class": null,
+  "expected_subclass": null,
+  "issues": [
+    "[complete-source-unit:tests] Companion tests do not demonstrate formula branch source unit formula clause 1 at us/manual/made-up/percent-of-base/page-1 [source unit]. Exact source computation (characters 0:86): `A person whose income is at or below 133% of the federal poverty guideline may enroll.`. The asserted principal formula must execute this source computation in its legally applicable companion-case period, and the case must supply a numeric selector inside the source-stated range. Observed asserted candidate-case periods: 2026-01-01. Each formula branch needs distinct executed test evidence; an internal formula-clause ordinal is not a legal paragraph number."
+  ],
+  "advisory": [],
+  "rules": {
+    "complete-source-unit:tests": 1
+  },
+  "error": null,
+  "seconds": 0.13
+}

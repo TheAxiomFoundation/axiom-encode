@@ -1,0 +1,44 @@
+format: rulespec/v1
+module:
+  source_verification:
+    corpus_citation_path: us/manual/made-up/percent-of-base/page-1
+inputs:
+  - name: income
+    entity: Person
+    dtype: Money
+    period: Month
+  - name: federal_poverty_guideline
+    entity: Person
+    dtype: Money
+    period: Month
+rules:
+  - name: rate_0
+    kind: parameter
+    dtype: Rate
+    metadata:
+      proof:
+        atoms:
+          - path: versions[0].formula
+            kind: amount
+            source:
+              corpus_citation_path: us/manual/made-up/percent-of-base/page-1
+              excerpt: "133%"
+    versions:
+      - effective_from: '2026-01-01'
+        formula: '1.33'
+  - name: person_eligible
+    kind: derived
+    dtype: Judgment
+    entity: Person
+    period: Month
+    metadata:
+      proof:
+        atoms:
+          - path: versions[0].formula
+            kind: formula
+            source:
+              corpus_citation_path: us/manual/made-up/percent-of-base/page-1
+              excerpt: "A person whose income is at or below 133% of the federal poverty guideline may enroll."
+    versions:
+      - effective_from: '2026-01-01'
+        formula: 'income <= federal_poverty_guideline * rate_0'

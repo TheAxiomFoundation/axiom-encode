@@ -2,8 +2,8 @@
  "schema": "axiom-encode/us-replay-snapshot/v2",
  "context": "workspace",
  "totals": {
-  "cases": 81,
-  "clean": 27,
+  "cases": 82,
+  "clean": 28,
   "issues": 2799,
   "rules": {
    "complete-source-unit:declaration-collision": 2,
@@ -3237,6 +3237,14 @@
     "[complete-source-unit:tests] Companion tests do not demonstrate formula branch source unit formula clause 19 at ca/policy/cra/t1-2025/nl479-credits/primary-document [source unit]. Exact source computation (characters 1693:1803): `Line 9: Line 7 plus line 8 Enter this amount online 47900of your return. Newfoundland and Labrador credits = ^`. The asserted principal formula must execute this source computation in its legally applicable companion-case period. Observed asserted candidate-case periods: 2025-01-01. Each formula branch needs distinct executed test evidence; an internal formula-clause ordinal is not a legal paragraph number.",
     "[complete-source-unit:tests] Source-stated exceptions or applicability conditions require paired positive/blocking cases that assert the affected principal output and toggle its controlling formula selector. Each listed condition needs its own same-period case pair differing in exactly that one input; missing: ca/policy/cra/t1-2025/nl479-credits/primary-document [source unit] [change]: `If the total of this credit is more than the amount of taxes you have to pay, you may get a refund for the difference.`; ca/policy/cra/t1-2025/nl479-credits/primary-document [source unit] [change]: `Physical activity tax credit If applicable, complete the following table and include all of your family's eligible physical activity expenses.`; ca/policy/cra/t1-2025/nl479-credits/primary-document [source unit] [change]: `If you need more space, attach an additional sheet of paper.`."
    ]
+  },
+  "local-percent-of-base-dollars-3170": {
+   "citation": "us/manual/made-up/percent-of-base/page-1",
+   "control": false,
+   "issues": 0,
+   "rules": {},
+   "error": null,
+   "findings": []
   },
   "local-poms-si-00520-011-b10-counterfactual-if-20261215": {
    "citation": "us/manual/ssa/poms/si/00520.011/block-10",
