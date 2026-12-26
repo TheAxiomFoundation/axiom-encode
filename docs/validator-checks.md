@@ -435,13 +435,23 @@ about a `Rate` rule that passes such a value on. It refuses:
 The unit belongs to the cell that the formula picks, in the version that applies on the
 day. One table can hold 5 percent and $5, and a premium can change from 5 percent to $25.
 
-It says nothing in these cases:
+A right formula that is refused is worse than a wrong one that passes. So the check says
+nothing in these cases:
 
 - The formula doesn't pick the cell with a constant, and a cell of that table and version
   is no printed percentage.
-- A formula with a choice names a rate that is a percentage in one version and an amount
-  in another. Or a `Rate` rule chooses between a percentage and something else.
-- Two choices are compared or added, and neither has one unit in all its results.
+- A formula with a choice, such as `if` or `match`, names the rate, and the rate is a
+  percentage in one version and an amount in another. This also holds for a `Rate` rule
+  that would pass the percentage on. A version of zero counts as an amount only if the
+  formula names the rate more than once.
+- A `Rate` rule chooses between a percentage and something else than 0 or 1.
+- A `Rate` rule can give 0 or 1 in place of the percentage, and a formula with a choice
+  names it.
+- An amount and a percentage are compared or added, at least one of them is in a choice,
+  and neither side has its unit in every case. A result of 0 or 1 fits both units. Two
+  choices with the same questions are read answer by answer.
+- The formula and the version of the rate apply together for less than a period of the
+  rule. The engine reads the versions at the start of a period.
 - The sum or the limit is multiplied or divided, as in
   `price * (tax_per_dollar + city_rate)`, or another rule multiplies the rate first.
 - The source also prints the value as a plain number, such as $0.05, or 2 beside 200

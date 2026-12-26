@@ -12,6 +12,9 @@ reads the types that the module declares.
 
 One table can hold percentages and amounts, and a value can change from one to the other
 on a date. So the unit belongs to the cell that a formula picks, on a day.
+
+A right formula that is refused is worse than a wrong one that passes. So where a choice,
+a zero or a date leaves the unit open, the check says nothing.
 """
 
 from __future__ import annotations
@@ -20,6 +23,7 @@ import ast
 import contextlib
 import functools
 import itertools
+import re
 from collections.abc import Callable, Iterable, Mapping
 from datetime import date, timedelta
 from typing import Any, NamedTuple
@@ -55,10 +59,13 @@ class _Use(NamedTuple):
     name: str = ""
     cell: str | None = None  # None: no cell, or one that the formula doesn't tell.
     choices: tuple[frozenset[_Use], ...] = ()
+    asks: tuple[str, ...] = ()  # What decides between the choices.
 
 
 _Uses = frozenset[_Use]
 _NEUTRAL = _Use(cell="0 or 1")  # Fits every unit: nothing, or the whole.
+_NOTHING = _Use(cell="0 or a product")  # A product with a factor that can be 0 or 1.
+_RESULT = "result"  # The cell of a rule in its own formula: its unit is declared.
 _OTHER = _Use()  # A product, another number, or a function: a unit of its own.
 
 
@@ -70,27 +77,48 @@ def _leaves(uses: Iterable[_Use]) -> Iterable[_Use]:
             yield from _leaves(choice)
 
 
+def _is_open(use: _Use) -> bool:
+    """Whether it is 0 or 1, or a choice that gives one of them."""
+    if use.choices:
+        return any(all(map(_is_open, choice)) for choice in use.choices)
+    return use in (_NEUTRAL, _NOTHING)
+
+
 def _always(use: _Use, unit: Callable[[_Use], bool]) -> bool:
     """Whether it has the unit, for a choice with every result."""
     if not use.choices:
         return unit(use)
+    return all(any(_always(part, unit) for part in choice) for choice in use.choices)
+
+
+def _passes_on(use: _Use, unit: Callable[[_Use], bool]) -> bool:
+    """Whether it has the unit wherever it isn't 0 or 1."""
+    if not use.choices:
+        return unit(use)
     known = [choice for choice in use.choices if choice != {_NEUTRAL}]
-    return bool(known) and all(any(_always(u, unit) for u in c) for c in known)
+    return bool(known) and all(any(_passes_on(u, unit) for u in c) for c in known)
 
 
-def _side_by_side(
-    uses: _Uses, is_percentage: Callable[[_Use], bool], is_money: Callable[[_Use], bool]
-) -> Iterable[tuple[str, str]]:
-    """Each percentage and amount of money that stand together, in different places.
+class _Units(NamedTuple):
+    """What is known of a name. The last two leave out one that can be zero."""
 
-    Two results of one choice don't. Of two choices, one must have its unit in every
-    result, because both can ask the same question.
-    """
-    for one, other in itertools.permutations(uses, 2):
-        if not _always(one, is_percentage) and not _always(other, is_money):
-            continue
-        for rate in filter(is_percentage, _leaves([one])):
-            for amount in filter(is_money, _leaves([other])):
+    is_percentage: Callable[[_Use], bool]
+    is_money: Callable[[_Use], bool]
+    is_sure_percentage: Callable[[_Use], bool]
+    is_sure_money: Callable[[_Use], bool]
+
+
+def _meeting(one: _Use, other: _Use, units: _Units) -> Iterable[tuple[str, str]]:
+    """Each percentage in the one that stands beside an amount of money in the other."""
+    if one.choices and one.asks == other.asks:
+        # Both ask the same question, so only results of the same answer meet.
+        for left, right in zip(one.choices, other.choices, strict=False):
+            for a, b in itertools.product(left, right):
+                yield from _meeting(a, b, units)
+    elif _always(one, units.is_sure_percentage) or _always(other, units.is_sure_money):
+        # Else both can have one unit at a time, and a zero fits both.
+        for rate in filter(units.is_percentage, _leaves([one])):
+            for amount in filter(units.is_money, _leaves([other])):
                 yield rate.name, amount.name
 
 
@@ -120,12 +148,16 @@ def _terms(formula: str) -> tuple[_Uses, tuple[_Uses, ...]]:
                 # `sum(members.income)`: the value that each member has.
                 return frozenset([_Use(node.attr)])
         start = len(together)
-        parts = [terms(part) for part in ast.iter_child_nodes(node)]
+        # Not the operator, and not the name of a function.
+        inside = node.args if isinstance(node, ast.Call) else ast.iter_child_nodes(node)
+        parts = [terms(part) for part in inside if isinstance(part, ast.expr)]
         uses = frozenset().union(*parts)
         match node:
             case ast.BinOp(op=ast.Mult() | ast.Div()):
                 # A factor can change the unit: `price * (tax_per_dollar + city_rate)`.
                 del together[start:]
+                if any(all(map(_is_open, part)) for part in parts):
+                    return frozenset([_NOTHING])
             case ast.Subscript(value=ast.Name(id=table), slice=ast.Constant(value=key)):
                 return frozenset([_Use(table, str(key))])
             case ast.Subscript():
@@ -150,7 +182,8 @@ def _terms(formula: str) -> tuple[_Uses, tuple[_Uses, ...]]:
             for condition in branch.selectors:
                 result(condition)
             start = len(together)
-            choice = _Use(choices=tuple(map(result, branch.choices)))
+            asks = tuple(" ".join(selector.split()) for selector in branch.selectors)
+            choice = _Use(choices=tuple(map(result, branch.choices)), asks=asks)
             place = f"_branch_{len(branches)}"
             branches[place] = frozenset([choice]), together[start:]
             del together[start:]
@@ -193,6 +226,22 @@ def _bounds(version: Mapping[str, Any]) -> tuple[date, date]:
             return otherwise
 
     return day("effective_from", date.min), day("effective_to", date.max)
+
+
+def _holds_a_period(start: date, end: date | None, period: str) -> bool:
+    """Whether a period must begin on one of these days, however the periods lie.
+
+    The engine reads each version at the start of the period. The end isn't included.
+    """
+    if end is None:
+        return True
+    if period in ("day", "week"):
+        return end - start >= timedelta(days=1 if period == "day" else 7)
+    months = start.year * 12 + start.month - 1 + (1 if period == "month" else 12)
+    year, month = divmod(months, 12)
+    if year > date.max.year:
+        return False
+    return date(year, month + 1, 1) + timedelta(days=start.day - 1) <= end
 
 
 def rate_as_amount_issues(
@@ -241,16 +290,10 @@ def rate_as_amount_issues(
         for _, end, _ in spans
         if end < date.max
     }
-    # What each formula does in each version of the rates that it names.
-    seen: dict[tuple[str, int], list[tuple[str, str] | None]] = {}
-    texts: dict[tuple[str, int], str] = {}
-
-    def is_money(use: _Use) -> bool:
-        return types.get(use.name) == "money"
-
-    for day in sorted(days):
-        # As the engine does: of the versions that include the day, the latest.
-        applies = {
+    days = sorted(days)
+    # As the engine does: of the versions that include the day, the latest.
+    applies = [
+        {
             name: max(
                 (span for span in spans if span[0] <= day <= span[1]),
                 key=lambda span: span[0],
@@ -258,56 +301,136 @@ def rate_as_amount_issues(
             )[2]
             for name, spans in versions.items()
         }
-        passed_on: set[str] = set()
+        for day in days
+    ]
+    # Each version of a rule, with the places in `days` where it applies.
+    where: dict[tuple[str, int], list[int]] = {}
+    texts: dict[tuple[str, int], str] = {}
+    for place, at in enumerate(applies):
+        for name, version in at.items():
+            where.setdefault((name, id(version)), []).append(place)
+            texts[name, id(version)] = str(version.get("formula"))
+    passed_on: set[tuple[int, str]] = set()
 
-        def is_percentage(use: _Use) -> bool:
-            # Not a `Decimal`: 0.5 is 50 percent, but also what `floor(amount + 0.5)` adds.
-            if types.get(use.name) != "rate":
-                return False
-            cells = _held(applies[use.name], use.cell)
-            # A cell of "0 percent" has the unit of the percentages beside it.
-            whole = printed | ({0} & percentages)
-            return use.name in passed_on or bool(cells & printed) and cells <= whole
+    def is_percentage(place: int, use: _Use) -> bool:
+        # Not a `Decimal`: 0.5 is 50 percent, but also what `floor(amount + 0.5)` adds.
+        if types.get(use.name) != "rate":
+            return False
+        cells = _held(applies[place][use.name], use.cell)
+        # A cell of "0 percent" has the unit of the percentages beside it.
+        whole = printed | ({0} & percentages)
+        return (
+            (place, use.name) in passed_on or bool(cells & printed) and cells <= whole
+        )
 
-        formulas = {n: str(v.get("formula")) for n, v in applies.items() if v}
-        # A `Rate` that passes a percentage on is one too, such as the rate that applies.
-        # One that multiplies it may be money: "75 percent of the hourly rate".
-        while more := {
-            name
-            for name in formulas.keys() - passed_on
-            if any(_always(use, is_percentage) for use in _terms(formulas[name])[0])
-        }:
-            passed_on |= more
-        for name, formula in formulas.items():
-            result, together = _terms(formula)
-            # The result has the unit that the rule declares.
-            together = (result | {_Use(name)}, *together)
-            pairs = [
-                pair
-                for uses in together
-                for pair in _side_by_side(uses, is_percentage, is_money)
-            ]
-            key = name, id(applies[name])
-            texts[key] = formula
-            if pairs:
-                pair = min(pairs, key=lambda pair: (pair[0], pair[1] == name, pair[1]))
-                seen.setdefault(key, []).append(pair)
-            elif all(
-                # A version of zero, such as "none before 2022", has no unit to tell.
-                applies[use.name] and _held(applies[use.name], use.cell) != {0}
-                for uses in together
-                for use in _leaves(uses)
-                if versions.get(use.name)
+    def is_money(use: _Use) -> bool:
+        return types.get(use.name) == "money"
+
+    def can_be_zero(
+        use: _Use, in_a_version: bool, inside: tuple[str, ...] = ()
+    ) -> bool:
+        """Whether a choice in it gives 0 or 1, or, if asked, a version holds a zero."""
+        if use.choices:
+            return any(
+                all(can_be_zero(part, in_a_version, inside) for part in choice)
+                for choice in use.choices
+            )
+        if _is_open(use):
+            return True
+        if use.cell == _RESULT or use.name in inside:
+            return False
+        for _, _, version in versions.get(use.name, ()):
+            if cells := _held(version, use.cell):
+                if in_a_version and 0 in cells:
+                    return True
+            elif (parts := _terms(str(version.get("formula")))[0]) and all(
+                can_be_zero(part, in_a_version, (*inside, use.name)) for part in parts
             ):
-                seen.setdefault(key, []).append(None)
+                return True
+        return False
+
+    def percentages_of(key: tuple[str, int]) -> set[_Use]:
+        """The rates of a formula that can be asked about in it."""
+        result, together = _terms(texts[key])
+        rates = {
+            use
+            for uses in (result, *together)
+            for use in _leaves(uses)
+            if any(is_percentage(place, use) for place in where[key])
+        }
+        if not s._first_formula_branch_node(texts[key]):
+            return rates
+        # A formula with a choice can ask for the date, or for what makes the rate zero.
+        # Then an arm sees one version, or a zero. A version of zero has no unit to tell:
+        # a rate that the formula names once is used there where it isn't zero.
+        return {
+            use
+            for use in rates
+            if not can_be_zero(use, in_a_version=False)
+            and all(
+                is_percentage(place, use)
+                or not (version := applies[place][use.name])
+                or _held(version, use.cell) == {0}
+                and len(re.findall(rf"\b{re.escape(use.name)}\b", texts[key])) == 1
+                for place in where[key]
+            )
+        }
+
+    # A `Rate` that passes a percentage on is one too, such as the rate that applies. One
+    # that multiplies it may be money: "75 percent of the hourly rate".
+    while (
+        more := {
+            (place, key[0])
+            for key in where
+            if (rates := percentages_of(key))
+            for place in where[key]
+            if any(
+                _passes_on(part, lambda use: use in rates and is_percentage(place, use))
+                for part in _terms(texts[key])[0]
+            )
+        }
+        - passed_on
+    ):
+        passed_on |= more
 
     found: dict[tuple[str, str], tuple[str, str]] = {}
-    for key, pairs in seen.items():
-        # A formula with a choice can ask for the date: then an arm sees one version only.
-        if None in pairs and s._first_formula_branch_node(texts[key]):
+    for key, places in where.items():
+        name, formula = key[0], texts[key]
+        if not (rates := percentages_of(key)):
             continue
-        for pair in filter(None, pairs):
-            found.setdefault((key[0], texts[key]), pair)
+        result, together = _terms(formula)
+        # The result has the unit that the rule declares.
+        together = (result | {_Use(name, _RESULT)}, *together)
+        period = str(named[name].get("period")).lower()
+        begins: date | None = None
+        for place in places:
+
+            def asked(use: _Use) -> bool:
+                return use in rates and is_percentage(place, use)
+
+            units = _Units(
+                asked,
+                is_money,
+                lambda use: asked(use) and not can_be_zero(use, in_a_version=True),
+                lambda use: is_money(use) and not can_be_zero(use, in_a_version=True),
+            )
+            pairs = {
+                pair
+                for uses in together
+                for one, other in itertools.permutations(uses, 2)
+                for pair in _meeting(one, other, units)
+            }
+            if not pairs:
+                begins = None
+                continue
+            if begins is None or place - 1 not in places:
+                begins = days[place]
+            ends = days[place + 1] if place + 1 < len(days) else None
+            if _holds_a_period(begins, ends, period):
+                found[name, formula] = min(
+                    pairs, key=lambda pair: (pair[0], pair[1] == name, pair[1])
+                )
+                break
 
     issues = []
     for (name, formula), (used, amount) in found.items():

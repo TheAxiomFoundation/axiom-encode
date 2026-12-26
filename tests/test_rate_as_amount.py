@@ -3,12 +3,19 @@
 The sentences and the modules are made up, and the amounts are worked out by hand.
 """
 
+from datetime import date
+
 import pytest
 import yaml
 
 from axiom_encode.harness import source_completeness as sc
 from axiom_encode.harness import validator_pipeline as vp
-from axiom_encode.harness.rate_as_amount import _leaves, _terms, rate_as_amount_issues
+from axiom_encode.harness.rate_as_amount import (
+    _holds_a_period,
+    _leaves,
+    _terms,
+    rate_as_amount_issues,
+)
 
 ROW = "us/statute/99/9999"
 MODULE = "us:statutes/99/9999"
@@ -130,6 +137,32 @@ def test_the_whole_check_refuses_a_percentage_as_an_amount(formula, result, refu
         refused  is_poor: (if is_member: wages else: size) > (if is_member: sized_rate[2] else: credit_rate)
         refused  is_poor: (if is_member: wages else: income) > (if is_member: size else: credit_rate)
         refused  is_poor: wages > (if is_member: income else: credit_rate)
+        # Where both ask the same question, only the results of the same answer meet.
+        passes   is_poor: (if is_member: wages else: size) > (if is_member: income else: sized_rate[2])
+        passes   is_poor: (if is_member: size else: wages) > (if is_member: credit_rate else: income)
+        # A zero fits an amount too: here `wages > 0`, there a share of the income.
+        passes   is_poor: (if is_member: wages else: wages / income) > (if is_member: 0 else: credit_rate)
+        passes   is_poor: (if is_member: wages else: wages / income) - (if is_member: 0 else: credit_rate) > 0
+        passes   is_poor: (if is_member: wages else: size) > (if size > 1: 0 else: credit_rate)
+        passes   least_rate: if is_member: 0 else: credit_rate; is_poor: (if is_member: wages else: wages / income) > least_rate
+        passes   least_rate: if is_member: 0 else: credit_rate; is_poor: (if is_member: credit_rate else: wages) > (if size > 1: 0 else: paid); paid: income
+        passes   paid: if is_member: 0 else: income; is_poor: (if is_member: credit_rate else: wages) > paid
+        passes   least_rate: if is_member: 0 else: credit_rate; paid: if is_member: income + least_rate else: income
+        passes   is_poor: (if is_member: wages else: size) > (if size > 1: credit_rate else: size)
+        passes   now_rate: if credit_rate > 0: 0 else: 1; paid: income + now_rate
+        refused  is_poor: (if is_member: credit_rate else: 0) + (if is_member: income else: 0) > 5
+        refused  is_poor: (if is_member: wages else: size) > (if size > 1: size + credit_rate else: credit_rate)
+        refused  least_rate: max(0, credit_rate); is_poor: (if is_member: wages else: size) > least_rate
+        refused  least_rate: if size > 1: max(0, credit_rate) else: credit_rate; is_poor: (if is_member: wages else: size) > least_rate
+        refused  paid: paid; is_poor: (if is_member: credit_rate else: size) > paid
+        passes   least_rate: (if is_member: 0 else: credit_rate) - 0; paid: if is_member: income + least_rate else: income
+        passes   least_rate: max(0, if is_member: 0 else: credit_rate); paid: if is_member: income + least_rate else: income
+        passes   least_rate: (if is_member: 0 else: credit_rate) + size * (if is_member: 0 else: size); is_poor: (if is_member: wages else: size) > least_rate
+        refused  low_rate: income * (1 - credit_rate); paid: low_rate; is_poor: (if is_member: credit_rate else: size) > paid
+        refused  is_poor: wages > (if is_member: 0 else: credit_rate)
+        refused  is_poor: (if is_member: wages else: size) > (if size > 1: other_rate else: 0) + credit_rate
+        refused  least_rate: if is_member: 0 else: credit_rate; is_poor: wages > least_rate
+        refused  paid: if is_member: 0 else: income; is_poor: credit_rate > paid
         refused  is_poor: not (is_member and wages <= credit_rate)
         # A cell of a table, and the rate that applies.
         passes   paid: income * sized_rate[size]
@@ -335,7 +368,102 @@ def test_a_formula_that_asks_for_the_date_itself():
     # it is zero.
     for start, value in (("2021-01-01", 0.05), ("2020-01-01", 0)):
         versions = (start, value), ("2026-01-01", 0.05)
-        assert _asked(_dated(f"paid: {right}", "credit_rate", *versions), CHANGED)
+        wrong = "if size > 2025: credit_rate else: income"
+        assert _asked(_dated(f"paid: {wrong}", "credit_rate", *versions), CHANGED)
+
+
+TURN = ("2020-01-01", 25), ("2026-01-01", 0.05)
+
+
+@pytest.mark.parametrize("fee", [[("2026-01-01", 10)], [("2020-01-01", 0), TURN[1]]])
+def test_only_the_rate_of_the_pair_is_asked_for_its_versions(fee):
+    # The fee begins later, or is zero before. That says nothing about the premium.
+    right = "if size > 2025: income * credit_rate + weekly_rate else: credit_rate"
+    module = _dated(f"paid: {right}", "credit_rate", *TURN)
+    late = _dated("paid: weekly_rate", "weekly_rate", *fee)["rules"][0]
+    module["rules"][-2] = {**late, "dtype": "Money"}
+    assert not _asked(module, CHANGED)
+
+
+def test_a_choice_by_date_in_a_rate_of_its_own():
+    flat = "flat_rate: if size > 2025: 0 else: credit_rate"
+    share = "share_rate: if size > 2025: credit_rate else: 0"
+    right = f"{flat}; {share}; paid: flat_rate + income * share_rate"
+    assert not _asked(_dated(right, "credit_rate", *TURN), CHANGED)
+    # Another percentage in the formula, whose unit doesn't change, tells nothing.
+    mixed = right.replace("2025: 0", "2025 and sized_rate[1] > 0: 0")
+    assert not _asked(_dated(mixed, "credit_rate", *TURN), CHANGED)
+    asks = (
+        "if size > 2025 and sized_rate[1] > 0: income * credit_rate else: credit_rate"
+    )
+    assert not _asked(_dated(f"paid: {asks}", "credit_rate", *TURN), CHANGED)
+    # Without the change of unit the same sum is wrong.
+    assert _asked(_dated(right, "credit_rate", ("2020-01-01", 0.05)), CHANGED)
+    # A rate that was zero before can be zero where it stands beside an amount.
+    ended = ("2020-01-01", 0), ("2026-01-01", 0.05)
+    either = "is_poor: (if size < 2026: wages else: size) > credit_rate"
+    assert not _asked(_dated(either, "credit_rate", *ended), CHANGED)
+    arms = "is_poor: if size < 2026: wages > credit_rate else: size > credit_rate"
+    assert not _asked(_dated(arms, "credit_rate", *ended), CHANGED)
+    # Used once, it is used where it isn't zero.
+    once = arms.replace("size > credit_rate", "size > 1")
+    assert _asked(_dated(once, "credit_rate", *ended), CHANGED)
+    either = "now_rate: credit_rate; " + either.replace("credit_rate", "now_rate")
+    assert not _asked(_dated(either, "credit_rate", *ended), CHANGED)
+
+
+@pytest.mark.parametrize(
+    ("period", "turn", "refused"),
+    [
+        # The engine reads the versions at the start of a period.
+        ("Year", "2025-12-16", False),
+        ("Year", "2025-01-02", False),
+        ("Year", "2025-01-01", True),
+        ("Year", "2024-02-29", True),
+        ("Month", "2025-12-16", False),
+        ("Month", "2025-12-01", True),
+        ("Week", "2025-12-16", True),
+        ("Week", "2025-12-26", False),
+        ("Day", "2025-12-31", True),
+        (None, "2025-12-16", False),
+    ],
+)
+def test_versions_that_overlap_for_less_than_a_period(period, turn, refused):
+    versions = ("2020-01-01", 25), (turn, 0.05)
+    module = _dated("paid: credit_rate", "credit_rate", *versions)
+    paid = module["rules"][-1]
+    paid["period"] = period
+    later = {"effective_from": "2026-01-01", "formula": "income * credit_rate"}
+    paid["versions"].append(later)
+    assert bool(_asked(module, CHANGED)) is refused
+
+
+def test_two_short_versions_with_the_same_fault_make_a_period():
+    versions = ("2020-01-01", 25), ("2025-01-01", 0.05), ("2025-07-01", 0.06)
+    module = _dated("paid: credit_rate", "credit_rate", *versions)
+    later = {"effective_from": "2026-01-01", "formula": "income * credit_rate"}
+    module["rules"][-1]["versions"].append(later)
+    text = "The premium is $25. Later it is 5 percent of income, then 6 percent."
+    assert _asked(module, text)
+    # So does the formula of a short version between them.
+    short = _dated(
+        "paid: credit_rate", "credit_rate", ("2020-01-01", 25), ("2024-06-01", 0.05)
+    )
+    first, wrong = short["rules"][-1]["versions"][0], short["rules"][-1]["versions"]
+    wrong.append({**first, "effective_from": "2025-10-01", "formula": "income"})
+    assert _asked(short, CHANGED)
+    between = {"effective_from": "2025-03-01", "effective_to": "2025-05-31"}
+    wrong.append({**first, **between, "formula": "income"})
+    assert not _asked(short, CHANGED)
+    # An amount between them parts them.
+    middle = versions[:2] + (("2025-06-01", 25), versions[2])
+    module["rules"][0] = _dated("paid: credit_rate", "credit_rate", *middle)["rules"][0]
+    assert not _asked(module, text)
+
+
+def test_a_period_at_the_end_of_the_calendar():
+    assert not _holds_a_period(date(9999, 1, 2), date(9999, 12, 31), "year")
+    assert _holds_a_period(date(9999, 1, 2), None, "year")
 
 
 def test_a_version_ends_where_it_says_so():
