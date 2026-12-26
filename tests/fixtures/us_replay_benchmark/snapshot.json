@@ -3538,6 +3538,14 @@
    "error": null,
    "findings": []
   },
+  "local-us-az-snap-200-percent-fpl-slash-date-20261225": {
+   "citation": "us-az/manual/des/faa6/na-200-percent-fpl-standard/block-1",
+   "control": false,
+   "issues": 0,
+   "rules": {},
+   "error": null,
+   "findings": []
+  },
   "local-usc-26-642-b-footnote-marks-20261222": {
    "citation": "us/statute/26/642/b",
    "control": false,

@@ -185,6 +185,15 @@ from axiom_encode.taiwan_article_structure import (
 )
 
 from .allocation_sentence import allocation_subject, allocation_witness
+from .dated_poverty_share import (
+    ADVICE as DATED_POVERTY_SHARE_ADVICE,
+)
+from .dated_poverty_share import (
+    dated_poverty_share,
+    is_monthly_share,
+    quotes_own_words,
+    without_slash_dates,
+)
 from .physical_allowance_conditions import read_physical_allowance_condition
 from .printed_product import row_count_advice
 from .same_case_execution import SameCaseEvidence, formula_witnesses
@@ -1961,7 +1970,7 @@ _CFR_SECTION_SIGN_CITATION = re.compile(
     + _CFR_CITATION_END
     + _CFR_NO_OTHER_INSTRUMENT
 )
-# One paragraph whose choice of amount may be deferred on a bare Code section:
+# One paragraph whose choice of amount may be deferred on the Code:
 # Rev. Proc. 2026-35, section 3.15(3), for the 2027 standard deduction. It prints
 # `§ 63(f)` without its title, and which amount applies turns on a filing status,
 # which a module may not declare as an input. The route is bound to this place and
@@ -1975,9 +1984,11 @@ _AGED_OR_BLIND_PARAGRAPH = re.compile(
     r"increased to \$(?P<higher>\d{1,3}(?:,\d{3})*) if the individual is also "
     r"unmarried and not a surviving spouse\."
 )
-_AGED_OR_BLIND_REASON = re.compile(
-    r"(?:Paragraph \(3\) cannot|Cannot) be computed until "
-    r"(?:26 U\.S\.C\. |§ |section )63\(f\) is encoded\."
+# Section 63(f) has its own file, which waits for the surviving spouse definition of
+# section 2(a). So the one accepted reason names section 2(a) as the missing part.
+_AGED_OR_BLIND_REASON = (
+    "Cannot be computed until the surviving spouse definition in 26 U.S.C. 2(a) is "
+    "encoded, which 26 U.S.C. 63(f) needs for the choice between the two amounts."
 )
 # Any title reads the section-sign form where only a citation's span is used.
 _CFR_SPAN_ONLY_TITLE = "0"
@@ -21174,7 +21185,7 @@ def _aged_or_blind_paragraph_waits_on_code_section(
     source_text: str,
     branches: Sequence[SourceStructureBranch],
 ) -> bool:
-    """Whether Rev. Proc. 2026-35, section 3.15(3) is deferred on 26 U.S.C. 63(f).
+    """Whether Rev. Proc. 2026-35, section 3.15(3) waits for 26 U.S.C. 2(a).
 
     The paragraph must stand once on the page, because a deferral covers every
     branch with its path: two such branches joined don't fit the wording, and no
@@ -21189,7 +21200,7 @@ def _aged_or_blind_paragraph_waits_on_code_section(
     if (
         paragraph is None
         or source_text.count("(3)") != 1
-        or not _AGED_OR_BLIND_REASON.fullmatch(reason)
+        or " ".join(reason.split()) != _AGED_OR_BLIND_REASON
     ):
         return False
     amount, higher = (
@@ -34056,6 +34067,8 @@ def _companion_test_issues(
                 "including every overlapping operand and alias version; a valid "
                 "case cannot excuse an invalid alternative."
             )
+        if _dated_poverty_share(branch) is not None:
+            witness_requirement += DATED_POVERTY_SHARE_ADVICE
         observed_periods = sorted(
             {
                 period
@@ -40539,6 +40552,41 @@ def _reached_constant_comparison_values(
     return tuple(values)
 
 
+def _quotes_dated_entry(
+    rule: Mapping[str, Any],
+    case: Mapping[str, Any] | None,
+    text: str,
+    page: str,
+    citation: str,
+) -> bool:
+    selected = _selected_rule_formula_version_index(rule, case or {})
+    required = {
+        index
+        for index, version in enumerate(rule.get("versions") or ())
+        if isinstance(version, dict)
+        and version.get("formula") is not None
+        and (selected is None or index == selected)
+    }
+    for path, source, excerpt in _rule_source_excerpt_atoms(rule):
+        index = _formula_proof_version_index(path)
+        if (
+            index in required
+            and source.strip("/").casefold() == citation.strip("/").casefold()
+            and quotes_own_words((excerpt,), text, page)
+        ):
+            required.remove(index)
+            if not required:
+                return True
+    return False
+
+
+def _dated_poverty_share(branch: SourceStructureBranch) -> float | None:
+    # Under the caption of a table the printed amounts are the rule.
+    if _captioned_poverty_income_tables(branch.text):
+        return None
+    return dated_poverty_share(branch.computation_text)
+
+
 def _formula_execution_matches_source_branch(
     execution: _FormulaExecution,
     branch: SourceStructureBranch,
@@ -40630,6 +40678,24 @@ def _formula_execution_matches_source_branch(
         execution.leaf,
         environment=binding_environment,
     )
+    if (
+        source_rule is not None
+        and source_operation_kinds is None
+        and (poverty_share := _dated_poverty_share(branch)) is not None
+    ):
+        product = is_monthly_share(operative_leaf, poverty_share, binding_environment)
+        if product is False:
+            return False
+        if product and _quotes_dated_entry(
+            source_rule,
+            case,
+            branch.computation_text,
+            source_text,
+            corpus_citation_path,
+        ):
+            # The slashes of its date ask for no division.
+            operation_text = without_slash_dates(operation_text)
+            source_operations = _formula_operation_kinds(operation_text)
     clamp_subject_names = _formula_progressive_clamp_subject_names(operative_leaf)
     if interval is not None and clamp_subject_names:
         if len(clamp_subject_names) != 1 or not _formula_subject_matches_source(
