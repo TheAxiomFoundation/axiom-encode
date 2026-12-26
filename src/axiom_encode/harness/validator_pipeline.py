@@ -278,6 +278,7 @@ from .source_completeness import (
     _is_published_amount,
     _is_us_manual_citation_path,
     _nested_outline_marker_spans,
+    _published_amounts,
     _qualified_parenthesized_legal_outline_markers,
     _us_manual_prose_scope,
     analyze_complete_source_unit,
@@ -28721,6 +28722,7 @@ def find_unused_modifier_parameter_issues(
         return []
 
     modifier_parameters: list[str] = []
+    changes: set[tuple[Decimal, Decimal]] = set()
     rules = payload.get("rules")
     if not isinstance(rules, list):
         return []
@@ -28732,29 +28734,34 @@ def find_unused_modifier_parameter_issues(
         name = str(rule.get("name") or "").strip()
         if not name:
             continue
-        source_context = "\n".join(
-            text
-            for text in (
-                *_source_field_texts(rule.get("source")),
-                *_rule_proof_source_texts(rule),
-            )
-            if not _is_published_amount(text)
-            or (
-                source_texts is not None
-                and not _whole_notice_in_source(text, source_texts)
-            )
-        )
-        if _MODIFIER_PARAMETER_SOURCE_PATTERN.search(source_context):
+        remaining = []
+        for text in (
+            *_source_field_texts(rule.get("source")),
+            *_rule_proof_source_texts(rule),
+        ):
+            notices = _published_amounts(text)
+            if notices and (
+                source_texts is None or _whole_notice_in_source(text, source_texts)
+            ):
+                changes.update((old, new) for old, new in notices if old is not None)
+            else:
+                remaining.append(text)
+        if _MODIFIER_PARAMETER_SOURCE_PATTERN.search("\n".join(remaining)):
             modifier_parameters.append(name)
 
-    if not modifier_parameters:
+    if not modifier_parameters and not changes:
         return []
 
     deferred_source_value_symbols = _deferred_output_source_value_symbols(payload)
     numeric_derived_formulas: dict[str, str] = {}
+    referenced: set[str] = set()
+    used: set[Decimal] = set()
+    parameters: list[tuple[str, Decimal]] = []
     for name, kind, formula, _source, rule in _rulespec_rule_formula_rule_records(
         payload
     ):
+        if changes and kind == "parameter" and _numeric_rule_value(formula):
+            parameters.append((name, Decimal(formula.strip().replace(",", ""))))
         if kind != "derived":
             continue
         dtype = str(rule.get("dtype") or "").strip().lower()
@@ -28767,8 +28774,18 @@ def find_unused_modifier_parameter_issues(
             or _NUMERIC_DERIVED_OUTPUT_NAME_PATTERN.search(name)
         ):
             numeric_derived_formulas[name] = formula
+            if changes:
+                referenced.update(_formula_local_identifiers(formula))
+                used.update(Decimal(raw) for raw, _ in _formula_numeric_literals(formula))
 
-    issues: list[str] = []
+    used.update(value for name, value in parameters if name in referenced)
+    issues = [
+        f"Source-stated modifier parameter is not used by any numeric derived "
+        f"output: a formula uses the old amount ${old} but none uses the "
+        f"published amount ${new}."
+        for old, new in sorted(changes)
+        if old in used and new not in used
+    ]
     if not numeric_derived_formulas:
         for parameter_name in sorted(set(modifier_parameters)):
             if parameter_name in deferred_source_value_symbols:

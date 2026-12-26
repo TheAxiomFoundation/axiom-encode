@@ -1775,8 +1775,8 @@ _NOTICE_LABEL = (
 )
 _NOTICE_CHANGE = (
     r"(?:(?:will |is |are |was |were |will be )?(?:in|de)crease[sd]? "
-    rf"(?:from {_NOTICE_DOLLARS} )?to |(?:will )?(?:rise to |remain at |"
-    rf"go from {_NOTICE_DOLLARS} to )|is )"
+    rf"(?:from (?P<old>{_NOTICE_DOLLARS}) )?to |(?:will )?(?:rise to |remain at |"
+    rf"go from (?P<prior>{_NOTICE_DOLLARS}) to )|is )"
 )
 _REPORTED_ROUNDING = (
     r"(?:BEACON|the system) will round to "
@@ -1789,21 +1789,28 @@ _PUBLISHED_AMOUNT = re.compile(
 )
 
 
-def _is_published_amount(text: str) -> bool:
-    """Each paragraph of a list must itself be a complete announcement."""
+def _published_amounts(text: str) -> list[tuple[Decimal | None, Decimal]]:
+    """Return old and current amounts only if every notice is complete."""
 
     if "$" not in text:
-        return False
+        return []
+    amounts = []
     boundaries = r"\n[ \t]*\n|(?<=[\d)]\.)\s+|(?<=d\.c\.)\s+(?=the\b)"
     for part in re.split(boundaries, text.strip(), flags=re.I):
         match = _PUBLISHED_AMOUNT.fullmatch(" ".join(part.split()))
         if not match:
-            return False
+            return []
+        printed = Decimal(match["amount"][1:].replace(",", ""))
         if rounded := match["rounded"]:
-            printed = Decimal(match["amount"][1:].replace(",", ""))
             if abs(Decimal(rounded.replace(",", "")) - printed) >= 1:
-                return False
-    return True
+                return []
+        old = match["old"] or match["prior"]
+        amounts.append((Decimal(old[1:].replace(",", "")) if old else None, printed))
+    return amounts
+
+
+def _is_published_amount(text: str) -> bool:
+    return bool(_published_amounts(text))
 
 
 _ROUNDING_LANGUAGE = re.compile(

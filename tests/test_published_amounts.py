@@ -102,6 +102,33 @@ def test_complete_source_sentences_can_be_quoted_together():
         assert _modifiers("Notice", quote[:-1], source_texts={"page": partial})
 
 
+@pytest.mark.parametrize("formula", ["previous", "712", "previous + 0"])
+def test_derived_output_cannot_keep_only_the_old_amount(formula):
+    notice = "The allowance will increase from $712 to $744."
+    rules = [
+        {
+            "kind": "parameter",
+            "name": name,
+            "source": notice,
+            "versions": [{"effective_from": date, "formula": value}],
+        }
+        for name, date, value in (
+            ("previous", "2024-10-01", 712),
+            ("current", "2025-10-01", 744),
+        )
+    ]
+
+    def issues():
+        return find_unused_modifier_parameter_issues(yaml.safe_dump({"rules": rules}))
+
+    assert not issues()
+    versions = [{"formula": formula}]
+    rules.append({"kind": "derived", "name": "amount", "dtype": "Money", "versions": versions})
+    assert issues()
+    versions.append({"formula": "current"})
+    assert not issues()
+
+
 @pytest.mark.parametrize(
     "source",
     (
