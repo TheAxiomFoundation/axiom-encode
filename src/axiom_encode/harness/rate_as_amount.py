@@ -182,7 +182,9 @@ def _terms(formula: str) -> tuple[_Uses, tuple[_Uses, ...]]:
             for condition in branch.selectors:
                 result(condition)
             start = len(together)
-            asks = tuple(" ".join(selector.split()) for selector in branch.selectors)
+            # The arms of two matches can stand in another order.
+            questions = (*branch.selectors, *branch.patterns)
+            asks = tuple(" ".join(question.split()) for question in questions)
             choice = _Use(choices=tuple(map(result, branch.choices)), asks=asks)
             place = f"_branch_{len(branches)}"
             branches[place] = frozenset([choice]), together[start:]

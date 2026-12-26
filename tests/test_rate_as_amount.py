@@ -508,6 +508,23 @@ def test_the_arms_of_a_match_are_read(verdict, first):
     assert len(_asked(module)) == (verdict == "refused")
 
 
+@pytest.mark.parametrize(
+    ("verdict", "arms"),
+    [
+        # Limits: 5 percent of the income for size 1, an amount of wages for size 2.
+        ("passes", ("1 => credit_rate", "2 => income")),
+        ("refused", ("1 => income", "2 => credit_rate")),
+        ("passes", ("2 => income", "1 => credit_rate")),
+    ],
+)
+def test_two_matches_are_paired_by_their_patterns(verdict, arms):
+    first = "(match size:\n  1 => wages / income\n  2 => wages)"
+    second = "(match size:\n  " + "\n  ".join(arms) + ")"
+    for formula in (f"{first} > {second}", f"0 < {first} - {second}"):
+        module = _dated("is_over: credit_rate", "is_over", ("2020-01-01", formula))
+        assert bool(_asked(module)) is (verdict == "refused")
+
+
 def test_a_match_that_picks_a_rate():
     text = MIXED
     arms = "match size:\n  1 => fee_rate[1]\n  2 => {}"

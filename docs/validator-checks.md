@@ -449,7 +449,8 @@ nothing in these cases:
   names it.
 - An amount and a percentage are compared or added, at least one of them is in a choice,
   and neither side has its unit in every case. A result of 0 or 1 fits both units. Two
-  choices with the same questions are read answer by answer.
+  choices with the same questions, and a `match` with the same patterns in the same order,
+  are read answer by answer.
 - The formula and the version of the rate apply together for less than a period of the
   rule. The engine reads the versions at the start of a period.
 - The sum or the limit is multiplied or divided, as in
