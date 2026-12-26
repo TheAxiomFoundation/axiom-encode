@@ -1494,6 +1494,47 @@ Limits:
 - Months have no such check. The number reader takes "26 months" as 26 only, so a
   constant of 26 days meets it.
 
+## Evidence that another clause needs
+
+`complete-source-unit:tests/formula-branch-unwitnessed` wants evidence of its own for each
+computation clause. What counts as one piece of evidence depends on the rule:
+
+- A rule without `if` or `match` in any version gives one in each case that shows the
+  computation, except when it gives a result that the check can establish as zero.
+  An asserted zero alone does not establish that result. For example, if the check
+  cannot resolve imported income, it may count a credit calculated from that income
+  for 26 weeks and again for 13 weeks. Multiplying by zero weeks establishes zero
+  even without the income.
+- A rule with `if` or `match` in any version gives one for each different computation,
+  however many cases reach it. That holds for its versions without `if` too. Two branches
+  with the same computation give one together. A computation with a rate that changes over
+  time can give one for each rate that the clause prints.
+- If the first line of a clause prints a range that the check can read, such as "if the
+  income is more than $1,000", each qualifying case counts once among clauses settled
+  by cases. The same case can also show a computation for an ordinary clause in a rule
+  with branches.
+
+So a formula can fit a clause while all evidence that fits is assigned to other clauses.
+The finding then says that instead of "no executed case reaches it". It names the rules,
+how each kind of evidence counts, and the clauses that hold it, in the order of the law.
+It names three of them at most and gives the number of the others. Each is cut to 80
+characters, so long clauses can look alike. Which clause holds what follows the order of
+the rules and cases in their files, and the text of the computation inside one rule with
+branches. So the words are the same in each run.
+
+If no case has this clause apply yet, the finding asks for one, with a result other than
+zero if the text of the law permits that. A formula that fits isn't proof: the clause may be
+meant for a branch that is missing, wrong or untested. One more case can show such an
+error, but it needn't. A case that returns zero cannot normally supply this
+evidence. Another case may satisfy the check without showing that the clause applies.
+
+A list of items can be read as a clause of its own, such as "In the formula, … net income
+is …, calculated using the formula in section ME 3". A right module whose only fitting
+formula stands in one branch lacks evidence for it. Once a case tests every alternative
+and limit of the list, the printed formula can stand in a rule without branches that
+quotes the formula and the list, and the rule with the condition reads that rule. It
+still needs a case of its own for each clause that it is evidence for.
+
 ## Counts of rows
 
 A rule can count related rows, for example the days on which something holds:
@@ -2029,8 +2070,10 @@ If no formula has one of the numbers, the finding names the first such number an
 words around it. It names no number if
 
 - a formula that was tried was refused before its numbers were compared,
-- no test case of one of the clause's rules got that far, or
-- a formula or a table of values anywhere in the module prints the number.
+- no test case of one of the clause's rules got that far,
+- a formula or a table of values anywhere in the module prints the number, or
+- a formula fits, but the evidence is assigned to other clauses
+  ("Evidence that another clause needs").
 
 ## A dated share of the poverty level
 

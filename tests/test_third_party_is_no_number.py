@@ -278,6 +278,55 @@ def test_the_finding_names_the_missing_number(ending, named):
     assert ending in hint
 
 
+def test_the_finding_quotes_the_words_around_the_number():
+    # The number was read without the "(a) ", so its place no longer fits.
+    opening = (
+        "10 percent of the rent for a year, less the deductible of the household, and "
+    )
+    text = f"(a) {opening}1 dollar"
+    branch = sc.SourceStructureBranch(
+        (), "formula-clause", "clause", text, 0, len(text)
+    )
+    missing = sc._MissingFormulaNumbers()
+    missing.record({(len(opening), "1", 1.0)})
+    assert "and 1 dollar`" in missing.feedback(branch, ())
+
+
+def test_no_number_is_named_beside_a_formula_that_fits(monkeypatch):
+    """The engine's record can show a formula whose numbers the first reading lacks."""
+
+    find = sc._unwitnessed_formula_branches
+
+    def with_a_record(*args, **kwargs):
+        return find(
+            *args, **{**kwargs, "execution_evidence": object(), "execution_content": ""}
+        )
+
+    source = (
+        "The benefit of a tenant is 75 percent of the base amount. "
+        "The benefit of an owner is 75 percent of the base amount."
+    )
+
+    def findings():
+        return replay(
+            source,
+            constants={},
+            rules={"benefit": ("Money", "base_amount * share")},
+            inputs={"base_amount": "Money", "share": "Rate"},
+            cases=[({"base_amount": 200, "share": 0.75}, {"benefit": 150})],
+        )
+
+    issues = findings()
+    assert len(issues) == 2
+    assert all("No matching formula value for `75` (0.75)" in i for i in issues)
+
+    monkeypatch.setattr(sc, "_unwitnessed_formula_branches", with_a_record)
+    monkeypatch.setattr(sc, "formula_witnesses", lambda *_, **__: {("benefit", "case")})
+    (issue,) = findings()
+    assert "A formula of `benefit` fits this clause" in issue
+    assert "No matching formula value" not in issue
+
+
 def divided_by_12(formula, *, constants=(), helper=None, value=None):
     """`The benefit is the base amount divided by 12.` beside a rule on other income."""
 
