@@ -41623,6 +41623,29 @@ class ValidatorPipeline:
         executable_directions = executable_directions or {}
         input_entities = input_entities or {}
 
+        # Resolve each input at first use and again when the case is complete,
+        # in first-use order. A file change that invalidates or changes an answer
+        # ends the case. A change undone before the second lookup goes unseen.
+        input_names: dict[str, str] = {}
+
+        def resolve_input(key: str) -> str:
+            return _rulespec_runtime_name_for_test_input_key(
+                key,
+                label="input",
+                require_legal_input_keys=require_legal_input_keys,
+                legal_ids_by_friendly_name=legal_ids_by_friendly_name,
+                module_target=module_target,
+                policy_repo_path=self.policy_repo_path,
+                allow_input_slots=True,
+                allow_relations=False,
+                allow_outputs=True,
+            )
+
+        def input_runtime_name(key: str) -> str:
+            if key not in input_names:
+                input_names[key] = resolve_input(key)
+            return input_names[key]
+
         for name, value in case_input.items():
             input_key = str(name)
             if isinstance(value, list):
@@ -41719,17 +41742,7 @@ class ValidatorPipeline:
                             raise ValueError(
                                 f"relation `{name}` input `{child_name}` must be scalar"
                             )
-                        child_input_name = _rulespec_runtime_name_for_test_input_key(
-                            str(child_name),
-                            label="input",
-                            require_legal_input_keys=require_legal_input_keys,
-                            legal_ids_by_friendly_name=legal_ids_by_friendly_name,
-                            module_target=module_target,
-                            policy_repo_path=self.policy_repo_path,
-                            allow_input_slots=True,
-                            allow_relations=False,
-                            allow_outputs=True,
-                        )
+                        child_input_name = input_runtime_name(str(child_name))
                         child_input_key = str(child_name)
                         child_request_name = _rulespec_engine_request_name_for_test_key(
                             child_input_key,
@@ -41760,17 +41773,7 @@ class ValidatorPipeline:
             if isinstance(value, dict):
                 raise ValueError(f"input `{name}` must be scalar or relation list")
 
-            input_name = _rulespec_runtime_name_for_test_input_key(
-                input_key,
-                label="input",
-                require_legal_input_keys=require_legal_input_keys,
-                legal_ids_by_friendly_name=legal_ids_by_friendly_name,
-                module_target=module_target,
-                policy_repo_path=self.policy_repo_path,
-                allow_input_slots=True,
-                allow_relations=False,
-                allow_outputs=True,
-            )
+            input_name = input_runtime_name(input_key)
             input_request_name = _rulespec_engine_request_name_for_test_key(
                 input_key,
                 input_name,
@@ -41823,17 +41826,7 @@ class ValidatorPipeline:
                                 f"tables.{table_entity} row #{row_index} input "
                                 f"`{child_key}` must be scalar"
                             )
-                        child_input_name = _rulespec_runtime_name_for_test_input_key(
-                            child_key,
-                            label="input",
-                            require_legal_input_keys=require_legal_input_keys,
-                            legal_ids_by_friendly_name=legal_ids_by_friendly_name,
-                            module_target=module_target,
-                            policy_repo_path=self.policy_repo_path,
-                            allow_input_slots=True,
-                            allow_relations=False,
-                            allow_outputs=True,
-                        )
+                        child_input_name = input_runtime_name(child_key)
                         child_request_name = (
                             child_key
                             if _RULESPEC_ABSOLUTE_REFERENCE.match(child_key)
@@ -41880,6 +41873,13 @@ class ValidatorPipeline:
                 flat_entity_ids[input_entity] = entity_id
                 occupied_entity_ids.setdefault(entity_id, set()).add(input_entity)
             record["entity_id"] = flat_entity_ids[input_entity]
+
+        for key, original in input_names.items():
+            if resolve_input(key) != original:
+                raise ValueError(
+                    f"input `{key}` resolved differently because its file changed "
+                    "while the case was read."
+                )
 
         return {"inputs": inputs, "relations": relations}
 
