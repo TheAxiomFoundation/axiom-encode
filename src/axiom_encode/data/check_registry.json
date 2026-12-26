@@ -411,6 +411,18 @@
       "why": "Without such an outline the check can't ask for each subsection by its number, so a module can leave one out without a finding."
     },
     {
+      "category": "complete-source-unit:structure",
+      "cause": "encoder_output",
+      "fix": "Encode each listed paragraph in a rule that quotes a passage from its own words, printed once in the unit, or that names its label in `source:`. Or add a `module.deferred_outputs` entry for a part that holds it, with a `reason` that names the paragraph or quotes such a passage. A deferral of a larger part alone doesn't answer for it.",
+      "gate": "ci",
+      "id": "complete-source-unit:structure/paragraph-after-reference",
+      "requires": "Each paragraph that begins inside a line, after a full stop that ends a sentence, and that carries the next label of its series, is answered by a rule or by a deferral that names it or quotes its own words.",
+      "severity": "important",
+      "site": "axiom_encode/harness/paragraph_after_reference.py:paragraph_after_reference_issues",
+      "title": "A paragraph after a finished sentence is not answered",
+      "why": "The outline of the unit leaves such a paragraph out when a reference stands shortly before it. Then no other structure finding asks for it, and a deferral of the part around it covers a duty that it never names."
+    },
+    {
       "category": "complete-source-unit:t1170-evidence",
       "cause": "encoder_output",
       "fix": "Correct the complete source-bound module and companion, then rerun ordinary validation with the authenticated release and pinned engine. Keep source roles, exact provider lineage, and failed evidence intact.",

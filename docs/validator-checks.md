@@ -1700,31 +1700,47 @@ For `complete-source-unit:structure/branch-unencoded`, a clause ending in
 It still treats “clause (i), (ii), or” at the end of (ii) as a possible list
 of references split across lines.
 
-## Paragraphs after a finished sentence on one line
+## Paragraphs after a finished sentence on the same line
 
-Some sources print several paragraphs on one line. In
-`(A) Apply the rule under the act. (B) Count hours.`, the full stop ends the
-sentence with the reference, and `(B)` follows `(A)` in order. The completeness
-check asks for `(B)` to be encoded or precisely deferred. The same applies to `(a)`
-then `(b)`, `(1)` then `(2)` and, below another paragraph, `(i)` then `(ii)`. The
-sentence may also end in "this section." or "this paragraph.".
+In U.S. units the outline can leave out a paragraph that begins inside a line, when
+words of a reference stand shortly before it: in `(a) Rent under this section. (b) Fees.`
+it has (a) alone. `complete-source-unit:structure/paragraph-after-reference` asks for
+such a paragraph. It is a step of its own beside the outline. The outline and every
+other finding stay as they are.
 
-A label counts as the next paragraph only if
+**What is listed.** Only this form: a full stop that ends a sentence, one space, a
+label in brackets, one space and a capital letter. The label is the next one after
+exactly one open paragraph, which the outline or this list has. The outline has no
+paragraph there and none with the same address. A listed paragraph goes from its
+label to the next paragraph of the outline or of the list.
 
-- it is the next one in a row that is already open: `(D)` after `(A)` is not;
-- a full stop ends the sentence before it, or a page header that ends in "(Cont.)" or
-  "(Continued)" stands there. The full stop of a shortened word, as in
-  `under par. (b)`, `sub. (2)` or `42 U.S.C. (b)`, doesn't end a sentence;
-- a capital letter follows it, so `under section 12. (b) of the act` stays a
-  reference.
+**What answers for it.** One of these is enough:
 
-A label below another paragraph never becomes a top paragraph this way: `(b)` below
-`(A)(3)` isn't read as `(b)`. A source keeps its earlier reading if the new one would
-lose a paragraph that the check found before.
+- a proof excerpt of a rule that the unit prints once, inside the paragraph, with a
+  word beside the label;
+- a rule's `source:` that names the paragraph itself, not only the part around it;
+- an entry of `module.deferred_outputs` for a part that holds the paragraph, with a
+  `reason` that names the paragraph or holds such a passage in quotation marks.
 
-Not found: a label after a semicolon when a reference stands before it, a label after
-"; and" or "; or", one after a full stop with a closing quotation mark or bracket, and
-small letters below capitals, as in `(A)(3)(a)`.
+A deferral of a larger part alone doesn't answer for it. The finding then says so. There
+is one finding for the unit, with a line for each open paragraph. It prints at most
+20 lines and counts the rest. "Reserved." and the like are not asked for.
+
+The outline can have a level too many or too few above such a paragraph: 42 U.S.C.
+1437f(o)(15) stands there as (o)(O)(15). So an address with levels left out or added
+names the paragraph too, unless it is another paragraph's address or fits two of the
+list. Where the outline has a different part above it, only a passage answers.
+
+**Not found**, since it isn't clear:
+
+- a paragraph after a shortened word: `col. (2)`, `Pt. (b)`, `5 p.m. (c)`. A word in
+  capitals counts as shortened too, except for a short list of agencies and programs;
+- a paragraph after a semicolon, a colon, a page header such as "(Cont.)", or a
+  sentence with a closing quotation mark;
+- a paragraph that begins with a small letter, a quotation mark or two labels, as in
+  `(b)(1)`;
+- a first label, such as (1) or (i), and everything after a gap in its series;
+- (i) after (h) if (ii) comes before (j), and a label that fits two open series.
 
 ## Numbered subsections from the publisher's marks in New Zealand
 

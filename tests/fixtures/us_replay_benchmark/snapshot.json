@@ -4,7 +4,7 @@
  "totals": {
   "cases": 84,
   "clean": 30,
-  "issues": 2799,
+  "issues": 2800,
   "rules": {
    "complete-source-unit:declaration-collision": 2,
    "complete-source-unit:deferral": 197,
@@ -12,7 +12,7 @@
    "complete-source-unit:formula-output": 826,
    "complete-source-unit:numeric-recall": 413,
    "complete-source-unit:schedule-n-evidence": 19,
-   "complete-source-unit:structure": 1190,
+   "complete-source-unit:structure": 1191,
    "complete-source-unit:t1170-evidence": 28,
    "complete-source-unit:tests": 123
   },
@@ -693,12 +693,14 @@
   "37154591758": {
    "citation": "us/statute/26/911/f",
    "control": false,
-   "issues": 4,
+   "issues": 5,
    "rules": {
+    "complete-source-unit:structure": 1,
     "complete-source-unit:tests": 4
    },
    "error": null,
    "findings": [
+    "[complete-source-unit:structure] 1 paragraph of us/statute/26/911/f begins inside a line after a finished sentence, and no rule and no deferral names or quotes it. Answer for each by a proof excerpt of its own words that the unit prints once, or by a rule's `source:` with its address, in the form `26 U.S.C. 911(f)(2)(i)(c)`, or by a deferral whose `reason` holds that passage in quotation marks or the address. The outline can be wrong above a paragraph's last label: where the law gives another address than the one here, use a passage.\n- provision (2)(i)(C) of us/statute/26/911/f (characters 3356:3621): `(C) Definitions Terms used in this paragraph which are also used in section 1(h) shall have the respect ... part VI of subchapter A shall be taken into account.`",
     "[complete-source-unit:tests] Companion tests do not demonstrate formula branch (i) formula clause 2 at provision (1)(i) of us/statute/26/911/f. Exact source computation (characters 315:925): `(i) the tax which would be imposed by section 1 for such taxable year if the taxpayer’s taxable income were increased by the amount excluded under subsection (a) for such taxable year, over (ii) the tax which would be imposed by section ... ermined under the first sentence of section 55(b)(1)(A) for such taxable year shall be equal to the excess (if any) of—`. The asserted principal formula must execute this source computation in its legally applicable companion-case period. Observed asserted candidate-case periods: 2026-01-01. Each formula branch needs distinct executed test evidence; an internal formula-clause ordinal is not a legal paragraph number.",
     "[complete-source-unit:tests] Companion tests do not demonstrate formula branch (i) formula clause 3 at provision (1)(i)(i) of us/statute/26/911/f. Exact source computation (characters 926:1403): `(i) the amount which would be determined under such sentence for such taxable year (subject to the limitation of section 55(b)(3)) if the taxpayer’s taxable excess (as so defined) were increased by the amount excluded under subsection ( ... taxpayer’s taxable excess (as so defined) were equal to the amount excluded under subsection (a) for such taxable year.`. The asserted principal formula must execute this source computation in its legally applicable companion-case period. Observed asserted candidate-case periods: 2026-01-01. Each formula branch needs distinct executed test evidence; an internal formula-clause ordinal is not a legal paragraph number.",
     "[complete-source-unit:tests] Companion tests do not demonstrate formula branch (i) formula clause 6 at provision (2)(i) of us/statute/26/911/f. Exact source computation (characters 1939:2526): `(i) the taxpayer’s net capital gain (determined without regard to section 1(h)(11)) shall be reduced (but not below zero) by such capital gain excess, (ii) the taxpayer’s qualified dividend income shall be reduced by so much of such cap ... gain shall each be determined after increasing the amount described in section 1(h)(4)(B) by such capital gain excess.`. The asserted principal formula must execute this source computation in its legally applicable companion-case period. Observed asserted candidate-case periods: 2026-01-01. Each formula branch needs distinct executed test evidence; an internal formula-clause ordinal is not a legal paragraph number.",
