@@ -36877,6 +36877,102 @@ def _title_qualified_reference_for_section(
     return None
 
 
+_PARAGRAPH_GROUP = r"(?:\([A-Za-z0-9]{1,8}\))+"
+_PARAGRAPH_GROUP_LIST = (
+    rf"{_PARAGRAPH_GROUP}"
+    rf"(?:(?:\s*,\s*(?:(?:and|or)\s+)?|\s+(?:and|or)\s+){_PARAGRAPH_GROUP})*"
+)
+_PARAGRAPH_WORD = (
+    r"(?:sub)?(?:sections?|secs?\.|paragraphs?|paras?\.|pars?\.|clauses?|cls?\.)"
+)
+# What the source must not hold beside the exact citations: a word that can
+# name the section or a paragraph of it again without its number, a range, or
+# an exclusion that turns the cited paragraph into every other one.
+_UNREAD_CITATION_SCOPE = re.compile(
+    r"\b(?:thereof|therein|seq|following|preceding|foregoing|remainder|remaining"
+    r"|rest|provisions?|parts?"
+    r"|through|thru|throughout|beginning|ending|up to"
+    r"|except|excepting|excluding|exclusive|other|apart|aside|save|outside"
+    r"|besides|but|not)\b"
+    # A bare paragraph as the object of a preposition or of a unit word.
+    r"|\b(?:under|in|by|of|within|to|from|with|para|par|item|subdivision|subd"
+    r"|division|subpart) \(\s*[^()\s]+\s*\)",
+    flags=re.IGNORECASE,
+)
+
+
+def _exact_paragraph_citations_of_section(
+    section: str,
+    source_text: str,
+) -> frozenset[tuple[str, ...]] | None:
+    """Return the paragraphs of ``section`` that the source cites, or ``None``.
+
+    A caller must read ``None`` as a citation of the whole section. An exact
+    citation stands directly behind "under", "in", "by", "of" or "within" and
+    is ``section 2024(b)``, ``section 2024(b) or (c)`` or ``subsection (b) or
+    (c) of section 2024``. "paragraph (1) of" in front of it is read as the
+    wider paragraph. A list has only first-level paragraphs, because ``(b)(1)
+    or (2)`` has two readings. ``None`` results when, beside the exact
+    citations, the text holds one of these:
+
+    - another mention of the section number;
+    - another section, paragraph or clause word, except the singular
+      "section <other number>" (not in front of a dash or of "to <number>",
+      which is a range) and "this section", "this paragraph" and so on;
+    - a match of ``_UNREAD_CITATION_SCOPE``;
+    - a parenthesised single token anywhere behind a citation (it can be one
+      more list item).
+    """
+    text = re.sub(r"\s+", " ", source_text)
+    number = rf"(?<![0-9A-Za-z]){re.escape(section)}(?![0-9A-Za-z])"
+    chain = rf"(?:(?:sub)?(?:paragraphs?|clauses?) {_PARAGRAPH_GROUP_LIST} of )*"
+    citation = re.compile(
+        rf"\b(?:under|in|by|of|within) {chain}"
+        r"(?:"
+        rf"section {number}(?P<trailing>{_PARAGRAPH_GROUP_LIST})"
+        r"|"
+        rf"subsections? (?P<leading>{_PARAGRAPH_GROUP_LIST}) of section {number}"
+        r"(?!\()"
+        r")",
+        flags=re.IGNORECASE,
+    )
+    cited: set[tuple[str, ...]] = set()
+    rest: list[str] = []
+    position = 0
+    for match in citation.finditer(text):
+        groups = [
+            tuple(re.findall(r"\(([A-Za-z0-9]+)\)", group))
+            for group in re.findall(
+                _PARAGRAPH_GROUP, match.group("trailing") or match.group("leading")
+            )
+        ]
+        if len(groups) > 1 and any(len(group) > 1 for group in groups):
+            return None
+        cited.update(groups)
+        rest.append(text[position : match.start()])
+        position = match.end()
+    if not cited:
+        return None
+    rest.append(text[position:])
+    others = " \N{SECTION SIGN} ".join(rest)
+    behind = " ".join(rest[1:])
+    if (
+        re.search(number, others, flags=re.IGNORECASE)
+        or _UNREAD_CITATION_SCOPE.search(others)
+        or re.search(r"\(\s*[^()\s]+\s*\)", behind)
+        or re.search(
+            r"(?<!\bthis )\b(?!section [0-9][0-9A-Za-z]*(?![0-9A-Za-z]"
+            r"| ?[-\N{HYPHEN}-\N{HORIZONTAL BAR}\N{MINUS SIGN}]"
+            r"| to (?:section )?[0-9]))"
+            rf"{_PARAGRAPH_WORD}(?![A-Za-z])",
+            others,
+            flags=re.IGNORECASE,
+        )
+    ):
+        return None
+    return frozenset(cited)
+
+
 def _section_reference_to_named_act_without_title(
     section: str,
     source_text: str,
@@ -44184,6 +44280,58 @@ class ValidatorPipeline:
             return True
         return target.with_suffix("").is_dir()
 
+    def _cited_paragraph_target_exists(
+        self,
+        import_base: str,
+        *,
+        source_text: str,
+        current_section: str | None,
+    ) -> bool:
+        """Return whether an existing target can be what the source cites.
+
+        ``import_base`` is ``<title>/<section>[/<paragraph>...]`` and exists.
+        A section directory also exists when it holds only paragraphs that the
+        source does not cite. When the source cites exact paragraphs of the
+        section, one of them, an ancestor module or a descendant must exist.
+        In every other case (``None`` from the reader) the existing target
+        counts.
+        """
+        title, section, *fragments = import_base.strip("/").split("/")
+        if section == current_section:
+            # "subsection (b)" cites the current section without its number.
+            return True
+        cited = _exact_paragraph_citations_of_section(section, source_text)
+        if cited is None:
+            return True
+        base = tuple(fragment.lower() for fragment in fragments)
+        related = [
+            paragraph
+            for paragraph in cited
+            if tuple(part.lower() for part in paragraph[: len(base)])
+            == base[: len(paragraph)]
+        ]
+        if not related:
+            return True
+        statutes = self.policy_repo_path / "statutes"
+        for paragraph in related:
+            if len(paragraph) <= len(base):
+                return True
+            # The file name of a paragraph can have the other letter case.
+            for spelling in itertools.product(
+                *(sorted({part, part.lower(), part.upper()}) for part in paragraph)
+            ):
+                if self._rulespec_import_target_exists(
+                    "/".join([title, section, *spelling])
+                ):
+                    return True
+                for depth in range(len(spelling)):
+                    ancestor = "/".join([title, section, *spelling[:depth]])
+                    if (
+                        statutes / self._import_to_relative_rulespec_path(ancestor)
+                    ).exists():
+                        return True
+        return False
+
     def _check_cross_reference_exception_placeholders(
         self, rulespec_file: Path
     ) -> list[str]:
@@ -44389,7 +44537,13 @@ class ValidatorPipeline:
                 if not import_base:
                     continue
                 target_import_base = import_base.removeprefix("statutes/")
-                target_exists = self._rulespec_import_target_exists(target_import_base)
+                target_exists = self._rulespec_import_target_exists(
+                    target_import_base
+                ) and self._cited_paragraph_target_exists(
+                    target_import_base,
+                    source_text=source_text,
+                    current_section=current_section,
+                )
                 if not target_exists and not self._source_text_requires_upstream_import(
                     source_text
                 ):
