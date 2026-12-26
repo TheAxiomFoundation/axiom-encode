@@ -1465,6 +1465,8 @@ def test_only_branch_discovery_reads_the_exclusion_wording() -> None:
         "regulation_14_3_b_regulation_{}_applies",
         "regulation_14_3_b_applies_regulation_{}",
         "excluded_by_regulation_{}",
+        # Only its own place, after another word: no other regulation is named.
+        "excluded_by_regulation_14_3_b_{}_applies",
     ],
 )
 def test_an_input_may_name_its_own_place_before_the_regulation(name: str) -> None:

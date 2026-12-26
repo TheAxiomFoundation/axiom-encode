@@ -52789,16 +52789,17 @@ def _exception_witnesses_for_branch(
                     references.group()
                 )
             }
-            # `regulation_14_3_b_regulation_15_applies` names its own place first.
+            # A name that begins with a regulation counts when any regulation in it is
+            # listed: `regulation_14_3_b_regulation_15_applies` has its own place first.
             toggled_exception_selectors = {
                 witness
                 for witness in toggled_exception_selectors
-                if not (
-                    named := re.findall(
+                if not re.match(r"regulation_\d+[a-z]*_", witness.selector_name)
+                or not numbers.isdisjoint(
+                    re.findall(
                         r"regulation_(\d+[a-z]*)(?![a-z0-9])", witness.selector_name
                     )
                 )
-                or not numbers.isdisjoint(named)
             }
     # Pairs proven only by the module's reads bind through the clause-owned
     # comparison route below, never through the name or cue routes.
