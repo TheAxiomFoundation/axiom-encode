@@ -1452,7 +1452,9 @@ manuals, guidance and rulemaking notices these signs are no operators:
 They stay operators in a sentence that prints "=", "×", "÷" or "x", that adds or
 subtracts amounts ("$400-$50"; "$25 - $50" is a range), or that names an operation
 ("divided", "plus", "less $50", "deduct", "prorated", "averaged over", "rounded
-down", "reduced by the amount", "the lesser of").
+down", "reduced by the amount", "the lesser of"). A page counts as one sentence
+where its text runs on without a full stop. So "6+ Members $308" keeps its plus if
+"Each Additional +$781 +$225" stands in the same run of text.
 
 Every other slash between two words reads as before. Often it is the only sign of a
 computation that its sentence states in words: "The first $50 per month of current

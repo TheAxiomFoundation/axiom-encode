@@ -253,6 +253,17 @@ def test_an_addition_keeps_its_plus(text):
     assert "add" in _kinds(text)
 
 
+def test_a_page_that_adds_an_amount_for_each_further_member_keeps_its_plus():
+    # Florida's page: the row stands in one run of text with the amounts to add.
+    text = (
+        "10 $9,224 $2,291 $11,184 Each Additional +$781 +$225* +$948 Member Add "
+        "Food Assistance Deductions Telephone Standard $ 58 Standard Deductions "
+        + FL_ROW
+    )
+    assert _masked(text, MANUAL) == text
+    assert _computes(text, MANUAL)
+
+
 def test_a_last_label_that_leads_to_an_addition_keeps_its_plus():
     # Louisiana's flat grant amounts: households above 18 persons.
     text = (
@@ -285,7 +296,8 @@ def test_an_amount_for_each_further_member_stays_an_addition(text):
 @pytest.mark.parametrize("citation", OUT_OF_SCOPE)
 def test_other_sources_read_these_signs_as_before(text, citation):
     assert _masked(text, citation) == text
-    assert _computes(text, citation)
+    # "23.5¢/mile" is no computation there either: "¢" is no part of an operand.
+    assert _computes(text, citation) == ("¢" not in text)
 
 
 def test_a_text_without_a_source_reads_as_before():
