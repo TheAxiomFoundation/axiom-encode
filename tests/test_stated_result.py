@@ -340,6 +340,10 @@ def test_the_form_goes_on_after_a_cut():
         "(2) is the income reduced by the dues;",
         "(2) is $40 for each helper;",
         "(2) is less than $40;",
+        "The credit is limited to the liability for tax of the member;",
+        "The amount is worked out by the Board of the town.",
+        "(2) is 3 percent of such income, limited to the dues of the year;",
+        "The dues shall be the farm debt, but not the interest on such debt;",
         "The dues are payable in March of each year and 3 percent of income is set aside.",
     ],
 )

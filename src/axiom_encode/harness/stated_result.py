@@ -38,8 +38,11 @@ _OPERATION = (
     r"\s+of|greatest|lesser|larger|largest|smaller|smallest|higher|highest|lowest)\b"
     r"|percent|per\s+centum|%"
 )
-# What an amount's words may not hold: a number, or a second amount.
-_BEYOND = rf"{_OPERATION}|[$\d;]|\b(?:over|above|beyond|excess|exceed\w*)\b"
+# What an amount's words may not hold: a number, a second amount, or a limit.
+_BEYOND = (
+    rf"{_OPERATION}|[$\d;]|\b(?:over|above|beyond|excess|exceed\w*"
+    r"|limit\w*|capped|up\s+to|not|except\w*|unless)\b"
+)
 _RESULT = (
     rf"(?P<before>.*)\b(?:is|are|equals?|equal\s+to|shall\s+(?:be|equal))"
     rf"\s*(?:[—–]\s*)?{_ITEM}"
@@ -59,7 +62,7 @@ _FORMS = {
             rf"{_MONEY}\s+for\s+each\s+(?P<each>[a-z]+)(?P<rest>[^;.()]*)"
             r"(?:\((?P<aside>[^()]*)\))?"
         ),
-        "bare": r"(?P<words>.+?)",
+        "bare": r"(?P<words>(?:the|such)\s.+?)",
     }.items()
 }
 
