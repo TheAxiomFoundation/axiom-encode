@@ -1,0 +1,1 @@
+The formula and boundary checks read a rate or bound in a table by the band that a test case selects, as in `income * rate[band]`. The case must have passed in the engine, and the reached formula may hold nothing that the clause doesn't print.

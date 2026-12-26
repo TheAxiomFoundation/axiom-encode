@@ -221,6 +221,7 @@ from axiom_encode.statute import (
 )
 from axiom_encode.yaml_serialization import safe_dump_yaml
 
+from .case_cell_reading import engine_passed_cases, note_passed
 from .companion_period_start import period_before_start, starts_after
 from .dependency_stubs import (
     UnsafeRulespecContextPath,
@@ -42517,7 +42518,10 @@ class ValidatorPipeline:
         declared_relation_names = _rulespec_declared_relation_names(compiled_payload)
         declared_relation_slots = _rulespec_declared_relation_slots(compiled_payload)
 
-        for index, case in enumerate(cases, 1):
+        self._passed_companion_cases = []
+        for index, case in enumerate(
+            note_passed(cases, issues, self._passed_companion_cases), 1
+        ):
             if not isinstance(case, dict):
                 issues.append(f"Test case #{index} must be a mapping.")
                 continue
@@ -42967,6 +42971,7 @@ class ValidatorPipeline:
         start = time.time()
         issues: list[str] = []
         complete_source_unit_test_cases: list[Any] | None = None
+        self._passed_companion_cases = []
         companion_actuals = None
         content = rules_file.read_text()
         raw_output: str | None = None
@@ -43428,13 +43433,16 @@ class ValidatorPipeline:
 
         from .local_relation_source_evidence import local_relation_source_scope
 
-        with local_relation_source_scope(
-            execution_capture,
-            execution_pipeline,
-            content,
-            complete_source_unit_test_cases,
-            proof_source_texts,
-        ) as local_context:
+        with (
+            engine_passed_cases(execution_pipeline._passed_companion_cases),
+            local_relation_source_scope(
+                execution_capture,
+                execution_pipeline,
+                content,
+                complete_source_unit_test_cases,
+                proof_source_texts,
+            ) as local_context,
+        ):
             issues.extend(
                 self._complete_source_unit_issues(
                     content,

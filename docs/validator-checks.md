@@ -1998,6 +1998,25 @@ within a version of every asserted output, here `2026-05`. Nothing rewrites the 
   no common period fits, the advice gives only the earliest known date.
   Check each output's versions before choosing a period.
 
+## Rates in a table
+
+The encoder writes the rates of income bands as a table and reads them by a band
+number: `income * rate[band]`. For the formula and the boundary finding the check
+reads the cell that a test case's own band selects, and the cell of a fixed index
+such as `top[3]`
+([`harness/case_cell_reading.py`](../src/axiom_encode/harness/case_cell_reading.py)).
+It reads a case this way only if all of this holds:
+
+- The engine ran the case without a finding, and the asserted result equals the one
+  that the check works out from the cell.
+- The band is a rule of the module that the case asserts, and the table prints the
+  same whole-number bands in every version.
+- The reached formula holds only numbers that the clause prints, each as often as it
+  is printed, and an addition or a division only if the clause names one. A
+  percentage is multiplied by one amount. So `income * rate[band] + 1` stays refused.
+
+This reading only adds evidence. It takes no other index, such as `rate[band + 1]`.
+
 ## The engine's record of a test case
 
 Some checks can read what the engine worked out inside a test case, such as the

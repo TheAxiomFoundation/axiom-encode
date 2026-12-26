@@ -199,6 +199,8 @@ if TYPE_CHECKING:
         BoundWorksheetReplacement,
     )
 
+    from .case_cell_reading import CaseCellReading
+
 _UNBOUND_FORMULA_DIAGNOSTIC_RULE_LIMIT = 32
 _UNBOUND_FORMULA_DIAGNOSTIC_CASE_LIMIT = 8
 _TEMPORAL_WITNESS_NAME_LIMIT = 32
@@ -33726,7 +33728,16 @@ def _companion_test_issues(
     def bracket_inputs(branch):
         return schedule_incomes.get((branch.start, branch.end), ())
 
+    from .case_cell_reading import case_cell_reading
+
     allocation_gaps = {}
+    cell_reading = case_cell_reading(
+        module_payload,
+        principal_rules,
+        formula_environment,
+        run_cases=execution_test_cases,
+        cases=test_cases,
+    )
     missing_formula_branches = _unwitnessed_formula_branches(
         tuple(
             branch
@@ -33748,6 +33759,7 @@ def _companion_test_issues(
             )
         ),
         allocation_gaps=allocation_gaps,
+        cell_reading=cell_reading,
         execution_evidence=execution_evidence,
         local_relation_context=local_relation_context,
         execution_content=partnership_content,
@@ -34066,6 +34078,18 @@ def _companion_test_issues(
             imported_input_reads=imported_input_reads,
             local_module=local_module,
             source_bound_constant_occurrences=source_bound_constant_occurrences,
+            extract_numeric_occurrences=extract_numeric_occurrences,
+            source_interval_and_polarity=conjoined_sources.get(
+                (id(branch), boundary.start, boundary.end)
+            ),
+        ):
+            continue
+        if cell_reading is not None and cell_reading.shows_boundary(
+            branch,
+            boundary,
+            asserted_by_rule=asserted_by_rule,
+            principal_rule_paths=principal_rule_paths,
+            numeric_value_is_grounded=numeric_value_is_grounded,
             extract_numeric_occurrences=extract_numeric_occurrences,
             source_interval_and_polarity=conjoined_sources.get(
                 (id(branch), boundary.start, boundary.end)
@@ -36571,6 +36595,7 @@ def _unwitnessed_formula_branches(
     local_relation_context: object | None = None,
     execution_content: str | None = None,
     local_module: str | None = None,
+    cell_reading: CaseCellReading | None = None,
 ) -> tuple[SourceStructureBranch, ...]:
     """Consume each executed rule/case witness for at most one source formula."""
 
@@ -36598,6 +36623,19 @@ def _unwitnessed_formula_branches(
         )
         for branch in branches
     }
+    if cell_reading is not None:
+        for branch in branches:
+            candidate_witnesses[branch] |= cell_reading.formula_witnesses(
+                branch,
+                rule_names=principal_formula_clause_rules[branch],
+                asserted_by_rule=asserted_by_rule,
+                printed_operations=printed_operations,
+                operand_declarations=operand_declarations,
+                source_text=source_text,
+                corpus_citation_path=corpus_citation_path,
+                extract_numeric_occurrences=extract_numeric_occurrences,
+                numeric_value_is_grounded=numeric_value_is_grounded,
+            )
     if execution_evidence is not None and execution_content is not None:
         for branch in branches:
             candidate_witnesses[branch].update(
