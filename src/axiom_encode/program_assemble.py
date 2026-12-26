@@ -1464,7 +1464,13 @@ def _dated_refusals(
                 f"is a filter with a last day, {max(ends)}, and the engine goes on "
                 "counting after it: the rule that counts has to name the last day"
             )
-    later = {start for rule in everything for start, _ in rule.days if start > day}
+    later = {
+        turn
+        for rule in everything
+        for start, end in rule.days
+        for turn in (start, _day_after(end))
+        if turn is not None and turn > day
+    }
     for start in sorted(later):
         for rule, reader in way.on(outputs, start).items():
             if rule in found or not rule.days or reader is None:

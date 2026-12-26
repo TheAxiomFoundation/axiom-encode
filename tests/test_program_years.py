@@ -24,6 +24,7 @@ from tests.test_program_assemble_joins import (
     FACTS,
     MANUAL,
     PROGRAM_FILE,
+    RELATION,
     Program,
     _reader,
     _since,
@@ -432,6 +433,45 @@ def test_a_later_version_reads_nothing_that_begins_after_it(
     assert program.reasons() == [
         f"rule high: {MANUAL}/root#high begins on {THIRD[0]}, and "
         f"{MANUAL}/root#{reader} needs it on {SECOND[0]}"
+    ]
+
+
+@pytest.mark.parametrize("through", ["out", "between"])
+def test_what_an_older_version_reads_has_begun_when_it_applies_again(
+    program: Program, through: str
+) -> None:
+    # From April the older version applies again. The engine drops the first day of
+    # a filter, so it would count in it three months too early.
+    def count(name: str) -> dict:
+        rule = _rule(name, "Household", "Integer", "0")
+        rule["versions"] = [
+            {"effective_from": "2020-01-01", "formula": "len(grown)"},
+            {
+                "effective_from": "2026-01-01",
+                "effective_to": "2026-03-31",
+                "formula": "len(member_of_home) + 100",
+            },
+        ]
+        return rule
+
+    grown = {
+        "name": "grown",
+        "kind": "derived_relation",
+        "derived_relation": {
+            "arity": 2,
+            "source_relation": "member_of_home",
+            "slot_entities": ["Person", "Household"],
+        },
+        "versions": [{"effective_from": "2026-07-01", "formula": "adult"}],
+    }
+    more = [_rule("out", "Household", "Integer", "between + 1")]
+    program.file(
+        "root", RELATION, grown, count(through), *(more if through == "between" else [])
+    )
+    program.map()
+    assert program.reasons() == [
+        f"rule grown: {MANUAL}/root#grown begins on 2026-07-01, and "
+        f"{MANUAL}/root#{through} needs it on 2026-04-01"
     ]
 
 
