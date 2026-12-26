@@ -41,7 +41,8 @@ def repair_start_day_issue(name: object, value: object) -> str:
 
 
 def repair_answer_issue(content: str) -> str | None:
-    """Why this answer is refused unread: a repeated key, or a start that is no day.
+    """Why this answer is refused unread: a repeated key, a start that is no day, or
+    a short answer among rules with an anchor, an alias or a merge key.
 
     A key is repeated when one mapping writes it twice. In a short answer
     (``repair_start``) a key that a merge (``<<``) brings in counts too; elsewhere
@@ -53,8 +54,10 @@ def repair_answer_issue(content: str) -> str | None:
         loader = UniqueKeySafeLoader(content)
         root = loader.get_single_node()
         rules = _rule_items(loader, root)
-        return _repeated_key_issue(loader, content, root, rules) or _start_issue(
-            loader, content, rules
+        return (
+            _repeated_key_issue(loader, content, root, rules)
+            or _start_issue(loader, content, rules)
+            or _shared_text_issue(loader, content, rules)
         )
     except (yaml.YAMLError, RecursionError):
         return None
@@ -210,6 +213,22 @@ def _start_issue(
             if not spelled:
                 return repair_start_day_issue(label, _text(content, value) or None)
     return None
+
+
+def _shared_text_issue(
+    loader: yaml.SafeLoader,
+    content: str,
+    rules: list[tuple[yaml.MappingNode, str, list[_Entry]]],
+) -> str | None:
+    """A short answer stands only among rules that share no text."""
+
+    short = [label for _item, label, all_ in rules if _is_short(loader, all_)]
+    if not short or not rules_share_text(content):
+        return None
+    return (
+        f"rule `{short[0]}`: the rules of an answer with `repair_start` hold an anchor, "
+        "an alias or a merge key; write each value out"
+    )
 
 
 def rules_share_text(content: str) -> bool:

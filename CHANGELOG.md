@@ -1,3 +1,8 @@
+## 0.2.2550
+
+- Name section 2(a) as what Rev. Proc. 2026-35, section 3.15(3) waits for (#3184)
+- Say what counts as a whole source document (#3144)
+
 ## 0.2.2549
 
 - Release numbers that only name something from numeric recall (#3146)

@@ -234,7 +234,7 @@ def test_a_start_without_quotes_and_a_rule_without_a_proof(tmp_path):
     module = re.sub(r"  metadata:\n(    .*\n)+", "", module)
     module = module.replace("dtype: Rate", "dtype: Money")
     assert "metadata" not in module and find_engine_unread_key_issues(module) == []
-    shared = _short(day="&day 2025-04-01") + _short("second_rate", "*day")
+    shared = _short(day="2025-04-01") + _short("second_rate", "2025-04-01")
     code, _prompts, staged = _encode(
         _args(tmp_path, module=module), [_rules(shared)], [_proof_check]
     )
@@ -452,6 +452,20 @@ def test_every_prompt_of_such_a_run_explains_the_short_form(tmp_path):
         assert rest and "repair_start" not in text.split("=== BEGIN UNTRUSTED")[0]
         explained, found, _ = rest.partition(example)
         assert found and len(explained.strip().splitlines()) <= 6
+
+
+def test_the_short_form_stands_beside_the_note_on_short_companion_tests():
+    prompt = evals._format_validation_retry_candidate(
+        ValidationRetryCandidate(MODULE, TESTS, prompt_tests="- &id001 {a: 1}\n"),
+        target_file_name="2.yaml",
+        repair_starts=True,
+    )
+    start, example, tests = (
+        prompt.index("- When only the start of a rule changes"),
+        prompt.index("      excerpt: <the words that date this paragraph>\n"),
+        prompt.index("- The companion tests below are a short form"),
+    )
+    assert start < example < tests
 
 
 def test_no_other_prompt_names_the_short_form():
@@ -892,15 +906,78 @@ def test_every_day_that_yaml_cannot_build_gets_the_named_message(tmp_path, answe
     assert "YYYY-MM-DD, not `" in refusal
 
 
-def test_a_day_that_another_value_shares_stays_a_date_there(tmp_path):
-    whole = SECOND.replace("'2024-01-01'", "&day 2025-04-01")
-    code, _prompts, staged = _encode(
-        _args(tmp_path, module=MODULE), [_rules(whole, _short(day="*day"))]
+@pytest.mark.parametrize(
+    "answer",
+    [
+        SECOND.replace("'2024-01-01'", "&day 2025-04-01") + _short(day="*day"),
+        _short(day="&day 2025-04-01"),
+        _short() + SECOND.replace("kind: parameter", "<<: {kind: parameter}"),
+        _short() + "x: &x 1\n" + "rules: &r []\n",
+    ],
+)
+def test_a_short_answer_beside_an_anchor_is_refused(tmp_path, monkeypatch, answer):
+    # The text that the model sent decides, before any anchor is written out.
+    records = _records(monkeypatch)
+    _code, prompts, staged = _encode(
+        _args(tmp_path, module=MODULE), [_rules(answer), _answer(CHANGED)]
     )
-    assert code == 0
-    after = _staged_rules(staged[0][0])
-    assert after["second_rate"]["versions"][0]["effective_from"] == date(2025, 4, 1)
-    assert after["first_rate"]["versions"][0]["effective_from"] == "2025-04-01"
+    assert staged[0] == (MODULE, TESTS)
+    assert records[0] == []
+    refusal = " ".join(prompts[1].split("REASONS FOR THE REFUSAL")[1].split())
+    assert "hold an anchor" in refusal or "is there twice" in refusal
+    assert "rule `first_rate`: " in refusal or "`rules`" in refusal
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        # Staging writes both out, and the next candidate shows no sharing.
+        FIRST.replace("dtype: Rate", "dtype: &type Rate")
+        + SECOND.replace("dtype: Rate", "dtype: *type"),
+        FIRST + SECOND.replace("  dtype: Rate\n", "  <<: {dtype: Rate}\n"),
+    ],
+)
+def test_the_next_try_takes_no_short_answer_for_rules_that_the_model_shared(
+    tmp_path, answer
+):
+    answer = answer.replace("0.05", "0.06")
+    whole = FIRST.replace("2024-01-01", "2025-04-01")
+    _code, prompts, staged = _encode(
+        _args(tmp_path, module=MODULE),
+        [_rules(answer), _rules(_short()), _rules(whole)],
+        [("something is wrong",)],
+    )
+    assert not rules_share_text(staged[0][0])  # the written-out copy
+    refusal = " ".join(prompts[2].split("REASONS FOR THE REFUSAL")[1].split())
+    assert "rule `first_rate`: the rules of the repair candidate were" in refusal
+    assert staged[1] == (MODULE, TESTS)
+    # An anchor outside the rules, or a whole answer, is no reason.
+    outside = "y: &y 1\nz: *y\n" + "".join(("rules:\n", FIRST))
+    base = {"repair_base": MODULE, "single_amount_table_slice": False}
+    token = evals._PIPELINE_REPAIRS.set([])
+    try:
+        for text, names in (
+            (outside, ["yaml_anchor_expansion"]),
+            ("rules:\n" + answer, ["rules_shared_text"]),
+        ):
+            evals._PIPELINE_REPAIRS.get().clear()
+            evals._normalize_main_eval_content(
+                "format: rulespec/v1\n" + text, target_path=tmp_path / "2.yaml", **base
+            )
+            found = [record["repair"] for record in evals._PIPELINE_REPAIRS.get()]
+            assert found[: len(names)] == names
+        # No other run writes the entry.
+        evals._PIPELINE_REPAIRS.get().clear()
+        evals._normalize_main_eval_content(
+            "format: rulespec/v1\nrules:\n" + answer,
+            target_path=tmp_path / "2.yaml",
+            single_amount_table_slice=False,
+        )
+        assert "rules_shared_text" not in {
+            record["repair"] for record in evals._PIPELINE_REPAIRS.get()
+        }
+    finally:
+        evals._PIPELINE_REPAIRS.reset(token)
 
 
 # The record of a move, when a later try writes the rule whole

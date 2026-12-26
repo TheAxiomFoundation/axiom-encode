@@ -218,7 +218,13 @@ backend authenticates through the Codex CLI's `~/.codex/auth.json`
 overrides the directory and `OPENAI_API_KEY` in the environment also satisfies
 the check. When neither is present `encode` stops with a clear error before
 starting a run. Other backends stay available explicitly with
-`--backend claude` or `--backend openai`.
+`--backend claude`, `--backend claude-api` or `--backend openai`. Without
+`--model` and `--escalation-model`, both Claude backends use `claude-opus-5-5`
+for each. Both put every context file whole in the prompt and stop if a copy
+changed after it was prepared; `--backend claude` runs the Claude CLI without
+tools and sends the prompt on standard input. It ends with a clear error when
+there is no `claude` program on the run's `PATH`, or when the CLI returns no
+completed answer.
 
 `encode` verifies the pinned corpus release before it starts a run. A protected
 run gets the trust roots from its attached signing broker. Without a broker,
@@ -265,7 +271,8 @@ your account home and user name, the per-user `TMPDIR`,
 (relative entries made absolute), so an `#!/usr/bin/env node` launcher finds
 the same `node` as in your shell, followed by the reviewer binary's directory
 and the system directories. API keys and other ambient variables are not
-forwarded. Every
+forwarded. `--backend claude` starts the `claude` CLI in the same environment
+under the same conditions. Every
 other run, including a run under the verification supervisor of #1622, keeps
 the sandboxed reviewer environment unchanged. If no reviewer CLI can start,
 the run prints `generalist_review=error reviewer_unavailable: ...` and records
@@ -348,9 +355,11 @@ or is not in the candidate, when the proof is missing, when the day is not a rea
 one written as `YYYY-MM-DD`, when the answer says anything else about the rule,
 and when `repair_start` comes in any other run.
 
-A short answer is also refused when the `rules` of the candidate hold a YAML
-anchor, an alias or a merge key (`<<`), because one line can then belong to
-several rules. Write the whole rule in that case.
+A short answer is also refused when its own `rules`, or those of the candidate,
+hold a YAML anchor, an alias or a merge key (`<<`), because one line can then
+belong to several rules. For a candidate that an earlier try of the run wrote, the
+text that the model sent decides, not the staged copy with its anchors written
+out. Write the whole rule in that case.
 
 In such a run the encoder refuses every answer that has two sections for one
 file, and every answer whose module writes a key twice in one mapping; for the key
