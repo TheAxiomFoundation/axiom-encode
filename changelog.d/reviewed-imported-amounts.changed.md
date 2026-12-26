@@ -1,0 +1,1 @@
+A reviewed `names_a_class` entry also accepts an amount or a yes-or-no result that the file imports, if a rule only hands the import on and both cases assert that rule. So a page that takes an amount from another page's table is no longer asked for the number in that page's name.

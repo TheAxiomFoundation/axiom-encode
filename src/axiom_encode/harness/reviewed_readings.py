@@ -583,7 +583,7 @@ def reached(name, rules, case, env, values):
             dependency_environment=values,
             read_names=found[current],
         )
-        todo |= (found[current] & values.keys()) - found.keys()
+        todo |= (found[current] & values.keys() & rules.keys()) - found.keys()
     return found
 
 
@@ -604,6 +604,103 @@ def follows(name, rules, swaps, env, held):
     )
 
 
+def imported(sc, rules, bindings, inputs, env):
+    """The rules behind names that one import resolves and nothing else here bears."""
+    found = {}
+    for binding in bindings:
+        name = binding.export_name
+        names = [item.rpartition("#")[2] for item in binding.consumer_imports]
+        if (
+            names.count(name) != 1
+            or name in rules
+            or name in inputs
+            or name in env
+            or binding.import_uri not in binding.consumer_imports
+            or text_sha256(binding.content) != binding.content_sha256
+        ):
+            continue
+        provider = yaml.load(binding.content, Loader=sc._ImportedEvidenceLoader)
+        listed = provider.get("rules") if isinstance(provider, dict) else None
+        same = [
+            r
+            for r in (listed if isinstance(listed, list) else ())
+            if isinstance(r, dict) and r.get("name") == name
+        ]
+        if len(same) == 1:
+            found[name] = same[0]
+    return found
+
+
+def alias(name, rules, case):
+    """What a chain of rules hands on: the formula of the last one that is a name.
+
+    A formula with anything beside a name ends the chain as that text, which no
+    import can bear.
+    """
+    from . import source_completeness as sc
+
+    seen = set()
+    while name in rules and name not in seen:
+        seen.add(name)
+        rule = rules[name]
+        text = sc._rule_formula_text_for_case(rule, case)
+        if (
+            rule.get("kind") != "derived"
+            or rule.get("rounding") is not None
+            or not isinstance(text, str)
+        ):
+            break
+        name = text.strip()
+    return name
+
+
+def handed_on(exports, rules, case):
+    """Imported amounts in one case, from the rules that only hand them on.
+
+    This check can't compute a table or a chain of files. But the engine works out
+    each asserted output from the imported file, so the assertion for a rule whose
+    whole formula is the import gives its value.
+    """
+    from . import source_completeness as sc
+
+    found = {}
+    for name in rules if exports else ():
+        export = alias(name, rules, case)
+        if (
+            export not in exports
+            or sc._rule_formula_text_for_case(exports[export], case) is None
+        ):
+            continue
+        value = sc._test_case_asserted_output_value(case, name)
+        if value is sc._UNRESOLVED_CONDITION_VALUE:
+            continue
+        truth = sc._boolean_value(value)
+        value = value if truth is None else truth
+        if not isinstance(value, (bool, int, float)) or (
+            export in found
+            and not sc._formula_runtime_values_equal(found[export], value)
+        ):
+            return {}
+        found[export] = value
+    return found
+
+
+def left_out(operand, name, owners, rules, exports, sides, env):
+    """Whether a rule only hands an import on, and an amount beside it leaves it out."""
+    case = sides[0][0]
+    if alias(name, rules, case) not in exports:
+        return False
+    for other, rule in owners.items():
+        if rule.get("dtype") == "Judgment" or alias(other, rules, case) in exports:
+            continue
+        for case, values in sides:
+            if other not in values or operand not in set().union(
+                *reached(other, rules, case, env, values).values()
+            ):
+                return True
+    return False
+
+
 def witness(
     row,
     owners,
@@ -615,29 +712,37 @@ def witness(
     totals=frozenset(),
     unplaced=frozenset(),
     result=None,
+    exports=None,
 ):
     """Whether two cases show one of these rules using what the row names.
 
     With a result, it must also read that rule in both cases, and move.
+    ``exports`` are imported names that can be the operand, each by its own name
+    and never by that of a rule that hands it on.
     """
     from . import source_completeness as sc
 
+    exports = exports or {}
     if "replaced_by" in row and not replacement(row["replaced_by"], owners, cases):
         return False
     for name in owners:
         evidence = []
-        held = set(elsewhere)
+        held = set(elsewhere) | exports.keys()
         for c in cases:
             data = sc._case_input_formula_environment(c)
             if (
                 not isinstance(data, dict)
-                or rules.keys() & data.keys()
+                or (rules.keys() | exports.keys()) & data.keys()
                 or env.keys() & data.keys()
                 or not sc._is_iso_calendar_date(sc._normalized_case_period(c))
             ):
                 continue
-            values = sc._case_dependency_environment(
-                rules, c, formula_environment=env, require_asserted_value=False
+            handed = handed_on(exports, rules, c)
+            values = handed | sc._case_dependency_environment(
+                rules,
+                c,
+                formula_environment={**env, **handed},
+                require_asserted_value=False,
             )
             asserted = sc._test_case_asserted_output_value(c, name)
             if (
@@ -665,7 +770,10 @@ def witness(
             changed = {n for n in left if not same(left[n], right[n])}
             sides = (a, va), (b, vb)
             for n in ra & rb:
-                if not fits(n, row["operand_words"]):
+                if not fits(n, row["operand_words"]) or (
+                    n not in exports
+                    and exports.keys() & {alias(n, rules, c) for c in (a, b)}
+                ):
                     continue
                 if "pair" in row:
                     if n not in inputs or n not in changed:
@@ -700,8 +808,10 @@ def witness(
                 # that both use the operand can bind one each way.
                 swaps = (a, va, {n: given[1][n]}), (b, vb, {n: given[0][n]})
                 # A result may use the operand through any item, so nothing is held.
-                if follows(name, rules, swaps, env, held) and (
-                    result is None or follows(result, rules, swaps, env, set())
+                if (
+                    follows(name, rules, swaps, env, held)
+                    and (result is None or follows(result, rules, swaps, env, exports))
+                    and not left_out(n, name, owners, rules, exports, sides, env)
                 ):
                     return True
     return False
@@ -811,11 +921,15 @@ def evaluate(
                 require(settles(row, text, payload, covering, listed, extract))
                 accepted.append(row)
                 continue
+            known = with_exports(sc, rules, bindings, inputs)
+            exports = {}
+            if row["reading"] == "names_a_class" and "reviewer" in row:
+                exports = imported(sc, known, bindings, inputs, env)
             if groups and all(
                 witness(
                     row,
                     {n: rules[n] for n in group},
-                    with_exports(sc, rules, bindings, inputs),
+                    known,
                     [c for c in cases or [] if isinstance(c, dict)],
                     inputs,
                     env,
@@ -824,6 +938,7 @@ def evaluate(
                     totals,
                     unplaced,
                     result,
+                    exports,
                 )
                 for group, result in groups
             ):
@@ -883,6 +998,12 @@ def explain(issues, failures):
                 f" cases changing a read operand matching {words}, through rules that"
                 f" cite these words{quote}."
             )
+            if row["reading"] == "names_a_class" and "reviewer" in row:
+                hint += (
+                    " An imported amount counts by its own name, where a rule's whole"
+                    " formula is that import, both cases assert that rule, and every"
+                    " other amount that cites these words reads the import."
+                )
             if "reviewer" not in row:
                 hint += (
                     " Each amount that no other amount reads must read such a rule in both"

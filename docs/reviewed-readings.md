@@ -27,6 +27,23 @@ rules that cite the unit. One covering rule is enough, and `fixed_by_law` takes 
 * `names_a_class` drops numeric naming, boundary and formula demands inside
   the phrase. It doesn't examine whether the words are a class or whether the
   operand is that class.
+  For a reviewed entry of this kind, an amount or a yes-or-no result that the file
+  imports can be the operand too, whatever the other file holds: a table, several
+  rules, or imports of its own. This check can't compute it. It takes the value that
+  the case asserts for a derived rule whose whole formula is the import, without
+  rounding, because the engine works out each asserted value from the other file. So
+  the file has such a rule, and both cases assert it. The import item names the rule
+  (`file#rule`), nothing else in this file has that name, and the other file has one
+  rule of that name, with a version for the month of the case. The words of
+  `operand_words` must stand in the import's own name. The name of the rule that hands
+  it on doesn't count. If only that rule shows the pair, every other amount that the
+  check counts for the same words must read the import in both cases, unless it hands
+  on an import itself.
+
+  Some wrong modules still pass. `income - chart_deduction - 5` does, since the import
+  moves it: the entry shows that the imported amount counts, and not that nothing else
+  does. So the reviewer asks: is the amount exactly the imported one? Another rule of
+  the other file passes too if its name holds the same words.
 * `replaced_wording` makes the same exchange. Add `replaced_by` with
   `citation_path`, verbatim `excerpt`, inclusive ISO dates `from` and `to`
   (null for no end). Covering versions and asserted periods must fit, and every
