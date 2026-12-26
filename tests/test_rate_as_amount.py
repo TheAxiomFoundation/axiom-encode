@@ -301,6 +301,29 @@ def test_the_unit_belongs_to_the_cell(verdict, rules):
     assert len(_asked(rules, MIXED)) == (verdict == "refused")
 
 
+@pytest.mark.parametrize("amount", ["5¢", "5 cents", "$0.05", "5¢ per page"])
+@pytest.mark.parametrize(
+    ("formula", "refused"),
+    [
+        ("max(income * fee_rate[1], fee_rate[2])", False),
+        ("max(income + fee_rate[1], fee_rate[2])", True),
+        ("income + fee_rate[size]", False),
+    ],
+)
+def test_minimum_fee_in_a_rate_column(amount, formula, refused):
+    text = MIXED.replace("5 percent", "3 percent").replace("$5", amount)
+    module = _dated(f"paid: {formula}", "fee_rate", ("2020-01-01", {1: 0.03, 2: 0.05}))
+    assert bool(_asked(module, text)) is refused
+
+
+@pytest.mark.parametrize(
+    "amount", ["5¢", "5 cents", "0.05 dollars", "0.05 euros", "₩0.05"]
+)
+def test_money_can_give_the_same_value_as_a_printed_percentage(amount):
+    text = MIXED.replace("$5", amount)
+    assert not _asked("paid: income + fee_rate[1]", text)
+
+
 def test_a_cell_of_a_table_with_zero_percent():
     text = "The part is 0 percent for one member and 5 percent for two."
     module = _module("paid: income + sized_rate[size]")

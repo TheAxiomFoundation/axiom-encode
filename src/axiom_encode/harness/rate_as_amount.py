@@ -24,6 +24,7 @@ import contextlib
 import functools
 import itertools
 import re
+import unicodedata
 from collections.abc import Callable, Iterable, Mapping
 from datetime import date, timedelta
 from typing import Any, NamedTuple
@@ -246,6 +247,41 @@ def _holds_a_period(start: date, end: date | None, period: str) -> bool:
     return date(year, month + 1, 1) + timedelta(days=start.day - 1) <= end
 
 
+_CURRENCY = re.compile(
+    r"\b(?:cents?|dollars?|euros?|pounds?|francs?|pesos?|rupees?|yen|yuan|"
+    r"shekels?|kroner|kronor|krona|rand|won|reais|reals?|dinars?|dirhams?|"
+    r"shillings?|roubles?|rubles?|baht|naira|cedis?|pence|penny|pennies|"
+    r"usd|cad|aud|nzd|eur|gbp|chf|jpy|inr|cny)\b",
+    re.IGNORECASE,
+)
+
+
+def _money_marker(text: str, start: int, end: int) -> str:
+    """Inspect the token and its immediate units, outside the reader's rate context."""
+    before = text[max(0, start - 40) : start].rstrip()
+    after = text[end : end + 40].lstrip()
+    for char in before[-1:] + text[start:end] + after[:1]:
+        if unicodedata.category(char) == "Sc":
+            return char
+    marker = _CURRENCY.search(text[start:end]) or _CURRENCY.match(after)
+    if not marker:
+        marker = _CURRENCY.fullmatch(before.split()[-1]) if before else None
+    return marker.group().lower() if marker else ""
+
+
+def _money_values(text: str) -> set[float]:
+    # A symbol can hide a token from the reader, or a currency can change
+    # its decimal convention. Keep the literal reading as well.
+    values = set()
+    for token in re.finditer(r"\d+(?:\.\d+)?", text):
+        if marker := _money_marker(text, token.start(), token.end()):
+            value = float(token.group())
+            values.add(round(value, 6))
+            if marker in {"¢", "cent", "cents", "pence", "penny", "pennies"}:
+                values.add(round(value / 100, 6))
+    return values
+
+
 def rate_as_amount_issues(
     payload: Mapping[str, Any],
     source_text: str,
@@ -266,8 +302,13 @@ def rate_as_amount_issues(
         return ()
     # A percentage is read as a hundredth. "A rate of $0.05" is an amount, and it equals 5
     # percent. Zero percent of an amount is zero.
-    percentages, amounts = set(), {0}
+    percentages, amounts, money = set(), {0}, _money_values(source_text)
     for number in numbers(source_text):
+        if _money_marker(source_text, number.start, number.end):
+            money.add(round(number.value, 6))
+            if number.source_value is not None:
+                money.add(round(number.source_value, 6))
+            continue
         if not number.requires_rate_context:
             amounts.add(round(number.value, 6))
         if number.has_rate_context:
@@ -276,7 +317,7 @@ def rate_as_amount_issues(
             percentages.add(round(number.value, 6))
             if number.source_value is not None:
                 percentages.add(round(number.source_value / 100, 6))
-    printed = percentages - amounts
+    printed = percentages - amounts - money
     if not printed:
         return ()
 
@@ -320,7 +361,7 @@ def rate_as_amount_issues(
             return False
         cells = _held(applies[place][use.name], use.cell)
         # A cell of "0 percent" has the unit of the percentages beside it.
-        whole = printed | ({0} & percentages)
+        whole = printed | ({0} & percentages - money)
         return (
             (place, use.name) in passed_on or bool(cells & printed) and cells <= whole
         )
