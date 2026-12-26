@@ -19,6 +19,7 @@ main too: it guards what must not change.
 from __future__ import annotations
 
 import re
+from functools import partial
 
 import pytest
 
@@ -28,6 +29,7 @@ from axiom_encode.harness.validator_pipeline import (
     extract_typed_numeric_inventory_occurrences_from_text,
     extract_typed_numeric_occurrences_from_text,
 )
+from tests.test_numeric_recall_closed_forms import _demanded
 
 CITATION = "uk/regulation/uksi/2022/365/article/3"
 # The lead-ins of article 3, S.I. 2022/365 (Open Government Licence v3.0).
@@ -52,7 +54,9 @@ LEAD_INS = (
 
 
 def values(text: str, citation: str = CITATION) -> list[float]:
-    recall = sc.authoritative_numeric_recall_text(text, corpus_citation_path=citation)
+    recall = sc.authoritative_numeric_recall_text(
+        text, corpus_citation_path=citation, _lettered_citations=True
+    )
     return sorted(
         occurrence.value
         for occurrence in extract_typed_numeric_inventory_occurrences_from_text(
@@ -211,6 +215,81 @@ def test_control_a_base_value_in_a_lettered_citation_answers_as_on_main(
         assert found is expected, number
 
 
+@pytest.mark.parametrize(
+    ("text", "limits", "polarity"),
+    [
+        (
+            "(1) Income between $500 as defined in section 36B(d) and $2,000 qualifies.",
+            [500, 2000],
+            1,
+        ),
+        (
+            "(1) The penalty applies unless income subject to section 6AA(a) exceeds "
+            "$500.",
+            [500],
+            1,
+        ),
+        (
+            "(1) An amount from $500 under section 6A(a) to $2,000 is exempt.",
+            [500, 2000],
+            0,
+        ),
+        (
+            "(1) An individual is excluded under § 36B(d) if income is more than "
+            "$2,000.",
+            [2000],
+            -1,
+        ),
+        (
+            "(1) An individual is eligible for assistance under section 6A(b) if "
+            "income is less than $2,000.",
+            [2000],
+            1,
+        ),
+        (
+            "(1) An individual is not eligible under section 6A(a) if income is more "
+            "than $500.",
+            [],
+            0,
+        ),
+    ],
+)
+def test_control_the_boundary_checks_answer_as_on_main(
+    text: str, limits: list[float], polarity: int
+) -> None:
+    """They read the text of numeric recall too, without the lettered citations."""
+
+    path = "us/statute/26/21"
+    extract = partial(
+        extract_typed_numeric_inventory_occurrences_from_text,
+        profile=_numeric_profile_for_citation_path(path),
+    )
+    found = sc._source_boundary_obligations(
+        sc.recognize_source_structure(text, corpus_citation_path=path),
+        extract_numeric_occurrences=extract,
+        source_text=text,
+        corpus_citation_path=path,
+    )
+    assert [occurrence.value for _branch, occurrence in found] == limits
+    for branch, occurrence in found:
+        _interval, sign = sc._source_interval_and_polarity_for_boundary(
+            branch, occurrence, extract_numeric_occurrences=extract
+        )
+        assert sign == polarity
+
+
+def test_control_the_text_for_every_other_reader_is_that_of_main() -> None:
+    text = "income subject to section 6AA(a) and § 6A(b) or rule 6AB(2)"
+    recall = sc.authoritative_numeric_recall_text(text)
+    assert recall == "income subject to AA(a) and (b) or rule AB(2)"
+
+
+def test_the_two_gates_of_numeric_recall_read_the_lettered_citation() -> None:
+    assert _demanded("Rate under section 6A(1): 5 percent.", CITATION) == {0.05}
+    title = "Under 7 CFR § 273.2 and section 6A(1), 30 days are allowed."
+    assert _demanded(title, "us/regulation/7/273/2") == {30}
+
+
 def test_control_a_glyph_section_of_a_manual_keeps_its_span() -> None:
     text = "See SecƟon 6AA(1) and SecƟon 7."
     spans = sc._us_manual_page_role_spans(
@@ -250,8 +329,6 @@ def test_a_limit_behind_a_lettered_citation_stays(
     [
         "within SEC. 6ZA(1)(b) 30",
         "UNDER SECTION 44ZZA(3) 30",
-        # Without a parenthesis the section sign takes the letter along too.
-        "MAXIMUM DAYS UNDER § 6A 30",
     ],
 )
 def test_a_limit_stays_behind_two_and_three_letters(text: str) -> None:
@@ -263,6 +340,55 @@ def test_control_a_small_letter_after_a_section_sign_leaves_no_mark() -> None:
         "Nach § 6a (1) und § 6a(1) 30 Tage.", corpus_citation_path="de/statute/estg/6a"
     )
     assert ";" not in recall
+
+
+@pytest.mark.parametrize(
+    ("text", "amounts"),
+    [
+        # Upper-case tables: a word that is no citation word, and a second provision.
+        ("MAXIMUM DAYS UNDER RULE 12AB(3) 30", [30]),
+        ("MAXIMUM DAYS UNDER SCHEDULE 2AA(1) 30", [30]),
+        ("RATE UNDER CLAUSE 5AA(1) 45", [45]),
+        ("MAXIMUM DAYS UNDER REG 12AB(3) 30", [30]),
+        ("MAXIMUM DAYS UNDER SECTIONS 6(1) AND 6AB(2) 30", [30]),
+        ("MAXIMUM DAYS UNDER SECTION 6AA(1) OR 6AB(2) 30", [30]),
+        ("PENALTY UNITS UNDER SECTION 6(1) 200 AND 6AB(1) 300", [300]),
+        ("12AB(3) 30 12AC(3) 45", [30, 45]),
+        ("A limit of 55 12ZA(3) 77", [55, 77]),
+    ],
+)
+def test_a_limit_stays_behind_a_provision_without_a_citation_word(
+    text: str, amounts: list[float]
+) -> None:
+    for citation in (CITATION, "us/statute/26/21", "de/statute/estg/1"):
+        assert values(text, citation) == amounts
+
+
+@pytest.mark.parametrize(
+    ("text", "amounts"),
+    [
+        # Without a parenthesis right behind the letter there is no mark, because the
+        # list number would no longer open its line.
+        ("§ 32A 1. Der Grundfreibetrag beträgt 500 Euro.", [500]),
+        ("§ 20A 5. Fees. The fee is $25.", [25]),
+        ("MAXIMUM DAYS UNDER § 6A 30", []),
+        # The mark leaves a dash a dash.
+        ("Betrag nach § 32A(1) – 500 Euro", [500]),
+    ],
+)
+def test_control_the_mark_changes_no_other_reading(
+    text: str, amounts: list[float]
+) -> None:
+    assert values(text, "de/statute/estg/32a") == amounts
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["2ALG(II) ist frei.", "Order 112AB(3) applies.", "Table 1.6AB(3) applies."],
+)
+def test_control_what_is_no_provision_keeps_its_text(text: str) -> None:
+    lettered = sc.authoritative_numeric_recall_text(text, _lettered_citations=True)
+    assert lettered == sc.authoritative_numeric_recall_text(text)
 
 
 def test_an_amount_after_a_citation_at_the_start_of_a_line_stays() -> None:
@@ -287,50 +413,30 @@ def test_control_a_german_sentence_that_starts_with_capitals_is_kept() -> None:
 
 
 CITATION_LETTERS = r"(?:(?-i:[A-Z]{1,3})(?=\())?"
-SENTENCE_GUARD = r"(?!\d+[A-Z]{2,3}\(\d)"
 
 
 @pytest.mark.parametrize(
     ("name", "part", "replacement", "text", "wrong"),
     [
-        ("_RECALL_ENGLISH_LEGAL_CITATION", CITATION_LETTERS, "", LEAD_INS[1], [1.0]),
+        ("ENGLISH_LEGAL_CITATION", CITATION_LETTERS, "", "section 6A(1) is", [1.0]),
         (
-            "_RECALL_ENGLISH_LEGAL_CITATION",
+            "ENGLISH_LEGAL_CITATION",
             r"(?-i:[A-Z]{1,3})",
             r"[A-Z]{1,3}",
             "section 6bis(1) applies",
             [],
         ),
-        ("_RECALL_ENGLISH_LEGAL_CITATION", "{1,3}", "{1,2}", "section 44ZZA(3)", [3.0]),
-        ("_RECALL_ENGLISH_LEGAL_CITATION", "{1,3}", "{1,4}", "section 6ABCD(1)", []),
+        ("ENGLISH_LEGAL_CITATION", "{1,3}", "{1,2}", "section 144ZZA(3)", [3.0]),
+        ("ENGLISH_LEGAL_CITATION", "{1,3}", "{1,4}", "section 6ABCD(1)", []),
         (
-            "_RECALL_ENGLISH_LEGAL_CITATION",
+            "ENGLISH_LEGAL_CITATION",
             r"(?=\()",
             "",
             "section 6A, 500 households",
             [],
         ),
-        (
-            "_RECALL_GLUED_SENTENCE_MARKER",
-            SENTENCE_GUARD,
-            "",
-            "sections 6AA(1) and 6AB(2)",
-            [2.0],
-        ),
-        (
-            "_RECALL_GLUED_SENTENCE_MARKER",
-            "{2,3}",
-            "{2}",
-            "section 9(1) and 44ZZA(3)",
-            [3.0],
-        ),
-        (
-            "_RECALL_GLUED_SENTENCE_MARKER",
-            "{2,3}",
-            "{2,4}",
-            "rule 6ABCD(1) applies",
-            [],
-        ),
+        ("PROVISION", "{2,3}", "{2}", "section 9(1) and 44ZZA(3)", [3.0]),
+        ("PROVISION", "{2,3}", "{2,4}", "rule 6ABCD(1) applies", []),
     ],
 )
 def test_each_part_of_the_change_is_needed(
@@ -341,6 +447,7 @@ def test_each_part_of_the_change_is_needed(
     text: str,
     wrong: list[float],
 ) -> None:
+    name = f"_LETTERED_{name}"
     right = values(text)
     pattern = getattr(sc, name)
     assert part in pattern.pattern

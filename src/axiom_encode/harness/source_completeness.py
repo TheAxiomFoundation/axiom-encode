@@ -2987,34 +2987,33 @@ _ENGLISH_LEGAL_CITATION = re.compile(
     flags=re.IGNORECASE,
 )
 
-# The two patterns that numeric recall alone uses instead of the shared ones.
-# An inserted UK provision carries capital letters (`section 6AA(1)`): left
-# behind, `AA(1)` reads as a value 1. They go with their digits only right before
-# a parenthesis, so no list runs on past a lettered number. The other readers keep
-# the shared patterns: there, what is left of `section 6AA(a)` keeps a condition
-# from passing as nothing but a reference.
-_RECALL_ENGLISH_LEGAL_CITATION = re.compile(
+# Numeric recall alone reads a lettered provision whole. An inserted UK provision
+# carries capital letters (`section 6AA(1)`): left behind, `AA(1)` reads as a value
+# 1. They go with their digits only right before a parenthesis, so no list runs on
+# past a lettered number. The other readers keep main's text: there, what is left of
+# `section 6AA(a)` keeps a condition from passing as nothing but a reference.
+_LETTERED_ENGLISH_LEGAL_CITATION = re.compile(
     _ENGLISH_LEGAL_CITATION.pattern.replace(
         _ENGLISH_LEGAL_CITATION_NUMBER,
         rf"{_ENGLISH_LEGAL_CITATION_NUMBER}(?:(?-i:[A-Z]{{1,3}})(?=\())?",
     ),
     flags=re.IGNORECASE,
 )
-# `6AB(2)` numbers an inserted provision and starts no sentence; `2ALG(II)` does.
-_RECALL_GLUED_SENTENCE_MARKER = re.compile(
-    rf"(?!\d+[A-Z]{{2,3}}\(\d){_GLUED_SENTENCE_MARKER.pattern}"
-)
+# `6AB(2)` without a word before it numbers a provision too, and starts no sentence as
+# `2ALG(II)` does.
+_LETTERED_PROVISION = re.compile(r"(?<![\w.])[1-9]\d?[A-Z]{2,3}(?=\(\d)")
+# What a lettered citation leaves behind. Without it, `(a)` moves to the start of a
+# line in `section 6A(a) 30.` and goes as a list label, and the `30.` after it as a
+# list number. In `UNDER SEC. 6A(a) 30` the 30 reads as the number of a document
+# `UNDER 30`.
+_LETTERED_CITATION_MARK = "_"
 
 
 def _drop_citation(match: re.Match[str]) -> str:
-    """Take a citation out, but leave a mark for a lettered one.
+    """Take a citation out, but leave a mark for a lettered one with parentheses."""
 
-    Without it, `(a)` moves to the start of a line in `section 6A(a) 30.` and goes
-    as a list label, and the `30.` after it as a list number. In `UNDER SEC. 6A(a)
-    30` and `UNDER § 6A(a) 30` the 30 would read as the number of a document
-    `UNDER 30`.
-    """
-    return ";" if match.group()[-1].isupper() else ""
+    lettered = match.group()[-1].isupper() and match.string.startswith("(", match.end())
+    return _LETTERED_CITATION_MARK if lettered else ""
 
 
 # A coordinated list of titled references, as UK instruments print them:
@@ -3991,6 +3990,7 @@ def complete_source_numeric_recall_occurrences(
             source_text,
             corpus_citation_path=corpus_citation_path,
             _source_map=source_map,
+            _lettered_citations=True,
         )
         inventory = _us_locator_filtered_inventory(
             recall_text,
@@ -4732,6 +4732,7 @@ def _us_cfr_title_recall_spans(
         corpus_citation_path=corpus_citation_path,
         _source_map=source_map,
         _blank_us_cfr_titles=True,
+        _lettered_citations=True,
     )
     if len(blanked) != len(recall_text) or len(source_map.offsets) != len(blanked):
         return ()
@@ -11766,7 +11767,10 @@ def _analyze_rulespec_payload(
         if publisher_spans is not None:
             return text
         return authoritative_numeric_recall_text(
-            text, corpus_citation_path=corpus_citation_path, _source_map=mapping
+            text,
+            corpus_citation_path=corpus_citation_path,
+            _source_map=mapping,
+            _lettered_citations=True,
         )
 
     numeric_recall_text = recall_text(source_text, recall_map)
@@ -27014,6 +27018,7 @@ def authoritative_numeric_recall_text(
     corpus_citation_path: str = "",
     _source_map: _NumericRecallSourceMap | None = None,
     _blank_us_cfr_titles: bool = False,
+    _lettered_citations: bool = False,
 ) -> str:
     """Remove structural/citation ordinals, never substantive source values.
 
@@ -27021,6 +27026,8 @@ def authoritative_numeric_recall_text(
     deletions without changing the returned recall text. `_blank_us_cfr_titles`
     serves `_us_cfr_title_recall_spans` only: it locates the titles of CFR
     section-sign citations and never produces a text that is tokenized.
+    `_lettered_citations` reads `section 6AA(1)` as one citation. Only the two gates
+    of numeric recall set it.
     """
 
     sub = re.sub if _source_map is None else _source_map.sub
@@ -27272,12 +27279,17 @@ def authoritative_numeric_recall_text(
     cleaned = sub(_EU_REGULATION_NUMERIC_RECALL_CITATION, "", cleaned)
     cleaned = sub(_GERMAN_GAZETTE_NUMERIC_RECALL_CITATION, "", cleaned)
     cleaned = sub(_BFH_DECISION_NUMERIC_RECALL_CITATION, "", cleaned)
-    cleaned = sub(_GERMAN_LEGAL_CITATION, _drop_citation, cleaned)
+    cleaned = sub(
+        _GERMAN_LEGAL_CITATION, _drop_citation if _lettered_citations else "", cleaned
+    )
     cleaned = sub(_TITLE_SUFFIX_LEGAL_CITATION, "", cleaned)
     # Before _ENGLISH_LEGAL_CITATION removes "regulation 15", the keyword that
     # anchors the rest of a titled list.
     cleaned = sub(_ENGLISH_TITLED_REFERENCE_LIST, _blank_titled_reference_list, cleaned)
-    cleaned = sub(_RECALL_ENGLISH_LEGAL_CITATION, _drop_citation, cleaned)
+    if _lettered_citations:
+        cleaned = sub(_LETTERED_ENGLISH_LEGAL_CITATION, _drop_citation, cleaned)
+    else:
+        cleaned = sub(_ENGLISH_LEGAL_CITATION, "", cleaned)
     cleaned = sub(_STRUCTURAL_REFERENCE, "", cleaned)
     cleaned = sub(
         r"(?m)^[ \t]*\((?:\d+[a-z]?|[a-z])\)(?:[ \t]+bis[ \t]+\(\d+[a-z]?\))?",
@@ -27291,7 +27303,9 @@ def authoritative_numeric_recall_text(
         cleaned,
         flags=re.IGNORECASE,
     )
-    cleaned = sub(_RECALL_GLUED_SENTENCE_MARKER, "", cleaned)
+    if _lettered_citations:
+        cleaned = sub(_LETTERED_PROVISION, _LETTERED_CITATION_MARK, cleaned)
+    cleaned = sub(_GLUED_SENTENCE_MARKER, "", cleaned)
     return cleaned
 
 
