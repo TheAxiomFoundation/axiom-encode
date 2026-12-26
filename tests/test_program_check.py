@@ -273,20 +273,39 @@ def test_a_request_of_the_composer_has_one_place(repo) -> None:
 
 
 @pytest.mark.parametrize(
-    "document",
+    ("document", "why"),
     [
-        yaml.safe_load(BY_HAND),
-        {**yaml.safe_load(BY_HAND), "schema": program_assemble.SLOT_MAP_SCHEMA},
-        {**REQUEST, "scope": {"federal": []}},
-        {**REQUEST, "transformations": []},
-        {**REQUEST, "schema": "x"},
-        {key: value for key, value in REQUEST.items() if key != "roots"},
-        {**REQUEST, "program_file": "us-zz/snap.yaml"},
+        (yaml.safe_load(BY_HAND), "slot map has unknown keys: "),
+        (
+            {**yaml.safe_load(BY_HAND), "schema": program_assemble.SLOT_MAP_SCHEMA},
+            "slot map has unknown keys: ",
+        ),
+        ({**REQUEST, "scope": {"federal": []}}, "slot map has unknown keys: scope"),
+        (
+            {**REQUEST, "transformations": []},
+            "slot map has unknown keys: transformations",
+        ),
+        (
+            {**REQUEST, "schema": "x"},
+            f"slot map schema must be {program_assemble.SLOT_MAP_SCHEMA!r}",
+        ),
+        (
+            {key: value for key, value in REQUEST.items() if key != "roots"},
+            "slot map needs outputs and roots",
+        ),
+        (
+            {**REQUEST, "program_file": "us-zz/snap.yaml"},
+            "us-zz/snap.yaml is no .yaml file under programs/",
+        ),
     ],
 )
-def test_nothing_else_with_outputs_stands_there(repo, document) -> None:
+def test_nothing_else_with_outputs_stands_there(repo, document, why) -> None:
     refused = one(repo.refused({ITS_PLACE: yaml.safe_dump(document)}))
-    assert refused == f"{ITS_PLACE}: a program file; they stand under programs/ only"
+    assert refused.startswith(f"{ITS_PLACE}: no request of the composer: {why}")
+    assert refused.endswith(". Program files: they stand under programs/ only")
+    repo.again()
+    refused = one(repo.refused({"snap.yaml": yaml.safe_dump(document)}))
+    assert refused == "snap.yaml: a program file; they stand under programs/ only"
 
 
 @pytest.mark.parametrize("text", ["!!bool x", "!!int x", "? [a]\n: 1", "!!timestamp x"])

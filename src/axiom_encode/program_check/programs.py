@@ -203,12 +203,13 @@ def _links(change: Change) -> Iterator[str]:
             yield f"{path}: {kind}; this repository holds ordinary files only"
 
 
-def _place_of_request(content: bytes) -> str | None:
-    """Where a request of the composer with this content stands; None if it is none.
+def _place_of_request(content: bytes) -> str:
+    """Where a request of the composer with this content stands.
 
     A request (slot map) names the program and its outputs too. The composer's own
     reader decides, and it takes no key that it doesn't know, so no program passes
     as one. The place is the one where ``programs assemble --check-all`` looks.
+    ``CheckError`` has the reader's reason if it is no request.
     """
     with tempfile.TemporaryDirectory() as folder:
         file = Path(folder, "request.yaml")
@@ -216,8 +217,8 @@ def _place_of_request(content: bytes) -> str | None:
         try:
             named = program_assemble.load_slot_map(file).program_file
             return program_assemble.slot_map_of(named)
-        except (yaml.YAMLError, *UNREADABLE):
-            return None
+        except (yaml.YAMLError, *UNREADABLE) as error:
+            raise CheckError(str(error)) from error
 
 
 def _programs_elsewhere(change: Change) -> Iterator[str]:
@@ -231,10 +232,16 @@ def _programs_elsewhere(change: Change) -> Iterator[str]:
             document
         ):
             continue
-        place = _place_of_request(change.after.read(path) or b"")
-        if place is None:
-            yield f"{path}: a program file; they stand under programs/ only"
-        elif place != path:
+        only = "they stand under programs/ only"
+        try:
+            place = _place_of_request(change.after.read(path) or b"")
+        except CheckError as error:
+            if path.startswith(f"{program_assemble.SLOT_MAPS_ROOT}/"):
+                yield f"{path}: no request of the composer: {error}. Program files: {only}"
+            else:
+                yield f"{path}: a program file; {only}"
+            continue
+        if place != path:
             yield f"{path}: a request of the composer; this one stands at {place}"
 
 
