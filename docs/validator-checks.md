@@ -1586,6 +1586,31 @@ cases stay refused, although every amount in them is right.
 If a case has the printed number and doesn't count, the finding names the case and says
 what is missing. Conditions joined by `and` or `or` in a yes/no rule are read as before.
 
+## A case on both sides of an edge
+
+A case at exactly $500 shows the amount there. It doesn't show that anything changes at
+$500. So new output needs a second case just across each printed edge that a case
+exercises (`complete-source-unit:tests/boundary-one-sided`,
+`harness/both_sides_of_an_edge.py`):
+
+- The second case asserts the same output and gives the same input a value on the other
+  side: above it for "more than $500" and "not more than $500", below it for "at least
+  $500" and "less than $500".
+- It is at most one unit away: a dollar, a person, a day, a month. A percentage given as
+  a ratio may be one percentage point away. The finding suggests a cent or a hundredth
+  of a percent.
+
+An edge without a case of its own is only reported as unexercised. Nothing is asked:
+
+- below zero, and for a household or family of nobody;
+- for the rows of a printed schedule, which has a check of its own;
+- where the words don't settle on which side the number lies;
+- where no input itself has the printed number: a percentage of an amount, a count of
+  rows, a value from another file.
+
+Only new output is asked, as with the check that every dated version is tested. A signed
+file and a refresh of its manifest keep their cases.
+
 ## Names that hold "family"
 
 The source scope check reads whom a rule is for from its proof excerpts. In New

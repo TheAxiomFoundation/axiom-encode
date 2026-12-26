@@ -62,6 +62,7 @@
     "complete-source-unit:structure/branch-unencoded": "structure",
     "complete-source-unit:structure/marked-labels-unread": "structure",
     "complete-source-unit:t1170-evidence/missing": "tests",
+    "complete-source-unit:tests/boundary-one-sided": "tests",
     "complete-source-unit:tests/boundary-unexercised": "tests",
     "complete-source-unit:tests/exception-pair-missing": "tests",
     "complete-source-unit:tests/formula-branch-unwitnessed": "tests",

@@ -185,6 +185,13 @@ from axiom_encode.taiwan_article_structure import (
 )
 
 from .allocation_sentence import allocation_subject, allocation_witness
+from .both_sides_of_an_edge import (
+    MissingNeighbour,
+    missing_neighbour,
+)
+from .both_sides_of_an_edge import (
+    finding_text as both_sides_finding_text,
+)
 from .dated_poverty_share import (
     ADVICE as DATED_POVERTY_SHARE_ADVICE,
 )
@@ -10606,6 +10613,7 @@ def analyze_complete_source_unit(
     unit_heading: str | None = None,
     sibling_headings: SiblingHeadings = None,
     reviewed_duty_rows: UnitDutyRows | None = None,
+    both_sides_of_edges: bool = False,
 ) -> CompleteSourceUnitAnalysis:
     """Analyze one artifact against its authoritative, resolver-owned body.
 
@@ -10632,6 +10640,9 @@ def analyze_complete_source_unit(
     ``reviewed_duty_rows`` are the reviewed duty rows of this unit text
     (`reviewed_unit_rows.load_unit_duty_rows`). Without them no deferral is
     accepted as an agency or staff duty.
+
+    ``both_sides_of_edges`` asks for a companion case just across each edge that
+    has a case at it. The validator sets it for new output only.
     """
 
     with _unit_reading_scopes(corpus_citation_path, authoritative_source_text):
@@ -10706,6 +10717,7 @@ def analyze_complete_source_unit(
                     resolved_dependency_outputs=resolved_dependency_outputs,
                     reviewed_duty_rows=reviewed_duty_rows,
                     source_context=source_context,
+                    both_sides_of_edges=both_sides_of_edges,
                 )
                 analysis = None
                 if brackets.schedules(source_text):
@@ -10932,6 +10944,7 @@ def _analyze_rulespec_payload(
     execution_evidence: SameCaseEvidence | None = None,
     local_relation_context: object | None = None,
     referral_context: Any = None,
+    both_sides_of_edges: bool = False,
 ) -> CompleteSourceUnitAnalysis:
     example_spans = nz_example_spans(
         source_text, corpus_citation_path=corpus_citation_path
@@ -11595,6 +11608,7 @@ def _analyze_rulespec_payload(
             _companion_test_issues(
                 principal_rules,
                 publisher_spans=publisher_spans,
+                both_sides_of_edges=both_sides_of_edges,
                 execution_test_cases=execution_test_cases,
                 execution_evidence=execution_evidence,
                 investment_evidence=investment_evidence,
@@ -32355,6 +32369,22 @@ CHECK_TESTS_BOUNDARY_UNEXERCISED = _declare_companion_test_check(
         "every case that sets the capped amount."
     ),
 )
+CHECK_TESTS_BOUNDARY_ONE_SIDED = _declare_companion_test_check(
+    "boundary-one-sided",
+    title="No companion case just across a source-stated boundary",
+    requires=(
+        "In new output, each source-stated boundary value that a companion case "
+        "gives an input also has a case that asserts the same output and gives that "
+        "input a value just across the boundary: at most one unit away (a dollar, a "
+        "person, a day, a month, a percentage point)."
+    ),
+    fix=(
+        "Add a case just across each listed boundary, with the same period and the "
+        "same other facts, and assert the same output with the amount that the "
+        "source gives there. One cent or one dollar, one person, one day, one month "
+        "or one hundredth of a percent is enough."
+    ),
+)
 CHECK_TESTS_EXCEPTION_PAIR_MISSING = _declare_companion_test_check(
     "exception-pair-missing",
     title="Source exception or condition has no positive/blocking case pair",
@@ -33705,6 +33735,7 @@ def _companion_test_issues(
     local_rules: Mapping[str, Mapping[str, Any]] | None = None,
     module_payload: Mapping[str, Any] | None = None,
     module_imports_nothing: bool = False,
+    both_sides_of_edges: bool = False,
 ) -> list[str]:
     from .student_loan_schedule_evidence import _student_loan_context
 
@@ -34203,6 +34234,7 @@ def _companion_test_issues(
     missing_boundaries: list[tuple[SourceStructureBranch, NumericOccurrenceLike]] = []
     first_missing_boundary = None
     direct_boundary_inputs: dict[int, tuple[str, ...]] = {}
+    one_sided_edges: list[tuple[SourceStructureBranch, str, MissingNeighbour]] = []
     for branch, boundary in (
         *boundary_obligations,
         *(
@@ -34219,7 +34251,7 @@ def _companion_test_issues(
             source_text[max(0, branch.start - 256) : branch.start],
             corpus_citation_path,
         )
-        if _branch_boundary_test_witnesses(
+        if edge_witnesses := _branch_boundary_test_witnesses(
             branch,
             boundary,
             place_context=place_context,
@@ -34236,6 +34268,25 @@ def _companion_test_issues(
                 (id(branch), boundary.start, boundary.end)
             ),
         ):
+            if both_sides_of_edges:
+                one_sided = _edge_without_a_case_across(
+                    boundary,
+                    conjoined_sources.get((id(branch), boundary.start, boundary.end))
+                    or _source_interval_and_polarity_for_boundary(
+                        branch,
+                        boundary,
+                        extract_numeric_occurrences=extract_numeric_occurrences,
+                    ),
+                    witnesses=edge_witnesses,
+                    principal_rules=principal_rules,
+                    asserted_by_rule=asserted_by_rule,
+                    numeric_value_is_grounded=numeric_value_is_grounded,
+                )
+                if one_sided is not None:
+                    value = _boundary_value_text(boundary.value)
+                    one_sided_edges.append(
+                        (branch, f"{branch.label}={value}", one_sided)
+                    )
             continue
         if execution_evidence is not None and partnership_content is not None:
             from .actual_repayment_boundary_evidence import (
@@ -34422,6 +34473,27 @@ def _companion_test_issues(
                     f"{subject_branch.label}={_boundary_value_text(subject_boundary.value)}"
                 ),
                 found=f"no case at {rendered}",
+            )
+        )
+    if one_sided_edges:
+        subject_branch, subject_label, subject_edge = one_sided_edges[0]
+        issues.append(
+            ValidationIssue(
+                "[complete-source-unit:tests] Companion tests stop at the edge: "
+                + both_sides_finding_text(
+                    [(label, one) for _branch, label, one in one_sided_edges],
+                    input_declarations or {},
+                    limit=_MISSING_BOUNDARY_DETAIL_LIMIT,
+                ),
+                check=CHECK_TESTS_BOUNDARY_ONE_SIDED,
+                subject=_branch_subject(corpus_citation_path, subject_branch),
+                # As above, only the subject's own edge.
+                expected=(
+                    f"case just {'above' if subject_edge.above else 'below'} "
+                    f"{subject_label}"
+                ),
+                found="no case just across "
+                + ", ".join(label for _branch, label, _one in one_sided_edges),
             )
         )
 
@@ -45217,6 +45289,66 @@ def _evaluate_condition_expression(
             if function_name == "abs" and len(values) == 1:
                 return abs(values[0])
     return _UNRESOLVED_CONDITION_VALUE
+
+
+def _edge_without_a_case_across(
+    boundary: NumericOccurrenceLike,
+    source_interval_and_polarity: tuple[_NumericInterval | None, int],
+    *,
+    witnesses: set[tuple[str, str]],
+    principal_rules: dict[str, dict[str, Any]],
+    asserted_by_rule: Mapping[str, Sequence[dict[str, Any]]],
+    numeric_value_is_grounded: NumericGroundingPredicate,
+) -> MissingNeighbour | None:
+    """The edge that only its own case tries (`both_sides_of_an_edge.py`).
+
+    Silent where the source doesn't settle the side, and where no input itself has
+    the printed value: a percentage of an amount, or a value from another rule.
+    """
+
+    interval = source_interval_and_polarity[0]
+    if interval is None:
+        return None
+    is_lower, is_upper = (
+        bound is not None and _numeric_occurrences_are_equivalent(bound, boundary)
+        for bound in (interval.lower, interval.upper)
+    )
+    if is_lower == is_upper:
+        return None
+    above = not interval.lower_inclusive if is_lower else interval.upper_inclusive
+    missing = None
+    for rule_name in sorted({rule_name for rule_name, _case in witnesses}):
+        compared = {
+            name
+            for reached in _principal_rule_closure(
+                (rule_name,), principal_rules=principal_rules
+            )
+            for name in _rule_numeric_selector_names(principal_rules[reached])
+        }
+        at_edge: list[tuple[str, str, float]] = []
+        given: dict[str, list[float]] = {}
+        for case in asserted_by_rule.get(rule_name, ()):
+            for key, names, value in _case_numeric_selector_evidence(case, compared):
+                for name in names:
+                    given.setdefault(name, []).append(value)
+                    if (
+                        rule_name,
+                        f"case:{id(case)}",
+                    ) in witnesses and numeric_value_is_grounded(value, (boundary,)):
+                        at_edge.append((str(case.get("name") or key), name, value))
+        found = missing_neighbour(
+            rule_name,
+            at_edge=at_edge,
+            given=given,
+            above=above,
+            printed_percentage=(
+                float(boundary.value) if boundary.has_rate_context else None
+            ),
+        )
+        if found is None:
+            return None
+        missing = missing or found
+    return missing
 
 
 def _branch_boundary_test_witnesses(
