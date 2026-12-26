@@ -294,9 +294,11 @@ from .validator_pipeline import (
     ValidatorPipeline,
     _authoritative_corpus_scope,
     _authoritative_rulespec_dependency_scope,
+    _blank_formula_strings_and_comments,
     _citation_slice_failure_issues,
     _citation_slice_failure_scope,
     _engine_import_items,
+    _indexed_by_input_names,
     _local_reviewer_context_active,
     _local_reviewer_environment,
     _module_numeric_citation_path,
@@ -306,7 +308,11 @@ from .validator_pipeline import (
     _resolve_local_reviewer_executable,
     _resolve_rulespec_import_file_static,
     _resolve_rulespec_target_file,
+    _rulespec_absolute_test_reference_issue,
+    _rulespec_resolution_cache_scope,
+    _rulespec_rule_formulas,
     _rulespec_rule_names_from_file,
+    _RuleSpecTargetRef,
     _source_text_looks_like_table,
     _strict_top_level_import_strings,
     build_existing_target_oracle_contract,
@@ -13749,6 +13755,7 @@ def _run_single_eval_once(
                 artifact_root=artifact_root,
                 candidate=validation_retry_candidate,
                 target_ref_prefix=target_ref_prefix,
+                policy_repo_path=policy_path,
                 keep_omitted=generate_from_candidate is not None,
             )
         except (
@@ -24550,70 +24557,122 @@ def _restorable_interpretations(
     ]
 
 
-def _names_another_rulespec_file(
-    module: str,
-    *,
-    rulespec_file: Path,
-    target_ref_prefix: str | None,
-) -> bool:
-    """Whether ``module``, as written before a ``#``, is surely another file.
+def _rulespec_module_name(target: _RuleSpecTargetRef) -> str:
+    """Return ``<country>:<path>``, the way a reference names the file."""
+    return f"{target.prefix}:{target.relative_path.with_suffix('').as_posix()}"
 
-    It is only when the validator's own reader reads it
-    (``us-ma:regulations/106-cmr/362/340``) and no spelling of it names
-    ``rulespec_file``: upper or lower case, a ``.yaml`` ending or the corpus
-    form of the path (``us:regulations/7/273/7`` for ``7-cfr/273/7``). Every
-    other text can be the file itself, so the answer for it is no.
+
+def _can_be_same_rulespec_path(country: str, one: str, other: str) -> bool:
+    """Whether two module paths of one country can mean the same file.
+
+    Both are read alike: in lower case, without a ``.yaml`` ending, and also in
+    each form that the corpus mapping gives (``7.273.7``, then ``7/273/7``, then
+    ``7-cfr/273/7``). Lower case comes first, as the mapping knows its own words
+    in no other.
     """
 
-    def spellings(prefix: str, path: str) -> set[str]:
-        def stem(text: str) -> str:
-            return re.sub(r"(?:\.(?:test|ya?ml))+$", "", text, flags=re.IGNORECASE)
+    def forms(path: str) -> set[str]:
+        path = re.sub(r"(?:\.(?:test|ya?ml))+$", "", path.casefold())
+        found: set[str] = set()
+        while path not in found:
+            found.add(path)
+            with contextlib.suppress(ValueError):
+                mapped = _source_identifier_to_relative_rulespec_path(
+                    f"{country}:{path}"
+                )
+                path = mapped.with_suffix("").as_posix().casefold()
+        return found
 
-        path = stem(path)
-        found = {path.casefold()}
-        try:
-            mapped = _source_identifier_to_relative_rulespec_path(f"{prefix}:{path}")
-        except ValueError:
-            return found
-        return found | {stem(mapped.as_posix()).casefold()}
+    return not forms(one).isdisjoint(forms(other))
 
-    named = _parse_rulespec_target(module)
-    if named is None or named.symbol is not None:
-        return False
+
+def _is_repaired_rulespec_file(
+    target: _RuleSpecTargetRef,
+    *,
+    rulespec_file: Path,
+    artifact_root: Path,
+    target_ref_prefix: str | None,
+) -> bool | None:
+    """Whether ``target`` can be the file under repair; None when that has no name.
+
+    Without ``target_ref_prefix`` its path below ``<artifact root>/<runner>`` names
+    it, and the same path in another country can then be the file too.
+    """
+
     if target_ref_prefix:
         own = _parse_rulespec_target(target_ref_prefix)
         if own is None:
+            return None
+        if own.prefix != target.prefix:
             return False
-        if own.prefix != named.prefix:
-            return True
-        own_paths = [own.relative_path.as_posix()]
+        own_path = own.relative_path
     else:
-        # Without the country, the same path in another country may be the file.
-        parts = rulespec_file.parts
-        own_paths = [
-            "/".join(parts[index:])
-            for index, part in enumerate(parts)
-            if part in RULESPEC_ATOMIC_MODULE_ROOTS
-        ]
-        if not own_paths:
-            return False
-    named_as = spellings(named.prefix, named.relative_path.as_posix())
-    return all(named_as.isdisjoint(spellings(named.prefix, own)) for own in own_paths)
+        try:
+            own_path = Path(*rulespec_file.relative_to(artifact_root).parts[1:])
+        except ValueError:
+            return None
+        if not RULESPEC_ATOMIC_MODULE_ROOTS.intersection(own_path.parts[:1]):
+            return None
+    return _can_be_same_rulespec_path(
+        target.prefix, target.relative_path.as_posix(), own_path.as_posix()
+    )
+
+
+def _imported_rulespec_files(
+    imports: Iterable[object], policy_repo_path: Path
+) -> dict[str, Path]:
+    """Return each module that these imports reach, by name, with its file."""
+
+    files: dict[str, Path] = {}
+    pending = list(imports)
+    while pending:
+        item = pending.pop()
+        target = _parse_rulespec_target(item) if isinstance(item, str) else None
+        if target is None or (name := _rulespec_module_name(target)) in files:
+            continue
+        file = _resolve_rulespec_target_file(target, policy_repo_path)
+        if file is not None:
+            files[name] = file
+            pending.extend(_engine_import_items(file.read_text(encoding="utf-8")))
+    return files
+
+
+def _rulespec_file_reads_name(file: Path, name: str) -> bool:
+    """Whether a rule of ``file`` reads ``name``; quotes and comments don't count.
+
+    The validator's list of input slots also holds the words in those.
+    """
+
+    payload = yaml.safe_load(file.read_text(encoding="utf-8"))
+    read: set[str] = set()
+    for _rule, _kind, formula in _rulespec_rule_formulas(payload):
+        read.update(re.findall(r"\w+", _blank_formula_strings_and_comments(formula)))
+    for rule in payload["rules"]:
+        if isinstance(rule, dict):
+            read.update(_indexed_by_input_names(rule.get("indexed_by")))
+    return name in read
 
 
 def _repair_overlay_removed_input_references(
-    payload: object,
+    module: Mapping[str, object],
+    tests: object,
     removed_inputs: Sequence[str],
     *,
     rulespec_file: Path,
+    artifact_root: Path,
     target_ref_prefix: str | None = None,
+    policy_repo_path: Path | None = None,
     computed_rule_names: set[str] | None = None,
 ) -> list[str]:
     """Return removed input names still referenced by the repaired artifact.
 
-    A test may set a fact of an imported file that has the name of a removed
-    one: ``<module>#input.<name>`` counts unless ``<module>`` is surely another
-    file than the repaired ``rulespec_file``.
+    A name counts wherever it stands, with two exceptions. In a text that is one
+    whole reference, ``<module>#<name>``, the path before the ``#`` names no input.
+    And a test may set an input of an imported file that has the name of a removed
+    one: the validator must find that input, in a file that ``module`` imports
+    directly or through other files and that is surely not the repaired one. No rule
+    of ``module`` or of an imported file may have the name, since the engine merges
+    them all and then reads that rule. When any of this is in doubt, the name counts.
     """
 
     computed_rule_names = computed_rule_names or set()
@@ -24629,29 +24688,89 @@ def _repair_overlay_removed_input_references(
     }
     referenced: set[str] = set()
 
-    def visit(value: object) -> None:
-        if isinstance(value, str):
-            fact = re.fullmatch(r"([\w./:-]+)#input\.\w+", value)
-            if fact is not None and _names_another_rulespec_file(
-                fact.group(1),
-                rulespec_file=rulespec_file,
-                target_ref_prefix=target_ref_prefix,
-            ):
-                return
-            referenced.update(
-                name for name, pattern in patterns.items() if pattern.search(value)
-            )
-            return
-        if isinstance(value, dict):
-            for key, child in value.items():
-                visit(key)
-                visit(child)
-            return
-        if isinstance(value, list):
-            for child in value:
-                visit(child)
+    def names_in(text: str) -> set[str]:
+        return {name for name, pattern in patterns.items() if pattern.search(text)}
 
-    visit(payload)
+    @functools.cache
+    def imported_files() -> dict[str, Path]:
+        assert policy_repo_path is not None
+        return _imported_rulespec_files(module.get("imports") or [], policy_repo_path)
+
+    def is_rule_name(name: str) -> bool:
+        own = [rule for rule in module.get("rules") or [] if isinstance(rule, dict)]
+        return any(rule.get("name") == name for rule in own) or any(
+            name in _rulespec_rule_names_from_file(file)
+            for file in imported_files().values()
+        )
+
+    def names_in_imported_reference(reference: str, symbol: str) -> set[str] | None:
+        """The removed names in a test key of an imported file; None in doubt."""
+
+        if policy_repo_path is None:
+            return None
+        try:
+            file = imported_files().get(reference.partition("#")[0])
+            if file is None or _rulespec_absolute_test_reference_issue(
+                reference,
+                label="input",
+                policy_repo_path=policy_repo_path,
+                allow_input_slots=True,
+                allow_relations=True,
+                allow_outputs=True,
+            ):
+                return None
+            owner, is_input, name = f".{symbol}".rpartition(".input.")
+            if not is_input:
+                return names_in(f"#{symbol}")
+            if is_rule_name(name) or not _rulespec_file_reads_name(file, name):
+                return None
+            return names_in(owner)
+        except (OSError, RecursionError, ValueError, yaml.YAMLError):
+            return None
+
+    def count(text: str, *, is_test_key: bool) -> None:
+        names = names_in(text)
+        target = _parse_rulespec_target(text) if names else None
+        # The parser also reads quotes, spaces and file endings. A text with one of
+        # those, or with a sign that can join two names, is no plain reference.
+        if (
+            target is not None
+            and re.fullmatch(r"[\w:/.()~#-]+", text)
+            and text.partition("#")[0] == _rulespec_module_name(target)
+        ):
+            symbol = target.symbol or ""
+            repaired = _is_repaired_rulespec_file(
+                target,
+                rulespec_file=rulespec_file,
+                artifact_root=artifact_root,
+                target_ref_prefix=target_ref_prefix,
+            )
+            if repaired or not is_test_key:
+                names = names_in(f"#{symbol}")
+            elif repaired is False:
+                found = names_in_imported_reference(text, symbol)
+                names = names if found is None else found
+        referenced.update(names)
+
+    def visit(value: object, *, in_test: bool, sets_facts: bool = False) -> None:
+        if isinstance(value, str):
+            count(value, is_test_key=False)
+        elif isinstance(value, dict):
+            for key, child in value.items():
+                if isinstance(key, str):
+                    count(key, is_test_key=sets_facts)
+                visit(
+                    child,
+                    in_test=in_test,
+                    sets_facts=sets_facts or (in_test and key in ("input", "tables")),
+                )
+        elif isinstance(value, list):
+            for child in value:
+                visit(child, in_test=in_test, sets_facts=sets_facts)
+
+    with _rulespec_resolution_cache_scope():
+        visit(module, in_test=False)
+        visit(tests, in_test=True)
     return sorted(referenced)
 
 
@@ -24993,6 +25112,7 @@ def _recorded_retry_candidate_overlay(
     artifact_root: Path,
     candidate: ValidationRetryCandidate,
     target_ref_prefix: str | None = None,
+    policy_repo_path: Path | None = None,
     keep_omitted: bool = False,
 ) -> tuple[str, ...]:
     """Overlay a partial repair onto its prior candidate and record the change."""
@@ -25005,6 +25125,7 @@ def _recorded_retry_candidate_overlay(
         artifact_root=artifact_root,
         candidate=candidate,
         target_ref_prefix=target_ref_prefix,
+        policy_repo_path=policy_repo_path,
         keep_omitted=keep_omitted,
     )
     records = _PIPELINE_REPAIRS.get()
@@ -25031,6 +25152,7 @@ def _overlay_validation_retry_candidate(
     artifact_root: Path,
     candidate: ValidationRetryCandidate,
     target_ref_prefix: str | None = None,
+    policy_repo_path: Path | None = None,
     keep_omitted: bool = False,
 ) -> tuple[str, ...]:
     """Overlay partial repair output onto its integrity-bound prior candidate.
@@ -25347,24 +25469,22 @@ def _overlay_validation_retry_candidate(
             checked["module"] = {
                 k: v for k, v in module.items() if k != "interpretations"
             }
-        reference_payload: list[object] = [checked]
-        if merged_test_payload is not None:
-            reference_payload.append(merged_test_payload)
-        elif test_file.exists():
+        checked_tests = merged_test_payload
+        if checked_tests is None and test_file.exists():
             try:
-                generated_test_payload = yaml.safe_load(
-                    test_file.read_text(encoding="utf-8")
-                )
+                checked_tests = yaml.safe_load(test_file.read_text(encoding="utf-8"))
             except (OSError, UnicodeError, yaml.YAMLError, RecursionError) as exc:
                 raise ValueError(
                     "repair overlay tests must be valid UTF-8 YAML"
                 ) from exc
-            reference_payload.append(generated_test_payload)
         referenced_removed_inputs = _repair_overlay_removed_input_references(
-            reference_payload,
+            checked,
+            checked_tests,
             removed_inputs,
             rulespec_file=rulespec_file,
+            artifact_root=artifact_root,
             target_ref_prefix=target_ref_prefix,
+            policy_repo_path=policy_repo_path,
             computed_rule_names={
                 str(rule.get("name"))
                 for rule in rules
