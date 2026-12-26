@@ -1,3 +1,74 @@
+## 0.2.2548
+
+- Read "equal to or less than X" as a limit that includes X (#3154)
+- Leave the snapshot start alone where the page was last saved before it (#3158)
+- Publish a replacement whose old owner manifest is in an older folder (#3137)
+- Flag proof atoms on a 0001-01-01 start or on a field their version lacks (#3121)
+- Compile a deferral's citation patterns once for each branch (#3123)
+- Keep the dotted file name for a dated edition of a Colorado rule (#3156)
+- Keep the text of two findings that waivers hold (#3149)
+
+## 0.2.2547
+
+- Join State pages by date, as rulespec-us now does (#3140)
+- Refuse a printed date of a manual only where its words deny a start (#3088)
+- Flat Roman ancestry drops an uppercase level: (b)(1)(A)(i) is owned as (b)(1)(i) (#3126)
+- A precise deferral of a New Zealand subsection is refused as imprecise (#3114)
+
+## 0.2.2546
+
+- Compare a replacement's review with its receipt, and read a landed pin refresh as an owner (#3139)
+- Slicer runs 7 CFR 273.18(c) past (d) and can't isolate (d) or (e) (#3116)
+- Let review findings change a repair candidate that already passes (#3106)
+- Ask that amounts of a printed table by household size come from the column they name (#3095)
+
+## 0.2.2545
+
+- Read a condition that ends with a semicolon before a counted share (#3099)
+- Repair three small points from earlier reviews (#3098)
+
+## 0.2.2544
+
+- Read German and Danish commencement dates of a bound act (#3072)
+- Compare both corpus pins for signed manifests that do not carry (#3111)
+
+## 0.2.2543
+
+- Property test has a real counterexample on main: table row 1800 is not recalled as a quantity (#3122)
+- Ask for a pair when a cited paragraph also gives everyone an allowance (#3102)
+
+## 0.2.2542
+
+- Refuse a named engine commit that the law checkout does not pin (#3103)
+- Read a printed formula whole with names of several words and "÷" (#2976)
+- Number check: release lists of two, long lists and repeats of a named form code (#3063)
+
+## 0.2.2541
+
+- Name the test period to use when a case begins before its rule starts (#3086)
+- Read two phrases of 26 USC 1(h)(1)(A) as the law means them (#3037)
+- Read "in which the period falls" and "should not be used … except" in New Zealand law as they are meant (#3047)
+- Read manual numbers as numbers and year ranges as dates in the start checks (#3087)
+- Try a download again in the coverage exemption check (#3097)
+
+## 0.2.2540
+
+- Read "28-percent rate gain" as a class of gain, not a rate (#3031)
+- Count an old pair only while the last version shows its effect (#3013)
+
+## 0.2.2539
+
+- Accept a derived relation that an asserted rule counts over (#3059)
+- Connect more true input names with the exception they state (#3010)
+- Refuse a proof requirement that is not a real true or false (#2917)
+- Keep units apart by their count of demanded numbers in the content read (#3083)
+- Accept a duty deferral only through a reviewed unit-classification row (#2961)
+- Add EncodeBench check cases: stored modules with the answer a check must give (#3080)
+- Release a page counter between the two date labels of a state plan page (#2924)
+- Read a count of rows from the engine's record in the formula check (#2891)
+- Bind a Schedule form only on a real true proof requirement (#3025)
+- Keep failure diagnostics when the guard reports the attestation carry (#3071)
+
 ## 0.2.2538
 
 - Keep the rates that a mask hides from typed recall (#3058)

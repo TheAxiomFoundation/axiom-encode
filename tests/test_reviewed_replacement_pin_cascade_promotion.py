@@ -304,6 +304,35 @@ def test_pin_cascade_end_to_end(tmp_path, monkeypatch, tools):
     )
 
 
+def test_a_landed_cascade_leaves_verified_owners_on_the_base(
+    tmp_path, monkeypatch, tools
+):
+    """What the writer signed, read as the protected base of a later change."""
+    run = cascade_writer(tmp_path, tools, monkeypatch)
+    run.run(monkeypatch)
+    landed = run.commit("the cascade landed")
+    readers = {
+        "repo_path": run.repo,
+        "historical_head_ref": "HEAD",
+        "retrospective": False,
+        "roots": ROOTS,
+        "signing_broker": TEST_APPLY_SIGNING_BROKER,
+    }
+    for manifest, files in (
+        (CANONICAL, {PRIMARY, COMPANION}),
+        (P_CANONICAL, {PINNER}),
+        (D_CANONICAL, {DEEP}),
+    ):
+        raw = (run.repo / manifest).read_bytes()
+        assert cli._guard_base_manifest_claims(
+            raw, manifest_path=manifest, snapshot_commit=landed, **readers
+        ) == (files, [])
+        # No pinner had a canonical v1 owner, so none is locked.
+        assert (
+            cli._base_owner_lock_issue(raw, manifest_path=manifest, **readers) is None
+        )
+
+
 def test_the_guard_refuses_a_restored_pinner_owner(tmp_path, monkeypatch, tools):
     run = cascade_writer(tmp_path, tools, monkeypatch)
     run.run(monkeypatch)

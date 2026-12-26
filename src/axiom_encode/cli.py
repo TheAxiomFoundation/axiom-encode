@@ -234,7 +234,9 @@ from .engine_binding import (
     NamedEngineRefAction,
     engine_builds_refused,
     require_engine_ref_sha,
+    require_pinned_engine_ref,
     resolve_pinned_engine_binary,
+    unpinned_engine_ref_issue,
 )
 from .failure_classes import PRE_ENCODE_BLOCKED_STATUS, failure_class_payload
 from .generalist_review_chunks import REVIEW_INCOMPLETE
@@ -286,6 +288,7 @@ from .harness.evals import (
     _DEFAULT_SUITE_RETRY_ATTEMPTS,
     _EVAL_RESULT_ARTIFACT_SPECS,
     GENERALIST_REVIEW_EVIDENCE_ATTR,
+    REPAIR_ANSWER_REFUSED,
     VALIDATION_RETRY_CANDIDATE_MAX_FILE_BYTES,
     CodexLoginLinkError,
     ValidationRetryCandidate,
@@ -603,6 +606,7 @@ from .proof_hash_migration import (
     render_proof_hash_cascade_plan,
 )
 from .repair_candidate_contract import FAILED_ENCODE_CANDIDATE_MAX_ISSUES_BYTES
+from .repin_allowance import pinned_release
 from .replacement_trial import (
     check_replacement_trial_request,
     is_replacement_trial,
@@ -807,7 +811,8 @@ APPLIED_ENCODING_MODEL_TOOL = "axiom-encode encode --apply"
 APPLIED_ENCODING_REVIEWED_CANDIDATE_TOOL = "axiom-encode promote-reviewed-candidate"
 # The owner manifest of one pinner whose proof-import pins a reviewed
 # replacement refreshed (reviewed_replacement_pin_cascade). Read only while
-# the pin cascade switch and the three replacement switches are on.
+# the pin cascade switch and the receipt switch are on; written only while the
+# three replacement switches are on too.
 APPLIED_ENCODING_PIN_REFRESH_TOOL = (
     "axiom-encode promote-reviewed-candidate pin-refresh"
 )
@@ -2369,7 +2374,10 @@ def main():
         default=None,
         help=(
             "Full 40-hex axiom-rules-engine commit that overrides the "
-            "toolchain-declared engine pin"
+            "toolchain-declared engine pin. Naming a commit does not approve it: "
+            "a note says when the RuleSpec checkout pins another one "
+            "(workflow_toolchain.axiom_rules_engine_ref in "
+            ".axiom/workflow-toolchain.toml)"
         ),
     )
     validate_parser.add_argument(
@@ -4286,7 +4294,8 @@ def main():
         help=(
             "Full 40-hex engine revision for candidate and apply validation; "
             "binding may build a matching clean engine checkout before generation "
-            "if no valid binary receipt exists"
+            "if no valid binary receipt exists. Naming a commit does not approve "
+            "it: a note says when the RuleSpec checkout pins another one"
         ),
     )
     encode_parser.add_argument(
@@ -4332,7 +4341,9 @@ def main():
         default=[],
         help=(
             "Independent-review findings that the generated encoding must address "
-            "without narrowing unaffected source-backed behavior (repeatable)"
+            "without narrowing unaffected source-backed behavior (repeatable). "
+            "They have no effect on a repair candidate that passes the checks, "
+            "unless --generate-from-repair-candidate is given"
         ),
     )
     encode_parser.add_argument(
@@ -4358,8 +4369,9 @@ def main():
         "--repair-candidate-root",
         type=Path,
         help=(
-            "Root containing one preserved validator-rejected generated candidate; "
-            "requires --repair-candidate-path"
+            "Root containing one preserved generated candidate: one that the "
+            "validator rejected or, with --generate-from-repair-candidate, one "
+            "that passes the checks; requires --repair-candidate-path"
         ),
     )
     encode_parser.add_argument(
@@ -4385,6 +4397,18 @@ def main():
             "Keep the hash-bound repair candidate RuleSpec immutable and permit "
             "only a non-weakening companion-test expansion required by a v2 "
             "review contract"
+        ),
+    )
+    encode_parser.add_argument(
+        "--generate-from-repair-candidate",
+        action="store_true",
+        help=(
+            "Have the model work the --review-findings into a repair candidate "
+            "that already passes the checks; without this switch such a "
+            "candidate is returned as it is and the findings have no effect. "
+            "Requires the four --repair-candidate-* options and "
+            "--review-findings; not available with --apply, "
+            "--repair-candidate-tests-only or --replace-rulespec-path"
         ),
     )
     encode_parser.add_argument(
@@ -5346,6 +5370,9 @@ def _cmd_validate_with_resolution_cache(args):
         pipeline = pipelines.get(roots)
         if pipeline is None:
             policy_repo_root, axiom_rules_path = roots
+            engine_ref = getattr(args, "axiom_rules_engine_ref", None)
+            if engine_ref is not None:
+                _note_unpinned_engine("validate", engine_ref, policy_repo_root)
             corpus_release = load_rulespec_local_corpus_release(
                 policy_repo_root,
                 args.corpus_path,
@@ -13227,6 +13254,7 @@ def _cmd_promote_reviewed_replacement(args) -> None:
     """
 
     from . import reviewed_replacement_admission as replacement_admission
+    from . import reviewed_replacement_review as _replacement_review
     from .prepare_signed_backfill import citation_rulespec_path
     from .replacement_check import ReplacementCheckError, check_replacement
 
@@ -13267,10 +13295,10 @@ def _cmd_promote_reviewed_replacement(args) -> None:
     axiom_rules_path = _resolve_explicit_existing_directory(
         args.axiom_rules_path, label="Axiom rules engine"
     )
+    engine_ref = getattr(args, "axiom_rules_engine_ref", None)
+    require_pinned_engine_ref(engine_ref, repo_path)
     engine_binding = _pinned_apply_engine_binding(
-        axiom_rules_path,
-        getattr(args, "axiom_rules_engine_ref", None),
-        allow_build=False,
+        axiom_rules_path, engine_ref, allow_build=False
     )
     axiom_compose_path = _resolve_optional_axiom_compose_path(
         getattr(args, "axiom_compose_path", None)
@@ -13916,12 +13944,14 @@ def _cmd_promote_reviewed_replacement(args) -> None:
                         replacement_check_report_sha256=(
                             _replacement_receipt.canonical_json_sha256(report)
                         ),
+                        # In the form of the review binding, which escapes
+                        # four more characters: a reader compares the two
+                        # digests (``receipt_problems``), and it holds no
+                        # record to compute them from.
                         declared_changes_sha256=(
                             None
                             if behavior_record is None
-                            else _replacement_receipt.canonical_json_sha256(
-                                behavior_record
-                            )
+                            else _replacement_review.canonical_sha256(behavior_record)
                         ),
                         removed_exports=report["exports"]["removed"],
                         added_exports=report["exports"]["added"],
@@ -14221,7 +14251,8 @@ def _validate_reviewed_candidate_unit(
     one) it runs one pass, as before.
 
     ``axiom_rules_engine_ref`` names the engine commit. The engine must already
-    carry a receipt for it: a promotion never builds one. No check accepts the
+    carry a receipt for it: a promotion never builds one. Where the checkout
+    pins an engine for its workflows, it must be that one. No check accepts the
     engine's record of a test case as evidence, so with the same binary the
     verdict is the one without a named commit. Each pass says so on standard error.
     """
@@ -14232,6 +14263,7 @@ def _validate_reviewed_candidate_unit(
         # rules (non_computational or deferred_only) never enters either
         # promotion lane, new module or replacement.
         raise ValueError(refusal)
+    require_pinned_engine_ref(axiom_rules_engine_ref, repo_path)
     _pinned_apply_engine_binding(
         axiom_rules_path, axiom_rules_engine_ref, allow_build=False
     )
@@ -28345,8 +28377,8 @@ def _retired_source_metadata_prior_owners(
     ``legacy``: at the canonical position, at an old-layout position that the
     migration deletes, or both), a file with no owner record at all (kind
     ``absent``), and a file whose owner is the verified manifest of an earlier
-    migration with one of these kinds (kind ``migrated``). The kind is bound
-    in the receipt and the signed manifest.
+    migration with one of these kinds, or of a landed pin refresh (kind
+    ``migrated``). The kind is bound in the receipt and the signed manifest.
 
     Inspect parsed claims from every manifest, including non-v5 and invalid
     owners: an invalid second claim must not disappear during verification.
@@ -28453,12 +28485,15 @@ def _retired_source_metadata_prior_owners(
             # The verified manifest of an earlier migration of this module (a
             # cascade importer of two plans, for example) that itself has a
             # non-generator kind: the lineage continues, still not generated.
-            migrated = (
-                non_generator_admitted
-                and payload.get("tool") == RETIRED_SOURCE_METADATA_TOOL
+            # So does the verified manifest of a pin refresh, which is never a
+            # generator owner either (the loader proved it at the plan's base).
+            migrated = non_generator_admitted and (
+                payload.get("tool") == RETIRED_SOURCE_METADATA_TOOL
                 and isinstance(earlier, dict)
                 and earlier.get("kind")
                 in RETIRED_SOURCE_METADATA_NON_GENERATOR_OWNER_KINDS
+                or payload.get("tool") == APPLIED_ENCODING_PIN_REFRESH_TOOL
+                and _pin_cascade.readers_enabled()
             )
             if not migrated and not _applied_manifest_counts_as_generated(payload):
                 raise RetiredSourceMetadataError(
@@ -31032,6 +31067,8 @@ def guard_generated_change_issues(
     unless the protected base declares it; then a manifest attested to the
     base pin that carries to the new pin is reported in
     ``attestation_carry_report`` instead of failing its release identity.
+    When the corpus pin moves, the guard compares the two pins for each
+    manifest that names neither of them and does not carry.
     """
 
     kwargs = {
@@ -31074,6 +31111,8 @@ def guard_generated_change_issues(
                 subject=IssueSubject(field="attestation_carry"),
             )
         ]
+    if carry is None and report is not None:
+        carry = _closed_guard_carry(repo_path, base_ref, report)
     if carry is None:
         with _settled_migration_contexts():
             return _guard_generated_change_issues(repo_path, **kwargs)
@@ -31386,6 +31425,24 @@ def _open_guard_attestation_carry(
         return None, refused
     except Exception as exc:
         return inactive(f"cannot inspect the change: {type(exc).__name__}: {exc}")
+
+
+def _closed_guard_carry(
+    repo_path: Path, base_ref: str, report: dict[str, object]
+) -> _attestation_carry.GuardCarry | None:
+    """The corpus pin move that no carry is open for; None when the pin stays."""
+
+    toolchain = ".axiom/toolchain.toml"
+    base_pin = new_pin = None
+    with contextlib.suppress(Exception):  # an unreadable base pin is a move
+        base_pin = pinned_release(_carry_protected_blob(repo_path, base_ref, toolchain))
+    with contextlib.suppress(Exception):  # the guard refuses such a pin itself
+        new_pin = pinned_release((Path(repo_path) / toolchain).read_bytes())
+    if new_pin == base_pin:
+        return None
+    return _attestation_carry.GuardCarry(
+        Path(repo_path), base_pin, new_pin, None, None, report
+    )
 
 
 def _guard_generated_change_issues(repo_path: Path, **kwargs: Any) -> list[str]:
@@ -32281,18 +32338,25 @@ def _pin_refresh_manifest_issues(
     *,
     manifest_bytes: bytes,
     manifest_label: str,
+    base_commit: str | None = None,
 ) -> list[str]:
-    """The verified loader's checks of one pin-refresh manifest.
+    """One pin-refresh manifest's own proof.
 
     Only called while the pin cascade switch is on. Strict JSON, then
     ``reviewed_replacement_pin_cascade.pin_refresh_issues``: the binding is
     exact, at the pinner's canonical owner path, its applied files are the
-    pinner and its companion, the replacement receipt in the head lists the
-    pinner with the same digests and rewrites, and the pinner's bytes at the
-    recorded base replay through the rewrites to the signed digest.
+    pinner and its companion, and the pinner's bytes at the recorded base
+    replay through the rewrites to the signed digest, which the pinner still
+    has.
+
+    With ``base_commit`` the manifest is the owner in that commit, not in the
+    working tree: the pinner is read there, and the owners that the refresh
+    superseded must be the ones at its recorded base
+    (``pin_refresh_base_issues``, for the head a check of the installation).
     """
     repo_root = Path(repo_path)
     issues: list[str] = []
+    base_trees: dict[str, _GuardBaseReceiptTree] = {}
     try:
         _replacement_receipt.strict_loads(manifest_bytes)
     except (UnicodeError, ValueError, RecursionError) as exc:
@@ -32303,7 +32367,18 @@ def _pin_refresh_manifest_issues(
             )
         )
 
+    def read_recorded_base(commit: str, path: str) -> tuple[bytes | None, list[str]]:
+        return _guard_base_receipt_bytes(
+            repo_root,
+            commit,
+            Path(path),
+            base_tree_cache=base_trees,
+            max_bytes=10 * 1024 * 1024,
+        )
+
     def read_head(path: str) -> tuple[bytes | None, list[str]]:
+        if base_commit is not None:
+            return read_recorded_base(base_commit, path)
         relative = Path(path)
         if _is_unambiguously_absent_repo_path(repo_root, relative):
             return None, []
@@ -32320,11 +32395,6 @@ def _pin_refresh_manifest_issues(
         except (OSError, UnsafeCorpusPathError):
             return None, [f"cannot read {path} in the head safely"]
 
-    def read_recorded_base(commit: str, path: str) -> tuple[bytes | None, list[str]]:
-        return _guard_base_receipt_bytes(
-            repo_root, commit, Path(path), max_bytes=10 * 1024 * 1024
-        )
-
     issues.extend(
         _pin_cascade.pin_refresh_issues(
             payload,
@@ -32334,6 +32404,15 @@ def _pin_refresh_manifest_issues(
             read_recorded_base=read_recorded_base,
         )
     )
+    if base_commit is not None and not issues:
+        binding = payload[_pin_cascade.PIN_REFRESH_FIELD]
+        issues.extend(
+            _pin_cascade.pin_refresh_base_issues(
+                binding,
+                manifest_label=manifest_label,
+                read_base=lambda path: read_recorded_base(binding["base_commit"], path),
+            )
+        )
     return issues
 
 
@@ -32980,6 +33059,121 @@ def _retired_source_metadata_locked_base_issue(
     return None
 
 
+def _pin_refresh_in_lineage(raw: bytes) -> dict[str, Any] | None:
+    """The pin refresh that a base owner is, or that its migrations carry."""
+
+    try:
+        payload = json.loads(raw.decode("utf-8"))
+    except (UnicodeError, json.JSONDecodeError, RecursionError):
+        return None
+    for _ in range(64):
+        if not isinstance(payload, dict):
+            return None
+        if payload.get("tool") == APPLIED_ENCODING_PIN_REFRESH_TOOL:
+            return payload
+        prior = payload.get("prior_manifest")
+        if (
+            payload.get("tool") != RETIRED_SOURCE_METADATA_TOOL
+            or not isinstance(prior, dict)
+            or prior.get("kind") != RETIRED_SOURCE_METADATA_OWNER_MIGRATED
+        ):
+            return None
+        payload = prior.get("manifest")
+    return None
+
+
+def _base_owner_lock_issue(
+    raw: bytes,
+    *,
+    repo_path: Path,
+    manifest_path: str,
+    historical_head_ref: str,
+    retrospective: bool,
+    roots: tuple[str, ...],
+    signing_broker: SigningBroker | Ed25519PublicKey,
+) -> str | None:
+    """The reason an ordinary head manifest may not displace this base owner.
+
+    A metadata migration and a pin refresh change no rule, so neither changes
+    who may change the module next (owner decision B2 above).
+    """
+
+    if _pin_cascade.readers_enabled():
+        refresh = _pin_refresh_in_lineage(raw)
+        if refresh is not None:
+            return _pin_refresh_lock_issue(
+                refresh,
+                repo_path=repo_path,
+                manifest_path=manifest_path,
+                historical_head_ref=historical_head_ref,
+                retrospective=retrospective,
+                roots=roots,
+                signing_broker=signing_broker,
+            )
+    return _retired_source_metadata_locked_base_issue(raw, manifest_path=manifest_path)
+
+
+def _pin_refresh_lock_issue(
+    refresh: Mapping[str, Any],
+    *,
+    repo_path: Path,
+    manifest_path: str,
+    historical_head_ref: str,
+    retrospective: bool,
+    roots: tuple[str, ...],
+    signing_broker: SigningBroker | Ed25519PublicKey,
+) -> str | None:
+    """The lock that a module kept through a pin refresh, or None.
+
+    The canonical owner that the refresh superseded is read at the refresh's
+    recorded base with the readers of a base owner. A module whose owner they
+    refuse there (a v1 owner) or whose owner was locked stays locked: only a
+    metadata migration or a lane that supersedes the owner, each by its exact
+    base bytes, may displace the refresh. A module with a verified owner, with
+    old-layout records only or with no owner was free before, and stays free.
+    """
+
+    locked = (
+        f"{manifest_path} at the immutable base is the owner record of a pin "
+        "refresh of a module that a plain re-encode could not change before the "
+        "refresh; only a metadata migration or a lane that replaces a v1 owner "
+        "may displace it"
+    )
+    binding = refresh.get(_PIN_REFRESH_FIELD_NAME)
+    if (
+        _pin_cascade.pin_refresh_shape_issues(binding)
+        or _applied_encoding_manifest_path(Path(binding["pinner_path"])).as_posix()
+        != manifest_path
+    ):
+        return locked
+    recorded = [
+        owner["sha256"]
+        for owner in binding["superseded_manifests"]
+        if owner["path"] == manifest_path
+    ]
+    if not recorded:
+        return None
+    earlier, faults = _guard_base_receipt_bytes(
+        repo_path, binding["base_commit"], Path(manifest_path)
+    )
+    if faults or earlier is None or [hashlib.sha256(earlier).hexdigest()] != recorded:
+        return locked
+    readers = {
+        "repo_path": repo_path,
+        "manifest_path": manifest_path,
+        "historical_head_ref": historical_head_ref,
+        "retrospective": retrospective,
+        "roots": roots,
+        "signing_broker": signing_broker,
+    }
+    _claims, issues = _guard_base_manifest_claims(
+        earlier, snapshot_commit=binding["base_commit"], **readers
+    )
+    if issues or _base_owner_lock_issue(earlier, **readers) is not None:
+        return locked
+    return None
+
+
 def _guard_base_manifest_claims(
     raw: bytes,
     *,
@@ -33026,6 +33220,12 @@ def _guard_base_manifest_claims(
             # of a v1 owner.
             RETIRED_SOURCE_METADATA_TOOL,
         }
+        # The owner a landed pin refresh wrote, only while its own proof holds
+        # (below). ``_base_owner_lock_issue`` decides which head manifest may
+        # displace it.
+        or backend is None
+        and tool == APPLIED_ENCODING_PIN_REFRESH_TOOL
+        and _pin_cascade.readers_enabled()
     ):
         return set(), [f"{label} has no allowlisted tool/backend contract"]
     try:
@@ -33068,6 +33268,18 @@ def _guard_base_manifest_claims(
                 base_ref=payload.get("base_commit"),
                 roots=roots,
                 proof_cache=proof_cache,
+            )
+        )
+    if tool == APPLIED_ENCODING_PIN_REFRESH_TOOL and _pin_cascade.readers_enabled():
+        if snapshot_commit is None:
+            return set(), [*issues, f"{label} has no base commit to replay it in"]
+        issues.extend(
+            _pin_refresh_manifest_issues(
+                repo_path,
+                payload,
+                manifest_bytes=raw,
+                manifest_label=manifest_path,
+                base_commit=snapshot_commit,
             )
         )
     root_prefix = _applied_encoding_manifest_root_prefix(
@@ -33274,8 +33486,14 @@ def _guard_changed_manifest_coverage_issues(
             proof_cache=path_migration_receipt_proof_cache,
         )
         if not receipt_issues:
-            locked = _retired_source_metadata_locked_base_issue(
-                raw, manifest_path=manifest_path
+            locked = _base_owner_lock_issue(
+                raw,
+                repo_path=repo_path,
+                manifest_path=manifest_path,
+                historical_head_ref=historical_head_ref,
+                retrospective=retrospective,
+                roots=roots,
+                signing_broker=signing_broker,
             )
             if locked is not None:
                 # Like an unverifiable v1 owner: only a head manifest that
@@ -33453,8 +33671,8 @@ def _guard_changed_manifest_coverage_issues(
             # and that it bound the exact base bytes of the files it covers.
             #
             # Kind ``migrated``: the base owner is the manifest of an earlier
-            # metadata migration with a non-generator kind. That manifest is
-            # locked (``_retired_source_metadata_locked_base_issue``), so no
+            # metadata migration with a non-generator kind or of a pin refresh.
+            # That manifest is locked (``_base_owner_lock_issue``), so no
             # ordinary head manifest can take its place: a plain re-encode or
             # a manifest swap is refused, as for a v1 owner. Only another
             # metadata migration that names its exact base bytes, or a lane
@@ -36468,9 +36686,10 @@ def _applied_manifest_owner_kind(payload: dict, *, depth: int = 0) -> str | None
     tool = payload.get("tool")
     if tool == APPLIED_ENCODING_PIN_REFRESH_TOOL or _PIN_REFRESH_FIELD_NAME in payload:
         # A pin refresh is its own owner kind, never a generator owner: it
-        # re-encoded nothing. Gates that need a generator owner (the
-        # retired-source-metadata and path migrations, the census) refuse
-        # it; the protected-content gate reads it through
+        # re-encoded nothing. Gates that need a generator owner (the path
+        # migration, the census, a metadata migration under plan v1 or v2)
+        # refuse it; plan v3 takes it as an owner of kind ``migrated``; the
+        # protected-content gate reads it through
         # ``_pin_refresh_owner_satisfies_provenance``.
         return None
     if tool == APPLIED_ENCODING_LEGACY_RETAINED_SUCCESSOR_TOOL:
@@ -37784,13 +38003,16 @@ def _applied_manifest_tool_execution_issues(
     return issues
 
 
-def _replacement_review_shape_problems(payload: Mapping[str, object]) -> list[str]:
-    """Shape of a signed replacement manifest's review binding.
+def _replacement_review_problems(
+    payload: Mapping[str, object], receipt: object
+) -> list[str]:
+    """A signed replacement manifest's review binding, against its receipt.
 
-    Exactly the binding fields with the binding schema. The values are
-    checked by the writer against the bytes it signed
-    (``reviewed_replacement_review.binding_problems``); a reader here
-    refuses an absent, empty, ``null`` or foreign member.
+    Exactly the binding fields with the binding schema, and every value that
+    ``receipt``, the ``reviewed_replacement`` field of the same manifest, also
+    states (``reviewed_replacement_review.receipt_problems``). The writer
+    checked the values against the bytes it signed (``binding_problems``); a
+    reader holds only the manifest.
     """
 
     if REPLACEMENT_REVIEW_FIELD not in payload:
@@ -37807,7 +38029,10 @@ def _replacement_review_shape_problems(payload: Mapping[str, object]) -> list[st
             f"{REPLACEMENT_REVIEW_FIELD} is not an exact "
             f"{_replacement_review.BINDING_SCHEMA} binding"
         ]
-    return []
+    return [
+        f"{REPLACEMENT_REVIEW_FIELD} {problem}"
+        for problem in _replacement_review.receipt_problems(binding, receipt)
+    ]
 
 
 def _applied_manifest_exact_schema_issues(
@@ -37953,7 +38178,9 @@ def _applied_manifest_exact_schema_issues(
                 f"{manifest_label} {problem}",
                 check=_replacement_receipt.CHECK_RECEIPT_SHAPE,
             )
-            for problem in _replacement_review_shape_problems(payload)
+            for problem in _replacement_review_problems(
+                payload, payload[_replacement_receipt.BINDING_FIELD]
+            )
         )
     if (
         contract == "reviewed candidate promotion"
@@ -41669,6 +41896,7 @@ def _load_verified_applied_encoding_manifest_payload(
                 payload,
                 manifest_bytes=manifest_bytes,
                 manifest_label=manifest_label,
+                base_commit=base_commit,
             )
         )
     if expected_encoder_identity is None:
@@ -41984,6 +42212,12 @@ def _load_verified_applied_encoding_manifest_payload(
             manifest_sha256=manifest_sha256,
         )
     ):
+        if landed_context is None:
+            issues.extend(
+                _attestation_carry.guard_pin_move_issues(
+                    source_attestation, payload, manifest_label=manifest_label
+                )
+            )
         toolchain = (
             parse_rulespec_toolchain_bytes(
                 landed_context.toolchain_raw, root=Path(repo_path).resolve()
@@ -43765,12 +43999,40 @@ def _resolve_encode_producer_review_guidance(
     )
 
 
+def _note_unpinned_engine(
+    command: str, engine_ref: str, policy_repo_path: Path | None
+) -> None:
+    """Say on standard error when a command's engine is not the pinned one.
+
+    A note and never a refusal. A draft may be made and validated with a newer
+    engine than the law checkout pins: it is not signed, and its pull request is
+    tested on the pinned one. A signing run names the engine of its own workflow
+    input, which may be ahead of the pin too, so ``encode --apply`` goes on as
+    well.
+    """
+
+    if policy_repo_path is None:
+        return
+    try:
+        issue = unpinned_engine_ref_issue(engine_ref, policy_repo_path)
+    except (OSError, ValueError, RuntimeError) as exc:
+        issue = f"cannot tell which engine the RuleSpec checkout pins: {exc}"
+    if issue is not None:
+        print(
+            f"{command}: note: {issue}; this run goes on with the named engine",
+            file=sys.stderr,
+        )
+
+
 def _cmd_encode_under_current_trust(args):
     """Encode with the exact caller-authorized RuleSpec dependency roots."""
     _validate_encode_producer_guidance_request(args)
     engine_ref = getattr(args, "axiom_rules_engine_ref", None)
     if engine_ref is not None:
         require_engine_ref_sha(engine_ref, description="axiom_rules_engine_ref")
+        _note_unpinned_engine(
+            "encode", engine_ref, getattr(args, "policy_repo_path", None)
+        )
     with _authoritative_rulespec_dependency_scope(
         _rulespec_dependency_roots_from_args(args)
     ):
@@ -44357,6 +44619,36 @@ def _load_initial_validation_retry_feedback(args: Any) -> tuple[str, ...]:
     )
 
 
+def _candidate_to_generate_from(
+    args: Any,
+    candidate: ValidationRetryCandidate | None,
+) -> ValidationRetryCandidate | None:
+    """Check ``--generate-from-repair-candidate`` and mark its candidate."""
+
+    if getattr(args, "generate_from_repair_candidate", False) is not True:
+        return candidate
+    if candidate is None or not getattr(args, "review_findings", None):
+        raise ValueError(
+            "encode --generate-from-repair-candidate requires "
+            "--repair-candidate-root, --repair-candidate-path, "
+            "--repair-candidate-rulespec-sha256, --repair-candidate-tests-sha256 "
+            "and --review-findings"
+        )
+    for option, used in (
+        ("--apply", getattr(args, "apply", False)),
+        (
+            "--repair-candidate-tests-only",
+            getattr(args, "repair_candidate_tests_only", False),
+        ),
+        ("--replace-rulespec-path", getattr(args, "replace_rulespec_path", None)),
+    ):
+        if used:
+            raise ValueError(
+                f"encode --generate-from-repair-candidate cannot be used with {option}"
+            )
+    return dataclass_replace(candidate, context_role="passing")
+
+
 def _validate_tests_only_repair_contract(
     args: Any,
     candidate: ValidationRetryCandidate | None,
@@ -44419,6 +44711,17 @@ def _validate_tests_only_repair_contract(
         )
 
 
+def _repair_answer_refusals(attempt: _FailedEncodeAttempt) -> list[str]:
+    """The attempt's refusals under ``--generate-from-repair-candidate``."""
+
+    # Only the materialized list: the other one may be long and lazy.
+    return [
+        issue
+        for issue in getattr(attempt, "full_validation_issues", None) or ()
+        if isinstance(issue, str) and issue.startswith(REPAIR_ANSWER_REFUSED)
+    ]
+
+
 def _best_validation_retry_attempt(
     prior_attempts: Sequence[_FailedEncodeAttempt],
 ) -> _FailedEncodeAttempt | None:
@@ -44426,6 +44729,11 @@ def _best_validation_retry_attempt(
 
     if not prior_attempts:
         return None
+    # A refused answer left the original candidate in its place. That one has
+    # no findings of its own, so it would outrank every draft that has some.
+    prior_attempts = [
+        attempt for attempt in prior_attempts if not _repair_answer_refusals(attempt)
+    ] or prior_attempts
     if any(attempt.validation_issue_count is None for attempt in prior_attempts):
         # Historical and unit-test callers without comparable full counts retain
         # the original immediately-preceding-candidate behavior.
@@ -44803,6 +45111,22 @@ def _encode_validation_retry_context(
         return _encode_validation_retry_feedback(
             prior_attempts
         ), initial_retry_candidate
+    if initial_retry_candidate is not None and (
+        refusals := _repair_answer_refusals(prior_attempts[-1])
+    ):
+        # Start from the original again, never from what the model wrote. When
+        # the checks refused the original itself, it isn't called passing.
+        last = prior_attempts[-1]
+        issues = [
+            issue
+            for issue in last.full_validation_issues
+            if not str(issue).startswith("[non-blocking] ")
+        ]
+        return _encode_validation_retry_feedback((last,)), (
+            initial_retry_candidate
+            if len(refusals) == len(issues)
+            else dataclass_replace(initial_retry_candidate, context_role="rejected")
+        )
     selected_attempt = _best_validation_retry_attempt(prior_attempts)
     candidate = selected_attempt.candidate if selected_attempt is not None else None
     if candidate is None:
@@ -48169,8 +48493,14 @@ def _run_encode_attempts_with_retries(
         if raw_emit_destination is not None
         else None
     )
-    initial_retry_candidate = _load_initial_validation_retry_candidate(args)
+    initial_retry_candidate = _candidate_to_generate_from(
+        args, _load_initial_validation_retry_candidate(args)
+    )
     initial_retry_feedback = _load_initial_validation_retry_feedback(args)
+    if getattr(args, "generate_from_repair_candidate", False) is True:
+        # The caller states that the candidate passes. An older refusal of it
+        # would say the opposite in the same prompt.
+        initial_retry_feedback = ()
     _validate_tests_only_repair_contract(args, initial_retry_candidate)
     _validate_preserved_repair_companion(args, initial_retry_candidate)
     failed_attempts: tuple[_FailedEncodeAttempt, ...] = ()
@@ -49105,6 +49435,9 @@ def _run_encode_attempt(
         # never activate the accept-valid-retry-candidate generation shortcut.
         validation_retry_candidate = getattr(replacement_target, "baseline", None)
     write_replacement_trial_marker(args)
+    generate_from_repair_candidate = (
+        getattr(args, "generate_from_repair_candidate", False) is True
+    )
     results = run_model_eval(
         citations=[args.citation],
         runner_specs=[runner],
@@ -49147,6 +49480,12 @@ def _run_encode_attempt(
             initial_retry_candidate is not None
             and not prior_attempts
             and getattr(args, "repair_candidate_tests_only", False) is not True
+            and not generate_from_repair_candidate
+        ),
+        **(
+            {"generate_from_candidate": initial_retry_candidate}
+            if generate_from_repair_candidate
+            else {}
         ),
         required_deferred_output_contracts=(
             deferred_output_review_contract.required_deferred_outputs

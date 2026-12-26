@@ -92,6 +92,7 @@ limited to toolchain changes and an optional verified waiver ledger transition.
 from __future__ import annotations
 
 import argparse
+import functools
 import hashlib
 import json
 import os
@@ -111,7 +112,7 @@ import yaml
 from yaml.nodes import MappingNode
 
 from axiom_encode import validation_waivers
-from axiom_encode.checks import declare_check
+from axiom_encode.checks import IssueSubject, ValidationIssue, declare_check
 from axiom_encode.corpus_release import (
     RELEASE_OBJECT_PUBLIC_KEY_ENV,
     CorpusReleaseObjectError,
@@ -172,6 +173,29 @@ GUARD_CARRY_CANNOT_INSPECT = declare_check(
     cause="infra",
     gate="ci",
     site="axiom_encode/cli.py:guard_generated_change_issues",
+)
+
+GUARD_CARRY_PINS_DIFFER = declare_check(
+    "guard:attestation-carry/pins-differ",
+    title="What a signed manifest rests on differs between two corpus pins",
+    requires=(
+        "When the corpus pin moves under the carry switch, a manifest that names "
+        "neither pin carries to the new pin, or everything it rests on reads the "
+        "same at both pins: its unit, the instruments that amend the unit, and "
+        "every text that its files and their imports cite."
+    ),
+    why=(
+        "A signed module speaks for the texts it was encoded from. A text that "
+        "differs at the new pin, or that cannot be compared, leaves the module "
+        "without that evidence."
+    ),
+    fix=(
+        "Move the corpus pin in a change of its own, so that the two pins can be "
+        "compared. When a text differs, pin a release that holds it unchanged."
+    ),
+    cause="source_corpus",
+    gate="ci",
+    site="axiom_encode/corpus_attestation_carry.py:guard_pin_move_issues",
 )
 
 
@@ -1888,6 +1912,7 @@ def _view_of(local: Any) -> CorpusView:
     )
     from axiom_encode.harness.evals import resolve_corpus_source_unit
 
+    @functools.cache
     def unit(requested: str) -> ResolvedUnitEvidence:
         resolved = resolve_corpus_source_unit(requested, local)
         body = resolved.body.replace("\r\n", "\n").replace("\r", "\n")
@@ -1945,6 +1970,7 @@ def _view_of(local: Any) -> CorpusView:
             repealed=_repealed(citation_path),
         )
 
+    @functools.cache
     def _repealed(citation_path: str) -> bool:
         # The validator's status read (_requested_corpus_row_is_repealed).
         from axiom_encode.corpus_resolver import local_corpus_row_is_repealed
@@ -2216,13 +2242,13 @@ _GUARD_PIN_PATHS = frozenset({_GUARD_TOOLCHAIN_PATH, GUARD_SWITCH_PATH})
 
 @dataclass
 class GuardCarry:
-    """One active carry: the base pin A, the pinned release B, both resolvers."""
+    """The base pin A, the pinned release B, both resolvers (None: not active)."""
 
     repo_root: Path
-    attested: VerifiedCorpusReleaseObject
+    attested: Any
     target: Any
-    view_a: CorpusView
-    view_b: CorpusView
+    view_a: CorpusView | None
+    view_b: CorpusView | None
     report: dict[str, Any]
     # Bytes of a regular file in the checked-out head commit's tree, or None.
     head_blob: Callable[[str], bytes | None] | None = None
@@ -2725,7 +2751,7 @@ def guard_carry_accepts(
     """
 
     carry = _ACTIVE_GUARD_CARRY.get()
-    if carry is None:
+    if carry is None or carry.view_a is None:
         return False
     try:
         if embeds_attestation(holder):
@@ -2811,6 +2837,92 @@ def guard_carry_accepts(
     else:
         carry.report["refused"][manifest_label] = verdict.status.value
     return accepted
+
+
+def guard_pin_move_issues(
+    attestation: Mapping[str, Any], holder: Mapping[str, Any], *, manifest_label: str
+) -> list[ValidationIssue]:
+    """The finding on a manifest that does not carry across a corpus pin move.
+
+    Empty without a pin move, for a manifest that names one of the two pins,
+    and when everything the manifest rests on reads the same at both. A
+    comparison that fails is a finding.
+    """
+
+    carry = _ACTIVE_GUARD_CARRY.get()
+    if carry is None:
+        return []
+    named = [attestation.get(field) for field in RELEASE_IDENTITY_FIELDS[:2]]
+    if any(
+        pin is not None and named == [pin.name, pin.content_sha256]
+        for pin in (carry.attested, carry.target)
+    ):
+        return []
+    try:
+        reason = _pins_difference(carry, attestation, holder)
+    except Exception as exc:
+        reason = f"the comparison failed: {type(exc).__name__}: {exc}"
+    if reason is None:
+        return []
+    return [
+        ValidationIssue(
+            f"{manifest_label} names neither corpus pin, and what it rests on is "
+            f"not shown to read the same at both: {reason}",
+            check=GUARD_CARRY_PINS_DIFFER,
+            subject=IssueSubject(field="attestation_carry"),
+        )
+    ]
+
+
+def _pins_difference(
+    carry: GuardCarry, attestation: Mapping[str, Any], holder: Mapping[str, Any]
+) -> str | None:
+    """Why a manifest's texts are not shown equal at both pins; None when they are.
+
+    The base pin's own resolution of the manifest's unit is classified against
+    the new pin, with every reference of the manifest's files as the head
+    commit holds them. The release that the manifest names is not read. The
+    waiver ledger cites nothing and is left out.
+    """
+
+    if carry.view_a is None:
+        return carry.report["reason"]
+    unit = carry.view_a.unit(attestation["requested_corpus_citation_path"])
+    at_base = {
+        **unit.attestation,
+        "generation_input_sha256": unit.generation_input_sha256,
+        "rulespec_root": attestation.get("rulespec_root"),
+    }
+    files = [
+        {**item, "sha256": hashlib.sha256(blob or b"").hexdigest()}
+        for item in holder["applied_files"]
+        if item["path"] != _WAIVER_LEDGER_PATH
+        for blob in [carry.head_blob(item["path"])]
+    ]
+    visited: list[tuple[Path, str]] = []
+    probes: set[str] = set()
+    cited, dependencies, problems = _bound_references(
+        carry.repo_root,
+        {"source_attestation": at_base, "applied_files": files},
+        visited,
+        probes,
+    )
+    problem = "; ".join(problems) or _imported_binding_problem(carry, visited)
+    if problem:
+        return problem
+    verdict = classify_attestation_carry(
+        at_base,
+        target=carry.target,
+        attested_releases=[carry.attested],
+        cited_paths=cited,
+        dependency_paths=dependencies,
+        view_a=carry.view_a,
+        view_b=carry.view_b,
+        probe_paths=tuple(sorted(probes)),
+    )
+    if verdict.status is CarryStatus.CARRIED and verdict.resolution_checked is True:
+        return None
+    return f"{verdict.status.value}: {'; '.join(verdict.reasons)}"
 
 
 def guard_carry_report_text(report: Mapping[str, Any]) -> str:

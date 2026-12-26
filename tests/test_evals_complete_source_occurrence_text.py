@@ -425,7 +425,13 @@ def _replay_fixtures():
     "fixture", list(_replay_fixtures()), ids=lambda path: path.name
 )
 def test_view_contains_every_number_numeric_recall_demands(fixture):
-    """Property over the replay fixtures: view ⊇ numeric recall's source view."""
+    """Property over the replay fixtures: view ⊇ numeric recall's source view.
+
+    The view leaves the numbers of a reviewed or proven reading, such as the 28 of
+    "28-percent rate gain", to the complete-source check on purpose
+    (`reviewed_readings.inventory_positions`). They are put back here, so that no
+    other number can be missing.
+    """
 
     citation = json.loads((fixture / "fixture.json").read_text())["citation"]
     source_text = (fixture / "source.txt").read_text()
@@ -445,7 +451,8 @@ def test_view_contains_every_number_numeric_recall_demands(fixture):
         extract_named_scalars=extract_named_scalar_occurrences,
         numeric_value_is_grounded=numeric_value_is_grounded,
     )
-    view = _recall_values(source_text, citation)
+    with patch.object(sc.reviewed_readings, "inventory_positions", return_value=set()):
+        view = _recall_values(source_text, citation)
 
     if analysis.source_numeric_occurrence_count == 0 and any(
         str(issue).startswith(_EARLY_REFUSALS) for issue in analysis.issues
@@ -848,7 +855,7 @@ def test_us_locator_numbers_leave_the_view(window):
         # (an age, a period, an amount) does not cover it.
         (
             "us-co/statute/39/39-37-103",
-            "A person under age 18 who is licensed pursuant to 18 U.S.C. sec. 921 "
+            "A person under age 18 who is licensed pursuant to 18 U.S.C. § 921 "
             "et seq. is exempt.",
             18.0,
         ),
@@ -867,6 +874,15 @@ def test_us_locator_numbers_leave_the_view(window):
 )
 def test_a_same_value_elsewhere_does_not_cover_a_recall_demand(citation, window, value):
     assert _recall_values(window, citation).count(value) == 2
+
+
+def test_us_code_sec_title_is_not_a_recall_demand():
+    # The first window of the test above printed `18 U.S.C. sec. 921`. That title is
+    # no longer a demand; the age is demanded once. With `§` the title still is.
+    citation = "us-co/statute/39/39-37-103"
+    window = "A person under age 18 who is licensed pursuant to 18 U.S.C. sec. 921."
+    assert _recall_values(window, citation) == [18.0]
+    assert _recall_values("Licensed pursuant to 18 U.S.C. sec. 921.", citation) == []
 
 
 def test_cfr_section_sign_title_is_not_a_recall_demand():
