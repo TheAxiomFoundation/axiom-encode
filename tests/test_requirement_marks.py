@@ -365,7 +365,10 @@ def test_a_mark_in_another_form_is_refused(metadata):
     assert "`benefit`, `puts_out`" in issue
 
 
+# Inputs under `module` make the staging step write a file again.
 TWO_MARKS = """format: rulespec/v1
+module:
+  inputs: [{name: a, entity: Household, dtype: Boolean, period: Month}]
 rules:
 - name: twice
   kind: derived
@@ -374,6 +377,8 @@ rules:
     requirement: {benefit: snap, puts_out: household, quote: x}
 """
 TWO_METADATA = """format: rulespec/v1
+module:
+  inputs: [{name: a, entity: Household, dtype: Boolean, period: Month}]
 rules:
 - name: twice
   metadata:
