@@ -221,7 +221,7 @@ from axiom_encode.statute import (
 )
 from axiom_encode.yaml_serialization import safe_dump_yaml
 
-from .companion_period_start import period_before_start_issue, starts_after
+from .companion_period_start import period_before_start, starts_after
 from .dependency_stubs import (
     UnsafeRulespecContextPath,
     has_corpus_provision_for_import_target,
@@ -400,6 +400,32 @@ CHECK_DERIVED_VERSION_UNTESTED = declare_check(
     site=(
         "axiom_encode/harness/validator_pipeline.py:"
         "find_untested_derived_version_issues"
+    ),
+)
+CHECK_TEMPORAL_DEPENDENCY_COVERAGE = declare_check(
+    "temporal-dependency-coverage",
+    title="A derived rule outlasts a local rule that it reads",
+    requires=(
+        "Each version of a derived rule applies only in periods in which every "
+        "local rule that its formula names has a version."
+    ),
+    why=(
+        "The engine picks the version of each rule by the date of the case. On a "
+        "day that the named rule does not cover, the formula has no value to read."
+    ),
+    # The hint for the next try. The message keeps its words: they are part of the
+    # fingerprint of every waiver that holds this finding.
+    fix=(
+        "Align the interval of the derived rule with the rules that it reads, or "
+        "extend those rules with authoritative coverage. Add another version to "
+        "the derived rule only when a law replaces the whole computation from a "
+        "stated date, and date that version from the source."
+    ),
+    cause="encoder_output",
+    gate="ci",
+    site=(
+        "axiom_encode/harness/validator_pipeline.py:"
+        "find_local_dependency_temporal_coverage_issues"
     ),
 )
 CHECK_TEST_OUTPUT_VALUE_NOT_SCALAR = declare_check(
@@ -22771,16 +22797,19 @@ def find_local_dependency_temporal_coverage_issues(content: str) -> list[str]:
             else "unbounded"
         )
         issues.append(
-            "[temporal-dependency-coverage] Derived rule "
-            f"`{use.rule}` version {use.version_index + 1} covers "
-            f"{use.effective_from.isoformat()} through {consumer_end} but "
-            f"directly references local rule `{use.used}`, whose "
-            "version intervals "
-            f"({_format_effective_intervals(use.used_intervals)}) "
-            "do not cover that entire period. Align "
-            "the derived interval, extend the dependency with "
-            "authoritative coverage, or, only when a law replaces the whole "
-            "computation from a stated date, add a derived version for that date."
+            ValidationIssue(
+                "[temporal-dependency-coverage] Derived rule "
+                f"`{use.rule}` version {use.version_index + 1} covers "
+                f"{use.effective_from.isoformat()} through {consumer_end} but "
+                f"directly references local rule `{use.used}`, whose "
+                "version intervals "
+                f"({_format_effective_intervals(use.used_intervals)}) "
+                "do not cover that entire period. Align "
+                "the derived interval, extend the dependency with "
+                "authoritative coverage, or add a later derived version.",
+                check=CHECK_TEMPORAL_DEPENDENCY_COVERAGE,
+                subject=IssueSubject(rule=use.rule),
+            )
         )
     return issues
 
@@ -42114,13 +42143,8 @@ class ValidatorPipeline:
         compiled_relations: list[dict] | None = None,
         input_entities: dict[str, str] | None = None,
         execution_capture: ExecutionCapture | None = None,
-        before_start: ValidationIssue | None = None,
     ) -> tuple[dict[str, Any] | None, list[str]]:
-        """Execute one compact RuleSpec test case through `run-compiled`.
-
-        With ``before_start`` the engine has no version of a derived output to
-        run: the finding takes the place of the run.
-        """
+        """Execute one compact RuleSpec test case through `run-compiled`."""
         refusal = "expected_refusal" in case
         if refusal:
             from .scoped_execution import refusal_target
@@ -42231,8 +42255,6 @@ class ValidatorPipeline:
                 for entity_id in query_entity_ids
             ],
         }
-        if before_start is not None:
-            return None, [before_start]
         command = [str(binary), "run-compiled", "--artifact", str(compiled_path)]
         try:
             from .local_case_custody import run_observed_case
@@ -42612,7 +42634,7 @@ class ValidatorPipeline:
             before_start = (
                 None
                 if refusal
-                else period_before_start_issue(
+                else period_before_start(
                     case_name=case_name,
                     written=case["period"],
                     period=period,
@@ -42620,6 +42642,12 @@ class ValidatorPipeline:
                     parameters=[parameter_by_key[name] for name in parameter_outputs],
                 )
             )
+
+            def late(item: Mapping[str, Any]) -> bool:
+                return before_start is not None and starts_after(
+                    item, date.fromisoformat(str(period["start"]))
+                )
+
             actual_outputs: dict[str, Any] = {}
             if derived_outputs:
                 derived_entities = {
@@ -42668,27 +42696,15 @@ class ValidatorPipeline:
                             "relations", []
                         ),
                         input_entities=input_entities,
-                        **(
-                            {"before_start": before_start}
-                            if before_start is not None
-                            and any(
-                                starts_after(
-                                    derived_by_key[name],
-                                    date.fromisoformat(str(period["start"])),
-                                )
-                                for name in derived_outputs
-                            )
-                            else {}
-                        ),
                     )
                 )
-                issues.extend(execution_issues)
+                issues.extend(
+                    execution_issues
+                    if before_start is None
+                    else map(before_start.of_refusal, execution_issues)
+                )
                 if response_outputs is not None:
                     actual_outputs.update(response_outputs)
-            if before_start is not None and not any(
-                issue is before_start for issue in issues
-            ):
-                issues.extend([before_start])
 
             for output_name in parameter_outputs:
                 try:
@@ -42698,13 +42714,10 @@ class ValidatorPipeline:
                         case.get("input", {}),
                     )
                 except ValueError as exc:
-                    if before_start is None or not starts_after(
-                        parameter_by_key[output_name],
-                        date.fromisoformat(str(period["start"])),
-                    ):
-                        issues.append(
-                            f"Test case `{case_name}` parameter failed: {exc}"
-                        )
+                    issue = f"Test case `{case_name}` parameter failed: {exc}"
+                    if late(parameter_by_key[output_name]):
+                        issue = before_start.typed(issue)
+                    issues.append(issue)
                     continue
                 actual_outputs[output_name] = {
                     "kind": "scalar",
@@ -42719,20 +42732,16 @@ class ValidatorPipeline:
                 )
                 if actual_output is None:
                     if runtime_key in derived_outputs:
-                        if before_start is not None and response_outputs is None:
-                            continue
                         item = derived_by_key[runtime_key]
                     elif runtime_key in parameter_outputs:
                         item = parameter_by_key[runtime_key]
                     else:
                         continue
-                    if before_start is None or not starts_after(
-                        item, date.fromisoformat(str(period["start"]))
-                    ):
-                        issues.append(
-                            f"Test case `{case_name}` output `{output_key}` missing "
-                            "from execution response."
-                        )
+                    issue = (
+                        f"Test case `{case_name}` output `{output_key}` missing "
+                        "from execution response."
+                    )
+                    issues.append(before_start.typed(issue) if late(item) else issue)
                     continue
                 mismatch = self._compare_rulespec_output(
                     case_name=case_name,

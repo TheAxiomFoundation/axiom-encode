@@ -1,3 +1,15 @@
+## 0.2.2546
+
+- Compare a replacement's review with its receipt, and read a landed pin refresh as an owner (#3139)
+- Slicer runs 7 CFR 273.18(c) past (d) and can't isolate (d) or (e) (#3116)
+- Let review findings change a repair candidate that already passes (#3106)
+- Ask that amounts of a printed table by household size come from the column they name (#3095)
+
+## 0.2.2545
+
+- Read a condition that ends with a semicolon before a counted share (#3099)
+- Repair three small points from earlier reviews (#3098)
+
 ## 0.2.2544
 
 - Read German and Danish commencement dates of a bound act (#3072)
