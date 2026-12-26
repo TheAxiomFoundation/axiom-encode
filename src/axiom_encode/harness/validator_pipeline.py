@@ -37938,23 +37938,337 @@ _SNAP_UTILITY_ALLOWANCE_SETTING_TARGETS = (
 _DELEGATED_SETTING_AMOUNT_DTYPES = {"money"}
 
 
+CHECK_NAMED_PARAMETER_DIFFERS = declare_check(
+    "rulespec:source-relation/named-parameter-differs",
+    title="Named parameter differs from the rule it restates",
+    requires="A restatement naming a local parameter must match one upstream parameter in kind, effective intervals and exact amounts.",
+    why="A correct verification record can conceal swapped or rounded local amounts.",
+    fix="Read the page again. If the file misread it, correct the file. If the page prints something different from the federal rule, keep what the page prints and leave the record out.",
+    cause="encoder_output",
+    gate="ci",
+    site="axiom_encode/harness/validator_pipeline.py:find_source_relation_issues",
+)
+
+
+def _relation_fields(node: yaml.Node) -> dict[str, yaml.Node]:
+    if not isinstance(node, yaml.MappingNode):
+        raise ValueError("expected a mapping")
+    fields = {}
+    for key, child in node.value:
+        if not isinstance(key, yaml.ScalarNode):
+            raise ValueError("expected a text key")
+        if key.value == "<<" or key.value in fields:
+            raise ValueError(f"merge or repeated key {key.value!r}")
+        fields[key.value] = child
+    return fields
+
+
+def _relation_text(node: yaml.Node) -> Any:
+    """Keep scalar spellings, including table keys, before YAML coercion."""
+    if isinstance(node, yaml.ScalarNode):
+        return node.value
+    if isinstance(node, yaml.SequenceNode):
+        return [_relation_text(item) for item in node.value]
+    return {key: _relation_text(child) for key, child in _relation_fields(node).items()}
+
+
+def _relation_rules(content: str) -> list[yaml.Node]:
+    rules = _relation_fields(yaml.compose(content)).get("rules")
+    if not isinstance(rules, yaml.SequenceNode):
+        raise ValueError("expected a rules list")
+    return rules.value
+
+
+def _relation_parameter(nodes: list[yaml.Node], symbol: str) -> dict[str, Any]:
+    # Only inspect subtrees that participate in this comparison.
+    matches = [
+        node
+        for node in nodes
+        if isinstance(node, yaml.MappingNode)
+        and any(
+            key.value == "name" and value.value == symbol for key, value in node.value
+        )
+    ]
+    if len(matches) != 1:
+        raise ValueError(f"expected exactly one definition of {symbol!r}")
+    rule = _relation_text(matches[0])
+    if rule.get("kind") != "parameter":
+        raise ValueError(f"{symbol!r} is not a parameter")
+    return rule
+
+
+_RelationIntervals = tuple[tuple[int, dict[str, Any], date, date | None], ...]
+
+
+def _relation_intervals(rule: dict[str, Any]) -> _RelationIntervals:
+    versions = rule.get("versions")
+    if not isinstance(versions, list) or not versions:
+        raise ValueError("missing versions list")
+    dated = _dated_versions(versions)
+    if len({start for _, start, _ in dated}) != len(versions):
+        raise ValueError("missing, unreadable or repeated version dates")
+    intervals = _rule_effective_intervals(rule)
+    if len({index for index, *_ in intervals}) != len(versions):
+        raise ValueError("a version is never in force")
+    forms = {("formula" in v, "values" in v) for v in versions}
+    if forms not in ({(True, False)}, {(False, True)}):
+        raise ValueError("versions must use formula alone or values alone throughout")
+    return intervals
+
+
+def _relation_cells(version: dict[str, Any]) -> dict[str | None, Any]:
+    if "formula" in version:
+        return {None: version["formula"]}
+    table = version["values"]
+    if not isinstance(table, dict) or not table:
+        raise ValueError("expected a nonempty table")
+    return table
+
+
+def _plain_relation_amount(value: object) -> bool:
+    return (
+        isinstance(value, str)
+        and re.fullmatch(r"-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?", value.strip()) is not None
+    )
+
+
+def _relation_amount_difference(
+    local: _RelationIntervals, upstream: _RelationIntervals
+) -> str | None:
+    for (_, own, day, _), (_, other, _, _) in zip(local, upstream, strict=True):
+        left, right = _relation_cells(own), _relation_cells(other)
+        for row in dict.fromkeys([*left, *right]):
+            a, b = left.get(row), right.get(row)
+            if not all(_plain_relation_amount(n) for n in (a, b)) or Decimal(
+                a.strip()
+            ) != Decimal(b.strip()):
+                where = f" row {row!r}" if row is not None else " scalar"
+                return f"on {day}{where} has local {a!r} and upstream {b!r} (expected matching plain decimals)"
+    return None
+
+
+def _relation_entries(node: yaml.Node, key: str) -> list[yaml.Node]:
+    """Include inherited fields for discovery only. Comparison rejects merges."""
+    found = []
+    pending = [node]
+    seen = set()
+    while pending:
+        current = pending.pop()
+        if current in seen or not isinstance(current, yaml.MappingNode):
+            continue
+        seen.add(current)
+        for key_node, value in current.value:
+            if key_node.value == key:
+                found.append(value)
+            elif key_node.value == "<<":
+                pending.extend(
+                    value.value if isinstance(value, yaml.SequenceNode) else [value]
+                )
+    return found
+
+
+def _named_parameter_issues(
+    content: str, rules_file: Path | None, policy_repo_path: Path | None
+) -> list[str]:
+    # Inspect all occurrences before construction can hide a record behind
+    # another rules or source_relation key.
+    try:
+        root = yaml.compose(content)
+    except yaml.YAMLError:
+        return []
+    if not any(n.value == "rulespec/v1" for n in _relation_entries(root, "format")):
+        return []
+    records = []
+    for sequence in _relation_entries(root, "rules"):
+        if not isinstance(sequence, yaml.SequenceNode):
+            continue
+        for node in sequence.value:
+            if not any(
+                str(n.value).lower() == "source_relation"
+                for n in _relation_entries(node, "kind")
+            ):
+                continue
+            for edge in _relation_entries(node, "source_relation"):
+                if not any(
+                    str(n.value).strip().lower() == "restates"
+                    for n in _relation_entries(edge, "type")
+                ):
+                    continue
+                keys = {
+                    str(k.value)
+                    for k, _ in edge.value
+                    if str(k.value).lower() in {"value", "values"}
+                }
+                misplaced = any(str(k.value).lower() == "value" for k, _ in node.value)
+                if not keys and _relation_entries(edge, "value"):
+                    keys.add("value")
+                if not keys and not misplaced:
+                    continue
+                fields = {
+                    str(k.value): v.value
+                    for k, v in edge.value
+                    if isinstance(v, yaml.ScalarNode)
+                }
+                own = _parse_rulespec_target(fields.get("value", ""))
+                target = _parse_rulespec_target(fields.get("target", ""))
+                records.append((node, own, target, misplaced or keys != {"value"}))
+                break
+
+    if not records:
+        return []
+    local_counts = Counter(r[1] for r in records)
+    target_counts = Counter(r[2] for r in records)
+    issues: list[str] = []
+    files = {}
+    for node, own, target, misplaced in records:
+        names = _relation_entries(node, "name")
+        name = str(names[0].value) if names else "<unknown>"
+        values = _relation_entries(
+            _relation_entries(node, "source_relation")[0], "value"
+        )
+        value = values[0].value if values else None
+
+        def report(point: str, detail: str) -> None:
+            issues.append(
+                ValidationIssue(
+                    f"[rulespec:source-relation] {name} parameter {value!r} fails {point} because {detail}.",
+                    check=CHECK_NAMED_PARAMETER_DIFFERS,
+                    subject=IssueSubject(rule=name, field=point),
+                )
+            )
+
+        if misplaced:
+            report("field spelling", "only source_relation.value is allowed")
+        canonical = None
+        if rules_file:
+            canonical = _canonical_rulespec_file_target(
+                policy_repo_path=policy_repo_path,
+                rules_file=rules_file,
+                symbol=own.symbol if own and own.symbol else "local",
+            )
+        here = _parse_rulespec_target(canonical or "")
+        try:
+            nodes = _relation_fields(root)["rules"].value
+            record = _relation_text(node)
+        except (ValueError, yaml.YAMLError, RecursionError) as exc:
+            report("record or file keys", str(exc))
+            continue
+        local = upstream = None
+        if not own or not own.symbol or own != here:
+            report("local reference", "value must name a parameter of this file")
+        else:
+            try:
+                local = _relation_parameter(nodes, own.symbol)
+            except (ValueError, RecursionError) as exc:
+                report("local parameter", str(exc))
+        if (
+            not target
+            or not target.symbol
+            or not here
+            or not here.prefix.startswith(target.prefix + "-")
+        ):
+            report(
+                "upstream reference", "target must name a rule in a parent jurisdiction"
+            )
+        else:
+            try:
+                path = _resolve_rulespec_target_file(target, policy_repo_path)
+                if path is None:
+                    raise ValueError("target file unavailable")
+                if path not in files:
+                    files[path] = _relation_rules(path.read_text())
+                upstream = _relation_parameter(files[path], target.symbol)
+            except (OSError, ValueError, yaml.YAMLError, RecursionError) as exc:
+                report("upstream parameter", str(exc))
+        if (own and local_counts[own] > 1) or (target and target_counts[target] > 1):
+            report(
+                "one-to-one pairing",
+                "another record names the same parameter or target",
+            )
+        verification = record.get("verification")
+        if isinstance(verification, dict) and "values" in verification:
+            values = verification["values"]
+            if (
+                not target
+                or not isinstance(values, dict)
+                or set(values) != {target.symbol}
+            ):
+                report("verification.values", "its only key must be the target name")
+        if local is None or upstream is None:
+            continue
+        for key in ("dtype", "unit", "indexed_by", "period", "entity"):
+            if local.get(key) != upstream.get(key):
+                report(
+                    "metadata",
+                    f"{key} is {local.get(key)!r} locally and {upstream.get(key)!r} upstream",
+                )
+                break
+        try:
+            left = _relation_intervals(local)
+            right = _relation_intervals(upstream)
+        except ValueError as exc:
+            report("versions", str(exc))
+            continue
+        offset = next(
+            (i for i, item in enumerate(right) if item[2] == left[0][2]), len(right)
+        )
+        run = right[offset : offset + len(left)]
+        for i, (_, _, start, end) in enumerate(left):
+            if i >= len(run) or start != run[i][2]:
+                report(
+                    "effective dates",
+                    f"{start} does not start the corresponding upstream interval",
+                )
+                break
+            last = run[i][3]
+            if end != last and not (last is None and i == len(left) - 1):
+                detail = (
+                    "the last day is missing"
+                    if end is None
+                    else f"the last day is {end}"
+                )
+                report(
+                    "effective dates",
+                    f"from {start} {detail} and the upstream interval ends {last}",
+                )
+                break
+        if len(run) == len(left):
+            try:
+                difference = _relation_amount_difference(left, run)
+                if not difference:
+                    for _, version, day, _ in (
+                        right[:offset] + right[offset + len(run) :]
+                    ):
+                        for row, amount in _relation_cells(version).items():
+                            if not _plain_relation_amount(amount):
+                                raise ValueError(
+                                    f"upstream {day} row {row!r} has non-decimal {amount!r}"
+                                )
+            except ValueError as exc:
+                difference = str(exc)
+            if difference:
+                report("amounts", difference)
+    return issues
+
+
 def find_source_relation_issues(
     content: str,
     *,
+    rules_file: Path | None = None,
     policy_repo_path: Path | None = None,
 ) -> list[str]:
     """Validate non-executable source-relation records."""
+    issues = _named_parameter_issues(content, rules_file, policy_repo_path)
     try:
         payload = yaml.safe_load(content)
     except (yaml.YAMLError, ValueError):
-        return []
+        return issues
     if not isinstance(payload, dict) or payload.get("format") != "rulespec/v1":
-        return []
+        return issues
     rules = payload.get("rules")
     if not isinstance(rules, list):
-        return []
+        return issues
 
-    issues: list[str] = []
     for rule in rules:
         if not isinstance(rule, dict):
             continue
@@ -43484,7 +43798,9 @@ class ValidatorPipeline:
         issues.extend(self._check_flattened_thresholded_imported_rates(rules_file))
         issues.extend(self._check_unapplied_cross_reference_base_mechanics(rules_file))
         issues.extend(
-            find_source_relation_issues(content, policy_repo_path=self.policy_repo_path)
+            find_source_relation_issues(
+                content, rules_file=rules_file, policy_repo_path=self.policy_repo_path
+            )
         )
         issues.extend(
             find_delegated_policy_setting_issues(content, rules_file=rules_file)
