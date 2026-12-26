@@ -1,3 +1,12 @@
+## 0.2.2549
+
+- Read five more forms of numbered New Zealand rows (#3096)
+- Month grounding skips calendar-month names with `insured` or `required` before `month` (#3127)
+- Take the two "(or, if greater, earned income)" definitions of Rev. Proc. 2026-35, 3.06, as shown (#3160)
+- List proof excerpts that look scan-damaged (#3120)
+- Numeric extractor reads `per centimetre` and `percentile` as `per cent` and `percent` (#3117)
+- Read the dash in a yearly memo's subject line as typography (#3165)
+
 ## 0.2.2548
 
 - Read "equal to or less than X" as a limit that includes X (#3154)
