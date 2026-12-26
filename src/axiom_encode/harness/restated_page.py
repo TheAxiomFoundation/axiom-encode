@@ -108,7 +108,7 @@ def restated_page_gap(
     source = resolve_local_corpus_source(citation, release)
     if (larger := _larger_unit(source, release)) is not None:
         return f"its text is only a part of `{larger}`"
-    text = source.body
+    text = source.body.strip()
     restated = read_restated_amounts(
         payload,
         text,
@@ -127,19 +127,22 @@ def restated_page_gap(
             left[amount[0] if amount else "$"] = (
                 float(amount[1].replace(",", "")) if amount else None
             )
+    numbers = functools.partial(
+        extract_typed_numeric_inventory_occurrences_from_text,
+        profile=_numeric_profile_for_citation_path(citation),
+    )
     for occurrence in complete_source_numeric_recall_occurrences(
         text,
         corpus_citation_path=citation,
-        extract_numeric_occurrences=functools.partial(
-            extract_typed_numeric_inventory_occurrences_from_text,
-            profile=_numeric_profile_for_citation_path(citation),
-        ),
+        extract_numeric_occurrences=numbers,
         exempt_source_spans=restated.spans,
         rulespec_content=content,
     ):
         value = float(occurrence.value)
         if value not in left.values():
-            left[f"{value:g}"] = value
+            printed = text[occurrence.start : occurrence.end]
+            read = [float(item.value) for item in numbers(printed)]
+            left[printed if read == [value] else f"{value:g}"] = value
     if not left:
         return None
     shown = list(left)

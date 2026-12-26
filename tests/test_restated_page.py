@@ -91,7 +91,7 @@ def test_a_page_whose_amounts_are_all_compared_has_no_gap(tmp_path, body, record
         (
             f"{SHELTER}\n\nThe county pays 20 percent of the cost.",
             module(SHELTER_RECORD),
-            "the page also prints 20",
+            "the page also prints 20 percent",
         ),
         # A page without an amount.
         ("The deduction is the federal one.", module(UNQUOTED), "quotes no amount"),

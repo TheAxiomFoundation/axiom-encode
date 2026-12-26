@@ -189,7 +189,7 @@ def _read(checkout, text, *records, corpus_date=None):
         corpus_date=corpus_date,
     )
     assert all(
-        issue.check == CHECK_RESTATED_AMOUNT_NOT_CONFIRMED for issue in result.issues
+        issue.check == CHECK_RESTATED_AMOUNT_NOT_CONFIRMED.id for issue in result.issues
     )
     return [text[start:end] for start, end in result.spans], list(result.issues)
 
@@ -696,7 +696,7 @@ def test_one_changed_number_leaves_the_table_without_an_owner(checkout):
     analysis = _analysis(module(OWN, record), DATED + changed, _reader(checkout))
     assert {217.0, 228.0, 268.0, 308.0} <= _missing(analysis)
     checks = [getattr(issue, "check", None) for issue in analysis.issues]
-    assert checks.count(CHECK_RESTATED_AMOUNT_NOT_CONFIRMED) == 1
+    assert checks.count(CHECK_RESTATED_AMOUNT_NOT_CONFIRMED.id) == 1
 
 
 def test_an_equal_number_elsewhere_keeps_its_demand(checkout):
