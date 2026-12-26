@@ -15530,6 +15530,85 @@ def _source_clause_links_dependency(
     )
 
 
+# A U.S. Code unit whose whole text is one reference: a term or an amount that
+# another provision sets. Each form reads the unit from its first to its last
+# character and has no free text except the defined term and the name of an Act.
+# Other words keep the refusal, so a new wording needs a new alternative here.
+_REFERENCE_SECTION = (
+    r"(?P<section>\d+[a-z]{0,2}(?:-\d+)?)(?P<tail>(?:\([A-Za-z0-9]+\))*)"
+)
+_REFERENCE_START = r"\s*(?:\([0-9A-Za-z]{1,4}\)\s*)?"
+_REFERENCE_END = r"\s*(?:(?:[.;]|[,;]\s*(?:and|or))\s*)?"
+_REFERENCE_AMOUNT = (
+    r"(?:the|any)\s+amount\s+(?:\(if\s+any\)\s+)?"
+    r"(?:determined|(?:otherwise\s+)?required\s+to\s+be\s+(?:so\s+)?"
+    r"(?:deducted|withheld|deducted\s+and\s+withheld))"
+    r"(?:\s+from\s+(?:such|the)\s+unemployment\s+compensation)?"
+)
+_REFERENCE_AGREEMENT = (
+    r"(?:\s+pursuant\s+to\s+an\s+agreement\s+submitted\s+to\s+the\s+State\s+"
+    r"(?:supplemental\s+nutrition\s+assistance\s+program\s+(?:benefits\s+)?)?agency)?"
+)
+# `of this title`, with the footnote number that the U.S. Code text prints.
+_OF_THIS_TITLE = r"(?:\s\d{1,2})?\s+of\s+this\s+title"
+_ACT_NAME_WORD = r"(?!(?i:acts?|codes?|amendments|regulations?)\b)[A-Z][\w’'-]*"
+_WHOLE_UNIT_USC_REFERENCES = (
+    # the term "X" has the meaning given such term in section 802 of title 21
+    re.compile(
+        rf"{_REFERENCE_START}[Tt]he\s+term\s+[“\"][^“”\"\n]{{1,120}}[”\"]\s+has\s+the\s+"
+        r"(?:same\s+)?meaning\s+given\s+(?:to\s+)?(?:such|that|the)\s+term\s+in\s+"
+        rf"section\s+{_REFERENCE_SECTION}"
+        rf"(?:\s+of\s+title\s+(?P<title>\d+)|{_OF_THIS_TITLE}){_REFERENCE_END}"
+    ),
+    # any amount ... through legal process (as defined in section 662(e) of this title)
+    re.compile(
+        rf"{_REFERENCE_START}{_REFERENCE_AMOUNT}\s+through\s+legal\s+process\s+"
+        rf"\(as\s+defined\s+in\s+section\s+{_REFERENCE_SECTION}{_OF_THIS_TITLE}\s*\)"
+        rf"{_REFERENCE_END}"
+    ),
+    # any amount ... pursuant to section 13(c) of such Act [ 7 U.S.C. 2022(c) ]
+    re.compile(
+        rf"{_REFERENCE_START}{_REFERENCE_AMOUNT}{_REFERENCE_AGREEMENT}\s+"
+        r"(?:under|pursuant\s+to)\s+"
+        r"section\s+\d+[A-Za-z]?(?P<act_tail>(?:\([A-Za-z0-9]+\))+)\s+of\s+"
+        rf"(?:such|the\s+{_ACT_NAME_WORD}(?:\s+(?:(?:and|of|for)\s+)?{_ACT_NAME_WORD}){{0,9}})"
+        r"\s+Act(?:\s+of\s+\d{4})?\s*"
+        rf"\[\s*(?P<title>\d+)\s+U\.S\.C\.\s+{_REFERENCE_SECTION}\s*\]{_REFERENCE_END}"
+    ),
+)
+
+
+def _unit_is_one_usc_reference(
+    source_scope_text: str,
+    *,
+    title: str,
+    section: str,
+    fragments: tuple[str, ...],
+    unit_title: bool,
+) -> bool:
+    """Whether the deferred text is one of the whole-unit reference forms.
+
+    ``unit_title`` says that the dependency is in the title of the U.S. Code
+    unit, which `of this title` needs.
+    """
+
+    for form in _WHOLE_UNIT_USC_REFERENCES:
+        match = form.fullmatch(source_scope_text)
+        if match is None:
+            continue
+        groups = match.groupdict()
+        named_title = groups.get("title")
+        if (
+            (named_title != title if named_title else not unit_title)
+            or normalize_rulespec_path_segment(match["section"].lower()) != section
+            or _usc_dependency_fragments(match) != fragments
+            or groups.get("act_tail", match["tail"]) != match["tail"]
+        ):
+            continue
+        return True
+    return False
+
+
 def _source_scope_cites_usc_dependency(
     source_scope_text: str,
     *,
@@ -17543,15 +17622,26 @@ def _reason_dependency_is_source_bound(
         ):
             continue
         section = normalize_rulespec_path_segment(match.group("section"))
+        unit_title = (
+            current_citation is not None
+            and current_citation.title.lower() == match.group("title").lower()
+        )
+        if corpus_citation_path.startswith(
+            "us/statute/"
+        ) and _unit_is_one_usc_reference(
+            source_scope_text,
+            title=match.group("title"),
+            section=normalize_rulespec_path_segment(section.lower()),
+            fragments=_usc_dependency_fragments(match),
+            unit_title=unit_title,
+        ):
+            return True
         if _source_scope_cites_usc_dependency(
             source_scope_text,
             title=match.group("title"),
             section=section,
             fragments=_usc_dependency_fragments(match),
-            allow_relative_reference=(
-                current_citation is not None
-                and current_citation.title.lower() == match.group("title").lower()
-            ),
+            allow_relative_reference=unit_title,
         ):
             return True
 
