@@ -2017,6 +2017,13 @@ It reads a case this way only if all of this holds:
 
 This reading only adds evidence. It takes no other index, such as `rate[band + 1]`.
 
+A case can't set an amount that another module works out, but it can assert it. Such
+an asserted amount counts as the amount of that one case
+([`harness/asserted_import_amounts.py`](../src/axiom_encode/harness/asserted_import_amounts.py)),
+under the same conditions. The assertion must name the exact target that the module
+imports, and that target must be a derived rule about the same entity. A case that
+doesn't assert the amount still has none.
+
 ## The engine's record of a test case
 
 Some checks can read what the engine worked out inside a test case, such as the

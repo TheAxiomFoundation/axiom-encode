@@ -9,6 +9,9 @@ that the case's own band selects into the reached formula. It reads only cases
 that the engine ran without a finding (``engine_passed_cases``), and the result
 that it works out must equal the result that the case asserts. It only adds
 witnesses; it never takes one away.
+
+An imported amount that the case asserts has its asserted value in that case
+(``asserted_import_amounts``).
 """
 
 from __future__ import annotations
@@ -23,6 +26,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any
 
 from . import source_completeness as sc
+from .asserted_import_amounts import imported_amounts, with_asserted_amounts
 
 _ENGINE_PASSED_CASES: contextvars.ContextVar[frozenset[int]] = contextvars.ContextVar(
     "engine_passed_cases", default=frozenset()
@@ -58,6 +62,7 @@ class CaseCellReading:
     environment: dict[str, Any]
     selectors: Mapping[str, str]  # table name -> its band selector
     passed: Collection[int]
+    imports: Mapping[str, str]  # name -> exact target of an imported amount
     _runs: dict[tuple[str, int], tuple | None] = field(default_factory=dict)
     _views: dict[int, tuple[dict[str, Any], dict[str, Any]]] = field(
         default_factory=dict
@@ -75,7 +80,7 @@ class CaseCellReading:
         """The case as this reading sees it, and its asserted dependencies."""
 
         if id(case) not in self._views:
-            view = dict(case)
+            view = with_asserted_amounts(case, self.imports)
             self._views[id(case)] = (
                 view,
                 sc._case_asserted_dependency_environment(
@@ -311,10 +316,11 @@ def case_cell_reading(
     principal_rules: Mapping[str, dict[str, Any]],
     formula_environment: Mapping[str, Any],
     *,
+    exports: Iterable[Any] = (),
     run_cases: Sequence[Any] | None,
     cases: Sequence[Any] | None,
 ) -> CaseCellReading | None:
-    """The second reading of a module that has such a table.
+    """The second reading of a module that has such a table or import.
 
     ``cases`` are ``run_cases``, the ones the engine ran, with typed values.
     """
@@ -343,7 +349,8 @@ def case_cell_reading(
             constants[table] = values.pop(None)
             constants |= {_cell_name(table, k): dated for k, dated in values.items()}
     taken = {*names, *formula_environment}
-    if not selectors or taken & (constants.keys() - selectors.keys()):
+    imports = imported_amounts(payload, exports, principal_rules, taken)
+    if not (selectors or imports) or taken & (constants.keys() - selectors.keys()):
         return None
 
     def fixed(table: str, index: str) -> str | None:
@@ -362,4 +369,4 @@ def case_cell_reading(
             versions.append(version if text is None else {**version, "formula": text})
         rules[name] = {**rule, "versions": versions} if versions else rule
     environment = {**formula_environment, **constants}
-    return CaseCellReading(rules, environment, selectors, passed)
+    return CaseCellReading(rules, environment, selectors, passed, imports)
