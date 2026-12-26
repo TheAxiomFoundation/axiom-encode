@@ -456,6 +456,24 @@ def test_the_same_bytes_are_not_reviewed_twice(enrolled: None) -> None:
         plan(ledger=first.ledger)
 
 
+@pytest.mark.parametrize("other", ["failed", "partial", "error"])
+@pytest.mark.parametrize("passed_first", [True, False])
+def test_a_passed_review_beside_another_result_is_not_published(
+    enrolled: None, other: str, passed_first: bool
+) -> None:
+    """``count_reviews`` entered both; the order does not matter."""
+
+    passed = crs._ledger_entry(record())
+    worse = passed | {"status": other, "record_sha256": "a" * 64}
+    ledger = crs.empty_ledger()
+    ledger["entries"] = [passed, worse] if passed_first else [worse, passed]
+    with pytest.raises(crs.PublishRefused, match="did not pass|already reviewed"):
+        plan(ledger=ledger)
+    # A result from before the floor does not count, as for one review.
+    ledger["entries"] = [passed, worse | {"encoder_version": "0.2.1"}]
+    assert plan(ledger=ledger).payload["state"] == "success"
+
+
 def test_a_review_from_before_the_floor_does_not_count(enrolled: None) -> None:
     old = record(output=records.FAIL)
     ledger = crs.empty_ledger()
@@ -694,6 +712,54 @@ def test_the_script_uses_the_stored_ledger(enrolled: None, tmp_path: Path) -> No
     with pytest.raises(crs.PublishRefused, match="already reviewed"):
         run(tmp_path, api, head, repo)
     assert not [call for call in api.calls if call[0] == "POST"]
+
+
+@pytest.mark.parametrize("passed_first", [True, False])
+def test_two_records_of_the_same_bytes_leave_no_way_to_success(
+    enrolled: None, tmp_path: Path, passed_first: bool
+) -> None:
+    """The run with both refuses; the next run with the passed one alone too."""
+
+    repo, head = checkout(tmp_path)
+    both = [record(), record(output=records.FAIL)]
+    if not passed_first:
+        both.reverse()
+    files = []
+    for index, one in enumerate(both):
+        files.append(tmp_path / f"both-{index}.json")
+        files[-1].write_text(json.dumps(one), encoding="utf-8")
+    api = scripted_api(head, body=crr.render_blocks([record()]))
+    with pytest.raises(crs.PublishRefused):
+        script.publish(
+            repository=REPOSITORY,
+            pull_request=3556,
+            head=head,
+            repo=repo,
+            record_files=files,
+            ledger_path=tmp_path / "ledger.json",
+            api=api,
+            new_ledger=True,
+        )
+    ledger = crs.load_ledger((tmp_path / "ledger.json").read_text(encoding="utf-8"))
+    assert len(ledger["entries"]) == 2
+    with pytest.raises(crs.PublishRefused, match="did not pass|already reviewed"):
+        run(tmp_path, api, head, repo)
+    assert not [call for call in api.calls if call[0] == "POST"]
+
+
+def test_a_retry_of_the_one_passed_record_stays_safe(
+    enrolled: None, tmp_path: Path
+) -> None:
+    repo, head = checkout(tmp_path)
+
+    def broken() -> None:
+        raise RuntimeError("no answer")
+
+    with pytest.raises(RuntimeError, match="no answer"):
+        run(tmp_path, scripted_api(head, on_post=broken), head, repo)
+    before = (tmp_path / "ledger.json").read_bytes()
+    assert run(tmp_path, scripted_api(head), head, repo)["state"] == "success"
+    assert (tmp_path / "ledger.json").read_bytes() == before
 
 
 def test_the_script_passes_the_statuses_of_the_head_to_the_plan(
@@ -956,10 +1022,20 @@ def test_the_command_line_reports_a_refusal_and_exits_1(
 
 
 def test_no_workflow_runs_the_publisher() -> None:
+    """The review machine's publisher, with its ledger, runs in no workflow.
+
+    The App workflow plans with the same functions and refuses while no App is
+    enrolled (``tests/test_candidate_review_app.py``).
+    """
+
+    planners = []
     for path in (REPO / ".github" / "workflows").glob("*.yml"):
         text = path.read_text(encoding="utf-8")
         assert "publish_candidate_review" not in text, path.name
         assert "candidate_review_status" not in text, path.name
+        if "plan_app_review_status" in text:
+            planners.append(path.name)
+    assert planners == ["candidate-review-publish.yml"]
 
 
 # --- Review round 3 -----------------------------------------------------------

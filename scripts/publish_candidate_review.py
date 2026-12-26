@@ -19,6 +19,16 @@ bytes committed at the head, when the body shows other records, and when the
 ledger says that these bytes or this module were reviewed before
 (docs/automatic-promotion-signing.md, "The trusted review step").
 
+``--through-app`` is for an enrolled GitHub App, whose key this machine does not
+have. The run then makes the same plan with the same ledger, writes the ledger,
+and dispatches ``candidate-review-publish.yml`` with the state and the
+description that the record files give; the workflow writes the status only when
+its own plan gives the same two values. The logged-in account must be an
+enrolled signing owner. After a fixed wait the run reads the statuses of the
+head once. It refuses when the status is not there; the same command with the
+same record files is then safe to repeat: it dispatches again or finds the
+status, and it counts no new review.
+
 GitHub is reached only through the ``gh`` command of the logged-in account;
 the script reads no token and prints none. The ledger is the review machine's
 own file: keep it outside every repository checkout.
@@ -35,6 +45,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 from typing import Callable
 
@@ -43,6 +54,15 @@ sys.path.insert(0, str(ROOT / "src"))
 
 _SHA = re.compile(r"[0-9a-f]{40}")
 _REPOSITORY = re.compile(r"TheAxiomFoundation/rulespec-[a-z]{2}")
+
+# The App's workflow, and the one repository that the App is installed on.
+APP_WORKFLOW = (
+    "/repos/TheAxiomFoundation/axiom-encode/actions/workflows/"
+    "candidate-review-publish.yml/dispatches"
+)
+APP_REPOSITORY = "TheAxiomFoundation/rulespec-us"
+# From the dispatch to the one read of the result: longer than a normal run.
+READ_BACK_SECONDS = 240
 
 Api = Callable[..., object]
 
@@ -53,8 +73,13 @@ def gh_api(path: str, *, method: str = "GET", fields: dict | None = None) -> obj
     command = ["gh", "api", "--method", method, path.lstrip("/")]
     for name, value in (fields or {}).items():
         command += ["-f", f"{name}={value}"]
-    done = subprocess.run(command, check=True, capture_output=True, text=True)
-    return json.loads(done.stdout)
+    done = subprocess.run(command, check=False, capture_output=True, text=True)
+    if done.returncode != 0:
+        # The words of ``gh``, not the command: it holds every field.
+        reason = " ".join(done.stderr.split())[:500] or f"exit {done.returncode}"
+        raise RuntimeError(f"{method} {path} failed: {reason}")
+    # A dispatch answers with no text.
+    return json.loads(done.stdout) if done.stdout.strip() else None
 
 
 def _committed(repo: Path, head: str, path: str) -> bytes:
@@ -92,6 +117,8 @@ def publish(
     api: Api,
     new_ledger: bool = False,
     replacement_binding_file: Path | None = None,
+    through_app: bool = False,
+    sleep: Callable[[float], None] = time.sleep,
 ) -> dict:
     """Publish the status and return the payload. Raises on every refusal.
 
@@ -150,45 +177,81 @@ def publish(
             raise crs.PublishRefused("the repository is not a RuleSpec repository")
         if _SHA.fullmatch(head) is None:
             raise crs.PublishRefused("the head is not a full commit SHA")
+        app = crs.enrolled_app() if through_app else None
+        if through_app and app is None:
+            raise crs.PublishRefused("not exactly one GitHub App is enrolled")
+        if through_app and repository != APP_REPOSITORY:
+            raise crs.PublishRefused(f"the App writes only on {APP_REPOSITORY}")
         user = api("/user")
         if type(user) is not dict:
             raise crs.PublishRefused("the logged-in account could not be read")
-        publisher = crs.Publisher(user.get("id"), user.get("login"), user.get("type"))
-        # Checked here, and again inside the plan: with nobody enrolled the
-        # script stops here, before it reads the candidate.
-        if not crs._enrolled(publisher):
-            raise crs.PublishRefused(
-                "the logged-in account is not an enrolled review publisher"
+        candidate = {
+            "repository": repository,
+            "pull_request": pull_request,
+            "head": head,
+            "repo": repo,
+            "records": records,
+            "ledger": counted,
+            "ledger_path": ledger_path,
+            "api": api,
+            "replacement_binding_file": replacement_binding_file,
+        }
+        if app is None:
+            publisher = crs.Publisher(
+                user.get("id"), user.get("login"), user.get("type")
             )
-        payload = _plan_and_post(
-            repository=repository,
-            pull_request=pull_request,
-            head=head,
-            repo=repo,
-            records=records,
-            ledger=counted,
-            ledger_path=ledger_path,
-            publisher=publisher,
-            api=api,
-            replacement_binding_file=replacement_binding_file,
-        )
+            # Checked here, and again inside the plan: with nobody enrolled the
+            # script stops here, before it reads the candidate.
+            if not crs._enrolled(publisher):
+                raise crs.PublishRefused(
+                    "the logged-in account is not an enrolled review publisher"
+                )
+            return _plan_and_post(publisher=publisher, **candidate)
+        _require_signing_owner(user)
+        payload, dispatched = _plan_and_dispatch(publisher=app, **candidate)
+    if dispatched:
+        # Outside the lock: the ledger is written, and the workflow runs one
+        # publication at a time for one head.
+        sleep(READ_BACK_SECONDS)
+        _read_back(api, repository, head, payload)
     return payload
 
 
-def _plan_and_post(
+def _require_signing_owner(user: dict) -> None:
+    """The workflow refuses a dispatch by any other account; refuse it here."""
+
+    from axiom_encode import candidate_review_status as crs
+    from axiom_encode import reviewed_pr_admission as admission
+
+    try:
+        admission._enrolled_run_account({"user": user}, "user", "logged-in account")
+    except admission.AdmissionError as exc:
+        raise crs.PublishRefused(
+            "the logged-in account is not an enrolled signing owner"
+        ) from exc
+
+
+def plan_candidate(
     *,
     repository: str,
     pull_request: int,
     head: str,
     repo: Path,
-    records: list[dict],
+    records: list[dict] | None,
     ledger: dict,
-    ledger_path: Path,
     publisher: object,
     api: Api,
     replacement_binding_file: Path | None,
-) -> dict:
-    """Read the candidate, plan, record and post. Called under the lock."""
+    head_statuses: tuple | None = None,
+) -> object:
+    """Read the candidate and return its ``Publication``, or refuse.
+
+    It writes nothing. ``records`` are the review records to publish;
+    ``None`` means the records that the pull request body shows (the App
+    workflow, which has no record files). The plan is the same: it always
+    publishes exactly what the body shows. ``head_statuses`` are the statuses
+    of the head and whether that list is complete, when the caller read them.
+    """
 
     from axiom_encode import candidate_review_record as crr
     from axiom_encode import candidate_review_status as crs
@@ -217,6 +280,8 @@ def _plan_and_post(
         body_records = crr.extract_records("" if body is None else body)
     except crr.ReviewRecordError as exc:
         raise crs.PublishRefused(str(exc)) from exc
+    if records is None:
+        records = body_records
     replacement_binding = None
     if replacement_binding_file is not None:
         try:
@@ -246,8 +311,8 @@ def _plan_and_post(
                 ).hexdigest(),
             )
         )
-    statuses, complete = crs.read_statuses(api, repository, head)
-    plan = crs.plan_publication(
+    statuses, complete = head_statuses or crs.read_statuses(api, repository, head)
+    return crs.plan_publication(
         publisher=publisher,  # type: ignore[arg-type]
         units=units,
         records=records,
@@ -256,6 +321,26 @@ def _plan_and_post(
         statuses_complete=complete,
         ledger=ledger,
         replacement_binding=replacement_binding,
+    )
+
+
+def _plan_and_post(
+    *,
+    repository: str,
+    head: str,
+    ledger: dict,
+    ledger_path: Path,
+    api: Api,
+    **candidate: object,
+) -> dict:
+    """Read the candidate, plan, record and post. Called under the lock."""
+
+    plan = plan_candidate(
+        repository=repository,
+        head=head,
+        ledger=ledger,
+        api=api,
+        **candidate,  # type: ignore[arg-type]
     )
     # The ledger first: a status that was created but not recorded could
     # be followed by a second review of the same bytes on another head.
@@ -269,6 +354,92 @@ def _plan_and_post(
         fields=plan.payload,
     )
     return plan.payload
+
+
+def _plan_and_dispatch(
+    *,
+    repository: str,
+    pull_request: int,
+    head: str,
+    ledger: dict,
+    ledger_path: Path,
+    api: Api,
+    replacement_binding_file: Path | None,
+    **candidate: object,
+) -> tuple[dict, bool]:
+    """Plan, record and dispatch the App's workflow. Called under the lock.
+
+    Returns the planned payload and whether a run was dispatched. When the head
+    already has exactly the planned status, an earlier run of the same record
+    wrote it, and there is nothing to dispatch.
+    """
+
+    from axiom_encode import candidate_review_status as crs
+
+    statuses, complete = crs.read_statuses(api, repository, head)
+    trusted = crs.trusted_review_statuses(statuses)
+    plan = plan_candidate(
+        repository=repository,
+        pull_request=pull_request,
+        head=head,
+        ledger=ledger,
+        api=api,
+        replacement_binding_file=replacement_binding_file,
+        # Without the trusted ones, so that the plan states what they must be.
+        head_statuses=(
+            tuple(status for status in statuses if status not in trusted),
+            complete,
+        ),
+        **candidate,  # type: ignore[arg-type]
+    )
+    if trusted and not _is_the_planned(trusted, plan.payload):
+        raise crs.PublishRefused(
+            "the head already has another review status by an enrolled publisher"
+        )
+    # The ledger first, as for a status that this script writes itself.
+    if plan.ledger != ledger:
+        _write_ledger(ledger_path, plan.ledger)
+    if trusted:
+        return plan.payload, False
+    binding = (
+        ""
+        if replacement_binding_file is None
+        else replacement_binding_file.read_text(encoding="utf-8")
+    )
+    api(
+        APP_WORKFLOW,
+        method="POST",
+        fields={
+            "ref": "main",
+            "inputs[pull_request]": str(pull_request),
+            "inputs[head]": head,
+            "inputs[expected_state]": plan.payload["state"],
+            "inputs[expected_description]": plan.payload["description"],
+            "inputs[replacement_binding]": binding,
+        },
+    )
+    return plan.payload, True
+
+
+def _is_the_planned(trusted: list, payload: dict) -> bool:
+    return [(status.state, status.description) for status in trusted] == [
+        (payload["state"], payload["description"])
+    ]
+
+
+def _read_back(api: Api, repository: str, head: str, payload: dict) -> None:
+    """One read: the head has exactly the planned trusted status, or refuse."""
+
+    from axiom_encode import candidate_review_status as crs
+
+    statuses, complete = crs.read_statuses(api, repository, head)
+    trusted = crs.trusted_review_statuses(statuses)
+    if complete is not True or not _is_the_planned(trusted, payload):
+        raise crs.PublishRefused(
+            "the workflow was dispatched, but the planned status is not on the "
+            "head yet. Look at the run, then run the same command again with "
+            "the same record files; that counts no new review"
+        )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -285,6 +456,11 @@ def main(argv: list[str] | None = None) -> int:
         type=Path,
         help="The <record>.replacement-binding.json of a reviewed replacement",
     )
+    parser.add_argument(
+        "--through-app",
+        action="store_true",
+        help="Dispatch the review status App's workflow (needs an enrolled App)",
+    )
     args = parser.parse_args(argv)
     try:
         payload = publish(
@@ -297,6 +473,7 @@ def main(argv: list[str] | None = None) -> int:
             api=gh_api,
             new_ledger=args.new_ledger,
             replacement_binding_file=args.replacement_binding,
+            through_app=args.through_app,
         )
     except Exception as exc:  # noqa: BLE001 - every failure refuses
         print(f"Review status not published: {exc}", file=sys.stderr)

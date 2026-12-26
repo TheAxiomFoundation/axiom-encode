@@ -1844,6 +1844,36 @@ def _environment_jobs():
                 yield name, job_name, job
 
 
+def _needed(job: dict) -> list[str]:
+    needs = job.get("needs") or []
+    return [needs] if isinstance(needs, str) else list(needs)
+
+
+def _feeding_jobs():
+    """Jobs without an environment that a job with one needs, also through others.
+
+    Such a job hands its outputs or artifacts to the job that holds the key.
+    """
+
+    for name, workflow in _workflows():
+        jobs = workflow["jobs"]
+        waiting = [
+            needed
+            for job in jobs.values()
+            if job.get("environment") is not None
+            for needed in _needed(job)
+        ]
+        seen: set[str] = set()
+        while waiting:
+            job_name = waiting.pop()
+            if job_name in seen:
+                continue
+            seen.add(job_name)
+            waiting += _needed(jobs[job_name])
+            if jobs[job_name].get("environment") is None:
+                yield name, job_name, jobs[job_name]
+
+
 def test_key_bearing_jobs_never_use_the_uv_cache():
     # A job that selects an environment can read that environment's secrets
     # (the apply key, the repository token). setup-uv's default enable-cache,
@@ -1854,9 +1884,11 @@ def test_key_bearing_jobs_never_use_the_uv_cache():
     # no other step uses an Actions cache: no cache action (actions/cache,
     # Swatinem/rust-cache, anything named for caching) and no action told to
     # cache through a ``cache`` input (setup-python, setup-node, ...).
+    # The same holds for a job that such a job needs: what it computes from a
+    # poisoned cache reaches the job with the key.
     # Jobs that hold secrets without an environment are out of this check.
     offenders = []
-    for name, job_name, job in _environment_jobs():
+    for name, job_name, job in [*_environment_jobs(), *_feeding_jobs()]:
         for index, step in enumerate(job.get("steps", [])):
             uses = step.get("uses", "")
             action = uses.split("@")[0]
@@ -1882,6 +1914,33 @@ def test_key_bearing_jobs_are_found():
     jobs = {(name, job_name) for name, job_name, _ in _environment_jobs()}
     assert ("targeted-signed-reencode.yml", "encode") in jobs
     assert any(name == "finalize-signed-snap-queue.yml" for name, _ in jobs)
+    # And so is the job whose plan the review status App writes.
+    feeding = {(name, job_name) for name, job_name, _ in _feeding_jobs()}
+    assert ("candidate-review-publish.yml", "plan") in feeding
+    assert ("candidate-review-publish.yml", "settings") in feeding
+
+
+@pytest.mark.parametrize("value", [None, "true", "auto"])
+def test_a_job_that_feeds_a_key_bearing_job_and_uses_a_cache_is_caught(
+    monkeypatch, value
+):
+    workflows = copy.deepcopy(_workflows())
+    jobs = dict(workflows)["candidate-review-publish.yml"]["jobs"]
+    assert jobs["plan"].get("environment") is None
+    (setup_uv,) = (
+        step
+        for step in jobs["plan"]["steps"]
+        if step.get("uses", "").startswith("astral-sh/setup-uv@")
+    )
+    if value is None:
+        del setup_uv["with"]["enable-cache"]
+    else:
+        setup_uv["with"]["enable-cache"] = value
+    monkeypatch.setattr(
+        "tests.test_workflow_toolchain_pins._workflows", lambda: workflows
+    )
+    with pytest.raises(AssertionError):
+        test_key_bearing_jobs_never_use_the_uv_cache()
 
 
 @pytest.mark.parametrize(
