@@ -77,9 +77,10 @@ passes only when all of these hold, and lists every reason otherwise:
   the apply-manifest trust root (``--apply-public-key`` or the signing
   broker's), and the newest signed record of the file is the one that lists it
   (``--base-ref`` adds the records of the base commit). It counts only
-  signatures that name an encoder run; earlier manifests (v1 HMAC,
-  jurisdiction-local) do not. There is no exception, wherever below the program
-  the file stands;
+  signatures that name an encoder run, and metadata migrations that provably go
+  back to one (``_without_a_run``); earlier manifests (v1 HMAC,
+  jurisdiction-local) do not count. There is no exception, wherever below the
+  program the file stands;
 * no input module is a hand-written composition;
 * the assembly has no refusal, and the file holds no entry but the stops;
 * no slot has two or more producers that its readers could mean (the walk
@@ -116,6 +117,7 @@ import tomllib
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from functools import lru_cache
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -1960,6 +1962,108 @@ def _names_an_encoder_run(payload: Mapping[str, Any]) -> bool:
     return kind == cli._OWNER_MODEL_RUN
 
 
+@lru_cache(maxsize=4)
+def _replayed_migration(root: Path, raw: bytes) -> Any:
+    """The metadata migration of a receipt, worked out again from its base commit."""
+
+    from axiom_encode import cli, retired_source_metadata
+
+    receipt = json.loads(raw)
+    schema, commit = receipt["plan"]["schema_version"], receipt["base_commit"]
+    if schema not in retired_source_metadata.PLAN_SCHEMAS:
+        raise ValueError("its receipt isn't one of a change to metadata alone")
+    files = cli._retired_source_metadata_base_files(root, commit, plan_schema=schema)
+    tree = cli._rulespec_migration_git(
+        root, "rev-parse", "--verify", "--end-of-options", f"{commit}^{{tree}}"
+    )
+    if receipt["base_tree"] != tree.strip():
+        raise ValueError("its receipt names another tree than its base commit has")
+    return retired_source_metadata.verify_migration_replay(
+        raw,
+        base_files=files,
+        prior_manifests={
+            entry["path"]: entry["prior_manifest"] for entry in receipt["files"]
+        },
+    )
+
+
+def _before_migration(
+    root: Path, payload: Mapping[str, Any], path: str, digest: str
+) -> tuple[dict[str, Any], str]:
+    """The record before a metadata migration, and the file's sha256 then."""
+
+    from axiom_encode import retired_source_metadata
+    from axiom_encode.corpus_resolver import read_bounded_regular_file
+
+    binding, prior = payload["retired_source_metadata"], payload["prior_manifest"]
+    if set(prior) != {"path", "sha256", "manifest"}:
+        # Any other owner is bound with its kind, and none of the kinds is a run.
+        raise ValueError("no record of an encoder run stood before it")
+    relative = Path(binding["receipt_path"])
+    if relative.parent != retired_source_metadata.RECEIPT_DIR:
+        raise ValueError(f"its receipt isn't in {retired_source_metadata.RECEIPT_DIR}")
+    raw = read_bounded_regular_file(
+        root, root / relative, label="its receipt", max_bytes=16 * 1024 * 1024
+    )
+    if hashlib.sha256(raw).hexdigest() != binding["receipt_sha256"]:
+        raise ValueError("its receipt isn't the one that the record binds")
+    migration = _replayed_migration(root, raw)
+    if migration.receipt_relative != relative:
+        raise ValueError("its receipt has another name than its content gives")
+    entries = [e for e in migration.receipt["files"] if e["path"] == path]
+    if not entries:
+        raise ValueError(f"its receipt is of other files than {path}")
+    [entry] = entries
+    if entry["after_sha256"] != digest:
+        raise ValueError("its receipt gives the file another content")
+    if entry["prior_manifest"] != {key: prior[key] for key in ("path", "sha256")}:
+        raise ValueError("its receipt names another record before it")
+    if _claims(prior["manifest"], (path,)) != {path: {entry["before_sha256"]}}:
+        raise ValueError("the record before it lists another content of the file")
+    return prior["manifest"], entry["before_sha256"]
+
+
+def _without_a_run(
+    root: Path, payload: Mapping[str, Any], path: str, digest: str, verifier: Any
+) -> str | None:
+    """Why a signed record of a file doesn't go back to an encoder run.
+
+    A record that names a run does. A metadata migration names none. It goes back
+    to a run if all of this holds, and in no other case:
+
+    * Its receipt is in the checkout, with the sha256 that the record binds, and
+      the replay from the receipt's base commit gives this receipt again. The
+      replay changes source metadata and renews proof pins, and nothing else, so
+      the rules are the ones that stood there before.
+    * By this receipt the file has the content that the record lists, and had the
+      content that the record before it lists.
+    * The record before it is signed, and goes back to a run itself.
+
+    The plan that gives a rule an end date uses the same tool, but it changes a
+    rule, so it doesn't count.
+    """
+
+    from axiom_encode import cli
+    from axiom_encode.corpus_resolver import UnsafeCorpusPathError
+
+    while payload.get("tool") == cli.RETIRED_SOURCE_METADATA_TOOL:
+        try:
+            payload, digest = _before_migration(root, payload, path, digest)
+        except (
+            LookupError,
+            TypeError,
+            AttributeError,
+            OSError,
+            ValueError,
+            RuntimeError,
+            UnsafeCorpusPathError,
+        ) as error:
+            return f"it migrates metadata, and that isn't proved: {error}"
+        if issue := _signature_issue(payload, verifier):
+            return f"the record before its metadata migration doesn't count: {issue}"
+    return None if _names_an_encoder_run(payload) else "it names no encoder run"
+
+
 def _claims(payload: Any, wanted: Iterable[str]) -> dict[str, set[str]]:
     """The wanted files that a manifest lists, each with its sha256."""
 
@@ -2014,9 +2118,10 @@ def signing_evidence(
 
     A manifest counts only when it is a root manifest of the current signed
     schema with an ed25519 signature that verifies against ``verifier``, has no
-    ``manual_exception``, names an encoder run, and is the newest signed record
-    of the file, also among the records of the base commit (``base``). A manifest
-    that does not parse fails the check: the evidence cannot be decided.
+    ``manual_exception``, goes back to an encoder run (``_without_a_run``), and is
+    the newest signed record of the file, also among the records of the base commit
+    (``base``). A manifest that does not parse fails the check: the evidence cannot
+    be decided.
     """
 
     evidence = SigningEvidence()
@@ -2066,8 +2171,8 @@ def signing_evidence(
                 found.append((path, label, payload, reason))
     for path, label, payload, reason in found:
         pair = (path, wanted[path])
-        if reason is None and not _names_an_encoder_run(payload):
-            reason = "it names no encoder run"
+        if reason is None:
+            reason = _without_a_run(root, payload, path, wanted[path], verifier)
         if reason is None and wanted[path] not in newest[path][1]:
             reason = f"{newest[path][2]} is newer and lists another version of the file"
         if reason is None:
