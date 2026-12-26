@@ -1908,6 +1908,122 @@ does so even where the text of that page or of the other pages says that the num
 else, such as "The number immediately before Approval Date is the maximum household size eligible
 for benefits."
 
+Without an effective date, the only accepted form is the first line of an Oklahoma CMS CHIP
+plan page, for example `Effective Date: 2 Approval Date: Oklahoma Title XXI Revised`.
+The same four-page minimum and constant offset apply. On each page used, the line must occur
+only once. A year, month, day or digit cue on the next nonblank line, or a reference to the
+“Effective Date above” anywhere below, rules that page out. An existing top-edge proof takes
+precedence. Other explanations in prose can still escape these checks.
+
+## Numbers that only name something
+
+Section numbers, act and form numbers, the year of a date, footnote marks and the count of
+a printed list mostly name something. Numeric recall doesn't ask a module for them in these
+printed forms
+([`numeric_recall_identifier_forms.py`](../src/axiom_encode/harness/numeric_recall_identifier_forms.py)):
+
+| Text | Not asked for | What has to be there |
+|---|---|---|
+| `OMB Control Number: 0938-1148` | both halves | the label, and four digits on each side; without a word for "number" one half needs a leading zero |
+| `Public Act 24-81`, `P.A. 24-81` in a Connecticut or Illinois unit | both halves | the label |
+| `Effective October 1, 2026 $616` | the 2026 | the word `Effective`, then month, day, comma and year directly before the dollar sign, and none of the three signs below that the date decides who gets the amount |
+| `CHANGE #04-2026 OCTOBER 01, 2026 360.01 DEDUCTIONS AND MAXIMUM ...` in a manual | the 360.01 | the citation path names section 360, the page's change notice stands directly before, a title follows that names no rate, factor or size and opens with no amount, and no other section's number stands before a title |
+| `referenced in 220.04 Loss of ...` in a manual or regulation of section 220 | the 220.04 | the citation path names section 220, the words before the number point to a section, and a word with a capital, a subdivision or the end of the sentence follows |
+| `provided at 364.400 (G)` in a regulation of section 364 | the 364.400 | the subdivision in brackets |
+| `Page 1 1.1 Standards ... 1.2 Formula ...` in a manual | each number of the run | the page's own header directly before, no gap, eight words or more between two numbers, titles that open differently, and no other `1.<n>` on the page |
+| `1 For SNAP purposes, ...` at the start of a line | the 1 | marks from 1 up to this number stand earlier, each glued to a word in small letters (`an elderly1 member`); no second line below starts with this number, no line beside it with the next one, and no numbered note is without its mark; the note opens with a function word and has eight words or more |
+| `four (4) criteria ... all of the following criteria: 1. ... 4. ...` | the four | the noun is requirements, criteria, conditions or tests, `all of the following` names the same noun, exactly four numbered items follow, and the sentences hold no word for a visit, service, treatment, item, unit, period of time, pregnancy, admission, person or amount |
+| `Digitally signed by ... Date: 2026.08.21 ... 10:39:52 -04'00'` | the 04 | the signature and its date stand before the clock time |
+| `(42 U.S.C. Sec. 8621`, `under 42 U.S.C. Sec. 8621` | the 42 | a bracket, a comma or a word like `under` stands before the title, and neither of the two lines above names an age, a limit or a rate |
+
+The number is left out only in that place. When a part is missing, the check goes on asking:
+`October 1, 2026 $616`, `360.01 Basic Grant`, `provided at 360.01 a month`, `four (4) visits
+per year`.
+
+**A date that decides.** The year before an amount stays when
+
+- the text has a second, different date behind `Effective` or directly before a dollar sign,
+  in a row, in a column or alone on its line. A date doesn't count when its sentence goes on
+  in small letters and holds no amount or percentage. So Colorado's 4.407.31, which opens
+  with `Effective October 1, 2008, a four-tiered ... allowance deduction was implemented`,
+  isn't asked for the 2025 of `Effective October 1, 2025 $594`, and the 2008 is read as
+  before;
+- the date's sentence, the sentence it follows or the heading above it has a word of a claim
+  or a comparison: claim, filed, date of service, contract, coverage, balance, born, prior
+  to, before, after, through, until, since, as of, between;
+- the words behind the amount go on with `for`, `if`, `when`, `and`, `or` or `to`.
+
+**Two readings of a page.** In a text without line breaks, a footnote opens behind a full
+stop, a space and a capital letter or a digit. `FNS unit` and `FNS units`, North Carolina's
+name for the household, don't count as the word "unit".
+
+An amending text prints the old amount in brackets: `amended to read as follows: ... is
+[$1,062] $1,100`. Behind these words the number reader drops a bracket that holds one
+dollar amount of 1,000 or more when a new dollar amount follows directly. The words hold up
+to the next heading, appendix, schedule or section. Elsewhere both amounts stay, and so does
+`[1,062]` without the sign, which can be a list of two numbers.
+
+**What these forms can still misread.** They read the text around a number, not its
+meaning, so a module isn't asked for the value in made-up texts like these:
+
+- one single date behind a condition in other words: `Households certified`, then
+  `Effective January 1, 2026 $625`;
+- an amount that equals a number of the page's own section: `360.01 GRANT PER MONTH` behind
+  the change notice of section 360, or `the amount found in 360.01 Basic Grant`;
+- a table of one row under a glued mark: `Number of cars excluded1`, then `1 If the car is
+  used to get to work on every day.`;
+- a number of tests to carry out: `must run four (4) tests`, with the four listed;
+- a value before a citation in a column of another name: `Term in months Authority`, then
+  `Under 18 U.S.C. Sec. 921`;
+- two rates in force inside the amended provision itself, one of them in brackets.
+
+## A dated share of the poverty level
+
+The formula check (`complete-source-unit:tests/formula-branch-unwitnessed`) reads the
+operations that a clause names. It takes the slashes of a date such as `03/01/2026` for
+a division, so it asks a formula to divide. One kind of clause is read more closely: it
+prints a slash date and one percentage, and the percentage is taken of the poverty level,
+as in "200% of the current Federal Poverty Level (FPL) is used for all of the following:
+Effective 03/01/2026, the maximum gross monthly income of ...". There, one form of
+formula is read for certain: plain numbers and rates times one amount whose name says
+that it is the monthly poverty level.
+
+- If the numbers come to the printed percentage, the date asks for no division. The rest
+  of the check goes on as if the date weren't printed. The formula version used by the
+  case must quote words printed once on the cited page, wholly inside this entry
+  after any opening colon. No part of the opening or another entry may appear in
+  that quotation. If the version is unclear, each formula version needs such a quote.
+- If the numbers come to a twelfth of the percentage, the formula is refused.
+
+Both decisions apply only when the date accounts for the division. A division
+instruction or fraction left after blanking dates keeps the ordinary check. So does
+a second percent sign, “percent” or “per cent”, even with a repeated or unrecognized
+number. The words “year”, “years”, “annual”, “annually”, “annum” and “yearly”
+also keep the ordinary check. The standalone “Previous Years” heading is outside
+the sentence.
+
+| Formula of the reached rule, for 200% | Result |
+|---|---|
+| `rate * monthly_poverty_level`, in any order or brackets | passes, was refused |
+| `rate * monthly_poverty_level / 12` | refused, passed before |
+| `rate * yearly_poverty_level / 12`, also as `* (1 / 12)` | passes as before |
+| a sum, a difference, `min`, `max`, rounding or a comparison without a division | refused as before |
+| a second amount, a wrong rate, a yearly level without `/ 12`, a level that doesn't say `monthly` | refused as before |
+
+The name says so if it holds `monthly` directly before or after `poverty_level`,
+`poverty_guideline`, `poverty_line`, `fpl`, `fpg`, `fpil` or `fpig`. Between them can stand
+`current`, `federal` or `income`; after them `amount` and a tail with `for` or `by`. It can
+also be the name of a table that the formula looks up. Only `current`, `federal`,
+`the` and US jurisdiction names or codes may prefix the name. For example,
+`az_current_monthly_federal_poverty_level` qualifies and `half_monthly_fpl` does not.
+
+Limits: names are trusted. A right rule stays refused if it compares, limits or rounds the
+product in place, or builds the level from a first amount and an addition for each person;
+put the product, or the level, in a rule of its own. A clause with another percentage or a
+yearly amount, a clause on any other amount, and the caption of a table of incomes are read
+as before, so their date still asks for a division. That demand also lets some wrong
+formulas pass, such as the rate times another amount divided by 12.
+
 ## The heading of a tax form
 
 In the marking "Protected B when completed" on a form of the Canada Revenue
@@ -2011,6 +2127,13 @@ within a version of every asserted output, here `2026-05`. Nothing rewrites the 
   into the `fix`, `expected` and `found` of the typed finding, which only the
   feedback shows. Tests pin the texts of this finding and of
   `temporal-dependency-coverage`.
+- A case that asserts a parameter itself never reaches the engine: the runner
+  reads the amount from the compiled program. It takes the version that the
+  engine would take
+  ([`parameter_version.py`](../src/axiom_encode/harness/parameter_version.py),
+  issue #3138). In a gap, and after an `effective_to` that no version follows,
+  the case fails with "has no version at" the day. `axiom-encode test` and
+  `validate` use the same function.
 - The search follows days, weeks, whole months and years. It preserves custom
   names as YAML text. If the interval is irregular, a version is unreadable or
   no common period fits, the advice gives only the earliest known date.

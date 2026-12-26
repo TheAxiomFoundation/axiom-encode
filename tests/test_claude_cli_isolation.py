@@ -1,5 +1,6 @@
 """Claude CLI children must use subscription auth, even with an API key upstream."""
 
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -15,12 +16,28 @@ def _upstream_environment():
 
 def test_claude_eval_cli_removes_only_anthropic_api_key(monkeypatch, tmp_path):
     calls = []
-    monkeypatch.setattr(evals, "scrub_attestation_signing_keys", _upstream_environment)
+    program = tmp_path / "bin" / "claude"
+    program.parent.mkdir()
+    program.touch(mode=0o755)
+    search_path = str(program.parent)
+    monkeypatch.setattr(
+        evals,
+        "scrub_attestation_signing_keys",
+        lambda: {**_upstream_environment(), "PATH": search_path},
+    )
+    completed = {
+        "type": "result",
+        "subtype": "success",
+        "is_error": False,
+        "num_turns": 1,
+        "stop_reason": "end_turn",
+        "result": "ok",
+    }
 
     @hides_environment
     def fake_run(cmd, **kwargs):
         calls.append((cmd, kwargs))
-        return SimpleNamespace(stdout='{"result": "ok"}', stderr="", returncode=0)
+        return SimpleNamespace(stdout=json.dumps(completed), stderr="", returncode=0)
 
     monkeypatch.setattr(evals.subprocess, "run", fake_run)
     response = evals._run_claude_prompt_eval(
@@ -30,8 +47,8 @@ def test_claude_eval_cli_removes_only_anthropic_api_key(monkeypatch, tmp_path):
     )
 
     assert response.error is None
-    assert calls[0][0][0] == "claude"
-    assert calls[0][1]["env"] == {"KEEP_ME": "unchanged"}
+    assert calls[0][0][0] == str(program)
+    assert calls[0][1]["env"] == {"KEEP_ME": "unchanged", "PATH": search_path}
 
 
 @pytest.mark.parametrize("local_context", [False, True])

@@ -1,3 +1,37 @@
+## 0.2.2552
+
+- Bind the short form of a long companion test to its file (#3202)
+- Give the real-engine job 75 minutes (#3205)
+- Read "133% FPG" and "133% FPL" as a percentage of the poverty amount (#3168)
+- Add an end date to named rules of a signed file (#3153)
+- Refuse a file that becomes a symlink while a validation overlay is made (#3189)
+- Guard: refuse links in protected folders and tell file kinds by the end of the name (#3171)
+- Give the Claude CLI encoder whole context files (#3130)
+- Start the next try when a companion test with long histories is over 512 KiB (#3175)
+
+## 0.2.2551
+
+- Numeric recall: page counter in a state plan footer without an effective date (#3115)
+- Read a parameter only inside its dates in companion tests (#3147)
+- Let a dated sentence on a share of the poverty level be witnessed (#3133)
+- Clone files on macOS when a validation overlay is made (#3180)
+
+## 0.2.2550
+
+- Name section 2(a) as what Rev. Proc. 2026-35, section 3.15(3) waits for (#3184)
+- Say what counts as a whole source document (#3144)
+
+## 0.2.2549
+
+- Release numbers that only name something from numeric recall (#3146)
+- Let a deferral in IRS guidance name the Code section its paragraph cites (#3159)
+- Read five more forms of numbered New Zealand rows (#3096)
+- Month grounding skips calendar-month names with `insured` or `required` before `month` (#3127)
+- Take the two "(or, if greater, earned income)" definitions of Rev. Proc. 2026-35, 3.06, as shown (#3160)
+- List proof excerpts that look scan-damaged (#3120)
+- Numeric extractor reads `per centimetre` and `percentile` as `per cent` and `percent` (#3117)
+- Read the dash in a yearly memo's subject line as typography (#3165)
+
 ## 0.2.2548
 
 - Read "equal to or less than X" as a limit that includes X (#3154)
