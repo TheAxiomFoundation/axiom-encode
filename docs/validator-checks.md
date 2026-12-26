@@ -2025,7 +2025,7 @@ and an entry only picks from them:
 
 | Kind | Printed form |
 |---|---|
-| `list_number` | `2.`, `2)` or `(2)` before an item, in a series 1, 2, ... without a gap or a stray number. The five pages on each side are read for the series. |
+| `list_number` | `2.` or `2)` before an item, in a series 1, 2, ... without a gap or a stray number. The five pages on each side are read for the series. |
 | `section_number` | `10.1 Uniform Standards ...` in a chapter that the citation path or the page names; `5500 - Vehicles`; the later numbers of `106 CMR 364.950 and 364.970` |
 | `part_number` | `Appendix 2:`, `Attachment 3.`, `Steps 1-10` |
 | `page_number` | the page of the citation path as the last word, behind `REVISED AUGUST 2026` |

@@ -352,13 +352,6 @@ STAYS = {
         1,
         "Rules: 1. Report changes",
     ),
-    "a count in brackets": (
-        MANUAL,
-        "Rules: (1) report changes and count adults (2) and children for the grant.",
-        "list_number",
-        "2",
-        "count adults (2) and children",
-    ),
     "a name with a number in brackets": (
         MANUAL,
         "Guam Alaska (Rural 1) Alaska (Rural 2) Hawaii",
@@ -631,11 +624,16 @@ def test_an_entry_frees_only_the_place_of_its_quote():
         (_entry("list_number", 2, 2), "holds no word"),
         (_entry("list_number", 2, "2. sign the form. Pay $45"), "also holds a sign"),
         (_entry("list_number", 2, "2. sign the form. Pay $45 a month"), "also holds"),
-        (_entry("list_number", 2, "size 4 1. report changes, 2. sign"), "also holds"),
+        (
+            _entry("list_number", 2, "size 4. Rules: 1. report changes, 2. sign"),
+            "also holds",
+        ),
     ],
 )
 def test_an_entry_that_does_not_hold_is_a_finding(entry, reason):
-    source = "size 4 1. report changes, 2. sign the form. Pay $45 a month."
+    source = "size 4. Rules: 1. report changes, 2. sign the form. Pay $45 a month."
+    good = _entry("list_number", 2, "2. sign the form")
+    assert not _of(REFUSED, _issues(source, MANUAL, [good]))
     issues = _issues(source, MANUAL, [entry])
     (refused,) = _of(REFUSED, issues)
     assert reason in refused and not _of(LISTED, issues)
@@ -655,8 +653,8 @@ def test_a_list_goes_on_from_the_page_before():
     """The pages beside the unit are read for the series; without them it isn't proven."""
 
     pages = {
-        8: "F. Group Homes 1. homes must register, 2. residents apply in person,",
-        9: "Group Homes 3. the home reports changes, 4. staff keep a list.",
+        8: "F. Shared Homes 1. homes must register, 2. residents apply in person,",
+        9: "Shared Homes 3. the home reports changes, 4. staff keep a list.",
     }
     source = pages[9]
     assert _ready_entries(source, MANUAL) == []
@@ -669,7 +667,7 @@ def test_a_list_goes_on_from_the_page_before():
         assert [entry["number"] for entry in entries] == [3, 4]
         assert _counted(source, MANUAL, entries) == []
         # Two amounts that the page before leaves without their labels.
-        pages[8] = "F. Group Homes 1. homes must register,"
+        pages[8] = "F. Shared Homes 1. homes must register,"
         assert _ready_entries(source, MANUAL) == []
         assert _counted(source, MANUAL, entries) == _counted(source, MANUAL)
 

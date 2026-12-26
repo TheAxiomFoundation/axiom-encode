@@ -28,7 +28,7 @@ which shows a reviewer each number in its line.
 A further kind is one entry in ``KINDS``, with its form. The forms:
 
 ``list_number``
-    ``2.``, ``2)`` or ``(2)`` before an item that starts with a letter. The series is
+    ``2.`` or ``2)`` before an item that starts with a letter. The series is
     the proof, not the words: on the page and the pages beside it the numbers of one
     style run 1, 2, ... without a gap, and no other number of that style stands among
     them. If an amount stood in the place of a label, the true label would be left
@@ -126,7 +126,6 @@ def _printed_as_a_value(text: str, span: _Span) -> bool:
 _LIST_STYLES = (
     re.compile(r"(?<![\w.,$¢£€%/\-–−(+=×*#§&'’])(?P<n>[1-9]\d?)\.(?=\s+\S|[A-Z])"),
     re.compile(r"(?<![\w.,$¢£€%/\-–−(+=×*#§&'’])(?P<n>[1-9]\d?)\)(?=\s+\S|[A-Z])"),
-    re.compile(r"(?<![\w.,$¢£€%/\-–−()\]])\((?P<n>[1-9]\d?)\)(?=\s+\S|[A-Z])"),
 )
 _ITEM = re.compile(r"(?:\s+[\"“‘'(•]?)?[^\W\d_]")
 _WORD_BEFORE = re.compile(r"(?P<word>[^\W\d_]+)[ \t\r\n]*\Z")
@@ -660,7 +659,11 @@ def _ready_line(text: str, label: LabelNumber, labels: Sequence[LabelNumber]) ->
     low, high = inside[0], inside[-1]
     for step in (-1, -1, 1, 1, 1):
         index = (low if step < 0 else high) + step
-        if 0 <= index < len(words) and not _holds_a_value(text, words[index], labels):
+        if (
+            0 <= index < len(words)
+            and re.search(r"[^\W\d_]", text[slice(*words[index])])
+            and not _holds_a_value(text, words[index], labels)
+        ):
             low, high = min(low, index), max(high, index)
     number = label.printed
     entry = {
