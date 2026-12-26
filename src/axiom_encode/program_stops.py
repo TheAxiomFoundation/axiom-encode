@@ -22,7 +22,9 @@ sentence that the engine prints. For a list ``people`` they are
   missing;
 * ``people_is_one_list``: only if the list fills several relations of the program:
   1, or a stop when they don't hold the same number of people;
-* ``answer_<output>``: the page's answer, once every list is stated.
+* ``answer_<output>``: the page's answer, once every list is stated. It begins on the
+  day since when every rule that it rests on has been in force. A month before that
+  gets no answer, also where the formula wouldn't need the missing amount.
 """
 
 from __future__ import annotations
@@ -44,7 +46,7 @@ HEADER = (
 SOURCE = "axiom-encode programs assemble"
 _A_STOP = f"{SOURCE}: a stop, no rule of law"
 
-_ALWAYS = "1900-01-01"
+ALWAYS = "1900-01-01"
 _NEVER = "9999-12-31"
 _STATED = "person_is_stated"
 
@@ -80,6 +82,8 @@ class Answer:
     #: ``yes``: a judgment; ``truth``: a boolean value; ``number``: any amount.
     kind: str
     people: tuple[People, ...]
+    #: Since when every rule on the way to the output has been in force.
+    start: str = ALWAYS
 
 
 def _words(entity: str) -> str:
@@ -90,7 +94,7 @@ def _entry(name: str, answer: Answer, dtype: str, formula: str, **more: Any) -> 
     return {
         "pattern": "derived_formula",
         "name": name,
-        "effective_from": _ALWAYS,
+        "effective_from": ALWAYS,
         "entity": answer.entity,
         "dtype": dtype,
         "period": answer.period,
@@ -124,7 +128,7 @@ def _stops(people: People, answer: Answer) -> list[dict]:
             "member_relation": f"people_{name}",
             "predicate": _STATED,
             "slot_entities": [PERSON, people.holder],
-            "effective_from": _ALWAYS,
+            "effective_from": ALWAYS,
             "source": _A_STOP,
         }
         for name, relation in zip(stated, people.relations, strict=True)
@@ -171,10 +175,12 @@ def _answer(answer: Answer) -> dict:
     elif checks:
         nothing = "false" if answer.kind == "truth" else "0"
         formula = f"if {checks}: {answer.name} else: {nothing}"
-    unit = {"unit": answer.unit} if answer.unit else {}
+    more = {"effective_from": answer.start}
+    if answer.unit:
+        more["unit"] = answer.unit
     source = f"{SOURCE}: the answer of {answer.ref}"
     return _entry(
-        f"{ANSWER}{answer.name}", answer, answer.dtype, formula, source=source, **unit
+        f"{ANSWER}{answer.name}", answer, answer.dtype, formula, source=source, **more
     )
 
 
