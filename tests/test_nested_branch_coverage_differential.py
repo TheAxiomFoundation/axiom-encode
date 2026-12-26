@@ -1144,6 +1144,7 @@ def _complete_source_obligations(module, complete_source_module, outline):
         branch.setdefault("required_principal_output", None)
         branch.setdefault("schedule", None)
         branch.setdefault("publisher_spans", None)
+        branch.setdefault("condition_items", ())
         # The worker answers in JSON, which has no sets.
         branch["rules_without_stray_numbers"] = sorted(
             branch.get("rules_without_stray_numbers", ())
@@ -1229,6 +1230,7 @@ def test_noncoverage_comparison_detects_the_us_sentence_branch(
         "required_principal_output": None,
         "schedule": None,
         "publisher_spans": None,
+        "condition_items": [],
         "rules_without_stray_numbers": [],
     }
     sentence_finding = (

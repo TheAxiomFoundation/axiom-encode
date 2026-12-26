@@ -47918,6 +47918,33 @@ def _listed_item_starts(
     return {item.start for item in items}
 
 
+# "Unless" after such a word lifts a bar, as after "no". So it does in an item that only
+# goes on from its lead: "(1) agricultural labor unless—", below "except—".
+_BAR_BEFORE_UNLESS = re.compile(r"\A[a-z]|\b(?i:zero|void|invalid|ineffective)\b")
+
+
+def _effect_fits_the_wording(clause: str) -> bool:
+    """Whether the effect read from a bare clause is the one that its words give.
+
+    "... if—" and "no ... unless—" allow; "no ... if—" and "... unless—" take away. Where
+    the effect reader has it the other way round, only the reversed rule would count.
+    """
+
+    effect = _source_exception_effect_requirement(clause)
+    if effect not in {"enable", "exclude"}:
+        return True
+    lifts = re.search(r"\b(?:unless|except\s+if)\s*[:—]\s*$", clause, re.I) is not None
+    denies = re.search(r"\b(?:no|not|nor|never|none|neither|cannot)\b", clause, re.I)
+    shuts_out = re.search(
+        r"\b(?:ineligible|excluded|disqualified|unqualified)\b", clause, re.I
+    )
+    denied = (denies is None) != (shuts_out is None) or (
+        lifts
+        and _BAR_BEFORE_UNLESS.search(_strip_source_clause_marker(clause)) is not None
+    )
+    return (effect == "enable") == (denied == lifts)
+
+
 def _source_exception_branches(
     source_text: str,
     *,
@@ -48078,7 +48105,7 @@ def _source_exception_branches(
                 r"(?:if|unless)\s*[:—]",
                 _source_exception_condition_text(branch_text),
                 re.I,
-            ):
+            ) and _effect_fits_the_wording(branch_text):
                 # Match each child separately. A period can end an item without
                 # ending the list, and later prose need not be a condition.
                 starts = _listed_item_starts(branches, owner, branch_end) & {

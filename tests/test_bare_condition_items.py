@@ -165,6 +165,76 @@ def test_an_item_gives_the_direction(outcome, name, shown):
     assert _missing(source, name, inverse=right)
 
 
+# 26 U.S.C. 224(d)(2) and 25C(h)(1), shortened. The effect reader takes both for
+# "exclude".
+TIP = (
+    "Such term shall not include any amount received by an individual unless—\n\n"
+    "(A) such amount is paid voluntarily, and\n\n"
+    "(B) the trade or business is not a specified service trade or business."
+)
+PRODUCT = (
+    "No credit is allowed for any item of specified property placed in "
+    "service after December 31, 2024, unless—\n\n"
+    "(A) such item is produced by a qualified manufacturer, and\n\n"
+    "(B) the taxpayer includes the product identification number on the return."
+)
+
+
+@pytest.mark.parametrize(
+    ("source", "name"),
+    [
+        (TIP, "amount_paid_voluntarily"),
+        (PRODUCT, "item_produced_by_qualified_manufacturer"),
+    ],
+)
+def test_a_reversed_rule_does_not_count_after_no_unless(source, name):
+    # Neither the right rule nor the reversed one, as without the listed items.
+    assert _missing(source, name)
+    assert _missing(source, name, inverse=True)
+
+
+def test_a_plain_direction_still_counts():
+    plain = PRODUCT.replace("No credit", "A credit").replace("unless—", "if—")
+    name = "item_produced_by_qualified_manufacturer"
+    assert not _missing(plain, name)
+    assert _missing(plain, name, inverse=True)
+
+
+@pytest.mark.parametrize(
+    ("clause", "fits"),
+    [
+        ("A person is eligible if—", True),
+        ("(2) a person is eligible if—", True),
+        ("A person is not eligible if—", True),
+        ("A person is ineligible if:", True),
+        ("The vehicle is excluded if:", True),
+        ("A person is disqualified if:", True),
+        ("A person is unqualified if:", True),
+        ("Coverage is required unless—", True),
+        ("The refund shall not be allowed unless:", True),
+        ("Coverage is required if:", True),
+        ("No credit is allowed for an item if—", False),
+        ("No credit is allowed for an item unless—", False),
+        ("The amendment may not take effect unless—", False),
+        ("Nor may the county pay a benefit unless—", False),
+        ("The county may never pay a benefit unless—", False),
+        ("None of the amount shall be paid unless—", False),
+        ("Neither parent may apply unless—", False),
+        ("The county cannot pay a benefit unless—", False),
+        ("The numbers shall not be released to the public, except if:", False),
+        ("Shares shall not be excluded if—", False),
+        ("Except as otherwise provided, the sale is exempt if:", False),
+        ("The credit amount shall be zero unless—", False),
+        ("The sale is void unless—", False),
+        ("The sale is invalid unless—", False),
+        ("The election shall be ineffective unless:", False),
+        ("(1) agricultural labor unless—", False),
+    ],
+)
+def test_the_effect_read_must_fit_the_wording(clause, fits):
+    assert sc._effect_fits_the_wording(clause) is fits
+
+
 @pytest.mark.parametrize(
     "item",
     [
