@@ -1962,7 +1962,7 @@ _CFR_SECTION_SIGN_CITATION = re.compile(
     + _CFR_CITATION_END
     + _CFR_NO_OTHER_INSTRUMENT
 )
-# One paragraph whose choice of amount may be deferred on a bare Code section:
+# One paragraph whose choice of amount may be deferred on the Code:
 # Rev. Proc. 2026-35, section 3.15(3), for the 2027 standard deduction. It prints
 # `§ 63(f)` without its title, and which amount applies turns on a filing status,
 # which a module may not declare as an input. The route is bound to this place and
@@ -1976,9 +1976,11 @@ _AGED_OR_BLIND_PARAGRAPH = re.compile(
     r"increased to \$(?P<higher>\d{1,3}(?:,\d{3})*) if the individual is also "
     r"unmarried and not a surviving spouse\."
 )
-_AGED_OR_BLIND_REASON = re.compile(
-    r"(?:Paragraph \(3\) cannot|Cannot) be computed until "
-    r"(?:26 U\.S\.C\. |§ |section )63\(f\) is encoded\."
+# Section 63(f) has its own file, which waits for the surviving spouse definition of
+# section 2(a). So the one accepted reason names section 2(a) as the missing part.
+_AGED_OR_BLIND_REASON = (
+    "Cannot be computed until the surviving spouse definition in 26 U.S.C. 2(a) is "
+    "encoded, which 26 U.S.C. 63(f) needs for the choice between the two amounts."
 )
 # Any title reads the section-sign form where only a citation's span is used.
 _CFR_SPAN_ONLY_TITLE = "0"
@@ -21183,7 +21185,7 @@ def _aged_or_blind_paragraph_waits_on_code_section(
     source_text: str,
     branches: Sequence[SourceStructureBranch],
 ) -> bool:
-    """Whether Rev. Proc. 2026-35, section 3.15(3) is deferred on 26 U.S.C. 63(f).
+    """Whether Rev. Proc. 2026-35, section 3.15(3) waits for 26 U.S.C. 2(a).
 
     The paragraph must stand once on the page, because a deferral covers every
     branch with its path: two such branches joined don't fit the wording, and no
@@ -21198,7 +21200,7 @@ def _aged_or_blind_paragraph_waits_on_code_section(
     if (
         paragraph is None
         or source_text.count("(3)") != 1
-        or not _AGED_OR_BLIND_REASON.fullmatch(reason)
+        or " ".join(reason.split()) != _AGED_OR_BLIND_REASON
     ):
         return False
     amount, higher = (
