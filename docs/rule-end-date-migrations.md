@@ -106,9 +106,10 @@ them with the release, letter by letter. The plan is refused when one letter dif
 when a row is missing, is one too many or stands in another place. The rows around the
 day are always there, because no text says reliably whether it is complete.
 
-A row with more than 6,000 characters is refused, also as a neighbour: name a smaller
-row that prints the day. So is a row whose own parts are stored below it with text that
-it lacks.
+A row with more than 6,000 characters is refused: name a smaller row that prints the day
+or the amount. When the parent or a neighbour is too long, no smaller row helps, and such
+a day needs a new encoding. A row whose own parts are stored below it with text that it
+lacks is refused too.
 
 ## What it writes
 
@@ -262,7 +263,10 @@ Before the approval, the first job of the run prints on the page of the run:
 - the date that counts, and the claim in words
 - the whole row that gives the day, with that date marked, and every date of the row when
   it prints more than one
-- the rows around it, and the rows that say what changed
+- the rows around it, and which of them the plan doesn't name
+- that rows further up aren't there, and above which row the line that opens a list can
+  stand
+- the rows that say what changed
 - the new amounts that the plan names, or the rules of other files that lose their answer
 
 GitHub shows this under "Summary" when the job has ended. The name of the run shows the

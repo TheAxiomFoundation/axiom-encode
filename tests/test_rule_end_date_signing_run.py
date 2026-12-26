@@ -302,6 +302,10 @@ The row after it, `us/statute/26/2`:
 
     Nobody pays a fee.
 
+Not on this page, because the plan names none: the row above it, the row before it. If the law release has one, the run signs nothing.
+
+Rows further up aren't shown. If the text begins inside a list, the line that opens the list can stand above `us/statute/26/1`: open the source there.
+
 The plan claims that `pregnant_limit` changes to `1.85`, by the row `us/statute/26/1`. This run doesn't write that.
 
 **Read the texts before you approve.** The tool reads no words. It can't tell whether the law says what the plan claims ("until March 31" can mean two days), or whether the day is about these rules. The texts come from the plan. After the approval the run compares each of them, and which rows stand beside the first one, with the law release, and signs nothing if a letter differs. Nobody has looked for users of these rules outside the rules repository. No plan takes an end back.
@@ -361,6 +365,54 @@ def test_the_page_promises_no_new_amount():
             "amount." in text
         )
         assert "first day of the new one" not in text.lower()
+
+
+ABOVE = stored_row("us/statute/26", "parent", None, heading="Title 26")
+BEFORE = stored_row("us/statute/26/0", "before", "(2) Benefits for others.")
+
+
+def page(*rows):
+    return stated_day.shown(
+        payload(stored_text=[stored_row(CITATION, "day", BODY), *rows])
+    )
+
+
+def test_the_page_says_which_side_has_no_row():
+    after = stored_row(NEXT, "after", "More.")
+    none = "Not on this page, because the plan names none: "
+    for rows, missing in (
+        ([], "the row above it, the row before it, the row after it"),
+        ([ABOVE, BEFORE], "the row after it"),
+        ([ABOVE, after], "the row before it"),
+        ([BEFORE, after], "the row above it"),
+    ):
+        assert f"{none}{missing}. If the law release has one, the run" in page(*rows)
+    assert none not in page(ABOVE, BEFORE, after)
+
+
+def test_the_page_says_where_the_line_that_opens_a_list_can_stand():
+    for rows, top in (
+        ([], f"`{CITATION}`"),
+        ([ABOVE], "`us/statute/26`"),
+        ([ABOVE, BEFORE], "`us/statute/26/0`"),
+        (
+            [BEFORE, {**BEFORE, "corpus_citation_path": "us/a"}],
+            "`us/statute/26/0` or `us/a`",
+        ),
+    ):
+        text = page(*rows)
+        assert "Rows further up aren't shown. If the text begins inside a list" in text
+        assert f"opens the list can stand above {top}: open the source there." in text
+    # It stands with the rows around the day, before those that say what changed.
+    row = stored_row("us/statute/26/9", "new-state", NEW_AMOUNT)
+    amount = {**AMOUNT, "corpus_citation_path": "us/statute/26/9"}
+    text = stated_day.shown(
+        payload(
+            new_state={"kind": "amounts", "amounts": [amount]},
+            stored_text=[stored_row(CITATION, "day", BODY), row],
+        )
+    )
+    assert text.index("Rows further up") < text.index("The row that says what changed")
 
 
 def test_the_page_marks_the_day_that_the_plan_chose():

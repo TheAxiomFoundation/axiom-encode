@@ -518,11 +518,13 @@ def test_a_row_is_named_whole():
         ([{**stored_row(CITATION, "day", BODY), "cut": 1}], "must contain exactly"),
         (
             [stored_row(CITATION, "day", BODY + " " * 6000)],
-            f"has {len(BODY) + 6000} characters; the page shows 6000 at most",
+            f"has {len(BODY) + 6000} characters; the page shows 6000 at most, so name a "
+            "smaller row",
         ),
         (
             [stored_row(CITATION, "day", BODY), stored_row(NEXT, "after", "x" * 6001)],
-            "has 6001 characters",
+            "has 6001 characters; the page shows 6000 at most, so a day beside this row "
+            "needs a new encoding",
         ),
     ],
 )

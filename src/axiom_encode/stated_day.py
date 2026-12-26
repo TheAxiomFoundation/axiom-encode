@@ -43,6 +43,7 @@ PLACES: Final = {
     "after": "The row after it",
     "new-state": "The row that says what changed",
 }
+_BESIDE = ("parent", "before", "after")
 DAY: Final = timedelta(days=1)
 # A longer row can't be read on the page. Most stored rows with a date are shorter.
 MAX_ROW: Final = 6_000
@@ -217,7 +218,12 @@ def _require_stored_text(section: Mapping[str, Any]) -> dict[str, str]:
         if (size := max(len(heading or ""), len(text or ""))) > MAX_ROW:
             raise ValueError(
                 f"the stored text of {path} has {size} characters; the page shows "
-                f"{MAX_ROW} at most, so name a smaller row"
+                f"{MAX_ROW} at most, so "
+                + (
+                    "a day beside this row needs a new encoding"
+                    if row["stands"] in _BESIDE
+                    else "name a smaller row"
+                )
             )
         texts[path] = text or ""
         places.append((path, row["stands"]))
@@ -370,6 +376,29 @@ def _block(row: Mapping[str, Any], marks: list[tuple[int, int]]) -> str:
     return "".join(f"    {line}".rstrip() + "\n" for line in lines)
 
 
+def _not_shown(rows: list[Mapping[str, Any]]) -> list[str]:
+    """What a person can't see from the rows alone: which of them are not there."""
+
+    paths: dict[str, list[str]] = {stands: [] for stands in PLACES}
+    for row in rows:
+        paths[row["stands"]].append(_plain(row["corpus_citation_path"]))
+    missing = [
+        PLACES[stands].replace("The", "the") for stands in _BESIDE if not paths[stands]
+    ]
+    top = paths["before"] or paths["parent"] or paths["day"]
+    notes = [
+        "Rows further up aren't shown. If the text begins inside a list, the line that "
+        f"opens the list can stand above {' or '.join(top)}: open the source there.\n"
+    ]
+    if missing:
+        notes.insert(
+            0,
+            "Not on this page, because the plan names none: "
+            f"{', '.join(missing)}. If the law release has one, the run signs nothing.\n",
+        )
+    return notes
+
+
 def shown(plan: Mapping[str, Any]) -> str:
     """What a person has to see before the signature: the stored law and the claim."""
 
@@ -398,11 +427,15 @@ def shown(plan: Mapping[str, Any]) -> str:
             "chose this one.\n"
         )
     marks = [(start, end) for start, end, days in dates if day in days]
-    for row in rows:
-        parts += [
-            f"{PLACES[row['stands']]}, {_plain(row['corpus_citation_path'])}:\n",
-            _block(row, marks if row is rows[0] else []),
-        ]
+    beside = [row for row in rows if row["stands"] != "new-state"]
+    changed = [row for row in rows if row["stands"] == "new-state"]
+    for group, notes in ((beside, _not_shown(beside)), (changed, [])):
+        for row in group:
+            parts += [
+                f"{PLACES[row['stands']]}, {_plain(row['corpus_citation_path'])}:\n",
+                _block(row, marks if row is rows[0] else []),
+            ]
+        parts += notes
     if state["kind"] == PROGRAM_CHANGED:
         readers = [
             f"{_plain(entry['path'])} ({_plain(entry['rule'])})"
