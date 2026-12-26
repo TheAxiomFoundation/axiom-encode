@@ -1293,9 +1293,10 @@ The whole-tree validation of the writer takes hours, so try the candidate first:
 the workflow `whole-tree-validation-timing.yml` runs it on the same runner class
 without a signature, a secret or an approval (inputs `rulespec_ref`,
 `candidate_ref`, `module_path`, `citation`). Its report lists what the
-behaviour-change record must declare. A pass there is no admission: the signing
-run validates again (`docs/reviewed-replacement-cross-jurisdiction.md`,
-"Validation time").
+behaviour-change record must declare (`record_must_declare`) and, apart from it,
+the rules that the candidate adds (`added_rules`). Read both. A pass there is no
+admission: the signing run validates again
+(`docs/reviewed-replacement-cross-jurisdiction.md`, "Validation time").
 
 ```json
 {

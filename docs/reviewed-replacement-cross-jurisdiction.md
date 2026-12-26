@@ -597,11 +597,14 @@ module can meet the whole-tree validation before the signing run is approved.
   (`record_must_declare`) and, apart from it, the rules that the candidate adds
   (`added_rules`): the lane asks for no declaration of an added rule and refuses
   one. A difference that nobody meant stands in one of the two lists, so the
-  author reads both. A rule's source, summary and proof are not compared.
+  author reads both. Not compared: a rule's source, summary and proof, the
+  module's own summary, source pin and proof setting, and the description of an
+  input.
 - What no record can settle refuses before anything is compiled: for example a
-  removed rule that another module reads, a dropped or changed `source_relation`
-  rule, a dropped `module.proof_validation.required: true`, or a module with no
-  rules. The lane's own functions decide each of them.
+  removed rule that another module reads, a `source_relation` rule whose type,
+  target, authority, value or delegation is lost, a dropped
+  `module.proof_validation.required: true`, or a module with no rules. The
+  lane's own functions decide each of them.
 - Anything but a pass ends red. The report gives the result, the refusals, the
   paths of the units that hold the module and the times.
 - The validation refuses a candidate whose own companion test gains, loses,
@@ -610,16 +613,22 @@ module can meet the whole-tree validation before the signing run is approved.
   trial: `companion_cases` in the report gives it, the case names of both sides,
   the cases that fail and the number of other refusals.
 - A case of that test which fails on both trees passes the whole-tree
-  validation. The signing run's validation of the module refuses every failing
-  case, so the trial refuses it too.
+  validation. The signing run's validation of the module runs the cases again
+  and refuses those that fail there, so the trial refuses such a case too. In a
+  few forms the trial is the stricter of the two: a quoted whole number (`'120'`
+  where the module gives the integer 120) fails in the trial, as it does under
+  `axiom-encode test`, and passes in the signing run's validation.
 - A module that another module pins cannot be tried. The lane also has a form of
   candidate that refreshes those pins (the pin cascade). The trial refuses such a
   commit by the path of the pinning module, and without the refresh the
   validation stops at the pin.
 - A pass covers `replacement_check` and the whole-tree validation only. The
   signing run also checks the pull request and its review, the owner manifests,
-  the behaviour-change record itself, and the module's proof and source text
-  against the corpus.
+  the behaviour-change record itself, the module's proof and source text
+  against the corpus, and the cases of the module's test with a reading of its
+  own. So a green run can still hold a case that the signing run refuses: a case
+  of a parameter that is dated before the parameter's first version, or a case
+  without a `name` or a `period`.
 
 In both modes the report gives the selected and the
 skipped tests and the units that hold the replaced module, by kind. When tests

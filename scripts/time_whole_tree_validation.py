@@ -32,7 +32,8 @@ runs. The engines and the test executor read its module and test as data.
 
 What the signing run also checks and this does not: the pull request and its
 review, the owner manifests, the behaviour-change record of the dispatch, the
-module's proof and source text against the corpus.
+module's proof and source text against the corpus, and the cases of the module's
+test with a reading of its own.
 
 STAND-IN, without them: this measures TIME, not correctness. The candidate tree
 is the base tree with one trailing YAML comment line after ``UNIT``, which never
@@ -138,16 +139,19 @@ CANDIDATE_NOTE = (
     "The candidate tree is the tree of candidate.commit. It differs from the tree "
     "of rulespec_commit in candidate.changed_files only. The signing run also "
     "checks what this run does not: the pull request and its review, the owner "
-    "manifests, the behaviour-change record of its dispatch, and the module's "
-    "proof and source text against the corpus."
+    "manifests, the behaviour-change record of its dispatch, the module's proof "
+    "and source text against the corpus, and the cases of the module's test with a "
+    "reading of its own. So a green run can still hold a case that the signing run "
+    "refuses."
 )
 DECLARED_NOTE = (
     "What replacement_check finds between the two modules. The signing run takes "
     "a behaviour-change record from its dispatch and refuses one that does not "
     "declare exactly what record_must_declare lists. It asks for no declaration of "
     "an added rule and refuses one, so added_rules is a list of its own. Read both: "
-    "a change here that nobody meant is a fault of the candidate. A rule's source, "
-    "summary and proof are not compared."
+    "a change here that nobody meant is a fault of the candidate. Not compared: a "
+    "rule's source, summary and proof, the module's own summary, source pin and "
+    "proof setting, and the description of an input."
 )
 WORK_NOTE = (
     "work.*.*.seconds is summed over parallel workers, so it can exceed the "
@@ -635,16 +639,17 @@ def record_cases(recorder: Recorder, report: dict, module: str) -> None:
 
     The whole-tree validation refuses a case that passes on main and fails on the
     candidate, not one that fails on both or that it did not compare. The signing
-    run's validation of the module refuses every failing case, so this adds a
-    refusal for those: a green run holds no failing case of the module.
+    run's validation of the module runs the cases again and refuses those that
+    fail there, so this adds a refusal: a green run holds no case that fails here.
     """
     failing, refusals = failing_cases(report, module), report["refusals"]
     for name in failing["candidate"] or []:
         if f"{module}: companion case {name} fails on C" not in refusals:
             refusals.append(
                 f"{module}: companion case {name} fails on the candidate. The "
-                "whole-tree validation does not refuse that; the signing run's "
-                "validation of the module refuses every failing case"
+                "whole-tree validation does not refuse that. The signing run's "
+                "validation of the module runs the case again and refuses it unless "
+                "it passes there, as one with a quoted whole number can"
             )
             report["passed"] = False
     of_names = {f"{module}: {text}" for text in CASE_REFUSALS}
