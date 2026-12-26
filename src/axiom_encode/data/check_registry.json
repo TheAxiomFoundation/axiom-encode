@@ -2382,10 +2382,10 @@
     {
       "category": "rulespec:requirement-mark",
       "cause": "encoder_output",
-      "fix": "Copy the sentence that states the requirement word for word from this page, without an ellipsis. A requirement that only another page states takes no mark here. If the page states no requirement for the benefit, write `requirement: null`: a repair that only leaves the mark out keeps it.",
+      "fix": "Copy the whole sentence that states the requirement word for word from this page, from its first word to its full stop, without an ellipsis. A requirement that only another page states takes no mark here. If the page states no requirement for the benefit, write `requirement: null`: a repair that only leaves the mark out keeps it.",
       "gate": "ci",
       "id": "rulespec:requirement-mark/quote",
-      "requires": "`metadata.requirement.quote` stands word for word in the text of the module's own `corpus_citation_path`.",
+      "requires": "`metadata.requirement.quote` stands word for word in the text of the module's own `corpus_citation_path` and is at least one whole sentence or list item of it.",
       "severity": "important",
       "site": "axiom_encode/harness/requirement_marks.py:find_requirement_mark_issues",
       "title": "The quote of a requirement mark is not on the page",

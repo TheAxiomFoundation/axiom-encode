@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 import bisect
 import contextlib
+import copy
 import ctypes
 import functools
 import hashlib
@@ -259,14 +260,32 @@ from .policyengine_runtime import (
     PolicyEngineRuntimeError,
 )
 from .pricing import estimate_anthropic_refusal_cost_usd, estimate_usage_cost_usd
-from .proof_validator import find_interpretation_yaml_issues
+from .proof_validator import (
+    _rule_proof,
+    find_interpretation_yaml_issues,
+    is_typographic_excerpt_alignment,
+    proof_source_evidence_texts,
+    rule_proof_atoms,
+)
 from .publisher_history_notes import (
     HISTORY_METADATA_KEYS,
     HISTORY_NOTES_KEY,
     publisher_history_notes,
 )
 from .publisher_spans import corpus_publisher_spans
-from .requirement_marks import MARK_KEY, keep_requirement_marks, requirement_mark
+from .repair_answer import (
+    REPAIR_START_KEYS,
+    RULES_SHARED_TEXT,
+    repair_answer_issue,
+    repair_start_day_issue,
+    rules_share_text,
+)
+from .requirement_marks import (
+    MARK_KEY,
+    keep_requirement_marks,
+    repeated_mark_problem,
+    requirement_mark,
+)
 from .source_completeness import (
     _deferral_anchor_bases,
     _rulespec_target_base,
@@ -288,7 +307,9 @@ from .start_date_evidence import (
     publisher_heading_in_records,
     refused_revision_dates_text,
     start_date_evidence_from_metadata,
+    version_bound,
 )
+from .unique_key_yaml import safe_load_unique_keys_with_position
 from .validator_pipeline import (
     ExistingTargetOracleContract,
     NumericOccurrence,
@@ -12046,8 +12067,14 @@ def generalist_review_source(
 #: number of items the step changed (1 when it reports no items). The entry of
 #: a retry overlay also lists, as `interpretation_repairs`, the readings that
 #: it restored, removed or replaced, and those that the model sent again with
-#: other content, with their old and new status. Recorded only: no step and no
-#: gate reads it. Trimming leading or trailing whitespace
+#: other content, with their old and new status. As `repair_starts` it lists the
+#: rules whose start alone a short answer moved, in this try or in the one that it
+#: builds on: old and new day, cited document and quote. `start_now` or `quote_now`
+#: says what a later whole rule put in their place. The entry `rules_shared_text`
+#: says that the rules of the model's text held an anchor, an alias or a merge key;
+#: the next try then takes no short answer, and its prompt offers none. It is a
+#: note, so no count of repairs includes it. Recorded only: no gate reads it.
+#: Trimming leading or trailing whitespace
 #: and binding `module.source_verification` are not repairs and are not
 #: recorded. `None` outside a recording invocation.
 _PIPELINE_REPAIRS: ContextVar[list[dict[str, object]] | None] = ContextVar(
@@ -12479,6 +12506,8 @@ def _apply_generated_eval_repairs(
         repairs.extend(
             f"proof_excerpt:{reference}" for reference in reanchored_excerpts
         )
+        if reanchored_excerpts:
+            _record_corrected_repair_start_quotes(rulespec_file)
         changes.step("proof_excerpt", len(reanchored_excerpts))
         if attempted_refs:
             repair_log = ",".join(reanchored_excerpts)
@@ -13139,6 +13168,7 @@ def _run_prompt_eval_with_empty_artifact_retry(
     artifact_root: Path | None = None,
     repair_candidate: ValidationRetryCandidate | None = None,
     required_test_case_contracts: Sequence[Mapping[str, object]] = (),
+    repair_base: str | None = None,
 ) -> tuple[EvalPromptResponse, bool, int, frozenset[Path]]:
     """Run an eval within the execution-identity-bound artifact attempt limit."""
 
@@ -13176,6 +13206,7 @@ def _run_prompt_eval_with_empty_artifact_retry(
                 repair_candidate=repair_candidate,
                 required_test_case_contracts=required_test_case_contracts,
                 workspace_artifacts=response.workspace_artifacts,
+                repair_base=repair_base,
             )
         if _discard_artifacts_after_case_budget(
             response,
@@ -13229,6 +13260,7 @@ def _run_prompt_eval_with_empty_artifact_retry(
                     repair_candidate=repair_candidate,
                     required_test_case_contracts=required_test_case_contracts,
                     workspace_artifacts=retry_response.workspace_artifacts,
+                    repair_base=repair_base,
                 )
             if _discard_artifacts_after_case_budget(
                 response,
@@ -13513,6 +13545,16 @@ def _run_single_eval_once(
         relative_output,
         policy_repo_path=policy_path,
     )
+    # Only a run that generates from a repair candidate takes short answers, and the
+    # prompt offers none that the overlay would refuse whatever it says.
+    repair_starts = (
+        {"repair_starts": True}
+        if generate_from_candidate is not None
+        and not _candidate_shares_rules(
+            validation_retry_candidate or generate_from_candidate
+        )
+        else {}
+    )
     prompt = _build_eval_prompt(
         citation,
         mode,
@@ -13530,6 +13572,7 @@ def _run_single_eval_once(
         validation_retry_candidate=validation_retry_candidate,
         repair_candidate_tests_only=repair_candidate_tests_only,
         required_import_targets=required_import_targets,
+        **repair_starts,
     )
     generation_prompt_sha256 = _sha256_text(prompt)
     output_file = _contained_eval_output_file(output_root, runner.name, relative_output)
@@ -13734,6 +13777,15 @@ def _run_single_eval_once(
                     validation_retry_candidate if repair_candidate_tests_only else None
                 ),
                 required_test_case_contracts=required_test_case_contracts,
+                **(
+                    {
+                        "repair_base": (
+                            validation_retry_candidate or generate_from_candidate
+                        ).rulespec
+                    }
+                    if generate_from_candidate is not None
+                    else {}
+                ),
             )
         )
     mark_encode_phase(PHASE_STAGE_CANDIDATE)
@@ -15196,6 +15248,26 @@ Structured companion-test apply-admission contract:
 """
 
 
+#: The short answer for a rule whose start alone changes, which only a run with
+#: ``--generate-from-repair-candidate`` takes (:func:`_whole_repair_start_rules`).
+_REPAIR_START_INSTRUCTION = """\
+- When only the start of a rule changes, you may answer it in the short form below.
+  The encoder keeps every other word of the rule, sets the start of its one version
+  and adds the quote as an `effective_period` proof. Quote the words that date this
+  rule's own paragraph. Write the whole rule when it has more than one version or
+  when anything else in it changes, such as an old proof of the start that must go.
+  A rule that you do not name keeps its start.
+
+  format: rulespec/v1
+  rules:
+  - name: first_rate
+    repair_start: '2025-04-01'
+    repair_start_proof:
+      corpus_citation_path: <bound amendment document>
+      excerpt: <the words that date this paragraph>
+"""
+
+
 _SHORT_COMPANION_TESTS_NOTE = """\
 - The companion tests below are a short form of the file that was checked, with
   the same cases and values. Inside a case, an anchor such as `&id001` stands at
@@ -15215,6 +15287,7 @@ def _format_validation_retry_candidate(
     *,
     target_file_name: str,
     tests_only: bool = False,
+    repair_starts: bool = False,
 ) -> str:
     """Render one rejected candidate as untrusted, editable retry context."""
 
@@ -15332,6 +15405,8 @@ companion test file required by the task and deterministic validation.
     )
     if not tests_only:
         repair_instruction += _requirement_mark_repair_note(candidate.rulespec)
+    if repair_starts:
+        repair_instruction += _REPAIR_START_INSTRUCTION
     if candidate.prompt_tests is not None:
         repair_instruction = (
             f"{repair_instruction.rstrip()}\n{_SHORT_COMPANION_TESTS_NOTE}"
@@ -15399,6 +15474,7 @@ def _build_rulespec_eval_prompt(
     validation_retry_candidate: ValidationRetryCandidate | None = None,
     repair_candidate_tests_only: bool = False,
     required_import_targets: Sequence[str] = (),
+    repair_starts: bool = False,
 ) -> str:
     """Build the RuleSpec authoring prompt used by current evals."""
     if validation_retry_feedback and validation_retry_candidate is None:
@@ -16254,6 +16330,7 @@ Preferred principal output:
         validation_retry_candidate,
         target_file_name=target_file_name,
         tests_only=repair_candidate_tests_only,
+        repair_starts=repair_starts,
     )
     required_import_section = ""
     if required_import_targets:
@@ -17393,6 +17470,7 @@ def _build_eval_prompt(
     validation_retry_candidate: ValidationRetryCandidate | None = None,
     repair_candidate_tests_only: bool = False,
     required_import_targets: Sequence[str] = (),
+    repair_starts: bool = False,
 ) -> str:
     """Build a prompt-only eval request with explicit provenance rules."""
     with _verified_context_copies(workspace, context_files, runner_backend):
@@ -17414,6 +17492,7 @@ def _build_eval_prompt(
             validation_retry_candidate=validation_retry_candidate,
             repair_candidate_tests_only=repair_candidate_tests_only,
             required_import_targets=required_import_targets,
+            repair_starts=repair_starts,
         )
 
 
@@ -23116,6 +23195,7 @@ def _normalize_main_eval_content(
     target_path: Path,
     single_amount_table_slice: bool,
     source_text: str | None = None,
+    repair_base: str | None = None,
 ) -> str:
     """Normalize generated main artifacts according to their format."""
     check_written_out_size(_clean_generated_file_content(content), target_path.name)
@@ -23125,6 +23205,7 @@ def _normalize_main_eval_content(
             target_path=target_path,
             single_amount_table_slice=single_amount_table_slice,
             source_text=source_text,
+            repair_base=repair_base,
         )
 
 
@@ -23134,13 +23215,33 @@ def _normalize_main_eval_content_steps(
     target_path: Path,
     single_amount_table_slice: bool,
     source_text: str | None = None,
+    repair_base: str | None = None,
 ) -> str:
     if target_path.suffix != RULESPEC_FILE_SUFFIX:
         raise ValueError("RuleSpec artifacts must use canonical .yaml paths")
     content = _clean_generated_file_content(content, record_target=target_path)
+    if _refused_repair_answer(content, repair_base):
+        # No step loads and writes such an answer. The step that would lay it over
+        # the candidate reads the same text and refuses it with the reason.
+        return content
+    records = _PIPELINE_REPAIRS.get()
+    if repair_base is not None and records is not None and _shares_rules(content):
+        # The next try builds on a text with every anchor written out. Its refusal of
+        # short answers goes by what the model sent, so the record says it.
+        digest = _pipeline_repair_sha256(content)
+        records.append(
+            {
+                "phase": "staging",
+                "repair": RULES_SHARED_TEXT,
+                "file": target_path.name,
+                "before_sha256": digest,
+                "after_sha256": digest,
+                "count": 0,
+            }
+        )
     content = _expand_generated_yaml_anchors(content, target=target_path)
     try:
-        if find_interpretation_yaml_issues(content):
+        if find_interpretation_yaml_issues(content) or repeated_mark_problem(content):
             return content
     except (yaml.YAMLError, RecursionError):
         pass
@@ -23259,6 +23360,8 @@ def _rulespec_rule_names(content: str) -> set[str]:
 
 
 def _removed_rulespec_rule_names(original: str, normalized: str) -> set[str]:
+    if original == normalized:
+        return set()
     return _rulespec_rule_names(original) - _rulespec_rule_names(normalized)
 
 
@@ -23318,8 +23421,7 @@ def _generated_file_bundle_sections(llm_response: str) -> dict[str, str]:
     if not llm_response or "=== FILE:" not in llm_response:
         return {}
 
-    pattern = re.compile(r"^=== FILE:\s*(?P<name>.+?)\s*===\s*$", re.MULTILINE)
-    matches = list(pattern.finditer(llm_response))
+    matches = list(_FILE_SECTION.finditer(llm_response))
     if not matches:
         return {}
 
@@ -23335,6 +23437,21 @@ def _generated_file_bundle_sections(llm_response: str) -> dict[str, str]:
         if content:
             files[match.group("name").strip()] = content
     return files
+
+
+_FILE_SECTION = re.compile(r"^=== FILE:\s*(?P<name>.+?)\s*===\s*$", re.MULTILINE)
+
+
+def _repeated_file_section(llm_response: str) -> str | None:
+    """The file name that two sections of one answer have, if any."""
+
+    seen: set[str] = set()
+    for match in _FILE_SECTION.finditer(llm_response or ""):
+        name = Path(match["name"].strip()).name
+        if name in seen:
+            return name
+        seen.add(name)
+    return None
 
 
 def _record_generated_file_cleaning(
@@ -23693,6 +23810,35 @@ def _local_test_key_rule_name(key: object, module_path: str | None) -> str | Non
     return None
 
 
+def _typed_with_repair_base(
+    rulespec_content: str | None, repair_base: str | None
+) -> str | None:
+    """The rules of an answer with the type that the candidate gives each of them.
+
+    A short answer names no type, and an answer leaves out the rules that stay.
+    Only the reader of string outputs gets this text; no file does.
+    """
+
+    if repair_base is None or not rulespec_content:
+        return rulespec_content
+    try:
+        answer = yaml.safe_load(rulespec_content)
+        base = yaml.safe_load(repair_base)
+    except (yaml.YAMLError, ValueError):
+        return rulespec_content
+    types: dict[str, object] = {}
+    for payload in (base, answer):
+        rules = payload.get("rules") if isinstance(payload, dict) else None
+        for rule in rules if isinstance(rules, list) else ():
+            if not isinstance(rule, dict) or not isinstance(rule.get("name"), str):
+                continue
+            if REPAIR_START_KEYS.isdisjoint(rule) or rule["name"] not in types:
+                types[rule["name"]] = rule.get("dtype")
+    return safe_dump_yaml(
+        {"rules": [{"name": name, "dtype": kind} for name, kind in types.items()]}
+    )
+
+
 def _rulespec_string_rule_names(rulespec_content: str | None) -> frozenset[str]:
     """Names of the module's rules with `dtype: String` (their values stay as written)."""
     if not rulespec_content:
@@ -23851,6 +23997,7 @@ def _normalize_test_periods_to_effective_dates(
     rulespec_content: str | None = None,
     source_text: str | None = None,
     rulespec_path: Path | None = None,
+    typed_rulespec: str | None = None,
 ) -> str:
     """Normalize generated test values; keep every case and period as written.
 
@@ -23860,7 +24007,7 @@ def _normalize_test_periods_to_effective_dates(
     """
     del source_text
     normalized = _normalize_comma_numeric_literals(content)
-    string_outputs = _rulespec_string_rule_names(rulespec_content)
+    string_outputs = _rulespec_string_rule_names(typed_rulespec or rulespec_content)
     module_path = _rulespec_module_path(rulespec_path)
     # The comma step works on text, so it also changes a String output such as
     # "1,000". The model's own scalars of local String outputs are read from
@@ -24210,6 +24357,31 @@ def _complete_oracle_hint_test_outputs(
     return safe_dump_yaml(normalized_cases, sort_keys=False).strip() + "\n"
 
 
+def _shares_rules(content: str) -> bool:
+    try:
+        return rules_share_text(content)
+    except yaml.YAMLError:
+        return False
+
+
+def _candidate_shares_rules(candidate: ValidationRetryCandidate) -> bool:
+    """Whether every short answer on this candidate is refused: its rules, or those of
+    the text that the model sent for it, hold an anchor, an alias or a merge key."""
+
+    return _shares_rules(candidate.rulespec) or any(
+        record.get("repair") == RULES_SHARED_TEXT
+        for record in candidate.pipeline_repairs or ()
+    )
+
+
+def _refused_repair_answer(content: str | None, repair_base: str | None) -> bool:
+    """Whether the overlay refuses this answer, so that no test step may load it."""
+
+    return bool(
+        repair_base is not None and content and repair_answer_issue(content) is not None
+    )
+
+
 def _stage_companion_test_content(
     content: str,
     *,
@@ -24220,6 +24392,7 @@ def _stage_companion_test_content(
     source_text: str | None,
     policyengine_rule_hint: str | None,
     stripped_test_output_names: set[str],
+    repair_base: str | None = None,
 ) -> str:
     """Run the staging steps on a companion test file and record each change."""
 
@@ -24250,6 +24423,7 @@ def _stage_companion_test_content(
                 rulespec_content=rulespec_content,
                 source_text=source_text,
                 rulespec_path=rulespec_path,
+                typed_rulespec=_typed_with_repair_base(rulespec_content, repair_base),
             ),
         )
         run(
@@ -24287,6 +24461,7 @@ def _materialize_eval_artifact(
     repair_candidate: ValidationRetryCandidate | None = None,
     required_test_case_contracts: Sequence[Mapping[str, object]] = (),
     workspace_artifacts: Mapping[str, str | None] | None = None,
+    repair_base: str | None = None,
 ) -> bool:
     """Write an eval artifact and optional companion test file from model output."""
     records = _PIPELINE_REPAIRS.get()
@@ -24314,6 +24489,14 @@ def _materialize_eval_artifact(
             workspace_artifacts=workspace_artifacts,
         )
 
+    if repair_base is not None and _repeated_file_section(llm_response) is not None:
+        # Reading the sections would keep the last one. The whole answer is staged
+        # as it is; the step that would lay it over the candidate refuses it.
+        _write_eval_artifact_text(expected_path, llm_response, artifact_root)
+        if materialized_paths is not None:
+            materialized_paths.add(expected_path)
+        return True
+
     if workspace_root is not None:
         wrote_from_workspace = _materialize_workspace_artifacts(
             expected_path=expected_path,
@@ -24325,6 +24508,7 @@ def _materialize_eval_artifact(
             artifact_root=artifact_root,
             materialized_paths=materialized_paths,
             workspace_artifacts=workspace_artifacts,
+            repair_base=repair_base,
         )
         if wrote_from_workspace:
             return True
@@ -24373,6 +24557,7 @@ def _materialize_eval_artifact(
                         target_path=expected_path,
                         single_amount_table_slice=single_amount_table_slice,
                         source_text=source_text,
+                        repair_base=repair_base,
                     )
                 stripped_test_output_names = _removed_rulespec_rule_names(
                     raw_main_content,
@@ -24401,11 +24586,16 @@ def _materialize_eval_artifact(
                     content,
                     test_path=expected_test_path,
                     rulespec_path=expected_path,
-                    rulespec_content=normalized_main_content or raw_main_content,
+                    rulespec_content=(
+                        None
+                        if _refused_repair_answer(normalized_main_content, repair_base)
+                        else normalized_main_content or raw_main_content
+                    ),
                     single_amount_table_slice=single_amount_table_slice,
                     source_text=source_text,
                     policyengine_rule_hint=policyengine_rule_hint,
                     stripped_test_output_names=stripped_test_output_names,
+                    repair_base=repair_base,
                 )
             _write_eval_artifact_text(target_path, content, artifact_root)
             if materialized_paths is not None:
@@ -24424,6 +24614,7 @@ def _materialize_eval_artifact(
             target_path=expected_path,
             single_amount_table_slice=single_amount_table_slice,
             source_text=source_text,
+            repair_base=repair_base,
         )
     except ValueError:
         return False
@@ -24712,27 +24903,30 @@ def _repair_overlay_candidate_base_issue(
     return None
 
 
+_REQUIREMENT_MARK_REPAIR_NOTE = (
+    f"- A rule that carries a mark under `metadata.{MARK_KEY}` keeps it when you "
+    "send the rule again without one. To take a mark away, send the rule with "
+    f"`{MARK_KEY}: null` in its `metadata`. A rule under a new name needs its mark "
+    "written again.\n"
+)
+
+
 def _requirement_mark_repair_note(rulespec: str) -> str:
-    """Say how a repair keeps or removes a mark; empty for a file without one."""
+    """Say how a repair keeps or removes a mark; empty for a file without one.
+
+    The names of the marked rules come from a model, so the note has none.
+    """
+    if MARK_KEY not in rulespec:
+        return ""
     try:
-        payload = yaml.safe_load(rulespec)
-    except (yaml.YAMLError, ValueError, RecursionError):
+        payload = safe_load_unique_keys_with_position(rulespec)
+    except (yaml.YAMLError, RecursionError):
         return ""
     rules = payload.get("rules") if isinstance(payload, dict) else None
-    marked = [
-        str(rule.get("name"))
-        for rule in (rules if isinstance(rules, list) else ())
-        if requirement_mark(rule) is not None
-    ]
-    if not marked:
-        return ""
-    return (
-        f"- These rules carry a mark under `metadata.{MARK_KEY}`: "
-        + ", ".join(f"`{name}`" for name in marked)
-        + ". A rule that you send again without its mark keeps it. To take a mark "
-        f"away, send the rule with `{MARK_KEY}: null`. A rule under a new name "
-        "needs its mark written again.\n"
+    marked = isinstance(rules, list) and any(
+        requirement_mark(rule) is not None for rule in rules
     )
+    return _REQUIREMENT_MARK_REPAIR_NOTE if marked else ""
 
 
 def _preserve_repair_proof_requirement(
@@ -24950,6 +25144,298 @@ def _keep_omitted_keys(generated: dict, preserved: dict, path: str = "") -> list
     return labels
 
 
+_REPAIR_START_PROOF_PATH = "versions[0].effective_from"
+_REPAIR_START_PROOF_KIND = "effective_period"
+
+
+def _repair_start_day(item: Mapping[str, object]) -> str:
+    """The day of a short answer as text, or a refusal that names its rule."""
+
+    value = item.get("repair_start")
+    if isinstance(value, date) and not isinstance(value, datetime):
+        return value.isoformat()
+    if isinstance(value, str) and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
+        with contextlib.suppress(ValueError):
+            return date.fromisoformat(value).isoformat()
+    raise ValueError(repair_start_day_issue(item.get("name"), value))
+
+
+def _repair_start_items(rules: object) -> list[dict]:
+    """The short answers among ``rules``: named items with a ``repair_start`` key."""
+
+    return [
+        item
+        for item in (rules if isinstance(rules, list) else ())
+        if isinstance(item, dict)
+        and isinstance(item.get("name"), str)
+        and not REPAIR_START_KEYS.isdisjoint(item)
+    ]
+
+
+def _repair_start_atom(source: Mapping[str, object]) -> dict[str, object]:
+    """The proof entry that a short answer adds, for its proof or its record."""
+
+    return {
+        "path": _REPAIR_START_PROOF_PATH,
+        "kind": _REPAIR_START_PROOF_KIND,
+        "source": {
+            "corpus_citation_path": source["corpus_citation_path"],
+            "excerpt": source["excerpt"],
+        },
+    }
+
+
+def _repair_start_quotes(rule: dict) -> list[tuple[str, str]]:
+    """The document and each quote of the proof entries that date a start."""
+
+    return [
+        (str(source.get("corpus_citation_path") or "").strip(), text)
+        for atom in rule_proof_atoms(rule)
+        # The engine reads `from` as `effective_from`. A path may be no text.
+        if re.fullmatch(
+            r"versions\[\d+\]\.(?:effective_)?from", str(atom.get("path") or "")
+        )
+        and isinstance(source := atom.get("source"), dict)
+        for _field, text in proof_source_evidence_texts(source)
+    ]
+
+
+def _kept_repair_start(rule: dict, earlier: Mapping[str, str]) -> dict[str, str]:
+    """The record of an earlier move for a rule that no short answer names now.
+
+    A rule that a later try wrote whole may have another start or no longer that
+    quote. The record then says what stands there instead, as ``start_now`` and
+    ``quote_now``; both are empty text when nothing does.
+    """
+
+    move = {
+        key: value
+        for key, value in earlier.items()
+        if key not in {"start_now", "quote_now"}
+    }
+    versions = rule.get("versions")
+    starts = [
+        str(version_bound(version, "from") or "")
+        for version in (versions if isinstance(versions, list) else ())
+        if isinstance(version, dict)
+    ]
+    if starts != [move["new"]]:
+        move["start_now"] = ", ".join(starts)
+    quotes = _repair_start_quotes(rule)
+    if not any(
+        path == move["corpus_citation_path"].strip()
+        and is_typographic_excerpt_alignment(move["excerpt"], text)
+        for path, text in quotes
+    ):
+        move["quote_now"] = "; ".join(f"{path}: {text}" for path, text in quotes)
+    return move
+
+
+def _record_corrected_repair_start_quotes(rulespec_file: Path) -> None:
+    """Give the record the quote that the encoder's own correction left in the file.
+
+    The correction changes typography alone. The record has to name the entry as it
+    stands, because a later short answer removes no other one.
+    """
+
+    records = _PIPELINE_REPAIRS.get() or ()
+    if not any(record.get("repair_starts") for record in records):
+        return
+    try:
+        payload = yaml.safe_load(rulespec_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError, yaml.YAMLError):
+        return
+    rules = {
+        rule["name"]: rule
+        for rule in (payload.get("rules") if isinstance(payload, dict) else None) or ()
+        if isinstance(rule, dict) and isinstance(rule.get("name"), str)
+    }
+
+    def corrected(move: dict[str, str]) -> dict[str, str]:
+        rule = rules.get(move["rule"])
+        if rule is None:
+            return move
+        atoms = rule_proof_atoms(rule)
+        if not any(same_data(atom, _repair_start_atom(move)) for atom in atoms):
+            # The program appends its entry, so the last match is its own.
+            for atom in reversed(atoms):
+                source = atom.get("source")
+                text = source.get("excerpt") if isinstance(source, dict) else None
+                if (
+                    isinstance(text, str)
+                    and is_typographic_excerpt_alignment(move["excerpt"], text)
+                    and same_data(atom, _repair_start_atom({**move, "excerpt": text}))
+                ):
+                    move = {**move, "excerpt": text}
+                    break
+        return _kept_repair_start(rule, move)
+
+    for record in records:
+        if record.get("repair_starts"):
+            record["repair_starts"] = [
+                corrected(move) for move in record["repair_starts"]
+            ]
+
+
+def _without_repair_start(document: object, name: str) -> object:
+    """A copy of ``document`` without the start and the proof of the rule ``name``."""
+
+    rest = copy.deepcopy(document)
+    for rule in rest["rules"]:
+        if isinstance(rule, dict) and rule.get("name") == name:
+            rule["versions"][0].pop("effective_from", None)
+            rule.pop("proof", None)
+            if isinstance(rule.get("metadata"), dict):
+                rule["metadata"].pop("proof", None)
+            if not rule.get("metadata"):
+                rule.pop("metadata", None)
+    return rest
+
+
+def _with_moved_rule(document: dict, name: str, moved: dict) -> dict:
+    """``document`` with the rule ``name`` replaced, or a refusal if more differs."""
+
+    after = {
+        **document,
+        "rules": [
+            moved if isinstance(rule, dict) and rule.get("name") == name else rule
+            for rule in document["rules"]
+        ],
+    }
+    if not same_data(
+        _without_repair_start(document, name), _without_repair_start(after, name)
+    ):
+        raise ValueError(
+            f"rule `{name}`: `repair_start` would change more than the start and the "
+            "proof of this rule; write the whole rule"
+        )
+    return after
+
+
+def _whole_repair_start_rules(
+    generated: object,
+    preserved: dict,
+    earlier: Mapping[str, Mapping[str, str]],
+    *,
+    shared: bool = False,
+) -> list[dict[str, str]]:
+    """Write out each short answer in ``generated`` as the whole rule.
+
+    A short answer is for a rule whose start alone changes. The rule keeps every
+    word of the candidate; its one version gets the new start, and its proof the
+    quote. Returns the moves for the run's record. ``earlier`` has those of the
+    try that wrote the candidate: a new answer replaces that quote, and the old
+    day stays the one from before it. ``preserved`` is the whole candidate and stays
+    as it is: each rule moves in a copy. With ``shared`` its rules hold an anchor, an
+    alias or a merge key, so one line can belong to several rules.
+
+    No code sees whether the quote dates this rule's paragraph. The proof check
+    reads the quote in the cited document, and the start check its day.
+    """
+
+    moves: list[dict[str, str]] = []
+    for item in _repair_start_items(generated):
+        name = item["name"]
+        where = f"rule `{name}`: "
+        if extra := sorted(
+            str(key) for key in item.keys() - {"name", *REPAIR_START_KEYS}
+        ):
+            raise ValueError(
+                where
+                + "an answer with `repair_start` holds only `name`, `repair_start` and "
+                f"`repair_start_proof`, not `{'`, `'.join(extra)}`; write the whole "
+                "rule when more than its start changes"
+            )
+        day = _repair_start_day(item)
+        source = item.get("repair_start_proof")
+        if (
+            not isinstance(source, dict)
+            or source.keys() != {"corpus_citation_path", "excerpt"}
+            or not all(isinstance(v, str) and v.strip() for v in source.values())
+        ):
+            raise ValueError(
+                where
+                + "`repair_start_proof` must hold `corpus_citation_path` and `excerpt`, "
+                "both with text, and nothing else"
+            )
+        if shared:
+            raise ValueError(
+                where
+                + "the rules of the repair candidate were written with an anchor, an "
+                "alias or a merge key, so `repair_start` could move another rule too; "
+                "write the whole rule"
+            )
+        rules = preserved.get("rules")
+        rule = next(
+            (
+                copy.deepcopy(rule)
+                for rule in (rules if isinstance(rules, list) else ())
+                if isinstance(rule, dict) and rule.get("name") == name
+            ),
+            None,
+        )
+        if rule is None:
+            raise ValueError(
+                where + "`repair_start` names no rule of the repair candidate"
+            )
+        versions = rule.get("versions")
+        if (
+            not isinstance(versions, list)
+            or len(versions) != 1
+            or not isinstance(versions[0], dict)
+            or "effective_from" not in versions[0]
+        ):
+            raise ValueError(
+                where
+                + "`repair_start` moves the `effective_from` of a rule with exactly one "
+                "version, and this rule is not one; write the whole rule"
+            )
+        proof = _rule_proof(rule)
+        if proof is None:
+            rule["metadata"] = metadata = rule.get("metadata") or {}
+            if isinstance(metadata, dict) and not metadata.get("proof"):
+                proof = metadata["proof"] = {}
+        atoms = proof.setdefault("atoms", []) if proof is not None else None
+        if not isinstance(atoms, list):
+            raise ValueError(
+                where
+                + "its proof in the repair candidate takes no further atom; write the "
+                "whole rule"
+            )
+        old = versions[0]["effective_from"]
+        moved = earlier.get(name)
+        if moved is not None:
+            # Only the entry that the program wrote goes, no other proof.
+            written = _repair_start_atom(moved)
+            for index in reversed(range(len(atoms))):
+                if same_data(atoms[index], written):
+                    del atoms[index]
+                    break
+        versions[0]["effective_from"] = (
+            date.fromisoformat(day) if isinstance(old, date) else day
+        )
+        atoms.append(_repair_start_atom(source))
+        _with_moved_rule(preserved, name, rule)
+        item.clear()
+        item.update(rule)
+        moves.append(
+            {
+                "rule": name,
+                "old": moved["old"] if moved is not None else str(old),
+                "new": day,
+                **source,
+            }
+        )
+    return moves
+
+
+_CHANGED_BY_THE_MODEL = (
+    "changed_interpretation:",
+    "added_requirement:",
+    "changed_requirement:",
+)
+
+
 def _recorded_retry_candidate_overlay(
     rulespec_file: Path,
     *,
@@ -24963,17 +25449,31 @@ def _recorded_retry_candidate_overlay(
     changes = _PipelineFileChanges(
         "staging", rulespec_file, _rulespec_test_path(rulespec_file)
     )
+    if keep_omitted:
+        # Before anything loads the answer: a later step would keep one value of a
+        # repeated key and lose the other.
+        answer = rulespec_file.read_bytes().decode("utf-8")
+        if (repeated := _repeated_file_section(answer)) is not None:
+            raise ValueError(
+                f"the answer has two sections for the file `{repeated}`; write each "
+                "file once"
+            )
+        issue = repair_answer_issue(answer)
+        if issue is not None:
+            raise ValueError(issue)
+    repair_starts: list[dict[str, str]] = []
     overlay_repairs = _overlay_validation_retry_candidate(
         rulespec_file,
         artifact_root=artifact_root,
         candidate=candidate,
         target_ref_prefix=target_ref_prefix,
         keep_omitted=keep_omitted,
+        repair_starts=repair_starts,
     )
     records = _PIPELINE_REPAIRS.get()
     start = len(records) if records is not None else 0
     # The model, not this step, changed an entry that it sent again.
-    changed = [r for r in overlay_repairs if r.startswith("changed_interpretation:")]
+    changed = [r for r in overlay_repairs if r.startswith(_CHANGED_BY_THE_MODEL)]
     changes.step("retry_candidate_overlay", len(overlay_repairs) - len(changed))
     if records is not None:
         labels = [
@@ -24984,6 +25484,28 @@ def _recorded_retry_candidate_overlay(
         for record in records[start:]:
             if labels and record["file"] == rulespec_file.name:
                 record["interpretation_repairs"] = labels
+        if repair_starts:
+            module_records = [
+                record
+                for record in records[start:]
+                if record["file"] == rulespec_file.name
+            ]
+            if not module_records:
+                # The step changed no byte of an answer that wrote everything out.
+                digest = _pipeline_repair_sha256(rulespec_file.read_bytes())
+                module_records = [
+                    {
+                        "phase": "carried",
+                        "repair": "retry_candidate_overlay",
+                        "file": rulespec_file.name,
+                        "before_sha256": digest,
+                        "after_sha256": digest,
+                        "count": 0,
+                    }
+                ]
+                records.extend(module_records)
+            for record in module_records:
+                record["repair_starts"] = repair_starts
     return overlay_repairs
 
 
@@ -24995,11 +25517,14 @@ def _overlay_validation_retry_candidate(
     candidate: ValidationRetryCandidate,
     target_ref_prefix: str | None = None,
     keep_omitted: bool = False,
+    repair_starts: list[dict[str, str]] | None = None,
 ) -> tuple[str, ...]:
     """Overlay partial repair output onto its integrity-bound prior candidate.
 
     With ``keep_omitted`` whatever the output leaves out stays, also a deferral
-    that is named like a rule, and only a stated removal takes something away.
+    that is named like a rule, and only a stated removal takes something away. A
+    rule whose start alone changes can then come as a short answer; the list
+    ``repair_starts`` gets each start that such an answer moved, now or before.
     """
 
     try:
@@ -25013,7 +25538,9 @@ def _overlay_validation_retry_candidate(
             "preserved repair overlay has invalid interpretation syntax: "
             + "; ".join(preserved_interpretation_issues)
         )
-    base_issue = _repair_overlay_candidate_base_issue(candidate)
+    base_issue = _repair_overlay_candidate_base_issue(
+        candidate
+    ) or repeated_mark_problem(candidate.rulespec)
     if base_issue is not None:
         raise _PreservedRepairOverlayError(base_issue)
     try:
@@ -25026,6 +25553,8 @@ def _overlay_validation_retry_candidate(
                 "generated repair overlay has invalid interpretation syntax: "
                 + "; ".join(generated_interpretation_issues)
             )
+        if (repeated_mark := repeated_mark_problem(generated_content)) is not None:
+            raise ValueError(repeated_mark)
         generated = yaml.safe_load(generated_content)
     except (OSError, UnicodeError, yaml.YAMLError, RecursionError) as exc:
         raise ValueError(
@@ -25092,6 +25621,25 @@ def _overlay_validation_retry_candidate(
     repairs.extend(f"removed_input:{name}" for name in removed_inputs)
 
     generated_rules = generated.get("rules")
+    earlier_starts = {
+        str(move["rule"]): move
+        for record in candidate.pipeline_repairs or ()
+        for move in record.get("repair_starts") or ()
+    }
+    if keep_omitted:
+        moves = _whole_repair_start_rules(
+            generated_rules,
+            preserved,
+            earlier_starts,
+            shared=_candidate_shares_rules(candidate),
+        )
+    elif short := _repair_start_items(generated_rules):
+        raise ValueError(
+            f"rule `{short[0]['name']}`: `repair_start` is read only in a run with "
+            "--generate-from-repair-candidate; write the whole rule"
+        )
+    else:
+        moves = []
     rules, restored_rules, removed_rules = _merge_named_yaml_items(
         generated_rules,
         preserved.get("rules"),
@@ -25100,6 +25648,19 @@ def _overlay_validation_retry_candidate(
     )
     generated["rules"] = rules
     repairs.extend(keep_requirement_marks(rules, preserved.get("rules")))
+    repairs.extend(
+        f"repair_start:{move['rule']}:{move['old']}->{move['new']}" for move in moves
+    )
+    if repair_starts is not None:
+        # The move of an earlier try stays on record, also when this answer
+        # wrote the rule whole.
+        repair_starts.extend(moves)
+        moved_now = {move["rule"] for move in moves}
+        repair_starts.extend(
+            _kept_repair_start(rule, earlier_starts[rule["name"]])
+            for rule in rules
+            if rule["name"] in earlier_starts and rule["name"] not in moved_now
+        )
     generated_rule_names = {
         item["name"]
         for item in rules
@@ -25644,6 +26205,7 @@ def _materialize_workspace_artifacts(
     artifact_root: Path | None = None,
     materialized_paths: set[Path] | None = None,
     workspace_artifacts: Mapping[str, str | None] | None = None,
+    repair_base: str | None = None,
 ) -> bool:
     """Salvage eval artifacts that a model wrote directly into the workspace."""
     workspace_main = workspace_root / expected_path.name
@@ -25663,6 +26225,7 @@ def _materialize_workspace_artifacts(
             target_path=expected_path,
             single_amount_table_slice=single_amount_table_slice,
             source_text=source_text,
+            repair_base=repair_base,
         )
     except ValueError:
         return False
@@ -25684,11 +26247,16 @@ def _materialize_workspace_artifacts(
             test_content,
             test_path=expected_test_path,
             rulespec_path=expected_path,
-            rulespec_content=main_content,
+            rulespec_content=(
+                None
+                if _refused_repair_answer(main_content, repair_base)
+                else main_content
+            ),
             single_amount_table_slice=single_amount_table_slice,
             source_text=source_text,
             policyengine_rule_hint=policyengine_rule_hint,
             stripped_test_output_names=stripped_test_output_names,
+            repair_base=repair_base,
         )
         _write_eval_artifact_text(expected_test_path, test_content, artifact_root)
         if materialized_paths is not None:

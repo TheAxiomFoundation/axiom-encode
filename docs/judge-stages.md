@@ -45,10 +45,11 @@ referee (`judges/statutory_fidelity.py`) gets three more:
   finding is `untraceable_branch`.
 
 The findings are advisory: they set the `needs-review` label and refuse nothing.
-The referee runs only when somebody starts `judge-fidelity`. The reviewer that
-runs in each encode (`GENERALIST_REVIEWER_PROMPT` in
-`harness/validator_pipeline.py`) gets the two questions on marks as well and
-reports them as non-blocking issues.
+The referee runs only when somebody starts `judge-fidelity`. The reviewer of an
+encode (`GENERALIST_REVIEWER_PROMPT` in `harness/validator_pipeline.py`) gets the
+two questions on marks as well and reports them as non-blocking issues. An encode
+with `--skip-reviewers` runs without it. If neither ran, nobody has judged the
+marks: the validator looks only at their form and their quotes.
 
 The screen below isn't asked about marks. In cascade mode a screen that skips the
 referee also skips these questions.

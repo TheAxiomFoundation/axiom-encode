@@ -20,6 +20,7 @@ import contextlib
 import copy
 import functools
 import hashlib
+import itertools
 import json
 import logging
 import math
@@ -19888,32 +19889,39 @@ def _attached_amendment_ungrounded_literal_hint(
 
 def _unquoted_ancestor_literal_hint(
     value: float,
-    payload: Mapping[str, Any],
+    owner: tuple[Any, str] | None,
     proof_source_texts: Mapping[str, str | None] | None,
     module_unit_paths: frozenset[str],
 ) -> str:
-    """Ask for the quote when an atom only names a unit above the module's."""
+    """Ask for the quote when an atom at this literal's own path (``owner``: its
+    rule and that path) only names a unit above the module's."""
 
-    for rule in payload["rules"]:
-        for atom in rule_proof_atoms(rule) if isinstance(rule, dict) else ():
-            source = atom.get("source")
-            if not isinstance(source, dict) or proof_source_evidence_texts(source):
-                continue
-            citation_path = str(source.get("corpus_citation_path") or "").strip()
-            text = (proof_source_texts or {}).get(citation_path)
-            if (
-                text
-                and not source.get("table")
-                and _contains_a_unit(citation_path, module_unit_paths)
-                and value in extract_numbers_from_text(text)
-            ):
-                return (
-                    f" A proof atom cites `{citation_path}`, a unit above this "
-                    "module's own unit, without an `excerpt`. That text also "
-                    "holds the paragraphs beside this unit, so it does not "
-                    "ground a number. If the words above the unit state this "
-                    "number, quote them verbatim in `source.excerpt`."
-                )
+    if owner is None:
+        return ""
+    rule, literal_path = owner
+    for atom in rule_proof_atoms(rule):
+        source = atom.get("source")
+        if (
+            str(atom.get("path") or "").strip() != literal_path
+            or not isinstance(source, dict)
+            or proof_source_evidence_texts(source)
+        ):
+            continue
+        citation_path = str(source.get("corpus_citation_path") or "").strip()
+        text = (proof_source_texts or {}).get(citation_path)
+        if (
+            text
+            and not source.get("table")
+            and _contains_a_unit(citation_path, module_unit_paths)
+            and value in extract_numbers_from_text(text)
+        ):
+            return (
+                f" A proof atom cites `{citation_path}`, a unit above this "
+                "module's own unit, without an `excerpt`. That text also "
+                "holds the paragraphs beside this unit, so it does not "
+                "ground a number. If the words above the unit state this "
+                "number, quote them verbatim in `source.excerpt`."
+            )
     return ""
 
 
@@ -20161,8 +20169,13 @@ def evaluate_numeric_grounding_values_scoped(
     proof_source_texts: Mapping[str, str | None] | None = None,
     authoritative_source_text: str | None = None,
     require_body_bound_proof_evidence: bool = True,
+    owners: list[tuple[Any, str]] | None = None,
 ) -> list[tuple[int, str, float, bool]]:
-    """Evaluate anchored literals against separately profiled evidence items."""
+    """Evaluate anchored literals against separately profiled evidence items.
+
+    ``owners`` gets the rule and the literal path of each decision, in the same
+    order; it stays empty when the literals cannot be told apart by rule.
+    """
     grounding_values = extract_grounding_values(content)
     if not grounding_values:
         return []
@@ -20209,6 +20222,7 @@ def evaluate_numeric_grounding_values_scoped(
         tuple[tuple[NumericOccurrence, ...], frozenset[float]],
     ] = {}
     decisions: list[tuple[int, str, float, bool]] = []
+    decision_owners: list[tuple[Any, str]] = []
     for rule, evidence_items_by_path in zip(
         payload["rules"],
         evidence_items_by_rule,
@@ -20230,6 +20244,7 @@ def evaluate_numeric_grounding_values_scoped(
             str(rule.get("name") or "").strip() if isinstance(rule, dict) else ""
         )
         for anchor_path, raw, value in anchored_values:
+            decision_owners.append((rule, anchor_path))
             direct_half_up_helper = _is_direct_half_up_rounding_helper_value(
                 rule,
                 anchor_path,
@@ -20290,6 +20305,8 @@ def evaluate_numeric_grounding_values_scoped(
             )
 
     if len(decisions) == len(grounding_values):
+        if owners is not None:
+            owners.extend(decision_owners)
         return decisions
     return evaluate_numeric_grounding_values(
         content,
@@ -20373,12 +20390,17 @@ def find_ungrounded_numeric_issues_scoped(
     # Bind each literal to only the proof atom at its exact RuleSpec path plus
     # the designated module source. The evaluator parses each source fragment
     # under its own citation-selected profile before unioning typed indexes.
-    for _line, raw, value, grounded in evaluate_numeric_grounding_values_scoped(
+    owners: list[tuple[Any, str]] = []
+    decisions = evaluate_numeric_grounding_values_scoped(
         content,
         module_source_text=module_source,
         module_citation_path=module_citation_path,
         proof_source_texts=proof_source_texts,
         require_body_bound_proof_evidence=require_body_bound_proof_evidence,
+        owners=owners,
+    )
+    for (_line, raw, value, grounded), owner in itertools.zip_longest(
+        decisions, owners
     ):
         if grounded:
             continue
@@ -20398,7 +20420,7 @@ def find_ungrounded_numeric_issues_scoped(
             module_source, value
         )
         ancestor_hint = _unquoted_ancestor_literal_hint(
-            value, payload, proof_source_texts, module_unit_paths
+            value, owner, proof_source_texts, module_unit_paths
         )
         issue = (
             "Ungrounded generated numeric literal: "
@@ -37209,6 +37231,18 @@ def _extract_source_verification_text(
     )
 
 
+def _cited_page_text(content: str) -> str | None:
+    """The body of the module's own page in the bound law release.
+
+    Never a text that a caller hands in: that one can be another page. ``None``
+    when the module names no page, or the release has none under that name.
+    """
+    try:
+        return _extract_source_verification_text(content)
+    except CorpusResolutionError:
+        return None
+
+
 def _format_source_verification_paths(citation_paths: tuple[str, ...]) -> str:
     if len(citation_paths) == 1:
         return f"`{citation_paths[0]}`"
@@ -43060,7 +43094,7 @@ class ValidatorPipeline:
         issues.extend(
             find_requirement_mark_issues(
                 content,
-                source_text=validation_source_text,
+                page_text=lambda: _cited_page_text(content),
                 module=self._compile_issue_module(rules_file),
             )
         )
