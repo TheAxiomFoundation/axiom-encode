@@ -298,6 +298,42 @@ composition modules and reporting rule-kind totals. It does not discover
 sibling repositories. Use `--json` when feeding the current inventory into
 status reports or dashboards.
 
+### Work review findings into a module that passes the checks
+
+`encode` can start from a repair candidate: a RuleSpec file and its companion
+tests, named by the four `--repair-candidate-*` options. A candidate that passes
+the checks comes back as it is. No model runs, `--review-findings` have no
+effect, and the log prints `review_findings=no_effect`. To have the findings
+worked in, add `--generate-from-repair-candidate`:
+
+```bash
+axiom-encode encode <citation> <usual runtime options> \
+  --review-findings findings.txt \
+  --repair-candidate-root <root> \
+  --repair-candidate-path <path> \
+  --repair-candidate-rulespec-sha256 <sha256> \
+  --repair-candidate-tests-sha256 <sha256> \
+  --generate-from-repair-candidate
+```
+
+The first try then calls the model with both files and the findings. The prompt
+says that the files pass the checks; the run does not check that first, so use
+the switch for such a candidate only. The encoder lays the answer over the
+candidate, validates the result in full, and prints `repair_candidate_changes:`
+with each rule, input, test case or other part that differs. What the answer
+leaves out stays as it was, also a deferred output that is named like a rule;
+only a stated removal takes something away: `repair_remove: true` for a named
+item, null for another key. A candidate that the encoder could not give back
+whole, because names do not tell its parts apart, or whose source block it
+cannot bind, is refused before the model runs. The encoder also refuses an
+answer that equals the candidate. Quotes around a number or a date, white space,
+comments, the order of named items, the source hash, the import hashes and what
+the encoder itself edits in every answer are no difference. After such an
+answer, or after one that it cannot lay over the candidate, the next try starts
+from the candidate again. The encoder can write both files anew, so their
+comments can be lost. The switch is not available with `--apply`,
+`--repair-candidate-tests-only` or `--replace-rulespec-path`.
+
 ## Run telemetry and repair manifests
 
 `axiom-encode encode` records each completed eval-backed run in the local

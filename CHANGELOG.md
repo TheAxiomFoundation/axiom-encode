@@ -1,3 +1,32 @@
+## 0.2.2547
+
+- Join State pages by date, as rulespec-us now does (#3140)
+- Refuse a printed date of a manual only where its words deny a start (#3088)
+- Flat Roman ancestry drops an uppercase level: (b)(1)(A)(i) is owned as (b)(1)(i) (#3126)
+- A precise deferral of a New Zealand subsection is refused as imprecise (#3114)
+
+## 0.2.2546
+
+- Compare a replacement's review with its receipt, and read a landed pin refresh as an owner (#3139)
+- Slicer runs 7 CFR 273.18(c) past (d) and can't isolate (d) or (e) (#3116)
+- Let review findings change a repair candidate that already passes (#3106)
+- Ask that amounts of a printed table by household size come from the column they name (#3095)
+
+## 0.2.2545
+
+- Read a condition that ends with a semicolon before a counted share (#3099)
+- Repair three small points from earlier reviews (#3098)
+
+## 0.2.2544
+
+- Read German and Danish commencement dates of a bound act (#3072)
+- Compare both corpus pins for signed manifests that do not carry (#3111)
+
+## 0.2.2543
+
+- Property test has a real counterexample on main: table row 1800 is not recalled as a quantity (#3122)
+- Ask for a pair when a cited paragraph also gives everyone an allowance (#3102)
+
 ## 0.2.2542
 
 - Refuse a named engine commit that the law checkout does not pin (#3103)
