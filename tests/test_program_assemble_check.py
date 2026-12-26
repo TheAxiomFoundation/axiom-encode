@@ -39,7 +39,7 @@ from tests.test_program_assemble import (
 
 PROGRAM_FILE = "programs/us-xx/snap/fy-2026.yaml"
 KEY = ("--apply-public-key", TEST_APPLY_PUBLIC_KEY_B64)
-SLOT_MAP_FILE = "programs/us-xx/snap/fy-2026.slot-map.yaml"
+SLOT_MAP_FILE = ".axiom/composer/us-xx/snap/fy-2026.slot-map.yaml"
 #: sha256 of the fixture's generated file (slot map digest masked) under
 #: GENERATOR_VERSION 2.
 GOLDEN_V2 = "4239197b3dcd45ff87a16190347b6f20019d61d7e9883dc37b8e6a33b9a4ad6a"
@@ -542,6 +542,7 @@ def _check_all_tree(tmp_path: Path) -> Path:
     root = tmp_path / "rulespec-us"
     _tree(root)
     _sign(root)
+    (root / SLOT_MAP_FILE).parent.mkdir(parents=True)
     slots = _slot_map(root / SLOT_MAP_FILE)
     _commit_generated(root, slots)
     return root
@@ -563,13 +564,40 @@ def test_check_all_fails_on_a_generated_file_without_a_slot_map(tmp_path) -> Non
 
 def test_check_all_fails_when_a_slot_map_names_another_file(tmp_path) -> None:
     root = _check_all_tree(tmp_path)
-    other = root / "programs/us-xx/snap/fy-2027.slot-map.yaml"
-    other.write_bytes((root / SLOT_MAP_FILE).read_bytes())
+    name = SLOT_MAP_FILE.replace("2026", "2027")
+    (root / name).write_bytes((root / SLOT_MAP_FILE).read_bytes())
     results = pa.check_all(root, pa._apply_verifier(TEST_APPLY_PUBLIC_KEY_B64))
-    assert (
-        "it must be 'programs/us-xx/snap/fy-2027.yaml'"
-        in results["programs/us-xx/snap/fy-2027.slot-map.yaml"][0]
-    )
+    assert "it must be 'programs/us-xx/snap/fy-2027.yaml'" in results[name][0]
+
+
+def test_a_slot_map_stands_at_the_path_of_its_program() -> None:
+    assert pa.slot_map_of(PROGRAM_FILE) == SLOT_MAP_FILE
+    for name in ("x/programs/a.yaml", "programs/a.json", SLOT_MAP_FILE):
+        with pytest.raises(pa.AssembleError, match="is no .yaml file under programs/"):
+            pa.slot_map_of(name)
+
+
+def test_check_all_refuses_a_slot_map_beside_its_program(tmp_path, capsys) -> None:
+    root = _check_all_tree(tmp_path)
+    beside = PROGRAM_FILE.replace(".yaml", ".slot-map.yaml")
+    (root / beside).write_bytes((root / SLOT_MAP_FILE).read_bytes())
+    verifier = pa._apply_verifier(TEST_APPLY_PUBLIC_KEY_B64)
+    results = pa.check_all(root, verifier)
+    assert results[SLOT_MAP_FILE] == []
+    assert "a slot map stands under .axiom/composer/" in results[beside][0]
+    assert pa.not_checked(root) == []
+    (root / SLOT_MAP_FILE).unlink()
+    results = pa.check_all(root, verifier)
+    assert "without its slot map .axiom/composer/" in results[PROGRAM_FILE][0]
+
+
+@pytest.mark.parametrize("folder", [".axiom/composer", ".axiom/composer/us-xx"])
+def test_check_all_refuses_a_symlinked_folder_of_slot_maps(tmp_path, folder) -> None:
+    root = _check_all_tree(tmp_path)
+    (root / folder).rename(tmp_path / "elsewhere")
+    (root / folder).symlink_to(tmp_path / "elsewhere", target_is_directory=True)
+    results = pa.check_all(root, pa._apply_verifier(TEST_APPLY_PUBLIC_KEY_B64))
+    _only(results[folder], "is a symlink")
 
 
 def test_check_all_fails_on_a_hand_edit(tmp_path) -> None:
@@ -762,7 +790,7 @@ def test_check_all_allows_a_period_rename_of_both_files(tmp_path: Path) -> None:
     data = yaml.safe_load((root / SLOT_MAP_FILE).read_text())
     (root / SLOT_MAP_FILE).unlink()
     data["program_file"] = "programs/us-xx/snap/fy-2027.yaml"
-    slots = root / "programs/us-xx/snap/fy-2027.slot-map.yaml"
+    slots = root / pa.slot_map_of(data["program_file"])
     slots.write_text(yaml.safe_dump(data, sort_keys=False))
     (root / data["program_file"]).write_bytes(_assemble(root, slots).text)
     verifier = pa._apply_verifier(TEST_APPLY_PUBLIC_KEY_B64)
