@@ -1,3 +1,7 @@
+## 0.2.2553
+
+- Show a deferral reason in the retry message that the check accepts (#3192)
+
 ## 0.2.2552
 
 - Bind the short form of a long companion test to its file (#3202)
