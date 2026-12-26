@@ -17,6 +17,7 @@ from axiom_encode.harness import numeric_recall_label_numbers as label_numbers
 from axiom_encode.harness import running_header_witness as witness
 from axiom_encode.harness import source_completeness as sc
 from axiom_encode.harness.validator_pipeline import (
+    ValidatorPipeline,
     extract_named_scalar_occurrences,
     extract_typed_numeric_inventory_occurrences_from_text,
     extract_typed_numeric_occurrences_from_text,
@@ -24,6 +25,7 @@ from axiom_encode.harness.validator_pipeline import (
 )
 
 MANUAL = "us-zz/manual/dhs/snap/24-06/page-9"
+VEHICLES = "us-zz/manual/dcf/keesm/keesm5500/block-1"
 SECTION = "us-zz/manual/dhhs/fns/fns-340-deductions/page-1"
 RULE = "us-zz/regulation/106-cmr/365/180"
 UNNAMED = "complete-source-unit:numeric-recall/value-unnamed"
@@ -95,52 +97,19 @@ def _ready_entries(source: str, path: str) -> list[dict]:
     return yaml.safe_load("module:\n" + "\n".join(block))["module"]["label_numbers"]
 
 
+def _judged(source: str, entries: object, path: str) -> tuple[list, list]:
+    found = label_numbers.read_label_list(
+        source, _module(entries), corpus_citation_path=path
+    )
+    return list(found.held), found.refused
+
+
 def _entry(kind: str, number: object, quote: str) -> dict:
     return {"kind": kind, "number": number, "quote": quote}
 
 
 # (kind, path, source, the numbers let go, the numbers that stay asked for)
 RELEASED = {
-    "items after a stop": (
-        "list_number",
-        MANUAL,
-        "Who is eligible? 1. Households with SSI recipients; 2. Families First "
-        "recipients; 3. Or, a combination of both. Pay $45.",
-        [1, 2, 3],
-        [45],
-    ),
-    "items without a stop": (
-        "list_number",
-        MANUAL,
-        "Verify the following: 1. Resources 2. Social Security Number 3. Sponsored "
-        "Alien Information 4. Residency",
-        [1, 2, 3, 4],
-        [],
-    ),
-    "items joined by commas": (
-        "list_number",
-        MANUAL,
-        "They are eligible if they: 1. file for SSI, 2. file for TCA, or 3. are SFUs "
-        "that receive RAP. The limit is $12.",
-        [1, 2, 3],
-        [12],
-    ),
-    "items with a bracket": (
-        "list_number",
-        MANUAL,
-        "Consider: 1) reason for the account and 2) account activity (deposits) and "
-        "3) the person responsible. A fee of $7 applies.",
-        [1, 2, 3],
-        [7],
-    ),
-    "a second list on the page": (
-        "list_number",
-        MANUAL,
-        "G. Shelters 1. A shelter must meet a definition. 2. Residents apply for "
-        "themselves. H. Homeless Meals 1. Meals are allowed. 2. Pay $3 for each.",
-        [1, 1, 2, 2],
-        [3],
-    ),
     "a section before its title": (
         "section_number",
         SECTION,
@@ -159,7 +128,7 @@ RELEASED = {
     ),
     "a section with a dash": (
         "section_number",
-        "us-zz/manual/dcf/keesm/keesm5500/block-1",
+        VEHICLES,
         "5500 - Vehicles\nOne vehicle is exempt up to $4650.",
         [5500],
         [4650],
@@ -177,34 +146,6 @@ RELEASED = {
         "Appendix 2: Resource Standards. The limit is $3000.",
         [2],
         [3000],
-    ),
-    "a range of steps": (
-        "part_number",
-        MANUAL,
-        "In Steps 1-10 leave amounts in dollars. Subtract $198.",
-        [1, 10],
-        [198],
-    ),
-    "the page's own number at its foot": (
-        "page_number",
-        "us-zz/manual/dhs/snap/600-standards/page-3",
-        "Telephone Standard $42 REVISED AUGUST 2026 3",
-        [3],
-        [42],
-    ),
-    "an emergency number in a fee's name": (
-        "telephone_number",
-        RULE,
-        "The cost of 911 fees, and taxes; a service fee of $5.",
-        [911],
-        [5],
-    ),
-    "a number to call": (
-        "telephone_number",
-        RULE,
-        "For help call 2-1-1 toll free. The fee is $5.",
-        [1, 1, 2],
-        [5],
     ),
     "a change notice": (
         "notice_number",
@@ -262,20 +203,6 @@ RELEASED = {
         [19, 88],
         [44],
     ),
-    "a day with hyphens": (
-        "calendar_day",
-        RULE,
-        "A person who, after 09-23-97, was convicted. Pay $44.",
-        [9, 23, 97],
-        [44],
-    ),
-    "a span of days": (
-        "calendar_day",
-        RULE,
-        "The fiscal year goes from 10/01 through 09/30 of the next. Pay $44.",
-        [1, 9, 10, 30],
-        [44],
-    ),
 }
 
 
@@ -296,105 +223,144 @@ def test_the_ready_list_lets_go_the_labels_and_nothing_else(name):
     assert not _of(REFUSED, _issues(source, path, entries))
 
 
-def test_every_kind_has_a_case():
-    assert {kind for kind, *_rest in RELEASED.values()} == set(label_numbers.KINDS)
+def _labels(source: str, path: str) -> list[tuple[str, str]]:
+    return [
+        (label.kind, label.printed)
+        for label in label_numbers.printed_label_numbers(
+            source, corpus_citation_path=path
+        )
+    ]
 
+
+def test_every_kind_has_a_case():
+    """The list and page numbers have tests of their own below."""
+
+    assert {kind for kind, *_rest in RELEASED.values()} == set(label_numbers.KINDS) - {
+        "list_number",
+        "page_number",
+    }
+
+
+# -- list numbers: whole lines only -----------------------------------------------
+
+LIST = (
+    "What to do:\n1. Report changes;\n2. Sign the form;\n3. Send it back.\n\nPay $45."
+)
+
+
+def test_a_list_whose_items_open_their_lines_is_proven():
+    assert _labels(LIST, MANUAL) == [("list_number", str(n)) for n in (1, 2, 3)]
+    # The words behind the list belong to no item.
+    assert _labels(LIST + " A household of 2.", MANUAL) == _labels(LIST, MANUAL)
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        # In running text, whatever stands around the numbers.
+        "What to do: 1. Report changes; 2. Sign the form; 3. Send it back.",
+        "What to do:\n1. Report changes; 2. Sign the form;\n3. Send it back.",
+        # A gap, another start, a stray number, a single item.
+        "What to do:\n1. Report changes;\n3. Send it back.",
+        "What to do:\n2. Sign the form;\n3. Send it back.",
+        "What to do:\n1. Report changes;\n2. Sign the form;\n7. Send it back.",
+        "What to do:\n1. Report changes;",
+        # The true 2 is missing, and an amount stands in its place.
+        "Rules:\n1. Deny the application when it reaches\n2. Send notice.\n3. File it.",
+        "Rules:\n1. Deny applications when household size reaches 2. Send notice.\n"
+        "2. File a copy.",
+        "The highest is\n1. Report changes;\n2. Sign the form.",
+        "What to do\n1. Report changes;\n2. Sign the form.",
+        # Keys of a table, named in the line above or in an item.
+        "Adults in residence:\n1. basic grant;\n2. enhanced grant.",
+        "Household size:\n1. Use the first column;\n2. Use the second column.",
+        "Children:\n1. Use the first column;\n2. Use the second column.",
+        "Violations:\n1. Send a warning;\n2. Close the case.",
+        "What to do:\n1. Use the first column;\n2. Use the column for couples.",
+        # An amount or a time in an item.
+        "What to do:\n1. Report changes;\n2. Pay $45.",
+        "What to do:\n1. Report changes;\n2. Pay 45 on time.",
+        "What to do:\n1. Report changes;\n2. Sign the form\nwithin days.",
+        "What to do:\n1. Report changes;\n2. Use the maximum.",
+        # An item without a letter, and one without its end.
+        "What to do:\n1. Report changes;\n2. - - -.",
+        "What to do:\n1. Report changes\n2. Sign the form.",
+    ],
+)
+def test_no_other_list_is_proven(source):
+    assert _labels(source, MANUAL) == []
+    entry = _entry("list_number", 2, "2. Sign the form")
+    held, refused = _judged(source, [entry], MANUAL)
+    assert not held and len(refused) == 1
+
+
+def test_every_word_of_people_size_or_amount_takes_the_proof_of_a_list():
+    words = (
+        "household households people person persons adult adults child children member "
+        "members size sizes amount amounts limit limits income percent dollars"
+    )
+    for word in words.split():
+        for source in (
+            LIST.replace("What to do", f"What a {word} must do"),
+            LIST.replace("Sign the form", f"Sign the {word} form"),
+            LIST.replace("Send it back", f"Send it\nto the {word}"),
+        ):
+            assert _labels(source, MANUAL) == [], source
+
+
+# -- the page number: alone on its line, with a page beside it ----------------------
+
+
+@pytest.fixture
+def pages():
+    """The other pages of the document that a run has bound."""
+
+    bodies: dict[int, str] = {}
+    with witness.document_pages_scope(lambda path: bodies):
+        yield bodies
+
+
+FOOT = "Use the next column.\n9"
+HEAD = "9\nUse the next column."
+
+
+@pytest.mark.parametrize("beside", [8, 10])
+@pytest.mark.parametrize("source", [FOOT, HEAD])
+def test_a_page_number_needs_a_page_beside_it_with_its_own(pages, source, beside):
+    assert _labels(source, MANUAL) == []
+    pages[beside] = source.replace("9", str(beside))
+    assert _labels(source, MANUAL) == [("page_number", "9")]
+
+
+@pytest.mark.parametrize(
+    ("source", "beside"),
+    [
+        # In a line with words, with a stamp, or not the page of the path.
+        ("The highest count is 9", "The highest count is 8"),
+        ("The highest count EFFECTIVE JUNE 2026 9", "Use it EFFECTIVE JUNE 2026 8"),
+        ("Use the next column.\n10", "Use the next column.\n8"),
+        # The page beside it has another number, another place, or none.
+        (FOOT, "Use the next column.\n5"),
+        (FOOT, "8\nUse the next column."),
+        (FOOT, "Use the next column."),
+        ("Use the next column.\n9\nmembers", FOOT.replace("9", "8")),
+        # A unit in the line below.
+        ("9\nmonths is the most.", "8\nmonths is the most."),
+    ],
+)
+def test_no_other_number_at_the_edge_of_a_page_is_its_number(pages, source, beside):
+    pages[8] = beside
+    assert _labels(source, MANUAL) == []
+
+
+def test_a_page_number_stays_when_the_pages_are_not_bound():
+    assert _labels(FOOT, MANUAL) == []
+
+
+# -- look-alikes of the other kinds --------------------------------------------------
 
 # (path, source, kind, number, quote): the number is asked for, whatever the list says.
 STAYS = {
-    # The series.
-    "an amount among the labels": (
-        MANUAL,
-        "Rules: 1. The size limit of adults reaches 2. 2. Report changes; 3. Sign.",
-        "list_number",
-        2,
-        "reaches 2. 2. Report changes",
-    ),
-    "a number behind a word that binds it": (
-        MANUAL,
-        "Rules: 1. Report changes; 2. Sign. The most a household can hold is 3. It must",
-        "list_number",
-        3,
-        "hold is 3. It must",
-    ),
-    "a number at the end of a lower-case item": (
-        MANUAL,
-        "Rules: 1. The number of adults reaches 2. The county then reports",
-        "list_number",
-        2,
-        "adults reaches 2. The county",
-    ),
-    "a number behind a colon": (
-        MANUAL,
-        "Rules: 1. Report changes. 2. Members allowed: 3. The county decides.",
-        "list_number",
-        3,
-        "allowed: 3. The county",
-    ),
-    "a series with a gap": (
-        MANUAL,
-        "Rules: 1. Report changes; 2. Sign the form; 4. Send it back.",
-        "list_number",
-        4,
-        "the form; 4. Send it",
-    ),
-    "a series that doesn't start at 1": (
-        MANUAL,
-        "in this chapter. 6. Report changes; 7. Sign the form.",
-        "list_number",
-        6,
-        "chapter. 6. Report changes",
-    ),
-    "a single number": (
-        MANUAL,
-        "Rules: 1. Report changes.",
-        "list_number",
-        1,
-        "Rules: 1. Report changes",
-    ),
-    "a name with a number in brackets": (
-        MANUAL,
-        "Guam Alaska (Rural 1) Alaska (Rural 2) Hawaii",
-        "list_number",
-        2,
-        "Alaska (Rural 2) Hawaii",
-    ),
-    "keys of a table of sizes": (
-        MANUAL,
-        "Number of adults: 1. allow the basic grant, 2. use the couple's grant.",
-        "list_number",
-        2,
-        "grant, 2. use the couple's",
-    ),
-    "keys of a table of violations": (
-        MANUAL,
-        "Penalties for each violation: 1. warning, 2. suspension, 3. removal.",
-        "list_number",
-        2,
-        "warning, 2. suspension",
-    ),
-    "numbers that count the items": (
-        MANUAL,
-        "Couples: 1. adult; 2. adults; 3. adults",
-        "list_number",
-        2,
-        "adult; 2. adults",
-    ),
-    "one template with different terms": (
-        MANUAL,
-        "Results: 1. Barred for 12 months. 2. Barred for 24 months. 3. Barred for good.",
-        "list_number",
-        3,
-        "3. Barred for good",
-    ),
-    "items that open with a quantity": (
-        MANUAL,
-        "Results: 1. three members, 2. six members, 3. ten members.",
-        "list_number",
-        2,
-        "members, 2. six members",
-    ),
-    # Sections.
     "a number of another chapter": (
         SECTION,
         "FNS 340 DEDUCTIONS\nThe factor. 2.5 Federal Poverty Level applies.",
@@ -409,12 +375,47 @@ STAYS = {
         340.1,
         "base is 340.10 A of the grant",
     ),
-    "a rate in a title": (
+    "a factor in a title": (
         SECTION,
         "Deductions. 340.02 Standard Rate Factor applies.",
         "section_number",
         340.02,
         "Deductions. 340.02 Standard Rate Factor",
+    ),
+    "a currency behind the number": (
+        SECTION,
+        "Fee: 340.02 US Dollars",
+        "section_number",
+        340.02,
+        "Fee: 340.02 US",
+    ),
+    "a currency behind the second word": (
+        SECTION,
+        "Fee: 340.02 United States Dollars",
+        "section_number",
+        340.02,
+        "Fee: 340.02 United States",
+    ),
+    "a currency behind a dash": (
+        VEHICLES,
+        "5500 - Dollars",
+        "section_number",
+        5500,
+        "5500 - Dollars",
+    ),
+    "a currency sign and blanks before the number": (
+        SECTION,
+        "Pay. $" + " " * 16 + "340.02 Standard Deduction Of The Grant",
+        "section_number",
+        340.02,
+        "340.02 Standard Deduction",
+    ),
+    "blanks that fill the window before the number": (
+        SECTION,
+        "Pay. $" + " " * 90 + "340.02 Standard Deduction Of The Grant",
+        "section_number",
+        340.02,
+        "340.02 Standard Deduction",
     ),
     "an amount behind a citation": (
         RULE,
@@ -423,41 +424,12 @@ STAYS = {
         12.5,
         "and 12.50 for each adult",
     ),
-    # Whole patterns.
     "a part with an amount behind its colon": (
         MANUAL,
         "Pay under Exhibit 2: 45 for each adult.",
         "part_number",
         2,
-        "Pay under Exhibit",
-    ),
-    "steps that go on": (
-        MANUAL,
-        "Leave out Steps 1-10 and 12 of the form.",
-        "part_number",
-        "1-10",
-        "Leave out Steps 1-10 and",
-    ),
-    "another number at the foot": (
-        "us-zz/manual/dhs/snap/600-standards/page-3",
-        "Members in the household REVISED AUGUST 2026 4",
-        "page_number",
-        4,
-        "household REVISED AUGUST 2026 4",
-    ),
-    "a count of 911": (
-        RULE,
-        "There are 911 households in the county.",
-        "telephone_number",
-        911,
-        "There are 911 households in",
-    ),
-    "a ratio": (
-        RULE,
-        "The county must split the cost 2-1-1 with the tribe.",
-        "telephone_number",
-        "2-1-1",
-        "split the cost 2-1-1 with",
+        "Pay under Exhibit 2",
     ),
     "a notice that is one number": (
         RULE,
@@ -494,13 +466,6 @@ STAYS = {
         139,
         "has 139 members on file",
     ),
-    "three sizes": (
-        RULE,
-        "The sizes are 10-12-14 for adults.",
-        "calendar_day",
-        "10-12-14",
-        "sizes are 10-12-14 for adults",
-    ),
 }
 
 
@@ -514,22 +479,46 @@ def test_a_look_alike_stays_asked_for(name):
         for entry in _ready_entries(source, path)
     )
     entries = [_entry(kind, number, quote)]
+    # The quote stands in the source and holds the number, so the form refuses it.
+    assert " ".join(quote.split()) in " ".join(source.split())
+    assert str(number) in quote
     assert _counted(source, path, entries) == _counted(source, path)
     assert _unnamed(source, path, entries) == _unnamed(source, path) != set()
-    assert len(_of(REFUSED, _issues(source, path, entries))) == 1
+    (refused,) = _of(REFUSED, _issues(source, path, entries))
+    assert "in the form of its kind" in refused
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "Applications received after 09-23-97 are denied.",
+        "Applications received after 09-23-1997 are denied.",
+        "Pay from 10/01 through 09/30 of the next year.",
+        "The annual limit is 911 service calls. 911 fees apply.",
+        "The cost of 911 fees, and taxes.",
+        "For help call 2-1-1 toll free.",
+        "Leave out Steps 1-10 of the form.",
+        "Leave out Steps 1, 2, and 3 of the form.",
+        "Who is eligible? 1. Families First recipients; 2. Others.",
+    ],
+)
+def test_a_form_that_reads_a_sentence_is_no_kind(source):
+    """A deciding day, a short telephone number, a range of steps and a list in running
+    text look like values, so no kind takes them."""
+
+    assert _labels(source, RULE) == []
+    assert _ready_entries(source, RULE) == []
 
 
 # The number of each kind, with room for the print of a value at it.
 AT_THE_NUMBER = {
-    "list_number": ("Rules: 1. report changes, {0}2{1}. sign it, 3. send it.", "2"),
+    "list_number": ("Rules:\n1. report it;\n2. sign {0}it{1};\n3. send it.", "2"),
     "section_number": ("Deductions. {0}340.02{1} Standard Deduction Of", "340.02"),
-    "part_number": ("Leave out Steps {0}1-10{1} here.", "1-10"),
-    "page_number": ("The household REVISED AUGUST 2026 {0}1{1}", "1"),
-    "telephone_number": ("For help call {0}2-1-1{1} toll free.", "2-1-1"),
+    "part_number": ("See (Appendix {0}2{1}) for it.", "2"),
+    "page_number": ("Use the next column.\n{0}1{1}", "1"),
     "notice_number": ("See CHANGE NO. {0}12-18{1} for this.", "12-18"),
     "print_date": ("Copyright {0}2026{1} by the agency.", "2026"),
     "citation_number": ("Paid under the LIHEAA of {0}1981{1} here.", "1981"),
-    "calendar_day": ("Convicted after {0}09-23-1997{1} here.", "09-23-1997"),
 }
 SIGNS = [
     ("$", ""),
@@ -554,91 +543,116 @@ SIGNS = [
 
 @pytest.mark.parametrize("sign", SIGNS, ids=[a + "N" + b for a, b in SIGNS])
 @pytest.mark.parametrize("kind", label_numbers.KINDS)
-def test_a_number_with_the_print_of_a_value_is_refused_whatever_its_kind(kind, sign):
+def test_a_number_with_the_print_of_a_value_is_refused_whatever_its_kind(
+    pages, kind, sign
+):
     """A currency or percent sign, `percent`, or a unit of time or age at the number:
     no kind can hold it. Without that print the same text holds."""
 
+    pages[2] = "Use the next column.\n2"
     form, number = AT_THE_NUMBER[kind]
     for print_at_it, holds in ((("", ""), True), (sign, False)):
         source = form.format(*print_at_it)
         entry = _entry(kind, number, " ".join(source.rstrip(".").split()))
-        held, refused = label_numbers.listed_label_numbers(
-            source, _module([entry]), corpus_citation_path=SECTION
-        )
+        held, refused = _judged(source, [entry], SECTION)
         assert (len(held), len(refused)) == ((1, 0) if holds else (0, 1))
+        # Even the shortest quote can't hold: the form doesn't prove the number.
+        if not holds and print_at_it[1] not in (" and older", " consecutive months"):
+            assert (kind, number) not in _labels(source, SECTION)
 
 
-@pytest.mark.parametrize(
-    "sign", [("$", ""), ("", "%"), ("", " percent"), ("", " months"), ("aged ", "")]
-)
-def test_the_rule_above_all_kinds_alone_refuses(monkeypatch, sign):
-    """A form that would take any number still can't take one with a value's print."""
+def test_the_guard_above_all_kinds_is_the_one_of_the_other_locators(monkeypatch):
+    """A form that would take any number still can't take one that main's guard binds."""
 
     form = label_numbers._patterns(r"(?P<n>(?<![0-9])12(?![0-9]))")
     monkeypatch.setattr(
         label_numbers, "KINDS", {"anything": label_numbers.Kind("any number", form)}
     )
-    for text, count in (("Take 12 of them.", 1), (f"Take {sign[0]}12{sign[1]} of", 0)):
-        labels = label_numbers.printed_label_numbers(text, corpus_citation_path=RULE)
-        assert len(labels) == count
+    assert _labels("Take 12 of them.", RULE) == [("anything", "12")]
+    for text in (
+        *("Take $12 of", "Take 12% of", "Take 12 percent of", "Take 12 months of"),
+        *("Take $" + " " * 60 + "12 of", "Take" + " " * 90 + "12 of"),
+        *("Take 12" + " " * 90 + "days", "Take 12 members of", "Take 12 dollars of"),
+    ):
+        assert _labels(text, RULE) == [], text
+    monkeypatch.setattr(sc, "_us_locator_is_bound", lambda *args: False)
+    assert _labels("Take $12 of", RULE) == [("anything", "12")]
 
 
 def test_a_number_that_is_a_label_and_an_amount_stays_asked_for_at_the_amount():
-    source = (
-        "Rules: 1. report changes, 2. sign the form, 3. send it. Up to 2 adults can "
-        "sign, and 2 witnesses."
-    )
+    source = "Appendix 2: Rules. Up to 2 adults can sign, and 2 witnesses."
     entries = _ready_entries(source, MANUAL)
-    assert _counted(source, MANUAL) == [1, 2, 2, 2, 3]
+    assert _counted(source, MANUAL) == [2, 2, 2]
     assert _counted(source, MANUAL, entries) == [2, 2]
     assert _unnamed(source, MANUAL, entries) == {2}
 
 
-def test_an_entry_frees_only_the_place_of_its_quote():
-    source = "Meals 1. report, 2. sign the form. Rent 1. pay it, 2. sign the lease."
-    entries = [_entry("list_number", 2, "2. sign the form")]
-    assert _counted(source, MANUAL, entries) == [1, 1, 2]
+def test_an_entry_frees_only_the_places_of_its_quote():
+    source = "See (Appendix 2) for rent. Look at (Appendix 2) for heat."
+    entry = _entry("part_number", 2, "Appendix 2) for rent")
+    assert _counted(source, MANUAL, [entry]) == [2]
     # In two places at once, both hold: each is proven by itself.
-    both = [_entry("list_number", 2, "2. sign the")]
-    assert _counted(source, MANUAL, both) == [1, 1]
+    both = [_entry("part_number", 2, "Appendix 2) for")]
+    assert _counted(source, MANUAL, both) == []
     # One of the two places is no label.
-    source += " The most is 2. sign the note."
-    refused = _of(REFUSED, _issues(source, MANUAL, both))
-    assert len(refused) == 1 and _counted(source, MANUAL, both) == [1, 1, 2, 2, 2]
+    source = "See (Appendix 2) for rent. The most is (2) for heat."
+    entry = _entry("part_number", 2, "2) for")
+    held, refused = _judged(source, [entry], MANUAL)
+    assert not held and "in the form of its kind" in refused[0][2]
+
+
+FORM = "size 4. See (Appendix 2) for the form. Pay $45 a month."
 
 
 @pytest.mark.parametrize(
     ("entry", "reason"),
     [
         ("2", "exactly `kind`, `number` and `quote`"),
-        ({"kind": "list_number", "number": 2}, "exactly `kind`, `number` and `quote`"),
+        ({"kind": "part_number", "number": 2}, "exactly `kind`, `number` and `quote`"),
         (
-            {**_entry("list_number", 2, "2. sign the form"), "note": "a label"},
+            {**_entry("part_number", 2, "Appendix 2) for"), "note": "a label"},
             "exactly `kind`, `number` and `quote`",
         ),
-        (_entry("footnote", 2, "2. sign the form"), "`kind` is one of"),
-        (_entry("section_number", 2, "2. sign the form"), "in the form of its kind"),
-        (_entry("list_number", 3, "2. sign the form"), "in the form of its kind"),
-        (_entry("list_number", True, "1. report changes"), "in the form of its kind"),
-        (_entry("list_number", 2, "2. sign the lease"), "doesn't stand in the source"),
-        (_entry("list_number", 2, "2."), "holds no word"),
-        (_entry("list_number", 2, 2), "holds no word"),
-        (_entry("list_number", 2, "2. sign the form. Pay $45"), "also holds a sign"),
-        (_entry("list_number", 2, "2. sign the form. Pay $45 a month"), "also holds"),
-        (
-            _entry("list_number", 2, "size 4. Rules: 1. report changes, 2. sign"),
-            "also holds",
-        ),
+        (_entry("footnote", 2, "Appendix 2) for"), "`kind` is one of"),
+        (_entry("section_number", 2, "Appendix 2) for"), "in the form of its kind"),
+        (_entry("part_number", 3, "Appendix 2) for"), "in the form of its kind"),
+        (_entry("part_number", True, "Appendix 2) for"), "in the form of its kind"),
+        (_entry("part_number", 2, "Appendix 2) of"), "doesn't stand in the source"),
+        (_entry("part_number", 2, "2)"), "holds no word"),
+        (_entry("part_number", 2, 2), "holds no word"),
+        (_entry("part_number", 2, "Appendix 2) for the form. Pay $45"), "also holds"),
+        (_entry("part_number", 2, "size 4. See (Appendix 2) for"), "also holds"),
     ],
 )
 def test_an_entry_that_does_not_hold_is_a_finding(entry, reason):
-    source = "size 4. Rules: 1. report changes, 2. sign the form. Pay $45 a month."
-    good = _entry("list_number", 2, "2. sign the form")
-    assert not _of(REFUSED, _issues(source, MANUAL, [good]))
-    issues = _issues(source, MANUAL, [entry])
+    good = _entry("part_number", 2, "(Appendix 2) for the form")
+    assert not _of(REFUSED, _issues(FORM, MANUAL, [good]))
+    issues = _issues(FORM, MANUAL, [entry])
     (refused,) = _of(REFUSED, issues)
     assert reason in refused and not _of(LISTED, issues)
-    assert _counted(source, MANUAL, [entry]) == _counted(source, MANUAL)
+    assert _counted(FORM, MANUAL, [entry]) == _counted(FORM, MANUAL)
+
+
+@pytest.mark.parametrize(
+    "written",
+    [_entry("part_number", 2, "Appendix 2) for"), "Appendix 2", 2, {}, "", False],
+)
+def test_a_field_that_is_no_list_is_a_finding(written):
+    """One entry without its list frees nothing, and it says so."""
+
+    (refused,) = _of(REFUSED, _issues(FORM, MANUAL, written))
+    assert "is a list" in refused and refused.subject.field == label_numbers.FIELD
+    assert _counted(FORM, MANUAL, written) == _counted(FORM, MANUAL)
+
+
+def test_a_repeated_entry_is_named():
+    first = _entry("part_number", 2, "Appendix 2) for")
+    for second in (first, _entry("part_number", 2, "See (Appendix 2) for")):
+        issues = _issues(FORM, MANUAL, [first, second])
+        (refused,) = _of(REFUSED, issues)
+        assert "entry [0] names already" in refused
+        assert refused.subject.field == f"{label_numbers.FIELD}[1]"
+        assert _counted(FORM, MANUAL, [first, second]) == [4, 45]
 
 
 def test_a_number_is_written_as_printed_or_as_its_value():
@@ -650,132 +664,261 @@ def test_a_number_is_written_as_printed_or_as_its_value():
     assert _counted(source, SECTION, [entry]) == [340.1]
 
 
-def test_a_list_goes_on_from_the_page_before():
-    """The pages beside the unit are read for the series; without them it isn't proven."""
-
-    pages = {
-        8: "F. Shared Homes 1. homes must register, 2. residents apply in person,",
-        9: "Shared Homes 3. the home reports changes, 4. staff keep a list.",
-    }
-    source = pages[9]
-    assert _ready_entries(source, MANUAL) == []
-
-    def provider(path):
-        return pages
-
-    with witness.document_pages_scope(provider):
-        entries = _ready_entries(source, MANUAL)
-        assert [entry["number"] for entry in entries] == [3, 4]
-        assert _counted(source, MANUAL, entries) == []
-        # Two amounts that the page before leaves without their labels.
-        pages[8] = "F. Shared Homes 1. homes must register,"
-        assert _ready_entries(source, MANUAL) == []
-        assert _counted(source, MANUAL, entries) == _counted(source, MANUAL)
-
-
 def test_a_unit_outside_the_us_has_no_label_numbers():
-    source = "Rules: 1. Report changes; 2. Sign the form."
+    source = "See (Appendix 2) for the form."
     path = "uk/legislation/uksi/2013/376/regulation/9"
     assert not label_numbers.printed_label_numbers(source, corpus_citation_path=path)
-    entry = _entry("list_number", 2, "2. Sign the form")
-    held, refused = label_numbers.listed_label_numbers(
-        source, _module([entry]), corpus_citation_path=path
-    )
+    held, refused = _judged(source, [_entry("part_number", 2, "Appendix 2) for")], path)
     assert not held and len(refused) == 1
 
 
 @pytest.mark.parametrize("entries", [None, []])
-def test_a_module_without_a_list_reads_no_label(monkeypatch, entries):
-    """A file without the list keeps its findings: no form runs for it."""
+def test_a_module_without_a_list_keeps_its_findings(monkeypatch, entries):
+    """Without a list the findings are main's, up to the ready list at the end of one:
+    the same checks, the same values, the same places."""
 
-    def no_form(*args, **kwargs):
-        raise AssertionError("a form ran")
-
-    monkeypatch.setattr(label_numbers, "printed_label_numbers", no_form)
-    source = "Rules: 1. report changes, 2. sign the form."
-    assert _counted(source, MANUAL, entries) == [1, 2]
-    read = functools.partial(
-        label_numbers.label_number_issues,
-        source,
-        _module(entries),
-        corpus_citation_path=MANUAL,
-        excerpt=sc._numeric_recall_excerpt,
-    )
-    assert read() == []
+    source = "See (Appendix 2) for the form. Up to 3 adults can sign.\nPay $45."
+    found = _issues(source, MANUAL, entries)
+    counted = _counted(source, MANUAL, entries)
+    monkeypatch.setattr(sc, "label_number_discharges", lambda *args, **kwargs: ())
+    monkeypatch.setattr(sc, "label_number_issues", lambda *args, **kwargs: [])
+    monkeypatch.setattr(sc, "ready_list", lambda *args, **kwargs: "")
+    plain = _issues(source, MANUAL, entries)
+    assert counted == _counted(source, MANUAL, entries) == [2, 3, 45]
+    assert len(found) == len(plain)
+    for with_forms, without in zip(found, plain):
+        assert with_forms.partition("\nThe source prints some")[0] == without
+        for name in ("check", "subject", "expected", "found"):
+            assert getattr(with_forms, name, None) == getattr(without, name, None)
+    longer = [issue for issue, without in zip(found, plain) if issue != without]
+    assert len(longer) == 1 and longer[0].check == UNNAMED
 
 
 # -- what the reviewer sees ------------------------------------------------------------
 
 
+def _prompt(issues: list) -> str:
+    return checks.advisory_review_context(
+        checks.advisory_issue_records(issues), source_in_prompt=True
+    )
+
+
 def test_the_reviewer_sees_each_listed_number_in_its_line():
-    source = "Rules: 1. report changes, 2. sign the form.\nThe fee is $45."
-    entries = _ready_entries(source, MANUAL)
-    issues = _issues(source, MANUAL, entries)
+    source = "CHANGE NO. 12-18 See (Appendix 2) for it.\nThe fee is $45."
+    issues = _issues(source, MANUAL, _ready_entries(source, MANUAL))
     (listed,) = _of(LISTED, issues)
     blocking, advisory = checks.partition_by_enforcement(issues)
     assert listed in advisory and listed not in blocking
     assert "Is any of these numbers an amount, a limit, an age, a share or a time?" in (
         listed
     )
-    line = "`Rules: 1. report changes, 2. sign the form.`"
-    assert f"1 (the number of an item in a list): {line}" in listed
-    assert f"2 (the number of an item in a list): {line}" in listed
-    prompt = checks.advisory_review_context(
-        checks.advisory_issue_records(issues), source_in_prompt=True
+    # `12-18` holds two numbers, so three are listed.
+    assert listed.found == "3 listed numbers"
+    line = "`CHANGE NO. 12-18 See (Appendix 2) for it.`"
+    assert (
+        "12 and 18 (the number of a change notice, a transmittal or a release, "
+        f"characters 11:16): {line}"
+    ) in listed
+    assert (
+        f"2 (the number of an appendix or an attachment, characters 31:32): {line}"
+        in listed
     )
-    assert line in prompt
+    assert line in _prompt(issues)
+    # It comes first, so other findings can't push it out of the prompt.
+    assert issues[0] is listed
 
 
-def test_a_reviewer_sees_a_long_list_whole():
-    def items(count):
-        # The items differ: a list with one text for all of them is a schedule.
-        return " ".join(
-            f"{number}. {'bdfghjklmp'[number % 10] * 3} report every change of the "
-            "household to the county office in good time,"
-            for number in range(1, count + 1)
-        )
+@pytest.mark.parametrize("count", [1, 40, 400])
+def test_a_reviewer_sees_a_long_list_whole_or_the_list_frees_nothing(count):
+    """Equal lines keep their places, and no number is dropped on the way to the prompt."""
 
-    count = label_numbers.MOST_LABEL_NUMBERS
-    lists = "\n".join(f"Rules: {items(70)}" for _part in range(count // 70))
-    issues = _issues(lists, MANUAL, _ready_entries(lists, MANUAL))
-    prompt = checks.advisory_review_context(
-        checks.advisory_issue_records(issues), source_in_prompt=True
+    source = "\n".join(["See (Appendix 2) for the form."] * count)
+    entry = _entry("part_number", 2, "See (Appendix 2) for the form")
+    issues = _issues(source, MANUAL, [entry])
+    shown = _prompt(issues).count("(the number of an appendix")
+    if count == 400:
+        assert shown == 0
+        assert "more than a reviewer" in _of(REFUSED, issues)[0]
+        assert _counted(source, MANUAL, [entry]) == [2] * count
+    else:
+        assert shown == count and not _of(REFUSED, issues)
+        assert _counted(source, MANUAL, [entry]) == []
+
+
+def test_the_ready_list_names_a_number_once():
+    """A quote that also stands in a longer one frees both places, so one line does."""
+
+    source = "See Appendix 2: Rules apply. Then Appendix 2: Rules apply here again."
+    entries = _ready_entries(source, MANUAL)
+    assert _counted(source, MANUAL) == [2, 2]
+    assert _counted(source, MANUAL, entries) == []
+    assert not _of(REFUSED, _issues(source, MANUAL, entries))
+    # The same page twice: equal quotes.
+    source = "\n".join(["See (Appendix 2) for the form."] * 3)
+    assert len(_ready_entries(source, MANUAL)) == 1
+
+
+def test_the_ready_list_is_bounded(monkeypatch):
+    """A window without a whole word gives no line, and a page with more labels than a
+    list can hold gives none, without judging one of them."""
+
+    source = "x" * 225 + "(Appendix 2)" + "y" * 225
+    assert _labels(source, MANUAL) == [("part_number", "2")]
+    assert _ready_entries(source, MANUAL) == []
+
+    def no_judgment(*args):
+        raise AssertionError("a line was judged")
+
+    monkeypatch.setattr(label_numbers, "_judge", no_judgment)
+    many = "(Appendix 2) a. " * 4000
+    assert (
+        label_numbers.ready_list(many, "", [(10, 11)], corpus_citation_path=MANUAL)
+        == ""
     )
-    assert prompt.count("(the number of an item in a list)") == count
-    more = f"{lists}\nRules: {items(2)}"
-    (refused,) = _of(REFUSED, _issues(more, MANUAL, _ready_entries(more, MANUAL)))
-    assert "too many for a reviewer" in refused
+
+
+def test_a_quote_that_stands_in_many_places_reads_the_labels_once(monkeypatch):
+    """The work grows with the page, not with its square."""
+
+    looked = 0
+    inside = label_numbers._Labels.inside
+
+    def counted(self, start, end):
+        nonlocal looked
+        found = inside(self, start, end)
+        looked += len(found)
+        return found
+
+    monkeypatch.setattr(label_numbers._Labels, "inside", counted)
+    entry = _entry("part_number", 2, "(Appendix 2) a")
+    for count in (100, 1000):
+        looked = 0
+        _judged("(Appendix 2) a. " * count, [entry], MANUAL)
+        assert 0 < looked < 40 * count
 
 
 # -- a retry ---------------------------------------------------------------------------
 
 
+def _pair(name: str, **module) -> str:
+    return yaml.safe_dump(
+        {
+            "format": "rulespec/v1",
+            "module": {"summary": "A page.", **module},
+            "rules": [{"name": name, "kind": "parameter", "versions": []}],
+        }
+    )
+
+
+@pytest.mark.parametrize("keep_omitted", [False, True])
 @pytest.mark.parametrize(
-    ("answered", "expected"),
-    [("absent", ["old"]), (["new"], ["new"]), ([], []), (None, None)],
+    ("answered", "expected", "label"),
+    [
+        ({}, ["old"], "key:module.label_numbers"),
+        ({"label_numbers": ["new"]}, ["new"], None),
+        ({"label_numbers": []}, [], None),
+        ({"label_numbers": None}, None, "removed_key:module.label_numbers"),
+    ],
 )
-def test_a_partial_answer_keeps_the_list_unless_it_writes_one(
-    tmp_path, answered, expected
+def test_a_partial_answer_keeps_the_list_unless_it_writes_or_removes_it(
+    tmp_path, answered, expected, label, keep_omitted
 ):
-    before = {
-        "format": "rulespec/v1",
-        "module": {"summary": "A page.", "label_numbers": ["old"]},
-        "rules": [{"name": "fee", "kind": "parameter", "versions": []}],
-    }
-    answer = {
-        "format": "rulespec/v1",
-        "module": {"summary": "A page."},
-        "rules": [{"name": "limit", "kind": "parameter", "versions": []}],
-    }
-    if answered != "absent":
-        answer["module"]["label_numbers"] = answered
     rulespec_file = tmp_path / "page-9.yaml"
-    rulespec_file.write_text(yaml.safe_dump(answer))
+    rulespec_file.write_text(_pair("limit", **answered))
     labels = evals._overlay_validation_retry_candidate(
         rulespec_file,
         artifact_root=tmp_path,
-        candidate=evals.ValidationRetryCandidate(rulespec=yaml.safe_dump(before)),
+        candidate=evals.ValidationRetryCandidate(
+            rulespec=_pair("fee", label_numbers=["old"])
+        ),
+        keep_omitted=keep_omitted,
     )
     module = yaml.safe_load(rulespec_file.read_text())["module"]
     assert module.get("label_numbers") == expected
-    assert ("label_numbers" in labels) is (answered == "absent")
+    # An explicit null leaves no key behind.
+    assert ("label_numbers" in module) is (expected is not None)
+    assert [item for item in labels if "label_numbers" in item] == (
+        [label] if label else []
+    )
+
+
+def test_a_new_list_answers_a_finding_only_if_it_frees_an_unnamed_number(tmp_path):
+    source = "See (Appendix 2) for rent and (Appendix 3) for heat. Pay $45."
+    two = _entry("part_number", 2, "Appendix 2) for rent")
+    three = _entry("part_number", 3, "Appendix 3) for heat")
+    wrong = _entry("part_number", 45, "Pay $45")
+    named = [{"name": "two", "versions": [{"formula": 2}]}]
+
+    def answers(before, after, rules=()):
+        texts = [
+            yaml.safe_dump(
+                {
+                    "format": "rulespec/v1",
+                    "module": {} if entries is None else {"label_numbers": entries},
+                    "rules": list(rules),
+                }
+            )
+            for entries in (before, after)
+        ]
+        return evals._label_numbers_answer_a_finding(
+            *texts,
+            source_text=source,
+            corpus_citation_path=MANUAL,
+            policy_repo_root=tmp_path,
+        )
+
+    assert answers(None, [two])
+    assert answers([two], [two, three])
+    # A rule names the 2 already, so the list frees nothing that a finding asks for.
+    assert not answers(None, [two], named)
+    assert answers(None, [two, three], named)
+    # A refused entry frees nothing.
+    assert not answers(None, [wrong])
+    assert not answers([two], [two, wrong])
+    # Taking an entry away or changing one is a change of its own.
+    assert answers([two, wrong], [two])
+    assert answers([two], None)
+    assert answers([wrong], [two])
+
+
+# -- the engine ------------------------------------------------------------------------
+
+
+def test_the_pinned_engine_compiles_a_module_with_the_list(real_engine, tmp_path):
+    """The engine doesn't read the list: the module compiles to the same program."""
+
+    compiled = []
+    for name, entries in (("plain", None), ("listed", [_entry("part_number", 2, "a")])):
+        root = tmp_path / name / "rulespec-us" / "us"
+        rules_file = root / "policies/usda/snap/page-2.yaml"
+        rules_file.parent.mkdir(parents=True)
+        module = {} if entries is None else {"label_numbers": entries}
+        rules_file.write_text(
+            yaml.safe_dump(
+                {
+                    "format": "rulespec/v1",
+                    "module": {"summary": "A page.", **module},
+                    "rules": [
+                        {
+                            "name": "fee",
+                            "kind": "parameter",
+                            "dtype": "Money",
+                            "unit": "USD",
+                            "versions": [
+                                {"effective_from": "2026-10-01", "formula": "45"}
+                            ],
+                        }
+                    ],
+                }
+            )
+        )
+        pipeline = ValidatorPipeline(
+            root, real_engine.root, local_corpus_release=None, enable_oracles=False
+        )
+        result, payload = pipeline._compile_rulespec_to_artifact(
+            rules_file, tmp_path / name / "compiled.json"
+        )
+        assert result.returncode == 0, result.stderr
+        assert isinstance(payload, dict)
+        compiled.append(payload)
+    assert compiled[0] == compiled[1]

@@ -251,6 +251,7 @@ from .non_computational import (
     is_deferred_only_module,
     non_computational_record,
 )
+from .numeric_recall_label_numbers import only_adds_entries
 from .observability import emit_eval_result, extract_reasoning_output_tokens
 from .policyengine_runtime import (
     POLICYENGINE_RUNTIME_PIN_PATH,
@@ -13926,6 +13927,23 @@ def _run_single_eval_once(
         changes = _repair_candidate_changes(
             output_file, generate_from_candidate, repeated_candidate
         )
+        if not (
+            require_complete_source_unit
+            and _label_numbers_answer_a_finding(
+                repeated_candidate[0],
+                output_file.read_text(encoding="utf-8"),
+                source_text=source_text,
+                corpus_citation_path=(
+                    _source_metadata_citation_path(source_metadata_payload) or ""
+                ),
+                policy_repo_root=policy_path,
+            )
+        ):
+            changes = tuple(
+                change
+                for change in changes
+                if not change.endswith("_module.label_numbers")
+            )
         print("  repair_candidate_changes:" + (",".join(changes) or "none"))
         # A split case hands assertions of the answer to a new case.
         split = {
@@ -25081,6 +25099,49 @@ def _repair_candidate_changes(
     )
 
 
+def _label_numbers_answer_a_finding(
+    before: str,
+    after: str,
+    *,
+    source_text: str,
+    corpus_citation_path: str,
+    policy_repo_root: Path,
+) -> bool:
+    """False when `after` only adds label numbers and frees none that `before` left
+    without a named scalar: such an answer changes no finding."""
+
+    if not only_adds_entries(before, after):
+        return True
+    asked, left = (
+        complete_source_numeric_recall_occurrences(
+            source_text,
+            corpus_citation_path=corpus_citation_path,
+            extract_numeric_occurrences=functools.partial(
+                extract_typed_numeric_inventory_occurrences_from_text,
+                profile=_numeric_profile_for_citation_path(corpus_citation_path),
+            ),
+            rulespec_content=content,
+        )
+        for content in (before, after)
+    )
+    named = Counter(
+        collect_artifact_numeric_values(
+            before,
+            extract_named_scalars=extract_named_scalar_occurrences,
+            additional_values=_strict_imported_named_scalar_occurrences(
+                before, policy_repo_root
+            ),
+        )
+    )
+    freed = Counter(item.value for item in asked) - Counter(item.value for item in left)
+    return any(
+        not _matching_numeric_occurrence_count(
+            named, [item for item in asked if item.value == value]
+        )
+        for value in freed
+    )
+
+
 def _keep_omitted_keys(generated: dict, preserved: dict, path: str = "") -> list[str]:
     """Restore the keys that an answer leaves out; null removes one.
 
@@ -25642,18 +25703,25 @@ def _overlay_validation_retry_candidate(
     repairs.extend(f"rule:{name}" for name in restored_rules)
     repairs.extend(f"removed_rule:{name}" for name in removed_rules)
 
+    generated_module = generated.get("module")
     preserved_module = preserved.get("module")
     if not isinstance(preserved_module, dict):
         preserved_module = {}
-    # An answer that writes the list of label numbers replaces it as a whole.
-    if label_numbers := preserved_module.get("label_numbers"):
-        generated_module = generated.setdefault("module", {})
+    if not keep_omitted:
+        # An answer that writes the list of label numbers replaces it as a whole,
+        # and null removes it. `_keep_omitted_keys` does the same above.
+        if label_numbers := preserved_module.get("label_numbers"):
+            generated_module = generated.setdefault("module", {})
+            if isinstance(generated_module, dict) and (
+                "label_numbers" not in generated_module
+            ):
+                generated_module["label_numbers"] = label_numbers
+                repairs.append("key:module.label_numbers")
         if isinstance(generated_module, dict) and (
-            "label_numbers" not in generated_module
+            generated_module.get("label_numbers", ()) is None
         ):
-            generated_module["label_numbers"] = label_numbers
-            repairs.append("label_numbers")
-    generated_module = generated.get("module")
+            del generated_module["label_numbers"]
+            repairs.append("removed_key:module.label_numbers")
     retained = preserved_module.get("interpretations", [])
     if retained:
         generated_module = generated.setdefault("module", {})

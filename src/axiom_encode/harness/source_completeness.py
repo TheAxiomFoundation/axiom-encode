@@ -12124,16 +12124,12 @@ def _analyze_rulespec_payload(
                 found="no named scalar",
             )
         )
-    issues.extend(
-        label_number_issues(
-            source_text,
-            content,
-            corpus_citation_path=corpus_citation_path,
-            excerpt=_numeric_recall_excerpt,
-        )
-    )
 
     issues.extend(companion_issues)
+    # First, so that a reviewer's prompt shows them whatever else it holds.
+    issues[:0] = label_number_issues(
+        source_text, content, corpus_citation_path=corpus_citation_path
+    )
     reviewed_readings.explain(issues, reading_failures)
 
     return CompleteSourceUnitAnalysis(

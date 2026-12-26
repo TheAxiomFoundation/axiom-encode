@@ -1,14 +1,14 @@
 """Numbers that a module lists as labels, and the closed forms that prove them.
 
 Numeric recall asks a module to name each number of its source. A page also prints
-numbers that state no rule: the number of a list item, a section, a page, a change
-notice. A module lists such a number, and the check frees it::
+numbers that state no rule: the number of a section, an appendix, a change notice.
+A module lists such a number, and the check frees it::
 
     module:
       label_numbers:
-        - kind: list_number
-          number: 2
-          quote: "recipients; 2. Families First recipients"
+        - kind: section_number
+          number: "24.13"
+          quote: "household (24.13 SNAP Lottery or Gambling Winnings)"
 
 The list alone frees nothing. Each kind of ``KINDS`` has one form that looks for its
 numbers in the source text itself, and an entry only picks from them. An entry holds
@@ -17,35 +17,33 @@ when all of this is true:
 1. The quote stands in the source, on word borders, and holds a word. White space may
    differ. If it stands there more than once, each place must hold.
 2. It holds the number, and the form of the kind proves that number there.
-3. The page prints no currency or percent sign, no ``percent`` and no unit of time or
-   age at the number, whatever the kind (``_printed_as_a_value``).
-4. The rest of the quote has no such sign or word, and no number that is no label.
+3. Nothing binds the number to a value: the guard of the other US locators
+   (``_us_locator_is_bound``) looks for a sign of currency or percent and for a unit
+   beside the whole form, whatever the kind.
+4. The rest of the quote has no such sign or unit, and no number that is no label.
 
 An entry that doesn't hold is a finding, and its number stays asked for. So does the
 same number at its other places on the page. A list that holds is an advisory finding,
-which shows a reviewer each number in its line.
+which shows a reviewer each number in its line. A list that is too long for the
+reviewer's prompt frees nothing.
 
-A further kind is one entry in ``KINDS``, with its form. The forms:
+No form reads a sentence. A further kind is one entry in ``KINDS``, with its form:
 
 ``list_number``
-    ``2.`` or ``2)`` before an item that starts with a letter. The series is
-    the proof, not the words: on the page and the pages beside it the numbers of one
-    style run 1, 2, ... without a gap, and no other number of that style stands among
-    them. If an amount stood in the place of a label, the true label would be left
-    over, and then no number of the run is free. Nothing follows the last label, so
-    the item before it must also end.
+    ``2. Report changes;`` where each number opens a line of the stored page. The series
+    starts at 1 and has no gap, and the line above each number ends with a stop or a
+    colon. No line of the series, nor the line above it, has another number or a word
+    for people, a household, a size or an amount. A number inside a line never counts.
 ``section_number``
     ``10.1 Uniform Standards ...``: a number with a point before its title, in a
     chapter or section that the citation path or the page names. ``5500 - Vehicles``:
     the section of the path, a dash and the title. ``106 CMR 364.950 and 364.970``: a
     later section of the same part.
 ``part_number``
-    ``Appendix 2:``, ``Attachment 3.`` and ``Steps 1-10``.
+    ``Appendix 2:``, ``Attachment 3.``
 ``page_number``
-    The page number of the citation path as the last word, behind ``REVISED AUGUST
-    2026``.
-``telephone_number``
-    ``911`` before ``fees``, ``service`` or ``charges``; ``2-1-1`` behind ``call``.
+    The page of the citation path, alone on the first or last line, when a page beside
+    it carries its own number in the same place.
 ``notice_number``
     ``CHANGE NO. 12-18``, ``LETTER NO: 01-23``, ``Release # 26-3``, ``OMTL - 715`` and
     ``SR 26-26 Dated 10/26``.
@@ -54,35 +52,36 @@ A further kind is one entry in ``KINDS``, with its form. The forms:
 ``citation_number``
     The year of an act behind its short name (``LIHEAA of 1981``), the volume, page and
     year of a session law, and the day of a law inside the brackets of its citation.
-``calendar_day``
-    ``10-1-2026``, ``after 09-23-97`` and ``10/01 through 09/30``.
 """
 
 from __future__ import annotations
 
+import bisect
 import re
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from dataclasses import dataclass
-from typing import Any
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from dataclasses import dataclass, field
 
 import yaml
 
-from axiom_encode.checks import IssueSubject, ValidationIssue, declare_check
-from axiom_encode.harness.numeric_recall_identifier_forms import _ROW_TITLE
+from axiom_encode.checks import (
+    MAX_REVIEW_ADVISORY_ISSUES,
+    MAX_REVIEW_ADVISORY_MESSAGE_CHARS,
+    IssueSubject,
+    ValidationIssue,
+    declare_check,
+    neutral_text,
+)
+from axiom_encode.harness.numeric_recall_identifier_forms import (
+    _ROW_TITLE,
+    _value_follows,
+)
 from axiom_encode.harness.numeric_recall_structural_labels import (
     _NAMES_A_SCHEDULE_KEY,
-    _REFERENCE_ABBREVIATION,
     RULE_LISTED_LABEL,
     StructuralLabelDischarge,
-    _inline_label,
-    _inline_run_counts_its_items,
-    _InlineLabel,
     _is_us,
-    _lead_names_quantity,
     _plain_text,
-    _quantity_opens_item,
     _word_takes_a_number,
-    _words_agree_in_number,
 )
 from axiom_encode.harness.running_header_witness import (
     bound_document_pages,
@@ -95,222 +94,96 @@ _Span = tuple[int, int]
 #: What a form yields: the span of the number, and the span of the whole form.
 _Found = Iterator[tuple[_Span, _Span]]
 
-# -- the rule above all kinds ------------------------------------------------------
-
-_UNIT = r"(?:days?|weeks?|months?|years?|yrs?|hours?|hrs?|minutes?)"
-_VALUE_BEFORE = re.compile(
-    rf"(?:[$¢£€]|(?<![A-Za-z])(?i:ages?|aged|{_UNIT})(?:[ \t]+of)?)\s*\Z"
-)
-_VALUE_AFTER = re.compile(
-    r"(?:st|nd|rd|th)?[\s\-‐‑–]*\)?\s*(?:[%¢]|(?:(?i:additional|and|benefit|business|calendar"
-    r"|consecutive|continuous|fiscal|full|more|or|school|whole|working)[\s\-‐‑–]+){0,3}"
-    rf"(?i:per|percent|percentage|{_UNIT}|older|younger|dollars?|cents?)(?![A-Za-z]))"
-)
-_VALUE_WORD = re.compile(
-    r"[$¢£€%]|(?<![A-Za-z])(?i:per|percent|percentage|dollars?|cents?|ages?|aged|older"
-    rf"|younger|{_UNIT})(?![A-Za-z])"
-)
+#: A list may show at most half of the advisory findings of a reviewer's prompt, so
+#: that it is shown whole and leaves room for other findings.
+_MOST_FINDINGS = MAX_REVIEW_ADVISORY_ISSUES // 2
+#: The most entries that are read, and the most labels of a page that get a ready line.
+_MOST_ENTRIES = 150
 
 
-def _printed_as_a_value(text: str, span: _Span) -> bool:
-    """A currency or percent sign, `percent`, or a unit of time or age at the number."""
+def _is_bound(text: str, matched: _Span) -> bool:
+    """The guard that the other locators of a US page use, on the whole form."""
 
-    start, end = span
-    return (
-        _VALUE_BEFORE.search(text, max(0, start - 16), start) is not None
-        or _VALUE_AFTER.match(text, end) is not None
-    )
+    from axiom_encode.harness.source_completeness import _us_locator_is_bound
+
+    return _us_locator_is_bound(text, *matched) or _value_follows(text, matched[1])
 
 
 # -- list numbers ------------------------------------------------------------------
 
-_LIST_STYLES = (
-    re.compile(r"(?<![\w.,$¢£€%/\-–−(+=×*#§&'’])(?P<n>[1-9]\d?)\.(?=\s+\S|[A-Z])"),
-    re.compile(r"(?<![\w.,$¢£€%/\-–−(+=×*#§&'’])(?P<n>[1-9]\d?)\)(?=\s+\S|[A-Z])"),
+_LIST_LINE = re.compile(r"[ \t]*(?P<n>[1-9][0-9]?)\.[ \t]+[\"“‘'(]?[^\W\d_]")
+# What the lines of a series may not hold: people, a household, a size, an amount.
+_COUNTED = re.compile(
+    r"\d|[$¢£€%]|(?<![A-Za-z])(?i:"
+    r"adults?|applicants?|assistance[ \t]+(?:groups?|units?)|AUs?|babies|baby|boarders?"
+    r"|cases?|child|children|clients?|couples?|customers?|dependents?|elderly|families"
+    r"|family|groups?|HHs?|households?|individuals?|infants?|members?|minors?|parents?"
+    r"|participants?|people|persons?|recipients?|residents?|roomers?|spouses?|students?"
+    r"|units?|women"
+    r"|sizes?|numbers?|counts?|totals?|sums?|amounts?|limits?|levels?|rates?|standards?"
+    r"|maximums?|minimums?|most|least|exceeds?|exceeding|thresholds?|shares?|per|each"
+    r"|benefits?|grants?|allotments?|allowances?|deductions?|incomes?|payments?|costs?"
+    r"|fees?|earnings|wages?|ages?|aged|older|younger|times|dollars?|cents?|percent"
+    r"|percentage|half|third|quarter|one|two|three|four|five|six|seven|eight|nine|ten"
+    r"|days?|weeks?|months?|years?|hours?|minutes?"
+    r")(?![A-Za-z])"
 )
-_ITEM = re.compile(r"(?:\s+[\"“‘'(•]?)?[^\W\d_]")
-_WORD_BEFORE = re.compile(r"(?P<word>[^\W\d_]+)[ \t\r\n]*\Z")
-# A number behind one of these is a value, also at the end of a sentence (`size is 2.`).
-_BINDS_THE_NUMBER = re.compile(
-    r"(?i:about|a|above|after|ages?|aged|an|any|approximately|are|at|be|been|before|"
-    r"below|between|by|each|equals?|every|exceeds?|exceeding|for|from|has|have|in|is|"
-    r"least|less|more|most|nearest|no|of|on|only|over|per|plus|sizes?|than|that|the|"
-    r"through|times|to|under|until|up|was|were|with|within|"
-    r"one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|"
-    r"(?:thir|four|fif|six|seven|eigh|nine)teen|"
-    r"(?:twen|thir|for|fif|six|seven|eigh|nine)ty|hundred|thousand)"
-)
-_JOINED_BY = re.compile(r"(?P<before>\S+)[ \t\r\n]+(?i:and|or)[ \t\r\n]*\Z")
-_STOP_BEFORE = re.compile(r"(?:(?<![0-9])[,;)\]”\"]|[.?!][)\]\"”’]?)[ \t\r\n]*\Z")
-_SENTENCE_ENDS = re.compile(r"[.?!;][)\]\"”’]*\s*\Z")
-# A lead with one of these can announce a schedule: the number then counts them.
-_COUNTED_ACT = re.compile(
-    r"(?<![A-Za-z])(?i:violations?|offen[cs]es?|occurrences?|infractions?|strikes?)"
-    r"(?![A-Za-z])"
-)
-#: How many pages before and behind the unit's own page the series is read on.
-_PAGES_BESIDE = 5
+_ENDED = re.compile(r"[.;:?!][)\]\"”’]?(?:[ \t]+(?i:and|or))?\s*\Z")
 
 
-@dataclass(frozen=True)
-class _ListNumber:
-    value: int
-    #: The digits and the whole label; None on another page.
-    digits: _Span | None
-    label: _Span
-    text: str
-    match: re.Match[str]
-
-    def before(self) -> str:
-        return _plain_text(self.text[max(0, self.label[0] - 80) : self.label[0]])
-
-    def item(self) -> _InlineLabel:
-        window = self.text[self.label[0] : self.label[0] + 2000]
-        match = self.match.re.match(window)
-        assert match is not None
-        return _inline_label(window, match, "other")
-
-    def item_ends_before(self, *, stopless: bool = True) -> bool:
-        """Whether the item before the number ends there: a stop, a comma, a bracket,
-        `and`, or (`stopless`) a word that takes no number."""
-
-        from axiom_encode.harness.source_completeness import (
-            _US_MANUAL_ABBREVIATION_BEFORE,
-        )
-
-        before = self.before()
-        tail = before.rstrip()[-12:]
-        if _US_MANUAL_ABBREVIATION_BEFORE.search(tail) or (
-            _REFERENCE_ABBREVIATION.search(tail)
-        ):
-            return False
-        if _STOP_BEFORE.search(before) or not before.strip():
-            return True
-        if joined := _JOINED_BY.search(before):
-            word = joined["before"].strip("(,;.)")
-            return word.isalpha() and not _word_takes_a_number(word)
-        word = _WORD_BEFORE.search(before)
-        return stopless and word is not None and not _word_takes_a_number(word["word"])
-
-
-def _list_numbers(
-    text: str, style: re.Pattern[str], own: bool
-) -> Iterator[tuple[_ListNumber, bool]]:
-    """Each number of the style, and whether it can label an item. A number that the
-    word before it binds is a value and is left out."""
-
-    for match in style.finditer(text):
-        number = _ListNumber(
-            int(match["n"]), match.span("n") if own else None, match.span(), text, match
-        )
-        before = number.before()
-        word = _WORD_BEFORE.search(before)
-        # `Alaska (Rural 1)`: the bracket belongs to the words before the number.
-        inside = match[0].endswith(")") and before.rfind("(") > before.rfind(")")
-        if inside or (word and _BINDS_THE_NUMBER.fullmatch(word["word"])):
-            continue
-        after = _plain_text(text[match.end() : match.end() + 80])
-        yield (
-            number,
-            _ITEM.match(after) is not None
-            and not _printed_as_a_value(text, match.span())
-            and not _quantity_opens_item(after),
-        )
-
-
-def _series(
-    pages: Sequence[tuple[str, bool]], style: re.Pattern[str]
-) -> Iterator[list[_ListNumber]]:
-    """The runs 1, 2, ... of one style, one list inside another included. A number that
-    neither opens nor continues a run takes the proof from every run that is open."""
-
-    runs: list[list[_ListNumber]] = []
-    open_runs: list[list[_ListNumber]] = []
-    for text, own in pages:
-        for number, labels in _list_numbers(text, style, own):
-            place = next(
-                (
-                    index
-                    for index in reversed(range(len(open_runs)))
-                    if open_runs[index][-1].value + 1 == number.value
-                ),
-                None,
-            )
-            opens = number.value == 1 and (
-                number.item_ends_before() or number.before().rstrip().endswith(":")
-            )
-            if labels and opens:
-                open_runs.append([number])
-                runs.append(open_runs[-1])
-            elif labels and place is not None:
-                del open_runs[place + 1 :]
-                open_runs[place].append(number)
-            elif place is not None or number.item_ends_before():
-                for run in open_runs:
-                    run.clear()
-                open_runs.clear()
-    return (run for run in runs if run)
-
-
-def _numbers_are_keys(run: Sequence[_ListNumber]) -> bool:
-    """Refusal only: the numbers count or key the items (`Violations 1. ... 2. ...`)."""
-
-    items = [number.item() for number in run]
-    lead = run[0].before()
-    return (
-        # `Number of members: 1. Allow ...`
-        (_SENTENCE_ENDS.search(lead) is None and _lead_names_quantity(lead))
-        or _NAMES_A_SCHEDULE_KEY.search(" ".join(lead.split()[-2:])) is not None
-        or _COUNTED_ACT.search(re.split(r"[.;?!]\s", lead.rstrip())[-1]) is not None
-        or _inline_run_counts_its_items(items)
-        # `1. adult`, `2. adults`: a count has the one word at 1 and its plural above.
-        or any(_words_agree_in_number([items[0].word, item.word]) for item in items[1:])
-        # `1. Disqualified for 12 months. 2. Disqualified for 24 months.`
-        or any(
-            one.template == two.template and "0" in one.template
-            for one, two in zip(items, items[1:])
-        )
-    )
-
-
-def _last_label_holds(run: Sequence[_ListNumber]) -> bool:
-    """Nothing follows the last label, so the item before it must end: with a stop, or
-    with a capitalized word in a list whose items end without one."""
-
-    last = run[-1]
-    if last.item_ends_before(stopless=False):
-        return True
-    word = _WORD_BEFORE.search(last.before())
-    return (
-        last.item_ends_before()
-        and word is not None
-        and word["word"][0].isupper()
-        and any(not one.item_ends_before(stopless=False) for one in run[1:-1])
-    )
+def _line_spans(text: str) -> list[_Span]:
+    spans, start = [], 0
+    for line in text.split("\n"):
+        spans.append((start, start + len(line)))
+        start += len(line) + 1
+    return spans
 
 
 def _list_number_form(text: str, path: str) -> _Found:
-    pages = [(text, True)]
-    place = page_document(path)
-    if place is not None:
-        bodies = bound_document_pages(path) or {}
-        for step in (-1, 1):
-            for distance in range(1, _PAGES_BESIDE + 1):
-                body = bodies.get(place[1] + step * distance)
-                if not body:
-                    break
-                pages.insert(0 if step < 0 else len(pages), (body, False))
-    for style in _LIST_STYLES:
-        for run in _series(pages, style):
-            while len(run) > 1 and not _last_label_holds(run):
-                run.pop()
-            if len(run) > 1 and not _numbers_are_keys(run):
-                for number in run:
-                    if number.digits is not None:
-                        yield number.digits, number.label
+    lines = _line_spans(text)
+    written = [index for index, span in enumerate(lines) if text[slice(*span)].strip()]
+    above = dict(zip(written[1:], written))
+    run: dict[int, re.Match[str]] = {}
+    runs = []
+    for index in written:
+        match = _LIST_LINE.match(text, *lines[index])
+        if match is None:
+            continue
+        number = int(match["n"])
+        # The words above end with a stop, so none of them asks for the number.
+        ended = index not in above or _ENDED.search(text, *lines[above[index]])
+        if number == 1:
+            run = {index: match} if ended else {}
+            runs.append(run)
+        elif ended and len(run) == number - 1:
+            run[index] = match
+        else:
+            # A number that doesn't continue the series takes its proof.
+            run.clear()
+    for run in runs:
+        if len(run) < 2:
+            continue
+        first, last = min(run), max(run)
+        # The last item goes on to the next empty line.
+        end = next(
+            (i for i in range(last, len(lines)) if not text[slice(*lines[i])].strip()),
+            len(lines),
+        )
+        block = [text[slice(*lines[above[first]])]] if first in above else []
+        block += [
+            text[run[i].end("n") if i in run else lines[i][0] : lines[i][1]]
+            for i in range(first, end)
+        ]
+        if any(
+            _COUNTED.search(line) or _NAMES_A_SCHEDULE_KEY.search(line)
+            for line in map(_plain_text, block)
+        ):
+            continue
+        for match in run.values():
+            yield match.span("n"), (match.start("n"), match.end("n") + 1)
 
 
-# -- section numbers ---------------------------------------------------------------
+# -- section and page numbers --------------------------------------------------------
 
 _PATH_NUMBER = re.compile(r"(?<![0-9])[1-9][0-9]{0,4}(?![0-9])")
 _PATH_PLACE = re.compile(r"(?:page|block|p)-[0-9]+|[0-9]{4}(?:-[0-9]{2}){1,2}")
@@ -339,13 +212,28 @@ _BEFORE_SECTION = re.compile(
     r"(?:\A|\n|[.;:?!)(”\"]|,?[ \t](?:19|20)[0-9]{2}|(?<![\w$])(?P<word>[A-Z][A-Za-z'’&/-]+)"
     r"|(?<![A-Za-z])see)\s*\Z"
 )
+_BEFORE_WINDOW = 40
+_TITLE_WORDS_READ = 3
 _CODE = r"(?:C\.?[ \t]?M\.?[ \t]?R\.?|C\.?[ \t]?F\.?[ \t]?R\.?)"
 _PARAGRAPHS = r"(?:\([A-Za-z0-9]{1,5}\))*"
 _SAME_PART = re.compile(
     rf"(?<![\w.])[1-9][0-9]{{0,2}}[ \t]+{_CODE}[ \t]+(?P<part>[1-9][0-9]{{1,3}})\.[0-9]{{1,4}}"
     rf"{_PARAGRAPHS}(?P<rest>(?:(?:,[ \t]*(?:(?:and|or)[ \t]+)?|[ \t]+(?:and|or|through)[ \t]+)"
-    rf"(?P=part)\.[0-9]{{1,4}}{_PARAGRAPHS})+){_NOTHING_JOINED}"
+    rf"(?P=part)\.[0-9]{{1,4}}{_PARAGRAPHS}){{1,8}}){_NOTHING_JOINED}"
 )
+
+
+def _title_names_a_value(text: str, start: int, title: _Span) -> bool:
+    """`340.02 US Dollars`, `1.3 Conversion Factor`: a unit stands among the first
+    words of the title, or they name a factor, so the number is a value."""
+
+    from axiom_encode.harness.source_completeness import _us_locator_is_bound
+
+    ends = [word.end() for word in re.compile(r"\S+").finditer(text, *title)]
+    ends = [title[0], *ends[:_TITLE_WORDS_READ]]
+    return _ROW_TITLE.search(text[title[0] : ends[-1]]) is not None or any(
+        _us_locator_is_bound(text, start, end) for end in ends
+    )
 
 
 def _section_number_form(text: str, path: str) -> _Found:
@@ -354,20 +242,44 @@ def _section_number_form(text: str, path: str) -> _Found:
         if not _PATH_PLACE.fullmatch(segment):
             own.update(_PATH_NUMBER.findall(segment.split("--")[0]))
     for match in (*_POINTED_SECTION.finditer(text), *_DASHED_SECTION.finditer(text)):
-        before = _BEFORE_SECTION.search(
-            text[max(0, match.start() - 40) : match.start()]
-        )
+        start = match.start("n")
+        # Blanks that fill the window prove nothing, so the number stays asked for.
+        before = _BEFORE_SECTION.search(text, max(0, start - _BEFORE_WINDOW), start)
         if (
             match["whole"] in own
             and before is not None
             and not (before["word"] and _word_takes_a_number(before["word"]))
-            and not _ROW_TITLE.search(" ".join(match["title"].split()[:6]))
+            and not _title_names_a_value(text, start, match.span("title"))
         ):
             yield match.span("n"), match.span("n")
     for match in _SAME_PART.finditer(text):
         start = match.start("rest")
         for number in re.finditer(r"[0-9]+\.[0-9]+", match["rest"]):
             yield (start + number.start(), start + number.end()), match.span()
+
+
+def _edge_lines(text: str) -> dict[str, re.Match[str]]:
+    """The first and the last line of a page that hold one whole number alone."""
+
+    first = re.compile(r"\s*(?P<n>[1-9][0-9]{0,3})[ \t]*(?=\n)").match(text)
+    last = re.compile(r"\n[ \t]*(?P<n>[1-9][0-9]{0,3})\s*\Z").search(
+        text, max(0, len(text.rstrip()) - 40)
+    )
+    return {name: match for name, match in (("first", first), ("last", last)) if match}
+
+
+def _page_number_form(text: str, path: str) -> _Found:
+    place = page_document(path)
+    pages = (bound_document_pages(path) or {}) if place is not None else {}
+    if place is None:
+        return
+    for name, match in _edge_lines(text).items():
+        if int(match["n"]) == place[1] and any(
+            (edge := _edge_lines(pages.get(beside) or "").get(name)) is not None
+            and int(edge["n"]) == beside
+            for beside in (place[1] - 1, place[1] + 1)
+        ):
+            yield match.span("n"), match.span("n")
 
 
 # -- the other kinds: whole patterns -------------------------------------------------
@@ -386,24 +298,9 @@ def _patterns(*patterns: str) -> Callable[[str, str], _Found]:
     return form
 
 
-_STAMPED_PAGE = _patterns(
-    r"(?<![A-Za-z])(?i:revised|effective)[ \t]+[A-Z][A-Za-z]+[ \t]+(?:19|20)[0-9]{2}"
-    r"\s+(?P<n>[1-9][0-9]{0,3})\s*\Z"
-)
-
-
-def _page_number_form(text: str, path: str) -> _Found:
-    place = page_document(path)
-    for span, matched in _STAMPED_PAGE(text, path):
-        if place is not None and int(text[slice(*span)]) == place[1]:
-            yield span, matched
-
-
-_MORE = r"(?:[ \t]*[-–][ \t]*|,[ \t]*(?:(?:and|or)[ \t]+)?|[ \t]+(?:and|or|through|to)[ \t]+)"
 _MONTH = r"(?:0?[1-9]|1[0-2])"
 _DAY = r"(?:0?[1-9]|[12][0-9]|3[01])"
 _YEAR = r"(?:19|20)[0-9]{2}"
-_SHORT_YEAR = rf"(?:{_YEAR}|[0-9]{{2}})"
 _ACTS = "LIHEAA|OBRA|PRWORA|FSRIA|COBRA|IRCA|ARRA|OBBBA|FCEA|SSA|ERISA|TEFRA"
 _LAW = (
     r"(?:P\.[ \t]?L\.|Pub\.[ \t]?L\.|Public[ \t]+Law)(?:[ \t]*No\.)?"
@@ -423,22 +320,13 @@ KINDS: Mapping[str, Kind] = {
     "list_number": Kind("the number of an item in a list", _list_number_form),
     "section_number": Kind("the number of a section", _section_number_form),
     "part_number": Kind(
-        "the number of an appendix, an attachment or steps",
+        "the number of an appendix or an attachment",
         _patterns(
             r"(?<![A-Za-z])(?i:appendix|attachment|exhibit)[ \t]+(?P<n>[1-9][0-9]?)"
-            r"(?=[ \t]*:(?!\s*[$0-9])|\.(?=\s+[A-Z]|\s*\Z)|\))",
-            rf"(?<![A-Za-z])[Ss]teps[ \t]+(?P<n>[1-9][0-9]?(?:{_MORE}[1-9][0-9]?)+)"
-            rf"{_NOTHING_JOINED}(?!{_MORE}[0-9])",
+            r"(?=[ \t]*:(?!\s*[$0-9])|\.(?=\s+[A-Z]|\s*\Z)|\))"
         ),
     ),
     "page_number": Kind("the number of the page itself", _page_number_form),
-    "telephone_number": Kind(
-        "a short telephone number",
-        _patterns(
-            r"(?<![\w$.,/-])(?P<n>911)(?=\s+(?i:fees?|services?|charges?|surcharges?)\b)",
-            r"(?<![A-Za-z])(?i:call|dial)\s+(?P<n>[2-9]-1-1)" + _NOTHING_JOINED,
-        ),
-    ),
     "notice_number": Kind(
         "the number of a change notice, a transmittal or a release",
         _patterns(
@@ -458,7 +346,7 @@ KINDS: Mapping[str, Kind] = {
             rf"(?<![A-Za-z])(?:Revised|REVISED)[ \t]*:?[ \t]*(?P<n>{_MONTH}/{_YEAR})"
             rf"{_NOTHING_JOINED}(?!\s+of\b)",
             r"(?:U\.S\.C\.|C\.F\.R\.|CFR)[ \t]*§?[ \t]*[0-9]+[\w.-]*"
-            rf"{_PARAGRAPHS}\s*\((?P<n>{_MONTH}/{_YEAR})\)",
+            rf"{_PARAGRAPHS}\s?\((?P<n>{_MONTH}/{_YEAR})\)",
         ),
     ),
     "citation_number": Kind(
@@ -467,17 +355,8 @@ KINDS: Mapping[str, Kind] = {
             rf"(?<![A-Za-z])(?:{_ACTS})[ \t]+of[ \t]+(?P<n>{_YEAR}){_NOTHING_JOINED}",
             rf"{_LAW},[ \t]*(?P<n>[0-9]{{1,3}}[ \t]+Stat\.[ \t]+[0-9]{{1,5}}"
             rf"(?:,[ \t]*[0-9]{{1,5}})?(?:[ \t]*\({_YEAR}\))?){_NOTHING_JOINED}",
-            rf"\({_LAW},(?:[^()$%\n]{{0,60}},)?[ \t]*(?P<n>{_MONTH}/{_DAY}/{_SHORT_YEAR})\)",
-        ),
-    ),
-    "calendar_day": Kind(
-        "a printed day; the rule must state it as a date if it decides anything",
-        _patterns(
-            rf"(?<![\w.,/$-])(?P<n>{_MONTH}-{_DAY}-{_YEAR}){_NOTHING_JOINED}",
-            r"(?<![A-Za-z])(?i:after|before|on|since|effective)[ \t]+"
-            rf"(?P<n>{_MONTH}-{_DAY}-[0-9]{{2}}){_NOTHING_JOINED}",
-            rf"(?<![\w.,/$-])(?P<n>{_MONTH}/{_DAY}[ \t]+through[ \t]+{_MONTH}/{_DAY})"
-            + _NOTHING_JOINED,
+            rf"\({_LAW},(?:[^()$%\n]{{0,60}},)?[ \t]*"
+            rf"(?P<n>{_MONTH}/{_DAY}/(?:{_YEAR}|[0-9]{{2}}))\)",
         ),
     ),
 }
@@ -488,18 +367,35 @@ KINDS: Mapping[str, Kind] = {
 
 @dataclass(frozen=True)
 class LabelNumber:
-    """One number of the source that the form of a kind proves."""
+    """One label of the source that the form of a kind proves. Its text can hold more
+    than one number: `12-18`."""
 
     kind: str
     span: _Span
     matched: _Span
     printed: str
 
+    def numbers(self) -> list[str]:
+        return re.findall(r"[0-9]+(?:\.[0-9]+)?", self.printed)
+
+
+class _Labels:
+    """The labels of a source in their order, found by their place."""
+
+    def __init__(self, found: Iterable[LabelNumber]) -> None:
+        self.all = sorted(found, key=lambda item: (item.span, item.kind))
+        self._starts = [label.span[0] for label in self.all]
+
+    def inside(self, start: int, end: int) -> list[LabelNumber]:
+        low = bisect.bisect_left(self._starts, start)
+        high = bisect.bisect_right(self._starts, end)
+        return [label for label in self.all[low:high] if label.span[1] <= end]
+
 
 def printed_label_numbers(
     source_text: str, *, corpus_citation_path: str
 ) -> tuple[LabelNumber, ...]:
-    """Every number that a module of this unit can list, in source order. The text is
+    """Every label that a module of this unit can list, in source order. The text is
     the stripped authoritative text; units outside the US have none."""
 
     if not _is_us(corpus_citation_path):
@@ -510,27 +406,35 @@ def printed_label_numbers(
         )
         for name, kind in KINDS.items()
         for span, matched in kind.form(source_text, corpus_citation_path)
-        if not _printed_as_a_value(source_text, span)
-        and not _printed_as_a_value(source_text, matched)
+        if not _is_bound(source_text, matched)
     }
-    return tuple(sorted(found.values(), key=lambda item: (item.span, item.kind)))
+    return tuple(_Labels(found.values()).all)
 
 
 # -- the module's list ---------------------------------------------------------------
 
 
-def _entries(content: str) -> list[Any]:
+@dataclass
+class LabelList:
+    """The labels that the entries of a module free, the entries that don't hold with
+    the reason, and the text for a reviewer."""
+
+    held: dict[LabelNumber, int] = field(default_factory=dict)
+    refused: list[tuple[str, object, str]] = field(default_factory=list)
+    messages: list[tuple[str, int]] = field(default_factory=list)
+
+
+def label_entries(content: str) -> object:
+    """What a module writes under the field; None for nothing or an explicit null."""
+
     if "label_numbers" not in content:
-        return []
+        return None
     try:
         payload = yaml.safe_load(content)
     except (yaml.YAMLError, ValueError, RecursionError):
-        return []  # reported by the check that reads the module
+        return None  # reported by the check that reads the module
     module = payload.get("module") if isinstance(payload, dict) else None
-    entries = module.get("label_numbers") if isinstance(module, dict) else None
-    if entries is None:
-        return []
-    return entries if isinstance(entries, list) else [entries]
+    return module.get("label_numbers") if isinstance(module, dict) else None
 
 
 def _same_number(written: object, printed: str) -> bool:
@@ -544,32 +448,39 @@ def _same_number(written: object, printed: str) -> bool:
     )
 
 
-def _places(text: str, quote: str) -> list[_Span]:
+def _places(text: str, quote: str) -> Iterator[_Span]:
     """Where the quote stands on word borders; white space may differ."""
 
     pattern = r"\s+".join(map(re.escape, quote.split()))
-    return [
-        match.span()
-        for match in re.finditer(rf"(?<![\w.,/$-]){pattern}(?!\w)", text)
-        if match.end() > match.start()
-    ]
+    for match in re.finditer(rf"(?<![\w.,/$-]){pattern}(?!\w)", text):
+        yield match.span()
 
 
-def _holds_a_value(text: str, place: _Span, labels: Iterable[LabelNumber]) -> bool:
+_NUMBER_OR_AGE = re.compile(
+    r"\d|[¢£€]|(?<![A-Za-z])(?i:ages?|aged|old|older|younger)(?![A-Za-z])"
+)
+
+
+def _holds_a_value(text: str, place: _Span, labels: _Labels) -> bool:
     """A sign or word of a value, or a digit, outside the labels of the place."""
 
+    from axiom_encode.harness.source_completeness import _US_LOCATOR_QUANTITY_WORD
+
     rest = list(text[slice(*place)])
-    for label in labels:
-        for index in range(
-            max(place[0], label.matched[0]), min(place[1], label.matched[1])
-        ):
-            rest[index - place[0]] = " "
+    # A form is at most a citation long, so a label further off can't reach in.
+    for label in labels.inside(place[0] - 200, place[1] + 200):
+        low = max(place[0], label.matched[0])
+        high = max(low, min(place[1], label.matched[1]))
+        rest[low - place[0] : high - place[0]] = " " * (high - low)
     words = "".join(rest)
-    return _VALUE_WORD.search(words) is not None or re.search(r"\d", words) is not None
+    return (
+        _US_LOCATOR_QUANTITY_WORD.search(words) is not None
+        or _NUMBER_OR_AGE.search(words) is not None
+    )
 
 
 def _judge(
-    text: str, entry: object, labels: Sequence[LabelNumber]
+    text: str, entry: object, labels: _Labels
 ) -> tuple[str | None, list[LabelNumber]]:
     """Why an entry doesn't hold, or None and the labels that it frees."""
 
@@ -581,15 +492,11 @@ def _judge(
     if not isinstance(quote, str) or not re.search(r"[^\W\d_]{2}", quote):
         return "the quote holds no word beside the number", []
     freed: list[LabelNumber] = []
-    places = _places(text, quote)
-    for place in places:
+    for place in _places(text, quote):
         fitting = [
             label
-            for label in labels
-            if label.kind == kind
-            and place[0] <= label.span[0]
-            and label.span[1] <= place[1]
-            and _same_number(number, label.printed)
+            for label in labels.inside(*place)
+            if label.kind == kind and _same_number(number, label.printed)
         ]
         if not fitting:
             return (
@@ -602,34 +509,44 @@ def _judge(
                 "or an age, or a number that is no label"
             ), []
         freed.extend(fitting)
-    return (None, freed) if places else ("the quote doesn't stand in the source", [])
+    return (None, freed) if freed else ("the quote doesn't stand in the source", [])
 
 
-def listed_label_numbers(
+def read_label_list(
     source_text: str, content: str, *, corpus_citation_path: str
-) -> tuple[list[LabelNumber], list[tuple[int, object, str]]]:
-    """The numbers of the entries that hold, and the other entries with the reason."""
+) -> LabelList:
+    """Judge each entry of the module's list against the source."""
 
-    entries = _entries(content)
-    if not entries:
-        return [], []
-    labels = printed_label_numbers(
-        source_text, corpus_citation_path=corpus_citation_path
+    entries = label_entries(content)
+    result = LabelList()
+    if entries is None or entries == []:
+        return result
+    if not isinstance(entries, list) or len(entries) > _MOST_ENTRIES:
+        reason = f"`{FIELD}` is a list of at most {_MOST_ENTRIES} entries"
+        result.refused.append((FIELD, entries, reason))
+        return result
+    labels = _Labels(
+        printed_label_numbers(source_text, corpus_citation_path=corpus_citation_path)
     )
-    held: dict[LabelNumber, None] = {}
-    refused = []
     for index, entry in enumerate(entries):
         reason, freed = _judge(source_text, entry, labels)
+        earlier = [result.held[label] for label in freed if label in result.held]
+        if reason is None and earlier:
+            reason = f"it names a number that entry [{earlier[0]}] names already"
         if reason is not None:
-            refused.append((index, entry, reason))
-        held.update(dict.fromkeys(freed))
-    if len(held) > MOST_LABEL_NUMBERS:
+            result.refused.append((f"{FIELD}[{index}]", entry, reason))
+            continue
+        result.held.update(dict.fromkeys(freed, index))
+    messages = _reviewer_messages(source_text, result.held)
+    if messages is None:
+        count = sum(len(label.numbers()) for label in result.held)
         reason = (
-            f"the list holds more than {MOST_LABEL_NUMBERS} numbers, too many for a "
-            "reviewer to see; split the unit"
+            f"the list frees {count} numbers, more than a reviewer's prompt can show; "
+            "name some in rules or split the unit"
         )
-        return [], [(0, entries[0], reason)]
-    return list(held), refused
+        return LabelList(refused=[(FIELD, entries, reason)])
+    result.messages = messages
+    return result
 
 
 def label_number_discharges(
@@ -637,35 +554,78 @@ def label_number_discharges(
 ) -> tuple[StructuralLabelDischarge, ...]:
     """The numbers that the entries of the module's list free."""
 
-    held, _refused = listed_label_numbers(
+    found = read_label_list(
         source_text, content, corpus_citation_path=corpus_citation_path
     )
     return tuple(
         StructuralLabelDischarge(RULE_LISTED_LABEL, label.span, label.matched)
-        for label in held
+        for label in found.held
     )
 
 
 # -- what the encoder and the reviewer read --------------------------------------------
 
-#: The most numbers in one advisory finding, so that a reviewer's prompt shows it whole,
-#: and the most that a module can list: a prompt shows ten advisory findings.
-_NUMBERS_IN_ONE_FINDING = 20
-MOST_LABEL_NUMBERS = 7 * _NUMBERS_IN_ONE_FINDING
+
+def _reviewer_messages(
+    text: str, held: Iterable[LabelNumber]
+) -> list[tuple[str, int]] | None:
+    """The question with each freed number in its line and at its place, in parts that
+    a reviewer's prompt shows whole, and how many numbers each part holds. None when
+    the list is too long for that."""
+
+    from axiom_encode.harness.source_completeness import _numeric_recall_excerpt
+
+    question = (
+        "[complete-source-unit:numeric-recall] Is any of these numbers an amount, a "
+        f"limit, an age, a share or a time? `{FIELD}` says that none is, so no rule "
+        "needs them. Each in its line: "
+    )
+    room = MAX_REVIEW_ADVISORY_MESSAGE_CHARS - len(question) - 40
+    parts: list[tuple[list[str], int]] = []
+    used = room
+    for label in sorted(held, key=lambda item: item.span):
+        numbers = label.numbers()
+        line = (
+            f"{' and '.join(numbers)} ({KINDS[label.kind].names}, characters "
+            f"{label.span[0]}:{label.span[1]}): "
+            f"`{_numeric_recall_excerpt(text, *label.span)}`"
+        )
+        # The prompt writes a message as plain text, which can make it longer.
+        size = len(neutral_text(line, 10 * len(line))) + 2
+        if used + size > room:
+            if len(parts) == _MOST_FINDINGS:
+                return None
+            parts.append(([], 0))
+            used = 0
+        used += size
+        parts[-1][0].append(line)
+        parts[-1] = (parts[-1][0], parts[-1][1] + len(numbers))
+    return [
+        (f"{question}{'; '.join(lines)}. (Part {index} of {len(parts)}.)", count)
+        for index, (lines, count) in enumerate(parts, start=1)
+    ]
 
 
-def _ready_line(text: str, label: LabelNumber, labels: Sequence[LabelNumber]) -> str:
-    """A line for the module's list, or an empty text when no quote would hold."""
+def _ready_line(
+    text: str, label: LabelNumber, labels: _Labels
+) -> tuple[str, list[LabelNumber]] | None:
+    """A line for the module's list and the labels that it frees, or None when no quote
+    would hold."""
 
     low, high = max(0, label.matched[0] - 200), min(len(text), label.matched[1] + 200)
     words = [match.span() for match in re.compile(r"\S+").finditer(text, low, high)]
     # A word that the window cuts is no word.
-    words = words[bool(low) : -1 if high < len(text) else None]
+    if words and low and not text[low - 1].isspace():
+        words = words[1:]
+    if words and high < len(text) and not text[high].isspace():
+        words = words[:-1]
     inside = [
         index
         for index, (start, end) in enumerate(words)
         if start < label.matched[1] and label.matched[0] < end
     ]
+    if not inside:
+        return None
     low, high = inside[0], inside[-1]
     for step in (-1, -1, 1, 1, 1):
         index = (low if step < 0 else high) + step
@@ -682,15 +642,17 @@ def _ready_line(text: str, label: LabelNumber, labels: Sequence[LabelNumber]) ->
         "number": int(number) if re.fullmatch(r"[1-9][0-9]*", number) else number,
         "quote": " ".join(text[words[low][0] : words[high][1]].split()),
     }
-    if _judge(text, entry, labels)[0] is not None:
-        return ""
-    return yaml.safe_dump(
+    reason, freed = _judge(text, entry, labels)
+    if reason is not None:
+        return None
+    line = yaml.safe_dump(
         entry,
         default_flow_style=True,
         sort_keys=False,
         allow_unicode=True,
         width=10_000,
     ).strip()
+    return line, freed
 
 
 def ready_list(
@@ -701,29 +663,36 @@ def ready_list(
     corpus_citation_path: str,
 ) -> str:
     """For the finding: the whole list of the module, with a line for each number that
-    it lists already and for each missing number that has a form."""
+    it lists already and for each missing number that has a form. A page with more
+    labels than a list can hold gets none."""
 
     spans = [span for span in missing if span is not None]
     if not spans:
         return ""
-    labels = printed_label_numbers(
-        source_text, corpus_citation_path=corpus_citation_path
+    labels = _Labels(
+        printed_label_numbers(source_text, corpus_citation_path=corpus_citation_path)
     )
-    held, _refused = listed_label_numbers(
+    if not labels.all or len(labels.all) > _MOST_ENTRIES:
+        return ""
+    held = read_label_list(
         source_text, content, corpus_citation_path=corpus_citation_path
-    )
-    asked = [
+    ).held
+    asked = {
         label
-        for label in labels
+        for label in labels.all
         if any(label.span[0] <= start and end <= label.span[1] for start, end in spans)
-    ]
-    lines = {
-        line: None
-        for label in labels
-        if (label in held or label in asked)
-        and (line := _ready_line(source_text, label, labels))
     }
-    if not asked or not lines:
+    lines: list[str] = []
+    freed: set[LabelNumber] = set()
+    for label in labels.all:
+        if label in freed or not (label in held or label in asked):
+            continue
+        ready = _ready_line(source_text, label, labels)
+        # A second entry for the same number would not hold.
+        if ready is not None and freed.isdisjoint(ready[1]):
+            lines.append(ready[0])
+            freed.update(ready[1])
+    if freed.isdisjoint(asked):
         return ""
     return (
         "\nThe source prints some of these numbers in the form of a label. A number that "
@@ -772,47 +741,45 @@ CHECK_LABEL_NUMBERS_LISTED = declare_check(
 
 
 def label_number_issues(
-    source_text: str,
-    content: str,
-    *,
-    corpus_citation_path: str,
-    excerpt: Callable[[str, int, int], str],
+    source_text: str, content: str, *, corpus_citation_path: str
 ) -> list[ValidationIssue]:
-    """A finding for each entry that doesn't hold, and the reviewer's list."""
+    """The reviewer's list, and a finding for each entry that doesn't hold."""
 
-    held, refused = listed_label_numbers(
+    found = read_label_list(
         source_text, content, corpus_citation_path=corpus_citation_path
     )
     issues = [
         ValidationIssue(
-            f"[complete-source-unit:numeric-recall] `{FIELD}[{index}]` isn't proven: "
-            f"{reason}. The number stays asked for. Entry: "
+            message,
+            check=CHECK_LABEL_NUMBERS_LISTED,
+            subject=IssueSubject(citation=corpus_citation_path, field=FIELD),
+            expected="labels only",
+            found=f"{count} listed numbers",
+        )
+        for message, count in found.messages
+    ]
+    issues.extend(
+        ValidationIssue(
+            f"[complete-source-unit:numeric-recall] `{place}` isn't proven: {reason}. "
+            f"The number stays asked for. Written: "
             f"`{' '.join(str(entry).split())[:300]}`.",
             check=CHECK_LABEL_NUMBER_REFUSED,
-            subject=IssueSubject(
-                citation=corpus_citation_path, field=f"{FIELD}[{index}]"
-            ),
+            subject=IssueSubject(citation=corpus_citation_path, field=place),
             expected="an entry that the source proves",
             found=reason,
         )
-        for index, entry, reason in refused
-    ]
-    lines = [
-        f"{label.printed} ({KINDS[label.kind].names}): "
-        f"`{excerpt(source_text, *label.span)}`"
-        for label in held
-    ]
-    for start in range(0, len(lines), _NUMBERS_IN_ONE_FINDING):
-        part = lines[start : start + _NUMBERS_IN_ONE_FINDING]
-        issues.append(
-            ValidationIssue(
-                "[complete-source-unit:numeric-recall] Is any of these numbers an amount, "
-                f"a limit, an age, a share or a time? `{FIELD}` says that none is, so no "
-                f"rule needs them. Each in its line: {'; '.join(part)}.",
-                check=CHECK_LABEL_NUMBERS_LISTED,
-                subject=IssueSubject(citation=corpus_citation_path, field=FIELD),
-                expected="labels only",
-                found=f"{len(part)} listed numbers",
-            )
-        )
+        for place, entry, reason in found.refused
+    )
     return issues
+
+
+def only_adds_entries(before: str, after: str) -> bool:
+    """Whether `after` lists all that `before` lists, and more."""
+
+    old, new = label_entries(before) or [], label_entries(after) or []
+    return (
+        isinstance(old, list)
+        and isinstance(new, list)
+        and all(entry in new for entry in old)
+        and len(new) > len(old)
+    )

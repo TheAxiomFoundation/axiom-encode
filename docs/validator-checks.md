@@ -2127,54 +2127,58 @@ meaning, so a module isn't asked for the value in made-up texts like these:
 
 ## Numbers that a module lists as labels
 
-Other printed numbers name something too, but only the page can show it: the `2.` before an
-item of a list, `24.13` before the title of a section, `911` in `911 fees`. A module of a US
-unit lists them:
+Other printed numbers name something too, but only the page can show it: `24.13` before the
+title of a section, `12-18` behind `CHANGE NO.`. A module of a US unit lists them:
 
 ```yaml
 module:
   label_numbers:
-    - {kind: list_number, number: 2, quote: "recipients; 2. Families First recipients"}
+    - {kind: section_number, number: '24.13', quote: household (24.13 SNAP Lottery}
 ```
 
 The list frees nothing by itself. For each kind the check finds the numbers in the source
 text, by one closed printed form
 ([`numeric_recall_label_numbers.py`](../src/axiom_encode/harness/numeric_recall_label_numbers.py)),
-and an entry only picks from them:
+and an entry only picks from them. No form reads a sentence:
 
 | Kind | Printed form |
 |---|---|
-| `list_number` | `2.` or `2)` before an item, in a series 1, 2, ... without a gap or a stray number. The five pages on each side are read for the series. |
+| `list_number` | `2. Report changes;` where each number opens a line of the stored page: 1, 2, ... without a gap, the line above each ended by a stop or a colon. No line of the series, nor the line above it, holds another number or a word for people, a household, a size or an amount. A number inside a line never counts. |
 | `section_number` | `10.1 Uniform Standards ...` in a chapter that the citation path or the page names; `5500 - Vehicles`; the later numbers of `106 CMR 364.950 and 364.970` |
-| `part_number` | `Appendix 2:`, `Attachment 3.`, `Steps 1-10` |
-| `page_number` | the page of the citation path as the last word, behind `REVISED AUGUST 2026` |
-| `telephone_number` | `911` before fees, service or charges; `2-1-1` behind `call` or `dial` |
+| `part_number` | `Appendix 2:`, `Attachment 3.`, `(Exhibit 4)` |
+| `page_number` | the page of the citation path, alone on the first or last line, when a bound page beside it has its own number in the same place |
 | `notice_number` | `CHANGE NO. 12-18`, `LETTER NO: 01-23`, `Release # 26-3`, `OMTL - 715`, `SR 26-26 Dated 10/26` |
 | `print_date` | the year of a copyright line, `Revised 10/2026`, `21 U.S.C. 812 (12/2018)` |
 | `citation_number` | `LIHEAA of 1981`, `139 Stat. 72 (2025)` behind its public law, `9/19/88` in the brackets of a public law |
-| `calendar_day` | `10-1-2026`, `after 09-23-97`, `10/01 through 09/30` |
 
-**What always refuses an entry**, whatever its kind: a currency or percent sign, `percent`
-or a unit of time or age at the number; such a sign or word elsewhere in the quote; another
-number in the quote that is no label; a quote that also stands where the number is no label.
-The entry is then a finding (`numeric-recall/label-number-refused`), and the number stays
-asked for. So does the same number at its other places on the page: in `2. Sign the form.
-Up to 2 adults`, only the first 2 is free.
+**What always refuses an entry**, whatever its kind: what binds a number for the other
+locators of a US page (`_us_locator_is_bound`), which is a currency or percent sign before or
+behind it, a unit of money, time or people behind it, or blanks that fill the window; such a
+sign or word elsewhere in the quote; another number in the quote that is no label; a quote
+that also stands where the number is no label; a second entry for the same number. The entry
+is then a finding (`numeric-recall/label-number-refused`), and the number stays asked for. So
+does the same number at its other places on the page: in `Appendix 2: Up to 2 adults`, only
+the first 2 is free.
+
+**Not a kind, so asked for as before:** a list number inside a line, a day (`after 09-23-97`),
+a short telephone number (`911 fees`), a range of steps, and the row numbers of a table.
 
 **What the encoder sees.** When a number has no named scalar, the finding prints the ready
-list for the numbers that have one of these forms.
+list for the numbers that have one of these forms. A page with more than 150 labels gets no
+ready list. An answer that leaves the list out keeps it, one that writes it replaces it, and
+`label_numbers: null` removes it.
 
-**What the reviewer sees.** Each list that holds gives an advisory finding
-(`numeric-recall/label-numbers-listed`). It asks "Is any of these numbers an amount, a
-limit, an age, a share or a time?" and shows each number in its line.
+**What the reviewer sees.** Each list that holds gives advisory findings
+(`numeric-recall/label-numbers-listed`), before all others. They ask "Is any of these numbers
+an amount, a limit, an age, a share or a time?" and show each number with its line and its
+place. A list that needs more than five findings frees nothing.
 
 **A further kind** is one entry in `KINDS`, with its form, and its cases in
 `tests/test_numeric_recall_label_numbers.py`.
 
-**What a form can still misread.** An amount that takes the place of a missing label in an
-unbroken series; an amount that equals a section number of its own chapter and stands before
-a title; the row numbers of a table behind a heading that names what they count, in words
-that the check doesn't know. The reviewer's list is there for these.
+**What a form can still misread.** An amount that equals a section number of its own chapter
+and stands before a title; a list whose numbers mean something that no word of its lines
+says. The reviewer's list is there for these.
 
 ## A dated share of the poverty level
 
