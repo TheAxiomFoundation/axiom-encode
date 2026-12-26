@@ -7,6 +7,8 @@ and written again more than once, so both are looked for in its text first.
 
 from __future__ import annotations
 
+import os
+
 import yaml
 
 from .unique_key_yaml import UniqueKeySafeLoader
@@ -14,6 +16,15 @@ from .unique_key_yaml import UniqueKeySafeLoader
 REPAIR_START_KEYS = frozenset({"repair_start", "repair_start_proof"})
 _MERGE_TAG = "tag:yaml.org,2002:merge"
 _SHOWN_CHARACTERS = 80
+# What PyYAML raises for a value that does not fit its type (`!!bool tru`).
+_UNREADABLE = (
+    yaml.YAMLError,
+    ValueError,
+    TypeError,
+    KeyError,
+    IndexError,
+    AttributeError,
+)
 
 _Entry = tuple[yaml.Node, yaml.Node]
 
@@ -41,7 +52,7 @@ def repair_answer_issue(content: str) -> str | None:
         root = loader.get_single_node()
         rules = _rule_items(loader, root)
         return _repeated_key_issue(loader, content, root, rules) or _start_issue(
-            loader, rules
+            loader, content, rules
         )
     except (yaml.YAMLError, RecursionError):
         return None
@@ -53,7 +64,7 @@ def _key(loader: yaml.SafeLoader, node: yaml.Node) -> object:
     try:
         key = loader.construct_object(node, deep=True)
         hash(key)
-    except (yaml.YAMLError, ValueError, TypeError):
+    except _UNREADABLE:
         return (node.tag, str(node.value))
     return key
 
@@ -101,16 +112,32 @@ def _is_short(loader: yaml.SafeLoader, entries: list[_Entry]) -> bool:
     return any(_key(loader, key) in REPAIR_START_KEYS for key, _value in entries)
 
 
-def _shown(content: str, node: yaml.Node) -> str:
+def _text(content: str, node: yaml.Node) -> str:
     text = (
         node.value
         if isinstance(node, yaml.ScalarNode)
         else content[node.start_mark.index : node.end_mark.index]
     )
-    text = " ".join(text.split())
-    if len(text) > _SHOWN_CHARACTERS:
-        text = text[:_SHOWN_CHARACTERS] + "..."
-    return f"`{text}`" if text else "nothing"
+    return " ".join(text.split())
+
+
+def _shown(text: str, start: int = 0) -> str:
+    """At most eighty characters of a value, from ``start`` on."""
+
+    end = start + _SHOWN_CHARACTERS
+    part = text[start:end]
+    if not part:
+        return "nothing"
+    return f"`{'...' if start else ''}{part}{'...' if len(text) > end else ''}`"
+
+
+def _shown_pair(first: str, second: str) -> str:
+    """Both values, from shortly before the place where they part if that is late."""
+
+    same = len(os.path.commonprefix([first, second]))
+    late = first != second and same >= _SHOWN_CHARACTERS
+    start = same - _SHOWN_CHARACTERS // 2 if late else 0
+    return f"{_shown(first, start)} and {_shown(second, start)}"
 
 
 def _repeated_key_issue(
@@ -137,10 +164,13 @@ def _repeated_key_issue(
             for key, value in _entries(node) if strict else node.value:
                 built = _key(loader, key)
                 if built in found:
+                    pair = _shown_pair(
+                        _text(content, found[built]), _text(content, value)
+                    )
+                    merged = " (a merge `<<` counts)" if strict else ""
                     return (
-                        f"{where}the key {_shown(content, key)} is there twice in one "
-                        f"mapping, with {_shown(content, found[built])} and "
-                        f"{_shown(content, value)}; write it once"
+                        f"{where}the key {_shown(_text(content, key))} is there twice "
+                        f"in one mapping{merged}, with {pair}; write it once"
                     )
                 found[built] = value
             children = [child for entry in node.value for child in entry]
@@ -151,16 +181,15 @@ def _repeated_key_issue(
 
 def _start_issue(
     loader: yaml.SafeLoader,
+    content: str,
     rules: list[tuple[yaml.MappingNode, str, list[_Entry]]],
 ) -> str | None:
     for _item, label, entries in rules:
         for key, value in entries:
-            if _key(loader, key) != "repair_start" or not isinstance(
-                value, yaml.ScalarNode
-            ):
+            if _key(loader, key) != "repair_start":
                 continue
             try:
                 loader.construct_object(value, deep=True)
-            except (yaml.YAMLError, ValueError):
-                return repair_start_day_issue(label, value.value)
+            except _UNREADABLE:
+                return repair_start_day_issue(label, _text(content, value))
     return None

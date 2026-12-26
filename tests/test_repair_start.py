@@ -501,6 +501,22 @@ TWO_STARTS = _short(day="'2025-01-01'", quote=JANUARY_QUOTE).replace(
             "rules[0]`: the key `name`",
             "first_rate|second_rate",
         ),
+        # The values part only after eighty characters.
+        (
+            _short(quote="A" * 90 + " January 1") + f"    excerpt: {'A' * 90} July 1\n",
+            "rule `first_rate`: the key `excerpt`",
+            "A January 1`|A July 1`",
+        ),
+        (
+            _short() + "  !!bool tru: 1\n  !!bool tru: 2\n",
+            "rule `first_rate`: the key `tru`",
+            "`1`|`2`",
+        ),
+        (
+            _short() + "  ? [a]\n  : 1\n  ? [a]\n  : 2\n",
+            "rule `first_rate`: the key `[a]`",
+            "`1`|`2`",
+        ),
         # A merge key brings the other start in.
         (
             _short() + "  <<: {repair_start: '2025-07-01'}\n",
@@ -534,7 +550,7 @@ def test_a_repeated_key_of_the_answer_is_refused_with_both_values(
     assert staged[0] == (MODULE, TESTS)
     assert records[0] == []
     refusal = " ".join(prompts[1].split("REASONS FOR THE REFUSAL")[1].split())
-    assert f"{where} is there twice in one mapping, with " in refusal
+    assert f"{where} is there twice in one mapping" in refusal
     for value in values.split("|"):
         assert value in refusal
 
@@ -552,10 +568,19 @@ def test_a_key_that_wins_over_a_merged_one_is_no_repeated_key(tmp_path):
     )
 
 
-def test_a_file_that_the_model_wrote_itself_is_read_the_same_way(tmp_path):
+@pytest.mark.parametrize(
+    ("short", "message"),
+    [
+        (TWO_STARTS, "`repair_start` is there twice"),
+        (_short(day="2025-02-30"), "`repair_start` must be a day"),
+    ],
+)
+def test_a_file_that_the_model_wrote_itself_is_read_the_same_way(
+    tmp_path, short, message
+):
     target = tmp_path / "out" / "2.yaml"
     target.parent.mkdir()
-    answer = "format: rulespec/v1\nrules:\n" + TWO_STARTS + "x: &a 1\ny: *a\n"
+    answer = "format: rulespec/v1\nrules:\n" + short + "x: &a 1\ny: *a\n"
     assert evals._materialize_eval_artifact(
         "",
         target,
@@ -564,7 +589,7 @@ def test_a_file_that_the_model_wrote_itself_is_read_the_same_way(tmp_path):
         repair_starts=True,
     )
     assert target.read_text() == answer
-    with pytest.raises(ValueError, match="`repair_start` is there twice"):
+    with pytest.raises(ValueError, match=message):
         evals._recorded_retry_candidate_overlay(
             target,
             artifact_root=tmp_path,
@@ -589,7 +614,7 @@ def test_text_that_looks_like_a_start_stays_as_it_is(tmp_path, mode, line):
             module,
             target_path=tmp_path / "2.yaml",
             single_amount_table_slice=False,
-            repair_starts=mode,
+            **({"repair_starts": True} if mode else {}),
         )
         == module
     )
@@ -621,6 +646,12 @@ def test_no_other_run_rewrites_a_start(tmp_path, day):
         _short(day="!!timestamp '2025-02-30'"),
         "- {name: first_rate, repair_start: 2025-02-30}\n",
         SECOND_SHORT + _short(day="2025-13-01 # a comment"),
+        _short(day="!!timestamp 'April 1, 2025'"),
+        _short(day="!!int ''"),
+        _short(day="!!bool tru"),
+        _short(day="[2025-02-30]"),
+        _short(day="{a: 2025-02-30}"),
+        _short(day="[2025-04-01]"),
     ],
 )
 def test_every_day_that_yaml_cannot_build_gets_the_named_message(tmp_path, answer):
@@ -630,7 +661,7 @@ def test_every_day_that_yaml_cannot_build_gets_the_named_message(tmp_path, answe
     assert staged[0] == (MODULE, TESTS)
     refusal = " ".join(prompts[1].split("REASONS FOR THE REFUSAL")[1].split())
     assert "rule `first_rate`: `repair_start` must be a day in the form" in refusal
-    assert "YYYY-MM-DD, not `2025-" in refusal
+    assert "YYYY-MM-DD, not `" in refusal
 
 
 def test_a_day_that_another_value_shares_stays_a_date_there(tmp_path):
@@ -752,6 +783,30 @@ def test_a_new_quote_replaces_only_the_one_that_a_short_answer_brought(
         "The words that the whole rule quotes.",
         FIRST_QUOTE,
     ]
+
+
+def test_a_quote_that_the_encoder_gave_its_printed_marks_is_the_same_quote(
+    tmp_path, monkeypatch
+):
+    typed = "Effective April 1, 2025, the 'first rate' is 3 percent."
+    printed = typed.replace(" '", " \u2018").replace("' ", "\u2019 ")
+    records = _records(monkeypatch)
+
+    def corrected(file):
+        # As the encoder's own repair of a proof excerpt does.
+        assert typed in file.read_text()
+        file.write_text(file.read_text().replace(typed, printed))
+        return ("something is wrong",)
+
+    _code, _prompts, staged = _encode(
+        _args(tmp_path, module=MODULE),
+        [_rules(_short(quote=typed)), _rules(SECOND_SHORT), _rules(_short())],
+        [corrected, ("something is wrong",)],
+    )
+    first = [move for move in records[1] if move["rule"] == "first_rate"]
+    assert first == [{**MOVE, "excerpt": typed}]
+    assert _start_quotes(_staged_rules(staged[1][0])["first_rate"]) == [printed]
+    assert _start_quotes(_staged_rules(staged[2][0])["first_rate"]) == [FIRST_QUOTE]
 
 
 def test_the_record_stays_when_the_overlay_changes_no_byte(tmp_path, monkeypatch):

@@ -246,7 +246,11 @@ from .policyengine_runtime import (
     PolicyEngineRuntimeError,
 )
 from .pricing import estimate_anthropic_refusal_cost_usd, estimate_usage_cost_usd
-from .proof_validator import _rule_proof, find_interpretation_yaml_issues
+from .proof_validator import (
+    _rule_proof,
+    find_interpretation_yaml_issues,
+    is_typographic_excerpt_alignment,
+)
 from .publisher_history_notes import (
     HISTORY_METADATA_KEYS,
     HISTORY_NOTES_KEY,
@@ -22958,6 +22962,8 @@ def _rulespec_rule_names(content: str) -> set[str]:
 
 
 def _removed_rulespec_rule_names(original: str, normalized: str) -> set[str]:
+    if original == normalized:
+        return set()
     return _rulespec_rule_names(original) - _rulespec_rule_names(normalized)
 
 
@@ -24688,6 +24694,15 @@ def _repair_start_quote(atom: object) -> tuple[str, str] | None:
     return _repair_start_quote_of(source) if isinstance(source, dict) else None
 
 
+def _same_repair_start_quote(left: tuple[str, str], right: tuple[str, str]) -> bool:
+    """Whether both quote the same words of one document.
+
+    The encoder itself may give a staged quote the printed quotation marks.
+    """
+
+    return left[0] == right[0] and is_typographic_excerpt_alignment(left[1], right[1])
+
+
 def _kept_repair_start(rule: dict, earlier: Mapping[str, str]) -> dict[str, str]:
     """The record of an earlier move for a rule that no short answer names now.
 
@@ -24715,7 +24730,8 @@ def _kept_repair_start(rule: dict, earlier: Mapping[str, str]) -> dict[str, str]
         for atom in (atoms if isinstance(atoms, list) else ())
         if (quote := _repair_start_quote(atom)) is not None
     ]
-    if _repair_start_quote_of(move) not in quotes:
+    recorded = _repair_start_quote_of(move)
+    if not any(_same_repair_start_quote(recorded, quote) for quote in quotes):
         move["quote_now"] = "; ".join(f"{path}: {text}" for path, text in quotes)
     return move
 
@@ -24804,7 +24820,9 @@ def _whole_repair_start_rules(
             # Only the quote of the earlier short answer goes, no other proof.
             for index in reversed(range(len(atoms))):
                 quote = _repair_start_quote(atoms[index])
-                if quote is not None and quote == _repair_start_quote_of(moved):
+                if quote is not None and _same_repair_start_quote(
+                    _repair_start_quote_of(moved), quote
+                ):
                     del atoms[index]
                     break
         versions[0]["effective_from"] = (
