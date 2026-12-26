@@ -4785,13 +4785,14 @@ def verify_cascade_publication(
     candidate_commit: str,
     rulespec_path: str | None = None,
 ) -> "Publication":
-    """The publication of a pin cascade receipt in this checkout, or refuse.
+    """The publication of a replacement receipt in this checkout, or refuse.
 
     Git and the working tree are read here; what is allowed is decided by
     ``reviewed_replacement_pin_cascade.verify_publication``, which refuses
     before any read while a switch of the lane is off. Used by ``stage``
-    before the signed changes are committed and by the workflow's packaging
-    step after it (docs/reviewed-pr-promotion.md, "Pin cascade publication").
+    before the signed changes are committed and, for a receipt with a pin
+    cascade, by the workflow's packaging step after it
+    (docs/reviewed-pr-promotion.md, "Pin cascade publication").
     """
 
     from axiom_encode.reviewed_replacement_pin_cascade import verify_publication
@@ -4895,23 +4896,24 @@ def verify_cascade_publication(
 def _authorized_cascade_paths(
     repo: Path, manifest_payloads: dict[PurePosixPath, dict[str, object]]
 ) -> set[PurePosixPath] | None:
-    """The paths of a pin cascade publication, or None when it is not one.
+    """The paths of a replacement's publication, or None when it is not one.
 
-    One changed manifest of a cascade makes the whole change a cascade: then
-    exactly the owner manifests that its receipt names are publishable, and
-    no rule of an ordinary promotion applies.
+    One changed manifest with a replacement receipt or a pin refresh makes
+    the whole change a replacement: then exactly the owner manifests that its
+    one receipt names are publishable, and no rule of an ordinary promotion
+    applies.
     """
 
     from axiom_encode.reviewed_replacement_pin_cascade import (
         PIN_REFRESH_FIELD,
         PIN_REFRESH_TOOL,
-        belongs_to_cascade,
+        belongs_to_replacement,
     )
 
     members = {
         path: payload
         for path, payload in manifest_payloads.items()
-        if belongs_to_cascade(payload)
+        if belongs_to_replacement(payload)
     }
     if not members:
         return None
@@ -4922,8 +4924,8 @@ def _authorized_cascade_paths(
     ]
     if len(receipts) != 1:
         raise ValueError(
-            "pin refresh manifests require exactly one replacement receipt with "
-            "a pin cascade"
+            "replacement and pin refresh manifests require exactly one "
+            "replacement receipt"
         )
     publication = verify_cascade_publication(
         repo,

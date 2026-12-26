@@ -10,6 +10,7 @@ from pathlib import Path
 
 import yaml
 
+from . import proven_readings
 from . import reviewed_alternative_lists as registry
 from .reviewed_alternative_lists import text_sha256
 
@@ -24,6 +25,7 @@ EXTRA = {
     "joint_condition": "pair",
     "replaced_wording": "replaced_by",
     "fixed_by_law": "fixed_by",
+    "joined_words": "pairs",
 }
 
 
@@ -146,6 +148,42 @@ def names_the_fact_alone(row):
     )
 
 
+_JOINED = {"heating/cooling", "elderly/disabled", "emergency/proposed"}
+_DOLLARS = r"\$(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]{2})?"
+_STATED = re.compile(rf"\bis\s+(?:\[{_DOLLARS}\]\s+)?{_DOLLARS}[;.](?=\s|$)", re.I)
+_LABEL_OR_DATE = re.compile(
+    r"\([0-9]+\)|§ 387\.12\b|\bTitle 18\b|\bFFY 2026\b|"
+    r"\bOctober 1, (?:2025|\[2025\] 2026)\b"
+)
+
+
+def joined_slashes(text):
+    """Read both sides of every slash, including overlapping pairs in a chain."""
+    for match in re.finditer(r"(?<=[^\W\d_])/(?:\r?\n)?(?=[^\W\d_])", text):
+        a, b = match.span()
+        left, right = a, b
+        while left and text[left - 1].isalpha():
+            left -= 1
+        while right < len(text) and text[right].isalpha():
+            right += 1
+        pair = text[left:a] + "/" + text[b:right]
+        require(not text.startswith("/", right))
+        if pair.lower() != "and/or":
+            require(pair.lower() in _JOINED)
+            yield a, pair
+
+
+def validate_joined(row):
+    text = row["text"]
+    require(isinstance(text, str) and text.strip())
+    printed = [pair for _, pair in joined_slashes(text)]
+    require(printed and printed == row["pairs"])
+    require(not re.search(r"%|per\s*cent", text, re.I))
+    rest, count = _STATED.subn(" ", text)
+    require(count <= 1 and "$" not in rest)
+    require(not re.search(r"\d", _LABEL_OR_DATE.sub(" ", rest)))
+
+
 def parse(raw):
     entries = {}
     for line in raw.splitlines():
@@ -160,8 +198,16 @@ def parse(raw):
             and row["reading"] in EXTRA
         )
         extra = EXTRA[row["reading"]]
-        require(set(row) == FIELDS | ({extra} if extra else set()))
-        for key in ("citation_path", "text", "review_evidence"):
+        fields = FIELDS | ({extra} if extra else set())
+        if extra == "pairs":
+            require(set(row) == fields - {"operand_words"})
+            validate_joined(row)
+        else:
+            require(set(row) == fields)
+            registry._literal(row["text"], "text")
+            require(row["text"].strip())
+            words(row["operand_words"])
+        for key in ("citation_path", "review_evidence"):
             registry._literal(row[key], key)
             require(row[key].strip())
         registry._digest(row["source_text_sha256"], "digest")
@@ -199,7 +245,6 @@ def parse(raw):
                 registry._review_date(registry._one_line(row["reviewed_at"], "date"))
                 <= date.today()
             )
-        words(row["operand_words"])
         if extra == "pair":
             pair = row[extra]
             require(
@@ -240,18 +285,34 @@ def load():
     )
 
 
-def lookup(cite, text):
+def matching(cite, text, *, joined=False):
     try:
-        return tuple(
-            r
-            for r in load()
-            if cite
-            and cite == r["citation_path"]
-            and text_sha256(text) == r["source_text_sha256"]
-            and text.startswith(r["text"], r["physical_start"])
-        )
+        digest = None
+        rows = []
+        for r in load():
+            if not cite or cite != r["citation_path"]:
+                continue
+            if (r["reading"] == "joined_words") != joined:
+                continue
+            digest = digest or text_sha256(text)
+            if digest == r["source_text_sha256"] and text.startswith(
+                r["text"], r["physical_start"]
+            ):
+                rows.append(r)
+        return tuple(rows)
     except (OSError, ValueError, TypeError, RecursionError, RuntimeError):
         return ()
+
+
+def lookup(cite, text):
+    """The reviewed entries for this text, then the readings its words prove."""
+    reviewed = matching(cite, text)
+    taken = [span(r) for r in reviewed]
+    return reviewed + tuple(
+        r
+        for r in proven_readings.rows(cite, text)
+        if not any(a < span(r)[1] and span(r)[0] < b for a, b in taken)
+    )
 
 
 def span(row):
@@ -506,6 +567,43 @@ def settles(row, text, payload, covering, cases, extract):
     return any(award in sc._test_case_output_names(case) for case in cases)
 
 
+def reached(name, rules, case, env, values):
+    """This rule and each rule that it reads in a case, with the names they read."""
+    from . import source_completeness as sc
+
+    found = {}
+    todo = {name}
+    while todo:
+        current = todo.pop()
+        found[current] = set()
+        sc._case_formula_execution(
+            rules[current],
+            case,
+            formula_environment=env,
+            dependency_environment=values,
+            read_names=found[current],
+        )
+        todo |= (found[current] & values.keys()) - found.keys()
+    return found
+
+
+def follows(name, rules, swaps, env, held):
+    """Whether a rule's result moves in each case that gets another operand."""
+    return all(
+        moves(
+            values[name],
+            replay(
+                name,
+                rules,
+                case,
+                env,
+                {n: values[n] for n in held & values.keys()} | operand,
+            ),
+        )
+        for case, values, operand in swaps
+    )
+
+
 def witness(
     row,
     owners,
@@ -516,7 +614,12 @@ def witness(
     elsewhere=frozenset(),
     totals=frozenset(),
     unplaced=frozenset(),
+    result=None,
 ):
+    """Whether two cases show one of these rules using what the row names.
+
+    With a result, it must also read that rule in both cases, and move.
+    """
     from . import source_completeness as sc
 
     if "replaced_by" in row and not replacement(row["replaced_by"], owners, cases):
@@ -545,25 +648,14 @@ def witness(
                 )
             ):
                 continue
-            reads = set()
-            todo = {name}
-            seen = set()
-            while todo:
-                current = todo.pop()
-                seen.add(current)
-                read = set()
-                sc._case_formula_execution(
-                    rules[current],
-                    c,
-                    formula_environment=env,
-                    dependency_environment=values,
-                    read_names=read,
-                )
-                reads |= read
-                if current in totals:
-                    held |= read & unplaced
-                todo.update((reads & values.keys()) - seen)
-            evidence.append((c, asserted, reads, values))
+            if result is not None and (
+                result not in values
+                or name not in reached(result, rules, c, env, values)
+            ):
+                continue
+            found = reached(name, rules, c, env, values)
+            held.update(*(found[total] & unplaced for total in totals & found.keys()))
+            evidence.append((c, asserted, set().union(*found.values()), values))
         for (a, x, ra, va), (b, y, rb, vb) in combinations(evidence, 2):
             left = sc._case_input_formula_environment(a)
             right = sc._case_input_formula_environment(b)
@@ -571,7 +663,7 @@ def witness(
             if a["period"] != b["period"] or same(x, y) or left.keys() != right.keys():
                 continue
             changed = {n for n in left if not same(left[n], right[n])}
-            sides = (a, va, vb), (b, vb, va)
+            sides = (a, va), (b, vb)
             for n in ra & rb:
                 if not fits(n, row["operand_words"]):
                     continue
@@ -583,7 +675,7 @@ def witness(
                         # only the facts move back: the consequences stay.
                         if not (left, right)[on][n] > 0:
                             continue
-                        case, values, _ = sides[on]
+                        case, values = sides[on]
                         kept = {m: values[m] for m in held & values.keys()}
                         without = replay(name, rules, case, env, kept | facts)
                         if moves(values[name], without) and (
@@ -606,19 +698,10 @@ def witness(
                 # bind when a small case is given a large case's operand, but
                 # then it doesn't bind the other way round. A floor and a cap
                 # that both use the operand can bind one each way.
-                if all(
-                    moves(
-                        values[name],
-                        replay(
-                            name,
-                            rules,
-                            case,
-                            env,
-                            {m: values[m] for m in held & values.keys()}
-                            | {n: given[1 - on][n]},
-                        ),
-                    )
-                    for on, (case, values, _) in enumerate(sides)
+                swaps = (a, va, {n: given[1][n]}), (b, vb, {n: given[0][n]})
+                # A result may use the operand through any item, so nothing is held.
+                if follows(name, rules, swaps, env, held) and (
+                    result is None or follows(result, rules, swaps, env, set())
                 ):
                     return True
     return False
@@ -712,6 +795,10 @@ def evaluate(
             # Each rule of the clause counts here: one that cites only a part of it,
             # and one that quotes it with other text, must not escape.
             owners = owners | quoting(row, text, rules)
+        groups = [(owners, None)]
+        if "reviewer" not in row:
+            groups = proven_readings.groups(row, text, rules, paths)
+            owners = set().union(*(group for group, _result in groups))
         inputs = {
             i["name"]
             for i in payload.get("inputs", [])
@@ -724,17 +811,21 @@ def evaluate(
                 require(settles(row, text, payload, covering, listed, extract))
                 accepted.append(row)
                 continue
-            if witness(
-                row,
-                covering,
-                with_exports(sc, rules, bindings, inputs),
-                [c for c in cases or [] if isinstance(c, dict)],
-                inputs,
-                env,
-                elsewhere.union(*(clauses.values() if numeric([row]) else ()))
-                - set(owners),
-                totals,
-                unplaced,
+            if groups and all(
+                witness(
+                    row,
+                    {n: rules[n] for n in group},
+                    with_exports(sc, rules, bindings, inputs),
+                    [c for c in cases or [] if isinstance(c, dict)],
+                    inputs,
+                    env,
+                    elsewhere.union(*(clauses.values() if numeric([row]) else ()))
+                    - set(owners),
+                    totals,
+                    unplaced,
+                    result,
+                )
+                for group, result in groups
             ):
                 accepted.append(row)
                 continue
@@ -792,6 +883,18 @@ def explain(issues, failures):
                 f" cases changing a read operand matching {words}, through rules that"
                 f" cite these words{quote}."
             )
+            if "reviewer" not in row:
+                hint += (
+                    " Each amount that no other amount reads must read such a rule in both"
+                    " cases and change with it."
+                )
+                if row["each_for_unit"]:
+                    hint += " So must each amount that cites the whole unit."
+                else:
+                    hint += (
+                        " So must an amount that cites the whole unit, unless another"
+                        " such amount reads it."
+                    )
         checks = (
             (
                 sc.CHECK_TESTS_FORMULA_BRANCH_UNWITNESSED.id,
@@ -810,7 +913,11 @@ def explain(issues, failures):
             # Only for this clause.
             listed = sc._bounded_source_feedback_excerpt(row["text"], limit=220)
             found = [i for i in found if f"]: `{listed}`" in issues[i]]
-        found = [i for i in found if row["text"] in issues[i]] or found
+        # Nobody chose the place of a proven reading, so it speaks only on a
+        # finding about its own words.
+        found = [i for i in found if row["text"] in issues[i]] or (
+            found if "reviewer" in row else []
+        )
         if found:
             issues[found[0]] = sc.retype(issues[found[0]], issues[found[0]] + hint)
 

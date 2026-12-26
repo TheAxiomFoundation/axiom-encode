@@ -101,8 +101,19 @@ INFRASTRUCTURE_LANE_ENABLED = False
 # apply manifest. ``tests``, ``tools`` and ``bulk`` belong here because the
 # required ``validate / validate`` check runs ``pytest tests`` from the pull
 # request head, and those tests import modules of ``tools`` and ``bulk``.
+# ``unit-classification`` holds the reviewed decisions that a signing run accepts
+# as proof of a duty deferral.
 CONTROL_PLANE_ROOT_DIRECTORIES = frozenset(
-    {".axiom", ".claude", ".github", "bulk", "programs", "tests", "tools"}
+    {
+        ".axiom",
+        ".claude",
+        ".github",
+        "bulk",
+        "programs",
+        "tests",
+        "tools",
+        "unit-classification",
+    }
 )
 # Paths the guard stands aside for. A path belongs here only when it is
 # positively known that required validation neither executes nor reads it.
