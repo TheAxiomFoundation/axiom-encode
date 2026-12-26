@@ -20,10 +20,13 @@ from __future__ import annotations
 
 import re
 from functools import partial
+from types import SimpleNamespace
 
 import pytest
 
+from axiom_encode.harness import capital_gift_evidence
 from axiom_encode.harness import source_completeness as sc
+from axiom_encode.harness.bound_capital_gift_operands import PARENT
 from axiom_encode.harness.validator_pipeline import (
     _numeric_profile_for_citation_path,
     extract_typed_numeric_inventory_occurrences_from_text,
@@ -290,6 +293,24 @@ def test_the_two_gates_of_numeric_recall_read_the_lettered_citation() -> None:
     assert _demanded(title, "us/regulation/7/273/2") == {30}
 
 
+def test_the_reader_of_capital_gifts_rebuilds_the_same_text() -> None:
+    text = "5202 is the year under section 6AA(1)."
+    first = "disposition_year"
+    records = [
+        SimpleNamespace(role=role, span=(0 if role == first else 1000, 0))
+        for role, *_rest in capital_gift_evidence._NUMERIC_SOURCE_ROLES
+    ]
+    context = SimpleNamespace(
+        live=lambda: True, source=SimpleNamespace(source=text, records=records)
+    )
+    recall = sc.authoritative_numeric_recall_text(
+        text, corpus_citation_path=PARENT, _lettered_citations=True
+    )
+    (occurrence,) = extract_typed_numeric_inventory_occurrences_from_text(recall)
+    owner = capital_gift_evidence.CapitalGiftEvidence.numeric_owner
+    assert owner(context, occurrence, recall_text=recall) == (first, 0, 4, "5202")
+
+
 def test_control_a_glyph_section_of_a_manual_keeps_its_span() -> None:
     text = "See SecƟon 6AA(1) and SecƟon 7."
     spans = sc._us_manual_page_role_spans(
@@ -337,9 +358,11 @@ def test_a_limit_stays_behind_two_and_three_letters(text: str) -> None:
 
 def test_control_a_small_letter_after_a_section_sign_leaves_no_mark() -> None:
     recall = sc.authoritative_numeric_recall_text(
-        "Nach § 6a (1) und § 6a(1) 30 Tage.", corpus_citation_path="de/statute/estg/6a"
+        "Nach § 6a (1) und § 6a(1) 30 Tage.",
+        corpus_citation_path="de/statute/estg/6a",
+        _lettered_citations=True,
     )
-    assert ";" not in recall
+    assert recall == "Nach  (1) und (1) 30 Tage."
 
 
 @pytest.mark.parametrize(
