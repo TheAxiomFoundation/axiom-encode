@@ -1,0 +1,1 @@
+Read the first amount of a table row behind a word in capitals (`MPW 2607 3535 4463`). It was taken for a document number like `HB 1234`, so a rule file that stated it was refused and a file that left it out got no finding.

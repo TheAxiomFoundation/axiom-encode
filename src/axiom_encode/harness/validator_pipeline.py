@@ -2825,9 +2825,14 @@ _SOURCE_REFERENCE_PATTERNS = (
         # in that position denominates an amount ("FRW 322/kg" in the
         # Rwanda excise schedule, "RWF 3,000", "GHS 100") - the amount
         # must survive for numeric grounding, so currency codes are
-        # excluded from the reference pattern.
+        # excluded from the reference pattern. Three numbers in a row with only
+        # blanks between them are a row of a table ("MPW 2607 3535 4463"), so
+        # the first is an amount too, unless they are years ("FFY 2026 2027 2028").
         r"\b(?!(?:FRW|RWF|GHS|GHP|NGN|UGX|ZMW|ETB|USD|EUR|GBP|CAD|AUD|CHF|"
-        r"KES|TZS|XAF|XOF|ZAR)\b)[A-Z]{2,6}[ \t]+\d+(?:\.\d+)*(?:\([^)]+\))*",
+        r"KES|TZS|XAF|XOF|ZAR)\b)[A-Z]{2,6}[ \t]+"
+        r"(?!(?!(?:(?:19|20)\d{2}[ \t]+){2})\d[\d,]*(?:\.\d+)?"
+        r"(?:[ \t]+\d[\d,]*(?:\.\d+)?){2}(?![\w/%-]))"
+        r"\d+(?:\.\d+)*(?:\([^)]+\))*",
     ),
     re.compile(r"\b(?:Act|Order|Regulations?)\s+\d{4}\b"),
 )
