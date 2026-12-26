@@ -268,12 +268,19 @@ def test_the_checks_are_declared_blocking_ci_checks_with_a_stage():
     }
 
 
-def test_the_ci_step_compares_a_mark_with_the_page(tmp_path, monkeypatch):
+@pytest.mark.parametrize("given", [True, False])
+def test_the_ci_step_compares_a_mark_with_the_page(tmp_path, monkeypatch, given):
     def compile_failure(self, rules_file, output_path):
         return SimpleNamespace(returncode=1, stdout="", stderr="stopped here"), None
 
     monkeypatch.setattr(
         vp.ValidatorPipeline, "_compile_rulespec_to_artifact", compile_failure
+    )
+    # The page's text comes from the caller, or from the law release.
+    monkeypatch.setattr(
+        vp,
+        "_extract_source_verification_text",
+        lambda content, source_texts=None: None if given else PAGE,
     )
     root = tmp_path / "rulespec-us" / "us-zz"
     rules_file = root / "policies/snap/page-7.yaml"
@@ -283,11 +290,13 @@ def test_the_ci_step_compares_a_mark_with_the_page(tmp_path, monkeypatch):
         axiom_rules_path=tmp_path / "nonexistent-engine",
         local_corpus_release=None,
         enable_oracles=False,
-        source_text=PAGE,
+        source_text=PAGE if given else None,
     )
 
     def checks(rule: dict) -> list[str]:
-        rules_file.write_text(_module(rule), encoding="utf-8")
+        module = yaml.safe_load(_module(rule))
+        del module["module"]  # its path would need a law release here
+        rules_file.write_text(yaml.safe_dump(module), encoding="utf-8")
         return [
             issue.check
             for issue in pipeline._run_rulespec_ci_impl(rules_file).issues
