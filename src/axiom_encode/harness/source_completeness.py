@@ -161,6 +161,12 @@ from axiom_encode.harness.start_date_evidence import (
     StartDateEvidence,
     date_silent_start_issues,
 )
+from axiom_encode.harness.written_scale import (
+    PrintedBase,
+    amount_named,
+    may_have_a_base,
+    printed_bases,
+)
 from axiom_encode.numeric_equality import (
     proper_fraction_value,
     rulespec_numeric_values_equal,
@@ -262,6 +268,13 @@ class _NumericOccurrenceView:
     # Carried through rebasing so a month number read from a month name keeps
     # grounding only month comparisons (see validator_pipeline).
     requires_month_context: bool = False
+
+
+@dataclass(frozen=True)
+class _ScaledOccurrence(_NumericOccurrenceView):
+    """A printed share or multiple with the module's amount that is its base."""
+
+    base_name: str = ""
 
 
 NumericOccurrenceExtractor = Callable[[str], Sequence[NumericOccurrenceLike]]
@@ -33210,6 +33223,7 @@ def _missing_boundary_repair_detail(
     principal_rule_paths: dict[str, set[tuple[str, ...]]],
     numeric_input_names: set[str],
     corpus_citation_path: str,
+    source_text: str = "",
 ) -> str:
     """Explain, per missing boundary, the source text and the case to add.
 
@@ -33238,6 +33252,9 @@ def _missing_boundary_repair_detail(
         if covering:
             parts.append(f"covering principal output(s) {bounded(covering)}")
             direct_inputs = direct_boundary_inputs.get(index, ())
+            scaled_advice = _scaled_limit_advice(branch, boundary, source_text)
+            if direct_inputs and scaled_advice:
+                parts.append(scaled_advice)
             if direct_inputs:
                 parts.append(
                     f"formula-derived candidate input(s) compared directly with {value} "
@@ -33250,7 +33267,7 @@ def _missing_boundary_repair_detail(
                     numeric_input_names=numeric_input_names,
                 )
                 parts.append(
-                    f"no input is compared directly with {value}"
+                    (scaled_advice or f"no input is compared directly with {value}")
                     + (
                         "; numeric input(s) the covering formulas select on "
                         f"{bounded(selector_inputs)}"
@@ -33286,6 +33303,27 @@ def _missing_boundary_repair_detail(
 _BOUNDARY_HINT_CLOSURE_LIMIT = 32
 _BOUNDARY_HINT_EXPRESSION_LIMIT = 256
 _BOOLEAN_INPUT_DTYPES = frozenset({"bool", "boolean", "judgment"})
+
+
+def _scaled_limit_advice(
+    branch: SourceStructureBranch, boundary: NumericOccurrenceLike, source_text: str
+) -> str:
+    """Say where the case at a share or multiple of a printed base lies."""
+
+    bases = _printed_scale_bases(branch, boundary, source_text)
+    if not bases:
+        return ""
+    value = _boundary_value_text(boundary.value)
+    return (
+        f"the source takes {value} times "
+        + " or ".join(f"`{base.words}`" for base in bases)
+        + ", so the case lies at that product, not at "
+        f"{value}"
+        + (" (one case for each of them)" if len(bases) > 1 else "")
+        + ". Compare the amount with factor * base in a Judgment, where the base is an "
+        "input or a parameter and the only one named with the printed words (for a "
+        "period such as a tax year: with its days, `tax_year_days`)"
+    )
 
 
 def _principal_rule_closure(
@@ -34163,6 +34201,14 @@ def _companion_test_issues(
         name: [case for case in rule_cases if id(case) in row_case_originals]
         for name, rule_cases in row_asserted_by_rule.items()
     }
+    module_amount_names = functools.partial(
+        _module_amount_names,
+        declared_input_names,
+        principal_rules,
+        parameter_rules,
+        formula_environment,
+        cases=asserted_by_rule,
+    )
     missing_boundaries: list[tuple[SourceStructureBranch, NumericOccurrenceLike]] = []
     first_missing_boundary = None
     direct_boundary_inputs: dict[int, tuple[str, ...]] = {}
@@ -34198,6 +34244,38 @@ def _companion_test_issues(
             source_interval_and_polarity=conjoined_sources.get(
                 (id(branch), boundary.start, boundary.end)
             ),
+        ):
+            continue
+        # A share or multiple of a printed base has its limit at the product. Every
+        # base of a list needs its own case, shown by a rule of the clause or the item.
+        scaled_limits = _scaled_boundary_limits(
+            branch,
+            boundary,
+            source_text=source_text,
+            amount_names=module_amount_names,
+        )
+        if scaled_limits and all(
+            any(
+                _branch_boundary_test_witnesses(
+                    owner,
+                    limit,
+                    place_context=place_context,
+                    principal_rules=principal_rules,
+                    principal_rule_paths=principal_rule_paths,
+                    asserted_by_rule=asserted_by_rule,
+                    numeric_value_is_grounded=numeric_value_is_grounded,
+                    formula_environment=formula_environment,
+                    imported_input_reads=imported_input_reads,
+                    local_module=local_module,
+                    source_bound_constant_occurrences=source_bound_constant_occurrences,
+                    extract_numeric_occurrences=extract_numeric_occurrences,
+                    source_interval_and_polarity=conjoined_sources.get(
+                        (id(branch), boundary.start, boundary.end)
+                    ),
+                )
+                for owner in owners
+            )
+            for owners, limit in scaled_limits
         ):
             continue
         if execution_evidence is not None and partnership_content is not None:
@@ -34359,6 +34437,7 @@ def _companion_test_issues(
                     principal_rule_paths=principal_rule_paths,
                     numeric_input_names=numeric_input_names,
                     corpus_citation_path=corpus_citation_path,
+                    source_text=source_text,
                 )
                 + repair_hint(
                     missing_boundaries,
@@ -45346,7 +45425,7 @@ def _branch_boundary_test_witnesses(
                 # source-polarity witness for that result.
                 if (
                     controller_rule is rule
-                    and boundary.has_rate_context
+                    and _boundary_has_base(boundary)
                     and any(
                         _formula_execution_boolean_value(controller_execution)
                         is comparison_boolean_at_boundary
@@ -45397,6 +45476,99 @@ def _branch_boundary_test_witnesses(
                     witnesses.add(witness)
                     break
     return witnesses
+
+
+def _boundary_has_base(boundary: NumericOccurrenceLike) -> bool:
+    return boundary.has_rate_context or isinstance(boundary, _ScaledOccurrence)
+
+
+def _module_amount_names(
+    *names: Iterable[str], cases: Mapping[str, Sequence[dict[str, Any]]]
+) -> frozenset[str]:
+    """Every name that a formula of this module could use for an amount."""
+
+    found = {str(name) for group in names for name in group}
+    for case in itertools.chain.from_iterable(cases.values()):
+        inputs = case.get("input")
+        if isinstance(inputs, dict):
+            found.update(map(str, inputs))
+    return frozenset(re.split(r"[#./]", name.strip())[-1] for name in found)
+
+
+def _printed_scale_bases(
+    branch: SourceStructureBranch,
+    boundary: NumericOccurrenceLike,
+    source_text: str,
+    *,
+    clause: str | None = None,
+) -> tuple[PrintedBase, ...]:
+    """Read the base of a share or multiple at its place in the source.
+
+    ``boundary`` lies in the recall text of ``clause``, by default the branch's own
+    text. That text lacks citations and the labels of a list, so the base is read
+    from the source, and only where the branch's offsets are certified there.
+    """
+
+    clause = branch.text if clause is None else clause
+    offset = branch.text.find(clause)
+    if (
+        boundary.has_rate_context
+        or not may_have_a_base(boundary.raw, clause)
+        or branch.text.count(clause) != 1
+    ):
+        return ()
+    raw = source_text[branch.start : branch.start + len(branch.text)]
+    if len(raw) != len(branch.text) or any(
+        printed != character and not character.isspace()
+        for printed, character in zip(raw, branch.text)
+    ):
+        return ()
+    source_map = _NumericRecallSourceMap(list(range(len(clause))))
+    authoritative_numeric_recall_text(clause, _source_map=source_map)
+    span = source_map.source_span(boundary.start, boundary.end)
+    if span is None:
+        return ()
+    start, end = (branch.start + offset + position for position in span)
+    if source_text[start:end] != boundary.raw:
+        return ()
+    return printed_bases(source_text, start, end)
+
+
+def _scaled_boundary_limits(
+    branch: SourceStructureBranch,
+    boundary: NumericOccurrenceLike,
+    *,
+    source_text: str,
+    amount_names: Callable[[], Collection[str]],
+    clause: str | None = None,
+) -> tuple[tuple[tuple[SourceStructureBranch, ...], _ScaledOccurrence], ...]:
+    """Give a share or multiple one limit for each printed base.
+
+    With each limit come the clauses whose rules may show it: the branch, and the
+    list item. Nothing if a base can't be read whole or if its words don't name
+    exactly one amount of the module, another one for each item.
+    """
+
+    bases = _printed_scale_bases(branch, boundary, source_text, clause=clause)
+    if not bases:
+        return ()
+    module_names = amount_names()
+    names = [amount_named(base, module_names) for base in bases]
+    if None in names or len(set(names)) != len(names):
+        return ()
+    fields = {
+        name: getattr(boundary, name, False)
+        for name in _NumericOccurrenceView.__dataclass_fields__
+    }
+    return tuple(
+        (
+            (branch,)
+            if not base.label
+            else (branch, replace(branch, path=(*branch.path, base.label.lower()))),
+            _ScaledOccurrence(**fields, base_name=name),
+        )
+        for base, name in zip(bases, names)
+    )
 
 
 def _derived_percent_of_base_executions(
@@ -45528,13 +45700,13 @@ def _case_scaled_percentage_boundary_evidence(
     source_boolean_polarity: int,
     numeric_value_is_grounded: NumericGroundingPredicate,
 ) -> tuple[tuple[object, set[str], float, bool, _NumericInterval, int], ...]:
-    """Find an asserted amount at a source-stated percent-of-base boundary.
+    """Find an asserted amount at a percentage, share or multiple of a base.
 
     A percentage may be supplied by a source-bound imported rate rather than
     as a test input. In that case the tested boundary is ``rate * base`` in
     money, not the rate itself in the input map.
     """
-    if not boundary.has_rate_context or source_interval is None:
+    if not _boundary_has_base(boundary) or source_interval is None:
         return ()
     inputs = case.get("input")
     if not isinstance(inputs, dict):
@@ -45579,7 +45751,10 @@ def _case_scaled_percentage_boundary_evidence(
                     ):
                         if (
                             not isinstance(base_node, ast.Name)
-                            or base_node.id not in numeric_inputs
+                            or (
+                                base_node.id not in numeric_inputs
+                                and not isinstance(boundary, _ScaledOccurrence)
+                            )
                             or not _source_percentage_base_matches(
                                 source_text,
                                 boundary=boundary,
@@ -45616,7 +45791,16 @@ def _case_scaled_percentage_boundary_evidence(
                             negated=negated,
                         ):
                             continue
-                        _base_key, base = numeric_inputs[base_node.id]
+                        if base_node.id in numeric_inputs:
+                            _base_key, base = numeric_inputs[base_node.id]
+                        else:
+                            # "10 times the base amount", with the amount printed too.
+                            printed = _rulespec_runtime_decimal(
+                                execution.constant_environment.get(base_node.id)
+                            )
+                            if printed is None:
+                                continue
+                            base = float(printed)
                         if base <= 0 or not math.isclose(
                             amount,
                             float(rate) * base,
@@ -46331,7 +46515,7 @@ def _formula_node_boundary_value(
                 and candidate_names.issubset(boundary_names)
                 and isinstance(base, ast.Name)
                 and not base_names.intersection(boundary_names)
-                and boundary.has_rate_context
+                and _boundary_has_base(boundary)
                 and source_text is not None
                 and _source_percentage_base_matches(
                     source_text,
@@ -46495,8 +46679,11 @@ def _source_percentage_base_matches(
     The words of the input's name are looked for in the base as it is printed, up to
     the next percentage. Only where that fails, ``FPG`` and ``FPL`` are read as their
     words, in the text and in the name, also directly behind the percentage.
+    The base of a share or multiple is settled already (`_scaled_boundary_limits`).
     """
 
+    if isinstance(boundary, _ScaledOccurrence):
+        return base_name == boundary.base_name
     trailing_text = source_text[boundary.end :]
     explicit_base = re.match(
         r"\s*(?:%|percent)?\s+of\b(?P<base>[^,.;:]{1,160}?)"
@@ -53111,6 +53298,30 @@ def _exception_witnesses_for_branch(
             )
         }
     )
+    scaled_pairs = _scaled_limit_pairs(
+        branch,
+        {
+            witness
+            for witness in toggled_exception_selectors
+            - residence_candidates
+            - equality_candidates
+            if witness.rule_name in affecting_rules
+        },
+        condition_text=condition_text,
+        numeric_interval=numeric_interval,
+        source_text=source_text,
+        amount_names=functools.partial(
+            _module_amount_names,
+            input_declarations or {},
+            principal_rules,
+            parameter_rules or {},
+            formula_environment or {},
+            cases=asserted_by_rule,
+        ),
+        principal_rules=principal_rules,
+        asserted_by_rule=asserted_by_rule,
+        formula_environment=formula_environment or {},
+    )
     # Recognized but unresolved residence statements cannot escape through a
     # generic/composite semantic shortcut below.
     from .case_opening import sentence_pairs
@@ -53130,7 +53341,8 @@ def _exception_witnesses_for_branch(
                 _calendar_age_witness_matches_source(condition_text, witness)
                 if witness.calendar_attainment_age is not None
                 else (
-                    _numeric_exception_witness_matches_source(
+                    witness in scaled_pairs
+                    or _numeric_exception_witness_matches_source(
                         branch,
                         witness,
                         extract_numeric_occurrences=extract_numeric_occurrences,
@@ -55738,6 +55950,75 @@ def _source_selector_has_failed_action(text: str, normalized_name: str) -> bool:
         )
         for match in failed_actions
     )
+
+
+def _scaled_limit_pairs(
+    branch: SourceStructureBranch,
+    witnesses: set[_ExceptionWitness],
+    *,
+    condition_text: str,
+    numeric_interval: _NumericInterval | None,
+    source_text: str,
+    amount_names: Callable[[], Collection[str]],
+    principal_rules: dict[str, dict[str, Any]],
+    asserted_by_rule: dict[str, list[dict[str, Any]]],
+    formula_environment: dict[str, Any],
+) -> set[_ExceptionWitness]:
+    """Pairs whose switched amount crosses a share or multiple of its printed base.
+
+    Every base of a list needs such a pair, otherwise none counts here.
+    """
+
+    if numeric_interval is None or (numeric_interval.lower and numeric_interval.upper):
+        return set()
+    boundary = numeric_interval.lower or numeric_interval.upper
+    if boundary is None:
+        return set()
+
+    def crosses(witness: _ExceptionWitness, limit: _ScaledOccurrence) -> bool:
+        if witness.numeric_transition is None:
+            return False
+        ordinary, active = witness.numeric_transition
+        for case in asserted_by_rule.get(witness.rule_name, ()):
+            if id(case) not in witness.case_pair_identity:
+                continue
+            execution = _case_formula_execution(
+                principal_rules[witness.rule_name],
+                case,
+                formula_environment=formula_environment,
+            )
+            if execution is not None and any(
+                not _interval_contains(scaled, ordinary)
+                and _interval_contains(scaled, active)
+                for *_evidence, scaled, _polarity in (
+                    _case_scaled_percentage_boundary_evidence(
+                        case,
+                        execution,
+                        limit,
+                        selector_names={witness.selector_name},
+                        source_text=condition_text,
+                        source_interval=numeric_interval,
+                        source_boolean_polarity=1,
+                        numeric_value_is_grounded=lambda value, _limits: math.isclose(
+                            value, limit.value
+                        ),
+                    )
+                )
+            ):
+                return True
+        return False
+
+    crossing = [
+        {witness for witness in witnesses if crosses(witness, limit)}
+        for _owners, limit in _scaled_boundary_limits(
+            branch,
+            boundary,
+            source_text=source_text,
+            amount_names=amount_names,
+            clause=condition_text,
+        )
+    ]
+    return set().union(*crossing) if all(crossing) else set()
 
 
 def _numeric_exception_witness_matches_source(
