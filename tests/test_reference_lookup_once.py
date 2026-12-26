@@ -1,4 +1,4 @@
-"""A case resolves each input name once, however many rows name it.
+"""A case resolves each input name twice, however many rows name it.
 
 To resolve a name such as ``us:statutes/1/1#input.paid`` the validator finds the
 module's file in the checkout and reads the checkout's state. A case with 360
@@ -19,6 +19,7 @@ from axiom_encode.harness import validator_pipeline as vp
 LOAN = "us:statutes/1/1"
 BORROWER = "us:statutes/1/2"
 MONTHS = f"{LOAN}#relation.months"
+PAID = f"{LOAN}#input.paid"
 LOAN_MODULE = """\
 format: rulespec/v1
 rules:
@@ -104,7 +105,7 @@ def looked_up(monkeypatch) -> list[str]:
 
 
 @pytest.mark.parametrize("place", ["relation", "table"])
-def test_a_long_history_looks_each_name_up_once(tmp_path, looked_up, place):
+def test_a_long_history_looks_each_input_up_twice(tmp_path, looked_up, place):
     rows = [row(number) for number in range(360)]
     pipe = pipeline(tmp_path)
 
@@ -114,7 +115,7 @@ def test_a_long_history_looks_each_name_up_once(tmp_path, looked_up, place):
         built = dataset(pipe, {}, case_tables={"Month": rows})
 
     names = [*row(0)]
-    assert looked_up == ([MONTHS] if place == "relation" else []) + names
+    assert looked_up == ([MONTHS] if place == "relation" else []) + names * 2
     assert [item["name"] for item in built["inputs"]] == names * 360
     hours = built["inputs"][2::3]
     assert [item["value"]["value"] for item in hours] == [*range(360)]
@@ -127,21 +128,126 @@ def test_the_next_case_looks_each_name_up_again(tmp_path, looked_up):
     first, second = dataset(pipe), dataset(pipe)
 
     assert first == second
-    assert looked_up == [MONTHS, *row(0)] * 2
+    assert looked_up == [MONTHS, *row(0), *row(0)] * 2
+
+
+@pytest.mark.parametrize("place", ["flat", "relation", "table"])
+@pytest.mark.parametrize("delete", [False, True], ids=["rewrite", "delete"])
+def test_file_changes_between_rows(tmp_path, place, delete):
+    pipe = pipeline(tmp_path)
+    path = loan_file(pipe)
+
+    class Rows(list):
+        def __iter__(self):
+            # For a flat input the first value is already in the case mapping.
+            if place != "flat":
+                yield {PAID: True}
+            if delete:
+                path.unlink()
+            else:
+                path.write_text(LOAN_MODULE.replace("paid and", "eligible and"))
+            yield {PAID: False}
+
+    with pytest.raises(ValueError) as error:
+        if place == "relation":
+            dataset(pipe, {MONTHS: Rows()})
+        else:
+            flat = {PAID: True} if place == "flat" else {}
+            dataset(pipe, flat, case_tables={"Month": Rows()})
+
+    expected = (
+        "input `us:statutes/1/1#input.paid` points to a RuleSpec file that could "
+        "not be resolved: rulespec-us/statutes/1/1.yaml."
+        if delete
+        else "input `us:statutes/1/1#input.paid` does not resolve to an input slot "
+        "in statutes/1/1.yaml."
+    )
+    assert str(error.value) == expected
+
+
+def test_a_different_answer_ends_the_case(tmp_path, monkeypatch):
+    answers = iter(["paid", "eligible"])
+    monkeypatch.setattr(
+        vp, "_rulespec_runtime_name_for_test_input_key", lambda *a, **kw: next(answers)
+    )
+    with pytest.raises(ValueError) as error:
+        dataset(pipeline(tmp_path), {PAID: True})
+    assert PAID in str(error.value)
+    assert "file changed while the case was read" in str(error.value)
+
+
+def test_flat_relation_and_table_share_one_input(tmp_path, looked_up):
+    built = dataset(
+        pipeline(tmp_path),
+        {PAID: True, MONTHS: [{"id": "r", PAID: False}]},
+        case_tables={"Month": [{"id": "t", PAID: True}]},
+    )
+    assert looked_up == [PAID, MONTHS, PAID]
+    interval = {"start": "2026-07-01", "end": "2026-07-31"}
+    assert built["inputs"] == [
+        {
+            "name": PAID,
+            "entity": entity,
+            "entity_id": identifier,
+            "interval": interval,
+            "value": {"kind": "bool", "value": value},
+        }
+        for entity, identifier, value in [
+            ("Person", "case", True),
+            ("Months", "r", False),
+            ("Month", "t", True),
+        ]
+    ]
+    assert built["relations"] == [
+        {"name": MONTHS, "tuple": ["r", "case"], "interval": interval}
+    ]
+
+
+UNPAID = f"{LOAN}#input.unpaid"
+NO_SLOT = (
+    "input `us:statutes/1/1#input.unpaid` does not resolve to an input slot "
+    "in statutes/1/1.yaml."
+)
+FRIENDLY = (
+    "input `paid` must use an absolute legal RuleSpec id instead of the friendly name."
+)
 
 
 @pytest.mark.parametrize(
-    "name",
+    ("first", "second", "expected"),
+    [(UNPAID, "paid", NO_SLOT), ("paid", UNPAID, FRIENDLY)],
+)
+def test_first_refusal_wins(tmp_path, first, second, expected):
+    with pytest.raises(ValueError) as error:
+        dataset(pipeline(tmp_path), {first: True, second: False})
+    assert str(error.value) == expected
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
     [
-        f"{LOAN}#input.unpaid",
-        f"{LOAN}/nowhere#input.paid",
-        MONTHS,
-        "paid",
-        f"{LOAN}#",
+        (UNPAID, NO_SLOT),
+        (
+            f"{LOAN}/nowhere#input.paid",
+            "input `us:statutes/1/1/nowhere#input.paid` points to a RuleSpec file "
+            "that could not be resolved: rulespec-us/statutes/1/1/nowhere.yaml.",
+        ),
+        (
+            MONTHS,
+            "input `us:statutes/1/1#relation.months` resolves to a relation, "
+            "which is not allowed here.",
+        ),
+        ("paid", FRIENDLY),
+        (
+            f"{LOAN}#",
+            "input `us:statutes/1/1#` must be an absolute legal RuleSpec reference.",
+        ),
     ],
     ids=["no input", "no file", "a relation", "a friendly name", "no name"],
 )
-def test_a_refused_name_is_refused_in_the_same_words_in_any_row(tmp_path, name):
+def test_a_refused_name_is_refused_in_the_same_words_in_any_row(
+    tmp_path, name, expected
+):
     pipe = pipeline(tmp_path)
 
     with pytest.raises(ValueError) as alone:
@@ -152,7 +258,7 @@ def test_a_refused_name_is_refused_in_the_same_words_in_any_row(tmp_path, name):
         dataset(pipe, {}, case_tables={"Month": [row(1), {name: True}]})
 
     assert name in str(alone.value)
-    assert str(last.value) == str(alone.value) == str(in_table.value)
+    assert str(last.value) == str(alone.value) == str(in_table.value) == expected
 
 
 # -- what an answer depends on, changed between two datasets ---------------------------

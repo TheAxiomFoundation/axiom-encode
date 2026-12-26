@@ -1,1 +1,1 @@
-A companion test case resolves each input name once, however many rows name it, so a case with hundreds of rows is checked much faster. The answers are kept for that one case only, and findings keep their words and order.
+A companion test looks up each input name at first use and once more when the case is complete, however many rows name it. If a file change makes a name invalid or changes its meaning, the case fails. A change undone before the final lookup goes unnoticed.
