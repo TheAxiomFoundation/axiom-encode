@@ -23087,6 +23087,61 @@ def _existing_target_input_contract(
     )
 
 
+def _split_relation_aggregates(formula: str) -> tuple[list[tuple[str, str]], str]:
+    """Return the outermost relation aggregates, and the formula without them.
+
+    Each aggregate is its relation name and its text. Strings and comments are blank.
+    """
+
+    executable_formula = _QUOTED_STRING_PATTERN.sub(
+        lambda match: " " * len(match.group()), formula
+    )
+    executable_formula = "\n".join(
+        (
+            line[:comment_start] + " " * (len(line) - comment_start)
+            if (comment_start := line.find("#")) >= 0
+            else line
+        )
+        for line in executable_formula.split("\n")
+    )
+    aggregate_calls: list[tuple[str, int, int]] = []
+    for aggregate_match in _RELATION_AGGREGATE_PATTERN.finditer(executable_formula):
+        if any(
+            start <= aggregate_match.start() < end for _, start, end in aggregate_calls
+        ):
+            continue
+        opening = executable_formula.find(
+            "(", aggregate_match.start(), aggregate_match.end()
+        )
+        if opening < 0:
+            continue
+        depth = 0
+        for index in range(opening, len(executable_formula)):
+            character = executable_formula[index]
+            if character == "(":
+                depth += 1
+            elif character == ")":
+                depth -= 1
+                if depth == 0:
+                    aggregate_calls.append(
+                        (
+                            aggregate_match.group(1),
+                            aggregate_match.start(),
+                            index + 1,
+                        )
+                    )
+                    break
+    same_scope_formula = executable_formula
+    for _, start, end in reversed(aggregate_calls):
+        same_scope_formula = (
+            same_scope_formula[:start] + " " * (end - start) + same_scope_formula[end:]
+        )
+    return (
+        [(name, executable_formula[start:end]) for name, start, end in aggregate_calls],
+        same_scope_formula,
+    )
+
+
 def _surface_inferred_relation_entities(
     rule: Mapping[str, object],
     rules: Mapping[str, Mapping[str, object]],
@@ -23120,46 +23175,8 @@ def _surface_inferred_relation_entities(
         formula = version.get("formula") if isinstance(version, Mapping) else None
         if not isinstance(formula, str):
             continue
-        executable_formula = _QUOTED_STRING_PATTERN.sub(
-            lambda match: " " * len(match.group()), formula
-        )
-        executable_formula = "\n".join(
-            (
-                line[:comment_start] + " " * (len(line) - comment_start)
-                if (comment_start := line.find("#")) >= 0
-                else line
-            )
-            for line in executable_formula.split("\n")
-        )
-        aggregate_calls: list[tuple[str, int, int]] = []
-        for aggregate_match in _RELATION_AGGREGATE_PATTERN.finditer(executable_formula):
-            if any(
-                start <= aggregate_match.start() < end
-                for _, start, end in aggregate_calls
-            ):
-                continue
-            opening = executable_formula.find(
-                "(", aggregate_match.start(), aggregate_match.end()
-            )
-            if opening < 0:
-                continue
-            depth = 0
-            for index in range(opening, len(executable_formula)):
-                character = executable_formula[index]
-                if character == "(":
-                    depth += 1
-                elif character == ")":
-                    depth -= 1
-                    if depth == 0:
-                        aggregate_calls.append(
-                            (
-                                aggregate_match.group(1),
-                                aggregate_match.start(),
-                                index + 1,
-                            )
-                        )
-                        break
-        for relation_name, _, _ in aggregate_calls:
+        aggregate_calls, same_scope_formula = _split_relation_aggregates(formula)
+        for relation_name, _ in aggregate_calls:
             relation = rules.get(relation_name)
             if not isinstance(relation, Mapping):
                 continue
@@ -23172,13 +23189,6 @@ def _surface_inferred_relation_entities(
             current_entity = str(arguments[1] or "").strip().lower()
             if current_entity:
                 required_entities[current_entity] = str(arguments[1]).strip()
-        same_scope_formula = executable_formula
-        for _, start, end in reversed(aggregate_calls):
-            same_scope_formula = (
-                same_scope_formula[:start]
-                + " " * (end - start)
-                + same_scope_formula[end:]
-            )
         for identifier in _formula_local_identifiers(same_scope_formula):
             dependency = rules.get(identifier)
             if not isinstance(dependency, Mapping):
@@ -23198,6 +23208,83 @@ def _surface_inferred_relation_entities(
     if name and name not in cyclic_names:
         memo[name] = inferred_entities
     return inferred_entities
+
+
+def _same_scope_aggregates(
+    items: Iterable[Mapping[str, object]],
+    declared: Mapping[str, Mapping[str, object]],
+) -> Iterator[tuple[str, list[tuple[str, str]]]]:
+    """Follow what rules and facts read in their own scope, within this file.
+
+    Yield the entity of each one and the relation aggregates of its formulas.
+    """
+
+    pending = list(items)
+    seen: set[int] = set()
+    while pending:
+        item = pending.pop()
+        if id(item) in seen:
+            continue
+        seen.add(id(item))
+        aggregates: list[tuple[str, str]] = []
+        versions = item.get("versions")
+        for version in versions if isinstance(versions, list) else ():
+            formula = version.get("formula") if isinstance(version, Mapping) else None
+            if not isinstance(formula, str):
+                continue
+            found, same_scope_formula = _split_relation_aggregates(formula)
+            aggregates += found
+            pending += [
+                declared[name]
+                for name in _formula_local_identifiers(same_scope_formula)
+                if name in declared
+            ]
+        yield str(item.get("entity") or "").strip().lower(), aggregates
+
+
+def _counts_prove_surface_entity(
+    rule: Mapping[str, object], declared: Mapping[str, Mapping[str, object]]
+) -> bool:
+    """Return whether the old rule's own counts all prove that its entity is right.
+
+    The names of a relation give the entity of each slot, not the side that counts
+    (#1763), so the second name isn't always the one that a replacement must have. A
+    count proves the first name if everything that it counts is a plain name of this
+    file about the second one. Beside such a count, the same rule may count over the same
+    relation by a name that this file doesn't declare: a rule has only one entity.
+
+    Everything else is no proof: a bare ``len``, a longer condition, a name from another
+    file alone, two entities in one scope.
+    """
+
+    entity = str(rule.get("entity") or "").strip().lower()
+    for label, aggregates in _same_scope_aggregates([rule], declared):
+        if label not in {"", entity}:
+            return False
+        proven_relations: set[str] = set()
+        for relation_name, aggregate in aggregates:
+            relation = declared.get(relation_name, {}).get("data_relation")
+            slots = relation.get("arguments") if isinstance(relation, Mapping) else None
+            if not isinstance(slots, list) or len(slots) != 2:
+                return False
+            first, rows = (str(slot).strip().lower() for slot in slots)
+            _, arguments = next(_relation_aggregate_call_arguments(aggregate))
+            names = [argument.strip() for argument in arguments[1:]]
+            if first != entity or not names:
+                return False
+            if not all(_RULESPEC_IDENTIFIER.fullmatch(name) for name in names):
+                return False
+            counted = [declared[name] for name in names if name in declared]
+            for counted_label, inner in _same_scope_aggregates(counted, declared):
+                if inner or counted_label not in {"", rows}:
+                    return False
+            if any(not str(item.get("entity") or "").strip() for item in counted):
+                return False
+            if len(counted) == len(names):
+                proven_relations.add(relation_name)
+        if {relation_name for relation_name, _ in aggregates} - proven_relations:
+            return False
+    return True
 
 
 def _surface_contract_matches(
@@ -23316,6 +23403,22 @@ def build_existing_target_oracle_contract(
         )
         for name in surface_names
     }
+    raw_inputs = payload.get("inputs")
+    facts = {
+        str(item.get("name") or "").strip(): item
+        for item in (raw_inputs if isinstance(raw_inputs, list) else [])
+        if isinstance(item, dict)
+    }
+    # A name that is declared twice proves nothing: no relation has this entity.
+    times = Counter(
+        str(item.get("name") or "").strip()
+        for item in [*raw_rules, *(raw_inputs if isinstance(raw_inputs, list) else [])]
+        if isinstance(item, dict)
+    )
+    declared = {
+        name: item if times[name] == 1 else {"entity": "declared twice"}
+        for name, item in (facts | rules).items()
+    }
     surfaces = tuple(
         ExistingTargetSurfaceContract(
             name=surface.name,
@@ -23330,6 +23433,7 @@ def build_existing_target_oracle_contract(
                 inferred_entities_by_name[name][0]
                 if len(inferred_entities_by_name[name]) == 1
                 and inferred_entities_by_name[name][0].lower() != surface.entity.lower()
+                and not _counts_prove_surface_entity(rules[name], declared)
                 else ""
             ),
         )
@@ -23340,7 +23444,6 @@ def build_existing_target_oracle_contract(
         return None
 
     explicit_inputs: dict[str, ExistingTargetInputContract] = {}
-    raw_inputs = payload.get("inputs")
     if isinstance(raw_inputs, list):
         for item in raw_inputs:
             if not isinstance(item, dict):
