@@ -16,14 +16,19 @@ the unit reading:
   modified adjusted gross income household" stay tests of the household.
   A name with a predicate of its own ("the household composition must include a
   child") is a test of the household;
-- the text holds no other unit noun, and no pronoun that could stand for a unit.
+- the text holds no other unit noun, and no word that could stand for one or pools its
+  amounts ("it", "all members", "combined").
 """
 
 from __future__ import annotations
 
 import re
 
-_COMPOSITION = r"household\s+composition(?:\s+rules?)?"
+# "Under household composition when no child lives in the home" states the test.
+_COMPOSITION = (
+    r"household\s+composition(?:\s+rules?|"
+    r"(?!\s+(?:if|when|as)\b|\s*,\s*(?:that|which|namely|including|such)\b))"
+)
 _INCOME_METHOD = r"household\s+income\s+methodolog(?:y|ies)"
 _SIZE = r"household\s+sizes?"
 _MAGI_HOUSEHOLD = r"modified\s+adjusted\s+gross\s+income\s+household"
@@ -42,15 +47,16 @@ _AFTER_GOVERNED = (
 )
 #: Of whom a printed limit is the limit.
 _LIMIT_FOR = (
-    r"(?:limit|standard|level|guideline|line|amount|threshold|maximum|percentage)s?"
+    r"(?:limit|standard|level|guideline|line|amount|threshold|percentage)s?"
     r"\s+for"
 )
 _GOVERNED_NAME = re.compile(
     r"\b(?:using|under|by|based\s+on|according\s+to)\s+"
     rf"{_DETERMINERS}(?P<method>{_COMPOSITION}|{_INCOME_METHOD}|{_SIZE}|"
     rf"{_MAGI_HOUSEHOLD}){_AFTER_GOVERNED}"
-    rf"|\b(?:{_LIMIT_FOR}|size\s+of)\s+{_DETERMINERS}"
-    rf"(?P<whose>{_SIZE}|{_MAGI_HOUSEHOLD}){_AFTER_GOVERNED}"
+    # "The standards for household size and income" are standards of the size itself.
+    rf"|\b(?:{_LIMIT_FOR}|size\s+of)\s+(?!household\b){_DETERMINERS}"
+    rf"(?P<whose>{_SIZE}|{_MAGI_HOUSEHOLD})(?!\s+(?:and|or)\b){_AFTER_GOVERNED}"
     # "The limit for a household size of three", but not "of three or more".
     rf"|\b{_LIMIT_FOR}\s+{_DETERMINERS}(?P<counted>{_SIZE})"
     r"(?=\s+of\s+\w+\b(?!\s+or\b))",
@@ -84,8 +90,12 @@ _PERSON_SUBJECT = re.compile(
     r"must|shall|will|can|has|have|does|do|qualify|qualifies|meets?|receives?)\b)",
     re.IGNORECASE,
 )
-#: Words that can stand for a unit without naming it.
-_UNIT_STAND_IN = re.compile(r"\b(?:units?|groups?|it|its)\b", re.IGNORECASE)
+#: Words that can stand for a unit without naming it, or that pool its amounts.
+_UNIT_STAND_IN = re.compile(
+    r"\b(?:units?|groups?|it|its|members?|couples?|cases?|au|hh|everyone|together|"
+    r"combined|pooled|joint(?:ly)?|aggregate|total)\b",
+    re.IGNORECASE,
+)
 _SENTENCE = re.compile(r"(?:(?![.;:!?]\s|\n[ \t]*\n)[\s\S])+[.;:!?]?")
 
 

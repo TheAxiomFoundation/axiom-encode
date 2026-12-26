@@ -70,7 +70,7 @@ RELEASED = [
     "Applicants qualify under the income rules and household income methodology.",
     "Individuals are eligible if income is below the limit for the household size, by income.",
     "Persons are eligible if income is below the limit for the applicable household "
-    "size and they are residents with low income.",
+    "size, by income.",
     "Children are eligible if the limit for a household size of three is not exceeded "
     "by their income.",
     "Persons are eligible if income is below the limit for his or her household size, "
@@ -142,7 +142,30 @@ def test_the_sister_sentence_stays_accepted():
         "household is at or below the income standard.",
         "Applicants are ineligible if the resources of the modified adjusted gross "
         "income household are above the resource limit.",
+        *(
+            f"Applicants are eligible if {income} is below the limit for the household "
+            "size, after income deductions."
+            for income in (
+                "the countable income of all members",
+                "their combined gross income",
+                "the total income of people living in the home",
+                "the AU's gross pay",
+                "the HH's gross pay",
+                "the couple's gross pay",
+            )
+        ),
+        "Individuals who live together are eligible if gross pay is below the limit for "
+        "the household size, by income.",
+        # What the composition has to be, stated behind the name.
+        "Applicants are ineligible under household composition when no child lives in "
+        "the home, regardless of income.",
+        "Applicants must qualify by household composition, that is, a parent living "
+        "with a child, and by income.",
         # A requirement of size.
+        "Applicants must meet the standards for household size, by income.",
+        "Applicants must meet the standards for the household size and income.",
+        "Applicants are ineligible if they exceed the maximum for the household size, by "
+        "income.",
         "Persons are eligible only for a household size of three or more with income "
         "below the standard.",
         "Persons are eligible only with a household size of three or more and income "
