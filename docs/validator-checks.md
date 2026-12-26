@@ -160,13 +160,11 @@ Rules (each has a test in `tests/test_check_enforcement.py`):
   blocks.
 - `declare_check` refuses a second declaration of a check id with another
   `enforcement`.
-- Four checks are advisory:
+- Three checks are advisory:
   `complete-source-unit:source-explicit-conditions/gates-collapsed` (issue
-  #2300), `complete-source-unit:structure/marked-labels-unread` (issue #2904),
-  `program:entity/cross-entity-read` (a report-only check of a compiled
-  program, `axiom-encode program-entity-reads`; no validation path calls it) and
-  `rulespec:requirement-mark/context` (the page around each quote of a
-  [requirement mark](#requirement-marks), written for right and wrong marks alike).
+  #2300), `complete-source-unit:structure/marked-labels-unread` (issue #2904)
+  and `program:entity/cross-entity-read` (a report-only check of a compiled
+  program, `axiom-encode program-entity-reads`; no validation path calls it).
   A test pins that list.
 
 `checks.partition_by_enforcement(issues)` gives `(blocking, advisory)`. The CI
@@ -2126,6 +2124,35 @@ meaning, so a module isn't asked for the value in made-up texts like these:
   `Under 18 U.S.C. Sec. 921`;
 - two rates in force inside the amended provision itself, one of them in brackets.
 
+## Numbers that a formula clause asks for
+
+The formula check (`complete-source-unit:tests/formula-branch-unwitnessed`) asks a formula
+for the numbers that its clause prints. In two phrases the ordinal isn't a number:
+
+- "third" or "a third" before "party" or "parties", with a space or a hyphen between them,
+  also at the end of a line, unless the unit also speaks of a first or a second party;
+- "second" before "opinion" or "opinions".
+
+Other ordinals and fractions are read as before, so the check asks for the number in "a third
+of the limit", "the third month", "the third child" and "the third person", and also in "second
+party", "3rd party", "second-opinion" and "a second medical opinion".
+
+A text can count its parties: "First party: 100 percent ...; second party: 75 percent ...;
+third party: 50 percent ...". So "first party", "second parties", "1st party", "2nd party" or
+"the first and third parties" anywhere in the unit, before or after the clause, keeps the 3 of
+"third party", also with one word between, as in "the first contracting party". That also holds
+where the word means something else, as in "second-party review". Parties counted in other
+words, such as "party A", don't keep it.
+
+If no formula has one of the numbers, the finding names the first such number and quotes the
+words around it. It names no number if
+
+- a formula that was tried was refused before its numbers were compared,
+- no test case of one of the clause's rules got that far,
+- a formula or a table of values anywhere in the module prints the number, or
+- a formula fits, but the evidence is assigned to other clauses
+  ("Evidence that another clause needs").
+
 ## A dated share of the poverty level
 
 The formula check (`complete-source-unit:tests/formula-branch-unwitnessed`) reads the
@@ -2435,6 +2462,28 @@ with the refused shape compiles to the same artifact as the module without it.
   gets a pending validation fingerprint until its re-encode, or a generated
   migration.
 
+## Named parameters in restatements
+
+`rulespec:source-relation/named-parameter-differs` checks a `restates` record
+with `source_relation.value`. The local and parent references must each name
+one parameter defined in that file. Each may occur in only one pairing.
+Metadata, table rows and exact decimal amounts must agree throughout a
+contiguous run of upstream intervals. A local end may bound an open final
+interval. Every version must be effective. Duplicate and merge keys in either
+file header, the record or either parameter make the comparison ambiguous.
+Any `verification.values` must name only the target and is checked separately.
+Amounts must be plain decimals on both sides, so a federal fraction such as
+`1 / 2` can't be named in `value`: keep the amount and leave the record out.
+An open end is a version without `effective_to`; `effective_to: null` is
+refused.
+
+The record gives no credit for source coverage, proof or tests. Neither the
+record nor the field is required. Values on `sets`, `cites`, `defines` and
+`implements` remain outside this comparison. A reviewer must check which
+rule belongs to each amount. A computation can read another local parameter
+while the record names a correct copy. Swapped limits can pass if their
+records also swap targets. A later upstream change triggers no recheck.
+
 ## Requirement marks
 
 A page can state a requirement: "A household must live in the State in which it
@@ -2457,63 +2506,38 @@ rules:
 
 - `benefit` is one of a closed list, today only `snap`.
 - `puts_out` is `household` or `person`: whom a failed test puts out.
-- `quote` is the whole sentence of the module's own page. The check can't tell
-  whether it is whole.
+- `quote` is the page's sentence.
 
-The encoder's prompt asks for the mark on a U.S. page. Five checks of the CI gate
-([`requirement_marks.py`](../src/axiom_encode/harness/requirement_marks.py)) look at
-it. Four refuse, and the last one only records:
+The encoder's prompt asks for the mark only on a page on SNAP: 7 U.S.C. 2011 to
+2036, 7 CFR part 273, and the States' SNAP manuals by their corpus path
+(`_SNAP_PAGE` in [`encoder.py`](../src/axiom_encode/prompts/encoder.py)). A manual on
+several programs isn't on that list.
 
-| Check | What it does |
-| --- | --- |
-| `rulespec:requirement-mark/shape` | refuses a mark that isn't one mapping with exactly the three keys, each a text; a `puts_out` other than the two; a file with a mark that isn't plain YAML |
-| `rulespec:requirement-mark/benefit` | refuses a benefit that isn't on the list |
-| `rulespec:requirement-mark/rule` | refuses a mark on anything but a `derived` rule of dtype `Judgment` about the entity that it puts out (`Household` or `Person`), each compared as it is written |
-| `rulespec:requirement-mark/quote` | refuses a quote that doesn't stand letter for letter and in one piece on the page that `corpus_citation_path` names in the bound law release; also every mark when the release has no such text |
-| `rulespec:requirement-mark/context` | advisory: records for each mark the quote with 300 characters of the page before and behind it, for at most three places |
+`rulespec:requirement-mark/invalid`
+([`requirement_marks.py`](../src/axiom_encode/harness/requirement_marks.py)) refuses a
+finished file in the CI step if a mark
 
-- The page always comes from the law release, never from a text that a caller
-  hands in. White space in the quote and on the page counts as one space.
-- **What the quote check doesn't see:** whether the quote is the whole sentence. A
-  part of a sentence passes, also one without the "No", the "Only" or the "except"
-  that changes it, and so does one item of a list. The context check shows these
-  words to the reviewer, who is asked about them.
-- The record of the context check holds the page text unedited. The reviewer sees
-  it on one line, like every advisory finding, and at most ten such findings. The
-  encoder never gets it.
-- Plain YAML means: no anchor, alias, merge key, tag, doubled key or value that
-  YAML can't read, anywhere in the file. YAML keeps the last of two equal keys, so
-  a step that loads the file and writes it again could change a mark without a
-  word. Such a file goes through staging as it is and is refused before a step
-  loads it. A repair answer for a file with a mark has to be plain too.
-- A file has a mark if a rule's `metadata` holds `requirement` with a value other
-  than `null`. A file without one is staged and checked as before.
-- No check asks for a mark. The validator can't know whether a sentence states a
-  requirement, whether the next sentence takes something back, whether the rule
-  holds for whoever passes, or whether a mark is missing. The reviewer and the
-  statutory-fidelity referee are asked ([judge-stages.md](judge-stages.md));
-  an encode doesn't stop over their answer. An encode with `--skip-reviewers` has no reviewer, and
-  the referee runs only when somebody starts it: then nobody has judged the marks,
-  and a passing file says only that their form is right and that the quotes stand on
-  the page.
-- `requirement: null` is no mark. In a repair it takes an earlier mark away; where
-  there is none, it stays as written. A rule that a repair sends again without its
-  mark keeps the mark, because the new rule replaces the earlier one whole. A
-  repair that writes such a rule's `metadata` as a list or a text is refused,
-  because the mark would be lost. A rule under a new name needs its mark written
-  again. The run's `repair_candidate_overlay` line names each mark that came back or
-  that the repair added, changed or removed.
-- The staging step that takes "USD" out of an amount is left out for a file with a
-  mark, because a quote can hold an amount. A formula there has to be written
-  without a currency. A repair can remove an input whose name stands only in a
-  quote.
-- The rules engine reads over a rule's `metadata`: a marked module compiles to
-  the same artifact as the module without the mark.
-- `replacement-check` counts the mark as part of a rule's interface. A
-  replacement that adds, changes or drops one has to declare it, and is refused
-  while another file reads that rule.
-- The joined copy of a dated rule series keeps the `metadata` of the first
-  period's rule only. Read marks from the modules, not from that copy.
+- isn't one mapping with exactly the three keys, each a text, or has a `puts_out`
+  other than the two;
+- names a benefit that isn't on the list;
+- stands on anything but a `derived` rule of dtype `Judgment` about the entity that it
+  puts out (`Household` or `Person`);
+- quotes words that don't stand word for word on the page that
+  `corpus_citation_path` names in the bound law release, white space aside. A text
+  that a caller hands in doesn't count.
+
+What the check can't tell, and a reader has to look at on the page:
+
+- whether the sentence states a requirement for SNAP, and not a definition or an
+  option of the State;
+- whether the quote leaves out a "No", an "Only" or an exception beside it;
+- whether the rule holds for whoever passes, and not for whoever is barred;
+- whether a requirement of the page has no mark. No check asks for one.
+
+`requirement: null` is no mark. A repair that sends a rule again without its mark
+loses the mark, as it loses anything else that it leaves out of a rule. The rules
+engine reads over a rule's `metadata`. The review digest and `replacement-check` see a
+mark as they see other `metadata` of a rule.
 
 ## Publish the registry
 

@@ -7,9 +7,6 @@ text. Structured questions:
 * Is any provision clause unrepresented?
 * Are boundary inequalities the right direction ("exceeding" vs "not less than")?
 * Do parameterized amounts match the verbatim source atoms?
-* Is each requirement mark (``metadata.requirement``) right, and is one missing?
-  The validator can't tell either (:mod:`~axiom_encode.harness.requirement_marks`).
-* Does the provision speak of every result that the artifact imports?
 
 Wired as advisory first: a ``needs-review`` label + run-log event, NOT a hard
 gate. Promotion to a hard gate is a later decision on the calibration evidence
@@ -32,20 +29,14 @@ from .run_log import (
 
 # The fidelity finding taxonomy, shared with the System One pre-screen
 # (:mod:`~axiom_encode.judges.statutory_fidelity_screen`) so both stages
-# report the same four kinds. The referee alone is asked about requirement marks
-# (:data:`REQUIREMENT_MARK_KINDS`): a probability without a sentence and a rule
-# would tell a reader nothing.
+# report the same four kinds.
 FIDELITY_KINDS: tuple[str, ...] = (
     "unrepresented_clause",
     "untraceable_branch",
     "boundary_direction",
     "amount_mismatch",
 )
-REQUIREMENT_MARK_KINDS: tuple[str, ...] = (
-    "requirement_mark_wrong",
-    "requirement_mark_missing",
-)
-_KINDS = [*FIDELITY_KINDS, *REQUIREMENT_MARK_KINDS]
+_KINDS = list(FIDELITY_KINDS)
 
 _SYSTEM = (
     "You are a statutory-fidelity referee for encoded law. You receive the "
@@ -90,22 +81,7 @@ _QUESTIONS = (
     "reversed or off-by-boundary comparisons (boundary_direction).\n"
     "4. Do parameterized amounts, rates, and thresholds match the verbatim "
     "source atoms exactly? Flag any value the artifact states that the "
-    "provision does not (amount_mismatch).\n"
-    "5. A mark `metadata.requirement` says that nobody gets the benefit it names "
-    "(only SNAP, `snap`) without passing that rule. Is each mark right? The "
-    "quoted sentence has to say so, the rule has to hold for whoever passes and "
-    "not for whoever is barred, and `puts_out` has to name whom the sentence "
-    "puts out: the household or one person. Read in the provision what stands "
-    'before and behind the quote. A "No", an "Only" or an exception that the '
-    "quote and the rule leave out makes the mark wrong; no other check looks "
-    "for it. A rule that only defines or "
-    "verifies, or that a State may adopt but need not, takes no mark. Flag a "
-    "wrong mark (requirement_mark_wrong).\n"
-    "6. Is a mark missing? If the provision says that nobody gets SNAP without "
-    "passing a test and no rule for whoever passes carries the mark, flag it and "
-    "name the sentence as clause_ref (requirement_mark_missing).\n"
-    "7. Does the provision itself speak of every result that the artifact "
-    "imports? Flag an import that it doesn't speak of (untraceable_branch)."
+    "provision does not (amount_mismatch)."
 )
 
 

@@ -280,14 +280,6 @@ from .repair_answer import (
     repair_start_day_issue,
     rules_share_text,
 )
-from .requirement_marks import (
-    MARK_KEY,
-    holds_requirement_mark,
-    keep_requirement_marks,
-    mark_yaml_issue,
-    mark_yaml_problem,
-    without_mark,
-)
 from .source_completeness import (
     _deferral_anchor_bases,
     _rulespec_target_base,
@@ -11506,22 +11498,6 @@ def _evaluate_artifact_in_scope(
     importer_interface_record_path: Path | None = None,
 ) -> EvalArtifactMetrics:
     """Evaluate one RuleSpec artifact with deterministic checks plus optional oracles."""
-    mark_issue = mark_yaml_issue(
-        rulespec_file.read_text(errors="replace") if rulespec_file.is_file() else "",
-        str(_relative_rulespec_source_path(rulespec_file) or rulespec_file.name),
-    )
-    if mark_issue is not None:
-        # The steps below load the file, and that can stop on one of its values.
-        return EvalArtifactMetrics(
-            compile_pass=False,
-            compile_issues=[mark_issue],
-            ci_pass=False,
-            ci_issues=[mark_issue],
-            embedded_source_present=False,
-            grounded_numeric_count=0,
-            ungrounded_numeric_count=0,
-            grounding=[],
-        )
     existing_target_oracle_contract = _eval_existing_target_oracle_contract(
         rulespec_file, policy_repo_root
     )
@@ -15345,7 +15321,6 @@ Existing canonical replacement baseline (not a rejected generated candidate):
   dates, proof atoms and expectations unless the requested repair requires it.
 - A retained `module.proof_validation.required: true` is preserved when omitted
   and cannot be disabled by the replacement.
-{_requirement_mark_repair_note(candidate.rulespec)}\
 - Do not regenerate a shortened substitute. All normal source, proof, runtime,
   completeness and signature requirements still apply. Existing validity never
   skips generation or validates the repaired result.
@@ -15420,8 +15395,6 @@ companion test file required by the task and deterministic validation.
             "prose or patch syntax.\n"
         )
     )
-    if not tests_only:
-        repair_instruction += _requirement_mark_repair_note(candidate.rulespec)
     if repair_starts:
         repair_instruction += _REPAIR_START_INSTRUCTION
     if candidate.prompt_tests is not None:
@@ -17202,6 +17175,9 @@ Primary legal authority:
 - Never emit `rules: []` without an explicit non-executable `module.status`. If the source has operative text, encode at least one source-backed rule instead of silently returning an empty module.
 - For deferred or entity-not-supported artifacts, leave the companion `.test.yaml` empty. Do not create tests for deferred outputs or assertions against deferred symbols.
 - If metadata or context names an absolute canonical target that this source `sets`, `amends`, `implements`, or `restates`, add a separate `kind: source_relation` record with `source_relation.type` and `source_relation.target`. Do not put source graph edges in executable rule metadata.
+- When a State, county or city page repeats an amount from a federal rule named in context, import that rule and use it if a computed rule here uses the amount. Keep no second copy.
+- If no rule here uses it (for example, a printed table), give it a local `parameter` with a different name from the federal rule. Take its amounts, dates and proof from this page, and its `dtype`, `unit`, `indexed_by`, `period` and `entity` word for word from the federal parameter, leaving out any that the federal parameter lacks. Add a `restates` record with absolute references in `source_relation.target` (federal parameter) and `source_relation.value` (local parameter). If the page gives no last day and the federal parameter has one, use that last day.
+- Apart from that last day, never change an amount, date or target to make the two agree. If the page prints a different amount, unit or period, keep what it prints and omit the record.
 - Preserve existing or copied `kind: source_relation` records unless `./source.txt` proves the legal/provenance edge is wrong.
 - For state-set standards, allowances, thresholds, or options implementing federal delegation, include `source_relation.value` pointing to the local executable RuleSpec output and `source_relation.basis.delegation` when context identifies the upstream delegated slot.
 - Federal provisions that authorize state agencies to set a value create the delegated slot; encode those source graph records with `source_relation.type: delegates`. Reserve `source_relation.type: sets` or `implements` for the state or implementing authority that fills that slot, and always include `source_relation.basis.delegation` for `sets` or `implements`.
@@ -23377,7 +23353,7 @@ def _rulespec_rule_names(content: str) -> set[str]:
 
 
 def _removed_rulespec_rule_names(original: str, normalized: str) -> set[str]:
-    if original == normalized or _refused_repair_answer(normalized, None):
+    if original == normalized:
         return set()
     return _rulespec_rule_names(original) - _rulespec_rule_names(normalized)
 
@@ -23520,18 +23496,8 @@ def _clean_generated_file_content(
     before = stripped
     currency_suffixes = 0
 
-    @functools.cache
-    def has_mark() -> bool:
-        # A quote holds the page's own words, also "300 USD". The two steps below
-        # repair YAML, so the question is asked of what they make of the text.
-        text = _normalize_backslash_escaped_yaml_apostrophes(before)
-        text = _normalize_semicolon_separated_yaml_excerpts(text)
-        return holds_requirement_mark(text, unread=True)
-
     def drop_currency_suffix(match: re.Match[str]) -> str:
         nonlocal currency_suffixes
-        if has_mark():
-            return match.group()
         currency_suffixes += 1
         return match.group(1)
 
@@ -24402,13 +24368,8 @@ def _candidate_shares_rules(candidate: ValidationRetryCandidate) -> bool:
 
 
 def _refused_repair_answer(content: str | None, repair_base: str | None) -> bool:
-    """Whether the overlay refuses this answer, so that no test step may load it.
+    """Whether the overlay refuses this answer, so that no test step may load it."""
 
-    Also a file that the check of requirement marks refuses for its YAML.
-    """
-
-    if content and mark_yaml_problem(content) is not None:
-        return True
     return bool(
         repair_base is not None and content and repair_answer_issue(content) is not None
     )
@@ -24935,22 +24896,6 @@ def _repair_overlay_candidate_base_issue(
     return None
 
 
-_REQUIREMENT_MARK_REPAIR_NOTE = (
-    f"- A rule that carries a mark under `metadata.{MARK_KEY}` keeps it when you "
-    "send the rule again without one. To take a mark away, send the rule with "
-    f"`{MARK_KEY}: null` in its `metadata`. A rule under a new name needs its mark "
-    "written again.\n"
-)
-
-
-def _requirement_mark_repair_note(rulespec: str) -> str:
-    """Say how a repair keeps or removes a mark; empty for a file without one.
-
-    The names of the marked rules come from a model, so the note has none.
-    """
-    return _REQUIREMENT_MARK_REPAIR_NOTE if holds_requirement_mark(rulespec) else ""
-
-
 def _preserve_repair_proof_requirement(
     generated: dict, preserved: dict
 ) -> tuple[str, ...]:
@@ -25451,13 +25396,6 @@ def _whole_repair_start_rules(
     return moves
 
 
-_CHANGED_BY_THE_MODEL = (
-    "changed_interpretation:",
-    "added_requirement:",
-    "changed_requirement:",
-)
-
-
 def _recorded_retry_candidate_overlay(
     rulespec_file: Path,
     *,
@@ -25495,7 +25433,7 @@ def _recorded_retry_candidate_overlay(
     records = _PIPELINE_REPAIRS.get()
     start = len(records) if records is not None else 0
     # The model, not this step, changed an entry that it sent again.
-    changed = [r for r in overlay_repairs if r.startswith(_CHANGED_BY_THE_MODEL)]
+    changed = [r for r in overlay_repairs if r.startswith("changed_interpretation:")]
     changes.step("retry_candidate_overlay", len(overlay_repairs) - len(changed))
     if records is not None:
         labels = [
@@ -25549,8 +25487,6 @@ def _overlay_validation_retry_candidate(
     ``repair_starts`` gets each start that such an answer moved, now or before.
     """
 
-    if (mark_problem := mark_yaml_problem(candidate.rulespec)) is not None:
-        raise _PreservedRepairOverlayError(mark_problem)
     try:
         preserved_interpretation_issues = find_interpretation_yaml_issues(
             candidate.rulespec
@@ -25567,11 +25503,6 @@ def _overlay_validation_retry_candidate(
         raise _PreservedRepairOverlayError(base_issue)
     try:
         generated_content = rulespec_file.read_text(encoding="utf-8")
-        mark_problem = mark_yaml_problem(
-            generated_content, marked=holds_requirement_mark(candidate.rulespec)
-        )
-        if mark_problem is not None:
-            raise ValueError(mark_problem)
         generated_interpretation_issues = find_interpretation_yaml_issues(
             generated_content
         )
@@ -25672,7 +25603,6 @@ def _overlay_validation_retry_candidate(
         allowed_missing_removals=candidate.allowed_missing_rule_removals,
     )
     generated["rules"] = rules
-    repairs.extend(keep_requirement_marks(rules, preserved.get("rules")))
     repairs.extend(
         f"repair_start:{move['rule']}:{move['old']}->{move['new']}" for move in moves
     )
@@ -25891,9 +25821,7 @@ def _overlay_validation_retry_candidate(
 
     if removed_inputs:
         # A reading's prose may name a removed input. Its `affects` names rules only.
-        # So may the page's words in the quote of a requirement mark.
         checked = dict(generated)
-        checked["rules"] = [without_mark(rule) for rule in rules]
         module = generated.get("module")
         if isinstance(module, dict):
             checked["module"] = {

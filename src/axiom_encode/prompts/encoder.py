@@ -8,6 +8,8 @@ pinned by tests and guard encoding-benchmark regressions. Restructure freely;
 reword guarded content only with a benchmark run.
 """
 
+import re
+
 __version__ = 12
 
 SOURCE_SCOPE_PROTOCOL = """Source-scope protocol:
@@ -311,17 +313,23 @@ REQUIREMENT_MARK_PROTOCOL = """Requirement marks:
   imported or deferred.
 """
 
+#: The pages on SNAP, by corpus path: 7 U.S.C. 2011 to 2036, 7 CFR part 273 and the
+#: States' SNAP manuals. North Carolina, Vermont and Wisconsin have other names for
+#: the program. A manual on several programs is not on the list.
+_SNAP_PAGE = re.compile(
+    r"(?:us/statute/7/20(?:1[1-9]|2\d|3[0-6])"
+    r"|us/regulation/7/273"
+    r"|us-[a-z]{2}/manual/[^/]+/snap(?:-[^/]+)?"
+    r"|us-nc/manual/dhhs/fns|us-vt/manual/dcf/3squaresvt|us-wi/manual/dhs/foodshare)"
+    r"(?:/.*)?"
+)
+
 
 def requirement_mark_guidance(citation_path: str | None) -> str:
-    """The instruction on requirement marks for a U.S. page, else ``""``.
-
-    The only benefit that a mark can name is a U.S. one, so no other prompt
-    changes.
-    """
-    jurisdiction = (citation_path or "").strip().strip("/").split("/", 1)[0]
-    if jurisdiction != "us" and not jurisdiction.startswith("us-"):
-        return ""
-    return REQUIREMENT_MARK_PROTOCOL
+    """The instruction on requirement marks for a page on SNAP, else ``""``."""
+    return (
+        REQUIREMENT_MARK_PROTOCOL if _SNAP_PAGE.fullmatch(citation_path or "") else ""
+    )
 
 
 _REPOSITORY_CONTEXT = """
@@ -1003,6 +1011,9 @@ _NAMING_PROTOCOL = """- Do not create standalone small-number parameters just to
 - Do not put source graph relationships in executable rule metadata. If a
   source `sets`, `amends`, `implements`, or `restates` another source, encode a
   separate `kind: source_relation` record in the same RuleSpec file.
+- When a State, county or city page repeats an amount from a federal rule named in context, import that rule and use it if a computed rule here uses the amount. Keep no second copy.
+- If no rule here uses it (for example, a printed table), give it a local `parameter` with a different name from the federal rule. Take its amounts, dates and proof from this page, and its `dtype`, `unit`, `indexed_by`, `period` and `entity` word for word from the federal parameter, leaving out any that the federal parameter lacks. Add a `restates` record with absolute references in `source_relation.target` (federal parameter) and `source_relation.value` (local parameter). If the page gives no last day and the federal parameter has one, use that last day.
+- Apart from that last day, never change an amount, date or target to make the two agree. If the page prints a different amount, unit or period, keep what it prints and omit the record.
 - If supplied context for this target or a same-program sibling contains a
   `kind: source_relation` record, preserve that legal/provenance edge unless
   the source text proves it wrong; executable formula changes are not a reason
