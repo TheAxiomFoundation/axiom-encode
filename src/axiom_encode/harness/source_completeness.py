@@ -185,6 +185,15 @@ from axiom_encode.taiwan_article_structure import (
 )
 
 from .allocation_sentence import allocation_subject, allocation_witness
+from .dated_poverty_share import (
+    ADVICE as DATED_POVERTY_SHARE_ADVICE,
+)
+from .dated_poverty_share import (
+    dated_poverty_share,
+    is_monthly_share,
+    quotes_own_words,
+    without_slash_dates,
+)
 from .physical_allowance_conditions import read_physical_allowance_condition
 from .printed_product import row_count_advice
 from .same_case_execution import SameCaseEvidence, formula_witnesses
@@ -1962,6 +1971,26 @@ _CFR_SECTION_SIGN_CITATION = re.compile(
     + _CFR_CITATION_TAIL
     + _CFR_CITATION_END
     + _CFR_NO_OTHER_INSTRUMENT
+)
+# One paragraph whose choice of amount may be deferred on the Code:
+# Rev. Proc. 2026-35, section 3.15(3), for the 2027 standard deduction. It prints
+# `§ 63(f)` without its title, and which amount applies turns on a filing status,
+# which a module may not declare as an input. The route is bound to this place and
+# to this wording. Only the two dollar amounts are free.
+_AGED_OR_BLIND_UNIT = "us/guidance/irs/rev-proc-2026-35/section-3.15"
+_AGED_OR_BLIND_PATH = ("3",)
+_AGED_OR_BLIND_PARAGRAPH = re.compile(
+    r"\(3\) Aged or blind\. For taxable years beginning in 2027, the additional "
+    r"standard deduction amount under § 63\(f\) for the aged or the blind is "
+    r"\$(?P<amount>\d{1,3}(?:,\d{3})*)\. The additional standard deduction amount is "
+    r"increased to \$(?P<higher>\d{1,3}(?:,\d{3})*) if the individual is also "
+    r"unmarried and not a surviving spouse\."
+)
+# Section 63(f) has its own file, which waits for the surviving spouse definition of
+# section 2(a). So the one accepted reason names section 2(a) as the missing part.
+_AGED_OR_BLIND_REASON = (
+    "Cannot be computed until the surviving spouse definition in 26 U.S.C. 2(a) is "
+    "encoded, which 26 U.S.C. 63(f) needs for the choice between the two amounts."
 )
 # Any title reads the section-sign form where only a citation's span is used.
 _CFR_SPAN_ONLY_TITLE = "0"
@@ -12624,8 +12653,9 @@ def _marked_structure(
         pieces.append("\0" * (part.marker_end - part.start))
         position = part.marker_end
     unlabelled = "".join((*pieces, source_text[position:]))
+    without_notes = _without_notes(unlabelled)
     unlabelled_branches = tuple(
-        replace(branch, text=unlabelled[branch.start : branch.end])
+        replace(branch, text=without_notes[branch.start : branch.end])
         for branch in branches
     )
     # Without the marked headings too: what is left can state law.
@@ -12697,11 +12727,20 @@ _CITED_PART = re.compile(
 )
 _QUOTATION_MARKS = "\"'`[]\u2018\u2019\u201c\u201d"
 # Main's messages name a part as "[Absatz 2, Nummer a]".
-_GERMAN_QUALIFIER = re.compile(
-    r"\s+\[?(?P<part>Absatz\s+\d+[a-z]*(?:,?\s+(?:Nummer|Buchstabe)\s+[0-9a-z]+)*)"
-    r"\]?\s*(?=$|[;.\r\n])",
-    re.IGNORECASE | re.MULTILINE,
+_MARKED_RANGE = re.compile(
+    r"\s+[-–—]\s*(?:/[A-Za-z0-9]+|\((?:[0-9]+[A-Za-z]*|[A-Za-z]{1,5})\)"
+    r"|[0-9]+[A-Z]*\s*(?=$|[,;.:!?]))"
 )
+_MARKED_QUALIFIER_START = re.compile(
+    r"\s+(?:\[\s*)?(?:Absatz|Nummer|Buchstabe)\b", re.IGNORECASE
+)
+_GERMAN_QUALIFIER = re.compile(
+    r"\s+(?P<bracket>\[)?(?P<part>Absatz\s+\d+[a-z]*"
+    r"(?:,?\s+(?:Nummer|Buchstabe)\s+[0-9a-z]+)*)"
+    r"(?(bracket)\])",
+    re.IGNORECASE,
+)
+_QUALIFIER_END = re.compile(r"\s*(?=$|[;.\r\n])")
 
 
 def _cited_marked_paths(source: str, corpus_citation_path: str) -> set[tuple[str, ...]]:
@@ -12711,7 +12750,8 @@ def _cited_marked_paths(source: str, corpus_citation_path: str) -> set[tuple[str
     qualifier anywhere in the text, so it takes `8(2)xyz`, `x/<unit>(2)` and
     "§ 9 Absatz 2" of another law for subsection (2). Here a citation starts with
     this unit's name and counts whole or not at all, and a qualifier counts only
-    right behind it, with nothing after.
+    right behind it. Only an explicit part with a closed bracketed qualifier
+    can be followed by more text.
     """
 
     units = [
@@ -12725,19 +12765,31 @@ def _cited_marked_paths(source: str, corpus_citation_path: str) -> set[tuple[str
             cited = _CITED_PART.fullmatch(core, len(unit))
             if not core.startswith(unit) or cited is None:
                 continue
-            if cited["part"]:
-                paths.add(tuple(re.findall(r"[a-z0-9-]+", cited["part"])))
-            elif "#" not in core and (
-                qualifier := _GERMAN_QUALIFIER.match(source, chunk.end())
-            ):
-                paths.add(
-                    tuple(
-                        re.findall(
-                            r"(?:absatz|nummer|buchstabe)\s+([0-9a-z]+)",
-                            qualifier["part"].lower(),
-                        )
+            path = tuple(re.findall(r"[a-z0-9-]+", cited["part"] or ""))
+            if _MARKED_RANGE.match(source, chunk.end()):
+                continue
+            if _MARKED_QUALIFIER_START.match(source, chunk.end()):
+                qualifier = _GERMAN_QUALIFIER.match(source, chunk.end())
+                if qualifier is None:
+                    continue
+                if not (path and qualifier["bracket"]) and not _QUALIFIER_END.match(
+                    source, qualifier.end()
+                ):
+                    continue
+                named = tuple(
+                    re.findall(
+                        r"(?:absatz|nummer|buchstabe)\s+([0-9a-z]+)",
+                        qualifier["part"].lower(),
                     )
                 )
+                shared = min(len(path), len(named))
+                if path[:shared] != named[:shared]:
+                    continue
+                if "#" in core and len(named) > len(path):
+                    continue
+                path = max(path, named, key=len)
+            if path:
+                paths.add(path)
     return paths
 
 
@@ -12754,17 +12806,23 @@ def _unwrapped_citation(chunk: str) -> str:
 
 
 # A macron can be a character of its own ("Ma\u0304ori"), and `\w` leaves it out.
-_WORD = re.compile(
-    r"(?:\w|[\u0300-\u036f\u1ab0-\u1aff\u1dc0-\u1dff\u20d0-\u20ff\ufe20-\ufe2f])+"
-)
+@functools.lru_cache(maxsize=1024)
+def _marked_word_character(ch: str) -> bool:
+    return ch.isalnum() or ch == "_" or unicodedata.category(ch) in {"Mn", "Mc", "Me"}
 
 
 def _holds_a_whole_word(text: str, start: int, end: int) -> bool:
-    return any(
-        not (word.start() == start and _WORD.match(text[start - 1 : start]))
-        and not (word.end() == end and _WORD.match(text[end : end + 1]))
-        for word in _WORD.finditer(text, start, end)
-    )
+    at = start
+    while at < end:
+        if not _marked_word_character(text[at]):
+            at += 1
+            continue
+        whole_start = at == 0 or not _marked_word_character(text[at - 1])
+        while at < end and _marked_word_character(text[at]):
+            at += 1
+        if whole_start and (at == len(text) or not _marked_word_character(text[at])):
+            return True
+    return False
 
 
 def _quotes_a_whole_word(quoted: str, text: str) -> bool:
@@ -12779,6 +12837,16 @@ def _quotes_a_whole_word(quoted: str, text: str) -> bool:
 def _bracketed_part_text(branch: SourceStructureBranch, law: str) -> str:
     own = law[branch.start + len(branch.label) - 2 : branch.end].strip()
     return f"{branch.label} {own}"
+
+
+# A number may have a decimal point, and a citation can run through
+# "No. 5", "s. 2" or the initials in "N.Z. Kites Act".
+_HISTORY_STOP = re.compile(
+    r"(?<!\bNo)(?<!\bNos)(?<!\b[A-Za-z])(?<!\bss)(?<!\bcl)(?<!\breg)"
+    r"(?<!\bDr)(?<!\bMr)(?<!\bMrs)(?<!\bLtd)"
+    r"(?<!\bSt)(?<!\bCo)(?<!\bInc)(?<!\bProf)(?<!\bSch)(?<!\bPt)(?<!\bart)"
+    r"(?<!\bApr)\.(?=\s|$)"
+)
 
 
 def _without_notes(text: str) -> str:
@@ -12801,8 +12869,17 @@ def _without_notes(text: str) -> str:
             or compare
             and (not words or _COMPARE_NOTE_GOES_ON.match(words) is not None)
         )
-        lines.append(re.sub(r"[^\r\n]", " ", line) if history or compare else line)
-        history = history and not words.endswith(".")
+        if history or compare:
+            stop = _HISTORY_STOP.search(line) if history else None
+            while stop:
+                following = _HISTORY_NOTE.match(line[stop.end() :].lstrip())
+                if not following or _HISTORY_STOP.search(following[0]):
+                    break
+                stop = _HISTORY_STOP.search(line, stop.end())
+            end = stop.end() if stop else len(line)
+            line = re.sub(r"[^\r\n]", " ", line[:end]) + line[end:]
+            history = history and stop is None
+        lines.append(line)
     return "".join(lines)
 
 
@@ -14526,6 +14603,13 @@ def _deferred_coverage(
                     corpus_citation_path=corpus_citation_path,
                     path=candidate_path,
                     authenticated_same_act_aliases=authenticated_same_act_aliases,
+                )
+                or _aged_or_blind_paragraph_waits_on_code_section(
+                    reason,
+                    candidate_path,
+                    corpus_citation_path=corpus_citation_path,
+                    source_text=source_text,
+                    branches=branches,
                 )
                 or _reviewed_duty_covers_branch(
                     candidate_path,
@@ -21093,6 +21177,38 @@ def _prose_dependency_is_external(
     return not (
         normalized.rstrip("/").endswith(f"/{current_section}") and "#" not in normalized
     )
+
+
+def _aged_or_blind_paragraph_waits_on_code_section(
+    reason: str,
+    path: tuple[str, ...],
+    *,
+    corpus_citation_path: str,
+    source_text: str,
+    branches: Sequence[SourceStructureBranch],
+) -> bool:
+    """Whether Rev. Proc. 2026-35, section 3.15(3) waits for 26 U.S.C. 2(a).
+
+    The paragraph must stand once on the page, because a deferral covers every
+    branch with its path: two such branches joined don't fit the wording, and no
+    other text may print the number. The second amount must be the higher one. Both
+    amounts stay due in the file.
+    """
+
+    if corpus_citation_path != _AGED_OR_BLIND_UNIT or path != _AGED_OR_BLIND_PATH:
+        return False
+    own = " ".join(branch.text for branch in branches if branch.path == path)
+    paragraph = _AGED_OR_BLIND_PARAGRAPH.fullmatch(" ".join(own.split()))
+    if (
+        paragraph is None
+        or source_text.count("(3)") != 1
+        or " ".join(reason.split()) != _AGED_OR_BLIND_REASON
+    ):
+        return False
+    amount, higher = (
+        int(paragraph.group(name).replace(",", "")) for name in ("amount", "higher")
+    )
+    return higher > amount
 
 
 def _reviewed_duty_covers_branch(
@@ -33964,6 +34080,8 @@ def _companion_test_issues(
                 "including every overlapping operand and alias version; a valid "
                 "case cannot excuse an invalid alternative."
             )
+        if _dated_poverty_share(branch) is not None:
+            witness_requirement += DATED_POVERTY_SHARE_ADVICE
         observed_periods = sorted(
             {
                 period
@@ -40467,6 +40585,41 @@ def _reached_constant_comparison_values(
     return tuple(values)
 
 
+def _quotes_dated_entry(
+    rule: Mapping[str, Any],
+    case: Mapping[str, Any] | None,
+    text: str,
+    page: str,
+    citation: str,
+) -> bool:
+    selected = _selected_rule_formula_version_index(rule, case or {})
+    required = {
+        index
+        for index, version in enumerate(rule.get("versions") or ())
+        if isinstance(version, dict)
+        and version.get("formula") is not None
+        and (selected is None or index == selected)
+    }
+    for path, source, excerpt in _rule_source_excerpt_atoms(rule):
+        index = _formula_proof_version_index(path)
+        if (
+            index in required
+            and source.strip("/").casefold() == citation.strip("/").casefold()
+            and quotes_own_words((excerpt,), text, page)
+        ):
+            required.remove(index)
+            if not required:
+                return True
+    return False
+
+
+def _dated_poverty_share(branch: SourceStructureBranch) -> float | None:
+    # Under the caption of a table the printed amounts are the rule.
+    if _captioned_poverty_income_tables(branch.text):
+        return None
+    return dated_poverty_share(branch.computation_text)
+
+
 def _formula_execution_matches_source_branch(
     execution: _FormulaExecution,
     branch: SourceStructureBranch,
@@ -40558,6 +40711,24 @@ def _formula_execution_matches_source_branch(
         execution.leaf,
         environment=binding_environment,
     )
+    if (
+        source_rule is not None
+        and source_operation_kinds is None
+        and (poverty_share := _dated_poverty_share(branch)) is not None
+    ):
+        product = is_monthly_share(operative_leaf, poverty_share, binding_environment)
+        if product is False:
+            return False
+        if product and _quotes_dated_entry(
+            source_rule,
+            case,
+            branch.computation_text,
+            source_text,
+            corpus_citation_path,
+        ):
+            # The slashes of its date ask for no division.
+            operation_text = without_slash_dates(operation_text)
+            source_operations = _formula_operation_kinds(operation_text)
     clamp_subject_names = _formula_progressive_clamp_subject_names(operative_leaf)
     if interval is not None and clamp_subject_names:
         if len(clamp_subject_names) != 1 or not _formula_subject_matches_source(
