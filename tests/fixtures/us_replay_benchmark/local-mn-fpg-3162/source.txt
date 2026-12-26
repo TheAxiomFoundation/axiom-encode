@@ -1,0 +1,1 @@
+People whose PAI is equal to or greater than 100% FPG, but equal to or less than 133% FPG using the MinnesotaCare income methodology and household composition rules are eligible for MinnesotaCare.

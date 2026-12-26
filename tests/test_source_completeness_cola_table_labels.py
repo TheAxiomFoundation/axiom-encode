@@ -145,6 +145,7 @@ def test_range_header_plus_label_is_not_arithmetic(source_text):
         "Zone 1-2 3 4 5 6+ 48 States and D.C. $217",
         # The cell after `N+` must be a jurisdiction column, not any word or
         # any `48`.
+        "Household Size 1-2 3+ members receive $5",
         "Household Size 1-2 3+ 48 dollars",
         # Lower-case captions, even before a jurisdiction cell.
         "household size area 1-2 3 4 5 6+ 48 States and D.C. $217",

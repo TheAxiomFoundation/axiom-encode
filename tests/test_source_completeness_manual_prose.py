@@ -5,9 +5,7 @@ The arithmetic recognizer read `case/individual`, `SNAP/Cash` and
 "explicit source computation" obligations that no encoding can satisfy (741
 slash and 211 dash clauses on the Oregon/Utah SNAP dispatch pilot). On US
 manual paths, the scope of #1756, those spans are now masked like other manual
-typography. Statutes, regulations and non-US sources keep the generic reading of
-a spaced dash. A slash directly between two words is prose in every source since
-#3181 (`test_word_slash_and_or_more.py`).
+typography. Statutes, regulations and non-US sources keep the generic reading.
 
 The replay fixture is the byte-exact ``final-rejected-candidate`` of run
 36877819271 (Oregon Programs Eligibility Notebook page 93), whose clause 2
@@ -102,22 +100,11 @@ def test_page_93_slash_clause_is_not_a_computation():
         "are stored.",
         "The SNAP/Cash worker reviews the application.",
         "Either the parent or he/she signs the form.",
-    ),
-)
-def test_word_slash_is_prose(source: str):
-    assert not _computations(source, MANUAL)
-    assert not _computations(source, STATUTE)
-
-
-@pytest.mark.parametrize(
-    "source",
-    (
         "Processing - SNAP applications follow the standard timeline.",
         "Application Status – Pending is shown in the system.",
-        "The recertification / renewal form is signed.",
     ),
 )
-def test_manual_word_dash_and_spaced_slash_are_prose(source: str):
+def test_manual_word_slash_and_dash_are_prose(source: str):
     assert not _computations(source, MANUAL)
     # Outside US manuals the generic reading is unchanged.
     assert _computations(source, STATUTE)
@@ -175,7 +162,7 @@ def test_stated_conversion_hint_reads_the_source_like_the_validator(
         f"    corpus_citation_path: {citation}\n  summary: probe\nrules: []\n"
     )
     source = (
-        "The annual standard is $2,400. Converted to the monthly SNAP - Cash "
+        "The annual standard is $2,400. Converted to the monthly SNAP/Cash "
         "amount, the result is 200."
     )
 
@@ -197,9 +184,9 @@ def test_word_only_manual_subtraction_is_prose():
 
 
 def test_scope_ends_with_the_analysis():
-    _issues(EMPTY_CANDIDATE, "Processing - SNAP staff review it.", MANUAL, [])
+    _issues(EMPTY_CANDIDATE, "The SNAP/Cash worker reviews it.", MANUAL, [])
 
-    assert source_states_explicit_computation("Processing - SNAP staff review it.")
+    assert source_states_explicit_computation("The SNAP/Cash worker reviews it.")
     assert completeness_module._US_MANUAL_PROSE_SCOPE.get() is False
 
 
@@ -226,6 +213,6 @@ def test_scope_masks_keep_offsets():
 def test_prompt_coverage_index_reads_the_source_like_the_validator(
     citation: str, coordinates: int
 ):
-    index = format_coverage_index("Processing - SNAP staff review it.", citation)
+    index = format_coverage_index("The SNAP/Cash worker reviews it.", citation)
 
     assert f"formula_coordinates={coordinates}" in index

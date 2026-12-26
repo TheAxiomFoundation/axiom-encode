@@ -1,7 +1,11 @@
 # Model constants — single source of truth for all model references.
 # Change the model in ONE place, it changes everywhere.
 
-# Full model ID for Agent SDK (API) backend
+# The encoder backends that run a Claude model: the Claude CLI and the Messages
+# API. Both get the whole prompt inline and take Claude model defaults.
+CLAUDE_BACKENDS = frozenset({"claude", "claude-api"})
+
+# Full model ID that `encode` uses for both Claude backends when none is named
 DEFAULT_MODEL = "claude-opus-5-5"
 # Opus 5.5 defaults to medium effort; encoding is intelligence-sensitive, so the
 # API backend asks for high explicitly (override with AXIOM_API_ENCODER_EFFORT).

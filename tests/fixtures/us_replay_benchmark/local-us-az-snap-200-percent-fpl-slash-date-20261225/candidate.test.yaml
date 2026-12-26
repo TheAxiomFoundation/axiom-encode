@@ -1,0 +1,217 @@
+- name: March categorical eligibility income exactly at twice the current federal
+    poverty level
+  period: 2026-03
+  input:
+    us-az:policies/des/faa6/na-200-percent-fpl-standard/block-1#input.az_current_monthly_federal_poverty_level: 1305
+    us-az:policies/des/faa6/na-200-percent-fpl-standard/block-1#input.az_gross_monthly_income: 2610
+  output:
+    us-az:policies/des/faa6/na-200-percent-fpl-standard/block-1#az_categorical_eligibility_gross_monthly_income_standard: 2610
+    us-az:policies/des/faa6/na-200-percent-fpl-standard/block-1#az_categorical_eligibility_gross_monthly_income_within_limit: holds
+- name: March categorical eligibility income one cent above twice the current federal
+    poverty level
+  period: 2026-03
+  input:
+    us-az:policies/des/faa6/na-200-percent-fpl-standard/block-1#input.az_current_monthly_federal_poverty_level: 1305
+    us-az:policies/des/faa6/na-200-percent-fpl-standard/block-1#input.az_gross_monthly_income: 2610.01
+  output:
+    us-az:policies/des/faa6/na-200-percent-fpl-standard/block-1#az_categorical_eligibility_gross_monthly_income_standard: 2610
+    us-az:policies/des/faa6/na-200-percent-fpl-standard/block-1#az_categorical_eligibility_gross_monthly_income_within_limit: not_holds
+- name: October categorical eligibility income exactly at twice the updated federal
+    poverty level
+  period: 2026-10
+  input:
+    us-az:policies/des/faa6/na-200-percent-fpl-standard/block-1#input.az_current_monthly_federal_poverty_level: 1330
+    us-az:policies/des/faa6/na-200-percent-fpl-standard/block-1#input.az_gross_monthly_income: 2660
+  output:
+    us-az:policies/des/faa6/na-200-percent-fpl-standard/block-1#az_categorical_eligibility_gross_monthly_income_standard: 2660
+    us-az:policies/des/faa6/na-200-percent-fpl-standard/block-1#az_categorical_eligibility_gross_monthly_income_within_limit: holds
+- name: October categorical eligibility income one cent above twice the updated federal
+    poverty level
+  period: 2026-10
+  input:
+    us-az:policies/des/faa6/na-200-percent-fpl-standard/block-1#input.az_current_monthly_federal_poverty_level: 1330
+    us-az:policies/des/faa6/na-200-percent-fpl-standard/block-1#input.az_gross_monthly_income: 2660.01
+  output:
+    us-az:policies/des/faa6/na-200-percent-fpl-standard/block-1#az_categorical_eligibility_gross_monthly_income_standard: 2660
+    us-az:policies/des/faa6/na-200-percent-fpl-standard/block-1#az_categorical_eligibility_gross_monthly_income_within_limit: not_holds
+- name: First month of the overpayment compromise standard
+  period: 2025-10
+  input:
+    us-az:policies/des/faa6/na-200-percent-fpl-standard/block-1#input.az_na_budgetary_unit_size: 9
+    us-az:policies/des/faa6/na-200-percent-fpl-standard/block-1#input.az_current_monthly_federal_poverty_level: 4972
+  output:
+    us-az:policies/des/faa6/na-200-percent-fpl-standard/block-1#az_overpayment_compromise_monthly_income_standard: 9944
+    us-az:policies/des/faa6/na-200-percent-fpl-standard/block-1#az_maximum_gross_monthly_income: 9944
+- name: First month of the categorical eligibility and Simplified Reporting rates
+  period: 2026-03
+  input:
+    us-az:policies/des/faa6/na-200-percent-fpl-standard/block-1#input.az_current_monthly_federal_poverty_level: 1763
+  output:
+    us-az:policies/des/faa6/na-200-percent-fpl-standard/block-1#az_categorical_eligibility_gross_monthly_income_standard: 3526
+    us-az:policies/des/faa6/na-200-percent-fpl-standard/block-1#az_simplified_reporting_gross_monthly_income_standard: 3526
+- name: October rate continuity
+  period: 2026-10
+  input:
+    us-az:policies/des/faa6/na-200-percent-fpl-standard/block-1#input.az_current_monthly_federal_poverty_level: 1804
+  output:
+    us-az:policies/des/faa6/na-200-percent-fpl-standard/block-1#az_categorical_eligibility_gross_monthly_income_standard: 3608
+    us-az:policies/des/faa6/na-200-percent-fpl-standard/block-1#az_simplified_reporting_gross_monthly_income_standard: 3608
+    us-az:policies/des/faa6/na-200-percent-fpl-standard/block-1#az_overpayment_compromise_monthly_income_standard: 3608
+- name: March categorical eligibility standard applies twice the current monthly poverty
+    level
+  period: 2026-03
+  input:
+    us-az:policies/des/faa6/na-200-percent-fpl-standard/block-1#input.az_current_monthly_federal_poverty_level: 1305
+    us-az:policies/des/faa6/na-200-percent-fpl-standard/block-1#input.az_na_budgetary_unit_size: 1
+  output:
+    us-az:policies/des/faa6/na-200-percent-fpl-standard/block-1#az_categorical_eligibility_gross_monthly_income_standard: 2610
+    us-az:policies/des/faa6/na-200-percent-fpl-standard/block-1#az_maximum_gross_monthly_income: 2610
+- name: October categorical eligibility standard applies twice the updated monthly
+    poverty level
+  period: 2026-10
+  input:
+    us-az:policies/des/faa6/na-200-percent-fpl-standard/block-1#input.az_current_monthly_federal_poverty_level: 1330
+    us-az:policies/des/faa6/na-200-percent-fpl-standard/block-1#input.az_na_budgetary_unit_size: 1
+  output:
+    us-az:policies/des/faa6/na-200-percent-fpl-standard/block-1#az_categorical_eligibility_gross_monthly_income_standard: 2660
+    us-az:policies/des/faa6/na-200-percent-fpl-standard/block-1#az_maximum_gross_monthly_income: 2660
+- name: March categorical eligibility gross income at the inclusive maximum
+  period: 2026-03
+  input:
+    us-az:policies/des/faa6/na-200-percent-fpl-standard/block-1#input.az_na_budgetary_unit_size: 9
+    us-az:policies/des/faa6/na-200-percent-fpl-standard/block-1#input.az_gross_monthly_income: 9944
+  output:
+    us-az:policies/des/faa6/na-200-percent-fpl-standard/block-1#az_maximum_gross_monthly_income: 9944
+    us-az:policies/des/faa6/na-200-percent-fpl-standard/block-1#az_gross_monthly_income_within_limit: holds
+- name: March categorical eligibility gross income one cent above the maximum
+  period: 2026-03
+  input:
+    us-az:policies/des/faa6/na-200-percent-fpl-standard/block-1#input.az_na_budgetary_unit_size: 9
+    us-az:policies/des/faa6/na-200-percent-fpl-standard/block-1#input.az_gross_monthly_income: 9944.01
+  output:
+    us-az:policies/des/faa6/na-200-percent-fpl-standard/block-1#az_maximum_gross_monthly_income: 9944
+    us-az:policies/des/faa6/na-200-percent-fpl-standard/block-1#az_gross_monthly_income_within_limit: not_holds
+- name: September one participant
+  period: 2026-09
+  input:
+    us-az:policies/des/faa6/na-200-percent-fpl-standard/block-1#input.az_na_budgetary_unit_size: 1
+  output:
+    us-az:policies/des/faa6/na-200-percent-fpl-standard/block-1#az_maximum_gross_monthly_income: 2610
+- name: September two participants
+  period: 2026-09
+  input:
+    us-az:policies/des/faa6/na-200-percent-fpl-standard/block-1#input.az_na_budgetary_unit_size: 2
+  output:
+    us-az:policies/des/faa6/na-200-percent-fpl-standard/block-1#az_maximum_gross_monthly_income: 3526
+- name: September three participants
+  period: 2026-09
+  input:
+    us-az:policies/des/faa6/na-200-percent-fpl-standard/block-1#input.az_na_budgetary_unit_size: 3
+  output:
+    us-az:policies/des/faa6/na-200-percent-fpl-standard/block-1#az_maximum_gross_monthly_income: 4442
+- name: September four participants
+  period: 2026-09
+  input:
+    us-az:policies/des/faa6/na-200-percent-fpl-standard/block-1#input.az_na_budgetary_unit_size: 4
+  output:
+    us-az:policies/des/faa6/na-200-percent-fpl-standard/block-1#az_maximum_gross_monthly_income: 5360
+- name: September five participants
+  period: 2026-09
+  input:
+    us-az:policies/des/faa6/na-200-percent-fpl-standard/block-1#input.az_na_budgetary_unit_size: 5
+  output:
+    us-az:policies/des/faa6/na-200-percent-fpl-standard/block-1#az_maximum_gross_monthly_income: 6276
+- name: September six participants
+  period: 2026-09
+  input:
+    us-az:policies/des/faa6/na-200-percent-fpl-standard/block-1#input.az_na_budgetary_unit_size: 6
+  output:
+    us-az:policies/des/faa6/na-200-percent-fpl-standard/block-1#az_maximum_gross_monthly_income: 7192
+- name: September seven participants
+  period: 2026-09
+  input:
+    us-az:policies/des/faa6/na-200-percent-fpl-standard/block-1#input.az_na_budgetary_unit_size: 7
+  output:
+    us-az:policies/des/faa6/na-200-percent-fpl-standard/block-1#az_maximum_gross_monthly_income: 8110
+- name: September eight participants
+  period: 2026-09
+  input:
+    us-az:policies/des/faa6/na-200-percent-fpl-standard/block-1#input.az_na_budgetary_unit_size: 8
+  output:
+    us-az:policies/des/faa6/na-200-percent-fpl-standard/block-1#az_maximum_gross_monthly_income: 9026
+- name: September ninth participant adds 918 dollars
+  period: 2026-09
+  input:
+    us-az:policies/des/faa6/na-200-percent-fpl-standard/block-1#input.az_na_budgetary_unit_size: 9
+  output:
+    us-az:policies/des/faa6/na-200-percent-fpl-standard/block-1#az_maximum_gross_monthly_income: 9944
+- name: October one participant
+  period: 2026-10
+  input:
+    us-az:policies/des/faa6/na-200-percent-fpl-standard/block-1#input.az_na_budgetary_unit_size: 1
+  output:
+    us-az:policies/des/faa6/na-200-percent-fpl-standard/block-1#az_maximum_gross_monthly_income: 2660
+- name: October two participants
+  period: 2026-10
+  input:
+    us-az:policies/des/faa6/na-200-percent-fpl-standard/block-1#input.az_na_budgetary_unit_size: 2
+  output:
+    us-az:policies/des/faa6/na-200-percent-fpl-standard/block-1#az_maximum_gross_monthly_income: 3608
+- name: October three participants
+  period: 2026-10
+  input:
+    us-az:policies/des/faa6/na-200-percent-fpl-standard/block-1#input.az_na_budgetary_unit_size: 3
+  output:
+    us-az:policies/des/faa6/na-200-percent-fpl-standard/block-1#az_maximum_gross_monthly_income: 4554
+- name: October four participants
+  period: 2026-10
+  input:
+    us-az:policies/des/faa6/na-200-percent-fpl-standard/block-1#input.az_na_budgetary_unit_size: 4
+  output:
+    us-az:policies/des/faa6/na-200-percent-fpl-standard/block-1#az_maximum_gross_monthly_income: 5500
+- name: October five participants
+  period: 2026-10
+  input:
+    us-az:policies/des/faa6/na-200-percent-fpl-standard/block-1#input.az_na_budgetary_unit_size: 5
+  output:
+    us-az:policies/des/faa6/na-200-percent-fpl-standard/block-1#az_maximum_gross_monthly_income: 6448
+- name: October six participants
+  period: 2026-10
+  input:
+    us-az:policies/des/faa6/na-200-percent-fpl-standard/block-1#input.az_na_budgetary_unit_size: 6
+  output:
+    us-az:policies/des/faa6/na-200-percent-fpl-standard/block-1#az_maximum_gross_monthly_income: 7394
+- name: October seven participants
+  period: 2026-10
+  input:
+    us-az:policies/des/faa6/na-200-percent-fpl-standard/block-1#input.az_na_budgetary_unit_size: 7
+  output:
+    us-az:policies/des/faa6/na-200-percent-fpl-standard/block-1#az_maximum_gross_monthly_income: 8340
+- name: October eight participants at the inclusive maximum
+  period: 2026-10
+  input:
+    us-az:policies/des/faa6/na-200-percent-fpl-standard/block-1#input.az_na_budgetary_unit_size: 8
+    us-az:policies/des/faa6/na-200-percent-fpl-standard/block-1#input.az_gross_monthly_income: 9288
+  output:
+    us-az:policies/des/faa6/na-200-percent-fpl-standard/block-1#az_maximum_gross_monthly_income: 9288
+    us-az:policies/des/faa6/na-200-percent-fpl-standard/block-1#az_gross_monthly_income_within_limit: holds
+- name: October eight participants one cent above the maximum
+  period: 2026-10
+  input:
+    us-az:policies/des/faa6/na-200-percent-fpl-standard/block-1#input.az_na_budgetary_unit_size: 8
+    us-az:policies/des/faa6/na-200-percent-fpl-standard/block-1#input.az_gross_monthly_income: 9288.01
+  output:
+    us-az:policies/des/faa6/na-200-percent-fpl-standard/block-1#az_maximum_gross_monthly_income: 9288
+    us-az:policies/des/faa6/na-200-percent-fpl-standard/block-1#az_gross_monthly_income_within_limit: not_holds
+- name: October ninth participant adds 948 dollars
+  period: 2026-10
+  input:
+    us-az:policies/des/faa6/na-200-percent-fpl-standard/block-1#input.az_na_budgetary_unit_size: 9
+  output:
+    us-az:policies/des/faa6/na-200-percent-fpl-standard/block-1#az_maximum_gross_monthly_income: 10236
+- name: October ten participants add two increments
+  period: 2026-10
+  input:
+    us-az:policies/des/faa6/na-200-percent-fpl-standard/block-1#input.az_na_budgetary_unit_size: 10
+  output:
+    us-az:policies/des/faa6/na-200-percent-fpl-standard/block-1#az_maximum_gross_monthly_income: 11184

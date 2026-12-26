@@ -185,6 +185,15 @@ from axiom_encode.taiwan_article_structure import (
 )
 
 from .allocation_sentence import allocation_subject, allocation_witness
+from .dated_poverty_share import (
+    ADVICE as DATED_POVERTY_SHARE_ADVICE,
+)
+from .dated_poverty_share import (
+    dated_poverty_share,
+    is_monthly_share,
+    quotes_own_words,
+    without_slash_dates,
+)
 from .physical_allowance_conditions import read_physical_allowance_condition
 from .printed_product import row_count_advice
 from .same_case_execution import SameCaseEvidence, formula_witnesses
@@ -796,63 +805,52 @@ _FOOTNOTE_ASTERISK = re.compile(
     r"(?:(?<=\s)|^)\*(?=[A-Za-z]{2})"
     r"|(?<=[A-Za-z]{2})\*(?=[ \t]+[A-Za-z]{2}|[ \t]*(?:$|[.,;:)\n]))"
 )
-# A slash directly between two words joins their names ("Heating/Cooling SUA",
-# "medical/surgical", also where the line breaks after it). It is a division only
-# where the text says so (`_slash_states_division`).
-_WORD_SLASH = re.compile(r"(?<=[^\W\d_])(?P<slash>/)(?=(?:[ \t]*\r?\n[ \t]*)?[^\W\d_])")
-# An amount per period, mile or visit ("$40/day", "23.5¢/mile") is a stated rate,
-# like "$40 per day". A bare number ("income/12", "945/month") keeps its slash.
+# Two names that official pages print with a slash: the allowance for heating or
+# cooling (also where the line breaks after the slash), and the heading of an
+# "emergency/proposed rule". Every other slash between two words reads as before:
+# it is often the only sign of a computation that its sentence states in words.
+_ALLOWANCE_NAME_SLASH = re.compile(
+    r"(?<=\bheating)(?P<slash>/)(?=(?:[ \t]*\r?\n[ \t]*)?cooling\b)",
+    flags=re.IGNORECASE,
+)
+_RULE_HEADING_SLASH = re.compile(
+    r"(?<=\bemergency)(?P<slash>/)(?=proposed rule\b)", flags=re.IGNORECASE
+)
+# An amount per day or mile ("$40/day", "23.5¢/mile") is a stated rate, like "$40
+# per day". A bare number ("40/day") and other periods keep the slash.
 _AMOUNT_RATE_SLASH = re.compile(
     r"(?:[$€£][ ]?\d[\d,]*(?:\.\d+)?|(?<![\d.,])\d+(?:\.\d+)?[ ]?¢)(?P<slash>/)"
-    r"(?=(?:hour|hr|day|week|wk|month|mo|quarter|qtr|year|yr|mile|visit)s?\b)",
+    r"(?=(?:day|mile)s?\b)",
     flags=re.IGNORECASE,
 )
 _ROUND_THE_CLOCK_SLASH = re.compile(r"(?<![\w$.,/])24(?P<slash>/)7(?![\d/%]|[.,]\d)")
 # The end of a sentence, as `_source_clause_spans` cuts clauses.
-_SLASH_SENTENCE_END = re.compile(r";|[.!?](?=[ \t]+[A-ZÄÖÜ(]|[ \t]*(?:\r?\n|\Z))")
-_SLASH_SENTENCE_REACH = 600
-# A sentence that prints an operator or names an operation keeps every slash.
-_SLASH_SENTENCE_OPERATION = re.compile(
-    r"[\w)%|][ \t]*=|[×÷]|[\w)][ \t]*\*[ \t]*[\w($]|(?<!\S)x(?=[\s$(\d])|"
+_SIGN_SENTENCE_END = re.compile(r";|[.!?](?=[ \t]+[A-ZÄÖÜ(]|[ \t]*(?:\r?\n|\Z))")
+_SIGN_SENTENCE_REACH = 600
+# A sentence that prints an operator or names an operation keeps these signs.
+_SIGN_SENTENCE_OPERATION = re.compile(
+    r"(?<!=)=(?!=)|[×÷]|[\w)][ \t]*\*[ \t]*[\w($]|(?<!\S)x(?=[\s$(\d])|"
     r"\b(?:formula|ratio|quotient|fraction|proportion|numerator|denominator|"
     r"divid(?:e[ds]?|ing)|multipl(?:y|ied|ies|ying|ication)|"
     r"times(?=\s+(?:the|an?|\$|\d))|plus|minus|add(?:s|ed|ing)?|"
     r"(?<!or\s)less(?!\s+(?:than|often))|"
-    r"subtract(?:s|ed|ing|ion)?|sum|difference|geteilt)\b",
+    r"subtract(?:s|ed|ing|ion)?|sum|difference|product\s+of|"
+    r"deduct(?:s|ed|ing)?|pro-?\s?rat(?:a|e[ds]?|ing|ion)|"
+    r"averag(?:es?|ed|ing)\s+(?:over|out)|annualiz(?:e[ds]?|ing)|"
+    r"equals(?!\s+or\b)|round(?:s|ed|ing)?\s+(?:up|down|to)|allocating|trended|"
+    r"convert(?:s|ed|ing)?\s+(?:\S+\s+){0,6}?to\s+(?:monthly|weekly|annual)|"
+    r"amounts?\s+by\s+which|(?:greater|lesser|higher|lower|larger|smaller)\s+of|"
+    r"(?:half|third|fourth|quarter|thirds|fourths|quarters)\s+of\s+"
+    r"(?:the|an?|all|his|her|its|their)|"
+    r"(?:reduc|increas|decreas|rais|lower|adjust)(?:e[ds]?|ed|s|ing)?\s+"
+    r"(?:by(?=\s+the)|(?:\S+\s+){0,8}?by(?=\s+(?:(?:the|an?)\s+amount|\$|\d))))\b",
     flags=re.IGNORECASE,
 )
-# A total, a number or a size behind the slash is a divisor ("ATI excess/Total ATI
-# excess", "payments/number of paid weeks", "benefit days/days in the month",
-# "income/household size"). So are several people or periods behind an amount
-# ("income/months worked").
-_SLASH_DIVISOR = re.compile(
-    r"(?:the\s+)?(?:total|(?:average\s+|total\s+)?numbers?\s+of|"
-    r"aantal|Anzahl|nombre\s+d(?:e|es|u)?|n[úu]mero\s+de|(?:hours|days|weeks|months)\s+in|"
-    r"(?:(?:household|family|unit|group|assistance|filing|budget)\s+){0,3}size)\b",
-    flags=re.IGNORECASE,
-)
-_SLASH_AMOUNT_NAME = re.compile(
-    r"(?:income|amount|cost|payment|expense|allowance|benefit|rent|wage|earning|"
-    r"tax|credit|deduction|price|balance|resource|asset|total)s?",
-    flags=re.IGNORECASE,
-)
-_SLASH_COUNTED_DIVISOR = re.compile(
-    r"(?:(?:members|persons|people|individuals|children|participants|recipients|"
-    r"days|weeks|months|quarters|years|periods)\b|hours\s+worked\b)",
-    flags=re.IGNORECASE,
-)
-# Before "number of ..." or "family size" these words name a second reading of the
-# same quantity: "the percentage/number of rebates", "Household/Family Size".
-_SLASH_SAME_QUANTITY_NAME = re.compile(
-    r"(?:percent|percentage|number|name|type|household|family|unit|group)s?",
-    flags=re.IGNORECASE,
-)
-# One-letter names are a formula's ("equal to U/D"), except in these words.
-_SLASH_ABBREVIATION = re.compile(
-    r"(?<![\w/])(?:n/a|y/n|c/o|w/o|d/b/a)(?![\w/])", flags=re.IGNORECASE
-)
-_ONE_LETTER_DEFINITION = re.compile(
-    r"\bwhere\b\W{0,4}[A-Za-z]\s+(?:is|are|means|equals?)\b", flags=re.IGNORECASE
+# An operator between two amounts, or a negative amount. A dash before a larger
+# amount is a range ("$25 - $50").
+_SIGN_AMOUNT_OPERATION = re.compile(
+    r"[$€£][ ]?(?P<first>\d[\d,]*(?:\.\d+)?)\s*(?P<sign>[+−–-])\s*"
+    r"[$€£][ ]?(?P<second>\d[\d,]*(?:\.\d+)?)|(?<=[A-Za-z]\s)[−-][$€£]\d"
 )
 # "6+ Members", "10+ persons" and "60+ months" mean "or more", not an addition. So
 # does the last label of a size table before a word or an amount of money.
@@ -886,11 +884,18 @@ _US_ADMINISTRATIVE_PROSE_SCOPE: contextvars.ContextVar[bool] = contextvars.Conte
 )
 # The manual reading of word slashes and spaced word dashes, outside manuals:
 # only in a complete-source analysis of a unit whose whole text states no
-# money and no percent (`income - expenses, at most $500` keeps its dash). The
-# decision is the unit's, so a clause and a proof excerpt of the same unit read
-# alike. A slash directly between two words needs no scope (`_WORD_SLASH`).
+# money and no percent (`per member/per month rate $4,423,918` keeps its
+# slash). The decision is the unit's, so a clause and a proof excerpt of the
+# same unit read alike.
 _US_ADMINISTRATIVE_WORD_PROSE: contextvars.ContextVar[bool] = contextvars.ContextVar(
     "_US_ADMINISTRATIVE_WORD_PROSE", default=False
+)
+# Where the slash of "heating/cooling" and of a stated rate ("$40/day") and the
+# plus of "6+ Members" are no operators: US manuals, guidance and rulemaking. US
+# policy documents, forms, regulations and statutes, and the documents of other
+# countries, read as before. Set by `_us_manual_prose_scope`.
+_US_WORD_SIGN_SCOPE: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "_US_WORD_SIGN_SCOPE", default=False
 )
 # The proven running header and footer items of the unit under analysis, as
 # (text, kind) pairs. A page unit prints a header at the top of the page (`10/24
@@ -2031,7 +2036,7 @@ _CFR_SECTION_SIGN_CITATION = re.compile(
     + _CFR_CITATION_END
     + _CFR_NO_OTHER_INSTRUMENT
 )
-# One paragraph whose choice of amount may be deferred on a bare Code section:
+# One paragraph whose choice of amount may be deferred on the Code:
 # Rev. Proc. 2026-35, section 3.15(3), for the 2027 standard deduction. It prints
 # `§ 63(f)` without its title, and which amount applies turns on a filing status,
 # which a module may not declare as an input. The route is bound to this place and
@@ -2045,9 +2050,11 @@ _AGED_OR_BLIND_PARAGRAPH = re.compile(
     r"increased to \$(?P<higher>\d{1,3}(?:,\d{3})*) if the individual is also "
     r"unmarried and not a surviving spouse\."
 )
-_AGED_OR_BLIND_REASON = re.compile(
-    r"(?:Paragraph \(3\) cannot|Cannot) be computed until "
-    r"(?:26 U\.S\.C\. |§ |section )63\(f\) is encoded\."
+# Section 63(f) has its own file, which waits for the surviving spouse definition of
+# section 2(a). So the one accepted reason names section 2(a) as the missing part.
+_AGED_OR_BLIND_REASON = (
+    "Cannot be computed until the surviving spouse definition in 26 U.S.C. 2(a) is "
+    "encoded, which 26 U.S.C. 63(f) needs for the choice between the two amounts."
 )
 # Any title reads the section-sign form where only a citation's span is used.
 _CFR_SPAN_ONLY_TITLE = "0"
@@ -10072,55 +10079,53 @@ def _proven_printed_size_table_scope(
         _PROVEN_PRINTED_SIZE_TABLES.reset(token)
 
 
-def _slash_states_division(text: str, start: int, end: int) -> bool:
-    """Whether the slash at ``text[start:end]`` divides rather than joins or rates.
+def _computes_with_amounts(sentence: str) -> bool:
+    """Whether a sentence adds or subtracts printed amounts ("$400-$50")."""
 
-    The caller has recognized its form: two words, a rate or "24/7". The answer
-    comes from the slash's own sentence, so a clause, a proof excerpt that holds
-    the sentence and the whole unit read alike. In doubt it is a division.
+    return any(
+        match["sign"] is None
+        or match["sign"] == "+"
+        or float(match["first"].replace(",", ""))
+        > float(match["second"].replace(",", ""))
+        for match in _SIGN_AMOUNT_OPERATION.finditer(sentence)
+    )
+
+
+def _sentence_states_operation(text: str, start: int, end: int) -> bool:
+    """Whether the sentence around ``text[start:end]`` states an operation.
+
+    Only the sentence decides, so a clause, a proof excerpt that holds the
+    sentence and the whole unit read alike.
     """
 
-    floor = max(0, start - _SLASH_SENTENCE_REACH)
+    floor = max(0, start - _SIGN_SENTENCE_REACH)
     sentence_start = max(
-        (match.end() for match in _SLASH_SENTENCE_END.finditer(text, floor, start)),
+        (match.end() for match in _SIGN_SENTENCE_END.finditer(text, floor, start)),
         default=floor,
     )
-    ceiling = min(len(text), end + _SLASH_SENTENCE_REACH)
-    sentence_end = _SLASH_SENTENCE_END.search(text, end, ceiling)
+    ceiling = min(len(text), end + _SIGN_SENTENCE_REACH)
+    sentence_end = _SIGN_SENTENCE_END.search(text, end, ceiling)
     sentence = text[sentence_start : sentence_end.start() if sentence_end else ceiling]
-    if _SLASH_SENTENCE_OPERATION.search(sentence):
-        return True
-    before = re.search(r"\w*\Z", text[max(0, start - 64) : start]).group()
-    following = text[end : end + 96].lstrip()
-    after = re.match(r"\w*", following).group()
-    if before[-1:].isdigit():
-        return False
-    if "_" in before or "_" in after:
-        return True
-    if len(before) == len(after) == 1:
-        return not any(
-            match.start() < start < match.end()
-            for match in _SLASH_ABBREVIATION.finditer(
-                text, max(0, start - 8), min(len(text), end + 8)
-            )
-        )
-    if 1 in (len(before), len(after)) and _ONE_LETTER_DEFINITION.search(sentence):
-        return True
-    if _SLASH_DIVISOR.match(following):
-        return not _SLASH_SAME_QUANTITY_NAME.fullmatch(before)
     return bool(
-        _SLASH_AMOUNT_NAME.fullmatch(before) and _SLASH_COUNTED_DIVISOR.match(following)
+        _SIGN_SENTENCE_OPERATION.search(sentence) or _computes_with_amounts(sentence)
     )
 
 
-def _prose_slash_spans(text: str) -> list[tuple[int, int]]:
-    """Spans of the slashes that join two words or state a rate."""
+def _name_and_rate_slash_spans(text: str) -> list[tuple[int, int]]:
+    """Spans of the slashes in a closed name, a daily or mileage rate and "24/7"."""
 
+    if not _US_WORD_SIGN_SCOPE.get():
+        return []
     return [
         match.span("slash")
-        for pattern in (_WORD_SLASH, _AMOUNT_RATE_SLASH, _ROUND_THE_CLOCK_SLASH)
+        for pattern in (
+            _ALLOWANCE_NAME_SLASH,
+            _RULE_HEADING_SLASH,
+            _AMOUNT_RATE_SLASH,
+            _ROUND_THE_CLOCK_SLASH,
+        )
         for match in pattern.finditer(text)
-        if not _slash_states_division(text, *match.span("slash"))
+        if not _sentence_states_operation(text, *match.span("slash"))
     ]
 
 
@@ -10140,6 +10145,8 @@ def _or_more_plus_spans(text: str) -> list[tuple[int, int]]:
     ("1-5 6+").
     """
 
+    if not _US_WORD_SIGN_SCOPE.get():
+        return []
     spans: list[tuple[int, int]] = []
     for match in _COUNT_OR_MORE_PLUS.finditer(text):
         if match["label"] is not None:
@@ -10152,7 +10159,8 @@ def _or_more_plus_spans(text: str) -> list[tuple[int, int]]:
                 text, last.start(), int(low or size - 1) - 1
             ):
                 continue
-        spans.append(match.span("plus"))
+        if not _sentence_states_operation(text, *match.span("plus")):
+            spans.append(match.span("plus"))
     return spans
 
 
@@ -10189,7 +10197,7 @@ def _without_manual_typography_operators(source_text: str) -> str:
     without_typography = "".join(masked)
     states_formula = bool(_MANUAL_FORMULA_SIGNAL.search(without_typography))
     for start, end in (
-        *_prose_slash_spans(without_typography),
+        *_name_and_rate_slash_spans(without_typography),
         *_or_more_plus_spans(without_typography),
     ):
         masked[start:end] = _TYPOGRAPHY_MASK * (end - start)
@@ -21334,7 +21342,7 @@ def _aged_or_blind_paragraph_waits_on_code_section(
     source_text: str,
     branches: Sequence[SourceStructureBranch],
 ) -> bool:
-    """Whether Rev. Proc. 2026-35, section 3.15(3) is deferred on 26 U.S.C. 63(f).
+    """Whether Rev. Proc. 2026-35, section 3.15(3) waits for 26 U.S.C. 2(a).
 
     The paragraph must stand once on the page, because a deferral covers every
     branch with its path: two such branches joined don't fit the wording, and no
@@ -21349,7 +21357,7 @@ def _aged_or_blind_paragraph_waits_on_code_section(
     if (
         paragraph is None
         or source_text.count("(3)") != 1
-        or not _AGED_OR_BLIND_REASON.fullmatch(reason)
+        or " ".join(reason.split()) != _AGED_OR_BLIND_REASON
     ):
         return False
     amount, higher = (
@@ -22807,6 +22815,9 @@ def _us_manual_prose_scope(
     )
     is_administrative = _is_us_administrative_prose_citation_path(corpus_citation_path)
     administrative = _US_ADMINISTRATIVE_PROSE_SCOPE.set(is_administrative)
+    word_signs = _US_WORD_SIGN_SCOPE.set(
+        _is_us_word_sign_citation_path(corpus_citation_path)
+    )
     word_prose = _US_ADMINISTRATIVE_WORD_PROSE.set(
         is_administrative
         and unit_source_text is not None
@@ -22816,8 +22827,20 @@ def _us_manual_prose_scope(
         yield
     finally:
         _US_ADMINISTRATIVE_WORD_PROSE.reset(word_prose)
+        _US_WORD_SIGN_SCOPE.reset(word_signs)
         _US_ADMINISTRATIVE_PROSE_SCOPE.reset(administrative)
         _US_MANUAL_PROSE_SCOPE.reset(scope)
+
+
+def _is_us_word_sign_citation_path(corpus_citation_path: str) -> bool:
+    """A US manual, guidance document or rulemaking notice."""
+
+    parts = corpus_citation_path.strip("/").split("/")
+    return bool(
+        _US_CORPUS_CITATION_PATH.match(corpus_citation_path)
+        and len(parts) > 1
+        and parts[1] in {"manual", "guidance", "rulemaking"}
+    )
 
 
 def _is_us_administrative_prose_citation_path(corpus_citation_path: str) -> bool:
@@ -34216,6 +34239,8 @@ def _companion_test_issues(
                 "including every overlapping operand and alias version; a valid "
                 "case cannot excuse an invalid alternative."
             )
+        if _dated_poverty_share(branch) is not None:
+            witness_requirement += DATED_POVERTY_SHARE_ADVICE
         observed_periods = sorted(
             {
                 period
@@ -34320,9 +34345,14 @@ def _companion_test_issues(
                 missing_boundaries.append((branch, boundary))
                 first_missing_boundary = first_missing_boundary or (branch, boundary)
             continue
+        place_context = (
+            source_text[max(0, branch.start - 256) : branch.start],
+            corpus_citation_path,
+        )
         if _branch_boundary_test_witnesses(
             branch,
             boundary,
+            place_context=place_context,
             principal_rules=principal_rules,
             principal_rule_paths=principal_rule_paths,
             asserted_by_rule=asserted_by_rule,
@@ -34432,6 +34462,7 @@ def _companion_test_issues(
         if row_case_originals and _branch_boundary_test_witnesses(
             branch,
             boundary,
+            place_context=place_context,
             principal_rules=principal_rules,
             principal_rule_paths=principal_rule_paths,
             asserted_by_rule=row_cases_by_rule,
@@ -40704,6 +40735,41 @@ def _reached_constant_comparison_values(
     return tuple(values)
 
 
+def _quotes_dated_entry(
+    rule: Mapping[str, Any],
+    case: Mapping[str, Any] | None,
+    text: str,
+    page: str,
+    citation: str,
+) -> bool:
+    selected = _selected_rule_formula_version_index(rule, case or {})
+    required = {
+        index
+        for index, version in enumerate(rule.get("versions") or ())
+        if isinstance(version, dict)
+        and version.get("formula") is not None
+        and (selected is None or index == selected)
+    }
+    for path, source, excerpt in _rule_source_excerpt_atoms(rule):
+        index = _formula_proof_version_index(path)
+        if (
+            index in required
+            and source.strip("/").casefold() == citation.strip("/").casefold()
+            and quotes_own_words((excerpt,), text, page)
+        ):
+            required.remove(index)
+            if not required:
+                return True
+    return False
+
+
+def _dated_poverty_share(branch: SourceStructureBranch) -> float | None:
+    # Under the caption of a table the printed amounts are the rule.
+    if _captioned_poverty_income_tables(branch.text):
+        return None
+    return dated_poverty_share(branch.computation_text)
+
+
 def _formula_execution_matches_source_branch(
     execution: _FormulaExecution,
     branch: SourceStructureBranch,
@@ -40795,6 +40861,24 @@ def _formula_execution_matches_source_branch(
         execution.leaf,
         environment=binding_environment,
     )
+    if (
+        source_rule is not None
+        and source_operation_kinds is None
+        and (poverty_share := _dated_poverty_share(branch)) is not None
+    ):
+        product = is_monthly_share(operative_leaf, poverty_share, binding_environment)
+        if product is False:
+            return False
+        if product and _quotes_dated_entry(
+            source_rule,
+            case,
+            branch.computation_text,
+            source_text,
+            corpus_citation_path,
+        ):
+            # The slashes of its date ask for no division.
+            operation_text = without_slash_dates(operation_text)
+            source_operations = _formula_operation_kinds(operation_text)
     clamp_subject_names = _formula_progressive_clamp_subject_names(operative_leaf)
     if interval is not None and clamp_subject_names:
         if len(clamp_subject_names) != 1 or not _formula_subject_matches_source(
@@ -45279,6 +45363,7 @@ def _branch_boundary_test_witnesses(
     branch: SourceStructureBranch,
     boundary: NumericOccurrenceLike,
     *,
+    place_context: tuple[str, str] = ("", ""),
     principal_rules: dict[str, dict[str, Any]],
     principal_rule_paths: dict[str, set[tuple[str, ...]]],
     asserted_by_rule: dict[str, list[dict[str, Any]]],
@@ -45399,6 +45484,7 @@ def _branch_boundary_test_witnesses(
                         bound_execution,
                         boundary,
                         source_text=authoritative_numeric_recall_text(branch.text),
+                        place_context=place_context,
                         input_names=input_names,
                         formula_environment=bound_execution.constant_environment,
                         evaluation_environment=execution_environment,
@@ -45475,6 +45561,7 @@ def _branch_boundary_test_witnesses(
                                 scaled_execution,
                                 boundary,
                                 selector_names=selector_names,
+                                place_context=place_context,
                                 source_text=authoritative_numeric_recall_text(
                                     branch.text
                                 ),
@@ -45613,6 +45700,7 @@ def _case_scaled_percentage_boundary_evidence(
     boundary: NumericOccurrenceLike,
     *,
     selector_names: set[str],
+    place_context: tuple[str, str] = ("", ""),
     source_text: str,
     source_interval: _NumericInterval | None,
     source_boolean_polarity: int,
@@ -45674,6 +45762,7 @@ def _case_scaled_percentage_boundary_evidence(
                                 source_text,
                                 boundary=boundary,
                                 base_name=base_node.id,
+                                place_context=place_context,
                             )
                         ):
                             continue
@@ -45851,6 +45940,7 @@ def _formula_execution_binds_boundary(
     boundary: NumericOccurrenceLike,
     *,
     source_text: str,
+    place_context: tuple[str, str] = ("", ""),
     input_names: set[str],
     formula_environment: dict[str, Any],
     evaluation_environment: dict[str, Any] | None = None,
@@ -45898,6 +45988,7 @@ def _formula_execution_binds_boundary(
             boundary_names=boundary_names,
             boundary=boundary,
             source_text=source_text,
+            place_context=place_context,
             formula_environment=resolved_environment,
             source_bound_boundary_names=source_bound_boundary_names,
             source_bound_constant_occurrences=source_bound_constant_occurrences,
@@ -45918,6 +46009,7 @@ def _formula_text_has_boundary_comparison(
     boundary_names: set[str],
     boundary: NumericOccurrenceLike,
     source_text: str | None = None,
+    place_context: tuple[str, str] = ("", ""),
     formula_environment: dict[str, Any],
     source_interval: _NumericInterval | None,
     extract_numeric_occurrences: NumericOccurrenceExtractor | None,
@@ -45959,6 +46051,7 @@ def _formula_text_has_boundary_comparison(
                     boundary_names=boundary_names,
                     boundary=boundary,
                     source_text=source_text,
+                    place_context=place_context,
                     formula_environment=formula_environment,
                     extract_numeric_occurrences=extract_numeric_occurrences,
                     numeric_value_is_grounded=numeric_value_is_grounded,
@@ -46388,6 +46481,7 @@ def _formula_node_boundary_value(
     boundary_names: set[str],
     boundary: NumericOccurrenceLike,
     source_text: str | None = None,
+    place_context: tuple[str, str] = ("", ""),
     formula_environment: dict[str, Any],
     extract_numeric_occurrences: NumericOccurrenceExtractor | None,
     numeric_value_is_grounded: NumericGroundingPredicate,
@@ -46421,6 +46515,7 @@ def _formula_node_boundary_value(
                     source_text,
                     boundary=boundary,
                     base_name=base.id,
+                    place_context=place_context,
                 )
             ):
                 boundary_factor = candidate
@@ -46465,13 +46560,120 @@ def _formula_node_boundary_value(
     )
 
 
+# Manuals print the base of a percentage by its acronym too, with or without "of"
+# ("133% FPG", "133% of FPL"). Only these two are read, each as its words.
+_POVERTY_ACRONYM_WORDS = {
+    "fpg": ("federal", "poverty", "guideline"),
+    "fpl": ("federal", "poverty", "level"),
+}
+
+
+# States and territories by postal code, and two names of the 48 adjoining States.
+_POVERTY_PLACES = dict(
+    entry.split("=")
+    for entry in """
+    al=alabama ak=alaska az=arizona ar=arkansas ca=california co=colorado
+    ct=connecticut de=delaware dc=district_of_columbia fl=florida ga=georgia
+    hi=hawaii id=idaho il=illinois in=indiana ia=iowa ks=kansas ky=kentucky
+    la=louisiana me=maine md=maryland ma=massachusetts mi=michigan mn=minnesota
+    ms=mississippi mo=missouri mt=montana ne=nebraska nv=nevada nh=new_hampshire
+    nj=new_jersey nm=new_mexico ny=new_york nc=north_carolina nd=north_dakota
+    oh=ohio ok=oklahoma or=oregon pa=pennsylvania ri=rhode_island sc=south_carolina
+    sd=south_dakota tn=tennessee tx=texas ut=utah vt=vermont va=virginia
+    wa=washington wv=west_virginia wi=wisconsin wy=wyoming as=american_samoa
+    gu=guam mp=northern_mariana_islands pr=puerto_rico vi=virgin_islands
+    um=minor_outlying_islands contiguous=contiguous lower_48=lower_48
+    """.split()
+)
+_POVERTY_PLACE_CODES = {name: code for code, name in _POVERTY_PLACES.items()}
+_POVERTY_PLACE_PATTERN = re.compile(
+    r"(?:^|_)(?P<place>"
+    + "|".join(sorted(_POVERTY_PLACE_CODES.keys() | _POVERTY_PLACES.keys()))
+    + r")(?=_|$)"
+)
+
+
+def _percentage_place_evidence(
+    source_text: str, offset: int, place_context: tuple[str, str]
+) -> tuple[str, str]:
+    preceding, citation = place_context
+    before = source_text[:offset]
+    previous, _, line = (preceding + before).rpartition("\n")
+    heading = previous.rstrip().split("\n")[-1]
+    if not _is_title_case_manual_heading(heading) or re.search(r"[.;!?%]", heading):
+        heading = ""
+    clause_start = re.split(r"[.;!?]", line)[-1]
+    clause_end = re.split(r"[;!?\n]|\.(?!\d)", source_text[offset:], maxsplit=1)[0]
+    return f"{heading} {clause_start}{clause_end}", citation
+
+
+def _poverty_name_places(name: str) -> list[re.Match[str]]:
+    """The places in the name of a poverty amount.
+
+    A place written out counts anywhere. A postal code counts only at either end of
+    the name or beside the amount's own words (``fpg_ak``): "in", "or" and "as" are
+    ordinary words as well (``fpg_for_individual_or_household``).
+    """
+
+    places = []
+    for match in _POVERTY_PLACE_PATTERN.finditer(name):
+        before = name[: match.start()].rpartition("_")[2]
+        after = name[match.end() :].removeprefix("_").partition("_")[0]
+        if (
+            match["place"] in _POVERTY_PLACE_CODES
+            or not (before and after)
+            or _POVERTY_NAME_WORD.fullmatch(before)
+            or _POVERTY_NAME_WORD.fullmatch(after)
+        ):
+            places.append(match)
+    return places
+
+
+def _percentage_place_named(place: str, evidence: tuple[str, str]) -> bool:
+    text, citation = evidence
+    code = _POVERTY_PLACE_CODES.get(place, place)
+    # A code counts in capitals, so that "in" and "or" name no State, and as the
+    # jurisdiction of the citation path.
+    if re.search(rf"\b{code.upper()}\b", text) or code in re.split(
+        r"[-/]", citation.partition("/")[0]
+    ):
+        return True
+    # Read whole names ("West Virginia" is not Virginia).
+    words = re.sub(r"\W+", "_", f"{text} {citation}".lower())
+    return any(
+        match["place"] == _POVERTY_PLACES[code]
+        for match in _POVERTY_PLACE_PATTERN.finditer(words)
+    )
+
+
+_POVERTY_NAME_WORD = re.compile(r"federal|poverty|fp[gl]|guidelines?|levels?")
+# Behind "of", only these words may stand before the poverty amount: "60% of state
+# median income (200% FPG)" and "60% of SMI or the FPG" take another base. Behind the
+# amount, only its household size still belongs to it.
+_POVERTY_BASE = re.compile(
+    r"\s*(?:%|percent)?\s*(?P<base>(?:FP[GL]|of\s+"
+    r"(?:(?:the|current|applicable|appropriate|annual|monthly|federal|income|HHS|"
+    r"(?:FY\s*)?(?:19|20)\d\d)\s+)*"
+    r"(?:FP[GL]|poverty\s+(?:income\s+)?(?:guidelines?|levels?)))\b"
+    r"(?:\s+for\s+(?:(?:a|the)\s+)?(?:family|household)"
+    r"(?:\s+of\s+(?:the\s+same|that))?\s+size\b)?)",
+    re.IGNORECASE,
+)
+
+
 def _source_percentage_base_matches(
     source_text: str,
     *,
     boundary: NumericOccurrenceLike,
     base_name: str,
+    place_context: tuple[str, str] = ("", ""),
 ) -> bool:
-    """Require an explicit ``percent of`` base when the source provides one."""
+    """Require an explicit ``percent of`` base when the source provides one.
+
+    The words of the input's name are looked for in the base as it is printed, up to
+    the next percentage. Only where that fails, ``FPG`` and ``FPL`` are read as their
+    words, in the text and in the name, also directly behind the percentage.
+    """
 
     trailing_text = source_text[boundary.end :]
     explicit_base = re.match(
@@ -46481,11 +46683,41 @@ def _source_percentage_base_matches(
         trailing_text,
         flags=re.IGNORECASE,
     )
-    if explicit_base is None:
+    normalized = _normalized_selector_name(base_name)
+    if explicit_base is not None and _percentage_tokens_match(
+        _collapse_text(explicit_base.group("base")).lower(),
+        tuple(normalized.split("_")),
+    ):
+        return True
+
+    poverty_base = _POVERTY_BASE.match(trailing_text)
+    if poverty_base is None:
         return False
-    searchable_text = explicit_base.group("base")
-    collapsed = _collapse_text(searchable_text).lower()
-    selector_tokens = tuple(_normalized_selector_name(base_name).split("_"))
+    places = _poverty_name_places(normalized)
+    if places:
+        evidence = _percentage_place_evidence(
+            source_text, boundary.start, place_context
+        )
+        if not all(_percentage_place_named(m["place"], evidence) for m in places):
+            return False
+    for place in reversed(places):
+        normalized = normalized[: place.start()] + normalized[place.end() :]
+    selector_tokens = tuple(
+        word
+        for token in normalized.strip("_").split("_")
+        for word in _POVERTY_ACRONYM_WORDS.get(token, (token,))
+    )
+    return "poverty" in selector_tokens and _percentage_tokens_match(
+        re.sub(
+            r"\bfp[gl]\b",
+            lambda acronym: " ".join(_POVERTY_ACRONYM_WORDS[acronym.group()]),
+            _collapse_text(poverty_base["base"]).lower(),
+        ),
+        selector_tokens,
+    )
+
+
+def _percentage_tokens_match(collapsed: str, selector_tokens: tuple[str, ...]) -> bool:
     concept_tokens = tuple(
         token
         for token in selector_tokens

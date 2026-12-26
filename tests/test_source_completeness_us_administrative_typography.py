@@ -13,9 +13,8 @@ an "explicit source computation" that asked for a principal output
 The new shapes are positive document shapes and only mask; they apply in the
 scope of `_us_manual_prose_scope` on US manual, guidance, policy and
 regulation paths. US statutes and non-US sources keep the generic reading.
-Outside a manual, the word dash and spaced slash reading does not apply to a
-text that states money or a percent. A slash directly between two words is prose
-in every source since #3181 (`test_word_slash_and_or_more.py`).
+Outside a manual, the word slash and dash reading does not apply to a text
+that states money or a percent.
 
 The deferral link reader also accepts two clause shapes that only point to
 the cited provision: `For <topic>, see section N.` and `the special rules of
@@ -169,9 +168,9 @@ def _computes_in_unit(source: str, citation: str, unit: str) -> bool:
 
 
 WORD_PROSE = (
-    "Effective / Implementation Date: October 1, 2013",
+    "Effective/Implementation Date: October 1, 2013",
     "GENERAL RULE - A household may ask for a hearing.",
-    "The rates are updated by USDA / FNS.",
+    "The rates are updated by USDA/FNS.",
 )
 
 
@@ -195,16 +194,16 @@ def test_unit_that_states_money_keeps_word_slash_and_dash(
     # keeps the generic reading, like a clause with money.
     for unit in (source + " The rate is $4,423,918.", source + " It is 5 percent."):
         assert _computes_in_unit(source, citation, unit)
-    budget = "Budget per member - per month rate $4,423,918"
+    budget = "Budget per member/per month rate $4,423,918"
     assert _computes_in_unit(budget, citation, budget)
 
 
 def test_manual_word_prose_is_unchanged() -> None:
-    assert not _computes("Budget per member - per month rate $4,423,918", MANUAL)
+    assert not _computes("Budget per member/per month rate $4,423,918", MANUAL)
 
 
 def test_word_prose_needs_the_administrative_scope() -> None:
-    unit = "The rates are updated by USDA / FNS."
+    unit = "The rates are updated by USDA/FNS."
     for citation in (STATUTE, REGULATION, FOREIGN):
         assert _computes_in_unit(unit, citation, unit)
 

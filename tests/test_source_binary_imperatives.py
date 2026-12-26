@@ -62,8 +62,8 @@ def test_semicolon_consumer_retains_actual_arithmetic_clause(verb, connector, ki
     branch = next(branch for branch in branches if branch.text == instruction)
     assert kind in sc._formula_operation_kinds(branch.text)
     assert text[branch.start : branch.end] == instruction
-    # The slash of an address without "https://" is no division either (#3181).
-    assert not sc.source_states_explicit_computation("Go to example.ca/info")
+    # The prior false URL obligation has not been removed by this change.
+    assert sc.source_states_explicit_computation("Go to example.ca/info")
 
 
 @pytest.mark.parametrize(

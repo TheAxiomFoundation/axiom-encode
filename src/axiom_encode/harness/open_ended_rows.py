@@ -82,7 +82,11 @@ def open_ended_row_issues(
     declarations: Mapping[str, Mapping[str, Any]],
     corpus_citation_path: str,
 ) -> Iterator[ValidationIssue]:
-    """Yield a finding for each open-ended row without a case above its count."""
+    """Yield a finding for each open-ended row without a case above its count.
+
+    Only where the plus of such a row is no addition (`_or_more_plus_spans`).
+    Elsewhere the row asks for a formula, as before.
+    """
 
     cases = {id(case): case for held in asserted_by_rule.values() for case in held}
     counted = [
@@ -94,9 +98,14 @@ def open_ended_row_issues(
         return
     for branch in boundary_branches:
         text = sc._source_branch_direct_text(branch, branches=branches)
+        no_addition = set(sc._or_more_plus_spans(text))
         for label in sc._COUNT_OR_MORE_PLUS.finditer(text):
             row = _ROW_AMOUNT.match(text, label.end())
-            if label["label"] is not None or row is None:
+            if (
+                label["label"] is not None
+                or row is None
+                or label.span("plus") not in no_addition
+            ):
                 continue
             count = int(label["count"])
             amount = float(row["amount"].replace(",", ""))
