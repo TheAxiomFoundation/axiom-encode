@@ -1392,7 +1392,7 @@ class Way:
     known: Mapping[str, Rule]
     homes: Mapping[str, Sequence[Rule]]
 
-    def _read(self, reader: Rule, names: Iterable[str]) -> Iterable[Rule]:
+    def reads(self, reader: Rule, names: Iterable[str]) -> Iterable[Rule]:
         for name in names:
             rule = self.known.get(name)
             if rule is not None and _is_relation(rule):
@@ -1408,7 +1408,7 @@ class Way:
         while queue:
             reader = queue.pop()
             names = reader.reads if day is None else reader.reads_on(day)
-            for rule in self._read(reader, names):
+            for rule in self.reads(reader, names):
                 if rule not in found:
                     found[rule] = reader
                     queue.append(rule)
@@ -3229,13 +3229,18 @@ def run_programs(argv: Iterable[str]) -> int:
         from axiom_encode.program_amounts import run_amounts
 
         return run_amounts(args[1:])
+    if args and args[0] == "entries":
+        from axiom_encode.program_entries import run_entries
+
+        return run_entries(args[1:])
     if not args or args[0] != "assemble":
         print(
             "usage: axiom-encode programs assemble --root R --slot-map S "
             "(--dry-run | --check)\n"
             "       axiom-encode programs slots --root R --program P\n"
             "       axiom-encode programs amounts --root R "
-            "(--slot-map S | --program-file P) --from DAY --to DAY",
+            "(--slot-map S | --program-file P) --from DAY --to DAY\n"
+            "       axiom-encode programs entries (propose | join | check)",
             file=sys.stderr,
         )
         return 2

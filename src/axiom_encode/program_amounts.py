@@ -89,6 +89,8 @@ class OlderAmount:
     sha256: str
     #: The outputs that rest on it.
     read_by: tuple[str, ...]
+    #: The rules whose formulas read it on such a day, and each answer that it is.
+    direct: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -288,6 +290,12 @@ def _is_older(
     return rule.kind == _FILTER or not _within_a_year(begins, ends, later)
 
 
+def _readers(way: Way, rules: Iterable[Rule], read: Rule, day: str) -> set[str]:
+    """Those of ``rules`` whose own formula reads ``read`` on ``day``."""
+
+    return {rule.ref for rule in rules if read in way.reads(rule, rule.reads_on(day))}
+
+
 def older_amounts(
     outputs: Sequence[str],
     result: Walk,
@@ -307,14 +315,21 @@ def older_amounts(
         if name in facts and facts[name].codes
     }
     read: dict[tuple[Rule, int | None], set[str]] = {}
+    direct: dict[tuple[Rule, int | None], set[str]] = {}
     for name in outputs:
         output = result.reached.get(name)
         for start, end in _years(first, last) if output else ():
             for day in _turns(way, output, years, start, end):
-                for rule in way.on([output], day):
+                rules = way.on([output], day)
+                for rule in rules:
                     for version in _versions_on(rule, day):
-                        if _is_older(rule, version, start, day, result, years):
-                            read.setdefault((rule, version), set()).add(name)
+                        if not _is_older(rule, version, start, day, result, years):
+                            continue
+                        read.setdefault((rule, version), set()).add(name)
+                        readers = direct.setdefault((rule, version), set())
+                        readers |= _readers(way, rules, rule, day)
+                        if rule == output:
+                            readers.add(f"the answer {name}")
     found = []
     for (rule, version), names in read.items():
         if numbers := _numbers(rule, version, codes):
@@ -322,7 +337,14 @@ def older_amounts(
             sha256 = version_sha256(rule, version)
             found.append(
                 OlderAmount(
-                    rule, version, begins, ends, numbers, sha256, tuple(sorted(names))
+                    rule,
+                    version,
+                    begins,
+                    ends,
+                    numbers,
+                    sha256,
+                    tuple(sorted(names)),
+                    tuple(sorted(direct[rule, version])),
                 )
             )
     return sorted(found, key=lambda item: (item.rule.ref, item.begins))
