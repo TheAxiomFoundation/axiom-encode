@@ -185,12 +185,8 @@ def test_bullet_multiplication_stays_a_computation(source: str):
 @pytest.mark.parametrize(
     "source",
     (
-        # Maine chapter 301 blocks 147 and 135: a slash between two words.
-        "Households that receive TANF/PaS benefits are reviewed.",
-        # Maine chapter 301 block 105.
-        "If PaS/SSI/GA eligibility is not determined, the criteria apply.",
-        # Maine chapter 301 block 46.
-        "SSI applicants/recipients may apply at the office.",
+        # A slash with spaces between two words.
+        "Households that receive TANF / PaS benefits are reviewed.",
         # Maine chapter 301 block 165: a title-case term, a dash, a definition.
         "A. Agency - As far back as the month of discovery.",
         # Maine chapter 301 blocks 146 and 191: a run-in heading in capitals.
@@ -201,10 +197,26 @@ def test_bullet_multiplication_stays_a_computation(source: str):
         "verification.",
     ),
 )
-def test_word_slash_and_word_dash_stay_scoped_to_manuals(source: str):
+def test_spaced_slash_and_word_dash_stay_scoped_to_manuals(source: str):
     # #1834 reads these as prose on US manual paths only. The Maine rules are
     # a `regulation` path, so they keep the generic reading.
     assert _computations(source, REGULATION)
+    assert not _computations(source, MANUAL)
+
+
+@pytest.mark.parametrize(
+    "source",
+    (
+        # Maine chapter 301 blocks 147 and 135.
+        "Households that receive TANF/PaS benefits are reviewed.",
+        # Maine chapter 301 block 105.
+        "If PaS/SSI/GA eligibility is not determined, the criteria apply.",
+        # Maine chapter 301 block 46.
+        "SSI applicants/recipients may apply at the office.",
+    ),
+)
+def test_slash_directly_between_words_is_prose_in_every_source(source: str):
+    assert not _computations(source, REGULATION)
     assert not _computations(source, MANUAL)
 
 
