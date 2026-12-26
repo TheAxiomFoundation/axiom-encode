@@ -269,6 +269,16 @@ def test_shelter_group_before_verb():
         assert _modifiers(notice.replace(original, replacement))
 
 
+def test_california_shelter_deduction_supersedes_old_amount():
+    notice = (
+        "The maximum shelter deduction for households without an elderly or "
+        "disabled member increased from $744 to $769. (Attachment I)"
+    )
+    issues = _notice_uses(notice, 744, 769, "744", "eligible_flag", "Judgment")
+    assert any("old amount $744" in issue and "$769" in issue for issue in issues)
+    assert not _notice_uses(notice, 744, 769, "769", "eligible_flag", "Judgment")
+
+
 def test_quote_cannot_insert_a_paragraph_boundary():
     quote = "The allowance increases to $500\n\nThe payment decreases to $25."
     assert _modifiers(
