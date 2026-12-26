@@ -60,14 +60,15 @@ A ``non_computational`` unit never enters the landing lane:
 :func:`non_computational_admission_refusal` refuses an empty claim at apply,
 at reviewed-candidate promotion and in a review record.
 :func:`zero_rule_admission_refusal` refuses, at the same points, every module
-with zero rules: an empty claim, a ``deferred_only`` module, and a module that
-holds only pointers to other rules (:func:`holds_only_pointers`; owner decision
-2026-12-09: no new zero-rule module lands; modules already on the base branch
-stay until they are re-encoded).
+with zero rules: an empty claim, a ``deferred_only`` module (owner decision
+2026-12-09: no new zero-rule module lands), and a module that holds only
+pointers to other rules (:func:`holds_only_pointers`, #3182). Modules already on
+the base branch stay until they are re-encoded.
 """
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass
 from typing import Any, Callable, Mapping, Sequence
@@ -896,10 +897,10 @@ def zero_rule_block(refusal: str) -> str:
 
 
 def _pointer_targets(payload: Mapping[str, Any]) -> str:
-    """The first targets of the records, in brackets, for the refusal."""
+    """The first targets of the records, escaped and cut, for the refusal."""
 
     targets = [
-        f"`{target}`"
+        json.dumps(target[:200])
         for rule in payload["rules"]
         if isinstance(target := rule["source_relation"].get("target"), str)
     ]
@@ -939,8 +940,10 @@ def zero_rule_admission_refusal(rulespec: str | bytes) -> str | None:
             f"{_pointer_targets(payload)}, so the module states no rule of its own "
             "and cannot be applied, promoted or signed. If this text is a part of "
             "a section, page or letter, request the whole one: its module holds "
-            "the text's own rules beside these records. If the whole text only "
-            "repeats the named rules, it needs no module."
+            "the text's own rules beside these records. A page that only repeats "
+            "amounts of such a rule has to quote each amount at its place, so that "
+            "each one is compared with the rule. A text that only refers to other "
+            "law needs no module."
         )
     return (
         f"[{CHECK_ZERO_RULE_DEFERRED_ONLY_ADMISSION.id}] The module has no rules "
