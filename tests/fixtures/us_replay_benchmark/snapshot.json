@@ -2,8 +2,8 @@
  "schema": "axiom-encode/us-replay-snapshot/v2",
  "context": "workspace",
  "totals": {
-  "cases": 82,
-  "clean": 28,
+  "cases": 83,
+  "clean": 29,
   "issues": 2799,
   "rules": {
    "complete-source-unit:declaration-collision": 2,

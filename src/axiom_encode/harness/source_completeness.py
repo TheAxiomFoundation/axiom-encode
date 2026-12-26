@@ -46476,11 +46476,6 @@ _POVERTY_BASE = re.compile(
     r"(?:\s+of\s+(?:the\s+same|that))?\s+size\b)?)",
     re.IGNORECASE,
 )
-# Not the second number of "5% of 100% FPL", which has no other base before it.
-_NEXT_PERCENTAGE = re.compile(
-    r"(?<![\d.])(?<!\bof\s)(?<!\bof\sthe\s)\d+(?:\.\d+)?\s*(?:%|percent\b)",
-    re.IGNORECASE,
-)
 
 
 def _source_percentage_base_matches(
@@ -46498,9 +46493,6 @@ def _source_percentage_base_matches(
     """
 
     trailing_text = source_text[boundary.end :]
-    next_percentage = _NEXT_PERCENTAGE.search(trailing_text)
-    if next_percentage is not None:
-        trailing_text = trailing_text[: next_percentage.start()]
     explicit_base = re.match(
         r"\s*(?:%|percent)?\s+of\b(?P<base>[^,.;:]{1,160}?)"
         r"(?=\s+\b(?:after|before|less|minus|plus|subtract\w*|add\w*|"

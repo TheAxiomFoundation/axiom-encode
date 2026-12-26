@@ -43,6 +43,7 @@ def _missing_boundaries(
     base: str,
     incomes: tuple[int, ...],
     own_limit_rule: bool = False,
+    one_row: bool = False,
 ) -> list[float]:
     """Percentages that the check misses for `income <relation> base * rate`.
 
@@ -119,6 +120,16 @@ def _missing_boundaries(
                 "output": output,
             }
         )
+    if one_row:
+        cases = [
+            case
+            | {
+                "input": {},
+                "tables": {"Person": [case["input"]]},
+                "output": {name: [value] for name, value in case["output"].items()},
+            }
+            for case in cases
+        ]
     bindings = collect_artifact_numeric_bindings(
         content,
         extract_named_scalars=extract_named_scalar_occurrences,
@@ -217,6 +228,9 @@ def test_a_name_from_further_on_is_not_the_base(share, base):
         ("Alaska Income Limits\n", True),
         ("Alaska uses other limits. ", False),
         ("Alaska Income Limits\nMinnesota Income Limits\n", False),
+        # A line in small letters or with a full stop is no heading.
+        ("The limits of Alaska differ from ours\n", False),
+        ("Alaska Has Other Limits.\n", False),
     ],
 )
 def test_only_the_current_heading_can_supply_the_place(prefix, matches):
@@ -353,6 +367,11 @@ def test_size_cannot_swallow_another_amount(middle):
         ("FPG for family size", "fpg_ak_for_family_size", False),
         ("FPG for family size", "family_size_ak_fpg", False),
         ("FPG in Alaska for a family", "household_fpg_ak", True),
+        # Each place in the name needs its own evidence.
+        ("FPG in Alaska", "fpg_ak_hi", False),
+        ("FPG in Alaska and Hawaii", "fpg_ak_hi", True),
+        # The point of an amount doesn't end the clause.
+        ("FPG, now $1,330.50, in Alaska", "fpg_ak", True),
         # Everywhere else it is a word: no Indiana, no Oregon.
         ("FPG", "fpg_for_individual_or_household", True),
         ("FPG", "fpg_for_person_in_household", True),
@@ -507,14 +526,36 @@ def test_a_later_amount_does_not_lend_its_name(median, rest):
 
 
 @pytest.mark.parametrize("between", [" but at most ", " (", "/"])
-def test_the_name_printed_behind_the_next_percentage_does_not_count(between):
-    """FPL is the base of the second percentage only."""
+def test_a_name_behind_the_next_percentage_still_counts_for_the_first(between):
+    """Wrong for the first percentage, and older than the two acronyms: #3196."""
 
     text = f"at least 100% of state median income{between}133% of FPL"
     first, second = extract_typed_numeric_occurrences_from_text(text, profile="en-US")
 
-    assert not _source_percentage_base_matches(text, boundary=first, base_name="fpl")
+    assert _source_percentage_base_matches(text, boundary=first, base_name="fpl")
     assert _source_percentage_base_matches(text, boundary=second, base_name="fpl")
+
+
+@pytest.mark.parametrize(("relation", "missing"), [("<=", []), ("<", [0.25])])
+def test_a_base_may_hold_a_percentage_of_its_own(relation, missing):
+    """42 USC 1472(g)(1), its last sentence."""
+
+    assert (
+        _missing_boundaries(
+            "Deferred amounts shall not exceed 25 percent of the amount of the payment "
+            "due at 1 percent interest and shall be subject to recapture.",
+            (("25 percent of the amount of the payment due at 1 percent", 0.25),),
+            relation,
+            base="payment_due_at_1_percent_interest",
+            incomes=(0, 249, 250, 251, 9000),
+        )
+        == missing
+    )
+
+
+@pytest.mark.parametrize(("base", "missing"), [("mn_fpg", []), ("fpg_ak", [1.33])])
+def test_a_case_written_as_one_row_sees_the_same_places(base, missing):
+    assert _at_or_below("133% FPG", "<=", base, one_row=True) == missing
 
 
 def test_a_case_beside_the_limit_does_not_count():
