@@ -39558,12 +39558,13 @@ def _used_evidence_feedback(
     if by_case:
         counts.append(
             f"each case of {_bounded_identifier_feedback(by_case)} counts for one "
-            "clause only"
+            "such clause only"
         )
     if by_branch:
         counts.append(
-            f"a computation in a branch of {_bounded_identifier_feedback(by_branch)} "
-            "counts for one clause only, however many cases reach it at the same rates"
+            "a computation in a rule with `if` or `match` in any version "
+            f"({_bounded_identifier_feedback(by_branch)}) counts for one such clause "
+            "only, however many cases reach it at the same rates"
         )
     holders = [
         f"`{_bounded_source_feedback_excerpt(clause.text, limit=80)}`"
@@ -39579,14 +39580,14 @@ def _used_evidence_feedback(
     return (
         f" A formula of {rules} fits this clause, but {', and '.join(counts)}. "
         + (
-            "A rule without `if` or `match` counts in each case that shows the "
-            "computation with a result other than zero. "
+            "A rule without `if` or `match` in any version counts in each case that "
+            "shows the computation with a result other than zero. "
             if by_branch
             else ""
         )
         + f"All evidence that fits is assigned to other clauses: {', '.join(holders)}. "
-        "Add a case in which this clause applies, with the amount that you work out "
-        "from the text, other than zero if the text of the law permits that, and check "
+        "If no case has this clause apply yet, add one, with the amount that you work "
+        "out from the text, other than zero if the text of the law permits that, and check "
         "what the module gives there."
     )
 

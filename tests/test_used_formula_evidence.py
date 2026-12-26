@@ -63,7 +63,7 @@ def _rule(name, formula, quotes, kind="derived", dtype="Money"):
     }
 
 
-def _missing(clauses, rules, *cases, quotes=None):
+def _missing(clauses, rules, *cases, quotes=None, earlier=None):
     """The clauses that no case shows. A case has its facts and its results."""
     text, labels = "", []
     for number, clause in enumerate(clauses, 1):
@@ -94,6 +94,12 @@ def _missing(clauses, rules, *cases, quotes=None):
             ),
         ],
     }
+    if earlier:
+        rule = module["rules"][-1]
+        rule["versions"].insert(0, earlier)
+        (atoms := rule["metadata"]["proof"]["atoms"]).extend(
+            [atom | {"path": "versions[1].formula"} for atom in atoms]
+        )
     issues = sc.analyze_complete_source_unit(
         yaml.safe_dump(module),
         text,
@@ -137,15 +143,16 @@ def test_a_branch_counts_for_one_clause():
     (finding,) = _missing(KITES, {"credit": FLYING.format(CREDIT)}, *cases)
     assert finding.found == USED
     assert (
-        " A formula of `credit` fits this clause, but a computation in a branch of "
-        "`credit` counts for one clause only, however many cases reach it at the same "
-        "rates. A rule without `if` or `match` counts in each case that shows the "
-        "computation with a result other than zero. All evidence that fits is assigned "
+        " A formula of `credit` fits this clause, but a computation in a rule with `if` "
+        "or `match` in any version (`credit`) counts for one such clause only, however "
+        "many cases reach it at the same rates. A rule without `if` or `match` in any "
+        "version counts in each case that shows the computation with a result other "
+        "than zero. All evidence that fits is assigned "
         "to other clauses: `1 The kite credit"
     ) in finding
     assert (
-        "Add a case in which this clause applies, with the amount that you work out from "
-        "the text, other than zero if the text of the law permits that, and check what "
+        "If no case has this clause apply yet, add one, with the amount that you work out "
+        "from the text, other than zero if the text of the law permits that, and check what "
         "the module gives there."
     ) in finding
     assert "each case of" not in finding
@@ -163,10 +170,10 @@ def test_a_rule_without_branches_gives_evidence_in_each_case():
     (finding,) = _missing(KITES, {"credit": CREDIT}, _kites(26, credit=15000))
     assert finding.found == USED
     assert (
-        "but each case of `credit` counts for one clause only. All evidence that fits "
-        "is assigned to other clauses: `1 The kite credit"
+        "but each case of `credit` counts for one such clause only. All evidence that "
+        "fits is assigned to other clauses: `1 The kite credit"
     ) in finding
-    assert "a branch of" not in finding
+    assert "in any version" not in finding
     # A result of zero shows nothing.
     zero = [_kites(26, credit=15000), _kites(0, credit=0)]
     assert _missing(KITES, {"credit": CREDIT}, *zero)
@@ -226,7 +233,7 @@ def test_the_words_name_at_most_three_clauses():
     words = sc._used_evidence_feedback(needed_for)
     assert "other clauses: `Clause 0 is one plus two. Clause 0" in words
     assert "Clause 2 is" in words and "Clause 3 is" not in words
-    assert ", 2 more. Add a case" in words
+    assert ", 2 more. If no case" in words
 
 
 def _subsidies():
@@ -257,14 +264,68 @@ def test_mixed_evidence_is_described_in_both_ways():
     assert "`3 The childcare subsidy for a foster parent" in finding
     assert (
         " A formula of `grant`, `subsidy` fits this clause, but each case of `subsidy` "
-        "counts for one clause only, and a computation in a branch of `grant` counts for "
-        "one clause only, however many cases reach it at the same rates."
+        "counts for one such clause only, and a computation in a rule with `if` or "
+        "`match` in any version (`grant`) counts for one such clause only, however many "
+        "cases reach it at the same rates."
     ) in finding
     assert (
         "All evidence that fits is assigned to other clauses: `1 The childcare subsidy "
         "for a parent is the fee minus the contribution.`, `2 The childcare subsidy for "
-        "a guardian is the fee minus the contribution.`. Add a case"
+        "a guardian is the fee minus the contribution.`. If no case"
     ) in finding
+
+
+def test_a_version_without_branches_does_not_change_how_a_rule_counts():
+    # The formula from April 2026 has no `if`, but the one before it has. Two cases of
+    # the later version, 900 - 100 = 800 and 700 - 100 = 600, are one piece of evidence.
+    clauses = [
+        f"The childcare subsidy for a {who} is the fee minus the contribution."
+        for who in ("parent", "guardian")
+    ]
+    cases = [
+        ({"is_resident": "holds", "fee": fee, "contribution": 100}, {"subsidy": due})
+        for fee, due in ((900, 800), (700, 600))
+    ]
+    plain = "fee - contribution"
+    earlier = {
+        "effective_from": "2024-04-01",
+        "effective_to": "2026-03-31",
+        "formula": f"if is_resident: {plain} else: 0",
+    }
+    (finding,) = _missing(clauses, {"subsidy": plain}, *cases, earlier=earlier)
+    assert "in a rule with `if` or `match` in any version (`subsidy`) counts" in finding
+    assert "A rule without `if` or `match` in any version counts in each" in finding
+    assert "a branch of" not in finding
+    assert not _missing(clauses, {"subsidy": plain}, *cases)
+
+
+def test_no_case_is_asked_for_that_is_there():
+    # Every branch has its case, the guardian's too, and the module is right.
+    clauses = [
+        f"The childcare subsidy for a {who} is the fee minus the contribution."
+        for who in ("parent", "guardian")
+    ]
+    plain = "fee - contribution"
+    rule = f"if is_parent: {plain} else: if is_guardian: {plain} else: 0"
+    cases = [
+        (
+            {
+                "is_parent": "holds" if who == "parent" else "not_holds",
+                "is_guardian": "holds" if who == "guardian" else "not_holds",
+                "fee": fee,
+                "contribution": 100,
+            },
+            {"subsidy": due},
+        )
+        for who, fee, due in (
+            ("parent", 900, 800),
+            ("guardian", 700, 600),
+            ("neither", 500, 0),
+        )
+    ]
+    (finding,) = _missing(clauses, {"subsidy": rule}, *cases)
+    assert "If no case has this clause apply yet, add one, with the amount" in finding
+    assert "Add a case" not in finding
 
 
 def test_a_result_that_the_law_rules_out_is_not_asked_for():

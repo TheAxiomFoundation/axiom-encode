@@ -1499,21 +1499,25 @@ Limits:
 `complete-source-unit:tests/formula-branch-unwitnessed` wants evidence of its own for each
 computation clause. What counts as one piece of evidence depends on the rule:
 
-- A rule without `if` or `match` gives one in each case that shows the computation with a
-  result other than zero. A clause with a printed range counts cases in any rule.
-- A rule with branches gives one for each different computation, however many cases reach
-  it. Two branches with the same computation give one together. A computation with a rate
-  that changes over time can give one for each rate that the clause prints.
+- A rule without `if` or `match` in any version gives one in each case that shows the
+  computation with a result other than zero.
+- A rule with `if` or `match` in any version gives one for each different computation,
+  however many cases reach it. That holds for its versions without `if` too. Two branches
+  with the same computation give one together. A computation with a rate that changes over
+  time can give one for each rate that the clause prints.
+- If the first line of a clause prints a range that the check can read, such as "if the
+  income is more than $1,000", each case counts for that clause, whatever the rule.
 
 So a formula can fit a clause while all evidence that fits is assigned to other clauses.
 The finding then says that instead of "no executed case reaches it". It names the rules,
 how each kind of evidence counts, and the clauses that hold it, in the order of the law.
-It names three of them at most and gives the number of the others. Which clause holds
-what follows the order of the rules and cases in their files, so the words are the same
-in each run.
+It names three of them at most and gives the number of the others. Each is cut to 80
+characters, so long clauses can look alike. Which clause holds what follows the order of
+the rules and cases in their files, and the text of the computation inside one rule with
+branches. So the words are the same in each run.
 
-The finding asks for a case in which this clause applies, with a result other than zero
-if the text of the law permits that. A formula that fits isn't proof: the clause may be
+If no case has this clause apply yet, the finding asks for one, with a result other than
+zero if the text of the law permits that. A formula that fits isn't proof: the clause may be
 meant for a branch that is missing, wrong or untested. One more case can show such an
 error, but it needn't. Where the law makes the result zero, no case can give the evidence.
 
