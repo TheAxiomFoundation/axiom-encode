@@ -137,6 +137,9 @@ FOOTNOTE_MARK_FIXTURE_ALLOWANCE = 64 * 1024
 # formula-branch check read as subtraction.
 SIZE_RANGE_FIXTURE = "local-usda-snap-fy2027-cola-household-size-range-20261222"
 SIZE_RANGE_FIXTURE_ALLOWANCE = 64 * 1024
+# Minnesota's two FPG limits were refused despite cases at both exact amounts.
+MN_FPG_FIXTURE = "local-mn-fpg-3162"
+MN_FPG_FIXTURE_ALLOWANCE = 64 * 1024
 # "At least one member", answered by a count in an imported statute module.
 EXISTENCE_FIXTURE = "local-usda-snap-fy2027-cola-asset-limit-existence-20261222"
 EXISTENCE_FIXTURE_ALLOWANCE = 64 * 1024
@@ -166,6 +169,7 @@ MAX_FIXTURE_BYTES = (
     + YEAR_LABEL_FIXTURE_ALLOWANCE
     + FOOTNOTE_MARK_FIXTURE_ALLOWANCE
     + SIZE_RANGE_FIXTURE_ALLOWANCE
+    + MN_FPG_FIXTURE_ALLOWANCE
     + EXISTENCE_FIXTURE_ALLOWANCE
     + PAGE_NUMBER_FIXTURE_ALLOWANCE
     + IMPORTED_GATE_FIXTURE_ALLOWANCE
@@ -466,6 +470,15 @@ def test_fixtures_carry_provenance_and_stay_small():
     assert SIZE_RANGE_FIXTURE_ALLOWANCE == (
         (size_range_bytes + 64 * 1024 - 1) // (64 * 1024)
     ) * (64 * 1024)
+    mn_fpg_bytes = sum(
+        path.stat().st_size
+        for path in (FIXTURES / MN_FPG_FIXTURE).rglob("*")
+        if path.is_file()
+    )
+    assert 0 < mn_fpg_bytes <= MN_FPG_FIXTURE_ALLOWANCE
+    assert MN_FPG_FIXTURE_ALLOWANCE == (
+        (mn_fpg_bytes + 64 * 1024 - 1) // (64 * 1024)
+    ) * (64 * 1024)
     existence_bytes = sum(
         path.stat().st_size
         for path in (FIXTURES / EXISTENCE_FIXTURE).rglob("*")
@@ -516,6 +529,7 @@ def test_fixtures_carry_provenance_and_stay_small():
         - year_label_bytes
         - footnote_mark_bytes
         - size_range_bytes
+        - mn_fpg_bytes
         - existence_bytes
         - page_number_bytes
         - imported_gate_bytes
