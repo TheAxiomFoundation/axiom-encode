@@ -1,0 +1,1 @@
+A module whose `rules` hold only `source_relation` records that point to other rules does not land. Apply, both reviewed-candidate promotion lanes and the review record refuse it (`admission:zero-rule-module/pointers-only`), like a module with no rule. A record of type `sets` counts as a rule. Modules already on the base branch stay until they are re-encoded.
