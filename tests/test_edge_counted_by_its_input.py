@@ -246,6 +246,49 @@ def test_the_case_across_the_edge_must_be_the_same_household(across):
     assert _edge_finding(_module(), [BELOW, AT, across])
 
 
+EDGE = "(if cost_reduction > reduction_threshold: {} else: {})"
+OPEN = EDGE.format("points_above_threshold", "0")
+NOTHING = EDGE.format("0", "0")
+
+
+@pytest.mark.parametrize(
+    ("points", "extra", "at", "across", "same"),
+    [
+        # A building without a certificate gets nothing on either side.
+        (
+            EDGE.format("(if certified: points_above_threshold else: 0)", "0"),
+            ("certified", "Boolean"),
+            _case(0.25, 0, certified=False),
+            _case(0.26, 1, certified=True),
+            _case(0.25, 0, certified=True),
+        ),
+        # For a low building the edge changes nothing.
+        (
+            f"if stories > 3: {OPEN} else: {NOTHING}",
+            ("stories", "Count"),
+            _case(0.25, 0, stories=2),
+            _case(0.26, 1, stories=9),
+            _case(0.25, 0, stories=9),
+        ),
+        # The other case would get 3 at the edge, this one gets 2.
+        (
+            EDGE.format("points_above_threshold", "lower_points"),
+            ("lower_points", "Decimal"),
+            _case(0.25, 2, lower_points=2),
+            _case(0.26, 1, lower_points=3),
+            _case(0.25, 3, lower_points=3),
+        ),
+    ],
+    ids=["another fact", "another branch", "another result"],
+)
+def test_the_amounts_come_from_a_case_that_is_the_same_at_the_edge(
+    points, extra, at, across, same
+):
+    content = _module(points, extra)
+    assert _edge_finding(content, [at, across])
+    assert _edge_finding(content, [same, across]) is None
+
+
 def test_the_finding_names_the_case_at_the_edge_and_what_is_missing():
     finding = _edge_finding(_module(), [BELOW, AT, _case(0.26, 0)])
     assert (
