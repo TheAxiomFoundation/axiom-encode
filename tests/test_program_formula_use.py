@@ -126,3 +126,10 @@ def test_the_measure_of_a_declared_type() -> None:
 )
 def test_the_names_that_a_formula_reads(formula, names) -> None:
     assert formula_names(formula) == names
+
+
+def test_a_formula_with_an_unknown_part_has_no_names() -> None:
+    # A number that is too large for the tree is a part that nobody can read.
+    formula = "asked + 1" + "0" * 400
+    assert formula_names("asked + 1") == {"asked"}
+    assert formula_names(formula) is None

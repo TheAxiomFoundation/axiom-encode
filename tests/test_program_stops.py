@@ -29,9 +29,7 @@ from tests.test_program_assemble_joins import (
     _yes,
 )
 
-STOP = (
-    "state_the_people_of_this_household_in_member_of_home_also_if_there_are_no_children"
-)
+STOP = "state_the_people_of_this_household_also_if_there_are_no_children"
 
 
 @pytest.fixture(autouse=True)
@@ -98,8 +96,12 @@ def test_every_answer_that_counts_people_has_a_stop(program: Program) -> None:
         f"the answer of {MANUAL}/root#help"
     )
     assert entries[STOP]["source"].endswith("a stop, no rule of law")
-    assert program.assemble().report["stops"] == [
-        f"{MANUAL}/root#relation.member_of_home"
+    assert program.assemble().report["lists"] == [
+        {
+            "name": "member_of_home",
+            "about": "Household",
+            "fills": [f"{MANUAL}/root#relation.member_of_home"],
+        }
     ]
 
 
@@ -113,79 +115,88 @@ def test_an_entry_that_is_no_stop_is_refused(program: Program) -> None:
     assert any("a rule of its own, 'person_is_stated'" in f for f in failures)
 
 
-def test_the_engine_stops_when_nobody_is_stated(
-    program: Program, tmp_path: Path, real_engine, real_composer
-) -> None:
-    _forms(program)
-    assert program.check() == []
-    composed, artifact = tmp_path / "composed.yaml", tmp_path / "program.json"
-    for command in (
-        [
-            *(real_composer, program.root / PROGRAM_FILE, "-o", composed),
-            *("--rulespec-root", program.root),
-        ],
-        [
-            *(real_engine.binary, "compile-composed", "--program", composed),
-            *("--rulespec-root", program.root, "--output", artifact),
-        ],
-    ):
-        made = subprocess.run(
+MONTH = {"start": "2026-01-01", "end": "2026-01-31"}
+
+
+@pytest.fixture
+def ask(program: Program, tmp_path: Path, real_engine, real_composer):
+    """Build the program, then ask it: (output, inputs, members of relations)."""
+
+    def run(*command, text: str | None = None) -> subprocess.CompletedProcess:
+        return subprocess.run(
             [str(part) for part in command],
+            input=text,
             capture_output=True,
             text=True,
             check=False,
             timeout=HANG_TIMEOUT_SECONDS,
         )
-        assert made.returncode == 0, made.stderr
-    month = {"start": "2026-01-01", "end": "2026-01-31"}
 
-    def ask(output: str, people: dict[str, tuple[bool, str]]) -> str:
-        inputs = [
-            {
-                "name": f"{MANUAL}/root#input.{name}",
-                "entity": "Person",
-                "entity_id": who,
-                "interval": month,
-                "value": {"kind": kind, "value": value},
-            }
-            for who, (adult, pay) in people.items()
-            for name, kind, value in (
-                ("adult", "bool", adult),
-                ("counted_pay", "decimal", pay),
+    composed, artifact = tmp_path / "composed.yaml", tmp_path / "program.json"
+    root = ("--rulespec-root", program.root)
+
+    def answer(output: str, inputs=(), members=()) -> str:
+        if not artifact.exists():
+            assert program.check() == []
+            made = run(
+                real_composer, program.root / PROGRAM_FILE, "-o", composed, *root
             )
-        ]
-        relations = [
-            {
-                "name": f"{MANUAL}/root#relation.member_of_home",
-                "tuple": [who, "home"],
-                "interval": month,
-            }
-            for who in people
-        ]
-        request = {
-            "mode": "explain",
-            "dataset": {"inputs": inputs, "relations": relations},
-            "queries": [
+            assert made.returncode == 0, made.stderr
+            options = ("--program", composed, *root, "--output", artifact)
+            made = run(real_engine.binary, "compile-composed", *options)
+            assert made.returncode == 0, made.stderr
+        dataset = {
+            "inputs": [
                 {
-                    "entity_id": "home",
-                    "period": {"period_kind": "month", **month},
-                    "outputs": [output],
+                    "name": name,
+                    "entity": entity,
+                    "entity_id": who,
+                    "interval": MONTH,
+                    "value": {
+                        "kind": "bool" if isinstance(value, bool) else "decimal",
+                        "value": value,
+                    },
                 }
+                for name, entity, who, value in inputs
+            ],
+            "relations": [
+                {"name": name, "tuple": [who, "home"], "interval": MONTH}
+                for name, who in members
             ],
         }
-        ran = subprocess.run(
-            [str(real_engine.binary), "run-compiled", "--artifact", str(artifact)],
-            input=json.dumps(request),
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=HANG_TIMEOUT_SECONDS,
+        query = {
+            "entity_id": "home",
+            "period": {"period_kind": "month", **MONTH},
+            "outputs": [output],
+        }
+        ran = run(
+            *(real_engine.binary, "run-compiled", "--artifact", artifact),
+            text=json.dumps(
+                {"mode": "explain", "dataset": dataset, "queries": [query]}
+            ),
         )
         if ran.returncode:
             return "stopped: " + ran.stderr
-        [answer] = json.loads(ran.stdout)["results"]
-        [value] = answer["outputs"].values()
+        [result] = json.loads(ran.stdout)["results"]
+        [value] = result["outputs"].values()
         return str(value.get("outcome") or value["value"]["value"])
+
+    return answer
+
+
+def test_the_engine_stops_when_nobody_is_stated(program: Program, ask) -> None:
+    _forms(program)
+
+    def about(output: str, people: dict[str, tuple[bool, str]]) -> str:
+        return ask(
+            output,
+            [
+                (f"{MANUAL}/root#input.{name}", "Person", who, value)
+                for who, values in people.items()
+                for name, value in zip(("adult", "counted_pay"), values, strict=True)
+            ],
+            [(f"{MANUAL}/root#relation.member_of_home", who) for who in people],
+        )
 
     for name in FORMS:
         page = f"{MANUAL}/root#{name}"
@@ -193,10 +204,50 @@ def test_the_engine_stops_when_nobody_is_stated(
             {"ann": (True, "300")},
             {"bo": (False, "0"), "cy": (True, "2000")},
         ):
-            assert ask(f"answer_{name}", people) == ask(page, people), name
+            assert about(f"answer_{name}", people) == about(page, people), name
         # The page's own rule answers about nobody; the program doesn't.
-        assert ask(page, {}) in ("holds", "1000", "0"), name
-        assert STOP in ask(f"answer_{name}", {}), name
+        assert about(page, {}) in ("holds", "1000", "0"), name
+        assert STOP in about(f"answer_{name}", {}), name
+
+
+def test_the_engine_asks_whether_nobody_is_on_a_list(program: Program, ask) -> None:
+    strikers = _of("striker_of_home", "Person", "Household")
+    pay = _usd("out", "100 + sum(striker_of_home.counted_pay)")
+    program.file("root", strikers, pay)
+    program.map()
+    nobody = "no_striker_of_home"
+    ann = [(f"{MANUAL}/root#relation.striker_of_home", "ann")]
+    earns = (f"{MANUAL}/root#input.counted_pay", "Person", "ann", "500")
+
+    assert ask("answer_out", [(nobody, "Household", "home", True)]) == "100"
+    said = [(nobody, "Household", "home", False), earns]
+    assert ask("answer_out", said, ann) == "600"
+    # Nobody is stated and the household says that somebody strikes.
+    assert "state_who_is_in_striker_of_home" in ask("answer_out", said[:1])
+    said[0] = (nobody, "Household", "home", True)
+    assert "somebody_is_stated_in_striker_of_home" in ask("answer_out", said, ann)
+    # Nobody said anything.
+    assert f"missing input `{nobody}`" in ask("answer_out")
+
+
+def test_the_engine_stops_when_two_files_get_other_people(
+    program: Program, ask
+) -> None:
+    program.file("kin", RELATION, _yes("kin", "len(member_of_home) > 1"))
+    out = _yes("out", "len(member_of_home) > 1 and kin")
+    program.file("root", RELATION, out, imports=("kin",))
+    program.map(outputs=("out", "kin"))
+    both = [
+        (f"{MANUAL}/{file}#relation.member_of_home", who)
+        for file in ("root", "kin")
+        for who in ("ann", "bo")
+    ]
+    assert ask("answer_out", members=both) == "holds"
+    for output in ("answer_out", "answer_kin"):
+        for part in (both[:2], both[:3]):
+            assert "state_the_same_people_in_every_relation" in ask(
+                output, members=part
+            ) or STOP in ask(output, members=part)
 
 
 # --- what the program can't stop is refused --------------------------------------------
@@ -249,7 +300,7 @@ def test_a_count_of_payments_needs_no_stop(program: Program) -> None:
     write_facts(program.root, {"price": ("Payment", "amount")})
     result = program.assemble()
     assert result.refusals == []
-    assert result.report["stops"] == []
+    assert result.report["lists"] == []
 
 
 def test_the_stop_stands_on_the_relation_that_somebody_states(program: Program) -> None:
@@ -270,7 +321,8 @@ def test_the_stop_stands_on_the_relation_that_somebody_states(program: Program) 
     program.map()
     result = program.assemble()
     assert result.refusals == []
-    assert result.report["stops"] == [f"{MANUAL}/home#relation.member_of_home"]
+    [stated] = result.report["lists"]
+    assert stated["fills"] == [f"{MANUAL}/home#relation.member_of_home"]
 
     adults["derived_relation"]["source_relation"] = f"{MANUAL}/gone#relation.other"
     program.file("root", adults, count, imports=("home",))
@@ -300,20 +352,19 @@ def test_the_scripts_own_names_are_kept_for_it(program: Program) -> None:
     ]
 
 
-def test_two_relations_of_one_name_have_two_stops() -> None:
-    one, two = (
-        People("x:one", "people", "TaxUnit"),
-        People("x:two", "people", "TaxUnit"),
-    )
+def test_a_list_of_two_relations_has_one_stop_more() -> None:
+    people = People("people", "TaxUnit", ("x:one#relation.a", "x:two#relation.b"))
     answer = Answer(
-        "out", "x:one#out", "TaxUnit", "Judgment", "Year", None, "yes", (two, one)
+        "out", "x:one#out", "TaxUnit", "Judgment", "Year", None, "yes", (people,)
     )
     entries = {entry["name"]: entry for entry in program_entries([answer])}
-    assert entries["stated_in_people_1"]["source_relation"] == "x:one#relation.people"
-    assert entries["stated_in_people_2"]["source_relation"] == "x:two#relation.people"
+    assert entries["stated_in_people_1"]["source_relation"] == "x:one#relation.a"
+    assert entries["stated_in_people_2"]["source_relation"] == "x:two#relation.b"
+    assert entries["people_is_one_list"]["formula"] == (
+        "if len(stated_in_people_1) == len(stated_in_people_2): 1 "
+        "else: state_the_same_people_in_every_relation_of_people"
+    )
     assert entries["answer_out"]["formula"] == (
-        "people_2_is_stated == 1 and people_1_is_stated == 1 and out"
+        "people_is_stated == 1 and people_is_one_list == 1 and out"
     )
-    assert any(
-        name.startswith("state_the_people_of_this_tax_unit_in_") for name in entries
-    )
+    assert "state_the_people_of_this_tax_unit_also_if_there_are_no_children" in entries

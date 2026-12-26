@@ -15,7 +15,8 @@ This module computes the program file from two inputs:
   formulas, imports and signed manifests);
 
 and from the checkout's **list of facts** (``.axiom/composer/facts.yaml``, read by
-``program_facts``), which says what a household may be asked.
+``program_facts``), which says what a household may be asked, and which list of
+people fills which relations.
 
 Every program that it writes is a new one and follows all rules below. The
 hand-written program files before it are not written, changed or judged here.
@@ -42,10 +43,17 @@ and its rule must come from an encoded page.
 the people that somebody stated. Asked about a household of which nobody is
 stated, it finds no one who is barred and no income, which can look like a yes.
 So whatever a formula does with such a count, the program stops first
-(``program_stops``): it holds entries of the script's own, one stop for each
-relation of people that an answer counts, and gives its answers under names of
-its own, ``answer_<output>``. These are the only outputs that it lists. A page's
-rule can still be asked by its full address, without the stop.
+(``program_stops``): it holds entries of the script's own, and gives its answers
+under names of its own, ``answer_<output>``. These are the only outputs that it
+lists. A page's rule can still be asked by its full address, without the stop.
+
+The stops need to know who is meant. Each relation of people that an answer
+counts has to stand in one list of ``.axiom/composer/facts.yaml``, which says
+whether it holds everybody or only some of the people, and which other relations
+hold the same people. Some counts have no stop at all, and are refused: in a
+relation that the reader's own file doesn't declare, where the engine may find
+nobody; of a person's household, unless that person was counted in it; of the
+people of somebody else than the answer is about.
 
 The command never writes into the checkout. ``--dry-run`` or ``--check`` is
 required. ``--dry-run`` prints the report (slots, fills, unfilled slots, landed modules that no
@@ -119,7 +127,15 @@ from axiom_encode.constants import (
     RULESPEC_TEST_FILE_SUFFIX,
 )
 from axiom_encode.formula_tokens import formula_identifiers
-from axiom_encode.program_facts import Fact, FactsError, load_facts
+from axiom_encode.program_facts import (
+    EVERYBODY,
+    FACTS_FILE,
+    Fact,
+    FactsError,
+    StatedList,
+    load_facts,
+    load_lists,
+)
 from axiom_encode.program_formula_use import (
     MONEY,
     NUMBER,
@@ -242,6 +258,8 @@ class Rule:
     source: str | None = None
     #: The relations whose members the formulas count or add up.
     counts: tuple[str, ...] = ()
+    #: Where the rule begins in its file; 0 for a rule that stands in none.
+    line: int = field(default=0, compare=False)
 
     @property
     def ref(self) -> str:
@@ -577,14 +595,34 @@ def _read_module(
         kind=meta.get("kind"),
         citation=citation,
         imports=tuple(_normalize_target(item) for item in imports),
-        rules=_module_rules(data, target, str(path)),
+        rules=_module_rules(data, target, str(path), _rule_lines(data_bytes)),
         signed=digest in hashes.get(rel_path, set()),
         format=data.get("format") if isinstance(data.get("format"), str) else None,
         sha256=digest,
     )
 
 
-def _module_rules(data: Mapping[str, Any], target: str, where: str) -> tuple[Rule, ...]:
+_RULE_NAME = re.compile(rb"^ *(?:- +)?name: *[\"']?(\w+)", re.MULTILINE)
+
+
+def _rule_lines(data_bytes: bytes) -> dict[str, int]:
+    """The first line of the file on which each name is given to something."""
+
+    lines: dict[str, int] = {}
+    at, line = 0, 1
+    for match in _RULE_NAME.finditer(data_bytes):
+        line += data_bytes.count(b"\n", at, match.start())
+        at = match.start()
+        lines.setdefault(match[1].decode(), line)
+    return lines
+
+
+def _module_rules(
+    data: Mapping[str, Any],
+    target: str,
+    where: str,
+    lines: Mapping[str, int] | None = None,
+) -> tuple[Rule, ...]:
     raw_rules = data.get("rules") or []
     if not isinstance(raw_rules, list):
         raise AssembleError(f"{where}: rules must be a list")
@@ -611,6 +649,7 @@ def _module_rules(data: Mapping[str, Any], target: str, where: str) -> tuple[Rul
                 members=_relation_members(raw),
                 source=_source_relation(raw),
                 counts=_counted_relations(raw),
+                line=(lines or {}).get(raw["name"], 0),
             )
         )
     return tuple(rules)
@@ -749,21 +788,19 @@ def _relation_of(
 ) -> Rule | None:
     """The relation that the engine gives ``reader`` under ``name``.
 
-    That is the one of the reader's own file. Without one it is the only one of
-    that name in the program; of several, the engine takes none. A derived
-    relation filters the one that its file names with its address, or one of its
-    own file.
+    That is the one of the reader's own file. Without one the answer depends on the
+    engine: the one that this encoder is tested with counts nobody, a newer one
+    takes the relation of an imported file. So there is none here, which is right
+    for both. A derived relation filters the one that its file names with its
+    address, or one of its own file.
     """
 
-    found = homes.get(name, ())
+    wanted = reader.module
     if reader.source is not None and _short(reader.source) == name:
-        module = reader.source.partition("#")[0] if "#" in reader.source else ""
-        wanted = module or reader.module
-        return next((home for home in found if home.module == wanted), None)
-    own = [home for home in found if home.module == reader.module]
-    if own:
-        return own[0]
-    return found[0] if len(found) == 1 else None
+        wanted = (reader.source.partition("#")[0] if "#" in reader.source else "") or (
+            reader.module
+        )
+    return next((home for home in homes.get(name, ()) if home.module == wanted), None)
 
 
 def _need(
@@ -1174,7 +1211,7 @@ def _scope_mapping(program: str, targets: Iterable[str]) -> dict[str, list[str]]
 def _duplicate_names(
     scope_targets: Sequence[str],
     modules: Mapping[str, Module],
-    entries: Sequence[Mapping[str, Any]],
+    kept: Iterable[str],
 ) -> list[Refusal]:
     """The engine rejects a name that two rules define anywhere in the program."""
 
@@ -1185,8 +1222,7 @@ def _duplicate_names(
             if _is_relation(rule):
                 continue
             owners.setdefault(rule.name, set()).add(target)
-    own = {entry["name"] for entry in entries}
-    taken = own & {
+    taken = set(kept) & {
         name
         for target in _import_closure(scope_targets, modules)
         if target in modules
@@ -1297,95 +1333,191 @@ def _base_relation(
     return relation, ""
 
 
+#: What a household, a unit or a person can have none of. A count of zero is an
+#: answer there. Everything else that is counted is people, or has people.
+_THINGS = frozenset({"Asset", "CoverageMonth", "Payment"})
+
+
+def _count_misfit(
+    reader: Rule, base: Rule, output: Rule, through: Rule | None
+) -> str | None:
+    """Why the program has no stop for what ``reader`` counts in ``base``."""
+
+    own = _own_entity(reader)
+    assert base.members is not None
+    member = _the_other(base.members, own)
+    pair = f"{base.members[0]} and {base.members[1]}"
+    if member is None:
+        return f"{reader.ref} is about {own}, and {base.ref} relates {pair}"
+    if member != PERSON:
+        # Somebody who is counted in this relation has at least that household.
+        if member in _THINGS or through == base:
+            return None
+        return (
+            f"{reader.ref} asks for the {member} of a {own}, the engine finds none if "
+            "nobody states one, and the program has no stop for that"
+        )
+    if own != output.entity:
+        return (
+            f"{reader.ref} counts the people of a {own}, and {output.ref} is about a "
+            f"{output.entity}, so the program has no place for its stop"
+        )
+    if base.members[0] != PERSON:
+        return (
+            f"{base.ref} names {pair} in this order, which axiom-compose can't hand on "
+            "to the engine, so the program can't count its people"
+        )
+    return None
+
+
 def _people_counted(
     output: Rule, result: Walk
-) -> tuple[list[People], list[tuple[str, str]]]:
-    """The relations of people on the way to ``output``.
+) -> tuple[set[Rule], list[tuple[str, str]]]:
+    """The relations of people that somebody has to fill for ``output``.
 
-    Also (relation, why) for each one that the program cannot put a stop to.
+    Also (relation, why) for each count on the way that the program cannot stop.
     """
 
     known, homes = result.known(), result.relations
-    people: set[People] = set()
+    people: set[Rule] = set()
     against: list[tuple[str, str]] = []
-    queue, seen = [output], set()
+    # Each rule with the relation through which its person was counted, if any.
+    queue: list[tuple[Rule, Rule | None]] = [(output, None)]
+    seen: set[tuple[Rule, Rule | None]] = set()
     while queue:
-        reader = queue.pop(0)
-        if reader in seen:
+        reader, through = queue.pop(0)
+        if (reader, through) in seen:
             continue
-        seen.add(reader)
-        own = _own_entity(reader)
+        seen.add((reader, through))
+        bases: set[Rule] = set()
         for name in reader.reads:
             if name not in homes:
-                if name in known:
-                    queue.append(known[name])
                 continue
             home = _relation_of(reader, name, homes)
             if home is None:
                 files = " and ".join(item.module for item in homes[name])
-                why = f"{reader.ref} reads it, {files} define it, and its own file doesn't"
+                why = (
+                    f"{reader.ref} (line {reader.line}) counts it, it stands in "
+                    f"{files}, and its own file doesn't declare it. An engine may find "
+                    f"nobody then: declare it in {reader.module}, or count there and "
+                    "import the result"
+                )
                 against.append((name, why))
-                continue
-            queue.append(home)
-            if name not in reader.counts or reader.source is not None:
                 continue
             base, why = _base_relation(home, homes)
-            if base is None or base.members is None:
+            if base is None:
                 against.append((name, why))
                 continue
-            member = _the_other(base.members, own)
-            pair = f"{base.members[0]} and {base.members[1]}"
-            if member is None:
-                why = f"{reader.ref} is about {own}, and {base.ref} relates {pair}"
-            elif member != PERSON:
+            bases.add(base)
+            queue.append((home, base))
+            if reader.source is not None and _short(reader.source) == name:
+                continue  # what a filter filters is counted by its reader
+            if stopless := _count_misfit(reader, base, output, through):
+                against.append((name, stopless))
+            elif _the_other(base.members or ("", ""), _own_entity(reader)) == PERSON:
+                people.add(base)
+        inside = next(iter(bases)) if len(bases) == 1 else None
+        for name in reader.reads:
+            rule = known.get(name) if name not in homes else None
+            if rule is None:
                 continue
-            elif own != output.entity:
-                why = (
-                    f"{reader.ref} counts the people of a {own}, and {output.ref} is "
-                    f"about a {output.entity}, so the program has no place for its stop"
-                )
-            elif base.members[0] != PERSON:
-                why = (
-                    f"{base.ref} names {pair} in this order, which axiom-compose can't "
-                    "hand on to the engine, so the program can't count its people"
-                )
-            else:
-                people.add(People(base.module, base.name, str(own)))
-                continue
-            against.append((name, why))
-    ordered = sorted(people, key=lambda item: (item.name, item.module))
-    return ordered, list(dict.fromkeys(against))
+            same = _own_entity(rule) in (None, _own_entity(reader))
+            queue.append((rule, through if same else inside))
+    return people, list(dict.fromkeys(against))
 
 
-def _answers(slot_map: SlotMap, result: Walk) -> tuple[list[Answer], list[Refusal]]:
+def _address(relation: Rule) -> str:
+    return f"{relation.module}#relation.{relation.name}"
+
+
+def _filled(
+    counted: Iterable[Rule], lists: Mapping[str, StatedList]
+) -> tuple[dict[Rule, People], list[Refusal]]:
+    """The list that fills each relation of people, and each one without a right list."""
+
+    label = "/".join(FACTS_FILE)
+    refusals: list[Refusal] = []
+    stated: dict[Rule, StatedList] = {}
+    by_name: dict[str, StatedList] = {}
+    everybody: dict[str, StatedList] = {}
+    for relation in sorted(set(counted), key=lambda rule: rule.ref):
+        ref, entry = _address(relation), lists.get(_address(relation))
+        if entry is None:
+            why = f"no list in {label} fills {ref}, so nobody would be asked for it"
+        elif (entry.of, entry.about) != relation.members:
+            pair = " and ".join(relation.members or ())
+            why = (
+                f"{ref} relates {pair}, and the list {entry.name} in {label} is of "
+                f"{entry.of} about {entry.about}"
+            )
+        elif (other := by_name.setdefault(relation.name, entry)) != entry:
+            why = (
+                f"two files have a relation of this name, and {label} fills them from "
+                f"two lists, {other.name} and {entry.name}: the same people have to be "
+                "stated in both, or one page needs another name"
+            )
+        elif (
+            entry.holds == EVERYBODY
+            and (other := everybody.setdefault(entry.about, entry)) != entry
+        ):
+            why = (
+                f"{other.name} and {entry.name} in {label} both hold everybody of a "
+                f"{entry.about}: that is one list"
+            )
+        else:
+            stated[relation] = entry
+            continue
+        refusals.append(Refusal(relation.name, "people", why))
+    return {
+        relation: People(
+            name=entry.name,
+            holder=entry.about,
+            relations=tuple(_address(item) for item in stated if stated[item] == entry),
+            nobody=entry.nobody,
+        )
+        for relation, entry in stated.items()
+    }, refusals
+
+
+def _answers(
+    slot_map: SlotMap, result: Walk, lists: Mapping[str, StatedList]
+) -> tuple[list[Answer], list[Refusal]]:
     """The program's answers with their stops, and each one that has none."""
 
-    answers, refusals = [], []
+    refusals: list[Refusal] = []
+    counted: dict[Rule, set[Rule]] = {}
     for name in slot_map.outputs:
         rule = result.reached.get(name)
         if rule is None or rule.kind != "derived":
             continue  # said about the output
-        people, against = _people_counted(rule, result)
+        counted[rule], against = _people_counted(rule, result)
         refusals += [Refusal(relation, "people", why) for relation, why in against]
+    # A list is one for the whole program: an answer that rests on one of its
+    # relations stops also when another one holds other people.
+    filled, without = _filled((item for way in counted.values() for item in way), lists)
+    refusals += without
+    answers = []
+    for rule, way in counted.items():
+        people = {filled[relation] for relation in way if relation in filled}
         measure = measure_of(rule.dtype, rule.unit)
         kind = measure.kind if measure else ""
         if kind == YES_NO:
             kind = "yes" if str(rule.dtype).lower() == "judgment" else "truth"
         elif kind in (MONEY, NUMBER):
             kind = "number"
-        elif people:
+        elif way:
             why = f"counts people, and the program has no stop for a {rule.dtype}"
-            refusals.append(Refusal(name, "output", why))
+            refusals.append(Refusal(rule.name, "output", why))
         answers.append(
             Answer(
-                name=name,
+                name=rule.name,
                 ref=rule.ref,
                 entity=str(rule.entity),
                 dtype=str(rule.dtype),
                 period=str(rule.period),
                 unit=rule.unit,
                 kind=kind,
-                people=tuple(people),
+                people=tuple(sorted(people, key=lambda item: item.name)),
             )
         )
     return answers, list(dict.fromkeys(refusals))
@@ -1538,6 +1670,8 @@ def assemble(
     slot_map: SlotMap,
     modules: Mapping[str, Module],
     facts: Mapping[str, Fact] | None = None,
+    lists: Mapping[str, StatedList] | None = None,
+    elsewhere: Mapping[str, Sequence[str]] | None = None,
 ) -> Assembly:
     for root in slot_map.roots:
         if root not in modules:
@@ -1572,12 +1706,17 @@ def assemble(
     day = _program_day(slot_map.period)
     refusals.extend(_output_refusals(slot_map, final))
     refusals.extend(_rule_refusals(final, day))
-    answers, without = _answers(slot_map, final)
+    answers, without = _answers(slot_map, final, lists or {})
     refusals.extend(without)
     entries = program_entries(answers)
+    stated = sorted(
+        {people for item in answers for people in item.people}, key=lambda p: p.name
+    )
+    kept = {entry["name"] for entry in entries}
+    kept |= {people.nobody for people in stated if people.nobody is not None}
     refusals.extend(
         item
-        for item in _duplicate_names(scope_targets, modules, entries)
+        for item in _duplicate_names(scope_targets, modules, kept)
         if item.slot not in final.conflicts
     )
     refusals.extend(
@@ -1658,12 +1797,23 @@ def assemble(
         "scope": scope_targets,
         "fills": {"by_name": dict(sorted(final.by_name.items()))},
         "refusals": [item.to_dict() for item in refusals],
-        # Relations of people: the program stops when nobody is stated in one.
-        "stops": sorted({people.ref for item in answers for people in item.people}),
+        # Each list of people that an answer counts: the relations that have to be
+        # filled from it, and the fact that says that nobody is on it.
+        "lists": [
+            {"name": item.name, "about": item.holder, "fills": list(item.relations)}
+            | ({"nobody": item.nobody} if item.nobody is not None else {})
+            for item in stated
+        ],
         "notes": [
             f"{name} is asked as a fact; the pool has the name too{near}"
             for name in sorted(final.slots)
             if name not in refused and (near := _near(name, final))
+        ]
+        + [
+            f"{name} is asked as a fact, and outside the slot map's pool "
+            f"{' and '.join(found)} works it out"
+            for name in sorted(final.slots)
+            if (found := (elsewhere or {}).get(name))
         ],
         "unfilled_slots": unfilled,
         "unread_landed_modules": unread,
@@ -2279,8 +2429,8 @@ def _print_report(
     print(f"by-name fills: {len(report['fills']['by_name'])}")
     for item in report["refusals"]:
         print(f"REFUSED {item['op']} {item['slot']}: {item['reason']}")
-    for ref in report["stops"]:
-        print(f"stops when nobody is stated in {ref}")
+    for item in report["lists"]:
+        print(f"list {item['name']} fills {', '.join(item['fills'])}")
     for note in report["notes"]:
         print(f"note: {note}")
     declared = [item for item in report["unfilled_slots"] if "unit" in item]
@@ -2312,13 +2462,47 @@ def _print_report(
 SLOT_MAP_SUFFIX = ".slot-map.yaml"
 
 
+_JURISDICTION = re.compile(r"[a-z]{2}(-[a-z0-9]+)*")
+
+
+def _worked_out_elsewhere(
+    root: Path, names: Iterable[str], modules: Mapping[str, Module]
+) -> dict[str, list[str]]:
+    """The files that define one of ``names`` and that ``modules`` doesn't have."""
+
+    wanted = set(names)
+    if not wanted:
+        return {}
+    words = "|".join(re.escape(name) for name in sorted(wanted)).encode()
+    defines = re.compile(rb"\bname:\s*[\"']?(?:" + words + rb")\b")
+    found: dict[str, list[str]] = {}
+    for base in sorted(root.iterdir()):
+        if not _JURISDICTION.fullmatch(base.name) or not base.is_dir():
+            continue
+        for path in sorted(base.rglob(f"*{RULESPEC_FILE_SUFFIX}")):
+            target = f"{base.name}:{path.relative_to(base).as_posix()}"
+            target = target[: -len(RULESPEC_FILE_SUFFIX)]
+            if path.name.endswith(RULESPEC_TEST_FILE_SUFFIX) or target in modules:
+                continue
+            if not defines.search(path.read_bytes()):
+                continue
+            for rule in _read_module(root, path, target, {}).value_rules():
+                if rule.name in wanted:
+                    found.setdefault(rule.name, []).append(target)
+    return found
+
+
 def _load_inputs(
     root: Path, slot_map: SlotMap
-) -> tuple[dict[str, Module], dict[str, Fact]]:
-    """The modules and the listed facts of a checkout."""
+) -> tuple[
+    dict[str, Module], dict[str, Fact], dict[str, StatedList], dict[str, list[str]]
+]:
+    """The modules, the facts and lists, and who else works out a listed fact."""
 
     prefixes = {*slot_map.pool, *slot_map.roots, *slot_map.report_unread}
-    return index_modules(root, sorted(prefixes)), load_facts(root)
+    modules, facts = index_modules(root, sorted(prefixes)), load_facts(root)
+    elsewhere = _worked_out_elsewhere(root, facts, modules)
+    return modules, facts, load_lists(root), elsewhere
 
 
 def check_one(
@@ -2331,8 +2515,8 @@ def check_one(
 
     try:
         slot_map = load_slot_map(slot_map_path)
-        modules, facts = _load_inputs(root, slot_map)
-        assembly = assemble(slot_map, modules, facts)
+        modules, *listed = _load_inputs(root, slot_map)
+        assembly = assemble(slot_map, modules, *listed)
         wanted = {
             modules[target].path: modules[target].sha256
             for target in input_modules(assembly, modules)
@@ -2673,8 +2857,8 @@ def run_programs(argv: Iterable[str]) -> int:
             return 2
     try:
         slot_map = load_slot_map(options.slot_map)
-        modules, facts = _load_inputs(root, slot_map)
-        assembly = assemble(slot_map, modules, facts)
+        modules, *listed = _load_inputs(root, slot_map)
+        assembly = assemble(slot_map, modules, *listed)
         comparison = None
         if not options.no_compare:
             current = root / slot_map.program_file

@@ -67,18 +67,30 @@ def _since(rule: dict, start: str | None, end: str | None = None) -> dict:
     return rule
 
 
+def stated_list(name: str, *fills: str, about: str = "Household", nobody=None) -> dict:
+    entry = {"name": name, "of": "Person", "about": about, "holds": "everybody"}
+    if nobody is not None:
+        entry |= {"holds": "some", "nobody": nobody}
+    return {**entry, "fills": list(fills)}
+
+
 class Program:
     """A made-up program: the files under one folder, their slot map and facts."""
 
     def __init__(self, tmp_path: Path) -> None:
         self.root = tmp_path / "rulespec-us"
         self.slots = tmp_path / "slots.yaml"
+        #: Each relation of people, with the two that it relates.
+        self.people: dict[str, tuple[str, str]] = {}
         write_facts(self.root, FACTS)
 
     def file(
         self, name: str, *rules: dict, page: str | None = None, imports=(), kind=None
     ):
-        """Write ``<manual>/<name>.yaml``, on a page of its own unless one is given."""
+        """Write ``<manual>/<name>.yaml``, on a page of its own unless one is given.
+
+        Its relations of people go into the lists: those of one name into one.
+        """
 
         path = self.root / STATE / f"{name}.yaml"
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -89,7 +101,34 @@ class Program:
             imports=[f"{MANUAL}/{item}" for item in imports],
         )
         path.write_text(yaml.safe_dump(payload, sort_keys=False))
+        here = f"{MANUAL}/{name}#relation."
+        self.people = {
+            ref: pair for ref, pair in self.people.items() if not ref.startswith(here)
+        } | {
+            here + rule["name"]: tuple(rule["data_relation"]["arguments"])
+            for rule in rules
+            if (rule.get("data_relation") or {}).get("arguments", [""])[0] == "Person"
+        }
+        facts = json.loads(self.root.joinpath(*FACTS_FILE).read_text())["facts"]
+        write_facts(
+            self.root,
+            {item["name"]: (item["about"], item["kind"]) for item in facts},
+            self.lists(),
+        )
         return path
+
+    def lists(self) -> list[dict]:
+        """``member_of_...`` holds everybody, any other relation some people."""
+
+        lists: dict[tuple[str, str], list[str]] = {}
+        for ref, (_, holder) in sorted(self.people.items()):
+            lists.setdefault((ref.rpartition(".")[2], holder), []).append(ref)
+        return [
+            stated_list(relation, *refs, about=holder)
+            if relation.startswith("member_of_")
+            else stated_list(relation, *refs, about=holder, nobody=f"no_{relation}")
+            for (relation, holder), refs in lists.items()
+        ]
 
     def map(self, roots=("root",), outputs=("out",), **extra) -> None:
         self.slots.write_text(
@@ -390,10 +429,9 @@ def test_the_members_of_a_relation_are_not_taken_by_the_name_alone(
     program.file("who", _yes("passes", "adult", entity="Person"))
     program.file("home", RELATION, _usd("other", "asked"))
     program.map(roots=("root", "home"), outputs=("out", "other"))
-    [reason] = program.reasons()
-    assert reason.startswith(
-        f"name member_of_home: {MANUAL}/root#out would get {MANUAL}/home#member_of_home "
-        "only because the names are equal"
+    assert any(
+        reason.startswith(f"people member_of_home: {MANUAL}/root#out (line ")
+        for reason in program.reasons()
     )
 
     program.file(
@@ -576,19 +614,34 @@ def test_the_relation_of_the_readers_own_file_counts(program: Program) -> None:
     assert "(Person)" in program.slot("passes")["same_name_other_entity"][0]
 
 
-def test_a_relation_with_two_homes_elsewhere_is_nobodys(program: Program) -> None:
-    # The engine gives the reader neither of them and counts nobody.
+@pytest.mark.parametrize("page", [None, "us-xx/manual/one-page"])
+def test_a_relation_of_another_file_is_nobodys(
+    program: Program, page: str | None
+) -> None:
+    # The pinned engine looks in the reader's own file only, imported or not, and
+    # counts nobody although somebody is stated. Newer ones take an imported one.
+    imports = () if page else ("home",)
+    program.file("home", RELATION, _usd("home", "asked"), page=page)
+    program.file("root", _usd("out", "len(member_of_home)"), page=page, imports=imports)
+    program.map(roots=("root", "home"), outputs=("out", "home"))
+    text = (program.root / STATE / "root.yaml").read_text().splitlines()
+    line = next(at for at, row in enumerate(text, 1) if row.strip() == "- name: out")
+    reason = (
+        f"people member_of_home: {MANUAL}/root#out (line {line}) counts it, it stands "
+        f"in {MANUAL}/home, and its own file doesn't declare it. An engine may find "
+        f"nobody then: declare it in {MANUAL}/root, or count there and import the "
+        "result"
+    )
+    assert program.reasons() == [reason]
+
+    # Both ways out.
     program.file(
-        "root", _usd("out", "len(member_of_home) * 10"), imports=("one", "two")
+        "root", RELATION, _usd("out", "len(member_of_home)"), page=page, imports=imports
     )
-    program.file("one", RELATION, _usd("one", "asked"))
-    program.file("two", RELATION, _usd("two", "asked"))
-    program.map()
-    [reason] = program.reasons()
-    assert reason == (
-        f"people member_of_home: {MANUAL}/root#out reads it, {MANUAL}/one and "
-        f"{MANUAL}/two define it, and its own file doesn't"
-    )
+    assert program.reasons() == []
+    program.file("home", RELATION, _usd("home", "len(member_of_home)"), page=page)
+    program.file("root", _usd("out", "home"), page=page, imports=imports)
+    assert program.reasons() == []
 
 
 def test_a_relation_that_no_file_has_is_no_fact(program: Program) -> None:

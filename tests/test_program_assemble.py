@@ -127,16 +127,31 @@ def _tree(root: Path, *, order=None) -> None:
     )
 
 
-def write_facts(root: Path, facts: dict[str, tuple[str, str]]) -> None:
-    """The list of facts: each name with whom it is about and its kind."""
+def write_facts(
+    root: Path, facts: dict[str, tuple[str, str]], lists: list[dict] | None = None
+) -> None:
+    """The facts: each name with whom it is about and its kind.
+
+    Without ``lists`` the ones that the file has stay in it. The fact that nobody
+    is on a list is added to the facts.
+    """
 
     path = root.joinpath(*FACTS_FILE)
+    if lists is None:
+        lists = json.loads(path.read_text())["lists"] if path.exists() else []
+    nobody = {
+        item["nobody"]: (item["about"], "yes or no")
+        for item in lists
+        if "nobody" in item
+    }
     path.parent.mkdir(parents=True, exist_ok=True)
     entries = [
         {"name": name, "about": about, "kind": kind}
-        for name, (about, kind) in facts.items()
+        for name, (about, kind) in {**nobody, **facts}.items()
     ]
-    path.write_text(json.dumps({"schema": FACTS_SCHEMA, "facts": entries}))
+    path.write_text(
+        json.dumps({"schema": FACTS_SCHEMA, "facts": entries, "lists": lists})
+    )
 
 
 def _slot_map(path: Path, unfilled=None) -> Path:
@@ -233,8 +248,8 @@ def test_output_is_byte_reproducible_across_runs_and_checkouts(
 
 def _compare(root: Path, slots: Path) -> dict:
     loaded = pa.load_slot_map(slots)
-    modules, facts = pa._load_inputs(root, loaded)
-    result = pa.assemble(loaded, modules, facts)
+    modules, *listed = pa._load_inputs(root, loaded)
+    result = pa.assemble(loaded, modules, *listed)
     return pa.compare(loaded, modules, result, root / loaded.program_file)
 
 
