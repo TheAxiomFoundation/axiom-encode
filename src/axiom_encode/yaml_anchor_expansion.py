@@ -26,6 +26,8 @@ repeated key, an alias inside its own anchor, an explicit tag, a file that does
 not parse, and a result larger than the limit: `MAX_EXPANDED_BYTES`, or the
 ``max_bytes`` of the caller. The later staging steps and checks treat such a text
 as they did before.
+
+`write_repeats_as_aliases` goes the other way, for a prompt only.
 """
 
 from __future__ import annotations
@@ -36,7 +38,11 @@ from dataclasses import dataclass
 import yaml
 
 from .generalist_review_record import review_content_sha256
-from .yaml_serialization import Yaml12SafeDumper, is_yaml12_core_non_string
+from .yaml_serialization import (
+    Yaml12SafeDumper,
+    is_yaml12_core_non_string,
+    safe_dump_yaml,
+)
 
 #: The largest text this step writes, in UTF-8 bytes. A larger one is not used.
 MAX_EXPANDED_BYTES = 512 * 1024
@@ -379,6 +385,54 @@ def _means_the_same(text: str, expanded: str) -> bool:
         _same_tree(yaml.compose(text, Loader=loader), yaml.compose(expanded, loader))
         for loader in (yaml.SafeLoader, libyaml)
     )
+
+
+def write_repeats_as_aliases(text: str) -> str | None:
+    """The cases of a companion test, with an alias for each value they repeat.
+
+    A case with 360 equal rows becomes one row and 359 aliases. An alias stands
+    for a list or mapping of its own case, so that a reader can copy one case
+    without the others. Returns None if the text is no list of cases, if no case
+    repeats anything, or if the result does not load as equal data.
+    """
+
+    repeats = False
+
+    def share(value: object, seen: dict[tuple[object, ...], object]) -> object:
+        nonlocal repeats
+        shared: dict[object, object] | list[object]
+        if isinstance(value, dict):
+            shared = {key: share(item, seen) for key, item in value.items()}
+            parts = [part for pair in shared.items() for part in pair]
+        elif isinstance(value, list):
+            shared = parts = [share(item, seen) for item in value]
+        else:
+            return value
+        if not shared:
+            return shared
+        # Equal lists and mappings inside are one object by now. `repr` tells
+        # `1`, `1.0`, `true` and `'1'` from each other.
+        mark = (
+            type(shared),
+            *(
+                id(part) if isinstance(part, (dict, list)) and part else repr(part)
+                for part in parts
+            ),
+        )
+        first = seen.setdefault(mark, shared)
+        repeats = repeats or first is not shared
+        return first
+
+    try:
+        cases = yaml.safe_load(text)
+        if not isinstance(cases, list):
+            return None
+        short = safe_dump_yaml(
+            [share(case, {}) for case in cases], sort_keys=False, allow_unicode=True
+        )
+        return short if repeats and same_data(yaml.safe_load(short), cases) else None
+    except (yaml.YAMLError, ValueError, RecursionError):
+        return None
 
 
 def expand_yaml_anchors(text: str, *, max_bytes: int | None = None) -> str:

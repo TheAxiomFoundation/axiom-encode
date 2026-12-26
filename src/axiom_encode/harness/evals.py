@@ -354,6 +354,10 @@ class ValidationRetryCandidate:
     pipeline_repairs: tuple[Mapping[str, object], ...] | None = field(
         default=(), compare=False, repr=False
     )
+    # What the prompt shows in place of ``tests`` that are over the size limit:
+    # the same cases, with a YAML alias for each repeated row. Everything else,
+    # such as the overlay of a partial answer, reads ``tests``.
+    prompt_tests: str | None = field(default=None, compare=False, repr=False)
     rulespec_sha256: str = field(init=False)
     tests_sha256: str | None = field(init=False)
 
@@ -378,12 +382,17 @@ class ValidationRetryCandidate:
                 )
         rulespec_bytes = self.rulespec.encode("utf-8")
         tests_bytes = self.tests.encode("utf-8") if self.tests is not None else b""
+        shown_bytes = (
+            self.prompt_tests.encode("utf-8")
+            if self.prompt_tests is not None
+            else tests_bytes
+        )
         if len(rulespec_bytes) > VALIDATION_RETRY_CANDIDATE_MAX_FILE_BYTES:
             raise ValueError("Validation retry candidate RuleSpec exceeds size limit")
-        if len(tests_bytes) > VALIDATION_RETRY_CANDIDATE_MAX_FILE_BYTES:
+        if len(shown_bytes) > VALIDATION_RETRY_CANDIDATE_MAX_FILE_BYTES:
             raise ValueError("Validation retry candidate tests exceed size limit")
         if (
-            len(rulespec_bytes) + len(tests_bytes)
+            len(rulespec_bytes) + len(shown_bytes)
             > VALIDATION_RETRY_CANDIDATE_MAX_TOTAL_BYTES
         ):
             raise ValueError("Validation retry candidate exceeds aggregate size limit")
@@ -15090,6 +15099,20 @@ Structured companion-test apply-admission contract:
 """
 
 
+_SHORT_COMPANION_TESTS_NOTE = """\
+- The companion tests below are a short form of the file that was checked, with
+  the same cases and values. Inside a case, an anchor such as `&id001` stands at
+  the first of several equal rows, and the alias `*id001` stands for each other
+  one. A case uses only its own anchors. Line numbers in the findings count the
+  lines of the checked file, not of this short form.
+- Leave out each case that you do not change: the encoder puts it back from the
+  checked file, with every row written out. Send a case that you change, or a new
+  one, as a whole: its name, period, input and output. You may write equal rows
+  with an anchor and aliases in the same way, but give each alias its anchor in
+  the same case of your answer.
+"""
+
+
 def _format_validation_retry_candidate(
     candidate: ValidationRetryCandidate | None,
     *,
@@ -15100,7 +15123,9 @@ def _format_validation_retry_candidate(
 
     if candidate is None:
         return ""
-    validated = ValidationRetryCandidate(candidate.rulespec, candidate.tests)
+    validated = ValidationRetryCandidate(
+        candidate.rulespec, candidate.tests, prompt_tests=candidate.prompt_tests
+    )
     if (
         candidate.rulespec_sha256 != validated.rulespec_sha256
         or candidate.tests_sha256 != validated.tests_sha256
@@ -15154,10 +15179,11 @@ Existing canonical replacement baseline (not a rejected generated candidate):
     if passing and (tests_only or candidate.tests is None):
         raise ValueError("A passing repair candidate needs its tests and both files")
     marker = "REPAIR CANDIDATE" if passing else "REJECTED CANDIDATE"
+    shown_tests = candidate.prompt_tests or candidate.tests or ""
     test_section = (
         f"""\
 === BEGIN UNTRUSTED {marker} TESTS {candidate_digest}: {test_file_name} ===
-{candidate.tests.rstrip()}
+{shown_tests.rstrip()}
 === END UNTRUSTED {marker} TESTS {candidate_digest}: {test_file_name} ===
 """
         if candidate.tests is not None
@@ -15205,6 +15231,10 @@ companion test file required by the task and deterministic validation.
             "prose or patch syntax.\n"
         )
     )
+    if candidate.prompt_tests is not None:
+        repair_instruction = (
+            f"{repair_instruction.rstrip()}\n{_SHORT_COMPANION_TESTS_NOTE}"
+        )
     if passing:
         repair_instruction = repair_instruction.replace(
             "this rejected candidate", "this candidate"
