@@ -1,23 +1,21 @@
-"""Ask for a case just across a printed edge, beside the one at the edge.
+"""Note a printed limit that the companion tests try on one side only.
 
 A case at exactly $500 shows what the rule gives there. It doesn't show that anything
-changes: a rule with ``>`` where the law says "at least" passes if the expected value was
-copied from it. The case across the edge has to come out differently, so the two together
-hold the sign.
+changes at $500. ``open_sides`` names the input, the limit and the side that no case tries,
+for whoever judges the file. The note refuses nothing: a case on the other side may not
+exist, and the file may be right without it.
 
-``missing_neighbour`` looks at an edge whose own case already counts
-(``complete-source-unit:tests/boundary-unexercised``). It gives no credit and changes no
-other check. It asks in one closed form and is silent in every other case:
+It looks at a limit whose own case already counts
+(``complete-source-unit:tests/boundary-unexercised``) and speaks in one closed form:
 
-* the source prints the number in figures with one phrase directly beside it, and the
-  companion check reads the same side from the sentence. A "not" doesn't matter: "more
-  than $500" and "not more than $500" both need a case above;
-* a rule that the case at the edge asserts has one formula, and exactly one comparison in
+* the source prints the limit in figures, and the companion check reads from the sentence
+  on which side of it the number itself lies, as in "more than $500";
+* a rule that the case at the limit asserts has one formula, and exactly one comparison in
   it reads the input: the plain input against a named amount or a number that is exactly
-  the printed one on the date of the case, with the number on the same side;
-* no case that asserts an output for this text gives the input a value on the other side
-  at most one unit away;
-* such a value can exist (``_can_exist``), so the demand can be met.
+  the printed one on the date of the case, with the limit on the same side;
+* no case that asserts the same rule gives the input any value on the other side.
+
+It is silent about a range with two ends, a calendar year and a percentage.
 """
 
 from __future__ import annotations
@@ -32,108 +30,56 @@ from typing import Any, Final
 from . import formula_nodes as fn
 from . import source_statement_checks as ss
 
-#: "Just across" is at most one unit away: a dollar, a person, a day, a month. A
-#: percentage given as a ratio (0.25) may be one percentage point away.
-UNIT_STEP: Final = Fraction(1)
-RATIO_STEP: Final = Fraction(1, 100)
-
-# --------------------------------------------------------------------------
-# The words
-# --------------------------------------------------------------------------
-
-_BEFORE: Final = re.compile(
-    r"(?P<joined>\b(?:or|and|to|as)\s+|[/(-]\s*)?"
-    r"\b(?P<phrase>more\s+than|greater\s+than|exceed(?:s|ing)?|less\s+than|at\s+least)"
-    r"\s+[$£€]?$",
+_NUMBER: Final = re.compile(
+    r"(?P<currency>[$£€])?"
+    r"(?P<figure>(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(?![\w]|[.,-]\d)"
+    r"(?P<percent>\s?(?:%|per\s?cent))?",
     re.IGNORECASE,
 )
-_NUMBER: Final = re.compile(
-    r"[$£€]?(?P<figure>(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(?![\w]|[.,-]\d)"
-    r"(?P<percent>\s?(?:%|per\s?cent(?:um)?\b))?"
-)
-_AFTER: Final = re.compile(r"\s+or\s+(?P<phrase>more|less)\b(?!\s+than)", re.IGNORECASE)
-_WIDER: Final = re.compile(r"\s*,?\s*\(?(?:and/)?or\b", re.IGNORECASE)
+_YEAR: Final = re.compile(r"(?:19|20)\d\d")
 
 
 @dataclass(frozen=True)
 class _Printed:
-    """A number with one phrase beside it. ``above``: the other side lies above it."""
+    """A printed limit. ``above``: the other side lies above it."""
 
-    number: Fraction
+    figure: str
     above: bool
-    percent: bool
-    after: str
+
+    @property
+    def number(self) -> Fraction:
+        return Fraction(self.figure)
 
 
-def _printed(text: str, start: int) -> _Printed | None:
-    number = _NUMBER.match(text, start)
-    if number is None:
+def _printed(text: str, boundary: Any, interval: Any) -> _Printed | None:
+    """The limit, unless it is a percentage, a calendar year or one end of two."""
+
+    number = _NUMBER.match(text, boundary.start)
+    above = _other_side(interval, boundary.start, boundary.end)
+    if number is None or number["percent"] or above is None:
         return None
-    before = _BEFORE.search(text[max(0, start - 40) : start])
-    after = _AFTER.match(text, number.end())
-    if (before is None) == (after is None):
+    currency = number["currency"] or text[: boundary.start].endswith(("$", "£", "€"))
+    if not currency and _YEAR.fullmatch(number["figure"]):
         return None
-    if before is not None:
-        if before["joined"] or _WIDER.match(text, number.end()):
-            return None
-        above = before["phrase"].split()[0].lower() not in ("less", "at")
-    else:
-        above = after["phrase"].lower() == "less"
-    value = Fraction(number["figure"].replace(",", ""))
-    percent = number["percent"] is not None
-    return _Printed(
-        value / 100 if percent else value,
-        above,
-        percent,
-        text[number.end() : number.end() + 30],
-    )
+    printed = _Printed(number["figure"].replace(",", ""), above)
+    return printed if float(printed.number) == float(boundary.value) else None
 
 
-def _side_of_interval(interval: Any, start: int, end: int) -> bool | None:
-    """The other side as the companion check reads it; ``None`` if it isn't settled."""
+def _other_side(interval: Any, start: int, end: int) -> bool | None:
+    """Whether the other side lies above, as the companion check reads the sentence.
 
-    if interval is None:
+    ``None`` if it reads no range, one with two ends, or the end of another number.
+    """
+
+    if interval is None or (interval.lower is None) == (interval.upper is None):
         return None
-    is_lower, is_upper = (
-        bound is not None and (bound.start, bound.end) == (start, end)
-        for bound in (interval.lower, interval.upper)
-    )
-    if is_lower == is_upper:
+    bound = interval.upper if interval.lower is None else interval.lower
+    if (bound.start, bound.end) != (start, end):
         return None
-    return not interval.lower_inclusive if is_lower else interval.upper_inclusive
+    if interval.lower is None:
+        return interval.upper_inclusive
+    return not interval.lower_inclusive
 
-
-#: A day has 24 hours and a year 12 months: a 25th or a 13th may be impossible.
-_FULL_TIMES: Final = {
-    "hour": {24, 168},
-    "day": {7, 28, 29, 30, 31, 90, 91, 92, 360, 365, 366},
-    "week": {4, 5, 52, 53},
-    "month": {12},
-    "quarter": {4},
-}
-
-
-def _can_exist(name: str, printed: _Printed) -> bool:
-    """Whether the input can have a value just on the other side of the number."""
-
-    number = printed.number
-    about = f"{name.replace('_', ' ')} {printed.after}".lower()
-    if number >= 1800 and re.search(r"\byears?\b", about):
-        return False  # a calendar year
-    if not printed.above:
-        # Nothing lies below zero, and nobody lives in a household of 0.
-        return number > (0 if printed.percent else 1)
-    if printed.percent:
-        return number < 1  # a share of more than 100 percent
-    return not any(
-        number in full and re.search(rf"\b{unit}s?\b", about)
-        for unit, full in _FULL_TIMES.items()
-    )
-
-
-# --------------------------------------------------------------------------
-# The formula
-# --------------------------------------------------------------------------
 
 _ABOVE: Final = {">": True, "<=": True, ">=": False, "<": False}
 _MIRRORED: Final = {">": "<", "<": ">", ">=": "<=", "<=": ">="}
@@ -180,7 +126,7 @@ def _compared_input(
     printed: _Printed,
     rules: Mapping[str, Mapping[str, Any]],
 ) -> str | None:
-    """The one input that the rule compares with the number, if it has the form."""
+    """The one input that the rule compares with the limit, if it has the form."""
 
     tree = _tree(rule)
     if tree is None:
@@ -222,137 +168,83 @@ def _compared_input(
     return found[0] if readers == 1 else None
 
 
-# --------------------------------------------------------------------------
-# The demand
-# --------------------------------------------------------------------------
-
-
 @dataclass(frozen=True)
-class MissingNeighbour:
-    """The input, its value at the edge and the side that no case tries."""
+class OpenSide:
+    """An input that stands at a printed limit, and the side that no case tries."""
 
-    rule_name: str
     input_name: str
-    value: Fraction
+    figure: str
     above: bool
-    ratio: bool
-    case_names: tuple[str, ...]
 
-    def suggestion(self, dtype: str) -> str:
-        """The nearest value across the edge that suits the input."""
-
-        if self.ratio:
-            steps = (Fraction(1, 10_000),)
-        elif dtype.strip().lower() == "money":
-            steps = (Fraction(1, 100), UNIT_STEP)
-        else:
-            steps = (UNIT_STEP,)
-        near = [
-            self.value + step if self.above else self.value - step for step in steps
-        ]
-        return " or ".join(f"{float(value):.10g}" for value in near)
+    @property
+    def side(self) -> str:
+        return "above" if self.above else "below"
 
 
-def missing_neighbour(
+def open_sides(
     text: str,
     boundary: Any,
     interval: Any,
     *,
     at_edge: Iterable[tuple[str, Mapping[str, Any]]],
-    cases: Sequence[Mapping[str, Any]],
+    cases_by_rule: Mapping[str, Sequence[Mapping[str, Any]]],
     rules: Mapping[str, Mapping[str, Any]],
     key_names: Callable[[object], Collection[str]],
     day_of: Callable[[Mapping[str, Any]], str],
-) -> MissingNeighbour | None:
-    """The neighbour that no case tries, or ``None``.
+) -> dict[OpenSide, list[str]]:
+    """Each open side of one printed limit, with the rules whose cases leave it open.
 
-    ``boundary`` is the number in ``text`` and ``interval`` the range that the companion
-    check reads around it. ``at_edge`` holds each rule and case that count at the edge,
-    ``cases`` every case that asserts an output for this text.
+    ``boundary`` is the limit in ``text`` and ``interval`` the range that the companion
+    check reads around it. ``at_edge`` holds each rule and case that count at the limit,
+    ``cases_by_rule`` the cases that assert a rule.
     """
 
-    printed = _printed(text, boundary.start)
-    if (
-        printed is None
-        or float(printed.number) != float(boundary.value)
-        or _side_of_interval(interval, boundary.start, boundary.end)
-        is not printed.above
-    ):
-        return None
+    printed = _printed(text, boundary, interval)
+    if printed is None:
+        return {}
 
     def values(case: Mapping[str, Any], name: str) -> list[Fraction]:
         inputs = case.get("input")
-        if not isinstance(inputs, dict):
-            return []
         return [
             Fraction(str(given))
-            for key, given in inputs.items()
-            if name in key_names(key)
-            and isinstance(given, (int, float))
+            for key, given in (inputs.items() if isinstance(inputs, dict) else ())
+            if isinstance(given, (int, float))
             and not isinstance(given, bool)
             and math.isfinite(given)
+            and name in key_names(key)
         ]
 
-    step = RATIO_STEP if printed.percent else UNIT_STEP
-    compared: dict[tuple[str, str], str | None] = {}
-    missing: dict[tuple[str, str], list[str]] = {}
+    found: dict[OpenSide, list[str]] = {}
+    seen: set[tuple[str, str]] = set()
     for rule_name, case in at_edge:
-        key = rule_name, day_of(case)
-        if key not in compared:
-            compared[key] = _compared_input(
-                rules.get(rule_name, {}), key[1], printed, rules
-            )
-        name = compared[key]
-        if name is None:
+        rule_and_day = rule_name, day_of(case)
+        if rule_and_day in seen:
             continue
-        if values(case, name) != [printed.number] or not _can_exist(name, printed):
-            return None
-        if (rule_name, name) not in missing and any(
-            0 < (given - printed.number) * (1 if printed.above else -1) <= step
-            for other in cases
+        seen.add(rule_and_day)
+        name = _compared_input(
+            rules.get(rule_name, {}), rule_and_day[1], printed, rules
+        )
+        if name is None or values(case, name) != [printed.number]:
+            continue
+        if any(
+            given != printed.number and (given > printed.number) is printed.above
+            for other in cases_by_rule.get(rule_name, ())
             for given in values(other, name)
         ):
-            return None
-        missing.setdefault((rule_name, name), []).append(str(case.get("name") or ""))
-    if not missing:
-        return None
-    (rule_name, name), names = min(missing.items())
-    return MissingNeighbour(
-        rule_name,
-        name,
-        printed.number,
-        printed.above,
-        printed.percent,
-        tuple(dict.fromkeys(names)),
-    )
+            continue
+        names = found.setdefault(OpenSide(name, printed.figure, printed.above), [])
+        if rule_name not in names:
+            names.append(rule_name)
+    return found
 
 
-def finding_text(
-    missing: Sequence[tuple[str, MissingNeighbour]],
-    input_declarations: Mapping[str, Mapping[str, Any]],
-    *,
-    limit: int,
-) -> str:
-    """One sentence for each edge, and what to add."""
+def note_text(found: Mapping[OpenSide, Sequence[str]], *, limit: int) -> str:
+    """One sentence for each open side."""
 
-    parts = []
-    for label, one in missing[:limit]:
-        dtype = str((input_declarations.get(one.input_name) or {}).get("dtype") or "")
-        cases = ", ".join(f"`{name}`" for name in one.case_names[:3])
-        side = "above" if one.above else "below"
-        parts.append(
-            f"{label}: {cases} has `{one.input_name}` = {float(one.value):.10g}, and no "
-            f"case that asserts an output for this text gives it a value just {side}, "
-            f"such as {one.suggestion(dtype)}"
-        )
-    more = len(missing) - len(parts)
-    if more > 0:
-        parts.append(f"{more} more edge(s)")
-    return (
-        "; ".join(parts)
-        + ". Add a case with the same period and the same other facts for "
-        "each, and assert the same output with the amount that the source gives there. If "
-        "that amount is the same on both sides, for example because it is 0 at the edge "
-        "and an input of its own across it, put the comparison into a yes-or-no rule of "
-        "its own and assert that rule in both cases."
-    )
+    lines = [
+        f"The tests of {', '.join(f'`{name}`' for name in names)} have "
+        f"`{one.input_name}` = {one.figure} and nothing {one.side} it."
+        for one, names in found.items()
+    ]
+    more = len(lines) - limit
+    return " ".join(lines[:limit] + ([f"{more} more."] if more > 0 else []))

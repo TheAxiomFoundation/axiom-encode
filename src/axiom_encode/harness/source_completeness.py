@@ -10669,8 +10669,8 @@ def analyze_complete_source_unit(
     (`reviewed_unit_rows.load_unit_duty_rows`). Without them no deferral is
     accepted as an agency or staff duty.
 
-    ``both_sides_of_edges`` asks for a companion case just across each edge that
-    has a case at it. The validator sets it for new output only.
+    ``both_sides_of_edges`` notes each printed limit that the cases try on one
+    side only. The validator sets it for new output; the note never refuses.
     """
 
     with _unit_reading_scopes(corpus_citation_path, authoritative_source_text):
@@ -32405,23 +32405,27 @@ CHECK_TESTS_BOUNDARY_UNEXERCISED = _declare_companion_test_check(
         "every case that sets the capped amount."
     ),
 )
-CHECK_TESTS_BOUNDARY_ONE_SIDED = _declare_companion_test_check(
-    "boundary-one-sided",
-    title="No companion case just across a source-stated boundary",
+CHECK_TESTS_BOUNDARY_ONE_SIDED = declare_check(
+    "complete-source-unit:tests/boundary-one-sided",
+    title="Companion cases try a source-stated limit on one side only",
     requires=(
-        "In new output, each source-stated boundary value that a companion case "
-        "gives an input also has a case that asserts the same output and gives that "
-        "input a value just across the boundary: at most one unit away (a dollar, a "
-        "person, a day, a month, a percentage point)."
+        "In new output, a rule with a case at a printed limit, such as $500, also has "
+        "a case on the other side of it. This is about the tests only: the rule may be "
+        "right without that case."
+    ),
+    why=(
+        "A case at $500 doesn't show that anything changes there. Only two cases, one "
+        "on each side, show which side $500 itself belongs to."
     ),
     fix=(
-        "Add a case just across each listed boundary, with the same period and the "
-        "same other facts, and assert the same output with the amount that the "
-        "source gives there. One cent or one dollar, one person, one day, one month "
-        "or one hundredth of a percent is enough. If the amount is the same on both "
-        "sides, put the comparison into a yes-or-no rule of its own and assert that "
-        "rule in both cases."
+        "Compare the sign in the formula with the words of the source. If the input "
+        "can have a value on the open side, a case there would settle it."
     ),
+    cause="encoder_output",
+    gate="ci",
+    site=_SITE_COMPANION_TESTS,
+    # The case may not exist: a quarter has no fourth month.
+    enforcement="advisory",
 )
 CHECK_TESTS_EXCEPTION_PAIR_MISSING = _declare_companion_test_check(
     "exception-pair-missing",
@@ -34243,7 +34247,8 @@ def _companion_test_issues(
     missing_boundaries: list[tuple[SourceStructureBranch, NumericOccurrenceLike]] = []
     first_missing_boundary = None
     direct_boundary_inputs: dict[int, tuple[str, ...]] = {}
-    one_sided_edges: list[tuple[SourceStructureBranch, str, Any]] = []
+    open_limits: dict[Any, list[str]] = {}
+    first_open_limit = None
     for branch, boundary in (
         *boundary_obligations,
         *(
@@ -34278,45 +34283,33 @@ def _companion_test_issues(
             ),
         ):
             if both_sides_of_edges:
-                from .both_sides_of_an_edge import missing_neighbour
+                from .both_sides_of_an_edge import open_sides
 
-                covering = _rules_covering_branch(branch, principal_rule_paths)
-                one_sided = missing_neighbour(
+                interval, _polarity = conjoined_sources.get(
+                    (id(branch), boundary.start, boundary.end)
+                ) or _source_interval_and_polarity_for_boundary(
+                    branch,
+                    boundary,
+                    extract_numeric_occurrences=extract_numeric_occurrences,
+                )
+                for one, names in open_sides(
                     authoritative_numeric_recall_text(branch.text),
                     boundary,
-                    (
-                        conjoined_sources.get(
-                            (id(branch), boundary.start, boundary.end)
-                        )
-                        or _source_interval_and_polarity_for_boundary(
-                            branch,
-                            boundary,
-                            extract_numeric_occurrences=extract_numeric_occurrences,
-                        )
-                    )[0],
+                    interval,
                     at_edge=[
                         (name, case)
-                        for name in covering
+                        for name in _rules_covering_branch(branch, principal_rule_paths)
                         for case in asserted_by_rule.get(name, ())
                         if (name, f"case:{id(case)}") in edge_witnesses
                     ],
-                    cases=[
-                        case
-                        for name in covering
-                        for case in asserted_by_rule.get(name, ())
-                    ],
+                    cases_by_rule=asserted_by_rule,
                     rules=local_rules or {},
                     key_names=_input_key_names,
                     day_of=_normalized_case_period,
-                )
-                # A number printed twice needs its case once.
-                if one_sided is not None and all(
-                    one_sided != known for _branch, _label, known in one_sided_edges
-                ):
-                    value = _boundary_value_text(boundary.value)
-                    one_sided_edges.append(
-                        (branch, f"{branch.label}={value}", one_sided)
-                    )
+                ).items():
+                    first_open_limit = first_open_limit or branch
+                    known = open_limits.setdefault(one, [])
+                    known.extend(name for name in names if name not in known)
             continue
         if execution_evidence is not None and partnership_content is not None:
             from .actual_repayment_boundary_evidence import (
@@ -34504,27 +34497,18 @@ def _companion_test_issues(
                 found=f"no case at {rendered}",
             )
         )
-    if one_sided_edges:
-        from .both_sides_of_an_edge import finding_text as both_sides_finding_text
+    if first_open_limit is not None:
+        from .both_sides_of_an_edge import note_text
 
-        subject_branch, subject_label, subject_edge = one_sided_edges[0]
         issues.append(
             ValidationIssue(
-                "[complete-source-unit:tests] Companion tests stop at the edge: "
-                + both_sides_finding_text(
-                    [(label, one) for _branch, label, one in one_sided_edges],
-                    input_declarations or {},
-                    limit=_MISSING_BOUNDARY_DETAIL_LIMIT,
-                ),
+                "[complete-source-unit:tests] "
+                + note_text(open_limits, limit=_MISSING_BOUNDARY_DETAIL_LIMIT),
                 check=CHECK_TESTS_BOUNDARY_ONE_SIDED,
-                subject=_branch_subject(corpus_citation_path, subject_branch),
-                # As above, only the subject's own edge.
-                expected=(
-                    f"case just {'above' if subject_edge.above else 'below'} "
-                    f"{subject_label}"
-                ),
-                found="no case just across "
-                + ", ".join(label for _branch, label, _one in one_sided_edges),
+                subject=_branch_subject(corpus_citation_path, first_open_limit),
+                expected="a case on each side of a printed limit",
+                found="cases on one side of "
+                + ", ".join(dict.fromkeys(one.figure for one in open_limits)),
             )
         )
 

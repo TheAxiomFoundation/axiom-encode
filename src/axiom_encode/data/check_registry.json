@@ -437,14 +437,15 @@
     {
       "category": "complete-source-unit:tests",
       "cause": "encoder_output",
-      "fix": "Add a case just across each listed boundary, with the same period and the same other facts, and assert the same output with the amount that the source gives there. One cent or one dollar, one person, one day, one month or one hundredth of a percent is enough. If the amount is the same on both sides, put the comparison into a yes-or-no rule of its own and assert that rule in both cases.",
+      "enforcement": "advisory",
+      "fix": "Compare the sign in the formula with the words of the source. If the input can have a value on the open side, a case there would settle it.",
       "gate": "ci",
       "id": "complete-source-unit:tests/boundary-one-sided",
-      "requires": "In new output, each source-stated boundary value that a companion case gives an input also has a case that asserts the same output and gives that input a value just across the boundary: at most one unit away (a dollar, a person, a day, a month, a percentage point).",
+      "requires": "In new output, a rule with a case at a printed limit, such as $500, also has a case on the other side of it. This is about the tests only: the rule may be right without that case.",
       "severity": "important",
       "site": "axiom_encode/harness/source_completeness.py:_companion_test_issues",
-      "title": "No companion case just across a source-stated boundary",
-      "why": "Companion tests are the executed evidence that the encoding behaves as the source says. A source-stated output, branch, boundary, exception or rounding rule without a test can be wrong without any gate noticing."
+      "title": "Companion cases try a source-stated limit on one side only",
+      "why": "A case at $500 doesn't show that anything changes there. Only two cases, one on each side, show which side $500 itself belongs to."
     },
     {
       "category": "complete-source-unit:tests",

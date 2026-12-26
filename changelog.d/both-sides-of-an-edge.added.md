@@ -1,1 +1,1 @@
-Ask new encoder output for a companion case just across a printed edge, beside the case at the edge.
+Note a printed limit that the companion cases of new output try on one side only. The note refuses nothing.

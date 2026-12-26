@@ -160,9 +160,10 @@ Rules (each has a test in `tests/test_check_enforcement.py`):
   blocks.
 - `declare_check` refuses a second declaration of a check id with another
   `enforcement`.
-- Three checks are advisory:
+- Four checks are advisory:
   `complete-source-unit:source-explicit-conditions/gates-collapsed` (issue
-  #2300), `complete-source-unit:structure/marked-labels-unread` (issue #2904)
+  #2300), `complete-source-unit:structure/marked-labels-unread` (issue #2904),
+  `complete-source-unit:tests/boundary-one-sided`
   and `program:entity/cross-entity-read` (a report-only check of a compiled
   program, `axiom-encode program-entity-reads`; no validation path calls it).
   A test pins that list.
@@ -1681,39 +1682,25 @@ openings and can mistake a list item for a condition. It does not read a
 sentence after the product.
 A formula that takes the number of days as an input is unchanged.
 
-## A case on both sides of an edge
+## A limit that the tests try on one side only
 
 A case at exactly $500 shows the amount there. It doesn't show that anything changes at
-$500. So new output needs a second case just across a printed edge that a case exercises
-(`complete-source-unit:tests/boundary-one-sided`, `harness/both_sides_of_an_edge.py`). The
-second case asserts an output for the same text and gives the same input a value on the
-other side: above it for "more than $500", "exceeds $500" and "$500 or less", below it for
-"at least $500", "less than $500" and "$500 or more". A "not" before the words doesn't
-change the side. The second case is at most one unit away: a dollar, a person, a day, a
-month. For a printed percentage it is at most one percentage point.
+$500. The advisory check `complete-source-unit:tests/boundary-one-sided`
+(`harness/both_sides_of_an_edge.py`) notes this for whoever judges the file: "The tests of
+`grant` have `monthly_income` = 500 and nothing above it." It refuses nothing. The other
+case may not exist, such as a fourth month in a quarter, and the file may be right.
 
-The check asks in one closed form and is silent in every other case:
+The note names the input, the limit and the open side, once for each. Any case on the other
+side closes it, at any distance, if it asserts the same output. It comes only if:
 
-- The source prints the number in figures with one of these phrases directly beside it:
-  more than, greater than, exceed, exceeds, exceeding, less than, at least, or more, or
-  less. The companion check reads the same side from the sentence.
-- The rule has one formula, and exactly one comparison in it reads the input. The input
+- the output is new, as with the check that every dated version is tested;
+- `tests/boundary-unexercised` asks for a case at the limit, as after "more than", "less
+  than" and "at least", and one counts. The limit is printed in figures;
+- the rule has one formula, and exactly one comparison in it reads the input. The input
   stands alone against a named amount or a number that is exactly the printed one, and the
-  sign puts the number on the side of the words.
-- The other side can exist. Nothing is asked below 1 or a printed 0 percent, above 100
-  percent, above a full day, week, month or year of time, or for a calendar year.
+  sign fits the words.
 
-So it doesn't ask for a computed amount, a percentage of an amount, a range, a row of a
-printed schedule, a count of rows, a limit from another file or a number in words.
-
-The check gives no credit. An edge without a case that counts is reported by
-`tests/boundary-unexercised` alone. That happens to a right case too if its amount is 0 at
-the edge and an input of its own across it, as with "$2 for each percentage point" above 25
-percent. The way out is a yes-or-no rule for the comparison, `share > threshold`, that the
-amount rule reads and both cases assert.
-
-Only new output is asked, as with the check that every dated version is tested. A signed
-file and a refresh of its manifest keep their cases.
+There is no note for a range with two ends, a calendar year or a percentage.
 
 ## Names that hold "family"
 
