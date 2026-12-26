@@ -77,6 +77,18 @@ rules that cite the unit. One covering rule is enough, and `fixed_by_law` takes 
   that is zero, with the word written twice if there is only one: `[["levy","levy"]]`.
   Other groups can name an amount that the clause sets aside.
 
+  Add `must_also_answer` too: the parts of the law that go on where the phrase ends and
+  raise its amount in later years, or `[]` if there are none. Only this reading has the
+  field. Each part has a `citation_path` below the source, its whole `text` as the
+  source prints it, from its label to its full stop, and `raises_from`, the first day on
+  which the higher amount holds. The parts stand right behind the phrase, one behind the
+  other. If the text goes on with other words, the entry isn't read. Nor is it if the
+  list is too short in a way that labels show: the phrase begins "(iii) … (I) …", and a
+  subclause (II) that isn't listed follows. Otherwise the check can't see that a part is
+  missing, and `[]` is the reviewer's word that nothing which follows changes the amount.
+  A part that does something else than raise the amount can't be listed: then the clause
+  has no entry.
+
   In place of the pair, the module has one parameter and one rule for the clause, and no
   others. A rule is one for the clause if the check reads its citation as the clause or
   a part of it, or if it quotes any words of the phrase, under the path of the source,
@@ -92,9 +104,24 @@ rules that cite the unit. One covering rule is enough, and `fixed_by_law` takes 
   * At least one case asserts the rule. Every assertion on either of the two is the
     printed amount, names no other module, and falls on a day when both are in force and
     the law fixes the fact. No case sets either of them as an input.
+  * Each part in `must_also_answer` has an answer, in one of two ways.
+    * A rule raises the amount. Every other rule that reads the parameter or the rule
+      cites the part, or quotes words that stand only in it. It cites and quotes nothing
+      else of the clause. A case that starts on `raises_from` or later asserts it above
+      the printed amount. There is at least one such rule.
+    * `module.deferred_outputs` names the part by its path, such as
+      `us:statutes/26/642/b/2/C/iii/II#...`, with a reason that the part's own words
+      bear out. The check reads those words from the entry, so the path works even if it
+      finds no such branch in the text. No rule cites or quotes the part, both versions
+      end before `raises_from`, and no case from that day on asserts the printed amount,
+      or a row, for any rule of the module.
+
+    With neither, the finding stays and names the part.
 
   Rules of other clauses read this rule. The check doesn't examine what they do with it:
-  whether the rule that pays reads it, under which condition, or what it adds. Nor does
+  whether the rule that pays reads it, under which condition, or what it adds. Nor
+  does it examine by how much a listed part raises the amount, or whether a result above
+  the printed amount comes from that part. Nor does
   it examine whether the law fixes the fact for everyone and every year between the
   dates, whether the printed amount is still the law, or whom, for which period, in
   which unit and in which years the rule gives it. A rule that quotes no words of the
@@ -106,8 +133,9 @@ rules that cite the unit. One covering rule is enough, and `fixed_by_law` takes 
     amount, such as one of its items or another sentence of a unit without numbered
     clauses;
   * a rule for an item after the phrase that the check reads as part of the same clause,
-    such as the inflation rule of 26 USC 642(b)(2)(C)(iii)(II) for (iii)(I): it can be a
-    deferred output;
+    unless `must_also_answer` lists the item;
+  * a rule that gives only the increase of a listed part and reads the amount for it:
+    let the rule that reads the amount give the raised amount;
   * a second version, or one from before the dates;
   * a rule with a `source_relation` anywhere in the module, since a relation of the type
     `sets` gives its target another formula than its own;

@@ -19,6 +19,8 @@ The fixing law, with the line breaks of the stored row:
 
 First date: 2018-01-01. No last date.
 
+The part that goes on, right behind the clause: "(II) Inflation adjustment In the case of any taxable year beginning in a calendar year after 2018, the $4,150 2 2 So in original. amount in subparagraph (A) shall be increased in the same manner as provided in section 6334(d)(4)(C)." It raises the $4,150 for taxable years that begin in 2019 or later, so `must_also_answer` lists it from 2019-01-01. The words "2 2 So in original." are the publisher's note.
+
 ## Review
 
 - **Author:** claude-opus-5-6, trust income tax session.
@@ -26,7 +28,7 @@ First date: 2018-01-01. No last date.
 - **What the reviewer had:** the facts of the entry, the stored texts of sections 642(b) and 151(d), and `docs/reviewed-readings.md`. It did not have the author's reasons.
 - **First reading, by another run of the same model:** it agreed on the law and asked for one change. The quotation of section 151(d)(5) lacked the line breaks of the stored row. That is corrected.
 - **Second reading, of the corrected entry:** approved without findings. The reason, `not_examined` and `reviewer_must_verify` were not in front of either reader. The last item of each list was added from the second report.
-- **Third reading, the outside review of the pull request** ([comment](https://github.com/TheAxiomFoundation/axiom-encode/pull/3227#issuecomment-8097978945)): it confirmed the law, the place, the dates and the quotations. It found that the check itself accepts a module that pays $4,150 for 2026 and says nothing about subclause (II). That needs a change of the code. It also asked for changes to the two lists: clause (i)(I) and (II), the publisher's note, later changes of section 151(d), and what a module does for years after 2018. Those are in.
+- **Third reading, the outside review of the pull request** ([comment](https://github.com/TheAxiomFoundation/axiom-encode/pull/3227#issuecomment-8097978945)): it confirmed the law, the place, the dates and the quotations. It found that the check itself accepts a module that pays $4,150 for 2026 and says nothing about subclause (II). A [change of the check](https://github.com/TheAxiomFoundation/axiom-encode/pull/3245) now asks a module to answer that subclause. The entry got the field `must_also_answer` for it after the two readings above, so neither of them covers that field. It also asked for changes to the two lists: clause (i)(I) and (II), the publisher's note, later changes of section 151(d), and what a module does for years after 2018. Those are in.
 
 ### The second report, in full
 

@@ -147,6 +147,35 @@ def names_the_fact_alone(row):
     )
 
 
+def parts_are_closed(row):
+    """Whether each listed part has its path, its exact words and the day it starts.
+
+    The path stands below the source, and the words start with its label and end with a
+    full stop. From that day on the part raises the printed amount. A further part that
+    does something else can't be listed, so its clause has no entry.
+    """
+    parts, law = row["must_also_answer"], row["fixed_by"]
+    require(isinstance(parts, list))
+    for part in parts:
+        require(
+            isinstance(part, dict)
+            and set(part) == {"citation_path", "text", "raises_from"}
+        )
+        for field, value in part.items():
+            registry._literal(value, field)
+        path, words, day = part["citation_path"], part["text"], part["raises_from"]
+        require(
+            path.startswith(row["citation_path"] + "/")
+            and words.startswith(f"({path.rsplit('/', 1)[1]}) ")
+            and words.endswith(".")
+            and date.fromisoformat(day).isoformat() == day
+            and law["from"] < day
+            and (law["to"] is None or day <= law["to"])
+        )
+    paths = {part["citation_path"].lower() for part in parts}
+    return len(paths) == len(parts)
+
+
 def parse(raw):
     entries = {}
     for line in raw.splitlines():
@@ -161,7 +190,8 @@ def parse(raw):
             and row["reading"] in EXTRA
         )
         extra = EXTRA[row["reading"]]
-        require(set(row) == FIELDS | ({extra} if extra else set()))
+        listed = {"must_also_answer"} if extra == "fixed_by" else set()
+        require(set(row) == FIELDS | ({extra} if extra else set()) | listed)
         for key in ("citation_path", "text", "review_evidence"):
             registry._literal(row[key], key)
             require(row[key].strip())
@@ -227,7 +257,7 @@ def parse(raw):
                     and date.fromisoformat(day).isoformat() == day
                     and day >= law["from"]
                 )
-            require(not result or names_the_fact_alone(row))
+            require(not result or names_the_fact_alone(row) and parts_are_closed(row))
     return tuple(entries.values())
 
 
@@ -241,21 +271,27 @@ def load():
     )
 
 
-def lookup(cite, text):
-    """The reviewed entries for this text, then the readings its words prove."""
+def reviewed(cite, text):
+    """The reviewed entries for this text."""
     try:
-        reviewed = tuple(
+        return tuple(
             r
             for r in load()
             if cite
             and cite == r["citation_path"]
             and text_sha256(text) == r["source_text_sha256"]
             and text.startswith(r["text"], r["physical_start"])
+            and next_parts(r, text) is not None
         )
     except (OSError, ValueError, TypeError, RecursionError, RuntimeError):
-        reviewed = ()
-    taken = [span(r) for r in reviewed]
-    return reviewed + tuple(
+        return ()
+
+
+def lookup(cite, text):
+    """The reviewed entries for this text, then the readings its words prove."""
+    entries = reviewed(cite, text)
+    taken = [span(r) for r in entries]
+    return entries + tuple(
         r
         for r in proven_readings.rows(cite, text)
         if not any(a < span(r)[1] and span(r)[0] < b for a, b in taken)
@@ -265,6 +301,44 @@ def lookup(cite, text):
 def span(row):
     start = row["physical_start"]
     return start, start + len(row["text"])
+
+
+# Labels of one level: (2) stands beside (1), (II) beside (I), (ii) beside (i).
+_ONE_LEVEL = (r"\d+[A-Za-z]?", "[IVX]+", "[ivx]+", "[A-Z]{1,2}", "[a-z]{1,2}")
+
+
+def next_parts(row, text):
+    """Each listed part with its path below the source and its place.
+
+    Nothing (None) if the text doesn't go on with these parts, one behind the other. A
+    clause "(iii) … (I) …" ends inside (iii). So if a label beside (I) still follows,
+    the list is too short, and there is nothing either.
+    """
+    found, at = [], span(row)[1]
+    for part in row.get("must_also_answer", ()):
+        at = len(text) - len(text[at:].lstrip())
+        if not text.startswith(part["text"], at):
+            return None
+        path = part["citation_path"][len(row["citation_path"]) + 1 :]
+        end = at + len(part["text"])
+        found.append((tuple(path.lower().split("/")), at, end, part))
+        at = end
+    head = re.split("In the case of|If ", row["text"])[0]
+    labels = re.findall(r"\((\w+)\)", head) if "fixed_by" in row else []
+    if len(labels) > 1:
+        level = next((x for x in _ONE_LEVEL if re.fullmatch(x, labels[-1])), r"\w+")
+        if re.match(rf"\s*\((?:{level})\)", text[at:]):
+            return None
+    return found
+
+
+def listed_parts(cite, text):
+    """The words of each part that an entry for this text lists, under its path."""
+    return {
+        path: text[start:end]
+        for row in reviewed(cite, text)
+        for path, start, end, _part in next_parts(row, text)
+    }
 
 
 def numeric(rows):
@@ -440,12 +514,119 @@ def quoting(row, text, rules):
     }
 
 
-def settles(row, text, payload, covering, cases, extract):
+def parts_of(rule, row, text):
+    """The listed parts that hold all that a rule cites or quotes of the clause.
+
+    They are none if any of it stands elsewhere in the clause, or in two places: then
+    the rule is one for the entry's own words.
+    """
+    from . import source_completeness as sc
+
+    parts = next_parts(row, text)
+    named = sc._paths_from_source_reference(
+        str(rule.get("source") or ""),
+        corpus_citation_path=row["citation_path"],
+        list_continuations=True,
+    )
+    quoted = [
+        place
+        for cite, quote in sc._rule_source_excerpts(rule)
+        if related(cite, row["citation_path"])
+        for place in places(text, quote)
+    ]
+    start = row["physical_start"]
+    found = [
+        [q for q in parts if p[: len(q[0])] == q[0]]
+        for p in named
+        if any(p[: len(q[0]) - 1] == q[0][:-1] for q in parts)
+    ] + [
+        [q for q in parts if q[1] <= a and b <= q[2]]
+        for a, b in quoted
+        if any(a < q[2] and start < b for q in parts)
+    ]
+    return [q[0] for one in found for q in one] if all(found) else []
+
+
+def goes_on(row, text, both, named, amount, cases, deferred):
+    """Whether the module answers each part of the law that goes on after the clause.
+
+    Either each rule that reads the clause's amount cites the part, and a case from the
+    part's day on asserts that rule above the printed amount. Or the part has an accepted
+    deferral of its own and no rule, the amount ends before that day, and no case from
+    that day on asserts the printed amount for any rule.
+    """
+    from . import source_completeness as sc
+
+    module = sc._rulespec_target_base(row["citation_path"])
+    readers = {
+        name: rule
+        for name, rule in named.items()
+        if name not in both
+        and any(
+            both.keys() & sc._formula_read_names(str(version.get("formula")))
+            for version in rule.get("versions") or ()
+        )
+    }
+
+    def raised(name, day):
+        return any(
+            name in sc._test_case_output_names(case)
+            and sc._case_outputs_belong_to_local_module(case, readers, module)
+            and sc._is_iso_calendar_date(sc._normalized_case_period(case))
+            and day <= sc._normalized_case_period(case)
+            and Decimal(str(sc._test_case_asserted_output_value(case, name)))
+            > Decimal(str(amount))
+            for case in cases
+        )
+
+    def printed(case, name):
+        # A row, or a rule named twice, can hold the amount too.
+        value = sc._test_case_asserted_output_value(case, name)
+        return (
+            value is sc._UNRESOLVED_CONDITION_VALUE
+            or isinstance(value, (list, dict))
+            or sc._asserted_formula_runtime_values_equal(named[name], amount, value)
+        )
+
+    def unraised(day):
+        return any(
+            printed(case, name)
+            for case in cases
+            # A case with no readable day counts as a later one.
+            if not sc._is_iso_calendar_date(sc._normalized_case_period(case))
+            or day <= sc._normalized_case_period(case)
+            for name in named.keys() & sc._test_case_output_names(case)
+        )
+
+    return all(
+        (
+            path in deferred
+            and not unraised(part["raises_from"])
+            and not any(path in parts_of(rule, row, text) for rule in named.values())
+            and all(
+                str(rule["versions"][0].get("effective_to") or part["raises_from"])
+                < part["raises_from"]
+                for rule in both.values()
+            )
+        )
+        or (
+            readers
+            and all(
+                path in parts_of(rule, row, text) and raised(name, part["raises_from"])
+                for name, rule in readers.items()
+            )
+        )
+        for path, _start, _end, part in next_parts(row, text)
+    )
+
+
+def settles(row, text, payload, covering, cases, extract, deferred):
     """Whether one parameter and one rule give the clause's amount, and no other.
 
     Both have one version, inside the dates of the fixing law, and quote that law and
     the place that prints the amount. The rule's formula is the parameter's name: a
-    factor, an addition, a limit or a condition can each make it another amount.
+    factor, an addition, a limit or a condition can each make it another amount. The
+    module also answers each part of the law that the entry lists.
     """
     from . import source_completeness as sc
 
@@ -511,7 +692,9 @@ def settles(row, text, payload, covering, cases, extract):
                 )
             ):
                 return False
-    return any(award in sc._test_case_output_names(case) for case in cases)
+    return any(award in sc._test_case_output_names(case) for case in cases) and (
+        goes_on(row, text, both, named, amount, cases, deferred)
+    )
 
 
 def reached(name, rules, case, env, values):
@@ -692,6 +875,7 @@ def evaluate(
     failures,
     bindings,
     extract,
+    deferred=frozenset(),
 ):
     from . import source_completeness as sc
 
@@ -742,6 +926,16 @@ def evaluate(
             # Each rule of the clause counts here: one that cites only a part of it,
             # and one that quotes it with other text, must not escape.
             owners = owners | quoting(row, text, rules)
+            # A rule that speaks of the listed parts only is none for the clause itself.
+            answered = {n: parts_of(rules[n], row, text) for n in rules}
+            owners = {n for n in owners if not answered[n]}
+            silent = [
+                part["citation_path"]
+                for path, _start, _end, part in next_parts(row, text)
+                if path not in deferred
+                and not any(path in p for p in answered.values())
+            ]
+            row = row | {"silent": silent}
         groups = [(owners, None)]
         if "reviewer" not in row:
             groups = proven_readings.groups(row, text, rules, paths)
@@ -755,7 +949,9 @@ def evaluate(
             covering = {n: rules[n] for n in owners}
             if "fixed_by" in row:
                 listed = [c for c in cases or [] if isinstance(c, dict)]
-                require(settles(row, text, payload, covering, listed, extract))
+                require(
+                    settles(row, text, payload, covering, listed, extract, deferred)
+                )
                 accepted.append(row)
                 continue
             if groups and all(
@@ -818,6 +1014,21 @@ def explain(issues, failures):
                 f" {law['to'] or 'any later date'}. Assert {law['result']} for that rule in"
                 " a case, and set neither of the two as an input."
             )
+            for part in row.get("must_also_answer", ()):
+                path, day = part["citation_path"], part["raises_from"]
+                output = sc._rulespec_target_base(row["citation_path"])
+                output += path[len(row["citation_path"]) :]
+                hint += (
+                    f" The law goes on in {path}, which raises this amount from {day}."
+                    + " No rule and no accepted deferral answers it."
+                    * (path in row.get("silent", ()))
+                    + " Let every other rule that reads the amount cite that part or quote"
+                    " its words, and nothing else of the clause, and assert it above"
+                    f" {law['result']} in a case from that day on. Or end both versions"
+                    f" before {day}, cite the part in no rule, assert {law['result']} in no"
+                    " case from that day on, and defer"
+                    f" `{output}#...` until a provision that its own words cite is encoded."
+                )
         else:
             quote = (
                 f" and quote {row['replaced_by']['citation_path']} in every rule that"
