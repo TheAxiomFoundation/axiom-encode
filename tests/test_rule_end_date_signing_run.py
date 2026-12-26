@@ -45,11 +45,11 @@ BASE = "a" * 40
 WORKFLOW = Path(__file__).parents[1] / ".github/workflows/targeted-signed-reencode.yml"
 
 
-def resolve(plan, base=BASE, environment=None):
+def resolve(plan, base=BASE, inputs=None):
     return signing_run.resolve_request(
         plan if isinstance(plan, str) else json.dumps(plan),
         base_ref=base,
-        environment=environment or {},
+        environment=inputs or {},
     )
 
 
@@ -135,7 +135,7 @@ def test_a_repeated_key_is_refused():
 def test_an_end_date_mixes_with_no_other_input(name):
     value = '["x"]' if name in signing_run.EXCLUSIVE_ARRAY_INPUTS else "x"
     with pytest.raises(ValueError, match=name):
-        resolve(payload(), environment={name: value})
+        resolve(payload(), inputs={name: value})
 
 
 def test_the_compact_form_carries_the_same_plan():
