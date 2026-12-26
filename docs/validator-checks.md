@@ -1628,6 +1628,24 @@ An excerpt has to hold a whole word of the part. A citation counts whole or not 
 all, and it has to name this unit: "8(2)xyz", "8(2)/a", "x/.../8(2)", the range
 "8(2)–(3)", "§ 8(2)" and "§ 9 Absatz 2" of another law cover nothing.
 
+**How the check reads a designation and a quote.** In a numbered New Zealand
+row, `8(1) [Absatz 1, Buchstabe a]` covers only (1)(a). The two paths must
+agree at every shared level. An unfinished designation, `8(2) [Absatz 3]`
+and the spaced range `8(2) – (3)` cover nothing. A qualifier cannot extend
+a citation past a fragment such as `#receipt`.
+Each explicit part in `8(1) [Absatz 1], 8(2) [Absatz 2]` counts, including
+when “and” joins the citations. Without an explicit part, a qualifier must
+end the citation at a full stop, semicolon, line break or the end of the text.
+A dash before a date or duration, as in `8(2) – 1 April 2026` or
+`8(2) – 52 weeks`, leaves (2) covered.
+
+A quote found only in a publisher's note gives no credit. The same words in
+the law still count. A history note ends at its full stop, even when law
+follows on the same line. The stops in “No. 5”, “St. John” and “2.3” do not
+end it. Two consecutive history notes on one line are both left out.
+An unfinished note stops at the next label. Combining marks belong to the
+word, so a quote ending just before a mark can cut a word short.
+
 A marked label without any text below it is still asked for, since the row may have
 lost that text. Only a citation covers it.
 
@@ -2008,7 +2026,8 @@ such as `top[3]`
 It reads a case this way only if all of this holds:
 
 - The engine ran the case without a finding, and the asserted result equals the one
-  that the check works out from the cell.
+  that the check works out from the cell. A case that lists a result reads its inputs
+  from a row, so its plain inputs count only if its one row repeats them.
 - The band is a rule of the module that the case asserts, and the table prints the
   same whole-number bands in every version.
 - The reached formula holds only numbers that the clause prints, each as often as it

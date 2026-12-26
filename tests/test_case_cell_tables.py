@@ -50,6 +50,19 @@ def test_nothing_changes_without_a_passed_engine_run():
     assert findings(module(), cases(), passed=()) == ALL
 
 
+@pytest.mark.parametrize(("step", "missing"), [(0, NONE), (1, ALL)])
+def test_the_result_of_another_row_shows_nothing(step, missing):
+    # One listed result makes the engine read the row for every result, so the
+    # plain input counts only if the row repeats it.
+    tests = cases()
+    for case in tests:
+        ((income, amount),) = case["input"].items()
+        case["tables"] = {"Person": [{income: amount + step}]}
+        dues = f"{LOCAL}#yearly_dues"
+        case["output"][dues] = [case["output"][dues]]
+    assert findings(module(), tests) == missing
+
+
 def test_a_case_that_the_engine_refused_shows_nothing():
     tests = cases()
     passed = [case for case in tests if case["name"] != "income 7000"]

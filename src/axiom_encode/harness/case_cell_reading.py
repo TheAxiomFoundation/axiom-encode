@@ -100,7 +100,10 @@ class CaseCellReading:
         if execution is None:
             return None
         value = sc._formula_execution_runtime_value(execution)
-        expected = sc._test_case_asserted_output_value(case, name)
+        # One listed result makes the engine read a row for every result.
+        expected = sc._test_case_asserted_output_value(
+            case, name, principal_rules=self.rules
+        )
         if (
             value is sc._UNRESOLVED_CONDITION_VALUE
             or not sc._asserted_formula_runtime_values_equal(
