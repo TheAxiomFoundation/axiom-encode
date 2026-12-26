@@ -1,3 +1,20 @@
+## 0.2.2548
+
+- Read "equal to or less than X" as a limit that includes X (#3154)
+- Leave the snapshot start alone where the page was last saved before it (#3158)
+- Publish a replacement whose old owner manifest is in an older folder (#3137)
+- Flag proof atoms on a 0001-01-01 start or on a field their version lacks (#3121)
+- Compile a deferral's citation patterns once for each branch (#3123)
+- Keep the dotted file name for a dated edition of a Colorado rule (#3156)
+- Keep the text of two findings that waivers hold (#3149)
+
+## 0.2.2547
+
+- Join State pages by date, as rulespec-us now does (#3140)
+- Refuse a printed date of a manual only where its words deny a start (#3088)
+- Flat Roman ancestry drops an uppercase level: (b)(1)(A)(i) is owned as (b)(1)(i) (#3126)
+- A precise deferral of a New Zealand subsection is refused as imprecise (#3114)
+
 ## 0.2.2546
 
 - Compare a replacement's review with its receipt, and read a landed pin refresh as an owner (#3139)
