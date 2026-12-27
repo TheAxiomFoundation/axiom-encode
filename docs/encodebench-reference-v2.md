@@ -298,7 +298,7 @@ lower bound.
 
    The start rule of the validator is not yet the same as this standard. The
    readers are not told this; the brief says only that other checks follow other
-   rules. The differences:
+   rules. Known differences:
 
    | Case | Standard of the read | Start rule of the validator |
    |---|---|---|
@@ -306,7 +306,8 @@ lower bound.
    | `text_unchanged_since` beside an `expression_date` that nothing explains | accepted | refused by the rule; change planned in encoder #3006 |
    | October 1 from a fiscal year that a federal statute or regulation names in one of three forms: an amount "for fiscal year Y", "beginning with fiscal year Y", "for fiscal year Y and each following fiscal year" | accepted; an example or a title that names a fiscal year is no basis | refused by the rule until the fiscal-year PR |
    | A start on an `expression_date` that nothing explains, without another date | `basis_not_known` | accepted by the rule; change planned in encoder #3006 |
-   | A start on `manual_effective_date`, without a date of the section | `no_basis` | accepted by the rule |
+   | A start on `manual_effective_date` or `manual_revision_date`, without a date of the section | `no_basis` | accepted by the rule |
+   | A start at the capture beside only the day on which the file was changed on the server | `no_basis` | can be accepted by the rule |
 7. **Program.** Each reader names the program of the unit from the text. This
    checks the program rule above.
 8. **Settling.** Two `RIGHT` votes: right. Two `FAULT` votes for the same error
