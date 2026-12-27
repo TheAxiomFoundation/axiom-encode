@@ -2,12 +2,15 @@
 Pytest fixtures for axiom_encode tests.
 """
 
+import json
 import os
 import sys
 import tempfile
+from collections import Counter
 from pathlib import Path
 
 import pytest
+import yaml
 
 # Add src to path for imports - make src accessible as 'axiom_encode'
 src_path = str(Path(__file__).parent.parent / "src")
@@ -44,6 +47,27 @@ _SHARD_RUN = pytest.StashKey[dict]()
 COLLECTED_TESTS = pytest.StashKey[list]()
 
 
+def pytest_collection_finish(session):
+    """Use pytest's final markers, including those inferred from engine fixtures."""
+    path = os.environ.pop(ci_shards.PLAN_ENV, None)
+    if path is None:
+        return
+    options = session.config.option
+    if (
+        not options.collectonly
+        or options.markexpr
+        or options.keyword
+        or options.deselect
+        or _SHARD_RUN in session.config.stash
+    ):
+        raise pytest.UsageError("the CI plan requires an unfiltered --collect-only run")
+    workflow = Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml"
+    jobs = yaml.safe_load(workflow.read_text(encoding="utf-8"))["jobs"]
+    plan = ci_shards.collection_plan(session.items, jobs)
+    with open(path, "a", encoding="utf-8") as handle:
+        handle.write(f"plan={json.dumps(plan)}\n")
+
+
 @pytest.hookimpl(trylast=True)
 def pytest_collection_modifyitems(config, items):
     """Keep only this CI shard's tests when ``AXIOM_ENCODE_TEST_SHARD`` is set.
@@ -74,20 +98,20 @@ def pytest_collection_modifyitems(config, items):
         "shard": shard,
         "report": report,
         "report_path": report_path,
-        "kept": len(items),
-        "ran": 0,
+        "kept": Counter(item.nodeid for item in items),
+        "ran": Counter(),
     }
 
 
 @pytest.hookimpl(wrapper=True)
 def pytest_runtest_protocol(item, nextitem):
-    # Counts every test whose run completes, whatever its outcome. A test that
+    # Record the id so a repeat can't make up for a missing test. A test that
     # stops the session (pytest.exit, KeyboardInterrupt) raises through here
     # uncounted, so its shard publishes nothing.
     result = yield
     run = item.config.stash.get(_SHARD_RUN, None)
     if run is not None:
-        run["ran"] += 1
+        run["ran"][item.nodeid] += 1
     return result
 
 
@@ -104,14 +128,15 @@ def pytest_sessionfinish(session, exitstatus):
         return
     if run["ran"] != run["kept"]:
         print(
-            f"shard {run['shard']} kept {run['kept']} tests but ran {run['ran']}; "
+            f"shard {run['shard']} ran different tests than it kept; "
             "not publishing its report",
             file=sys.stderr,
         )
         return
     if run["report_path"]:
         with open(run["report_path"], "a", encoding="utf-8") as handle:
-            handle.write(f"shard_{run['shard']}={run['report']}\n")
+            ran = ci_shards.node_digest(run["ran"].elements())
+            handle.write(f"shard_{run['shard']}={run['report']}:{ran}\n")
 
 
 @pytest.fixture(autouse=True)

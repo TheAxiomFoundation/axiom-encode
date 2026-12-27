@@ -28,10 +28,11 @@ and assignment and each test runs in exactly one of them.
 That argument needs every shard to see the same collection and the same
 table, and each shard to run what it kept. So a shard publishes a report only
 when pytest exits 0 having run every test it kept. The report carries a
-digest of the collection and of the assignment computed from it. The
-``test (3.13)`` job in ``ci.yml`` runs ``check_reports``: it fails unless every
-shard published a report, the digests and totals agree, and the kept counts add
-up to the collected ones.
+digest of the collection and assignment, and one of the node ids that ran.
+The gates check the shard reports against a separate unfiltered collection.
+That collection assigns every node id by its real_engine marker first, then
+by time within its group. Even if all shards miss the same file, or two tests
+trade places across the marker boundary, the digests won't match.
 
 ``ci_shard_seconds.json`` holds separate timings for ordinary and real_engine
 tests, which can share a file. A stale or missing entry never drops a test.
@@ -57,6 +58,8 @@ from typing import Any, NamedTuple
 
 SHARD_ENV = "AXIOM_ENCODE_TEST_SHARD"
 REPORT_ENV = "AXIOM_ENCODE_TEST_SHARD_REPORT"
+PLAN_ENV = "AXIOM_ENCODE_TEST_PLAN"
+JOBS = {"ordinary": "test", "real_engine": "real-engine"}
 SECONDS_PATH = Path(__file__).with_name("ci_shard_seconds.json")
 # Weight of a file the seconds table does not name yet. Most files take about a second.
 DEFAULT_FILE_MILLISECONDS = 1_000
@@ -69,6 +72,7 @@ SPLIT_FUNCTION_SECONDS = 180
 _SHARD = re.compile(r"([1-9][0-9]{0,2})/([1-9][0-9]{0,2})")
 _REPORT = re.compile(
     r"([0-9]+)/([0-9]+):([0-9]+):([0-9]+):([0-9]+):([0-9]+):([0-9a-f]{64})"
+    r"(?::([0-9a-f]{64}))?"
 )
 _LOG_FILE_LINE = re.compile(r"(tests/\S+\.py) ([.sxXFE]+)\s*(?:\[\s*\d+%\])?")
 _LOG_MORE_LINE = re.compile(r"([.sxXFE]+)\s*(?:\[\s*\d+%\])?")
@@ -336,6 +340,76 @@ def report(
     return f"{shard}/{shards}:{units}:{kept_units}:{cases}:{kept_cases}:{collection}"
 
 
+def node_digest(nodeids: Iterable[str]) -> str:
+    """Order doesn't matter, but replacing a test with a repeat must change the digest."""
+    result = hashlib.sha256()
+    for nodeid in sorted(nodeids):
+        result.update((json.dumps(nodeid) + "\n").encode())
+    return result.hexdigest()
+
+
+def plan_for(
+    tests: Sequence[Collected], shards: int, seconds: Mapping[str, float]
+) -> list[str]:
+    """Each shard's expected node ids, computed without the shard's keep filter."""
+    assignment = assign(tests, seconds, shards)
+    by_shard: list[list[str]] = [[] for _ in range(shards)]
+    for test, unit in zip(tests, units_for(tests, seconds), strict=True):
+        by_shard[assignment[unit] - 1].append(test.nodeid)
+    return [node_digest(nodes) for nodes in by_shard]
+
+
+def collection_plan(
+    items: Sequence[Any], jobs: Mapping[str, Any]
+) -> dict[str, list[str]]:
+    """The workflow matrices determine the number of reports each gate needs."""
+    groups: dict[str, list[Collected]] = {group: [] for group in JOBS}
+    seen = set()
+    for item in items:
+        if item.nodeid in seen:
+            raise ValueError(f"collected twice: {item.nodeid}")
+        seen.add(item.nodeid)
+        marked = item.get_closest_marker("real_engine") is not None
+        groups["real_engine" if marked else "ordinary"].append(collected(item))
+
+    plan = {}
+    for group, job_id in JOBS.items():
+        job = jobs[job_id]
+        shards = job["strategy"]["matrix"]["shard"]
+        # GitHub requires static output names even for a matrix.
+        outputs = {
+            f"shard_{i}": f"${{{{ steps.tests.outputs.shard_{i} }}}}" for i in shards
+        }
+        if shards != list(range(1, len(shards) + 1)) or job["outputs"] != outputs:
+            raise ValueError(f"{group} matrix and shard outputs must agree")
+        plan[group] = plan_for(groups[group], len(shards), load_seconds(group=group))
+    return plan
+
+
+def check_gate(group: str, plan: str, outputs: str) -> list[str]:
+    """Match each completed shard to the independent collection, including its marker."""
+    try:
+        expected = json.loads(plan)[group]
+        reports = json.loads(outputs)
+    except (ValueError, KeyError, TypeError):
+        return [f"{group} has no valid collection plan or reports"]
+    if not isinstance(expected, list) or not expected or not isinstance(reports, dict):
+        return [f"{group} has no valid collection plan or reports"]
+    keys = [f"shard_{i}" for i in range(1, len(expected) + 1)]
+    if reports.keys() != set(keys):
+        return [f"{group} expected {keys}, got {sorted(reports)}"]
+    if not all(isinstance(value, str) for value in reports.values()):
+        return [f"{group} published an invalid report"]
+    problems = check_reports([reports[key] for key in keys])
+    for key, wanted in zip(keys, expected, strict=True):
+        match = _REPORT.fullmatch(reports[key])
+        if match and (not match[8] or match[8] != wanted):
+            problems.append(
+                f"{key} ran different tests than the unfiltered collection assigned"
+            )
+    return [f"{group} {problem}" for problem in problems]
+
+
 def check_reports(reports: Sequence[str]) -> list[str]:
     """Why these reports do not prove the shards ran all their tests; empty if they do.
 
@@ -429,6 +503,13 @@ def seconds_from_logs(logs: Iterable[str]) -> dict[str, float]:
 
 
 def main(argv: Sequence[str]) -> int:
+    if len(argv) == 4 and argv[0] == "gate" and argv[1] in JOBS:
+        problems = check_gate(argv[1], argv[2], argv[3])
+        for problem in problems:
+            print(f"error: {problem}", file=sys.stderr)
+        if not problems:
+            print(f"all {argv[1]} shards matched the unfiltered collection")
+        return 1 if problems else 0
     if len(argv) >= 2 and argv[0] == "seconds":
         logs = [
             Path(name).read_text(encoding="utf-8", errors="replace")
@@ -447,7 +528,7 @@ def main(argv: Sequence[str]) -> int:
             )
         return 1 if problems else 0
     print(
-        "usage: python -m tests.ci_shards (seconds LOG... | check REPORT...)",
+        "usage: python -m tests.ci_shards (seconds LOG... | check REPORT... | gate GROUP PLAN OUTPUTS)",
         file=sys.stderr,
     )
     return 2
