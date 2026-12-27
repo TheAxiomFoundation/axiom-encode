@@ -1,5 +1,5 @@
-# PROPOSAL, not pushed anywhere: all of the encoder's tests on a GitHub Mac with an ARM processor, same lock file, same Python as the new environment.
-# Would stand as .github/workflows/arm-tests.yml on a branch of its own (cut from the commit in COMMIT), which is never merged. The steps are those of the job "test" in ci.yml.
+# PROPOSAL, not pushed anywhere: the five test files that the first ARM run could not finish, because GitHub's Mac puts Homebrew's Git first and has no Go.
+# Would replace .github/workflows/arm-tests.yml on hub/arm-tests-1226, which is never merged. New against the first run: Go from go.mod, /usr/bin first in PATH, only these files, no shards.
 name: ARM tests
 on:
   push:
@@ -9,12 +9,7 @@ permissions:
 jobs:
   test:
     runs-on: macos-15
-    timeout-minutes: 180
-    strategy:
-      fail-fast: false
-      max-parallel: 4
-      matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -25,6 +20,16 @@ jobs:
       - run: uv python install cpython-3.13.9-macos-aarch64-none
       - run: uv sync --locked --python 3.13.9 --extra dev
       - run: .venv/bin/python -c "import platform; assert (platform.machine(), platform.python_version()) == ('arm64', '3.13.9')"
-      - env:
-          AXIOM_ENCODE_TEST_SHARD: ${{ matrix.shard }}/8
-        run: .venv/bin/pytest -m "not real_engine" tests/
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - run: echo /usr/bin >> "$GITHUB_PATH"
+      - run: command -v git && git --version && go version
+      - run: >-
+          .venv/bin/pytest -m "not real_engine" -rs
+          tests/test_provision_supervisor.py
+          tests/test_provision_verification_supervisor.py
+          tests/test_reviewed_repair_protected_git.py
+          tests/test_encoder_git_hardening.py
+          tests/test_signing_supervisor.py
