@@ -119,6 +119,7 @@ from axiom_encode.repair_candidate_contract import (
     VALIDATION_RETRY_CANDIDATE_MAX_TOTAL_BYTES,
 )
 from axiom_encode.repo_routing import (
+    _one_git_answer_per_checkout,
     canonical_rulespec_repo_name,
     canonical_rulespec_root_identity,
     find_policy_repo_root,
@@ -8923,6 +8924,7 @@ Federal slots that this source unit may fill:
 """
 
 
+@_one_git_answer_per_checkout()
 def _same_directory_sibling_rule_names(
     target_rel: Path | None,
     policy_root: Path,

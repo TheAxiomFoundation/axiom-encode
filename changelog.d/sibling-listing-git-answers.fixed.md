@@ -1,0 +1,1 @@
+The list of rule names beside a target asks Git once for the checkout, not ten times for each module that defines a rule. Pages of the South Carolina SNAP manual, with 274 such modules in one directory, spent most of their preparation there before every model call.
