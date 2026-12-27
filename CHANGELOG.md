@@ -1,3 +1,11 @@
+## 0.2.2572
+
+- Let other encoders claim a citation in the central queue (#3384)
+- End a US Code paragraph at the next one, or refuse the cut (#3399)
+- Refuse the page date as the start of amounts whose title names a past month (#3393)
+- Do not read the date of a cited register issue as a printed start (#3397)
+- Let the central queue's hold and attempt lists cover every citation (#3379)
+
 ## 0.2.2571
 
 - Offer the proved date of unchanged text in the encoder prompt (#3016)
