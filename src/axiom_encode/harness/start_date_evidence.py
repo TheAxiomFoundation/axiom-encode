@@ -603,6 +603,9 @@ class StartDateEvidence:
     # Where the text above the unit prints a start after the capture day
     # (:func:`_starts_above_after`); ``None`` when that text was not readable.
     starts_above: tuple[str, ...] | None = ()
+    # The text above the unit (:func:`_texts_above`), read for a replacement
+    # only; ``None`` when it was not read, and then no start is carried.
+    texts_above: tuple[str, ...] | None = None
     # Not compared: it holds the reader of the bound release.
     amendment_starts: AmendmentStarts | None = dataclass_field(
         default=None, compare=False
@@ -3280,6 +3283,10 @@ def replacement_carry_refusal(
 
     The unit text and the proof texts are read with the wide reader
     (:func:`carry_date_spans`).
+
+    The text above the unit must be read, and it must print no start after the
+    carried one: "Beginning October 1, 2020, the following apply:" starts each
+    paragraph below it. No record lifts this.
     """
 
     replaced = evidence.replaced_module
@@ -3306,6 +3313,15 @@ def replacement_carry_refusal(
         )
     if replaced.path in doubtful_start_modules():
         return "the replaced module is on the list of doubtful starts"
+    if evidence.texts_above is None:
+        return "the text above the unit was not read"
+    later = _start_phrases_after_in(evidence.texts_above, start)
+    if later:
+        return (
+            f"the text above the unit prints a start after `{start}` ("
+            + ", ".join(f"`{phrase}`" for phrase in later[:3])
+            + ")"
+        )
     barriers = list(evidence.snapshot_barriers(source_text))
     text = scanned_source_text(source_text)
     places = carry_date_spans(text)
@@ -3860,10 +3876,30 @@ def _starts_above_after(
 
     "Beginning October 1, 2026, the following apply:" in the parent of a
     paragraph starts the paragraph too, so the capture day in April is no
-    start. The headings and own texts of the stored rows above are read. Text
-    that cannot be separated from its paragraphs, as for a slice, is read
+    start. ``None`` when the text above cannot be read.
+    """
+
+    texts = _texts_above(corpus_citation_path, release)
+    return None if texts is None else _start_phrases_after_in(texts, day)
+
+
+def _start_phrases_after_in(texts: Sequence[str], day: date) -> tuple[str, ...]:
+    return tuple(
+        dict.fromkeys(p for text in texts for p in start_phrases_after(text, day))
+    )
+
+
+def _texts_above(
+    corpus_citation_path: str | None, release: object
+) -> tuple[str, ...] | None:
+    """The headings and own texts of the stored rows above a unit.
+
+    Text that cannot be separated from its paragraphs, as for a slice, is read
     whole. ``None`` when the rows cannot be read.
     """
+
+    if not corpus_citation_path:
+        return None
 
     from axiom_encode.corpus_resolver import (
         iter_active_local_corpus_rows,
@@ -3901,9 +3937,7 @@ def _starts_above_after(
         texts += [rows[item.citation_path].body or "" for item in above.unproven]
     except Exception:  # noqa: BLE001 - an unread row is never a pass
         return None
-    return tuple(
-        dict.fromkeys(p for text in texts for p in start_phrases_after(text, day))
-    )
+    return tuple(texts)
 
 
 def corpus_unit_metadata(
@@ -3942,6 +3976,7 @@ def candidate_start_date_evidence(
     release: object,
     *,
     amendment_context: bool = False,
+    replaced_module: ReplacedModule | None = None,
 ) -> StartDateEvidence:
     """The start-date evidence of a new candidate (:attr:`StartDateEvidence.basis_rule`).
 
@@ -3951,7 +3986,9 @@ def candidate_start_date_evidence(
     bound release, only for the attested row (:func:`corpus_unit_metadata`,
     :func:`corpus_unit_row_heading`, :func:`corpus_publisher_heading`). The
     validator, the encoder prompt and the promotion manifest writer all build
-    the evidence here.
+    the evidence here. A replacement gives its ``replaced_module``: the text
+    above the unit is then read for the carried start, also when a date in the
+    unit already bars the snapshot.
     """
 
     evidence = start_date_evidence_from_metadata(
@@ -3999,6 +4036,12 @@ def candidate_start_date_evidence(
             ()
             if resolved is None
             else manual_prefixes(resolved.selected_record.metadata)
+        ),
+        replaced_module=replaced_module,
+        texts_above=(
+            None
+            if replaced_module is None or resolved is None
+            else _texts_above(corpus_citation_path, release)
         ),
     )
     if (

@@ -54,6 +54,8 @@ def evidence(**kwargs) -> StartDateEvidence:
         "basis_rule": True,
         "stated_metadata": MetadataStartDates(),
         "unit_citation_paths": (MANUAL,),
+        # Read and empty. Not read is the default, and it carries no start.
+        "texts_above": (),
     }
     values.update(kwargs)
     return StartDateEvidence(**values)

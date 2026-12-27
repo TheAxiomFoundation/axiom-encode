@@ -40864,9 +40864,9 @@ class ValidatorPipeline:
                     self.source_metadata,
                     self.local_corpus_release,
                     amendment_context=amendment_context,
+                    replaced_module=self.replaced_module,
                 ),
                 predecessor_rulespec=self.repair_predecessor_rulespec,
-                replaced_module=self.replaced_module,
                 amendment_starts=(
                     amendment_starts(
                         self.amendment_documents,
