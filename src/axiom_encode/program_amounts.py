@@ -123,7 +123,7 @@ def _is_a_stop(program: Program, item: Item) -> bool:
     return (
         program.address(item) is None
         and _STOPS.fullmatch(item[1]) is not None
-        and [version.begins for version in program.versions(item)] == [_NEVER]
+        and [(v.begins, v.ends) for v in program.versions(item)] == [(_NEVER, _NEVER)]
         and rule.get("source") == _A_STOP
         and rule.get("expr") == _ZERO
     )

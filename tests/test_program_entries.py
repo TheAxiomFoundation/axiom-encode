@@ -985,7 +985,7 @@ def _stops() -> list[dict]:
         People("members", "Household", ("three",)),
     ]
     about = ("out", "a#out", "TaxUnit", "Money", "Year", "USD", "number")
-    made = program_entries([Answer(*about, tuple(lists))])
+    made = program_entries([Answer(*about, tuple(lists), *YEAR, YEAR[1])])
     return [one for one in made if one["effective_from"] > "9999"]
 
 
@@ -993,9 +993,9 @@ def _stop(case: Case, stop: dict, **change) -> None:
     """The program reads a rule like ``stop``, as the engine writes it."""
 
     said = {"source": stop["source"], "id": None, "dtype": "integer"} | change
-    day = said.pop("day", stop["effective_from"])
+    days = said.pop("days", (stop["effective_from"], stop["effective_to"]))
     formula = said.pop("formula", _is(int(stop["formula"])))
-    case.limit = _derived(said.pop("name", stop["name"]), (formula, day), **said)
+    case.limit = _derived(said.pop("name", stop["name"]), (formula, *days), **said)
     reads = _all("max", _rule(case.limit["name"]), _asked("a"))
     case.out = _derived("out", (reads, YEAR[0]))
 
@@ -1010,7 +1010,8 @@ def test_a_stop_of_the_assembler_may_have_no_value(case: Case, place: int) -> No
 @pytest.mark.parametrize(
     "change",
     [
-        *({"name": "state_the_income"}, {"day": "2028-12-31"}),
+        *({"name": "state_the_income"}, {"days": ("2028-12-31", "9999-12-31")}),
+        {"days": ("9999-12-31",)},
         *({"source": "a manual"}, {"source": None}),
         *({"formula": _is(41)}, {"formula": _is("no")}, {"formula": _is(0.0)}),
         {"id": f"{PAGES}/page#{STOP}"},

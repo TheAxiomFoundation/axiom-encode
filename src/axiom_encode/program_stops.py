@@ -10,7 +10,9 @@ unless that list was stated.
 The entries below are the script's own. They connect no page with another and
 say nothing about the law. The engine has no message of its own for a stop. So a
 stop is a number that has no value before the year 9999, and its name is the
-sentence that the engine prints. For a list ``people`` they are
+sentence that the engine prints. Each entry has a first and a last day, because an
+engine may forget the days of a rule with one version that has no last day, and a
+stop without its day is 0 at any time. For a list ``people`` they are
 
 * ``person_is_stated``: true for everybody;
 * ``stated_in_people``: the people that somebody stated in its relation;
@@ -22,9 +24,9 @@ sentence that the engine prints. For a list ``people`` they are
   missing;
 * ``people_is_one_list``: only if the list fills several relations of the program:
   1, or a stop when they don't hold the same number of people;
-* ``answer_<output>``: the page's answer, once every list is stated. It begins on the
-  day since when every rule that it rests on has been in force. A month before that
-  gets no answer, also where the formula wouldn't need the missing amount.
+* ``answer_<output>``: the page's answer, once every list is stated. It has the
+  program's first and last day. Other months get no answer: the amounts behind it
+  may be those of another year.
 """
 
 from __future__ import annotations
@@ -46,7 +48,6 @@ HEADER = (
 SOURCE = "axiom-encode programs assemble"
 _A_STOP = f"{SOURCE}: a stop, no rule of law"
 
-ALWAYS = "1900-01-01"
 _NEVER = "9999-12-31"
 _STATED = "person_is_stated"
 
@@ -82,8 +83,11 @@ class Answer:
     #: ``yes``: a judgment; ``truth``: a boolean value; ``number``: any amount.
     kind: str
     people: tuple[People, ...]
-    #: Since when every rule on the way to the output has been in force.
-    start: str = ALWAYS
+    #: The first and last day on which a period that it answers for can begin.
+    start: str
+    end: str
+    #: The program's last day.
+    until: str
 
 
 def _words(entity: str) -> str:
@@ -94,7 +98,8 @@ def _entry(name: str, answer: Answer, dtype: str, formula: str, **more: Any) -> 
     return {
         "pattern": "derived_formula",
         "name": name,
-        "effective_from": ALWAYS,
+        "effective_from": answer.start,
+        "effective_to": answer.until,
         "entity": answer.entity,
         "dtype": dtype,
         "period": answer.period,
@@ -107,7 +112,8 @@ def _entry(name: str, answer: Answer, dtype: str, formula: str, **more: Any) -> 
 def _never(name: str, answer: Answer) -> dict:
     """The number without a value whose name says why the program stops."""
 
-    return _entry(name, answer, "Integer", "0", effective_from=_NEVER)
+    days = {"effective_from": _NEVER, "effective_to": _NEVER}
+    return _entry(name, answer, "Integer", "0", **days)
 
 
 def _stops(people: People, answer: Answer) -> list[dict]:
@@ -128,7 +134,7 @@ def _stops(people: People, answer: Answer) -> list[dict]:
             "member_relation": f"people_{name}",
             "predicate": _STATED,
             "slot_entities": [PERSON, people.holder],
-            "effective_from": ALWAYS,
+            "effective_from": answer.start,
             "source": _A_STOP,
         }
         for name, relation in zip(stated, people.relations, strict=True)
@@ -175,7 +181,7 @@ def _answer(answer: Answer) -> dict:
     elif checks:
         nothing = "false" if answer.kind == "truth" else "0"
         formula = f"if {checks}: {answer.name} else: {nothing}"
-    more = {"effective_from": answer.start}
+    more = {"effective_to": answer.end}
     if answer.unit:
         more["unit"] = answer.unit
     source = f"{SOURCE}: the answer of {answer.ref}"

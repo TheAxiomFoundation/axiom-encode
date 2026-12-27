@@ -333,25 +333,6 @@ def test_the_engine_answers_for_both_years(
     assert "answer_out" in ask("2025-09-01", "2025-09-30")
 
 
-def test_an_answer_begins_with_the_latest_of_its_rules(program: Program) -> None:
-    # The first table begins later than the page, and the page needs it for some
-    # households only.
-    _both(program)
-    late = _usd("late", "if lives_here: part else: 0")
-    early = _since(_usd("early", "asked"), "1990-01-01")
-    program.file("root", _since(late, "2020-01-01"), early, imports=("table-one",))
-    program.map(outputs=("late", "early"))
-    result = program.assemble()
-    assert result.refusals == []
-    entries = {entry["name"]: entry for entry in result.spec["transformations"]}
-    assert entries["answer_late"]["effective_from"] == FIRST[0]
-    assert entries["answer_early"]["effective_from"] == "1990-01-01"
-    assert result.report["begins"] == {
-        "answer_late": FIRST[0],
-        "answer_early": "1990-01-01",
-    }
-
-
 def test_the_report_says_until_when_the_years_are_declared(program: Program) -> None:
     _both(program)
     assert program.assemble().report["notes"] == [DECLARED]
@@ -387,7 +368,8 @@ def _dated(name: str, *versions: tuple[str, str | None, str], **extra) -> dict:
 
 
 def test_what_only_the_next_year_reads_may_begin_with_it(program: Program) -> None:
-    program.file("root", _since(_reader(), "2020-01-01"), imports=("table-one",))
+    out = _since(_usd("out", "part + asked"), "2020-01-01")
+    program.file("root", out, imports=("table-one",))
     program.file(
         "table-two",
         _since(_usd("part", "min(cap, 20)"), *SECOND),
@@ -395,28 +377,22 @@ def test_what_only_the_next_year_reads_may_begin_with_it(program: Program) -> No
     )
     _both(program)
     assert program.check() == []
-    assert program.assemble().report["begins"] == {"answer_out": FIRST[0]}
-
-    # The program of the second year has the same first day.
+    # A program of the second year needs nothing else.
     program.map(period="2026-10")
-    result = program.assemble()
-    assert result.refusals == []
-    assert result.report["begins"] == {"answer_out": FIRST[0]}
+    assert program.assemble().refusals == []
 
 
 def test_the_version_of_the_day_counts_in_one_file_too(program: Program) -> None:
     program.file(
         "root",
-        _dated("out", (*FIRST, "low + 1"), (SECOND[0], None, "high + 1")),
-        _dated("low", (*FIRST, "7")),
+        _dated("out", (*FIRST, "low + asked"), (SECOND[0], None, "high + 1")),
+        _dated("low", (*FIRST, "asked")),
         _dated("high", (SECOND[0], None, "9"), kind="parameter"),
     )
     assert program.check() == []
     # In October 2026 nobody needs the amount that has ended.
     program.map(period="2026-10")
-    result = program.assemble()
-    assert result.refusals == []
-    assert result.report["begins"] == {"answer_out": FIRST[0]}
+    assert program.assemble().refusals == []
 
 
 @pytest.mark.parametrize("through", ["high", "between"])
@@ -425,8 +401,8 @@ def test_a_later_version_reads_nothing_that_begins_after_it(
 ) -> None:
     program.file(
         "root",
-        _dated("out", (*FIRST, "7"), (SECOND[0], None, f"{through} + 1")),
-        _dated("between", ("2020-01-01", None, "high * 2")),
+        _dated("out", (*FIRST, "asked"), (SECOND[0], None, f"{through} + 1")),
+        _dated("between", ("2020-01-01", None, "high + asked")),
         _dated("high", (THIRD[0], None, "9")),
     )
     reader = "out" if through == "high" else "between"
@@ -478,31 +454,10 @@ def test_what_an_older_version_reads_has_begun_when_it_applies_again(
 def test_an_amount_that_ends_later_is_no_reason_to_refuse(program: Program) -> None:
     program.file(
         "root",
-        _dated("out", (*FIRST, "part + 1"), (SECOND[0], None, "part + 2")),
-        _dated("part", (*FIRST, "7")),
+        _dated("out", (*FIRST, "part + asked"), (SECOND[0], None, "part + 2")),
+        _dated("part", (*FIRST, "asked")),
     )
     assert program.reasons() == []
-
-
-def test_an_answer_begins_after_the_last_gap(program: Program) -> None:
-    program.file(
-        "root",
-        _dated("out", ("2010-01-01", None, "part + 1")),
-        _dated("part", ("2015-01-01", "2021-12-31", "7"), ("2025-06-01", None, "9")),
-    )
-    result = program.assemble()
-    assert result.refusals == []
-    assert result.report["begins"] == {"answer_out": "2025-06-01"}
-
-    # A later version can hide a gap below it, and end before the program begins.
-    program.file(
-        "root",
-        _dated("out", ("2010-01-01", None, "7"), ("2024-01-01", "2024-06-30", "part")),
-        _dated("part", ("2025-01-01", None, "9")),
-    )
-    result = program.assemble()
-    assert result.refusals == []
-    assert result.report["begins"] == {"answer_out": "2024-07-01"}
 
 
 def test_what_a_later_years_formula_reads_is_what_it_needs(program: Program) -> None:
