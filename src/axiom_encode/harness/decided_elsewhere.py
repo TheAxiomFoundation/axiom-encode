@@ -7,7 +7,7 @@ that it raises or lowers. One rule joins one rule for each of them, and its trut
 that join. A pair of cases for each of them moves the result that way, and what the rules
 between the two read beside is the same in both.
 
-In doubt the entry changes nothing. No name is compared with the law's words: a reviewer
+In doubt the entry changes nothing, and the finding says what is missing. No name is compared with the law's words: a reviewer
 answers whether each rule says what its item says, or hands on the right output.
 """
 
@@ -37,6 +37,15 @@ _FIELDS = {
     "versions",
 }
 _NODES = (ast.BoolOp, ast.And, ast.Or, ast.UnaryOp, ast.Not, ast.Name, ast.Load)
+
+
+class _Missing(ValueError):
+    """What a file lacks to meet an entry, in words for its author."""
+
+
+def _need(met, lack):
+    if not met:
+        raise _Missing(lack)
 
 
 def _module(citation_path):
@@ -135,14 +144,17 @@ def _tree(rule):
 
 
 def _handed_on(rules, imports):
-    """The address that a rule hands on and its number of "not", for each such rule."""
+    """The address that a rule hands on, and whether it turns it, for each such rule."""
+    from . import source_completeness as sc
+
     found = {}
     for name, rule in rules.items():
         for version in rule.get("versions") or ():
-            formula = str(version.get("formula"))
-            read = re.sub(r"\bnot\b|[\s()]", "", formula)
-            if read in imports:
-                found[name] = imports[read], len(re.findall(r"\bnot\b", formula))
+            node = sc._parse_formula_expression(str(version.get("formula")))
+            turned = isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not)
+            node = node.operand if turned else node
+            if isinstance(node, ast.Name) and node.id in imports:
+                found[name] = imports[node.id], turned
     return found
 
 
@@ -159,18 +171,33 @@ def between(text, end, listed):
 def _items(text, end, listed, word):
     """The items' places if the page prints them as one marked list with this join."""
     found = between(text, end, listed)
-    if found is None:
-        return []
+    _need(found, "each item once below the line, in the page's order")
     places, (*before, behind) = found
-    marks = [re.search(r"(?:\b(or|and)\W*)?\((\w+)\)\s*$", gap) for gap in before]
-    if None in marks or before[0].strip() != f"({marks[0][2]})":
-        return []
-    printed = [mark[2] for mark in marks]
-    another = re.match(r"\W*(?:(?:or|and)\b\W*)?\((\w+)\)", behind)
-    for series in (s.split() for m in _MARKS for s in (m, m.upper())):
-        if printed == series[: len(printed)] and {m[1] for m in marks} <= {None, word}:
-            return [] if another and another[1] == series[len(printed)] else places
-    return []
+    marks = [re.search(r"\((\w+)\)\s*$", gap) for gap in before]
+    printed = [mark and mark[1] for mark in marks]
+    series = [s.split() for m in _MARKS for s in (m, m.upper())]
+    following = [s[len(printed)] for s in series if s[: len(printed)] == printed]
+    _need(
+        following and before[0].strip() == f"({printed[0]})",
+        "the first mark, (a), (A), (1), (i) or (I), stands directly behind the line, the"
+        " next ones follow in order, and each item's words begin behind its mark",
+    )
+    # The page's word before a mark counts, also where the entry's words hold it.
+    joins = [
+        re.search(r"\b(or|and)\W*\(\w+\)\s*$", text[end:start]) for start, _ in places
+    ]
+    _need(
+        {join[1] for join in joins if join} <= {word}
+        and not any(re.search(r"\b(?:or|and)\W*$", words) for words in listed),
+        f'"{word}" as the only join right before a mark, and no item that ends in a join',
+    )
+    after = rf"\W*(?:\b(?:or|and)\b\W*)?\((?:{'|'.join(following)})\)"
+    _need(
+        not re.match(after, behind)
+        and not re.search(rf"(?:[;:,.]|\b(?:or|and)\b){after}", listed[-1]),
+        "no next mark behind the last item",
+    )
+    return places
 
 
 def _value(node, given):
@@ -242,28 +269,33 @@ def _joining_rule(row, text, rules, skipped):
         if name not in skipped and rule.get("kind") != "parameter"
     }
     holders = [name for name, quotes in quoting.items() if quotes]
-    if len(holders) != 1 or not any(
-        evidence.covers(text, quote, start, end, once=True)
-        for quote in quoting[holders[0]]
-    ):
-        return None
+    _need(
+        len(holders) == 1
+        and any(
+            evidence.covers(text, quote, start, end, once=True)
+            for quote in quoting[holders[0]]
+        ),
+        "one rule quotes the whole condition, in a passage that stands once in the text"
+        f" (now {', '.join(holders) or 'none'})",
+    )
     return holders[0]
 
 
 def _members(row, text, rules, handed_on, read):
-    """The rule for each item or output, and whether it says the opposite; none in doubt."""
+    """The rule for each item or output, and whether it says the opposite."""
     from . import reviewed_readings as readings
 
     cite, (join, listed, *_result) = row["citation_path"], _said(row)
     if addresses := _addresses(listed):
         found = [
             [
-                (name, (nots == 1) != member.startswith("not "))
-                for name, (handed, nots) in handed_on.items()
+                (name, turned != member.startswith("not "))
+                for name, (handed, turned) in handed_on.items()
                 if handed == address
             ]
             for member, address in zip(listed, addresses)
         ]
+        lack = "one rule that hands it on, by its name alone or behind one `not`"
     else:
         end = readings.span(row)[0] + len(row["text"].rstrip())
         quoted = [
@@ -279,23 +311,25 @@ def _members(row, text, rules, handed_on, read):
             ]
             for at in _items(text, end, listed, _JOINS[join][0])
         ]
-    members = [one[0] for one in found if len(one) == 1]
-    names = {name for name, _turned in members}
-    if (
-        not len(names) == len(members) == len(listed)
-        or names != read
-        or addresses
-        and (
-            any(nots > 1 for _address, nots in handed_on.values())
-            or not all(_tree(rules[name]) for name in names)
-        )
-    ):
-        return []
-    return members
+        lack = "one rule that the joining rule reads and that quotes it at its place"
+    for member, rule in zip(listed, found):
+        _need(len(rule) == 1, f"for `{member}`: {lack}")
+        name = rule[0][0]
+        _need(not addresses or _tree(rules[name]), f"`{name}` as one plain line")
+    return [rule[0] for rule in found]
 
 
-def shown(row, text, payload, cases):
-    """Whether one rule joins them as the entry says, and the cases show each of them."""
+def missing(row, text, payload, cases):
+    """What the file lacks to meet the entry, in words; nothing if it meets it."""
+    try:
+        _check(row, text, payload, cases)
+    except _Missing as lack:
+        return str(lack)
+    return ""
+
+
+def _check(row, text, payload, cases):
+    """One rule joins them as the entry says, and the cases show each of them."""
     from . import reviewed_readings as readings
     from . import source_completeness as sc
 
@@ -304,44 +338,52 @@ def shown(row, text, payload, cases):
     joined, result = _JOINS[join][1], result.rpartition("#")[2]
     # Outputs of several definitions share one path, so the words name no one output.
     structure = sc.recognize_source_structure(text, corpus_citation_path=cite)
-    if any(branch.kind == "definition" for branch in structure):
-        return False
+    listed_terms = any(branch.kind == "definition" for branch in structure)
+    _need(not listed_terms, "a text that isn't a list of definitions without marks")
     rules = {rule["name"]: rule for rule in payload["rules"]}
     addresses = payload.get("imports") or ()
     imports = {address.rpartition("#")[2]: address for address in addresses}
     facts = [fact["name"] for fact in payload.get("inputs") or ()]
     # Each name belongs to one rule, fact or import, and each import gives a name.
     count = len(payload["rules"]) + len(facts) + len(addresses)
-    if (
-        count != len({*rules, *facts, *imports})
-        or not all("#" in a for a in addresses)
-        or evidence.sets_something(payload)
-        # What a rule without versions reads is unknown.
-        or any(
-            not rule.get("versions") and rule.get("kind") != "data_relation"
-            for rule in rules.values()
-        )
-    ):
-        return False
+    _need(
+        count == len({*rules, *facts, *imports}) and all("#" in a for a in addresses),
+        "a name of its own for each rule, fact and import",
+    )
+    _need(not evidence.sets_something(payload), "no `source_relation` that `sets`")
+    # What a rule without versions reads is unknown.
+    _need(
+        all(
+            r.get("versions") or r.get("kind") == "data_relation"
+            for r in rules.values()
+        ),
+        "`versions` in every rule except a `data_relation`",
+    )
     handed_on = _handed_on(rules, imports)
-    skipped = {n for n, (a, _nots) in handed_on.items() if a in _addresses(listed)}
+    skipped = {n for n, (a, _turned) in handed_on.items() if a in _addresses(listed)}
     holder = _joining_rule(row, text, rules, skipped)
-    if holder is None or (tree := _tree(rules[holder])) is None:
-        return False
+    tree = _tree(rules[holder])
+    _need(
+        tree,
+        f"`{holder}` only joins names with `and`, `or`, `not` and brackets, on one line",
+    )
     read = {node.id for node in ast.walk(tree) if isinstance(node, ast.Name)}
     members = _members(row, text, rules, handed_on, read)
     names = [holder, *(name for name, _turned in members)]
-    if (
-        not members
-        or not all(_is_plain(rules[n]) for n in names)
-        or len({(rules[n].get("entity"), rules[n].get("period")) for n in names}) != 1
-        or any(
+    _need(
+        read == {*names[1:]}
+        and all(
             _value(tree, {n: on != turned for on, (n, turned) in zip(met, members)})
-            != joined(met)
+            == joined(met)
             for met in product((False, True), repeat=len(members))
-        )
-    ):
-        return False
+        ),
+        f"`{holder}` reads just the members' rules and holds if {join} of them are met",
+    )
+    _need(
+        all(_is_plain(rules[n]) for n in names)
+        and len({(rules[n].get("entity"), rules[n].get("period")) for n in names}) == 1,
+        f"{', '.join(names)}: Judgments of one entity, period and version, plain fields",
+    )
     reads = {
         name: {
             part
@@ -361,15 +403,20 @@ def shown(row, text, payload, cases):
         + [{**version, "formula": None} for version in rule.get("versions") or ()]
         for rule in rules.values()
     ]
-    if (
-        result not in way_up
-        or last & way_up - {result}
-        or (result == holder and holder not in last)
-        or any(rules[n].get("kind") != "derived" for n in way_up)
-        or any(len(rules[n]["versions"]) != 1 for n in way_up)
-        or {*names, *way_up} & {*re.findall(r"\w+", str(outside))}
-    ):
-        return False
+    _need(
+        result in way_up
+        and not last & way_up - {result}
+        and (result != holder or holder in last),
+        f"each way up from `{holder}` passes through `{result}` (last rules above it now:"
+        f" {', '.join(sorted(last & way_up)) or 'none'})",
+    )
+    _need(
+        all(rules[n].get("kind") == "derived" for n in way_up)
+        and all(len(rules[n]["versions"]) == 1 for n in way_up),
+        f"one version of each derived rule: {', '.join(sorted(way_up))}",
+    )
+    named = {*names, *way_up} & {*re.findall(r"\w+", str(outside))}
+    _need(not named, f"only formulas name {', '.join(sorted(named))}")
     beside = sorted(set().union(*(reads[n] for n in way_up - {holder})) - way_up)
     taken = {*rules, *imports, *addresses}
     seen = {}
@@ -377,9 +424,13 @@ def shown(row, text, payload, cases):
         try:
             stated = _stated(case, [*names, *way_up], rules, taken, module)
             met = tuple(stated[name] != turned for name, turned in members)
-            # A stated result, or each value that the case gives for the name of a fact.
+            # A stated result, or each address and value that the case gives for a fact.
             others = [
-                [v for k, v in case["input"].items() if n in sc._input_key_names(k)]
+                sorted(
+                    (str(k), repr(v))
+                    for k, v in case["input"].items()
+                    if n in sc._input_key_names(k)
+                )
                 if n in facts
                 else (rules[n].get("kind"), reads[n]) == ("parameter", set())
                 or stated[n]
@@ -391,8 +442,10 @@ def shown(row, text, payload, cases):
             continue
         # Two cases that agree in all this and state other results show nothing.
         key = str((case["period"], others)), met
-        if seen.setdefault(key, stated[result]) != stated[result]:
-            return False
+        _need(
+            seen.setdefault(key, stated[result]) == stated[result],
+            f"the same `{result}` in cases that agree in all that it can turn on",
+        )
     for place in range(len(members)):
         moved = set()
         for (same, met), after in seen.items():
@@ -401,51 +454,31 @@ def shown(row, text, payload, cases):
                 before = seen[same, without]
                 change = (after > before) - (after < before)
                 moved.add(change if readings.moves(before, after) else 0)
-        if not {_WAYS[way]} <= moved <= {_WAYS[way], 0}:
-            return False
-    return True
+        moves = "rise" if way == "raises" else "fall"
+        _need(
+            {_WAYS[way]} <= moved <= {_WAYS[way], 0},
+            f"two cases of one period in which only `{names[place + 1]}` of the members'"
+            f" rules changes, {', '.join(beside) or 'nothing'} read beside stays the same"
+            f" and `{result}` {moves}s where the condition is met, and none in which it"
+            f" moves the other way ({len(seen)} different cases count now)",
+        )
 
 
 def steps(row):
-    """What would meet the entry, for the finding on its condition."""
+    """What the entry asks of a file, and what this one lacks, for the finding."""
     join, listed, way, result = _said(row)
-    if addresses := _addresses(listed):
-        one, each = (
-            "address",
-            (
-                f"exactly one rule for each of {'; '.join(addresses)} hands the output on: its"
-                " whole formula is the import, or the import after one `not`."
-            ),
-        )
-        met = f"holds if {join} of these hold: {'; '.join(listed)}"
-    else:
-        one, each = (
-            "item",
-            (
-                "one rule for each of these items of its list says whether the item is met,"
-                f" and quotes its words there and no other item's: `{'`; `'.join(listed)}`."
-            ),
-        )
-        met = f"holds if {join} of these items {'is' if join == 'any' else 'are'} met"
+    each = (
+        "hands the output on"
+        if _addresses(listed)
+        else "says whether the item is met and quotes its words there"
+    )
+    lack = row.get("missing")
     return (
-        f" For `{row['text']}`, {each} One other derived rule joins just these with `and`,"
-        f" `or`, `not` and brackets and {met}. It quotes all words of the condition, in a"
-        " passage that stands only once in the text. All are Judgments of one entity and"
-        f" period, with one version and only the fields {', '.join(sorted(_FIELDS))}; a"
-        " formula that joins them or hands an output on stands on one line, in lower case,"
-        f" with single blanks and without a comment. The joining rule is `{result}`, and"
-        " then no rule reads it, or that one reads it, itself or through rules between, and"
-        " no other last rule does. The rules on this way are derived and have one version."
-        " Beside it they read only results that the cases assert, parameters whose formula"
-        " reads no other name, and facts that the file declares under `inputs`; an import has"
-        " a rule of its own that hands it on. Every rule but a list has `versions`, the file has no `source_relation` of"
-        " the type `sets`, and no other field names these rules. For each"
-        f" {one}, two cases with the same period assert all these rules and results: only"
-        f" the rule for this {one} and what follows from it changes, and `{result}`"
-        f" {'rises' if way == 'raises' else 'falls'} where the condition is met (`holds` is"
-        " above `not_holds`). A case counts if it has only a name, a period that lies"
-        " inside the versions and doesn't end before it starts, inputs and outputs, asserts"
-        " results of one entity with their complete addresses, and gives no rule of this"
-        " file and no imported result as an input, also not in the rows of a list. This"
-        " entry changes nothing in a list of definitions without marks in brackets."
+        f" For `{row['text']}`, a reviewed entry names what decides it: {join} of"
+        f" `{'`, `'.join(listed)}`. One rule for each of them {each}; one more rule quotes"
+        f" the whole condition and joins just these; and for each of them two cases show"
+        f" that `{result}` {'rises' if way == 'raises' else 'falls'} where the condition is"
+        " met and nothing else changes."
+        + (f" Not met here: {lack}." if lack else "")
+        + " docs/reviewed-readings.md lists everything that the file needs."
     )

@@ -245,15 +245,19 @@ of `operand_words`, `decided_by` holds two things:
   when the condition is met and nothing else changes. `holds` is above `not_holds`.
 
 **Items** are the words of the list, exact but on one line. Each stands once in the text, below
-the line, in the order of the page. The first item's mark stands directly behind the line, each
-next mark is the next letter or number, and an item's words begin directly behind its mark. A
-mark is a letter, a number or a Roman number in round brackets. Where `or` or `and` stands
-right before a mark, it is the entry's join, and no next mark stands directly behind the last
-item. To see the words that no item holds, run the script with each item:
+the line, in the order of the page. The page marks them with (a), (b), (c), with (1), (2), (3)
+or with (i), (ii), (iii), in small or capital letters and from the first mark on. The first mark
+stands directly behind the line, and an item's words begin directly behind its mark. Where `or`
+or `and` stands right before a mark on the page, it is the entry's join. An item doesn't end in
+`or` or `and`, and no next mark follows the last item. To see the words that no item holds, run
+the script with each item:
 
 ```
 uv run python scripts/reviewed_reading_digest.py SOURCE.txt "…is married if—" --item "first item" --item "second item"
 ```
+
+It prints the words before each item and the first 400 characters behind the last one, and says
+how many more it leaves out.
 
 **Outputs** are addresses, with `not` before each one that the page turns round. An address has
 one spelling, `us:statutes/…#name` or `us-ne:regulations/…#name` (or `policies`), without a
@@ -291,8 +295,8 @@ For both, with the entry's own join, way and result:
 The pair of cases that the check asks for at this place then comes from these rules:
 
 * **One rule for each member.** An item's rule quotes the item's words at their place on this
-  page, and no other item's. Its formula is free. An output's rule hands it on: its whole
-  formula is the import, or the import after one `not`, and no second rule hands it on.
+  page, and no other item's. Its formula is free. An output's rule hands it on: its formula is
+  the import's name alone, or that name after one `not`, and no second rule hands it on.
 * **One rule joins them.** Its formula has only the names of those rules, `and`, `or`, `not`
   and brackets, and its truth table is the entry's `any` or `all`. It quotes the whole
   condition, in a passage that stands only once in the text. No other rule quotes it, in
@@ -303,9 +307,9 @@ The pair of cases that the check asks for at this place then comes from these ru
   result. The joining rule itself can be the result only if no rule reads it. The rules on
   this way are derived and have one version.
 * **What the rules on this way read beside it** is a result that the cases assert, a parameter
-  whose formula reads no other name, or a fact that the module declares under `inputs`. An
-  output of another module counts only through a rule of this module that hands it on and that
-  both cases state.
+  whose formula reads no other name, or a fact that the module declares under `inputs`. They
+  don't read an output of another module by themselves. A rule of this module that reads it,
+  alone or with more, is enough if both cases state that rule's result.
 * **What else the page asks** stands in another rule, which quotes other words or only a part
   of these.
 
@@ -320,9 +324,10 @@ of one of these rules or of a rule on the way, also not as the name of another m
 For each member, two cases of the same period assert the members' rules, the joining rule, the
 result and the results read beside. Among the members' rules only this one differs, and with it
 the joining rule. Everything read beside is the same: a rule by its stated result, a fact by
-every value given for its name, under any module's address. The result moves the way that the
-entry says. No two such cases move it the other way, and no two cases that agree in all of this
-state different results. Everything else in the two cases may differ. A case counts if
+every address that gives a value for its name and by that value. One that a case leaves out is
+not the same as one that it gives. The result moves the way that the entry says. No two such
+cases move it the other way, and no two cases that agree in all of this state different
+results. Everything else in the two cases may differ. A case counts if
 
 * it has a period, inputs and outputs, and beside them at most a name;
 * the test runner takes its period, and the period doesn't end before it starts. The version
@@ -332,9 +337,9 @@ state different results. Everything else in the two cases may differ. A case cou
   imported output. Only the rows of a list that the module declares stand under its name,
   as `#relation.<name>`.
 
-If one of these is missing, the check asks for its pair as before, and the finding says what
-would meet the entry. That also holds if the text is a list of definitions without marks in
-brackets.
+If one of these is missing, the check asks for its pair as before, and the finding names the
+first thing that isn't met. That also holds if the text is a list of definitions without marks
+in brackets.
 
 Everything else is asked as before, the readings of numbers and the formula clauses too. No
 name counts for anything. What a member's rule asks, whether an address is the right one, and

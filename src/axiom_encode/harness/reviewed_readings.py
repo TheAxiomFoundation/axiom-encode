@@ -1065,7 +1065,9 @@ def evaluate(
         try:
             if "decided_by" in row:
                 listed = [c for c in cases or [] if isinstance(c, dict)]
-                require(decided_elsewhere.shown(row, text, payload, listed))
+                lack = decided_elsewhere.missing(row, text, payload, listed)
+                row = {**row, "missing": lack} if lack else row
+                require(not lack)
                 accepted.append(row)
                 continue
             covering = {n: rules[n] for n in owners}

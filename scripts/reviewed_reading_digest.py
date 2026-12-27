@@ -12,7 +12,7 @@ from axiom_encode.harness.reviewed_alternative_lists import (
     text_sha256,
 )
 
-# How much of the text behind the last item is printed.
+# How much of the text behind the last item is printed; a longer one is marked as cut.
 BEHIND = 400
 
 if __name__ == "__main__":
@@ -41,4 +41,6 @@ if __name__ == "__main__":
         *before, behind = (" ".join(words.split()) for words in below[1])
         for number, words in enumerate(before, 1):
             print(f"before item {number}:", words)
-        print("behind the last item:", behind[:BEHIND])
+        more = len(behind) - BEHIND
+        cut = f" [cut: {more} more characters]" if more > 0 else ""
+        print("behind the last item:", behind[:BEHIND] + cut)

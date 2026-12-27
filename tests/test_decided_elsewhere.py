@@ -168,17 +168,11 @@ def test_the_entry_settles_its_condition_and_no_other(finding):
 def test_the_finding_names_what_would_meet_the_entry(finding):
     issue = finding(cases=CASES[1:])
     for words in (
-        f"exactly one rule for each of {'; '.join(ADDRESSES)} hands the output on",
-        f"holds if any of these hold: {'; '.join(LISTED)}",
-        "It quotes all words of the condition, in a passage that stands only once",
-        "with one version and only the fields description, dtype, entity, kind, label,",
-        "on one line, in lower case, with single blanks and without a comment",
-        "facts that the file declares under `inputs`",
-        "no `source_relation` of the type `sets`",
-        "For each address, two cases with the same period",
+        "a reviewed entry names what decides it: any of `" + "`, `".join(LISTED) + "`.",
+        "One rule for each of them hands the output on",
         f"`{MODULE}#{CREDIT}` falls where the condition is met",
-        "doesn't end before it starts",
-        "This entry changes nothing in a list of definitions without marks in brackets",
+        "Not met here: two cases of one period in which only `",
+        "docs/reviewed-readings.md lists everything that the file needs.",
     ):
         assert words in issue
     assert "hands the output on" not in finding(entries=[])
@@ -426,7 +420,7 @@ def shown(
         }
         one = {"name": str(number), "period": "2021-01", "input": facts}
         tests.append(one | {"output": state(number, output)} | more())
-    return decided_elsewhere.shown(row or entry(law=law), law, file, tests)
+    return not decided_elsewhere.missing(row or entry(law=law), law, file, tests)
 
 
 def formula(text, name=BARRED):
@@ -533,7 +527,6 @@ def test_one_rule_hands_on_each_output():
     for copied in (
         "not own_number",
         "own_number",
-        "not not own_number",
         "(own_number)",
     ):
         copy = made("copy", copied)
@@ -544,6 +537,41 @@ def test_one_rule_hands_on_each_output():
     # A copy of a rule here isn't the output itself.
     again = made("copy", NO_OWN)
     assert not shown(formula(f"copy or {WED} or {NO_SPOUSE}"), [again])
+
+
+def test_a_rule_for_another_output_doesnt_matter():
+    imports = [*ADDRESSES, f"{OTHER}#extra"]
+    for text in ("extra", "not not extra", "extra # one\n or extra", "-own_number"):
+        assert shown(rules=[made("more", text)], imports=imports)
+
+
+@pytest.mark.parametrize("text", ["w or k", "w or k()", "not w or k", "not (w or k)"])
+def test_a_rule_that_reads_other_names_hands_no_output_on(text):
+    outputs = [f"{OTHER}#work", f"{OTHER}#pension"]
+    rules = [
+        made("works", text),
+        made("retired", "pension"),
+        made(BARRED, "works or retired", BAR),
+    ]
+    file = {"imports": outputs, "inputs": [{"name": "w"}, {"name": "k"}]}
+    states = [(False, False), (True, False), (False, True)]
+    cases = [
+        {
+            "period": "2021-01",
+            "input": {},
+            "output": {
+                f"{MODULE}#{name}": ("not_holds", "holds")[value]
+                for name, value in zip(("works", "retired", BARRED), (*two, any(two)))
+            },
+        }
+        for two in states
+    ]
+    listed = [f"not {outputs[0]}" if "not" in text else outputs[0], outputs[1]]
+    row = entry(decided_by=decided(listed, way="raises", result=BARRED))
+    lack = decided_elsewhere.missing(row, LAW, file | {"rules": rules}, cases)
+    assert lack.startswith(f"for `{listed[0]}`: one rule that hands it on")
+    rules[0] = made("works", "not work" if "not" in text else "work")
+    assert not decided_elsewhere.missing(row, LAW, file | {"rules": rules}, cases)
 
 
 def test_two_rules_for_one_output_dont_count_with_their_own_pairs():
@@ -563,13 +591,15 @@ def test_two_rules_for_one_output_dont_count_with_their_own_pairs():
         output = {f"{MODULE}#{n}": ("not_holds", "holds")[v] for n, v in stated.items()}
         cases.append({"period": "2021-01", "input": {}, "output": output})
     row = entry(decided_by=decided(LISTED[:2], way="raises", result=BARRED))
-    assert not decided_elsewhere.shown(row, LAW, file, cases)
+    assert f"`{LISTED[0]}`: one rule" in decided_elsewhere.missing(
+        row, LAW, file, cases
+    )
     # Without the second rule, the other cases are enough.
     del file["rules"][1], cases[2]
     file["rules"][-1]["versions"][0]["formula"] = f"{NO_OWN} or {NO_SPOUSE}"
     for one in cases:
         del one["output"][f"{MODULE}#copy"]
-    assert decided_elsewhere.shown(row, LAW, file, cases)
+    assert not decided_elsewhere.missing(row, LAW, file, cases)
 
 
 @pytest.mark.parametrize("name", [NO_OWN, WED])
@@ -892,8 +922,8 @@ def test_twelve_outputs_are_joined():
 
     cases = [one(), *(one(n) for n in range(12))]
     row = entry(decided_by=decided(addresses, way="raises", result="any_of_them"))
-    assert decided_elsewhere.shown(row, LAW, file, cases)
-    assert not decided_elsewhere.shown(row, LAW, file, cases[:-1])
+    assert not decided_elsewhere.missing(row, LAW, file, cases)
+    assert "two cases" in decided_elsewhere.missing(row, LAW, file, cases[:-1])
 
 
 def test_the_formula_is_worked_out_as_main_does():

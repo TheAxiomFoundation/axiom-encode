@@ -113,12 +113,16 @@ def cases(rules, facts=FACTS):
     return found
 
 
-def shown(rules, row=None, law=LAW, stated=None, facts=FACTS, **payload):
+def shown(*args, **more):
+    return not lack(*args, **more)
+
+
+def lack(rules, row=None, law=LAW, stated=None, facts=FACTS, **payload):
     payload = {"rules": rules, "inputs": [{"name": f} for f in facts]} | payload
     tests = cases(rules, facts) if stated is None else stated
     row = row or entry(law=law)
     assert decided_elsewhere.valid(row)
-    return decided_elsewhere.shown(row, law, copy.deepcopy(payload), tests)
+    return decided_elsewhere.missing(row, law, copy.deepcopy(payload), tests)
 
 
 ANY = f"{A} or {B} or {C}"
@@ -233,7 +237,7 @@ def test_the_rule_of_an_item_is_a_plain_yes_or_no(change):
     rules = file()
     assert shown(rules, stated=four())
     rules[0] |= change
-    assert not shown(rules, stated=four())
+    assert "Judgments of one entity, period and version" in lack(rules, stated=four())
 
 
 @pytest.mark.parametrize(
@@ -273,47 +277,60 @@ def paged(*lines, line=LINE):
 
 
 ONE, TWO, THREE = "the person files", "a child is here", "the spouse is gone"
+MARKS, ONCE = "the first mark, (a), (A), (1), (i) or (I)", "each item once below"
+JOIN, NEXT = "as the only join right before a mark", "no next mark behind"
 
 
 @pytest.mark.parametrize(
-    ("law", "items", "join", "read"),
+    ("law", "items", "join", "lacks"),
     [
-        (paged(f"(i) {ONE}, or", f"(ii) {TWO}, or", f"(iii) {THREE}."), None, "any", True),
-        (paged(f"(1) {ONE}", f"(2) {TWO}", f"(3) {THREE}"), None, "any", True),
-        (paged(f"(1) {ONE}", f"(2) {TWO}", f"(3) {THREE}"), None, "all", True),
-        (paged(f"(I) {ONE}, and—", f"(II) {TWO}, and", f"(III) {THREE}"), None, "all", True),
+        (paged(f"(i) {ONE}, or", f"(ii) {TWO}, or", f"(iii) {THREE}."), None, "any", None),
+        (paged(f"(1) {ONE}", f"(2) {TWO}", f"(3) {THREE}"), None, "any", None),
+        (paged(f"(1) {ONE}", f"(2) {TWO}", f"(3) {THREE}"), None, "all", None),
+        (paged(f"(I) {ONE}, and—", f"(II) {TWO}, and", f"(III) {THREE}"), None, "all", None),
         # Words stand behind an item, and a list in it.
-        (paged(f"(a) {ONE} (as in clause (i) or (ii));", f"(b) {TWO}", "(1) or", f"(c) {THREE}. A home counts."), None, "any", True),
+        (paged(f"(a) {ONE} (as in clause (i) or (ii));", f"(b) {TWO}", "(1) or", f"(c) {THREE}. A home counts."), None, "any", None),
         # The page joins them otherwise.
-        (paged(f"(i) {ONE}, or", f"(ii) {TWO}, or", f"(iii) {THREE}."), None, "all", False),
-        (paged(f"(A) {ONE}; and", f"(B) {TWO}; and", f"(C) {THREE}."), None, "any", False),
+        (paged(f"(i) {ONE}, or", f"(ii) {TWO}, or", f"(iii) {THREE}."), None, "all", JOIN),
+        (paged(f"(A) {ONE}; and", f"(B) {TWO}; and", f"(C) {THREE}."), None, "any", JOIN),
+        # The words of an item hold the page's join.
+        (paged(f"(A) {ONE};", f"(B) {TWO}; and", f"(C) {THREE}."), [ONE, f"{TWO}; and", THREE], "any", JOIN),
+        (paged(f"(A) {ONE};", f"(B) {TWO}; and", f"(C) {THREE}."), [ONE, f"{TWO}; and", THREE], "all", JOIN),
+        (paged(f"(A) {ONE};", f"(B) {TWO}; and—", f"(C) {THREE}."), [ONE, f"{TWO}; and—", THREE], "any", JOIN),
         # An item is missing, at the start, between two or at the end.
-        (paged("(A) it is late;", f"(B) {ONE};", f"(C) {TWO};", f"(D) {THREE}."), None, "any", False),
-        (paged(f"(A) {ONE};", "(B) it is late;", f"(C) {TWO};", f"(D) {THREE}."), None, "any", False),
-        (paged(f"(A) {ONE};", f"(B) {TWO};", f"(C) {THREE}; or", "(D) it is late."), None, "any", False),
+        (paged("(A) it is late;", f"(B) {ONE};", f"(C) {TWO};", f"(D) {THREE}."), None, "any", MARKS),
+        (paged(f"(A) {ONE};", "(B) it is late;", f"(C) {TWO};", f"(D) {THREE}."), None, "any", MARKS),
+        (paged(f"(A) {ONE};", f"(B) {TWO};", f"(C) {THREE}; or", "(D) it is late."), None, "any", NEXT),
+        (paged(f"(A) {ONE};", f"(B) {TWO};", f"(C) {THREE};", "(D) it is late."), None, "any", NEXT),
+        # The words of an item hold the next one.
+        (paged(f"(A) {ONE};", f"(B) {TWO};", f"(C) {THREE}; or", "(D) it is late."), [ONE, TWO, f"{THREE}; or (D) it is late"], "any", NEXT),
+        (paged(f"(A) {ONE};", f"(B) {TWO};", f"(C) {THREE}; or", "(D) it is late."), [ONE, TWO, f"{THREE}; or (D)"], "any", NEXT),
+        (paged(f"(A) {ONE};", "(B) it is late;", f"(C) {TWO};", f"(D) {THREE}."), [f"{ONE}; (B) it is late", TWO, THREE], "any", MARKS),
         # Words that aren't the start of an item, or no item at all.
-        (paged(f"(A) if {ONE};", f"(B) {TWO};", f"(C) {THREE}."), None, "any", False),
-        (paged(f"(A) {ONE};", f"(B) it is late. Then {TWO};", f"(C) {THREE}."), None, "any", False),
-        (paged(f"(A) {ONE};", f"(B) {TWO}.", THREE), None, "any", False),
-        (paged(f"{ONE};", f"{TWO};", THREE), None, "any", False),
-        (paged("in a year when", f"(A) {ONE};", f"(B) {TWO};", f"(C) {THREE}."), None, "any", False),
+        (paged(f"(A) if {ONE};", f"(B) {TWO};", f"(C) {THREE}."), None, "any", MARKS),
+        (paged(f"(A) {ONE};", f"(B) it is late. Then {TWO};", f"(C) {THREE}."), None, "any", MARKS),
+        (paged(f"(A) {ONE};", f"(B) {TWO}.", THREE), None, "any", MARKS),
+        (paged(f"{ONE};", f"{TWO};", THREE), None, "any", MARKS),
+        (paged("in a year when", f"(A) {ONE};", f"(B) {TWO};", f"(C) {THREE}."), None, "any", MARKS),
         # Marks of two lists.
-        (paged(f"(A) {ONE};", f"(B) {TWO}.", f"(iii) {THREE}."), None, "any", False),
-        (paged(f"(A) {ONE};", f"(b) {TWO};", f"(C) {THREE}."), None, "any", False),
+        (paged(f"(A) {ONE};", f"(B) {TWO}.", f"(iii) {THREE}."), None, "any", MARKS),
+        (paged(f"(A) {ONE};", f"(b) {TWO};", f"(C) {THREE}."), None, "any", MARKS),
+        # The list goes on from another page.
+        (paged(f"(D) {ONE};", f"(E) {TWO};", f"(F) {THREE}."), None, "any", MARKS),
         # The entry's words: another order, twice on the page, or nowhere.
-        (paged(f"(A) {ONE};", f"(B) {TWO};", f"(C) {THREE}."), [TWO, ONE, THREE], "any", False),
-        (paged(f"(A) {ONE};", f"(B) {TWO};", f"(C) {THREE}. So {TWO}."), None, "any", False),
-        (paged(f"(A) {ONE};", f"(B) {TWO};", f"(C) {THREE}."), [ONE, TWO, "the spouse left"], "any", False),
-        (paged(f"(A) {ONE};", f"(B) {TWO};", f"(C) {THREE}."), [ONE, "a child is", "child is here"], "any", False),
+        (paged(f"(A) {ONE};", f"(B) {TWO};", f"(C) {THREE}."), [TWO, ONE, THREE], "any", ONCE),
+        (paged(f"(A) {ONE};", f"(B) {TWO};", f"(C) {THREE}. So {TWO}."), None, "any", ONCE),
+        (paged(f"(A) {ONE};", f"(B) {TWO};", f"(C) {THREE}."), [ONE, TWO, "the spouse left"], "any", ONCE),
+        (paged(f"(A) {ONE};", f"(B) {TWO};", f"(C) {THREE}."), [ONE, "a child is", "child is here"], "any", ONCE),
     ],
 )  # fmt: skip
-def test_the_page_prints_the_items_as_one_list(law, items, join, read):
-    listed = [ONE, TWO, THREE]
+def test_the_page_prints_the_items_as_one_list(law, items, join, lacks):
+    items = items or [ONE, TWO, THREE]
     rules = file({"any": ANY, "all": f"{A} and {B} and {C}"}[join])
-    for one, words in zip(rules, listed):
+    for one, words in zip(rules, items):
         one["metadata"] = rule("x", "x", words)["metadata"]
-    row = entry(items or listed, join, law=law)
-    assert shown(rules, row, law) == read
+    found = lack(rules, entry(items, join, law=law), law)
+    assert lacks in found if lacks else not found
 
 
 def test_no_item_stands_above_the_line():
@@ -377,6 +394,21 @@ def test_what_is_read_beside_is_the_same_in_both_cases():
     # A fact that no rule on the way reads can differ, a declared one can't be missing.
     assert shown(file(), stated=four(beside=beside(f"{MODULE}#input.{EARNS}")))
     assert not shown(file(), stated=four(), facts=[f for f in FACTS if f != WED])
+
+
+def test_a_fact_with_two_addresses_is_the_same_only_if_each_has_its_value():
+    here, there = f"{MODULE}#input.{WED}", f"{OTHER}#input.{WED}"
+    rules = file(result=f"{WED} or ({SINGLE} and not {SINGLE})")
+
+    def given(first, others):
+        return [c | {"input": others if n else first} for n, c in enumerate(four())]
+
+    moved = given({here: False, there: True}, {there: False, here: True})
+    assert "two cases" in lack(rules, stated=moved)
+    # One that a case leaves out isn't the same as one that it gives elsewhere.
+    assert "two cases" in lack(rules, stated=given({there: True}, {here: True}))
+    same = given({there: False, here: True}, {here: True, there: False})
+    assert shown(file(), stated=same)
 
 
 def test_a_result_of_another_module_is_read_beside_through_a_rule_of_its_own():
@@ -511,13 +543,41 @@ def test_the_entry_settles_the_line_in_the_whole_check(monkeypatch):
     assert LINE not in (run(monkeypatch, [entry()]) or "")
     issue = run(monkeypatch, [entry()], {SINGLE: f"{A} or {B} or {C}"})
     for words in (
-        "one rule for each of these items of its list says whether the item is met",
-        f"`{ITEMS[0]}`; `{ITEMS[1]}`; `{ITEMS[2]}`",
-        "holds if all of these items are met",
-        "For each item, two cases with the same period",
+        "a reviewed entry names what decides it: all of `" + "`, `".join(ITEMS) + "`.",
+        "One rule for each of them says whether the item is met and quotes its words",
         f"`{MODULE}#{MARRIED}` falls where the condition is met",
+        f"Not met here: `{SINGLE}` reads just the members' rules and holds if all of them",
     ):
         assert words in issue
+
+
+def named(name):
+    other = rule("other", EARNS)
+    return file(more=[other | {"label": name, "default": name}])
+
+
+@pytest.mark.parametrize(
+    ("rules", "reason"),
+    [
+        (file()[:-1] + [rule("other", WED, LINE)], f"(now {SINGLE}, other)"),
+        (file()[:3], "(now none)"),
+        (file(joined=f"{A} and {B} and size > 2"), f"`{SINGLE}` only joins names"),
+        (file(joined=f"{A} or {B} or {C}"), "holds if all of them are met"),
+        (file(quote=GRANT), f"for `{ITEMS[0]}`: one rule that the joining rule reads"),
+        (file(more=[rule("other", SINGLE)]), f"last rules above it now: {MARRIED}, other"),
+        (file(more=[rule("other", EARNS, versions=[])]), "`versions` in every rule"),
+        (file(more=[rule(A, EARNS)]), "a name of its own"),
+        (named(A), f"only formulas name {A}"),
+        (file(result=WED), "passes through `married`"),
+        (file(result=f"{WED} and {SINGLE}"), f"only `{A}` of the members' rules changes"),
+        (file(result=f"{WED} and {SINGLE}"), f"`{MARRIED}` falls where the condition is met"),
+        (file(result=f"{WED} and {SINGLE}"), f"{WED} read beside stays the same"),
+        (file(result=f"{WED} and {SINGLE}"), "(16 different cases count now)"),
+    ],
+)  # fmt: skip
+def test_a_refusal_names_its_reason(rules, reason):
+    stated = cases(file(result=f"{WED} and {SINGLE}"))
+    assert reason in lack(rules, stated=stated)
 
 
 def test_the_script_prints_the_words_around_the_items(monkeypatch, capsys, tmp_path):
@@ -540,6 +600,13 @@ def test_the_script_prints_the_words_around_the_items(monkeypatch, capsys, tmp_p
         "before item 3: ; and (C)",
         f"behind the last item: . (3) {INCOME}.",
     ]
+    # What isn't printed is said.
+    more = " It also counts." * 40
+    source.write_text(LAW + more, "utf8")
+    behind = f". (3) {INCOME}.{more}"
+    assert printed(*ITEMS)[-1] == (
+        f"behind the last item: {behind[:400]} [cut: {len(behind) - 400} more characters]"
+    )
     for items in (ITEMS[::-1], ["no such words"], ["A grant is paid"]):
         with pytest.raises(SystemExit):
             printed(*items)
