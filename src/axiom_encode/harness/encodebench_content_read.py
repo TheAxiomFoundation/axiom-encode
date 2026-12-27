@@ -111,14 +111,17 @@ MAX_PARALLEL = 4
 _CLAUDE_NAME = re.compile(r"claude|anthropic|opus|sonnet|haiku|fable", re.IGNORECASE)
 VERDICTS = ("RIGHT", "FAULT", "UNSURE")
 START_ANSWERS = ("right", "wrong", "unsure")
+#: The first four can show a start, the others can't.
 START_BASES = (
     "quoted",
     "row-field",
+    "unchanged-since",
     "snapshot",
     "edition-line",
     "person-or-deadline-date",
     "none",
 )
+_SHOWS_NO_START = START_BASES[4:]
 FAULT_CLASSES = (
     "missing_condition",
     "extra_condition",
@@ -127,6 +130,7 @@ FAULT_CLASSES = (
     "wrong_comparison",
     "wrong_period",
     "missing_version",
+    "per_item",
     "outside_rule",
     "name_too_wide",
     "other",
@@ -649,7 +653,7 @@ def _count(cases: Sequence[CaseState]) -> dict[str, Any]:
         "start_not_shown": sum(c.start_not_shown for c in cases),
         # Votes for a right start on a basis that shows no start.
         "start_contradicts": sum(
-            v["start"] == "right" and v["start_basis"] in START_BASES[3:]
+            v["start"] == "right" and v["start_basis"] in _SHOWS_NO_START
             for c in cases
             for v in c.votes.values()
         ),

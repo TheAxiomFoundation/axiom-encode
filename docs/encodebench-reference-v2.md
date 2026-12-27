@@ -223,7 +223,7 @@ the `reference_run_id`. The block of each stream holds:
 | `start_wrong` | two votes for a wrong start date |
 | `start_not_shown` | two votes that the packet does not show the start: wrong or unsure |
 | `start_contradicts` | votes for a right start on a basis that shows none |
-| `fault_classes` | the class of each fault that its readers name, such as a missing condition or an output name that is too wide; two names for one error stand joined |
+| `fault_classes` | the class of each fault that its readers name, such as a missing condition, one answer for several items (`per_item`) or an output name that is too wide; two names for one error stand joined |
 | `agreement` | how often readers A and B gave the same first answer, with Cohen's kappa, for the verdict and for the start |
 | `weighted_rate` | the headline, with its interval and effective sample (production only) |
 | `cells` | the same counts per program and source kind, beside the units that the queue ran in the same days, as short digests, so that a unit of two weeks counts once in the pass rate (production only) |
@@ -236,7 +236,12 @@ answers.
 A **wrong formula** is any of these: a missing or extra condition, exception or
 limit; a wrong value, comparison, period or rounding; a wrong result for
 persons outside the rule; an output whose name says more than its formula; a
-missing end date or a missing later version.
+missing end date or a missing later version; one answer for a person or household
+where the text decides for each item (each bill, payment, policy or vehicle).
+Readers look for the last kind since the brief names `per_item`. A read under an
+older brief is another series (`protocol`): do not compare or pool the two. A
+reader names one class per case, so the count of `per_item` in `fault_classes` is a
+lower bound.
 
 ### Protocol, version 1
 
@@ -287,6 +292,11 @@ missing end date or a missing later version.
    is a fault again only with a test case that shows it in the engine. Else it
    is unsettled. A case that cannot be mapped stays a fault and is counted as
    not run.
+   A `per_item` fault has two items, but the check enters one value for both. When
+   it does not show the fault with one value that fits an item, and another value
+   that fits an item was not tried or gives a wrong result, no vote falls and the
+   case is counted as not run. For an input that asks if any item meets the
+   condition, only "yes" fits.
 10. **Control cases.** Two of the 20 cases have a known answer. They never
     enter a rate. There are two types, reported apart:
     - *attention*: a module whose fault an earlier read found. A reader who
@@ -365,20 +375,21 @@ one folder outside Git, because it holds modules and texts.
 - A case whose module is gone or changed, or whose own text changed after the
   encode, is not read. (The module names no digest of the rows below a unit that
   has its own text, so a change there is not seen.) It counts as unsettled, with its reason.
-- **A packet shows the text that a unit belongs to** (form `whole-page/2`, since the evening
-  of 2026-12-24):
+- **A packet shows the text that a unit belongs to** (form `whole-page/3`):
 
   | Unit | Shown beside it, up to 40,000 characters |
   |---|---|
   | A block of a page | all other blocks of the page |
   | Another page of a document, or another unit of a manual, a policy or a guidance | the unit before it and the unit after it, because a page break cuts sentences and lists; of a long one its near end |
   | A part of a section of law | the widest text above it that fits (its section, or else its paragraph); of a longer one the stretch around the unit |
-  | A whole section of law | nothing more: the units beside it are other sections |
+  | A section of a regulation whose parts are numbered by dots (`004`, `004.01.a`), or one of its parts, when no text above it holds it; only for California, Colorado, Delaware and Nebraska | the other parts of its section: first the texts that it stands under, then the nearest |
+  | Another whole section of law | nothing more: the units beside it are other sections |
 
   Up to three units on each side, the units above and the units that the module names
   are shown too, cut at 2,500 characters. A text that does not fit is named with its size, and
   the brief asks for `UNSURE` when a rule can depend on it. The form stands in the key and in
-  the protocol digest, so a read with another form is never in the same report.
+  the protocol digest, so a read with another form is never in the same report. The form `whole-page/2` had no
+  row for the numbers with dots: such a unit was read with its near units only.
 - A packet holds at most 20 cases and 230,000 characters, with the brief and the
   control cases. A long case first loses text of the units near it, then its page or section, and its own text last; the units
   that the module names stay longest. A cut always says how much is missing.
@@ -1016,26 +1027,31 @@ has no read reason, the rate of right reasons stays empty. With two arms it also
 the cases that only one arm refuses. The verdicts on units that are no case are shown,
 so nothing drops out unseen.
 
-**First cases: 203 modules, 78 known-bad and 125 known-good.**
+**Cases: 219 modules, 94 known-bad and 125 known-good.**
 
 | Source | Known-bad | Known-good |
 |---|---:|---:|
 | Random sample of stored manual modules: the newest reviewer-yes pass of each unit | 33 | 66 |
-| First weekly read: a random draw of reviewer-yes passes, and the core | 26 | 44 |
-| Stored faults behind a reviewer yes | 19 | 0 |
+| First weekly read: a random draw of reviewer-yes passes, and the core | 25 | 44 |
+| Stored faults behind a reviewer yes | 36 | 0 |
 | First heading kit | 0 (its one case is among the stored faults) | 15 |
 
 Every label comes from two or three readers, and two of them agree. For a fault they
 name the same error; whether two errors are the same was decided by the intake owner,
 not by a reader. The readers saw the whole page or section, with one exception: for the
 13 Nebraska regulation cases (8 known-good, 5 known-bad) the packet does not show the
-whole section, only the paragraph and the units near it. Eight of the stored faults
+whole section, only the paragraph and the units near it. 25 of the stored faults
 were read under the brief of the encoding queue, the others under the brief of the
-content read.
+content read. All were read before the brief asked about items (`per_item`), so
+a known-good label does not exclude that fault.
 
-- **Most faults are close readings.** In 57 of the 70 known-bad cases from the content
+- **Most faults are close readings.** In 55 of the 69 known-bad cases from the content
   read, both readers who name the fault call the case close. A reviewer that passes
   them is not careless.
+- **The newest 17 come from five rounds of the queue's own content read**: SNAP and
+  Medicaid manuals of Illinois, Washington, Missouri, Florida and Virginia. In 15 of
+  the 17 both readers who name the fault call the case close. Most of them leave out a
+  condition of the text, or make a condition or its scope too narrow.
 - **Six known-good cases have no rule at all.** They are right without any computation.
 - **The index does not say which fault is the known one.** The readers' words stay in
   the local archive, and the reader of the reasons needs them.
@@ -1054,6 +1070,10 @@ Left out:
   one on which the readers disagree;
 - 12 stored faults without two votes in the form of these reads: 7 faults of content and
   5 of the start alone;
+- 4 candidates of the queue rounds: on one the two readers name different errors, on one
+  only one reader names a fault, and on two the readers miss a floor at zero that no
+  sentence of the text states. The encoder must not write such a floor, so a reviewer
+  that passes the module is right. One case of the first index left for the same reason;
 - 4 units of a kit without a posted result.
 
 Two units of the first heading kit have a disputed label in that kit: on one of them two
@@ -1125,7 +1145,7 @@ for reviewer yes**, is noise.
    the new panels are frozen. **Built**, without control cases.
 4. Check cases: index, bundle command and the first cases. **Built**, with the start
    cases first.
-5. Reviewer replay record and its reader in `kit-records`. **Built**, with 203 cases.
+5. Reviewer replay record and its reader in `kit-records`. **Built**, with 219 cases.
 6. Input mapping and the engine scorer for stored test cases. The engine check of the
    faults of a content read is **built**; the scorer for the check cases of step 4 is not.
 7. The program table, the exclusion lists, the draw with its tests and its

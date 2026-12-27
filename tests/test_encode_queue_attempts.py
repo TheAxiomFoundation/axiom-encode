@@ -757,7 +757,7 @@ def test_the_export_reads_the_state_branch_with_git_fetch(tmp_path, capsys, cloc
     assert f"# revision: {head}" in fetched.splitlines()
     # The leases are read with this machine's clock: the test's reserved
     # lease has expired (not an attempt), its encoding lease counts as one.
-    rows = {x.split("\t")[0]: x.split("\t")[1] for x in fetched.splitlines()[7:]}
+    rows = {x.split("\t")[0]: x.split("\t")[1] for x in fetched.splitlines()[8:]}
     assert rows == {
         base.cite("b"): "central-attempted",
         base.cite("c"): "central-candidate",
@@ -794,7 +794,7 @@ def test_the_export_over_a_local_store_writes_nothing(tmp_path, capsys, clock):
     )
     # The CLI reads with this machine's clock: the reserved lease expired.
     assert code == 0 and result["rows"] == 4
-    assert out.read_text().count("\n") == 7 + 4
+    assert out.read_text().count("\n") == 8 + 4  # 7 comment lines, the header
     assert (store_dir / ".revision").read_text() == revision
 
 

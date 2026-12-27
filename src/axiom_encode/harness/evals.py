@@ -2493,6 +2493,20 @@ def _with_recorded_heading(
     return {**provision_metadata, "heading": publisher_heading}, publisher_heading
 
 
+def _heading_in_rendered_metadata(
+    publisher_heading: str | None, provision_metadata_text: str | None
+) -> str | None:
+    """The heading when ``provision-metadata.txt`` shows it, or ``None``.
+
+    The metadata render is bounded and can be truncated.
+    """
+
+    if publisher_heading is None:
+        return None
+    shown = json.dumps(publisher_heading, ensure_ascii=False)
+    return publisher_heading if shown in (provision_metadata_text or "") else None
+
+
 def _drop_mechanical_metadata(value: object) -> object:
     if isinstance(value, dict):
         return {
@@ -8128,14 +8142,9 @@ def prepare_eval_workspace(
         source_metadata=source_metadata,
         provision_metadata_file=provision_metadata_file,
         provision_metadata_text=provision_metadata_text or None,
-        # Named by the start-date rule only when the written file shows it
-        # (the metadata render is bounded and can be truncated).
-        publisher_heading=(
-            publisher_heading
-            if publisher_heading is not None
-            and json.dumps(publisher_heading, ensure_ascii=False)
-            in (provision_metadata_text or "")
-            else None
+        # Named by the start-date rule only when the written file shows it.
+        publisher_heading=_heading_in_rendered_metadata(
+            publisher_heading, provision_metadata_text
         ),
         witnessed_heading=(
             witnessed_heading if witnessed_heading is not None else publisher_heading
@@ -11635,9 +11644,7 @@ def _evaluate_artifact_in_scope(
             source_text,
             advisory_context=advisory_context,
             surrounding_context=(
-                _surrounding_context.surrounding_context(
-                    source_citation_path, local_corpus_release
-                )
+                review_surrounding_context(source_citation_path, local_corpus_release)
                 if reviewer_runs
                 else None
             ),
@@ -12034,6 +12041,38 @@ GENERALIST_REVIEW_EVIDENCE_ATTR = "_axiom_generalist_review_evidence"
 GENERALIST_REVIEW_RESULT_ATTR = "_axiom_generalist_review_result"
 GENERALIST_REVIEW_ADVISORY_ATTR = "_axiom_generalist_review_advisory_findings"
 GENERALIST_REVIEW_COUNT_ATTR = "_axiom_generalist_review_count"
+
+
+def encoder_shown_heading(
+    citation_path: str, release: _corpus_resolver.LocalCorpusRelease
+) -> str | None:
+    """The unit's witnessed heading, when the encoder input shows it.
+
+    It comes from the resolver and the bounded render of the encoder input
+    itself, so a reviewer never judges a heading that the input does not show.
+    """
+
+    unit = resolve_corpus_source_unit(citation_path, release)
+    if unit.publisher_heading is None:
+        return None
+    rendered = _render_injected_context(
+        unit.provision_metadata, unit.amendment_documents
+    )
+    return _heading_in_rendered_metadata(
+        unit.publisher_heading, rendered.provision_text
+    )
+
+
+def review_surrounding_context(
+    citation_path: str | None, release: _corpus_resolver.LocalCorpusRelease
+) -> _surrounding_context.SurroundingContext:
+    """The text around a unit, for the reviewer, and its heading beside its page."""
+
+    context = _surrounding_context.surrounding_context(citation_path, release)
+    if citation_path is None or not context.shows_whole_page:
+        return context
+    heading = encoder_shown_heading(citation_path, release)
+    return replace(context, unit_heading=heading) if heading else context
 
 
 def generalist_review_source(
@@ -16287,7 +16326,17 @@ Preferred principal output:
             basis_rule=True,
             stated_metadata=workspace.stated_metadata,
         )
+        # The title-month, server-date and printed-revision checks are not in this
+        # text, in the first prompt and in a retry: a change needs a measurement.
+        # The finding of a refused start in the retry feedback names them.
+        start_date_evidence = replace(
+            start_date_evidence,
+            title_months=(),
+            server_dates=frozenset(),
+            unprinted_revision_dates=frozenset(),
+        )
         snapshot_barriers = start_date_evidence.snapshot_barriers(source_text)
+        unchanged_since = start_date_evidence.unchanged_since_start(source_text)
         guidance_parts.append(
             render_start_basis_guidance(
                 source_as_of=start_date_evidence.source_as_of,
@@ -16304,6 +16353,7 @@ Preferred principal output:
                     else None
                 ),
                 snapshot_barriers=snapshot_barriers,
+                unchanged_since=unchanged_since,
                 refused_dates_note=(
                     refused_revision_dates_text(
                         start_date_evidence.refused_revision_dates
@@ -16313,6 +16363,7 @@ Preferred principal output:
                 ),
                 preferred_start=(
                     start_date_evidence.preferred_metadata_start
+                    or unchanged_since
                     or (
                         start_date_evidence.evidence_floor
                         if not snapshot_barriers

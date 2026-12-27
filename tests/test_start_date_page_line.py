@@ -537,8 +537,12 @@ def test_the_rows_revision_date_is_no_basis_on_a_page_with_the_line(tmp_path, fo
     assert checked(tmp_path / "a", rows, rules("2026-04-13", atom())) == NO_BASIS
     _release, _attestation, _body, evidence = _candidate(tmp_path / "b", rows, UNIT)
     assert evidence.preferred_metadata_start is None  # the prompt names no such date
-    # Without the effective date it stays a basis.
-    rows = page(REVISED, metadata=dated)
+    # Without the effective date it stays a basis: the last block prints it.
+    printed = {
+        sde.SECTION_DATE_TEXT_FIELD: REVISED,
+        sde.SECTION_DATE_CITATION_FIELD: LAST,
+    }
+    rows = page(REVISED, metadata={**dated, **printed})
     assert checked(tmp_path / "c", rows, rules("2026-04-13")) == ("revision", [])
 
 
@@ -592,7 +596,9 @@ def test_no_start_is_carried_on_a_page_with_the_line(tmp_path):
     evidence = dataclasses.replace(evidence, replaced_module=replaced)
     assert outcome(evidence, payload, body) == NO_BASIS
     # Also without the general refusal of a manual unit, the line bars it.
-    unscoped = dataclasses.replace(evidence, unit_citation_paths=("us/statute/7/2014",))
+    unscoped = dataclasses.replace(
+        evidence, unit_citation_paths=("us/statute/7/2014",), texts_above=()
+    )
     refusal = sde.replacement_carry_refusal(
         unscoped,
         source_text=body,

@@ -38,6 +38,7 @@ the citation each time.
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -47,10 +48,13 @@ UNITS_SCHEMA = "axiom-encode/central-queue/units/v2"
 LEDGER_SCHEMA = "axiom-encode/central-queue/ledger/v2"
 HOLDS_SCHEMA = "axiom-encode/central-queue/holds/v1"
 ATTEMPTS_SCHEMA = "axiom-encode/central-queue/attempts/v1"
+CLAIMS_SCHEMA = "axiom-encode/central-queue/direct-claims/v1"
 
 PACKAGES_DOC = "packages.json"
 HOLDS_LIST = "holds"
 ATTEMPTS_LIST = "attempts"
+# The direct claims of parties outside the packages (``claim --citation``).
+CLAIMS_LIST = "direct_claims"
 
 READY = "ready"
 RESERVED = "reserved"
@@ -127,8 +131,21 @@ HOLD_MATCHES = (HOLD_MATCH_UNIT, HOLD_MATCH_TREE)
 # The category of a unit that a hold blocked after its claim. Not an attempt:
 # the unit is ready again when the hold is removed (``publish_holds``).
 HOLD_CATEGORY = "queue-hold"
-MAX_HOLDS = 20000
+# A list filtered to the queue stays small; a ``scope: all`` list holds
+# every row of the owner's files (about 50,000 in December 2026).
+MAX_HOLDS = 200_000
 MAX_HOLD_CLASS = 120
+# ``scope: all``: a published list that keeps every row of its files, also
+# the rows outside the queue, so a party outside the queue can check any
+# citation (``queue check``). Without the field the list keeps only the rows
+# that apply to units of the queue. A ``scope: all`` list was not filtered,
+# so a seed or build never makes it stale.
+LIST_SCOPE_ALL = "all"
+LIST_SCOPES = (LIST_SCOPE_ALL,)
+# A published list is one document, written in one commit. Over this size
+# (serialized as the store writes it) a publish is refused: the list must
+# then be split into shards, which this milestone does not build.
+MAX_LIST_BYTES = 25_000_000
 # An attempt of machine 1 (the owner's own encode chain), as the attempt
 # list publishes it. ``candidate``: the unit is encoded there. ``refused``:
 # a gate verdict that is not a candidate. ``blocked``: machine 1 stopped the
@@ -209,6 +226,12 @@ class DamagedAttemptsError(DamagedHoldsError):
     """As :class:`DamagedHoldsError`, for the attempt list of machine 1."""
 
     list_name = "attempts"
+
+
+class DamagedClaimsError(DamagedHoldsError):
+    """As :class:`DamagedHoldsError`, for the list of direct claims."""
+
+    list_name = "direct_claims"
 
 
 def utc_now() -> datetime:
@@ -429,11 +452,16 @@ HOLDS_REQUIRED = "required"
 # older than the attempt list refuses this unknown field, so an older kit
 # stops at the whole queue instead of claiming units that machine 1 attempted.
 PACKAGES_ATTEMPTS_FIELD = "attempts"
+# ``packages.json`` field ``claims``: set by the first direct claim, so a
+# lost ``lists/direct_claims.json`` is damage, not an empty list, and code older
+# than direct claims stops at the whole queue.
+PACKAGES_CLAIMS_FIELD = "direct_claims"
 LIST_REQUIRED = HOLDS_REQUIRED
 # Published list -> its marker field in ``packages.json``.
 LIST_MARKERS = {
     HOLDS_LIST: PACKAGES_HOLDS_FIELD,
     ATTEMPTS_LIST: PACKAGES_ATTEMPTS_FIELD,
+    CLAIMS_LIST: PACKAGES_CLAIMS_FIELD,
 }
 
 
@@ -739,6 +767,40 @@ def join_hold_classes(classes: list[str]) -> str:
     return "+".join(kept) + f"+{len(unique) - len(kept)} more"
 
 
+def document_bytes(document: dict[str, Any]) -> int:
+    """The size of a document as the stores write it (UTF-8 bytes)."""
+
+    text = json.dumps(document, indent=1, sort_keys=True, ensure_ascii=False) + "\n"
+    return len(text.encode("utf-8"))
+
+
+def check_list_size(document: dict[str, Any], label: str) -> int:
+    """Refuse a list over :data:`MAX_LIST_BYTES`; return its size."""
+
+    size = document_bytes(document)
+    if size > MAX_LIST_BYTES:
+        raise QueueError(
+            f"the {label} is {size:,} bytes serialized, over the limit of "
+            f"{MAX_LIST_BYTES:,}: one document in one commit cannot carry it. "
+            "Split the list into shards (for example one per jurisdiction; "
+            "not built yet), or publish it filtered to the queue (no --scope)"
+        )
+    return size
+
+
+def check_list_scope(document: dict[str, Any], where: str) -> bool:
+    """``True`` for a ``scope: all`` list. Such a list records no
+    ``checked`` digests: it was not filtered against any member."""
+
+    if "scope" not in document:
+        return False
+    if document["scope"] not in LIST_SCOPES:
+        raise QueueError(f"{where}.scope must be one of {LIST_SCOPES}")
+    if document["checked"]:
+        raise QueueError(f"{where} has scope all and checked digests")
+    return True
+
+
 def units_digest(units: dict[str, Any] | None) -> str:
     """SHA-256 of the sorted unit citations of a units document.
 
@@ -776,6 +838,7 @@ def validate_holds(document: Any) -> dict[str, Any]:
             "checked": dict,
             "holds": list,
         },
+        {"scope": str},
     )
     if document["schema"] != HOLDS_SCHEMA:
         raise QueueError(f"{where} does not have schema {HOLDS_SCHEMA}")
@@ -792,6 +855,7 @@ def validate_holds(document: Any) -> dict[str, Any]:
         check_package_id(package)
         if not isinstance(digest, str) or not _SHA256_RE.fullmatch(digest):
             raise QueueError(f"{where}.checked.{package} is not a SHA-256")
+    check_list_scope(document, where)
     if len(document["holds"]) > MAX_HOLDS:
         raise QueueError(f"{where} has more than {MAX_HOLDS} holds")
     seen: set[tuple[str, str]] = set()
@@ -831,7 +895,10 @@ def citation_ancestors(citation: str) -> list[str]:
 class HoldIndex:
     """The holds that apply to a citation, from a validated hold document.
 
-    ``None`` (no list published) holds nothing and checks nothing.
+    A ``tree`` hold holds its row, every unit below it and every unit above
+    it. A ``unit`` hold holds its unit and every unit below it (the text of
+    a unit below is part of the held unit; fail closed), never a unit above
+    it. ``None`` (no list published) holds nothing and checks nothing.
     """
 
     def __init__(self, document: dict[str, Any] | None):
@@ -857,6 +924,7 @@ class HoldIndex:
         found = list(self._exact.get(citation, []))
         found += self._tree.get(citation, [])
         for ancestor in citation_ancestors(citation):
+            found += self._exact.get(ancestor, [])  # the unit is below a unit hold
             found += self._tree.get(ancestor, [])  # the unit is below a row
         found += self._tree_below.get(citation, [])  # the unit is above a row
         unique = {(h["citation"], h["source"]): h for h in found}
@@ -886,6 +954,8 @@ def list_stale(
 
     if not published or units is None:
         return False
+    if document.get("scope") == LIST_SCOPE_ALL:
+        return False  # not filtered: a new member has its rows already
     return document["checked"].get(package) != units_digest(units)
 
 
@@ -901,12 +971,22 @@ def hold_summary(holds: list[dict[str, Any]]) -> list[dict[str, str]]:
     ]
 
 
-def hold_unblock(holds: list[dict[str, Any]]) -> str:
-    """What unblocks a unit that a hold blocked: it names the holds."""
+def hold_unblock(holds: list[dict[str, Any]], citation: str | None = None) -> str:
+    """What unblocks a unit that a hold blocked: it names the holds.
+
+    A hold on another citation than ``citation`` (a ``tree`` row, or a
+    ``unit`` row on a unit above it) is named with the row it is on, so the
+    owner sees which row to remove.
+    """
 
     named = "; ".join(
         f"{h['kind']} hold {h['class']} from {h['source']}"
-        + ("" if h["match"] == HOLD_MATCH_UNIT else f" on {h['citation']}")
+        + (
+            ""
+            if h["match"] == HOLD_MATCH_UNIT
+            and (citation is None or h["citation"] == citation)
+            else f" on {h['citation']}"
+        )
         for h in holds[:3]
     )
     if len(holds) > 3:
@@ -960,6 +1040,7 @@ def validate_attempts(document: Any) -> dict[str, Any]:
             "checked": dict,
             "attempts": list,
         },
+        {"scope": str},
     )
     if document["schema"] != ATTEMPTS_SCHEMA:
         raise QueueError(f"{where} does not have schema {ATTEMPTS_SCHEMA}")
@@ -976,6 +1057,7 @@ def validate_attempts(document: Any) -> dict[str, Any]:
         check_package_id(package)
         if not isinstance(digest, str) or not _SHA256_RE.fullmatch(digest):
             raise QueueError(f"{where}.checked.{package} is not a SHA-256")
+    check_list_scope(document, where)
     if len(document["attempts"]) > MAX_ATTEMPT_ENTRIES:
         raise QueueError(f"{where} has more than {MAX_ATTEMPT_ENTRIES} attempts")
     seen: set[tuple[str, str]] = set()
@@ -1125,6 +1207,289 @@ def attempt_unblock(entries: list[dict[str, Any]]) -> str:
         f"{named}; one attempt per unit across machine 1 and the queue, so the "
         "queue does not encode it again"
     )
+    if len(text) > MAX_TEXT:
+        text = text[: MAX_TEXT - 3] + "..."
+    return text
+
+
+# ---------------------------------------------------------------- direct claims
+
+# A direct claim reserves one named citation for a party that encodes
+# outside the packages (for example a direct signed encode). It is not a
+# package lease: it lives in ``lists/direct_claims.json``, it may name a citation
+# that no package lists, and it lasts hours to days, not minutes.
+DIRECT_PREFIX = "direct"
+_DIRECT_RE = re.compile(r"direct:[0-9a-f]{32}")
+DEFAULT_HOLD_HOURS = 48
+MIN_HOLD_HOURS = 1
+MAX_HOLD_HOURS = 168
+MAX_CLAIMS = 50_000
+CLAIM_CLAIMED = "claimed"
+CLAIM_RELEASED = "released"
+CLAIM_REPORTED = "reported"
+CLAIM_STATES = (CLAIM_CLAIMED, CLAIM_RELEASED, CLAIM_REPORTED)
+# How a claim closed: by its owner (``release``, ``report``) or, after it
+# expired, by another person (``sweep``).
+CLAIM_CLOSE_KINDS = ("release", "report", "sweep")
+# Why a claim was released. A release is the statement that the encode
+# never reached the model; the queue trusts it, as it trusts a kit release.
+RELEASE_CATEGORIES = (
+    "not-dispatched",
+    "run-stopped-before-model",
+    "owner-sweep-no-run",
+)
+# Every row of the export for machine 1 blocks its unit, every unit above it
+# and every unit below it (``match`` column; the queue's own tree rule).
+EXPORT_MATCH_TREE = "tree"
+# The derived state of a claim at a moment.
+CLAIM_LIVE = "live"
+CLAIM_EXPIRED = "expired"
+
+
+def is_direct_lease(lease_id: Any) -> bool:
+    return isinstance(lease_id, str) and bool(_DIRECT_RE.fullmatch(lease_id))
+
+
+def new_claim_id(token: str) -> str:
+    return f"{DIRECT_PREFIX}:{token}"
+
+
+def check_hold_hours(hours: Any) -> int:
+    if (
+        isinstance(hours, bool)
+        or not isinstance(hours, int)
+        or not MIN_HOLD_HOURS <= hours <= MAX_HOLD_HOURS
+    ):
+        raise QueueError(
+            f"a direct claim holds {MIN_HOLD_HOURS} to {MAX_HOLD_HOURS} hours"
+        )
+    return hours
+
+
+def empty_claims() -> dict[str, Any]:
+    return {"schema": CLAIMS_SCHEMA, "direct_claims": []}
+
+
+_CLAIM_REQUIRED = {
+    "citation": str,
+    "claim_id": str,
+    "request_id": str,
+    "owner": dict,
+    "claimed_at": str,
+    "expires_at": str,
+    "hold_seconds": int,
+    "encoder_version": str,
+    "state": str,
+    "updated_at": str,
+}
+_CLAIM_OPTIONAL: dict[str, type | tuple[type, ...]] = {
+    "heartbeat_at": str,
+    "swept_at": str,
+    "swept_by": str,
+    "swept_note": str,
+    "closed_at": str,
+    "closed_by": str,
+    "close_kind": str,
+    "category": str,
+    "outcome": str,
+    "signing_run": int,
+    "candidate_pr": int,
+    "note": str,
+}
+
+
+def validate_claims(document: Any) -> dict[str, Any]:
+    """``lists/direct_claims.json``: one entry per direct claim, kept after it closed."""
+
+    where = list_doc(CLAIMS_LIST)
+    _keys(document, where, {"schema": str, "direct_claims": list})
+    if document["schema"] != CLAIMS_SCHEMA:
+        raise QueueError(f"{where} does not have schema {CLAIMS_SCHEMA}")
+    if len(document["direct_claims"]) > MAX_CLAIMS:
+        raise QueueError(f"{where} has more than {MAX_CLAIMS} claims")
+    ids: set[str] = set()
+    for index, entry in enumerate(document["direct_claims"]):
+        item = f"{where}.claims[{index}]"
+        _keys(entry, item, _CLAIM_REQUIRED, _CLAIM_OPTIONAL)
+        check_citation(entry["citation"])
+        if not is_direct_lease(entry["claim_id"]) or entry["claim_id"] in ids:
+            raise QueueError(f"{item}.claim_id is not a new direct claim id")
+        ids.add(entry["claim_id"])
+        check_request_id(entry["request_id"])
+        check_owner(entry["owner"].get("machine"), entry["owner"].get("person"))
+        if set(entry["owner"]) != {"machine", "person"}:
+            raise QueueError(f"{item}.owner has unknown fields")
+        claimed = parse_time(entry["claimed_at"])
+        # The hold runs from the claim, or from the last heartbeat.
+        start = parse_time(entry.get("heartbeat_at", entry["claimed_at"]))
+        expires = parse_time(entry["expires_at"])
+        seconds = entry["hold_seconds"]
+        if (
+            seconds % 3600
+            or check_hold_hours(seconds // 3600) * 3600 != seconds
+            or start < claimed
+            or expires != start + timedelta(seconds=seconds)
+        ):
+            raise QueueError(
+                f"{item} does not end its hold seconds after its claim or heartbeat"
+            )
+        parse_time(entry["updated_at"])
+        check_version(entry["encoder_version"])
+        if entry["state"] not in CLAIM_STATES:
+            raise QueueError(f"{item}.state is unknown")
+        closed = [k for k in ("closed_at", "closed_by", "close_kind") if k in entry]
+        if entry["state"] == CLAIM_CLAIMED:
+            extra = closed + [
+                k for k in ("category", "outcome", "signing_run") if k in entry
+            ]
+            if extra:
+                raise QueueError(f"{item} is claimed and has {extra}")
+        else:
+            if len(closed) != 3:
+                raise QueueError(f"{item} is closed and lacks who and when")
+            parse_time(entry["closed_at"])
+            check_person(entry["closed_by"])
+            if entry["close_kind"] not in CLAIM_CLOSE_KINDS:
+                raise QueueError(f"{item}.close_kind is unknown")
+        if entry["state"] == CLAIM_RELEASED and (
+            entry.get("category") not in RELEASE_CATEGORIES or "outcome" in entry
+        ):
+            raise QueueError(f"{item} is released with no release category")
+        if entry["state"] == CLAIM_REPORTED and (
+            entry.get("outcome") not in ATTEMPT_OUTCOMES or "category" in entry
+        ):
+            raise QueueError(f"{item} is reported with no attempt outcome")
+        swept = [k for k in ("swept_at", "swept_by") if k in entry]
+        if swept and (len(swept) != 2 or entry["state"] != CLAIM_REPORTED):
+            raise QueueError(f"{item} has a sweep record but is not a report after it")
+        if swept:
+            parse_time(entry["swept_at"])
+            check_person(entry["swept_by"])
+        if "swept_note" in entry and not swept:
+            raise QueueError(f"{item} has a sweep note but no sweep record")
+        check_text(entry.get("swept_note"), f"{item}.swept_note")
+        for key in ("signing_run", "candidate_pr"):
+            if key in entry:
+                _count(entry[key], f"{item}.{key}", minimum=1)
+        check_text(entry.get("note"), f"{item}.note")
+    return document
+
+
+def claim_state(entry: dict[str, Any], now: datetime) -> str:
+    """``live``, ``expired`` (claimed, past its end and the grace),
+    ``released`` or ``reported``."""
+
+    if entry["state"] != CLAIM_CLAIMED:
+        return entry["state"]
+    end = parse_time(entry["expires_at"]) + timedelta(seconds=LEASE_GRACE_SECONDS)
+    return CLAIM_LIVE if now <= end else CLAIM_EXPIRED
+
+
+def claim_outcome(entry: dict[str, Any], now: datetime) -> str | None:
+    """The attempt that a claim counts as: ``None`` while it is live or
+    after a release; the reported outcome; ``unknown`` after an expiry with
+    no report (the dispatch may have run; fail closed)."""
+
+    state = claim_state(entry, now)
+    if state == CLAIM_REPORTED:
+        return entry["outcome"]
+    if state == CLAIM_EXPIRED:
+        return ATTEMPT_UNKNOWN
+    return None
+
+
+class ClaimIndex:
+    """The direct claims that apply to a citation, by the tree rule.
+
+    A claim applies to its citation, every unit above it and every unit
+    below it: their text overlaps. ``None`` (no claim yet) blocks nothing.
+    """
+
+    def __init__(self, document: dict[str, Any] | None, now: datetime):
+        self.published = document is not None
+        self.document = document or empty_claims()
+        self.now = now
+        self._by: dict[str, list[dict[str, Any]]] = {}
+        self._below: dict[str, list[dict[str, Any]]] = {}
+        for entry in self.document["direct_claims"]:
+            if entry["state"] == CLAIM_RELEASED:
+                continue  # a release frees the unit
+            self._by.setdefault(entry["citation"], []).append(entry)
+            for ancestor in citation_ancestors(entry["citation"]):
+                self._below.setdefault(ancestor, []).append(entry)
+
+    def claims_for(self, citation: str) -> list[dict[str, Any]]:
+        """Every claim that is not released on ``citation``, above it or
+        below it, each a copy with ``relation`` and ``effective``."""
+
+        found = [(e, "unit") for e in self._by.get(citation, [])]
+        for ancestor in citation_ancestors(citation):
+            found += [(e, "above") for e in self._by.get(ancestor, [])]
+        found += [(e, "below") for e in self._below.get(citation, [])]
+        found.sort(key=lambda pair: (pair[0]["citation"], pair[0]["claim_id"]))
+        return [
+            {**e, "relation": relation, "effective": claim_state(e, self.now)}
+            for e, relation in found
+        ]
+
+    def blocking(
+        self, citation: str, encoder_version: str | None, *, one_attempt: bool
+    ) -> list[dict[str, Any]]:
+        """The claims that keep ``citation`` from an encode now.
+
+        A live claim always. A closed or expired claim by the rule of the
+        attempt list (:meth:`AttemptIndex.blocking`), with its outcome.
+        """
+
+        blocking = []
+        for entry in self.claims_for(citation):
+            outcome = claim_outcome(entry, self.now)
+            if entry["effective"] == CLAIM_LIVE:
+                blocking.append(entry)
+            elif (
+                one_attempt
+                or encoder_version is None
+                or outcome in ATTEMPT_EVERY_VERSION
+                or entry["encoder_version"] == encoder_version
+            ):
+                blocking.append({**entry, "outcome": outcome})
+        return blocking
+
+    def live_by_request(
+        self, request_id: str, owner: dict[str, str]
+    ) -> dict[str, Any] | None:
+        for entry in self.document["direct_claims"]:
+            if (
+                entry["request_id"] == request_id
+                and entry["owner"] == owner
+                and claim_state(entry, self.now) == CLAIM_LIVE
+            ):
+                return entry
+        return None
+
+
+def claim_summary(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    keys = (
+        "citation", "claim_id", "owner", "claimed_at", "expires_at",
+        "encoder_version", "state", "effective", "outcome", "category",
+        "signing_run", "candidate_pr", "relation",
+    )  # fmt: skip
+    return [{k: e[k] for k in keys if k in e} for e in entries]
+
+
+def claim_unblock(entries: list[dict[str, Any]]) -> str:
+    """Why a unit under a direct claim is not claimed: it names the claims."""
+
+    named = "; ".join(
+        f"direct claim {e['claim_id']} by {e['owner']['person']} on "
+        f"{e['citation']} ({e['effective']}"
+        + (f", {e['outcome']}" if e.get("outcome") else "")
+        + f", until {e['expires_at']})"
+        for e in entries[:3]
+    )
+    if len(entries) > 3:
+        named += f"; and {len(entries) - 3} more"
+    text = f"{named}; one encode per unit across the queue and direct claims"
     if len(text) > MAX_TEXT:
         text = text[: MAX_TEXT - 3] + "..."
     return text

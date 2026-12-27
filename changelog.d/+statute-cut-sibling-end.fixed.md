@@ -1,0 +1,1 @@
+A US Code paragraph cut from a larger corpus row now ends at the next paragraph where that one starts in running text, such as clause (ii) after clause (i) of 7 U.S.C. 2014(e)(6)(C), or after a parenthesis the law leaves open. The cut is refused where the text does not settle the place of the next marker, or where closing words may belong to the parent. A cut never gets longer.

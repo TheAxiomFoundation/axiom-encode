@@ -1482,6 +1482,201 @@ cases:
     readers: 2
     agree: 2
     read_on: '2026-12-24'
+- id: stored-us-fl-manual-dcf-ess-program-policy-manual-4600-glossary-page-23
+  citation: us-fl/manual/dcf/ess-program-policy-manual/4600-glossary/page-23
+  label: known_bad
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: 4ee697d903db962a1ee5f1a27c3a94fb9f19fe9bae00ed0ec868a9119975a770
+    tests_sha256: d312f437af22b9838df1ab6b275737448c74a2ee4816d733cf16c1534568eda1
+    source_sha256: 673888122aee2592bd20c7ac07be3f20f8f2bfee7b89336f4f340965076a85ec
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-27'
+- id: stored-us-il-manual-dhs-csmm-12356-block-1
+  citation: us-il/manual/dhs/csmm/12356/block-1
+  label: known_bad
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: 35e71ecd5db4ad3db846c96a35f61f0ed5f3c901d9f503132eb1f92ded296f88
+    tests_sha256: 7d3ee71759b83b21890838d30316be9fcfae3a79e8d2e02b86a479ce7476c89b
+    source_sha256: 8528998544d1a915a1b4f64e400626c075d03ff17318c5d89caa133dd9961f9a
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-27'
+- id: stored-us-il-manual-dhs-csmm-13040-block-1
+  citation: us-il/manual/dhs/csmm/13040/block-1
+  label: known_bad
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: 4f70c5084b6946dca9d710ce193b7555506d708d63ec33d07fcf6de125e084b8
+    tests_sha256: a92bbc448c87cbce2612c2a15d44111437c8dd0221f43a8529b0b2abd8710e93
+    source_sha256: a52925d3e89f7603919d79ca8a7c86753845d76ebb8519682fa281bc65e28bf3
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-25'
+- id: stored-us-il-manual-dhs-csmm-13670-block-1
+  citation: us-il/manual/dhs/csmm/13670/block-1
+  label: known_bad
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: 937d651b665fc6af0ba42b639a22d750841401e271f80866cc2feabcb1d52201
+    tests_sha256: ba4fb4e7382e6b4855a43e853387a818be758c13344fc16fdcf53a2111549c82
+    source_sha256: f5df503f96d33604337fcee1056d68ecf11b2d8a2e782ff5d1d15ba1a40c84a4
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-25'
+- id: stored-us-il-manual-dhs-csmm-14199-block-1
+  citation: us-il/manual/dhs/csmm/14199/block-1
+  label: known_bad
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: af8175c506746c9799dac52f9c09d21264b5e298b796d4bbc9fb5f1758fbe5f5
+    tests_sha256: 6bb91acde78073e4f74339a738a1f7631dddb37db82a3d6ba97b22e53b3600ab
+    source_sha256: 73bd2fd257f4769572bf056fe8c82206e103fb4b01c777ffbddcf8fa17aa93a8
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-27'
+- id: stored-us-il-manual-dhs-csmm-14236-block-1
+  citation: us-il/manual/dhs/csmm/14236/block-1
+  label: known_bad
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: 326bb05b79e17aea1d7dfc6e78195a32c7cf7713eb5a20ad875e6903c9e6b7f8
+    tests_sha256: 7f8063afc20643aa52bdddcce88fb1e2024d8d1aff10c4efa0011367357a4dbc
+    source_sha256: df27a7b1ec65b6032f6dac572813d4a56ac9b70d50e792fa34820acd91a6b6d9
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-27'
+- id: stored-us-il-manual-dhs-csmm-16169-block-7
+  citation: us-il/manual/dhs/csmm/16169/block-7
+  label: known_bad
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: a6768d8bd494dc7d8e04a0961087c80597e217d1ca9f9690ef6cfd8b24f3aaf7
+    tests_sha256: 701bd90fdf193c5b66d70c7f48efb92944d733935589e219eaad6470978dfd31
+    source_sha256: 5227eb5e40e5eeb82f6e8f7cae3d83cf2753758cf6627fce6a81354768abf84a
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-25'
+- id: stored-us-il-manual-dhs-csmm-16171-block-1
+  citation: us-il/manual/dhs/csmm/16171/block-1
+  label: known_bad
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: 6d2e0198750b639fe4fc7bf0c54a4647d7e9e3e95877dc737e26a96f9b69d2ee
+    tests_sha256: e2f8e3f5bd1683e14301481af419443f49a0a37dcf5b47959ba48071dfe7651a
+    source_sha256: 8b6d96bae520faaf2fa9368f307d31bd270332a1c8883d6b2ecd5298553729d7
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-25'
+- id: stored-us-il-manual-dhs-csmm-16519-block-1
+  citation: us-il/manual/dhs/csmm/16519/block-1
+  label: known_bad
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: 5bace5b09e0bf35d76ef4897b948cb4fb4041ceb983d74127ae94635ad7d3f5b
+    tests_sha256: 9111bb1c41c053ad3ceec76362cd8a0c3cc8898d2a6f481c13f03e7600f1f946
+    source_sha256: 5bb1e3a6eab700b9747438a5bdd70b8b084b2e436e29e5571f943de0281a6cd1
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-27'
+- id: stored-us-il-manual-dhs-csmm-16596-block-1
+  citation: us-il/manual/dhs/csmm/16596/block-1
+  label: known_bad
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: 460d281e4caa75f5fb505426a43f71261d2bcae46d2bf743ebb7d8eb6303f50d
+    tests_sha256: 13766a474ec301f1a23494bc0b534b5ad788c5e4d8e0407de6c555c2c60edfe6
+    source_sha256: a7cb4a17b239d1f245062d3bd9b8ad7cae702f93027188b4cf993c76a9711c6a
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-27'
+- id: stored-us-il-manual-dhs-csmm-18145-block-1
+  citation: us-il/manual/dhs/csmm/18145/block-1
+  label: known_bad
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: 9e142554e4e64d5ef132340100630ae44b397310eea9cb136a0a7f872eaeb26e
+    tests_sha256: 7487fafb7925033bfc85ceab9af03724825fd0ca498fe66f810445d778c47e82
+    source_sha256: 7939b450c77add2e1134c862dad04f3338f325834a3146006cfe77ebd325ed8e
+  labels:
+    from: readers
+    readers: 3
+    agree: 2
+    read_on: '2026-12-25'
+- id: stored-us-mo-manual-dss-medicaid-magi-1885-000-00-1885-040-00-block-5
+  citation: us-mo/manual/dss/medicaid/magi/1885-000-00/1885-040-00/block-5
+  label: known_bad
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: 17da15b2e0008f9bc54013aee66c1198a1b956766a64f1b0ec617f06705f8a86
+    tests_sha256: 3393f137f602df53f21a476ea556c0426d04c485a14b8f64648f416421141d1d
+    source_sha256: 22795d656ebedef557de024a02646e26f2e984bebed6e486fd1aa95cbb7cc88f
+  labels:
+    from: readers
+    readers: 3
+    agree: 2
+    read_on: '2026-12-27'
+- id: stored-us-mo-manual-dss-medicaid-mhabd-0815-000-00-0815-075-00-0815-075-05-block-1
+  citation: us-mo/manual/dss/medicaid/mhabd/0815-000-00/0815-075-00/0815-075-05/block-1
+  label: known_bad
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: 19a6d312d1e6f38a657063fdceb44a691cf1c75e3fff3dedc9361a2044df5901
+    tests_sha256: aa22252e3af6a5da6d5332ea299bd0d50dc2016080290828ffddc625903008e4
+    source_sha256: bab058416a65be5009ff9bf25e584aa1c859eeddd7d2013102371ffba3fb4450
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-27'
+- id: stored-us-mo-manual-dss-medicaid-mhabd-0820-000-00-0820-030-00-0820-030-10-block-1
+  citation: us-mo/manual/dss/medicaid/mhabd/0820-000-00/0820-030-00/0820-030-10/block-1
+  label: known_bad
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: f6ee4bdf0ad55c9a27575a132f154f16dd7edb4b8d66a1942832397734677d20
+    tests_sha256: 473fe63c0618ab12412e4458584e2bb4e999d0965c33ffb9f25bc3f48de0e335
+    source_sha256: 73713ae55ecb99a7e4ded08cefdf0de6d9071470387af7d6bff490e127a212dc
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-27'
+- id: stored-us-mo-manual-dss-medicaid-mhabd-0860-000-00-0860-005-00-0860-005-25-block-1
+  citation: us-mo/manual/dss/medicaid/mhabd/0860-000-00/0860-005-00/0860-005-25/block-1
+  label: known_bad
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: bc594a0b5a67fa71b3414a0df84af065bf2bb8ef093b447182ec39b841cf8912
+    tests_sha256: 7fb1d559dd50ccc49a9f5bf92b1c66e5a5add8ff6e40129061075d4a96ac5f02
+    source_sha256: 2b4fa2a00b9b24d31f3531f8640b16c637925800cc021a149d74071b860c7c0e
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-27'
 - id: stored-us-pa-manual-dhs-snap-560-income-deductions-560-6-child-support-deduction-block-1
   citation: us-pa/manual/dhs/snap/560-income-deductions-560-6-child-support-deduction/block-1
   label: known_bad
@@ -1703,6 +1898,19 @@ cases:
     readers: 2
     agree: 2
     read_on: '2026-12-24'
+- id: stored-us-va-manual-dmas-medicaid-m03-page-78
+  citation: us-va/manual/dmas/medicaid/m03/page-78
+  label: known_bad
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: 123f6880fbdb39fa331093b90cc2d6db86a5e5d328ce08ed25d158c730480006
+    tests_sha256: 1e8684f3604e7668595947fa3c33fd2eba383025c5557e02e5c2a1c526f6b00d
+    source_sha256: c0f3108d36ffaf3b2adf13ea7705e0acd526f90c9a21363919d1b2b697bfc9bf
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-27'
 - id: stored-us-va-manual-dss-snap-full-manual-page-58
   citation: us-va/manual/dss/snap/full-manual/page-58
   label: known_bad
@@ -1729,6 +1937,19 @@ cases:
     readers: 2
     agree: 2
     read_on: '2026-12-24'
+- id: stored-us-wa-manual-dshs-eaz-esa-eligibility-z-manual-ea-z-verification-block-5
+  citation: us-wa/manual/dshs/eaz/esa-eligibility-z-manual-ea-z-verification/block-5
+  label: known_bad
+  found_by: reviewer_answer
+  inputs:
+    module_sha256: 34ad17a8a08211a25b321c05d7c12f9d5d3ff9e56986fd274cb139ee0ef654a7
+    tests_sha256: 45c0ddc087410395a7fc667912ec9662d3c79c5cada01877f41369aa684d7834
+    source_sha256: f2d95f39eaf3ebc0f4b2e400e5e2fd7c99f89bd063ad14cc4ccc5af363a2dc04
+  labels:
+    from: readers
+    readers: 2
+    agree: 2
+    read_on: '2026-12-27'
 - id: weekly-us-ar-manual-dhs-snap-policy-manual-page-189
   citation: us-ar/manual/dhs/snap-policy-manual/page-189
   label: known_good
@@ -1935,19 +2156,6 @@ cases:
   labels:
     from: readers
     readers: 2
-    agree: 2
-    read_on: '2026-12-24'
-- id: weekly-us-manual-ssa-poms-si-02005.001-block-24
-  citation: us/manual/ssa/poms/si/02005.001/block-24
-  label: known_bad
-  found_by: reviewer_answer
-  inputs:
-    module_sha256: 51a746c924ceeba6e948b92a6a692b3daeee11d6ae66c8315641af7691dde98a
-    tests_sha256: 17b50983feec8ae97793315ed0dab1331b7104075b48b0c4751b81c8be5ae2ee
-    source_sha256: 2b10c0bc887849fbde83b5b8b1ad5670b64bd423a144b3f162a62d539e1a87b7
-  labels:
-    from: readers
-    readers: 3
     agree: 2
     read_on: '2026-12-24'
 - id: weekly-us-mi-manual-mdhhs-bridges-bem-400-page-39

@@ -5436,6 +5436,10 @@ def recognize_source_structure(
                 ),
             )
         )
+    # So does a text of _US_CODE_EXACT_RECORDS, in exactly its stored characters.
+    exact = _us_code_exact_branches(source_text, corpus_citation_path)
+    if exact is not None:
+        return _with_display_paths(exact)
     if view is None:
         return _with_display_paths(
             _recognize_source_structure(
@@ -5453,6 +5457,86 @@ def recognize_source_structure(
         for branch in _us_code_outline_source_structure(
             view, sentence_markers=sentence_markers
         )
+    )
+
+
+# Whether the unit that is read now is stored without a blank at its edge. The check
+# strips a unit's text before it reads the outline.
+_STORED_WITHOUT_EDGES: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "stored_without_edges", default=True
+)
+
+
+@contextlib.contextmanager
+def stored_text_scope(unit_source_text: str) -> Iterator[None]:
+    """Let a record of ``_US_CODE_EXACT_RECORDS`` count only for the stored text."""
+
+    scope = _STORED_WITHOUT_EDGES.set(
+        type(unit_source_text) is str and unit_source_text == unit_source_text.strip()
+    )
+    try:
+        yield
+    finally:
+        _STORED_WITHOUT_EDGES.reset(scope)
+
+
+def _us_code_exact_branches(
+    source_text: str, corpus_citation_path: str
+) -> tuple[SourceStructureBranch, ...] | None:
+    """Read a text of ``_US_CODE_EXACT_RECORDS``, or None for every other call.
+
+    A record counts whole or not at all. Its digest and length have to be the text's.
+    Its outline gives each label a path of its own and keeps every label that the
+    reading without this list has at that place. Its closing passage starts inside the
+    last label below the provision that owns it.
+    """
+
+    records = {path: record for path, *record in _US_CODE_EXACT_RECORDS}
+    if (
+        not _STORED_WITHOUT_EDGES.get()
+        or not type(source_text) is type(corpus_citation_path) is str
+        or corpus_citation_path not in records
+    ):
+        return None
+    sha256, length, closing = records[corpus_citation_path]
+    digest = hashlib.sha256(source_text.encode("utf-8", "surrogatepass")).hexdigest()
+    if (digest, len(source_text)) != (sha256, length):
+        return None
+    earlier, markers = _us_code_outline_readings(source_text, without_earlier=True)
+    branches = _recognize_source_structure(
+        source_text, sentence_markers=False, qualified_markers=markers
+    )
+    unlisted = _recognize_source_structure(
+        source_text,
+        sentence_markers=False,
+        leaf_roman_items=leaf_paragraph_roman_items(source_text, corpus_citation_path),
+    )
+    labels, kept = (
+        {(branch.start, branch.path[-1]) for branch in reading if branch.path}
+        for reading in (branches, unlisted)
+    )
+    paths = {branch.path for branch in branches}
+    if markers == earlier or len(paths) < len(branches) or not kept <= labels:
+        return None
+    if closing is not None:
+        start, owner = closing
+        below = [b for b in branches if b.path != owner == b.path[: len(owner)]]
+        if not below or not below[-1].start < start < below[-1].end:
+            return None
+        branches = tuple(
+            replace(branch, end=start)
+            if branch in below and start < branch.end
+            else branch
+            for branch in branches
+        )
+        if not owner:
+            unit = SourceStructureBranch(
+                (), "source-unit", "source unit", "", start, length
+            )
+            branches = (*branches, unit)
+    return tuple(
+        replace(branch, text=source_text[branch.start : branch.end].strip())
+        for branch in branches
     )
 
 
@@ -6036,6 +6120,94 @@ _US_CODE_OUTLINE_RECORDS: tuple[tuple[str, str, int], ...] = (
 )
 
 
+# Subsections and paragraphs of 26 U.S.C. 24 and 32 in axiom-corpus version
+# 2026-12-26-usc-119-162-sections-24-32-152-title-26. Each reads its outline with the
+# U.S. Code levels below a clause, and only in exactly these characters: another
+# spelling of its line ends or a blank at its edge is another text. Each entry holds the
+# citation path, the SHA-256 and the length of the text. The fourth field is for a
+# passage without a label that closes a list: where it starts, and the provision that the
+# Code prints it at, or ``()`` for the text itself.
+# tests/test_usc_26_outline_records.py holds the place of every label and passage. A
+# further text joins only when somebody other than its author has compared them with the
+# printed Code.
+_US_CODE_EXACT_RECORDS: tuple[
+    tuple[str, str, int, tuple[int, tuple[str, ...]] | None], ...
+] = (
+    (
+        "us/statute/26/24/d",
+        "c54fb9972017129b144f483372b309efd17fa1bc6afa937175705b4d482c9698",
+        2673,
+        (878, ("1",)),
+    ),
+    (
+        "us/statute/26/24/d/1",
+        "9615aad1413bd212e35da1a5152ae4d3fafcdef0e099d13044cb2606cc781613",
+        1301,
+        (866, ()),
+    ),
+    (
+        "us/statute/26/24/j",
+        "16f215b27fcf73f9bd31a586bf8fedc0cc6991ca08976dfa6474a2770f018674",
+        2566,
+        None,
+    ),
+    (
+        "us/statute/26/24/j/2",
+        "fc6533e06682c9367466a37cd2b85a10445f0ec34dd2bb42c3ed5b9ee2cd59e3",
+        2142,
+        None,
+    ),
+    (
+        "us/statute/26/24/k",
+        "4d6324b82a995216449a4116d2bbff169745439fb2dd9c3d4b4cf5e85e7197d5",
+        3771,
+        None,
+    ),
+    (
+        "us/statute/26/24/k/3",
+        "9dc877784101c0b40b2a0133ba6f0c515789ab0e5e42cb45f9df13b0dd14db00",
+        1613,
+        None,
+    ),
+    (
+        "us/statute/26/32/c",
+        "8953b8b4a7566173ad52d8e01d2dfed16be8ac1e5ec999a6dbaf65256133af56",
+        5151,
+        None,
+    ),
+    (
+        "us/statute/26/32/c/1",
+        "46ba9c669dc3047cfd66ed199541b5ee5637b940162262e9f8b0a41cff519105",
+        1957,
+        None,
+    ),
+    (
+        "us/statute/26/32/d",
+        "ebcbb2ee5636949762b2f1b6b6b11cc37362b0c9cd68a5511c21b7d70d764c1f",
+        1043,
+        None,
+    ),
+    (
+        "us/statute/26/32/d/2",
+        "1395be83d7ee183b9ecf4d83ca4b68f39ee83567859bd3e3a375ed33b3919bb4",
+        850,
+        None,
+    ),
+    (
+        "us/statute/26/32/i",
+        "5f4ef63652c1f8d38587f07a13a22159cfae502f5186226b057021eb9f4fb1a4",
+        1349,
+        (1240, ("2",)),
+    ),
+    (
+        "us/statute/26/32/i/2",
+        "30635df9af7719339acc31e1f65d3b6b43747eaddd072dee099ac426b07c099b",
+        1145,
+        (1036, ()),
+    ),
+)
+
+
 # Colorado sections whose outline runs (1), (a), (I), (A), so that (I) and (II) are
 # roman items under a letter, not the letters after (H). Matched as
 # _US_CODE_OUTLINE_RECORDS is. A record joins only when somebody has compared its
@@ -6293,7 +6465,7 @@ def _qualified_parenthesized_legal_outline_markers(
 
 
 def _us_code_outline_readings(
-    source_text: str,
+    source_text: str, *, without_earlier: bool = False
 ) -> tuple[tuple[_OutlineMarker, ...], tuple[_OutlineMarker, ...]]:
     """Return the earlier and the U.S. Code readings of a listed record's outline.
 
@@ -6306,6 +6478,10 @@ def _us_code_outline_readings(
     these levels. The earlier reading uses the same candidate markers without
     the U.S. Code levels, and the U.S. Code reading falls back to it when a
     check below fails.
+
+    The earlier reading is empty where subclauses stand between (A) and (B), because
+    they hide that (B) follows (A). With ``without_earlier`` the U.S. Code reading
+    counts there too.
     """
 
     line_matches = tuple(_PARENTHESIZED_OUTLINE_MARKER.finditer(source_text))
@@ -6363,7 +6539,7 @@ def _us_code_outline_readings(
     legacy, legacy_offsets = _parse_us_code_outline_markers(
         *parse_args, **parse_context
     )
-    if not legacy:
+    if not legacy and not without_earlier:
         return legacy, legacy
     wider_matches = _us_code_double_letter_line_matches(source_text, line_matches)
     if not wider_matches and not any(
@@ -6417,7 +6593,7 @@ def _us_code_outline_readings(
     ) != tuple(marker for marker in legacy if marker.start in quoted_starts):
         return legacy, legacy
 
-    if not _us_code_outline_preserves_markers(
+    if legacy and not _us_code_outline_preserves_markers(
         legacy,
         legacy_offsets,
         enhanced,
@@ -10730,6 +10906,7 @@ def _unit_reading_scopes(
         _proven_printed_size_table_scope(corpus_citation_path, unit_source_text),
         _condition_cue_scope(corpus_citation_path),
         _counted_party_scope(unit_source_text),
+        stored_text_scope(unit_source_text),
     ):
         yield
 
