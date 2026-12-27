@@ -211,7 +211,7 @@ def test_the_last_declared_year_alone_loads_no_other(program: Program) -> None:
         f"rule part: {MANUAL}/table-two#part begins on 2026-10-01, and the program "
         "begins on 2026-01-01"
     ]
-    program.map(period="2026-10")
+    program.map(period="2026-10", until="2027-09-30")
     result = program.assemble()
     assert result.refusals == []
     assert result.report["years"] == []
@@ -371,8 +371,7 @@ def _dated(name: str, *versions: tuple[str, str | None, str], **extra) -> dict:
 
 
 def test_what_only_the_next_year_reads_may_begin_with_it(program: Program) -> None:
-    out = _since(_usd("out", "part + asked"), "2020-01-01")
-    program.file("root", out, imports=("table-one",))
+    program.file("root", _since(_reader(), "2020-01-01"), imports=("table-one",))
     program.file(
         "table-two",
         _since(_usd("part", "min(cap, 20)"), *SECOND),
@@ -380,21 +379,22 @@ def test_what_only_the_next_year_reads_may_begin_with_it(program: Program) -> No
     )
     _both(program)
     assert program.check() == []
+
     # A program of the second year needs nothing else.
-    program.map(period="2026-10")
+    program.map(period="2026-10", until="2027-09-30")
     assert program.assemble().refusals == []
 
 
 def test_the_version_of_the_day_counts_in_one_file_too(program: Program) -> None:
     program.file(
         "root",
-        _dated("out", (*FIRST, "low + asked"), (SECOND[0], None, "high + 1")),
-        _dated("low", (*FIRST, "asked")),
+        _dated("out", (*FIRST, "low + 1"), (SECOND[0], None, "high + 1")),
+        _dated("low", (*FIRST, "7")),
         _dated("high", (SECOND[0], None, "9"), kind="parameter"),
     )
     assert program.check() == []
     # In October 2026 nobody needs the amount that has ended.
-    program.map(period="2026-10")
+    program.map(period="2026-10", until="2027-09-30")
     assert program.assemble().refusals == []
 
 
@@ -404,8 +404,8 @@ def test_a_later_version_reads_nothing_that_begins_after_it(
 ) -> None:
     program.file(
         "root",
-        _dated("out", (*FIRST, "asked"), (SECOND[0], None, f"{through} + 1")),
-        _dated("between", ("2020-01-01", None, "high + asked")),
+        _dated("out", (*FIRST, "7"), (SECOND[0], None, f"{through} + 1")),
+        _dated("between", ("2020-01-01", None, "high * 2")),
         _dated("high", (THIRD[0], None, "9")),
     )
     reader = "out" if through == "high" else "between"
@@ -457,8 +457,8 @@ def test_what_an_older_version_reads_has_begun_when_it_applies_again(
 def test_an_amount_that_ends_later_is_no_reason_to_refuse(program: Program) -> None:
     program.file(
         "root",
-        _dated("out", (*FIRST, "part + asked"), (SECOND[0], None, "part + 2")),
-        _dated("part", (*FIRST, "asked")),
+        _dated("out", (*FIRST, "part + 1"), (SECOND[0], None, "part + 2")),
+        _dated("part", (*FIRST, "7")),
     )
     assert program.reasons() == []
 

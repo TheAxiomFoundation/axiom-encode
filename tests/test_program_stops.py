@@ -387,7 +387,11 @@ def test_a_list_of_two_relations_has_one_stop_more() -> None:
         for name, entry in entries.items()
         if entry["pattern"] == "derived_formula"
     }
-    # Each has two days, so that no engine reads it at any time.
+    # A list has no days in the engine. The question who is on it has the program's.
+    lists = [one for one in entries.values() if one["pattern"] == "derived_relation"]
+    assert [one["predicate"] for one in lists] == ["person_is_stated"] * 2
+    assert not any("effective_to" in one for one in lists)
+    # Each rule has two days, so that no engine reads it at any time.
     year, never = ("2026-01-01", "2026-12-31"), ("9999-12-31", "9999-12-31")
     assert days == {
         "person_is_stated": year,

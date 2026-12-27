@@ -338,7 +338,7 @@ def test_a_name_that_the_engine_would_bind_by_itself_is_refused(
     assert program.check() == []
 
 
-def test_net_gains_never_get_the_gross_gains_of_another_page(program: Program) -> None:
+def test_net_gains_dont_get_the_gross_gains_by_the_name_alone(program: Program) -> None:
     # The first page means gains less losses, and the other one gains alone. They use
     # one name, as 26 USC 1(h) and 1222 do.
     program.file("net", _usd("out", "asked + long_term_gains"))

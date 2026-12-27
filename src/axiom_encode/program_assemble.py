@@ -33,10 +33,13 @@ What the command derives:
   same holds for names that the engine would bind by itself between two loaded
   files: the reader's imports have to bring the rule's file, or both rest on
   one page;
-* the **first day** of each answer: from then until the program begins, every rule
-  that it rests on has a version. For an earlier month the engine stops, for
-  everybody. What an answer rests on is asked for each day anew, because a later
-  version can read what is new with it;
+* the **days** of each answer: a program covers whole months, from the first day of its
+  ``period`` to ``until``, and twelve at most, because an amount of its first year may
+  be too old for the next one. An answer is for a month or for these twelve months. It
+  begins on the first day and ends with the last one on which its period can begin. On
+  the first day, every rule that it rests on has a version. What it rests on is asked
+  anew for each later day on which it can begin, because a later version can read what is
+  new with it;
 * the **years**: a program that loads one year of a declared series loads every
   later declared year, and the rules of one name are one rule with dated
   versions, joined as the build joins them. Two homes of one name that no series
@@ -96,12 +99,9 @@ passes only when all of these hold, and lists every reason otherwise:
 * every name that nothing answers is a listed fact, about the entity and of the
   kind that its readers need, for one period and in one unit.
 
-A program answers from the first day of its ``period`` to ``until``, one year later at
-most, because an amount of its first year may be too old for the next one.
-
 Each program is built once with the composer and the engine, so the command needs both.
-It refuses a program in which one of them has changed a rule that the assembler wrote,
-such as a stop for people whom nobody stated (``program_build``).
+It refuses a program in which one of them has changed a rule or a list that the
+assembler wrote, such as a stop for people whom nobody stated (``program_build``).
 
 ``--check-all`` runs ``--check`` for every slot map under ``.axiom/composer/``.
 ``programs/<program>/<period>.yaml`` has its slot map at
@@ -187,7 +187,7 @@ if TYPE_CHECKING:
     from axiom_encode.program_build import Means
 
 SLOT_MAP_SCHEMA = "axiom-encode/program-slot-map/v3"
-REPORT_SCHEMA = "axiom-encode/program-assemble-report/v1"
+REPORT_SCHEMA = "axiom-encode/program-assemble-report/v2"
 GENERATOR_MARK = "axiom-encode programs assemble"
 FEDERAL_JURISDICTION = "us"
 #: Version of the generation algorithm and output format. Bump it with any
@@ -378,7 +378,10 @@ def _string(value: Any, where: str) -> str:
 
 def load_slot_map(path: Path) -> SlotMap:
     raw_bytes = path.read_bytes()
-    raw = yaml.safe_load(raw_bytes) or {}
+    try:
+        raw = yaml.safe_load(raw_bytes) or {}
+    except (yaml.YAMLError, ValueError) as exc:  # ValueError: a day like 2027-02-30
+        raise AssembleError(f"the slot map cannot be read: {exc}") from exc
     if not isinstance(raw, Mapping):
         raise AssembleError("slot map root must be a mapping")
     if "fills" in raw:
@@ -1383,43 +1386,42 @@ def _program_day(period: str) -> str:
     return day
 
 
+def _month_ends(first: str) -> list[str]:
+    """The last day of each of the twelve months that begin with ``first``."""
+
+    year, month, day = map(int, first.split("-"))
+    if day != 1 or not 1 <= month <= 12 or not 1 <= year < 9999:
+        raise AssembleError(f"a program begins on the first of a month, not on {first}")
+    after = (
+        date(year + place // 12, place % 12 + 1, 1)
+        for place in range(month, month + 12)
+    )
+    return [(day - timedelta(days=1)).isoformat() for day in after]
+
+
 def _last_day(value: Any, first: str) -> str:
-    """The last day of a program that begins on ``first``."""
+    """The last day of a program that begins on ``first``: twelve whole months at most."""
 
     # YAML reads a day without quotes as a date.
     until = str(value) if type(value) is date else _string(value, "until")
-    try:
-        real = bool(_DAY.fullmatch(until)) and bool(date.fromisoformat(until))
-    except ValueError:
-        real = False
-    if not real or not first <= until < "9999":
-        raise AssembleError(f"until {until!r} is no day after {first}")
-    if _last_start("Year", until) > first:
+    if until not in _month_ends(first):
         raise AssembleError(
-            f"until {until!r} is more than a year after {first}, and an amount of the "
-            "first year may be too old for the second"
+            f"until {until!r} is not the last day of one of the twelve months from "
+            f"{first} on"
         )
     return until
 
 
-def _last_start(period: str | None, until: str) -> str:
-    """The last day on which an answer's period may begin and still end by ``until``.
+def _last_start(period: str | None, days: tuple[str, str]) -> str | None:
+    """The last day on which an answer's period can begin; ``None``: it has no answer.
 
     The engine looks at the first day of a period only. An answer that stays in force
     until the program's last day would also be given for a year that goes on after it.
     """
 
-    months = {"Month": 1, "Year": 12}.get(str(period))
-    if months is None:
-        return until
-    after = date.fromisoformat(until) + timedelta(days=1)
-    year, month = divmod(after.year * 12 + after.month - 1 - months, 12)
-    for day in range(after.day, 0, -1):
-        try:
-            return date(year, month + 1, day).isoformat()
-        except ValueError:  # a month of fewer days
-            continue
-    raise AssertionError(until)
+    if period == "Month":
+        return f"{days[1][:7]}-01"
+    return days[0] if period == "Year" and _month_ends(days[0])[-1] == days[1] else None
 
 
 def _not_in_force(rule: Rule, day: str) -> str | None:
@@ -1486,22 +1488,22 @@ def _way(result: Walk) -> Way:
 
 
 def _dated_refusals(
-    outputs: Sequence[Rule], result: Walk, day: str
+    outputs: Sequence[Rule], result: Walk, days: tuple[str, str]
 ) -> dict[Rule, list[str]]:
     """What isn't in force although the outputs rest on it, each with why.
 
     On the program's first day every rule on the way needs a version. On the first
-    day of a later version, what that one reads must have begun. What has ended by
-    then needs its next edition, and the engine stops for whoever needs it.
+    day of a later version, what that one reads must have begun, if the output can still
+    answer then. What has ended by then needs its next edition, and the engine stops for
+    whoever needs it.
     """
 
-    way = _way(result)
+    way, day = _way(result), days[0]
     found: dict[Rule, list[str]] = {}
     for rule in way.on(outputs, day):
         if gone := _not_in_force(rule, day):
             found[rule] = [f"{gone}, and the program begins on {day}"]
-    everything = way.on(outputs, None)
-    for rule in everything:
+    for rule in way.on(outputs, None):
         ends = [end for _, end in rule.days if end is not None]
         if rule.kind == "derived_relation" and ends:
             found.setdefault(rule, []).append(
@@ -1509,14 +1511,15 @@ def _dated_refusals(
                 "counting after it: the rule that counts has to name the last day"
             )
     later = {
-        turn
-        for rule in everything
+        (turn, output)
+        for output in outputs
+        for rule in way.on([output], None)
         for start, end in rule.days
         for turn in (start, _day_after(end))
-        if turn is not None and turn > day
+        if turn is not None and day < turn <= (_last_start(output.period, days) or day)
     }
-    for start in sorted(later):
-        for rule, reader in way.on(outputs, start).items():
+    for start, output in sorted(later, key=lambda one: (one[0], one[1].ref)):
+        for rule, reader in way.on([output], start).items():
             if rule in found or not rule.days or reader is None:
                 continue
             first = min(first for first, _ in rule.days)
@@ -1566,9 +1569,12 @@ def _output_refusals(slot_map: SlotMap, result: Walk) -> list[Refusal]:
         if name in result.conflicts:
             continue
         if rule is not None and rule.kind == "derived":
-            if _last_start(rule.period, days[1]) < days[0]:
-                why = f"is for a whole {str(rule.period).lower()}, and there is none "
-                why += f"from {days[0]} to {days[1]}"
+            if rule.period and _last_start(rule.period, days) is None:
+                why = (
+                    f"is for a {rule.period}, and this program answers only for a Month"
+                )
+                if _last_start("Year", days):
+                    why += " and for its twelve months as one Year"
                 refusals.append(Refusal(name, "output", why))
             continue
         what = "a relation" if rule is not None else "a parameter"
@@ -1791,7 +1797,7 @@ def _answers(
                 kind=kind,
                 people=tuple(sorted(people, key=lambda item: item.name)),
                 start=days[0],
-                end=_last_start(rule.period, days[1]),
+                end=_last_start(rule.period, days) or days[0],
                 until=days[1],
             )
         )
@@ -2053,7 +2059,7 @@ def assemble(
     scope_targets = sorted(
         set(read_modules) | set(slot_map.roots) | set(final.loaded.members)
     )
-    day = _program_day(slot_map.period)
+    days = _program_day(slot_map.period), slot_map.until
     refusals.extend(_output_refusals(slot_map, final))
     # An output that is no rule of a page is refused above.
     asked = [
@@ -2061,8 +2067,7 @@ def assemble(
         for name in slot_map.outputs
         if (rule := final.reached.get(name)) is not None and rule.kind == "derived"
     ]
-    refusals.extend(_rule_refusals(final, _dated_refusals(asked, final, day)))
-    days = day, slot_map.until
+    refusals.extend(_rule_refusals(final, _dated_refusals(asked, final, days)))
     answers, without = _answers(asked, final, lists or {}, days)
     refusals.extend(without)
     entries = program_entries(answers)
