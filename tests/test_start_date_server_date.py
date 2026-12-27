@@ -158,7 +158,7 @@ def test_the_manifest_writer_refuses_the_server_day(tmp_path, replaces):
     )
     raw = yaml.safe_dump(module(SERVER, cite=UNIT), sort_keys=False)
     replaced = sde.ReplacedModule("us-ct/policies/x.yaml", raw) if replaces else None
-    with pytest.raises(ValueError, match="no basis"):
+    with pytest.raises(ValueError, match="no start basis"):
         sbm.promotion_start_basis(
             corpus_citation_path=UNIT,
             rulespec_content=raw,
