@@ -429,6 +429,7 @@
       "fix": "Look at each place. If a paragraph begins there that states a rule, and the module doesn't have the rule, encode it.",
       "gate": "ci",
       "id": "complete-source-unit:structure/paragraph-after-reference",
+      "people_only": true,
       "requires": "The module covers each place where a paragraph may begin inside a line after a finished sentence and that the unit's outline doesn't have.",
       "severity": "important",
       "site": "axiom_encode/harness/paragraph_after_reference.py:paragraph_after_reference_issues",
