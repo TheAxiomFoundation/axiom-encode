@@ -47,10 +47,16 @@ def covers(text, quote, start, end, *, once=False):
     )
 
 
+def holds(quote, words):
+    """Whether all these words stand in a quote, also in one of a longer text above."""
+    return " ".join(words.split()) in " ".join(quote.split())
+
+
 def is_plain(formula, more=""):
     """Whether a formula is one line of plain words, brackets and single blanks.
 
-    A word is a name in lower-case letters or a whole number. ``more`` adds characters.
+    A word is a whole number or stands in lower-case letters. It can also be a word of the
+    formula language, such as `if` or `floor`. ``more`` adds characters.
     """
     return (
         isinstance(formula, str)
@@ -67,4 +73,4 @@ def sets_something(payload):
     """Whether a rule of the file sets a value elsewhere (a relation of the type `sets`)."""
     relations = [rule.get("source_relation") for rule in payload["rules"]]
     types = [r.get("type") if isinstance(r, dict) else r for r in relations]
-    return any("sets" in str(kind).lower() for kind in types)
+    return any(str(kind).split()[:1] == ["sets"] for kind in types)

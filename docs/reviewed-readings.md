@@ -262,7 +262,8 @@ The pair of cases that the check asks for at this place then comes from these ru
 * **One rule holds the condition.** Its formula has only the names of those rules, `and`,
   `or`, `not` and brackets, and each of them can turn its answer. It quotes the whole
   condition, in a passage that stands only once in the text. No other rule quotes it, in
-  `excerpt` or in `quote`; the rules of the first kind and parameters don't count.
+  `excerpt` or in `quote`, also not inside a longer quote of the text above the unit. The
+  rules of the first kind and parameters don't count.
 * **What else the page asks** stands in another rule. It reads this one and quotes other
   words, or only a part of these.
 
@@ -270,8 +271,8 @@ All rules of the first two kinds are derived Judgments with the same entity, the
 period and one version. They have no field for a relation, an index, a default, a unit or
 rounding. Their formulas stand on one line, in lower case and with single blanks, without a
 comment, a quotation mark, `true` or `false`. If the module has a `source_relation` of the
-type `sets`, whatever it sets, the entry changes nothing. A relation of another type doesn't
-name one of these rules.
+type `sets`, whatever it sets, the entry changes nothing. A relation of another type
+doesn't hold the name of one of these rules, also not as the name of another module's rule.
 
 For each address, two cases assert the condition's rule and every rule that it reads, each
 as `holds` or `not_holds`. Among these values they differ only in the rule for this address
@@ -291,7 +292,9 @@ would meet the entry. That also holds if the text is a list of definitions witho
 brackets, or if the word "means" or "mean" stands in the condition or before it, in its
 sentence or in its item. The item is the innermost one with a mark in brackets, or the whole
 text if there is none. A sentence ends at a period, a question mark or an exclamation mark
-after a small letter, a digit or a bracket and before a capital letter or a bracket.
+that comes after a small letter, a digit, a closing bracket or a quotation mark, and before
+a blank and a capital letter, an opening bracket or a quotation mark. Closing brackets and
+quotation marks can stand between the mark and the blank.
 
 Everything else is asked as before, the readings of numbers and the formula clauses too. No
 name counts for anything. Whether an address is the right one, how the addresses are
@@ -332,6 +335,34 @@ per-member amounts and continuations across punctuation. Add these two questions
 fails for “income/number of members”, which is a division and never gets an entry. For
 the notice, compare every column of the finished file with the page.
 
+## A row of SNAP amounts with a month and "or more"
+
+An `amount_row` entry covers one stored text, whole, and supplies `signs` instead of
+`operand_words`: the month and the last group size as printed, `["10/26", "6+ AG"]`. It
+needs no case pair. The formula check would read the slash as a division and the plus
+sign as a sum.
+
+The text has one form, with an empty line between its lines and nothing else in it:
+
+* `1 2 3 4 5 6 7`, the numbers of the columns;
+* the month and its year, such as `10/26`;
+* the group sizes, such as `1-3 AG = $217` and `4 AG = $229`. They start at 1 and leave
+  none out. The last has the plus sign, such as `6+ AG = $308`;
+* `HCS`, `NHCS` and `OUS`, each with one amount;
+* two amounts without a name.
+
+Every amount is above zero and in whole dollars, and only the last may have cents.
+
+The parser refuses any other line, name, sign or order. The entry takes the slash and
+the plus sign out of the computation check, and the month and its year out of the two
+counts of printed numbers. Every other number still needs its name, also the 6, its
+amount and the number of the last column. A month in a sentence gets no entry of this
+kind.
+
+The reader compares each amount with its size and its column on the page.
+`reviewer_must_verify` asks for separate cases for the last printed size, for one more
+person and for a much larger group.
+
 ## Words that only describe a step
 
 An `arithmetic_step` entry says that the page's condition word asks no fact, because it
@@ -345,29 +376,37 @@ belongs to an arithmetic step that answers it. It supplies `step` instead of
   sentence can also say "any amount" or "the dollar amount", name no place, or add
   ", after being increased under paragraph (2)," before "is not".
 
-The words have to end where words of the source end, the full stop has to end a sentence,
-and no other condition word may stand among them. Otherwise the entry does nothing.
+Before the first and after the last character of the words stands a blank, the end of a
+line, a bracket or a punctuation mark, and no hyphen, also not after a line break. The
+full stop has to end a sentence. Otherwise the entry does nothing. The entry answers only
+"if any", "if greater" or the "If" of the sentence. Any other condition word, among the
+words or beside them, is read as without the entry.
 
 The check then looks for the step as a rule of its own. The pair of cases for these words
 falls away where all of this holds:
 
-* One derived rule gives the amount of the step. Its `source` cites the clause itself,
-  and it has one version.
-* The whole formula of this rule is the step, on one line: `max(0, a - b)`,
-  `max(a - b, 0)`, `max(a, b)` or `floor(a / u) * u`. Each letter stands for one plain
-  name in lower-case letters, and two letters for two names. An amount that is worked
-  out first, such as a sum of two deductions, needs a rule of its own.
-* Its formula proof quotes all of the entry's words in a passage that stands once in the
-  source. No other rule of the file, of whatever kind, quotes all of them.
-* Every other amount of the clause reads this rule or is read by it, and so does every
-  rule that quotes a part of the words. Every rule on the way between the two has one
-  version.
-* Each entry of this kind has a rule of its own: the rule quotes the words of no other.
-* No rule of the file has a relation of the type `sets`.
+* **One derived rule with the dtype `Money` is the step.** Its `source` cites the clause
+  itself.
+* **Its whole formula is the step,** character by character: `max(0, a - b)`,
+  `max(a - b, 0)`, `max(a, b)` or `floor(a / u) * u`, with the blanks shown here. `a`, `b`
+  and `u` stand for the plain names of two amounts, in lower-case letters. An amount that
+  is worked out first, such as a sum of two deductions, needs a rule of its own.
+* **It alone quotes the words.** Its formula proof quotes all of them in a passage that
+  stands once in the source. No other rule of the file, of whatever kind, quotes them, in
+  `excerpt` or in `quote`, also not inside a longer quote of the text above the unit.
+* **Every other amount of the clause is tied to it:** it reads this rule or is read by it,
+  itself or through other rules. An amount belongs to the clause if it cites the clause or
+  a part of it, or quotes from it. The same holds for every rule that quotes a part of the
+  words.
+* **All of them hold as long as the step.** The step, each rule on the way with both ends,
+  and each rule that reads the step have one version, from the same first day and without a
+  last day.
+* **Each entry of this kind has a rule of its own:** the rule quotes the words of no other.
+* **Nothing else sets or hides a value.** No rule of the file has a relation of the type
+  `sets`, and no rule, fact or import is named like a function, such as `floor` or `max`.
 
-Otherwise the check asks for the pair as it does without the entry, and the finding says
-what would meet the entry. Every other condition of the clause still needs its pair of
-cases, and no other demand changes.
+Otherwise the check asks for the pair, with the same finding as without the entry. Every
+other condition of the clause still needs its pair of cases, and no other demand changes.
 
 `reviewer_must_verify` holds the two questions of the form, word for word. The first asks
 about the page and the second about the file under review: the module's reviewer reads

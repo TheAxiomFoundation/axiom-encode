@@ -31,6 +31,7 @@ EXTRA = {
     "fixed_by_law": "fixed_by",
     "decided_elsewhere": "decided_by",
     "joined_words": "pairs",
+    "amount_row": "signs",
     "no_amount": "numbers",
 }
 # These settle one condition and hold questions for the reviewer.
@@ -220,6 +221,39 @@ def validate_joined(row):
     require(not re.search(r"\d", _LABEL_OR_DATE.sub(" ", rest)))
 
 
+# One stored row of a table of SNAP amounts, whole: the numbers of the columns, the
+# month and its year, the amounts by group size up to "or more", three allowances
+# with their names, and the amounts of two more columns.
+_AMOUNT_ROW = re.compile(
+    r"1 2 3 4 5 6 7\n\n(?P<month>(?:[1-9]|1[0-2])/[0-9]{2})\n\n"
+    rf"(?P<sizes>(?:[1-9](?:-[1-9])? AG = {_WHOLE_DOLLARS}\n\n)+)"
+    rf"(?P<last>[1-9]\+ AG) = {_WHOLE_DOLLARS}\n\n"
+    rf"HCS = {_WHOLE_DOLLARS}\n\nNHCS = {_WHOLE_DOLLARS}\n\nOUS = {_WHOLE_DOLLARS}\n\n"
+    rf"{_WHOLE_DOLLARS}\n\n{_WHOLE_DOLLARS}(?:\.[0-9]{{2}})?"
+)
+
+
+def validate_amount_row(row):
+    """The sizes start at 1 and leave none out, and "or more" goes on from them."""
+    text = row["text"]
+    form = _AMOUNT_ROW.fullmatch(text) if isinstance(text, str) else None
+    require(form and row["physical_start"] == 0)
+    require(text_sha256(text) == row["source_text_sha256"])
+    require(row["signs"] == [form["month"], form["last"]])
+    size = 1
+    for low, high in re.findall(r"([1-9])(?:-([1-9]))? AG", form["sizes"]):
+        require(int(low) == size and (not high or size < int(high)))
+        size = int(high or low) + 1
+    require(form["last"] == f"{size}+ AG")
+
+
+def signs(row):
+    """The places of an entry's signs that stand for no computation."""
+    if row["reading"] == "amount_row":
+        return {row["text"].index("/"), row["text"].index("+")}
+    return {i for i, _ in joined_slashes(row["text"])}
+
+
 _NUMBER_KINDS = (
     "section_number",
     "form_number",
@@ -328,6 +362,13 @@ def number_discharges(cite, text) -> tuple[StructuralLabelDischarge, ...]:
                 StructuralLabelDischarge(RULE_NO_AMOUNT, place, clause)
                 for place in places
             )
+    for row in matching(cite, text, joined=True):
+        if row["reading"] == "amount_row":
+            # The line breaks around the month count to its number.
+            a, b = _AMOUNT_ROW.fullmatch(row["text"]).span("month")
+            result.append(
+                StructuralLabelDischarge(RULE_NO_AMOUNT, (a - 2, b + 2), span(row))
+            )
     return tuple(result)
 
 
@@ -347,10 +388,12 @@ def parse(raw):
         )
         extra = EXTRA[row["reading"]]
         fields = FIELDS | ({extra} if extra else set())
-        if extra in ("pairs", "numbers"):
+        if extra in ("pairs", "signs", "numbers"):
             require(set(row) == fields - {"operand_words"})
             if extra == "pairs":
                 validate_joined(row)
+            elif extra == "signs":
+                validate_amount_row(row)
             else:
                 validate_numbers(row)
         else:
@@ -475,7 +518,7 @@ def matching(cite, text, *, joined=False, numbers=False):
     return tuple(
         r
         for r in applying(cite, text)
-        if (r["reading"] == "joined_words") == joined
+        if (r["reading"] in ("joined_words", "amount_row")) == joined
         and (r["reading"] == "no_amount") == numbers
     )
 
@@ -575,7 +618,7 @@ def residual(branch, text, rows):
         branch,
         text,
         [
-            span(r)
+            arithmetic_step.cue(r) if r["reading"] == "arithmetic_step" else span(r)
             for r in rows
             if r["reading"] in ("arithmetic_step", "hypothetical", "joint_condition")
         ],
@@ -985,9 +1028,10 @@ def evaluate(
         if numeric([row]):
             containing = [b for b in clauses if holds(b)] or containing
         owners = elsewhere = totals = unplaced = set()
-        place = None
+        clause = span(row)
         if containing:
             branch = min(containing, key=lambda b: len(b.text))
+            clause = branch.start, branch.end
             owners = clauses.get(branch, sc._rules_covering_branch(branch, paths))
 
             def cites(test):
@@ -1014,7 +1058,7 @@ def evaluate(
             # Words before the first child belong to the unit itself, as the
             # pair check reads them. A deferred child still has no owner here.
             owners = {n for n in paths if () in paths[n]}
-            place = f"{cite} [source unit]"
+            clause = 0, min((b.start for b in branches if b.path), default=len(text))
             if "fixed_by" in row:
                 owners = {n for n in paths if paths[n]}
         if "fixed_by" in row:
@@ -1043,16 +1087,16 @@ def evaluate(
                 accepted.append(row)
                 continue
             if row["reading"] == "arithmetic_step":
-                cited = {
-                    name
-                    for name, rule in rules.items()
-                    if (branch.path if containing else ())
-                    in sc._rule_cited_source_paths(
+                own = branch.path if containing else ()
+                cited, parts = set(), set()
+                for name, rule in rules.items():
+                    for path in sc._rule_cited_source_paths(
                         rule, branches=branches, corpus_citation_path=cite
-                    )
-                }
-                # A rule that cites only a part of the clause belongs to it too.
-                clause = cited.union(owners, here if containing else ())
+                    ):
+                        if path == own:
+                            cited.add(name)
+                        elif own and path[: len(own)] == own:
+                            parts.add(name)
                 others = [
                     r
                     for r in lookup(cite, text)
@@ -1060,7 +1104,7 @@ def evaluate(
                 ]
                 require(
                     arithmetic_step.is_carried(
-                        row, text, others, cited, clause, payload
+                        row, text, others, clause, cited, parts, payload
                     )
                 )
                 accepted.append(row)
@@ -1093,17 +1137,8 @@ def evaluate(
             RecursionError,
         ):
             pass
-        if row["reading"] == "arithmetic_step":
-            # The finding that lists this clause says what would meet the entry. It says
-            # nothing on a deferred clause, or where another condition asks for a pair.
-            if containing and not arithmetic_step.has_condition(
-                residual(branch, text, lookup(cite, text))
-            ):
-                place = sc._branch_citation(cite, branch)
-            if place:
-                failures.append((place, row))
-            continue
-        failures.append((cite, row))
+        if row["reading"] != "arithmetic_step":
+            failures.append((cite, row))
     if accepted:
         clauses = {
             annotate(b, text, accepted, extract): names for b, names in clauses.items()
@@ -1119,10 +1154,7 @@ def explain(issues, failures):
     """
     from . import source_completeness as sc
 
-    for place, row in failures:
-        if row["reading"] == "arithmetic_step":
-            arithmetic_step.explain(issues, place, row)
-            continue
+    for _cite, row in failures:
         words = " or ".join(" ".join(g) for g in row.get("operand_words", ()))
         if "decided_by" in row:
             hint = decided_elsewhere.steps(row)

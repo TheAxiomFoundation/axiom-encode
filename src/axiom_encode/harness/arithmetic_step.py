@@ -14,7 +14,14 @@ import re
 from collections.abc import Iterable, Mapping
 from typing import Any, NamedTuple
 
-from .entry_evidence import covers, is_plain, occurrences, quotes, sets_something
+from .entry_evidence import (
+    covers,
+    holds,
+    is_plain,
+    occurrences,
+    quotes,
+    sets_something,
+)
 
 # Plain words that name an amount, and no word that can state a condition.
 _WORD = (
@@ -22,14 +29,23 @@ _WORD = (
     r"which|who|whose|without)\b)[a-z]+(?:-[a-z]+)*"
 )
 _PLACE = r"(?:(?:sub)?(?:section|paragraph)|(?:sub)?clause)\s+(?:\([0-9A-Za-z]{1,5}\))+"
+# The functions of the formula language. RuleSpec reads `(floor)(rent)` as a call.
+_FUNCTIONS = frozenset(
+    "abs all any calendar_years_to_months ceil count count_over_periods count_where "
+    "date_add_days date_add_months date_add_years days_between exactly_one exists floor "
+    "input_for_year len max max_over_periods max_where min min_over_periods min_where "
+    "only only_related round sum sum_over_periods sum_top_n_over_periods "
+    "sum_where".split()
+)
+_HYPHENS = frozenset("-\u00ad\u2010\u2011\u2012\u2013\u2212\ufe63\uff0d")
 
 
 class Form(NamedTuple):
     """The whole printed words of an entry, its step and the questions that it has to ask.
 
-    ``cue`` is the condition word that the step answers. In ``steps``, each capital letter
-    stands for the plain name of another amount. The first question is about the source,
-    the second about the file under review.
+    ``cue`` holds the condition words that the step answers. In ``steps``, `a`, `b` and `u`
+    stand for the plain names of two amounts, and everything else stands for itself. The
+    first question is about the source, the second about the file under review.
     """
 
     printed: re.Pattern[str]
@@ -41,8 +57,8 @@ class Form(NamedTuple):
 FORMS = {
     "excess_if_any": Form(
         re.compile(r"excess \(if any\) of"),
-        "(if any)",
-        ("max(0, A - B)", "max(A - B, 0)"),
+        "if any",
+        ("max(0, a - b)", "max(a - b, 0)"),
         (
             "Which amount is taken from which, for whom (each person, each activity or "
             "all together), and what does the page do with the excess: pay it, use it "
@@ -55,7 +71,7 @@ FORMS = {
     "greater_of": Form(
         re.compile(rf"\(or, if greater, the(?:\s+{_WORD}){{1,8}}\)", re.ASCII),
         "if greater",
-        ("max(A, B)",),
+        ("max(a, b)",),
         (
             "Which two amounts does the page compare, and what does it work out from "
             "the greater one: from all of it, or only from the part above another "
@@ -73,7 +89,7 @@ FORMS = {
             re.ASCII,
         ),
         "If",
-        ("floor(A / U) * U",),
+        ("floor(a / u) * u",),
         (
             "Which amount is rounded, after which steps, and how many times?",
             "Does the file round exactly this whole amount, not only the increase and "
@@ -97,66 +113,95 @@ def questions(row: Mapping[str, Any]) -> tuple[str, ...]:
     return FORMS[row["step"]].questions
 
 
-def has_condition(text: str) -> bool:
-    """Whether the check reads a condition word in these words."""
+def cue(row: Mapping[str, Any]) -> tuple[int, int]:
+    """The place in the source of the condition words that the step answers."""
 
-    from . import source_completeness as sc
+    words = FORMS[row["step"]].cue
+    start = row["physical_start"] + row["text"].index(words)
+    return start, start + len(words)
 
-    return bool(sc._source_exception_or_applicability_matches(text))
+
+def _is_edge(beside: str) -> bool:
+    """Whether a word ends here: at a blank, a bracket or a mark, and at no hyphen.
+
+    ``beside`` is the text from the edge on, read away from the words.
+    """
+
+    return (
+        not beside
+        or (beside[0].isspace() or beside[0] in '()[]{}.,;:"\u201c\u201d\u2014')
+        and beside.lstrip()[:1] not in _HYPHENS
+    )
 
 
 def stands_alone(row: Mapping[str, Any], text: str) -> bool:
-    """Whether the words end where the source's words end and hold no other condition."""
+    """Whether the words end where words of the source end."""
 
     start = row["physical_start"]
-    before, after = text[:start][-1:], text[start + len(row["text"]) :][:1]
-    if before.isalnum() or after.isalnum():
+    before, after = text[:start][::-1], text[start + len(row["text"]) :]
+    if not _is_edge(before) or not _is_edge(after):
         return False
-    if row["text"].endswith(".") and after.strip():
-        # "$50." in "$50.25" ends no sentence.
-        return False
-    return not has_condition(row["text"].replace(FORMS[row["step"]].cue, " ", 1))
-
-
-def _tokens(formula: str, more: str) -> tuple[tuple[str, str, int, int], ...]:
-    """A formula of plain words and ``more`` as RuleSpec reads it: a path is one token."""
-
-    from . import source_completeness as sc
-
-    plain = is_plain(formula, more=more)
-    return (sc._rulespec_formula_tokens(formula) or ()) if plain else ()
+    # "$50." in "$50.25" ends no sentence.
+    return not (row["text"].endswith(".") and after[:1].strip())
 
 
 def _is_step(step: str, formula: str) -> bool:
-    """Whether a formula is the step and nothing else, with plain names as its amounts."""
+    """Whether a formula is the step, sign for sign, with plain names as its amounts."""
 
-    found = _tokens(formula, "*/,-")
+    from . import source_completeness as sc
+
     for shape in FORMS[step].steps:
-        names: dict[str, str] = {}
-        # Both end in a token without words, so another length is another formula.
-        if found and all(
-            value
-            == (
-                names.setdefault(word, value)
-                if kind == "IDENT" and len(word) == 1
-                else word
-            )
-            for (_, word, *_), (kind, value, *_) in zip(
-                _tokens(shape.lower(), "*/,-"), found, strict=False
-            )
-        ):
-            return len(set(names.values())) == len(names)
+        seen: set[str] = set()
+        pattern = ""
+        for part in re.split(r"\b([abu])\b", shape):
+            if part not in ("a", "b", "u"):
+                pattern += re.escape(part)
+            elif part in seen:
+                pattern += f"(?P={part})"
+            else:
+                seen.add(part)
+                pattern += f"(?P<{part}>[a-z_][a-z0-9_]*)"
+        found = re.fullmatch(pattern, formula)
+        if found:
+            names = found.groupdict().values()
+            kinds = {(sc._rulespec_formula_tokens(n) or (("",),))[0][0] for n in names}
+            return kinds == {"IDENT"} and len(set(names)) == len(names)
     return False
 
 
-def _reads(rule: Mapping[str, Any]) -> set[str]:
-    """The names that a rule with one version reads. With another version it gives none."""
+def _formulas(rule: Mapping[str, Any]) -> list[str]:
+    return [str(version.get("formula", "")) for version in rule.get("versions") or ()]
 
-    versions = rule.get("versions") or ()
-    if len(versions) != 1:
+
+def _names_a_function(payload: Mapping[str, Any]) -> bool:
+    """Whether a rule, a fact or an import of the file is named like a function."""
+
+    names = {rule["name"] for rule in payload["rules"]}
+    names |= {
+        str(address).rpartition("#")[2] for address in payload.get("imports") or ()
+    }
+    names |= {
+        str(fact.get("name") if isinstance(fact, Mapping) else fact)
+        for fact in payload.get("inputs") or ()
+    }
+    # A fact needs no entry of its own: a formula can just read it.
+    word = re.compile(rf"\b(?:{'|'.join(sorted(_FUNCTIONS))})\b(?!\s*\()")
+    return bool(names & _FUNCTIONS) or any(
+        word.search(re.sub(r"#[^\n\r]*", " ", formula))
+        for rule in payload["rules"]
+        for formula in _formulas(rule)
+    )
+
+
+def _reads(formula: str) -> set[str]:
+    """The names that a formula reads, or none if it could be read otherwise."""
+
+    from . import source_completeness as sc
+
+    formula = " ".join(formula.split())
+    if not is_plain(formula, more="+-*/,:<>=!.[]"):
         return set()
-    formula = " ".join(str(versions[0].get("formula", "")).split())
-    tokens = _tokens(formula, "+-*/,:<>=!.[]")
+    tokens = sc._rulespec_formula_tokens(formula) or ()
     if "ASSIGN" in {kind for kind, *_ in tokens}:
         # Here a name can be an argument.
         return set()
@@ -171,7 +216,7 @@ def _reads(rule: Mapping[str, Any]) -> set[str]:
 
 
 def _reaches(reader: str, name: str, reads: Mapping[str, set[str]]) -> bool:
-    """Whether a rule reads another one, itself or through other rules."""
+    """Whether a rule reads another one, itself or through rules of ``reads``."""
 
     seen: set[str] = set()
     pending = [reader]
@@ -188,99 +233,122 @@ def is_carried(
     row: Mapping[str, Any],
     text: str,
     others: Iterable[Mapping[str, Any]],
-    cited: Iterable[str],
-    clause: Iterable[str],
+    span: tuple[int, int],
+    cited: set[str],
+    parts: set[str],
     payload: Mapping[str, Any],
 ) -> bool:
     """Whether one rule of the clause quotes the entry's words and is its step.
 
-    ``others`` are the other entries of this kind for the text. ``cited`` names the derived rules whose `source` cites the clause itself,
-    ``clause`` all that the check takes for the clause, also by a quote. One rule of the
-    module, of whatever kind, quotes all of the words at their place. It is one of the
-    first, gives an amount, has one version, and its formula is the step alone. Every other
-    amount of the clause, and every rule that quotes a part of the words, reads this rule
-    or is read by it, only through rules with one version. The rule quotes the words of no
-    other entry.
+    ``others`` are the other entries of this kind for the text. ``span`` is the clause's
+    place in the text. ``cited`` names the derived rules whose `source` cites the clause
+    itself, and ``parts`` those that cite a part of it.
+
+    One rule of the file, of whatever kind, quotes all of the words. It is one of the
+    first, derived, gives `Money`, and its formula is the step alone. It quotes the words
+    of no other entry. Tied to it, itself or through other rules, is every other amount
+    that cites or quotes the clause, and every rule that quotes a part of the words. Each
+    rule on the way, both ends included, and each rule that reads the step has exactly one
+    version, from the step's first day and without a last day.
     """
 
     from . import source_completeness as sc
+    from .reviewed_readings import related
 
+    unit = row["citation_path"]
     place, *elsewhere = (
         (entry["physical_start"], entry["physical_start"] + len(entry["text"]))
         for entry in (row, *others)
     )
     rules = {rule["name"]: rule for rule in payload["rules"]}
-    quoted = {
-        name: [quote for _path, _cite, quote in quotes(rule)]
-        for name, rule in rules.items()
-    }
-    whole = [
-        n for n, found in quoted.items() if any(covers(text, q, *place) for q in found)
-    ]
     if (
-        len(whole) != 1
-        or len(rules) != len(payload["rules"])
+        len(rules) != len(payload["rules"])
         # Such a record gives a rule another value than its formula's.
         or sets_something(payload)
+        or _names_a_function(payload)
     ):
         return False
-    step = whole[0]
-    if any(
-        covers(text, quote, *other) for quote in quoted[step] for other in elsewhere
-    ):
-        return False
-    versions = rules[step]["versions"]
-    reads = {name: _reads(rule) for name, rule in rules.items()}
-    parts = {
-        name
+    quoted = {name: quotes(rule) for name, rule in rules.items()}
+    # Quotes that aren't in the unit's own text: they begin or end in the text above.
+    above = {
+        name: [
+            quote
+            for _path, cite, quote in found
+            if related(cite or unit, unit) and not occurrences(text, quote)
+        ]
         for name, found in quoted.items()
-        if any(
-            a < place[1] and place[0] < b
-            for q in found
-            for a, b in occurrences(text, q)
-        )
     }
-    amounts = {
+
+    def has_words(name: str, start: int, end: int) -> bool:
+        return any(
+            covers(text, quote, start, end) for *_, quote in quoted[name]
+        ) or any(holds(quote, text[start:end]) for quote in above[name])
+
+    def has_a_part(name: str, start: int, end: int) -> bool:
+        return any(
+            a < end and start < b
+            for *_, quote in quoted[name]
+            for a, b in occurrences(text, quote)
+        )
+
+    def cuts_the_words(quote: str) -> bool:
+        """Whether a quote of the text above ends or begins among the words."""
+
+        quote, words = " ".join(quote.split()), " ".join(row["text"].split())
+        # One or two letters could be the end or the start of any word.
+        return any(
+            quote.endswith(words[:n]) or quote.startswith(words[-n:])
+            for n in range(3, len(words))
+        )
+
+    whole = [name for name in rules if has_words(name, *place)]
+    if len(whole) != 1 or any(has_words(whole[0], *other) for other in elsewhere):
+        return False
+    (step,) = whole
+    version = rules[step]["versions"][0]
+    # The rules that hold as long as the step, with what each one reads.
+    reads = {
+        name: _reads(*_formulas(rule))
+        for name, rule in rules.items()
+        if len(rule.get("versions") or ()) == 1
+        and rule["versions"][0].get("effective_from") == version["effective_from"]
+        and rule["versions"][0].get("effective_to") is None
+    }
+    readers = {
         name
-        for name in clause
-        if str(rules[name].get("dtype")).lower() not in ("boolean", "judgment")
+        for name, rule in rules.items()
+        if re.search(rf"\b{step}\b", str(rule.get("versions")))
+    }
+    tied = {
+        name
+        for name, rule in rules.items()
+        if (
+            name in cited | parts
+            or rule.get("kind") == "derived"
+            and has_a_part(name, *span)
+        )
+        and rule.get("dtype") != "Judgment"
+    }
+    tied |= {
+        name
+        for name in rules
+        if has_a_part(name, *place) or any(map(cuts_the_words, above[name]))
     }
     return (
-        step in amounts.intersection(cited)
-        and len(versions) == 1
-        and versions[0].keys() <= {"effective_from", "effective_to", "formula"}
-        and _is_step(row["step"], str(versions[0]["formula"]))
+        step in cited
+        and rules[step].get("kind") == "derived"
+        and rules[step].get("dtype") == "Money"
+        and version.keys() <= {"effective_from", "effective_to", "formula"}
+        and _is_step(row["step"], version["formula"])
         and any(
             sc._formula_proof_version_index(sc._normalize_atom_path(path)) == 0
-            and cite.strip("/").lower() == row["citation_path"].lower()
+            and cite.strip("/").lower() == unit.lower()
             and covers(text, quote, *place, once=True)
-            for path, cite, quote in quotes(rules[step])
+            for path, cite, quote in quoted[step]
         )
+        and readers | tied <= reads.keys()
         and all(
-            _reaches(step, other, reads) or _reaches(other, step, reads)
-            for other in (amounts | parts) - {step}
+            _reaches(step, name, reads) or _reaches(name, step, reads)
+            for name in tied - {step}
         )
     )
-
-
-def explain(issues: list[str], clause: str, row: Mapping[str, Any]) -> None:
-    """Say on the finding that lists the entry's clause what would meet the entry."""
-
-    from . import source_completeness as sc
-
-    pair = sc.CHECK_TESTS_EXCEPTION_PAIR_MISSING.id
-    for place, issue in enumerate(issues):
-        if getattr(issue, "check", None) == pair and f"{clause} [" in issue:
-            hint = (
-                f" For `{row['text']}`, no pair of cases is needed if one derived rule is"
-                " the step itself: its `source` cites this clause, it has one version, its"
-                f" whole formula is `{FORMS[row['step']].steps[0]}` on one line with a plain"
-                " lower-case name for each capital letter, and its formula proof quotes all"
-                " of these words in a passage that stands once in the source. No other rule"
-                " quotes all of them, and no rule of the file has a relation of the type"
-                " `sets`. Every other amount of this clause, and every rule that quotes a"
-                " part of these words, reads that rule or is read by it, only through rules"
-                " with one version. Each entry of this kind needs a rule of its own."
-            )
-            issues[place] = sc.retype(issue, issue + hint)
-            return
