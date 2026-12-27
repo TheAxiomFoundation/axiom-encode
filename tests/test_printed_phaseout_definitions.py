@@ -602,6 +602,17 @@ def test_each_section_takes_its_own_file_and_amounts_only():
     assert _open(_dated(_module()), _dated(_cases())) == BOTH
 
 
+def test_a_sentence_quoted_from_the_other_section_stays_open(monkeypatch):
+    quoted = _module()
+    for name, value in IN_2026.items():
+        monkeypatch.setitem(globals(), name, value)
+    payload, cases = _dated(_module()), _dated(_cases())
+    assert _open_2026(payload, cases) == set()
+    name = OUTPUTS["completed", "joint"]
+    _rule(payload, name)["metadata"] = _rule(quoted, name)["metadata"]
+    assert _open_2026(payload, cases) == {"completed"}
+
+
 @pytest.mark.usefixtures("section_of_2026")
 @pytest.mark.parametrize(
     "change",
