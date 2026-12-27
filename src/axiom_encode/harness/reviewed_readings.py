@@ -1011,14 +1011,14 @@ def evaluate(
 ):
     from . import source_completeness as sc
 
-    accepted = []
-    for row in lookup(cite, text):
+    found = lookup(cite, text)
+    steps = [row for row in found if row["reading"] == "arithmetic_step"]
+    accepted = arithmetic_step.settled(steps, text, branches, payload)
+    for row in found:
+        if row in steps:
+            continue
         if "fixed_by" in row and not stands_alone(row, text):
             # No evidence can meet such an entry, so it gives no steps either.
-            continue
-        if row["reading"] == "arithmetic_step" and not arithmetic_step.stands_alone(
-            row, text
-        ):
             continue
 
         def holds(b):
@@ -1028,10 +1028,8 @@ def evaluate(
         if numeric([row]):
             containing = [b for b in clauses if holds(b)] or containing
         owners = elsewhere = totals = unplaced = set()
-        clause = span(row)
         if containing:
             branch = min(containing, key=lambda b: len(b.text))
-            clause = branch.start, branch.end
             owners = clauses.get(branch, sc._rules_covering_branch(branch, paths))
 
             def cites(test):
@@ -1058,7 +1056,6 @@ def evaluate(
             # Words before the first child belong to the unit itself, as the
             # pair check reads them. A deferred child still has no owner here.
             owners = {n for n in paths if () in paths[n]}
-            clause = 0, min((b.start for b in branches if b.path), default=len(text))
             if "fixed_by" in row:
                 owners = {n for n in paths if paths[n]}
         if "fixed_by" in row:
@@ -1084,29 +1081,6 @@ def evaluate(
             if "fixed_by" in row:
                 listed = [c for c in cases or [] if isinstance(c, dict)]
                 require(settles(row, text, payload, covering, listed, extract))
-                accepted.append(row)
-                continue
-            if row["reading"] == "arithmetic_step":
-                own = branch.path if containing else ()
-                cited, parts = set(), set()
-                for name, rule in rules.items():
-                    for path in sc._rule_cited_source_paths(
-                        rule, branches=branches, corpus_citation_path=cite
-                    ):
-                        if path == own:
-                            cited.add(name)
-                        elif own and path[: len(own)] == own:
-                            parts.add(name)
-                others = [
-                    r
-                    for r in lookup(cite, text)
-                    if r["reading"] == "arithmetic_step" and r != row
-                ]
-                require(
-                    arithmetic_step.is_carried(
-                        row, text, others, clause, cited, parts, payload
-                    )
-                )
                 accepted.append(row)
                 continue
             if groups and all(
@@ -1137,8 +1111,7 @@ def evaluate(
             RecursionError,
         ):
             pass
-        if row["reading"] != "arithmetic_step":
-            failures.append((cite, row))
+        failures.append((cite, row))
     if accepted:
         clauses = {
             annotate(b, text, accepted, extract): names for b, names in clauses.items()

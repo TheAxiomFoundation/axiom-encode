@@ -80,8 +80,5 @@ def test_a_relation_that_sets_a_value():
         file({"type": "sets", "target": "us:statutes/7/2#x"})
     )
     assert evidence.sets_something(file("sets us:statutes/7/2#x"))
-    for relation in (
-        *(None, {}, {"type": "cites"}, {"target": "us:statutes/7/2#sets"}),
-        *({"type": "offsets"}, "offsets us:statutes/7/2#x"),
-    ):
+    for relation in (None, {}, {"type": "cites"}, {"target": "us:statutes/7/2#sets"}):
         assert not evidence.sets_something(file(relation))

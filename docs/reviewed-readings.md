@@ -144,8 +144,8 @@ Check the exact source and proof, add positive and negative tests and run
 `uv run pytest tests/test_reviewed_readings.py` before accepting a review.
 One line that can't be read makes the whole list unreadable, and then no entry counts.
 A stale binding, unreadable registry or uncertain position retains the demand.
-When a module doesn't meet an entry, today's demands stay, and one of today's
-findings says what would meet it. A module that meets today's demands passes.
+When a module doesn't meet an entry, today's demands stay. A module that meets today's
+demands passes.
 
 ## What the module's reviewer reads
 
@@ -367,7 +367,10 @@ person and for a much larger group.
 
 An `arithmetic_step` entry says that the page's condition word asks no fact, because it
 belongs to an arithmetic step that answers it. It supplies `step` instead of
-`operand_words`. Its `text` is the whole of one of three printed forms:
+`operand_words`: `{"form": "excess_if_any", "rule": "excess_of_income"}`. `rule` is the
+name of the module's rule that is the step: lower-case letters, digits and underscores, and
+none of the engine's own words. `form` is one of three, and `text` is the whole of its
+printed words:
 
 * `excess_if_any`: "excess (if any) of".
 * `greater_of`: "(or, if greater, the rent)". One to eight plain words name the amount.
@@ -376,38 +379,45 @@ belongs to an arithmetic step that answers it. It supplies `step` instead of
   sentence can also say "any amount" or "the dollar amount", name no place, or add
   ", after being increased under paragraph (2)," before "is not".
 
-Before the first and after the last character of the words stands a blank, the end of a
-line, a bracket or a punctuation mark, and no hyphen, also not after a line break. The
-full stop has to end a sentence. Otherwise the entry does nothing. The entry answers only
-"if any", "if greater" or the "If" of the sentence. Any other condition word, among the
-words or beside them, is read as without the entry.
+A list with an entry whose words hold a second condition word can't be read.
 
-The check then looks for the step as a rule of its own. The pair of cases for these words
-falls away where all of this holds:
+The entry answers only "if any", "if greater" or the "If" of the sentence. The pair of
+cases for this word falls away if the check knows all that touches the step:
 
-* **One derived rule with the dtype `Money` is the step.** Its `source` cites the clause
-  itself.
-* **Its whole formula is the step,** character by character: `max(0, a - b)`,
-  `max(a - b, 0)`, `max(a, b)` or `floor(a / u) * u`, with the blanks shown here. `a`, `b`
-  and `u` stand for the plain names of two amounts, in lower-case letters. An amount that
-  is worked out first, such as a sum of two deductions, needs a rule of its own.
-* **It alone quotes the words.** Its formula proof quotes all of them in a passage that
-  stands once in the source. No other rule of the file, of whatever kind, quotes them, in
-  `excerpt` or in `quote`, also not inside a longer quote of the text above the unit.
-* **Every other amount of the clause is tied to it:** it reads this rule or is read by it,
-  itself or through other rules. An amount belongs to the clause if it cites the clause or
-  a part of it, or quotes from it. The same holds for every rule that quotes a part of the
-  words.
-* **All of them hold as long as the step.** The step, each rule on the way with both ends,
-  and each rule that reads the step have one version, from the same first day and without a
-  last day.
-* **Each entry of this kind has a rule of its own:** the rule quotes the words of no other.
-* **Nothing else sets or hides a value.** No rule of the file has a relation of the type
-  `sets`, and no rule, fact or import is named like a function, such as `floor` or `max`.
+* **The words stand by themselves** in a marked provision of the source, and leaving out
+  the answered word changes the reading of no other condition word. The source holds no
+  invisible sign.
+* **The named rule is the step.** It's a derived rule with the dtype `Money`, its `source`
+  cites the clause itself, and its formula proof quotes the entry's words in a passage that
+  stands once in the source. Its whole formula is `max(0, a - b)`, `max(a - b, 0)`,
+  `max(a, b)` or `floor(a / u) * u`, character by character, with the names of two
+  different amounts. No other entry of this kind names the rule.
+* **No other rule quotes the condition,** whatever it cites: "excess (if any) of", "if
+  greater" or "is not a multiple of", in `excerpt` or in `quote`, whole or in part. Only
+  letters and digits count for this comparison. Another part of the clause can be quoted.
+* **Every other amount of the clause reads the step or is read by it,** itself or through
+  other rules. An amount belongs to the clause if it cites the clause or a part of it, or
+  quotes from it. A quote that the source doesn't hold counts as one from the clause if it
+  names this source, a text above it or a part of it. A printed number, a yes or no, and a
+  number of people that a rule only hands on aren't amounts.
+* **The step, every rule that reads it, every other amount of the clause and every rule on
+  the way are plain.** Each is derived, with the dtype `Money` or `Judgment` and the step's
+  entity, period and unit. It has no fields but `name`, `kind`, `entity`, `dtype`,
+  `period`, `unit`, `label`, `description`, `source`, `source_url`, `metadata` and
+  `versions`, and one version with `effective_from`, the same day as the step's, and
+  `formula`.
+* **Their formulas hold only** names, numbers, `+`, `-`, `*`, `/` between two blanks,
+  comparisons, `min`, `max` and branches. A rule that the step reads can also hold `and`,
+  `or`, `not`, `floor` and a number looked up in a table.
+* **Every rule of the file has a version and cites in full,** such as "26 U.S.C. 24(d)(1);
+  26 U.S.C. 24(d)(2)": no abbreviated list, no range. Each quote names the path of its
+  text. The file has no other top-level field than `format`, `imports`, `inputs`, `module`
+  and `rules`, no relation of the type `sets`, and the step's name stands nowhere else.
 
-Otherwise the check asks for the pair, with the same finding as without the entry. Every
-other condition word that the check reads in the clause still needs its pair of cases, and
-no other demand changes. A condition in other words is for the reviewer.
+Anything that isn't on this list leaves the demand as it is, with the same finding as
+without the entry. Every other condition word that the check reads in the clause still
+needs its pair of cases, and no other demand changes. A condition in other words is for
+the reviewer.
 
 `reviewer_must_verify` holds the two questions of the form, word for word. The first asks
 about the page and the second about the file under review: the module's reviewer reads
@@ -435,7 +445,7 @@ that tell each of them from the right file.
   "Does the file compare exactly these two amounts, work out from the greater one
   exactly what the page says, and use it nowhere else?"
 * `rounding_applies`: "Which amount is rounded, after which steps, and how many times?"
-  and "Does the file round exactly this whole amount, not only the increase and not an
+  and "Does the file round exactly this whole amount, not the increase alone and no
   amount already rounded, down to this multiple, and leave the result as it is?"
 
 ## Readings that need no entry
