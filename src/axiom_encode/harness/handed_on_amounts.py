@@ -15,10 +15,12 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
+from datetime import date
 from typing import Any, NamedTuple
 
 from . import source_completeness as sc
+from .imported_judgment_resolution import _VERSION_FIELDS
 
 _COMPARISON = re.compile(r"([A-Za-z_]\w*)\s*[<>]=?\s*([A-Za-z_]\w*)")
 
@@ -48,6 +50,33 @@ def _with_other_versions(listed_rules: Sequence[object]) -> set[str]:
     }
 
 
+def _handed_on(rule: Mapping[str, Any], imports: set[str]) -> set[str]:
+    """The imports whose bare names are the rule's formulas; empty for any other rule."""
+
+    versions = rule.get("versions")
+    if (
+        not isinstance(versions, list)
+        or not set(rule) <= sc.PLAIN_RULE_FIELDS
+        or rule.get("dtype") == "Judgment"
+        or not all(isinstance(v, dict) and set(v) <= _VERSION_FIELDS for v in versions)
+    ):
+        return set()
+    names = {str(version.get("formula")).strip(" \n") for version in versions}
+    # The engine reads these words as values.
+    literals = {"true", "True", "false", "False"}
+    return names if names <= imports - literals else set()
+
+
+def _keys(value: object) -> Iterator[object]:
+    """Every key of a case's inputs, those of its rows too."""
+
+    for item in value.values() if isinstance(value, Mapping) else value:
+        if isinstance(item, Mapping | list):
+            yield from _keys(item)
+    if isinstance(value, Mapping):
+        yield from value
+
+
 def with_amounts_as_facts(
     rules: Mapping[str, dict[str, Any]],
     listed_rules: Sequence[object],
@@ -57,17 +86,21 @@ def with_amounts_as_facts(
     """Leave out a case that doesn't assert every handed-on amount that it needs."""
 
     unclear = _with_other_versions(listed_rules)
-    kept = {
-        name: rule
+    handed_on = {
+        name: imports
         for name, rule in rules.items()
-        if name in unclear
-        or rule.get("dtype") == "Judgment"
-        or not set(rule) <= sc.PLAIN_RULE_FIELDS
-        or not {line.strip() for line in sc._rule_formula_text(rule).split("\n")}
-        <= sc._rule_external_import_output_names(rule) - rules.keys()
+        if name not in unclear
+        and (
+            imports := _handed_on(
+                rule,
+                sc._rule_external_import_output_names(rule) - rules.keys() - unclear,
+            )
+        )
     }
-    if len(kept) == len(rules):
+    kept = {name: rule for name, rule in rules.items() if name not in handed_on}
+    if not handed_on:
         return HandedOn(kept, {}, {})
+    not_given = handed_on.keys() | set().union(*handed_on.values())
     reads = {name: sc._rule_transitive_read_names(name, kept) for name in kept}
     all_reads = set().union(*reads.values())
 
@@ -79,10 +112,14 @@ def with_amounts_as_facts(
         facts = {
             key: value
             for key, value in case["output"].items()
-            if _name(key) in rules.keys() - kept.keys()
+            if _name(key) in handed_on
         }
         # Rows have a stricter check of their own.
         if case.get("tables") or not {int, float}.issuperset(map(type, facts.values())):
+            return None
+        if type(sc._case_runtime_period_start(case)) is not date or any(
+            sc._input_key_names(key) & not_given for key in _keys(case["input"])
+        ):
             return None
         inputs = {
             key: value
@@ -107,7 +144,7 @@ def with_amounts_as_facts(
                 found[1]
                 for case in asserted_by_rule.get(name, ())
                 if (found := views[id(case)])
-                and reads[name] & (rules.keys() - kept.keys()) <= found[0]
+                and reads[name] & handed_on.keys() <= found[0]
             ]
             for name in kept
         },

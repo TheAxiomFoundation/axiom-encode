@@ -2075,11 +2075,14 @@ printed limit (`complete-source-unit:tests/boundary-unexercised`) and a pair of 
 amount. For these two checks, `harness/handed_on_amounts.py` takes the asserted value as
 a given fact if all of this holds:
 
-- A rule of this file has the import, alone, as its whole formula, and its proof names
-  the import. A second term, a number or a function beside it makes it a calculation.
-- The file lists that rule once, and no `sets` record gives it its versions.
-- The case asserts that rule under this file's address, with one number and not a list,
-  and has no `tables`.
+- A rule of this file has the bare name of the import as its whole formula, in every
+  version, and its proof names the import. A second term, a number, a function, quotes
+  or a comment beside it makes it another formula.
+- The file lists that rule once, and no `sets` record of the file gives the rule or the
+  import its versions.
+- The case asserts that rule under this file's address, with one number and not a list.
+  It has no `tables`, its period doesn't end before it starts, and none of its inputs,
+  those of its rows included, has the name of the rule or of the import.
 - For a pair, the changed rule compares a named amount with the imported one by `<`,
   `<=`, `>` or `>=`, or reads a rule that does. The imported side may be worked out from
   the import, as in a total that contains it.

@@ -13,6 +13,7 @@ import os
 import pytest
 import yaml
 
+from axiom_encode.harness.handed_on_amounts import with_amounts_as_facts
 from axiom_encode.harness.validator_pipeline import ValidatorPipeline
 from axiom_encode.rules_engine_compat import run_rulespec_compile
 from scripts.replay_us_failure_bundles import ReplayCase, replay_case
@@ -265,6 +266,23 @@ def asserted_as_a_list(payload, cases):
         case["output"][f"{PREFIX}#{INCOME}"] = [case["output"][f"{PREFIX}#{INCOME}"]]
 
 
+def given_by_an_owner(payload, cases):
+    for case in cases:
+        case["input"][f"{PREFIX}#household.input.net_income"] = 0
+
+
+def given_in_a_row(payload, cases):
+    for case in cases:
+        row = {f"{PREFIX}#member.input.{INCOME}": 0}
+        case["input"][f"{PREFIX}#relation.member_of_household"] = [row]
+
+
+def ending_before_its_start(payload, cases):
+    days = {"start": "2026-05-31", "end": "2026-05-01"}
+    for case in cases:
+        case["period"] = {"period_kind": "custom", "name": "May", **days}
+
+
 def handing_on(payload):
     return next(rule for rule in payload["rules"] if rule["name"] == INCOME)
 
@@ -292,11 +310,15 @@ def listed_twice(payload, cases):
     payload["rules"].insert(0, first)
 
 
-def set_by_another_entry(payload, cases):
-    record = {"type": "sets", "target": f"{PREFIX}#{INCOME}", "value": "other_income"}
+def set_by_another_entry(payload, cases, target=f"{PREFIX}#{INCOME}"):
+    record = {"type": "sets", "target": target, "value": "other_income"}
     payload["rules"].append(
         {"name": "setting", "kind": "source_relation", "source_relation": record}
     )
+
+
+def import_set_by_an_entry(payload, cases):
+    set_by_another_entry(payload, cases, f"{OTHER}#net_income")
 
 
 def read_directly(payload, cases):
@@ -314,12 +336,16 @@ def read_directly(payload, cases):
         asserted_for_another_module,
         with_rows,
         asserted_as_a_list,
+        given_by_an_owner,
+        given_in_a_row,
+        ending_before_its_start,
         worked_out,
         import_not_named,
         import_named_like_a_rule,
         with_another_field,
         listed_twice,
         set_by_another_entry,
+        import_set_by_an_entry,
         read_directly,
     ],
 )
@@ -330,6 +356,29 @@ def test_an_amount_without_that_evidence_has_no_value(law, kind, finding, change
     payload, cases = build(law, *made(kind))
     change(payload, cases)
     assert finding in findings(law, payload, cases)
+
+
+@pytest.mark.parametrize(
+    ("formula", "output"),
+    [
+        ("net_income # as given\r + 100", "net_income"),
+        ("net_income\r", "net_income"),
+        ("net_income\nnet_income", "net_income"),
+        ('"net_income"', "net_income"),
+        ("Net_income", "net_income"),
+        ("true", "true"),
+        ("False", "False"),
+    ],
+)
+def test_only_the_bare_name_hands_an_amount_on(formula, output):
+    payload, _cases = build(GETS, *made(deduction))
+    item = handing_on(payload)
+    derived = {r["name"]: r for r in payload["rules"] if r["kind"] == "derived"}
+    listed = payload["rules"]
+    assert INCOME not in with_amounts_as_facts(derived, listed, {}, None).rules
+    item["versions"][0]["formula"] = formula
+    item["metadata"]["proof"]["atoms"][-1]["import"]["output"] = output
+    assert with_amounts_as_facts(derived, listed, {}, None).rules == derived
 
 
 def test_the_engine_refuses_a_wrong_asserted_amount(tmp_path, real_engine):
