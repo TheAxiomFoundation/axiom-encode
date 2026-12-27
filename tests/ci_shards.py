@@ -340,10 +340,16 @@ def report(
     return f"{shard}/{shards}:{units}:{kept_units}:{cases}:{kept_cases}:{collection}"
 
 
+def stable_nodeid(nodeid: str) -> str:
+    # An ids=str parameter in test_reviewed_pr_admission includes a sentinel's
+    # address. It changes in each process, even for the same case.
+    return re.sub(r"<object object at 0x[0-9a-f]+>", "<object object>", nodeid)
+
+
 def node_digest(nodeids: Iterable[str]) -> str:
     """Order doesn't matter, but replacing a test with a repeat must change the digest."""
     result = hashlib.sha256()
-    for nodeid in sorted(nodeids):
+    for nodeid in sorted(map(stable_nodeid, nodeids)):
         result.update((json.dumps(nodeid) + "\n").encode())
     return result.hexdigest()
 
@@ -366,9 +372,10 @@ def collection_plan(
     groups: dict[str, list[Collected]] = {group: [] for group in JOBS}
     seen = set()
     for item in items:
-        if item.nodeid in seen:
+        nodeid = stable_nodeid(item.nodeid)
+        if nodeid in seen:
             raise ValueError(f"collected twice: {item.nodeid}")
-        seen.add(item.nodeid)
+        seen.add(nodeid)
         marked = item.get_closest_marker("real_engine") is not None
         groups["real_engine" if marked else "ordinary"].append(collected(item))
 

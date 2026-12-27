@@ -432,6 +432,21 @@ def test_gate_rejects_no_shards_and_an_empty_suite():
     ]
     assert ci_shards.check_reports([f"1/1:1:2:1:1:{empty}"]) != []
 
+    # A process-local address can change, but a different case or a collision
+    # must never look like the same test running once.
+    first = "tests/a.py::test_x[event-<object object at 0x123>]"
+    other = first.replace("0x123", "0x456")
+    assert ci_shards.node_digest([first]) == ci_shards.node_digest([other])
+    assert ci_shards.node_digest([first]) != ci_shards.node_digest(
+        [other.replace("event", "status")]
+    )
+    assert ci_shards.stable_nodeid("test_x[0x123]") == "test_x[0x123]"
+    with pytest.raises(ValueError, match="collected twice"):
+        ci_shards.collection_plan(
+            [_Item(node, node.split("::")[1], "test_x", []) for node in (first, other)],
+            CI["jobs"],
+        )
+
 
 @pytest.mark.parametrize(
     "value,expected",
@@ -559,6 +574,13 @@ class _Scope:
 
 class _Item:
     """What ``collected`` reads from a pytest item."""
+
+    marked = False
+
+    def get_closest_marker(self, name):
+        return (
+            pytest.mark.real_engine if name == "real_engine" and self.marked else None
+        )
 
     def __init__(self, nodeid, name, originalname, scopes, cls=None) -> None:
         self.nodeid = nodeid
@@ -1537,11 +1559,7 @@ def _gate_plan():
                 test.function.split("::")[1],
                 [],
             )
-            item.get_closest_marker = lambda name, group=group: (
-                pytest.mark.real_engine
-                if name == "real_engine" and group == "real_engine"
-                else None
-            )
+            item.marked = group == "real_engine"
             items.append(item)
     with pytest.raises(ValueError, match="collected twice"):
         ci_shards.collection_plan([*items, items[0]], CI["jobs"])
