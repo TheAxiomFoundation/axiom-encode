@@ -38,7 +38,9 @@ from axiom_encode.corpus_resolver import CorpusResolutionError, LocalCorpusRelea
 from axiom_encode.harness import (
     amendment_start_evidence,
     start_date_evidence,
+    surrounding_context,
     text_number_forms,
+    text_unchanged_since,
 )
 from axiom_encode.harness.amendment_start_evidence import (
     amendment_starts,
@@ -213,7 +215,9 @@ def basis_code() -> dict[str, str]:
     for module in (
         start_date_evidence,
         amendment_start_evidence,
+        surrounding_context,
         text_number_forms,
+        text_unchanged_since,
     ):
         digest.update(Path(module.__file__).read_bytes())
     return {"folded_with": __version__, "rule_sha256": digest.hexdigest()}

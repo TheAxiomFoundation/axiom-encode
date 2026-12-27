@@ -16315,7 +16315,12 @@ Preferred principal output:
             basis_rule=True,
             stated_metadata=workspace.stated_metadata,
         )
+        # The title-month checks are not in this text, in the first prompt and in a
+        # retry: a change needs a measurement. The finding of a refused start in
+        # the retry feedback names them.
+        start_date_evidence = replace(start_date_evidence, title_months=())
         snapshot_barriers = start_date_evidence.snapshot_barriers(source_text)
+        unchanged_since = start_date_evidence.unchanged_since_start(source_text)
         guidance_parts.append(
             render_start_basis_guidance(
                 source_as_of=start_date_evidence.source_as_of,
@@ -16332,6 +16337,7 @@ Preferred principal output:
                     else None
                 ),
                 snapshot_barriers=snapshot_barriers,
+                unchanged_since=unchanged_since,
                 refused_dates_note=(
                     refused_revision_dates_text(
                         start_date_evidence.refused_revision_dates
@@ -16341,6 +16347,7 @@ Preferred principal output:
                 ),
                 preferred_start=(
                     start_date_evidence.preferred_metadata_start
+                    or unchanged_since
                     or (
                         start_date_evidence.evidence_floor
                         if not snapshot_barriers
