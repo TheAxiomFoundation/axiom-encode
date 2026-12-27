@@ -97,6 +97,13 @@ def demands(text, cite=CITE):
                 "933%",
                 "933 percent",
                 "933 per cent",
+                "933 €",
+                "933€",
+                "933-€",
+                "933 in €",
+                "933¢ a mile",
+                "kr 933",
+                "kr. 933",
                 "933 dollars",
                 "933\ndollars",
                 "933 cents",
@@ -131,6 +138,10 @@ def demands(text, cite=CITE):
         ("340:50-11-20", ("340:50-11",)),
         ("340:50-5-10.1", ("340:50-5-10",)),
         ("933 and $15", ("933", "15")),
+        ("1 + 10", ("1",)),
+        ("1 . 5 percent", ("1",)),
+        ("1 . 5", ("5",)),
+        ("1 1 . 1", ("1", "1")),
     ],
 )
 def test_refusals(monkeypatch, text, prints):
@@ -162,6 +173,14 @@ def test_accepted(monkeypatch, text, prints):
         text[a:b] for d in rr.number_discharges(CITE, text) for a, b in [d.span]
     ] == list(prints)
     assert demands(text) == ([], [])
+
+
+@pytest.mark.parametrize(
+    "text,printed", [("1. 5 members", "1"), ("See item 4. 933 is repealed", "933")]
+)
+def test_a_point_without_a_blank_before_it_ends_a_label(monkeypatch, text, printed):
+    install(monkeypatch, entry(text, printed, cut=True))
+    assert len(rr.number_discharges(CITE, text)) == 1
 
 
 @pytest.mark.parametrize(
@@ -323,17 +342,7 @@ def _listed_values(text, spans):
     )
 
 
-def _operand_changes(text, spans, clauses, before, after):
-    changes = []
-    for (start, end, _, _), old, new in zip(clauses, before, after, strict=True):
-        local = [s for s in spans if start <= s[0] and s[1] <= end]
-        assert new <= old
-        assert old - new <= _listed_values(text, local)
-        changes.append((local, old - new))
-    return changes
-
-
-def _why_uncounted(text, spans, uncounted, changes):
+def _why_uncounted(text, spans, uncounted):
     from unicodedata import category
 
     def beside(a, b):
@@ -342,17 +351,9 @@ def _why_uncounted(text, spans, uncounted, changes):
         )
 
     reasons = {}
-    for span in sorted(uncounted):
-        a, b = span
-        for local, removed in changes:
-            common = removed & _listed_values(text, [span])
-            if span in local and common:
-                removed[next(iter(common))] -= 1
-                reasons[span] = "an operand of a formula clause"
-                break
-        else:
-            assert any(beside(d, a) or beside(b, c) for c, d in spans)
-            reasons[span] = "stands beside another listed number"
+    for a, b in sorted(uncounted):
+        assert any(beside(d, a) or beside(b, c) for c, d in spans)
+        reasons[a, b] = "stands beside another listed number"
     return reasons
 
 
@@ -387,42 +388,61 @@ def _check_page(monkeypatch, page):
         count == named == sorted(kept + list(_listed_values(text, counted).elements()))
     )
     assert current == clauses
-    if cite in {"us/statute/26/24/b", "us/statute/26/151/d", "us/statute/26/151/d/5"}:
-        assert sum(c[933] for c in before) == 1
-        assert not any(c[933] for c in after)
-    if cite == "us/statute/26/151/d":
-        assert 2017 in still
-    changes = _operand_changes(text, spans, clauses, before, after)
-    return _why_uncounted(text, spans, uncounted, changes)
+    # An entry leaves every formula clause with its operands and operations.
+    assert after == before
+    return _why_uncounted(text, spans, uncounted)
 
 
-def test_uncounted_needs_a_lost_operand_or_neighbor():
+def test_uncounted_needs_a_neighbor():
     text = "Add 5 for steps 1-2 or 7."
     spans = [(m.start(), m.end()) for m in re.finditer(r"\d", text)]
     five, one, two, seven = spans
-    clauses = [(0, len(text), text, {"add"})]
-    changes = _operand_changes(text, spans, clauses, [Counter([5])], [Counter()])
-    assert _why_uncounted(text, spans, [five, one], changes) == {
-        five: "an operand of a formula clause",
-        one: "stands beside another listed number",
+    assert _why_uncounted(text, spans, [one]) == {
+        one: "stands beside another listed number"
     }
-    with pytest.raises(AssertionError):
-        _why_uncounted(text, spans, [seven], changes)
+    for alone in (five, seven):
+        with pytest.raises(AssertionError):
+            _why_uncounted(text, spans, [alone])
 
 
-def test_mask_cannot_take_an_extra_operand():
-    text = "divided by 2 for the 2nd child"
-    with pytest.raises(AssertionError):
-        _operand_changes(
-            text,
-            [(11, 12)],
-            [(0, len(text), text, {"divide"})],
-            [Counter([2, 2])],
-            [Counter()],
-        )
+def _words(page):
+    """Each entry's own words: cut out of its page, or alone where a page is not held."""
+    if "text" in page:
+        return [page["text"][a:b] for a, b, _ in page["entries"]]
+    assert [len(w) for w in page["words"]] == [b - a for a, b, _ in page["entries"]]
+    return page["words"]
 
 
-def _evidence_lines(rows, reasons):
+@pytest.mark.parametrize(
+    "path,sha,words,items",
+    [
+        (page["citation_path"], page["sha256"], words, items)
+        for page in _FIXTURES
+        if "text" not in page
+        for words, (_, _, items) in zip(_words(page), page["entries"], strict=True)
+    ],
+)
+def test_an_entry_whose_page_is_not_held(monkeypatch, path, sha, words, items):
+    (row,) = [
+        r
+        for r in rr.load()
+        if (r["citation_path"], r["source_text_sha256"], r["text"])
+        == (path, sha, words)
+    ]
+    monkeypatch.setattr(rr, "load", lambda: ())
+    before, named = demands(words, path)
+    alone = dict(row, source_text_sha256=rr.text_sha256(words), physical_start=0)
+    install(monkeypatch, alone)
+    places = [(at, at + len(printed)) for at, printed, _, _ in items]
+    assert [d.span for d in rr.number_discharges(path, words)] == places
+    after, still = demands(words, path)
+    listed = _listed_values(words, places)
+    assert Counter(before) - listed == Counter(after)
+    assert Counter(before) - Counter(after) == listed
+    assert (named, still) == (sorted(set(before)), sorted(set(after)))
+
+
+def _evidence_lines(rows, reasons, stored=()):
     lines = []
     last_path = last_hash = None
     for row in rows:
@@ -459,20 +479,28 @@ def _evidence_lines(rows, reasons):
                     f"Not asked for by the two number checks: {p} ({a}–{b}), {why}."
                 )
         lines.extend(notes)
+        if (path, digest) in stored:
+            prints = ", ".join(
+                f"{n['print']} at {start + n['at']}" for n in row["numbers"]
+            )
+            lines.append(
+                f"Compared with the stored row ({stored[path, digest]}): fingerprint "
+                f"`{digest[:12]}`, clause {start}–{end}, {prints}: agrees."
+            )
         lines.append(
             "Finding: open" if row["reviewer"] == "pending-owner-review" else None
         )
     return lines
 
 
-def _verify_evidence(rows, reasons, files):
+def _verify_evidence(rows, reasons, files, stored=()):
     paths = {r["review_evidence"] for r in rows}
     assert paths == {
         p for p, s in files.items() if s.startswith("# Numbers that are no amount")
     }
     for path in paths:
         expected = _evidence_lines(
-            [r for r in rows if r["review_evidence"] == path], reasons
+            [r for r in rows if r["review_evidence"] == path], reasons, stored
         )
         actual = [line for line in files[path].splitlines() if line]
         assert len(actual) == len(expected)
@@ -499,20 +527,22 @@ def test_real_numbers_and_evidence(monkeypatch):
         )
         for r in rows
     ] == [
-        (page["citation_path"], page["sha256"], a, page["text"][a:b], items)
+        (page["citation_path"], page["sha256"], a, words, items)
         for page in _FIXTURES
-        for a, b, items in page["entries"]
+        for words, (a, _, items) in zip(_words(page), page["entries"], strict=True)
     ]
+    pages = {(p["citation_path"], p["sha256"]): p for p in _FIXTURES}
+    assert len(pages) == len(_FIXTURES)
+    assert all(("text" in p) != ("stored" in p) for p in _FIXTURES)
     reasons = {
-        (p["citation_path"], p["sha256"]): _check_page(monkeypatch, p)
-        for p in _FIXTURES
+        key: _check_page(monkeypatch, p) for key, p in pages.items() if "text" in p
     }
-    assert len(reasons) == len(_FIXTURES)
+    stored = {key: p["stored"] for key, p in pages.items() if "stored" in p}
     files = {
         str(p.relative_to(rr.ROOT)): p.read_text()
         for p in (rr.ROOT / "docs/review-evidence/reviewed-readings").rglob("*.md")
     }
-    _verify_evidence(rows, reasons, files)
+    _verify_evidence(rows, reasons, files, stored)
 
 
 def test_evidence_refuses_stale_or_missing_blocks():
@@ -525,7 +555,7 @@ def test_evidence_refuses_stale_or_missing_blocks():
         review_evidence="a.md",
         reviewer="pending-owner-review",
     )
-    reasons = {("made-up", "first"): {(4, 5): "an operand of a formula clause"}}
+    reasons = {("made-up", "first"): {(4, 5): "stands beside another listed number"}}
     lines = _evidence_lines([row], reasons)
     doc = "\n".join(lines)
     good = {"a.md": doc}
@@ -554,6 +584,8 @@ def test_evidence_refuses_stale_or_missing_blocks():
         )
     with pytest.raises(AssertionError):
         _verify_evidence([row | {"reviewer": "reader"}], reasons, good)
+    with pytest.raises(AssertionError):
+        _verify_evidence([row], reasons, good, {("made-up", "first"): "row 1"})
 
 
 def test_control_unlisted_citation():
@@ -569,6 +601,12 @@ def test_binding_and_broken_list(monkeypatch):
     assert demands(LAW.replace("income means", "income  means")) == ([933], [933])
     install(monkeypatch, dict(row, physical_start=row["physical_start"] + 1))
     assert demands(LAW) == ([933], [933])
+    rooms = "Rooms 933 and 944"
+    moved = entry(rooms, "933", cut=True)
+    install(monkeypatch, moved)
+    assert len(rr.number_discharges(CITE, rooms)) == 1
+    install(monkeypatch, dict(moved, physical_start=rooms.index("944")))
+    assert rr.number_discharges(CITE, rooms) == ()
 
     def broken():
         return rr.parse("{")
@@ -614,29 +652,37 @@ def synthetic_module(text, formula, values, inputs):
     ).issues
 
 
-def test_formula(monkeypatch):
-    def findings(operator, values):
+@pytest.mark.parametrize("words", ["plus the income", "increased by any amount"])
+@pytest.mark.parametrize(
+    "operator,values", [("+", [20, 30]), ("-", [20, 10]), ("", [20, 20])]
+)
+def test_the_formula_check_asks_the_same(monkeypatch, words, operator, values):
+    """933 is the only number that the clause gives a formula, and it is listed."""
+
+    text = LAW.replace("plus the income", words)
+    assert words in text
+
+    def findings():
         formula = "adjusted_gross_income" + (
             f" {operator} excluded_income" if operator else ""
         )
-        return [
-            i.check
-            for i in synthetic_module(
-                LAW,
-                formula,
-                values,
-                [dict(adjusted_gross_income=20, excluded_income=x) for x in (0, 10)],
-            )
-        ]
+        issues = synthetic_module(
+            text,
+            formula,
+            values,
+            [dict(adjusted_gross_income=20, excluded_income=x) for x in (0, 10)],
+        )
+        unnamed = sc.CHECK_NUMERIC_RECALL_VALUE_UNNAMED.id
+        rest = [(issue.check, str(issue)) for issue in issues if issue.check != unnamed]
+        return len(issues) - len(rest), rest
 
-    formula_check = sc.CHECK_TESTS_FORMULA_BRANCH_UNWITNESSED.id
-    assert sorted(findings("+", [20, 30])) == sorted(
-        [formula_check, sc.CHECK_NUMERIC_RECALL_VALUE_UNNAMED.id]
-    )
-    install(monkeypatch, entry(LAW))
-    assert findings("+", [20, 30]) == []
-    assert formula_check in findings("-", [20, 10])
-    assert formula_check in findings("", [20, 20])
+    unnamed, before = findings()
+    assert unnamed == 1
+    assert sc.CHECK_TESTS_FORMULA_BRANCH_UNWITNESSED.id in [
+        check for check, _ in before
+    ]
+    install(monkeypatch, entry(text))
+    assert findings() == (0, before)
 
 
 def test_threshold(monkeypatch):

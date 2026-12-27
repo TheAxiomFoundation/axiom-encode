@@ -36088,12 +36088,6 @@ def _source_formula_branches(
             {row.span("label") for row in _worksheet_arithmetic_rows(source_text)}
             | set(_corroborated_form_output_label_spans(source_text))
             | set(form_numeric_locator_spans(source_text))
-            | {
-                item.span
-                for item in reviewed_readings.number_discharges(
-                    corpus_citation_path, source_text
-                )
-            }
         )
     )
     heading_text = source_text

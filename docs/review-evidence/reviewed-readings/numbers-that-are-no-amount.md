@@ -1,45 +1,3 @@
-# Numbers that are no amount: `us/statute/26/151/d`
-
-## Text `f66bdac1ea556f180e686f8579c6712e216be93fdd8e62131f41288ced3916f4`
-
-### Characters 3357–3615
-
-> (II) Modified adjusted gross income For purposes of this clause, the term “modified adjusted gross income” means the adjusted gross income of the taxpayer for the taxable year increased by any amount excluded from gross income under section 911, 931, or **933**.
-
-| Number | Place | Kind | What it names |
-|---|---|---|---|
-| 933 | 3611–3614 | section_number | 26 U.S.C. 933, income from sources within Puerto Rico |
-
-Finding: open
-
-# Numbers that are no amount: `us/statute/26/151/d/5`
-
-## Text `0b70394d3960cf1c202ebd27167f2011cafc8620ae709bbc66db6e137e07ef6c`
-
-### Characters 1304–1562
-
-> (II) Modified adjusted gross income For purposes of this clause, the term “modified adjusted gross income” means the adjusted gross income of the taxpayer for the taxable year increased by any amount excluded from gross income under section 911, 931, or **933**.
-
-| Number | Place | Kind | What it names |
-|---|---|---|---|
-| 933 | 1558–1561 | section_number | 26 U.S.C. 933, income from sources within Puerto Rico |
-
-Finding: open
-
-# Numbers that are no amount: `us/statute/26/24/b`
-
-## Text `717924eea416096a4f62a64a2f1b8d7e82bff7deeca640000c05cd205bec924c`
-
-### Characters 270–462
-
-> For purposes of the preceding sentence, the term “modified adjusted gross income” means adjusted gross income increased by any amount excluded from gross income under section 911, 931, or **933**.
-
-| Number | Place | Kind | What it names |
-|---|---|---|---|
-| 933 | 458–461 | section_number | 26 U.S.C. 933, income from sources within Puerto Rico |
-
-Finding: open
-
 # Numbers that are no amount: `us/regulation/7/273/1/b`
 
 ## Text `b872696b78362a79d336e28d6ee11cddc34f6d7855f33e4af2766d55841b92e4`
@@ -51,6 +9,8 @@ Finding: open
 | Number | Place | Kind | What it names |
 |---|---|---|---|
 | 273.5 | 4586–4591 | section_number | 7 CFR 273.5, students |
+
+Compared with the stored row (us/regulation/7/273/1 from character 487, 2026-07-15-title-7-part-273): fingerprint `b872696b7836`, clause 4522–4606, 273.5 at 4586: agrees.
 
 Finding: open
 
@@ -111,6 +71,8 @@ Finding: open
 | 2 | 88–89 | form_number | Appendix 2 of the manual, printed again |
 | 10.1 | 133–137 | section_number | section 10.1 of the manual |
 
+Compared with the stored row (us-sc/manual/dss/snap-policy-manual/page-448, 2026-05-27-sc-snap-manual): fingerprint `c7c399c76615`, clause 21–195, 2 at 34, 2 at 88, 10.1 at 133: agrees.
+
 Finding: open
 
 ### Characters 422–464
@@ -121,6 +83,8 @@ Finding: open
 |---|---|---|---|
 | 10.2 | 422–426 | section_number | section 10.2 of the manual |
 
+Compared with the stored row (us-sc/manual/dss/snap-policy-manual/page-448, 2026-05-27-sc-snap-manual): fingerprint `c7c399c76615`, clause 422–464, 10.2 at 422: agrees.
+
 Finding: open
 
 ### Characters 758–786
@@ -130,6 +94,8 @@ Finding: open
 | Number | Place | Kind | What it names |
 |---|---|---|---|
 | 10.3 | 758–762 | section_number | section 10.3 of the manual |
+
+Compared with the stored row (us-sc/manual/dss/snap-policy-manual/page-448, 2026-05-27-sc-snap-manual): fingerprint `c7c399c76615`, clause 758–786, 10.3 at 758: agrees.
 
 Finding: open
 

@@ -199,7 +199,10 @@ _NUMBER_KINDS = (
 _RULE_NUMBER = re.compile(
     r"(?:[0-9]{3,4}:|[0-9]{3}-)[0-9]{1,3}(?:-[0-9]{1,3}){1,2}(?:\.[0-9]{1,2})?"
 )
-_BEFORE_NUMBER = re.compile(r"\b(?:USD|EUR|GBP|kr)$", re.I)
+_BEFORE_NUMBER = re.compile(r"\b(?:USD|EUR|GBP|kr\.?)$", re.I)
+# "1 . 5" is one number, printed with blanks round its point. "1. 5" isn't.
+_POINT_BEFORE = re.compile(r"\d(?=\s+\.\s*$)")
+_POINT_AFTER = re.compile(r"\s+\.\s*(?=\d)")
 _AFTER_NUMBER = re.compile(
     r"%|(?:percent|per\s+cent(?:um)?|percentage\s+points?"
     r"|dollars?|cents?|euros?|pounds?|kroner|kr|USD|EUR|GBP"
@@ -264,6 +267,12 @@ def _unmarked(text, start, end, listed):
         after = after[1:].lstrip()
     elif lead := re.match(r",?\s*in\b\s*", after, re.I):
         after = after[lead.end() :]
+    if after and unicodedata.category(after[0]) == "Sc":
+        return False
+    if (point := _POINT_BEFORE.search(text[:start])) and point.start() not in listed:
+        return False
+    if (point := _POINT_AFTER.match(text, end)) and point.end() not in listed:
+        return False
     return (
         not _AFTER_NUMBER.match(after)
         and _whole_side(text, start - 1, -1, listed)
