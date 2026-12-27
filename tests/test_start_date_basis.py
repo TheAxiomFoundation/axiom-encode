@@ -530,13 +530,11 @@ def test_an_effective_date_in_the_text_overrides_a_revision_month():
 
 def test_the_issue_says_that_an_unnamed_expression_date_is_no_start():
     ev = evidence(expression_date=UNNAMED)
-    assert "does not say what its date is: alone it is no start" in str(
-        ev.snapshot_barriers(SILENT)
-    )
+    assert "the row does not state it as a start" in str(ev.snapshot_barriers(SILENT))
     named = dataclasses.replace(
         ev, stated_metadata=metadata_start_dates({"effective_date": "2023-07-01"})
     )
-    assert "does not say" not in str(named.snapshot_barriers(SILENT))
+    assert "does not state it" not in str(named.snapshot_barriers(SILENT))
 
 
 def test_an_unnamed_expression_date_that_the_text_prints_is_printed():
@@ -1942,6 +1940,8 @@ def test_an_expression_date_that_repeats_the_revision_date_is_no_way_around():
     assert _basis(REVISED, ev, text) is None
     other = revision_evidence(text, expression_date=date(2026, 5, 1))
     assert _basis(date(2026, 5, 1), other, text) is None
+    stated = dataclasses.replace(other, expression_states_a_start=True)
+    assert _basis(date(2026, 5, 1), stated, text) == "metadata"
 
 
 def test_a_composed_unit_does_not_get_a_component_revision_date_back(tmp_path):

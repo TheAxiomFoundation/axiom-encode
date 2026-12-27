@@ -29,6 +29,14 @@ def row(path=UNIT, *, body=SILENT, day=DAY, as_of="2026-07-17", **metadata):
     return {**built, "expression_date": day, "source_as_of": as_of}
 
 
+# A line of another row of the page, which the corpus cites for the date.
+LINE = f"{PAGE}/block-9"
+PROOF = {
+    "section_date_text": "Revised October 1, 2025",
+    "section_date_citation_path": LINE,
+}
+
+
 def refused(tmp_path, *rows, start=DAY, unit=UNIT):
     """The check that refuses ``start`` on the unit, with the evidence."""
     _release, _attestation, body, ev = _candidate(tmp_path, list(rows), unit)
@@ -79,6 +87,7 @@ def test_the_issue_day_of_a_missouri_memo_is_no_start(tmp_path):
 
 
 REASON = sde.UNEXPLAINED_EXPRESSION_REASON
+REVISED = sde.REVISION_DATE_FIELD
 
 
 # -- What makes it a start ----------------------------------------------------
@@ -123,17 +132,25 @@ def test_a_section_revision_is_read_as_the_revision_date_of_the_page(tmp_path):
         where = tmp_path / name
         where.mkdir()
         page = row(body=body, expression_date_kind=kind, **metadata)
-        return refused(where, page)
+        line = row(LINE, body="Revised October 1, 2025", day="2026-07-17")
+        return refused(where, page, line)
 
     printed = f"Revised October 1, 2025\n{SILENT}"
     assert result("printed", printed)[0] is None
-    # The conditions of a revision date: the page prints its line, and neither a
-    # field nor the text gives an effective date.
+    # The conditions of a revision date: the page prints its line, and the text
+    # gives no effective date. Beside an effective field only the text supports it.
     check, ev, _body = result("silent")
     assert check == WITHOUT and ev.unproved_revision_dates == {date(2025, 10, 1)}
-    assert result("field", printed, effective_date="2024-07-01")[0] == WITHOUT
+    assert result("field", effective_date="2024-07-01")[0] == WITHOUT
     text = f"Revised October 1, 2025. Effective July 1, 2024, {SILENT}"
     assert result("text", text)[0] == WITHOUT
+    # It is no start on the day of a server date, and an empty field changes nothing.
+    server = {"source_last_modified": DAY}
+    check, ev, _body = result("server", **server)
+    assert check == WITHOUT and ev.stated_metadata.dates == ()
+    assert result("server-proof", **server, **PROOF)[0] == WITHOUT
+    assert result("proof", **PROOF)[0] is None
+    assert result("empty", manual_revision_date=None, **PROOF)[0] is None
     # A named revision field on the row decides.
     assert (
         result("named", manual_revision_date="2025-09-01")[1].stated_metadata.dates
@@ -209,7 +226,7 @@ def test_every_component_row_with_the_date_must_say_what_it_is(tmp_path, both):
 def test_a_refused_date_still_bars_the_capture_day(tmp_path):
     check, ev, body = refused(tmp_path, row(), start="2026-08-01")
     assert check == SNAPSHOT_CHECK
-    assert "alone it is no start" in str(ev.snapshot_barriers(body))
+    assert "does not state it as a start" in str(ev.snapshot_barriers(body))
 
 
 def test_the_issue_gives_the_reason(tmp_path):
@@ -224,6 +241,58 @@ def test_the_issue_gives_the_reason(tmp_path):
         raw_content=yaml.safe_dump(payload, sort_keys=False),
     )
     assert f"which is no basis for this unit: {REASON}" in str(issue)
+
+
+@pytest.mark.parametrize(
+    "metadata",
+    [
+        {"expression_date_kind": "document-edition"},
+        {"effective_date": DAY, "effective_date_month_only": "2025-10"},
+        {
+            "expression_date_kind": "section-effective",
+            "expression_date_month_only": "2025-10",
+        },
+        {"revision_effective_date": DAY},
+    ],
+)
+def test_the_reason_is_true_for_each_form_that_does_not_count(tmp_path, metadata):
+    check, ev, body = refused(tmp_path, row(**metadata))
+    assert check == WITHOUT
+    assert ev.unexplained_expressions == (date(2025, 10, 1),)
+    assert "a `_month_only` marker must fit its date" in sde.refused_dates_text(ev)
+
+
+def test_an_overridden_date_and_a_wrong_marker_have_their_own_reason(tmp_path):
+    fields = {"compiled_through_date": DAY, "effective_date": "2024-07-01"}
+    (tmp_path / "a").mkdir()
+    check, ev, _body = refused(tmp_path / "a", row(**fields))
+    assert check == WITHOUT
+    assert ev.unexplained_expressions == ()
+    assert ev.overridden_currency_dates == {date(2025, 10, 1)}
+    fields = {REVISED: DAY, f"{REVISED}_month_only": "2025-10"}
+    (tmp_path / "b").mkdir()
+    page = row(day="2026-07-17", body=f"Revised October 1, 2025\n{SILENT}", **fields)
+    check, ev, _body = refused(tmp_path / "b", page)
+    assert check == WITHOUT
+    text = sde.refused_dates_text(ev)
+    assert sde.REVISION_MARKER_REASON in text and "effective date" not in text
+
+
+def test_each_date_of_the_component_rows_is_named(tmp_path):
+    rows = [
+        {**row(PAGE, day="2026-07-17"), "body": None},
+        row(day="2024-07-01"),
+        row(f"{PAGE}/block-2", body="(2) It ends then."),
+    ]
+    _check, ev, _body = refused(tmp_path, *rows, unit=PAGE)
+    assert ev.unexplained_expressions == (date(2024, 7, 1), date(2025, 10, 1))
+    assert ev.overridden_currency_dates == frozenset()
+
+
+def test_the_kind_of_a_stated_expression_date_stays_unclear(tmp_path):
+    _check, ev, body = refused(tmp_path, row(expression_date_kind="section-effective"))
+    start = date(2025, 10, 1)
+    assert sde.start_kind(ev, start, "metadata", source_text=body) == "unclear"
 
 
 def test_the_manifest_writer_refuses_the_date(tmp_path):

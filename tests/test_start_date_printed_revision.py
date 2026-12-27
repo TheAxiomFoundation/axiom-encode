@@ -112,20 +112,16 @@ def test_a_date_that_was_refused_before_gets_no_new_way(tmp_path, title):
 
 
 @pytest.mark.parametrize("printed", [True, False])
-def test_an_expression_date_gives_an_overridden_revision_date_no_support(
+def test_a_printed_day_counts_when_only_the_server_check_takes_the_field(
     tmp_path, printed
 ):
-    """An effective field, and one day as revision, expression and server date.
-
-    The effective field takes the revision date away, also where the text prints
-    it. The ``expression_date`` that repeats the day does not give it back.
-    """
+    """An effective field, and one day as revision, expression and server date."""
     body = f"Revised July 1, 2026\n{SILENT}" if printed else SILENT
     fields = {"manual_effective_date": "2025-10-01", "source_last_modified": VOLUME}
     ev, refused = starts(tmp_path, row(body=body, **fields))
-    assert refused[VOLUME] == WITHOUT
+    assert refused[VOLUME] == (None if printed else WITHOUT)
     offered = sde.available_start_bases_text(ev, body)
-    assert "also where the unit text prints it" in offered
+    assert "also where the unit text prints it" not in offered
 
 
 def test_an_unread_release_proves_no_line(monkeypatch):

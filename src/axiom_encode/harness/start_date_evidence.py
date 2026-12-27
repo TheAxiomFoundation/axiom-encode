@@ -551,10 +551,11 @@ def _expression_states_a_start(
 
 def _row_revision_date(record: Any) -> date | None:
     """The revision date of a row: the named field, else an ``expression_date`` of
-    the kind :data:`EXPRESSION_REVISION_KIND` that is not the capture day."""
+    the kind :data:`EXPRESSION_REVISION_KIND` that is neither the capture day nor
+    the day of a server date."""
 
     metadata = record.metadata or {}
-    if REVISION_DATE_FIELD in metadata:
+    if metadata.get(REVISION_DATE_FIELD) is not None:
         return _strict_iso_date(metadata[REVISION_DATE_FIELD])
     if metadata.get(EXPRESSION_DATE_KIND_FIELD) != EXPRESSION_REVISION_KIND:
         return None
@@ -563,6 +564,7 @@ def _row_revision_date(record: Any) -> date | None:
         expression is None
         or expression == _strict_iso_date(record.row.source_as_of)
         or not _expression_marker_fits(metadata, expression)
+        or expression in _server_dates((record,))
     ):
         return None
     return expression
@@ -950,24 +952,27 @@ class StartDateEvidence:
         )
 
     @property
-    def unexplained_expression(self) -> date | None:
-        """An ``expression_date`` that is no basis because no field says what it is."""
+    def unexplained_expressions(self) -> tuple[date, ...]:
+        """The ``expression_date`` values, of the unit or of a component row, that
+        are no basis because their row does not say that they state a start.
 
-        for value in sorted(self.unexplained_component_dates):
-            if value not in self.metadata_dates | self.revision_dates:
-                return value
-        value = self.expression_date
+        A date that is refused for another reason is not one of them.
+        """
+
+        values = set(self.unexplained_component_dates)
         if (
-            value is None
-            or value == self.source_as_of
-            or self.expression_states_a_start
-            or value in self.metadata_dates
-            or value in self.revision_dates
-            or value in self.server_dates
-            or self.title_refusal(value) is not None
+            self.expression_date is not None
+            and self.expression_date != self.source_as_of
+            and not self.expression_states_a_start
         ):
-            return None
-        return value
+            values.add(self.expression_date)
+        other = (
+            self.metadata_dates
+            | self.revision_dates
+            | self.server_dates
+            | self.overridden_currency_dates
+        )
+        return tuple(sorted(v for v in values - other if self.title_refusal(v) is None))
 
     @property
     def overridden_currency_dates(self) -> frozenset[date]:
@@ -975,7 +980,11 @@ class StartDateEvidence:
 
         stated = (self.stated_metadata or MetadataStartDates()).dates
         kept = set(self.metadata_basis_fields)
-        return frozenset(value for name, value in stated if (name, value) not in kept)
+        return frozenset(
+            value
+            for name, value in stated
+            if name in CURRENCY_DATE_FIELDS and (name, value) not in kept
+        )
 
     @property
     def metadata_dates(self) -> frozenset[date]:
@@ -997,8 +1006,7 @@ class StartDateEvidence:
 
         Such a date can still be a printed start when a server date, a missing
         printed line or an ``expression_date`` that does not say what it is takes
-        the corpus field away. An ``expression_date`` that repeats a revision date
-        adds nothing to it: the revision date is refused or not by its own rule. A date that is refused for
+        the corpus field away. A date that is refused for
         another reason cannot.
         """
 
@@ -1006,9 +1014,8 @@ class StartDateEvidence:
             self,
             server_dates=frozenset(),
             unprinted_revision_dates=frozenset(),
-            expression_states_a_start=self.expression_date not in self.revision_dates,
-            unexplained_component_dates=self.unexplained_component_dates
-            & self.revision_dates,
+            expression_states_a_start=True,
+            unexplained_component_dates=frozenset(),
         ).metadata_dates
 
     @property
@@ -1064,8 +1071,8 @@ class StartDateEvidence:
             and self.expression_date != self.source_as_of
         ):
             barrier = "the corpus `expression_date` differs from `source_as_of`"
-            if self.unexplained_expression is not None:
-                barrier += " and does not say what its date is: alone it is no start"
+            if self.expression_date in self.unexplained_expressions:
+                barrier += ", and the row does not state it as a start"
             barriers.append(barrier)
         if self.starts_above is None:
             barriers.append("the text above the unit was not read")
@@ -4196,7 +4203,7 @@ def _merged_metadata_start_dates(
         yearly_edition = yearly_edition or read.yearly_edition
         found = list(read.dates)
         revision = _row_revision_date(record)
-        if revision is not None and REVISION_DATE_FIELD not in record.metadata:
+        if revision is not None and not record.metadata.get(REVISION_DATE_FIELD):
             found.append((REVISION_DATE_FIELD, revision))
         dates.extend(item for item in found if item not in dates)
         for name in read.unreadable_fields:
@@ -4225,8 +4232,8 @@ def _merged_metadata_start_dates(
 def _unexplained_component_dates(components: Sequence[Any]) -> frozenset[date]:
     """The ``expression_date`` values that a component row does not explain.
 
-    One row without an explanation is enough: a day that another row explains then
-    is no basis either.
+    One component row without an explanation is enough: the day is then no basis
+    through another component row. The row of the unit itself is read apart.
     """
 
     return frozenset(
@@ -5086,8 +5093,15 @@ UNPRINTED_REVISION_REASON = (
     "volume"
 )
 UNEXPLAINED_EXPRESSION_REASON = (
-    "no field of the row says what this day is. It can be an edition, a download, a "
-    "memo or a compile date"
+    "the row does not state this day as a start in a form that counts: a named date "
+    "field with the same day, an `expression_date_kind` `section-effective` or "
+    "`document-effective`, or January 1 of the row's `tax_year` (a `_month_only` "
+    "marker must fit its date). The day can be an edition, a download, a memo or a "
+    "compile date"
+)
+REVISION_MARKER_REASON = (
+    "its `_month_only` marker does not give this day, the first day after the "
+    "printed month"
 )
 SERVER_DATE_REASON = (
     "it is the day on which the publisher's server last changed the file. It counts "
@@ -5100,8 +5114,16 @@ def refused_dates_text(evidence: StartDateEvidence) -> str | None:
     """The corpus dates that are no basis, as the issue says it."""
 
     parts = []
-    if evidence.refused_revision_dates:
-        parts.append(refused_revision_dates_text(evidence.refused_revision_dates))
+    marked = (evidence.stated_metadata or MetadataStartDates()).refused_revisions
+    overridden = [d for d in evidence.refused_revision_dates if d not in marked]
+    if overridden:
+        parts.append(refused_revision_dates_text(overridden))
+    if marked:
+        parts.append(
+            "no basis by its corpus field: "
+            + ", ".join(f"`{value}`" for value in marked)
+            + f" (corpus `{REVISION_DATE_FIELD}`), {REVISION_MARKER_REASON}"
+        )
     if evidence.title_refusals:
         parts.append(
             "a date of the corpus metadata is not a basis: "
@@ -5119,10 +5141,11 @@ def refused_dates_text(evidence: StartDateEvidence) -> str | None:
             + ", ".join(f"`{value}`" for value in evidence.unsupported_server_dates)
             + f" (corpus `expression_date`), {SERVER_DATE_REASON}"
         )
-    if evidence.unexplained_expression is not None:
+    if evidence.unexplained_expressions:
         parts.append(
-            f"no basis by its corpus field: `{evidence.unexplained_expression}` "
-            f"(corpus `expression_date`), {UNEXPLAINED_EXPRESSION_REASON}"
+            "no basis by its corpus field: "
+            + ", ".join(f"`{value}`" for value in evidence.unexplained_expressions)
+            + f" (corpus `expression_date`), {UNEXPLAINED_EXPRESSION_REASON}"
         )
     return "; ".join(parts) or None
 
@@ -5324,7 +5347,16 @@ def start_basis_issues(
                 in {value.isoformat() for value in evidence.unsupported_server_dates}
                 else f"{where}: the corpus `expression_date`, which is no basis for "
                 f"this unit: {UNEXPLAINED_EXPRESSION_REASON}"
-                if start == str(evidence.unexplained_expression)
+                if start in map(str, evidence.unexplained_expressions)
+                else f"{where}: the corpus `{REVISION_DATE_FIELD}`, which is no basis "
+                f"for this unit: {REVISION_MARKER_REASON}"
+                if start
+                in map(
+                    str,
+                    (
+                        evidence.stated_metadata or MetadataStartDates()
+                    ).refused_revisions,
+                )
                 else f"{where}: the revision date of the corpus metadata, which is no "
                 "basis while the unit text prints an effective date ("
                 + ", ".join(f"`{p}`" for p in evidence.effective_phrases[:5])
