@@ -1102,8 +1102,8 @@ Limits and conditions:
   two file digests bind the review. `encoder.commit` is the commit at the
   start of the run.
 - The reviewer inside `encode` also reads the advisory validator findings of
-  the run; `create` has none to show. `advisory_findings` in the output line
-  counts all of them; the prompt shows at most 10 and gives the number of the
+  the run, except those for people only; `create` has none to show.
+  `advisory_findings` in the output line counts all that it may read; the prompt shows at most 10 and gives the number of the
   others. The v1 record has no field for them, only the digest of the prompt
   really sent; a v2 schema should add one. The signing run compares neither.
   It takes the record in the pull request body, and refuses the unit when the

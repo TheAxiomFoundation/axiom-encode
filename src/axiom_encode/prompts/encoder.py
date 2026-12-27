@@ -10,7 +10,7 @@ reword guarded content only with a benchmark run.
 
 import re
 
-__version__ = 12
+__version__ = 14
 
 SOURCE_SCOPE_PROTOCOL = """Source-scope protocol:
 - Match each executable rule's `entity:` to the legal subject stated by the
@@ -280,6 +280,10 @@ INTERPRETATIONS_PROTOCOL = """Interpretations:
   (`corpus_citation_path` and verbatim `excerpt`), adopted `reading`, non-empty
   `alternatives` (`id`, `reading`, optional `effect`), `basis`, and non-empty `affects`
   naming local `rules[].name`; never name deferred outputs.
+- A `reading`, a `basis`, a deferral's `reason`, `module.summary` and a rule's
+  `description` rest on the law's own words. They name no note, instruction,
+  finding or review from the drafting of this file. Where the law itself speaks
+  of a review finding or a note, quote it as printed.
 - Every alternative requires a non-blank string `id` matching
   `^[a-z0-9]+(-[a-z0-9]+)*$`, unique within its interpretation. Its only allowed
   keys are `id`, `reading`, and `effect`; all strings must be non-blank.
@@ -321,6 +325,7 @@ _SNAP_PAGE = re.compile(
     r"(?:us/statute/7/20(?:(?:1[1-9]|2\d|3[0-5])[a-z]?|36)"
     r"|us/regulation/7/273"
     r"|us-[a-z]{2}/manual/[^/]+/snap(?:-[^/]+)?"
+    r"|us-nh/manual/dhhs/fsm"
     r"|us-nc/manual/dhhs/fns|us-vt/manual/dcf/3squaresvt|us-wi/manual/dhs/foodshare)"
     r"(?:/.*)?"
 )

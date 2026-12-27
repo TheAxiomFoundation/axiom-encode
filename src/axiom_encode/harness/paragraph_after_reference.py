@@ -6,7 +6,9 @@ it reads (a) alone. So no check asks for (b).
 
 This step stands beside that outline and never changes it. It finds such places by
 one closed form and can be wrong: a quoted sample can have the same form. It reads
-few forms of citation. So its finding is advisory and only asks a reader to look.
+few forms of citation. So its finding is advisory and only asks a person to look. No
+model reviewer gets it (``checks.PEOPLE_ONLY_CHECKS``): a wrong place would cost a
+review.
 """
 
 from __future__ import annotations

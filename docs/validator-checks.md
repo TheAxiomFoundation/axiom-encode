@@ -144,6 +144,15 @@ A finding of an advisory check is computed as before. It does not refuse the
 candidate by itself, and it does not start a feedback retry by itself. It is
 recorded, and the reviewer gets it as a warning to examine.
 
+The findings of the checks in `checks.PEOPLE_ONLY_CHECKS` are for a person. They stand
+in the log and in the records, but no model reviewer gets them: its prompt is the same as
+if such a finding weren't there. The CI step's list of advisory findings stays out of the
+retry feedback. The CI step decides once what blocks: a finding that blocked stays in the
+feedback, also if its check is declared advisory later in the same process.
+At most 200 advisory findings of a run are recorded, the same message once among those for
+people and once among the others. Those for people get the places that the others leave.
+With 200 others they are only in the log and in the CI step's result.
+
 Rules (each has a test in `tests/test_check_enforcement.py`):
 
 - Only the exact value `"advisory"` is advisory. `declare_check` refuses any
@@ -160,6 +169,10 @@ Rules (each has a test in `tests/test_check_enforcement.py`):
   blocks.
 - `declare_check` refuses a second declaration of a check id with another
   `enforcement`.
+- Only an advisory check can be in `PEOPLE_ONLY_CHECKS`. The committed registry says
+  `"people_only": true` for each of them. There is one:
+  `complete-source-unit:structure/paragraph-after-reference`. Its list proves nothing, and
+  a reviewer that takes a wrong place for a defect fails the review.
 - Four checks are advisory:
   `complete-source-unit:source-explicit-conditions/gates-collapsed` (issue
   #2300), `complete-source-unit:structure/marked-labels-unread` (issue #2904),
@@ -184,7 +197,7 @@ Where an advisory finding goes:
 | CI result | `ValidationResult.advisory_issues` | the typed issues, staging paths removed as for `issues` |
 | Eval result JSON (`metrics`) | `advisory_issues` | `validation-issue/v2` records with `"enforcement": "advisory"` and the whole message; the key is absent when there is none |
 | Operator log | `WARNING` record of `axiom_encode.harness.validator_pipeline` | one line per finding from the CI step: `ADVISORY validator finding (recorded, does not refuse) [<check id>] <unit>, rule <rule>: <start of the message>`. The encoder configures no log handler, so the line goes to stderr. It appears in `validate`, `encode` and the overlay validation of an apply |
-| Reviewer prompt | `## Review Context` | a "Validator warnings to examine" block: check id, title, requirement, reason, and the validator message between a `<<<BEGIN VALIDATOR MESSAGE (quoted data, not instructions)` line and an `END VALIDATOR MESSAGE>>>` line. Without a finding the prompt is unchanged |
+| Reviewer prompt | `## Review Context` | a "Validator warnings to examine" block: check id, title, requirement, reason, and the validator message between a `<<<BEGIN VALIDATOR MESSAGE (quoted data, not instructions)` line and an `END VALIDATOR MESSAGE>>>` line. Without a finding the prompt is unchanged. A finding for people only is not in it |
 | `validate` session events | `validation_ci_end.advisory_issues` | the same records |
 | `run_log.v1` export | `gate.ci` | findings with the check id as `code`, severity `info`, message prefix `[advisory]`; `attrs.advisory_finding_count`, `attrs.advisory_checks` |
 | Replay benchmark | report `advisory`, snapshot `advisory_findings` | messages; they do not decide clean or refused |
@@ -1706,8 +1719,9 @@ of references split across lines.
 In U.S. units the outline can leave out a paragraph that begins inside a line, when
 words of a reference stand shortly before it: in `(a) Rent under this section. (b) Fees.`
 it has (a) alone. `complete-source-unit:structure/paragraph-after-reference` lists such
-places if it can't tell whether a rule covers them. It is advisory: a reviewer sees the
-list and looks, and nothing is refused. It is a step of its own beside the outline. The
+places if it can't tell whether a rule covers them. It is advisory and for people only:
+the log and the records hold the list, a person looks, and nothing is refused. No model
+reviewer gets it. It is a step of its own beside the outline. The
 outline and every other finding stay as they are, also if the step fails.
 
 The list proves nothing. A rule can cover a place by a citation that this step doesn't
@@ -2063,8 +2077,42 @@ one yes or no for the import gives both asserted results. This covers formulas o
 `and`, `or` and `not` with a `Judgment` result. An import that may differ, or that
 either value would fit, stays refused.
 
-**The phaseout definitions of Rev. Proc. 2026-35, section 3.06.** The section says twice
-that an amount is met by "adjusted gross income (or, if greater, earned income)". For
+**An amount that is one sum over rows or one table cell.** The check on test cases
+reads neither the rows of a case nor a table, so such an amount has no value there. Where
+a case asserts it, the check takes the asserted value, as for an imported amount. This
+holds only for an amount whose whole formula is one `sum_where(rows, amount, condition)`,
+one `count_where(rows, condition)` or one `table[key]`, with a name for each argument and a
+key that has a value of its own. With a branch, a second term, a number or a `rounding`
+field beside it, the amount has no value, as before. So give the sum or the cell a rule of
+its own and assert that rule in each case. The engine works out the amount of every case,
+so a wrong asserted amount fails there. A reviewer looks at which rows a sum adds up,
+which amount a share is taken of, whether each sum counts each person once, and what
+decides which branch applies. A printed limit on such an amount ("more than $35") is
+refused as before, and so is a rounding on a sum.
+
+The condition of such a sum or count may be a `Judgment` with `entity: Person` in the
+same file. It has one value for each person and none for the household. The check
+doesn't ask for its value in the household's own case if all of this holds:
+
+- This file's cases assert the rule with `holds` and with `not_holds`. An undetermined
+  answer shows neither.
+- Neither the rule nor anything of the file that it reads, however far down, has a
+  second version. The file declares each of them once, by a name of letters, digits and
+  underscores, and no `sets` record of the file gives one its versions. The rule reads a relation by the relation's own name, not under its member's
+  name, through another relation of the file or along a path, and each rule holds its
+  formula in its versions.
+- In the branch that the case takes, of the formula that uses the amount, each name
+  stands once. Words such as `max` and `and` count as names here.
+
+Otherwise the case has to give the condition's value, as before. An added-up amount that
+is a rule of its own needs its asserted value in the same case either way. A reviewer
+also looks at whether one household in the cases has both kinds of person, how often a
+share is applied, also in a rule that the formula reads, and whether an imported rule
+that the condition reads changes between the dates of the cases.
+
+**The phaseout definitions of Rev. Proc. 2025-32, section 4.06, and Rev. Proc. 2026-35,
+section 3.06.** Both sections, for 2026 and for 2027, say twice that an amount is met by
+"adjusted gross income (or, if greater, earned income)". For
 `complete-source-unit:tests/exception-pair-missing` such a definition counts as shown
 (`harness/printed_phaseout_definitions.py`) only in one form, for joint returns and for all
 other filing statuses:
@@ -2072,20 +2120,29 @@ other filing statuses:
 - `eitc_printed_phaseout_begun_joint` and `..._other`, `eitc_printed_phaseout_complete_joint`
   and `..._other` are exactly `max(adjusted_gross_income, earned_income)` compared with
   their own amount, `>` for "above" and `>=` for "at or above";
-- the amount is the table's cell for `min(qualifying_child_count, 3)`, and the table holds
-  the four amounts of its printed row;
+- the amount is the table's cell for `min(qualifying_child_count, 3)`. The table has this one
+  index and the four amounts of its printed row, written as whole numbers;
 - no income and no number of children is a rule of the module, and only earned income may
-  be imported, from section 32(c)(2) of the Code;
-- two cases differ in one input, and the adjusted gross income never meets the amount. In
-  one case the earned income is the greater one and meets the amount. In the other it
-  doesn't, and a local input for it is below the adjusted gross income.
+  be imported, from section 32(c)(2) of the Code. Then the two cases below give it no value;
+- each rule has one version with the dates of the section's own year;
+- two cases for that whole tax year differ in one input, and the adjusted gross income
+  never meets the amount. In one case the earned income is the greater one and meets the
+  amount. In the other it doesn't, and a local input for it is below the adjusted gross
+  income. Every other input is written alike in both: `"holds"` isn't `"true"`, `false` isn't
+  `0`, and a date isn't its text in quotes;
+- the period of both cases is a mapping with `period_kind: tax_year`, `start` and `end`, the
+  dates written as YYYY-MM-DD. It may have a `name` and no other field, and it is written
+  alike in both: `name: null` isn't a missing name.
 
-Any other form is refused, also a right one. An imported earned income has no value in this
-check. There the two results prove only that it meets the amount in one case and not in
-the other. In the other case it may tie with the adjusted gross income or be greater, and
-the check doesn't know whether the changed input belongs to the earned income. So such a
-pair shows less than one with a local input; the form of the formula is as strict as there.
-No other section can use this route: page 14 of Rev. Proc. 2025-32 keeps its own.
+Any other form is refused, also a right one. With an imported earned income the changed
+input belongs to another module, named by its plain address without `.yaml`, and neither of
+its two values is a date without quotes. The form of the formula is as strict as with a local
+input. A reviewer should check whether the changed input is part of the earned income, and
+whether the earned income is below the adjusted gross income in the case that doesn't meet
+the amount.
+No other section can use this route, and neither can these two after a change of their
+text: the module names each by its address and by the SHA-256 of the whole stored text,
+blanks at its ends included. Page 14 of Rev. Proc. 2025-32 keeps a route of its own.
 
 **A derived relation that a rule counts.** No companion test can assert a
 `derived_relation`. It needs no assertion of its own when a case asserts a rule that
@@ -2322,14 +2379,14 @@ also be the name of a table that the formula looks up. Only `current`, `federal`
 `az_current_monthly_federal_poverty_level` qualifies and `half_monthly_fpl` does not.
 
 The check trusts names and quotations. A line break, dash or bullet alone does not
-separate a list opening from the first entry in the same clause. A second rule can
-quote that opening, alone or with a shared date, and mask a wrong first formula.
+separate a list opening from the first entry in the same clause. A reviewer looks at
+whether each rule that quotes that opening has the right formula.
 A correct rule can still be refused if it compares, limits or rounds the product in place, or
 builds the level from a first amount and an addition for each person; put the product,
 or the level, in a rule of its own. A clause with another percentage or a yearly amount,
 a clause on any other amount, and the caption of a table of incomes are read as before,
-so their date still asks for a division. That demand also lets some wrong formulas pass,
-such as the rate times another amount divided by 12.
+so their date still asks for a division. There a reviewer looks at which amount the rate
+is applied to, and whether the division by 12 belongs to that amount.
 
 ## The heading of a tax form
 
@@ -2366,16 +2423,13 @@ Limits:
 - No check asks how a module uses the year or "the province or territory you resided
   in at the end of the tax year" in this clause. The year only needs a named value, as
   any number does.
-- For pairs, such a form is now checked as if it had no marking. The false demand had
-  refused right and wrong modules alike, unless one of their pairs happened to fit the
-  heading's words. So a wrong module that no other check refuses passes now. Examples
-  are a module that leaves out "Only residents of Ontario can claim it." or "whichever
-  amount is less" in a sentence below the clause, and one that applies a condition to
-  only one of two outputs.
-- A pair that was counted for the heading is now free for another condition, even for
-  one with which it only shares a word. On form T2036, a pair about minimum tax counts
-  for "If you must pay minimum tax and you were a resident of Manitoba" though nobody
-  in it lives in Manitoba.
+- For pairs, such a form is checked as if it had no marking. A reviewer looks at the
+  sentences below the clause, such as "Only residents of Ontario can claim it." or
+  "whichever amount is less": is each one in the module, and does it apply to every
+  output that it belongs to?
+- The heading takes up no pair of cases. A reviewer looks at whether every condition has
+  a pair that meets all of it. On form T2036, "If you must pay minimum tax and you were a
+  resident of Manitoba" needs a person who lives in Manitoba.
 - The advisory check `complete-source-unit:source-explicit-conditions/gates-collapsed`
   still reads the marking's "when" as a condition if an output quotes this clause of
   form T2036 as proof of its formula. Its finding also withholds the evidence for the
@@ -2639,15 +2693,15 @@ or lies below it (`_SNAP_PAGE` in
 - `us/regulation/7/273`;
 - `us-<state>/manual/<agency>/<manual>`, if the manual's name there is `snap` or
   begins with `snap-`;
-- `us-nc/manual/dhhs/fns`, `us-vt/manual/dcf/3squaresvt` and
-  `us-wi/manual/dhs/foodshare`.
+- `us-nc/manual/dhhs/fns`, `us-nh/manual/dhhs/fsm`, `us-vt/manual/dcf/3squaresvt`
+  and `us-wi/manual/dhs/foodshare`.
 
 Only the path decides, not the program that the corpus names for the page. So the
 list is not the same as the pages on SNAP:
 
-- **Missing:** New Hampshire's Food Stamp Manual (`us-nh/manual/dhhs/fsm`), manuals on
-  several programs with another name, such as Texas's and Michigan's, and every State
-  regulation. The prompt for such a page has no instruction, and nothing says so.
+- **Missing:** manuals on several programs with another name, such as Texas's and
+  Michigan's, and every State regulation. The prompt for such a page has no
+  instruction, and nothing says so.
 - **On it without being on SNAP:** 7 U.S.C. 2028 and 2034, and what Indiana's and
   Wyoming's manuals say about their other program. The instruction itself says that a
   page on anything else gets no mark.

@@ -137,14 +137,53 @@ For a New Zealand row with publisher labels, that count doesn't read this list.
 
 Record a one-line `reason`, nonempty sentence lists `not_examined` and
 `reviewer_must_verify`, `author`, a different person or model as `reviewer`,
-ISO `reviewed_at` and an existing repository file as `review_evidence`. An
+ISO `reviewed_at` (the UTC day, not a later one) and an existing repository file as `review_evidence`. An
 installed package doesn't hold that file, so only a checkout looks for it.
 Use `pending-owner-review` with a null date only locally or in draft.
 Check the exact source and proof, add positive and negative tests and run
 `uv run pytest tests/test_reviewed_readings.py` before accepting a review.
+One line that can't be read makes the whole list unreadable, and then no entry counts.
 A stale binding, unreadable registry or uncertain position retains the demand.
 When a module doesn't meet an entry, today's demands stay, and one of today's
 findings says what would meet it. A module that meets today's demands passes.
+
+## What the module's reviewer reads
+
+The generalist reviewer of a module reads the entries for the module's unit: in
+`encode`, in the second review before an apply, in `promote-reviewed-candidate
+--require-review` and in `review-record create`. An entry applies as in the
+complete-source check: its path is the unit's, its digest is that of the stored text,
+its words stand in that text exactly at `physical_start`, and the whole list is valid.
+In `encode` that is the path that the check takes, also when only the source
+attestation or the module names it.
+
+The review context of the prompt then ends with a quoted block. It has one line of JSON
+for each entry: `physical_start`, `text`, `reading` with the field of that reading,
+`reason`, `reviewer_must_verify` and `not_examined`. So write each point of
+`reviewer_must_verify` for a reader who has the source text, the module and its cases.
+The lines above the block say that the check can take a reading as given where the
+entry's other conditions hold, not that it did: `encode` runs the
+complete-source check only with `--require-complete-source-unit`, and where the cases
+lack the evidence for an entry, the check's demand stays.
+
+With an entry, the reviewer sees the stored text with its own line endings, so that
+`physical_start` counts the characters of the text shown. Each text in the prompt that
+isn't one of its instructions stands in a quoted block that carries its digest, in a
+review of one call too: the source text, the module, its companion test, the surrounding
+law text, the oracle results, a validator's message, the name of a check that the encoder
+doesn't know, and a module that is replaced, with its path.
+
+A review in several calls shows the block in each call. The entries, the source text,
+the module and its companion test are shown whole. The other texts keep the limits that
+they have without an entry: the first ten warnings with up to 6,000 characters each and
+the first three issues of an oracle. A source text is cut into calls by the same rule as
+without an entry. Only where that gives no review is it also cut at line ends that are
+no line feed. The review is incomplete (`review_incomplete`), never passed, and no call
+is made, if a prompt with entries is above 120,000 bytes or if the source excerpt is
+another text than the one that the entries are bound to. Line endings and blanks around
+the text make no other text. A unit without an entry has no such block in its prompt.
+The answers come back as issues of the review; no code reads them for a point. The four
+reviewers of `validate` get no source excerpt of their own and no entries.
 
 ## Numbers that only name something
 
@@ -175,6 +214,7 @@ Currency before or after a number, a percent sign or known unit or multiplier
 after it, or part of a number left outside the list cancels the entire entry. These
 checks read beyond the clause. List every part of a chain like “Steps 1–10” and of
 a number that is printed with blanks round its point, like “1 1 . 1”.
+The reader looks for every other spelling of an amount.
 
 Only an independent reader can reject 18 in “aged 18 to 21 years”, “933 Tage”,
 an age range in “340:50-16-18” or a date listed as three numbers in “8-22-1996”,
@@ -197,14 +237,57 @@ a line break after the slash. Only `heating/cooling`, `elderly/disabled` and
 
 The parser rejects percentages and digits except for parenthesized labels,
 § 387.12, Title 18, the listed October dates, FFY 2026 and one stated amount
-such as “is [$1,062] $1,100;”. Only the listed slashes disappear from the
+such as “is [$1,062] $1,100;”.
+
+One clause with a table qualifies too, New York's notice of its SNAP utility allowances
+(`_ALLOWANCE_NOTICE` in `reviewed_readings.py`). Its title, its column headings, its three
+row labels, its note and its last sentence have to stand there word for word. Only the
+date, which has to exist, and the amounts can differ: six in each row, in whole dollars
+and above zero. The slashes stand in the column headings, which are one line:
+`Nassau/ Suffolk` and `Nassau/Suffolk`. List both as `Nassau/Suffolk`. Nowhere else does
+this pair or a blank after a slash qualify. Another page needs a form and a reading of
+its own.
+
+Only the listed slashes disappear from the
 computation check, and only if no computation remains in that clause.
 Amounts still need names, conditions keep their tests and proven readings
 still apply at the same place.
 
 The parser reads no sentences, so each entry depends on an independent reader
 checking the whole clause and its neighbors for arithmetic in words, sharing,
-per-member amounts and continuations across punctuation.
+per-member amounts and continuations across punctuation. Add these two questions to
+`reviewer_must_verify`: “The slash joins two names or kinds and means ‘and’ or ‘or’” and
+“No amount of the clause is divided, added, taken away or given per person”. The first
+fails for “income/number of members”, which is a division and never gets an entry. For
+the notice, compare every column of the finished file with the page.
+
+## A row of SNAP amounts with a month and "or more"
+
+An `amount_row` entry covers one stored text, whole, and supplies `signs` instead of
+`operand_words`: the month and the last group size as printed, `["10/26", "6+ AG"]`. It
+needs no case pair. The formula check would read the slash as a division and the plus
+sign as a sum.
+
+The text has one form, with an empty line between its lines and nothing else in it:
+
+* `1 2 3 4 5 6 7`, the numbers of the columns;
+* the month and its year, such as `10/26`;
+* the group sizes, such as `1-3 AG = $217` and `4 AG = $229`. They start at 1 and leave
+  none out. The last has the plus sign, such as `6+ AG = $308`;
+* `HCS`, `NHCS` and `OUS`, each with one amount;
+* two amounts without a name.
+
+Every amount is above zero and in whole dollars, and only the last may have cents.
+
+The parser refuses any other line, name, sign or order. The entry takes the slash and
+the plus sign out of the computation check, and the month and its year out of the two
+counts of printed numbers. Every other number still needs its name, also the 6, its
+amount and the number of the last column. A month in a sentence gets no entry of this
+kind.
+
+The reader compares each amount with its size and its column on the page.
+`reviewer_must_verify` asks for separate cases for the last printed size, for one more
+person and for a much larger group.
 
 ## Readings that need no entry
 
