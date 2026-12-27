@@ -16,9 +16,8 @@ from pathlib import Path
 import pytest
 
 from axiom_encode import program_assemble as pa
-from axiom_encode.program_build import Means
+from axiom_encode.program_build import Means, assemble_and_build
 from axiom_encode.program_compiled import Tools
-from axiom_encode.program_left_out import assemble_what_stays
 from tests.process_limits import HANG_TIMEOUT_SECONDS
 from tests.test_program_assemble import write_facts
 from tests.test_program_assemble_check import COMMIT
@@ -56,7 +55,7 @@ def _assemble(program: Program, composer: Path, engine: Path):
     slot_map = pa.load_slot_map(program.slots)
     inputs = pa._load_inputs(program.root, slot_map)
     means = Means(Tools(composer, engine))
-    return assemble_what_stays(program.root, slot_map, inputs, means)
+    return assemble_and_build(program.root, slot_map, inputs, means)
 
 
 @pytest.fixture
@@ -178,7 +177,9 @@ def test_an_import_that_isnt_there_gives_no_program(
     assert "gone" in refusal.reason
 
 
-def test_an_output_with_last_years_amount_is_left_out(program: Program, ask) -> None:
+def test_last_years_amount_is_refused_by_its_page(
+    program: Program, real_engine, real_assembled_composer
+) -> None:
     """The real two build the program, and what they built says what an output reads."""
 
     old = {"effective_from": "2025-01-01", "effective_to": "2026-12-31"}
@@ -191,10 +192,12 @@ def test_an_output_with_last_years_amount_is_left_out(program: Program, ask) -> 
         part | {"versions": [old]},
     )
     program.map(outputs=("lives", "help"))
-    assert ask("lives", {}, {}) == "holds"
-    head = (program.root / PROGRAM_FILE).read_text().partition("\nprogram:")[0]
-    assert f"2200 (the whole value) since 2025-01-01 in {MANUAL}/root#part" in head
-    assert "answer_help" in ask("help", {}, {})
+    [refusal] = _assemble(program, real_assembled_composer, real_engine.binary).refusals
+    assert (refusal.op, refusal.slot) == ("amount", "help")
+    assert refusal.reason == (
+        f"reads 2200 (the whole value) of {MANUAL}/root#part until 2026-12-31, a number "
+        "since 2025-01-01: no entry"
+    )
 
 
 def test_a_person_is_the_same_on_the_lists_of_two_files(program, ask) -> None:

@@ -7,6 +7,7 @@ asked in ``test_program_engine_stops.py``.
 from __future__ import annotations
 
 import copy
+import errno
 import os
 from pathlib import Path
 
@@ -23,8 +24,9 @@ from tests.program_stand_in import (
     _is,
     without_the_tools,  # noqa: F401
 )
-from tests.test_program_assemble import write_facts
-from tests.test_program_assemble_check import COMMIT
+from tests.test_program_assemble import _rule, write_facts
+from tests.test_program_assemble_check import COMMIT, KEY
+from tests.test_program_assemble_joins import MANUAL, PROGRAM_FILE, STATE
 from tests.test_program_stops import FORMS, HELPERS, STOP, Program
 
 
@@ -51,11 +53,8 @@ def test_without_a_tool_nothing_is_assembled(
 def test_a_program_that_cannot_be_built_is_refused(
     program: Program, tmp_path: Path, monkeypatch, capsys
 ) -> None:
-    def broken(*_):
-        raise CompileError("the engine refuses the program: a reason")
-
     assert program.check() == []
-    monkeypatch.setattr(program_build, "compile_program", broken)
+    monkeypatch.setattr(program_build, "compile_program", _no_program)
     failed = "build us-xx/relief: the engine refuses the program: a reason"
     assert program.reasons() == [failed]
     assert any("a reason" in why for why in program.checked())
@@ -83,12 +82,15 @@ ARTIFACT = '{"artifact_format_version": 2, "program": {}}'
     ("composer", "engine"),
     [
         # What an earlier tool left is no result of the engine.
-        (f"cp $1 $3; echo '{ARTIFACT}' | tee compiled.json > ../compiled.json", ":"),
+        (f"cp $1 $3; echo '{ARTIFACT}' > compiled.json", ":"),
         ("cp $1 $3", ": > $5"),
         ("cp $1 $3", "echo '{' > $5"),
         ("cp $1 $3", "printf '\\377' > $5"),
         (":", "echo later"),
         (": > $3", "echo later"),
+        # A pipe: whoever reads it waits for somebody who writes.
+        ("mkfifo $3", "echo later"),
+        ("cp $1 $3", "mkfifo $5"),
     ],
 )
 def test_a_missing_or_broken_result_is_no_program(
@@ -103,6 +105,178 @@ def test_a_missing_or_broken_result_is_no_program(
         path.chmod(0o755)
     with pytest.raises(CompileError, match="no program came out"):
         compile_program(tmp_path / "rulespec-us", file, Tools(*scripts))
+
+
+def _refused(program: Program, monkeypatch, tmp_path: Path, text: str) -> str:
+    """Why nothing is built if a composer writes this text and the engine then dies.
+
+    A fact is missing on the list too, and that has to stay the first reason.
+    """
+
+    write_facts(program.root, {}, program.lists())
+    file, scripts = tmp_path / "composed.yaml", (tmp_path / "one", tmp_path / "two")
+    file.write_text(text)
+    for path, script in zip(scripts, (f"cp '{file}' $3", "kill -9 $$"), strict=True):
+        path.write_text(f"#!/bin/sh\n{script}\n")
+        path.chmod(0o755)
+    monkeypatch.setattr(program_build, "compile_program", compile_program)
+    slot_map = pa.load_slot_map(program.slots)
+    inputs = pa._load_inputs(program.root, slot_map)
+    means = program_build.Means(Tools(*scripts))
+    refusals = program_build.assemble_and_build(
+        program.root, slot_map, inputs, means
+    ).refusals
+    assert "it is not on the list of facts" in refusals[0].reason
+    assert [one.op for one in refusals].index(pa.NOT_BUILT) == len(refusals) - 1
+    return refusals[-1].reason
+
+
+def _composed(program: Program) -> str:
+    result = program.assemble()
+    entries, imports = result.spec["transformations"], result.report["scope"]
+    rules = [program_build._as_composed(entry) for entry in entries]
+    return yaml.safe_dump({"imports": imports, "rules": rules}, width=1000)
+
+
+def test_the_build_compares_what_the_composer_wrote(
+    program: Program, monkeypatch, tmp_path: Path
+) -> None:
+    text = _composed(program)
+    # As it was written, the engine gets it. Its days need no quotes.
+    dies = "the engine refuses the program: it says nothing and returns -9"
+    assert "'9999-12-31'" in text
+    for same in (text, text.replace("'9999-12-31'", "9999-12-31")):
+        assert _refused(program, monkeypatch, tmp_path, same) == dies
+    timed = text.replace("'9999-12-31'", "9999-12-31T00:00:00")
+    assert STOP in _refused(program, monkeypatch, tmp_path, timed)
+    # Zero people are at least zero people.
+    assert text.count(") > 0") == 1
+    changed = _refused(program, monkeypatch, tmp_path, text.replace(") > 0", ") >= 0"))
+    assert "hasn't member_of_home_is_stated as" in changed
+
+
+@pytest.mark.parametrize("who", ["composer", "assembler"])
+def test_a_file_that_only_one_of_the_two_has_read_is_refused(
+    program: Program, monkeypatch, tmp_path: Path, who: str
+) -> None:
+    program.file("aside", _rule("aside", None, "Money", "1", kind="parameter"))
+    path = program.root / STATE / "root.yaml"
+    root = yaml.safe_load(path.read_text())
+    if who == "assembler":  # The composer and the engine read no imports there.
+        root.pop("imports", None)
+        root["module"]["imports"] = [f"{MANUAL}/aside"]
+        path.write_text(yaml.safe_dump(root))
+    composed = yaml.safe_load(_composed(program))
+    if who == "composer":
+        composed["imports"].append(f"{MANUAL}/aside")
+    text = yaml.safe_dump(composed, width=1000)
+    assert _refused(program, monkeypatch, tmp_path, text) == (
+        f"the composer and the assembler don't load the same files: {MANUAL}/aside"
+    )
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["imports: []", "rules: [answer_help]", "rules: 5", "[", ""],
+)
+def test_a_composed_file_that_isnt_whole_hides_no_other_refusal(
+    program: Program, monkeypatch, tmp_path: Path, text: str
+) -> None:
+    why = _refused(program, monkeypatch, tmp_path, text)
+    assert why.startswith("no program came out: ")
+
+
+def test_what_no_terminal_can_print_is_said_in_signs(
+    program: Program, monkeypatch, tmp_path: Path
+) -> None:
+    text = 'rules: [{name: "a\\uD800\\e"}]'
+    why = _refused(program, monkeypatch, tmp_path, text)
+    assert "a\\ud800\\x1b, " in why
+    assert why.isprintable()
+
+
+def test_temporary_files_dont_belong_into_the_checkout(
+    program: Program, monkeypatch, tmp_path: Path
+) -> None:
+    folder = program.root / "_tmp"
+    folder.mkdir()
+    text = _composed(program)
+    monkeypatch.setattr(program_build.tempfile, "tempdir", str(folder))
+    why = _refused(program, monkeypatch, tmp_path, text)
+    assert why == (
+        f"the folder for temporary files, {folder}, is in the checkout: set TMPDIR to "
+        "one outside it"
+    )
+
+
+@pytest.mark.parametrize("mode", ["--check", "--check-all"])
+def test_a_failed_build_hides_no_missing_signature(
+    program: Program, monkeypatch, capsys, mode: str
+) -> None:
+    unsigned = f"input module {MANUAL}/root ({STATE}/root.yaml) is not signed"
+    assert any(why.startswith(unsigned) for why in program.check(unsigned=("root",)))
+    slots = program.root / pa.slot_map_of(PROGRAM_FILE)
+    slots.parent.mkdir(parents=True, exist_ok=True)
+    slots.write_bytes(program.slots.read_bytes())
+    write_facts(program.root, {}, program.lists())
+    monkeypatch.setattr(program_build, "compile_program", _no_program)
+    options = ["--root", str(program.root), mode, *KEY]
+    if mode == "--check":
+        options += ["--slot-map", str(program.slots)]
+    assert pa.run_programs(["assemble", *TOOLS, *options]) == 1
+    printed = capsys.readouterr()
+    said = printed.out + printed.err
+    for why in ("it is not on the list of facts", "the engine refuses", unsigned):
+        assert why in said
+
+
+def test_without_room_for_the_build_the_other_refusals_stay(
+    program: Program, monkeypatch, tmp_path: Path
+) -> None:
+    def full(*_, **__):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    text = _composed(program)
+    monkeypatch.setattr(program_build.tempfile, "TemporaryDirectory", full)
+    assert "No space left" in _refused(program, monkeypatch, tmp_path, text)
+
+
+@pytest.mark.parametrize("mode", ["--check", "--check-all", "--dry-run"])
+@pytest.mark.parametrize("committed", ["as it was", "no text", "gone"])
+def test_a_failed_build_is_said_before_anything_is_read_or_written(
+    program: Program, monkeypatch, tmp_path: Path, capsys, mode: str, committed: str
+) -> None:
+    assert program.check() == []
+    file = program.root / PROGRAM_FILE
+    if committed == "no text":
+        file.write_bytes(b"\xff\xfe")
+    elif committed == "gone":
+        file.unlink()
+    slots = program.root / pa.slot_map_of(PROGRAM_FILE)
+    slots.parent.mkdir(parents=True, exist_ok=True)
+    slots.write_bytes(program.slots.read_bytes())
+    write_facts(program.root, {}, program.lists())
+    monkeypatch.setattr(program_build, "compile_program", _no_program)
+    report = tmp_path / "report"
+    options = ["--root", str(program.root), "--json", str(report), mode]
+    if mode != "--check-all":
+        options += ["--slot-map", str(program.slots)]
+    if mode != "--dry-run":
+        options += KEY
+    assert pa.run_programs(["assemble", *TOOLS, *options]) == 1
+    printed = capsys.readouterr()
+    said = printed.out + printed.err
+    fact, failed = "it is not on the list of facts", "the engine refuses the program"
+    assert 0 < said.index(fact) < said.index(failed)
+    assert not report.exists()
+
+
+def _no_program(*_):
+    raise CompileError("the engine refuses the program: a reason")
+
+
+def _once_more(versions: list[dict]) -> None:
+    versions.append(dict(versions[0]))
 
 
 def _version(rule: dict, **change) -> None:
@@ -127,6 +301,13 @@ def _version(rule: dict, **change) -> None:
         ("answer_help", lambda rule: rule.update(unit="Cents")),
         ("answer_help", lambda rule: rule.update(name="answer_other")),
         ("answer_help", lambda rule: rule.update(rounding="up")),
+        ("answer_help", lambda rule: rule.pop("versions")),
+        ("answer_help", lambda rule: _once_more(rule["versions"])),
+        (STOP, lambda rule: _once_more(rule["versions"])),
+        (
+            "stated_in_member_of_home",
+            lambda rule: rule["derived_relation"].update(arity="2"),
+        ),
     ],
 )
 def test_the_composed_file_has_the_rules_as_a_whole(
@@ -145,22 +326,38 @@ def test_the_composed_file_has_the_rules_as_a_whole(
     composed.write_text(yaml.safe_dump({"rules": list(rules.values())}))
     program_build.composed_as_written(assembly, composed)
     assert name in refused([rule for rule in rules.values() if rule["name"] != name])
-    assert "has it twice" in refused([*rules.values(), rules[name]])
+    assert f"hasn't {name} as" in refused([*rules.values(), rules[name]])
     changed = copy.deepcopy(rules[name])
     change(changed)
     assert name in refused([changed if key == name else rules[key] for key in rules])
     assert changed["name"] in refused([*rules.values(), changed])
 
 
-def test_a_check_compares_with_the_right_sign(program: Program, tmp_path: Path) -> None:
-    # Zero people are at least zero people.
-    assembly, composed = program.assemble(), tmp_path / "composed.yaml"
-    rules = [program_build._as_composed(e) for e in assembly.spec["transformations"]]
-    text = yaml.safe_dump({"rules": rules}, width=1000)
-    assert text.count(") > 0") == 1
-    composed.write_text(text.replace(") > 0", ") >= 0"))
-    with pytest.raises(CompileError, match="member_of_home_is_stated"):
-        program_build.composed_as_written(assembly, composed)
+@pytest.mark.parametrize(
+    ("one", "other", "same"),
+    [
+        # A page's name that YAML 1.1 takes for yes, and a day.
+        ("{name: on}", "{'name': 'on'}", True),
+        ("{to: 2026-12-31}", "{to: '2026-12-31'}", True),
+        ("{to: 2026-12-31}", "{to: 2026-12-31T00:00:00}", False),
+        # A number isn't its text, nor the same number written otherwise.
+        ("{arity: 2}", "{arity: '2'}", False),
+        ("{arity: 2}", "{arity: 0b10}", False),
+        ("{unit: null}", "{unit: 'null'}", False),
+        ("{unit: }", "{unit: ''}", False),
+    ],
+)
+def test_a_composed_file_is_read_as_the_engine_reads_it(
+    one: str, other: str, same: bool
+) -> None:
+    one, other = (program_build._by_text(f"rules: [{rule}]") for rule in (one, other))
+    assert (one == other) is same
+
+
+def _writes_both(program: Program, one: Path, other: Path) -> int:
+    options = ["--root", str(program.root), "--slot-map", str(program.slots)]
+    options += ["--dry-run", "--emit", str(one), "--json", str(other)]
+    return pa.run_programs(["assemble", *TOOLS, *options])
 
 
 def test_two_names_of_one_file_are_one_file(
@@ -169,23 +366,27 @@ def test_two_names_of_one_file_are_one_file(
     one, other = tmp_path / "one", tmp_path / "other"
     one.write_text("of somebody else")
     os.link(one, other)
-    options = ["--root", str(program.root), "--slot-map", str(program.slots)]
-    options += ["--dry-run", "--emit", str(one), "--json", str(other)]
-    assert pa.run_programs(["assemble", *TOOLS, *options]) == 2
+    assert _writes_both(program, one, other) == 2
     assert "name one file" in capsys.readouterr().err
     assert one.read_text() == "of somebody else"
 
 
-@pytest.mark.parametrize("again", ["out", "other/../out"])
-def test_one_file_isnt_written_twice(
-    program: Program, tmp_path: Path, capsys, again: str
+@pytest.mark.parametrize(
+    "names", [("out", "out"), ("out", "OUT"), ("caf\u00e9", "cafe\u0301")]
+)
+@pytest.mark.parametrize("folder", ["here", "other/../here", "link"])
+def test_the_disk_says_whether_two_new_names_are_one_file(
+    program: Program, tmp_path: Path, capsys, names: tuple[str, str], folder: str
 ) -> None:
-    out = str(tmp_path / "out")
-    options = ["--root", str(program.root), "--slot-map", str(program.slots)]
-    options += ["--dry-run", "--emit", out, "--json", str(tmp_path / again)]
-    assert pa.run_programs(["assemble", *TOOLS, *options]) == 2
-    assert "name one file" in capsys.readouterr().err
-    assert not Path(out).exists()
+    for name in ("here", "other", "probe"):
+        (tmp_path / name).mkdir()
+    (tmp_path / "link").symlink_to(tmp_path / "here")
+    (tmp_path / "probe" / names[0]).touch()
+    one_file = (tmp_path / "probe" / names[1]).exists()
+    one, other = tmp_path / "here" / names[0], tmp_path / folder / names[1]
+    assert _writes_both(program, one, other) == (2 if one_file else 0)
+    assert ("name one file" in capsys.readouterr().err) is one_file
+    assert len(list((tmp_path / "here").iterdir())) == (0 if one_file else 2)
 
 
 def _anywhere(rule: dict, **change) -> None:
@@ -203,6 +404,8 @@ def _anywhere(rule: dict, **change) -> None:
         (STOP, lambda rule: rule["versions"][0].update(effective_from="2026-01-01")),
         (STOP, lambda rule: _anywhere(rule, expr=_is(41))),
         (STOP, lambda rule: rule.update(source="a page")),
+        (STOP, lambda rule: _once_more(rule["versions"])),
+        ("answer_help", lambda rule: _once_more(rule["versions"])),
         ("member_of_home_is_stated", lambda rule: rule.update(versions=[])),
         (
             "member_of_home_is_stated",
@@ -229,3 +432,12 @@ def test_no_tool_may_change_the_scripts_own_rules(
     monkeypatch.setattr(program_stand_in, "Program", another)
     [why] = program.reasons()
     assert f"{name}, a rule that the assembler writes" in why
+
+
+def test_without_the_names_of_a_formula_nothing_is_known(
+    program: Program, monkeypatch
+) -> None:
+    assert program.check() == []
+    monkeypatch.setattr(program_build, "formula_names", lambda _: None)
+    [why] = program.reasons()
+    assert "a rule that the assembler writes, is another one" in why

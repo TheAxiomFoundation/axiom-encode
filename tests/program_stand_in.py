@@ -174,7 +174,9 @@ def stand_in(root: Path, program_file: Path, *_: object) -> Program:
             mark = "relation." if kind in _RELATIONS else ""
             address = f"{target}#{mark}{rule['name']}"
             if kind == "source_relation":
-                sets[rule[kind]["target"]] = rule[kind]["value"]
+                # Any other relation between two rules changes neither.
+                if rule[kind].get("type") == "sets":
+                    sets[rule[kind]["target"]] = rule[kind]["value"]
                 continue
             if mark:
                 relations[address] = {**rule, "address": address}

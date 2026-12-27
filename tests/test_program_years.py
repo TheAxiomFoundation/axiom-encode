@@ -209,8 +209,7 @@ def test_the_last_declared_year_alone_loads_no_other(program: Program) -> None:
     program.file("root", _reader(), imports=("table-two",))
     assert program.reasons() == [
         f"rule part: {MANUAL}/table-two#part begins on 2026-10-01, and the program "
-        "begins on 2026-01-01",
-        f"amount out: {MANUAL}/table-two#part has no version on 2026-01-01",
+        "begins on 2026-01-01"
     ]
     program.file("root", _usd("out", "part + asked"), imports=("table-two",))
     program.map(period="2026-10", until="2027-09-30")
@@ -373,7 +372,7 @@ def _dated(name: str, *versions: tuple[str, str | None, str], **extra) -> dict:
 
 
 def test_what_only_the_next_year_reads_may_begin_with_it(program: Program) -> None:
-    # An older number of the page itself would be left out.
+    # An older number of the page itself would need an entry.
     out = _since(_usd("out", "part + asked"), "2020-01-01")
     program.file("root", out, imports=("table-one",))
     program.file(

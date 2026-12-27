@@ -410,7 +410,9 @@ class Program:
 # --- the build ---------------------------------------------------------------------
 
 
-def _run(what: str, command: Sequence[object], tree: Path, work: Path) -> None:
+def _run(
+    what: str, command: Sequence[object], tree: Path, work: Path, result: Path
+) -> None:
     try:
         done = subprocess.run(
             [str(part) for part in command],
@@ -425,7 +427,10 @@ def _run(what: str, command: Sequence[object], tree: Path, work: Path) -> None:
         raise CompileError(f"the {what} did not finish: {error}") from error
     if done.returncode:
         said = (done.stderr.strip() or done.stdout.strip()).splitlines()[-3:]
+        said = said or [f"it says nothing and returns {done.returncode}"]
         raise CompileError(f"the {what} refuses the program: {' '.join(said)[:1000]}")
+    if not result.is_file():  # Reading a pipe could wait for ever.
+        raise CompileError(f"no program came out: the {what} leaves no file")
 
 
 def _object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -472,14 +477,14 @@ def compile_program(
                 tree, spec = joined.root, joined.spec
             composed = _fresh(work) / "composed.yaml"
             command = [tools.composer, spec, "-o", composed, "--rulespec-root", tree]
-            _run("composer", command, tree, work)
+            _run("composer", command, tree, work, composed)
             check(composed)
             if joined is not None:
                 check_composed_program(joined, composed)
             require_each_name_once(composed, tree)
             compiled = _fresh(work) / "compiled.json"
             command = ["compile", "--program", composed, "--output", compiled]
-            _run("engine", [tools.engine, *command], tree, work)
+            _run("engine", [tools.engine, *command], tree, work, compiled)
             return Program(json.loads(compiled.read_bytes(), object_pairs_hook=_object))
         except CompileError:
             raise

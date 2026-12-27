@@ -14,6 +14,7 @@ import pytest
 import yaml
 
 from axiom_encode import program_assemble as pa
+from axiom_encode.program_build import assemble_and_build
 from axiom_encode.program_facts import (
     FACTS_FILE,
     FACTS_SCHEMA,
@@ -21,7 +22,6 @@ from axiom_encode.program_facts import (
     FactsError,
     load_facts,
 )
-from axiom_encode.program_left_out import assemble_what_stays
 from tests.eval_evidence_fixtures import TEST_APPLY_PUBLIC_KEY_B64
 from tests.program_stand_in import (
     MEANS,
@@ -156,7 +156,7 @@ class Program:
     def assemble(self) -> pa.Assembly:
         slot_map = pa.load_slot_map(self.slots)
         inputs = pa._load_inputs(self.root, slot_map)
-        return assemble_what_stays(self.root, slot_map, inputs, MEANS)
+        return assemble_and_build(self.root, slot_map, inputs, MEANS)
 
     def reasons(self) -> list[str]:
         """Each refusal. That it can't be built counts only if nothing else is refused:
@@ -616,7 +616,10 @@ def test_an_open_name_is_a_listed_fact(program: Program) -> None:
         "not on the list of facts"
     ]
     write_facts(program.root, {**FACTS, "away": ("Household", "yes or no")})
-    assert program.checked() == []
+    # The preview of the refused program isn't the program.
+    [why] = program.checked()
+    assert "committed bytes differ" in why and "-# REFUSED" in why
+    assert program.check() == []
 
 
 @pytest.mark.parametrize(

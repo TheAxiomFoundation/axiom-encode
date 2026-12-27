@@ -73,7 +73,7 @@ def stage_joined_checkout(
     Raises ``DatedRuleJoinError`` when the program reaches two years and the
     rule does not allow the join. ``work`` holds at most one staged checkout;
     one of an earlier program is removed first. A ``spec`` outside the checkout
-    stays where it is.
+    stays where it is, and then no program file of the checkout is read.
     """
     checkout, spec = Path(checkout).resolve(), Path(spec).resolve()
     # The engine refuses a root that is an alias of its own path.
@@ -105,7 +105,7 @@ def stage_joined_checkout(
 
     # The engine resolves a checkout by its name, so the copy keeps it.
     root = stage_parent / checkout.name
-    _copy_yaml_tree(checkout, root)
+    _copy_yaml_tree(checkout, root, programs=checkout in spec.parents)
     for target in scope:
         source, destination = modules.files[target], _module_file(root, target)
         if source == _module_file(checkout, target) and not destination.exists():
@@ -432,7 +432,7 @@ def _is_copied_name(name: str) -> bool:
     )
 
 
-def _copy_yaml_tree(checkout: Path, root: Path) -> None:
+def _copy_yaml_tree(checkout: Path, root: Path, *, programs: bool) -> None:
     """Copy the program specs and the modules of each jurisdiction, byte for byte.
 
     Nothing else at the top of the checkout is copied: the engine also looks for
@@ -447,6 +447,7 @@ def _copy_yaml_tree(checkout: Path, root: Path) -> None:
         names[:] = sorted(name for name in names if not name.startswith((".", "_")))
         if source == checkout:
             names[:] = [name for name in names if _is_top_directory(name)]
+            names[:] = [name for name in names if programs or name != "programs"]
             file_names = []
         for name in (*names, *file_names):
             if name.endswith((".yaml", ".yml")) or name in names:

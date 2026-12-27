@@ -25,9 +25,9 @@ its day is 0 at any time. A list has no days in the engine. It takes in whoever
   missing;
 * ``people_is_one_list``: only if the list fills several relations of the program:
   1, or a stop when they don't hold the same number of people;
-* ``answer_<output>``: the page's answer, once every list is stated. It has the
-  program's first and last day. Other months get no answer: the amounts behind it
-  may be those of another year.
+* ``answer_<output>``: the page's answer, once every list is stated. It begins on the
+  program's first day and ends with the last one on which its month or year can begin.
+  Other months get no answer: the amounts behind it may be those of another year.
 """
 
 from __future__ import annotations
@@ -42,9 +42,10 @@ PERSON = "Person"
 ANSWER = "answer_"
 #: What the head of a program file says about them.
 HEADER = (
-    "# Ask this program for its answer_... outputs. A page's own rule can still be\n"
-    "# asked by its full address, but then nothing stops an answer about a household\n"
-    "# of which nobody is stated.\n"
+    "# A page's own rule can still be asked by its full address, but then nothing stops\n"
+    "# an answer about a household of which nobody is stated. Leave the program's own\n"
+    "# lists, stated_in_..., alone: people who are given there aren't checked.\n"
+    "# Ask this program for these outputs, each for just such a period:\n"
 )
 SOURCE = "axiom-encode programs assemble"
 _A_STOP = f"{SOURCE}: a stop, no rule of law"

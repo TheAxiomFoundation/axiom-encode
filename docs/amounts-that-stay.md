@@ -1,9 +1,9 @@
 # Amounts that stay
 
-A program answers for a year. `axiom-encode programs amounts` lists every number
-that an answer reads, and says which ones began before that year. Such a number may
-still hold, like an age limit, or it may be last year's. Nothing in the rule files
-says which.
+A program answers for whole months, twelve at most. `axiom-encode programs amounts` lists
+every number that an answer reads, and says which ones began before the first of them.
+Such a number may still hold, like an age limit, or it may be last year's. Nothing in the
+rule files says which.
 
 `.axiom/composer/amounts-that-stay.jsonl` of a RuleSpec checkout says it, one line
 for one version of one rule and one program. Two readers, models of two companies, have
@@ -85,14 +85,11 @@ again.
   address of the first year's file, and that file's law isn't the one that states the
   number. The declared year has to cover it.
 
-It names each rule that an answer reads and that has no version on some day of the
-year, and returns 1 for that too. Two kinds of the assembler's own rules may have none:
-
-- the numbers by which it stops a program. They're known by their name, their days, their
-  source and their formula together;
-- an answer after its last day. An answer ends with the last day on which its period can
-  begin: December 1 for a month and January 1 for a year, in a program of one calendar
-  year. It's known by its name and its source, and it has no address.
+It names each rule that an answer reads and that has no version on some day up to the
+last day, and returns 1 for that too. Only the numbers by which the assembler stops a
+program may have none. They're known by their name, their first and last day (9999-12-31),
+their source and their formula together. An answer of the assembler ends with the last day
+on which its month or year can begin, and what it reads counts until that one is over.
 
 ## What a reader does
 
@@ -155,10 +152,17 @@ its public key with `--corpus-release-public-key`.
 
 ## What a program does with it
 
-`axiom-encode programs assemble` leaves out every output that reads an older number
-without an entry that holds, and names it in the program's head with the number, the
-rule and the reason. The other outputs stay. If there are entries, it needs `--corpus`,
-because an entry is bound to the stored law.
+`axiom-encode programs assemble` refuses a program if one of its outputs reads an older
+number without an entry that holds. It names all of them at once: the output, the number,
+the page that states it, and the last day on which the output reads it. Then either the
+request does without these outputs, or the numbers are read:
+
+1. `programs assemble --dry-run --emit FILE` writes the refused program too, and returns 1.
+2. `programs entries propose --program FILE LAST_DAY` writes down what has to be read in
+   it (see "How to make an entry").
+
+If there are entries, `programs assemble` needs `--corpus`, because an entry is bound to
+the stored law.
 
 Two cases need no entry or can't have one:
 
@@ -169,11 +173,10 @@ Two cases need no entry or can't have one:
   rule that it replaces, and that address doesn't say which law states it. The assembler
   looks for such rules in every file that the program loads.
 
-For how long a number is read is asked for each output by itself.
-
-The program's own outputs, `answer_...`, end with its last day. A rule of a page can
-still be asked by its full address, and then it gives the number of its page, also an
-older one.
+**For how long a number is read** is asked for each output by itself, up to the program's
+last day. That's later than the last day on which an answer can begin: in a program that
+answers until December 31, a monthly answer begins on December 1 at the latest and a
+yearly one on January 1, and the number has to hold to the end of that month or year.
 
 ## What an entry doesn't say
 
