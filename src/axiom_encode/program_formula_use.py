@@ -15,10 +15,8 @@ reading. Callers treat both as "cannot tell", never as "fits".
 from __future__ import annotations
 
 import functools
-from collections.abc import Callable, Collection
+from collections.abc import Callable
 from dataclasses import dataclass
-
-from axiom_encode.formula_tokens import formula_identifiers
 
 YES_NO = "yes or no"
 MONEY = "Money"
@@ -151,61 +149,6 @@ def formula_relations(formula: str) -> frozenset[str]:
             found.add(node.args[0].id)
         nodes.extend(fn.children(node))
     return frozenset(found)
-
-
-#: The words of a formula that are neither a name nor a function.
-_WORDS = frozenset(
-    "and or not if elif else match _ true false True False period_start period_end".split()
-)
-#: How a formula may read a list, and how many names each function takes. ``sum`` takes
-#: ``list.fact``. Every pinned engine reads these, and the rule files use no other form.
-LIST_FORMS = (
-    "len(list), sum(list.fact), count_where(list, fact) or sum_where(list, fact, fact)"
-)
-_LIST_CALLS = {"len": 1, "count_where": 2, "sum_where": 3}
-
-
-def not_understood(
-    formula: str, reads: Collection[str], lists: Collection[str], *, of_a_filter: bool
-) -> list[str]:
-    """What a formula has in it that nobody here can tell for certain.
-
-    The stops of a program follow what its formulas read. So each word has to be a name
-    that the formula ``reads``, a function or a word of the language. The name of a list
-    stands in one of ``LIST_FORMS`` or nowhere, and in a filter nowhere at all: there,
-    the engine can take it for the question whether somebody is on that list.
-    """
-
-    from axiom_encode.harness import formula_nodes as fn
-
-    if (tree := _tree(formula)) is None:
-        return []  # The assembler refuses a formula that doesn't parse.
-    nodes, called, misused = [tree], set(), set()
-    while nodes:
-        node = nodes.pop()
-        parts = list(fn.children(node))
-        if isinstance(node, fn.Call):
-            called.add(node.func)
-            if node.func == "sum" or node.func in _LIST_CALLS:
-                if node.func == "sum" and parts and isinstance(parts[0], fn.Attribute):
-                    parts = [*fn.children(parts[0]), fn.Name(parts[0].attr), *parts[1:]]
-                wanted = _LIST_CALLS.get(node.func, 2)
-                bare = len(parts) == wanted and not node.keywords
-                bare = bare and all(isinstance(part, fn.Name) for part in parts)
-                if of_a_filter or not bare:
-                    misused.add(node.func)
-                parts = parts[1:]
-        elif isinstance(node, fn.Name) and node.id in lists:
-            misused.add(node.id)
-        elif isinstance(node, fn.Attribute):
-            misused.add(node.attr)
-        nodes += parts
-    unknown = formula_identifiers(formula) - set(reads) - called - _WORDS
-    where = "in a filter" if of_a_filter else f"otherwise than in {LIST_FORMS}"
-    return [
-        *(f"has the word {word}, which nobody here knows" for word in sorted(unknown)),
-        *(f"has {word} {where}" for word in sorted(misused)),
-    ]
 
 
 def formula_uses(

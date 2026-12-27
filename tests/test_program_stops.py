@@ -296,129 +296,82 @@ def test_an_answer_without_a_stop_for_its_kind_is_refused(program: Program) -> N
     ]
 
 
-@pytest.mark.parametrize("thing", ["Asset", "CoverageMonth", "Payment"])
-@pytest.mark.parametrize("formula", ["sum({}.price)", "len({}) * 10"])
-def test_a_list_of_things_is_refused(program: Program, thing: str, formula) -> None:
-    bills = _of("bill_of_home", thing, "Household")
-    program.file("root", bills, _usd("out", formula.format("bill_of_home")))
-    program.map()
-    write_facts(program.root, {"price": (thing, "amount")})
-    assert program.reasons() == [
-        f"people bill_of_home: {MANUAL}/root#out reads a list of {thing} of a "
-        "Household. The engine takes a list that nobody gave for an empty one, and the "
-        "program has no stop for that yet"
-    ]
-
-
-def _filter(name: str, source: str, formula: str, *pair: str) -> dict:
-    return {
-        "name": name,
-        "kind": "derived_relation",
-        "derived_relation": {
-            "arity": 2,
-            "source_relation": source,
-            "slot_entities": list(pair),
-        },
-        "versions": [{"effective_from": "2026-01-01", "formula": formula}],
-    }
-
-
-def _reads_things(program: Program) -> str:
-    """The one refusal, and that it is the one for a list of things."""
-
-    [reason] = program.reasons()
-    assert "The engine takes a list that nobody gave for an empty one" in reason
-    return reason.partition(". The engine takes")[0]
-
-
-def test_a_list_of_things_is_refused_wherever_it_is_read(program: Program) -> None:
-    # The list of a person, behind a filter, two imports away from the output.
-    bills = _of("bill_of_person", "Payment", "Person")
-    late = _filter("late_bill", "bill_of_person", "price > 10", "Payment", "Person")
-    owes = _yes("owes", "len(late_bill) > 0", entity="Person")
-    program.file("bills", bills, late, owes)
-    program.file("middle", _yes("late", "owes", entity="Person"), imports=("bills",))
-    out = _yes("out", "count_where(member_of_home, late) > 0")
-    program.file("root", RELATION, out, imports=("middle",))
-    program.map()
-    write_facts(program.root, {"price": ("Payment", "amount")}, program.lists())
-    assert _reads_things(program) == (
-        f"people late_bill: {MANUAL}/bills#owes reads a list of Payment of a Person"
-    )
-
-
-@pytest.mark.parametrize("thing", ["Asset", "CoverageMonth", "Payment"])
-def test_the_things_of_somebody_on_the_list_are_a_list_too(
-    program: Program, thing: str
-) -> None:
-    # Whoever is among the payees of a payment has that one, and maybe others.
-    payees = _of("payees", "Person", thing)
-    multiple = _yes("multiple", "len(payees) > 1", entity="Person")
-    out = _yes("out", "count_where(payees, multiple) > 0", entity=thing)
-    program.file("root", payees, multiple, out)
-    program.map()
-    assert _reads_things(program) == (
-        f"people payees: {MANUAL}/root#multiple reads a list of {thing} of a Person"
-    )
+ONLY = ": a program is only about AssistanceUnit, Family, Household, Person, SnapUnit, "
+ONLY += "TanfUnit, TaxUnit"
 
 
 @pytest.mark.parametrize(
-    ("formula", "odd"),
+    ("pair", "things"),
     [
-        # Another function on a list, or one that the pinned engines read differently.
-        ("if asked: min_where(member_of_home, pay, adult) else: 0", "member_of_home"),
-        ("if asked: max_where(member_of_home, pay, adult) else: 0", "member_of_home"),
-        ("only_related(member_of_home, pay)", "member_of_home"),
-        ("len(member_of_home.pay)", "len"),
-        ("count_where(member_of_home, not adult)", "count_where"),
-        ("sum_where(member_of_home, pay)", "sum_where"),
-        ("sum(pay)", "sum"),
-        ("len(None)", "None"),
-        # One name has one meaning.
-        ("sum(member_of_home.paid)", "paid"),
-        ("count_where(member_of_home, paid)", "paid"),
-        ("if paid == true: 1 else: 0", "paid"),
-        # A word that the tree of the formula doesn't show, or shows as something else.
-        ("if case > 0: 1 else: 0", "case"),
-        ("match 0:\n    size => 1\n    _ => 0", "size"),
-        ("size/rooms + 1", "size/rooms"),
-        ("null + 1", "null"),
+        (("Payment", "Household"), "Payment"),
+        (("Household", "Asset"), "Asset"),
+        (("Person", "CoverageMonth"), "CoverageMonth"),
+        (("QualityYear", "StateAgency"), "QualityYear and StateAgency"),
     ],
 )
-def test_a_formula_has_only_what_the_program_knows(
-    program: Program, formula: str, odd: str
+@pytest.mark.parametrize("read", [True, False])
+def test_a_list_of_things_is_refused_wherever_it_is_loaded(
+    program: Program, pair: tuple[str, str], things: str, read: bool
 ) -> None:
-    paid = _of("paid", "Payment", "Person")
-    helpers = [
-        _rule(name, "Household", "Integer", "len(member_of_home)")
-        for name in ("case", "size", "rooms")
-    ]
-    out = _rule("out", "Household", "Integer", formula)
-    program.file("root", RELATION, paid, *helpers, out)
+    program.file("bills", _of("bills", *pair))
+    formula = "len(bills)" if read else "asked"
+    program.file("home", _usd("home", formula), imports=("bills",))
+    program.file("root", _usd("out", "home"), imports=("home",))
     program.map()
-    refused = [why for why in program.reasons() if why.startswith("rule out: ")]
-    assert len(refused) == 1
-    assert f"has the word {odd}, " in refused[0] or f"has {odd} otherwise" in refused[0]
-
-
-@pytest.mark.parametrize(
-    "formula", ["len(payees) > 1", "payees", "count_where(payees, adult) > 1"]
-)
-def test_a_filter_asks_about_no_list(program: Program, formula: str) -> None:
-    payees = _of("payees", "Person", "Payment")
-    some = _filter("some", "payees", formula, "Person", "Payment")
-    program.file("root", payees, some, _yes("out", "len(some) > 0", entity="Payment"))
-    program.map()
-    assert any(
-        why.startswith(f"rule some: {MANUAL}/root#some has ") and " in a filter" in why
-        for why in program.reasons()
+    assert (
+        f"list bills: {MANUAL}/bills#bills is a list with {things}{ONLY}"
+        in program.reasons()
     )
 
 
-def test_an_answer_about_one_thing_reads_no_list(program: Program) -> None:
-    program.file("root", _usd("out", "price * 2", entity="Payment"))
+SAYS_NOTHING = "is a list, and its file doesn't say which two it relates"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"arity": 2},
+        {"arity": 2, "arguments": ["Household"]},
+        {"arity": 3, "arguments": ["Household", "Person", "Person"]},
+        {"arity": 2, "arguments": ["Person", "Household"], "predicate": "other"},
+    ],
+)
+def test_a_list_that_does_not_say_whom_it_relates_is_refused(
+    program: Program, body: dict
+) -> None:
+    silent = {"name": "silent", "kind": "data_relation", "data_relation": body}
+    program.file("root", silent, _usd("out", "asked"))
     program.map()
-    write_facts(program.root, {"price": ("Payment", "amount")})
+    [reason] = program.reasons()
+    assert reason.startswith(f"list silent: {MANUAL}/root#silent {SAYS_NOTHING}")
+    assert reason.endswith(ONLY)
+
+    grown = {"name": "grown", "kind": "derived_relation", "derived_relation": body}
+    grown["versions"] = [{"effective_from": "2026-01-01", "formula": "adult"}]
+    program.file("root", grown, _usd("out", "asked"))
+    [reason] = program.reasons()
+    assert reason.startswith(f"list grown: {MANUAL}/root#grown {SAYS_NOTHING}")
+
+
+@pytest.mark.parametrize("entity", ["Asset", "Payment", "StateAgency"])
+@pytest.mark.parametrize("formula", ["7", "price * 2"])
+def test_no_output_rests_on_a_rule_about_a_thing(
+    program: Program, entity: str, formula: str
+) -> None:
+    worth = _usd("worth", formula, entity=entity)
+    program.file("root", worth, _usd("half", "worth / 2"), _usd("out", "half + 1"))
+    program.map()
+    write_facts(program.root, {**FACTS, "price": (entity, "amount")})
+    why = (
+        f"rule worth: {MANUAL}/root#worth is about {entity}, and an output rests on it"
+    )
+    assert program.reasons() == [f"{why}{ONLY}"]
+
+    # Asked for itself, it is refused too. Loaded only, it changes nothing.
+    program.map(outputs=("worth",))
+    assert program.reasons() == [f"{why}{ONLY}"]
+    program.file("root", worth, _usd("half", "worth / 2"), _usd("out", "asked + 1"))
+    program.map()
     assert program.reasons() == []
 
 

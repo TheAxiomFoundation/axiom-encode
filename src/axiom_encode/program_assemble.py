@@ -160,7 +160,6 @@ from axiom_encode.program_formula_use import (
     formula_uses,
     measure_of,
     misfit,
-    not_understood,
 )
 from axiom_encode.program_stops import (
     ALWAYS,
@@ -1501,16 +1500,6 @@ def _rule_refusals(result: Walk, dated: Mapping[Rule, list[str]]) -> list[Refusa
                 why.append("states no unit")
         if any(formula_names(formula) is None for formula in rule.formulas):
             why.append("has a formula that cannot be read")
-        why += dict.fromkeys(
-            odd
-            for formula in rule.formulas
-            for odd in not_understood(
-                formula,
-                formula_reads(formula),
-                result.relations,
-                of_a_filter=rule.source is not None,
-            )
-        )
         why += dated.get(rule, ())
         if rule.kind == _PARAMETER_KIND:
             others = [read for read in rule.reads if read in result.reached]
@@ -1540,6 +1529,52 @@ def _output_refusals(slot_map: SlotMap, result: Walk) -> list[Refusal]:
     return refusals
 
 
+#: Whom a program may answer for, and whom its lists may name.
+_UNITS = frozenset(
+    {
+        PERSON,
+        "AssistanceUnit",
+        "Family",
+        "Household",
+        "SnapUnit",
+        "TanfUnit",
+        "TaxUnit",
+    }
+)
+_NO_THINGS = f": a program is only about {', '.join(sorted(_UNITS))}"
+
+
+def _thing_refusals(
+    asked: Iterable[Rule], result: Walk, loaded: Iterable[Module]
+) -> list[Refusal]:
+    """What the program has to do with things that are neither people nor their units.
+
+    The engine takes a list that nobody gave for an empty one. And it works out a rule
+    about a payment on the record of the household whose rule reads it. So no loaded
+    file may have a list with such a thing, and no output may rest on a rule about one.
+    """
+
+    found = []
+    for rule in (rule for module in loaded for rule in module.rules):
+        if not _is_relation(rule):
+            continue
+        if rule.members is None:
+            why = (
+                "is a list, and its file doesn't say which two it relates in a form "
+                "that can be read here"
+            )
+        elif things := sorted(set(rule.members) - _UNITS):
+            why = f"is a list with {' and '.join(things)}"
+        else:
+            continue
+        found.append(Refusal(rule.name, "list", f"{rule.ref} {why}{_NO_THINGS}"))
+    for rule in sorted(_way(result).on(asked, None), key=lambda rule: rule.ref):
+        if rule.entity is not None and rule.entity not in _UNITS:
+            why = f"is about {rule.entity}, and an output rests on it"
+            found.append(Refusal(rule.name, "rule", f"{rule.ref} {why}{_NO_THINGS}"))
+    return found
+
+
 def _base_relation(
     relation: Rule, homes: Mapping[str, Sequence[Rule]]
 ) -> tuple[Rule | None, str]:
@@ -1559,11 +1594,6 @@ def _base_relation(
     return relation, ""
 
 
-#: What a household, a unit or a person can have none of. The engine counts none too if
-#: nobody gave the list, so a count of zero says nothing until a program can ask.
-_THINGS = frozenset({"Asset", "CoverageMonth", "Payment"})
-
-
 def _count_misfit(
     reader: Rule, base: Rule, output: Rule, through: Rule | None
 ) -> str | None:
@@ -1576,14 +1606,9 @@ def _count_misfit(
     if member is None:
         return f"{reader.ref} is about {own}, and {base.ref} relates {pair}"
     if member != PERSON:
-        if member in _THINGS:
-            return (
-                f"{reader.ref} reads a list of {member} of a {own}. The engine takes a "
-                "list that nobody gave for an empty one, and the program has no stop "
-                "for that yet"
-            )
-        # Somebody who is counted in this relation has at least that household.
-        if through == base:
+        # Somebody who is counted in this relation has at least that household. A list
+        # of anything but people and their units is refused as a whole.
+        if member not in _UNITS or through == base:
             return None
         way_out = (
             f"ask about the {member} instead, with a rule that counts the {own} in "
@@ -2060,6 +2085,7 @@ def assemble(
         for target in sorted(_import_closure(scope_targets, modules))
         if target in modules
     ]
+    refusals.extend(_thing_refusals(asked, final, loaded))
     refusals.extend(_open_names(slot_map.outputs, final, facts, loaded))
     spec: dict[str, Any] = {
         "program": slot_map.program,
