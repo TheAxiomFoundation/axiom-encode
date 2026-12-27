@@ -410,6 +410,18 @@ def test_a_module_that_makes_no_such_claim_is_no_accept(tmp_path, empty, module)
         _run(tmp_path, entry, release)
 
 
+def test_a_record_of_who_sets_a_value_is_no_rule(tmp_path, empty):
+    record = {"kind": "source_relation", "source_relation": {"type": "delegates"}}
+    entry, release = empty(rules=[{"name": "authority", **record}])
+    assert _run(tmp_path, entry, release)["answer"] == "refuse"
+
+
+def test_a_module_that_the_analysis_cannot_read_is_no_accept(tmp_path, empty):
+    entry, release = empty("This page intentionally left blank", rules=None)
+    with pytest.raises(cc.CheckCaseError, match="did not run"):
+        _run(tmp_path, entry, release)
+
+
 def test_an_empty_module_case_needs_the_release_and_no_start(tmp_path, empty):
     entry, _release = empty()
     with pytest.raises(cc.CheckCaseError, match="needs the corpus: "):

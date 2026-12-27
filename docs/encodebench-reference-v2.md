@@ -848,8 +848,8 @@ Three families of checks have a runner:
   release. Such a case names one start, and only a finding on that start counts.
   The case is judged as a new candidate without amendment context.
 - **The empty-module check** (`complete-source-unit:non-computational/unproven`)
-  judges a module without rules and deferrals. Such a module claims that the unit
-  states nothing to compute. The check believes it only for a proven form (a blank
+  judges a module without rules and deferrals. A `delegates` record is no rule. Such
+  a module claims that the unit states nothing to compute. The check believes it only for a proven form (a blank
   page, a reference list and three more) and reads the heading of the row and of its
   siblings for that proof.
 
@@ -861,12 +861,15 @@ drawn mostly from starts that a proposed rule (#3023) refuses, so these counts a
 no rate of wrong starts. That rule is parked: it refuses 13 of the 19, and also 12
 of the 18 right starts.
 
-**First empty-module cases: 8 units with a rule**, all `active`. The encoder gave an
+**First empty-module cases: 6 units with a rule**, all `active`. The encoder gave an
 empty module, and two blind readers say with high confidence that the text states a
-rule. The check refuses all 8. They fail when a wider list of proven forms lets one of
-them pass. They come from 39 such units: 29 where a reader was less sure and 2 that
-the bound release does not resolve are left out. The cases are chosen by the readers'
-answer, so they give no rate, and no case asks yet for a right empty module.
+rule. The check refuses all 6. They fail when a wider list of proven forms lets one of
+them pass. They come from 39 empty modules that a reader contradicts. Left out are 29
+where the two readers were less sure or one of them saw no rule, 2 that the bound
+release does not resolve, 1 on which later readers disagree, and 1 that only opens a
+rule of the next blocks. The pool was units without an accepted module, and the
+readers' answer chose the cases, so they give no rate. No case asks yet for a right
+empty module.
 
 Left out of the starts: 3 Idaho starts on which later readers disagree. The 67
 manual starts on which both readers say "the page does not show when the rule

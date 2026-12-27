@@ -3,18 +3,6 @@ corpus:
   release: us-rulespec-2026-12-15-ecfr-273-4-stored-text
   release_content_sha256: 5f87cbf00e36278f9ab0977700bd945403196bf687b4831e68087d0a0cb75cfd
 cases:
-- id: empty-us-il-manual-dhs-csmm-17455-block-3
-  citation: us-il/manual/dhs/csmm/17455/block-3
-  check: complete-source-unit:non-computational/unproven
-  expect: refuse
-  status: active
-  inputs:
-    module_sha256: 536a3f461f17892f9b8d380e528cf88b2d2214a9340bd92cf4c75d693f10c171
-    source_sha256: 8de4606bd6bd3bc4adf9a4c1bd91a89a6e614c52f8f1ec91ceec49805980614c
-  labels:
-    from: readers
-    readers: 2
-    read_on: '2026-12-25'
 - id: empty-us-pa-manual-dhs-snap-504-application-504-2-place-of-application-block-1
   citation: us-pa/manual/dhs/snap/504-application-504-2-place-of-application/block-1
   check: complete-source-unit:non-computational/unproven
@@ -23,18 +11,6 @@ cases:
   inputs:
     module_sha256: 02b4b98a31447fc59b8462b25a1d8b38db3607d2b1b20fea5a9e889b7b654625
     source_sha256: ea7cc1adfc2fa1c7f5ff8760e37a7c665f41a8ccc574a0ef71eb89518ecabf8f
-  labels:
-    from: readers
-    readers: 2
-    read_on: '2026-12-25'
-- id: empty-us-pa-manual-dhs-snap-511-living-arrangements-511-2-homeless-persons-block-4
-  citation: us-pa/manual/dhs/snap/511-living-arrangements-511-2-homeless-persons/block-4
-  check: complete-source-unit:non-computational/unproven
-  expect: refuse
-  status: active
-  inputs:
-    module_sha256: 037825a7557ac850cb5b7d466a64e100ee5746776b6987ba27b99025682be082
-    source_sha256: 4da006fc6ee876a25b39402edcb1296523c2b6957a9fd07197b66f34d4f96ed5
   labels:
     from: readers
     readers: 2

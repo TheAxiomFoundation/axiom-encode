@@ -259,19 +259,10 @@ def _files_of(case: CheckCase, bundle: Path) -> dict[str, str]:
     return texts
 
 
-def _paired_case_findings(case: CheckCase, texts: Mapping[str, str]) -> int:
-    where = f"case {case.case_id}"
-    module = texts["module"]
-    payload = _yaml(module, f"{where}: module")
-    _need(
-        not (isinstance(payload, dict) and payload.get("imports")),
-        where,
-        "the module has imports, and this check follows them",
-    )
-    tests = _yaml(texts["tests"], f"{where}: tests")
-    if isinstance(tests, dict):
-        tests = tests.get("cases")  # the validator reads both forms
-    _need(isinstance(tests, list) and tests, where, "the tests are no list of cases")
+def _findings(
+    case: CheckCase, module: str, source: str, tests: Sequence[Any], **row: Any
+) -> int:
+    """How often the validator's analysis of the unit reports the case's check."""
     profile = pipeline._numeric_profile_for_citation_path(case.citation)
     bindings = pipeline.collect_artifact_numeric_bindings(
         module,
@@ -280,7 +271,7 @@ def _paired_case_findings(case: CheckCase, texts: Mapping[str, str]) -> int:
     )
     analysis = source_completeness.analyze_complete_source_unit(
         module,
-        texts["source"],
+        source,
         corpus_citation_path=case.citation,
         test_cases=tests,
         extract_numeric_occurrences=functools.partial(
@@ -294,11 +285,28 @@ def _paired_case_findings(case: CheckCase, texts: Mapping[str, str]) -> int:
         numeric_value_is_grounded=pipeline.numeric_value_is_grounded,
         artifact_numeric_values=tuple(value for _name, value in bindings),
         artifact_numeric_bindings=bindings,
+        **row,
     )
     # These two say that the analysis did not run, so no finding means nothing.
     not_run = [str(i) for i in analysis.issues if str(i).startswith(_NOT_RUN)]
-    _need(not not_run, where, f"the check did not run: {not_run[:1]}")
+    _need(not not_run, f"case {case.case_id}", f"the check did not run: {not_run[:1]}")
     return sum(str(getattr(i, "check", "")) == case.check for i in analysis.issues)
+
+
+def _paired_case_findings(case: CheckCase, texts: Mapping[str, str]) -> int:
+    where = f"case {case.case_id}"
+    module = texts["module"]
+    payload = _yaml(module, f"{where}: module")
+    _need(
+        not (isinstance(payload, dict) and payload.get("imports")),
+        where,
+        "the module has imports, and this check follows them",
+    )
+    tests = _yaml(texts["tests"], f"{where}: tests")
+    if isinstance(tests, dict):
+        tests = tests.get("cases")  # the validator reads both forms
+    _need(isinstance(tests, list) and tests, where, "the tests are no list of cases")
+    return _findings(case, module, texts["source"], tests)
 
 
 def _row_and_payload(
@@ -329,16 +337,16 @@ def _empty_module_findings(
         f"case {case.case_id}",
         "the module has a rule or a deferral, so it makes no such claim",
     )
-    issues, _proof = non_computational.non_computational_unit_issues(
-        payload,
+    return _findings(
+        case,
+        texts["module"],
         resolved.body,
-        corpus_citation_path=case.citation,
+        (),
         unit_heading=non_computational.corpus_unit_heading(case.citation, release),
         sibling_headings=non_computational.corpus_sibling_headings(
             case.citation, release
         ),
     )
-    return len(issues)
 
 
 def _start_findings(
