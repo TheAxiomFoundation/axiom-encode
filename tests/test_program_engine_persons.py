@@ -22,12 +22,14 @@ from tests.process_limits import HANG_TIMEOUT_SECONDS
 from tests.real_engine import require_program_tools
 from tests.test_program_assemble import STATE, write_facts
 from tests.test_program_assemble_check import COMMIT
+from tests.test_program_assemble_joins import stated_list
 from tests.test_program_stops import (
     MANUAL,
     MONTH,
     PROGRAM_FILE,
     RELATION,
     Program,
+    _of,
     _rule,
     _usd,
     _yes,
@@ -39,7 +41,7 @@ PAY = {"ann": "100", "bo": "20", "cy": "3"}
 BARRED = {"ann": False, "bo": True, "cy": False}
 
 
-@pytest.fixture
+@pytest.fixture(params=["member_of_home", "person_here"])
 def ask(tmp_path: Path, monkeypatch, request):
     """Ask the assembled program, with each file's list as given: (part's, root's)."""
 
@@ -52,10 +54,19 @@ def ask(tmp_path: Path, monkeypatch, request):
     size = _rule(
         "size", "Household", "Integer", "count_where(member_of_home, takes_part)"
     )
-    program.file("part", RELATION, takes_part, size)
+    earned = _usd("earned", "if takes_part: wage else: 0", entity="Person")
+    program.file("part", RELATION, takes_part, size, earned)
+    own_list = request.param
     counted = _usd("counted", "if takes_part: pay else: 0", entity="Person")
-    out = _usd("out", "sum(member_of_home.counted)")
-    program.file("root", RELATION, counted, out, imports=("part#takes_part",))
+    rules = [
+        _usd("out", f"sum({own_list}.counted)"),
+        # The other file's results stand in the sum and in the count themselves.
+        _usd("direct", f"sum({own_list}.earned)"),
+        _rule("number", "Household", "Integer", f"count_where({own_list}, takes_part)"),
+    ]
+    relation = _of(own_list, "Person", "Household")
+    imports = ("part#takes_part", "part#earned")
+    program.file("root", relation, counted, *rules, imports=imports)
     for file in ("part", "root"):
         # This engine forgets the first day of a rule that has no last day.
         path = root / STATE / f"{file}.yaml"
@@ -64,9 +75,12 @@ def ask(tmp_path: Path, monkeypatch, request):
             for version in rule.get("versions", ()):
                 version["effective_to"] = "2026-12-31"
         path.write_text(yaml.safe_dump(page, sort_keys=False))
-    program.map(outputs=("out", "size"))
+    program.map(outputs=("out", "size", "direct", "number"))
     facts = {"barred": ("Person", "yes or no"), "pay": ("Person", "amount")}
-    write_facts(root, facts, program.lists())
+    facts["wage"] = ("Person", "amount")
+    both = (f"{MANUAL}/part", "member_of_home"), (f"{MANUAL}/root", own_list)
+    fills = [f"{file}#relation.{name}" for file, name in both]
+    write_facts(root, facts, [stated_list("people", *fills, about="Household")])
 
     def run(*command, text: str | None = None) -> subprocess.CompletedProcess:
         return subprocess.run(
@@ -112,17 +126,21 @@ def ask(tmp_path: Path, monkeypatch, request):
             for name, kind, values in (
                 ("part#input.barred", "bool", BARRED),
                 ("root#input.pay", "decimal", PAY),
+                ("part#input.wage", "decimal", PAY),
             )
             for who in dict.fromkeys(people)
             if (name.rpartition(".")[2], who) not in without
         ]
         relations = [
             {
-                "name": f"{MANUAL}/{file}#relation.member_of_home",
+                "name": f"{MANUAL}/{file}#relation.{name}",
                 "tuple": [who, "home"],
                 "interval": MONTH,
             }
-            for file, given in (("part", part), ("root", own))
+            for file, name, given in (
+                ("part", "member_of_home", part),
+                ("root", own_list, own),
+            )
             for who in given.split()
         ]
         query = {
@@ -149,12 +167,14 @@ def test_a_person_is_the_same_on_both_lists(ask) -> None:
     # Everybody but bo: 100 + 3.
     for own in ("ann bo cy", "cy bo ann", "bo cy ann"):
         assert ask("ann bo cy", own) == "103"
+        assert ask("ann bo cy", own, "answer_direct") == "103"
+        assert ask("ann bo cy", own, "answer_number") == "2"
     assert ask("ann cy", "cy ann") == "103"
     assert ask("ann bo", "bo ann") == "100"
 
 
 def test_somebody_on_one_list_only(ask) -> None:
-    same = "state_the_same_people_in_every_relation_of_member_of_home"
+    same = "state_the_same_people_in_every_relation_of_people"
     for part, own in (("ann bo", "ann bo cy"), ("ann bo cy", "ann bo")):
         assert same in ask(part, own)
     # As many people on both lists, and not the same ones: the program doesn't see it.
