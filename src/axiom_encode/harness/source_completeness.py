@@ -34014,6 +34014,13 @@ def _companion_test_issues(
         dependency_cache=formula_dependency_cache,
         execution_cache=formula_execution_cache,
         local_module=local_module,
+        row_conditions=_row_conditions_shown_both_ways(
+            principal_rules,
+            {**parameter_rules, **principal_rules, **(input_declarations or {})},
+            (module_payload or {}).get("rules") or (),
+            asserted_by_rule,
+            local_module,
+        ),
     )
     if student_loan is not None:
         missing_formula_branches = (
@@ -36925,6 +36932,7 @@ def _unwitnessed_formula_branches(
     local_relation_context: object | None = None,
     execution_content: str | None = None,
     local_module: str | None = None,
+    row_conditions: frozenset[str] = frozenset(),
 ) -> tuple[SourceStructureBranch, ...]:
     """Consume each executed rule/case witness for at most one source formula."""
 
@@ -36954,6 +36962,7 @@ def _unwitnessed_formula_branches(
             dependency_cache=dependency_cache,
             execution_cache=execution_cache,
             local_module=local_module,
+            row_conditions=row_conditions,
         )
         for branch in branches
     }
@@ -37925,6 +37934,7 @@ def _formula_branch_test_witnesses(
     printed_operations: _PrintedOperationContext | None = None,
     local_corroboration: object | None = None,
     local_module: str | None = None,
+    row_conditions: frozenset[str] = frozenset(),
     recorded_counts: Mapping[str, int] | None = None,
 ) -> set[tuple[str, str]]:
     # A good execution must never hide another invalid source-owned version,
@@ -37943,12 +37953,6 @@ def _formula_branch_test_witnesses(
         extract_numeric_occurrences=extract_numeric_occurrences,
     )
     witnesses: set[tuple[str, str]] = set()
-    row_conditions = _row_conditions_shown_both_ways(
-        principal_rules,
-        operand_declarations or principal_rules,
-        asserted_by_rule,
-        local_module,
-    )
     for rule_name in sorted(rule_names):
         rule = principal_rules[rule_name]
         has_branching_formula = _rule_has_branching_formula(rule)
@@ -43073,6 +43077,7 @@ def _row_condition(
 def _row_conditions_shown_both_ways(
     principal_rules: Mapping[str, dict[str, Any]],
     declarations: Mapping[str, dict[str, Any]],
+    listed_rules: Sequence[object],
     asserted_by_rule: Mapping[str, Sequence[dict[str, Any]]],
     local_module: str | None,
 ) -> frozenset[str]:
@@ -43084,8 +43089,10 @@ def _row_conditions_shown_both_ways(
     runner doesn't take spoils the evidence.
     """
 
+    if not listed_rules:
+        return frozenset()
     shown = set()
-    unclear = _names_that_can_hide_a_version(declarations)
+    unclear = _names_that_can_hide_a_version(listed_rules, declarations)
     for name, rule in principal_rules.items():
         if rule.get("dtype") != "Judgment" or rule.get("entity") != "Person":
             continue
@@ -43112,29 +43119,41 @@ def _row_conditions_shown_both_ways(
 
 
 def _names_that_can_hide_a_version(
-    declarations: Mapping[str, dict[str, Any]],
+    rules: Sequence[object], declarations: Mapping[str, dict[str, Any]]
 ) -> set[str]:
     """The names that a walk from formula to formula can't follow to every version.
 
-    A relation can be read under its member's name, and can take its rows from a path
-    or from another relation of this file. A rule can hold its formula outside its
-    versions.
+    ``rules`` are the file's rules as listed: the engine joins two entries of one
+    name, and ``declarations`` hold only one of them. A ``sets`` record gives its
+    target another rule's versions. A relation can be read under its member's name,
+    and can take its rows from a path or from another relation of this file. A rule
+    can hold its formula outside its versions.
     """
 
-    relations = {
-        name: spec
-        for name, rule in declarations.items()
+    listed = [rule for rule in rules if isinstance(rule, Mapping)]
+    names = [str(rule.get("name") or "").strip() for rule in listed]
+    relations = [
+        (name, spec)
+        for name, rule in zip(names, listed, strict=True)
         if isinstance(spec := rule.get("derived_relation"), Mapping)
+    ]
+    unclear = {name for name, count in Counter(names).items() if count > 1}
+    unclear |= {
+        str(record.get("target")).rsplit("#", 1)[-1].strip()
+        for rule in listed
+        if isinstance(record := rule.get("source_relation"), Mapping)
+        and record.get("type") == "sets"
     }
-    unclear = {name for name, rule in declarations.items() if rule.get("formula")}
+    unclear |= {name for name, rule in declarations.items() if rule.get("formula")}
     unclear |= {
         str(member)
-        for name, spec in relations.items()
+        for name, spec in relations
         if (member := spec.get("member_relation")) and member != name
     }
-    known = unclear | relations.keys()
-    for name, spec in relations.items():
-        rows = str(spec.get("source_relation")).rsplit("#", 1)[-1]
+    known = unclear | {name for name, _spec in relations}
+    for name, spec in relations:
+        source = spec.get("source_relation", spec.get("source"))
+        rows = str(source).rsplit("#", 1)[-1]
         if spec.get("source_path") or rows.removeprefix("relation.") in known:
             unclear.add(name)
     return unclear

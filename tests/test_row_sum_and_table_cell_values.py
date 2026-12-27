@@ -471,11 +471,8 @@ def test_a_condition_with_a_second_version_stays_refused(hops, count):
     assert findings(source, payload, cases) == ([] if count == 1 else [FORMULA])
 
 
-@pytest.mark.parametrize("count", [1, 2])
-@pytest.mark.parametrize("alias", [False, True])
-def test_a_condition_that_reads_a_limit_with_a_second_version_stays_refused(
-    alias, count
-):
+def with_an_age_limit(limits, *more):
+    """A person's rule that reads the limit ``older_age``; persons of 20 and 70."""
     source, payload, cases = with_a_person_rule(
         allotment(SUM), versions=versions(1, "person_age >= older_age")
     )
@@ -486,17 +483,62 @@ def test_a_condition_that_reads_a_limit_with_a_second_version_stays_refused(
         rows = item["input"].get(f"{PREFIX}#relation.member_of_household")
         for row in rows or [item["input"]]:
             row[age] = 20 if row.pop(young) else 70
-    dated = [
+    payload["rules"][1:1] = [
+        *(
+            rule(name, "Integer", "", source[:1], kind="parameter", versions=dated)
+            for name, dated in limits
+        ),
+        *more,
+    ]
+    return source, payload, cases
+
+
+def ages(count):
+    """Versions of an age limit, one a year."""
+    return [
         version | {"formula": str(60 + number)}
         for number, version in enumerate(versions(count, ""))
     ]
-    limits = {"older_age": dated}
+
+
+@pytest.mark.parametrize("count", [1, 2])
+@pytest.mark.parametrize("alias", [False, True])
+def test_a_condition_that_reads_a_limit_with_a_second_version_stays_refused(
+    alias, count
+):
+    limits = [("older_age", ages(count))]
     if alias:
-        limits = {"older_age": versions(1, "cutoff"), "cutoff": dated}
-    for name, dates in limits.items():
-        limit = rule(name, "Integer", "", source[:1], kind="parameter", versions=dates)
-        payload["rules"].insert(1, limit)
-    assert findings(source, payload, cases) == ([] if count == 1 else [FORMULA])
+        limits = [("older_age", versions(1, "cutoff")), ("cutoff", ages(count))]
+    expected = [] if count == 1 else [FORMULA]
+    assert findings(*with_an_age_limit(limits)) == expected
+
+
+def test_a_limit_declared_twice_stays_refused():
+    """The engine joins the two entries to one limit with two versions."""
+    first, second = ages(2)
+    limits = [("older_age", [first]), ("older_age", [second])]
+    assert findings(*with_an_age_limit(limits)) == [FORMULA]
+
+
+def test_a_limit_that_another_limit_sets_stays_refused():
+    """The engine gives the limit both versions of the other one."""
+    record = {
+        "type": "sets",
+        "target": f"{PREFIX}#older_age",
+        "value": f"{PREFIX}#state_age",
+        "basis": {"delegation": f"{PREFIX}#delegation"},
+    }
+    setting = {
+        "name": "state_age_sets_older_age",
+        "kind": "source_relation",
+        "source": "synthetic",
+        "source_relation": record,
+    }
+    limits = [("older_age", ages(1)), ("state_age", ages(2))]
+    assert findings(*with_an_age_limit(limits, setting)) == [FORMULA]
+    # Any other record leaves the limit as it is.
+    record["type"] = "restates"
+    assert findings(*with_an_age_limit(limits, setting)) == []
 
 
 def relation(name, formula, rows, **more):
@@ -523,12 +565,13 @@ def with_a_rule_over_visits(read, *relations, count=1):
             row[f"{PREFIX}#relation.visit_of_person"] = [
                 {f"{PREFIX}#input.minutes": minutes}
             ]
-    least = [
-        version | {"formula": str(60 + number)}
-        for number, version in enumerate(versions(count, ""))
-    ]
     limit = rule(
-        "least_minutes", "Integer", "", source[:1], kind="parameter", versions=least
+        "least_minutes",
+        "Integer",
+        "",
+        source[:1],
+        kind="parameter",
+        versions=ages(count),
     )
     payload["rules"][1:1] = [limit, *relations]
     return source, payload, cases
@@ -581,6 +624,26 @@ def test_a_relation_read_in_another_way_stays_refused(read, relations, count):
     assert FORMULA in findings(*built)
 
 
+@pytest.mark.parametrize("count", [1, 2])
+def test_a_relation_through_the_short_field_name_stays_refused(count):
+    """The engine reads ``source`` as ``source_relation``."""
+    late = relation("late_visits", "minutes > 0", "long_visits")
+    fields = late["derived_relation"]
+    fields["source"] = fields.pop("source_relation")
+    longer = relation("long_visits", LONG, "visit_of_person")
+    built = with_a_rule_over_visits("len(late_visits) > 0", longer, late, count=count)
+    assert FORMULA in findings(*built)
+
+
+@pytest.mark.parametrize("read", ["long_visits", "visits"])
+def test_a_relation_declared_twice_stays_refused(read):
+    """Also under a member's name that only the first entry has."""
+    first = relation("long_visits", LONG, "visit_of_person", **MEMBER)
+    second = relation("long_visits", "minutes > 65", "visit_of_person")
+    built = with_a_rule_over_visits(f"len({read}) > 0", first, second)
+    assert FORMULA in findings(*built)
+
+
 def test_a_condition_with_its_formula_outside_its_versions_stays_refused():
     source, payload, cases = with_a_person_rule(allotment(SUM))
     condition = next(r for r in payload["rules"] if r["name"] == "person_is_elderly")
@@ -602,6 +665,15 @@ def test_a_share_taken_off_twice_stays_refused():
         income = item["output"][f"{PREFIX}#{AMOUNT}"]
         item["output"][f"{PREFIX}#allotment"] = float(1000 - Decimal("0.6") * income)
     assert findings(source, payload, cases) == [FORMULA]
+
+
+def test_a_function_that_stands_twice_counts_as_a_name():
+    source, payload, cases = allotment(SUM)
+    payload["rules"][-1]["versions"][0]["formula"] = (
+        f"max(0, maximum - max(0, income_share * {AMOUNT}))"
+    )
+    assert findings(source, payload, cases) == []
+    assert findings(*with_a_person_rule((source, payload, cases))) == [FORMULA]
 
 
 @pytest.mark.parametrize("asserted", [(True, False), (True,)])
