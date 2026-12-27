@@ -2027,6 +2027,26 @@ excuse a drop even in a citation such as "Public Law 117-169, 2022". Numbers
 immediately after "section", "Act" or "Act," do not count. A correct last version
 that quotes both the old sentence and the one that repeals it is refused.
 
+**An amount that "is not a multiple of" its unit.** Rounding to a multiple of $50 leaves a
+multiple of $50 as it is. So this sentence says the same without its "if":
+
+> If any increase under paragraph (1) is not a multiple of $50, such increase shall be
+> rounded to the next lowest multiple of $50.
+
+`complete-source-unit:tests/exception-pair-missing` asks for no pair of cases for it
+(`harness/rounding_condition.py`). The form is narrow:
+
+- The sentence is the whole clause, with its marker and one of three printed headings. It
+  has no other condition and no further consequence.
+- What isn't a multiple is an amount, an increase or an adjustment, named by a short list of
+  words. The same word, or "it", names what is rounded.
+- The unit is the same in both places. With two units the "if" would decide something.
+- The sentence says "rounded to the nearest", "next lowest" or "next lower" multiple.
+
+The rounding checks read the sentence as before. A rule that doesn't round is refused by
+`complete-source-unit:tests/rounding-formula-absent`. None of these checks asks for a case
+whose amount is a multiple already. The reviewer tries one: it has to stay as it is.
+
 **One sentence on a duty and its breach.** For
 `complete-source-unit:tests/exception-pair-missing` the check usually takes the first
 "when" or "if" of a clause for its condition. One sentence has its first "when" beside an

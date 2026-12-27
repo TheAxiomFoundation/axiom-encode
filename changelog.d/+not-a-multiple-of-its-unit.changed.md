@@ -1,0 +1,1 @@
+A sentence that only says "If the amount is not a multiple of $50, such amount shall be rounded to the nearest (next lowest, next lower) multiple of $50" no longer needs a pair of cases for its "if". The rounding itself is checked as before.
