@@ -1,7 +1,7 @@
 """Text around a source unit that decides how the unit applies.
 
-A unit's row holds its own text only. Two kinds of text outside it can decide
-what the unit does, and to whom. This module finds both for the encoder and
+A unit's row holds its own text only. Three kinds of text outside it can decide
+what the unit does, and to whom. This module finds it for the encoder and
 the reviewer.
 
 **Ancestors of a statute or regulation unit.** The words that say what a child
@@ -57,6 +57,22 @@ block does so is a question of meaning, so no block is selected: a block unit
 gets every other block of its page in page order. When their text is longer
 than ``PAGE_BLOCK_TEXT_LIMIT`` it gets none, and the context is *incomplete*:
 the pre-encode gate then stops the encode before any model call.
+
+**The parent sections of a manual section.** A manual that is cut at its printed
+sections stores the text of a section that stands before its first subsection
+or list item in the row of the section only. That text can limit what is below
+it ("This provision applies only to migrant or seasonal farm worker AGs."). A
+section gets the text of every section above it, outermost first. A row is a
+section above another when both come from the same document (the same source
+file, version and source URL) and the path says so: by a path segment
+(``part-x/a/5`` above ``part-x/a/5/b``) or by a printed number (``4.4`` above
+``4.4.2.B``). A table of contents limits nothing, so it is no parent: neither a
+contents page that is a document of its own nor a row that the corpus marks as
+contents (``unit_kind``). A parent whose row also prints the text of a row below it is
+reported and not given. When all parents together are longer than
+``PARENT_SECTION_TEXT_LIMIT`` none is given, nothing is cut, and the context is
+*incomplete*, as for a page that is too long. A unit that is a PDF page or a
+block of a page has no parent section.
 
 The result is context. It is not part of the unit: it never enters
 ``source.txt``, the unit body, the source attestation or the reviewed source
@@ -123,6 +139,14 @@ CHILD_TEXT_PRINTED = "text-of-a-lower-row-inside-this-row"
 #: counts the stored bodies; headings and labels come on top.
 PAGE_BLOCK_TEXT_LIMIT = 40_000
 _PAGE_BLOCK_PATH = re.compile(r"(?P<page>[^/]+/manual/.+)/block-(?P<number>[0-9]+)")
+#: The most text of parent sections that a manual section gets, in characters.
+#: It counts the stored bodies; headings and labels come on top.
+PARENT_SECTION_TEXT_LIMIT = 10_000
+_MANUAL_PATH = re.compile(r"[^/]+/manual/[^/]+/.+")
+_PAGE_OR_BLOCK = re.compile(r"(?:page|block)-[0-9]+")
+# A printed section number as a path segment: "4.4.2.B.4". Its first step is a
+# number, so "form-1.a" and a file name with a dot are none.
+_SECTION_NUMBER = re.compile(r"[0-9]+(?:\.[0-9A-Za-z]+)+")
 
 # A printed paragraph marker: digits, one or two letters, or a roman numeral,
 # in parentheses or before a full stop or a closing parenthesis. An inserted
@@ -192,13 +216,29 @@ class PageBlock:
 
 @dataclass(frozen=True)
 class IncompleteContext:
-    """The other blocks of a page are too long to give."""
+    """The other blocks of a page, or the parent sections, are too long to give.
+
+    ``page`` is the page, or the nearest parent section with text.
+    """
 
     page: str
     characters: int
+    parent_sections: bool = False
+
+    @property
+    def limit(self) -> int:
+        return (
+            PARENT_SECTION_TEXT_LIMIT if self.parent_sections else PAGE_BLOCK_TEXT_LIMIT
+        )
 
     @property
     def message(self) -> str:
+        if self.parent_sections:
+            return (
+                f"the sections above this unit have {self.characters} characters "
+                f"(limit {self.limit}), so a limit that one of them states cannot "
+                "be shown to the encoder"
+            )
         return (
             f"the other blocks of this unit's page have {self.characters} "
             f"characters (limit {PAGE_BLOCK_TEXT_LIMIT}), so a limit that one "
@@ -223,6 +263,12 @@ class SurroundingContext:
 
     def __bool__(self) -> bool:
         return self != SurroundingContext()
+
+    @property
+    def parent_sections(self) -> bool:
+        """Whether ``ancestors`` are sections of a manual."""
+
+        return any(_MANUAL_PATH.fullmatch(a.citation_path) for a in self.ancestors)
 
     @property
     def shows_whole_page(self) -> bool:
@@ -292,7 +338,7 @@ class SurroundingContext:
             payload["context_incomplete"] = {
                 "page": self.incomplete.page,
                 "characters": self.incomplete.characters,
-                "limit": PAGE_BLOCK_TEXT_LIMIT,
+                "limit": self.incomplete.limit,
             }
         return payload
 
@@ -836,6 +882,78 @@ def page_blocks(
     )
 
 
+def _paths_above_section(citation_path: str) -> list[str]:
+    """The paths above a manual section below its manual's root, nearest first."""
+
+    found: list[str] = []
+    path = citation_path
+    while _MANUAL_PATH.fullmatch(path):
+        folder, _, segment = path.rpartition("/")
+        numbered = _SECTION_NUMBER.fullmatch(segment) is not None
+        path = f"{folder}/{segment.rpartition('.')[0]}" if numbered else folder
+        found.append(path)
+    return found
+
+
+def _same_document(upper: ActiveCorpusBodyRow, lower: ActiveCorpusBodyRow) -> bool:
+    """Both rows state the same source file, version and source URL."""
+
+    return (
+        bool(upper.source_url and upper.row.source_path)
+        and upper.source_url == lower.source_url
+        and upper.row.source_path == lower.row.source_path
+        and upper.row.version == lower.row.version
+    )
+
+
+def parent_sections(
+    citation_path: str, rows: Mapping[str, ActiveCorpusBodyRow]
+) -> SurroundingContext:
+    """The text of the manual sections above ``citation_path``."""
+
+    if citation_path not in rows:
+        return SurroundingContext()
+    given: list[AncestorText] = []
+    unproven: list[UnprovenText] = []
+    for path in _paths_above_section(citation_path):
+        above = rows.get(path)
+        if (
+            above is None
+            or re.search(r"\w", above.body) is None
+            or above.metadata.get("unit_kind") == "contents"
+            or not _same_document(above, rows[citation_path])
+        ):
+            continue
+        printed = _squash(above.body)
+        if any(
+            path in _paths_above_section(below) and _squash(row.body) in printed
+            for below, row in rows.items()
+            if row.body.strip()
+        ):
+            unproven.append(UnprovenText(path, CHILD_TEXT_PRINTED))
+            continue
+        heading = _one_line(above.heading)
+        given.append(
+            AncestorText(
+                path,
+                (above.body.strip(),),
+                heading="" if _squash(heading) in printed else heading,
+            )
+        )
+    characters = sum(len(item.pieces[0]) for item in given)
+    incomplete = None
+    if characters > PARENT_SECTION_TEXT_LIMIT:
+        incomplete = IncompleteContext(
+            given[0].citation_path, characters, parent_sections=True
+        )
+        given = []
+    return SurroundingContext(
+        ancestors=tuple(reversed(given)),
+        unproven=tuple(reversed(unproven)),
+        incomplete=incomplete,
+    )
+
+
 def surrounding_context(
     citation_path: str | None, release: LocalCorpusRelease
 ) -> SurroundingContext:
@@ -854,6 +972,11 @@ def surrounding_context(
         top, build = parents[-1], ancestor_texts
     elif block is not None:
         top, build = block.group("page"), page_blocks
+    elif (
+        _MANUAL_PATH.fullmatch(citation_path)
+        and _PAGE_OR_BLOCK.fullmatch(citation_path.rpartition("/")[2]) is None
+    ):
+        top, build = "/".join(citation_path.split("/")[:3]), parent_sections
     else:
         return SurroundingContext()
     jurisdiction, document_class = citation_path.split("/")[:2]
@@ -884,23 +1007,48 @@ _PAGE_BLOCK_USE = """\
   that states it. A limit that a block states for its own item only does not
   apply to this unit."""
 
+_PARENT_SECTION_USE = """\
+- Read which people, cases and costs the parent sections let this unit cover.
+  When a parent section states a condition, an exception, a scope, a maximum or
+  the effect ("The following income will not count") for what stands below it,
+  this unit's rule must carry it: import the rule of the parent section that
+  decides it when the workspace has it, or else use an input that names the real
+  fact, never the section that states it. A number of the parent section comes
+  in the same way. An introduction, or a rule of the parent section about
+  another question, does not limit this unit."""
+
 
 def encoder_guidance(context: SurroundingContext | None) -> str:
     """The encoder prompt section; empty when there is no text to give."""
 
     text = context.text if context is not None else ""
     if context is not None and context.incomplete:
+        if context.incomplete.parent_sections:
+            unit, other, shown = (
+                "a section of a manual",
+                "A section above it",
+                "the parent sections were",
+            )
+        else:
+            unit, other, shown = (
+                "one block of a manual page",
+                "Another block",
+                "the page was",
+            )
         return f"""
-Surrounding context: NOT SHOWN. This unit is one block of a manual page, and
+Surrounding context: NOT SHOWN. This unit is {unit}, and
 {context.incomplete.message}.
-Another block can limit whom or what this unit covers. Say in `module.summary`
-that the page was not shown, and do not state that no such limit exists.
+{other} can limit whom or what this unit covers. Say in `module.summary`
+that {shown} not shown, and do not state that no such limit exists.
 """
     if context is None or not text:
         return ""
     if context.page_blocks:
         what = "the other blocks of this unit's manual page, in page order"
         use, owner = _PAGE_BLOCK_USE, "block"
+    elif context.parent_sections:
+        what = "the own text of the manual sections above this unit, outermost first"
+        use, owner = _PARENT_SECTION_USE, "section"
     else:
         what = "the own text of the units that contain this unit, outermost first"
         use, owner = _ANCESTOR_USE, "ancestor"
@@ -969,9 +1117,14 @@ Publisher heading of the source slice: {heading}. It stands over the slice, or o
 def _reviewer_text_guidance(context: SurroundingContext, *, marked: bool) -> str:
     text = context.text
     if context.incomplete:
+        slice_is, whose = (
+            ("a section of a manual", "its parent sections")
+            if context.incomplete.parent_sections
+            else ("one block of a manual page", "the page")
+        )
         return f"""
 
-Surrounding context: NOT SHOWN. The source slice is one block of a manual page, and {context.incomplete.message}. Do not state that the RuleSpec carries every limit of the page. Name this gap as a non-blocking note."""
+Surrounding context: NOT SHOWN. The source slice is {slice_is}, and {context.incomplete.message}. Do not state that the RuleSpec carries every limit of {whose}. Name this gap as a non-blocking note."""
     if not text:
         return ""
     if context.page_blocks:
@@ -984,6 +1137,21 @@ Surrounding context: NOT SHOWN. The source slice is one block of a manual page, 
             "A limit that a block states for its own item only does not count."
         )
         whole = "the other blocks, or omits their items, conditions or amounts"
+    elif context.parent_sections:
+        what = "the own text of the manual sections above this source slice, outermost first"
+        blocking = (
+            "a parent section states a condition, an exception, a scope, a maximum "
+            "or the effect for what stands below it, and the RuleSpec contradicts it "
+            "or gives the slice's effect to a person, case or cost outside it, and "
+            "no condition, import or input carries it. Example: the parent section "
+            "covers migrant farm workers only and the RuleSpec covers every "
+            "applicant. A limit that the RuleSpec takes from a parent section is in "
+            "the source, not invented."
+        )
+        whole = (
+            "a parent section, or omits its introduction or its rules about another "
+            "question"
+        )
     else:
         what = (
             "the own text of the units that contain this source slice, outermost first"
