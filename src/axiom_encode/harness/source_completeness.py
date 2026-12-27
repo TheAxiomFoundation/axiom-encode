@@ -5437,9 +5437,7 @@ def recognize_source_structure(
             )
         )
     # So does a text of _US_CODE_EXACT_RECORDS, in exactly its stored characters.
-    exact = _us_code_exact_branches(
-        source_text, corpus_citation_path, sentence_markers=sentence_markers
-    )
+    exact = _us_code_exact_branches(source_text, corpus_citation_path)
     if exact is not None:
         return _with_display_paths(exact)
     if view is None:
@@ -5462,113 +5460,82 @@ def recognize_source_structure(
     )
 
 
+# Whether the unit that is read now is stored without a blank at its edge. The check
+# strips a unit's text before it reads the outline.
+_STORED_WITHOUT_EDGES: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "stored_without_edges", default=True
+)
+
+
+@contextlib.contextmanager
+def stored_text_scope(unit_source_text: str) -> Iterator[None]:
+    """Let a record of ``_US_CODE_EXACT_RECORDS`` count only for the stored text."""
+
+    scope = _STORED_WITHOUT_EDGES.set(unit_source_text == unit_source_text.strip())
+    try:
+        yield
+    finally:
+        _STORED_WITHOUT_EDGES.reset(scope)
+
+
 def _us_code_exact_branches(
-    source_text: str, corpus_citation_path: str, *, sentence_markers: bool
+    source_text: str, corpus_citation_path: str
 ) -> tuple[SourceStructureBranch, ...] | None:
     """Read a text of ``_US_CODE_EXACT_RECORDS``, or None for every other call.
 
-    None also where the record would lose a label that the text's reading without this
-    list has at that place, or where its closing sentence is refused.
+    A record counts whole or not at all. Its digest and length have to be the text's.
+    Its outline gives each label a path of its own and keeps every label that the
+    reading without this list has at that place. Its closing passage starts inside the
+    last label below the provision that owns it.
     """
 
-    if type(source_text) is not str or type(corpus_citation_path) is not str:
+    records = {path: record for path, *record in _US_CODE_EXACT_RECORDS}
+    if (
+        not _STORED_WITHOUT_EDGES.get()
+        or not type(source_text) is type(corpus_citation_path) is str
+        or corpus_citation_path not in records
+    ):
         return None
-    records = [r for r in _US_CODE_EXACT_RECORDS if r[0] == corpus_citation_path]
-    if not records:
-        return None
+    sha256, length, closing = records[corpus_citation_path]
     digest = hashlib.sha256(source_text.encode("utf-8", "surrogatepass")).hexdigest()
-    for _path, sha256, length, closing in records:
-        if (sha256, length) == (digest, len(source_text)):
-            break
-    else:
+    if (digest, len(source_text)) != (sha256, length):
         return None
-    branches = _us_code_outline_source_structure(
-        source_text,
-        sentence_markers=sentence_markers,
-        readings=_us_code_outline_readings(source_text, without_earlier=True),
+    earlier, markers = _us_code_outline_readings(source_text, without_earlier=True)
+    branches = _recognize_source_structure(
+        source_text, sentence_markers=False, qualified_markers=markers
     )
-    if closing is not None:
-        branches = _with_closing_sentence(branches, source_text, *closing)
     unlisted = _recognize_source_structure(
         source_text,
-        sentence_markers=sentence_markers,
+        sentence_markers=False,
         leaf_roman_items=leaf_paragraph_roman_items(source_text, corpus_citation_path),
     )
-    if not branches or not _labels_at(unlisted) <= _labels_at(branches):
+    labels, kept = (
+        {(branch.start, branch.path[-1]) for branch in reading if branch.path}
+        for reading in (branches, unlisted)
+    )
+    paths = {branch.path for branch in branches}
+    if markers == earlier or len(paths) < len(branches) or not kept <= labels:
         return None
+    if closing is not None:
+        start, owner = closing
+        below = [b for b in branches if b.path != owner == b.path[: len(owner)]]
+        if not below or not below[-1].start < start < below[-1].end:
+            return None
+        branches = tuple(
+            replace(branch, end=start)
+            if branch in below and start < branch.end
+            else branch
+            for branch in branches
+        )
+        if not owner:
+            unit = SourceStructureBranch(
+                (), "source-unit", "source unit", "", start, length
+            )
+            branches = (*branches, unit)
     return tuple(
         replace(branch, text=source_text[branch.start : branch.end].strip())
         for branch in branches
     )
-
-
-def _labels_at(branches: Iterable[SourceStructureBranch]) -> set[tuple[int, str]]:
-    """Each label with the place where it stands, whatever it stands below."""
-
-    return {(branch.start, branch.path[-1]) for branch in branches if branch.path}
-
-
-def _has_a_number(sentence: str) -> bool:
-    """Whether a sentence holds a number, in figures or words, but a section's."""
-
-    rest = re.sub(r"\bsection \d+", " ", sentence, flags=re.IGNORECASE)
-    return any(map(str.isnumeric, rest)) or bool(
-        re.search(rf"\b{_ENGLISH_NUMBER_WORD}\b", rest, flags=re.IGNORECASE)
-    )
-
-
-def _with_closing_sentence(
-    branches: tuple[SourceStructureBranch, ...],
-    source_text: str,
-    label: tuple[str, ...],
-    owner: tuple[str, ...],
-) -> tuple[SourceStructureBranch, ...]:
-    """End a list before the sentence that closes it, or give no branches at all.
-
-    ``label`` is the last label of the list, and ``owner`` the provision above the list
-    that the Code prints the sentence at; ``()`` is the text itself. The sentence is one
-    line and all that stands between the label's own line and the owner's end. It holds
-    no number, because a limit is asked for only in the words before a list. The owner
-    has words of its own before the list, so that it is asked for at all.
-    """
-
-    paths = {branch.path: branch for branch in branches}
-    if label[: len(owner)] != owner or label == owner:
-        return ()
-    if label not in paths or (owner and owner not in paths):
-        return ()
-    begin = paths[owner].start if owner else 0
-    end = paths[owner].end if owner else len(source_text)
-    line_end = source_text.find("\n", paths[label].start, end)
-    start, sentence = line_end + 1, source_text[line_end + 1 : end].strip()
-    first = min(
-        branch.start
-        for branch in branches
-        if len(branch.path) > len(owner) and branch.path[: len(owner)] == owner
-    )
-    own_words = _strip_source_clause_marker(source_text[begin:first])
-    if (
-        not sentence
-        or "\n" in sentence
-        or sentence.startswith("(")
-        or any(start <= branch.start < end for branch in branches)
-        or _has_a_number(sentence)
-        or not re.search(r"\w", own_words)
-    ):
-        return ()
-    branches = tuple(
-        replace(branch, end=start)
-        if branch.end == end and len(branch.path) > len(owner)
-        else branch
-        for branch in branches
-    )
-    if owner:
-        # The owner's text already runs to its end.
-        return branches
-    whole = SourceStructureBranch(
-        (), "source-unit", "source unit", sentence, start, end
-    )
-    return (*branches, whole)
 
 
 def _recognize_source_structure(
@@ -5881,11 +5848,7 @@ def _recognize_source_structure(
 
 
 def _us_code_outline_source_structure(
-    source_text: str,
-    *,
-    sentence_markers: bool,
-    readings: tuple[tuple[_OutlineMarker, ...], tuple[_OutlineMarker, ...]]
-    | None = None,
+    source_text: str, *, sentence_markers: bool
 ) -> tuple[SourceStructureBranch, ...]:
     """Recognize a listed record with the U.S. Code levels below a clause.
 
@@ -5899,7 +5862,7 @@ def _us_code_outline_source_structure(
     whether each of its paths is right.
     """
 
-    legacy, enhanced = readings or _us_code_outline_readings(source_text)
+    legacy, enhanced = _us_code_outline_readings(source_text)
     branches = _recognize_source_structure(
         source_text, sentence_markers=sentence_markers, qualified_markers=enhanced
     )
@@ -6159,26 +6122,26 @@ _US_CODE_OUTLINE_RECORDS: tuple[tuple[str, str, int], ...] = (
 # 2026-12-26-usc-119-162-sections-24-32-152-title-26. Each reads its outline with the
 # U.S. Code levels below a clause, and only in exactly these characters: another
 # spelling of its line ends or a blank at its edge is another text. Each entry holds the
-# citation path, the SHA-256 and the length of the text. The fourth field names a
-# sentence without a label that closes a list: the last label of the list, and the
-# provision that the Code prints the sentence at, or ``()`` for the text itself.
-# tests/test_usc_26_outline_records.py holds the place of every label and sentence. A
+# citation path, the SHA-256 and the length of the text. The fourth field is for a
+# passage without a label that closes a list: where it starts, and the provision that the
+# Code prints it at, or ``()`` for the text itself.
+# tests/test_usc_26_outline_records.py holds the place of every label and passage. A
 # further text joins only when somebody other than its author has compared them with the
 # printed Code.
 _US_CODE_EXACT_RECORDS: tuple[
-    tuple[str, str, int, tuple[tuple[str, ...], tuple[str, ...]] | None], ...
+    tuple[str, str, int, tuple[int, tuple[str, ...]] | None], ...
 ] = (
     (
         "us/statute/26/24/d",
         "c54fb9972017129b144f483372b309efd17fa1bc6afa937175705b4d482c9698",
         2673,
-        (("1", "b", "ii", "ii"), ("1",)),
+        (878, ("1",)),
     ),
     (
         "us/statute/26/24/d/1",
         "9615aad1413bd212e35da1a5152ae4d3fafcdef0e099d13044cb2606cc781613",
         1301,
-        (("b", "ii", "ii"), ()),
+        (866, ()),
     ),
     (
         "us/statute/26/24/j",
@@ -6232,13 +6195,13 @@ _US_CODE_EXACT_RECORDS: tuple[
         "us/statute/26/32/i",
         "5f4ef63652c1f8d38587f07a13a22159cfae502f5186226b057021eb9f4fb1a4",
         1349,
-        (("2", "e", "ii"), ("2",)),
+        (1240, ("2",)),
     ),
     (
         "us/statute/26/32/i/2",
         "30635df9af7719339acc31e1f65d3b6b43747eaddd072dee099ac426b07c099b",
         1145,
-        (("e", "ii"), ()),
+        (1036, ()),
     ),
 )
 
@@ -10941,6 +10904,7 @@ def _unit_reading_scopes(
         _proven_printed_size_table_scope(corpus_citation_path, unit_source_text),
         _condition_cue_scope(corpus_citation_path),
         _counted_party_scope(unit_source_text),
+        stored_text_scope(unit_source_text),
     ):
         yield
 

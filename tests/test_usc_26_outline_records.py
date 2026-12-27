@@ -2,9 +2,9 @@
 
 ``usc_26_24_32_outline_places.jsonl`` names each listed text by its citation path, digest
 and length, with the place of every label in it: where the label stands, and its printed
-path below the row's own citation. ``closing`` names the sentences without a label that
-follow a list: where they start, the label before them, and the provision that the Code
-prints them at (``""`` is the row itself). The texts themselves are not in this
+path below the row's own citation. ``closing`` names the passage without a label that
+follows a list: where it starts, the label before it, and the provision that the Code
+prints it at (``""`` is the row itself). The texts themselves are not in this
 repository. They are those of the Office of the Law Revision Counsel, in axiom-corpus
 version
 ``2026-12-26-usc-119-162-sections-24-32-152-title-26``. The places were compared with the
@@ -16,7 +16,7 @@ the row joins the list, and answers these questions for each label:
 1. Does it stand below the label that the Code prints above it, and at that level?
 2. Is a label of the printed text missing, or does the list name one that the Code only
    refers to?
-3. Does a sentence without a label follow a list, and at which level is it printed?
+3. Does a passage without a label follow a list, and at which level is it printed?
 
 ``COMPARED`` is the digest of the places that were compared. A change of the places needs
 a new comparison and then its digest.
@@ -46,6 +46,8 @@ COMPARED = "fe1ebbd152a1f379b4c3f1b092ecef5231c04423d540615beb4d39508f33d686"
 ROWS = {row["citation_path"]: row for row in map(json.loads, PLACES_FILE.splitlines())}
 # The one text of the older list, _US_CODE_OUTLINE_RECORDS.
 XX = "us/statute/42/1396a/xx"
+# The stored texts of these rows have two line ends before the closing passage.
+TWO_LINE_ENDS = ("us/statute/26/24/d/1", "us/statute/26/32/i/2")
 XX_BODY = (FIXTURES / "usc_42_1396a_xx_body.txt").read_bytes().decode("utf-8")
 SPELLINGS = {
     "CR": lambda text: text.replace("\n", "\r"),
@@ -53,6 +55,7 @@ SPELLINGS = {
     "blanks before": lambda text: f"  {text}",
     "blanks before, CR": lambda text: "  " + text.replace("\n", "\r"),
     "line end behind": lambda text: f"{text}\n",
+    "blank behind": lambda text: f"{text} ",
 }
 
 
@@ -70,12 +73,11 @@ def _places(text: str, citation: str) -> list[list]:
     ]
 
 
-def _record(text: str, citation: str, *closing: str) -> tuple:
-    """An entry of the list. ``closing`` is a label and the provision above its list."""
+def _record(text: str, citation: str, start: int = 0, owner: str = "") -> tuple:
+    """An entry of the list, with the start and the owner of a closing passage."""
 
     digest = hashlib.sha256(text.encode()).hexdigest()
-    entry = tuple(_path(place) for place in closing) or None
-    return citation, digest, len(text), entry
+    return citation, digest, len(text), (start, _path(owner)) if start else None
 
 
 def _list(patch, *records: tuple) -> None:
@@ -89,7 +91,8 @@ def _path(place: str) -> tuple[str, ...]:
 def _row(citation: str) -> tuple:
     """The entry for the made-up text of a row."""
 
-    return _record(_filler(citation), citation, *ROWS[citation].get("closing", [])[1:])
+    start, _label, owner = ROWS[citation].get("closing", (0, "", ""))
+    return _record(_filler(citation), citation, start, owner)
 
 
 def _filler(citation: str) -> str:
@@ -97,12 +100,12 @@ def _filler(citation: str) -> str:
 
     row = ROWS[citation]
     text = ("words " * row["length"])[: row["length"] - 1] + "."
-    for start, path in row["places"]:
-        label = path[path.rindex("(") :]
-        line = f"{label} The rule"
-        text = f"{text[: start - 1]}\n" * (start > 0) + line + text[start + len(line) :]
-    for start, *_ in [row["closing"]] if "closing" in row else []:
-        text = f"{text[: start - 1]}\nThe words close{text[start + 15 :]}"
+    lines = [(at, path[path.rindex("(") :] + " The rule") for at, path in row["places"]]
+    lines += [(row["closing"][0], "The words close")] if "closing" in row else []
+    for at, line in lines:
+        ends = "\n" * (1 + (line.startswith("The") and citation in TWO_LINE_ENDS))
+        before = text[: at - len(ends)] + ends if at else ""
+        text = before + line + text[at + len(line) :]
     return text
 
 
@@ -112,7 +115,8 @@ def _filler(citation: str) -> str:
 def test_every_record_has_its_places_in_the_tests():
     expected = []
     for citation, row in ROWS.items():
-        closing = tuple(_path(place) for place in row.get("closing", [])[1:]) or None
+        start, _label, owner = row.get("closing", (0, "", ""))
+        closing = (start, _path(owner)) if start else None
         expected.append((citation, row["sha256"], row["length"], closing))
     assert completeness._US_CODE_EXACT_RECORDS == tuple(expected)
     assert len(ROWS) == 12
@@ -168,16 +172,68 @@ def test_labels_at_these_places_are_read_there(monkeypatch, citation):
 
 
 @pytest.mark.parametrize("citation", [c for c in ROWS if "closing" in ROWS[c]])
-def test_a_label_ends_where_the_closing_sentences_start(monkeypatch, citation):
+def test_a_label_ends_where_the_closing_passage_starts(monkeypatch, citation):
     text = _filler(citation)
     start, label, owner = ROWS[citation]["closing"]
+    ends = 1 + (citation in TWO_LINE_ENDS)
+    assert re.fullmatch(rf"[^\n]\n{{{ends}}}The", text[start - ends - 1 : start + 3])
     _list(monkeypatch, _row(citation))
     branches = {branch.path: branch for branch in _branches(text, citation)}
     for path, branch in branches.items():
         if branch.start < start < branch.end:
             assert path == _path(owner)
+    # Every other label ends where it ends without the passage.
+    _list(monkeypatch, (*_row(citation)[:3], None))
+    for branch in _branches(text, citation):
+        end = branches[branch.path].end
+        assert end == (start if start < branch.end != end else branch.end)
     assert branches[_path(label)].end == start
     assert branches[_path(owner)].text.endswith(text[start:].split("\n(")[0].strip())
+
+
+# -- all or nothing -----------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("citation", "change"),
+    [
+        ("us/statute/26/24/k/3", {1: "0" * 64}),
+        ("us/statute/26/24/k/3", {2: 1612}),
+        ("us/statute/26/24/k/3", {2: 1614}),
+        # A passage at a provision that isn't above the last label or doesn't exist, in
+        # another label, or behind the text.
+        ("us/statute/26/32/i", {3: (1240, ("2", "e", "ii"))}),
+        ("us/statute/26/32/i", {3: (1240, ("1",))}),
+        ("us/statute/26/32/i", {3: (1240, ("3",))}),
+        ("us/statute/26/32/i", {3: (900, ("2",))}),
+        ("us/statute/26/32/i", {3: (1349, ("2",))}),
+        ("us/statute/26/32/i/2", {3: (900, ())}),
+        ("us/statute/26/32/i/2", {3: (1145, ())}),
+    ],
+)
+def test_a_record_with_a_wrong_part_does_not_count(monkeypatch, citation, change):
+    text, record = _filler(citation), _row(citation)
+    _list(monkeypatch)
+    before = _branches(text, citation)
+    _list(monkeypatch, record)
+    assert _branches(text, citation) != before
+    _list(monkeypatch, tuple(change.get(n, part) for n, part in enumerate(record)))
+    assert _branches(text, citation) == before
+
+
+def test_a_record_with_another_outline_does_not_count(monkeypatch):
+    """Also its closing passage stays where it is read without the list."""
+
+    citation = "us/statute/26/32/i/2"
+    start, _label, owner = ROWS[citation]["closing"]
+    text = _filler(citation)
+    for old, new in (("(II) The", "(III) Te"), ("(E) The", "(D) The")):
+        assert text.count(old) == 1
+        changed = text.replace(old, new)
+        _list(monkeypatch)
+        before = _branches(changed, citation)
+        _list(monkeypatch, _record(changed, citation, start, owner))
+        assert _branches(changed, citation) == before
 
 
 # -- every other text ---------------------------------------------------------
@@ -191,6 +247,7 @@ def test_another_text_or_path_reads_as_without_the_list(monkeypatch, citation):
         (text[:-1], citation),
         (text, citation.replace("/26/", "/25/")),
         (text, f"{citation}/A"),
+        (type("Text", (str,), {})(text), citation),
         (text, citation.rpartition("/")[0]),
         (text.replace("\n", "\n  "), citation),
         *((spell(text), citation) for spell in SPELLINGS.values()),
@@ -206,6 +263,26 @@ def test_another_text_or_path_reads_as_without_the_list(monkeypatch, citation):
     assert [_branches(*other) for other in others] == before
     with pytest.raises(AssertionError, match="only a listed text"):
         _branches(text, citation)
+
+
+@pytest.mark.parametrize(
+    "spelling", ["blanks before", "line end behind", "blank behind"]
+)
+def test_the_whole_check_reads_only_the_stored_text(monkeypatch, spelling):
+    """The check strips the text before it reads the outline."""
+
+    text = SPELLINGS[spelling](RULE)
+    before, places = _missed(text, UNIT, PLACES), ["(A)(ii)(I)", "(A)(ii)(II)"]
+    assert before == _missed(RULE, UNIT, PLACES) != []
+    _list(monkeypatch, _record(RULE, UNIT))
+    assert _missed(RULE, UNIT, PLACES) == []
+    assert _missed(text, UNIT, PLACES) == before
+    # The scope ends with the check.
+    assert [path for _at, path in _places(RULE, UNIT)] == PLACES
+    # What the check reads without a list is the same in both texts.
+    _list(monkeypatch)
+    left = [place for place in PLACES if place not in places]
+    assert _missed(text, UNIT, left) == _missed(RULE, UNIT, left)
 
 
 @pytest.mark.parametrize("spelling", SPELLINGS)
@@ -243,6 +320,8 @@ def _listed(monkeypatch, text: str) -> list[str]:
 def test_subclauses_may_stand_between_the_first_two_subparagraphs(monkeypatch):
     assert _listed(monkeypatch, RULE) == PLACES
     assert [path for _start, path in _places(RULE, UNIT)] != PLACES
+    # The reader of the older list goes no further there.
+    assert completeness._us_code_outline_readings(RULE) == ((), ())
 
 
 @pytest.mark.parametrize(
@@ -271,19 +350,30 @@ def test_an_unproven_outline_keeps_the_earlier_reading(monkeypatch, old, new):
 def test_a_record_keeps_each_label_at_its_place(monkeypatch, change):
     """A reading that leaves (B) out, moves it or renames it does not count."""
 
-    earlier, read = (
-        _branches(RULE, UNIT),
-        completeness._us_code_outline_source_structure,
-    )
+    earlier, read = _branches(RULE, UNIT), completeness._recognize_source_structure
 
-    def reader(*args, **kwargs):
-        found = read(*args, **kwargs)
+    def reader(*args, qualified_markers=None, **kwargs):
+        found = read(*args, qualified_markers=qualified_markers, **kwargs)
+        if qualified_markers is None:
+            return found
         assert found[-1].path == ("b",)
         return (*found[:-1], *([replace(found[-1], **change)] if change else []))
 
     _list(monkeypatch, _record(RULE, UNIT))
     assert _branches(RULE, UNIT) != earlier
-    monkeypatch.setattr(completeness, "_us_code_outline_source_structure", reader)
+    monkeypatch.setattr(completeness, "_recognize_source_structure", reader)
+    assert _branches(RULE, UNIT) == earlier
+
+
+def test_each_label_has_a_path_of_its_own(monkeypatch):
+    earlier, read = _branches(RULE, UNIT), completeness._recognize_source_structure
+
+    def reader(*args, qualified_markers=None, **kwargs):
+        found = read(*args, qualified_markers=qualified_markers, **kwargs)
+        return found if qualified_markers is None else (*found, found[-1])
+
+    _list(monkeypatch, _record(RULE, UNIT))
+    monkeypatch.setattr(completeness, "_recognize_source_structure", reader)
     assert _branches(RULE, UNIT) == earlier
 
 
@@ -356,7 +446,7 @@ def test_a_finding_names_the_printed_place_of_a_subclause(monkeypatch, left_out)
     assert f"write `20 U.S.C. 9999(z)(1){left_out.lower()}`" in finding
 
 
-# -- a sentence that closes a list --------------------------------------------
+# -- a passage that closes a list ---------------------------------------------
 
 ABOVE = "us/statute/20/9999/z"
 GRANT = """\
@@ -370,7 +460,7 @@ GRANT = """\
 CLOSING = "If the school is closed, the grant under section 26(a) ends."
 WITHIN = "(A) (B) (B)(i) (B)(ii) (B)(ii)(I) (B)(ii)(II)".split()
 CLOSED = {
-    # The sentence belongs to the row itself, and to paragraph (1) of a longer row.
+    # The passage belongs to the row itself, and to paragraph (1) of a longer row.
     "row": (
         f"The grants are—\n{GRANT}{CLOSING}",
         UNIT,
@@ -390,12 +480,12 @@ CLOSED = {
 
 def _close(patch, name: str) -> tuple[str, str, str, list[str], str]:
     text, unit, owner, _places, _place = CLOSED[name]
-    _list(patch, _record(text, unit, f"{owner}(B)(ii)(II)", owner))
+    _list(patch, _record(text, unit, text.index(CLOSING), owner))
     return CLOSED[name]
 
 
 @pytest.mark.parametrize("name", CLOSED)
-def test_a_condition_of_a_closing_sentence_stays_asked_for(monkeypatch, name):
+def test_a_condition_of_a_closing_passage_stays_asked_for(monkeypatch, name):
     text, unit, owner, places, place = _close(monkeypatch, name)
     [pair] = _findings(text, unit, [*places, owner])
     assert "paired positive/blocking" in pair and "(II)" not in pair
@@ -403,7 +493,7 @@ def test_a_condition_of_a_closing_sentence_stays_asked_for(monkeypatch, name):
 
 
 @pytest.mark.parametrize("name", CLOSED)
-def test_a_closing_sentence_does_not_count_for_the_last_label(monkeypatch, name):
+def test_a_closing_passage_does_not_count_for_the_last_label(monkeypatch, name):
     text, unit, owner, places, _place = _close(monkeypatch, name)
     last = f"{owner}(B)(ii)(II)"
     others = [place for place in places if place != last]
@@ -417,94 +507,3 @@ def test_the_provision_above_the_list_is_asked_for_once(monkeypatch, name):
     text, unit, _owner, places, place = _close(monkeypatch, name)
     [finding] = _missed(text, unit, places)
     assert f"at {place} is neither" in finding
-
-
-def _refused(monkeypatch, text: str, unit: str, label: str, owner: str) -> bool:
-    """Whether an entry leaves the whole text as it is read without the list."""
-
-    _list(monkeypatch)
-    before = _branches(text, unit)
-    _list(monkeypatch, _record(text, unit))
-    assert _branches(text, unit) != before
-    _list(monkeypatch, _record(text, unit, label, owner))
-    return _branches(text, unit) == before
-
-
-def test_only_a_whole_reading_gets_a_closing_sentence():
-    text, _unit, owner, *_ = CLOSED["paragraph"]
-    branches = completeness._us_code_outline_source_structure(
-        text, sentence_markers=False
-    )
-
-    def cut(found) -> tuple:
-        places = _path(f"{owner}(B)(ii)(II)"), _path(owner)
-        return completeness._with_closing_sentence(tuple(found), text, *places)
-
-    assert len(cut(branches)) == len(branches)
-    # The provision above the list is missing, or a label stands in the sentence.
-    assert cut(branch for branch in branches if branch.path != _path(owner)) == ()
-    inside = replace(branches[-1], start=text.index("the grant under"))
-    assert cut([*branches, inside]) == ()
-
-
-REFUSED = {
-    "a number": "Income must be less than 500 dollars.",
-    "a number beside a section's": "Under section 26 the grant is $1.",
-    "a fraction": "The grant is ½ of the wages.",
-    "a number in words": "The grant is paid for twelve months.",
-    "a second line behind": f"{CLOSING}\nThe board decides.",
-    "a second line before": f"The board decides.\n\n{CLOSING}",
-    "a bracket first": "(LLC) This is a limited company.",
-}
-
-
-@pytest.mark.parametrize("name", CLOSED)
-@pytest.mark.parametrize("sentence", REFUSED)
-def test_a_record_with_another_closing_sentence_does_not_count(
-    monkeypatch, name, sentence
-):
-    text, unit, owner, *_ = CLOSED[name]
-    label = f"{owner}(B)(ii)(II)"
-    assert not _refused(monkeypatch, text, unit, label, owner)
-    changed = text.replace(CLOSING, REFUSED[sentence])
-    assert _refused(monkeypatch, changed, unit, label, owner)
-
-
-@pytest.mark.parametrize(
-    ("name", "old", "new"),
-    [
-        # The provision above the list has no words of its own.
-        ("row", "The grants are—\n", ""),
-        ("paragraph", "(1) Grants ", "(1)\n"),
-        # No line behind the label's own.
-        *((name, f"\n{CLOSING}", "") for name in CLOSED),
-        *((name, f"\n{CLOSING}", f" {CLOSING}") for name in CLOSED),
-    ],
-)
-def test_a_record_of_another_list_does_not_count(monkeypatch, name, old, new):
-    text, unit, owner, *_ = CLOSED[name]
-    assert text.count(old) == 1
-    changed = text.replace(old, new)
-    assert _refused(monkeypatch, changed, unit, f"{owner}(B)(ii)(II)", owner)
-
-
-@pytest.mark.parametrize(
-    ("label", "owner"),
-    [
-        # No such label, no such provision, one beside the label, the label itself.
-        ("(B)(ii)(III)", ""),
-        ("(B)(ii)(II)", "(C)"),
-        ("(B)(ii)(II)", "(A)"),
-        ("(B)(ii)(II)", "(B)(ii)(II)"),
-        # Another label of the list, whose line isn't the last one.
-        ("(B)(ii)(I)", ""),
-        ("(B)(ii)", ""),
-        ("(A)", ""),
-    ],
-)
-def test_a_record_with_a_wrong_place_does_not_count(monkeypatch, label, owner):
-    text, unit, *_ = CLOSED["row"]
-    assert _refused(monkeypatch, text, unit, label, owner)
-    # Also where other words stand between two labels.
-    text = text.replace("(I) lives", "see below:\n(I) lives")
-    assert _refused(monkeypatch, text, unit, label, owner)
