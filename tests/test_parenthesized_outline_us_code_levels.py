@@ -97,6 +97,17 @@ def _record(text: str, citation: str) -> tuple[str, str, int]:
     )
 
 
+@pytest.fixture(autouse=True)
+def _without_the_address(monkeypatch):
+    """Switch off the reading that the address us/statute/42/1396a/xx opens.
+
+    It gives the signed body the listed places too, without a list
+    (test_the_address_alone_gives_the_official_places_of_1396a_xx). The tests here tell
+    the listed reading from the one that has neither.
+    """
+    monkeypatch.setattr(completeness_module, "us_code_upper_unit_items", lambda *_: ())
+
+
 @contextlib.contextmanager
 def _listing(*records: tuple[str, str, int]):
     """Replace ``_US_CODE_OUTLINE_RECORDS``; with no argument, list nothing."""
@@ -349,9 +360,8 @@ rules:
 
 
 def test_with_no_record_listed_the_signed_body_misses_the_olrc_outline():
-    # Unlisted, the subclauses become phantom subparagraphs, so the list
-    # matters. If this starts to fail, the unlisted reading has learned these
-    # levels and the record can leave the list.
+    # Without the list and the address, the subclauses become phantom
+    # subparagraphs.
     body = _signed_body()
     with _listing():
         assert not _is_listed(body, _XX_CITATION)

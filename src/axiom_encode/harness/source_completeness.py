@@ -89,6 +89,7 @@ from axiom_encode.harness.leaf_paragraph_roman import (
     LeafRomanItem,
     leaf_paragraph_roman_items,
     us_code_unit_chain,
+    us_code_upper_unit_items,
 )
 from axiom_encode.harness.list_lead_in_join import list_lead_in_join_issues
 from axiom_encode.harness.manual_locator_metadata import (
@@ -5437,15 +5438,36 @@ def recognize_source_structure(
             )
         )
     if view is None:
-        return _with_display_paths(
-            _recognize_source_structure(
+        branches = _recognize_source_structure(
+            source_text,
+            sentence_markers=sentence_markers,
+            leaf_roman_items=leaf_paragraph_roman_items(
+                source_text, corpus_citation_path
+            ),
+        )
+        items = us_code_upper_unit_items(source_text, corpus_citation_path)
+        if items:
+            placed = _recognize_source_structure(
                 source_text,
                 sentence_markers=sentence_markers,
-                leaf_roman_items=leaf_paragraph_roman_items(
-                    source_text, corpus_citation_path
-                ),
+                qualified_markers=[
+                    _OutlineMarker(
+                        item.marker_start,
+                        item.path,
+                        "paragraph" if item.label.isdigit() else "letter",
+                        f"({item.label})",
+                    )
+                    for item in items
+                ],
             )
-        )
+            before, after = (
+                {(source_text.find(x.label, x.start), x.label) for x in found}
+                for found in (branches, placed)
+            )
+            # The address gives a label another place. It never takes one away.
+            if before <= after:
+                branches = placed
+        return _with_display_paths(branches)
     # The view has the offsets of `source_text`, so each excerpt is taken from
     # the caller's text.
     return _with_display_paths(

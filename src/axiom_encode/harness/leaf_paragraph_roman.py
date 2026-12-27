@@ -43,6 +43,12 @@ from a regulation:
   that does not (skipped, repeated, attached as ``(ii)(I)``, bracketed) proves
   the reading wrong or partial, so the whole unit keeps the other readers'
   reading.
+
+A subsection or a paragraph of the Code opens it one or two levels higher, where a
+clause of it has subclauses (``us_code_upper_unit_items``). The list of
+``us/statute/20/9999/z`` can only be paragraphs, and that of ``.../z/1`` only
+subparagraphs. The other readers take a capital for a letter, so they put a subclause
+(I) beside the subparagraphs.
 """
 
 from __future__ import annotations
@@ -82,6 +88,13 @@ _US_CODE_UNIT = re.compile(
     r"(?:(?P<subsection>(?P<letter>[a-z])(?P=letter){0,2})/)?"
     r"(?P<paragraph>[1-9]\d*)/"
     r"(?P<subparagraph>(?P<capital>[A-Z])(?P=capital)?)(?:/(?P<clause>[ivxl]+))?"
+)
+# The units above those: us/statute/<title>/<section>/<subsection>[/<paragraph>], or a
+# paragraph that stands directly under its section.
+_US_CODE_UPPER_UNIT = re.compile(
+    r"us/statute/\d+/\d[0-9A-Za-z\u2013-]*/"
+    r"(?:(?P<subsection>(?P<letter>[a-z])(?P=letter){0,2})(?:/(?P<paragraph>[1-9]\d*))?"
+    r"|(?P<alone>[1-9]\d*))"
 )
 # Any label that leads a line, with whatever follows it.
 _US_CODE_LINE_LABEL = re.compile(
@@ -278,6 +291,10 @@ def _capital(ordinal: int) -> str:
     return chr(ord("A") + ordinal - 1) if ordinal <= 26 else ""
 
 
+def _number(ordinal: int) -> str:
+    return str(ordinal)
+
+
 def _item(ordinal: int) -> str:
     return _capital(ordinal).lower() * 2
 
@@ -444,8 +461,36 @@ def _read_run(
     return tuple(items)
 
 
+def us_code_upper_unit_items(
+    text: str, corpus_citation_path: str
+) -> tuple[LeafRomanItem, ...]:
+    """Return every item of a U.S. Code subsection or paragraph, or nothing.
+
+    The address proves the level of the unit's own list: ``us/statute/20/9999/z`` can
+    only list paragraphs, and ``.../z/1`` only subparagraphs. The rule for the lower units
+    holds from there down, so every label that leads a line takes its place or the result
+    is empty. It is empty too unless a clause has subclauses, which is where a reader that
+    knows no subclauses goes wrong.
+    """
+
+    match = _US_CODE_UPPER_UNIT.fullmatch(corpus_citation_path)
+    if match is None:
+        return ()
+    paragraph = match.group("paragraph") or match.group("alone")
+    levels = (_capital, *_US_CODE_LEVELS)
+    items = _us_code_unit_items(
+        text,
+        paragraph or match.group("subsection"),
+        levels if paragraph else (_number, *levels),
+        0,
+        len(text),
+    )
+    subclause = 3 if paragraph else 4
+    return items if any(len(item.path) == subclause for item in items) else ()
+
+
 def _us_code_unit_items(
-    text: str, chain: tuple[str, ...], start: int, stop: int
+    text: str, own_label: str, levels: _Levels, start: int, stop: int
 ) -> tuple[LeafRomanItem, ...]:
     markers = list(_US_CODE_LINE_LABEL.finditer(text, start, stop))
     if any(m.group("open") or m.group("plain") is None for m in markers):
@@ -459,15 +504,11 @@ def _us_code_unit_items(
     own = None
     if (
         markers
-        and markers[0].group("label") == chain[-1]
+        and markers[0].group("label") == own_label
         and not text[start : markers[0].start()].strip()
     ):
         own = markers.pop(0).group("label").lower()
-    items = _read_run(
-        markers,
-        _US_CODE_LEVELS[len(chain) - _us_code_clause_depth(chain) :],
-        whole=True,
-    )
+    items = _read_run(markers, levels, whole=True)
     # The flat reader gives the unit's own marker a path beside its items'. One
     # that reads like an item's, as clause (i) and its (I), would share it.
     if any(item.path == (own,) for item in items):
@@ -509,7 +550,10 @@ def leaf_paragraph_roman_items(
     stop = len(text) if end is None else end
     us_code_chain = us_code_unit_chain(corpus_citation_path)
     if us_code_chain is not None:
-        return _us_code_unit_items(text, us_code_chain, start, stop)
+        depth = len(us_code_chain) - _us_code_clause_depth(us_code_chain)
+        return _us_code_unit_items(
+            text, us_code_chain[-1], _US_CODE_LEVELS[depth:], start, stop
+        )
     chain = leaf_paragraph_unit_chain(corpus_citation_path)
     if chain is None:
         return ()
