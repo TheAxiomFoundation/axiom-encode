@@ -1,8 +1,7 @@
 name: Trial, assembled programs with their composer
 
-# A trial on a branch of its own, never merged. It runs the real-engine job of ci.yml for
-# the program tests of the branch claude/program-lists-of-things, whose draft
-# skips that job.
+# A trial on a branch of its own, never merged. It runs the program tests of one commit of a
+# draft with the real composers and engines, because a draft skips that job.
 
 on:
   push:
@@ -36,7 +35,7 @@ jobs:
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
-          ref: claude/program-lists-of-things
+          ref: af3b879fe7e6d0816c6ab4905e9e0fe379e952b2
           persist-credentials: false
 
       - name: Install uv, first try
