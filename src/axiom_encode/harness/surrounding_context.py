@@ -75,12 +75,11 @@ limit. ``evals.review_surrounding_context`` gives the reviewer the same heading
 in ``unit_heading``. It is no part of ``text``, so the encoder input and its
 record do not change.
 
-The reviewer gets the heading only together with every other block of the page.
-Another part can say that the rule covers more than the heading suggests ("follow
+The reviewer gets the heading only together with all other text of the page. Another part can say that the rule covers more than the heading suggests ("follow
 the verification requirements in application"). Without that part, a reviewer
 could refuse a right module. So the heading stays out for a page that is too long
-to show, for a page of one block (its manual can be stored in sections), and for a
-unit outside a manual.
+to show, for a page of one block (its manual can be stored in sections), for a page
+with text outside its blocks, and for a unit outside a manual.
 """
 
 from __future__ import annotations
@@ -216,15 +215,18 @@ class SurroundingContext:
     #: The unit's own publisher heading as the encoder input shows it. Only a
     #: review has it; empty otherwise.
     unit_heading: str = ""
+    #: The page has text outside its blocks (a section below it, for example),
+    #: which ``page_blocks`` does not give. Never set without ``page_blocks``.
+    text_outside_blocks: bool = False
 
     def __bool__(self) -> bool:
         return self != SurroundingContext()
 
     @property
-    def shows_other_page_blocks(self) -> bool:
-        """Whether every other block of the unit's manual page is given."""
+    def shows_whole_page(self) -> bool:
+        """Whether all other text of the unit's manual page is given."""
 
-        return bool(self.page_blocks) and self.incomplete is None
+        return bool(self.page_blocks) and not self.text_outside_blocks
 
     @property
     def text(self) -> str:
@@ -802,9 +804,14 @@ def page_blocks(
         return SurroundingContext()
     page, number = unit.group("page"), int(unit.group("number"))
     others: list[tuple[int, ActiveCorpusBodyRow]] = []
+    outside = False
     for path, row in rows.items():
+        if path == citation_path:
+            continue
         other = _PAGE_BLOCK_PATH.fullmatch(path)
-        if other is None or other.group("page") != page or path == citation_path:
+        if other is None or other.group("page") != page:
+            on_page = path == page or path.startswith(f"{page}/")
+            outside = outside or (on_page and bool(row.body.strip()))
             continue
         if row.body.strip():
             others.append((int(other.group("number")), row))
@@ -822,7 +829,8 @@ def page_blocks(
                 body_sha256=row.row.body_sha256,
             )
             for other_number, row in others
-        )
+        ),
+        text_outside_blocks=outside and bool(others),
     )
 
 

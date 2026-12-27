@@ -12068,7 +12068,7 @@ def review_surrounding_context(
     """The text around a unit, for the reviewer, and its heading beside its page."""
 
     context = _surrounding_context.surrounding_context(citation_path, release)
-    if citation_path is None or not context.shows_other_page_blocks:
+    if citation_path is None or not context.shows_whole_page:
         return context
     heading = encoder_shown_heading(citation_path, release)
     return replace(context, unit_heading=heading) if heading else context

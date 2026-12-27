@@ -1276,10 +1276,22 @@ def _long_page() -> list[dict]:
     return rows
 
 
-@pytest.mark.parametrize("rows", [_one_block_page(), _long_page()])
-def test_the_heading_stays_out_without_the_other_blocks_of_the_page(
-    tmp_path, monkeypatch, rows
-):
+def _page_with_text_outside_its_blocks(path: str) -> list[dict]:
+    rows = _headed_page(LIMIT_HEADING, {"title": "The page"})
+    rows = [row for row in rows if row["citation_path"] != path]
+    return [*rows, {"citation_path": path, "heading": "S", "body": "More rules."}]
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        _one_block_page(),
+        _long_page(),
+        _page_with_text_outside_its_blocks(f"{PAGE}/section-1/block-1"),
+        _page_with_text_outside_its_blocks(PAGE),
+    ],
+)
+def test_the_heading_stays_out_without_the_whole_page(tmp_path, monkeypatch, rows):
     """A part that is not shown can widen the rule beyond the heading."""
 
     release = _release(tmp_path, rows, MANUAL)
@@ -1288,11 +1300,21 @@ def test_the_heading_stays_out_without_the_other_blocks_of_the_page(
     assert evals.encoder_shown_heading(path, release) == LIMIT_HEADING
     context = evals.review_surrounding_context(path, release)
     assert context == sc.surrounding_context(path, release)
-    assert not context.shows_other_page_blocks
+    assert not context.shows_whole_page
     unit = evals.resolve_corpus_source_unit(path, release)
     assert context == cli._review_surrounding_context(unit.source_attestation, release)
     source = _eval_review(tmp_path, monkeypatch, release, path)
     assert "Publisher heading" not in source.context_after
+
+
+def test_the_heading_stays_out_beside_ancestors(tmp_path, monkeypatch):
+    """The paragraphs above a unit are not its page: the siblings are missing."""
+
+    release = _release(tmp_path, _rows())
+    monkeypatch.setattr(evals, "encoder_shown_heading", lambda *_args: LIMIT_HEADING)
+    context = evals.review_surrounding_context(CHILD_PATH, release)
+    assert context.ancestors
+    assert context == sc.surrounding_context(CHILD_PATH, release)
 
 
 def test_every_review_path_gets_the_heading(tmp_path, monkeypatch):
