@@ -1,0 +1,183 @@
+# Runs tests of the commit below this one on an ARM Mac. This branch is never merged.
+# Read rights only, no secrets, nothing is signed.
+name: ARM tests
+on:
+  push:
+    branches: [hub/arm-tests-1227]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: macos-15
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [files-1, files-2, engine]
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 0
+
+      # The commit under test is the parent: without this workflow file.
+      - name: Go to the commit under test
+        run: |
+          set -euo pipefail
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/arm-tests.yml
+          git checkout -q --detach HEAD^
+          test -z "$(git status --porcelain)"
+          echo "commit under test: $(git rev-parse HEAD)"
+
+      - uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        with:
+          version: "0.11.7"
+      - run: uv python install cpython-3.13.9-macos-aarch64-none
+      - run: uv sync --locked --python 3.13.9 --extra dev
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - run: echo /usr/bin >> "$GITHUB_PATH"
+      - name: Check Python, Git and Go
+        run: |
+          set -euo pipefail
+          .venv/bin/python -c "import platform; assert (platform.machine(), platform.python_version()) == ('arm64', '3.13.9')"
+          test "$(command -v git)" = /usr/bin/git
+          test "$(stat -f %Su /usr/bin/git)" = root
+          git --version
+          go version
+
+      - name: Choose the test files
+        run: |
+          set -euo pipefail
+          name='^tests/notary/|sign|supervis|promot|waiver|attest|custody|protected|broker|reviewed_|provision_|admission|receipt|replacement|retire|appl(y|ied)|manifest|provenance'
+          content='signing_broker|signing_supervisor|_trusted_signing|SigningBroker|auto_promotion|reviewed_replacement|validation_waiver|retired_apply|applied_manifest|Ed25519|apply_signer|attestation_carry|local_signed'
+          # The code of the first ARM runs. Every test file changed since then runs again.
+          before=958af9ef0053aaea0e59ceb7a707bf41df4a1116
+          git fetch -q --no-tags origin "$before"
+          git ls-tree -r --name-only HEAD tests | grep -E '(^|/)test_[^/]+\.py$' | sort > "$RUNNER_TEMP/all.txt"
+          grep -E "$name" "$RUNNER_TEMP/all.txt" > "$RUNNER_TEMP/found.txt"
+          git grep -lE "$content" HEAD -- tests | sed 's/^HEAD://' >> "$RUNNER_TEMP/found.txt"
+          git diff --name-only --diff-filter=d "$before" HEAD -- tests > "$RUNNER_TEMP/changed.txt"
+          cat "$RUNNER_TEMP/changed.txt" >> "$RUNNER_TEMP/found.txt"
+          sort -u "$RUNNER_TEMP/found.txt" | comm -12 - "$RUNNER_TEMP/all.txt" > "$RUNNER_TEMP/files.txt"
+          wc -l "$RUNNER_TEMP/all.txt" "$RUNNER_TEMP/changed.txt" "$RUNNER_TEMP/files.txt"
+          test "$(wc -l < "$RUNNER_TEMP/files.txt")" -gt 200
+
+      - name: Read the engine's and the composer's pins from ci.yml
+        if: matrix.part == 'engine'
+        run: |
+          set -euo pipefail
+          for pin in AXIOM_RULES_ENGINE_REF AXIOM_PROGRAM_RULES_ENGINE_REF AXIOM_COMPOSE_REF; do
+            value="$(sed -nE "s/^ +$pin: ([0-9a-f]{40})\$/\1/p" .github/workflows/ci.yml | sort -u)"
+            echo "$value" | grep -qxE '[0-9a-f]{40}'
+            test "$(echo "$value" | wc -l | tr -d ' ')" = 1
+            echo "$pin=$value" | tee -a "$GITHUB_ENV"
+          done
+
+      # Outside the workspace, so the encoder checkout stays clean.
+      - name: Check out the pinned axiom-rules-engine
+        if: matrix.part == 'engine'
+        run: |
+          set -euo pipefail
+          engine="$RUNNER_TEMP/axiom-rules-engine"
+          git init -q "$engine"
+          git -C "$engine" fetch -q --depth=1 \
+            https://github.com/TheAxiomFoundation/axiom-rules-engine.git \
+            "$AXIOM_RULES_ENGINE_REF"
+          git -C "$engine" checkout -q --detach FETCH_HEAD
+          test "$(git -C "$engine" rev-parse HEAD)" = "$AXIOM_RULES_ENGINE_REF"
+
+      - name: Check out the pinned program engine and composer
+        if: matrix.part == 'engine'
+        run: |
+          set -euo pipefail
+          checkout() {
+            local repository="$1" ref="$2" directory="$3"
+            git init -q "$directory"
+            git -C "$directory" fetch -q --depth=1 \
+              "https://github.com/TheAxiomFoundation/$repository.git" "$ref"
+            git -C "$directory" checkout -q --detach FETCH_HEAD
+            test "$(git -C "$directory" rev-parse HEAD)" = "$ref"
+          }
+          checkout axiom-rules-engine "$AXIOM_PROGRAM_RULES_ENGINE_REF" \
+            "$RUNNER_TEMP/axiom-program-rules-engine"
+          checkout axiom-compose "$AXIOM_COMPOSE_REF" "$RUNNER_TEMP/axiom-compose"
+
+      - name: Install Rust toolchain
+        if: matrix.part == 'engine'
+        uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30 # stable
+
+      # engine-bind builds with `cargo build --release --locked`, re-checks the
+      # checkout is clean at the pin afterwards, and writes the receipt that
+      # binds the binary's bytes to the commit; the tests verify it.
+      - name: Build and bind the pinned engine
+        if: matrix.part == 'engine'
+        run: >-
+          .venv/bin/axiom-encode engine-bind
+          --axiom-rules-engine-path "$RUNNER_TEMP/axiom-rules-engine"
+          --pin "$AXIOM_RULES_ENGINE_REF"
+
+      - name: Build and bind the pinned program engine
+        if: matrix.part == 'engine'
+        run: >-
+          .venv/bin/axiom-encode engine-bind
+          --axiom-rules-engine-path "$RUNNER_TEMP/axiom-program-rules-engine"
+          --pin "$AXIOM_PROGRAM_RULES_ENGINE_REF"
+
+      # No install: this job's Python environment is exactly the locked dev
+      # set. The pinned composer's only dependency is PyYAML, which that set
+      # holds at the composer lock's version (6.0.3); the launcher imports the
+      # package from the pinned checkout. The signing runtime provisions the
+      # composer separately, on its own locked runtime.
+      - name: Create the pinned composer launcher
+        if: matrix.part == 'engine'
+        run: |
+          set -euo pipefail
+          launcher="$RUNNER_TEMP/axiom-compose-launcher"
+          {
+            echo "#!$GITHUB_WORKSPACE/.venv/bin/python -I"
+            echo "import sys"
+            echo "sys.path.insert(0, '$RUNNER_TEMP/axiom-compose/src')"
+            echo "from axiom_compose.cli import main"
+            echo "raise SystemExit(main())"
+          } > "$launcher"
+          chmod 0755 "$launcher"
+          "$launcher" --help > /dev/null
+
+      - name: Run the chosen test files
+        if: matrix.part != 'engine'
+        env:
+          PART: ${{ matrix.part }}
+        run: >-
+          AXIOM_ENCODE_TEST_SHARD="${PART#files-}/2"
+          .venv/bin/pytest -m "not real_engine" -o addopts='' -rs
+          --junitxml="$RUNNER_TEMP/result.xml" $(cat "$RUNNER_TEMP/files.txt")
+
+      - name: Run the real-engine tests
+        if: matrix.part == 'engine'
+        env:
+          AXIOM_REQUIRE_REAL_ENGINE: "1"
+          AXIOM_RULES_ENGINE_ROOT: ${{ runner.temp }}/axiom-rules-engine
+          AXIOM_PROGRAM_RULES_ENGINE_ROOT: ${{ runner.temp }}/axiom-program-rules-engine
+          AXIOM_COMPOSE_EXECUTABLE: ${{ runner.temp }}/axiom-compose-launcher
+          AXIOM_COMPOSE_CHECKOUT: ${{ runner.temp }}/axiom-compose
+        run: >-
+          .venv/bin/pytest tests/ -m real_engine -o addopts='' -rs
+          --junitxml="$RUNNER_TEMP/result.xml"
+
+      - name: Name every test that did not pass
+        if: always()
+        run: |
+          .venv/bin/python -I - "$RUNNER_TEMP/result.xml" <<'EOF'
+          import sys
+          import xml.etree.ElementTree as tree
+
+          cases = list(tree.parse(sys.argv[1]).iter("testcase"))
+          print("TESTS", len(cases))
+          for case in cases:
+              for kind in ("failure", "error", "skipped"):
+                  for found in case.findall(kind):
+                      why = " ".join((found.get("message") or "").split())[:200]
+                      print("NOT PASSED", kind, case.get("classname"), case.get("name"), "|", why)
+          EOF
