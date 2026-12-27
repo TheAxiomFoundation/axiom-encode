@@ -1,4 +1,7 @@
-"""The two "(or, if greater, earned income)" definitions of Rev. Proc. 2026-35, § 3.06."""
+"""The two "(or, if greater, earned income)" definitions of the yearly amounts.
+
+Rev. Proc. 2026-35, § 3.06 (2027), and at the end Rev. Proc. 2025-32, § 4.06 (2026).
+"""
 
 from __future__ import annotations
 
@@ -8,6 +11,7 @@ import functools
 import pytest
 import yaml
 
+from axiom_encode.harness import printed_phaseout_definitions as definitions
 from axiom_encode.harness import source_completeness as sc
 from axiom_encode.harness.validator_pipeline import (
     extract_named_scalar_occurrences,
@@ -32,14 +36,45 @@ HEADING = (
     "Item One Qualifying Child Two Qualifying Children Three or More Qualifying "
     "Children No Qualifying Children"
 )
-LAW = f"""(1) In general. {BEGUN} {COMPLETE}
+SHOWN = (
+    "The threshold phaseout amounts and the completed phaseout amounts shown in the "
+    "table below for"
+)
 
-{HEADING}
+
+def _law(year, table, limit):
+    """The whole section: the two years differ in the year and the amounts, and the
+    table for 2026 has another head."""
+
+    return (
+        f"(1) In general. For taxable years beginning in {year}, the following amounts "
+        'are used to determine the earned income credit under § 32(b). The "earned '
+        'income amount" is the amount of earned income at or above which the maximum '
+        f"amount of the earned income credit is allowed. {BEGUN} {COMPLETE} {SHOWN} "
+        "married taxpayers filing a joint return include the increase provided in "
+        "§ 32(b)(2)(B), as adjusted for inflation for taxable years beginning in "
+        f"{year}. {SHOWN} taxpayers with all other filing statuses also apply to "
+        "married taxpayers who are not filing a joint return and satisfy the special "
+        f"rules for separated spouses in § 32(d).\n\n{table}\n\n"
+        "The instructions for the Form 1040 series provide tables showing the amount "
+        "of the earned income credit for each type of taxpayer.\n\n"
+        f"(2) Excessive Investment Income. For taxable years beginning in {year}, the "
+        "earned income tax credit is not allowed under § 32(i) if the aggregate amount "
+        f"of certain investment income exceeds {limit}."
+    )
+
+
+LAW = _law(
+    2027,
+    f"""{HEADING}
+Earned Income Amount $13,450 $18,880 $18,880 $8,960
+Maximum Amount of Credit $4,573 $7,552 $8,496 $685
 Threshold Phaseout Amount (Married Filing Jointly) $32,170 $32,170 $32,170 $18,730
 Completed Phaseout Amount (Married Filing Jointly) $60,787 $68,029 $72,512 $27,684
 Threshold Phaseout Amount (All other filing statuses) $24,660 $24,660 $24,660 $11,210
-Completed Phaseout Amount (All other filing statuses) $53,277 $60,519 $65,002 $20,164
-"""
+Completed Phaseout Amount (All other filing statuses) $53,277 $60,519 $65,002 $20,164""",
+    "$12,600",
+)
 CELLS = {
     ("threshold", "joint"): {0: 18730, 1: 32170, 2: 32170, 3: 32170},
     ("completed", "joint"): {0: 27684, 1: 60787, 2: 68029, 3: 72512},
@@ -53,6 +88,9 @@ OUTPUTS = {
     for column in ("joint", "other")
 }
 BOTH = {"threshold", "completed"}
+# One printed row of each kind, to stand in the table a second time.
+BOTH_ROWS = """Threshold Phaseout Amount (Married Filing Jointly) $1 $1 $1 $1
+Completed Phaseout Amount (Married Filing Jointly) $2 $2 $2 $2"""
 
 
 def _amount(word, column):
@@ -345,11 +383,19 @@ def test_a_table_that_differs_from_the_printed_row_stays_open(cells):
     assert _open(payload, _cases()) == {"completed"}
 
 
-def test_a_changed_printed_row_opens_the_definition():
+def test_the_amounts_come_from_the_printed_row(monkeypatch):
+    # The same text with another amount, and with that text's own fingerprint.
     law = LAW.replace("$72,512 $27,684", "$72,512 $27,685")
+    digest = definitions.text_sha256(law)
+    section = definitions.SECTIONS[1]._replace(text_sha256=digest)
+    monkeypatch.setattr(definitions, "SECTIONS", (section,))
     assert _open(_module(), _cases(), law=law) == {"completed"}
-    swapped = LAW.replace(HEADING, HEADING.replace("One Qualifying Child ", ""))
-    assert _open(_module(), _cases(), law=swapped) == BOTH
+    twice = law.replace(
+        "Earned Income Amount $", f"{BOTH_ROWS}\nEarned Income Amount $"
+    )
+    section = section._replace(text_sha256=definitions.text_sha256(twice))
+    monkeypatch.setattr(definitions, "SECTIONS", (section,))
+    assert _open(_module(), _cases(), law=twice) == BOTH
 
 
 @pytest.mark.parametrize(
@@ -457,8 +503,125 @@ def test_the_finding_names_what_is_missing():
     assert f"`{name}` must be exactly `{GREATER} > " in finding
 
 
-def test_no_other_section_or_paragraph_can_use_this_form():
-    other = CITATION.replace("3.06", "3.07")
-    assert _open(_module(), _cases(), citation=other) == BOTH
-    law = LAW.replace("(1) In general. ", "(1) In general. Amounts follow.\n\n(2) ")
+def test_no_other_section_can_use_this_form():
+    for other in ("section-3.07", "section-3", "section-4.06"):
+        citation = CITATION.replace("section-3.06", other)
+        assert _open(_module(), _cases(), citation=citation) == BOTH
+
+
+CHANGES = [
+    ("$60,787", "$60,788"),
+    ("$12,600", "$12,601"),
+    ("Item One", "Item None"),
+    ("(1) In general. ", "(1) In general. Amounts follow.\n\n(2) "),
+    ("In general. ", "In general.  "),
+    ("§ 32(d).", "§ 32(d). Paragraph (1) doesn't apply to nonresident aliens."),
+]
+
+
+@pytest.mark.parametrize("change", CHANGES)
+def test_another_text_at_the_same_address_stays_open(change):
+    law = LAW.replace(*change)
+    assert law != LAW
     assert _open(_module(), _cases(), law=law) == BOTH
+
+
+LAW_2026 = _law(
+    2026,
+    """Number of Qualifying Children
+
+Item One Two Three or More None
+Earned Income Amount $13,020 $18,290 $18,290 $8,680
+Maximum Amount of Credit $4,427 $7,316 $8,231 $664
+Threshold Phaseout Amount (Married Filing Jointly) $31,160 $31,160 $31,160 $18,140
+Completed Phaseout Amount (Married Filing Jointly) $58,863 $65,899 $70,244 $26,820
+Threshold Phaseout Amount (All other filing statuses) $23,890 $23,890 $23,890 $10,860
+Completed Phaseout Amount (All other filing statuses) $51,593 $58,629 $62,974 $19,540""",
+    "$12,200",
+)
+IN_2026 = {
+    "CITATION": "us/guidance/irs/rev-proc-2025-32/section-4.06",
+    "HERE": "us:policies/irs/rev-proc-2025-32/section-4/06#",
+    "HEADING": "Item One Two Three or More None",
+    "CELLS": {
+        ("threshold", "joint"): {0: 18140, 1: 31160, 2: 31160, 3: 31160},
+        ("completed", "joint"): {0: 26820, 1: 58863, 2: 65899, 3: 70244},
+        ("threshold", "other"): {0: 10860, 1: 23890, 2: 23890, 3: 23890},
+        ("completed", "other"): {0: 19540, 1: 51593, 2: 58629, 3: 62974},
+    },
+}
+
+
+@pytest.fixture
+def section_of_2026(monkeypatch):
+    """Let the helpers above write the module and the cases of the 2026 section."""
+
+    for name, value in IN_2026.items():
+        monkeypatch.setitem(globals(), name, value)
+
+
+def _dated(value, year="2026"):
+    return yaml.safe_load(yaml.safe_dump(value).replace("2027-", f"{year}-"))
+
+
+def _open_2026(payload, cases, **options):
+    options = {"law": LAW_2026, "citation": IN_2026["CITATION"]} | options
+    return _open(payload, cases, **options)
+
+
+@pytest.mark.usefixtures("section_of_2026")
+@pytest.mark.parametrize("children", [0, 1, 2, 3, 5])
+def test_the_section_for_2026_shows_both_definitions(children):
+    pair = _pair("completed", "other", children=children)
+    cases = _dated(_cases(completed_other=pair))
+    assert _open_2026(_dated(_module()), cases) == set()
+
+
+@pytest.mark.usefixtures("section_of_2026")
+def test_the_fingerprints_are_those_of_the_two_whole_texts():
+    assert [(s.path, s.text_sha256) for s in definitions.SECTIONS] == [
+        (IN_2026["CITATION"], definitions.text_sha256(LAW_2026)),
+        ("us/guidance/irs/rev-proc-2026-35/section-3.06", definitions.text_sha256(LAW)),
+    ]
+
+
+@pytest.mark.usefixtures("section_of_2026")
+def test_the_section_for_2026_takes_no_dates_of_another_year():
+    assert _open_2026(_dated(_module()), _cases()) == BOTH
+    assert _open_2026(_module(), _dated(_cases())) == BOTH
+    assert _open_2026(_dated(_module(), "2025"), _dated(_cases(), "2025")) == BOTH
+
+
+def test_each_section_takes_its_own_file_and_amounts_only():
+    # The file and the cases of 2027, under either address and with either dates.
+    for payload, cases in (
+        (_module(), _cases()),
+        (_dated(_module()), _dated(_cases())),
+    ):
+        assert _open_2026(payload, cases) == BOTH
+    assert _open(_dated(_module()), _dated(_cases())) == BOTH
+
+
+@pytest.mark.usefixtures("section_of_2026")
+@pytest.mark.parametrize(
+    "change",
+    [
+        ("$58,863", "$58,864"),
+        ("$12,200", "$12,201"),
+        ("Two Three or More", "Three or More Two"),
+        ("Number of Qualifying Children\n\n", ""),
+    ],
+)
+def test_another_text_for_2026_stays_open(change):
+    law = LAW_2026.replace(*change)
+    assert law != LAW_2026
+    assert _open_2026(_dated(_module()), _dated(_cases()), law=law) == BOTH
+
+
+@pytest.mark.usefixtures("section_of_2026")
+@pytest.mark.parametrize("formula", WRONG_FORMULAS)
+def test_any_other_formula_stays_open_for_2026(formula):
+    name = OUTPUTS["threshold", "joint"]
+    formula = formula.replace("{}", _amount("threshold", "joint"))
+    payload = _dated(_write(_module(), name, formula))
+    assert _open_2026(payload, _dated(_cases())) == {"threshold"}
