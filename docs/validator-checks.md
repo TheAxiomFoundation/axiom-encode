@@ -756,6 +756,31 @@ versions), in this order (`start_basis`):
   yearly date above takes nothing away. A manual block has no stored row above
   it, so the opening text of its page is not seen (#3015).
 
+A title can take a `metadata`, `revision`, `unchanged_since` or `snapshot` date
+away (`title_refusal`). It is the heading of the unit's own stored row, or of a
+stored row that its path runs through, and it ends in one closed form: "for" or a
+dash, a month with its year, and then nothing or "Payment Levels" ("... Payment
+Programs for January 2018", "... for 01/09 Payment Levels"; the numeric month
+needs "Payment Levels"). The unit is silent about its year, and the date of the
+web page says nothing about the amounts. Such a date is refused:
+
+1. when it is not in the 12 months from the title month;
+2. when the release holds a section beside it with the same title without the
+   section number and a later month that has begun on `source_as_of`. The first
+   day of the title month itself is not refused.
+
+The snapshot needs both of its dates to pass: a page captured in July for a title
+month of August gets no snapshot start. A `carried` start must pass too.
+
+A start that the unit text or its heading states is not judged, except the row's
+revision date, which is `revision` also when the page prints it. "Effective on or
+after September 1, 2008", "July 2026 edition: ..." and a period with two months
+("October 1981 - March 1982") are not in the form. The issue names the refusal;
+the start rule of the prompt does not, so it can still offer such a date. Limits: a table that stays in force for more than 12 months gets no
+start from a later page date, also when the release holds no later table. A title
+that names a calendar year ("Exhibit of values for CY 2006") is not in the form,
+so its values can still get the page date. Statutes and regulations are not read.
+
 `sitemap_lastmod`, a top-level key, is the day on which the publisher last saved
 the page, from the site's sitemap. It is exempt where the date is `source_as_of` or earlier
 and the row has no `archive_timestamp`. A later date bars. So does every copy from a web
