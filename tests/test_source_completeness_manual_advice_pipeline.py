@@ -204,6 +204,10 @@ def test_evaluation_carries_advice_to_result_json_and_round_trips(
             "ci", passed=True, details={"manual_outcome_exception_advice": advice}
         ),
     )
+    # No release here, so no page beside this one.
+    monkeypatch.setattr(
+        evals._surrounding_context, "neighbour_page_texts", lambda _path, _release: {}
+    )
     metrics = evals._evaluate_artifact_in_scope(
         rulespec_file=rules_file,
         policy_repo_root=pipeline.policy_repo_path,

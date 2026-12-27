@@ -1072,15 +1072,16 @@ def test_evaluation_keeps_a_neighbour_page_out_of_the_number_evidence(
         "neighbour_page_texts",
         lambda path, _release: asked.append(path) or given,
     )
-    for name in (
+    monkeypatch.setattr(
+        evals,
         "evaluate_numeric_grounding_values_scoped",
+        lambda *_args, neighbour_pages, **_kwargs: seen.append(neighbour_pages) or [],
+    )
+    monkeypatch.setattr(
+        evals,
         "find_ungrounded_numeric_issues_scoped",
-    ):
-        monkeypatch.setattr(
-            evals,
-            name,
-            lambda *_args, **kwargs: seen.append(kwargs["neighbour_pages"]) or [],
-        )
+        lambda *_args, neighbour_pages, **_kwargs: seen.append(neighbour_pages) or [],
+    )
     _evaluate(tmp_path, monkeypatch, _advisory_ci_result())
     assert asked == [CITATION]
     assert seen == [given, given]
