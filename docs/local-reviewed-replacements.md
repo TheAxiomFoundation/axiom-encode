@@ -133,7 +133,7 @@ JSON `fetch` as `verify_reviewed_pr`):
   `modified`. Its companion is `modified`, `added` (only when absent on
   `main`) or unchanged, and present at the head. The only other permitted path
   is the derived index `.axiom/index/provisions_to_rules.json` (`added` or
-  `modified`), exactly as the new-module lane permits it; a candidate with a
+  `modified`), as the new-module lane did until #3050; a candidate with a
   pin cascade may not change it. Nothing is removed or renamed. No other `.axiom` path changes (manifests, receipts, registries):
   the signing run writes those. A segment counts as `.axiom` when it folds to
   it (NFKC, case-fold, trailing dots and spaces stripped), so `.AXIOM` and
@@ -432,7 +432,7 @@ The change set of a split must be exactly:
   `proven: false`: a later slice must show that the bytes are exactly the
   derived edit (the new import paths, and refreshed proof-import pins);
 - at most the derived index `.axiom/index/provisions_to_rules.json`, `added`
-  or `modified`, as the new-module lane permits it.
+  or `modified`, as the new-module lane did until #3050.
 
 Refused: a second removal; an addition outside that directory (a sibling
 section, a look-alike prefix such as `273/40.yaml`, another jurisdiction); a
