@@ -34973,7 +34973,12 @@ def _companion_test_issues(
             source_text=raw_source_text or "",
             corpus_citation_path=corpus_citation_path,
             payload=module_payload or {},
-            cases=cases,
+            # As the file has them, before dates and amounts are converted.
+            cases=[
+                written
+                for written, case in zip(execution_test_cases or (), test_cases or ())
+                if case in cases
+            ],
         )
         if (
             missing_exception_branches

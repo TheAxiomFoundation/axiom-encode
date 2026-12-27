@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import copy
 import functools
+from datetime import date
 
 import pytest
 import yaml
@@ -263,20 +264,86 @@ def test_an_imported_earned_income_is_known_from_the_two_results():
     # Nor does an input of this module move the import.
     own = [case for key in OUTPUTS for case in _pair(*key, key=HERE + "input.wages")]
     assert _open(_imported(_module()), own) == BOTH
-    # A value of its own for an imported amount makes the case unclear.
-    unclear = _imported_cases()
-    for case in unclear:
-        case["input"][HERE + "input.earned_income"] = 5
-    assert _open(_imported(_module()), unclear) == BOTH
+
+
+@pytest.mark.parametrize("value", [5, "5", None])
+@pytest.mark.parametrize(
+    "key",
+    [
+        HERE + "input.earned_income",
+        HERE.replace("#", ".yaml#") + "input.earned_income",
+        "input.earned_income",
+        "earned_income",
+        EARNED,
+    ],
+)
+def test_a_value_of_its_own_for_an_imported_earned_income_stays_open(key, value):
+    cases = _imported_cases()
+    for case in cases:
+        case["input"][key] = value
+    assert _open(_imported(_module()), cases) == BOTH
 
 
 @pytest.mark.parametrize("values", [(False, 0), (0, False), (True, 1), (0, 1)])
-def test_an_import_stays_open_when_only_an_input_of_this_module_changes(values):
+@pytest.mark.parametrize(
+    "module",
+    [
+        HERE,
+        # The validator finds the same file under these, the last one on some disks only.
+        HERE.replace("#", ".yaml#"),
+        HERE.replace("irs/", "irs/./"),
+        HERE.replace("irs", "IRS"),
+        # No address of a module at all.
+        "",
+        "us:",
+        "../06#",
+    ],
+)
+def test_an_import_stays_open_when_only_an_input_of_this_module_changes(module, values):
     cases = _imported_cases()
     for case, value in zip(cases[:2], values):
         case["input"][WAGES] = T
-        case["input"][HERE + "input.investment_income"] = value
+        case["input"][module + "input.investment_income"] = value
     assert _open(_imported(_module()), cases) == {"threshold"}
+
+
+@pytest.mark.parametrize(
+    "module", ["us:statutes/26/152/c/1/A#", "us-ny:regulations/18/3.1#"]
+)
+def test_an_import_may_move_with_an_input_of_any_other_module(module):
+    cases = [
+        case for key in OUTPUTS for case in _pair(*key, key=module + "input.wages")
+    ]
+    assert _open(_imported(_module()), cases) == set()
+
+
+def test_an_imported_income_that_only_the_spelling_of_its_input_moves_stays_open():
+    # The engine takes 1 and 1.0 for equal, so nothing differs between the cases.
+    pair = _pair("threshold", "joint", key=WAGES, earned=(1, 1.0))
+    cases = [*pair, *_imported_cases()[2:]]
+    assert _open(_imported(_module()), cases) == {"threshold"}
+
+
+DAY = date(2027, 2, 1)
+
+
+@pytest.mark.parametrize("imported", [True, False])
+@pytest.mark.parametrize(
+    ("days", "shown"),
+    [
+        ((DAY, DAY), set()),
+        (("2027-02-01", "2027-02-01"), set()),
+        ((DAY, "2027-02-01"), {"threshold"}),
+        (("2027-02-01", DAY), {"threshold"}),
+    ],
+)
+def test_a_date_and_its_text_are_not_written_alike(days, shown, imported):
+    cases = _imported_cases() if imported else _cases()
+    payload = _imported(_module()) if imported else _module()
+    payload["inputs"] = [{"name": "event_date", "dtype": "Date", "entity": "TaxUnit"}]
+    for case, day in zip(cases[:2], days):
+        case["input"][HERE + "input.event_date"] = day
+    assert _open(payload, cases) == shown
 
 
 @pytest.mark.parametrize("module", [HERE, "us:statutes/26/32/c/2#"])
@@ -410,6 +477,10 @@ def test_an_amount_from_another_cell_stays_open(lookup):
         CELLS["completed", "other"],
         CELLS["completed", "joint"] | {2: 68030},
         CELLS["completed", "joint"] | {4: 72512},
+        # Loaded, the last one is 68029.0 too.
+        CELLS["completed", "joint"] | {2: 68029.0},
+        CELLS["completed", "joint"] | {2: yaml.safe_load("68029.000000000001")},
+        CELLS["completed", "joint"] | {2: "68029"},
         {0: 60787, 1: 68029, 2: 72512, 3: 27684},
         {1: 60787, 2: 68029, 3: 72512},
     ],
@@ -419,6 +490,22 @@ def test_a_table_that_differs_from_the_printed_row_stays_open(cells):
     table = _rule(payload, _table("completed", "joint"))
     table["versions"][0]["values"] = dict(cells)
     assert _open(payload, _cases()) == {"completed"}
+
+
+@pytest.mark.parametrize(
+    ("index", "shown"),
+    [
+        (["qualifying_child_count"], set()),
+        ("adjusted_gross_income", {"completed"}),
+        (["qualifying_child_count", "adjusted_gross_income"], {"completed"}),
+        ([], {"completed"}),
+        (None, {"completed"}),
+    ],
+)
+def test_the_number_of_children_is_the_only_index_of_a_table(index, shown):
+    payload = _module()
+    _rule(payload, _table("completed", "joint"))["indexed_by"] = index
+    assert _open(payload, _cases()) == shown
 
 
 @pytest.mark.parametrize("wrong_first", [True, False])
@@ -448,8 +535,10 @@ def test_a_rule_with_a_second_version_stays_open(part, right_first):
 
 
 def test_the_amounts_come_from_the_printed_row(monkeypatch):
-    # The same text with another amount, and with that text's own fingerprint.
-    law = LAW.replace("$72,512 $27,684", "$72,512 $27,685")
+    # The same text with another amount, and with that text's own fingerprint. No case
+    # has two children, so only the comparison of the cells can notice it.
+    law = LAW.replace("$60,787 $68,029", "$60,787 $68,030")
+    assert law != LAW
     digest = definitions.text_sha256(law)
     section = definitions.SECTIONS[1]._replace(text_sha256=digest)
     monkeypatch.setattr(definitions, "SECTIONS", (section,))
@@ -536,6 +625,8 @@ def _changed_pair(change):
         lambda pair: [case["period"].update(start="2027-07-01") for case in pair],
         lambda pair: [case["period"].pop("end") for case in pair],
         lambda pair: pair[0]["period"].update(name="TY2027"),
+        lambda pair: pair[0]["period"].update(name=None),
+        lambda pair: pair[0]["period"].update(start=date(2027, 1, 1)),
         lambda pair: [
             case["period"].update(name=name) for case, name in zip(pair, "AB")
         ],
@@ -580,6 +671,14 @@ def _changed_pair(change):
 )
 def test_a_pair_that_changes_more_than_earned_income_stays_open(change):
     pair = _changed_pair(change)
+    assert _open(_module(), _cases(threshold_joint=pair)) == {"threshold"}
+
+
+def test_a_pair_that_supplies_an_output_as_an_input_stays_open():
+    amount = HERE + "input." + _amount("threshold", "joint")
+    pair = _changed_pair(
+        lambda pair: [case["input"].update({amount: 18730}) for case in pair]
+    )
     assert _open(_module(), _cases(threshold_joint=pair)) == {"threshold"}
 
 
@@ -689,6 +788,30 @@ def test_the_section_for_2026_takes_no_dates_of_another_year():
     assert _open_2026(_dated(_module()), _cases()) == BOTH
     assert _open_2026(_module(), _dated(_cases())) == BOTH
     assert _open_2026(_dated(_module(), "2025"), _dated(_cases(), "2025")) == BOTH
+
+
+@pytest.mark.usefixtures("section_of_2026")
+@pytest.mark.parametrize("spelled", [".yaml", "earned", "date", "cell", "index"])
+def test_the_section_for_2026_is_read_as_strictly(spelled):
+    payload, cases = _imported(_dated(_module())), _dated(_imported_cases())
+    assert _open_2026(payload, cases) == set()
+    payload["inputs"] = [{"name": "event_date", "dtype": "Date", "entity": "TaxUnit"}]
+    table = _rule(payload, _table("threshold", "joint"))
+    if spelled == "cell":
+        table["versions"][0]["values"][2] = yaml.safe_load("31160.000000000001")
+    if spelled == "index":
+        table["indexed_by"] = "adjusted_gross_income"
+    for case, number in zip(cases[:2], (0, 1)):
+        if spelled == ".yaml":
+            case["input"][WAGES] = 15_000
+            key = HERE.replace("#", ".yaml#") + "input.investment_income"
+            case["input"][key] = number
+        if spelled == "earned":
+            case["input"][HERE + "input.earned_income"] = "5"
+        if spelled == "date":
+            day = date(2026, 2, 1)
+            case["input"][HERE + "input.event_date"] = (day, str(day))[number]
+    assert _open_2026(payload, cases) == {"threshold"}
 
 
 def test_each_section_takes_its_own_file_and_amounts_only():

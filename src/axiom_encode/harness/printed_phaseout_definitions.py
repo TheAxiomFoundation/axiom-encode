@@ -10,7 +10,7 @@ check takes the definition as shown only for this one form, in both columns:
 - the output is one comparison of ``max(adjusted_gross_income, earned_income)`` with
   the column's own amount, with the definition's operator and nothing else;
 - the amount is looked up by the number of children, three or more counted as three,
-  in a table whose four cells are the four printed ones;
+  in a table by that number alone whose four cells are the four printed ones;
 - no income and no number of children is a rule of the module;
 - two cases that differ in one input show the earned income deciding.
 
@@ -31,6 +31,11 @@ from .reviewed_alternative_lists import text_sha256
 
 _EARNED_INCOME = "us:statutes/26/32/c/2#earned_income"
 _FACTS = ("adjusted_gross_income", "earned_income", "qualifying_child_count")
+# An input by the plain address of its module: no file ending and no "." for a folder.
+_INPUT = re.compile(
+    r"([a-z]{2}(?:-[a-z0-9]+)*:[a-zA-Z0-9][\w.-]*(?:/[a-zA-Z0-9][\w.-]*)*)#input\.\w+",
+    re.ASCII,
+)
 
 
 class _Section(NamedTuple):
@@ -162,18 +167,24 @@ def _lack(
     ):
         return f"`{amount}` must be exactly `{lookup}`, in one version"
     printed = _printed_cells(source_text, word, column)
-    cells = _version(_only(rules, table, "parameter", "Money"), section.year).get(
-        "values"
-    )
+    parameter = _only(rules, table, "parameter", "Money")
+    index = "qualifying_child_count"
+    cells = _version(parameter, section.year).get("values")
     if (
         printed is None
+        or parameter.get("indexed_by") not in (index, [index])
         or not isinstance(cells, dict)
         # Keys 0 and "0" would be two cells, and only one of them would be compared.
         or len(cells) != len(printed)
-        or {str(key): sc._rulespec_runtime_decimal(cell) for key, cell in cells.items()}
+        # A decimal is rounded when the file is loaded, so it may not be what stands there.
+        or any(type(cell) is not int for cell in cells.values())
+        or {str(key): cell for key, cell in cells.items()}
         != {str(key): cell for key, cell in printed.items()}
     ):
-        return f"`{table}` must hold the four printed amounts of its row for 0 to 3"
+        return (
+            f"`{table}` must hold the four printed amounts of its row for 0 to 3, as "
+            f"whole numbers and by `{index}` alone"
+        )
     if not any(
         _shows_earned_income(pair, output, printed, itself, imported, section)
         for pair in combinations(cases, 2)
@@ -282,7 +293,7 @@ def _shows_earned_income(
             or not _is_the_year(case.get("period"), section.year)
             for case in pair
         )
-        or not _same(*(case["period"].get("name") for case in pair))
+        or not _same(*(sorted(case["period"].items()) for case in pair))
         or not sc._cases_differ_by_one_input(*pair)
         or not sc._cases_have_same_output_keys(*pair)
     ):
@@ -328,5 +339,13 @@ def _shows_earned_income(
         # It has no value here. The adjusted gross income doesn't meet the amount, so
         # the true result says that the earned income does, and is the greater one;
         # the false result says that it doesn't.
-        return earned == [None, None] and not changed[0].startswith(section.module)
+        found = _INPUT.fullmatch(str(changed[0]))
+        return (
+            found is not None
+            and not found[1].endswith(".yaml")
+            and f"{found[1]}#".casefold() != section.module
+            and not any(
+                re.search(r"\bearned_income\b", str(key)) for key in met["input"]
+            )
+        )
     return None not in earned and meets(earned[0]) and earned[1] < adjusted[1]
