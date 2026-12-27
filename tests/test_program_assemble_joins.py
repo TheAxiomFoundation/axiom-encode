@@ -14,6 +14,7 @@ import pytest
 import yaml
 
 from axiom_encode import program_assemble as pa
+from axiom_encode.program_build import assemble_and_build
 from axiom_encode.program_facts import (
     FACTS_FILE,
     FACTS_SCHEMA,
@@ -22,7 +23,11 @@ from axiom_encode.program_facts import (
     load_facts,
 )
 from tests.eval_evidence_fixtures import TEST_APPLY_PUBLIC_KEY_B64
-from tests.test_program_assemble import STATE, _assemble, _module, _rule, write_facts
+from tests.program_stand_in import (
+    MEANS,
+    without_the_tools,  # noqa: F401
+)
+from tests.test_program_assemble import STATE, _module, _rule, write_facts
 from tests.test_program_assemble_check import COMMIT, _pin, _sign
 
 PROGRAM_FILE = "programs/us-xx/relief/fy-2026.yaml"
@@ -149,7 +154,9 @@ class Program:
         )
 
     def assemble(self) -> pa.Assembly:
-        return _assemble(self.root, self.slots)
+        slot_map = pa.load_slot_map(self.slots)
+        inputs = pa._load_inputs(self.root, slot_map)
+        return assemble_and_build(self.root, slot_map, inputs, MEANS)
 
     def reasons(self) -> list[str]:
         return [f"{r.op} {r.slot}: {r.reason}" for r in self.assemble().refusals]
@@ -173,7 +180,7 @@ class Program:
 
     def checked(self) -> list[str]:
         verifier = pa._apply_verifier(TEST_APPLY_PUBLIC_KEY_B64)
-        return pa.check_one(self.root, self.slots, verifier)[0]
+        return pa.check_one(self.root, self.slots, verifier, MEANS)[0]
 
 
 @pytest.fixture

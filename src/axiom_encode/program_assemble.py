@@ -99,6 +99,10 @@ passes only when all of these hold, and lists every reason otherwise:
 A program answers from the first day of its ``period`` to ``until``, one year later at
 most, because an amount of its first year may be too old for the next one.
 
+Each program is built once with the composer and the engine, so the command needs both.
+It refuses a program in which one of them has changed a rule that the assembler wrote,
+such as a stop for people whom nobody stated (``program_build``).
+
 ``--check-all`` runs ``--check`` for every slot map under ``.axiom/composer/``.
 ``programs/<program>/<period>.yaml`` has its slot map at
 ``.axiom/composer/<program>/<period>.slot-map.yaml``, because ``programs/`` holds
@@ -131,7 +135,7 @@ from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import yaml
 
@@ -146,7 +150,6 @@ from axiom_encode.program_facts import (
     EVERYBODY,
     FACTS_FILE,
     Fact,
-    FactsError,
     StatedList,
     load_facts,
     load_lists,
@@ -179,6 +182,9 @@ from axiom_encode.program_years import (
     load_years,
 )
 from axiom_encode.yaml_serialization import safe_dump_yaml
+
+if TYPE_CHECKING:
+    from axiom_encode.program_build import Means
 
 SLOT_MAP_SCHEMA = "axiom-encode/program-slot-map/v3"
 REPORT_SCHEMA = "axiom-encode/program-assemble-report/v1"
@@ -2790,6 +2796,13 @@ def _parser() -> argparse.ArgumentParser:
             "base64, 32 bytes); default: the signing broker's"
         ),
     )
+    for tool in ("composer", "engine"):
+        parser.add_argument(
+            f"--{tool}",
+            type=Path,
+            required=True,
+            help=f"the {tool} that builds the program, to compare what comes out",
+        )
     return parser
 
 
@@ -2953,6 +2966,7 @@ def check_one(
     root: Path,
     slot_map_path: Path,
     verifier: Any,
+    means: Means,
     base: Sequence[tuple[str, Any]] = (),
 ) -> tuple[list[str], dict[str, Any]]:
     """``--check`` for one slot map: (failures, report). Never raises.
@@ -2960,10 +2974,13 @@ def check_one(
     When the inputs do not load, that is the report's one refusal.
     """
 
+    from axiom_encode.program_build import assemble_and_build
+
     try:
         slot_map = load_slot_map(slot_map_path)
-        modules, *listed, years = _load_inputs(root, slot_map)
-        assembly = assemble(slot_map, modules, *listed, years)
+        inputs = _load_inputs(root, slot_map)
+        modules = inputs[0]
+        assembly = assemble_and_build(root, slot_map, inputs, means)
         wanted = {
             modules[target].path: modules[target].sha256
             for target in input_modules(assembly, modules)
@@ -3080,6 +3097,7 @@ def not_checked(root: Path) -> list[str]:
 def check_all(
     root: Path,
     verifier: Any,
+    means: Means,
     base_ref: str | None = None,
     said: dict[str, list[str]] | None = None,
 ) -> dict[str, list[str]]:
@@ -3170,7 +3188,7 @@ def check_all(
                 f"slot map names program_file {named!r}; it must be {sibling!r}"
             )
         if not failures and not results.get(label):
-            failures, report = check_one(root, path, verifier, records)
+            failures, report = check_one(root, path, verifier, means, records)
             if said is not None:
                 said[label] = _said(report)
         # Merge: a symlink failure recorded above must never be overwritten.
@@ -3199,6 +3217,8 @@ def check_all(
 
 def _run_check(options: argparse.Namespace) -> int:
     """``--check`` / ``--check-all``: 0 pass, 1 any failure, 2 bad command line."""
+
+    from axiom_encode.program_build import load_means
 
     root = options.root.resolve()
     if options.emit is not None:
@@ -3231,13 +3251,18 @@ def _run_check(options: argparse.Namespace) -> int:
             f"programs assemble: no apply-manifest trust root: {exc}", file=sys.stderr
         )
         verifier = None
+    try:
+        means = load_means(options)
+    except (OSError, ValueError) as exc:
+        print(f"programs assemble: {exc}", file=sys.stderr)
+        return 2
     if options.check:
         try:
             records = _base_records(root, options.base_ref)
         except (AssembleError, OSError, ValueError) as exc:
             print(f"programs assemble: {exc}", file=sys.stderr)
             return 2
-        failures, report = check_one(root, options.slot_map, verifier, records)
+        failures, report = check_one(root, options.slot_map, verifier, means, records)
         said = {"": _said(report)}
         results = {str(options.slot_map): failures}
         payload: dict[str, Any] = {
@@ -3247,7 +3272,7 @@ def _run_check(options: argparse.Namespace) -> int:
         }
     else:
         said = {}
-        results = check_all(root, verifier, options.base_ref, said)
+        results = check_all(root, verifier, means, options.base_ref, said)
         payload = {
             "check": "fail" if any(results.values()) else "pass",
             "results": results,
@@ -3306,7 +3331,7 @@ def run_programs(argv: Iterable[str]) -> int:
     if not args or args[0] != "assemble":
         print(
             "usage: axiom-encode programs assemble --root R --slot-map S "
-            "(--dry-run | --check)\n"
+            "--composer C --engine E (--dry-run | --check)\n"
             "       axiom-encode programs slots --root R --program P\n"
             "       axiom-encode programs amounts --root R --program-file P "
             "--composer C --engine E --from DAY --to DAY\n"
@@ -3327,7 +3352,16 @@ def run_programs(argv: Iterable[str]) -> int:
             file=sys.stderr,
         )
         return 2
+    from axiom_encode.program_build import assemble_and_build, load_means
+
     root = options.root.resolve()
+    if (
+        options.emit
+        and options.json
+        and options.emit.resolve() == options.json.resolve()
+    ):
+        print("programs assemble: --emit and --json name one file", file=sys.stderr)
+        return 2
     for flag, path in (("--emit", options.emit), ("--json", options.json)):
         if path is None:
             continue
@@ -3337,14 +3371,16 @@ def run_programs(argv: Iterable[str]) -> int:
             return 2
     try:
         slot_map = load_slot_map(options.slot_map)
-        modules, *listed, years = _load_inputs(root, slot_map)
-        assembly = assemble(slot_map, modules, *listed, years)
+        inputs = _load_inputs(root, slot_map)
+        modules, *_, years = inputs
+        means = load_means(options)
+        assembly = assemble_and_build(root, slot_map, inputs, means)
         comparison = None
         if not options.no_compare:
             current = root / slot_map.program_file
             if current.is_file():
                 comparison = compare(slot_map, modules, assembly, current, years)
-    except (OSError, AssembleError, FactsError, DatedRuleJoinError) as exc:
+    except (OSError, ValueError) as exc:
         print(f"programs assemble: {exc}", file=sys.stderr)
         return 2
     if options.emit is not None:

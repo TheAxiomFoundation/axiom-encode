@@ -17,6 +17,7 @@ import yaml
 from axiom_encode import program_assemble as pa
 from axiom_encode.program_stops import Answer, People, program_entries
 from tests.process_limits import HANG_TIMEOUT_SECONDS
+from tests.program_stand_in import without_the_tools  # noqa: F401
 from tests.test_program_assemble import _rule, write_facts
 from tests.test_program_assemble_check import COMMIT
 from tests.test_program_assemble_joins import (
