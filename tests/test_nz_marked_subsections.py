@@ -6,16 +6,17 @@ the Income Tax Act 2007 that issue #2879 quotes.
 
 import random
 import re
-import time
 from collections import Counter
 
 import pytest
 import yaml
 
 from axiom_encode import checks
+from axiom_encode.harness import publisher_spans
 from axiom_encode.harness import source_completeness as sc
 from axiom_encode.harness import validator_pipeline as vp
 from axiom_encode.harness.publisher_spans import marked_outline, parse_publisher_spans
+from tests.scaling import assert_linear_growth, lowest_work
 
 NZ = "nz/statute/kites/section/8"
 TARGET = "nz:statutes/kites/section/8"
@@ -1050,17 +1051,48 @@ def test_only_false_sentences_go():
 # --- time --------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    "body",
+LONG_BODIES = pytest.mark.parametrize(
+    "long_body",
     [
-        "1\n" + "The kite flies high. " * 5000 + "\n2\nStop.\n",
-        "".join(f"{n}\nFly.\n" for n in range(1, 5001)),
-        "1\n" + " " * 100_000 + "\n2\nStop.\n",
+        lambda size: "1\n" + "The kite flies high. " * size + "\n2\nStop.\n",
+        lambda size: "".join(f"{n}\nFly.\n" for n in range(1, size + 1)),
+        lambda size: "1\n" + " " * 20 * size + "\n2\nStop.\n",
     ],
+    ids=["long text", "many labels", "long blank"],
 )
-def test_the_outline_is_fast(body):
-    marks = marks_of(body)
-    start = time.perf_counter()
-    outline = marked_outline(marks)
-    assert time.perf_counter() - start < 1
-    assert outline.parts
+
+
+def assert_outline_is_linear(long_body):
+    """Ten times the text may take ten times the work, not a hundred times."""
+
+    def work(size):
+        marks = marks_of(long_body(size))
+
+        def check(outline):
+            assert outline.parts
+
+        return lowest_work(lambda: publisher_spans.marked_outline(marks), check)
+
+    assert_linear_growth(work(200), work(2000), input_ratio=10)
+
+
+@LONG_BODIES
+def test_the_outline_is_linear(long_body):
+    # Not a limit in seconds: this took 0.01 s alone and 1.2 s on a busy runner.
+    assert_outline_is_linear(long_body)
+
+
+@LONG_BODIES
+def test_a_quadratic_outline_is_caught(monkeypatch, long_body):
+    """The guard fails if every 100 characters the whole text is read again."""
+
+    real = publisher_spans.marked_outline
+
+    def slow(marks):
+        for _ in range(0, len(marks.body), 100):
+            sum(map(ord, marks.body))
+        return real(marks)
+
+    monkeypatch.setattr(publisher_spans, "marked_outline", slow)
+    with pytest.raises(AssertionError):
+        assert_outline_is_linear(long_body)
