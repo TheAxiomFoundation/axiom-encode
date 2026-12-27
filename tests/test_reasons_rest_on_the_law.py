@@ -10,10 +10,9 @@ RULE = (
     "of a review finding or a note, quote it as printed."
 )
 QUESTION = (
-    "\n13. **Reasons**: Does a reason, summary or description name how the file was "
-    "made (a note, an instruction, a review) instead of the law? If so, name the "
-    "field in `non_blocking_issues`. A note or a review that the law itself speaks "
-    "of does not count.\n\nScoring rubric:"
+    "\n13. **Reasons**: Non-blocking: a `reading` (alternatives too), `basis`, "
+    "`reason`, summary or description resting on a drafting note, instruction or "
+    "review, not the law.\n\nScoring rubric:"
 )
 
 
