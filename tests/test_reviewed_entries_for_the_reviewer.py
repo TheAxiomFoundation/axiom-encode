@@ -219,6 +219,7 @@ KINDS = (
     "companion test",
     "source",
     "surrounding text",
+    "heading",
     "oracle",
     "message",
     "replaced module",
@@ -293,7 +294,8 @@ def _review_with_copies(monkeypatch, tmp_path, kinds, large):
         surrounding_context=SurroundingContext(
             ancestors=(
                 AncestorText("us/regulation/7/900", (words("surrounding text"),)),
-            )
+            ),
+            unit_heading=words("heading"),
         ),
     )
     return prompts
@@ -327,6 +329,7 @@ def test_a_text_that_copies_a_block_stays_inside_its_own(
         "COMPANION TEST",
         "SOURCE EXCERPT",
         "SURROUNDING CONTEXT",
+        "PUBLISHER HEADING",
         "REPLACED MODULE" if "replaced module" in kinds else "QUOTED MESSAGE",
     } <= seen
 
