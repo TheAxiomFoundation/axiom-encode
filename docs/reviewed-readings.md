@@ -178,29 +178,33 @@ get no source excerpt of their own and no entries.
 
 ## Conditions that an amount decides
 
-“The excess (if any) of $500 over the wages” is zero when the wages are the larger
-amount. “If the amount is not a multiple of $50, such amount shall be rounded to the
-nearest multiple of $50” asks the amount itself. No fact of its own switches such words,
-so no pair of cases can. An `amount_decides` entry settles one such place. It has no
-`operand_words`. Its `text` is `excess (if any) of` or `excess, if any, of`, or a whole
-sentence like the one on the rounding, without its full stop, and nothing more.
+No fact of its own switches the condition words in these three printed forms: the
+amounts do. An `amount_decides` entry settles one such place. It has no `operand_words`.
+Its `text` is the form as printed, upper and lower case included, and nothing more.
 
-The pair is dropped only where no other condition word remains: in “the excess (if any)
-of $500 over the wages (or, if greater, the income)”, the second “if” keeps its pair.
-For “(if any)”, one rule that covers the clause must hold a floor at zero, `max(0, ...)`
-or `max(..., 0)`, and cases must assert that rule once at 0 and once above 0. A rounding
-needs a rule that covers the clause. The module's reviewer looks at the amounts
-themselves. For that, `reviewer_must_verify` asks these three questions, with the
-amounts of the place named:
+| Words | What the check asks instead of the pair |
+|---|---|
+| `excess (if any) of` or `excess, if any, of` | one rule asserted in one case at 0 and in another above 0 |
+| `(or, if greater, the <amount>)` | one rule asserted in two cases at different values |
+| “If the amount is not a multiple of $50, such amount shall be rounded to the nearest multiple of $50”, without its full stop | nothing: the other checks on a rounding stay |
 
-* For an excess: “Which case has the second amount larger, and is the result zero
-  there?” For a rounding: “Does an amount that is a multiple already stay, and where
-  does an amount just above a multiple go?”
-* “Are these the amounts that the text names, in its order?”
-* “Does a yes/no fact decide it?” None should.
+The rule covers the clause, and both cases are the module's own and fall under one
+version of the rule. If they are missing, the demand for a pair stays. An entry settles
+its own words only: each other condition word of the clause stays as it was. A rounding
+sentence ends where the entry ends.
 
-Without an entry the finding on pairs marks such a place `the amount decides`. It asks
-for the entry there, and for no yes/no input.
+How the result is worked out is what the module's reviewer looks at. So
+`reviewer_must_verify` first names the two amounts, or the amount and its unit. Then it
+asks the questions of its form, word for word:
+
+* Excess: “In which case is the second amount larger, and is the result 0 there?” and “Is
+  the result of this clause itself this difference, without a factor and without a second
+  rule beside it?”
+* Greater amount: “Name a case in which the second amount is the greater one and a case in
+  which the first is. Work the result out by hand in both: is it the asserted one?” and
+  “Is the greater of the two amounts used at every place of the rule, and not the sum, the
+  smaller one or only one of them?”
+* Rounding: “Which unit, which direction, and what comes out just above the half?”
 
 ## Numbers that only name something
 

@@ -58,7 +58,7 @@ def _reader_callsites():
 
 CALLSITES = _reader_callsites()
 EXPECTED_CONSUMERS = {
-    ("amount_decides", "has_sign"): 1,
+    ("amount_decides", "is_shown"): 1,
     ("bracket_schedule_rows", "shown_incomes"): 1,
     ("floor_retained_referral_evidence", "_witnesses"): 1,
     ("allocation_sentence", "_share_over_import_rises"): 1,

@@ -324,7 +324,9 @@ def parse(raw):
                 validate_numbers(row)
         elif row["reading"] == "amount_decides":
             require(set(row) == fields - {"operand_words"})
-            require(amount_decides.is_form(registry._literal(row["text"], "text")))
+            printed = amount_decides.form(registry._literal(row["text"], "text"))
+            require(printed is not None)
+            require(set(printed.questions) <= set(row["reviewer_must_verify"]))
         else:
             require(set(row) == fields)
             registry._literal(row["text"], "text")
@@ -434,6 +436,7 @@ def applying(cite, text):
         for r in rows
         if digest == r["source_text_sha256"]
         and text.startswith(r["text"], r["physical_start"])
+        and (r["reading"] != "amount_decides" or amount_decides.is_whole(r, text))
     )
 
 
@@ -539,11 +542,7 @@ def residual(branch, text, rows):
     for a, b in local(
         branch,
         text,
-        [
-            span(r)
-            for r in rows
-            if r["reading"] in ("hypothetical", "joint_condition", "amount_decides")
-        ],
+        [span(r) for r in rows if r["reading"] in ("hypothetical", "joint_condition")],
     ):
         value = value[:a] + " " * (b - a) + value[b:]
     return value
@@ -998,7 +997,7 @@ def evaluate(
                 continue
             if row["reading"] == "amount_decides":
                 listed = [c for c in cases or [] if isinstance(c, dict)]
-                require(amount_decides.has_sign(row["text"], covering, listed))
+                require(amount_decides.is_shown(row, covering, listed))
                 accepted.append(row)
                 continue
             if groups and all(
@@ -1029,7 +1028,8 @@ def evaluate(
             RecursionError,
         ):
             pass
-        failures.append((cite, row))
+        place = sc._branch_citation(cite, branch) if containing else cite
+        failures.append((place, row))
     if accepted:
         clauses = {
             annotate(b, text, accepted, extract): names for b, names in clauses.items()
@@ -1045,11 +1045,27 @@ def explain(issues, failures):
     """
     from . import source_completeness as sc
 
-    for _cite, row in failures:
-        words = " or ".join(" ".join(g) for g in row.get("operand_words", ()))
+    for place, row in failures:
         if row["reading"] == "amount_decides":
-            hint = amount_decides.hint(row["text"])
-        elif "fixed_by" in row:
+            # Only on a finding that lists these words of this very place.
+            printed = amount_decides.form(row["text"])
+            listed = rf"(?:; |missing: ){re.escape(place)} [^`]*`[^`]*\b{printed.cue}\b"
+            for i, issue in enumerate(issues):
+                if getattr(
+                    issue, "check", None
+                ) == sc.CHECK_TESTS_EXCEPTION_PAIR_MISSING.id and re.search(
+                    listed, issue
+                ):
+                    hint = (
+                        f" In {place}, a reviewed entry for `{row['text']}` takes the"
+                        " place of a pair for these words. For it, assert one rule that"
+                        f" cites this place {printed.asserted}, in this module's own"
+                        " cases and under one version of the rule."
+                    )
+                    issues[i] = sc.retype(issue, issue + hint)
+            continue
+        words = " or ".join(" ".join(g) for g in row["operand_words"])
+        if "fixed_by" in row:
             law = row["fixed_by"]
             hint = (
                 f" For `{row['text']}`, a law fixes the fact, so no pair inside its"
@@ -1136,10 +1152,19 @@ def needs_pair(branch, text, rows):
         # The phrase is the whole clause, in the one form that holds no other condition
         # and no other result that a pair could show.
         return False
+    settled = [
+        span(r)
+        for r in rows
+        if r["reading"] in ("hypothetical", "joint_condition", "amount_decides")
+    ]
+    if any(
+        r["reading"] == "amount_decides"
+        and span(r)[0] < branch.end
+        and branch.start < span(r)[1]
+        for r in rows
+    ):
+        return amount_decides.leaves_a_condition(branch, text, settled)
     remaining = residual(branch, text, rows)
     return remaining == branch.text or bool(
-        sc._source_exception_or_applicability_matches(
-            remaining,
-            branch_openers=any(r["reading"] == "amount_decides" for r in rows),
-        )
+        sc._source_exception_or_applicability_matches(remaining)
     )
