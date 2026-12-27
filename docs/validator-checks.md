@@ -1182,11 +1182,12 @@ the parent's metadata (a title, a sheet name); it does not print the unit's posi
 any separator, or its `page_number`); and no sibling records the same heading.
 A printed section heading opens with the unit's own recorded section number
 (`section_label`, for example `7520 Income Averaged Forward`). That number is no
-position label; the words after it are held to the same rules. Its parent may
+position label when it is also the last part of the citation path; the words after
+it are held to the same rules. Its parent may
 come from another file (another edition) when a sibling comes from the unit's own
 file. A heading made from a corpus name (`section-12 Income`) and the joined
 headings of a reserved section and the next one stay out.
-The check reads it only for the row that the source attestation resolved for
+The check reads the heading only for the row that the source attestation resolved for
 this citation in this release.
 
 The heading states a start only in the effective-label shape
