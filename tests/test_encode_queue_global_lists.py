@@ -501,3 +501,26 @@ def test_a_filtered_unit_hold_names_the_members_below_it(store):
     # An exact reader (one unit per hold) now holds all three.
     exact = {h["citation"] for h in queue.hold_list()["holds"]}
     assert {x["citation"] for x in claim(queue, count=4)} - exact == {A}
+
+
+# -------------------------------------------------------- third review
+
+
+def test_a_member_held_by_a_row_above_it_names_that_row(store, clock):
+    """Known-bad: the unblock text of a member held by a ``unit`` row on a
+    unit above it did not name the row, so the owner could not find it."""
+
+    queue = make_queue(store)
+    seed(queue, {"snap-us-az": [f"{DOC}/p2", f"{DOC}/p2/i", A]})
+    leased = claim(queue, count=3)
+    assert {x["citation"] for x in leased} >= {f"{DOC}/p2/i"}
+    publish_holds(queue, [f"{DOC}/p2"], match=model.HOLD_MATCH_UNIT, scope="all")
+    ledger = base.ledger(queue)
+    assert f" on {DOC}/p2;" not in ledger[f"{DOC}/p2"]["unblock"]
+    assert f"on {DOC}/p2)" not in ledger[f"{DOC}/p2"]["unblock"]
+    assert f" on {DOC}/p2)" in ledger[f"{DOC}/p2/i"]["unblock"]
+    on = [{"kind": "signing", "class": "c", "source": "s", "match": "unit",
+           "citation": DOC}]  # fmt: skip
+    assert " on " not in model.hold_unblock(on)
+    assert " on " not in model.hold_unblock(on, DOC)
+    assert f" on {DOC})" in model.hold_unblock(on, f"{DOC}/x")
