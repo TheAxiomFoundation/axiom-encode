@@ -1051,6 +1051,17 @@ def _prompts(plan, source="source"):
     )
 
 
+def test_every_call_asks_which_printed_amount_belongs_to_which_group():
+    module, _rules = _module([40] * 50)
+    prompts = _prompts(plan_chunked_review(module, None, None))
+    assert len(prompts) > 1
+    question = (
+        "Where a yes/no or a category chooses between printed amounts, look up in "
+        "the source which amount belongs to which, and name each pair in `reasoning`."
+    )
+    assert all(prompt.count(question) == 1 for prompt in prompts)
+
+
 def test_each_block_of_a_chunked_prompt_ends_at_a_line_with_its_own_digest():
     module, _rules = _module([40] * 50)
     # The candidate holds a line that looks like the end of its block.
