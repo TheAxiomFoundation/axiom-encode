@@ -4,9 +4,18 @@
 `queue claims init`, every `claim --citation` is refused with a message
 that names the rollout. That step writes `claims: required` into the
 queue, and from then on every runtime and kit that is older than direct
-claims refuses the whole queue. So the owner first updates, in this order,
-the owner's own runtime and every contributor kit, and runs `claims init`
-last. Ask the queue owner before your first claim.
+claims refuses the whole queue. The rollout goes in this order:
+
+1. The owner updates machine 1's runtime.
+2. Every contributor updates the kit.
+3. Machine 1's worklist filter applies the tree rule to the export rows
+   (the owner's wiring).
+4. The owner runs `queue claims init`. The queue owner runs it by
+   convention; the command binds it to the gh login, and the branch history
+   records who ran it.
+5. The first direct claim.
+
+Ask the queue owner before your first claim.
 
 This page is for a party that encodes outside the queue's packages, for
 example with direct runs of the signing workflow
@@ -67,9 +76,11 @@ direct claim, not those inputs, is what tells the queue about the run.
      --git-remote https://github.com/TheAxiomFoundation/axiom-encode.git
    ```
 
-   The command prints JSON and exits 0 only when `free` and `complete` are
-   both `true`. It exits 3 when either is `false`, and 1 when the check
-   cannot run. Continue only when `free` is `true`: then the claim in step
+   **`check` is a point-in-time read, not a reservation.** Exit 0 alone
+   never reserves the unit: make the direct claim in step 2 before you
+   encode. The command prints JSON and exits 0 only when `free` and
+   `complete` are both `true`. It exits 3 when either is `false`, 1 when
+   the check cannot run, and 2 on a usage error. Continue only when `free` is `true`: then the claim in step
    2 passes the same checks, and is refused only if something changed in
    between (`claims_open` must be `true` too). `complete: false` means that a list
    names only the queue's units, so `free` says nothing about a citation
@@ -149,7 +160,9 @@ A claim with no report or release counts as an attempt with outcome
 the unit, the units above it and the units below it. Its owner can still
 report or release it. The queue owner can free it only after checking that
 no signing run exists for it (`release ... --sweep --category
-owner-sweep-no-run`), as the gh login. If your run did reach the model
+owner-sweep-no-run`). The queue owner runs the sweep by convention; the
+command binds it to the gh login, and the branch history records who ran
+it. `queue apply` never sweeps. If your run did reach the model
 after all, report it even after a sweep: the report is recorded and blocks
 the unit again.
 

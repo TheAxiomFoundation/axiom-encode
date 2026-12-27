@@ -267,6 +267,16 @@ def _field(op: dict[str, Any], key: str, kind: type, default: Any = None) -> Any
     return value
 
 
+_SWEEP_LOGIN_BOUND = (
+    "a sweep runs only through `queue release --sweep`, which binds --person "
+    "to the gh login; queue apply never sweeps"
+)
+_LOGIN_BOUND_OPS = {
+    name: "direct claims open only through `queue claims init`, which binds "
+    "--person to the gh login; queue apply never opens them"
+    for name in ("claims_init", "init_claims", "claims-init")
+}
+
 _OP_FIELDS = {
     "claim": {
         "machine", "person", "encoder_version", "count", "package",
@@ -410,8 +420,10 @@ def _tree_leased(
     below: dict[str, set[str]],
 ) -> bool:
     """A lease in another package (live, or an expired ``encoding`` one) on
-    a unit above or below ``citation``."""
+    ``citation`` itself or on a unit above or below it."""
 
+    if index.get(citation, set()) - {package}:
+        return True
     if below.get(citation, set()) - {package}:
         return True
     return any(
@@ -425,7 +437,7 @@ def _claim_answer(entry: dict[str, Any]) -> dict[str, Any]:
         "citation", "claim_id", "request_id", "owner", "claimed_at",
         "expires_at", "encoder_version", "state", "category", "outcome",
         "signing_run", "candidate_pr", "closed_by", "close_kind", "swept_at",
-        "swept_by",
+        "swept_by", "swept_note",
     )  # fmt: skip
     return {k: entry[k] for k in keys if k in entry}
 
@@ -1751,8 +1763,18 @@ class EncodeQueue:
         result has one mapping per operation: ``{"ok": true, ...}`` or
         ``{"ok": false, "error": "..."}``. A refused operation changes
         nothing and does not stop the others.
+
+        A ``direct_release`` with ``sweep`` and an operation that opens the
+        direct claims are refused here: they run only through the
+        login-bound commands ``queue release --sweep`` and ``queue claims
+        init`` (:meth:`release_citation`, :meth:`init_claims`).
         """
 
+        return self._apply(operations, login_bound=False)
+
+    def _apply(
+        self, operations: list[dict[str, Any]], *, login_bound: bool
+    ) -> list[dict[str, Any]]:
         if not isinstance(operations, list) or not operations:
             raise QueueError("apply needs a list of operations")
         if len(operations) > MAX_BATCH_OPERATIONS:
@@ -1787,8 +1809,16 @@ class EncodeQueue:
             for op in operations:
                 saved = work.checkpoint()
                 try:
+                    if isinstance(op, dict) and op.get("op") in _LOGIN_BOUND_OPS:
+                        raise QueueError(_LOGIN_BOUND_OPS[op["op"]])
                     if not isinstance(op, dict) or op.get("op") not in handlers:
                         raise QueueError("operation needs op = " + "|".join(handlers))
+                    if (
+                        not login_bound
+                        and op["op"] == "direct_release"
+                        and op.get("sweep") not in (None, False)
+                    ):
+                        raise QueueError(_SWEEP_LOGIN_BOUND)
                     unknown = sorted(set(op) - _OP_FIELDS[op["op"]] - {"op"})
                     if unknown:
                         raise QueueError(f"operation has unknown fields {unknown}")
@@ -1818,7 +1848,11 @@ class EncodeQueue:
         return self._transact(decide)
 
     def _one(self, op: dict[str, Any]) -> dict[str, Any]:
-        result = self.apply([{k: v for k, v in op.items() if v is not None}])[0]
+        # The commands that call this bind the person to the gh login (the
+        # CLI), so a sweep may pass here; ``apply`` refuses it.
+        result = self._apply(
+            [{k: v for k, v in op.items() if v is not None}], login_bound=True
+        )[0]
         if not result["ok"]:
             attempts = result.get("list") == model.ATTEMPTS_LIST
             if result.get("hold_list") == "stale":
@@ -2507,7 +2541,9 @@ class EncodeQueue:
             entry["swept_at"] = entry.pop("closed_at")
             entry["swept_by"] = entry.pop("closed_by")
             entry.pop("category")
-            entry.pop("note", None)
+            swept_note = entry.pop("note", None)
+            if swept_note:
+                entry["swept_note"] = swept_note
         now = model.format_time(work.now)
         entry.update(
             state=model.CLAIM_REPORTED,

@@ -460,10 +460,10 @@ def test_a_live_claim_never_hides_behind_an_earlier_reported_one(store):
     assert second["state"] == "claimed"
 
 
-def sweep(queue, citation, claim_id):
+def sweep(queue, citation, claim_id, note=""):
     return queue.release_citation(
         citation, claim_id, machine="m1", person="alice",
-        category="owner-sweep-no-run", sweep=True,
+        category="owner-sweep-no-run", sweep=True, note=note,
     )  # fmt: skip
 
 
@@ -475,7 +475,7 @@ def test_the_owner_report_after_a_sweep_is_recorded_and_blocks(store, clock):
     seed_open(queue, {"snap-us-az": [DOC]})
     answer = direct(queue, DOC, hold_hours=1)
     clock.advance(3600 + model.LEASE_GRACE_SECONDS + 1)
-    sweep(queue, DOC, answer["claim_id"])
+    sweep(queue, DOC, answer["claim_id"], note="no signing run found")
     assert base.states(queue)[DOC] == "ready"
     late = queue.report_citation(
         DOC, answer["claim_id"], **MAX, outcome="candidate", signing_run=5
@@ -485,6 +485,9 @@ def test_the_owner_report_after_a_sweep_is_recorded_and_blocks(store, clock):
     stored = queue.claim_list()["claims"][0]
     assert stored["swept_at"] and stored["close_kind"] == "report"
     assert "category" not in stored
+    # The sweeper's note stays, as ``swept_note``.
+    assert stored["swept_note"] == late["swept_note"] == "no signing run found"
+    assert "note" not in stored
     for version in (V1, V2):
         assert claim(queue, count=1, encoder_version=version) == []
     # A second report is the same answer; another outcome is refused.
@@ -608,26 +611,49 @@ def test_a_direct_claim_on_a_one_attempt_tree_counts_every_attempt(store):
     # A closed claim counts the same way: refused under V1 on B/x.
     first = direct(queue, f"{OUTSIDE}/x", version=V1)
     queue.report_citation(f"{OUTSIDE}/x", first["claim_id"], **MAX, outcome="refused")
-    assert direct(queue, f"{OUTSIDE}/x", version=V2)["state"] == "claimed"
+    second = direct(queue, f"{OUTSIDE}/x", version=V2)
+    assert second["state"] == "claimed"
+    queue.release_citation(
+        f"{OUTSIDE}/x", second["claim_id"], **MAX, category="not-dispatched"
+    )
     seed(queue, {"wic-us-nh": [f"{OUTSIDE}/x/y"]})
+    # Without the one-attempt rule, the refused V1 claim leaves V2 free.
+    assert queue.check(OUTSIDE, encoder_version=V2, person="carol")["free"] is True
     queue.set_package_policy("wic-us-nh", person="alice", one_attempt=True)
+    # Now only the closed V1 claim, under the one-attempt rule, refuses.
     with pytest.raises(QueueError, match="direct claim"):
         direct(queue, OUTSIDE, version=V2, owner={"machine": "m3", "person": "carol"})
 
 
 def test_free_means_the_direct_claim_succeeds(store, clock):
-    """Property on a few states: ``check(C, V, person).free`` is true
-    exactly when a direct claim of C by that person succeeds."""
+    """Property on a few states: a direct claim of C by a person succeeds
+    exactly when ``check(C, V, person)`` says ``free`` and ``claims_open``.
+    ``check`` with no version counts every attempt, so its ``free`` is never
+    true where the versioned one is false."""
 
     queue = make_queue(store)
-    seed_open(
+    seed(
         queue,
         {
             "snap-us-az": [f"{DOC}/leased", f"{DOC}/ready"],
             "tanf-us-az": [f"{B}/theirs"],
             "wic-us-az": [f"{A}/once"],
+            "ccap-us-ca": ["us-ca/manual/x/enc"],
         },
     )
+    # Claims not yet open: nothing is claimed, and check says why.
+    for citation in (f"{DOC}/ready/x", "us-tx/manual/hhsc/free"):
+        answer = queue.check(citation, encoder_version=V2, person="bob")
+        assert answer["free"] is True and answer["claims_open"] is False
+        with pytest.raises(QueueError, match="claims init"):
+            direct(queue, citation, version=V2)
+    queue.init_claims(person="alice")
+    # An expired direct claim and an expired encoding lease, both unknown.
+    direct(queue, "us-tx/manual/hhsc/expired", hold_hours=1)
+    lease = claim(queue, package="ccap-us-ca", lease_seconds=60)[0]
+    queue.heartbeat({lease["citation"]: lease["lease_id"]}, machine="m1",
+                    person="alice", encoding=True)  # fmt: skip
+    clock.advance(3600 + model.LEASE_GRACE_SECONDS + 1)
     queue.set_package_policy("tanf-us-az", person="alice", assigned_to="carol")
     queue.set_package_policy("wic-us-az", person="alice", one_attempt=True)
     global_tests.publish_holds(queue, ["us-tx/manual/hhsc/held"], scope="all")
@@ -643,16 +669,77 @@ def test_free_means_the_direct_claim_succeeds(store, clock):
         DOC, f"{DOC}/leased", f"{DOC}/ready", f"{DOC}/ready/x", B,
         f"{B}/theirs", A, f"{A}/once", "us-tx/manual/hhsc/held/a",
         "us-tx/manual/hhsc/tried", "us-tx/manual/hhsc/claimed/a",
-        "us-tx/manual/hhsc/free",
+        "us-tx/manual/hhsc/free", "us-tx/manual/hhsc/expired",
+        "us-tx/manual/hhsc/expired/a", "us-ca/manual/x",
+        "us-ca/manual/x/enc", "us-ca/manual/x/enc/1", "us-ca/manual/y",
     ]  # fmt: skip
+    outcomes = {}
     for citation in cases:
-        free = queue.check(citation, encoder_version=V2, person="bob")["free"]
+        answer = queue.check(citation, encoder_version=V2, person="bob")
+        unversioned = queue.check(citation, person="bob")["free"]
+        assert answer["claims_open"] is True
+        assert not unversioned or answer["free"], citation
         try:
-            answer = direct(queue, citation, version=V2)
+            claimed = direct(queue, citation, version=V2)
         except QueueError:
-            answer = None
-        assert free == (answer is not None), citation
-        if answer is not None:
+            claimed = None
+        assert answer["free"] == (claimed is not None), citation
+        outcomes[citation] = answer["free"]
+        if claimed is not None:
             queue.release_citation(
-                citation, answer["claim_id"], **MAX, category="not-dispatched"
+                citation, claimed["claim_id"], **MAX, category="not-dispatched"
             )
+    assert {c for c, free in outcomes.items() if free} == {
+        f"{DOC}/ready",
+        f"{DOC}/ready/x",
+        "us-tx/manual/hhsc/free",
+        "us-ca/manual/y",
+    }
+
+
+# -------------------------------------------------------- third review
+
+
+def test_queue_apply_never_sweeps_and_never_opens_claims(store, clock):
+    """Known-bad: ``queue apply --ops`` ran a sweep and so skipped the gh
+    login binding of ``queue release --sweep``."""
+
+    queue = make_queue(store)
+    seed(queue, {"snap-us-az": [A]})
+    for name in ("claims_init", "init_claims"):
+        result = queue.apply([{"op": name, "person": "alice"}])[0]
+        assert result["ok"] is False and "queue claims init" in result["error"]
+    assert queue.check(OUTSIDE)["claims_open"] is False
+    queue.init_claims(person="alice")
+    answer = direct(queue, OUTSIDE, hold_hours=1)
+    clock.advance(3600 + model.LEASE_GRACE_SECONDS + 1)
+    op = {
+        "op": "direct_release", "citation": OUTSIDE,
+        "claim_id": answer["claim_id"], "machine": "m1", "person": "alice",
+        "category": "owner-sweep-no-run",
+    }  # fmt: skip
+    for value in (True, "yes", 1):
+        result = queue.apply([{**op, "sweep": value}])[0]
+        assert result["ok"] is False and "queue release --sweep" in result["error"]
+    assert queue.claim_list()["claims"][0]["state"] == "claimed"
+    # The login-bound command still sweeps.
+    assert sweep(queue, OUTSIDE, answer["claim_id"])["state"] == "released"
+
+
+def test_the_tree_rule_checks_the_unit_itself_in_another_package():
+    """Known-bad: ``_tree_leased`` looked above and below the unit but not
+    at the unit itself in another package. A build keeps a unit in one
+    package's members and drops a non-live ledger entry outside them, so
+    through the public commands this state needs a ledger the build has not
+    cleaned; the rule is checked directly."""
+
+    from axiom_encode.encode_queue import service
+
+    unit = f"{DOC}/p1"
+    index = {unit: {"tanf-us-az"}}
+    below = service._below_index(index)
+    assert service._tree_leased(unit, "snap-us-az", index, below) is True
+    assert service._tree_leased(unit, "tanf-us-az", index, below) is False
+    assert service._tree_leased(DOC, "snap-us-az", index, below) is True
+    assert service._tree_leased(f"{unit}/a", "snap-us-az", index, below) is True
+    assert service._tree_leased(f"{DOC}/p2", "snap-us-az", index, below) is False

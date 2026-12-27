@@ -1286,6 +1286,7 @@ _CLAIM_OPTIONAL: dict[str, type | tuple[type, ...]] = {
     "heartbeat_at": str,
     "swept_at": str,
     "swept_by": str,
+    "swept_note": str,
     "closed_at": str,
     "closed_by": str,
     "close_kind": str,
@@ -1364,6 +1365,9 @@ def validate_claims(document: Any) -> dict[str, Any]:
         if swept:
             parse_time(entry["swept_at"])
             check_person(entry["swept_by"])
+        if "swept_note" in entry and not swept:
+            raise QueueError(f"{item} has a sweep note but no sweep record")
+        check_text(entry.get("swept_note"), f"{item}.swept_note")
         for key in ("signing_run", "candidate_pr"):
             if key in entry:
                 _count(entry[key], f"{item}.{key}", minimum=1)

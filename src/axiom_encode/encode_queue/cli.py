@@ -222,8 +222,10 @@ def _parser() -> argparse.ArgumentParser:
     release.add_argument(
         "--sweep",
         action="store_true",
-        help="The queue owner frees another person's expired direct claim "
-        "after checking that no signing run exists for it.",
+        help="Free another person's expired direct claim after checking that "
+        "no signing run exists for it. The queue owner runs this by "
+        "convention; the command binds it to the gh login, and the branch "
+        "history records who ran it.",
     )
     release.add_argument("--note", default="")
     owner(release)
@@ -232,10 +234,11 @@ def _parser() -> argparse.ArgumentParser:
     claim_commands = claims.add_subparsers(dest="claims_command", required=True)
     init = claim_commands.add_parser(
         "init",
-        help="Write the empty list of direct claims and claims: required. The "
-        "queue owner's last rollout step: code older than direct claims "
-        "refuses the whole queue from then on. With --repo, --person must be "
-        "the gh login.",
+        help="Write the empty list of direct claims and claims: required, the "
+        "last rollout step: code older than direct claims refuses the whole "
+        "queue from then on. The queue owner runs this by convention; the "
+        "command binds it to the gh login (with --repo, --person must be the "
+        "login), and the branch history records who ran it.",
     )
     person(init)
 

@@ -663,7 +663,13 @@ us-az/manual/des/a	central-refused	refused in the central queue, package snap-us
   Every row is `tree` today: it blocks the unit, every unit above it and
   every unit below it, as the queue's own tree rule does. A filter that
   matches the `unit` column exactly honors a row for that unit only, and
-  misses the units above and below it.
+  misses the units above and below it. **Nothing on machine 1 reads the
+  `match` column yet** (the owner's filter wiring, step 2 below, is still to
+  come).
+- **Read the columns by their header name.** The `match` column came after
+  the first four, and a later column can come too. A reader takes `unit`,
+  `class`, `reason`, `date` and `match` by the names in the header row,
+  never by position.
 - **`# rows: N`.** `read_hold_file` checks `# rows: N` only for the corpus
   format, not for this one. So machine 1's filter must check the count
   itself to refuse a cut file.
@@ -819,24 +825,36 @@ for such a party is `docs/central-queue-for-other-encoders.md`.
   `claim --citation` refuses and names the rollout. From then on a missing
   list is damage, which refuses every claim, and code older than direct
   claims refuses the whole queue (unknown field). **Run `claims init` last,
-  after machine 1's runtime and every kit read direct claims.** With
-  `--repo`, `--person` must be the gh login. Neither `claims init` nor a
+  after machine 1's runtime and every kit read direct claims, and after
+  machine 1's filter applies the tree rule to the export rows.** The queue
+  owner runs it by convention; the command binds it to the gh login (with
+  `--repo`, `--person` must be the login), and the branch history records
+  who ran it. There is no owner allowlist: a new field in `packages.json`
+  would make every kit refuse the queue. Neither `claims init` nor a
   publish repairs a lost list: restore it from the branch history.
 - **Ids.** `direct:<32 hex>`. The same `--request-id` gives the same claim
   while it is live.
 - **The claim checks** the citation, every unit above it and every unit
   below it in one commit: holds, attempts that block its version (the rule
-  of the attempt list, `one_attempt` off), other direct claims, the rows of
-  the export (units claimed, encoding, decided or attempted in a package),
-  and members of packages assigned to another person.
+  of the attempt list; every attempt and every closed claim when a unit of
+  the tree is a member of a `one_attempt` package), other direct claims,
+  the rows of the export (units claimed, encoding, decided or attempted in a
+  package), and members of packages assigned to another person. These are
+  the checks of `queue check`, so its `free` (with `claims_open`) says
+  whether the claim passes at that moment.
+- **Only the login-bound commands** open the claims and sweep a claim.
+  `queue apply --ops` refuses a `direct_release` with `sweep` and an
+  operation that opens the claims (`claims_init`).
 - **States.** `claimed` (live until `expires_at` plus the 120-second grace,
   then `expired`), `released` (with category `not-dispatched`,
   `run-stopped-before-model`, or `owner-sweep-no-run` with `--sweep`) and
   `reported` (with an attempt outcome, `--signing-run`, `--candidate-pr`).
-  A sweep acts as the gh login (`--person` must be it with `--repo`), and
-  records it as `closed_by`. The claim owner's report after a sweep is
-  still taken: the claim becomes `reported`, keeps `swept_at` and
-  `swept_by`, and blocks as that attempt.
+  A sweep is the queue owner's by convention; it acts as the gh login
+  (`--person` must be it with `--repo`), records it as `closed_by`, and the
+  branch history records who ran it. The claim owner's report after a sweep
+  is still taken: the claim becomes `reported`, keeps `swept_at`,
+  `swept_by` and the sweeper's note as `swept_note`, and blocks as that
+  attempt.
   `heartbeat --claim C=ID [--hold-hours H]` extends a live claim.
 - **What a claim blocks.** A live claim blocks every encode of its tree. A
   reported claim blocks as an attempt with its outcome. An expired claim
@@ -846,8 +864,11 @@ for such a party is `docs/central-queue-for-other-encoders.md`.
   (`claimed_directly` in the answer, at most 40 listed). It also skips a
   unit whose ancestor or descendant has a lease in **another** package: a
   live lease, or an expired `encoding` lease (the encode may have reached
-  the model; the direct claim counts it as attempted too). Their text
-  overlaps. Leases in one package keep their order.
+  the model; the direct claim counts it as attempted too), and a unit that
+  has such a lease itself in another package's ledger. Their text
+  overlaps. Leases in one package keep their order. **An `encoding` lease
+  that a crashed worker leaves blocks its tree across packages until a
+  report or a release** of that lease; it never frees itself.
 - **Heartbeat.** A `reserved` lease on a unit that a direct claim blocks
   ends as `attempted`, with `direct: true`, and the unit never starts (a
   lease that expired once, then a direct claim, then the old heartbeat).
