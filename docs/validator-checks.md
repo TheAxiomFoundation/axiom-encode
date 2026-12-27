@@ -2101,9 +2101,10 @@ for the taxable year as exceeds the phaseout amount". No fact switches "if great
   and `B` in the other. If they are equal in one of them, the pair shows nothing.
 
 An imported amount can be the one that stays the same, through a rule that hands it on and
-that both cases assert. An imported amount that moves can't be shown yet. An `if` in place
-of `max` is refused, also a right one. The check doesn't know whether the excess is taken
-over the right amount, and any other sentence with "(or, if greater, ...)" is read as before.
+that both cases assert. An imported amount that moves is refused for now. An `if` in place
+of `max` is refused, also a right one. Any other sentence with "(or, if greater, ...)" is
+read as before. A reviewer looks at the amount that the other rule subtracts: it is the one
+that the sentence names after "exceeds".
 
 **A derived relation that a rule counts.** No companion test can assert a
 `derived_relation`. It needs no assertion of its own when a case asserts a rule that
