@@ -1,0 +1,1 @@
+Read a Codex review that starts with a progress note. When the stream holds one sentence that only says what the reviewer will check, then a completed command, then the reply as the last item, the reply is the last message. Any other earlier message still makes the review unreadable, and no second reviewer call is made.

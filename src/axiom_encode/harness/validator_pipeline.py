@@ -1350,17 +1350,77 @@ def _unreadable_codex_stream(reason: str, output: str) -> str:
     return f"Codex reviewer stream is unreadable ({reason}):\n{output}"
 
 
+#: One sentence that says what the reviewer is about to look at. It is the shape
+#: of every first message of the stored Codex reviews with two messages. No
+#: colon, semicolon, dash, brace, quote mark or line break: nothing that could
+#: start a second statement or hold a field of a verdict.
+_REVIEWER_PROGRESS_NOTE = re.compile(
+    r"I(?:'ll| will) (?:assess|check|compare|evaluate|inspect|review) "
+    r"(?=[^.]*\b(?:against|whether|with|to)\b)"
+    r"[^.:;!?\u2013\u2014{}\[\]<>=`\"\\\r\n\u0085\u2028\u2029]{1,400}\."
+)
+
+#: Words that can carry a judgment. A note with one of them is not read as a
+#: plan, also when it only asks "whether ... omits ...": the review is then
+#: unreadable, as before.
+_REVIEWER_JUDGMENT_WORD = re.compile(
+    r"\b(?:accept|approv|bad\b|because|block(?:ed|er|ing)|broke|cannot|contradict|"
+    r"correct|defect|den(?:y|ie)|disagree|disqualif|error|fail|false|fix|flaw|"
+    r"improper|inaccura|incomplet|inconsisten|incorrect|insufficien|invalid|issue|"
+    r"lack|lost|mis(?:s|t|r|l)|must|never|no\b|nor\b|not\b|omi[ts]|pass|problem|"
+    r"promot|reject|refus|scor|should|since|true|un(?:accept|faithful|reliab|safe|"
+    r"sound|support|true)|verdict|violat|wrong)|n't\b",
+    re.IGNORECASE,
+)
+
+
+def _is_reviewer_progress_note(text: str) -> bool:
+    """Whether a message only announces what the reviewer will look at."""
+    note = text.strip().replace("\u2019", "'")
+    return (
+        _REVIEWER_PROGRESS_NOTE.fullmatch(note) is not None
+        and _REVIEWER_JUDGMENT_WORD.search(note) is None
+    )
+
+
+def _codex_reply_after_progress_note(items: list[tuple[str, str]]) -> str | None:
+    """Return the last message when only a progress note came before it.
+
+    ``items`` are the completed items of the run as (type, text), in order,
+    without empty agent messages. All must hold: exactly two agent messages;
+    the first is a progress note (:func:`_is_reviewer_progress_note`); the
+    reviewer ran a command between them, so the note was not its answer; and
+    nothing follows the second.
+    """
+    places = [n for n, (kind, _text) in enumerate(items) if kind == "agent_message"]
+    if len(places) != 2 or places[1] != len(items) - 1:
+        return None
+    note, between = items[places[0]][1], items[places[0] + 1 : places[1]]
+    if not any(kind == "command_execution" for kind, _text in between):
+        return None
+    if not _is_reviewer_progress_note(note):
+        return None
+    logger.warning(
+        "Codex reviewer wrote a progress note before its reply; "
+        "the reply is the last message alone. Note: %s",
+        note.strip(),
+    )
+    return items[places[1]][1]
+
+
 def _extract_codex_text_output(output: str) -> str:
     """Return the reviewer reply from a Codex JSONL stream.
 
     The reply is the text of the one agent message of the run. Fails closed:
     the result is text that the verdict reader cannot read when the stream
     holds an `error` or a `turn.failed` event, a line that is not a JSON
-    object, no agent message, or more than one agent message with text. A
-    run with a preamble message is unreadable by design: this reader cannot
-    tell a harmless preamble from an earlier verdict in other words.
+    object, no agent message, or more than one agent message with text. One
+    exception: a progress note, then a command, then the reply (see
+    :func:`_codex_reply_after_progress_note`). Any other earlier message
+    could be a verdict in other words, so the stream stays unreadable.
     """
     assistant_messages: list[str] = []
+    items: list[tuple[str, str]] = []
     errors: list[str] = []
     malformed = False
     non_string_text = False
@@ -1388,6 +1448,9 @@ def _extract_codex_text_output(output: str) -> str:
                     non_string_text = True
                 elif text.strip():
                     assistant_messages.append(text)
+                    items.append(("agent_message", text))
+            elif isinstance(item, dict):
+                items.append((str(item.get("type")), ""))
         elif payload_type in ("error", "turn.failed"):
             detail = payload.get("message") or payload.get("error")
             errors.append(str(detail or "codex exec error"))
@@ -1403,6 +1466,9 @@ def _extract_codex_text_output(output: str) -> str:
             "an agent message whose text is not a string", output
         )
     if len(assistant_messages) != 1:
+        reply = _codex_reply_after_progress_note(items)
+        if reply is not None:
+            return reply.strip()
         return _unreadable_codex_stream(
             f"{len(assistant_messages)} agent messages with text, not one", output
         )

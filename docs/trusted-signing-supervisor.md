@@ -420,10 +420,18 @@ is stripped from it: a stream whose events are separated by a lone carriage
 return, or a line that holds or is padded with another whitespace character
 (for example a form feed, U+00A0 or U+2028 outside a string), is unreadable. An object with no `type` or an unknown
 `type`, and an `item.completed` whose `item` is not an object, are ignored:
-the CLI writes these lines, not the reviewer. A reviewer run with a preamble message before its verdict is therefore
-unreadable by design: the reader cannot tell a harmless preamble from an
-earlier verdict in other words. This can be relaxed later with data; none of
-the 45 stored Codex reviews has more than one agent message. A
+the CLI writes these lines, not the reviewer. One stream with
+two agent messages is read, and its reply is the last message: the first is a
+progress note, a completed command follows it, and nothing follows the last
+message. A progress note is one sentence that starts with "I'll" or "I will"
+and check, compare, assess, evaluate, inspect or review, says against what or
+whether, and holds no word that can carry a judgment (for example fail, pass,
+wrong, omits, not). The note is logged. All 49 stored reviews that were lost
+to a second message have this shape of stream or are cut before the command;
+the word list refuses seven of the 49 notes, and they stay unreadable. Any
+other earlier message could be a verdict in other words, so there is also no
+second call of the reviewer: a new call would give a refusal another chance.
+A
 run that exits non-zero has no reply for either backend, whatever it printed:
 the record says `unavailable`.
 Eval scoring keeps its older fallback from the score.
