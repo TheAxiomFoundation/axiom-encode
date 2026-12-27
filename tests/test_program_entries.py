@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -539,7 +540,12 @@ def test_the_hash_has_each_part_of_the_stored_law(case: Case) -> None:
     stored = entries.Sources(case.root, case.laws).stored(one)
     changes = {"file": b"x"}, {"section": "us/statute/26/10"}, {"text": f"{PLAIN} "}
     made = [stored, *(stored._replace(**change) for change in changes)]
-    assert len({entries.bound(asked, one, each)["sha256"] for each in made}) == 4
+    hashes = {entries.bound(asked, one, each)["sha256"] for each in made}
+    assert len(hashes) == 4
+    # And each part of the program that asks.
+    for change in {"name": "us-xx/other"}, {"period": "2027"}, {"until": "2027-11-30"}:
+        other = entries.bound(replace(asked, **change), one, stored)
+        assert other["sha256"] not in hashes
 
 
 def test_an_entry_stays_when_only_other_things_change(case: Case) -> None:

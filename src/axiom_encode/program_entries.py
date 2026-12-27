@@ -251,7 +251,7 @@ def load_entries(root: Path) -> dict[tuple[str, ...], Entry]:
     for number, (where, value) in enumerate(_lines(path), 1):
         try:
             entry = parse_entry(value, number)
-            _require(entry.key not in entries, f"{entry.rule} has this entry already")
+            _require(entry.key not in entries, f"{entry.rule!r} has this entry already")
         except EntriesError as exc:
             raise EntriesError(f"{where}: {exc}") from exc
         entries[entry.key] = entry
@@ -625,7 +625,7 @@ def _readings(path: Path) -> dict[tuple[str, str], dict[str, Any]]:
     for where, copy in _lines(path):
         _require(isinstance(copy, dict), f"{where}: it is no JSON object")
         key = str(copy.get("rule")), str(copy.get("sha256"))
-        _require(key not in found, f"{where}: {key[0]} is there twice")
+        _require(key not in found, f"{where}: {key[0]!r} is there twice")
         found[key] = copy
     return found
 

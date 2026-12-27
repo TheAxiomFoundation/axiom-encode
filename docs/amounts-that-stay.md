@@ -100,7 +100,8 @@ no others:
   - `fixed`: the law states the amount, and nothing in the section changes it from
     year to year.
   - `until`: like `fixed`, but only up to `last_day`. Both readers have to name the same
-    day.
+    day. If the law's text ends on a day, say `until` and name that day, also if it is
+    after `read_until`.
   - `code`: the number is no amount of the law. It stands for one case of a list, such
     as 1 for a joint return, or for a row of a table. This is possible only if
     `code_is_possible` under `about` says so. Leave `words` and `adjusts` empty, and
@@ -113,7 +114,8 @@ no others:
   year, in the same form, also if they don't touch this amount. Write `none` if there
   are none.
 - `answers`: an answer to each of the four questions, in a sentence of its own and on one
-  line. If one doesn't apply, say why. The program's year and the unit are under `about`.
+  line. If one doesn't apply, say why. The program's year is `period` to `asked_until`,
+  and the unit is under `about`.
   1. Which words of the law print this amount, and in which unit?
   2. If the law prints it in another form (percent, words, a sum), how does it become
      this number?
