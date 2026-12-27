@@ -237,6 +237,16 @@ def test_a_composed_file_that_isnt_whole_hides_no_other_refusal(
     assert why.startswith("no program came out: ")
 
 
+@pytest.mark.parametrize("key", ["extends", "imports", "another"])
+def test_nothing_else_stands_at_the_top_of_a_composed_file(
+    program: Program, monkeypatch, tmp_path: Path, key: str
+) -> None:
+    # The engine loads what an ``extends`` names. A second ``imports`` is no other key.
+    text = f"{_composed(program)}{key}: [{MANUAL}/root]\n"
+    why = _refused(program, monkeypatch, tmp_path, text)
+    assert why.startswith(f"the composed program has {key} at the top. ")
+
+
 def test_what_no_terminal_can_print_is_said_in_signs(
     program: Program, monkeypatch, tmp_path: Path
 ) -> None:
@@ -260,6 +270,29 @@ def test_temporary_files_dont_belong_into_the_checkout(
         "one outside it"
     )
     assert list(folder.iterdir()) == []
+
+
+def _by_another_name(root: Path) -> Path:
+    other = root.parent / root.name.upper()
+    if not other.exists():
+        pytest.skip("this disk tells capital letters apart")
+    return other
+
+
+def test_the_checkout_is_known_by_another_spelling_too(
+    program: Program, monkeypatch, tmp_path: Path, capsys
+) -> None:
+    root = _by_another_name(program.root)
+    before = sorted(program.root.rglob("*"))
+    options = ["--root", str(program.root), "--slot-map", str(program.slots)]
+    for flag, mode in (("--emit", []), ("--json", []), ("--json", ["--check", *KEY])):
+        out = [flag, str(root / "none" / "out"), *(mode or ["--dry-run"])]
+        assert pa.run_programs(["assemble", *TOOLS, *options, *out]) == 2
+        assert f"{flag} must be outside --root" in capsys.readouterr().err
+    text = _composed(program)
+    monkeypatch.setattr(program_build.tempfile, "tempdir", str(root))
+    assert "is in the checkout" in _refused(program, monkeypatch, tmp_path, text)
+    assert sorted(program.root.rglob("*")) == before
 
 
 @pytest.mark.parametrize("later", ["the pin", "the signatures", "the folder"])

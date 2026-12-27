@@ -3297,11 +3297,9 @@ def _run_check(options: argparse.Namespace) -> int:
     if options.check_all and options.slot_map is not None:
         print("programs assemble: --check-all takes no --slot-map", file=sys.stderr)
         return 2
-    if options.json is not None:
-        target = options.json.resolve()
-        if target == root or root in target.parents:
-            print("programs assemble: --json must be outside --root", file=sys.stderr)
-            return 2
+    if options.json is not None and is_inside(options.json, root):
+        print("programs assemble: --json must be outside --root", file=sys.stderr)
+        return 2
     try:
         verifier = _apply_verifier(options.apply_public_key)
     except AssembleError as exc:
@@ -3375,6 +3373,15 @@ def _encoder_version() -> str:
     return str(__version__)
 
 
+def is_inside(path: Path, folder: Path) -> bool:
+    """Whether a path is a folder or below it. The disk may know the folder by other
+    spellings too, so the files are compared and not the names."""
+
+    path = path.resolve()
+    there = (one for one in (path, *path.parents) if one.exists())
+    return folder.exists() and any(one.samefile(folder) for one in there)
+
+
 def _are_one_file(one: Path, other: Path) -> bool:
     """Whether both names are one file. Only the disk knows which names it takes for one,
     so it's asked in a new folder beside them. The named files aren't touched."""
@@ -3433,10 +3440,7 @@ def run_programs(argv: Iterable[str]) -> int:
 
     root = options.root.resolve()
     for flag, path in (("--emit", options.emit), ("--json", options.json)):
-        if path is None:
-            continue
-        target = path.resolve()
-        if target == root or root in target.parents:
+        if path is not None and is_inside(path, root):
             print(f"programs assemble: {flag} must be outside --root", file=sys.stderr)
             return 2
     try:

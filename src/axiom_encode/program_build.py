@@ -6,8 +6,8 @@ rule, and a composer may drop the last one. A stop without its day is 0 at any t
 then the program would answer 0 for people whom nobody stated.
 
 So each program that the assembler writes is built once. The composed file has to have
-the assembler's own rules and lists as a whole, as it wrote them, and no other ones, and
-it has to load the files that the assembler has read. In the compiled program, only the
+the assembler's own rules and lists as a whole, as it wrote them, and no other ones. It
+has to load the files that the assembler has read, and nothing else stands at its top. In the compiled program, only the
 days of these rules are compared, that a stop is still the stop, and that the formula of
 an answer still names its checks and that of a check its stops. Nobody asks whether the
 engine gets as far as that name. For this and for the rest of a compiled formula, the
@@ -36,6 +36,7 @@ from axiom_encode.program_assemble import (
     SlotMap,
     assemble,
     input_modules,
+    is_inside,
 )
 from axiom_encode.program_compiled import (
     DERIVED,
@@ -125,14 +126,18 @@ def _as_the_engine_reads(events: Iterator[yaml.Event], named: dict) -> list | No
     return value
 
 
-def _by_text(document: bytes | str) -> list[tuple[str, str]]:
-    """Each rule of a composed file as one text, with its name."""
+def _whole(document: bytes | str) -> list:
+    """A YAML text with one document, as ``_as_the_engine_reads`` gives it."""
 
     events = yaml.parse(document, Loader=yaml.SafeLoader)
     next(events), next(events)  # The text and its one document begin.
-    [rules] = [
-        value for key, value in _fields(_as_the_engine_reads(events, {}), "rules")
-    ]
+    return _as_the_engine_reads(events, {})
+
+
+def _by_text(document: bytes | str) -> list[tuple[str, str]]:
+    """Each rule of a composed file as one text, with its name."""
+
+    [rules] = [value for _, value in _fields(_whole(document), "rules")]
     return [
         (json.dumps(rule), " ".join(str(name[-1]) for _, name in _fields(rule, "name")))
         for rule in rules[-1]
@@ -143,10 +148,26 @@ def _fields(mapping: list, name: str) -> list[tuple[list, list]]:
     return [(key, value) for key, value in mapping[-1] if key[-1] == name]
 
 
+#: What stands at the top of a composed file. The engine knows more, such as ``extends``.
+_TOP = frozenset({"format", "module", "imports", "rules"})
+
+
+def _need_a_plain_top(document: bytes) -> None:
+    keys = Counter(str(key[-1]) for key, _ in _whole(document)[-1])
+    if odd := sorted(
+        key for key, times in keys.items() if times > 1 or key not in _TOP
+    ):
+        raise CompileError(
+            f"the composed program has {', '.join(odd)} at the top. It may have "
+            f"{', '.join(sorted(_TOP))} there, each once"
+        )
+
+
 def composed_as_written(assembly: Assembly, composed: Path) -> None:
     """A ``CompileError`` unless the composed file has the rules and the lists that the
     assembler wrote: each as a whole, once, and no other one."""
 
+    _need_a_plain_top(composed.read_bytes())
     entries = [_as_composed(entry) for entry in assembly.spec["transformations"]]
     came = Counter(_by_text(composed.read_bytes()))
     written = Counter(_by_text(safe_dump_yaml({"rules": entries})))
@@ -198,8 +219,7 @@ def build(
     """
 
     try:
-        place = Path(tempfile.gettempdir()).resolve()
-        if root.resolve() in (place, *place.parents):
+        if is_inside(Path(tempfile.gettempdir()), root):
             raise CompileError(
                 f"the folder for temporary files, {tempfile.gettempdir()}, is in the "
                 "checkout: set TMPDIR to one outside it"
