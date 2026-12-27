@@ -1,3 +1,24 @@
+## 0.2.2570
+
+- Read the corpus proof that an eCFR text stood unchanged as a start basis (#2966)
+- Add 17 reviewer cases from the queue's content read (#3383)
+- Give the reviewer the unit's own heading as the encoder reads it (#3052)
+- Test the growth of the outline's work, not its seconds (#3376)
+- Resolve each input name once per companion case (#3195)
+- Leave imports from policies out of the check for same-named terms (#3370)
+
+## 0.2.2569
+
+- Read twelve texts of 26 U.S.C. 24 and 32 with the Code's own levels (#3359)
+
+## 0.2.2568
+
+- Refuse the capture day under a text that starts the unit later (#3092)
+- Show a content reader the whole page of a unit (#3084)
+- Programs: read the list of older amounts that go on (#3306)
+- Let a reviewed entry name the outputs that decide a condition (#3362)
+- Add reviewed entries for SNAP manuals of Alaska, Vermont and Nebraska (#3356)
+
 ## 0.2.2567
 
 - Ask the generalist reviewer which printed amount belongs to which group (#3340)
