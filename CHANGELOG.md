@@ -1,3 +1,11 @@
+## 0.2.2568
+
+- Refuse the capture day under a text that starts the unit later (#3092)
+- Show a content reader the whole page of a unit (#3084)
+- Programs: read the list of older amounts that go on (#3306)
+- Let a reviewed entry name the outputs that decide a condition (#3362)
+- Add reviewed entries for SNAP manuals of Alaska, Vermont and Nebraska (#3356)
+
 ## 0.2.2567
 
 - Ask the generalist reviewer which printed amount belongs to which group (#3340)
