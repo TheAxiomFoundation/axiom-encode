@@ -95,8 +95,7 @@ def test_complete_source_prompt_states_the_own_section_rule(tmp_path):
         "that says to defer the affected output or the module on a "
         "cross-reference, not to model a cross-referenced value as a local input, "
         "to stop with a missing-upstream request, or not to emit a formula that "
-        "ignores a carve-out, including deferral ground (1) of the branch coverage "
-        "plan.",
+        "ignores a carve-out.",
         "Never defer the whole unit because it refers to such a paragraph.",
         "For example, a 7 CFR 273.10(a) unit that says `as calculated in paragraph "
         "(e)(1) of this section` imports the 273.10(e)(1) export or declares that "

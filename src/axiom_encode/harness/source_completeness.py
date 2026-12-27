@@ -2720,6 +2720,11 @@ as `is repealed. <Acts citation>.`, and/or adding `and supplies no operative rul
 For Louisiana delegated rates, use `no executable RuleSpec output \
 for those <source-stated modifiers> rates is supplied in the available context`; do \
 not repeat the dependency in that missing object or append a relative clause."""
+# The shape as a U.S. encode reads it. The prompt of a unit that takes cited
+# values as inputs replaces it (`evals._named_provision_retry_item`).
+US_IMPRECISE_DEFERRAL_RETRY_SHAPE = _IMPRECISE_DEFERRAL_RETRY_SHAPE.replace(
+    "{example}", _US_IMPRECISE_DEFERRAL_RETRY_EXAMPLE
+)
 
 
 # A refused reason of a CFR paragraph unit that defers on another paragraph of
