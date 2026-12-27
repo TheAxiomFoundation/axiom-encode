@@ -6,21 +6,21 @@ rule, and a composer may drop the last one. A stop without its day is 0 at any t
 then the program would answer 0 for people whom nobody stated.
 
 So each program that the assembler writes is built once. The composed file has to have
-the assembler's own rules and lists as a whole, as it wrote them, and no other ones. In
-the compiled program, only the days of these rules are compared, that a stop is still the
-stop, and that an answer still reads its checks and a check its stops. For the rest of a
-compiled formula, the engine's pinned commit has to be right.
+the assembler's own rules and lists as a whole, as it wrote them, and no other ones, and
+it has to load the files that the assembler has read. In the compiled program, only the
+days of these rules are compared, that a stop is still the stop, and that the formula of
+an answer still names its checks and that of a check its stops. Nobody asks whether the
+engine gets as far as that name. For this and for the rest of a compiled formula, the
+engine's pinned commit has to be right.
 """
 
 from __future__ import annotations
 
 import argparse
-import functools
 import json
-import re
 import tempfile
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -31,9 +31,11 @@ from axiom_encode.program_amounts import _is_a_stop
 from axiom_encode.program_assemble import (
     NOT_BUILT,
     Assembly,
+    Module,
     Refusal,
     SlotMap,
     assemble,
+    input_modules,
 )
 from axiom_encode.program_compiled import (
     DERIVED,
@@ -44,8 +46,8 @@ from axiom_encode.program_compiled import (
 )
 from axiom_encode.program_formula_use import formula_names
 from axiom_encode.program_stops import _NEVER
-from axiom_encode.source_hash import _UniqueKeySafeLoader
-from axiom_encode.yaml_serialization import _YAML12_NON_STRING, safe_dump_yaml
+from axiom_encode.program_year_join import imported_files
+from axiom_encode.yaml_serialization import is_yaml12_core_non_string, safe_dump_yaml
 
 
 @dataclass(frozen=True)
@@ -80,7 +82,7 @@ def need_as_written(program: Program, assembly: Assembly) -> None:
         if as_written and entry["effective_from"] == _NEVER:
             as_written = _is_a_stop(program, item)
         elif as_written:
-            # An answer reads its checks, and each check its stops.
+            # An answer names its checks, and each check its stops.
             reads = formula_names(entry["formula"])
             own = {(DERIVED, read) for read in reads or ()}
             own &= {(DERIVED, other) for other in entries}
@@ -96,25 +98,49 @@ def need_as_written(program: Program, assembly: Assembly) -> None:
             )
 
 
-class _AsTheEngine(_UniqueKeySafeLoader):
-    """YAML 1.2, as the engine reads it. PyYAML follows 1.1, where a day or ``on`` is no
-    text. A number stays as it is written, and isn't the same number in quotes."""
+def _as_the_engine_reads(events: Iterator[yaml.Event], named: dict) -> list | None:
+    """The next value of a YAML text: what it is, a tag that it was given, and what
+    stands in it. ``None``: a list or a mapping ends here.
 
-    yaml_implicit_resolvers: dict = {}
+    Everything stays as it is written, so ``2`` isn't ``0b10``. The engine reads YAML 1.2,
+    and PyYAML follows 1.1, where a day or ``on`` is no text. ``named`` keeps what stands
+    in the text once and is meant again.
+    """
 
-
-_NO_TEXT = "!no-text"
-_AsTheEngine.add_implicit_resolver(
-    _NO_TEXT, re.compile(rf"(?:{_YAML12_NON_STRING.pattern})?\Z"), None
-)
-_AsTheEngine.add_constructor(_NO_TEXT, lambda _, node: ["no text", node.value])
+    event = next(events)
+    if isinstance(event, yaml.CollectionEndEvent):
+        return None
+    if isinstance(event, yaml.AliasEvent):
+        return named[event.anchor]
+    if isinstance(event, yaml.ScalarEvent):
+        text = event.value
+        bare = event.style is None and (not text or is_yaml12_core_non_string(text))
+        value = ["no text" if bare else "text", event.tag, text]
+    else:
+        items: list = list(iter(lambda: _as_the_engine_reads(events, named), None))
+        if isinstance(event, yaml.MappingStartEvent):
+            items = sorted(zip(items[::2], items[1::2], strict=True), key=json.dumps)
+        value = [type(event).__name__, event.tag, items]
+    named[event.anchor] = value
+    return value
 
 
 def _by_text(document: bytes | str) -> list[tuple[str, str]]:
     """Each rule of a composed file as one text, with its name."""
 
-    rules = yaml.load(document, Loader=_AsTheEngine)["rules"]
-    return [(json.dumps(rule, sort_keys=True), str(rule.get("name"))) for rule in rules]
+    events = yaml.parse(document, Loader=yaml.SafeLoader)
+    next(events), next(events)  # The text and its one document begin.
+    [rules] = [
+        value for key, value in _fields(_as_the_engine_reads(events, {}), "rules")
+    ]
+    return [
+        (json.dumps(rule), " ".join(str(name[-1]) for _, name in _fields(rule, "name")))
+        for rule in rules[-1]
+    ]
+
+
+def _fields(mapping: list, name: str) -> list[tuple[list, list]]:
+    return [(key, value) for key, value in mapping[-1] if key[-1] == name]
 
 
 def composed_as_written(assembly: Assembly, composed: Path) -> None:
@@ -129,6 +155,21 @@ def composed_as_written(assembly: Assembly, composed: Path) -> None:
         raise CompileError(
             f"the composed program hasn't {', '.join(sorted({name for _, name in odd}))} "
             "as the assembler wrote it, or has it twice"
+        )
+
+
+def need_the_same_files(
+    assembly: Assembly, modules: Mapping[str, Module], root: Path, composed: Path
+) -> None:
+    """A ``CompileError`` if the composed program loads other files than the assembler has
+    read. Another one could give a page's answer."""
+
+    imports = yaml.safe_load(composed.read_bytes()).get("imports") or ()
+    odd = set(input_modules(assembly, modules)) ^ set(imported_files(imports, root))
+    if odd:
+        raise CompileError(
+            "the composer and the assembler don't load the same files: "
+            f"{', '.join(sorted(odd))}"
         )
 
 
@@ -147,7 +188,9 @@ def _as_composed(entry: Mapping[str, Any]) -> dict[str, Any]:
     return {**rule, "kind": kind, "versions": [version]}
 
 
-def build(root: Path, assembly: Assembly, means: Means) -> Program:
+def build(
+    root: Path, assembly: Assembly, modules: Mapping[str, Module], means: Means
+) -> Program:
     """The compiled program, with the assembler's own rules as they were written.
 
     Whatever goes wrong here is one ``CompileError``: a tool fails, its result isn't
@@ -155,15 +198,20 @@ def build(root: Path, assembly: Assembly, means: Means) -> Program:
     """
 
     try:
+        place = Path(tempfile.gettempdir()).resolve()
+        if root.resolve() in (place, *place.parents):
+            raise CompileError(
+                f"the folder for temporary files, {tempfile.gettempdir()}, is in the "
+                "checkout: set TMPDIR to one outside it"
+            )
+
+        def check(composed: Path) -> None:
+            composed_as_written(assembly, composed)
+            need_the_same_files(assembly, modules, root, composed)
+
         with tempfile.TemporaryDirectory() as folder:
-            if root.resolve() in Path(folder).resolve().parents:
-                raise CompileError(
-                    f"the folder for temporary files, {tempfile.gettempdir()}, is in the "
-                    "checkout: set TMPDIR to one outside it"
-                )
             file = Path(folder) / "program.yaml"
             file.write_bytes(assembly.text)
-            check = functools.partial(composed_as_written, assembly)
             program = compile_program(root, file, means.tools, check)
         need_as_written(program, assembly)
     except CompileError:
@@ -176,9 +224,9 @@ def build(root: Path, assembly: Assembly, means: Means) -> Program:
 def unbuilt(assembly: Assembly, error: CompileError) -> Assembly:
     """The assembly with one refusal more: it can't be built, after what may be why."""
 
-    # A tool may say something that no terminal can print.
+    # A tool may say something that this terminal can't print.
     why = "".join(
-        sign if sign.isprintable() else sign.encode("unicode_escape").decode()
+        sign if " " <= sign <= "~" else sign.encode("unicode_escape").decode()
         for sign in str(error)
     )
     failed = Refusal(str(assembly.report["program"]), NOT_BUILT, why)
@@ -198,7 +246,7 @@ def assemble_and_build(
 
     assembly = assemble(slot_map, *inputs)
     try:
-        build(root, assembly, means)
+        build(root, assembly, inputs[0], means)
     except CompileError as error:
         return unbuilt(assembly, error)
     return assembly

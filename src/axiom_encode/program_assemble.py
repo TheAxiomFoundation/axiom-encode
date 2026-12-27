@@ -71,9 +71,9 @@ relation that the reader's own file doesn't declare, where the engine may find
 nobody; of a person's household, unless that person was counted in it; of the
 people of somebody else than the answer is about.
 
-The command never writes into the checkout. ``--dry-run`` or ``--check`` is
-required. ``--dry-run`` prints the report (slots, fills, unfilled slots, landed modules that no
-output reads, refusals) and the difference against the hand-written program
+The command writes no program and no report into the checkout. ``--dry-run`` or
+``--check`` is required. ``--dry-run`` prints the report (slots, fills, unfilled slots,
+landed modules that no output reads, refusals) and the difference against the hand-written program
 file, with each removed hand-written transformation mapped to the unit the
 slot map names for it or to "unfilled". ``--emit PATH`` writes the generated
 program file outside the checkout, for a compile check. The output is the
@@ -106,9 +106,10 @@ passes only when all of these hold, and lists every reason otherwise:
 Each program is built once with the composer and the engine, so the command needs both
 (``program_build``). The composed file has to have each rule and each list that the
 assembler wrote as it wrote them. In the compiled program only the days of these rules
-are compared, that a stop is still the stop, and that an answer still reads its checks and
-a check its stops. The rest of a compiled formula rests on the engine's commit, which rulespec-us pins and this
-command doesn't check. If a program can't be built, nothing is written.
+are compared, that a stop is still the stop, and that the formula of an answer still
+names its checks and that of a check its stops. The rest of a compiled formula rests on
+the engine's commit, which rulespec-us pins and this command doesn't check. If a program
+can't be built, nothing is written.
 
 ``--check-all`` runs ``--check`` for every slot map under ``.axiom/composer/``.
 ``programs/<program>/<period>.yaml`` has its slot map at
@@ -137,6 +138,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import tomllib
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -2468,7 +2470,7 @@ def tool_pin_issue(root: Path) -> str | None:
     path = root.joinpath(*WORKFLOW_TOOLCHAIN)
     try:
         table = tomllib.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
+    except (OSError, RecursionError, ValueError) as exc:
         return f"tool pin cannot be read from {label}: {exc}"
     section = table.get("workflow_toolchain")
     pinned = section.get(COMPOSER_PIN) if isinstance(section, dict) else None
@@ -2799,7 +2801,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--dry-run",
         action="store_true",
-        help="required: the command never writes into the checkout",
+        help="required: the command writes no program into the checkout",
     )
     parser.add_argument("--json", type=Path, help="write the report as JSON")
     parser.add_argument(
@@ -3032,23 +3034,28 @@ def check_one(
         inputs = _load_inputs(root, slot_map)
         modules = inputs[0]
         assembly = assemble_and_build(root, slot_map, inputs, means)
+    except Exception as exc:  # fail closed: any error is a failure
+        why = f"inputs do not load: {type(exc).__name__}: {exc}"
+        refusal = Refusal(slot_map_path.name, "inputs", why)
+        report = {"lists": [], "facts": {}, "notes": []}
+        return [why], {"refusals": [refusal.to_dict()], **report}
+    report = dict(assembly.report)
+    try:
         wanted = {
             modules[target].path: modules[target].sha256
             for target in input_modules(assembly, modules)
             if target in modules
         }
         evidence = signing_evidence(root, wanted, verifier, base)
-        if _not_built(assembly):
-            failures = input_failures(modules, assembly, root, evidence)
-            return failures, dict(assembly.report)
-        return check_generated(slot_map, modules, assembly, root, evidence), dict(
-            assembly.report
-        )
-    except Exception as exc:  # fail closed: any error is a failure
-        why = f"inputs do not load: {type(exc).__name__}: {exc}"
-        refusal = Refusal(slot_map_path.name, "inputs", why)
-        report = {"lists": [], "facts": {}, "notes": []}
-        return [why], {"refusals": [refusal.to_dict()], **report}
+        if not _not_built(assembly):
+            return check_generated(slot_map, modules, assembly, root, evidence), report
+        failures = input_failures(modules, assembly, root, evidence)
+        if (location := _program_file_issue(root, slot_map)) is not None:
+            failures.append(location)
+        return failures, report
+    except Exception as exc:  # What the assembler has refused is said all the same.
+        why = f"the check stopped: {type(exc).__name__}: {exc}"
+        return [*_refused(assembly), why], report
 
 
 def _git(root: Path, *args: str, text: bytes | None = None) -> bytes | None:
@@ -3370,17 +3377,16 @@ def _encoder_version() -> str:
 
 def _are_one_file(one: Path, other: Path) -> bool:
     """Whether both names are one file. Only the disk knows which names it takes for one,
-    so a file that isn't there yet is made for the question, and removed again."""
+    so it's asked in a new folder beside them. The named files aren't touched."""
 
     one, other = one.resolve(), other.resolve()
-    made = [path for path in (one, other) if not path.exists()]
-    try:
-        for path in made:
-            path.touch()
-        return one.samefile(other)
-    finally:
-        for path in made:
-            path.unlink(missing_ok=True)
+    if one.exists() or other.exists():
+        return one.exists() and other.exists() and one.samefile(other)
+    if not one.parent.samefile(other.parent):
+        return False
+    with tempfile.TemporaryDirectory(dir=one.parent) as folder:
+        (Path(folder) / one.name).touch()
+        return (Path(folder) / other.name).exists()
 
 
 def run_programs(argv: Iterable[str]) -> int:
@@ -3419,7 +3425,7 @@ def run_programs(argv: Iterable[str]) -> int:
     if not options.dry_run:
         print(
             "programs assemble: only --dry-run or --check is available; the command "
-            "never writes into the checkout",
+            "writes no program into the checkout",
             file=sys.stderr,
         )
         return 2

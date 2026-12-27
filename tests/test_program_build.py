@@ -9,22 +9,24 @@ from __future__ import annotations
 import copy
 import errno
 import os
+import threading
 from pathlib import Path
 
 import pytest
 import yaml
 
 from axiom_encode import program_assemble as pa
-from axiom_encode import program_build
+from axiom_encode import program_build, program_compiled
 from axiom_encode.program_compiled import CompileError, Tools, compile_program
 from axiom_encode.program_compiled import Program as Compiled
 from tests import program_stand_in
+from tests.process_limits import HANG_TIMEOUT_SECONDS
 from tests.program_stand_in import (
     TOOLS,
     _is,
     without_the_tools,  # noqa: F401
 )
-from tests.test_program_assemble import write_facts
+from tests.test_program_assemble import _rule, write_facts
 from tests.test_program_assemble_check import COMMIT, KEY
 from tests.test_program_assemble_joins import MANUAL, PROGRAM_FILE, STATE
 from tests.test_program_stops import FORMS, HELPERS, STOP, Program
@@ -103,8 +105,48 @@ def test_a_missing_or_broken_result_is_no_program(
     for path, script in zip(scripts, (composer, engine), strict=True):
         path.write_text(f"#!/bin/sh\n{script}\n")
         path.chmod(0o755)
-    with pytest.raises(CompileError, match="no program came out"):
-        compile_program(tmp_path / "rulespec-us", file, Tools(*scripts))
+    said = []
+
+    def run() -> None:
+        try:
+            compile_program(tmp_path / "rulespec-us", file, Tools(*scripts))
+        except CompileError as error:
+            said.append(str(error))
+
+    # Whoever reads a pipe waits for ever, and the test must not.
+    waits = threading.Thread(target=run, daemon=True)
+    waits.start()
+    waits.join(HANG_TIMEOUT_SECONDS)
+    [why] = said
+    assert "no program came out" in why
+
+
+def test_each_tool_runs_once_and_not_for_ever(
+    program: Program, monkeypatch, tmp_path: Path
+) -> None:
+    runs, run = [], program_compiled.subprocess.run
+
+    def noted(command, **options):
+        runs.append((Path(command[0]).name, options["timeout"]))
+        return run(command, **options)
+
+    text = _composed(program)
+    monkeypatch.setattr(program_compiled.subprocess, "run", noted)
+    assert "returns -9" in _refused(program, monkeypatch, tmp_path, text)
+    assert [name for name, _ in runs] == ["one", "two"]
+    assert all(limit > 0 for _, limit in runs)
+
+
+def test_a_program_is_built_once(program: Program, monkeypatch) -> None:
+    built = []
+
+    def noted(*given):
+        built.append(given)
+        return program_stand_in.stand_in(*given)
+
+    monkeypatch.setattr(program_build, "compile_program", noted)
+    assert program.reasons() == []
+    assert len(built) == 1
 
 
 def _refused(program: Program, monkeypatch, tmp_path: Path, text: str) -> str:
@@ -132,9 +174,10 @@ def _refused(program: Program, monkeypatch, tmp_path: Path, text: str) -> str:
 
 
 def _composed(program: Program) -> str:
-    entries = program.assemble().spec["transformations"]
+    result = program.assemble()
+    entries, imports = result.spec["transformations"], result.report["scope"]
     rules = [program_build._as_composed(entry) for entry in entries]
-    return yaml.safe_dump({"imports": [], "rules": rules}, width=1000)
+    return yaml.safe_dump({"imports": imports, "rules": rules}, width=1000)
 
 
 def test_the_build_compares_what_the_composer_wrote(
@@ -155,8 +198,37 @@ def test_the_build_compares_what_the_composer_wrote(
 
 
 @pytest.mark.parametrize(
+    ("imports", "odd"),
+    [
+        (("root", "aside"), ["aside"]),
+        # Another page gives an answer of the same name.
+        (("aside",), ["aside", "root"]),
+        ((), ["root"]),
+    ],
+)
+def test_the_composed_file_loads_what_the_assembler_has_read(
+    program: Program, monkeypatch, tmp_path: Path, imports: tuple, odd: list[str]
+) -> None:
+    program.file("aside", _rule("help", "Household", "Money", "999", unit="USD"))
+    composed = yaml.safe_load(_composed(program))
+    composed["imports"] = [f"{MANUAL}/{name}" for name in imports]
+    text = yaml.safe_dump(composed, width=1000)
+    files = ", ".join(f"{MANUAL}/{name}" for name in odd)
+    assert _refused(program, monkeypatch, tmp_path, text) == (
+        f"the composer and the assembler don't load the same files: {files}"
+    )
+
+
+@pytest.mark.parametrize(
     "text",
-    ["imports: []", "rules: [answer_help]", "rules: 5", "[", ""],
+    [
+        "imports: []",
+        "rules: [answer_help]",
+        "rules: 5",
+        "[",
+        "",
+        "rules: []\nrules: []",
+    ],
 )
 def test_a_composed_file_that_isnt_whole_hides_no_other_refusal(
     program: Program, monkeypatch, tmp_path: Path, text: str
@@ -168,10 +240,11 @@ def test_a_composed_file_that_isnt_whole_hides_no_other_refusal(
 def test_what_no_terminal_can_print_is_said_in_signs(
     program: Program, monkeypatch, tmp_path: Path
 ) -> None:
-    text = 'rules: [{name: "a\\uD800\\e"}]'
+    # Not each terminal has an accent.
+    text = 'rules: [{name: "a\\uD800\\e\\u00e9"}]'
     why = _refused(program, monkeypatch, tmp_path, text)
-    assert "a\\ud800\\x1b, " in why
-    assert why.isprintable()
+    assert "a\\ud800\\x1b\\xe9, " in why
+    assert why.isprintable() and why.isascii()
 
 
 def test_temporary_files_dont_belong_into_the_checkout(
@@ -186,6 +259,38 @@ def test_temporary_files_dont_belong_into_the_checkout(
         f"the folder for temporary files, {folder}, is in the checkout: set TMPDIR to "
         "one outside it"
     )
+    assert list(folder.iterdir()) == []
+
+
+@pytest.mark.parametrize("later", ["the pin", "the signatures", "the folder"])
+def test_what_fails_after_a_failed_build_hides_nothing(
+    program: Program, monkeypatch, tmp_path: Path, capsys, later: str
+) -> None:
+    assert program.check() == []
+    if later == "the pin":
+        file = program.root.joinpath(*pa.WORKFLOW_TOOLCHAIN)
+        # More digits than Python makes a number of.
+        file.write_text(f"{file.read_text()}\nbig = {'9' * 5000}\n")
+        why = "tool pin cannot be read"
+    elif later == "the signatures":
+        monkeypatch.setattr(pa, "signing_evidence", _no_evidence)
+        why = "the check stopped: RuntimeError: no evidence"
+    else:
+        request = program.slots.read_text()
+        assert PROGRAM_FILE in request
+        elsewhere = request.replace(PROGRAM_FILE, "programs/us/else/y.yaml")
+        program.slots.write_text(elsewhere)
+        why = "must be a .yaml file directly under"
+    write_facts(program.root, {}, program.lists())
+    monkeypatch.setattr(program_build, "compile_program", _no_program)
+    report = tmp_path / "report"
+    options = ["--root", str(program.root), "--slot-map", str(program.slots)]
+    options += ["--check", "--json", str(report), *KEY]
+    assert pa.run_programs(["assemble", *TOOLS, *options]) == 1
+    said = capsys.readouterr().err
+    fact, failed = "it is not on the list of facts", "the engine refuses the program"
+    assert 0 < said.index(fact) < said.index(failed) < said.index(why)
+    assert not report.exists()
 
 
 @pytest.mark.parametrize("mode", ["--check", "--check-all"])
@@ -221,7 +326,7 @@ def test_without_room_for_the_build_the_other_refusals_stay(
 
 
 @pytest.mark.parametrize("mode", ["--check", "--check-all", "--dry-run"])
-@pytest.mark.parametrize("committed", ["as it was", "no text", "gone"])
+@pytest.mark.parametrize("committed", ["as it was", "no text", "gone", "locked"])
 def test_a_failed_build_is_said_before_anything_is_read_or_written(
     program: Program, monkeypatch, tmp_path: Path, capsys, mode: str, committed: str
 ) -> None:
@@ -231,6 +336,16 @@ def test_a_failed_build_is_said_before_anything_is_read_or_written(
         file.write_bytes(b"\xff\xfe")
     elif committed == "gone":
         file.unlink()
+    asked, read = [], Path.read_bytes
+
+    def noted(path: Path) -> bytes:
+        if path.name == file.name and PROGRAM_FILE in path.as_posix():
+            asked.append(path)
+            if committed == "locked":
+                raise PermissionError(errno.EACCES, "Permission denied")
+        return read(path)
+
+    monkeypatch.setattr(Path, "read_bytes", noted)
     slots = program.root / pa.slot_map_of(PROGRAM_FILE)
     slots.parent.mkdir(parents=True, exist_ok=True)
     slots.write_bytes(program.slots.read_bytes())
@@ -248,6 +363,11 @@ def test_a_failed_build_is_said_before_anything_is_read_or_written(
     fact, failed = "it is not on the list of facts", "the engine refuses the program"
     assert 0 < said.index(fact) < said.index(failed)
     assert not report.exists()
+    assert asked == []
+
+
+def _no_evidence(*_):
+    raise RuntimeError("no evidence")
 
 
 def _no_program(*_):
@@ -323,6 +443,13 @@ def test_the_composed_file_has_the_rules_as_a_whole(
         ("{arity: 2}", "{arity: '2'}", False),
         ("{arity: 2}", "{arity: 0b10}", False),
         ("{unit: null}", "{unit: 'null'}", False),
+        ("{arity: 2}", "{arity: [no text, '2']}", False),
+        # The composer gives no tag, so one is another file.
+        ("{arity: 2}", "{arity: !!int 2}", False),
+        ("{to: bm9uZQ==}", "{to: !!binary bm9uZQ==}", False),
+        ("{a: b, c: d}", "{c: d, a: b}", True),
+        ("{a: b}", "{a: b, a: b}", False),
+        ("{a: [b], c: [b]}", "{a: &one [b], c: *one}", True),
         ("{unit: }", "{unit: ''}", False),
     ],
 )
@@ -337,6 +464,21 @@ def _writes_both(program: Program, one: Path, other: Path) -> int:
     options = ["--root", str(program.root), "--slot-map", str(program.slots)]
     options += ["--dry-run", "--emit", str(one), "--json", str(other)]
     return pa.run_programs(["assemble", *TOOLS, *options])
+
+
+@pytest.mark.parametrize("target", ["out", "gone/out"])
+def test_a_link_in_the_place_of_a_new_file_stays(
+    program: Program, tmp_path: Path, target: str
+) -> None:
+    link, report = tmp_path / "out", tmp_path / "report"
+    link.symlink_to(tmp_path / target)
+    before = sorted(path.name for path in tmp_path.iterdir())
+    try:
+        assert _writes_both(program, link, report) == 2
+    except OSError:  # Nobody can write there.
+        pass
+    assert os.readlink(link) == str(tmp_path / target)
+    assert sorted(path.name for path in tmp_path.iterdir()) == before
 
 
 def test_two_names_of_one_file_are_one_file(
