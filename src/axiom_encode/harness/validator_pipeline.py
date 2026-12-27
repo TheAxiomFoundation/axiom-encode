@@ -37140,7 +37140,9 @@ def _exact_paragraph_citations_of_section(
     is ``section 2024(b)``, ``section 2024(b) or (c)`` or ``subsection (b) or
     (c) of section 2024``. "paragraph (1) of" in front of it is read as the
     wider paragraph. A list has only first-level paragraphs, because ``(b)(1)
-    or (2)`` has two readings. ``None`` results when, beside the exact
+    or (2)`` has two readings. The caller gives the module's own source text
+    (its summary), not the corpus text: a summary that leaves out a citation
+    of the statute hides it here. ``None`` results when, beside the exact
     citations, the text holds one of these:
 
     - another mention of the section number;
