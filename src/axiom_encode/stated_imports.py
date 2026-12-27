@@ -751,7 +751,10 @@ def reviewer_note(rulespec: str, companion: str | None, checkout: Path | None) -
     )
     if not references:
         return ""
-    payload = yaml.safe_load(rulespec)
+    try:
+        payload = yaml.safe_load(rulespec)
+    except (yaml.YAMLError, ValueError):
+        payload = None
     readers = payload.get("rules") if isinstance(payload, dict) else None
     lines = []
     for reference in references:

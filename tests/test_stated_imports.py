@@ -14,12 +14,12 @@ from typing import Any
 
 import pytest
 import yaml
-from axiom_encode.rules_engine_compat import run_rulespec_compile
 
 from axiom_encode import cli, stated_imports
 from axiom_encode.harness import evals
 from axiom_encode.harness import validator_pipeline as vp
 from axiom_encode.prompts import encoder
+from axiom_encode.rules_engine_compat import run_rulespec_compile
 from tests.process_limits import HANG_TIMEOUT_SECONDS
 from tests.release_object_fixtures import bind_test_corpus_release
 
@@ -604,6 +604,7 @@ def test_the_reviewer_compares_both_descriptions(tmp_path):
     assert "nothing about the imported file" in note
     unknown = stated_imports.reviewer_note(rulespec, yaml.safe_dump([PASSES]), None)
     assert "not at hand" in unknown
+    assert MEETS in stated_imports.reviewer_note("a: [", yaml.safe_dump([PASSES]), None)
     whole = yaml.safe_dump([_case("x", {OTHER_BAR: True}, None, barred="holds")])
     assert stated_imports.reviewer_note(rulespec, whole, tmp_path) == ""
     assert stated_imports.reviewer_note(rulespec, None, tmp_path) == ""
