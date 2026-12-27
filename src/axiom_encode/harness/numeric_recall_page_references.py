@@ -49,7 +49,10 @@ from __future__ import annotations
 import re
 from collections.abc import Iterator
 
-from axiom_encode.harness.numeric_recall_reference_numbers import _VALUE_AFTER
+from axiom_encode.harness.numeric_recall_reference_numbers import (
+    _COUNT_FOLLOWS,
+    _VALUE_AFTER,
+)
 from axiom_encode.harness.running_header_witness import (
     MIN_SUPPORTING_PAGES,
     bound_document_pages,
@@ -92,7 +95,7 @@ _SPACED_LABEL = (
 )
 _SPACED_WORDS = r"(?P<title>[A-Z](?: [A-Z&/,'’()-]){4,})(?![A-Za-z])"
 _BEHIND_PAGE = re.compile(
-    rf"\A\s*[A-Z](?: [A-Z&]){{5,}}[ \t]*\r?\n\s*(?P<page>[1-9][0-9]{{0,3}})[ \t]+"
+    rf"\A\s*(?:[A-Z&] )+M A N U A L[ \t]*\r?\n[ \t]*\r?\n\s*(?P<page>[1-9][0-9]{{0,3}})[ \t]+"
     rf"(?:Chapter[ \t]+(?P<chapter>[1-9][0-9]?)[ \t]+[A-Z][^\n0-9.]{{2,90}}?[ \t]+)?"
     rf"{_SPACED_LABEL} {_SPACED_WORDS}"
 )
@@ -266,7 +269,9 @@ def page_reference_spans(
             yield RULE_CHAPTER_AND_SECTION, header, "section"
         for pattern in _own_chapter_passages(corpus_citation_path):
             for match in pattern.finditer(text):
-                yield RULE_OWN_CHAPTER_PASSAGE, match, "number"
+                # `Refer to 0840.0101 3 persons`, as in the own-chapter form.
+                if not _COUNT_FOLLOWS.match(text, match.end()):
+                    yield RULE_OWN_CHAPTER_PASSAGE, match, "number"
         for match in _spaced_behind_header(text, corpus_citation_path):
             yield RULE_SPACED_BEHIND_HEADER, match, "page"
             yield RULE_SPACED_BEHIND_HEADER, match, "number"

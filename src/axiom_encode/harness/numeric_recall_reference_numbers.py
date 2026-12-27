@@ -19,10 +19,12 @@ Rules (US units; registered in ``numeric_recall_structural_labels``):
     ``<title> CFR § <section><paragraphs>`` and ``<title> U.S.C. § <section>
     <paragraphs>``: every number of one citation, also when a paragraph has a
     space before its closing mark (``(b)(3 )``) or lost the mark before the next
-    paragraph (``(d(1)``).
+    paragraph (``(d(1)``). A title that a number or a sign before it binds (``From
+    5 to 7 CFR § 273.9 days``) is no citation. The title of ``7 CFR § 273.9`` has
+    its own rule (``_us_cfr_section_sign_title_spans``), so this one leaves it.
 ``citation/section-sign-list``
     ``§§ <part>.<n>, <part>.<n> and <part>.<n>``: the sections of one part.
-``citation/state-rule-number``
+``citation/state-code-number``
     The rule numbers of a state code in their full shape: Oregon ``461-110-0530``
     (also with a space or a line break at a hyphen), Washington ``388-02 WAC``
     and ``WAC 388-02-0005``, Michigan ``Mich Admin Code, R 400.3151 - 400.3180``
@@ -35,10 +37,10 @@ Rules (US units; registered in ``numeric_recall_structural_labels``):
     A section of the manual chapter that the citation path names
     (``540-resources`` owns ``540.312``, ``2600-...`` owns ``2640.0118``), after
     ``Section``, ``§``, ``see``, ``refer to`` or the handbook's ``HB``, with a
-    list; or a label of three decimals that opens a line with its title. A label
-    with one digit behind the point needs the word or the sign for a section
-    (``Section 540.5``, not ``see 540.5``). A label with a number behind it
-    (``See 540.34 3 persons``) is not read.
+    list. A label with one digit behind the point needs the word or the sign for
+    a section (``Section 540.5``, not ``see 540.5``). A label with a number, a
+    spelled number or a sign behind it (``See 540.34 3 persons``) is not read. A
+    label that opens a line with its title has main's own reviewed rules.
 ``reference/own-manual-section``
     A section of the manual that the citation path names, in the manual's own
     recorded grammar (``OWN_MANUAL_SECTIONS``): Montana ``CMA 602-1`` and the
@@ -77,12 +79,16 @@ Rules (US units; registered in ``numeric_recall_structural_labels``):
     nonimmigrants, that section or a visa status.
 ``heading/letter-spaced-number``
     The section number of a heading that the extraction printed letter by letter
-    (``8 . 1 2 D E F I N I T I O N``), where a line or a sentence opens.
+    (``8 . 1 2 D E F I N I T I O N``), in South Carolina's SNAP manual only, whose
+    pages are printed so, and where a line or a sentence opens. A word in
+    small letters behind the spaced ones makes it a sentence (``2 . 5 R A T E S
+    apply``), so a heading that runs into its text is not read.
 ``running-header/own-page-number``
-    The number behind the letter-spaced manual name that opens a page (``S N A P
-    M A N U A L`` and then ``310``), when it is the page number that ends the
-    unit's own citation path (``.../page-310``). A word, a bullet or a list mark with
-    a capitalized item (``(4) Duties``) stands behind it.
+    The number behind the letter-spaced manual name that opens a page as a
+    paragraph of its own (``S N A P M A N U A L``, a blank line, then ``310``), when
+    it is the page number that ends the unit's own citation path (``.../page-310``).
+    A word, a bullet or a list mark with a capitalized item (``(4) Duties``) stands
+    behind it.
 ``address/telephone``
     ``(<3 digits>) <3 digits>-<4 digits>``, also with a space at the hyphen.
 """
@@ -94,7 +100,7 @@ from collections.abc import Iterator
 
 RULE_FEDERAL_CITATION = "citation/federal-code-whole"
 RULE_SECTION_SIGN_LIST = "citation/section-sign-list"
-RULE_STATE_RULE_NUMBER = "citation/state-rule-number"
+RULE_STATE_RULE_NUMBER = "citation/state-code-number"
 RULE_EXAMPLE_LABEL = "reference/example-label"
 RULE_OWN_CHAPTER_SECTION = "reference/own-chapter-section"
 RULE_OWN_MANUAL_SECTION = "reference/own-manual-section"
@@ -137,6 +143,15 @@ REFERENCE_NUMBER_RULES = {
     RULE_TELEPHONE: "a complete telephone number",
 }
 
+_BARE_LABEL_RULES = frozenset(
+    {
+        RULE_FORM_POSITION,
+        RULE_APPENDIX_NUMBER,
+        RULE_QUESTION_NUMBER,
+        RULE_REASON_CODE,
+    }
+)
+
 _Span = tuple[int, int]
 
 # Refusals only: words that make the number before them a value, beside the units
@@ -147,6 +162,11 @@ _VALUE_AFTER = re.compile(
     r"|additional|more|or[ \t]+(?:more|less|fewer|older|younger|over|under|above|below)"
     r"|and[ \t]+(?:over|under|older|younger|above|below)"
     r"|an?[ \t]+(?:day|week|month|year|hour))\b|%)"
+)
+# Behind a bare label word also in a bracket or behind a dash: `Option 12 (month)`.
+_UNIT_BESIDE = re.compile(
+    r"\s*[(\[–—-]\s*(?i:calendar|business|working|days?|weeks?|months?|years?|hours?"
+    r"|minutes?|persons?|people|percent|dollars?|cents?|times|members?|adults?)\b"
 )
 
 # A number that stands free: no digit, letter, separator or sign touches it.
@@ -170,11 +190,12 @@ _LABEL_ENDS = (
     rf"|and|or|to|through)\b{_NO_NUMBER})"
 )
 # A title that ends in the label word makes the number a row of its table
-# (`Income Limits Table 1 in household 1,580`). So a capitalized word directly
-# before the label must be one of these.
-_BEFORE_LABEL = re.compile(r"(?P<word>[A-Za-z0-9][\w'’/&-]*)[ \t]+\Z")
+# (`Income Limits Table 1 in household 1,580`, `Gross income: Table 1 in household`).
+# So a word directly before the label on its line must be one of these.
+_BEFORE_LABEL = re.compile(r"(?P<word>[A-Za-z0-9][\w'’/&-]*)(?P<mark>[:,]?)[^\S\n]+\Z")
 _LABEL_MAY_FOLLOW = frozenset(
-    "See In Use Under From To The On At Of For Complete Enter Select Mark And Or".split()
+    "see in use using under from to the on at of for complete enter select mark and or"
+    " by with this per is as go through choose check that if".split()
 )
 _LIST = r"(?:,[ \t]*(?:(?:and|or)[ \t]+)?|[ \t]+(?:and|or|through)[ \t]+)"
 
@@ -196,6 +217,11 @@ _FEDERAL_CITATION = re.compile(
     r"[1-9][0-9]{0,4}[a-z]{0,2}(?:-[1-9][0-9]{0,2}[a-z]?)?)"
     rf"(?:{_PARAGRAPH})*){_END}"
 )
+_SIGNED_CFR_TITLE = re.compile(
+    r"(?P<title>[0-9]{1,2})[ \t]+C\.?[ \t]?F\.?[ \t]?R\.?[ \t]*§"
+)
+# Between two citations: `7 U.S.C. § 2015, 7 U.S.C. § 2016 and 42 U.S.C. § 1396a`.
+_NEXT_CITATION = re.compile(r"\s*(?:[,;]\s*)?(?:(?:and|or|see|see also)\s+)?")
 _SECTION_SIGN_LIST = re.compile(
     r"§§[ \t]*(?P<first>[1-9][0-9]{1,3})\.[1-9][0-9]{0,3}(?:\([A-Za-z0-9]{1,5}\))*"
     r"(?P<number>(?:(?:,[ \t]*(?:and[ \t]+|or[ \t]+)?|[ \t]+(?:and|or)[ \t]+)"
@@ -206,7 +232,8 @@ _FLORIDA_SECTION = r"[1-9][0-9]{1,3}\.[0-9]{2,4}(?:\([A-Za-z0-9]{1,3}\))*"
 #: The rule-number shapes of a State's own code, by jurisdiction.
 _STATE_RULE_NUMBERS = {
     "us-or": re.compile(
-        r"(?<![\w.,/$-])(?P<number>[1-9][0-9]{2}[ \t]?-\s?[0-9]{3}[ \t]?-\s?[0-9]{4})(?![\w%-])"
+        r"(?<![\w.,/$-])(?P<number>[1-9][0-9]{2}(?:[ \t]?-|-\s)[0-9]{3}(?:[ \t]?-|-\s)[0-9]{4})"
+        r"(?![\w%-])"
     ),
     "us-wa": re.compile(
         r"(?<![\w.,/$-])(?P<whole>[1-9][0-9]{2}-[0-9]{2,3}[A-Z]?-[0-9]{3,5})(?=[ \t]+WAC\b)"
@@ -231,6 +258,11 @@ _EXAMPLE_LABEL = re.compile(
     r"(?<![A-Za-z])(?:Example|EXAMPLE)[ \t]+(?P<number>[1-9][0-9]?)"
     r"(?=[ \t]?:(?![0-9])|[ \t]+OF(?:[ \t]+[A-Z]{2,}){1,8}:)"
 )
+# `See 540.34 3 persons`, `See 540.34 x 2`, `See 540.34 three persons`.
+_COUNT_FOLLOWS = re.compile(
+    r"[^\S\n]+(?:[^\w\s(\[{.,;:!?\"'“”‘’)\]}§&•*/–—-]|[*/–-][^\S\n]*[0-9]|[0-9]|[xX]\b"
+    r"|(?i:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\b)"
+)
 _PATH_CHAPTER = re.compile(r"(?P<chapter>[1-9][0-9]{2,3})-(?!percent)[a-z]")
 #: The section labels of a manual, by its citation prefix. The Arkansas pattern
 #: takes the letter of the page's own `SECTION <letter>` header.
@@ -253,7 +285,7 @@ _CODE = r"[\"“‘']?[0-9]{2,4}(?![0-9])[\"”’']?"
 _REASON_CODE = re.compile(
     r"(?<![A-Za-z])(?:[Rr]eason|[Cc]losing|[Dd]enial|[Aa]ction)[ \t]+code"
     rf"(?:[ \t]+(?P<one>{_CODE}(?:(?<=[0-9]{{3}})[ \t]+or[ \t]+{_CODE}|,?[ \t]+option[ \t]+[1-9])?)"
-    rf"|s[ \t]+(?P<many>{_listed(_CODE)})){_END}{_LABEL_ENDS}"
+    rf"|s[ \t]+(?P<many>{_listed(_CODE)})){_END}(?![ \t]+of\b){_LABEL_ENDS}"
 )
 _NOTICE_OPTION = re.compile(
     r"(?<![A-Za-z])[Nn]otice[ \t]+(?P<number>[0-9]{3}[ \t]+option[ \t]+[1-9])"
@@ -287,7 +319,7 @@ _APPENDIX_NUMBER = re.compile(
 )
 _OPERATIONS_MEMO = re.compile(
     r"(?<![A-Za-z])Operations[ \t]+Memorand(?:um[ \t]+(?:No\.?[ \t]+|#[ \t]?)?(?P<one>[0-9]{6})"
-    rf"|a[ \t]+(?:Nos?\.?[ \t]+)?(?P<many>{_listed(r'[0-9]{6}(?![0-9])')})){_END}"
+    rf"|a[ \t]+(?:Nos?\.?[ \t]+)?(?P<many>{_listed(r'0[0-9]{5}(?![0-9])')})){_END}"
 )
 _NUMBERED_GUIDE = re.compile(
     r"(?<![A-Za-z])[A-Z][A-Za-z]+[ \t]+Provider[ \t]+Guide[ \t]+\((?P<number>[1-9][0-9]{3})\)"
@@ -307,7 +339,7 @@ _NAMED_FORMS = (
     ),
 )
 _ILLINOIS_FORM = re.compile(
-    r"(?<![\w-])IL[ \t]?(?P<number>[1-9][0-9]{2}-[ \t]?[0-9]{3,4})[A-Z]{0,3}(?![\w%])"
+    r"(?<![\w-])IL[ \t]?(?P<number>[1-9][0-9]{2}-[ \t]?[0-9]{3,4})[A-Z]{0,3}(?![\w%]|[ \t]+FPL\b)"
 )
 # 8 U.S.C. 1101(a)(15): the letter of the class and its highest printed number.
 _NONIMMIGRANT_CLASS = re.compile(
@@ -321,14 +353,19 @@ _NONIMMIGRANT_TEXT = re.compile(
     r"|\bderivative\b[^.\n]{0,20}\bvisas?\b)|(?<![A-Za-z])(?:[B-Z]|[A-Z]-[1-9])[ \t]+visas?\b"
     r"|101\(a\)\(15\)"
 )
+#: The one manual whose extraction prints headings letter by letter.
+_SPACED_MANUAL = "us-sc/manual/dss/snap-policy-manual"
 _SPACED_HEADING = re.compile(
     r"(?<!\S)(?P<number>[1-9](?: [0-9])? ?\. ?[1-9](?: [0-9])?)"
     r"(?! (?:P E R|P E O P L E|A D U L T|T I M E S|D O L L A R|D A Y|M O N T H|Y E A R"
-    r"|W E E K|H O U R|M E M B E R))"
+    r"|W E E K|H O U R|M E M B E R|F O R |F A C T O R|A C R E|C E N T|M I N U T E))"
     r"(?= [A-Z](?: [A-Z&/,'’-]){4,}(?![A-Za-z]))"
 )
+# The letters of the heading, up to the first word that is not spelled out.
+_SPACED_LETTERS = re.compile(r"(?: [A-Z&/,'’()-](?![A-Za-z]))+")
+_SENTENCE_GOES_ON = re.compile(r"[ \t]+[a-z]")
 _OWN_PAGE = re.compile(
-    r"\A\s*[A-Z](?: [A-Z&]){5,}[ \t]*\r?\n\s*(?P<number>[1-9][0-9]{0,3})"
+    r"\A\s*(?:[A-Z&] )+M A N U A L[ \t]*\r?\n[ \t]*\r?\n\s*(?P<number>[1-9][0-9]{0,3})"
     r"(?=[ \t]+(?:[A-Za-z•]|\((?:[A-Z]{1,3}|[1-9][0-9]?)\)[ \t]+[A-Z]))"
 )
 _PATH_PAGE = re.compile(r"/page-(?P<page>[1-9][0-9]{0,3})/?\Z")
@@ -340,13 +377,24 @@ _TELEPHONE = re.compile(
 def _label_may_stand(text: str, start: int) -> bool:
     """No word of a title and no number stands directly before the label word."""
 
-    if text[max(0, start - 40) : start].rstrip(" \t").endswith(")"):
+    if text[max(0, start - 40) : start].rstrip(" \t\u00a0").endswith(")"):
         return False  # `Income Limits (Monthly) Table 1 in household`
     before = _BEFORE_LABEL.search(text, max(0, start - 40), start)
     if before is None:
         return True
     word = before["word"]
-    return word[0].islower() or word in _LABEL_MAY_FOLLOW
+    if before["mark"] and not text.startswith("Table", start):
+        return True  # Only a table has rows: `M0710, Appendix 5`, `as follows: Step 1`.
+    return word.lower() in _LABEL_MAY_FOLLOW
+
+
+def _is_spaced_sentence(text: str, end: int) -> bool:
+    """A word in small letters goes on behind the spaced letters from ``end``."""
+
+    letters = _SPACED_LETTERS.match(text, end)
+    return (
+        letters is not None and _SENTENCE_GOES_ON.match(text, letters.end()) is not None
+    )
 
 
 def _one_width(codes: str) -> bool:
@@ -368,26 +416,19 @@ def _own_chapter_patterns(corpus_citation_path: str) -> tuple[re.Pattern[str], .
         if not chapter.endswith("00"):
             return ()
         label = rf"{chapter[:2]}[0-9]{{2}}\.[0-9]{{4}}(?![0-9])"
-        heading = named = label
+        named = label
     else:
         named = rf"{chapter}\.[1-9][0-9]{{0,3}}(?![0-9])"
         label = rf"{chapter}\.[1-9][0-9]{{1,3}}(?![0-9])"
-        heading = rf"{chapter}\.[1-9][0-9]{{2}}(?![0-9])"
-    # A count behind the number: `See 540.34 3 persons`.
-    ends = rf"{_END}(?![ \t]+[$0-9])"
     return (
         re.compile(
             r"(?<![A-Za-z])(?:(?i:see|refer[ \t]+to)|HB)"
-            rf"[ \t]+(?P<number>{_listed(label)}){ends}"
+            rf"[ \t]+(?P<number>{_listed(label)}){_END}"
         ),
         # One digit behind the point can be a decimal (`see 540.5`), so the word
         # must name a section.
         re.compile(
-            rf"(?<![A-Za-z])(?:(?i:sections?)|§{{1,2}})[ \t]+(?P<number>{_listed(named)}){ends}"
-        ),
-        re.compile(
-            rf"(?m:^)[ \t]*(?P<number>{heading})"
-            r"(?=[ \t]+[A-Z][A-Za-z]+(?:[ \t]+[A-Za-z][A-Za-z,'’/-]*)*[ \t]*(?m:$))"
+            rf"(?<![A-Za-z])(?:(?i:sections?)|§{{1,2}})[ \t]+(?P<number>{_listed(named)}){_END}"
         ),
     )
 
@@ -407,7 +448,7 @@ def _own_manual_patterns(
         if len(letters) == 1:
             patterns.append(
                 re.compile(
-                    rf"(?<![\w-]){letters.pop()}-[ \t]?(?P<number>[1-9][0-9]{{2,3}})(?![\w%-])"
+                    rf"(?<![\w-])(?<!Part )(?<!Class ){letters.pop()}-[ \t]?(?P<number>[1-9][0-9]{{2,3}})(?![\w%-])"
                 )
             )
     return tuple(patterns)
@@ -419,6 +460,7 @@ def reference_number_spans(
     """The rule, the discharged span and the whole match of each closed form."""
 
     from axiom_encode.harness.source_completeness import (
+        _us_cfr_title_is_bound,
         _us_locator_is_bound,
         _us_locator_opens_line_or_sentence,
     )
@@ -430,7 +472,6 @@ def reference_number_spans(
         )
 
     simple = (
-        (RULE_FEDERAL_CITATION, (_FEDERAL_CITATION,)),
         (RULE_SECTION_SIGN_LIST, (_SECTION_SIGN_LIST,)),
         (RULE_OWN_CHAPTER_SECTION, _own_chapter_patterns(corpus_citation_path)),
         (RULE_OWN_MANUAL_SECTION, _own_manual_patterns(text, corpus_citation_path)),
@@ -445,8 +486,25 @@ def reference_number_spans(
     for rule, patterns in simple:
         for pattern in patterns:
             for match in pattern.finditer(text):
+                if rule == RULE_OWN_CHAPTER_SECTION and _COUNT_FOLLOWS.match(
+                    text, match.end()
+                ):
+                    continue
                 if free(match):
                     yield rule, match.span("number"), match.span()
+    previous = None
+    for match in _FEDERAL_CITATION.finditer(text):
+        in_a_row = previous is not None and _NEXT_CITATION.fullmatch(
+            text, previous, match.start()
+        )
+        if not in_a_row and _us_cfr_title_is_bound(text, match.start()):
+            previous = None
+            continue
+        previous = match.end()
+        if free(match):
+            title = _SIGNED_CFR_TITLE.match(text, match.start())
+            start = title.end("title") if title else match.start("number")
+            yield RULE_FEDERAL_CITATION, (start, match.end("number")), match.span()
     for match in _EXAMPLE_LABEL.finditer(text):
         yield RULE_EXAMPLE_LABEL, match.span("number"), match.span()
     state = corpus_citation_path.split("/")[0]
@@ -455,7 +513,12 @@ def reference_number_spans(
         (RULE_NAMED_FORM, _ILLINOIS_FORM if state == "us-il" else None),
         (RULE_FORM_POSITION, _FORM_POSITION),
         (RULE_APPENDIX_NUMBER, _APPENDIX_NUMBER),
-        (RULE_SPACED_HEADING, _SPACED_HEADING),
+        (
+            RULE_SPACED_HEADING,
+            _SPACED_HEADING
+            if corpus_citation_path.startswith(_SPACED_MANUAL)
+            else None,
+        ),
         (RULE_OPERATIONS_MEMO, _OPERATIONS_MEMO),
         (RULE_QUESTION_NUMBER, _QUESTION_NUMBER),
         (RULE_REASON_CODE, _REASON_CODE),
@@ -465,14 +528,21 @@ def reference_number_spans(
                 text, max(0, match.start() - 12), match.start()
             ):
                 continue
-            if rule in (RULE_FORM_POSITION, RULE_APPENDIX_NUMBER) and not (
-                _label_may_stand(text, match.start())
+            # `code in field 5 of the screen`: `in` and `of` hold that label.
+            if (
+                rule in (RULE_FORM_POSITION, RULE_APPENDIX_NUMBER)
+                and match.lastgroup != "field"
+                and not _label_may_stand(text, match.start())
             ):
+                continue
+            if rule in _BARE_LABEL_RULES and _UNIT_BESIDE.match(text, match.end()):
                 continue
             # `2 . 5 P E O P L E` in a sentence is a value, no heading.
             if rule == RULE_SPACED_HEADING and not _us_locator_opens_line_or_sentence(
                 text, match.start()
             ):
+                continue
+            if rule == RULE_SPACED_HEADING and _is_spaced_sentence(text, match.end()):
                 continue
             # Codes of one system have one width: `052 and 1200` is no code list.
             if rule == RULE_REASON_CODE and not _one_width(match[match.lastgroup]):
