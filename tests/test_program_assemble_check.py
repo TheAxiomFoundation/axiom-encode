@@ -42,7 +42,7 @@ KEY = ("--apply-public-key", TEST_APPLY_PUBLIC_KEY_B64)
 SLOT_MAP_FILE = ".axiom/composer/us-xx/snap/fy-2026.slot-map.yaml"
 #: sha256 of the fixture's generated file (slot map digest masked) under
 #: GENERATOR_VERSION 4.
-GOLDEN_V4 = "a3fa0118e18156ae9c654e76a6af5d410a770faceb5dad1650ba555368356e91"
+GOLDEN_V4 = "8d3078710c966ca50c05b8d7c000ae53e8ffe48cbfa4f896d238d39ae9b9da80"
 #: The commit that the tests run as, and that the checkouts pin.
 COMMIT = "c" * 40
 BROKER = SigningBrokerFixture(

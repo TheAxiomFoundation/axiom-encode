@@ -604,7 +604,10 @@ def test_an_open_name_is_a_listed_fact(program: Program) -> None:
         "not on the list of facts"
     ]
     write_facts(program.root, {**FACTS, "away": ("Household", "yes or no")})
-    assert program.checked() == []
+    # The preview of the refused program isn't the program.
+    [why] = program.checked()
+    assert "committed bytes differ" in why and "-# REFUSED" in why
+    assert program.check() == []
 
 
 @pytest.mark.parametrize(

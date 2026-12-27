@@ -121,7 +121,8 @@ def test_answers_have_the_programs_days(program: Program) -> None:
     # Twelve months don't fit into nine.
     program.map(roots=("tax",), outputs=("tax",), period="2027-01", until="2027-09-30")
     assert program.reasons() == [
-        "output tax: is for a Year, and this program answers only for a Month"
+        "output tax: is for a Year: an answer is for a Month, or for a Year if the "
+        "program has twelve"
     ]
 
 
@@ -130,8 +131,8 @@ def test_an_answer_is_for_a_month_or_for_twelve(program: Program, period: str) -
     program.file("root", {**_usd("out", "asked"), "period": period})
     program.map(**YEAR)
     assert (
-        f"output out: is for a {period}, and this program answers only for a Month and "
-        "for its twelve months as one Year"
+        f"output out: is for a {period}: an answer is for a Month, or for a Year if the "
+        "program has twelve"
     ) in program.reasons()
 
 
@@ -166,11 +167,20 @@ def test_a_refused_program_isnt_said_to_answer(program: Program, capsys) -> None
     assert pa.run_programs(["assemble", *options, "--dry-run"]) == 0
     assert "it answers from 2027-01-01 to 2027-09-30" in capsys.readouterr().out
     head = program.assemble().text.decode().partition("\nprogram:")[0]
-    assert "from 2027-01-01 to 2027-09-30, for whole months.\n" in head
+    assert head.endswith(
+        "\n#   answer_lives: a whole month from 2027-01-01 to 2027-09-30"
+    )
     program.file("root", {**_usd("out", "asked"), "period": "Year"})
     program.map(period="2027-01", until="2027-09-30")
     assert pa.run_programs(["assemble", *options, "--dry-run"]) == 1
     assert "it answers" not in capsys.readouterr().out
+    head = program.assemble().text.decode().partition("\nprogram:")[0]
+    assert head.endswith("\n# REFUSED: only a preview. The command says why.")
+    assert "Ask" not in head
+    # The same page has an answer in a program of twelve months.
+    program.map(**YEAR)
+    head = program.assemble().text.decode().partition("\nprogram:")[0]
+    assert head.endswith("\n#   answer_out: the year from 2027-01-01 to 2027-12-31")
 
 
 def test_only_a_version_that_the_program_can_ask_counts(program: Program) -> None:

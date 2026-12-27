@@ -1,9 +1,9 @@
 # Amounts that stay
 
-A program answers for a year. `axiom-encode programs amounts` lists every number
-that an answer reads, and says which ones began before that year. Such a number may
-still hold, like an age limit, or it may be last year's. Nothing in the rule files
-says which.
+A program answers for whole months, twelve at most. `axiom-encode programs amounts` lists
+every number that an answer reads, and says which ones began before the first of them.
+Such a number may still hold, like an age limit, or it may be last year's. Nothing in the
+rule files says which.
 
 `.axiom/composer/amounts-that-stay.jsonl` of a RuleSpec checkout says it, one line
 for one version of one rule and one program. Two readers, models of two companies, have
@@ -85,10 +85,11 @@ again.
   address of the first year's file, and that file's law isn't the one that states the
   number. The declared year has to cover it.
 
-It names each rule that an answer reads and that has no version on some day of the
-year, and returns 1 for that too. Only the numbers by which the assembler stops a
-program may have none. They're known by their name, their first day, their source and
-their formula together.
+It names each rule that an answer reads and that has no version on some day up to the
+last day, and returns 1 for that too. Only the numbers by which the assembler stops a
+program may have none. They're known by their name, their first and last day (9999-12-31),
+their source and their formula together. An answer of the assembler ends with the last day
+on which its month or year can begin, and what it reads counts until that one is over.
 
 ## What a reader does
 
