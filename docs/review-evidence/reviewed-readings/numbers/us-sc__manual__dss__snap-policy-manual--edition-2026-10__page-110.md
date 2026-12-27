@@ -10,7 +10,7 @@
 |---|---|---|---|
 | 3 | 781–782 | label | item 3 of the exceptions to the ABAWD work requirement, a parent or other household member caring for a dependent child under 14 |
 
-Finding: open
+Finding: YES. 3 labels the caregiving exception. The dependent child’s age limit is separately stated as under 14.
 
 ### Characters 1374–1522
 
@@ -20,7 +20,7 @@ Finding: open
 |---|---|---|---|
 | 4 | 1374–1375 | label | item 4 of the same exceptions, persons who share the SNAP household with a member under 14 |
 
-Finding: open
+Finding: YES. 4 labels the exception for sharing a SNAP household with a member under age 14.
 
 ### Characters 1919–2053
 
@@ -32,4 +32,4 @@ Finding: open
 | 6 | 1932–1933 | label | item 6 of the same exceptions, an Indian, Urban Indian or California Indian |
 | 7 | 2016–2017 | label | item 7 of the same exceptions, exempt from SNAP work requirements for a reason other than age 60 or older |
 
-Finding: open
+Finding: YES. 5, 6 and 7 label pregnancy, specified Indian status and a work exemption for a reason other than being 60 or older.

@@ -10,4 +10,4 @@
 |---|---|---|---|
 | 2022 | 1230–1234 | year_in_name | the year in the name of the Additional Ukraine Supplemental Appropriations Act, 2022 |
 
-Finding: open
+Finding: YES. 2022 completes “Additional Ukraine Supplemental Appropriations Act, 2022,” followed by Section 401.

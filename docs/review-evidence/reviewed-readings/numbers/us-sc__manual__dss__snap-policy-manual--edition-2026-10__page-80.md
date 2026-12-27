@@ -11,7 +11,7 @@
 | 80 | 21–23 | page_number | page 80 of the manual, printed in the head |
 | 5 | 24–25 | label | item 5 of the list of qualified non-citizens, Iraqi and Afghan special immigrants |
 
-Finding: open
+Finding: YES. 80 heads the page. 5 introduces Iraqi and Afghan nationals granted Special Immigrant status.
 
 ### Characters 444–711
 
@@ -21,7 +21,7 @@ Finding: open
 |---|---|---|---|
 | 6 | 444–445 | label | item 6 of the same list, victims of a severe form of trafficking |
 
-Finding: open
+Finding: YES. 6 labels the item concerning trafficking victims certified by the Department of Health and Human Services.
 
 ### Characters 712–942
 
@@ -31,7 +31,7 @@ Finding: open
 |---|---|---|---|
 | 7 | 712–713 | label | item 7 of the same list, victims of a severe form of trafficking who are children |
 
-Finding: open
+Finding: YES. 7 labels the trafficking provision for persons “under the age of 18.” The age is printed separately.
 
 ### Characters 943–1251
 
@@ -41,7 +41,7 @@ Finding: open
 |---|---|---|---|
 | 8 | 943–944 | label | item 8 of the same list, relatives of a trafficking victim under 21 |
 
-Finding: open
+Finding: YES. 8 introduces the listed relatives of a trafficking victim under 21 years of age.
 
 ### Characters 1252–1417
 
@@ -51,4 +51,4 @@ Finding: open
 |---|---|---|---|
 | 9 | 1252–1253 | label | item 9 of the same list, spouse or child of a trafficking victim aged 21 or older |
 
-Finding: open
+Finding: YES. 9 introduces the spouse or child of a trafficking victim aged 21 or older.

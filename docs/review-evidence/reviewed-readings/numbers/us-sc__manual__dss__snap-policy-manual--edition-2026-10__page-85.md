@@ -10,7 +10,7 @@
 |---|---|---|---|
 | 2022 | 232–236 | year_in_name | the year in the name of the Afghanistan Supplemental Appropriations Act, 2022 |
 
-Finding: open
+Finding: YES. 2022 completes the Afghanistan Supplemental Appropriations Act title in the Afghans entry.
 
 ### Characters 690–825
 
@@ -20,4 +20,4 @@ Finding: open
 |---|---|---|---|
 | 2022 | 775–779 | year_in_name | the year in the name of the Additional Ukraine Supplemental Appropriations Act, 2022 |
 
-Finding: open
+Finding: YES. 2022 completes the Additional Ukraine Supplemental Appropriations Act title in the Ukrainians entry.

@@ -11,7 +11,7 @@
 | 113 | 21–24 | page_number | page 113 of the manual, printed in the head |
 | 1 | 25–26 | label | item 1 of the ways to regain eligibility, fulfilling the work requirement |
 
-Finding: open
+Finding: YES. 113 heads the page and 1 introduces the work requirement route to regaining eligibility. The text separately specifies 80 hours and 30 consecutive days.
 
 ### Characters 823–879
 
@@ -21,7 +21,7 @@ Finding: open
 |---|---|---|---|
 | 2 | 823–824 | label | item 2 of the same ways, meeting an exception |
 
-Finding: open
+Finding: YES. 2 introduces the route of meeting an exception or otherwise being exempt.
 
 ### Characters 1299–1333
 
@@ -31,4 +31,4 @@ Finding: open
 |---|---|---|---|
 | 3 | 1299–1300 | label | item 3 of the same ways, the end of the 3-year period |
 
-Finding: open
+Finding: YES. The first 3 labels “When the 3-year period expires.” The second 3 at 1311 states the duration.

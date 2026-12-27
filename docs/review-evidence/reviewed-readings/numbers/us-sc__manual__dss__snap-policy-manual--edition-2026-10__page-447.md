@@ -14,7 +14,7 @@
 
 Compared with the stored row (us-sc/manual/dss/snap-policy-manual--edition-2026-10/page-447, 2026-12-26-snap-fy2027-state-documents): fingerprint `acbd6091e75d`, clause 21–221, 2 at 34, 2 at 88, 10.1 at 133: agrees.
 
-Finding: open
+Finding: YES. Both 2s identify Appendix 2, Chapter 10 Resource Eligibility Standards. 10.1 heads “Uniform Standards for SNAP Resource Eligibility Standards.”
 
 ### Characters 422–507
 
@@ -26,7 +26,7 @@ Finding: open
 
 Compared with the stored row (us-sc/manual/dss/snap-policy-manual--edition-2026-10/page-447, 2026-12-26-snap-fy2027-state-documents): fingerprint `acbd6091e75d`, clause 422–507, 10.2 at 422: agrees.
 
-Finding: open
+Finding: YES. 10.2 heads “Maximum Allowable Financial Resources.” The following sentence separately states $3000, age 60 and $4750.
 
 ### Characters 759–850
 
@@ -38,4 +38,4 @@ Finding: open
 
 Compared with the stored row (us-sc/manual/dss/snap-policy-manual--edition-2026-10/page-447, 2026-12-26-snap-fy2027-state-documents): fingerprint `acbd6091e75d`, clause 759–850, 10.3 at 759: agrees.
 
-Finding: open
+Finding: YES. 10.3 heads “Definition of Resources.” The later reference to Section 10.3 at 875 is a separate occurrence.

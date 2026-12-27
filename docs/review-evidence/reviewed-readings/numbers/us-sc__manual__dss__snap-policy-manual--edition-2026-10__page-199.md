@@ -10,4 +10,4 @@
 |---|---|---|---|
 | 8.5 | 345–348 | section_number | section 8.5 of the manual, Failure to Comply with SNAP Work Requirements, named for more details |
 
-Finding: open
+Finding: YES. “See 8.5 Failure to Comply with SNAP Work Requirements” identifies a cross-reference following the stated TANF work requirement.

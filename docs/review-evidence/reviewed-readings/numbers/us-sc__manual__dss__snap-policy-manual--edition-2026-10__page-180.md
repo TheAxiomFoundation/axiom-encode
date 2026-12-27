@@ -10,4 +10,4 @@
 |---|---|---|---|
 | 180 | 2134–2137 | page_number | page 180 of the manual, printed as its last line |
 
-Finding: open
+Finding: YES. 180 stands alone on the last line below paragraph (D).

@@ -12,4 +12,4 @@
 | 2 | 751–752 | label | item 2 of the same list, recertification |
 | 3 | 805–806 | label | item 3 of the same list, a new individual in the household |
 
-Finding: open
+Finding: YES. 1, 2 and 3 enumerate initial certification, recertification and adding a new individual.

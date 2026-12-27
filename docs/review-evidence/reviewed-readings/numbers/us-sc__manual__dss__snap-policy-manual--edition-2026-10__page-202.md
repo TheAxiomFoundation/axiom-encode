@@ -12,4 +12,4 @@
 
 Compared with the stored row (us-sc/manual/dss/snap-policy-manual--edition-2026-10/page-202, 2026-12-26-snap-fy2027-state-documents): fingerprint `19994293261e`, clause 1638–1781, 2 at 1722: agrees.
 
-Finding: open
+Finding: YES. 2 identifies Appendix 2, Chapter 10 Resource. The preceding words expressly give the limit as “less than $4750.”

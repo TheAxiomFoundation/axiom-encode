@@ -10,4 +10,4 @@
 |---|---|---|---|
 | 128 | 1874–1877 | page_number | page 128 of the manual, printed as its last line |
 
-Finding: open
+Finding: YES. 128 stands alone on the last line after the agriculture payments exception.
