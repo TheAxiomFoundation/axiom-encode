@@ -408,6 +408,21 @@ def test_the_step_and_its_readers_hold_nothing_unknown(monkeypatch, name, change
     assert _settled(monkeypatch, "excess_if_any", rules) is (name == "wages")
 
 
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"rounding": "floor"},
+        {"no_such_field": True},
+        {"versions": _version(DIFFERENCE, effective_to="2026-12-31")},
+        {"versions": _version(DIFFERENCE) + _version(DIFFERENCE, "2025-01-01")},
+    ],
+)
+def test_a_step_that_no_other_rule_reads_holds_nothing_unknown(monkeypatch, change):
+    _add_a_second_paragraph(monkeypatch)
+    assert _settled(monkeypatch, "excess_if_any", [_excess(DIFFERENCE)])
+    assert not _settled(monkeypatch, "excess_if_any", [_excess(DIFFERENCE) | change])
+
+
 def test_only_the_whole_name_of_a_reader_counts(monkeypatch):
     _add_a_second_paragraph(monkeypatch)
     for name, settled in (("the_half", True), ("half_day", True), ("half", False)):
