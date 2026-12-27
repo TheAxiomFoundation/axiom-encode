@@ -150,19 +150,27 @@ findings says what would meet it. A module that meets today's demands passes.
 
 The generalist reviewer of a module reads the entries for the module's unit: in
 `encode`, in the second review before an apply, in `promote-reviewed-candidate
---require-review` and in `review-record create`. As for the check, the path and the
-stored text must be the entry's, and the whole list must be valid. The review context
-of the prompt then ends with one line of JSON for each entry: its words, its `reading`
-with the field of that reading, `reason`, `reviewer_must_verify` and `not_examined`.
-So write each point of `reviewer_must_verify` for a reader who has the source text, the
-module and its cases.
+--require-review` and in `review-record create`. An entry applies as in the
+complete-source check: its path is the unit's, its digest is that of the stored text,
+its words stand in that text exactly at `physical_start`, and the whole list is valid.
+In `encode` that is the path that the check takes, also when only the source
+attestation or the module names it.
 
-A review in several calls shows the lines in each call. Nothing is shortened: a prompt
-with such lines above 120,000 bytes isn't sent, and the review is incomplete
-(`review_incomplete`), never passed. A unit without an entry has no such lines in its
-prompt. The answers come back as issues of the review; no code reads them for a point.
-The four reviewers of `validate` don't get the lines, since their prompts hold no
-source text.
+The review context of the prompt then ends with a quoted block. It has one line of JSON
+for each entry: `physical_start`, `text`, `reading` with the field of that reading,
+`reason`, `reviewer_must_verify` and `not_examined`. So write each point of
+`reviewer_must_verify` for a reader who has the source text, the module and its cases.
+The block says that the check can use the entries, not that it did: `encode` runs the
+complete-source check only with `--require-complete-source-unit`, and an entry whose
+evidence is missing changes nothing.
+
+A review in several calls shows the block in each call. Nothing is shortened. The review
+is incomplete (`review_incomplete`), never passed, and no call is made, if a prompt with
+entries is above 120,000 bytes or if the source excerpt is another text than the one
+that the entries are bound to. Line endings and blanks around the text make no other
+text. A unit without an entry has no such block in its prompt. The answers come back as
+issues of the review; no code reads them for a point. The four reviewers of `validate`
+get no source excerpt of their own and no entries.
 
 ## Numbers that only name something
 

@@ -1,6 +1,6 @@
 """What a reviewed entry leaves to a reviewer reaches the module's reviewer, whole."""
 
-import json
+import hashlib
 import re
 import types
 from pathlib import Path
@@ -12,79 +12,63 @@ from axiom_encode.generalist_review_chunks import REVIEW_INCOMPLETE
 from axiom_encode.harness import evals, validator_pipeline
 from axiom_encode.harness import reviewed_readings as rr
 from axiom_encode.harness.validator_pipeline import (
+    GENERALIST_REVIEWER_PROMPT,
     ValidatorPipeline,
     run_generalist_review,
 )
+from tests.reviewed_entry_fixtures import entry, list_of, places
 from tests.test_evals import _canonical_rulespec_content_root
 from tests.test_generalist_review_chunks import PASS, _large_candidate, _write_candidate
-from tests.test_surrounding_context import (
-    CHILD,
-    CHILD_PATH,
-    _release,
-    _reviewer,
-    _rows,
-)
+from tests.test_surrounding_context import CHILD, CHILD_PATH, _release, _rows
 
-BEGIN = "=== BEGIN REVIEWED ENTRIES ===\n"
-END = "\n=== END REVIEWED ENTRIES ==="
-
-
-def _entry(kind="names_a_class", **changes):
-    own = rr.EXTRA[kind]
-    return {
-        "citation_path": CHILD_PATH,
-        "source_text_sha256": rr.text_sha256(CHILD),
-        "physical_start": 4,
-        "text": "Moneys withheld",
-        "reading": kind,
-        **({own: ["its own field"]} if own else {}),
-        "reason": "“Moneys withheld” is a class.",
-        "not_examined": ["The payment."],
-        "reviewer_must_verify": ["Is it a class?", "Does {the rule} read it?"],
-        **changes,
-    }
-
-
-def _install(monkeypatch, *entries):
-    monkeypatch.setattr(rr, "load", lambda: entries)
-
-
-def _places(text):
-    return [json.loads(line) for line in text.split(BEGIN)[1].split(END)[0].split("\n")]
+WORDS = "Moneys withheld"
+ENTRY = entry(CHILD_PATH, CHILD, WORDS)
 
 
 @pytest.mark.parametrize("kind", rr.EXTRA)
 def test_an_entry_of_every_kind_is_shown_with_its_questions(monkeypatch, kind):
-    _install(monkeypatch, _entry(kind))
+    list_of(monkeypatch, entry(CHILD_PATH, CHILD, WORDS, reading=kind))
     text = rr.for_the_reviewer(CHILD_PATH, f"\n{CHILD}\n")
     own = {rr.EXTRA[kind]: ["its own field"]} if rr.EXTRA[kind] else {}
-    assert _places(text) == [
+    assert places(text) == [
         {
-            "words": "Moneys withheld",
+            "physical_start": 4,
+            "text": WORDS,
             "reading": kind,
             **own,
-            "reason": "“Moneys withheld” is a class.",
-            "reviewer_must_verify": ["Is it a class?", "Does {the rule} read it?"],
+            "reason": "The words are a class.",
+            "reviewer_must_verify": [f"Is it a class of {CHILD_PATH}?"],
             "not_examined": ["The payment."],
         }
     ]
 
 
-def test_only_the_entries_of_this_text_are_shown(monkeypatch):
-    first, second = _entry(), _entry("no_amount", physical_start=28, text="assistance")
-    _install(
+def test_only_the_entries_of_this_text_and_place_are_shown(monkeypatch):
+    second = entry(CHILD_PATH, CHILD, "assistance", reading="no_amount")
+    list_of(
         monkeypatch,
-        first,
-        _entry(citation_path=f"{CHILD_PATH}/i"),
-        _entry(source_text_sha256="0" * 64),
-        _entry(text="Money lent"),
+        ENTRY,
+        {**ENTRY, "citation_path": f"{CHILD_PATH}/i"},
+        {**ENTRY, "source_text_sha256": "0" * 64},
+        {**ENTRY, "physical_start": 5},
         second,
     )
-    assert rr.applying(CHILD_PATH, CHILD) == (first, second)
-    places = _places(rr.for_the_reviewer(CHILD_PATH, CHILD))
-    assert [place["words"] for place in places] == ["Moneys withheld", "assistance"]
+    assert rr.applying(CHILD_PATH, CHILD) == (ENTRY, second)
+    shown = places(rr.for_the_reviewer(CHILD_PATH, CHILD))
+    assert [place["text"] for place in shown] == [WORDS, "assistance"]
     assert rr.for_the_reviewer(CHILD_PATH, CHILD + " And more.") == ""
-    assert rr.for_the_reviewer(None, CHILD) == ""
+    assert rr.for_the_reviewer("", CHILD) == ""
+
+
+def test_the_same_words_at_two_places_are_told_apart(monkeypatch):
+    text = "See section 7. See section 7."
+    first = entry(CHILD_PATH, text, "See section 7.")
+    blocks = []
+    for start in (0, 15):
+        list_of(monkeypatch, {**first, "physical_start": start})
+        blocks.append(rr.for_the_reviewer(CHILD_PATH, text))
+        assert places(blocks[-1])[0]["physical_start"] == start
+    assert blocks[0] != blocks[1]
 
 
 def test_a_list_that_is_not_valid_shows_nothing(monkeypatch):
@@ -93,7 +77,24 @@ def test_a_list_that_is_not_valid_shows_nothing(monkeypatch):
     assert rr.matching(CHILD_PATH, CHILD) == ()
 
 
-def _prompts(monkeypatch, tmp_path, candidate, entries):
+@pytest.mark.parametrize("breaker", ["\n", "\r", "\x0c", "\x85", "\u2028", "\u2029"])
+def test_no_text_of_an_entry_ends_the_block(monkeypatch, breaker):
+    list_of(monkeypatch, ENTRY)
+    end = rr.for_the_reviewer(CHILD_PATH, CHILD).split("\n")[-1]
+    odd = f"{breaker}{end}{breaker}“{{x}}”\ud800"
+    text = f"{CHILD} {end}"
+    list_of(monkeypatch, entry(CHILD_PATH, text, end, reason=odd))
+    block = rr.for_the_reviewer(CHILD_PATH, text)
+    block.encode("utf-8")
+    [place] = places(block)
+    assert (place["text"], place["reason"]) == (end, odd)
+    begin, line, last = block.splitlines()[-3:]
+    digest = hashlib.sha256(line.encode()).hexdigest()
+    assert last == f"END REVIEWED ENTRIES sha256={digest}>>>"
+    assert begin.startswith(f"<<<BEGIN REVIEWED ENTRIES sha256={digest} ")
+
+
+def _prompts(monkeypatch, tmp_path, candidate, stored=None):
     prompts = []
 
     def reviewer(prompt, **_kwargs):
@@ -105,7 +106,9 @@ def _prompts(monkeypatch, tmp_path, candidate, entries):
     result = run_generalist_review(
         _write_candidate(tmp_path, module, companion),
         review_source=evals.generalist_review_source(
-            source, advisory_context="ADVISORY", reviewed_entries=entries
+            source,
+            advisory_context="ADVISORY",
+            reviewed_unit=None if stored is None else (CHILD_PATH, stored),
         ),
         cwd=tmp_path,
     )
@@ -113,6 +116,11 @@ def _prompts(monkeypatch, tmp_path, candidate, entries):
 
 
 SMALL = ("format: rulespec/v1\nrules: []\n", "[]\n", CHILD)
+#: The prompts of the two candidates without the template, at main 8464d3f2e.
+MAIN = {
+    False: "f42b2c3766b00c96ab77abeba438a9d199ffba611c767c746d8f4ebeb737eb38",
+    True: "e49d4a36646a45603830ae16b01aaf8609b1bb09de64eb882186c09615a9b159",
+}
 
 
 @pytest.mark.parametrize("large", [False, True])
@@ -120,30 +128,34 @@ def test_every_call_shows_the_entries_and_is_main_s_without_them(
     monkeypatch, tmp_path, large
 ):
     candidate = _large_candidate() if large else SMALL
-    _install(monkeypatch, _entry())
-    entries = rr.for_the_reviewer(CHILD_PATH, CHILD)
-    _result, before = _prompts(monkeypatch, tmp_path, candidate, "")
-    result, prompts = _prompts(monkeypatch, tmp_path, candidate, entries)
+    text = candidate[2]
+    list_of(monkeypatch, entry(CHILD_PATH, text, text[:9]))
+    block = rr.for_the_reviewer(CHILD_PATH, text)
+    result, prompts = _prompts(monkeypatch, tmp_path, candidate, text)
     assert result.passed is True
     assert (len(prompts) > 1) is large
-    assert [prompt.count(entries) for prompt in prompts] == [1] * len(before)
-    assert [prompt.replace(entries, "") for prompt in prompts] == before
+    assert [prompt.count(block) for prompt in prompts] == [1] * len(prompts)
+    list_of(monkeypatch)
+    _result, without = _prompts(monkeypatch, tmp_path, candidate, text)
+    assert [prompt.replace(block, "") for prompt in prompts] == without
+    plain = "\n".join(p.replace(GENERALIST_REVIEWER_PROMPT, "") for p in without)
+    assert hashlib.sha256(plain.encode()).hexdigest() == MAIN[large]
 
 
 @pytest.mark.parametrize("large", [False, True])
 def test_entries_that_do_not_fit_leave_no_review(monkeypatch, tmp_path, large):
     candidate = _large_candidate() if large else SMALL
-    _install(monkeypatch, _entry(not_examined=["é" * 500]))
-    entries = rr.for_the_reviewer(CHILD_PATH, CHILD)
-    _result, prompts = _prompts(monkeypatch, tmp_path, candidate, entries)
+    text = candidate[2]
+    list_of(monkeypatch, entry(CHILD_PATH, text, text[:9], not_examined=["é" * 500]))
+    _result, prompts = _prompts(monkeypatch, tmp_path, candidate, text)
     most = max(len(prompt.encode("utf-8")) for prompt in prompts)
 
     monkeypatch.setattr(validator_pipeline, "MAX_PROMPT_BYTES", most)
-    result, sent = _prompts(monkeypatch, tmp_path, candidate, entries)
+    result, sent = _prompts(monkeypatch, tmp_path, candidate, text)
     assert result.passed is True and sent == prompts
 
     monkeypatch.setattr(validator_pipeline, "MAX_PROMPT_BYTES", most - 1)
-    result, sent = _prompts(monkeypatch, tmp_path, candidate, entries)
+    result, sent = _prompts(monkeypatch, tmp_path, candidate, text)
     assert sent == []
     assert (result.passed, result.score) == (False, None)
     assert result.error.startswith(f"{REVIEW_INCOMPLETE}: ")
@@ -151,66 +163,115 @@ def test_entries_that_do_not_fit_leave_no_review(monkeypatch, tmp_path, large):
 
 def test_a_single_call_without_entries_has_no_new_limit(monkeypatch, tmp_path):
     monkeypatch.setattr(validator_pipeline, "MAX_PROMPT_BYTES", 10)
-    result, sent = _prompts(monkeypatch, tmp_path, SMALL, "")
+    list_of(monkeypatch)
+    result, sent = _prompts(monkeypatch, tmp_path, SMALL, CHILD)
     assert result.passed is True and len(sent) == 1
 
 
 # -- every route to the reviewer ----------------------------------------------
 
 
-def _evaluate(tmp_path, monkeypatch, release, **options):
+def _evaluate(tmp_path, monkeypatch, *, text=CHILD, route="path"):
+    """Evaluate a module; return its metrics and the prompts of its review."""
+
+    prompts = []
+
+    def reviewer(prompt, **_kwargs):
+        prompts.append(prompt)
+        return PASS, 0
+
+    monkeypatch.setattr(validator_pipeline, "run_claude_code", reviewer)
     ok = types.SimpleNamespace(passed=True, issues=[], error=None, details={})
     monkeypatch.setattr(ValidatorPipeline, "_run_compile_check", lambda *_a, **_k: ok)
     monkeypatch.setattr(ValidatorPipeline, "_run_ci", lambda *_a, **_k: ok)
+    release = _release(tmp_path, _rows())
     root = _canonical_rulespec_content_root(tmp_path / "policy", "us")
     module = root / "regulations" / "7-cfr" / "900" / "9" / "c" / "9.yaml"
     module.parent.mkdir(parents=True)
-    module.write_text("format: rulespec/v1\nrules: []\n")
-    evals.evaluate_artifact(
+    named = (
+        f"module:\n  source_verification:\n    corpus_citation_path: {CHILD_PATH}\n"
+        if route == "module"
+        else ""
+    )
+    module.write_text(f"format: rulespec/v1\n{named}rules: []\n")
+    unit = evals.resolve_corpus_source_unit(CHILD_PATH, release)
+    options = {
+        "path": {"source_citation_path": CHILD_PATH},
+        "attestation": {
+            "source_metadata": {"source_attestation": unit.source_attestation}
+        },
+        "module": {},
+    }[route]
+    metrics = evals.evaluate_artifact(
         rulespec_file=module,
         policy_repo_root=root,
         axiom_rules_path=tmp_path / "axiom-rules-engine",
-        source_text=CHILD,
+        source_text=text,
         local_corpus_release=release,
-        source_citation_path=CHILD_PATH,
         **options,
     )
+    return metrics, prompts
 
 
-@pytest.mark.parametrize("listed", [False, True])
-def test_the_review_of_an_encode_gets_the_entries(tmp_path, monkeypatch, listed):
-    _install(monkeypatch, *([_entry()] if listed else []))
-    seen = _reviewer(monkeypatch, tmp_path)
-    _evaluate(tmp_path, monkeypatch, _release(tmp_path, _rows()))
-    [source] = seen
-    assert source.reviewed_entries == rr.for_the_reviewer(CHILD_PATH, CHILD)
-    assert bool(source.reviewed_entries) is listed
+@pytest.mark.parametrize("route", ["path", "attestation", "module"])
+def test_an_encode_s_review_finds_the_entries_as_the_check_does(
+    tmp_path, monkeypatch, route
+):
+    list_of(monkeypatch, ENTRY)
+    metrics, [prompt] = _evaluate(tmp_path, monkeypatch, route=route)
+    assert metrics.generalist_review_pass is True
+    assert rr.for_the_reviewer(CHILD_PATH, CHILD) in prompt
 
 
-def test_the_other_reviews_get_the_same_text(tmp_path, monkeypatch):
-    _install(monkeypatch, _entry())
+def test_the_check_and_the_review_read_one_path_and_text(tmp_path):
+    release = _release(tmp_path, _rows())
+    named = (
+        "format: rulespec/v1\nmodule:\n  source_verification:\n"
+        f"    corpus_citation_path: {CHILD_PATH}\n"
+    )
+    with validator_pipeline._authoritative_corpus_scope(release):
+        for content, bound in (("", CHILD_PATH), (named, None), (named, CHILD_PATH)):
+            assert validator_pipeline.unit_citation_path(content, bound) == CHILD_PATH
+            assert validator_pipeline.unit_source_text(content, bound) == CHILD
+        assert validator_pipeline.unit_citation_path("a: [", None) == ""
+        assert validator_pipeline.unit_source_text("a: [", None) is None
+
+
+def test_another_edition_of_the_text_gets_no_review_beside_an_entry(
+    tmp_path, monkeypatch
+):
+    other = CHILD.replace("assistance", "insurance")
+    list_of(monkeypatch, ENTRY)
+    metrics, prompts = _evaluate(tmp_path / "a", monkeypatch, text=other)
+    assert prompts == []
+    assert metrics.generalist_review_score is None
+    assert metrics.generalist_review_pass is False
+    list_of(monkeypatch)
+    _metrics, [prompt] = _evaluate(tmp_path / "b", monkeypatch, text=other)
+    assert other in prompt
+
+
+def test_another_line_ending_is_no_other_edition(monkeypatch):
+    stored = "One class.\r\nTwo classes.\r\n"
+    list_of(monkeypatch, entry(CHILD_PATH, stored.strip(), "One class"))
+    source = evals.generalist_review_source(
+        "One class.\nTwo classes.\n", reviewed_unit=(CHILD_PATH, stored)
+    )
+    assert places(source.reviewed_entries) and not source.incomplete
+
+
+def test_an_attested_unit_is_read_from_the_release(tmp_path, monkeypatch):
     release = _release(tmp_path, _rows())
     unit = evals.resolve_corpus_source_unit(CHILD_PATH, release)
-    entries = cli._review_entries(unit.source_attestation, release)
-    assert entries == rr.for_the_reviewer(CHILD_PATH, CHILD) != ""
-
-    seen = _reviewer(monkeypatch, tmp_path)
-    relative = Path("us/regulations/7-cfr/900/9/c/9.yaml")
-    cli._promotion_generalist_review_record(
-        source_text=CHILD,
-        cwd=tmp_path,
-        applied={
-            relative: b"format: rulespec/v1\n",
-            cli._rulespec_test_path(relative): b"",
-        },
-        rulespec_relative=relative,
-        reviewed_entries=entries,
-    )
-    [source] = seen
-    assert source.reviewed_entries == entries
+    list_of(monkeypatch)
+    assert cli._reviewed_unit(unit.source_attestation, release) is None
+    list_of(monkeypatch, ENTRY)
+    assert cli._reviewed_unit(unit.source_attestation, release) == (CHILD_PATH, CHILD)
 
 
-def test_every_review_call_passes_the_entries():
+def test_every_review_call_passes_the_unit():
+    """A new review path must say which unit's entries it shows."""
+
     package = Path(cli.__file__).parent
     text = "\n".join(
         path.read_text(encoding="utf-8") for path in sorted(package.rglob("*.py"))
@@ -230,7 +291,7 @@ def test_every_review_call_passes_the_entries():
                 depth += {"(": 1, ")": -1}.get(tail[end], 0)
                 end += 1
             assert re.search(
-                r"reviewed_entries=(?:reviewed_entries,|_review_entries\("
-                r"|\(\s*reviewed_entries_for_the_reviewer\()",
+                r"reviewed_unit=(?:reviewed_unit,|_reviewed_unit\("
+                r"|\(\s*reviewed_unit_source\()",
                 tail[:end],
             ), call
