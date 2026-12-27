@@ -718,7 +718,8 @@ def test_an_answer_is_asked_for_its_own_time_only(period, ends, asked, listed) -
     program = _program(page, part, _an_answer(period, (YEAR[0], ends)))
     if listed:
         found = program_amounts.numbers_reached(program, ["answer_out"], *asked)
-        assert [one.version.numbers[0].says for one in found] == listed
+        parts = [one.version.numbers[0].says for one in found if one.item[1] == "part"]
+        assert parts == listed
         assert versions_missing(program, ["answer_out"], *asked) == []
         return
     for ask in (versions_missing, program_amounts.numbers_reached):

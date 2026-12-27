@@ -72,9 +72,8 @@ def test_every_answer_that_counts_people_has_a_stop(program: Program) -> None:
     _forms(program)
     assert program.check() == []
     text = (program.root / PROGRAM_FILE).read_text()
-    assert (
-        "nothing stops an answer about a household\n# of which nobody is stated" in text
-    )
+    assert "stops\n# an answer about a household of which nobody is stated" in text
+    assert "Leave the program's own\n# lists, stated_in_..., alone" in text
     spec = yaml.safe_load(text)
     assert spec["outputs"] == [f"answer_{name}" for name in FORMS]
     entries = {entry["name"]: entry for entry in spec["transformations"]}
