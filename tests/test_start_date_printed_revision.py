@@ -66,6 +66,18 @@ def test_a_page_without_a_line_has_no_start(tmp_path):
     said = str(issues[0])
     assert "the unit text does not print this day" in said
     assert "effective date is stated" not in said
+    offered = sde.available_start_bases_text(ev, SILENT)
+    assert f"not a basis: `{VOLUME}` (corpus `manual_revision_date`)" in offered
+
+
+def test_an_effective_date_in_the_text_stays_the_named_reason(tmp_path):
+    body = f"{SILENT}\nEffective June 15, 2026, the period is 12 months."
+    ev, refused = starts(tmp_path, row(body=body))
+    assert refused[VOLUME] == WITHOUT and refused[OWN] is None
+    assert ev.unprinted_revision_dates and not ev.unproved_revision_dates
+    offered = sde.available_start_bases_text(ev, body)
+    assert "because an effective date is stated" in offered
+    assert "newest revision of the whole volume" not in offered
 
 
 def test_a_server_date_beside_the_field_needs_the_printed_line_too(tmp_path):

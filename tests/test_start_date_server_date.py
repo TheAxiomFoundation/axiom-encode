@@ -60,7 +60,15 @@ def test_a_connecticut_module_that_starts_on_the_server_day_is_refused(tmp_path)
     assert ev.metadata_dates == frozenset()
 
 
-@pytest.mark.parametrize("field", sde.SERVER_DATE_FIELDS)
+@pytest.mark.parametrize(
+    "field",
+    [
+        "source_last_modified",
+        "source_file_modified",
+        "original_last_modified",
+        "source_index_updated",
+    ],
+)
 @pytest.mark.parametrize("value", [SERVER, f"{SERVER}T10:42:07Z"])
 def test_each_server_date_field_takes_the_day_away(tmp_path, field, value):
     assert starts(tmp_path, row(**{field: value}))[1][SERVER] == WITHOUT
@@ -94,6 +102,14 @@ def test_the_capture_day_stays_a_start_beside_a_later_server_day(tmp_path):
     assert refused[FLOOR] == SNAPSHOT_CHECK
     ev, refused = starts(tmp_path / "b", row(day=CAPTURE, **{FIELD: CAPTURE}))
     assert refused == {SERVER: WITHOUT, CAPTURE: None, FLOOR: None}
+
+
+def test_a_named_date_is_offered_beside_the_server_field(tmp_path):
+    fields = {FIELD: SERVER, "effective_start": SERVER}
+    ev, _refused = starts(tmp_path, row(**fields))
+    offered = sde.available_start_bases_text(ev, SILENT)
+    assert f"`{SERVER}` (corpus `effective_start`" in offered
+    assert "not a basis" not in offered
 
 
 @pytest.mark.parametrize(
