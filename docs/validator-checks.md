@@ -942,7 +942,8 @@ no start (`replacement_carry_refusal`). All of these hold:
 - The source is silent on dates: the snapshot has no barrier, the unit has no
   amendment or commencement documents, and no `effective_period` proof text of
   the rule prints a date, in the new or in the replaced module, whatever unit
-  the text cites.
+  the text cites. The day on which the publisher last saved the page
+  (`sitemap_lastmod`) bars the carry only where it bars the snapshot.
 
 For the unit text and the proof texts, a wider reader decides here
 (`carry_date_spans`). It also sees year ranges (`1994-95`, `2008/2009`), dates

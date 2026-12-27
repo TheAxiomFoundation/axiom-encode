@@ -879,6 +879,19 @@ def test_the_carry_reads_what_the_date_reader_misses(monkeypatch, text, found):
     assert refused(**start) == []
 
 
+@pytest.mark.parametrize(
+    ("saved", "carried"), [("2025-02-24T08:49:42-06:00", True), ("2026-07-18", False)]
+)
+def test_the_day_a_page_was_saved_bars_the_carry_as_it_bars_the_snapshot(
+    saved, carried
+):
+    row = sde.metadata_start_dates(
+        {"sitemap_lastmod": saved}, date(2026, 7, 17), citation_path=CITE
+    )
+    found = refused(text=SILENT, start="2009-10-01", stated_metadata=row)
+    assert (found == []) is carried
+
+
 def test_a_missed_form_alone_bars_the_carry_and_no_new_module(monkeypatch):
     for text, _found in MISSED:
         assert_unread(text=text)
