@@ -38,6 +38,7 @@ the citation each time.
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -127,8 +128,21 @@ HOLD_MATCHES = (HOLD_MATCH_UNIT, HOLD_MATCH_TREE)
 # The category of a unit that a hold blocked after its claim. Not an attempt:
 # the unit is ready again when the hold is removed (``publish_holds``).
 HOLD_CATEGORY = "queue-hold"
-MAX_HOLDS = 20000
+# A list filtered to the queue stays small; a ``scope: all`` list holds
+# every row of the owner's files (about 50,000 in December 2026).
+MAX_HOLDS = 200_000
 MAX_HOLD_CLASS = 120
+# ``scope: all``: a published list that keeps every row of its files, also
+# the rows outside the queue, so a party outside the queue can check any
+# citation (``queue check``). Without the field the list keeps only the rows
+# that apply to units of the queue. A ``scope: all`` list was not filtered,
+# so a seed or build never makes it stale.
+LIST_SCOPE_ALL = "all"
+LIST_SCOPES = (LIST_SCOPE_ALL,)
+# A published list is one document, written in one commit. Over this size
+# (serialized as the store writes it) a publish is refused: the list must
+# then be split into shards, which this milestone does not build.
+MAX_LIST_BYTES = 25_000_000
 # An attempt of machine 1 (the owner's own encode chain), as the attempt
 # list publishes it. ``candidate``: the unit is encoded there. ``refused``:
 # a gate verdict that is not a candidate. ``blocked``: machine 1 stopped the
@@ -739,6 +753,40 @@ def join_hold_classes(classes: list[str]) -> str:
     return "+".join(kept) + f"+{len(unique) - len(kept)} more"
 
 
+def document_bytes(document: dict[str, Any]) -> int:
+    """The size of a document as the stores write it (UTF-8 bytes)."""
+
+    text = json.dumps(document, indent=1, sort_keys=True, ensure_ascii=False) + "\n"
+    return len(text.encode("utf-8"))
+
+
+def check_list_size(document: dict[str, Any], label: str) -> int:
+    """Refuse a list over :data:`MAX_LIST_BYTES`; return its size."""
+
+    size = document_bytes(document)
+    if size > MAX_LIST_BYTES:
+        raise QueueError(
+            f"the {label} is {size:,} bytes serialized, over the limit of "
+            f"{MAX_LIST_BYTES:,}: one document in one commit cannot carry it. "
+            "Split the list into shards (for example one per jurisdiction; "
+            "not built yet), or publish it filtered to the queue (no --scope)"
+        )
+    return size
+
+
+def check_list_scope(document: dict[str, Any], where: str) -> bool:
+    """``True`` for a ``scope: all`` list. Such a list records no
+    ``checked`` digests: it was not filtered against any member."""
+
+    if "scope" not in document:
+        return False
+    if document["scope"] not in LIST_SCOPES:
+        raise QueueError(f"{where}.scope must be one of {LIST_SCOPES}")
+    if document["checked"]:
+        raise QueueError(f"{where} has scope all and checked digests")
+    return True
+
+
 def units_digest(units: dict[str, Any] | None) -> str:
     """SHA-256 of the sorted unit citations of a units document.
 
@@ -776,6 +824,7 @@ def validate_holds(document: Any) -> dict[str, Any]:
             "checked": dict,
             "holds": list,
         },
+        {"scope": str},
     )
     if document["schema"] != HOLDS_SCHEMA:
         raise QueueError(f"{where} does not have schema {HOLDS_SCHEMA}")
@@ -792,6 +841,7 @@ def validate_holds(document: Any) -> dict[str, Any]:
         check_package_id(package)
         if not isinstance(digest, str) or not _SHA256_RE.fullmatch(digest):
             raise QueueError(f"{where}.checked.{package} is not a SHA-256")
+    check_list_scope(document, where)
     if len(document["holds"]) > MAX_HOLDS:
         raise QueueError(f"{where} has more than {MAX_HOLDS} holds")
     seen: set[tuple[str, str]] = set()
@@ -831,7 +881,10 @@ def citation_ancestors(citation: str) -> list[str]:
 class HoldIndex:
     """The holds that apply to a citation, from a validated hold document.
 
-    ``None`` (no list published) holds nothing and checks nothing.
+    A ``tree`` hold holds its row, every unit below it and every unit above
+    it. A ``unit`` hold holds its unit and every unit below it (the text of
+    a unit below is part of the held unit; fail closed), never a unit above
+    it. ``None`` (no list published) holds nothing and checks nothing.
     """
 
     def __init__(self, document: dict[str, Any] | None):
@@ -857,6 +910,7 @@ class HoldIndex:
         found = list(self._exact.get(citation, []))
         found += self._tree.get(citation, [])
         for ancestor in citation_ancestors(citation):
+            found += self._exact.get(ancestor, [])  # the unit is below a unit hold
             found += self._tree.get(ancestor, [])  # the unit is below a row
         found += self._tree_below.get(citation, [])  # the unit is above a row
         unique = {(h["citation"], h["source"]): h for h in found}
@@ -886,6 +940,8 @@ def list_stale(
 
     if not published or units is None:
         return False
+    if document.get("scope") == LIST_SCOPE_ALL:
+        return False  # not filtered: a new member has its rows already
     return document["checked"].get(package) != units_digest(units)
 
 
@@ -960,6 +1016,7 @@ def validate_attempts(document: Any) -> dict[str, Any]:
             "checked": dict,
             "attempts": list,
         },
+        {"scope": str},
     )
     if document["schema"] != ATTEMPTS_SCHEMA:
         raise QueueError(f"{where} does not have schema {ATTEMPTS_SCHEMA}")
@@ -976,6 +1033,7 @@ def validate_attempts(document: Any) -> dict[str, Any]:
         check_package_id(package)
         if not isinstance(digest, str) or not _SHA256_RE.fullmatch(digest):
             raise QueueError(f"{where}.checked.{package} is not a SHA-256")
+    check_list_scope(document, where)
     if len(document["attempts"]) > MAX_ATTEMPT_ENTRIES:
         raise QueueError(f"{where} has more than {MAX_ATTEMPT_ENTRIES} attempts")
     seen: set[tuple[str, str]] = set()

@@ -2022,7 +2022,7 @@ def test_a_tree_hold_holds_the_row_and_the_units_below_and_above(store):
         match=model.HOLD_MATCH_TREE,
     )
     assert (result["holds"], result["outside_queue"]) == (2, {"corpus-holds": 1})
-    # A unit hold names one unit only.
+    # A unit hold holds its unit and the units below it, never a unit above.
     index = model.HoldIndex(
         model.validate_holds(
             {
@@ -2040,7 +2040,7 @@ def test_a_tree_hold_holds_the_row_and_the_units_below_and_above(store):
             }
         )
     )
-    assert [bool(index.holds_for(c)) for c in units] == [False, False, False, True]
+    assert [bool(index.holds_for(c)) for c in units] == [False, True, False, True]
 
 
 def test_a_hold_after_the_claim_blocks_the_unit_and_frees_the_lease(store):

@@ -295,12 +295,14 @@ seed     --package ID --worklist FILE --rulespec DIR [--open-prs FILE] --person 
 build    --corpus DIR --rulespec DIR [--open-prs FILE] [--package ID ...] --person P
 status   [--json] [--encoder-version V]
 holds publish [--queue-file [LABEL=]FILE ...] [--signing-file [LABEL=]FILE ...]
-         [--drop-source LABEL ...] [--allow-shrink] [--repair] [--clear] --person P
+         [--drop-source LABEL ...] [--allow-shrink] [--repair] [--clear]
+         [--scope all] --person P
 holds show [--json]
 attempts publish [--results [LABEL=]FILE ...] [--drop-source LABEL ...]
-         [--allow-shrink] [--repair] [--clear] --person P
+         [--allow-shrink] [--repair] [--clear] [--scope all] --person P
 attempts show [--json]
 attempts export --format tsv [--git-remote URL [--git-cache DIR]] [--output FILE]
+check    --citation C [--encoder-version V] [--git-remote URL [--git-cache DIR]]
 claim    --machine M --person P [--count N] [--package ID] [--lease-seconds S]
          [--request-id ID]
 heartbeat --machine M --person P --lease CITATION=LEASE_ID [--lease ...] [--encoding]
@@ -413,7 +415,7 @@ axiom-encode queue ... holds show [--json]
   | Header | Other lines | Match |
   | --- | --- | --- |
   | `citation_path`, `hold`, `class` (tab-separated) | `#` comments; exactly one `# rows: N` | `tree`: the row, every unit below it (its text comes from the row) and every unit above it (a parent takes the text of its children) |
-  | Any tab-separated header with a `unit` column | `#` comments | `unit`: the named unit only |
+  | Any tab-separated header with a `unit` column | `#` comments | `unit`: the named unit and every unit below it (its text is part of the held unit), never a unit above it |
 
   The second format is read by column name: `unit` is required, `class` is
   read when there is one (with no `class` column the source label is the
@@ -429,8 +431,9 @@ axiom-encode queue ... holds show [--json]
 - **Source.** Each file has a label: the text before `=`, or the file name
   without its extension. The label is all the list says about the file, never
   a path.
-- **Only units of the queue.** The owner's files hold tens of thousands of
-  rows for every jurisdiction (about 9 MB as a queue document), and every
+- **Only units of the queue** (without `--scope all`; see "Lists for every
+  citation" below). The owner's files hold tens of thousands of
+  rows for every jurisdiction (about 12 MB as a queue document), and every
   claim reads the list. So the list keeps only the rows that apply to a unit
   of the queue: a member of a package, or a unit with a ledger entry. The
   answer counts the rows it left out (`outside_queue`). A `unit` row that
@@ -557,7 +560,8 @@ axiom-encode queue --branch central-queue-state attempts export --format tsv \
   with the first units in `held_by_tree_units`); `status` gives the count
   per package and in its `attempts` summary, and the `unblock` text names
   the overlapping unit.
-- **Only units of the queue.** The list keeps only the attempts that apply
+- **Only units of the queue** (without `--scope all`). The list keeps only
+  the attempts that apply
   to a member of a package or to a unit with a ledger entry (by the tree
   rule), and records the members it was filtered against (`checked`). After a seed or build, the units of the
   changed package are not claimed until the next publish (`attempts_stale`
@@ -704,6 +708,76 @@ Nothing in machine 1's chain reads the export yet. To wire it:
 4. After each machine-1 run ends, publish its `results.jsonl` with
    `attempts publish` (all runs, every time, because a publish replaces the
    list).
+
+## Lists for every citation (`--scope all`)
+
+A list filtered to the queue says nothing about a citation outside the
+queue. The owner's first publish kept 0 of about 50,000 holds, because all
+of them are outside the seeded units. A party that encodes outside the
+queue (for example direct signed encodes) cannot check a citation against
+such a list. `--scope all` keeps every row:
+
+```text
+axiom-encode queue --repo OWNER/NAME --branch central-queue-state holds publish \
+  --scope all --queue-file corpus-holds.tsv --signing-file LABEL=FILE ... --person <login>
+axiom-encode queue --repo OWNER/NAME --branch central-queue-state attempts publish \
+  --scope all --results LABEL=runs/<run>/results.jsonl ... --person <login>
+```
+
+- The list records `"scope": "all"` and no `checked` digest. It was not
+  filtered, so a seed or build never makes it stale: the "publish again
+  after every seed or build" step goes away for it.
+- For units of the queue nothing changes: the filter already kept every row
+  that touches a member by the tree rule, and a `unit` row holds the units
+  below it in both scopes.
+- The guards are the same. A publish from `scope: all` back to the filter
+  shrinks the list and needs `--allow-shrink`.
+- Code older than the field refuses the list (an unknown field), so an older
+  kit stops at the whole queue. **Every contributor must update the kit
+  before the first `--scope all` publish.**
+- **Size.** The hold list holds at most 200,000 holds; the attempt list at
+  most 200,000 entries. A list is one document in one commit; a publish of a
+  list over 25,000,000 bytes (serialized as the store writes it) is refused
+  with a message that names sharding, which is not built. Measured with the
+  owner's files in December 2026: about 50,000 holds are 11.7 MB, about
+  14,000 attempts 2.8 MB. Every transaction parses, checks and indexes both
+  lists: about 1 to 1.5 seconds of CPU; a lookup takes microseconds. Each
+  machine downloads a changed list once (blobs are cached by SHA).
+- **Not tested:** a GitHub `createCommitOnBranch` request with a 12 MB file
+  (about 16 MB in base64). Test it once on a scratch repository before the
+  first live `--scope all` publish.
+- **What is public.** Citations, the hold class (`<hold>:<class>` of a corpus
+  row, or the class column or source label of a `unit` row), source labels,
+  attempt outcome, encoder version, time and run label, and the login of the
+  publisher. No reason, date column or path. Check the class column of each
+  signing file (`cut -f <column> | sort -u`) before the first publish: a
+  class is published as it is.
+
+## Check one citation
+
+`queue check --citation C` prints what keeps `C` from an encode, for `C`,
+every unit above it and every unit below it:
+
+```text
+axiom-encode queue --branch central-queue-state check --citation <citation> \
+  --git-remote https://github.com/OWNER/NAME.git --git-cache <folder> \
+  [--encoder-version V]
+```
+
+| Field | Content |
+| --- | --- |
+| `holds` | Each hold that applies, with `relation`: `unit`, `above` (the hold row is above `C`) or `below` |
+| `attempts` | Each attempt that applies, with `relation` and the `match` of the tree rule |
+| `blocking_attempts` | How many of them block `--encoder-version` (all of them without it) |
+| `queue` | Units of the queue on, above or below `C` that are claimed, encoding, decided or attempted (the rows of the export) |
+| `members` | Members of a package on, above or below `C`, with the person the package is assigned to |
+| `free` | No hold, no blocking attempt and no such unit of the queue |
+| `complete` | Both lists are published with `scope: all`. Otherwise `free` says nothing about a citation outside the queue |
+
+It reads like `attempts export`: only the backend on its command line
+(`--git-remote` with `git fetch`, or `--store-dir`), never the GitHub API and
+never `$AXIOM_ENCODE_QUEUE_DIR` or `$AXIOM_ENCODE_QUEUE_REPO`. It writes
+nothing.
 
 ## How a worker will use it (worker-wiring milestone, not in this change)
 

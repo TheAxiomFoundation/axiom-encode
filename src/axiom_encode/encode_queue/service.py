@@ -164,6 +164,7 @@ class _Work:
         """
 
         _LIST_VALIDATORS[name](document)
+        model.check_list_size(document, _LIST_NAMES[name][0])
         previous = self.readable_list(name)
 
         def kept(doc: dict[str, Any]) -> dict[str, Any]:
@@ -310,6 +311,29 @@ def _hold_freed(entry: dict[str, Any], now: datetime) -> dict[str, Any] | None:
         if entry.get(key):
             freed[key] = entry[key]
     return freed
+
+
+def _check_scope(scope: str | None) -> bool:
+    """``True`` for ``scope="all"``; ``None`` is the filter to the queue."""
+
+    if scope is None:
+        return False
+    if scope not in model.LIST_SCOPES:
+        raise QueueError(f"scope must be one of {model.LIST_SCOPES}")
+    return True
+
+
+def _relation(other: str, citation: str) -> str | None:
+    """How ``other`` relates to ``citation``: the same unit, a unit above
+    it (an ancestor), a unit below it (a descendant), or ``None``."""
+
+    if other == citation:
+        return "unit"
+    if citation.startswith(other + "/"):
+        return "above"
+    if other.startswith(citation + "/"):
+        return "below"
+    return None
 
 
 def _queue_members(work: _Work) -> tuple[list[str], set[str], dict[str, str]]:
@@ -797,6 +821,7 @@ class EncodeQueue:
         clear: bool = False,
         allow_shrink: bool = False,
         repair: bool = False,
+        scope: str | None = None,
     ) -> dict[str, Any]:
         """Replace the hold list with ``rows``, in one commit.
 
@@ -812,6 +837,12 @@ class EncodeQueue:
         per package, the digest of the members it was filtered against
         (``checked``); a later seed or build that changes the members stops
         the claims of that package until the next publish.
+
+        ``scope="all"`` keeps every row, also the rows outside the queue,
+        so a party outside the queue can check any citation
+        (:meth:`check`). The list then records no ``checked`` digest and is
+        never stale. A ``unit`` row holds its unit and the units below it in
+        both scopes (:class:`model.HoldIndex`).
 
         Guards, because a publish replaces the whole list:
 
@@ -849,6 +880,7 @@ class EncodeQueue:
         """
 
         model.check_person(person)
+        scope_all = _check_scope(scope)
         if clear and (sources or rows):
             raise QueueError("clear publishes an empty list; give no source with it")
         if not clear and not sources:
@@ -919,7 +951,9 @@ class EncodeQueue:
             outside: dict[str, int] = dict.fromkeys(sources, 0)
             held_below: dict[str, int] = dict.fromkeys(sources, 0)
             for (citation, label), row_classes in sorted(keyed.items()):
-                if sources[label]["match"] == model.HOLD_MATCH_TREE:
+                if scope_all:
+                    targets = [citation]  # every row, as the file names it
+                elif sources[label]["match"] == model.HOLD_MATCH_TREE:
                     applies = (
                         citation in members
                         or citation in below
@@ -952,8 +986,9 @@ class EncodeQueue:
                 kept.append(entry)
             if len(kept) > model.MAX_HOLDS:
                 raise QueueError(
-                    f"{len(kept)} holds apply to units of the queue; at most "
-                    f"{model.MAX_HOLDS}"
+                    f"{len(kept)} holds "
+                    + ("in the files" if scope_all else "apply to units of the queue")
+                    + f"; at most {model.MAX_HOLDS}"
                 )
             after: dict[str, int] = dict.fromkeys(sources, 0)
             for hold in kept:
@@ -982,9 +1017,11 @@ class EncodeQueue:
                 "published_at": model.format_time(now),
                 "published_by": person,
                 "sources": {k: dict(v) for k, v in sorted(sources.items())},
-                "checked": checked,
+                "checked": {} if scope_all else checked,
                 "holds": kept,
             }
+            if scope_all:
+                document["scope"] = model.LIST_SCOPE_ALL
             changed = work.replace_list(
                 model.HOLDS_LIST, document, volatile=("published_at", "published_by")
             )
@@ -1040,6 +1077,7 @@ class EncodeQueue:
                 "holds_required": model.PACKAGES_HOLDS_FIELD in packages_doc,
                 "repair_freed": freed if lost else [],
                 "holds": len(kept),
+                "scope": model.LIST_SCOPE_ALL if scope_all else "queue",
                 "per_source": per_source,
                 "outside_queue": outside,
                 "held_below": held_below,
@@ -1048,10 +1086,8 @@ class EncodeQueue:
                 "refreshed": refreshed,
                 "encoding_held": encoding,
             }
-            return (
-                f"queue: publish holds, {len(kept)} on units of the queue ({person})",
-                result,
-            )
+            where = "in all (scope all)" if scope_all else "on units of the queue"
+            return (f"queue: publish holds, {len(kept)} {where} ({person})", result)
 
         return self._transact(decide)
 
@@ -1083,6 +1119,7 @@ class EncodeQueue:
         clear: bool = False,
         allow_shrink: bool = False,
         repair: bool = False,
+        scope: str | None = None,
     ) -> dict[str, Any]:
         """Replace the attempt list of machine 1 with ``rows``, in one commit.
 
@@ -1095,7 +1132,8 @@ class EncodeQueue:
         units of the queue (a member of a package, or a unit with a ledger
         entry) and records the digest of the members per package
         (``checked``): a later seed or build stops the claims of the changed
-        package until the next publish.
+        package until the next publish. ``scope="all"`` keeps every entry
+        (see :meth:`publish_holds`).
 
         The guards of :meth:`publish_holds`, with one stronger shrink guard,
         because an attempt is history and never goes away by itself:
@@ -1125,6 +1163,7 @@ class EncodeQueue:
         """
 
         model.check_person(person)
+        scope_all = _check_scope(scope)
         if clear and (sources or rows):
             raise QueueError("clear publishes an empty list; give no source with it")
         if not clear and not sources:
@@ -1206,7 +1245,8 @@ class EncodeQueue:
 
             def applies(citation: str) -> bool:
                 return (
-                    citation in members
+                    scope_all
+                    or citation in members
                     or citation in above_members
                     or any(a in members for a in model.citation_ancestors(citation))
                 )
@@ -1222,8 +1262,9 @@ class EncodeQueue:
                         outside[label] += 1
             if len(kept) > model.MAX_ATTEMPT_ENTRIES:
                 raise QueueError(
-                    f"{len(kept)} attempts are of units of the queue; at most "
-                    f"{model.MAX_ATTEMPT_ENTRIES}"
+                    f"{len(kept)} attempts "
+                    + ("in the files" if scope_all else "are of units of the queue")
+                    + f"; at most {model.MAX_ATTEMPT_ENTRIES}"
                 )
             per_source = {
                 label: {"before": before.get(label, 0), "after": after.get(label, 0)}
@@ -1295,9 +1336,11 @@ class EncodeQueue:
                 "sources": {
                     k: {**v, "named": after[k]} for k, v in sorted(sources.items())
                 },
-                "checked": checked,
+                "checked": {} if scope_all else checked,
                 "attempts": kept,
             }
+            if scope_all:
+                document["scope"] = model.LIST_SCOPE_ALL
             changed = work.replace_list(
                 model.ATTEMPTS_LIST, document, volatile=("published_at", "published_by")
             )
@@ -1339,6 +1382,7 @@ class EncodeQueue:
                 "changed": changed or marker_changed,
                 "attempts_required": field_name in packages_doc,
                 "attempts": len(kept),
+                "scope": model.LIST_SCOPE_ALL if scope_all else "queue",
                 "per_source": per_source,
                 "outside_queue": outside,
                 "held_by_tree": len(held_by_tree),
@@ -1346,9 +1390,9 @@ class EncodeQueue:
                 "reserved_attempted": reserved,
                 "encoding_attempted": encoding,
             }
+            where = "in all (scope all)" if scope_all else "on units of the queue"
             return (
-                f"queue: publish attempts of machine 1, {len(kept)} on units of "
-                f"the queue ({person})",
+                f"queue: publish attempts of machine 1, {len(kept)} {where} ({person})",
                 result,
             )
 
@@ -1381,7 +1425,12 @@ class EncodeQueue:
         the ledger names. Read only.
         """
 
-        work = _Work(self._store.snapshot())
+        return self._central_rows(_Work(self._store.snapshot()))
+
+    @staticmethod
+    def _central_rows(work: _Work) -> dict[str, Any]:
+        """The rows of :meth:`central_attempts` from one snapshot."""
+
         now = work.now
         rows: list[dict[str, Any]] = []
         seen: set[str] = set()
@@ -1438,6 +1487,81 @@ class EncodeQueue:
             "revision": work.snapshot.revision,
             "at": model.format_time(now),
             "units": sorted(rows, key=lambda r: r["citation"]),
+        }
+
+    def check(
+        self, citation: str, *, encoder_version: str | None = None
+    ) -> dict[str, Any]:
+        """Everything that keeps ``citation`` from an encode now. Read only.
+
+        For the citation, every unit above it and every unit below it: the
+        holds and the attempts that apply to it (by the rules of
+        :class:`model.HoldIndex` and :class:`model.AttemptIndex`), and the
+        units of the queue that are claimed, encoding, decided or attempted
+        (the rows of :meth:`central_attempts`), and the members of a package.
+        ``free`` is true when nothing of that blocks it: no hold, no attempt
+        that blocks ``encoder_version`` (every attempt when it is ``None``),
+        and no such unit of the queue. ``complete`` is true only when both
+        lists are published with ``scope: all``; a list filtered to the queue
+        does not name the rows outside it, so ``free`` then says nothing
+        about a citation outside the queue.
+        """
+
+        model.check_citation(citation)
+        if encoder_version is not None:
+            model.check_version(encoder_version)
+        work = _Work(self._store.snapshot())
+        work.packages()  # a closed or damaged queue refuses
+        holds = work.hold_index()
+        attempts = work.attempt_index()
+        held = [
+            {**summary, "relation": _relation(summary["citation"], citation)}
+            for summary in model.hold_summary(holds.holds_for(citation))
+        ]
+        tried = [
+            {**summary, "relation": _relation(summary["citation"], citation)}
+            for summary in model.attempt_summary(attempts.attempts_for(citation))
+        ]
+        blocking = attempts.blocking(citation, encoder_version, one_attempt=False)
+        queue_rows = []
+        for row in self._central_rows(work)["units"]:
+            relation = _relation(row["citation"], citation)
+            if relation is not None:
+                queue_rows.append({**row, "relation": relation})
+        members = []
+        for package in work.ranked():
+            units = work.units(package["id"])
+            for unit in (units or {}).get("units", []):
+                relation = _relation(unit["citation"], citation)
+                if relation is not None:
+                    members.append(
+                        {
+                            "citation": unit["citation"],
+                            "package": package["id"],
+                            "assigned_to": package.get("assigned_to"),
+                            "relation": relation,
+                        }
+                    )
+
+        def scope(index: Any) -> str | None:
+            if not index.published:
+                return None
+            return index.document.get("scope", "queue")
+
+        lists = {"holds": scope(holds), "attempts": scope(attempts)}
+        return {
+            "citation": citation,
+            "encoder_version": encoder_version,
+            "revision": work.snapshot.revision,
+            "at": model.format_time(work.now),
+            "free": not held and not blocking and not queue_rows,
+            "complete": all(v == model.LIST_SCOPE_ALL for v in lists.values()),
+            "lists": lists,
+            "holds": held,
+            "attempts": tried,
+            "blocking_attempts": len(blocking),
+            "queue": queue_rows,
+            "members": members,
         }
 
     # ------------------------------------------------------ worker operations
