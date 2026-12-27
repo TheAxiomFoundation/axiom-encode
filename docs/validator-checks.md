@@ -2069,6 +2069,32 @@ The check refuses nothing that it accepted before. A rule with a pair on the "wh
 passes, whether it is right or wrong. A rule without one passes only in the form above, so
 the check can still refuse a right rule with other names.
 
+**An import that a rule hands on.** A case can't set the output of another module. So a
+printed limit (`complete-source-unit:tests/boundary-unexercised`) and a pair of cases
+(`complete-source-unit:tests/exception-pair-missing`) had no value for an imported
+amount. For these two checks, `harness/handed_on_amounts.py` takes the asserted value as
+a given fact if all of this holds:
+
+- A rule of this file has the import, alone, as its whole formula, and its proof names
+  the import. A second term, a number or a function beside it makes it a calculation.
+- The file lists that rule once, and no `sets` record gives it its versions.
+- The case asserts that rule under this file's address, with one value and not a list,
+  and has no `tables`.
+- For a pair, the changed rule compares a named amount with the imported one by `<`,
+  `<=`, `>` or `>=`, or reads a rule that does. The imported side may be worked out from
+  the import, as in a total that contains it.
+
+So give each imported amount a rule of its own, read that rule in the formula, and
+assert it in every case. The engine works its value out from the other module, so a
+wrong assertion fails there. An imported yes or no can be handed on in the same way.
+Every other check reads the module as written.
+
+A reviewer looks at whether the import is the amount that the sentence means, whether a
+total has every item that the law names, and whether the printed limit itself belongs to
+the side that the formula gives it ("more than" or "at least"). Where the page prints an
+amount and another module has the amount of the year, a reviewer looks at which of the
+two the rule compares with.
+
 **A pair beside an imported value.** A rule such as `imported and not exception` has
 no value that the check can compute. For `complete-source-unit:tests/exception-pair-missing`
 its pair counts (`harness/pair_imported_value.py`) when the other module provably

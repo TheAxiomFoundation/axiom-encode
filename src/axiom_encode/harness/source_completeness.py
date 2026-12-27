@@ -34461,6 +34461,14 @@ def _companion_test_issues(
         name: [case for case in rule_cases if id(case) in row_case_originals]
         for name, rule_cases in row_asserted_by_rule.items()
     }
+    from .handed_on_amounts import amount_pairs, with_imports_as_facts
+
+    handed_on = with_imports_as_facts(
+        principal_rules,
+        (module_payload or {}).get("rules") or (),
+        asserted_by_rule,
+        local_module,
+    )
     missing_boundaries: list[tuple[SourceStructureBranch, NumericOccurrenceLike]] = []
     first_missing_boundary = None
     direct_boundary_inputs: dict[int, tuple[str, ...]] = {}
@@ -34590,20 +34598,31 @@ def _companion_test_issues(
             continue
         if first_missing_boundary is None:
             first_missing_boundary = branch, boundary
-        if row_case_originals and _branch_boundary_test_witnesses(
-            branch,
-            boundary,
-            place_context=place_context,
-            principal_rules=principal_rules,
-            principal_rule_paths=principal_rule_paths,
-            asserted_by_rule=row_cases_by_rule,
-            numeric_value_is_grounded=numeric_value_is_grounded,
-            formula_environment=formula_environment,
-            source_bound_constant_occurrences=source_bound_constant_occurrences,
-            extract_numeric_occurrences=extract_numeric_occurrences,
-            source_interval_and_polarity=conjoined_sources.get(
-                (id(branch), boundary.start, boundary.end)
-            ),
+        if any(
+            any(views.values())
+            and _branch_boundary_test_witnesses(
+                branch,
+                boundary,
+                place_context=place_context,
+                principal_rules=rules,
+                principal_rule_paths={
+                    name: paths
+                    for name, paths in principal_rule_paths.items()
+                    if name in rules
+                },
+                asserted_by_rule=views,
+                numeric_value_is_grounded=numeric_value_is_grounded,
+                formula_environment=formula_environment,
+                source_bound_constant_occurrences=source_bound_constant_occurrences,
+                extract_numeric_occurrences=extract_numeric_occurrences,
+                source_interval_and_polarity=conjoined_sources.get(
+                    (id(branch), boundary.start, boundary.end)
+                ),
+            )
+            for rules, views in (
+                (principal_rules, row_cases_by_rule),
+                (handed_on.rules, handed_on.cases),
+            )
         ):
             continue
         missing_boundaries.append((branch, boundary))
@@ -34828,6 +34847,15 @@ def _companion_test_issues(
                 and not bare_outline(
                     source_text, corpus_citation_path=corpus_citation_path
                 )
+            ),
+        )
+        _add_pairs(
+            toggled_exception_selectors,
+            amount_pairs(
+                handed_on,
+                principal_rules.keys() - handed_on.rules.keys(),
+                parameter_rules=parameter_rules,
+                formula_environment=formula_environment,
             ),
         )
         (
