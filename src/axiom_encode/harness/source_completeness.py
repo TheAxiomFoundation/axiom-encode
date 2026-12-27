@@ -5471,7 +5471,9 @@ _STORED_WITHOUT_EDGES: contextvars.ContextVar[bool] = contextvars.ContextVar(
 def stored_text_scope(unit_source_text: str) -> Iterator[None]:
     """Let a record of ``_US_CODE_EXACT_RECORDS`` count only for the stored text."""
 
-    scope = _STORED_WITHOUT_EDGES.set(unit_source_text == unit_source_text.strip())
+    scope = _STORED_WITHOUT_EDGES.set(
+        type(unit_source_text) is str and unit_source_text == unit_source_text.strip()
+    )
     try:
         yield
     finally:

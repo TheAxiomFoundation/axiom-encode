@@ -182,7 +182,8 @@ def test_a_label_ends_where_the_closing_passage_starts(monkeypatch, citation):
     for path, branch in branches.items():
         if branch.start < start < branch.end:
             assert path == _path(owner)
-    # Every other label ends where it ends without the passage.
+    # A label that holds the passage without its entry ends where the passage starts, and
+    # every other label ends where it did.
     _list(monkeypatch, (*_row(citation)[:3], None))
     for branch in _branches(text, citation):
         end = branches[branch.path].end
@@ -283,6 +284,18 @@ def test_the_whole_check_reads_only_the_stored_text(monkeypatch, spelling):
     _list(monkeypatch)
     left = [place for place in PLACES if place not in places]
     assert _missed(text, UNIT, left) == _missed(RULE, UNIT, left)
+
+
+def test_a_text_of_another_class_reads_as_without_the_list(monkeypatch):
+    """Also one that says it equals every other text."""
+
+    equal = {"__eq__": lambda *_: True, "__hash__": str.__hash__}
+    before = _missed(RULE, UNIT, PLACES)
+    _list(monkeypatch, _record(RULE, UNIT))
+    assert _missed(RULE, UNIT, PLACES) == [] != before
+    for text, methods in ((RULE, {}), (f"{RULE}\n", equal)):
+        other = type("Text", (str,), methods)(text)
+        assert _missed(other, UNIT, PLACES) == before
 
 
 @pytest.mark.parametrize("spelling", SPELLINGS)
