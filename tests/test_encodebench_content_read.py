@@ -421,6 +421,7 @@ def test_the_units_that_the_module_names_come_before_its_neighbours(tmp_path, re
 BLOCKS = "--- THE OTHER BLOCKS OF ITS PAGE"
 BESIDE = "--- THE UNITS BEFORE AND AFTER IT"
 SECTION = "--- THE SECTION IT STANDS IN"
+PARTS = "--- THE OTHER PARTS OF ITS SECTION"
 DAY = {"source_as_of": "2026-07-17", "expression_date": "2026-07-17"}
 
 
@@ -442,7 +443,7 @@ def _long(citations, size=3_000):
 def _shown(tmp_path, view, citation, title):
     text, why = packets.render_case(_case(tmp_path, citation), view)
     assert why is None
-    assert sum(t in text for t in (BLOCKS, BESIDE, SECTION)) == 1
+    assert sum(t in text for t in (BLOCKS, BESIDE, SECTION, PARTS)) == 1
     own, rest = text.split(title)
     return own, *rest.split("--- UNITS NEAR IT")
 
@@ -601,6 +602,52 @@ def test_a_long_section_is_cut_from_its_nearest_text(tmp_path, monkeypatch):
     _, page, _ = _shown(tmp_path, view, unit, SECTION)
     size = len(f"{near} {PART}")
     assert f"[not shown, too long: {unit[:-2]} ({size} characters)]" in page
+
+
+def test_the_packet_shows_the_day_since_which_a_text_is_unchanged():
+    proof = {"date": "2019-02-01", "through": "2026-07-17", "method": "ecfr"}
+    shown = list(packets._date_fields({"text_unchanged_since": proof}))
+    field = "text_unchanged_since.date"
+    assert f"{field}=2019-02-01" in shown and f"`{field}`" in packets.brief()
+
+
+def _dotted(kind="regulation", section=True):
+    names = ["001", "001.01", "004", "004.01", "004.01.a", "004.02", "0041", "005"]
+    return _long(
+        f"us-xx/{kind}/t/c-1/{n}" for n in names if section or n not in ("004", "005")
+    )
+
+
+def test_a_part_that_is_numbered_by_dots_is_read_with_the_other_parts(
+    tmp_path, monkeypatch
+):
+    unit = "us-xx/regulation/t/c-1/004.01"
+    view = _view(tmp_path, _dotted())
+    _, page, near = _shown(tmp_path, view, unit, PARTS)
+    shown = re.findall(r"^\[us-xx/regulation/t/c-1/([\w.]+)\]", page, re.MULTILINE)
+    assert shown == ["004", "004.01.a", "004.02"]
+    assert "[us-xx/regulation/t/c-1/0041]" in near and "004.02]" not in near
+    # Over the limit the nearest parts stand whole, and the others are named.
+    _room(monkeypatch, 7_000)
+    _, page, _ = _shown(tmp_path, view, unit, PARTS)
+    assert "cut here" not in page
+    assert "[not shown, too long: us-xx/regulation/t/c-1/004.02 (" in page
+
+
+@pytest.mark.parametrize("kind, section", [("regulation", False), ("statute", True)])
+def test_dots_prove_no_part_without_a_section_and_in_no_statute(
+    tmp_path, kind, section
+):
+    # Section 65.12 without a unit 65; section 1.1 put in after section 1.
+    view = _view(tmp_path, _dotted(kind, section))
+    text, _ = packets.render_case(_case(tmp_path, f"us-xx/{kind}/t/c-1/004.02"), view)
+    assert not any(title in text for title in (BLOCKS, BESIDE, SECTION, PARTS))
+
+
+def test_the_text_of_a_section_goes_before_its_dotted_parts(tmp_path):
+    names = ["9", "9/1", "9/1.1"]
+    view = _view(tmp_path, _long(f"us-xx/regulation/7/273/{n}" for n in names))
+    _shown(tmp_path, view, "us-xx/regulation/7/273/9/1.1", SECTION)
 
 
 def test_a_section_of_a_statute_has_nothing_beside_it(tmp_path, release):
@@ -1014,7 +1061,7 @@ def test_a_whole_read(build, tmp_path):
     votes = {
         (one, "B"): F,
         (two, "A"): F,
-        (two, "B"): {"close": True},
+        (two, "B"): {"close": True, "start_basis": "unchanged-since"},
         (two, "C"): {"verdict": F, "fault_class": "outside_rule"},
         (three, "A"): F,
         (three, "B"): F,

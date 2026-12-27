@@ -61,7 +61,7 @@ CONTROL_CHARACTERS = 25_000
 #: clipped neighbours missed faults that the page proves.
 PAGE_CHARACTERS = 40_000
 #: Names the form of a packet; a read under another form is another protocol.
-PACKET_FORM = "whole-page/2"
+PACKET_FORM = "whole-page/3"
 _BLOCK = re.compile(r"block-\d+")
 _PAGE = re.compile(r"page-\d+")
 #: Documents that are cut into pages, so that a rule can run over two units.
@@ -477,13 +477,12 @@ class CorpusView:
         For a block these are the other blocks of its page. For another page of a
         document, and for each unit of a manual, a policy or a guidance, they are the
         unit before it and the one after it, because a page break cuts sentences and
-        lists. For a part of a section of law it is the text of its section.
+        lists. For a part of a section of law it is the text of its section, or, when
+        the section is numbered by dots and holds no text of its parts, those parts.
         """
         parent, _, name = citation.rpartition("/")
         is_block = _BLOCK.fullmatch(name)
         is_page = _PAGE.fullmatch(name) or citation.split("/")[1] in _PAGED
-        if not is_block and not is_page:
-            return self._section(citation, room)
         rows = self._bucket(citation)
         file = rows[self._place[citation][1]].row.provision_file
         units = [
@@ -492,23 +491,30 @@ class CorpusView:
             if r.row.provision_file == file
             and r.row.citation_path.rpartition("/")[0] == parent
         ]
+        if not is_page and not is_block:
+            section = self._section(citation, room)
+            if section is not None:
+                return section
+            units = _dotted_section(citation, units)
         at = next(i for i, r in enumerate(units) if r.row.citation_path == citation)
-        if is_block:
-            title = "THE OTHER BLOCKS OF ITS PAGE (not part of the unit)"
-            others = [i for i in range(len(units)) if i != at]
-        else:
+        if is_page and not is_block:
             title = "THE UNITS BEFORE AND AFTER IT (not part of the unit)"
             others = [i for i in (at - 1, at + 1) if 0 <= i < len(units)]
+        else:
+            whole = "BLOCKS OF ITS PAGE" if is_block else "PARTS OF ITS SECTION"
+            title = f"THE OTHER {whole} (not part of the unit)"
+            others = [i for i in range(len(units)) if i != at]
         if not others:
             return None
         texts = {i: self.text_of(units[i]) for i in others}
-        # The nearest blocks first; of two neighbours the shorter one first.
-        order = sorted(others, key=lambda i: abs(i - at) if is_block else len(texts[i]))
+        # The nearest blocks or parts first; of two neighbours the shorter one first.
+        may_cut = is_page and not is_block
+        order = sorted(others, key=lambda i: len(texts[i]) if may_cut else abs(i - at))
         shown: dict[int, str] = {}
         for i in order:
             text = texts[i]
             if len(text) > room:
-                if is_block or not room:
+                if not may_cut or not room:
                     break
                 # The end of the unit before, or the beginning of the one after.
                 cut = f"[cut here: {len(text) - room} more characters]"
@@ -563,6 +569,33 @@ class CorpusView:
                 ]
             )
         return Beside(title, [f"[{path}] {row.heading or ''}\n{text}"], {path})
+
+
+def _dotted_section(
+    citation: str, units: Sequence[ActiveCorpusBodyRow]
+) -> list[ActiveCorpusBodyRow]:
+    """The units of the section that a unit such as ``004.01.a`` is a part of.
+
+    The section is the shortest part of its number that is a unit itself. Without
+    such a unit the dots prove nothing: in ``65.12`` they can be a part of the
+    number of a section, and ``65.11`` is then another one. In a statute they
+    prove nothing at all: ``25-2-1.1`` is a section that was put in after
+    ``25-2-1``.
+    """
+
+    def name(row: ActiveCorpusBodyRow) -> str:
+        return row.row.citation_path.rpartition("/")[2]
+
+    parts = citation.rpartition("/")[2].split(".")
+    numbers = {name(r) for r in units}
+    section = next(
+        number
+        for n in range(1, len(parts) + 1)
+        if (number := ".".join(parts[:n])) in numbers
+    )
+    if citation.split("/")[1] != "regulation":
+        return [r for r in units if r.row.citation_path == citation]
+    return [r for r in units if f"{name(r)}.".startswith(f"{section}.")]
 
 
 def _find(words: str, text: str) -> int | None:
