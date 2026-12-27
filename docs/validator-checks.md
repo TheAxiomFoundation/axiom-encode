@@ -1004,8 +1004,7 @@ no start (`replacement_carry_refusal`). All of these hold:
   start later than its text. A unit that is a slice of a stored row takes the
   date of that row. That can be too strict, because another part of the row can
   have changed; a corpus row for the paragraph itself gives it its own date. A
-  field that
-  is no proof stays a barrier.
+  field that is no proof stays a barrier.
 - The text above the unit was read, and it prints no start word with a date after
   the carried start, also when the unit itself prints a date. The reader is the
   one of the `snapshot` basis: headings and own texts of the stored rows above. A

@@ -758,13 +758,13 @@ def test_the_check_texts_that_reach_the_model_do_not_name_the_new_basis():
 LATER = "2019-06-14"  # eCFR compared an earlier version, and it differs.
 
 
-def _carried(ev, start, text=SILENT, cite=UNIT):
+def _carried(ev, start, text=SILENT, cite=UNIT, above=()):
     payload = module(start, cite=cite)
     raw = yaml.safe_dump(payload, sort_keys=False)
     ev = replace(
         ev,
         replaced_module=sde.ReplacedModule("us/regulation/7/273/9/d.yaml", raw),
-        texts_above=(),
+        texts_above=above,
     )
     record = sde.module_start_bases(payload, text, evidence=ev, raw_content=raw)[0]
     return record.basis, record.carry_refusal or ""
@@ -845,7 +845,7 @@ def test_a_printed_date_needs_its_reviewed_reading_beside_the_proof(
     assert _carried(ev, "2025-07-04", text)[0] is None
 
 
-DATED_ABOVE = "Beginning October 1, 2025, these apply:"
+DATED_ABOVE = "This part was issued on May 1, 2000. These apply:"
 
 
 @pytest.mark.parametrize(
@@ -869,9 +869,11 @@ def test_a_dated_text_above_does_not_hide_a_change_of_the_text(
         _row(SECTION, body=f"{DATED_ABOVE}\n{SILENT}"),
         _row(UNIT, body=SILENT, metadata={FIELD: proof(since)}),
     ]
-    ev = _candidate(tmp_path, rows, UNIT)[3]
+    release, _attestation, _body, ev = _candidate(tmp_path, rows, UNIT)
     assert ev.unchanged_since_start(SILENT) is None
-    found_basis, refusal = _carried(ev, start)
+    texts_above = sde._texts_above(UNIT, release)
+    assert DATED_ABOVE in "\n".join(texts_above)
+    found_basis, refusal = _carried(ev, start, above=texts_above)
     assert found_basis == basis
     assert ("its place was different" in refusal) == (basis is None)
     # The capture day stays a start of a new module.
