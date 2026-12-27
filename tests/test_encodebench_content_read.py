@@ -671,6 +671,19 @@ def test_the_texts_that_a_dotted_part_stands_under_come_first(
     assert _parts(page) == shown
 
 
+def test_a_block_does_not_stand_under_a_block_with_a_shorter_number(
+    tmp_path, monkeypatch
+):
+    page = "us-ca/regulation/m/page-1"
+    view = _view(tmp_path, _long(f"{page}/block-{n}" for n in range(1, 13)))
+    _room(monkeypatch, 7_000)
+    _, shown, _ = _shown(tmp_path, view, f"{page}/block-12", BLOCKS)
+    assert re.findall(r"^\[us-ca/\S+/block-(\d+)\]", shown, re.MULTILINE) == [
+        "10",
+        "11",
+    ]
+
+
 def test_a_long_text_above_a_dotted_part_hides_no_near_part(tmp_path, monkeypatch):
     place = "us-ne/regulation/t/c-1"
     rows = _long([f"{place}/002"], 9_000) + _long(

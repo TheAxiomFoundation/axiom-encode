@@ -521,7 +521,8 @@ class CorpusView:
         above = {
             i
             for i in others
-            if not is_page and citation.startswith(units[i].row.citation_path + dot)
+            if not (is_page or is_block)
+            and citation.startswith(units[i].row.citation_path + dot)
         }
         order = sorted(
             others,
