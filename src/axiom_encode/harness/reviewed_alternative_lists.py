@@ -21,7 +21,7 @@ import json
 import os
 import re
 from dataclasses import dataclass
-from datetime import date
+from datetime import UTC, date, datetime
 from functools import lru_cache
 from importlib.resources import files
 from typing import Any, Mapping
@@ -55,6 +55,12 @@ def _review_date(value: str) -> date:
     if parsed < _FIRST_REVIEW_DATE:
         raise ValueError(f"reviewed_at is before {_FIRST_REVIEW_DATE.isoformat()}")
     return parsed
+
+
+def utc_today() -> date:
+    """The day that a review's date is compared with: the UTC day, on every machine."""
+
+    return datetime.now(UTC).date()
 
 
 def scanned_source_text(source_text: str) -> str:

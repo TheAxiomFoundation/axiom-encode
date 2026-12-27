@@ -51,7 +51,20 @@ proven; the rest of the line keeps its reading.
 A dated whole-line item (``Effective Date: March 1, 2020 Page 3``, ``Revised
 February 13, 2026``, ``Rev. Mar 2020``) proves nothing even with a page
 counter: its date can be the start date of the rules on the page, so each of
-its numbers keeps its demand. A head token on such a line is judged alone, and
+its numbers keeps its demand. One form is an exception (`KIND_DATE_LABELS`):
+the bare page counter of a CMS state plan footer, ``Effective Date: March 1,
+2020 5 Approval Date: ...``. The whole line must be that footer as the stored
+plan pages print it (`_PLAN_FOOTER`): nothing before the first label, a whole
+effective date, each label once, and every date a day that exists. Without
+an effective date only the Oklahoma CHIP first-line form can qualify, under
+the additional page checks in `_ok_footer`. For both forms, 1 holds except that
+the item contains the word "effective" and may contain a month name; the two
+labels take the place of the page word of
+2; 3 and 4 hold as they are; and 5 holds except that the item yields to an
+ordinary proven item at its edge, which keeps its proof. Only the counter is
+released, never a year.
+The dates and every other number keep their demand, and the arithmetic reading
+of the line does not change. A head token on such a line is judged alone, and
 the rest of the line keeps its reading. A numeric date (``5-1-2026``) does not
 block the proof, but none of its runs is released.
 
@@ -75,6 +88,7 @@ from __future__ import annotations
 
 import contextlib
 import contextvars
+import datetime
 import functools
 import re
 import threading
@@ -92,6 +106,8 @@ MAX_ITEM_CHARS = 240
 
 KIND_LINE = "line"
 KIND_HEAD = "head"
+#: A dated line whose page counter stands between its two date labels.
+KIND_DATE_LABELS = "date-labels"
 EDGE_TOP = "top"
 EDGE_BOTTOM = "bottom"
 
@@ -120,6 +136,32 @@ _DATED = re.compile(
     r"|\beffective\b",
     re.IGNORECASE,
 )
+#: A whole calendar date in a plan footer: a month name (as in `_DATED`), a
+#: day with or without its ordinal suffix and a year, or month, day and year in
+#: digits. The year has four digits: after a shorter one a number can be the
+#: rest of a split year (``3/1/20 20``). `_is_calendar_date` checks the day.
+_FOOTER_DATE = (
+    rf"(?:{_MONTH}\.?[ \t]+[0-9]{{1,2}}(?:st|nd|rd|th)?,?[ \t]+[0-9]{{4}}"
+    r"|[0-9]{1,2}/[0-9]{1,2}/[0-9]{4}|[0-9]{1,2}-[0-9]{1,2}-[0-9]{4})"
+)
+#: What the stored state plan pages print after the approval date.
+_FOOTER_TITLES = (
+    "Model Application Template for the State Children's Health Insurance Program",
+    "State Plan for the Idaho State Children's Health Insurance Program",
+)
+#: The whole footer line of a CMS state plan page with a bare page counter, as
+#: the stored CHIP plan pages print it: ``Effective Date:``, a whole date, the
+#: counter, ``Approval Date:``, then a date, a blank to fill in or nothing, and
+#: at most one of the titles above. Each label stands once, and
+#: nothing stands before the first one.
+_PLAN_FOOTER = re.compile(
+    rf"Effective Date:[ \t]+(?P<effective>{_FOOTER_DATE})"
+    r"[ \t]+(?P<counter>[0-9]{1,3})[ \t]+"
+    rf"Approval Date:(?:[ \t]+(?P<approval>{_FOOTER_DATE})|[ \t]*_{{2,}})?"
+    r"(?:[ \t]+(?:"
+    + "|".join(re.escape(t).replace("'", "['\u2019]") for t in _FOOTER_TITLES)
+    + r"))?"
+)
 #: Cues that name the slot a page counter: a page word before it, a page
 #: total after it, or a designator prefix from the document's path before it.
 _PAGE_WORD_BEFORE = re.compile(r"(?:\bpages?|\bpg\.?|\bp\.)[ \t]*$", re.IGNORECASE)
@@ -133,6 +175,7 @@ _NUMERIC_DATE = re.compile(
     r"(?<![0-9])[0-9]{1,2}[-/][0-9]{1,2}[-/][0-9]{2,4}(?![0-9])"
     r"|(?<![0-9])[0-9]{1,2}/[0-9]{2,4}(?![0-9])"
 )
+_MONTH_STARTS = tuple("jan feb mar apr may jun jul aug sep oct nov dec".split())
 _PATH_WORD_NUMBER = re.compile(r"(?P<word>[A-Za-z]+)[-_]?(?P<number>[0-9]+)")
 
 
@@ -299,10 +342,12 @@ def _shapes(text: str) -> list[tuple[str, int, int, int]]:
 
     if "$" in text or "%" in text or len(text) > MAX_ITEM_CHARS:
         return []
+    runs = list(_DIGIT_RUN.finditer(text))
     if _DATED.search(text) is not None:
-        return []
+        counter = _date_label_counter(text)
+        runs = [run for run in runs if run.span() == counter]
     shapes = []
-    for run in _DIGIT_RUN.finditer(text):
+    for run in runs:
         shapes.append(
             (
                 text[: run.start()] + _SLOT + text[run.end() :],
@@ -312,6 +357,43 @@ def _shapes(text: str) -> list[tuple[str, int, int, int]]:
             )
         )
     return shapes
+
+
+def _date_label_counter(text: str) -> tuple[int, int] | None:
+    """The page counter of a line that is a whole state plan footer, or None."""
+
+    footer = _PLAN_FOOTER.fullmatch(text)
+    if footer is None or not all(
+        date is None or _is_calendar_date(date)
+        for date in footer.group("effective", "approval")
+    ):
+        return None
+    return footer.span("counter")
+
+
+def _is_calendar_date(text: str) -> bool:
+    """Whether a text of the form `_FOOTER_DATE` names a day that exists.
+
+    An ordinal suffix must be the one of its day (``1st``, ``12th``, ``22nd``).
+    """
+
+    numbers = [int(number) for number in _DIGIT_RUN.findall(text)]
+    if len(numbers) == 3:
+        month, day, year = numbers
+    else:
+        day, year = numbers
+        month = _MONTH_STARTS.index(text[:3].lower()) + 1
+        suffix = re.search(r"[0-9](st|nd|rd|th)", text)
+        expected = {1: "st", 2: "nd", 3: "rd"}.get(day % 10, "th")
+        if 11 <= day <= 13:
+            expected = "th"
+        if suffix is not None and suffix.group(1) != expected:
+            return False
+    try:
+        datetime.date(year, month, day)
+    except ValueError:
+        return False
+    return True
 
 
 def numeric_date_spans(text: str) -> tuple[tuple[int, int], ...]:
@@ -425,6 +507,49 @@ def _page_shapes(
     return {key: tuple(values) for key, values in found.items()}
 
 
+_OK_FOOTER = re.compile(
+    r"Effective Date: ([1-9][0-9]{0,2}) Approval Date: Oklahoma Title XXI Revised"
+)
+
+
+def _ok_footer(text: str) -> re.Match[str] | None:
+    """Apply the same whole-page exclusions to the target and every witness."""
+
+    first, _, rest = text.partition("\n")
+    footer = _OK_FOOTER.fullmatch(first)
+    if footer is None or "\r" in text or _OK_FOOTER.search(rest):
+        return None
+    # A nearby field label or explanation can make the number part of a date.
+    following = rest.lstrip().partition("\n")[0]
+    if re.search(r"\b(?:year|yy|yyyy|digits?|month|day)\b", following, re.I):
+        return None
+    if re.search(r"\beffective\s+date\s+above\b", rest, re.I):
+        return None
+    return footer
+
+
+def _ok_counter(
+    text: str, page: int, pages: Mapping[int, str]
+) -> RunningHeaderItem | None:
+    footer = _ok_footer(text)
+    if footer is None:
+        return None
+    offset = int(footer[1]) - page
+    support = sum(
+        1
+        for ordinal, body in pages.items()
+        if ordinal != page
+        and isinstance(body, str)
+        and (other := _ok_footer(body)) is not None
+        and int(other[1]) - ordinal == offset
+    )
+    if support < MIN_SUPPORTING_PAGES:
+        return None
+    return RunningHeaderItem(
+        EDGE_TOP, KIND_DATE_LABELS, footer.span(), footer[0], (footer.span(1),)
+    )
+
+
 def _proven_items(
     text: str, page: int, pages: Mapping[int, str], document: str = ""
 ) -> tuple[RunningHeaderItem, ...]:
@@ -463,14 +588,20 @@ def _proven_items(
                 continue
             if token_occurrences(text, item.text) != 1:
                 continue
-            runs = _released_runs(
-                item.text, run_start, run_end, path_numbers, designators
-            )
+            kind = item.kind
+            if _DATED.search(item.text) is not None:
+                # `_shapes` gave this line only the counter between its labels.
+                kind = KIND_DATE_LABELS
+                runs = ((run_start, run_end),)
+            else:
+                runs = _released_runs(
+                    item.text, run_start, run_end, path_numbers, designators
+                )
             if runs is None:
                 continue
             proven[(item.edge, item.span)] = RunningHeaderItem(
                 item.edge,
-                item.kind,
+                kind,
                 item.span,
                 item.text,
                 tuple((item.span[0] + a, item.span[0] + b) for a, b in runs),
@@ -486,6 +617,19 @@ def _proven_items(
             for line in lines
         )
     ]
+    # A counter between date labels never takes the proof of another item away.
+    undated_edges = {item.edge for item in kept if item.kind != KIND_DATE_LABELS}
+    kept = [
+        item
+        for item in kept
+        if item.kind != KIND_DATE_LABELS or item.edge not in undated_edges
+    ]
+    if document.startswith("us-ok/policy/cms/chip-state-plan/") and not any(
+        item.edge == EDGE_TOP for item in kept
+    ):
+        counter = _ok_counter(text, page, pages)
+        if counter is not None:
+            kept.append(counter)
     per_edge: dict[str, int] = {}
     for item in kept:
         per_edge[item.edge] = per_edge.get(item.edge, 0) + 1
