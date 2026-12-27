@@ -82,7 +82,7 @@ _DAMAGED_ATTEMPTS = (
 
 _CLAIMS_NOT_OPEN = (
     "direct claims are not open in this queue yet: the queue owner runs "
-    "`queue claims init` as the last rollout step, after every runtime and "
+    "`queue direct-claims init` as the last rollout step, after every runtime and "
     "kit reads direct claims (docs/central-queue-for-other-encoders.md)"
 )
 _DAMAGED_CLAIMS = (
@@ -272,9 +272,9 @@ _SWEEP_LOGIN_BOUND = (
     "to the gh login; queue apply never sweeps"
 )
 _LOGIN_BOUND_OPS = {
-    name: "direct claims open only through `queue claims init`, which binds "
+    name: "direct claims open only through `queue direct-claims init`, which binds "
     "--person to the gh login; queue apply never opens them"
-    for name in ("claims_init", "init_claims", "claims-init")
+    for name in ("claims_init", "init_claims", "claims-init", "direct_claims_init")
 }
 
 _OP_FIELDS = {
@@ -1621,7 +1621,7 @@ class EncodeQueue:
             # Every claim that is not released is a row of its own, also on
             # a citation that has a row already: a live claim never hides
             # behind a ledger row or an earlier reported claim.
-            for claim in work.claim_index().document["claims"]:
+            for claim in work.claim_index().document["direct_claims"]:
                 effective = model.claim_state(claim, now)
                 if effective == model.CLAIM_RELEASED:
                     continue
@@ -1745,7 +1745,7 @@ class EncodeQueue:
             "attempts": tried,
             "blocking_attempts": len(blocking),
             "one_attempt": one_attempt,
-            "claims": direct,
+            "direct_claims": direct,
             "blocking_claims": len(blocking_claims),
             "claims_open": work.list_required(model.CLAIMS_LIST),
             "queue": queue_rows,
@@ -2090,7 +2090,7 @@ class EncodeQueue:
                             {
                                 "citation": citation,
                                 "package": package,
-                                "claims": model.claim_summary(direct),
+                                "direct_claims": model.claim_summary(direct),
                             }
                         )
                     continue  # claimed (or attempted) by a direct encode
@@ -2328,7 +2328,7 @@ class EncodeQueue:
         work.replace_list(model.CLAIMS_LIST, document, volatile=())
 
     def init_claims(self, *, person: str) -> dict[str, Any]:
-        """Open direct claims: write the empty list and ``claims: required``.
+        """Open direct claims: write the empty list and ``direct_claims: required``.
 
         The queue owner's last rollout step, after every runtime and kit
         reads direct claims: code older than them refuses the whole queue
@@ -2401,7 +2401,7 @@ class EncodeQueue:
             "updated_at": model.format_time(now),
         }
         document = self._claims_document(work)
-        document["claims"].append(entry)
+        document["direct_claims"].append(entry)
         self._store_claims(work, document)
         return {**_claim_answer(entry), "repeated": False}
 
@@ -2412,7 +2412,7 @@ class EncodeQueue:
         model.check_citation(citation)
         if not model.is_direct_lease(claim_id):
             raise QueueError(f"invalid direct claim id: {claim_id!r:.80}")
-        for entry in document["claims"]:
+        for entry in document["direct_claims"]:
             if entry["claim_id"] == claim_id:
                 if entry["citation"] != citation:
                     raise QueueError(f"claim {claim_id} is on {entry['citation']}")
@@ -3273,15 +3273,15 @@ class EncodeQueue:
                 if attempts.published
                 else None
             ),
-            "claims": (
+            "direct_claims": (
                 {"damaged": claims_damaged}
                 if claims_damaged is not None
                 else {
-                    "count": len(claims.document["claims"]),
+                    "count": len(claims.document["direct_claims"]),
                     "open": model.claim_summary(
                         [
                             {**c, "effective": model.claim_state(c, now)}
-                            for c in claims.document["claims"]
+                            for c in claims.document["direct_claims"]
                             if model.claim_state(c, now)
                             in (model.CLAIM_LIVE, model.CLAIM_EXPIRED)
                         ]

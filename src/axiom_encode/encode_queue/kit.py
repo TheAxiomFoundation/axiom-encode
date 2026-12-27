@@ -1626,7 +1626,7 @@ class Kit:
             found = {"citation": x["citation"], "package": x["package"]}
             found["attempts"] = model.attempt_summary(tried)
             if direct:
-                found["claims"] = model.claim_summary(direct)
+                found["direct_claims"] = model.claim_summary(direct)
             attempted.append(found)
         self._release([x for x in leases if x not in keep])
         return keep, attempted
@@ -1970,7 +1970,7 @@ def _attempted_line(attempted: dict[str, Any]) -> str:
         + (f" on {a['citation']}" if a.get("match") == model.ATTEMPT_MATCH_TREE else "")
         for a in attempted["attempts"]
     )
-    for c in attempted.get("claims", []):
+    for c in attempted.get("direct_claims", []):
         named += ("; " if named else "") + (
             f"direct claim by {c['owner']['person']} on {c['citation']} "
             f"({c['effective']})"
@@ -2426,7 +2426,7 @@ def _publish(cfg: KitConfig, args: argparse.Namespace) -> int:
                 {
                     "citation": candidate.citation,
                     "attempts": [],
-                    "claims": model.claim_summary(direct),
+                    "direct_claims": model.claim_summary(direct),
                 }
             )
             print(f"kit: not published, a candidate of a direct encode: {line}")

@@ -48,13 +48,13 @@ UNITS_SCHEMA = "axiom-encode/central-queue/units/v2"
 LEDGER_SCHEMA = "axiom-encode/central-queue/ledger/v2"
 HOLDS_SCHEMA = "axiom-encode/central-queue/holds/v1"
 ATTEMPTS_SCHEMA = "axiom-encode/central-queue/attempts/v1"
-CLAIMS_SCHEMA = "axiom-encode/central-queue/claims/v1"
+CLAIMS_SCHEMA = "axiom-encode/central-queue/direct-claims/v1"
 
 PACKAGES_DOC = "packages.json"
 HOLDS_LIST = "holds"
 ATTEMPTS_LIST = "attempts"
 # The direct claims of parties outside the packages (``claim --citation``).
-CLAIMS_LIST = "claims"
+CLAIMS_LIST = "direct_claims"
 
 READY = "ready"
 RESERVED = "reserved"
@@ -231,7 +231,7 @@ class DamagedAttemptsError(DamagedHoldsError):
 class DamagedClaimsError(DamagedHoldsError):
     """As :class:`DamagedHoldsError`, for the list of direct claims."""
 
-    list_name = "claims"
+    list_name = "direct_claims"
 
 
 def utc_now() -> datetime:
@@ -453,9 +453,9 @@ HOLDS_REQUIRED = "required"
 # stops at the whole queue instead of claiming units that machine 1 attempted.
 PACKAGES_ATTEMPTS_FIELD = "attempts"
 # ``packages.json`` field ``claims``: set by the first direct claim, so a
-# lost ``lists/claims.json`` is damage, not an empty list, and code older
+# lost ``lists/direct_claims.json`` is damage, not an empty list, and code older
 # than direct claims stops at the whole queue.
-PACKAGES_CLAIMS_FIELD = "claims"
+PACKAGES_CLAIMS_FIELD = "direct_claims"
 LIST_REQUIRED = HOLDS_REQUIRED
 # Published list -> its marker field in ``packages.json``.
 LIST_MARKERS = {
@@ -1216,7 +1216,7 @@ def attempt_unblock(entries: list[dict[str, Any]]) -> str:
 
 # A direct claim reserves one named citation for a party that encodes
 # outside the packages (for example a direct signed encode). It is not a
-# package lease: it lives in ``lists/claims.json``, it may name a citation
+# package lease: it lives in ``lists/direct_claims.json``, it may name a citation
 # that no package lists, and it lasts hours to days, not minutes.
 DIRECT_PREFIX = "direct"
 _DIRECT_RE = re.compile(r"direct:[0-9a-f]{32}")
@@ -1267,7 +1267,7 @@ def check_hold_hours(hours: Any) -> int:
 
 
 def empty_claims() -> dict[str, Any]:
-    return {"schema": CLAIMS_SCHEMA, "claims": []}
+    return {"schema": CLAIMS_SCHEMA, "direct_claims": []}
 
 
 _CLAIM_REQUIRED = {
@@ -1299,16 +1299,16 @@ _CLAIM_OPTIONAL: dict[str, type | tuple[type, ...]] = {
 
 
 def validate_claims(document: Any) -> dict[str, Any]:
-    """``lists/claims.json``: one entry per direct claim, kept after it closed."""
+    """``lists/direct_claims.json``: one entry per direct claim, kept after it closed."""
 
     where = list_doc(CLAIMS_LIST)
-    _keys(document, where, {"schema": str, "claims": list})
+    _keys(document, where, {"schema": str, "direct_claims": list})
     if document["schema"] != CLAIMS_SCHEMA:
         raise QueueError(f"{where} does not have schema {CLAIMS_SCHEMA}")
-    if len(document["claims"]) > MAX_CLAIMS:
+    if len(document["direct_claims"]) > MAX_CLAIMS:
         raise QueueError(f"{where} has more than {MAX_CLAIMS} claims")
     ids: set[str] = set()
-    for index, entry in enumerate(document["claims"]):
+    for index, entry in enumerate(document["direct_claims"]):
         item = f"{where}.claims[{index}]"
         _keys(entry, item, _CLAIM_REQUIRED, _CLAIM_OPTIONAL)
         check_citation(entry["citation"])
@@ -1411,7 +1411,7 @@ class ClaimIndex:
         self.now = now
         self._by: dict[str, list[dict[str, Any]]] = {}
         self._below: dict[str, list[dict[str, Any]]] = {}
-        for entry in self.document["claims"]:
+        for entry in self.document["direct_claims"]:
             if entry["state"] == CLAIM_RELEASED:
                 continue  # a release frees the unit
             self._by.setdefault(entry["citation"], []).append(entry)
@@ -1458,7 +1458,7 @@ class ClaimIndex:
     def live_by_request(
         self, request_id: str, owner: dict[str, str]
     ) -> dict[str, Any] | None:
-        for entry in self.document["claims"]:
+        for entry in self.document["direct_claims"]:
             if (
                 entry["request_id"] == request_id
                 and entry["owner"] == owner

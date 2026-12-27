@@ -1,8 +1,8 @@
 # The central queue for other encoders
 
 **Direct claims open only after the rollout.** Until the queue owner runs
-`queue claims init`, every `claim --citation` is refused with a message
-that names the rollout. That step writes `claims: required` into the
+`queue direct-claims init`, every `claim --citation` is refused with a message
+that names the rollout. That step writes `direct_claims: required` into the
 queue, and from then on every runtime and kit that is older than direct
 claims refuses the whole queue. The rollout goes in this order:
 
@@ -10,7 +10,7 @@ claims refuses the whole queue. The rollout goes in this order:
 2. Every contributor updates the kit.
 3. Machine 1's worklist filter applies the tree rule to the export rows
    (the owner's wiring).
-4. The owner runs `queue claims init`. The queue owner runs it by
+4. The owner runs `queue direct-claims init`. The queue owner runs it by
    convention; the command binds it to the gh login, and the branch history
    records who ran it.
 5. The first direct claim.
@@ -47,7 +47,7 @@ or to a unit below it (their text overlaps):
 | --- | --- |
 | A hold (`lists/holds.json`) | Every encode. A `unit` hold blocks its unit and the units below it, never a unit above. |
 | An attempt (`lists/attempts.json`) | `candidate` and `unknown`: every encoder version. `refused` and `blocked`: the same encoder version. An attempt with no version: every version. |
-| A live direct claim (`lists/claims.json`) | Every encode in the queue and every other direct claim, until it is reported, released or expired. Machine 1 honors it for the exact unit only, until the owner's filter applies the tree rule to the export rows. |
+| A live direct claim (`lists/direct_claims.json`) | Every encode in the queue and every other direct claim, until it is reported, released or expired. Machine 1 honors it for the exact unit only, until the owner's filter applies the tree rule to the export rows. |
 | A reported direct claim | As an attempt with the reported outcome. |
 | An expired direct claim with no report | As an attempt with outcome `unknown`: every encoder version. |
 | A unit of a package that is claimed, encoding, decided or attempted | Every direct claim. |

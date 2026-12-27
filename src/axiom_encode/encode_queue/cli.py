@@ -230,11 +230,11 @@ def _parser() -> argparse.ArgumentParser:
     release.add_argument("--note", default="")
     owner(release)
 
-    claims = commands.add_parser("claims", help="Open direct claims (owner).")
+    claims = commands.add_parser("direct-claims", help="Open direct claims (owner).")
     claim_commands = claims.add_subparsers(dest="claims_command", required=True)
     init = claim_commands.add_parser(
         "init",
-        help="Write the empty list of direct claims and claims: required, the "
+        help="Write the empty list of direct claims and direct_claims: required, the "
         "last rollout step: code older than direct claims refuses the whole "
         "queue from then on. The queue owner runs this by convention; the "
         "command binds it to the gh login (with --repo, --person must be the "
@@ -1355,7 +1355,7 @@ def _status_text(status: dict[str, Any]) -> str:
             f"{attempts['published_at']} by {attempts['published_by']} "
             "(queue attempts show)"
         )
-    claims = status.get("claims")
+    claims = status.get("direct_claims")
     if claims and claims.get("damaged"):
         lines.append(
             f"Direct claims: DAMAGED, no unit is claimed ({claims['damaged']})"
@@ -1538,8 +1538,8 @@ def _run(args: argparse.Namespace) -> Any:
                 encoding=args.encoding,
             )
         }
-    if command == "claims":
-        _require_login(args, "claims init")
+    if command == "direct-claims":
+        _require_login(args, "direct-claims init")
         return queue.init_claims(person=args.person)
     if command == "release" and args.claim_id:
         if args.sweep:

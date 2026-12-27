@@ -819,18 +819,18 @@ A party that encodes outside the packages (a direct signed run) claims one
 named citation first: `queue claim --citation C --hold-hours H`. The guide
 for such a party is `docs/central-queue-for-other-encoders.md`.
 
-- **Store.** `lists/claims.json` (schema `claims/v1`): one entry per claim,
-  kept after it closes. `queue claims init --person <login>` writes the
-  empty list and `claims: required` into `packages.json`; until then
+- **Store.** `lists/direct_claims.json` (schema `axiom-encode/central-queue/direct-claims/v1`): one entry per claim,
+  kept after it closes. `queue direct-claims init --person <login>` writes the
+  empty list and `direct_claims: required` into `packages.json`; until then
   `claim --citation` refuses and names the rollout. From then on a missing
   list is damage, which refuses every claim, and code older than direct
-  claims refuses the whole queue (unknown field). **Run `claims init` last,
+  claims refuses the whole queue (unknown field). **Run `direct-claims init` last,
   after machine 1's runtime and every kit read direct claims, and after
   machine 1's filter applies the tree rule to the export rows.** The queue
   owner runs it by convention; the command binds it to the gh login (with
   `--repo`, `--person` must be the login), and the branch history records
   who ran it. There is no owner allowlist: a new field in `packages.json`
-  would make every kit refuse the queue. Neither `claims init` nor a
+  would make every kit refuse the queue. Neither `direct-claims init` nor a
   publish repairs a lost list: restore it from the branch history.
 - **Ids.** `direct:<32 hex>`. The same `--request-id` gives the same claim
   while it is live.
@@ -844,7 +844,7 @@ for such a party is `docs/central-queue-for-other-encoders.md`.
   whether the claim passes at that moment.
 - **Only the login-bound commands** open the claims and sweep a claim.
   `queue apply --ops` refuses a `direct_release` with `sweep` and an
-  operation that opens the claims (`claims_init`).
+  operation that opens the claims (`claims_init`, `direct_claims_init`).
 - **States.** `claimed` (live until `expires_at` plus the 120-second grace,
   then `expired`), `released` (with category `not-dispatched`,
   `run-stopped-before-model`, or `owner-sweep-no-run` with `--sweep`) and
@@ -875,8 +875,8 @@ for such a party is `docs/central-queue-for-other-encoders.md`.
 - **The kit** reads the claims again right before an encode, with the
   attempt list, and does not publish a candidate whose tree has a reported
   `candidate` claim.
-- **Status, check, export.** `status` shows the open claims and blocks the
-  units under one. `check` lists the claims with `relation` and counts
+- **Status, check, export.** `status` shows the open claims (`direct_claims`) and blocks the
+  units under one. `check` lists the claims (`direct_claims`) with `relation` and counts
   `blocking_claims`. `attempts export` writes one row per claim that is not
   released, with class `central-direct-live`, `central-direct-expired` or
   `central-direct-reported`, and `match` `tree`. Every claim that is not

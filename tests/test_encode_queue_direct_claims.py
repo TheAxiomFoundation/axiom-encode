@@ -126,7 +126,7 @@ def test_the_same_request_returns_the_same_claim(store):
     assert two["repeated"] is True and two["claim_id"] == one["claim_id"]
     with pytest.raises(QueueError, match="already claimed"):
         direct(queue, f"{OUTSIDE}/x", request_id="req-00000001")
-    assert len(queue.claim_list()["claims"]) == 1
+    assert len(queue.claim_list()["direct_claims"]) == 1
 
 
 def test_hold_hours_are_bounded_and_ids_are_checked(store):
@@ -210,8 +210,8 @@ def test_a_candidate_report_blocks_every_version(store):
         assert claim(queue, count=1, encoder_version=version) == []
     row = queue.check(DOC)
     assert row["free"] is False and row["blocking_claims"] == 1
-    assert row["claims"][0]["relation"] == "below"
-    assert row["claims"][0]["candidate_pr"] == 7
+    assert row["direct_claims"][0]["relation"] == "below"
+    assert row["direct_claims"][0]["candidate_pr"] == 7
 
 
 def test_an_expired_claim_counts_as_unknown_until_reported_or_swept(store, clock):
@@ -227,7 +227,7 @@ def test_an_expired_claim_counts_as_unknown_until_reported_or_swept(store, clock
     # Expired with no report: an attempt with outcome unknown, every version.
     for version in (V1, V2):
         assert claim(queue, count=1, encoder_version=version) == []
-    open_claims = queue.status()["claims"]["open"]
+    open_claims = queue.status()["direct_claims"]["open"]
     assert [(c["effective"], c["citation"]) for c in open_claims] == [("expired", DOC)]
     with pytest.raises(QueueError, match="is expired"):
         queue.heartbeat_citation(DOC, answer["claim_id"], **MAX)
@@ -240,7 +240,7 @@ def test_an_expired_claim_counts_as_unknown_until_reported_or_swept(store, clock
         DOC, answer["claim_id"], machine="m1", person="alice",
         category="owner-sweep-no-run", sweep=True,
     )  # fmt: skip
-    stored = queue.claim_list()["claims"][0]
+    stored = queue.claim_list()["direct_claims"][0]
     assert swept["state"] == "released"
     assert (stored["close_kind"], stored["closed_by"]) == ("sweep", "alice")
     assert [x["citation"] for x in claim(queue, count=1)] == [DOC]
@@ -285,9 +285,9 @@ def test_no_direct_claim_before_the_owner_opens_them(store):
 
     queue = make_queue(store)
     seed(queue, {"snap-us-az": [A]})
-    with pytest.raises(QueueError, match="queue claims init"):
+    with pytest.raises(QueueError, match="queue direct-claims init"):
         direct(queue, OUTSIDE)
-    assert "claims" not in store.snapshot().read(model.PACKAGES_DOC)
+    assert "direct_claims" not in store.snapshot().read(model.PACKAGES_DOC)
     assert queue.claim_list() is None
     first = queue.init_claims(person="alice")
     assert first == {"changed": True, "claims_required": True}
@@ -301,14 +301,14 @@ def test_init_never_makes_a_lost_list_again_and_a_loss_is_damage(store):
     seed_open(queue, {"snap-us-az": [A]})
     direct(queue, OUTSIDE)
     snapshot = store.snapshot()
-    assert snapshot.read(model.PACKAGES_DOC)["claims"] == "required"
-    store.commit(snapshot.revision, {"lists/claims.json": None}, "lose it")
+    assert snapshot.read(model.PACKAGES_DOC)["direct_claims"] == "required"
+    store.commit(snapshot.revision, {"lists/direct_claims.json": None}, "lose it")
     with pytest.raises(QueueError, match="restore it from the branch history"):
         queue.init_claims(person="alice")
-    with pytest.raises(model.DamagedClaimsError, match="claims: required"):
+    with pytest.raises(model.DamagedClaimsError, match="direct_claims: required"):
         claim(queue, count=1)
     status = queue.status()
-    assert "damaged" in status["claims"]
+    assert "damaged" in status["direct_claims"]
     assert status["packages"][0]["units"][0]["state"] == "blocked"
 
 
@@ -317,9 +317,9 @@ def test_a_claims_list_edited_by_hand_is_refused(store):
     seed_open(queue, {"snap-us-az": [A]})
     direct(queue, OUTSIDE, hold_hours=2)
     snapshot = store.snapshot()
-    document = snapshot.read("lists/claims.json")
-    document["claims"][0]["expires_at"] = "2027-12-31T00:00:00Z"
-    store.commit(snapshot.revision, {"lists/claims.json": document}, "hand")
+    document = snapshot.read("lists/direct_claims.json")
+    document["direct_claims"][0]["expires_at"] = "2027-12-31T00:00:00Z"
+    store.commit(snapshot.revision, {"lists/direct_claims.json": document}, "hand")
     with pytest.raises(QueueError, match="hold seconds"):
         claim(queue, count=1)
 
@@ -362,7 +362,7 @@ def test_the_kit_recheck_reads_the_direct_claims(store):
     kit._release = released.extend
     fake = [{"citation": DOC, "package": "snap-us-az", "lease_id": "x"}]
     keep, dropped = kit.recheck_attempts(fake)
-    assert keep == [] and dropped[0]["claims"][0]["citation"] == f"{DOC}/p1"
+    assert keep == [] and dropped[0]["direct_claims"][0]["citation"] == f"{DOC}/p1"
     assert released == fake
     assert "direct claim by bob" in _attempted_line(dropped[0])
 
@@ -404,7 +404,9 @@ def test_the_cli_claims_reports_and_releases_a_citation(tmp_path, capsys):
     )  # fmt: skip
     assert code == 0 and answer["outcome"] == "candidate"
     code, answer = base.run(capsys, store_dir, "check", "--citation", OUTSIDE)
-    assert answer["free"] is False and answer["claims"][0]["outcome"] == "candidate"
+    assert (
+        answer["free"] is False and answer["direct_claims"][0]["outcome"] == "candidate"
+    )
     out = tmp_path / "export.tsv"
     code, _ = base.run(
         capsys, store_dir, "attempts", "export", "--output", str(out),
@@ -418,9 +420,9 @@ def test_the_cli_claims_reports_and_releases_a_citation(tmp_path, capsys):
         "--category", "run-stopped-before-model", *who,
     )  # fmt: skip
     assert code == 0 and answer["state"] == "released"
-    assert json.loads((store_dir / "lists" / "claims.json").read_text())["schema"] == (
-        model.CLAIMS_SCHEMA
-    )
+    stored = json.loads((store_dir / "lists" / "direct_claims.json").read_text())
+    assert stored["schema"] == model.CLAIMS_SCHEMA
+    assert model.CLAIMS_SCHEMA == "axiom-encode/central-queue/direct-claims/v1"
 
 
 # ------------------------------------------------ second review of #3384
@@ -482,7 +484,7 @@ def test_the_owner_report_after_a_sweep_is_recorded_and_blocks(store, clock):
     )
     assert late["state"] == "reported" and late["outcome"] == "candidate"
     assert (late["swept_by"], late["closed_by"]) == ("alice", "bob")
-    stored = queue.claim_list()["claims"][0]
+    stored = queue.claim_list()["direct_claims"][0]
     assert stored["swept_at"] and stored["close_kind"] == "report"
     assert "category" not in stored
     # The sweeper's note stays, as ``swept_note``.
@@ -513,9 +515,9 @@ def test_a_sweep_and_claims_init_act_as_the_gh_login(
     monkeypatch.setattr(cli, "_store", lambda args: local)
     monkeypatch.setattr(cli, "_gh_login", lambda: "alice")
     repo = ("--repo", "example/repo")
-    code = base.run_queue([*repo, "claims", "init", "--person", "mallory"])
+    code = base.run_queue([*repo, "direct-claims", "init", "--person", "mallory"])
     assert code == 1 and "is not the gh login 'alice'" in capsys.readouterr().err
-    code = base.run_queue([*repo, "claims", "init", "--person", "alice"])
+    code = base.run_queue([*repo, "direct-claims", "init", "--person", "alice"])
     assert code == 0 and json.loads(capsys.readouterr().out)["claims_required"]
     who = ("--machine", "direct-line", "--person", "bob")
     assert base.run_queue([*repo, "claim", "--citation", OUTSIDE, *who]) == 0
@@ -529,7 +531,7 @@ def test_a_sweep_and_claims_init_act_as_the_gh_login(
     assert "is not the gh login" in capsys.readouterr().err
     assert base.run_queue([*argv, "--person", "alice"]) == 0
     capsys.readouterr()
-    stored = make_queue(local).claim_list()["claims"][0]
+    stored = make_queue(local).claim_list()["direct_claims"][0]
     assert (stored["closed_by"], stored["close_kind"]) == ("alice", "sweep")
 
 
@@ -577,7 +579,7 @@ def test_two_direct_claims_racing_for_one_citation_get_it_once(store):
     lost = [r for r in results.values() if isinstance(r, QueueError)]
     assert len(won) == 1 and len(lost) == 1
     assert "is not free: direct claim" in str(lost[0])
-    assert len(queue.claim_list()["claims"]) == 1
+    assert len(queue.claim_list()["direct_claims"]) == 1
 
 
 def test_an_encoding_heartbeat_on_a_revived_lease_never_starts_it(store, clock):
@@ -645,7 +647,7 @@ def test_free_means_the_direct_claim_succeeds(store, clock):
     for citation in (f"{DOC}/ready/x", "us-tx/manual/hhsc/free"):
         answer = queue.check(citation, encoder_version=V2, person="bob")
         assert answer["free"] is True and answer["claims_open"] is False
-        with pytest.raises(QueueError, match="claims init"):
+        with pytest.raises(QueueError, match="direct-claims init"):
             direct(queue, citation, version=V2)
     queue.init_claims(person="alice")
     # An expired direct claim and an expired encoding lease, both unknown.
@@ -708,7 +710,7 @@ def test_queue_apply_never_sweeps_and_never_opens_claims(store, clock):
     seed(queue, {"snap-us-az": [A]})
     for name in ("claims_init", "init_claims"):
         result = queue.apply([{"op": name, "person": "alice"}])[0]
-        assert result["ok"] is False and "queue claims init" in result["error"]
+        assert result["ok"] is False and "queue direct-claims init" in result["error"]
     assert queue.check(OUTSIDE)["claims_open"] is False
     queue.init_claims(person="alice")
     answer = direct(queue, OUTSIDE, hold_hours=1)
@@ -721,7 +723,7 @@ def test_queue_apply_never_sweeps_and_never_opens_claims(store, clock):
     for value in (True, "yes", 1):
         result = queue.apply([{**op, "sweep": value}])[0]
         assert result["ok"] is False and "queue release --sweep" in result["error"]
-    assert queue.claim_list()["claims"][0]["state"] == "claimed"
+    assert queue.claim_list()["direct_claims"][0]["state"] == "claimed"
     # The login-bound command still sweeps.
     assert sweep(queue, OUTSIDE, answer["claim_id"])["state"] == "released"
 
