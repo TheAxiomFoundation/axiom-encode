@@ -863,7 +863,25 @@ def test_a_block_whose_text_prints_a_date_is_not_offered_the_line(tmp_path):
     rows = page(LINE, unit="The household reports the event of 05/01/2026.")
     prompt = _prompt(tmp_path / "a", rows)
     assert "`page_line`" not in prompt
-    assert "states an effective date" in prompt
+    # The rule names the line as no basis and does not repeat its date.
+    [rule] = [part for part in prompt.split("\n- ") if part.startswith("Start date (")]
+    assert "that line is no basis for this unit either (the unit's own text" in rule
+    for words in (START, "03/01/2026", LINE, "states an effective date"):
+        assert words not in rule
+
+
+def test_the_issue_does_not_repeat_the_date_of_a_line_that_gives_no_start(tmp_path):
+    unit = "The household reports the event of 05/01/2026."
+    rows = page(LINE, unit=unit, metadata={"manual_revision_date": "2026-04-13"})
+    _release, _attestation, body, evidence = _candidate(tmp_path, rows, UNIT)
+    for start in (START, "2026-04-13"):
+        issues = sde.start_basis_issues(
+            rules(start), body, corpus_citation_path=UNIT, evidence=evidence
+        )
+        [issue] = [str(item) for item in issues]
+        assert "that line is no basis for this unit either" in issue
+        assert "03/01/2026" not in issue
+        assert issue.count(START) == (1 if start == START else 0)
 
 
 @pytest.mark.parametrize("where", ["first", "unit"])

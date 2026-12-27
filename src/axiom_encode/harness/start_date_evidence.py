@@ -741,6 +741,21 @@ class StartDateEvidence:
             return None
         return self.page_line.start
 
+    def _page_line_barrier(self, source_text: str) -> str:
+        """What the page's line bars, without its date when it gives no start.
+
+        The text goes into the prompt and into the messages of the checks. A
+        date in a sentence that offers no start is still read as an offer.
+        """
+
+        refusal = self.page_line_refusal(source_text)
+        if self.page_line.refusal is not None or refusal is None:
+            return self.page_line.barrier
+        return (
+            "the unit's manual page has an effective-date line, and that line is no "
+            f"basis for this unit either ({refusal})"
+        )
+
     def _heading_dates_the_text(self) -> bool:
         return any(
             heading is not None
@@ -871,7 +886,7 @@ class StartDateEvidence:
         ):
             barriers.append("the corpus `expression_date` differs from `source_as_of`")
         if self.page_line is not None:
-            barriers.append(self.page_line.barrier)
+            barriers.append(self._page_line_barrier(source_text))
         if self.starts_above is None:
             barriers.append("the text above the unit was not read")
         elif self.starts_above:
@@ -4748,7 +4763,7 @@ def start_basis_issues(
                 + "): that date dates the rule that it stands with"
                 if printed_effective and evidence.effective_phrases
                 else f"{where}: a revision date of the corpus metadata, which is no "
-                f"basis here: {evidence.page_line.barrier}"
+                f"basis here: {evidence._page_line_barrier(source_text)}"
                 if evidence.page_line is not None and (printed_effective or overridden)
                 else f"{where}: a revision or current-through date of the corpus "
                 "metadata, which is no basis while the metadata also states an "
