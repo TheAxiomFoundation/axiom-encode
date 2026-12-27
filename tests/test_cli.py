@@ -7189,7 +7189,7 @@ class TestCmdValidate:
     def test_validate_reports_interpretation_finding_from_shared_pipeline(
         self, capsys, tmp_path
     ):
-        from axiom_encode.harness import validator_pipeline
+        from axiom_encode.harness import proof_validator, validator_pipeline
 
         rulespec_file = self._module(tmp_path, "interpretations.yaml")
         rulespec_file.write_text(
@@ -7211,7 +7211,7 @@ class TestCmdValidate:
             def _validate_with_authoritative_roots(
                 self, rulespec_file, skip_reviewers=False
             ):
-                issues = validator_pipeline.find_rulespec_proof_issues(
+                issues = proof_validator.find_rulespec_proof_issues(
                     rulespec_file.read_text(), source_texts={}
                 )
                 return validator_pipeline.PipelineResult(
@@ -15864,6 +15864,30 @@ rules:
         monkeypatch.setattr(tempfile, "tempdir", tempfile.tempdir)
         # The supervised runtime runs with PYTHONDONTWRITEBYTECODE=1.
         monkeypatch.setattr(sys, "dont_write_bytecode", True)
+
+    def test_encode_passes_required_imports_apart_from_optional_context(self, tmp_path):
+        args = self._make_args(tmp_path, sync=False)
+        args.required_import_rulespec_path = [Path("us/statutes/99/2.yaml")]
+        required = args.policy_repo_path / "us/statutes/99/2.yaml"
+        with (
+            patch(
+                "axiom_encode.cli._resolve_required_import_rulespec_paths",
+                return_value=((required,), ("us:statutes/99/2",)),
+            ),
+            patch(
+                "axiom_encode.cli.run_model_eval",
+                return_value=[self._make_eval_result(True)],
+            ) as run,
+            patch.dict(
+                os.environ,
+                {"AXIOM_CORPUS_RELEASE_PUBLIC_KEY": TEST_RELEASE_PUBLIC_KEY},
+            ),
+            pytest.raises(SystemExit),
+        ):
+            cmd_encode(args)
+        kwargs = run.call_args.kwargs
+        assert kwargs["required_import_paths"] == (required,)
+        assert required not in kwargs["extra_context_paths"]
 
     # A replacement trial (--replace-rulespec-path --replacement-trial, no
     # --apply). The existing module lives at a path that is not the encoder's
@@ -48744,7 +48768,10 @@ class TestGuardGenerated:
 
         assert issues == []
 
-    def test_rejects_pending_waiver_retirement_with_symlinked_module(self, tmp_path):
+    @pytest.mark.parametrize("tracked", [False, True])
+    def test_rejects_pending_waiver_retirement_with_symlinked_module(
+        self, tmp_path, tracked
+    ):
         relative = "us/regulations/example.yaml"
         repo, base_ref = self._waiver_retirement_repo(
             tmp_path,
@@ -48755,8 +48782,9 @@ class TestGuardGenerated:
             delete_rule=True,
         )
         (repo / relative).symlink_to("missing.yaml")
-        _git(repo, "add", relative)
-        _git(repo, "commit", "--amend", "--no-edit")
+        if tracked:
+            _git(repo, "add", relative)
+            _git(repo, "commit", "--amend", "--no-edit")
 
         issues = guard_generated_change_issues(
             repo,
@@ -48765,13 +48793,18 @@ class TestGuardGenerated:
             head_ref="HEAD",
         )
 
-        assert any(
-            "pending state may be removed only with its deleted protected "
-            "RuleSpec module" in issue
-            for issue in issues
+        expected = (
+            "is a symbolic link in the head"
+            if tracked
+            else "pending state may be removed only with its deleted protected "
+            "RuleSpec module"
         )
+        assert any(expected in issue for issue in issues)
 
-    def test_rejects_pending_waiver_retirement_with_symlinked_ancestor(self, tmp_path):
+    @pytest.mark.parametrize("tracked", [False, True])
+    def test_rejects_pending_waiver_retirement_with_symlinked_ancestor(
+        self, tmp_path, tracked
+    ):
         relative = "us/regulations/example.yaml"
         repo, base_ref = self._waiver_retirement_repo(
             tmp_path,
@@ -48784,8 +48817,9 @@ class TestGuardGenerated:
         parent = (repo / relative).parent
         parent.rmdir()
         parent.symlink_to("missing-regulations")
-        _git(repo, "add", "-A")
-        _git(repo, "commit", "--amend", "--no-edit")
+        if tracked:
+            _git(repo, "add", "-A")
+            _git(repo, "commit", "--amend", "--no-edit")
 
         issues = guard_generated_change_issues(
             repo,
@@ -48794,11 +48828,13 @@ class TestGuardGenerated:
             head_ref="HEAD",
         )
 
-        assert any(
-            "pending state may be removed only with its deleted protected "
-            "RuleSpec module" in issue
-            for issue in issues
+        expected = (
+            "is a symbolic link in the head"
+            if tracked
+            else "pending state may be removed only with its deleted protected "
+            "RuleSpec module"
         )
+        assert any(expected in issue for issue in issues)
 
     def test_preexisting_guard_accepts_post_apply_waiver_retirement(self, tmp_path):
         relative = "us/regulations/example.yaml"

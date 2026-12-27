@@ -193,7 +193,7 @@ def test_only_the_writer_imports_the_module():
         if path.name != "reviewed_replacement_universe.py"
         and pattern.search(path.read_text())
     )
-    # The pin cascade (switched off on main) reads its YAML loader and the
+    # The pin cascade reads its YAML loader and the
     # engines' import reading from here, only inside its own entry points.
     assert importers == ["cli.py", "reviewed_replacement_pin_cascade.py"]
 
@@ -2402,6 +2402,18 @@ def test_labels_cover_the_path_mangled_into_file_names():
     assert universe._labelled(text, tree, work) == universe._labelled(
         other, Path("/x/c/rulespec-us"), work
     )
+
+
+def test_the_line_for_people_is_the_error_and_not_an_engine_warning():
+    tree, work = Path("/x/b/rulespec-us"), Path("/w/unit-1")
+    error = "failed to load `/x/b/rulespec-us/us/a.yaml`"
+    text = f"warning[unknown_key]: `/x/b/rulespec-us/us/a.yaml`\n{error}\nmore"
+    failure = universe._failure("compile: ", text, tree, work)
+    assert failure.error == "compile: failed to load `<tree>/us/a.yaml`"
+    # The comparison still covers the whole diagnostic.
+    without = universe._failure("compile: ", f"{error}\nmore", tree, work)
+    assert without.error == failure.error
+    assert without.error_sha256 != failure.error_sha256
 
 
 # --- Review round 3 of #2424 ------------------------------------------------------

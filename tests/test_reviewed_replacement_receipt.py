@@ -20,6 +20,7 @@ import pytest
 import axiom_encode.cli as cli
 from axiom_encode import reviewed_replacement_admission as admission
 from axiom_encode import reviewed_replacement_receipt as receipt
+from axiom_encode import reviewed_replacement_review as replacement_review
 from tests.environment_assertions import Names
 from tests.test_cli import TEST_APPLY_SIGNING_BROKER
 
@@ -108,6 +109,35 @@ def dependent_module(*names: str, rules: str = "rules: []\n") -> bytes:
 
 def owner_bytes(payload: dict) -> bytes:
     return (json.dumps(payload, indent=2, sort_keys=True) + "\n").encode()
+
+
+def review_of(binding: dict) -> dict:
+    """A replacement-review binding that fits this receipt.
+
+    The three digests that the receipt does not state are placeholders: only
+    the writer can check them.
+    """
+    return {
+        "schema": replacement_review.BINDING_SCHEMA,
+        "rulespec_path": binding["rulespec_path"],
+        "base_commit": binding["base_commit"],
+        "old": {
+            "rulespec_sha256": binding["predecessor"]["primary_sha256"],
+            "companion_sha256": binding["predecessor"]["companion_sha256"],
+        },
+        "new": {
+            "rulespec_sha256": binding["candidate"]["primary_sha256"],
+            "companion_sha256": binding["candidate"]["companion_sha256"],
+        },
+        "replacement_check_sha256": "d" * 64,
+        "behavior_change_record_sha256": binding["replacement_check"][
+            "declared_changes_sha256"
+        ],
+        "generator_sha256": replacement_review.canonical_sha256(binding["generator"]),
+        "context_schema": replacement_review.CONTEXT_SCHEMA,
+        "context_sha256": "e" * 64,
+        "generalist_review_sha256": "f" * 64,
+    }
 
 
 class Replacement:
@@ -282,6 +312,9 @@ class Replacement:
             "validation_execution": {},
             receipt.BINDING_FIELD: binding if binding is not None else self.binding(),
         }
+        payload[cli.REPLACEMENT_REVIEW_FIELD] = review_of(
+            payload[receipt.BINDING_FIELD]
+        )
         cli._sign_applied_encoding_manifest(payload, TEST_APPLY_SIGNING_BROKER)
         return payload
 
@@ -312,9 +345,17 @@ class Replacement:
 # --- The switch ---------------------------------------------------------------
 
 
-def test_the_switch_is_off_and_pinned():
-    assert receipt.REVIEWED_REPLACEMENT_RECEIPT_ENABLED is False
-    assert receipt.enabled() is False
+def test_the_switch_is_on_and_pinned():
+    """The one pin of the shipped value."""
+    source = Path(receipt.__file__).read_text(encoding="utf-8")
+    assert receipt.REVIEWED_REPLACEMENT_RECEIPT_ENABLED is True
+    assert "\nREVIEWED_REPLACEMENT_RECEIPT_ENABLED: Final[bool] = True\n" in source
+    assert "os.environ" not in source and "getenv" not in source
+    assert receipt.enabled() is True
+
+
+def test_switched_off_the_readers_refuse(monkeypatch):
+    monkeypatch.setattr(receipt, "REVIEWED_REPLACEMENT_RECEIPT_ENABLED", False)
     with pytest.raises(receipt.ReceiptError, match="switched off"):
         receipt.binding_issues({}, manifest_label="m", manifest_path="m")
 
@@ -343,6 +384,7 @@ def test_tool_and_layouts_equal_the_existing_readers():
 def test_switch_off_schema_refuses_with_the_existing_error(tmp_path, switch_on):
     case = Replacement(tmp_path, "v1-manual")
     payload = case.payload()
+    del payload[cli.REPLACEMENT_REVIEW_FIELD]  # one unknown field is enough
     receipt.REVIEWED_REPLACEMENT_RECEIPT_ENABLED = False  # monkeypatch restores
     off = cli._applied_manifest_exact_schema_issues(payload, manifest_label="m")
     other = dict(payload)
@@ -359,7 +401,7 @@ def test_switch_on_schema_admits_the_field(tmp_path, switch_on):
     payload = case.payload()
     assert cli._applied_manifest_exact_schema_issues(payload, manifest_label="m") == []
     without = dict(payload)
-    del without[receipt.BINDING_FIELD]
+    del without[receipt.BINDING_FIELD], without[cli.REPLACEMENT_REVIEW_FIELD]
     assert cli._applied_manifest_exact_schema_issues(without, manifest_label="m") == []
     # The field is admitted only on the reviewed-candidate contract.
     model = dict(payload, backend="openai", tool=cli.APPLIED_ENCODING_MODEL_TOOL)
@@ -985,6 +1027,7 @@ PIN_CASCADE_CLI_HELPERS = frozenset(
         "_pin_refresh_receipt_binding",
         "_pin_refresh_manifest_issues",
         "_guard_pin_refresh_issues",
+        "_pin_refresh_lock_issue",
         "_reviewed_replacement_full_cascade",
         "_pin_refresh_owner_satisfies_provenance",
     }

@@ -1,0 +1,1 @@
+The condition of a sum or count over rows may be a rule on the person in the same file. The household's case then needs no value for it, if the companion cases assert that rule with a yes and with a no and nothing that it reads has a second version.

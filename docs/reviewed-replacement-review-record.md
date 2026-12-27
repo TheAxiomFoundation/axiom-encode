@@ -1,7 +1,7 @@
 # Reviewed replacement: review record (slice 4, inactive)
 
-Status: **inactive**. The replacement lane switches (`REVIEWED_REPLACEMENT_ENABLED`,
-`REVIEWED_REPLACEMENT_RECEIPT_ENABLED`) stay `False`. This document fixes the
+Status: **inactive**. The writer's switch (`REVIEWED_REPLACEMENT_ENABLED`) is
+`False`; the receipt readers are on. This document fixes the
 record format that the writer, the PR-body review record and the hosted workflow
 share, so that they can be built separately. Code:
 `src/axiom_encode/reviewed_replacement_review.py`.
@@ -52,7 +52,7 @@ A JSON object with exactly these fields:
 | `behavior_change_record_sha256` | SHA-256 of the canonical JSON of the behaviour-change record, or `null` when there is none |
 | `generator_sha256` | SHA-256 of the canonical JSON of the `generator` member of the trusted runtime attestation key `reviewed_replacement_admission` (generator identity and evidence digest); a missing or empty generator refuses |
 | `context_schema` | `axiom-encode/replacement-review-context/v1` |
-| `context_sha256` | SHA-256 of the UTF-8 context text the reviewer received |
+| `context_sha256` | SHA-256 of the UTF-8 context text the reviewer received. Beside reviewed entries, the sentence with the module's path and the text after "Rule-level difference (replacement_check):" stand in two marked blocks, whose marker lines are not in this digest |
 | `generalist_review_sha256` | SHA-256 of the canonical JSON of the embedded `axiom-encode/generalist-review/v2` record |
 
 Canonical JSON: `json.dumps(value, sort_keys=True, ensure_ascii=True,
@@ -69,9 +69,7 @@ The binding holds no reviewer prose. Where it travels:
 - in the local binding file `<record file>.replacement-binding.json` that
   `review-record create --replacement-base` writes, and from there in the
   dispatch wrapper and the trusted attestation member
-  `replacement_review_binding`;
-- in the promotion review record file (`--review-record-file`, local
-  `--require-review` runs), as the member `replacement_review`.
+  `replacement_review_binding`.
 
 The PR-body candidate review record keeps its v1 schema; it carries no binding.
 
@@ -129,29 +127,40 @@ calls a model; it verifies.
   `--require-review-record` (the document read from the pull request body, as
   for new modules) to the `--replace` call; never `--require-review`. The
   workflow must not compute or edit a binding; the writer verifies it.
-- Writer (`promote-reviewed-candidate --replace`, slice 4, built): needs exactly
-  one of `--require-review-record` (hosted) and `--require-review` (a local run
-  that calls the reviewer itself). Its attestation reader admits five members
-  (local use with `--require-review`) or six; `--require-review-record` refuses
-  without the sixth. With the record: the pull request body must
-  hold a passed record of the unit bound to the exact candidate bytes, read at
-  the reviewed head, and the attested binding must verify (`binding_problems`)
+- Writer (`promote-reviewed-candidate --replace`, slice 4, built): requires
+  `--require-review-record`. It makes no review of its own: it refuses
+  `--require-review`, and `--review-record-file` and `--run-attempt`, which
+  record such a review. Its attestation reader requires all six members. The
+  pull request body must hold a passed record of the unit bound to the exact
+  candidate bytes, read at the reviewed head, and the attested binding must verify (`binding_problems`)
   against the predecessor bytes read from the base, the check report the writer
   computes, the attested generator and behaviour-change record, and the record's
   embedded v2 review. A missing, stale or other-bytes record or binding refuses
   before any signature. The signed manifest carries the binding as the
   top-level member `replacement_review`.
 - Receipt and guard readers: the exact manifest schema admits
-  `replacement_review` only next to the receipt (switch on) and refuses a
-  member that is not an exact binding object (`null`, `{}`, another schema).
-  The guard does not recompute the binding: it lacks the review record and the
-  check report. Open for slice 6: make the member required on receipt
-  manifests, and compare the binding with the receipt of the same manifest
-  (`rulespec_path`, `base_commit`, old and new digests, `generator_sha256`,
-  behaviour-change record digest). The two documents digest the check report
-  in different canonical forms, so the report digests are not compared directly.
-- A failed local `--require-review` run writes the promotion review record
-  file with `replacement_review: null`; nothing is signed.
+  `replacement_review` only next to the receipt (switch on), requires it
+  there, and refuses a member that is not an exact binding object (`null`,
+  `{}`, another schema). A reader does not recompute the binding: it lacks the
+  review record and the check report. It compares the binding with the receipt
+  of the same manifest (`receipt_problems`) and refuses when one value differs
+  or when either side doesn't state it:
+
+  | Binding | Receipt |
+  |---|---|
+  | `rulespec_path`, `base_commit` | the same fields |
+  | `old` | `predecessor.primary_sha256`, `predecessor.companion_sha256` |
+  | `new` | `candidate.primary_sha256`, `candidate.companion_sha256` |
+  | `generator_sha256` | the digest of `generator`, computed by the reader |
+  | `behavior_change_record_sha256` | `replacement_check.declared_changes_sha256` |
+
+  The writer signs both digests of the behaviour-change record in the
+  canonical form of the binding. The two digests of the check report have
+  different canonical forms and are not compared. `replacement_check_sha256`,
+  `context_sha256` and `generalist_review_sha256` must be SHA-256 digests; no
+  reader can confirm them from the manifest.
+- A review that does not pass in the local step writes its record and no
+  binding file (exit status 1). Such a record signs nothing.
 
 ### Trust
 

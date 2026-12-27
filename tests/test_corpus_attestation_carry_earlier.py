@@ -19,6 +19,7 @@ import pytest
 from axiom_encode import cli
 from axiom_encode import corpus_attestation_carry as carry_module
 from axiom_encode.corpus_attestation_carry import (
+    GUARD_CARRY_PINS_DIFFER,
     GUARD_SWITCH_ON,
     MAX_EARLIER_RELEASES,
     CarryStatus,
@@ -766,6 +767,16 @@ class TestEarlierReleaseEndToEnd:
             i for i in issues if "source_attestation" in i and "does not match" in i
         ]
 
+    @staticmethod
+    def _without_the_pin_finding(issues):
+        found = [
+            issue
+            for issue in issues
+            if getattr(issue, "check", None) == GUARD_CARRY_PINS_DIFFER.id
+        ]
+        assert len(found) == 1
+        return [issue for issue in issues if issue not in found]
+
     def _assert_refused(self, issues, unwrapped, report):
         assert issues == unwrapped and self._identity(issues)
         assert report.get("carried", []) == []
@@ -798,7 +809,7 @@ class TestEarlierReleaseEndToEnd:
     def test_changed_row_is_refused(self, tmp_path):
         repo, corpus, base, _earlier = self._build(tmp_path, new_body="changed")
         issues, unwrapped, report = self._run(repo, corpus, base)
-        self._assert_refused(issues, unwrapped, report)
+        self._assert_refused(self._without_the_pin_finding(issues), unwrapped, report)
 
     def test_manifest_changed_on_the_head_is_refused(self, tmp_path):
         def edit(repo: Path) -> None:
@@ -807,8 +818,8 @@ class TestEarlierReleaseEndToEnd:
 
         repo, corpus, base, _earlier = self._build(tmp_path, head_edit=edit)
         issues, unwrapped, report = self._run(repo, corpus, base)
-        assert issues == unwrapped and self._identity(issues)
-        assert report["active"] is False
+        assert self._without_the_pin_finding(issues) == unwrapped
+        assert self._identity(issues) and report["active"] is False
         assert report["reason"] == "the change touches files other than the corpus pin"
 
     def test_missing_release_object_is_refused(self, tmp_path):

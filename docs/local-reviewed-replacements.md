@@ -243,11 +243,12 @@ owner manifest path or under `.axiom`) that the PR file list never shows.
 The fix belongs in `reviewed_pr_admission.py`, a signing-lane file, so it
 needs its own reviewed PR and version bump.
 
-## Slices 3–4: replacement receipt, readers and writer (inactive)
+## Slices 3–4: replacement receipt, readers and writer (writer inactive)
 
-**Switched off.** `src/axiom_encode/reviewed_replacement_receipt.py` holds
-`REVIEWED_REPLACEMENT_RECEIPT_ENABLED = False`. The writer also needs the
-admission switch of slices 1–2. A test pins that every use of the receipt
+**The readers are on, the writer is off.**
+`src/axiom_encode/reviewed_replacement_receipt.py` holds
+`REVIEWED_REPLACEMENT_RECEIPT_ENABLED = True`. The writer also needs the
+admission switch of slices 1–2, which is `False`. A test pins that every use of the receipt
 module in `cli.py` outside its own two functions sits behind
 `_replacement_receipt.enabled()`.
 
@@ -349,10 +350,14 @@ whole-tree validation, which needs no resolver. The resolver functions
 (`resolved_program_scopes`, `dependent_closure`, `export_readers`,
 `co_scope_names`, `unsupported_program_dependencies`) are removed.
 
-**Not covered yet.** The generalist review (`--require-review` refuses);
-composition files (design below); the workflow slice, which must also turn
-on the program-engine provisioning (no replacement can be admitted without
-the program engine). Cost: whole-tree validation compiles every module and
+**Generalist review.** Made in the local step before the dispatch
+(`review-record create --replacement-base`), never by the writer: the writer
+requires `--require-review-record` and refuses `--require-review`. See
+[reviewed-replacement-review-record.md](reviewed-replacement-review-record.md).
+
+**Not covered yet.** Composition files (design below); the workflow slice,
+which must also turn on the program-engine provisioning (no replacement can
+be admitted without the program engine). Cost: whole-tree validation compiles every module and
 program twice (about 17 minutes on 12 workers for rulespec-us).
 
 **Composition files (#1723), design only.** Select by path, not citation:
@@ -366,20 +371,24 @@ source attestation for a citation whose canonical path is not the file
 (possibly another jurisdiction), which `_validate_reviewed_candidate_unit`
 and `_manifest_primary_source_verifications` do not support today.
 
-**Pinned primaries (switched off).** With `PIN_CASCADE_ENABLED = False`
-(`src/axiom_encode/reviewed_replacement_pin_cascade.py`) a primary that any
-module pins by a proof-import hash refuses. Switched on (with the three lane
-switches), the candidate PR may also change the modules that pin the primary,
+**Pinned primaries.** `PIN_CASCADE_ENABLED = True`
+(`src/axiom_encode/reviewed_replacement_pin_cascade.py`): the readers of a
+pin refresh are on. The rest needs the writer, which is off. Without this
+switch, a primary that any module pins by a proof-import hash refuses. With it
+(and the three lane switches), the candidate PR may also change the modules that pin the primary,
 but only by the derived refresh of their `hash:` values; the record becomes v3
 and the transaction signs one pin-refresh manifest per pinner. The signing
-workflow publishes them only as the receipt names them. A second switch, `PIN_REFRESH_MAY_SUPERSEDE_MANUAL_OWNER = False`, is the owner decision whether a pin refresh may supersede a pinner owner that is not a generator owner. See
+workflow publishes them only as the receipt names them. A second
+switch, `PIN_REFRESH_MAY_SUPERSEDE_MANUAL_OWNER = True`, is the owner decision
+that a pin refresh may supersede a pinner owner that is not a generator owner.
+See
 `docs/reviewed-replacement-cross-jurisdiction.md`, section 10.1.
 
 **Rollout order.** (1) Merge the encoder change with both switches off.
-(2) Version bump. (3) Bump `axiom_encode_ref` in rulespec-us
-`.axiom/workflow-toolchain.toml` so the guard runs these readers.
-(4) Turn the receipt switch on (readers), version bump, repin the guard.
-(5) Land the workflow slice, then turn the admission switch on (writer).
+(2) Turn the reader switches on, version bump. (3) Bump `axiom_encode_ref` in
+rulespec-us `.axiom/workflow-toolchain.toml` so the guard runs these readers.
+(4) Turn the admission switch on (writer) after a hosted trial. (5) Dispatch
+only with an enrolled review publisher.
 (6) Canary one replacement with a v1 owner, then one with no owner.
 
 ## Split scope (inactive)

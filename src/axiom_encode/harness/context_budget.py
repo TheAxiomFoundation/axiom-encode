@@ -64,12 +64,18 @@ CONTEXT_INTERFACE_KIND = "implementation_interface"
 
 
 class ContextPriority(IntEnum):
-    """Priority classes for context files; a lower value is kept first."""
+    """Priority classes for context files; a lower value is kept first.
 
-    # The existing target (replacement baseline) and the items the harness
+    FIXED files take their room before all others, because they always stay.
+    """
+
+    REQUIRED_IMPORT = -2
+    # The existing target (when there are no required imports) and items the harness
     # resolves from the source text itself: definition stubs, canonical
     # concepts and amendment acts. These are always kept in full.
-    FIXED = 0
+    FIXED = -1
+    # Keep the replacement baseline in full if space remains after required imports.
+    TARGET = 0
     # Modules for provisions the unit's text cites: cited CFR sections,
     # own-section paragraphs, same-section subsections, cited sections,
     # child fragments of an aggregate target, explicit caller context.
@@ -131,16 +137,16 @@ def plan_context_budget(
 ) -> list[ContextBudgetDecision]:
     """Decide which candidate context files the workspace keeps, and how.
 
-    Files are taken in priority order: FIXED (the existing target and the
-    harness-resolved items) > CITED > DIRECT_IMPORT > PRECEDENT > OTHER >
+    FIXED files are counted first, because they are kept in any case. The
+    others are taken in priority order: REQUIRED_IMPORT > TARGET > CITED > DIRECT_IMPORT > PRECEDENT > OTHER >
     TEST. Within a class the original workspace order holds; tests are taken
     in the priority order of their modules. Each file is kept in full when
     it fits the remaining total characters and file count.
 
     - FIXED files are always kept in full, also over the budget.
-    - A module larger than ``max_full_module_chars`` is never kept in full.
-    - A CITED or DIRECT_IMPORT module that is too large for the cap or for the
-      remaining budget is kept in interface form (``interface_chars(index)``
+    - TARGET can exceed the module cap, but must fit the remaining budget.
+    - REQUIRED_IMPORT, TARGET, CITED and DIRECT_IMPORT modules that do not
+      fit in full use interface form (``interface_chars(index)``
       gives its size; None means no interface can be rendered) when the
       interface fits; otherwise it is dropped.
     - A PRECEDENT or OTHER module that does not fit is dropped.
@@ -155,8 +161,29 @@ def plan_context_budget(
     """
 
     decisions: list[ContextBudgetDecision | None] = [None] * len(entries)
-    used_chars = reserved_chars
-    used_files = reserved_files
+    fixed = [e.chars for e in entries if e.priority == ContextPriority.FIXED]
+    used_chars = reserved_chars + sum(fixed)
+    used_files = reserved_files + len(fixed)
+
+    def smallest_form(index: int) -> int:
+        chars = entries[index].chars
+        view = interface_chars(index)
+        if chars > max_full_module_chars:
+            return view or 0  # without a view it is dropped, and takes no room
+        return chars if view is None else min(chars, view)
+
+    # Room that the required imports still to come need at the least. An earlier
+    # one is given whole only beside it, so none is lost while all could be shown.
+    required = [
+        i
+        for i, e in enumerate(entries)
+        if e.priority == ContextPriority.REQUIRED_IMPORT
+    ]
+    later_required: dict[int, int] = {}
+    room = 0
+    for index in reversed(required if len(required) > 1 else []):
+        later_required[index] = room
+        room += smallest_form(index)
 
     def fits(chars: int) -> str | None:
         if used_files + 1 > max_files:
@@ -169,8 +196,6 @@ def plan_context_budget(
         entry = entries[index]
         if entry.priority == ContextPriority.FIXED:
             decisions[index] = ContextBudgetDecision("full")
-            used_chars += entry.chars
-            used_files += 1
             continue
         if entry.priority == ContextPriority.TEST:
             module = (
@@ -194,8 +219,9 @@ def plan_context_budget(
 
         reason = (
             "module_exceeds_full_text_cap"
-            if entry.chars > max_full_module_chars
-            else fits(entry.chars)
+            if entry.priority != ContextPriority.TARGET
+            and entry.chars > max_full_module_chars
+            else fits(entry.chars + later_required.get(index, 0))
         )
         if reason is None:
             decisions[index] = ContextBudgetDecision("full")
@@ -611,6 +637,7 @@ def render_context_module_interface(
     section_key: tuple[str, str] | None = None,
     referenced_fragment_paths: Sequence[tuple[str, ...]] = (),
     formula_chars: int = CONTEXT_INTERFACE_FORMULA_CHARS,
+    replaced_target: bool = False,
 ) -> str | None:
     """Render the abridged interface view of one RuleSpec module.
 
@@ -622,7 +649,8 @@ def render_context_module_interface(
     latest formula (or of the latest version's other fields). Rules whose
     `source` names a paragraph of ``section_key`` that the unit's text cites
     (``referenced_fragment_paths``) come first, with their full formula. The
-    output is deterministic. None when the module is not a RuleSpec mapping.
+    output is deterministic. For the module that this encoding replaces
+    (``replaced_target``) the header says never to import it. None when the module is not a RuleSpec mapping.
     """
     try:
         payload = _load_like_engine(text)
@@ -713,12 +741,18 @@ def render_context_module_interface(
     if isinstance(payload.get("imports"), list) and payload["imports"]:
         header["imports"] = _lexical(payload["imports"])
     header["rules"] = [*referenced, *others]
+    use = (
+        "# fit the context budget. This encoding replaces that module: keep to its\n"
+        "# rule names where they still fit, and never import it.\n"
+        if replaced_target
+        else "# fit the context budget. Import its outputs with the exact rule names\n"
+        f"# below (`{import_path}#<name>`). An import proof atom cites\n"
+        f"# `hash: {full_sha256}`, the hash of the full module.\n"
+    )
     comment = (
         "# ABRIDGED INTERFACE VIEW, not the RuleSpec module and not its bytes.\n"
         f"# The full module `{import_path}` ({len(text)} characters) did not\n"
-        "# fit the context budget. Import its outputs with the exact rule names\n"
-        f"# below (`{import_path}#<name>`). An import proof atom cites\n"
-        f"# `hash: {full_sha256}`, the hash of the full module.\n"
+        f"{use}"
         "# Formulas are cut after formula_excerpt_chars characters, except for\n"
         "# rules marked cited_by_this_unit. A formula is shown as the engine\n"
         "# reads it; a `*_source_text` field is the raw source text, shown\n"

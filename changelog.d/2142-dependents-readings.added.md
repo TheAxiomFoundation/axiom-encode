@@ -1,0 +1,1 @@
+Eight reviewed entries for 26 U.S.C. 152(b), (d) and (e): seven openings that end in "if—" take a pair of cases for the facts listed below them, and the 1 of "1 or both of the child's parents" is no longer taken for an amount.

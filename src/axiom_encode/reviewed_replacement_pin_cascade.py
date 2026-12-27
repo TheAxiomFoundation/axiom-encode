@@ -1,6 +1,7 @@
 """The proof-pin cascade of a reviewed same-path replacement.
 
-INACTIVE. ``PIN_CASCADE_ENABLED`` is ``False``. While it is not exactly
+``PIN_CASCADE_ENABLED`` is ``True``: the readers accept a signed pin refresh. No
+writer makes one while the replacement lane is off. While it is not exactly
 ``True`` every public entry point below refuses, and the lane keeps its
 blanket refusal of a primary that another module pins
 (``reviewed_replacement_universe.proof_import_pins``). The readers of an
@@ -54,16 +55,17 @@ from typing import Callable, Final, Iterable, Mapping, Sequence
 
 from .checks import ValidationIssue, declare_check
 
-# --- The switch. OFF. ---------------------------------------------------------
+# --- The switch. ON. ----------------------------------------------------------
 #
 # A constant on encoder main, read at call time: no environment variable, CLI
 # flag, dispatch input or repository setting turns it. Turning it on is a
-# reviewed change of this line, and it has effect only while the three
-# switches of the replacement lane are also exactly ``True``.
-PIN_CASCADE_ENABLED: Final[bool] = False
+# reviewed change of this line. The readers of a signed pin refresh run with
+# this switch and the receipt switch (``readers_enabled``); everything that
+# makes one needs all three switches of the replacement lane too (``enabled``).
+PIN_CASCADE_ENABLED: Final[bool] = True
 SWITCHED_OFF: Final = "reviewed replacement pin cascade is switched off"
 
-# --- The owner decision. OFF. -------------------------------------------------
+# --- The owner decision. ON. --------------------------------------------------
 #
 # Whether a pin refresh may supersede a pinner owner that does not count as
 # generated (a v1 manual or deterministic-repair manifest, or no owner).
@@ -72,7 +74,7 @@ SWITCHED_OFF: Final = "reviewed replacement pin cascade is switched off"
 # (``CHECK_PIN_OWNER``). Turning it on is the owner's decision, in a reviewed
 # change of this line. Either way, a pin-refresh manifest is its own owner
 # kind (``OWNER_PIN_REFRESH``), never a generator owner.
-PIN_REFRESH_MAY_SUPERSEDE_MANUAL_OWNER: Final[bool] = False
+PIN_REFRESH_MAY_SUPERSEDE_MANUAL_OWNER: Final[bool] = True
 
 OWNER_GENERATED: Final = "generated"
 OWNER_NOT_GENERATED: Final = "not-generated"
@@ -3313,23 +3315,26 @@ def superseded_claims(
     return claimed
 
 
-# --- Publication of a signed cascade ------------------------------------------
+# --- Publication of a signed replacement --------------------------------------
 #
 # The hosted run signs, commits and pushes what the writer installed. These
 # functions say which paths that may be, from the signed receipt alone, and
 # refuse a checkout that differs from it in one path or one byte. They read
 # through the caller's readers and hold no rule of their own: the shape, the
-# replay, the owner census and the read sets are the ones the guard uses.
+# replay, the owner census and the read sets are the ones the guard uses. A
+# receipt without a pin cascade takes the same check, with no pinner.
 
 ADDED: Final = "A"
 MODIFIED: Final = "M"
 DELETED: Final = "D"
 _STATUS_WORDS: Final = {ADDED: "added", MODIFIED: "changed", DELETED: "deleted"}
+# The part of a receipt without ``pin_cascade`` that publication reads.
+_NO_CASCADE: Final[Mapping] = {"owners": (), "pinners": ()}
 
 
 @dataclass(frozen=True)
 class Publication:
-    """The exact change set of one signed cascade, by path.
+    """The exact change set of one signed replacement, by path.
 
     ``installed`` is what the signing run changes on the reviewed candidate:
     owner manifests only. ``candidate`` is what the reviewed candidate changes
@@ -3350,20 +3355,19 @@ class Publication:
         )
 
 
-def belongs_to_cascade(payload: Mapping[str, object]) -> bool:
-    """Whether a changed manifest is a cascade receipt or a pin refresh.
+def belongs_to_replacement(payload: Mapping[str, object]) -> bool:
+    """Whether a changed manifest is a replacement receipt or a pin refresh.
 
-    Not gated: publication asks it with the switches off too, so that a
-    cascade manifest is refused by ``verify_publication`` and never takes the
-    path of an ordinary promotion.
+    Not gated: publication asks it with the switches off too, so that such a
+    manifest is refused by ``verify_publication`` and never takes the path of
+    an ordinary promotion.
     """
     from .reviewed_replacement_receipt import BINDING_FIELD
 
-    receipt = payload.get(BINDING_FIELD)
     return (
         payload.get("tool") == PIN_REFRESH_TOOL
         or PIN_REFRESH_FIELD in payload
-        or (isinstance(receipt, Mapping) and "pin_cascade" in receipt)
+        or BINDING_FIELD in payload
     )
 
 
@@ -3371,13 +3375,14 @@ def publication_set(binding: Mapping[str, object]) -> Publication:
     """The exact paths that the receipt ``binding`` lets a publication change.
 
     ``binding`` already passed ``reviewed_replacement_receipt.binding_issues``.
-    Refuses a receipt without a cascade, and one whose modules (the primary
-    and the pinners) write, delete or keep the same owner path twice.
+    A receipt without ``pin_cascade`` names the owners of its primary only.
+    Refuses a receipt whose modules (the primary and the pinners) write,
+    delete or keep the same owner path twice.
     """
     _require_enabled()
     from . import reviewed_replacement_receipt as receipt
 
-    record = binding.get("pin_cascade")
+    record = binding.get("pin_cascade", _NO_CASCADE)
     if not isinstance(record, Mapping):
         raise PinCascadeError([_cascade_issue("the receipt holds no pin cascade")])
     primary = str(binding["rulespec_path"])
@@ -3547,13 +3552,16 @@ def verify_publication(
     is_ancestor: Callable[[str, str], bool],
     list_tree: Callable[[str], bytes],
 ) -> Publication:
-    """The publication of the cascade receipt at ``manifest_path``, or refuse.
+    """The publication of the receipt at ``manifest_path``, or refuse.
 
     ``installed_changes()`` is every path the checkout changes on
     ``candidate_commit``;
     ``candidate_changes(base)`` is every path that commit changes on the
     receipt's base. Both must equal, path for path and status for status, the
-    set the receipt names (``publication_set``). ``rulespec_path`` is the
+    set the receipt names (``publication_set``). Only without a cascade may the
+    candidate also add or modify the derived index, as its admission permits
+    (``replacement_scope_issue``); the receipt
+    binds its bytes in the candidate's read set. ``rulespec_path`` is the
     requested primary, or None when the caller has no request to compare. The
     digests, the replay of each pinner from its base bytes, each owner census
     and both read sets are then checked by the functions the guard uses.
@@ -3563,6 +3571,7 @@ def verify_publication(
     """
     _require_enabled()
     from . import reviewed_replacement_receipt as receipt
+    from .reviewed_pr_admission import INDEX_PATH
 
     payload = _published_payload(manifest_path, read_head)
     issues = receipt.binding_issues(
@@ -3572,7 +3581,8 @@ def verify_publication(
         raise PinCascadeError(issues)
     binding = payload[receipt.BINDING_FIELD]
     publication = publication_set(binding)
-    entries = binding["pin_cascade"]["owners"]
+    record = binding.get("pin_cascade", _NO_CASCADE)
+    entries = record["owners"]
     if rulespec_path is not None and binding["rulespec_path"] != rulespec_path:
         issues.append(
             _cascade_issue(f"the receipt replaces another module than {rulespec_path}")
@@ -3597,11 +3607,10 @@ def verify_publication(
 
     base = binding["base_commit"]
     install = receipt.install_paths(binding)
-    issues.extend(
-        _change_set_issues(
-            "the candidate", publication.candidate, candidate_changes(base)
-        )
-    )
+    changed = dict(candidate_changes(base))
+    if "pin_cascade" not in binding and changed.get(INDEX_PATH) in {ADDED, MODIFIED}:
+        del changed[INDEX_PATH]
+    issues.extend(_change_set_issues("the candidate", publication.candidate, changed))
     issues.extend(
         receipt.base_issues(
             binding,
@@ -3646,7 +3655,7 @@ def verify_publication(
         )
     issues.extend(
         unrefreshed_pin_issues(
-            binding["pin_cascade"],
+            record,
             primary=binding["rulespec_path"],
             old_sha256=binding["predecessor"]["primary_sha256"],
             # The checkout holds the candidate's modules (checked above).

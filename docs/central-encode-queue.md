@@ -93,10 +93,11 @@ A worker that got no answer (a timeout) sends the same request again:
 
 | Document | Content | Written by |
 | --- | --- | --- |
-| `packages.json` | The priority list: id, program, jurisdiction, rank, status, what unblocks it, who added it; the `holds: required` marker | `add`, `move`, `package`; `holds publish` (the marker) |
+| `packages.json` | The priority list: id, program, jurisdiction, rank, status, what unblocks it, who added it; the `holds: required` and `attempts: required` markers | `add`, `move`, `package`; `holds publish` and `attempts publish` (the markers) |
 | `units/<package>.json` | The derived units of one package, with build inputs (corpus ref, RuleSpec ref, bundle date) and document counts | `build` only |
 | `ledger/<package>.json` | One entry per unit of the package that is not simply `ready`: lease, owner, outcome, attempts, refused versions | `claim`, `heartbeat`, `release`, `report`, `build` |
 | `lists/holds.json` | The hold list: units that must not be claimed, encoded or published now (see "Holds") | `holds publish` only |
+| `lists/attempts.json` | The attempt list of machine 1: units that the owner's local chain attempted (see "Attempts of machine 1") | `attempts publish` only |
 
 A backend stores the documents with one revision for all of them. Every
 write is a compare-and-swap on that revision: read, decide, commit only if
@@ -296,6 +297,10 @@ status   [--json] [--encoder-version V]
 holds publish [--queue-file [LABEL=]FILE ...] [--signing-file [LABEL=]FILE ...]
          [--drop-source LABEL ...] [--allow-shrink] [--repair] [--clear] --person P
 holds show [--json]
+attempts publish [--results [LABEL=]FILE ...] [--drop-source LABEL ...]
+         [--allow-shrink] [--repair] [--clear] --person P
+attempts show [--json]
+attempts export --format tsv [--git-remote URL [--git-cache DIR]] [--output FILE]
 claim    --machine M --person P [--count N] [--package ID] [--lease-seconds S]
          [--request-id ID]
 heartbeat --machine M --person P --lease CITATION=LEASE_ID [--lease ...] [--encoding]
@@ -469,6 +474,236 @@ The contributor encode kit (`axiom-encode contributor`,
 `docs/contributor-encode-queue.md`) is the first worker that uses the queue;
 its default state branch is `central-queue-state`. A machine outside the
 queue excludes the queue's units with `assigned-citations` (one status read).
+
+## Attempts of machine 1
+
+Machine 1 is the queue owner's local encode chain. It encodes from its own
+worklists, outside the queue. One attempt per unit must hold across machine 1
+and the queue, so each side tells the other what it attempted:
+
+- **Machine 1 to the queue:** `attempts publish` copies machine 1's runner
+  results into the queue as the attempt list, `lists/attempts.json`. The
+  queue never claims a unit that machine 1 attempted.
+- **The queue to machine 1:** `attempts export` writes every unit that the
+  queue claimed, attempted or decided as a hold file. Machine 1's filter
+  reads it and leaves those units out of its worklists.
+
+```text
+axiom-encode queue --repo OWNER/NAME --branch central-queue-state attempts publish \
+  --results runs/<run>/results.jsonl [LABEL=runs/<run>/results.jsonl ...] \
+  --person <login>
+axiom-encode queue ... attempts show [--json]
+axiom-encode queue --branch central-queue-state attempts export --format tsv \
+  --git-remote https://github.com/OWNER/NAME.git --git-cache <folder> \
+  --output central-attempts.tsv
+```
+
+### The attempt list
+
+- **Input.** Each `--results` file is a `results.jsonl` of the local runner,
+  one record per attempt (schema `axiom-encode-bulk/attempt/v1`). Only four
+  fields are read: `citation`, `outcome`, `encoder_version` and the time
+  (`ended_utc`, else `started_utc`). Paths, findings and every other field
+  stay on machine 1. A line that is not JSON, a record with no citation,
+  outcome or time, a bad citation or a bad version refuses the whole
+  publish (a run that is still writing: publish again when it ends).
+- **Outcome.** The runner outcome maps to one of four attempt outcomes:
+
+  | Attempt outcome | Runner outcomes |
+  | --- | --- |
+  | `candidate` | `clean_candidate` |
+  | `refused` | `refused`, `deferred_module`, `non_computational`, `incomplete_output` |
+  | `blocked` | `already_cited_on_main`, `context_incomplete` |
+  | `unknown` | `unknown`, `timeout`, `interrupted`, `infra_error`, `rate_limited`, and every outcome not in this table (fail closed) |
+
+  `review_retry_not_run` is a note, not an attempt, and is not published.
+  `infra_error` and `rate_limited` are `unknown` on purpose: the runner
+  record does not say whether the encode reached the model, so the unit is
+  blocked (fail closed). When the owner knows that such an attempt never
+  reached the model, the owner frees the unit as below ("Free a unit").
+  A record with no encoder version is published with an empty version.
+- **One entry per unit and version.** All rows of one citation and encoder
+  version, from every source, are one entry. It has the most blocking
+  outcome of the rows (`candidate`, then `unknown`, `refused`, `blocked`)
+  and the latest time; `sources` lists every source with a row of that
+  unit and version (sorted). So repeated runs of a unit do not grow the list, and a
+  repeat never makes a unit less blocked. Each source records how many
+  pairs it named (`named`); the shrink guard compares these counts. The
+  list holds at most 200,000 entries (about 14,000 after the first month).
+  A publish over the cap is refused, which would leave new attempts
+  unpublished, so watch the count in `status`.
+- **Source.** Each file has a label: the text before `=`, or else the name
+  of the run folder (the folder of `results.jsonl`). A default label that
+  comes from two different folders (for example `run-r1` of two trials)
+  is refused, and so is a default label that is also given with `=`: give
+  each file its own `LABEL=`. Files given the same `LABEL=` are one source,
+  on purpose. The label is all the list says about a file.
+- **The same guards as the hold list.** One list, replaced as a whole, in
+  one commit; no commit when nothing changed. A publish is refused when it
+  leaves out a published source (`--drop-source LABEL`), when it loses a
+  published attempt of a unit that is still in the queue, makes one less
+  blocking (for example `candidate` to `refused`), or a source shrinks by
+  more than 20 percent (`--allow-shrink`), and when it has no file
+  (`--clear`). An entry is judged by all of its sources: dropping a source
+  excuses a lost or less blocking entry only when every source of the
+  entry is dropped. A stored list that fails its check, or a missing list
+  with the marker, needs `--repair`.
+- **The tree rule.** An attempt applies to its own unit and to every unit
+  above or below the attempted citation (the tree rule of the corpus hold
+  format), for every outcome: the text of those units overlaps, so an
+  encode of one encodes the text of the other (fail closed). The version
+  rule below is the same for a tree match. The answer of a publish counts
+  the units of the queue that only the tree rule blocks (`held_by_tree`,
+  with the first units in `held_by_tree_units`); `status` gives the count
+  per package and in its `attempts` summary, and the `unblock` text names
+  the overlapping unit.
+- **Only units of the queue.** The list keeps only the attempts that apply
+  to a member of a package or to a unit with a ledger entry (by the tree
+  rule), and records the members it was filtered against (`checked`). After a seed or build, the units of the
+  changed package are not claimed until the next publish (`attempts_stale`
+  in `status`; `seed` and `build` print a warning). Publish again after
+  every seed or build.
+- **The marker.** The first publish sets the top-level field
+  `attempts: required` in `packages.json`. It is a separate field, not a
+  second value of `holds`, so each list is required, repaired and cleared on
+  its own. From then on a missing `lists/attempts.json` counts as damaged.
+  Only `--clear --repair` removes the marker. Code older than the attempt
+  list refuses the unknown field, so an older kit stops at the whole queue.
+  **Every contributor must update the kit before the first publish.**
+- The list has its own schema, `axiom-encode/central-queue/attempts/v1`,
+  checked like every other document. No ledger field and no category is new.
+
+What a published attempt does:
+
+| Package | The unit is not claimed |
+| --- | --- |
+| `one_attempt` | For every encoder version, whatever the outcome |
+| No `one_attempt` | For the version of the attempt. A `candidate`, an `unknown` outcome, or an attempt with no version: for every version |
+
+- The claim and the dry-run preview list the unit under `attempted`;
+  `status` shows it `blocked` with the text "attempted on machine 1 at
+  <version> (...)", and lists the attempts under `machine_attempts`.
+- A publish changes no lease. It lists the leased units it names under
+  `reserved_attempted` and `encoding_attempted`.
+- The heartbeat that marks a `reserved` unit `encoding` refuses a unit that
+  machine 1 attempted: the lease ends with no attempt (`"ok": false,
+  "attempted": true`). The contributor kit also reads the list again right
+  before the encode and releases such a unit. Neither spends an attempt of
+  the queue: the attempt list keeps the unit from every later claim.
+- An `encoding` unit is not changed: its encode started. Two encodes of one
+  unit are then possible; the export below lets machine 1 avoid the unit
+  before it starts.
+- `contributor publish` does not publish a candidate when machine 1 has a
+  `candidate` attempt on the same unit or on a unit above or below it
+  (`not published, a candidate on machine 1`): that would be a second
+  candidate pull request for the same text.
+
+### Free a unit
+
+No person override frees a unit that machine 1 attempted. To free it:
+
+1. Leave its attempt out of the next `attempts publish` (edit or leave out
+   the result file, or `--drop-source` its source). The publish needs
+   `--allow-shrink`, because it loses a published attempt of a unit that is
+   still in the queue.
+2. If the unit also has a central ledger entry (a refusal or a block of the
+   queue), requeue it: `queue report CITATION --state ready --reason TEXT
+   --person P` (with `--override-one-attempt` when the package needs it).
+
+The same steps remove an `unknown` attempt from `infra_error` or
+`rate_limited` that never reached the model.
+
+### Known limits
+
+- **The export uses the exporting machine's clock.** The state branch has no
+  clock, so a `reserved` or `encoding` lease is judged live or expired with
+  the clock of the machine that exports. A wrong clock can show a live lease
+  as expired (an expired `reserved` lease is not a row) or the reverse.
+- **An encode that started is not stopped.** When machine 1 publishes an
+  attempt of a unit that is already `encoding` in the queue, the queue lets
+  that encode finish (the publish lists it under `encoding_attempted`). Two
+  encodes of the unit are then possible. Only the export, read by machine 1
+  before it starts, prevents this from machine 1's side.
+
+### The export for machine 1
+
+`attempts export --format tsv` prints one row per unit of the queue that is
+`reserved`, `encoding`, a candidate or a later landing step, `refused`,
+`blocked`, or `ready` after an attempt (an earlier attempt, a refused
+version, or an expired `encoding` lease). A `ready` unit with no attempt, and
+an expired `reserved` lease, are not rows. The file is a signing hold file,
+the second format of "Holds":
+
+```text
+# The units of the central encode queue that machine 1 must not encode:
+# claimed, encoding, candidate, refused, blocked or attempted there.
+# schema: axiom-encode/central-queue/attempts-export/v1
+# revision: <commit of the state branch>
+# at: <time of the read>
+# rows: <N>
+unit	class	reason	date
+us-az/manual/des/a	central-refused	refused in the central queue, package snap-us-az; attempts 1; versions 0.2.2399; category ci/x	2026-11-25T12:00:00Z
+```
+
+- `class` is `central-<state>` (`central-reserved`, `central-encoding`,
+  `central-candidate`, `central-signing`, `central-in-train`,
+  `central-landed`, `central-refused`, `central-blocked`,
+  `central-attempted`). `reason` names the package, the attempts, the
+  versions, the category and a candidate pull request. `date` is the time of
+  the ledger entry.
+- A row names one unit. The file has no tree rows, so machine 1's filter
+  applies the tree rule itself (see below).
+- **`# rows: N`.** `read_hold_file` checks `# rows: N` only for the corpus
+  format, not for this one. So machine 1's filter must check the count
+  itself to refuse a cut file.
+- **Only the backend on its command line.** The export reads
+  `--git-remote` or `--store-dir`. It never takes `$AXIOM_ENCODE_QUEUE_DIR`
+  or `$AXIOM_ENCODE_QUEUE_REPO`, and `--repo` is refused.
+- **Read only, with git.** `--git-remote URL` fetches the state branch with
+  `git fetch` (depth 1, no tags) and reads the documents from that commit.
+  No GitHub API call is made, so the export does not use the API budget of
+  the signing workflow.
+  - The remote is an `https`, `ssh`, `git` or `file` URL, or `user@host:path`.
+    Every other transport is off; `ext` and `fd` are named off on every git
+    call. A remote that starts with `-` or has `::` is refused, and so is a
+    user or host that starts with `-` (ssh would read it as an option).
+  - The branch must pass `git check-ref-format --branch`.
+  - No `GIT_*` variable of the caller reaches git, except those of ssh and
+    TLS.
+  - `--git-cache DIR` is the bare repository that the fetch updates. A
+    folder that does not exist is made, as a bare repository with the file
+    `axiom-queue-export-cache`. A folder that exists must be one that the
+    export made; any other folder is refused. Without `--git-cache` the
+    export uses a temporary folder and removes it at the end.
+- With `--store-dir` it reads a local store, also read only. A folder with
+  no `packages.json` (a mistyped path) is refused before anything is made
+  there. `--output FILE`
+  writes the file in one step; without it the TSV goes to stdout.
+- The lease of a `reserved` or `encoding` unit is judged with the clock of
+  the machine that exports (the branch has no clock). An expired `encoding`
+  lease is a row (`central-attempted`); an expired `reserved` lease is not.
+
+### How machine 1 uses the export (not wired)
+
+Nothing in machine 1's chain reads the export yet. To wire it:
+
+1. Export on a schedule, before each worklist is built, to a file next to the
+   chain's other hold files. Write it with `--output`, so the file is
+   replaced in one step.
+2. Add a rule to machine 1's worklist filter that reads the export like its
+   list of machine-2 claims: read the `unit` column by name, skip `#` lines,
+   check that the number of rows is `# rows: N` (the reader of the queue does
+   not check it for this format), and leave out each unit that
+   the file names. Apply the tree rule here too (also leave out the units
+   above and below a named unit), as the queue does for machine 1's
+   attempts. Record each skip with the class as its rule (for example
+   `central:central-refused`).
+3. Fail closed: when the file is missing, older than the chain allows, has a
+   bad header or a wrong row count, select no unit and write the reason to
+   the selection error log.
+4. After each machine-1 run ends, publish its `results.jsonl` with
+   `attempts publish` (all runs, every time, because a publish replaces the
+   list).
 
 ## How a worker will use it (worker-wiring milestone, not in this change)
 

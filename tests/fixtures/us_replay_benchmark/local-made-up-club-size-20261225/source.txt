@@ -1,0 +1,2 @@
+(a) A club member is a person who is active.
+(b) The size of a club is the number of its club members.
