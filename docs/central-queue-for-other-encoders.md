@@ -63,11 +63,15 @@ direct claim, not those inputs, is what tells the queue about the run.
 
    ```text
    uv run axiom-encode queue --branch central-queue-state check \
-     --citation <citation> --encoder-version <version> \
+     --citation <citation> --encoder-version <version> --person <login> \
      --git-remote https://github.com/TheAxiomFoundation/axiom-encode.git
    ```
 
-   Continue only when `free` is `true`. `complete: false` means that a list
+   The command prints JSON and exits 0 only when `free` and `complete` are
+   both `true`. It exits 3 when either is `false`, and 1 when the check
+   cannot run. Continue only when `free` is `true`: then the claim in step
+   2 passes the same checks, and is refused only if something changed in
+   between (`claims_open` must be `true` too). `complete: false` means that a list
    names only the queue's units, so `free` says nothing about a citation
    outside the queue: ask the queue owner to publish the lists with
    `--scope all`.

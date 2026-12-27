@@ -592,3 +592,67 @@ def test_an_encoding_heartbeat_on_a_revived_lease_never_starts_it(store, clock):
     )[DOC]
     assert answer["ok"] is False and answer["direct"] is True
     assert base.ledger(queue)[DOC]["state"] == "ready"
+
+
+def test_a_direct_claim_on_a_one_attempt_tree_counts_every_attempt(store):
+    """Known-bad: the first head judged attempts by version only, so a
+    citation refused under V1 above a member of a one-attempt package was
+    claimed directly under V2."""
+
+    queue = make_queue(store)
+    seed_open(queue, {"snap-us-az": [B], "tanf-us-az": [f"{DOC}/p1"]})
+    queue.set_package_policy("tanf-us-az", person="alice", one_attempt=True)
+    attempts_tests.publish(queue, [entry(DOC, "refused", V1)], scope="all")
+    with pytest.raises(QueueError, match="attempted"):
+        direct(queue, DOC, version=V2)
+    # A closed claim counts the same way: refused under V1 on B/x.
+    first = direct(queue, f"{OUTSIDE}/x", version=V1)
+    queue.report_citation(f"{OUTSIDE}/x", first["claim_id"], **MAX, outcome="refused")
+    assert direct(queue, f"{OUTSIDE}/x", version=V2)["state"] == "claimed"
+    seed(queue, {"wic-us-nh": [f"{OUTSIDE}/x/y"]})
+    queue.set_package_policy("wic-us-nh", person="alice", one_attempt=True)
+    with pytest.raises(QueueError, match="direct claim"):
+        direct(queue, OUTSIDE, version=V2, owner={"machine": "m3", "person": "carol"})
+
+
+def test_free_means_the_direct_claim_succeeds(store, clock):
+    """Property on a few states: ``check(C, V, person).free`` is true
+    exactly when a direct claim of C by that person succeeds."""
+
+    queue = make_queue(store)
+    seed_open(
+        queue,
+        {
+            "snap-us-az": [f"{DOC}/leased", f"{DOC}/ready"],
+            "tanf-us-az": [f"{B}/theirs"],
+            "wic-us-az": [f"{A}/once"],
+        },
+    )
+    queue.set_package_policy("tanf-us-az", person="alice", assigned_to="carol")
+    queue.set_package_policy("wic-us-az", person="alice", one_attempt=True)
+    global_tests.publish_holds(queue, ["us-tx/manual/hhsc/held"], scope="all")
+    attempts_tests.publish(
+        queue,
+        [entry(A, "refused", V1), entry("us-tx/manual/hhsc/tried", "candidate")],
+        scope="all",
+    )
+    claim(queue, package="snap-us-az", count=1)  # leases DOC/leased
+    taken = direct(queue, "us-tx/manual/hhsc/claimed")
+    assert taken["state"] == "claimed"
+    cases = [
+        DOC, f"{DOC}/leased", f"{DOC}/ready", f"{DOC}/ready/x", B,
+        f"{B}/theirs", A, f"{A}/once", "us-tx/manual/hhsc/held/a",
+        "us-tx/manual/hhsc/tried", "us-tx/manual/hhsc/claimed/a",
+        "us-tx/manual/hhsc/free",
+    ]  # fmt: skip
+    for citation in cases:
+        free = queue.check(citation, encoder_version=V2, person="bob")["free"]
+        try:
+            answer = direct(queue, citation, version=V2)
+        except QueueError:
+            answer = None
+        assert free == (answer is not None), citation
+        if answer is not None:
+            queue.release_citation(
+                citation, answer["claim_id"], **MAX, category="not-dispatched"
+            )

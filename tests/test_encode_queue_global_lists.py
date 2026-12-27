@@ -351,7 +351,7 @@ def test_the_cli_publishes_with_scope_all_and_checks_a_citation(tmp_path, capsys
     code, text = base.run(capsys, store_dir, "holds", "show")
     assert "2 holds of every row (scope all)" in text
     code, answer = base.run(capsys, store_dir, "check", "--citation", f"{OUTSIDE}/a")
-    assert code == 0 and answer["free"] is False
+    assert code == 3 and answer["free"] is False  # printed, then exit 3
     assert answer["holds"][0]["class"] == "corpus-text-loss:page-line"
     assert answer["holds"][0]["relation"] == "above"
     code, _ = base.run(capsys, store_dir, "check", "--citation", "bad")
@@ -369,8 +369,9 @@ def test_check_reads_only_the_backend_on_its_command_line(
     assert base.run_queue(["--repo", "example/repo", "check", "--citation", A]) == 1
     assert "never the GitHub API" in capsys.readouterr().err
     revision = (store_dir / ".revision").read_text()
+    # Free, but no list covers every citation (complete false): exit 3.
     assert (
-        base.run_queue(["--store-dir", str(store_dir), "check", "--citation", A]) == 0
+        base.run_queue(["--store-dir", str(store_dir), "check", "--citation", A]) == 3
     )
     assert json.loads(capsys.readouterr().out)["members"][0]["citation"] == A
     assert (store_dir / ".revision").read_text() == revision
@@ -388,9 +389,115 @@ def test_check_reads_the_state_branch_with_git_fetch(tmp_path, capsys, clock):
         "--branch", "central-queue-state", "check", "--citation", OUTSIDE,
         "--git-remote", repo.as_uri(), "--git-cache", str(tmp_path / "cache"),
     ]  # fmt: skip
-    assert base.run_queue(argv) == 0
+    assert base.run_queue(argv) == 3  # held: not free
     answer = json.loads(capsys.readouterr().out)
     assert answer["revision"] == base.git(repo, "rev-parse", "HEAD")
     assert [h["relation"] for h in answer["holds"]] == ["unit"]
     assert [a["relation"] for a in answer["attempts"]] == ["below"]
     assert answer["blocking_attempts"] == 1 and answer["complete"] is True
+
+
+# ------------------------------------------------------- second review
+
+
+def test_check_is_not_free_on_a_member_assigned_to_another_person(store):
+    """Known-bad: the first head said ``free`` for a member of a package
+    assigned to someone else, whose claim is refused to everyone else."""
+
+    queue = make_queue(store)
+    seed(queue, {"snap-us-az": [A], "tanf-us-az": [f"{DOC}/p1"]})
+    queue.set_package_policy("tanf-us-az", person="alice", assigned_to="carol")
+    for citation in (f"{DOC}/p1", DOC, f"{DOC}/p1/x"):
+        answer = queue.check(citation, encoder_version=V1)
+        assert answer["free"] is False and answer["assigned_elsewhere"] == 1
+        assert queue.check(citation, encoder_version=V1, person="bob")["free"] is False
+        assert queue.check(citation, encoder_version=V1, person="carol")["free"]
+    assert queue.check(A, encoder_version=V1)["free"] is True
+
+
+def test_check_uses_one_attempt_when_the_tree_has_a_one_attempt_member(store):
+    """Known-bad: the first head judged attempts by version only, so a unit
+    of a one-attempt package that machine 1 refused under V1 was free
+    under V2, while its package claim refuses it."""
+
+    queue = make_queue(store)
+    seed(queue, {"snap-us-az": [DOC, B], "tanf-us-az": [f"{A}/p1"]})
+    queue.set_package_policy("tanf-us-az", person="alice", one_attempt=True)
+    publish_attempts(
+        queue,
+        [entry(DOC, "refused", V1), entry(A, "refused", V1, source="run-2")],
+        scope="all",
+    )
+    # DOC: no one-attempt member on its tree, so V2 is free.
+    assert queue.check(DOC, encoder_version=V2)["free"] is True
+    # A: its child is a member of a one-attempt package: every attempt blocks.
+    answer = queue.check(A, encoder_version=V2)
+    assert answer["one_attempt"] is True and answer["free"] is False
+    assert queue.check(f"{A}/p1", encoder_version=V2)["free"] is False
+    assert claim(queue, package="tanf-us-az", encoder_version=V2) == []
+
+
+def test_free_means_the_member_can_be_claimed(store, clock):
+    """Property on a few states: for every member, ``free`` (for the person
+    who claims) is true exactly when that person's package claim gives it."""
+
+    queue = make_queue(store)
+    units = [f"{DOC}/{n}" for n in ("ready", "held", "tried", "leased", "mine")]
+    seed(
+        queue,
+        {
+            "snap-us-az": units,
+            "tanf-us-az": [f"{B}/theirs"],
+            "wic-us-az": [f"{B}/x/once"],
+        },
+    )
+    queue.set_package_policy("tanf-us-az", person="alice", assigned_to="carol")
+    queue.set_package_policy("wic-us-az", person="alice", one_attempt=True)
+    publish_holds(queue, [f"{DOC}/held"], scope="all")
+    publish_attempts(
+        queue,
+        [
+            entry(f"{DOC}/tried", "candidate", V1),
+            entry(f"{B}/x", "refused", V1, source="run-2"),
+        ],
+        scope="all",
+    )
+    leased = claim(queue, package="snap-us-az", count=1)
+    assert [x["citation"] for x in leased] == [f"{DOC}/ready"]
+    members = [*units, f"{B}/theirs", f"{B}/x/once"]
+    free = {
+        c for c in members if queue.check(c, encoder_version=V2, person="alice")["free"]
+    }
+    claimed = {
+        x["citation"] for x in claim(queue, machine="m2", count=10, encoder_version=V2)
+    }
+    assert free == claimed == {f"{DOC}/leased", f"{DOC}/mine"}
+
+
+def test_check_exits_0_only_when_free_and_complete(tmp_path, capsys):
+    store_dir = tmp_path / "q"
+    queue = make_queue(base.LocalFileStore(store_dir))
+    seed(queue, {"snap-us-az": [A]})
+    code, answer = base.run(capsys, store_dir, "check", "--citation", OUTSIDE)
+    assert code == 3 and answer["free"] is True and answer["complete"] is False
+    publish_holds(queue, [B], scope="all")
+    publish_attempts(queue, [entry(f"{B}/x")], scope="all")
+    code, answer = base.run(capsys, store_dir, "check", "--citation", OUTSIDE)
+    assert code == 0 and answer["free"] and answer["complete"]
+    code, answer = base.run(capsys, store_dir, "check", "--citation", B)
+    assert code == 3 and answer["free"] is False
+
+
+def test_a_filtered_unit_hold_names_the_members_below_it(store):
+    """Known-bad: the filtered list named only the held member, so code that
+    reads a unit hold as one unit (an older kit) claimed the members below."""
+
+    queue = make_queue(store)
+    seed(queue, {"snap-us-az": [f"{DOC}/p2", f"{DOC}/p2/i", f"{DOC}/p2/i/a", A]})
+    result = publish_holds(queue, [f"{DOC}/p2"], match=model.HOLD_MATCH_UNIT)
+    listed = sorted(h["citation"] for h in queue.hold_list()["holds"])
+    assert listed == [f"{DOC}/p2", f"{DOC}/p2/i", f"{DOC}/p2/i/a"]
+    assert result["held_below"]["corpus-holds"] == 2
+    # An exact reader (one unit per hold) now holds all three.
+    exact = {h["citation"] for h in queue.hold_list()["holds"]}
+    assert {x["citation"] for x in claim(queue, count=4)} - exact == {A}
