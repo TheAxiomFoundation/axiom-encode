@@ -34919,7 +34919,6 @@ def _companion_test_issues(
             reserves_expense_group,
             reserves_signed_copy_branch,
         )
-        from .rounding_condition import only_asks_for_rounding
 
         # These source-owned duties require their respective complete evidence.
         # Reserve them independently of candidate validity or runtime context.
@@ -34939,7 +34938,6 @@ def _companion_test_issues(
             and branch not in retirement_exception_branches
             and branch not in reserved_signed_branches
             and reviewed_readings.needs_pair(branch, source_text, readings)
-            and not only_asks_for_rounding(branch.text)
         )
         list_feedback: dict[SourceStructureBranch, str] = {}
         missing_exception_branches = _unwitnessed_exception_branches(
@@ -34963,6 +34961,15 @@ def _companion_test_issues(
             toggled_exception_selectors=toggled_exception_selectors,
             extract_numeric_occurrences=extract_numeric_occurrences,
             row_allocation=row_allocation,
+        )
+        from .rounding_condition import roundings_left
+
+        missing_exception_branches = roundings_left(
+            missing_exception_branches,
+            notes=list_feedback,
+            principal_rules=principal_rules,
+            principal_rule_paths=principal_rule_paths,
+            asserted_by_rule=asserted_by_rule,
         )
         from .printed_phaseout_definitions import definitions_left
 

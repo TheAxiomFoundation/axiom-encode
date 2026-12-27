@@ -2027,25 +2027,28 @@ excuse a drop even in a citation such as "Public Law 117-169, 2022". Numbers
 immediately after "section", "Act" or "Act," do not count. A correct last version
 that quotes both the old sentence and the one that repeals it is refused.
 
-**An amount that "is not a multiple of" its unit.** Rounding to a multiple of $50 leaves a
-multiple of $50 as it is. So this sentence says the same without its "if":
+**An amount that "is not a multiple of" its unit.** In this sentence the amount itself
+decides the "if":
 
 > If any increase under paragraph (1) is not a multiple of $50, such increase shall be
 > rounded to the next lowest multiple of $50.
 
-`complete-source-unit:tests/exception-pair-missing` asks for no pair of cases for it
-(`harness/rounding_condition.py`). The form is narrow:
+So no pair of cases can switch the condition alone, unless a file adds a yes/no fact that can
+contradict the amount. `complete-source-unit:tests/exception-pair-missing` takes the clause as
+shown by asserted values (`harness/rounding_condition.py`) when all of this holds:
 
-- The sentence is the whole clause, with its marker and one of three printed headings. It
-  has no other condition and no further consequence.
-- What isn't a multiple is an amount, an increase or an adjustment, named by a short list of
-  words. The same word, or "it", names what is rounded.
-- The unit is the same in both places. With two units the "if" would decide something.
-- The sentence says "rounded to the nearest", "next lowest" or "next lower" multiple.
+- The clause is this one sentence, with its marker and one of three printed headings. An
+  amount, an increase or an adjustment is rounded, named by a short list of words, and the
+  unit is the same number of dollars in both places. It says "rounded to the nearest", "next
+  lowest" or "next lower" multiple.
+- A rule of the clause's path reads the amount before the rounding. Each case that asserts
+  the rule also asserts that amount or has it as an input.
+- In each of these cases the result is a multiple of the unit, less than one unit away from
+  the amount.
+- In one case the amount is a multiple already, so it stays. In another it isn't.
 
-The rounding checks read the sentence as before. A rule that doesn't round is refused by
-`complete-source-unit:tests/rounding-formula-absent`. None of these checks asks for a case
-whose amount is a multiple already. The reviewer tries one: it has to stay as it is.
+Any other sentence or proof stays as it was; for this sentence the finding says what is
+missing. The rounding checks read the sentence as before, also for the direction.
 
 **One sentence on a duty and its breach.** For
 `complete-source-unit:tests/exception-pair-missing` the check usually takes the first
