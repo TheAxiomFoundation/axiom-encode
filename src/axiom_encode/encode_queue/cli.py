@@ -379,9 +379,17 @@ def _parser() -> argparse.ArgumentParser:
         "check",
         help="Print what keeps one citation from an encode: the holds, the "
         "attempts and the units of the queue on it, above it and below it. "
-        "Read only: with --git-remote it reads the state branch with git fetch.",
+        "Read only: with --git-remote it reads the state branch with git fetch. "
+        f"Exit 0 only when free and complete are both true; exit {CHECK_NOT_FREE} "
+        "when either is false (the JSON is printed in both cases); exit 1 when "
+        "the check cannot run.",
     )
     check.add_argument("--citation", required=True)
+    check.add_argument(
+        "--person",
+        help="Who would encode: a member of a package assigned to another "
+        "person is not free (default: every assigned package blocks).",
+    )
     check.add_argument(
         "--encoder-version",
         help="Count only the attempts that block this version (default: every "
@@ -929,7 +937,9 @@ def _check(args: argparse.Namespace) -> dict[str, Any]:
         temporary = Path(tempfile.mkdtemp(prefix="axiom-queue-check-"))
     try:
         queue = EncodeQueue(_export_store(args, temporary, "queue check"))
-        return queue.check(args.citation, encoder_version=args.encoder_version)
+        return queue.check(
+            args.citation, encoder_version=args.encoder_version, person=args.person
+        )
     finally:
         if temporary is not None:
             shutil.rmtree(temporary, ignore_errors=True)
@@ -1500,6 +1510,11 @@ def _backend_defaults(args: argparse.Namespace) -> None:
         args.repo = os.environ.get(ENV_REPO) or None
 
 
+# ``queue check`` printed its answer, and the citation is not free or the
+# lists do not cover it (``complete`` false). Not 1: the check did run.
+CHECK_NOT_FREE = 3
+
+
 def run_queue(argv: list[str]) -> int:
     args = _parser().parse_args(argv)
     _backend_defaults(args)
@@ -1518,4 +1533,6 @@ def run_queue(argv: list[str]) -> int:
         print(result)
     else:
         print(json.dumps(result, indent=1, sort_keys=True))
+    if args.queue_command == "check" and not (result["free"] and result["complete"]):
+        return CHECK_NOT_FREE
     return 0

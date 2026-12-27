@@ -438,7 +438,10 @@ axiom-encode queue ... holds show [--json]
   of the queue: a member of a package, or a unit with a ledger entry. The
   answer counts the rows it left out (`outside_queue`). A `unit` row that
   names no unit of the queue, but has units of the queue below it, holds
-  those units (fail closed); the answer counts them in `held_below`.
+  those units (fail closed); the answer counts them in `held_below`. A
+  `unit` row on a member also names, as holds of their own, the members
+  below it (also counted in `held_below`), so that code which reads a unit
+  hold as one unit (an older kit) holds them too.
 - **A seed or build after a publish.** The list records the members it was
   filtered against (`checked`, a digest per package). When a seed or build
   changes the members of a package, a new unit may be held by a row that the
@@ -727,9 +730,13 @@ axiom-encode queue --repo OWNER/NAME --branch central-queue-state attempts publi
 - The list records `"scope": "all"` and no `checked` digest. It was not
   filtered, so a seed or build never makes it stale: the "publish again
   after every seed or build" step goes away for it.
-- For units of the queue nothing changes: the filter already kept every row
-  that touches a member by the tree rule, and a `unit` row holds the units
-  below it in both scopes.
+- For units of the queue the list blocks the same units in both scopes,
+  for code that applies the rules of `HoldIndex`. The filtered list keeps
+  every `tree` row that touches a member, and names each member below a
+  held `unit` row as a hold of its own. A list with `scope: all` keeps each
+  row as the file names it: there a `unit` row holds the units below it only
+  for code that has the unit-below rule, so an older kit holds the row's own
+  unit only (it refuses the list anyway, see below).
 - The guards are the same. A publish from `scope: all` back to the filter
   shrinks the list and needs `--allow-shrink`.
 - Code older than the field refuses the list (an unknown field), so an older
@@ -761,17 +768,24 @@ every unit above it and every unit below it:
 ```text
 axiom-encode queue --branch central-queue-state check --citation <citation> \
   --git-remote https://github.com/OWNER/NAME.git --git-cache <folder> \
-  [--encoder-version V]
+  [--encoder-version V] [--person LOGIN]
 ```
+
+**Exit code:** 0 only when `free` and `complete` are both true; 3 when
+either is false (the JSON is printed in both cases); 1 when the check cannot
+run. A script that reads the JSON on any answer writes
+`... check ... || [ $? -eq 3 ]`.
 
 | Field | Content |
 | --- | --- |
 | `holds` | Each hold that applies, with `relation`: `unit`, `above` (the hold row is above `C`) or `below` |
 | `attempts` | Each attempt that applies, with `relation` and the `match` of the tree rule |
-| `blocking_attempts` | How many of them block `--encoder-version` (all of them without it) |
+| `blocking_attempts` | How many of them block `--encoder-version` (all of them without it, and all of them when `one_attempt` is true) |
+| `one_attempt` | `C`, a unit above it or a unit below it is a member of a `one_attempt` package, so every attempt blocks, as the claim of that package judges it |
 | `queue` | Units of the queue on, above or below `C` that are claimed, encoding, decided or attempted (the rows of the export) |
-| `members` | Members of a package on, above or below `C`, with the person the package is assigned to |
-| `free` | No hold, no blocking attempt and no such unit of the queue |
+| `members` | Members of a package on, above or below `C`, with the person the package is assigned to and its `one_attempt` |
+| `assigned_elsewhere` | How many members are in a package assigned to another person than `--person` (every assigned package without it) |
+| `free` | No hold, no blocking attempt, no such unit of the queue and no member assigned elsewhere |
 | `complete` | Both lists are published with `scope: all`. Otherwise `free` says nothing about a citation outside the queue |
 
 It reads like `attempts export`: only the backend on its command line

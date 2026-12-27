@@ -336,6 +336,19 @@ def _relation(other: str, citation: str) -> str | None:
     return None
 
 
+def _tree_members(work: _Work, citation: str) -> list[tuple[str, dict[str, Any], str]]:
+    """(unit, package, relation) of every member of a package on, above or
+    below ``citation``."""
+
+    found = []
+    for package in work.ranked():
+        for unit in (work.units(package["id"]) or {}).get("units", []):
+            relation = _relation(unit["citation"], citation)
+            if relation is not None:
+                found.append((unit["citation"], package, relation))
+    return found
+
+
 def _queue_members(work: _Work) -> tuple[list[str], set[str], dict[str, str]]:
     """The packages, the units of the queue (members and ledger units), and
     the digest of the members per package, for the filter of a published list."""
@@ -841,8 +854,11 @@ class EncodeQueue:
         ``scope="all"`` keeps every row, also the rows outside the queue,
         so a party outside the queue can check any citation
         (:meth:`check`). The list then records no ``checked`` digest and is
-        never stale. A ``unit`` row holds its unit and the units below it in
-        both scopes (:class:`model.HoldIndex`).
+        never stale. A ``unit`` row holds its unit and the units below it
+        (:class:`model.HoldIndex`). The filtered list also names each member
+        below a held member as a hold of its own, so that code which reads a
+        unit hold as one unit holds them too; a list with ``scope: all``
+        keeps the row as the file names it.
 
         Guards, because a publish replaces the whole list:
 
@@ -961,7 +977,11 @@ class EncodeQueue:
                     )
                     targets = [citation] if applies else []
                 elif citation in members:
-                    targets = [citation]
+                    # The unit and, by name, each member below it: code that
+                    # reads a unit hold as one unit (an older kit) holds them
+                    # too.
+                    targets = [citation, *below.get(citation, [])]
+                    held_below[label] += len(targets) - 1
                 else:
                     targets = below.get(citation, [])
                     held_below[label] += len(targets)
@@ -1490,7 +1510,11 @@ class EncodeQueue:
         }
 
     def check(
-        self, citation: str, *, encoder_version: str | None = None
+        self,
+        citation: str,
+        *,
+        encoder_version: str | None = None,
+        person: str | None = None,
     ) -> dict[str, Any]:
         """Everything that keeps ``citation`` from an encode now. Read only.
 
@@ -1501,7 +1525,11 @@ class EncodeQueue:
         (the rows of :meth:`central_attempts`), and the members of a package.
         ``free`` is true when nothing of that blocks it: no hold, no attempt
         that blocks ``encoder_version`` (every attempt when it is ``None``),
-        and no such unit of the queue. ``complete`` is true only when both
+        and no such unit of the queue, and no member of a package assigned to
+        another person than ``person`` (every assigned package when it is
+        ``None``). When the citation, a unit above it or a unit below it is
+        a member of a ``one_attempt`` package, every attempt blocks (as a
+        claim in that package would judge it). ``complete`` is true only when both
         lists are published with ``scope: all``; a list filtered to the queue
         does not name the rows outside it, so ``free`` then says nothing
         about a citation outside the queue.
@@ -1510,10 +1538,14 @@ class EncodeQueue:
         model.check_citation(citation)
         if encoder_version is not None:
             model.check_version(encoder_version)
+        if person is not None:
+            model.check_person(person)
         work = _Work(self._store.snapshot())
         work.packages()  # a closed or damaged queue refuses
         holds = work.hold_index()
         attempts = work.attempt_index()
+        tree_members = _tree_members(work, citation)
+        one_attempt = any(p.get("one_attempt") for _u, p, _r in tree_members)
         held = [
             {**summary, "relation": _relation(summary["citation"], citation)}
             for summary in model.hold_summary(holds.holds_for(citation))
@@ -1522,26 +1554,27 @@ class EncodeQueue:
             {**summary, "relation": _relation(summary["citation"], citation)}
             for summary in model.attempt_summary(attempts.attempts_for(citation))
         ]
-        blocking = attempts.blocking(citation, encoder_version, one_attempt=False)
+        blocking = attempts.blocking(citation, encoder_version, one_attempt=one_attempt)
         queue_rows = []
         for row in self._central_rows(work)["units"]:
             relation = _relation(row["citation"], citation)
             if relation is not None:
                 queue_rows.append({**row, "relation": relation})
-        members = []
-        for package in work.ranked():
-            units = work.units(package["id"])
-            for unit in (units or {}).get("units", []):
-                relation = _relation(unit["citation"], citation)
-                if relation is not None:
-                    members.append(
-                        {
-                            "citation": unit["citation"],
-                            "package": package["id"],
-                            "assigned_to": package.get("assigned_to"),
-                            "relation": relation,
-                        }
-                    )
+        members = [
+            {
+                "citation": unit,
+                "package": package["id"],
+                "assigned_to": package.get("assigned_to"),
+                "one_attempt": bool(package.get("one_attempt")),
+                "relation": relation,
+            }
+            for unit, package, relation in tree_members
+        ]
+        assigned = [
+            m
+            for m in members
+            if m["assigned_to"] is not None and m["assigned_to"] != person
+        ]
 
         def scope(index: Any) -> str | None:
             if not index.published:
@@ -1554,14 +1587,16 @@ class EncodeQueue:
             "encoder_version": encoder_version,
             "revision": work.snapshot.revision,
             "at": model.format_time(work.now),
-            "free": not held and not blocking and not queue_rows,
+            "free": not held and not blocking and not queue_rows and not assigned,
             "complete": all(v == model.LIST_SCOPE_ALL for v in lists.values()),
             "lists": lists,
             "holds": held,
             "attempts": tried,
             "blocking_attempts": len(blocking),
+            "one_attempt": one_attempt,
             "queue": queue_rows,
             "members": members,
+            "assigned_elsewhere": len(assigned),
         }
 
     # ------------------------------------------------------ worker operations
