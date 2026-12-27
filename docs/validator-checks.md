@@ -710,7 +710,8 @@ versions), in this order (`start_basis`):
   paragraphs under it too. Text that cannot be separated from its paragraphs, as
   for a slice, is read whole, and rows that cannot be read bar the snapshot; a
   parent that has no stored row says nothing. An end reads as a start here ("does
-  not apply after September 30, 2027"), which only takes the capture day away. An earlier or a
+  not apply after September 30, 2027"): it takes the capture day away, and it bars
+  a carried start before it. An earlier or a
   yearly date above takes nothing away. A manual block has no stored row above
   it, so the opening text of its page is not seen (#3015).
 
@@ -955,6 +956,16 @@ no start (`replacement_carry_refusal`). All of these hold:
   the rule prints a date, in the new or in the replaced module, whatever unit
   the text cites. The day on which the publisher last saved the page
   (`sitemap_lastmod`) bars the carry only where it bars the snapshot.
+- The text above the unit was read, and it prints no start word with a date after
+  the carried start, also when the unit itself prints a date. The reader is the
+  one of the `snapshot` basis: headings and own texts of the stored rows above. A
+  month with its year counts from its first day here. No record lifts this.
+  Limits: a parent that has no stored row says nothing; a year without a month
+  ("fiscal year 2021") and a date more than 30 characters after the start word
+  are not seen; "after October 2020" counts as a start in October, and "after
+  September 30, 2020" as one on that day; an end ("does not apply after September 30, 2027", "begin on or
+  before December 31, 2020") reads as a start and refuses the carry; so does a
+  dated sibling paragraph where the text above cannot be separated from it.
 
 For the unit text and the proof texts, a wider reader decides here
 (`carry_date_spans`). It also sees year ranges (`1994-95`, `2008/2009`), dates
@@ -1003,7 +1014,8 @@ every new module get neither the text nor the module.
 Known limits of the rule:
 
 - A date in the surrounding text (`surrounding-context.txt`: the parent's own
-  text or the other blocks of a manual page) is neither a basis nor a barrier. A
+  text or the other blocks of a manual page) is no basis. It is a barrier only as
+  a later start above the unit, for the snapshot and for a carried start. A
   page that states "effective 09/02/2025" in another block gives its date-silent
   blocks no start from that date: they start at the snapshot or at a metadata
   date, which can be later than the true start. The prompt says the same.

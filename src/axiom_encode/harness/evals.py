@@ -17536,13 +17536,11 @@ def _workspace_start_date_evidence(
     )
     if not isinstance(requested, str) or not requested.strip():
         return None
-    return replace(
-        candidate_start_date_evidence(
-            requested.strip(),
-            source_metadata,
-            local_corpus_release,
-            amendment_context=amendment_context,
-        ),
+    return candidate_start_date_evidence(
+        requested.strip(),
+        source_metadata,
+        local_corpus_release,
+        amendment_context=amendment_context,
         replaced_module=_REPLACED_MODULE.get(),
     )
 

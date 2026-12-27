@@ -27,7 +27,6 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
-from dataclasses import replace
 from datetime import date
 from typing import Any, Final
 
@@ -231,13 +230,11 @@ def promotion_start_basis(
         is not None
     ):
         return None
-    evidence: StartDateEvidence = replace(
-        candidate_start_date_evidence(
-            corpus_citation_path,
-            {"source_attestation": dict(source_attestation)},
-            local_corpus_release,
-            amendment_context=amendment_context,
-        ),
+    evidence: StartDateEvidence = candidate_start_date_evidence(
+        corpus_citation_path,
+        {"source_attestation": dict(source_attestation)},
+        local_corpus_release,
+        amendment_context=amendment_context,
         replaced_module=replaced_module,
     )
     payload = yaml.safe_load(rulespec_content)
