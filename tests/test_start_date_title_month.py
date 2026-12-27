@@ -320,7 +320,7 @@ def test_rows_that_cannot_be_read_support_no_page_date(tmp_path, monkeypatch):
     ("page_date", "offered"),
     [("2024-08-13", "2024-08-13"), ("2026-07-17", "2026-08-01")],
 )
-def test_the_first_prompt_is_the_same_with_and_without_the_check(
+def test_the_first_prompt_offers_no_date_that_the_check_refuses(
     tmp_path, monkeypatch, page_date, offered
 ):
     """A date that the check refuses, and the capture day (the snapshot floor)."""
@@ -336,7 +336,6 @@ def test_the_first_prompt_is_the_same_with_and_without_the_check(
         monkeypatch.chdir(tmp_path)
         _unit, workspace, prompt = _sliced_workspace(tmp_path / name, release, unit)
         text = str(prompt).replace(str(tmp_path / name), "<root>")
-        assert f"`{offered}`" in text
         return workspace.start_date_evidence, text
 
     checked, with_check = built("with")
@@ -346,4 +345,8 @@ def test_the_first_prompt_is_the_same_with_and_without_the_check(
     assert sde.available_start_bases_text(
         checked, SILENT
     ) != sde.available_start_bases_text(unchecked, SILENT)
-    assert with_check == without_check
+    refusal = "names the month of the amounts"
+    assert refusal in with_check and refusal not in without_check
+    # The offer is the sentence of the date in the start rule, not the metadata file.
+    assert f"`{offered}`" in without_check
+    assert with_check != without_check
