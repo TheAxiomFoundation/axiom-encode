@@ -28,6 +28,7 @@ EXTRA = {
     "replaced_wording": "replaced_by",
     "fixed_by_law": "fixed_by",
     "joined_words": "pairs",
+    "amount_row": "signs",
     "no_amount": "numbers",
 }
 
@@ -215,6 +216,39 @@ def validate_joined(row):
     require(not re.search(r"\d", _LABEL_OR_DATE.sub(" ", rest)))
 
 
+# One stored row of a table of SNAP amounts, whole: the numbers of the columns, the
+# month and its year, the amounts by group size up to "or more", three allowances
+# with their names, and the amounts of two more columns.
+_AMOUNT_ROW = re.compile(
+    r"1 2 3 4 5 6 7\n\n(?P<month>(?:[1-9]|1[0-2])/[0-9]{2})\n\n"
+    rf"(?P<sizes>(?:[1-9](?:-[1-9])? AG = {_WHOLE_DOLLARS}\n\n)+)"
+    rf"(?P<last>[1-9]\+ AG) = {_WHOLE_DOLLARS}\n\n"
+    rf"HCS = {_WHOLE_DOLLARS}\n\nNHCS = {_WHOLE_DOLLARS}\n\nOUS = {_WHOLE_DOLLARS}\n\n"
+    rf"{_WHOLE_DOLLARS}\n\n{_WHOLE_DOLLARS}(?:\.[0-9]{{2}})?"
+)
+
+
+def validate_amount_row(row):
+    """The sizes start at 1 and leave none out, and "or more" goes on from them."""
+    text = row["text"]
+    form = _AMOUNT_ROW.fullmatch(text) if isinstance(text, str) else None
+    require(form and row["physical_start"] == 0)
+    require(text_sha256(text) == row["source_text_sha256"])
+    require(row["signs"] == [form["month"], form["last"]])
+    size = 1
+    for low, high in re.findall(r"([1-9])(?:-([1-9]))? AG", form["sizes"]):
+        require(int(low) == size and (not high or size < int(high)))
+        size = int(high or low) + 1
+    require(form["last"] == f"{size}+ AG")
+
+
+def signs(row):
+    """The places of an entry's signs that stand for no computation."""
+    if row["reading"] == "amount_row":
+        return {row["text"].index("/"), row["text"].index("+")}
+    return {i for i, _ in joined_slashes(row["text"])}
+
+
 _NUMBER_KINDS = (
     "section_number",
     "form_number",
@@ -323,6 +357,13 @@ def number_discharges(cite, text) -> tuple[StructuralLabelDischarge, ...]:
                 StructuralLabelDischarge(RULE_NO_AMOUNT, place, clause)
                 for place in places
             )
+    for row in matching(cite, text, joined=True):
+        if row["reading"] == "amount_row":
+            # The line breaks around the month count to its number.
+            a, b = _AMOUNT_ROW.fullmatch(row["text"]).span("month")
+            result.append(
+                StructuralLabelDischarge(RULE_NO_AMOUNT, (a - 2, b + 2), span(row))
+            )
     return tuple(result)
 
 
@@ -342,10 +383,12 @@ def parse(raw):
         )
         extra = EXTRA[row["reading"]]
         fields = FIELDS | ({extra} if extra else set())
-        if extra in ("pairs", "numbers"):
+        if extra in ("pairs", "signs", "numbers"):
             require(set(row) == fields - {"operand_words"})
             if extra == "pairs":
                 validate_joined(row)
+            elif extra == "signs":
+                validate_amount_row(row)
             else:
                 validate_numbers(row)
         else:
@@ -444,7 +487,7 @@ def matching(cite, text, *, joined=False, numbers=False):
         for r in load():
             if not cite or cite != r["citation_path"]:
                 continue
-            if (r["reading"] == "joined_words") != joined:
+            if (r["reading"] in ("joined_words", "amount_row")) != joined:
                 continue
             if (r["reading"] == "no_amount") != numbers:
                 continue
