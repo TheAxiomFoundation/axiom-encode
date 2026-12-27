@@ -2090,6 +2090,26 @@ which amount a share is taken of, whether each sum counts each person once, and 
 decides which branch applies. A printed limit on such an amount ("more than $35") is
 refused as before, and so is a rounding on a sum.
 
+The condition of such a sum or count may be a `Judgment` with `entity: Person` in the
+same file. It has one value for each person and none for the household. The check
+doesn't ask for its value in the household's own case if all of this holds:
+
+- This file's cases assert the rule with `holds` and with `not_holds`. An undetermined
+  answer shows neither.
+- Neither the rule nor anything of the file that it reads, however far down, has a
+  second version. The file declares each of them once, by a name of letters, digits and
+  underscores, and no `sets` record of the file gives one its versions. The rule reads a relation by the relation's own name, not under its member's
+  name, through another relation of the file or along a path, and each rule holds its
+  formula in its versions.
+- In the branch that the case takes, of the formula that uses the amount, each name
+  stands once. Words such as `max` and `and` count as names here.
+
+Otherwise the case has to give the condition's value, as before. An added-up amount that
+is a rule of its own needs its asserted value in the same case either way. A reviewer
+also looks at whether one household in the cases has both kinds of person, how often a
+share is applied, also in a rule that the formula reads, and whether an imported rule
+that the condition reads changes between the dates of the cases.
+
 **The phaseout definitions of Rev. Proc. 2025-32, section 4.06, and Rev. Proc. 2026-35,
 section 3.06.** Both sections, for 2026 and for 2027, say twice that an amount is met by
 "adjusted gross income (or, if greater, earned income)". For
@@ -2365,8 +2385,8 @@ A correct rule can still be refused if it compares, limits or rounds the product
 builds the level from a first amount and an addition for each person; put the product,
 or the level, in a rule of its own. A clause with another percentage or a yearly amount,
 a clause on any other amount, and the caption of a table of incomes are read as before,
-so their date still asks for a division. That demand also lets some wrong formulas pass,
-such as the rate times another amount divided by 12.
+so their date still asks for a division. There a reviewer looks at which amount the rate
+is applied to, and whether the division by 12 belongs to that amount.
 
 ## The heading of a tax form
 
@@ -2407,10 +2427,9 @@ Limits:
   sentences below the clause, such as "Only residents of Ontario can claim it." or
   "whichever amount is less": is each one in the module, and does it apply to every
   output that it belongs to?
-- A pair that was counted for the heading is now free for another condition, even for
-  one with which it only shares a word. On form T2036, a pair about minimum tax counts
-  for "If you must pay minimum tax and you were a resident of Manitoba" though nobody
-  in it lives in Manitoba.
+- The heading takes up no pair of cases. A reviewer looks at whether every condition has
+  a pair that meets all of it. On form T2036, "If you must pay minimum tax and you were a
+  resident of Manitoba" needs a person who lives in Manitoba.
 - The advisory check `complete-source-unit:source-explicit-conditions/gates-collapsed`
   still reads the marking's "when" as a condition if an output quotes this clause of
   form T2036 as proof of its formula. Its finding also withholds the evidence for the

@@ -147,6 +147,44 @@ A stale binding, unreadable registry or uncertain position retains the demand.
 When a module doesn't meet an entry, today's demands stay, and one of today's
 findings says what would meet it. A module that meets today's demands passes.
 
+## What the module's reviewer reads
+
+The generalist reviewer of a module reads the entries for the module's unit: in
+`encode`, in the second review before an apply, in `promote-reviewed-candidate
+--require-review` and in `review-record create`. An entry applies as in the
+complete-source check: its path is the unit's, its digest is that of the stored text,
+its words stand in that text exactly at `physical_start`, and the whole list is valid.
+In `encode` that is the path that the check takes, also when only the source
+attestation or the module names it.
+
+The review context of the prompt then ends with a quoted block. It has one line of JSON
+for each entry: `physical_start`, `text`, `reading` with the field of that reading,
+`reason`, `reviewer_must_verify` and `not_examined`. So write each point of
+`reviewer_must_verify` for a reader who has the source text, the module and its cases.
+The lines above the block say that the check can take a reading as given where the
+entry's other conditions hold, not that it did: `encode` runs the
+complete-source check only with `--require-complete-source-unit`, and where the cases
+lack the evidence for an entry, the check's demand stays.
+
+With an entry, the reviewer sees the stored text with its own line endings, so that
+`physical_start` counts the characters of the text shown. Each text in the prompt that
+isn't one of its instructions stands in a quoted block that carries its digest, in a
+review of one call too: the source text, the module, its companion test, the surrounding
+law text, the oracle results, a validator's message, the name of a check that the encoder
+doesn't know, and a module that is replaced, with its path.
+
+A review in several calls shows the block in each call. The entries, the source text,
+the module and its companion test are shown whole. The other texts keep the limits that
+they have without an entry: the first ten warnings with up to 6,000 characters each and
+the first three issues of an oracle. A source text is cut into calls by the same rule as
+without an entry. Only where that gives no review is it also cut at line ends that are
+no line feed. The review is incomplete (`review_incomplete`), never passed, and no call
+is made, if a prompt with entries is above 120,000 bytes or if the source excerpt is
+another text than the one that the entries are bound to. Line endings and blanks around
+the text make no other text. A unit without an entry has no such block in its prompt.
+The answers come back as issues of the review; no code reads them for a point. The four
+reviewers of `validate` get no source excerpt of their own and no entries.
+
 ## Numbers that only name something
 
 A `no_amount` entry quotes the exact clause, including any square brackets.
