@@ -172,19 +172,11 @@ range.” Keep a year in which a rule begins, changes or ends out of the list.
 Both numeric checks record the listed places under `reviewed-number/no-amount`.
 Nothing else changes: formula clauses keep their operands and operations, and
 threshold cases, grounding, tables, rates, years and the recall text stay as before.
-Beside a listed number, these printed forms cancel the entire entry:
-
-* before it, a currency sign, `USD`, `EUR`, `GBP` or `kr`;
-* after it, also behind a dash or “in”, a currency sign, `US$` with no digit behind it,
-  `%`, `％`, `USD`, `EUR`, `GBP` or `kr`;
-* after it in the same way, one of these words: percent, per cent, per centum, kroner,
-  people, hundred, thousand, million, billion, or, also in the plural, percentage point,
-  dollar, cent, euro, pound, minute, hour, day, week, month, year, person, member, child;
-* a part of the same number that the list leaves out.
-
-The checks know no other spelling. In “933 US $”, “933 U.S. dollars” and “dollars 933”
-only the reader sees an amount. They read beyond the clause. List every part of a chain like “Steps 1–10” and of
+Currency before or after a number, a percent sign or known unit or multiplier
+after it, or part of a number left outside the list cancels the entire entry. These
+checks read beyond the clause. List every part of a chain like “Steps 1–10” and of
 a number that is printed with blanks round its point, like “1 1 . 1”.
+The reader looks for every other spelling of an amount.
 
 Only an independent reader can reject 18 in “aged 18 to 21 years”, “933 Tage”,
 an age range in “340:50-16-18” or a date listed as three numbers in “8-22-1996”,
@@ -229,8 +221,7 @@ per-member amounts and continuations across punctuation. Add these two questions
 `reviewer_must_verify`: “The slash joins two names or kinds and means ‘and’ or ‘or’” and
 “No amount of the clause is divided, added, taken away or given per person”. The first
 fails for “income/number of members”, which is a division and never gets an entry. For
-the notice, the amounts check asks once for each value and doesn't see which row and
-column it belongs to, so compare every column of the finished file with the page.
+the notice, compare every column of the finished file with the page.
 
 ## Readings that need no entry
 

@@ -357,6 +357,7 @@ BASIC = "Basic Utility $419 $434 $388 $402 $355 $368"
         NOTICE.replace("October 1, 2026", "February 29, 2028")
         .replace("$1023", "$1,048")
         .replace("$32 $33", "$33 $35"),
+        NOTICE.replace("$419 $434", "$9 $1,234,567"),
     ],
 )
 def test_the_notice_loses_only_its_two_slashes(monkeypatch, text):
@@ -433,9 +434,12 @@ def test_no_other_line_stands_in_the_notice(sentence):
         ("$419", "$419.00"),
         ("$1,062", "$1,06"),
         ("$1,062", "$1062,062"),
+        ("$1,062", "$1,0022"),
+        ("$419", "$4\uff199"),
         # The headings are one line.
         ("Nassau/ Suffolk", "Nassau/\nSuffolk"),
         ("Nassau/ Suffolk", "Nassau/  Suffolk"),
+        ("Nassau/ Suffolk", "Nassau/Suffolk"),
         ("Nassau/ Suffolk", "Income/ Members"),
         ("Nassau/Suffolk", "Nassau / Suffolk"),
         ("NYC Old SUA NYC New SUA", "NYC New SUA NYC Old SUA"),
@@ -463,6 +467,13 @@ def test_a_notice_of_another_form_is_refused(old, new):
     text = NOTICE.replace(old, new, 1)
     assert text != NOTICE
     refuse(text)
+
+
+def test_both_slashes_of_the_notice_are_listed_and_its_date_exists():
+    with pytest.raises(ValueError):
+        rr.parse(json.dumps(entry(NOTICE, pairs=COUNTIES[:1])))
+    with pytest.raises(ValueError):
+        list(rr.joined_slashes(NOTICE.replace("October 1, 2026", "February 29, 1900")))
 
 
 @pytest.mark.parametrize(

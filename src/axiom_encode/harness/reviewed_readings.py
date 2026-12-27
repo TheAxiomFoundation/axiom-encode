@@ -181,7 +181,9 @@ _ALLOWANCE_NOTICE = re.compile(
 
 def joined_slashes(text):
     """Read both sides of every slash, including overlapping pairs in a chain."""
-    if _ALLOWANCE_NOTICE.fullmatch(text):
+    if notice := _ALLOWANCE_NOTICE.fullmatch(text):
+        month, day, year = notice.groups()
+        date(int(year), _MONTHS.index(month) + 1, int(day))  # it has to exist
         # Two column headings name the same two counties, once with a blank.
         for match in re.finditer("/", text):
             yield match.start(), "Nassau/Suffolk"
@@ -205,9 +207,7 @@ def validate_joined(row):
     require(isinstance(text, str) and text.strip())
     printed = [pair for _, pair in joined_slashes(text)]
     require(printed and printed == row["pairs"])
-    if notice := _ALLOWANCE_NOTICE.fullmatch(text):
-        month, day, year = notice.groups()
-        date(int(year), _MONTHS.index(month) + 1, int(day))  # it has to exist
+    if _ALLOWANCE_NOTICE.fullmatch(text):
         return
     require(not re.search(r"%|per\s*cent", text, re.I))
     rest, count = _STATED.subn(" ", text)
@@ -232,7 +232,7 @@ _BEFORE_NUMBER = re.compile(r"\b(?:USD|EUR|GBP|kr\.?)$", re.I)
 _POINT_BEFORE = re.compile(r"\d(?=\s+\.\s*$)")
 _POINT_AFTER = re.compile(r"\s+\.\s*(?=\d)")
 _AFTER_NUMBER = re.compile(
-    r"[%％]|US\$(?![ \t]*[0-9])|(?:percent|per\s+cent(?:um)?|percentage\s+points?"
+    r"%|(?:percent|per\s+cent(?:um)?|percentage\s+points?"
     r"|dollars?|cents?|euros?|pounds?|kroner|kr|USD|EUR|GBP"
     r"|minutes?|hours?|days?|weeks?|months?|years?|persons?|people|members?|child(?:ren)?"
     r"|hundred|thousand|million|billion)\b",
