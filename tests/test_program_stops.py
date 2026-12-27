@@ -310,29 +310,99 @@ def test_a_list_of_things_is_refused(program: Program, thing: str, formula) -> N
     ]
 
 
-def test_a_list_of_things_is_refused_wherever_it_is_read(program: Program) -> None:
-    # The list of a person, behind a filter, two files away from the output.
-    bills = _of("bill_of_person", "Payment", "Person")
-    late = {
-        "name": "late_bill",
+def _filter(name: str, source: str, formula: str, *pair: str) -> dict:
+    return {
+        "name": name,
         "kind": "derived_relation",
         "derived_relation": {
             "arity": 2,
-            "source_relation": "bill_of_person",
-            "slot_entities": ["Payment", "Person"],
+            "source_relation": source,
+            "slot_entities": list(pair),
         },
-        "versions": [{"effective_from": "2026-01-01", "formula": "price > 10"}],
+        "versions": [{"effective_from": "2026-01-01", "formula": formula}],
     }
+
+
+def _reads_things(program: Program) -> str:
+    """The one refusal, and that it is the one for a list of things."""
+
+    [reason] = program.reasons()
+    assert "The engine takes a list that nobody gave for an empty one" in reason
+    return reason.partition(". The engine takes")[0]
+
+
+def test_a_list_of_things_is_refused_wherever_it_is_read(program: Program) -> None:
+    # The list of a person, behind a filter, two imports away from the output.
+    bills = _of("bill_of_person", "Payment", "Person")
+    late = _filter("late_bill", "bill_of_person", "price > 10", "Payment", "Person")
     owes = _yes("owes", "len(late_bill) > 0", entity="Person")
     program.file("bills", bills, late, owes)
-    out = _yes("out", "count_where(member_of_home, owes) > 0")
-    program.file("root", RELATION, out, imports=("bills",))
+    program.file("middle", _yes("late", "owes", entity="Person"), imports=("bills",))
+    out = _yes("out", "count_where(member_of_home, late) > 0")
+    program.file("root", RELATION, out, imports=("middle",))
     program.map()
     write_facts(program.root, {"price": ("Payment", "amount")}, program.lists())
+    assert _reads_things(program) == (
+        f"people late_bill: {MANUAL}/bills#owes reads a list of Payment of a Person"
+    )
+
+
+@pytest.mark.parametrize("thing", ["Asset", "CoverageMonth", "Payment"])
+def test_the_things_of_somebody_on_the_list_are_a_list_too(
+    program: Program, thing: str
+) -> None:
+    # Whoever is among the payees of a payment has that one, and maybe others.
+    payees = _of("payees", "Person", thing)
+    multiple = _yes("multiple", "len(payees) > 1", entity="Person")
+    out = _yes("out", "count_where(payees, multiple) > 0", entity=thing)
+    program.file("root", payees, multiple, out)
+    program.map()
+    assert _reads_things(program) == (
+        f"people payees: {MANUAL}/root#multiple reads a list of {thing} of a Person"
+    )
+
+
+def test_a_filter_may_count_what_it_filters(program: Program) -> None:
+    payees = _of("payees", "Person", "Payment")
+    multi = _filter("multi", "payees", "len(payees) > 1", "Person", "Payment")
+    out = _yes("out", "len(multi) > 0", entity="Payment")
+    program.file("root", payees, multi, out)
+    program.map()
+    assert _reads_things(program) == (
+        f"people payees: {MANUAL}/root#multi reads a list of Payment of a Person"
+    )
+
+
+def test_a_filter_may_ask_for_a_member_of_another_list(program: Program) -> None:
+    # The engine takes the bare name for the list, and finds nobody on it.
+    seniors = _of("seniors", "Person", "Household")
+    old = _filter("old", "member_of_home", "seniors", "Person", "Household")
+    program.file("root", RELATION, seniors, old, _yes("out", "len(old) > 0"))
+    program.map()
     [reason] = program.reasons()
     assert reason.startswith(
-        f"people late_bill: {MANUAL}/bills#owes reads a list of Payment of a Person."
+        f"people seniors: {MANUAL}/root#old asks for the Household of a Person"
     )
+
+
+def test_a_list_may_have_the_name_of_a_word(program: Program) -> None:
+    out = _rule("out", "Household", "Integer", "len(case)")
+    program.file("root", _of("case", "Payment", "Household"), out)
+    program.map()
+    assert _reads_things(program) == (
+        f"people case: {MANUAL}/root#out reads a list of Payment of a Household"
+    )
+
+
+def test_a_value_with_the_name_of_a_list_is_no_list(program: Program) -> None:
+    unused = _of("payment", "Payment", "Household")
+    program.file("root", RELATION, unused, _usd("out", "sum(member_of_home.payment)"))
+    program.map()
+    write_facts(program.root, {"payment": ("Person", "amount")}, program.lists())
+    result = program.assemble()
+    assert result.refusals == []
+    [people] = result.report["lists"]
+    assert people["fills"] == [f"{MANUAL}/root#relation.member_of_home"]
 
 
 def test_an_answer_about_one_thing_reads_no_list(program: Program) -> None:

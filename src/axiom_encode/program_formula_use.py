@@ -15,7 +15,7 @@ reading. Callers treat both as "cannot tell", never as "fits".
 from __future__ import annotations
 
 import functools
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 
 YES_NO = "yes or no"
@@ -149,6 +149,26 @@ def formula_relations(formula: str) -> frozenset[str]:
             found.add(node.args[0].id)
         nodes.extend(fn.children(node))
     return frozenset(found)
+
+
+def lists_read(
+    formula: str, lists: Collection[str], *, of_a_filter: bool
+) -> frozenset[str]:
+    """Those of ``lists`` that ``formula`` reads, as the engine reads it.
+
+    It reads a list in ``len``, ``sum``, ``count_where`` and ``sum_where``. In the
+    formula of a filter it also takes a yes or no with a list's name for the list: is
+    this member on it? A value with a list's name, as in ``members.payment``, is none.
+    """
+
+    found = set(formula_relations(formula))
+    if of_a_filter:
+        yes_no = Measure(YES_NO)
+        uses = formula_uses(formula, yes_no, lambda _: None) or ()
+        found |= {
+            use.name for use in uses if (use.needs, use.members_of) == (yes_no, None)
+        }
+    return frozenset(found.intersection(lists))
 
 
 def formula_uses(

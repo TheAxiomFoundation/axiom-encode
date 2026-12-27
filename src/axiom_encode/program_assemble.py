@@ -159,6 +159,7 @@ from axiom_encode.program_formula_use import (
     formula_names,
     formula_relations,
     formula_uses,
+    lists_read,
     measure_of,
     misfit,
 )
@@ -442,7 +443,8 @@ def formula_reads(text: str) -> set[str]:
 
     parsed = formula_names(text or "")
     if parsed is not None:
-        return {name for name in parsed if name not in _FORMULA_WORDS}
+        lists = formula_relations(text or "")
+        return {name for name in parsed if name in lists or name not in _FORMULA_WORDS}
     names = formula_identifiers(text or "")
     called = set(_CALL.findall(text or ""))
     reads: set[str] = set()
@@ -1566,15 +1568,15 @@ def _count_misfit(
     if member is None:
         return f"{reader.ref} is about {own}, and {base.ref} relates {pair}"
     if member != PERSON:
-        # Somebody who is counted in this relation has at least that household.
-        if through == base:
-            return None
         if member in _THINGS:
             return (
                 f"{reader.ref} reads a list of {member} of a {own}. The engine takes a "
                 "list that nobody gave for an empty one, and the program has no stop "
                 "for that yet"
             )
+        # Somebody who is counted in this relation has at least that household.
+        if through == base:
+            return None
         way_out = (
             f"ask about the {member} instead, with a rule that counts the {own} in "
             f"{base.ref}"
@@ -1620,9 +1622,13 @@ def _people_counted(
             continue
         seen.add((reader, through))
         bases: set[Rule] = set()
-        for name in reader.reads:
-            if name not in homes:
-                continue
+        source = _short(reader.source) if reader.source is not None else None
+        lists = {
+            name
+            for formula in reader.formulas
+            for name in lists_read(formula, homes, of_a_filter=source is not None)
+        }
+        for name in sorted(lists | ({source} & homes.keys())):
             home = _relation_of(reader, name, homes)
             if home is None:
                 files = " and ".join(item.module for item in homes[name])
@@ -1640,7 +1646,7 @@ def _people_counted(
                 continue
             bases.add(base)
             queue.append((home, base))
-            if reader.source is not None and _short(reader.source) == name:
+            if name not in lists:
                 continue  # what a filter filters is counted by its reader
             if stopless := _count_misfit(reader, base, output, through):
                 against.append((name, stopless))
@@ -1648,8 +1654,8 @@ def _people_counted(
                 people.add(base)
         inside = next(iter(bases)) if len(bases) == 1 else None
         for name in reader.reads:
-            rule = known.get(name) if name not in homes else None
-            if rule is None:
+            rule = known.get(name)
+            if rule is None or _is_relation(rule):
                 continue
             same = _own_entity(rule) in (None, _own_entity(reader))
             queue.append((rule, through if same else inside))
