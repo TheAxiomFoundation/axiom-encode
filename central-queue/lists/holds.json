@@ -1,0 +1,114 @@
+{
+ "checked": {
+  "income_tax-us-nd": "43d3aaeaf2aa449fa9c8f8d73448e4165bbb089f192254ebf6098888fbedfb2e",
+  "income_tax-us-pa": "98bd80030cb64857b08964829bcaa990e49636198dcb2fbac18f4116f6e80807",
+  "income_tax-us-ut": "3e5a692ff72714f8fce01d0f38b3b196de468fef053a90101e82078c730cfc00",
+  "snap-us-al": "7e87dd8c9dedb90ff675dcb080e1562ef52bcb5702f8c82f646910ae08b8a666"
+ },
+ "holds": [],
+ "published_at": "2026-12-27T15:21:52Z",
+ "published_by": "PavelMakarchuk",
+ "schema": "axiom-encode/central-queue/holds/v1",
+ "sources": {
+  "children-first": {
+   "kind": "signing",
+   "match": "unit"
+  },
+  "class-excluded": {
+   "kind": "signing",
+   "match": "unit"
+  },
+  "class-needs-decision": {
+   "kind": "signing",
+   "match": "unit"
+  },
+  "corpus-holds": {
+   "kind": "queue",
+   "match": "tree"
+  },
+  "signing-az-path-17": {
+   "kind": "signing",
+   "match": "unit"
+  },
+  "signing-check-marks-lost-1224": {
+   "kind": "signing",
+   "match": "unit"
+  },
+  "signing-computable-clause-deferred": {
+   "kind": "signing",
+   "match": "unit"
+  },
+  "signing-content-fault-1224": {
+   "kind": "signing",
+   "match": "unit"
+  },
+  "signing-corpus-text": {
+   "kind": "signing",
+   "match": "unit"
+  },
+  "signing-effective-from": {
+   "kind": "signing",
+   "match": "unit"
+  },
+  "signing-lands-after-neighbour": {
+   "kind": "signing",
+   "match": "unit"
+  },
+  "signing-lead-in": {
+   "kind": "signing",
+   "match": "unit"
+  },
+  "signing-medicaid-check-box": {
+   "kind": "signing",
+   "match": "unit"
+  },
+  "signing-name-collision": {
+   "kind": "signing",
+   "match": "unit"
+  },
+  "signing-open-interpretation": {
+   "kind": "signing",
+   "match": "unit"
+  },
+  "signing-page-effective-date": {
+   "kind": "signing",
+   "match": "unit"
+  },
+  "signing-pinned-text-pr1159": {
+   "kind": "signing",
+   "match": "unit"
+  },
+  "signing-pl119-21": {
+   "kind": "signing",
+   "match": "unit"
+  },
+  "signing-pl119-21-next2814": {
+   "kind": "signing",
+   "match": "unit"
+  },
+  "signing-regulation-overridden": {
+   "kind": "signing",
+   "match": "unit"
+  },
+  "signing-release-boxes": {
+   "kind": "signing",
+   "match": "unit"
+  },
+  "signing-scope-wait": {
+   "kind": "signing",
+   "match": "unit"
+  },
+  "signing-source-currency": {
+   "kind": "signing",
+   "match": "unit"
+  },
+  "signing-text-conflict": {
+   "kind": "signing",
+   "match": "unit"
+  },
+  "signing-va-ar": {
+   "kind": "signing",
+   "match": "unit"
+  }
+ }
+}
