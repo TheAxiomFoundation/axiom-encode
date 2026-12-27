@@ -19,10 +19,12 @@ Rules (US units; registered in ``numeric_recall_structural_labels``):
     ``<title> CFR § <section><paragraphs>`` and ``<title> U.S.C. § <section>
     <paragraphs>``: every number of one citation, also when a paragraph has a
     space before its closing mark (``(b)(3 )``) or lost the mark before the next
-    paragraph (``(d(1)``).
+    paragraph (``(d(1)``). A title that a number or a sign before it binds (``From
+    5 to 7 CFR § 273.9 days``) is no citation. The title of ``7 CFR § 273.9`` has
+    its own rule (``_us_cfr_section_sign_title_spans``), so this one leaves it.
 ``citation/section-sign-list``
     ``§§ <part>.<n>, <part>.<n> and <part>.<n>``: the sections of one part.
-``citation/state-rule-number``
+``citation/state-code-number``
     The rule numbers of a state code in their full shape: Oregon ``461-110-0530``
     (also with a space or a line break at a hyphen), Washington ``388-02 WAC``
     and ``WAC 388-02-0005``, Michigan ``Mich Admin Code, R 400.3151 - 400.3180``
@@ -35,10 +37,10 @@ Rules (US units; registered in ``numeric_recall_structural_labels``):
     A section of the manual chapter that the citation path names
     (``540-resources`` owns ``540.312``, ``2600-...`` owns ``2640.0118``), after
     ``Section``, ``§``, ``see``, ``refer to`` or the handbook's ``HB``, with a
-    list; or a label of three decimals that opens a line with its title. A label
-    with one digit behind the point needs the word or the sign for a section
-    (``Section 540.5``, not ``see 540.5``). A label with a number behind it
-    (``See 540.34 3 persons``) is not read.
+    list. A label with one digit behind the point needs the word or the sign for
+    a section (``Section 540.5``, not ``see 540.5``). A label with a number, a
+    spelled number or a sign behind it (``See 540.34 3 persons``) is not read. A
+    label that opens a line with its title has main's own reviewed rules.
 ``reference/own-manual-section``
     A section of the manual that the citation path names, in the manual's own
     recorded grammar (``OWN_MANUAL_SECTIONS``): Montana ``CMA 602-1`` and the
@@ -77,11 +79,13 @@ Rules (US units; registered in ``numeric_recall_structural_labels``):
     nonimmigrants, that section or a visa status.
 ``heading/letter-spaced-number``
     The section number of a heading that the extraction printed letter by letter
-    (``8 . 1 2 D E F I N I T I O N``), where a line or a sentence opens.
+    (``8 . 1 2 D E F I N I T I O N``), where a line or a sentence opens. A word in
+    small letters behind the spaced ones makes it a sentence (``2 . 5 R A T E S
+    apply``), so a heading that runs into its text is not read.
 ``running-header/own-page-number``
-    The number behind the letter-spaced manual name that opens a page (``S N A P
-    M A N U A L`` and then ``310``), when it is the page number that ends the
-    unit's own citation path (``.../page-310``).
+    The number behind the letter-spaced manual name that opens a page as a
+    paragraph of its own (``S N A P M A N U A L``, a blank line, then ``310``), when
+    it is the page number that ends the unit's own citation path (``.../page-310``).
 ``address/telephone``
     ``(<3 digits>) <3 digits>-<4 digits>``, also with a space at the hyphen.
 """
@@ -93,7 +97,7 @@ from collections.abc import Iterator
 
 RULE_FEDERAL_CITATION = "citation/federal-code-whole"
 RULE_SECTION_SIGN_LIST = "citation/section-sign-list"
-RULE_STATE_RULE_NUMBER = "citation/state-rule-number"
+RULE_STATE_RULE_NUMBER = "citation/state-code-number"
 RULE_EXAMPLE_LABEL = "reference/example-label"
 RULE_OWN_CHAPTER_SECTION = "reference/own-chapter-section"
 RULE_OWN_MANUAL_SECTION = "reference/own-manual-section"
@@ -195,6 +199,11 @@ _FEDERAL_CITATION = re.compile(
     r"[1-9][0-9]{0,4}[a-z]{0,2}(?:-[1-9][0-9]{0,2}[a-z]?)?)"
     rf"(?:{_PARAGRAPH})*){_END}"
 )
+_SIGNED_CFR_TITLE = re.compile(
+    r"(?P<title>[0-9]{1,2})[ \t]+C\.?[ \t]?F\.?[ \t]?R\.?[ \t]*§"
+)
+# Between two citations: `7 U.S.C. § 2015, 7 U.S.C. § 2016 and 42 U.S.C. § 1396a`.
+_NEXT_CITATION = re.compile(r"\s*(?:[,;]\s*)?(?:(?:and|or|see|see also)\s+)?")
 _SECTION_SIGN_LIST = re.compile(
     r"§§[ \t]*(?P<first>[1-9][0-9]{1,3})\.[1-9][0-9]{0,3}(?:\([A-Za-z0-9]{1,5}\))*"
     r"(?P<number>(?:(?:,[ \t]*(?:and[ \t]+|or[ \t]+)?|[ \t]+(?:and|or)[ \t]+)"
@@ -229,6 +238,11 @@ _STATE_RULE_NUMBERS = {
 _EXAMPLE_LABEL = re.compile(
     r"(?<![A-Za-z])(?:Example|EXAMPLE)[ \t]+(?P<number>[1-9][0-9]?)"
     r"(?=[ \t]?:(?![0-9])|[ \t]+OF(?:[ \t]+[A-Z]{2,}){1,8}:)"
+)
+# `See 540.34 3 persons`, `See 540.34 x 2`, `See 540.34 three persons`.
+_COUNT_FOLLOWS = re.compile(
+    r"[^\S\n]+(?:[^\w\s(\[{.,;:!?\"'“”‘’)\]}§&•*/–—-]|[*/–-][^\S\n]*[0-9]|[0-9]|[xX]\b"
+    r"|(?i:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\b)"
 )
 _PATH_CHAPTER = re.compile(r"(?P<chapter>[1-9][0-9]{2,3})-(?!percent)[a-z]")
 #: The section labels of a manual, by its citation prefix. The Arkansas pattern
@@ -326,8 +340,11 @@ _SPACED_HEADING = re.compile(
     r"|W E E K|H O U R|M E M B E R))"
     r"(?= [A-Z](?: [A-Z&/,'’-]){4,}(?![A-Za-z]))"
 )
+# The letters of the heading, up to the first word that is not spelled out.
+_SPACED_LETTERS = re.compile(r"(?: [A-Z&/,'’()-](?![A-Za-z]))+")
+_SENTENCE_GOES_ON = re.compile(r"[ \t]+[a-z]")
 _OWN_PAGE = re.compile(
-    r"\A\s*[A-Z](?: [A-Z&]){5,}[ \t]*\r?\n\s*(?P<number>[1-9][0-9]{0,3})(?=[ \t]+[A-Za-z])"
+    r"\A\s*(?:[A-Z&] )+M A N U A L[ \t]*\r?\n[ \t]*\r?\n\s*(?P<number>[1-9][0-9]{0,3})(?=[ \t]+[A-Za-z])"
 )
 _PATH_PAGE = re.compile(r"/page-(?P<page>[1-9][0-9]{0,3})/?\Z")
 _TELEPHONE = re.compile(
@@ -345,6 +362,15 @@ def _label_may_stand(text: str, start: int) -> bool:
         return True
     word = before["word"]
     return word[0].islower() or word in _LABEL_MAY_FOLLOW
+
+
+def _is_spaced_sentence(text: str, end: int) -> bool:
+    """A word in small letters goes on behind the spaced letters from ``end``."""
+
+    letters = _SPACED_LETTERS.match(text, end)
+    return (
+        letters is not None and _SENTENCE_GOES_ON.match(text, letters.end()) is not None
+    )
 
 
 def _one_width(codes: str) -> bool:
@@ -366,26 +392,19 @@ def _own_chapter_patterns(corpus_citation_path: str) -> tuple[re.Pattern[str], .
         if not chapter.endswith("00"):
             return ()
         label = rf"{chapter[:2]}[0-9]{{2}}\.[0-9]{{4}}(?![0-9])"
-        heading = named = label
+        named = label
     else:
         named = rf"{chapter}\.[1-9][0-9]{{0,3}}(?![0-9])"
         label = rf"{chapter}\.[1-9][0-9]{{1,3}}(?![0-9])"
-        heading = rf"{chapter}\.[1-9][0-9]{{2}}(?![0-9])"
-    # A count behind the number: `See 540.34 3 persons`.
-    ends = rf"{_END}(?![ \t]+[$0-9])"
     return (
         re.compile(
             r"(?<![A-Za-z])(?:(?i:see|refer[ \t]+to)|HB)"
-            rf"[ \t]+(?P<number>{_listed(label)}){ends}"
+            rf"[ \t]+(?P<number>{_listed(label)}){_END}"
         ),
         # One digit behind the point can be a decimal (`see 540.5`), so the word
         # must name a section.
         re.compile(
-            rf"(?<![A-Za-z])(?:(?i:sections?)|§{{1,2}})[ \t]+(?P<number>{_listed(named)}){ends}"
-        ),
-        re.compile(
-            rf"(?m:^)[ \t]*(?P<number>{heading})"
-            r"(?=[ \t]+[A-Z][A-Za-z]+(?:[ \t]+[A-Za-z][A-Za-z,'’/-]*)*[ \t]*(?m:$))"
+            rf"(?<![A-Za-z])(?:(?i:sections?)|§{{1,2}})[ \t]+(?P<number>{_listed(named)}){_END}"
         ),
     )
 
@@ -417,6 +436,7 @@ def reference_number_spans(
     """The rule, the discharged span and the whole match of each closed form."""
 
     from axiom_encode.harness.source_completeness import (
+        _us_cfr_title_is_bound,
         _us_locator_is_bound,
         _us_locator_opens_line_or_sentence,
     )
@@ -428,7 +448,6 @@ def reference_number_spans(
         )
 
     simple = (
-        (RULE_FEDERAL_CITATION, (_FEDERAL_CITATION,)),
         (RULE_SECTION_SIGN_LIST, (_SECTION_SIGN_LIST,)),
         (RULE_OWN_CHAPTER_SECTION, _own_chapter_patterns(corpus_citation_path)),
         (RULE_OWN_MANUAL_SECTION, _own_manual_patterns(text, corpus_citation_path)),
@@ -443,8 +462,25 @@ def reference_number_spans(
     for rule, patterns in simple:
         for pattern in patterns:
             for match in pattern.finditer(text):
+                if rule == RULE_OWN_CHAPTER_SECTION and _COUNT_FOLLOWS.match(
+                    text, match.end()
+                ):
+                    continue
                 if free(match):
                     yield rule, match.span("number"), match.span()
+    previous = None
+    for match in _FEDERAL_CITATION.finditer(text):
+        in_a_row = previous is not None and _NEXT_CITATION.fullmatch(
+            text, previous, match.start()
+        )
+        if not in_a_row and _us_cfr_title_is_bound(text, match.start()):
+            previous = None
+            continue
+        previous = match.end()
+        if free(match):
+            title = _SIGNED_CFR_TITLE.match(text, match.start())
+            start = title.end("title") if title else match.start("number")
+            yield RULE_FEDERAL_CITATION, (start, match.end("number")), match.span()
     for match in _EXAMPLE_LABEL.finditer(text):
         yield RULE_EXAMPLE_LABEL, match.span("number"), match.span()
     state = corpus_citation_path.split("/")[0]
@@ -471,6 +507,8 @@ def reference_number_spans(
             if rule == RULE_SPACED_HEADING and not _us_locator_opens_line_or_sentence(
                 text, match.start()
             ):
+                continue
+            if rule == RULE_SPACED_HEADING and _is_spaced_sentence(text, match.end()):
                 continue
             # Codes of one system have one width: `052 and 1200` is no code list.
             if rule == RULE_REASON_CODE and not _one_width(match[match.lastgroup]):

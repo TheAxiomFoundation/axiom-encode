@@ -10,6 +10,8 @@
 |---|---|---|---|
 | 273.5 | 4586–4591 | section_number | 7 CFR 273.5, students |
 
+Not asked for by the two number checks: 273.5 (4586–4591), a closed form of references releases it.
+
 Compared with the stored row (us/regulation/7/273/1 from character 487, 2026-07-15-title-7-part-273): fingerprint `b872696b7836`, clause 4522–4606, 273.5 at 4586: agrees.
 
 Finding: YES to both. “§§ 273.4 and 273.5, respectively” points to two sections, and 7 CFR 273.5 is headed “Students”. No word gives 273.5 a unit.
@@ -113,5 +115,7 @@ Finding: YES to both. The sentence behind the title calls it “Section 10.3 Def
 | 1 | 43–44 | section_number | section 11.1 of the manual, printed with spaces |
 | 1 | 45–46 | section_number | the same section 11.1 of the manual |
 | 1 | 49–50 | section_number | the same section 11.1 of the manual |
+
+Not asked for by the two number checks: 128 (21–24), a closed form of references releases it.
 
 Finding: YES to both. The manual's contents put “11.1 Income Eligibility Standards” on page 128; this page prints 128 at its head and the 11.1 with blanks, “1 1 . 1”. No unit follows these numbers, and the 130 percent and the 12 further down aren't listed.

@@ -141,11 +141,6 @@ POINTS = [
     ),
     (
         forms.RULE_OWN_CHAPTER_SECTION,
-        "The worker asks.\n\n540.312 Reporting Lottery Winnings\n\nThe household reports.",
-        UNIT,
-    ),
-    (
-        forms.RULE_OWN_CHAPTER_SECTION,
         "Refer to 2640.0118 for the personal needs allowance.",
         FOUR,
     ),
@@ -328,6 +323,27 @@ def test_the_rules_read_only_units_of_the_united_states(rule, source, citation):
         ("Income Limits (Monthly) Table 1 in household 1,580", [1.0]),
         ("Multiply by 4 . 3 C O N V E R S I O N", [4.0, 3.0]),
         ("1.5 P E R C E N T of income", [1.5]),
+        # A title that a number, a sign or a currency before it binds.
+        ("ages 6 to 17 CFR § 273.7(b)", [6.0, 17.0]),
+        ("ages 6 to 17 U.S.C. § 2015", [6.0, 17.0]),
+        ("5 to 7 CFR § 273.9", [5.0, 7.0]),
+        ("Members 5 and 7 CFR § 273.9", [5.0, 7.0]),
+        ("5%, 7 CFR § 273.9", [7.0]),
+        ("USD 24 CFR § 5.609", [24.0]),
+        # The first title is bound; a citation behind it does not free it.
+        ("5 to 7 CFR § 273.9 and 7 CFR § 273.10", [5.0, 7.0]),
+        # A sentence whose words are spelled out is no heading.
+        ("Rate. 2 . 5 R A T E S apply.", [2.0, 5.0]),
+        ("Rate.\n2 . 5 R A T E S apply.", [2.0, 5.0]),
+        ("Read it.\n8 . 1 3 A B A W D S apply to all.", [8.0]),
+        ("Read it.\n2 . 5 R A T E A month is due.", [2.0, 5.0]),
+        # A section number of the chapter with a count behind it, or alone.
+        ("See 540.34\u00a03 persons.", [540.34]),
+        ("See 540.34 three persons.", [540.34]),
+        ("See 540.34 x 2.", [540.34]),
+        ("See 540.34 £45", [540.34]),
+        ("Limits, in dollars:\n540.312 For One Person", [540.312]),
+        ("The worker asks.\n\n540.312 Reporting Lottery Winnings", [540.312]),
     ],
 )
 def test_a_value_beside_a_reference_word_keeps_its_demand(source, values):
@@ -424,6 +440,35 @@ def test_the_page_number_must_be_the_page_of_the_path():
     source = "Z Z A P M A N U A L\n\n311 Residents in a category"
     assert _demanded(source, PAGE) == [311.0]
     assert _demanded("Z Z A P\n\n310 Residents in a category", PAGE) == [310.0]
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "A G E  L I M I T\n18 or older adults work.",
+        "A G E L I M I T\n\n18 or older adults work.",
+        "S N A P M A N U A L\n18 adjustment of the claim.",
+    ],
+)
+def test_only_the_name_of_a_manual_above_a_blank_line_opens_a_page(source):
+    page = "us-zz/manual/agency/handbook/page-18"
+    assert _demanded(source, page) == [18.0]
+    header = "S N A P M A N U A L\n\n18 to low income individuals"
+    assert _demanded(header, page) == []
+
+
+def test_citations_in_a_row_are_each_read():
+    source = "7 U.S.C. 2014, 7 U.S.C. 2015 and 42 CFR 435.4 apply."
+    assert _demanded(source, PLAIN) == []
+
+
+def test_the_title_before_a_section_sign_belongs_to_its_own_rule():
+    source = "See 7 CFR § 273.9 for the limit."
+    ((rule, span, _whole),) = forms.reference_number_spans(
+        source, corpus_citation_path=PLAIN
+    )
+    assert rule == forms.RULE_FEDERAL_CITATION
+    assert source[slice(*span)].strip() == "CFR § 273.9"
 
 
 def test_an_ordinal_run_with_a_gap_is_no_run():
