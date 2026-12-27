@@ -2796,6 +2796,17 @@ _SOURCE_REFERENCE_SEQUENCE_PATTERN = (
     rf"{_SOURCE_REFERENCE_TARGET_PATTERN}"
     rf"(?:\s*{_SOURCE_REFERENCE_SEPARATOR_PATTERN}{_SOURCE_REFERENCE_TARGET_PATTERN})*"
 )
+_CAPITALS_REFERENCE_PATTERN = re.compile(
+    # An all-caps token followed by a number reads as a document
+    # reference ("HB 1234", "HS 322"), but an ISO 4217 currency code
+    # in that position denominates an amount ("FRW 322/kg" in the
+    # Rwanda excise schedule, "RWF 3,000", "GHS 100") - the amount
+    # must survive for numeric grounding, so currency codes are
+    # excluded from the reference pattern. The first cell of a row in a table by
+    # size is an amount as well (`_size_table_cells_behind_capitals`).
+    r"\b(?!(?:FRW|RWF|GHS|GHP|NGN|UGX|ZMW|ETB|USD|EUR|GBP|CAD|AUD|CHF|"
+    r"KES|TZS|XAF|XOF|ZAR)\b)[A-Z]{2,6}[ \t]+\d+(?:\.\d+)*(?:\([^)]+\))*",
+)
 _SOURCE_REFERENCE_PATTERNS = (
     re.compile(
         r"\b(?:section|sections|paragraph|paragraphs|regulation|regulations|part|parts|chapter|chapters|schedule|schedules|article|articles|subparagraph|subparagraphs|sub-paragraph|sub-paragraphs|subsection|subsections)\s+"
@@ -2820,16 +2831,7 @@ _SOURCE_REFERENCE_PATTERNS = (
         r"\b(?:of\s+)?title\s+\d+[A-Za-z0-9./-]*(?:\([^)]+\))*",
         re.IGNORECASE,
     ),
-    re.compile(
-        # An all-caps token followed by a number reads as a document
-        # reference ("HB 1234", "HS 322"), but an ISO 4217 currency code
-        # in that position denominates an amount ("FRW 322/kg" in the
-        # Rwanda excise schedule, "RWF 3,000", "GHS 100") - the amount
-        # must survive for numeric grounding, so currency codes are
-        # excluded from the reference pattern.
-        r"\b(?!(?:FRW|RWF|GHS|GHP|NGN|UGX|ZMW|ETB|USD|EUR|GBP|CAD|AUD|CHF|"
-        r"KES|TZS|XAF|XOF|ZAR)\b)[A-Z]{2,6}[ \t]+\d+(?:\.\d+)*(?:\([^)]+\))*",
-    ),
+    _CAPITALS_REFERENCE_PATTERN,
     re.compile(r"\b(?:Act|Order|Regulations?)\s+\d{4}\b"),
 )
 _DIRECT_SCALAR_VALUE_PATTERN = re.compile(r"-?[\d,]+(?:\.\d+)?")
@@ -15227,8 +15229,16 @@ def _clean_source_text_for_numeric_extraction_tracked(
         _restate_schedule_size_cap_in_place,
     )
     tracked = tracked.sub(_TABLE_KEY_ASSIGNMENT_PATTERN, _blank_match)
+    table_cells = _size_table_cells_behind_capitals(text)
     for pattern in _SOURCE_REFERENCE_PATTERNS:
-        tracked = tracked.sub(pattern, _blank_match)
+        tracked = tracked.sub(
+            pattern,
+            _blank_match
+            if pattern is not _CAPITALS_REFERENCE_PATTERN or not table_cells
+            else functools.partial(
+                _blank_match_outside, offsets=tracked.offsets, kept=table_cells
+            ),
+        )
     return _blank_orphaned_digit_joiners(tracked, text)
 
 
@@ -15281,6 +15291,82 @@ def _restate_schedule_size_cap_in_place(match: re.Match[str]) -> str:
 def _blank_match(match: re.Match[str]) -> str:
     """Replace a match with spaces of its own width, so offsets stay put."""
     return " " * len(match.group(0))
+
+
+def _blank_match_outside(
+    match: re.Match[str], *, offsets: Sequence[int | None], kept: frozenset[int]
+) -> str:
+    """Blank a match unless it holds one of the source offsets in `kept`."""
+    if any(offsets[index] in kept for index in range(*match.span())):
+        return match.group(0)
+    return _blank_match(match)
+
+
+_SIZE_TABLE_CELL_PATTERN = re.compile(
+    r"\$?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?",
+)
+
+
+def _size_table_columns(line: str) -> int | None:
+    """How many columns a head such as `| 1 | 2 | 3 | Add'l` prints.
+
+    The sizes stand between bars, start at 1 and leave none out, at least three. A
+    cell without a digit may stand before them (the labels of the rows) and one
+    behind them (the amount for each further person, a column of its own).
+    """
+
+    cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+    if not any(map(str.isdigit, cells[0])):
+        cells = cells[1:]
+    further = int(bool(cells) and not any(map(str.isdigit, cells[-1])))
+    if further:
+        cells = cells[:-1]
+    if len(cells) < 3 or cells != [str(size) for size in range(1, len(cells) + 1)]:
+        return None
+    return len(cells) + further
+
+
+def _size_table_cells_behind_capitals(text: str) -> frozenset[int]:
+    """Where the first amount of a table row stands behind a word in capitals.
+
+    `196% MPW 2607 3535 4463` under the head `| 1 | 2 | 3` is a row of the table,
+    not a document number and two amounts. The table has to show it: the row
+    stands below the head without an empty line between them, ends in exactly as
+    many numbers as the head has columns, and another row does so too whose first
+    number stands behind other words. Returns the offsets of the first digits.
+    """
+
+    found: set[int] = set()
+    if "|" not in text:
+        return frozenset()
+    columns: int | None = None
+    behind_capitals: list[int] = []
+    other_row = False
+    start = 0
+    for line in (*text.splitlines(keepends=True), ""):
+        head = _size_table_columns(line) if "|" in line else None
+        if head is not None or not line.strip():
+            if other_row:
+                found.update(behind_capitals)
+            columns, behind_capitals, other_row = head, [], False
+        elif columns is not None:
+            words = list(re.finditer(r"\S+", line))
+            cells = 0
+            while cells < len(words) and _SIZE_TABLE_CELL_PATTERN.fullmatch(
+                words[-1 - cells][0]
+            ):
+                cells += 1
+            if cells == columns and cells < len(words):
+                first = words[-cells].start()
+                if any(
+                    reference.start() < first < reference.end()
+                    for reference in _CAPITALS_REFERENCE_PATTERN.finditer(line)
+                ):
+                    behind_capitals.append(start + first)
+                else:
+                    other_row = True
+        start += len(line)
+    return frozenset(found)
 
 
 # An amending text prints the old amount in brackets and the new one behind it:

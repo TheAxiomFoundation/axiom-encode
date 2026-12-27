@@ -1514,6 +1514,23 @@ gives nothing there, gets no finding about further members. The other two findin
 still apply to it. The check doesn't read the companion cases, and it adds nothing
 where the checks before it already refuse the module.
 
+## The first amount of a table row behind capitals
+
+A word in capitals before a number is read as a document number (`HB 1234`), and the number
+stays out. In `196% MPW 2607 3535 4463` it is the first amount of a table row. The readers
+count it where the table shows it:
+
+- above, without an empty line between, stands a head with the sizes between bars, `| 1 | 2 |
+  3 | Add'l`: from 1, none left out, at least three, with at most one cell of words before
+  them and one behind (a column of its own);
+- the row ends in exactly as many numbers as the head has columns;
+- another row does so too, and its first number stands behind other words (`Expansion 1769
+  2399 3028 630`).
+
+Without that, a form number, a row number or a fiscal year looks the same on its line
+(`RFB 255 1200 1550`, `ROW 7 300 400`, `FFY 2026 100 200`), and any other line is read as
+before.
+
 ## Counts of weeks
 
 The number reader turns a printed "26 weeks" into 182 days, and it also reads
