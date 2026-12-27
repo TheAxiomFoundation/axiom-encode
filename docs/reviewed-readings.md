@@ -142,6 +142,7 @@ installed package doesn't hold that file, so only a checkout looks for it.
 Use `pending-owner-review` with a null date only locally or in draft.
 Check the exact source and proof, add positive and negative tests and run
 `uv run pytest tests/test_reviewed_readings.py` before accepting a review.
+One line that can't be read makes the whole list unreadable, and then no entry counts.
 A stale binding, unreadable registry or uncertain position retains the demand.
 When a module doesn't meet an entry, today's demands stay, and one of today's
 findings says what would meet it. A module that meets today's demands passes.
@@ -200,8 +201,9 @@ The parser rejects percentages and digits except for parenthesized labels,
 such as “is [$1,062] $1,100;”. A clause may also print one table of amounts, if its
 slashes stand in the head line right above the rows. Each row begins with one of the
 listed labels, “Heat & Air Conditioning”, “Basic Utility” or “Phone”, and has two or
-more dollar amounts behind it and nothing else. Only full dates have digits outside the
-rows, and no word such as “each”, “first” or “additional” stands in the clause. That
+more amounts in whole dollars behind it and nothing else. Outside the rows only full
+dates that exist have digits: no label, section number or fiscal year. And no word such
+as “each”, “first” or “additional” stands in the clause. That
 list of words is short and can't be complete, so the reader checks every sentence
 outside the table. Only the listed slashes disappear from the computation check, and
 only if no computation remains in that clause.

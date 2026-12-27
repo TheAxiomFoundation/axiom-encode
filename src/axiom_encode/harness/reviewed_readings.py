@@ -166,17 +166,19 @@ _LABEL_OR_DATE = re.compile(
     r"\bOctober 1, (?:2025|\[2025\] 2026)\b"
 )
 # A table of amounts: a head line, and right below it rows of a listed label and
-# then two or more dollar amounts.
+# then two or more amounts in whole dollars.
+_WHOLE_DOLLARS = r"\$(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)"
 _TABLE = re.compile(
     r"^(?P<head>[^\n]+)\n"
     rf"(?P<rows>(?:(?:{'|'.join(map(re.escape, _ROW_LABELS))})"
-    rf"(?:[ \t]+{_DOLLARS}){{2,}}[ \t]*(?:\n|\Z))+)",
+    rf"(?:[ \t]+{_WHOLE_DOLLARS}){{2,}}[ \t]*(?:\n|\Z))+)",
     re.M,
 )
-_FULL_DATE = re.compile(
-    r"\b(?:January|February|March|April|May|June|July|August|September|October|"
-    r"November|December) [0-9]{1,2}, [0-9]{4}\b"
-)
+_MONTHS = (
+    "January February March April May June July August September October November "
+    "December"
+).split()
+_FULL_DATE = re.compile(rf"\b({'|'.join(_MONTHS)}) ([0-9]{{1,2}}), ([0-9]{{4}})\b")
 # Words that make an amount of a table a part of a computation.
 _TABLE_COMPUTES = re.compile(
     r"\b(?:each|every|per|first|additional|extra|less|plus|minus|half|shared?)\b", re.I
@@ -199,14 +201,21 @@ def joined_slashes(text):
             yield a, pair
 
 
-def _without_table(text):
-    """The clause without the rows of a table whose head line holds every slash."""
+def _is_table_clause(text):
+    """Is this one table whose head line holds every slash, and no other number?"""
     table = _TABLE.search(text)
     if table is None or _TABLE_COMPUTES.search(text):
-        return text
+        return False
     if any(not table.start() <= i < table.end("head") for i, _ in joined_slashes(text)):
-        return text
-    return _FULL_DATE.sub(" ", text[: table.start("rows")] + text[table.end() :])
+        return False
+    rest = text[: table.start("rows")] + "\n" + text[table.end() :]
+    for found in _FULL_DATE.finditer(rest):
+        try:
+            date(int(found[3]), _MONTHS.index(found[1]) + 1, int(found[2]))
+        except ValueError:
+            return False
+    rest = _FULL_DATE.sub(" ", rest)
+    return not any(c == "$" or c.isnumeric() for c in rest)
 
 
 def validate_joined(row):
@@ -215,9 +224,10 @@ def validate_joined(row):
     printed = [pair for _, pair in joined_slashes(text)]
     require(printed and printed == row["pairs"])
     require(not re.search(r"%|per\s*cent", text, re.I))
-    bare = _without_table(text)
-    rest, count = _STATED.subn(" ", bare)
-    require(count <= (bare == text) and "$" not in rest)
+    if _is_table_clause(text):
+        return
+    rest, count = _STATED.subn(" ", text)
+    require(count <= 1 and "$" not in rest)
     require(not re.search(r"\d", _LABEL_OR_DATE.sub(" ", rest)))
 
 

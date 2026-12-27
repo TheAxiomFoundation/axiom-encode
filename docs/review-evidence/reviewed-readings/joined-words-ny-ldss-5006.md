@@ -1,6 +1,6 @@
 # Nassau/Suffolk in New York's notice of the October 2026 utility allowances
 
-Read on 2026-12-27 by an independent reader who had no part in the note or the entry. The clause was read whole, with the text behind it; nothing stands in front of it in the row. Offsets count characters from zero and exclude the end. The quoted text equals characters 0–467 of the stored row, which has 625 characters and the SHA-256 `428bda2c181e32c630e927731f78544d851f0a4ebe9773d0b5995e2667070a80`.
+Not reviewed yet. Offsets count characters from zero and exclude the end. The quoted text equals characters 0–467 of the stored row, which has 625 characters and the SHA-256 `428bda2c181e32c630e927731f78544d851f0a4ebe9773d0b5995e2667070a80`.
 
 ## `us-ny/guidance/otda/ldss-5006/2026-10/standard-utility-allowance`
 
@@ -19,7 +19,7 @@ Phone $32 $33 $32 $33 $32 $33
 These changes may affect the amount of SNAP benefits you get.
 ~~~
 
-Finding: Names the two counties of one area in the heads of its old and its new column. Eighteen amounts, each stated whole; none is divided, shared out, added up, reduced or limited, in figures or in words. The clause behind gives no amount.
+Finding: open
 
 **The two words and their places.** "Nassau" and "Suffolk", twice: at 80 to 95, printed "Nassau/ Suffolk" with a line break behind the slash, which the stored row holds as a space; and at 104 to 118, "Nassau/Suffolk".
 
@@ -35,7 +35,7 @@ Finding: Names the two counties of one area in the heads of its old and its new 
 | Basic Utility | $419, $434 | $388, $402 | $355, $368 |
 | Phone | $32, $33 | $32, $33 | $32, $33 |
 
-The clause works out no amount from another. The State did that beforehand: by its statements in the same Register, the new amounts are the old ones raised by 3.53 percent and rounded to whole dollars. The notice prints only the results. The words "include amounts for water, sewage and trash collection" say what the allowances other than the phone allowance cover; they add nothing to them.
+The clause works out no amount from another. The words "include amounts for water, sewage and trash collection" say what the allowances other than the phone allowance cover; they add nothing to them.
 
 **The clause behind it** (from 468) says that a household's benefit "may not change or it may decrease or increase". It gives no amount.
 

@@ -377,11 +377,20 @@ def test_a_table_loses_only_the_slashes_of_its_head(monkeypatch):
         ("Phone $32 $33 $32 $33", "Phone - $32 $33 $32 $33"),
         ("Phone $32 $33 $32 $33", "Each member $32 $33 $32 $33"),
         ("Phone $32 $33 $32 $33", "Additional member $32 $33 $32 $33"),
-        ("Phone $32 $33 $32 $33", "Phone $32 $33 $32 $33\n\nHeating\nWood $5 $6"),
+        ("Phone $32 $33 $32 $33", "Phone $32 $33 $32 $33\n\nOther\nPhone $5 $6"),
+        ("Phone $32 $33 $32 $33", "Phone $32.99 $33 $32 $33"),
+        ("Phone $32 $33 $32 $33", "Phone $32 $33 $32 $33.50"),
         ("Kind City Old", "Kind City 2 Old"),
         ("New\nHeat", "New\n\nHeat"),
         ("October 1, 2026", "October 2026"),
+        ("October 1, 2026", "February 30, 2026"),
         ("October 1, 2026", "Nassau/Suffolk"),
+        ("These changes", "Nassau/Suffolk households: these changes"),
+        ("These changes", "Pay (2) times the listed amount. These changes"),
+        ("These changes", "Title 18 has more. These changes"),
+        ("These changes", "It is for FFY 2026. These changes"),
+        ("These changes", "Pay ½ of the listed amount. These changes"),
+        ("These changes", "Pay it in US$. These changes"),
         ("These changes", "The first $50 is disregarded. These changes"),
         ("These changes", "The basic amount is $900. These changes"),
         ("These changes", "It is 3 percent. These changes"),
@@ -398,6 +407,26 @@ def test_a_table_of_another_form_is_refused(old, new):
     ]
     with pytest.raises(ValueError):
         rr.parse(json.dumps(entry(text, pairs=pairs)))
+
+
+@pytest.mark.parametrize(
+    "word",
+    "each every per first additional extra less plus minus half share shared".split(),
+)
+def test_a_word_that_may_compute_refuses_a_table(word):
+    text = TABLE.replace("These changes", f"They name {word} change. These changes")
+    with pytest.raises(ValueError):
+        rr.parse(json.dumps(entry(text, pairs=COUNTIES)))
+    text = text.replace(word, "one")
+    assert rr.parse(json.dumps(entry(text, pairs=COUNTIES)))
+
+
+def test_two_blanks_behind_a_slash_make_no_pair():
+    text = TABLE.replace("Nassau/ Suffolk Old Nassau/Suffolk", "Nassau/  Suffolk")
+    for pairs in (COUNTIES[:1], ["Nassau/  Suffolk"]):
+        with pytest.raises(ValueError):
+            rr.parse(json.dumps(entry(text, pairs=pairs)))
+    assert rr.parse(json.dumps(entry(text.replace("/  ", "/ "), pairs=COUNTIES[:1])))
 
 
 @pytest.mark.parametrize(
