@@ -17,10 +17,6 @@
       - name: nobody_of_the_household_strikes
         about: Household
         kind: yes or no
-      - name: kind_of_home
-        about: Household
-        kind: choice
-        codes: [1, 2, 3]
     lists:
       - name: people_of_the_household
         of: Person
@@ -41,12 +37,6 @@ engine gives one value to every input of that name, also where two files mean
 something else by it. So a fact that several files of a program read also names
 the inputs that it ``fills``. If one of them means something else, its page needs
 another name.
-
-A ``choice`` is one entry of a fixed list, which the rules know by its number. The
-fact names every number that stands for an entry (``codes``), for whoever asks the
-question. That's all the codes are for. They excuse no number in a rule: the list of
-older amounts (``program_amounts``) names a code like any other number. An age or a
-number of months is no choice: write it as a number.
 
 A list is what somebody states once, such as the people of a household, with every
 relation that it fills. It ``holds`` everybody or only some of the people. That is
@@ -71,8 +61,7 @@ import yaml
 
 FACTS_FILE = (".axiom", "composer", "facts.yaml")
 FACTS_SCHEMA = "axiom-encode/composer-facts/v1"
-CHOICE = "choice"
-FACT_KINDS = ("yes or no", "amount", "date", "number", "place", CHOICE)
+FACT_KINDS = ("yes or no", "amount", "date", "number", "place")
 _FACT_KEYS = ("name", "about", "kind")
 _LIST_KEYS = ("name", "of", "about", "holds")
 #: Whether a list holds every person or only some of them.
@@ -94,8 +83,6 @@ class Fact:
     #: The inputs that it fills, by their full address. ``None``: not said, which
     #: is enough for a fact that one file reads.
     fills: tuple[str, ...] | None = None
-    #: The numbers that stand for the entries of a choice; empty for any other fact.
-    codes: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -153,7 +140,7 @@ def load_facts(root: Path) -> dict[str, Fact]:
     for entry in entries:
         if (
             not isinstance(entry, Mapping)
-            or set(entry) - {"fills", "codes"} != set(_FACT_KEYS)
+            or set(entry) - {"fills"} != set(_FACT_KEYS)
             or not all(isinstance(entry[key], str) and entry[key] for key in _FACT_KEYS)
         ):
             raise FactsError(
@@ -172,21 +159,9 @@ def load_facts(root: Path) -> dict[str, Fact]:
                 f"{label}: fact {entry['name']} fills a list of different inputs, each "
                 f"written <file>#input.{entry['name']}, and not {fills!r}"
             )
-        codes = entry.get("codes")
-        if (entry["kind"] == CHOICE or "codes" in entry) and not (
-            entry["kind"] == CHOICE
-            and isinstance(codes, list)
-            and all(type(code) is int and code >= 0 for code in codes)
-            and len(set(codes)) == len(codes) > 1
-        ):
-            raise FactsError(
-                f"{label}: a fact of the kind {CHOICE}, and no other, has codes, which "
-                f"are at least two different whole numbers: {entry!r}"
-            )
         fact = Fact(
             *(entry[key] for key in _FACT_KEYS),
             fills=tuple(fills) if fills is not None else None,
-            codes=tuple(codes or ()),
         )
         if fact.kind not in FACT_KINDS:
             raise FactsError(

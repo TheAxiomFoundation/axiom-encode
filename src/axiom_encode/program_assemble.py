@@ -138,7 +138,6 @@ from axiom_encode.constants import (
 from axiom_encode.dated_rule_join import SERIES_PATH, DatedRuleJoinError
 from axiom_encode.formula_tokens import formula_identifiers
 from axiom_encode.program_facts import (
-    CHOICE,
     EVERYBODY,
     FACTS_FILE,
     Fact,
@@ -269,8 +268,6 @@ class Rule:
     days: tuple[tuple[str, str | None], ...] = ()
     #: What the formula of each version reads, in the order of ``days``.
     version_reads: tuple[tuple[str, ...], ...] = field(default=(), compare=False)
-    #: The rule as its file writes it.
-    raw: Mapping[str, Any] = field(default_factory=dict, compare=False, repr=False)
     #: A relation's two entities, in the order of its file.
     members: tuple[str, str] | None = None
     #: The relation that a derived relation filters, as its file writes it.
@@ -691,7 +688,6 @@ def _module_rules(
                 ),
                 days=_version_days(raw),
                 version_reads=_version_reads(raw),
-                raw=raw,
                 members=_relation_members(raw),
                 source=_source_relation(raw),
                 counts=_counted_relations(raw),
@@ -1914,9 +1910,7 @@ def _open_names(
     return refusals
 
 
-_FACT_MEASURES = {"yes or no": YES_NO, "amount": MONEY, "place": "text"} | {
-    CHOICE: NUMBER
-}
+_FACT_MEASURES = {"yes or no": YES_NO, "amount": MONEY, "place": "text"}
 
 
 def _fact_misfit(fact: Fact, need: Need) -> str | None:
@@ -3234,8 +3228,8 @@ def run_programs(argv: Iterable[str]) -> int:
             "usage: axiom-encode programs assemble --root R --slot-map S "
             "(--dry-run | --check)\n"
             "       axiom-encode programs slots --root R --program P\n"
-            "       axiom-encode programs amounts --root R "
-            "--program-file P --composer C --engine E --from DAY --to DAY",
+            "       axiom-encode programs amounts --root R --program-file P "
+            "--composer C --engine E --from DAY --to DAY",
             file=sys.stderr,
         )
         return 2
