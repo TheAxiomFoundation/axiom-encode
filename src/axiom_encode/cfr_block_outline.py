@@ -63,6 +63,7 @@ __all__ = [
     "CfrBlockOutline",
     "CfrBlockSliceRefusal",
     "CfrNoBlockReading",
+    "bound_paragraph_row_slice",
     "cfr_block_outline",
     "cfr_section_note_start",
     "check_old_walk_slice",
@@ -836,24 +837,59 @@ def _transitions(
     return found
 
 
-def cfr_block_outline(text: str) -> CfrBlockOutline:
-    """Return the block outline of ``text``; refusals are cached as well."""
+def cfr_block_outline(text: str, row: tuple[str, ...] = ()) -> CfrBlockOutline:
+    """Return the block outline of ``text``; refusals are cached as well.
 
-    outcome = _cached_outline(text)
+    ``row`` is the paragraph that ``text`` prints (``("j", "4")``), empty for
+    a whole section.  Its parents count as open before the first block.
+    """
+
+    outcome = _cached_outline(text, row)
     if isinstance(outcome, CfrBlockSliceRefusal):
         raise type(outcome)(*outcome.args)
     return outcome
 
 
 @lru_cache(maxsize=16)
-def _cached_outline(text: str) -> CfrBlockOutline | CfrBlockSliceRefusal:
+def _cached_outline(
+    text: str, row: tuple[str, ...]
+) -> CfrBlockOutline | CfrBlockSliceRefusal:
     try:
-        return _build_outline(text)
+        return _build_outline(text, row)
     except CfrBlockSliceRefusal as exc:
         return exc
 
 
-def _build_outline(text: str) -> CfrBlockOutline:
+def _row_start(
+    row: tuple[str, ...], chain: tuple[tuple[int, str], ...]
+) -> tuple[tuple[tuple[int, str, bool], ...], tuple[str, ...]]:
+    """The open paragraphs before a row's first block, and the path it opens.
+
+    The first block prints the row's own designation (``(4) ...`` for
+    ``j/4``), or parents and own designation (``(j)(4) ...``).  Otherwise the
+    row leaves its designation out, and the block opens a child of it (empty
+    path: any reading).
+    """
+
+    if len(row) > _MAX_DEPTH:
+        raise CfrNoBlockReading("paragraph row is deeper than the CFR levels")
+    stack = []
+    for token, kind in zip(row, _LEVEL_KINDS, strict=False):
+        ordinal = _ordinal(token, kind)
+        if ordinal is None:
+            raise CfrNoBlockReading(f"({token}) is no CFR designation at its level")
+        stack.append((ordinal, token, False))
+    tokens = tuple(token for _, token in chain)
+    for depth in range(len(row) - 1, -1, -1):
+        if tokens[: len(row) - depth] == row[depth:]:
+            ordinal, token, _ = stack[depth]
+            # The previous sibling is open, so the designation follows it.
+            previous = [(ordinal - 1, f"before {token}", False)] if ordinal > 1 else []
+            return tuple(stack[:depth] + previous), row[: depth + 1]
+    return tuple(stack), ()
+
+
+def _build_outline(text: str, row: tuple[str, ...] = ()) -> CfrBlockOutline:
     """Return the graph of every complete block reading of ``text``.
 
     Invariant I2: every complete reading counts, whatever its number of
@@ -874,7 +910,8 @@ def _build_outline(text: str) -> CfrBlockOutline:
     # A state is the stack of open paragraphs and the shadowed paths that can
     # still change a later reading.
     _State = tuple[tuple[tuple[int, str, bool], ...], frozenset[tuple[str, ...]]]
-    stacks: list[list[_State]] = [[((), frozenset())]]
+    open_parents, opened = _row_start(row, blocks[0].chain)
+    stacks: list[list[_State]] = [[(open_parents, frozenset())]]
     raw: list[list[list[tuple[_Edge, frozenset[tuple[str, ...]]]]]] = []
     edge_count = 0
     for index_in_body, block in enumerate(blocks):
@@ -889,6 +926,12 @@ def _build_outline(text: str) -> CfrBlockOutline:
                 readings = _transitions(layout, text, block, successor, stack, shadowed)
             except _WalkLimitError:
                 raise too_many from None
+            if opened and index_in_body == 0:
+                readings = [
+                    reading
+                    for reading in readings
+                    if reading[1].nodes and reading[1].nodes[0].path == opened
+                ]
             edges = []
             for new_stack, edge, shadows in readings:
                 # Only a shadow of the first child of the deepest open
@@ -1016,6 +1059,85 @@ def check_old_walk_slice(text: str, sliced: str) -> None:
         )
     if following_start >= len(body) and layout.limit < len(text):
         raise CfrBlockSliceRefusal(f"older-walk span {_NOTE_END_REFUSAL}")
+
+
+def _spans_in_every_reading(
+    outline: CfrBlockOutline, fragments: tuple[str, ...]
+) -> set[tuple[int, int]]:
+    """Every span that some complete reading gives ``fragments``.
+
+    Unlike :func:`slice_cfr_block_path` it also counts an end at an uncertain
+    or an inline designation.
+    """
+
+    spans: set[tuple[int, int]] = set()
+    layers = outline.layers
+    for layer_index, state, position in outline.creations.get(fragments, ()):
+        edge = layers[layer_index][state][position]
+        node = next(node for node in edge.nodes if node.path == fragments)
+        seen: set[tuple[int, int]] = set()
+        pending = [(layer_index + 1, edge)]
+        while pending:
+            depth, taken = pending.pop()
+            spans |= {
+                (node.start, offset)
+                for offset, level in taken.inline
+                if level <= node.level
+            }
+            if (depth, taken.target) in seen:
+                continue
+            seen.add((depth, taken.target))
+            if depth == len(layers):
+                spans.add((node.start, outline.limit))
+                continue
+            for later in layers[depth][taken.target]:
+                boundary = next(
+                    (item for item in later.nodes if item.level <= node.level), None
+                )
+                if boundary is None:
+                    pending.append((depth + 1, later))
+                else:
+                    spans.add((node.start, boundary.start))
+    return spans
+
+
+def bound_paragraph_row_slice(
+    text: str,
+    row: tuple[str, ...],
+    fragments: tuple[str, ...],
+    span: tuple[int, int],
+) -> str:
+    """Bound the older walk's ``span`` of ``fragments`` in the row of ``row``.
+
+    The older walk can pass a designation that opens a block, and then holds
+    the next paragraphs.  The block readings of the row decide: a proven span
+    with the same start may shorten the walk's span, and a span that every
+    reading gives keeps it.  Everything else is refused, also a proven span
+    that is longer, so the result never holds more text than the walk's.
+    """
+
+    def stripped(start: int, end: int) -> tuple[int, int]:
+        body = text[start:end]
+        return (
+            start + len(body) - len(body.lstrip()),
+            start + len(body.rstrip()),
+        )
+
+    label = "/".join(fragments)
+    start, end = stripped(*span)
+    outline = cfr_block_outline(text, row)
+    readings = {stripped(*item) for item in _spans_in_every_reading(outline, fragments)}
+    if readings == {(start, end)}:
+        return text[start:end]
+    # Raises unless one span is proven.
+    slice_cfr_block_path(text, fragments, outline=outline)
+    ((proven_start, proven_end),) = readings
+    if proven_start != start or proven_end > end:
+        raise CfrBlockSliceRefusal(
+            f"the block reading places structural marker path {label!r} at "
+            "another span than the older walk"
+        )
+    return text[proven_start:proven_end]
 
 
 def slice_cfr_block_path(
