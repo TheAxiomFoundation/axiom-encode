@@ -1,3 +1,15 @@
+## 0.2.2567
+
+- Ask the generalist reviewer which printed amount belongs to which group (#3340)
+- Add reviewed entries for 36 pages of Montana's SNAP policy manual (#3354)
+- Show the reviewer the reviewed readings of its unit (#3346)
+
+## 0.2.2566
+
+- Take a sum or count over rows whose condition is a rule of the person (#3341)
+- Take the asserted value of an amount that is one sum over rows or one table cell (#3288)
+- Let a reviewed entry cover a row of SNAP amounts with a month and "or more" (#3342)
+
 ## 0.2.2565
 
 - Add reviewed entries for 57 pages of South Carolina's SNAP manual (#3347)

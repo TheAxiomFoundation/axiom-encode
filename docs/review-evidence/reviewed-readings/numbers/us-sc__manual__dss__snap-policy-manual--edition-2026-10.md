@@ -208,7 +208,7 @@ Finding: YES. 79: Page 79, continuing citizenship categories.
 
 | Number | Place | Kind | What it names |
 |---|---|---|---|
-| 2 | 1884–1885 | label | Tool Kit 2 of this manual, “Acceptable Verification of U.S. Citizenship and Non-Citizen Eligibility”, item 2 in the list of tool kits on page 289 |
+| 2 | 1884–1885 | form_number | Tool Kit 2 of this manual, “Acceptable Verification of U.S. Citizenship and Non-Citizen Eligibility”, item 2 in the list of tool kits on page 289 |
 
 Finding: YES. 2: SNAP Tool Kit 2, citizenship and non-citizen verification. Compared by the author with the list of tool kits on stored page 289.
 
@@ -260,7 +260,7 @@ Finding: YES. 83: Page 83.
 
 | Number | Place | Kind | What it names |
 |---|---|---|---|
-| 2 | 1460–1461 | label | Tool Kit 2 of this manual, “Acceptable Verification of U.S. Citizenship and Non-Citizen Eligibility”, item 2 in the list of tool kits on page 289 |
+| 2 | 1460–1461 | form_number | Tool Kit 2 of this manual, “Acceptable Verification of U.S. Citizenship and Non-Citizen Eligibility”, item 2 in the list of tool kits on page 289 |
 
 Finding: YES. 2: SNAP Tool Kit 2, verification reference. Compared by the author with the list of tool kits on stored page 289.
 
@@ -284,7 +284,7 @@ Finding: YES. 84: Page 84, continuing military connection categories.
 
 | Number | Place | Kind | What it names |
 |---|---|---|---|
-| 2 | 1614–1615 | label | Tool Kit 2 of this manual, “Acceptable Verification of U.S. Citizenship and Non-Citizen Eligibility”, item 2 in the list of tool kits on page 289 |
+| 2 | 1614–1615 | form_number | Tool Kit 2 of this manual, “Acceptable Verification of U.S. Citizenship and Non-Citizen Eligibility”, item 2 in the list of tool kits on page 289 |
 
 Finding: YES. 2: SNAP Tool Kit 2, Acceptable Verification of U.S. Citizenship and Non-Citizen Eligibility. Compared by the author with the list of tool kits on stored page 289.
 

@@ -22,16 +22,18 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
 import yaml
 
 from axiom_encode.program_compiled import (
+    RELATION,
     CompileError,
     Item,
     Program,
@@ -39,8 +41,17 @@ from axiom_encode.program_compiled import (
     Version,
     compile_program,
 )
+from axiom_encode.program_stops import _A_STOP, _NEVER
 
 AMOUNTS_SCHEMA = "axiom-encode/program-numbers/v1"
+_ZERO = {"kind": "literal", "value": {"kind": "integer", "value": 0}}
+#: The names of the stops that ``program_stops`` writes.
+_STOPS = re.compile(
+    r"state_the_people_of_this_\w+_also_if_there_are_no_children"
+    r"|state_who_is_in_\w+_or_that_\w+"
+    r"|somebody_is_stated_in_\w+_although_\w+"
+    r"|state_the_same_people_in_every_relation_of_\w+"
+)
 
 
 @dataclass(frozen=True)
@@ -53,6 +64,8 @@ class Reached:
     version: Version
     older: bool
     read_by: tuple[str, ...]
+    #: The last day on which an output reaches it.
+    until: str
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -84,18 +97,54 @@ def numbers_reached(
     the older ones first."""
 
     found: dict[tuple[Item, int], set[str]] = {}
-    for day in program.turns(first, last):
+    until: dict[tuple[Item, int], str] = {}
+    turns = program.turns(first, last)
+    ends = [str(date.fromisoformat(day) - timedelta(days=1)) for day in turns[1:]]
+    for day, end in zip(turns, [*ends, last], strict=True):
         for output in outputs:
             for item, place in program.reached(output, day).items():
                 if place is not None and program.versions(item)[place].numbers:
                     found.setdefault((item, place), set()).add(output)
+                    until[item, place] = end
     listed = []
     for (item, place), names in found.items():
         version, address = program.versions(item)[place], program.address(item)
         older = (version.begins or "") < first
-        one = Reached(item, address, version, older, tuple(sorted(names)))
+        names = tuple(sorted(names))
+        one = Reached(item, address, version, older, names, until[item, place])
         listed.append(((not older, address or "", item, place), one))
     return [one for _, one in sorted(listed)]
+
+
+def _is_a_stop(program: Program, item: Item) -> bool:
+    """Whether a rule is a stop of the assembler, by its name, day, source and formula."""
+
+    rule = program.rule(item)
+    return (
+        program.address(item) is None
+        and _STOPS.fullmatch(item[1]) is not None
+        and [version.begins for version in program.versions(item)] == [_NEVER]
+        and rule.get("source") == _A_STOP
+        and rule.get("expr") == _ZERO
+    )
+
+
+def versions_missing(
+    program: Program, outputs: Sequence[str], first: str, last: str
+) -> list[tuple[str, str, str]]:
+    """(output, first day, rule) for each rule that an output lacks on some day, but
+    for the numbers without a value by which the assembler stops a program."""
+
+    found: dict[tuple[str, str], str] = {}
+    for day in program.turns(first, last):
+        for output in outputs:
+            for item, place in program.reached(output, day).items():
+                if place is not None or item[0] == RELATION:
+                    continue
+                if not _is_a_stop(program, item):
+                    rule = program.address(item) or item[1]
+                    found.setdefault((output, rule), day)
+    return sorted((output, day, rule) for (output, rule), day in found.items())
 
 
 def program_outputs(program_file: Path) -> list[str]:

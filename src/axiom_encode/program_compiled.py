@@ -311,6 +311,7 @@ class Program:
         _check(compiled["program"], _PROGRAM, "the program")
         for unit in compiled["program"]["units"]:
             _check_kind(unit, _UNITS, "a unit")
+        self.units: list[Mapping[str, Any]] = compiled["program"]["units"]
         self._rules: dict[Item, Mapping[str, Any]] = {}
         self._versions: dict[Item, tuple[Version, ...]] = {}
         self._named: dict[str, Item] = {}
