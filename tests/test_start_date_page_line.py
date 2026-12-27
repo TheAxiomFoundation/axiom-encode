@@ -611,8 +611,11 @@ def test_the_issue_names_the_date_and_the_atom(tmp_path):
     [issue] = date_silent_start_issues(
         rules("2026-08-01"), body, corpus_citation_path=UNIT, evidence=evidence
     )
+    # The message that the encoder reads; the recorded field has a length limit.
+    message = str(issue)
+    assert f"`page_line`: `{START}`" in message
+    assert f"cites `{LAST}` and quotes exactly its last line `{LINE}`" in message
     assert f"`page_line`: `{START}`" in issue.expected
-    assert f"cites `{LAST}` and quotes exactly its last line `{LINE}`" in issue.expected
 
 
 # --------------------------------------------------------------------------
