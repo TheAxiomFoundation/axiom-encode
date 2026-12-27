@@ -41581,12 +41581,23 @@ def _explicit_source_arithmetic_topology(text: str) -> Any | None:
     return _formula_arithmetic_topology(largest[3], environment={})
 
 
+# Three printed words whose hyphens join their parts and subtract nothing. The list is
+# closed: every other hyphen is read as before.
+_WORD_WITH_JOINING_HYPHENS = re.compile(
+    r"\b(?:cost-of-living|out-of-pocket|C-CPI-U)\b", flags=re.IGNORECASE
+)
+
+
 @functools.lru_cache(maxsize=4096)
 def _largest_source_arithmetic_expression(
     text: str,
 ) -> tuple[int, int, int, str] | None:
     """The operation count, start, end and normalized text of that expression."""
 
+    # Blanking the hyphens keeps every offset.
+    text = _WORD_WITH_JOINING_HYPHENS.sub(
+        lambda word: word[0].replace("-", _TYPOGRAPHY_MASK), text
+    )
     tokens = tuple(_SYMBOLIC_ARITHMETIC_TOKEN.finditer(text))
     candidates: list[tuple[int, int, int, str]] = []
     for start_index, start_token in enumerate(tokens):

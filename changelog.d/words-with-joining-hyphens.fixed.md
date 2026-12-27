@@ -1,0 +1,1 @@
+"Cost-of-living", "out-of-pocket" and "C-CPI-U" are read as words. Their hyphens no longer count as minus signs, so a rule that multiplies an amount by the cost-of-living adjustment shows the computation of its clause. Every other hyphen is read as before.
