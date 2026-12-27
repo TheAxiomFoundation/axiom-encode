@@ -1989,8 +1989,13 @@ def _words_after_section_label(heading: str, row: RecordedHeadingRow) -> str | N
     path, and stores the heading line as printed: the number, then the words
     ("7520 Income Averaged Forward"). ``None`` for any other heading, also for
     a label with nothing after it ("30-701.1"), for a made-up label with the
-    number at its end ("Section 12", "Page 4"), and for a label that is a name
-    of the corpus and no printed number ("section-12", "appendix-a").
+    number at its end ("Section 12", "Page 4"), for a label that is a name of
+    the corpus and no printed number ("section-12", "appendix-a"), and for the
+    joined headings of a reserved section and of the next one, whose text the
+    row holds ("809. (RESERVED) 810. QUALIFIED MEDICARE BENEFICIARY").
+
+    A corpus manifest can also set the label and the heading of a row by hand,
+    and the row does not say so. The number then still has to open the heading.
     """
 
     label = row.metadata.get("section_label")
@@ -2008,7 +2013,11 @@ def _words_after_section_label(heading: str, row: RecordedHeadingRow) -> str | N
         heading,
         re.IGNORECASE,
     )
-    if match is None or not re.search(r"[^\W\d_]", match["words"]):
+    if (
+        match is None
+        or not re.search(r"[^\W\d_]", match["words"])
+        or re.search(r"\(reserved\)\W*\w", match["words"], re.IGNORECASE)
+    ):
         return None
     return match["words"]
 

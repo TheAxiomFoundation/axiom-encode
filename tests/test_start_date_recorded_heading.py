@@ -226,6 +226,7 @@ def section_witness(unit: RecordedHeadingRow, *siblings, same_file: bool = False
         ("2.12", "2.12. Application Copies."),
         ("27-3-810", "27-3-810 - Extended benefits."),
         ("R6-5-4917", "R6-5-4917 Waiting List for Child Care Assistance"),
+        ("349", "349. (RESERVED)"),
         # The words can hold another number.
         ("981", "981 Decision under 7 CFR 273.16"),
     ],
@@ -256,6 +257,9 @@ def test_a_printed_section_heading_is_shown_whole(label, heading, same_file):
         ("12", "12 Income table", {"sheet_name": "Income table"}),
         ("12", "12 Income table", {"sheet_name": "12 Income table"}),
         ("A", "A Income", {}),
+        # Two headings in one: the text is that of section 810.
+        ("809", "809. (RESERVED) 810. QUALIFIED MEDICARE BENEFICIARY.", {}),
+        ("318", "318. \u2013 319. (Reserved) 320. SALE OF A RESOURCE.", {}),
         # No recorded number.
         ("7520", "7520 Income", {"section_label": None}),
         ("7520", "7520 Income", {"section_label": 7520}),
