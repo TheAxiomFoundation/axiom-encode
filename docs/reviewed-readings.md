@@ -161,8 +161,12 @@ for each entry: `physical_start`, `text`, `reading` with the field of that readi
 `reason`, `reviewer_must_verify` and `not_examined`. So write each point of
 `reviewer_must_verify` for a reader who has the source text, the module and its cases.
 The block says that the check can use the entries, not that it did: `encode` runs the
-complete-source check only with `--require-complete-source-unit`, and an entry whose
-evidence is missing changes nothing.
+complete-source check only with `--require-complete-source-unit`, and where the cases
+lack the evidence for an entry, the check's demand stays.
+
+With an entry, the reviewer sees the stored text with its own line endings, so that
+`physical_start` counts the characters of the text shown. The text stands in a quoted
+block of its own, in a review of one call too.
 
 A review in several calls shows the block in each call. Nothing is shortened. The review
 is incomplete (`review_incomplete`), never passed, and no call is made, if a prompt with

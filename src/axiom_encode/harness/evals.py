@@ -12037,8 +12037,8 @@ def generalist_review_source(
     empty when there are none. ``surrounding_context`` is the text
     around the slice, as the encoder got it; it stands outside the excerpt,
     so it is no part of the reviewed source. ``reviewed_unit`` is what
-    :func:`reviewed_unit_source` gives. The review shows the entries for that
-    text, and none is made when ``source_text`` is another one.
+    :func:`reviewed_unit_source` gives. If entries apply to that text, the
+    review shows both, and none is made when ``source_text`` is another text.
     """
 
     context_after = _surrounding_context.reviewer_guidance(surrounding_context)
@@ -12054,16 +12054,15 @@ def generalist_review_source(
         )
     if advisory_context:
         context_after += "\n\n" + advisory_context
-    reviewed_entries = (
-        ""
-        if reviewed_unit is None
-        else reviewed_readings.for_the_reviewer(*reviewed_unit)
-    )
-    other_text = reviewed_entries and _one_line_ending(source_text) != _one_line_ending(
-        reviewed_unit[1]
-    )
+    reviewed_entries, shown = "", source_text
+    if reviewed_unit is not None:
+        reviewed_entries = reviewed_readings.for_the_reviewer(*reviewed_unit)
+    if reviewed_entries:
+        # The places count the characters of the stored text, line endings included.
+        shown = reviewed_unit[1]
+    other_text = _one_line_ending(shown) != _one_line_ending(source_text)
     return ReviewSource(
-        text=source_text.strip(),
+        text=shown.strip(),
         context_before=(
             "This review is running inside an eval-suite benchmark workspace. "
             "The artifact file path is generic benchmark output and is not itself the legal citation. "

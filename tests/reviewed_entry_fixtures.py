@@ -31,5 +31,5 @@ def list_of(monkeypatch, *entries):
 def places(text):
     """The entries that a prompt shows."""
 
-    lines = text.split("<<<BEGIN REVIEWED ENTRIES ")[1].split("\nEND REVIEWED ")[0]
+    lines = text.split("<<<BEGIN REVIEWED ENTRIES ")[-1].split("\nEND REVIEWED ")[0]
     return [json.loads(line) for line in lines.split("\n")[1:]]

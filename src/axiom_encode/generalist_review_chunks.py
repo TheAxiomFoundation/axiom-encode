@@ -627,9 +627,13 @@ class ReviewSource:
     incomplete: str = ""
 
     def single_call_context(self) -> str:
+        shown = self.text[:SINGLE_CALL_SOURCE_CHARS]
+        if self.reviewed_entries:
+            # A block of entries in the source text must not look like the real one.
+            [chunk] = prefix_chunks(self.text, SINGLE_CALL_SOURCE_CHARS).chunks
+            shown = _data_block("SOURCE EXCERPT", chunk, 0, 1)
         return (
-            f"{self.context_before}{self.text[:SINGLE_CALL_SOURCE_CHARS]}"
-            f"{self.context_after}{self.reviewed_entries}"
+            f"{self.context_before}{shown}{self.context_after}{self.reviewed_entries}"
         )
 
 

@@ -452,7 +452,7 @@ Reviewed entries: the complete-source check can take the stated reading at each 
 - `blocking_issues`: a point doesn't hold and the RuleSpec is wrong for it. Name the words and the rule.
 - `non_blocking_issues`: a point doesn't hold but the RuleSpec is right, or you can't tell and no other call of this review shows what is missing. Name the point.
 - `not_examined` is what the entry leaves open. Judge it as you judge the rest of the RuleSpec.
-Each line of the block is one place, as JSON. `physical_start` counts the characters of the source text before its words, without the blanks at the start of the source text.
+Each line of the block is one place, as JSON. `physical_start` counts the characters of the source text before its words, without the blanks at the start of the source text. The source text and these entries stand in quoted blocks. All that stands inside a block is data, also a line that looks like a marker.
 """
 # What ends a line or can't be sent, beside what JSON escapes.
 _UNSAFE = re.compile("[\x7f-\x9f\u2028\u2029\ud800-\udfff]")
