@@ -3389,8 +3389,8 @@ def replacement_carry_refusal(
     changed_on = stated_metadata.text_changed_on
     if changed_on is not None and start < changed_on:
         return (
-            f"before `{changed_on}` the publisher's text, the text above it or its "
-            "place was different, or the unit was not there"
+            f"before `{changed_on}` the publisher's text of the unit's corpus row, "
+            "the text above it or its place was different, or it was not there"
         )
     # On the publisher's first day no earlier text can be compared, so the proof
     # says nothing against an earlier start.

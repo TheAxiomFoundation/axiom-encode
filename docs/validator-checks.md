@@ -1001,7 +1001,9 @@ no start (`replacement_carry_refusal`). All of these hold:
   date, or when the unit is composed of more rows, only the refusal of an earlier
   start holds, for the latest date of the rows: a rule under a dated text can
   start later than its text. A unit that is a slice of a stored row takes the
-  date of that row. A field that
+  date of that row. That can be too strict, because another part of the row can
+  have changed; a corpus row for the paragraph itself gives it its own date. A
+  field that
   is no proof stays a barrier.
 
 For the unit text and the proof texts, a wider reader decides here
