@@ -1124,6 +1124,13 @@ def _subclause_body(*lines: str) -> str:
     )
 
 
+def test_a_skipped_clause_keeps_the_earlier_outline():
+    text = _subclause_body("(I) First.\n(II) Second.\n(iii) Other duty.\n")
+    earlier, reading = completeness_module._us_code_outline_readings(text)
+    assert ("1", "ii", "iii") in [marker.path for marker in earlier]
+    assert reading == earlier
+
+
 # 19 U.S.C. 1401a(h)(4) as the axiom-corpus row us/statute/19/1401a/h/4 holds
 # it; round 5 found its text matches the GovInfo 2024 edition word for word. A
 # flush sentence closes (B), and the OLRC identifies the subclauses that follow
