@@ -1,0 +1,1 @@
+A reviewed entry can name the yes or no outputs of other modules that decide a condition (`decided_elsewhere`). For this condition the check then asks for one rule that only joins these outputs with `and`, `or` and `not`, and for a pair of cases for each output. No amount decides such a condition.

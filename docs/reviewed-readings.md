@@ -227,6 +227,80 @@ Record a listed place absent from both counts in `not_counted` only if it stands
 beside another listed number. Include the reason under its evidence table and
 replace each open finding during review.
 
+## Conditions that other modules decide
+
+A case can't set another module's output, so the check can't see that a pair of cases
+switches one. A `decided_elsewhere` entry names the yes or no outputs that decide a
+condition, and no amount, count or date. In place of `operand_words`, `decided_by` lists
+the exact addresses of two to twelve outputs:
+
+```json
+["us:statutes/7/9998#has_number", "us:statutes/7/9998#is_married"]
+```
+
+`text` is the span of the stored text that the check cut out for this condition, unshortened
+and with its line breaks and blanks, and `physical_start` is its place. It can leave out the
+label, or end with "or" and the blank after it. The finding prints it on one line, without
+a blank at its end, and shortens a long one, so take it from the stored text. An entry for
+a part of a condition, or for more than one, changes nothing. An address has one spelling,
+`us:statutes/…#name` or `us-ne:regulations/…#name` (or `policies`), without a file ending
+and without an empty part or one that begins or ends with a dot, and names another module.
+
+`reviewer_must_verify` holds these questions word for word, the first for each address:
+
+* "Is us:statutes/7/9998#has_number the right output for this condition?"
+* "How are the addresses joined by the page's words (and, or, not): does each one alone
+  decide where the text says so? Name one case for each address alone."
+* "Does anything else in these words decide the condition: an amount, a count, a day or
+  another fact?" If so, write no such entry.
+* "Does the unit's own result depend on the result in which the pairs are shown?"
+
+The pair of cases that the check asks for at this place then comes from these rules:
+
+* **Exactly one rule for each address hands it on.** Its whole formula is the import, or the
+  import after one `not`.
+* **One rule holds the condition.** Its formula has only the names of those rules, `and`,
+  `or`, `not` and brackets, and each of them can turn its answer. It quotes the whole
+  condition, in a passage that stands only once in the text. No other rule quotes it, in
+  `excerpt` or in `quote`, also not inside a longer quote of the text above the unit. The
+  rules of the first kind and parameters don't count.
+* **What else the page asks** stands in another rule. It reads this one and quotes other
+  words, or only a part of these.
+
+All rules of the first two kinds are derived Judgments with the same entity, the same
+period and one version. They have no field for a relation, an index, a default, a unit or
+rounding. Their formulas stand on one line, in lower case and with single blanks, without a
+comment, a quotation mark, `true` or `false`. If the module has a `source_relation` of the
+type `sets`, whatever it sets, the entry changes nothing. A relation of another type
+doesn't hold the name of one of these rules, also not as the name of another module's rule.
+
+For each address, two cases assert the condition's rule and every rule that it reads, each
+as `holds` or `not_holds`. Among these values they differ only in the rule for this address
+and in the condition's rule, and they agree with the formula. Facts, lists of rows and the
+period may differ, because the formula reads none of them. A case counts if
+
+* it has a period, inputs and outputs, and beside them at most a name;
+* the test runner takes its period, and the period doesn't end before it starts. The version
+  is the one in force on the first day;
+* it asserts only rules of this module by their complete addresses, all of one entity;
+* no input, also in the rows of a list, is named like a rule of this module or like an
+  imported output. Only the rows of a list that the module declares stand under its name,
+  as `#relation.<name>`.
+
+If one of these is missing, the check asks for its pair as before, and the finding says what
+would meet the entry. That also holds if the text is a list of definitions without marks in
+brackets, or if the word "means" or "mean" stands in the condition or before it, in its
+sentence or in its item. The item is the innermost one with a mark in brackets, or the whole
+text if there is none. A sentence ends at a period, a question mark or an exclamation mark
+that comes after a small letter, a digit, a closing bracket or a quotation mark, and before
+a blank and a capital letter, an opening bracket or a quotation mark. Closing brackets and
+quotation marks can stand between the mark and the blank.
+
+Everything else is asked as before, the readings of numbers and the formula clauses too. No
+name counts for anything. Whether an address is the right one, how the addresses are
+joined, and whether an asserted value is what the other module gives is for the reviewer to
+say. State what stays open under `not_examined`.
+
 ## Slashes that join words
 
 A `joined_words` entry supplies `pairs` instead of `operand_words` and needs no
