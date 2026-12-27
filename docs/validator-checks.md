@@ -988,8 +988,8 @@ no start (`replacement_carry_refusal`). All of these hold:
   such as the Arizona pages that start on the date of the page capture. It is
   not complete: a module that is not in it was not shown to have a good start.
 - The source is silent on dates: the snapshot has no barrier, the unit has no
-  amendment or commencement documents, and no `effective_period` proof text of
-  the rule prints a date, in the new or in the replaced module, whatever unit
+  amendment or commencement documents that can reach it (see below), and no
+  `effective_period` proof text of the rule prints a date, in the new or in the replaced module, whatever unit
   the text cites. The day on which the publisher last saved the page
   (`sitemap_lastmod`) bars the carry only where it bars the snapshot.
 
@@ -1017,6 +1017,19 @@ its own that is `0001-01-01`, `1974-01-01`, `1990-01-01` or `2024-01-01`, that i
 `2008-10-01` without the statement above, or that a listed module already had. A
 real commencement on one of these dates that only the document prints is refused
 too. Nothing compares the old and the new periods of such a unit.
+
+Discovery binds a section of an amending act to every unit of the document that
+the act amends: an act that amends 7 U.S.C. 2015(f) is bound to 7 U.S.C. 2017(a)
+too. When all bound documents amend other provisions only, they do not bar the
+carry (`harness/amendment_reach.py`), and a carried start gets its label. A
+document shows this when it has a provision target and every target that it
+declares, `amends` too, is a citation path that is not the unit, above it or
+below it, and that has a row, or a row above it below the title, in the release.
+A commencement section that only such documents name shows it too, if it declares
+nothing itself. A misspelled target, the name of an act, a document found by its
+name and a bound text without its document still bar the carry. The check trusts
+the declared targets: it does not search the text of the act for others. Nothing
+else changes for such a unit; a new module there is checked as before.
 
 The signed manifest labels the start `carried`, and `manifest:start-basis/shape`
 admits that basis only in a manifest with a reviewed-replacement receipt. The

@@ -260,6 +260,7 @@ from .generalist_review_record import (
 )
 from .harness import import_load_guard as _import_load_guard
 from .harness import surrounding_context as _surrounding_context
+from .harness.amendment_reach import amend_other_provisions_only
 from .harness.amendment_timing import amendment_timing_issues
 from .harness.dependency_stubs import UnsafeRulespecContextPath
 from .harness.encoding_db import (
@@ -14289,16 +14290,22 @@ def _add_promotion_start_basis(
     corpus_citation_path = str(
         source_attestation.get("requested_corpus_citation_path") or ""
     )
-    amendment_context = bool(
-        resolve_corpus_source_unit(citation, local_corpus_release).amendment_documents
-    )
+    amendment_documents = resolve_corpus_source_unit(
+        citation, local_corpus_release
+    ).amendment_documents
     entries = _start_basis_manifest.promotion_start_basis(
         corpus_citation_path=corpus_citation_path,
         rulespec_content=rulespec_bytes.decode("utf-8"),
         source_text=normalized_source,
         source_attestation=source_attestation,
         local_corpus_release=local_corpus_release,
-        amendment_context=amendment_context,
+        amendment_context=bool(amendment_documents),
+        amendments_elsewhere=(
+            replaced_module is not None
+            and amend_other_provisions_only(
+                amendment_documents, (corpus_citation_path,), local_corpus_release
+            )
+        ),
         replaced_module=replaced_module,
     )
     if entries is not None:

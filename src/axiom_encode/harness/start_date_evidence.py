@@ -571,7 +571,9 @@ class StartDateEvidence:
     ``amendment_context`` is true when the run binds amendment or commencement
     documents. For a new candidate, ``amendment_starts`` then holds what they
     offer (``amendment_start_evidence``); ``validate`` of an existing module
-    leaves such a unit alone. ``publisher_heading`` is the unit's
+    leaves such a unit alone. ``amendments_elsewhere`` is true when all of them
+    amend other provisions (``amendment_reach``); only
+    :func:`replacement_carry_refusal` reads it. ``publisher_heading`` is the unit's
     recorded corpus heading when :func:`recorded_publisher_heading` shows it
     to be the unit's own publisher text, else ``None``.
 
@@ -630,6 +632,7 @@ class StartDateEvidence:
     amendment_starts: AmendmentStarts | None = dataclass_field(
         default=None, compare=False
     )
+    amendments_elsewhere: bool = False
 
     @property
     def revision_dates(self) -> frozenset[date]:
@@ -3368,7 +3371,7 @@ def replacement_carry_refusal(
                 + "), and no reviewed date reading of this "
                 "rule covers every printed date"
             )
-    if evidence.amendment_context:
+    if evidence.amendment_context and not evidence.amendments_elsewhere:
         barriers.append("the unit has amendment or commencement documents")
     try:
         dated_proof = any(
