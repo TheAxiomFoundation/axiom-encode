@@ -1,0 +1,1 @@
+Tighten the short form of a companion test over 512 KiB that the next try's prompt shows. Only lists and mappings get an alias, never a date. A file with a repeated key, a merge key or a number that readers take in two ways has no short form. A no-break space at the end of the file stays in the prompt, and a retry candidate accepts no short form of another file.

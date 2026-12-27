@@ -432,8 +432,8 @@ def test_a_401_from_the_workspace_routing_lookup_exits_1(encode):
 def test_a_reconnect_before_a_completed_turn_does_not_exit_77(encode):
     events = stream(error(STATUS_401 + URL), said(BUNDLE), COMPLETED)
     code, codex, output = encode({"stdout": events})
-    # The encoder already fails a try that reported any error event.
-    assert (code, codex.starts) == (1, 1)
+    # Codex reconnected and completed the turn, so its answer counts.
+    assert (code, codex.starts) == (0, 1)
     assert "login refused" not in output.out
 
 

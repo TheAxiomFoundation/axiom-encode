@@ -476,8 +476,9 @@ BIBLIOGRAPHIC_KEPT = (
     (
         "the Social Security Amendments of 1972\nage 50 [7 C.F.R. § 273.10\n"
         "45 Fed. Reg. 45",
-        [45, 50, 1972],
-        [50, 1972],
+        # `citation/amendments-act-year` discharges 1972 on its own.
+        [45, 50],
+        [50],
     ),
 )
 

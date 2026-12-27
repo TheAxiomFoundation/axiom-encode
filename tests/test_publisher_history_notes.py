@@ -11,6 +11,7 @@ import hashlib
 import importlib.util
 import json
 from datetime import date
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -26,6 +27,7 @@ from axiom_encode.corpus_resolver import (
 from axiom_encode.harness import admission, evals
 from axiom_encode.harness import publisher_history_notes as phn
 from axiom_encode.harness import validator_pipeline as vp
+from axiom_encode.start_basis_manifest import promotion_start_basis
 from tests.test_evals import (
     _canonical_rulespec_content_root,
     _write_test_corpus_release,
@@ -374,6 +376,10 @@ def test_a_rule_that_uses_no_supported_rule_stays_refused():
     assert refused(unsupported, payment) == ["`kite_rate`, `payment`"]
     assert refused(RATE, _using("77", "payment", VERSION)) == ["`payment`"]
     assert refused(RATE, _using("'kite_rate'", "payment", VERSION)) == ["`payment`"]
+    noted = _using("77 # kite_rate", "payment", VERSION)
+    assert refused(RATE, noted) == ["`payment`"]
+    noted["versions"][0]["from"] = noted["versions"][0].pop("effective_from")
+    assert refused(RATE, noted) == ["`payment`"]
     # Only what is in force on the day counts.
     before = _using("kite_rate", "payment", "2020-01-01", VERSION)
     before["versions"][1]["formula"] = "77"
@@ -538,6 +544,69 @@ def test_the_pipeline_leaves_a_row_without_the_keys_alone(tmp_path):
     assert _pipeline_issues(tmp_path, release, _module(_rule(VERSION)))[0] == []
 
 
+@pytest.mark.parametrize("start", ["2008-04-01", "0001-01-01", "2020-02-02"])
+def test_the_start_basis_rule_leaves_a_unit_with_notes_to_them(tmp_path, start):
+    # A start that a note gives without printing it is no start basis (#2212),
+    # and the prompt offers the scaffold when no note gives a start.
+    basis = "complete-source-unit:effective-date/start-without-basis"
+    # An empty list says that the publisher prints none on this row.
+    for name, notes, count in (("notes", [NEW], 0), ("no", [], 0), ("key", None, 1)):
+        rows = [_raw(notes=notes)]
+        release = _write_test_corpus_release(tmp_path / name, rows)
+        content = _module(_rule(start))
+        mine, others = _pipeline_issues(tmp_path / name, release, content)
+        assert mine == []
+        assert [issue.check for issue in others].count(basis) == count
+        attestation = resolve_local_corpus_source(UNIT, release).to_attestation()
+        entries = partial(
+            promotion_start_basis,
+            corpus_citation_path=UNIT,
+            rulespec_content=content,
+            source_text=BODY,
+            source_attestation=attestation,
+            local_corpus_release=release,
+        )
+        if notes is not None:
+            assert entries() is None
+        else:
+            with pytest.raises(ValueError, match="has no start basis"):
+                entries()
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["us/statute/7/2014/e/1", "us/regulation/7/273/9/a", "us-az/statute/46/701"],
+)
+def test_a_us_row_never_takes_the_notes_path(tmp_path, path):
+    # Even with the publisher's notes on the row, a US unit keeps the
+    # start-basis rule in the check, the manifest and the prompt (#2212).
+    basis = "complete-source-unit:effective-date/start-without-basis"
+    row = _raw(path, notes=[NEW])
+    assert _notes(row) is None
+    release = _write_test_corpus_release(tmp_path, [row])
+    assert phn.corpus_publisher_history_notes(path, release) is None
+    for start in ("2008-04-01", "0001-01-01"):
+        content = _module(_rule(start), path=path)
+        mine, others = _pipeline_issues(tmp_path, release, content, unit=path)
+        assert mine == []
+        assert basis in [issue.check for issue in others]
+        with pytest.raises(ValueError, match="has no start basis"):
+            promotion_start_basis(
+                corpus_citation_path=path,
+                rulespec_content=content,
+                source_text=BODY,
+                source_attestation=resolve_local_corpus_source(
+                    path, release
+                ).to_attestation(),
+                local_corpus_release=release,
+            )
+    prompt = _prompt(tmp_path, [row], path=path)
+    assert prompt.workspace.publisher_history_notes_text is None
+    assert "amendment note" not in prompt.text
+    assert START_BASIS_RULE in prompt.text
+    assert "Never write the `0001-01-01` scaffold" in prompt.text
+
+
 def test_without_a_release_or_a_row_there_are_no_notes(tmp_path):
     release = _write_test_corpus_release(tmp_path, [_raw(notes=[])])
     assert phn.corpus_publisher_history_notes(UNIT, release) is not None
@@ -561,6 +630,7 @@ def test_the_checks_are_declared_and_block():
 
 ERAS = "encode the affected value\n  as a dated parameter with one version for each era"
 COPIED_DATE_FIRST = "Prefer the earliest scaffold date"
+START_BASIS_RULE = "- Start date (`effective_from`) of every rule: the validator"
 STOP = "This fallback never applies to behavior derived from an amending provision"
 NEUTRAL = "If applicable commencement or the\n  principal target is unresolved, stop"
 EARLIEST = (
@@ -747,7 +817,14 @@ def test_the_prompt_says_one_thing_about_starts(tmp_path, mode, acts, precedent)
     text = _prompt(tmp_path, rows, acts=acts, precedent=precedent, **mode).text
     for needle in GUIDANCE:
         assert text.count(needle) == 1, needle
-    for opposite in (COPIED_DATE_FIRST, STOP, NEUTRAL, EARLIEST + SCALAR_ONLY):
+    for opposite in (
+        COPIED_DATE_FIRST,
+        STOP,
+        NEUTRAL,
+        EARLIEST + SCALAR_ONLY,
+        START_BASIS_RULE,
+        "Never write the `0001-01-01` scaffold",
+    ):
         assert opposite not in text, opposite
     complete, hinted = COMPLETE.items() <= mode.items(), HINT.items() <= mode.items()
     assert text.count(EARLIEST + LATER_PATH + SCALAR_ONLY) == complete
@@ -794,8 +871,11 @@ def test_other_rows_keep_the_earlier_prompt(tmp_path, notes):
         assert "publisher_history" not in prompt.workspace.manifest_file.read_text()
         assert (EARLIEST + SCALAR_ONLY in prompt.text) == bool(mode)
         assert (ORACLE_PERIODS in prompt.text) == (HINT.items() <= mode.items())
-        if notes is None and not acts:
-            assert (COPIED_DATE_FIRST if precedent else STOP) in prompt.text
+        # Every other corpus unit gets the start-basis rule (#2212).
+        assert (START_BASIS_RULE in prompt.text) == (not acts)
+        assert "Never write the `0001-01-01` scaffold" in prompt.text
+        assert COPIED_DATE_FIRST not in prompt.text
+        assert STOP not in prompt.text
 
 
 def test_the_notes_go_where_the_other_corpus_context_goes(tmp_path):

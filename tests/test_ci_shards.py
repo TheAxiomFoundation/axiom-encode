@@ -522,6 +522,7 @@ def test_this_sessions_real_tests_split_without_loss(request):
 # A refreshed table that splits another function fails the test below until the
 # function is checked and listed.
 REVIEWED_SPLITS = {
+    "tests/test_local_expense_group_execution.py::test_whole_group",
     "tests/test_source_path_evidence.py"
     "::test_actual_analyzer_bad_evidence_retains_monetary_findings",
     "tests/test_worksheet_operation_evidence.py"
@@ -1076,7 +1077,11 @@ def test_required_check_is_the_gate_over_all_shards():
     # Its result means only what the gate reads if a failure cannot pass and the
     # job's last act is the check.
     assert "continue-on-error" not in locked_builds
-    assert all("continue-on-error" not in step for step in locked_builds["steps"])
+    # Only the first two tries to install uv may fail; the third decides
+    # (test_workflow_toolchain_pins.py, test_uv_is_installed_in_three_tries).
+    assert [
+        step["id"] for step in locked_builds["steps"] if "continue-on-error" in step
+    ] == ["uv-try-1", "uv-try-2"]
     assert locked_builds["steps"][-1] == {
         "name": "Build every locked source against the locked build backends",
         "run": ".venv/bin/python scripts/check_locked_builds.py",

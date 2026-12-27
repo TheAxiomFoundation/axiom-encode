@@ -61,7 +61,7 @@ Chinese and Hebrew.
 | `us-cfr-snap-not-complete` | the same request without complete-source-unit mode |
 | `us-state-manual`, `us-state-table` | a State manual block, a table page |
 | `us-rate-only` | a path whose last segment is `rate`, with a percentage |
-| `us-manual-dated-floor`, `us-manual-dated-expression-later`, `us-manual-dated-expression-only` | the three start-date cases of a date-silent manual unit (corpus dates in the source attestation) |
+| `us-manual-dated-floor`, `us-manual-dated-expression-later`, `us-manual-dated-expression-only`, `us-manual-dated-effective-field` | the start-date cases of a date-silent manual unit: the snapshot floor, an `expression_date` that differs, a missing `source_as_of`, an effective date in the row metadata |
 | `us-manual-printed-date` | a manual unit that prints an ISO date |
 | `de-statute`, `tw-statute`, `il-statute` | German, Taiwanese and Israeli statute paths and scripts |
 | `ca-policy` | a form with numbered lines; a single-amount source |

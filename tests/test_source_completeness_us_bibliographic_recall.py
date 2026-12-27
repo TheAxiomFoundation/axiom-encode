@@ -154,7 +154,8 @@ PIA_TITLES = (
             {"124", "2403", "115", "55"},
             {"10000"},
         ),
-        (PIA_TITLES, PIA_STATUTE, {"1972", "1974", "1980"}, {"11.5", "10", "30"}),
+        # `citation/amendments-act-year` drops 1972 and 1980 by itself.
+        (PIA_TITLES, PIA_STATUTE, {"1974"}, {"11.5", "10", "30"}),
     ),
 )
 def test_replayed_locators_are_not_demanded_but_operative_values_are(
