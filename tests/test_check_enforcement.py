@@ -51,8 +51,8 @@ PROGRAM_READS = "program:entity/cross-entity-read"
 MARKED_LABELS = "complete-source-unit:structure/marked-labels-unread"
 # Places in U.S. units that the outline leaves out (axiom-encode#3216).
 LEFT_OUT = "complete-source-unit:structure/paragraph-after-reference"
-LIMIT_GROUPS = "complete-source-unit:tests/limit-group-unclear"
-ADVISORY_IDS = (GATES, MARKED_LABELS, LEFT_OUT, LIMIT_GROUPS, PROGRAM_READS)
+LIMIT_FOR_EACH_GROUP = "complete-source-unit:tests/limit-for-each-group"
+ADVISORY_IDS = (GATES, MARKED_LABELS, LEFT_OUT, LIMIT_FOR_EACH_GROUP, PROGRAM_READS)
 OTHER = "complete-source-unit:tests/output-unasserted"
 CITATION = "us-or/manual/odhs/open/page-644"
 SOURCE = "Households are eligible unless a member is disqualified."

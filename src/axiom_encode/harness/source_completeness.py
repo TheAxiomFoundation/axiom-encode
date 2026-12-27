@@ -32638,29 +32638,16 @@ CHECK_TESTS_EXCEPTION_PAIR_MISSING = _declare_companion_test_check(
         "in its controlling input: one where it applies and one where it blocks."
     ),
 )
-CHECK_TESTS_LIMIT_GROUP_MISMATCH = _declare_companion_test_check(
-    "limit-group-mismatch",
-    title="A printed limit is not used for the group that its words name",
+CHECK_TESTS_LIMIT_FOR_EACH_GROUP = _declare_companion_test_check(
+    "limit-for-each-group",
+    title="A yes/no decides between two printed limits",
     requires=(
-        "Where the source prints one limit for each of two groups, the companion "
-        "cases show each limit for the group that its own words name."
+        "A reviewer compares the limit that a rule gives to each group with the "
+        "sentences that print the limits."
     ),
     fix=(
-        "Give each group its own printed limit, and show it with four cases: with a "
-        "yes and with a no of the group's fact, one at that group's limit and one "
-        "just beyond it."
-    ),
-)
-CHECK_TESTS_LIMIT_GROUP_UNCLEAR = _declare_companion_test_check(
-    "limit-group-unclear",
-    title="The words don't settle which group each printed limit belongs to",
-    requires=(
-        "A reviewer compares the two printed limits and their words with the limit "
-        "that the companion cases show for each group."
-    ),
-    fix=(
-        "Read both limits in the source with the group each is printed for. Naming "
-        "the group's fact with the source's own words can make the note unnecessary."
+        "Read every sentence that prints one of the amounts, and check for each group "
+        "that the rule gives it the limit of its own sentence."
     ),
     enforcement="advisory",
 )
@@ -34456,38 +34443,15 @@ def _companion_test_issues(
     )
     from . import two_group_limits
 
-    group_limits = two_group_limits.read_two_group_limits(
-        module_payload or {}, cases, source_text
-    )
     issues.extend(
         ValidationIssue(
-            message(reading),
-            check=check,
-            subject=IssueSubject(citation=corpus_citation_path, rule=reading.name),
-            expected="each printed limit for the group its words name",
-            found=found,
+            question,
+            check=CHECK_TESTS_LIMIT_FOR_EACH_GROUP,
+            subject=IssueSubject(citation=corpus_citation_path, rule=condition),
         )
-        for readings, message, check, found in (
-            (
-                group_limits.against,
-                two_group_limits.against_message,
-                CHECK_TESTS_LIMIT_GROUP_MISMATCH,
-                "the cases show each limit for the other group",
-            ),
-            (
-                group_limits.unshown,
-                two_group_limits.unshown_message,
-                CHECK_TESTS_LIMIT_GROUP_MISMATCH,
-                "no cases show which limit each group has",
-            ),
-            (
-                group_limits.unclear,
-                two_group_limits.unclear_message,
-                CHECK_TESTS_LIMIT_GROUP_UNCLEAR,
-                "the words don't settle it",
-            ),
+        for condition, question in two_group_limits.limit_questions(
+            module_payload or {}, cases, source_text, extract_numeric_occurrences
         )
-        for reading in readings
     )
     boundary_obligations = _source_boundary_obligations(
         boundary_branches,
@@ -34581,8 +34545,6 @@ def _companion_test_issues(
                 source_branches=branches,
             ):
                 continue
-        if group_limits.exercise(branch, boundary):
-            continue
         if not boundary.has_rate_context:
             from .count_where_witness import witnesses as count_where_witnesses
 
@@ -35038,9 +35000,6 @@ def _companion_test_issues(
             corpus_citation_path=corpus_citation_path,
             payload=module_payload or {},
             cases=cases,
-        )
-        missing_exception_branches = group_limits.conditions_left(
-            missing_exception_branches
         )
         if (
             missing_exception_branches

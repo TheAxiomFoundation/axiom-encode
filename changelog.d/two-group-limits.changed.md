@@ -1,1 +1,1 @@
-The companion-test check now compares two printed limits, each with the words of its own group, with the limit that the cases show for that group.
+The reviewer now gets a question when a yes/no decides between two printed limits, with both amounts, their sentences and the cases.

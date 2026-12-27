@@ -164,7 +164,7 @@ Rules (each has a test in `tests/test_check_enforcement.py`):
   `complete-source-unit:source-explicit-conditions/gates-collapsed` (issue
   #2300), `complete-source-unit:structure/marked-labels-unread` (issue #2904),
   `complete-source-unit:structure/paragraph-after-reference` (issue #3216),
-  `complete-source-unit:tests/limit-group-unclear`
+  `complete-source-unit:tests/limit-for-each-group`
   and `program:entity/cross-entity-read` (a report-only check of a compiled
   program, `axiom-encode program-entity-reads`; no validation path calls it).
   A test pins that list.
@@ -2064,14 +2064,17 @@ one yes or no for the import gives both asserted results. This covers formulas o
 `and`, `or` and `not` with a `Judgment` result. An import that may differ, or that
 either value would fit, stays refused.
 
-**Two printed limits for two groups.** Where the source prints one limit for each of two
-groups, such as households with and without a disabled member, the check compares the
-limit that the companion cases show for each group with the words around each limit
-(`harness/two_group_limits.py`): it takes the condition and both limits as shown when
-they agree, and refuses the module (`complete-source-unit:tests/limit-group-mismatch`)
-when they contradict each other or when no cases show the limits. In any doubt the
-reviewer gets a question with both limits, their words and the cases
-(`complete-source-unit:tests/limit-group-unclear`).
+**A yes/no between two printed limits.** Some sources print one limit for each of two
+groups, such as households with and without a disabled member. When a yes/no decides
+which of two printed amounts a rule reads, the reviewer gets a question
+(`complete-source-unit:tests/limit-for-each-group`, `harness/two_group_limits.py`). It
+shows both amounts, every sentence that prints one of them, and the cases with a yes and
+with a no. A yes/no rule that holds a sum against a printed limit for one of the two
+answers only gets the question too. The yes/no is a named fact, rule or import, or several
+of them joined by `and` or `or`; a comparison inside the rule, such as `age >= 60`, is
+none. Amounts are sums of money and percentages. A module with more than five such places
+gets one question that lists them. The question gives no answer and changes no other
+finding.
 
 **The phaseout definitions of Rev. Proc. 2026-35, section 3.06.** The section says twice
 that an amount is met by "adjusted gross income (or, if greater, earned income)". For

@@ -498,26 +498,14 @@
     {
       "category": "complete-source-unit:tests",
       "cause": "encoder_output",
-      "fix": "Give each group its own printed limit, and show it with four cases: with a yes and with a no of the group's fact, one at that group's limit and one just beyond it.",
-      "gate": "ci",
-      "id": "complete-source-unit:tests/limit-group-mismatch",
-      "requires": "Where the source prints one limit for each of two groups, the companion cases show each limit for the group that its own words name.",
-      "severity": "important",
-      "site": "axiom_encode/harness/source_completeness.py:_companion_test_issues",
-      "title": "A printed limit is not used for the group that its words name",
-      "why": "Companion tests are the executed evidence that the encoding behaves as the source says. A source-stated output, branch, boundary, exception or rounding rule without a test can be wrong without any gate noticing."
-    },
-    {
-      "category": "complete-source-unit:tests",
-      "cause": "encoder_output",
       "enforcement": "advisory",
-      "fix": "Read both limits in the source with the group each is printed for. Naming the group's fact with the source's own words can make the note unnecessary.",
+      "fix": "Read every sentence that prints one of the amounts, and check for each group that the rule gives it the limit of its own sentence.",
       "gate": "ci",
-      "id": "complete-source-unit:tests/limit-group-unclear",
-      "requires": "A reviewer compares the two printed limits and their words with the limit that the companion cases show for each group.",
+      "id": "complete-source-unit:tests/limit-for-each-group",
+      "requires": "A reviewer compares the limit that a rule gives to each group with the sentences that print the limits.",
       "severity": "important",
       "site": "axiom_encode/harness/source_completeness.py:_companion_test_issues",
-      "title": "The words don't settle which group each printed limit belongs to",
+      "title": "A yes/no decides between two printed limits",
       "why": "Companion tests are the executed evidence that the encoding behaves as the source says. A source-stated output, branch, boundary, exception or rounding rule without a test can be wrong without any gate noticing."
     },
     {
