@@ -1,5 +1,12 @@
 # The central queue for other encoders
 
+**Do not make a direct claim until the queue owner says that the rollout
+is done.** The first direct claim writes `claims: required` into the
+queue, and from then on every runtime and kit that is older than direct
+claims refuses the whole queue. The owner first updates, in this order:
+the owner's own runtime, every contributor kit, and then confirms that
+the first claim may go. Ask the queue owner before your first claim.
+
 This page is for a party that encodes outside the queue's packages, for
 example with direct runs of the signing workflow
 (`targeted-signed-reencode.yml`). The central queue on the state branch
