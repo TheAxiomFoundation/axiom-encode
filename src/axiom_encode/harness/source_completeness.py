@@ -10910,6 +10910,26 @@ def analyze_complete_source_unit(
             )
             if rate_issues:
                 analysis = replace(analysis, issues=(*analysis.issues, *rate_issues))
+            if analysis.non_computational is None:
+                # It reads the outline and never changes it. Its finding is advisory,
+                # so no error of this step may stop the analysis either.
+                with contextlib.suppress(Exception):
+                    from .paragraph_after_reference import (
+                        paragraph_after_reference_issues,
+                    )
+
+                    analysis = replace(
+                        analysis,
+                        issues=(
+                            *analysis.issues,
+                            *paragraph_after_reference_issues(
+                                payload,
+                                source_text,
+                                corpus_citation_path=corpus_citation_path,
+                                branches=analysis.branches,
+                            ),
+                        ),
+                    )
             if history_notes is not None:
                 as_at_issues = as_at_start_issues(
                     content,
@@ -26209,7 +26229,10 @@ def _blank_titled_reference_list(match: re.Match[str]) -> str:
 #     `passage <nnnn>.<nn>` and a line that opens with that same number.
 #  5. Form and release designators: `item <n> of [the] <SERIES>-<nnnn>`;
 #     `<L>-<nnn[n]>` before `application` or `form`; `Release Number: NN-NN`;
-#     on the first line, `BPB <yyyy>-<nnn>` and the page date after it.
+#     on the first line, `BPB <yyyy>-<nnn>` and the page date after it; in
+#     Michigan, `RFB <yyyy>-<nnn> <m>-<d>-<yyyy>` where the whole line is the head
+#     of a reference table: page label, `<n> of <m>` with the page of the path, a
+#     title in capitals.
 #  6. Addresses: `Suite <n>` (not before another number, a dash or a
 #     fraction); `<n> <N|S|E|W|North|...> <Name> <Street|Avenue|Square|...>`.
 #  7. Telephone: `1-8XX-NNN-NNNN` or `-LLLL`, and a parenthesised four-digit
@@ -26332,6 +26355,12 @@ _STRUCTURAL_LIST_LABEL = re.compile(
 )
 _STRUCTURAL_PASSAGE = re.compile(
     r"\bpassage[ \t]+(?P<n1>[0-9]{4}\.[0-9]{2,4})(?![0-9])"
+)
+_STRUCTURAL_REFERENCE_HEAD = re.compile(
+    r"[ \t]*[A-Z]{2,5}[ \t]+[0-9]{1,4}[ \t]+(?P<page>[1-9][0-9]{0,3})[ \t]+of[ \t]+"
+    r"(?P<total>[1-9][0-9]{0,3})[ \t]+[A-Z][A-Z&,/()'’-]*(?:[ \t]+[A-Z&,/()'’-]+)*"
+    r"[ \t]+RFB[ \t]+(?P<n1>(?:19|20)[0-9]{2}-[0-9]{3})"
+    r"[ \t]+(?P<n2>(?:0?[1-9]|1[0-2])-(?:0?[1-9]|[12][0-9]|3[01])-(?:19|20)[0-9]{2})\s*"
 )
 _STRUCTURAL_BULLETIN = re.compile(
     r"\bBPB[ \t]+(?P<n1>[0-9]{4}-[0-9]{3})(?:[ \t]+(?P<n2>[0-9]{1,2}-[0-9]{1,2}-[0-9]{4}))?"
@@ -26705,6 +26734,16 @@ def _us_structural_locator_spans(
         bulletin = _STRUCTURAL_BULLETIN.search(text, 0, first_end)
         if bulletin is not None:
             take_groups(bulletin, ["n1", "n2"])
+        if corpus_citation_path.startswith("us-mi/"):
+            head = _STRUCTURAL_REFERENCE_HEAD.fullmatch(text, 0, first_end)
+            if (
+                head is not None
+                and head["page"] == number
+                and int(head["total"]) >= int(number)
+            ):
+                # The head fills its line, so the next line is no part of it.
+                for name in ("n1", "n2"):
+                    found.extend(_structural_digit_spans(text, *head.span(name)))
     found.extend(
         _us_structural_locator_spans_more(
             text, corpus_citation_path=corpus_citation_path
