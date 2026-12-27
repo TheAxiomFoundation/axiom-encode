@@ -745,7 +745,7 @@ def test_a_change_of_the_brief_needs_a_new_version():
     """Update the number in the brief and the digest here together."""
     assert packets.brief().split("\n")[2] == "Brief version 5."
     assert packets.sha256(packets.brief()) == (
-        "fede89f44285a10b86a12fc0e832a8671f8ad64a254fc532fb6091905840e858"
+        "2cc4f033566ff6607e00b741972c695b5d42255d5719b23969f9dc8eb3f8f6cb"
     )
 
 

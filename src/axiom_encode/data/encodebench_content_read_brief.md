@@ -70,17 +70,17 @@ This is a closed list. A fiscal year in any other form gives no day.
 
 | Form | Pattern | Real example |
 |---|---|---|
-| A. Amount for one year | `$X` [is/are] [appropriated] for fiscal year(s) `Y` | "$2,000,000 for fiscal year 1993" (12 USC 1701x(f)) |
-| B. Amount for a period, or for each of several years | `$X` [is/are] [appropriated] for {the period of / each of [the]} fiscal years `Y` {through / to / and / ,} ... | "$140,000,000 for the period of fiscal years 2009 through 2015" (42 USC 1397mm(g)) |
-| C. Beginning with a year | {beginning / starting} {with / in / on} [the] fiscal year `Y`, at the start of a clause: after a full stop, comma, semicolon, colon, dash or opening bracket, after "and", or as the first words | "Beginning in fiscal year 1992, the Secretary may ..." (42 USC 8626a(a)) |
-| D. A year and each later year | {for / in / during} fiscal year(s) `Y`[,] and [for / in / during] [each / every / all] {succeeding / subsequent / following} fiscal year(s); or ... and [each / every / all] fiscal year(s) thereafter | "for fiscal year 2027 and each fiscal year thereafter, 25 percent" (7 USC 2025) |
-| E. A year and thereafter | {for / in / during} fiscal year(s) `Y`[,] and thereafter | "for fiscal year 1985 and thereafter" (42 USC 8623(a)(2)) |
+| A. Amount for one year | `$X` [is/are] [appropriated] for fiscal year(s) `Y` | "$2,000,000 for fiscal year 1993" |
+| B. Amount for a period, or for each of several years | `$X` [is/are] [appropriated] for {the period of / each of [the]} fiscal years `Y` {through / to / and / ,} ... | "$30,000,000 for each of the fiscal years 1998 through 2002" |
+| C. Beginning with a year | {beginning / starting} {with / in / on} [the] fiscal year `Y`, at the start of a clause: after a full stop, comma, semicolon, colon, dash or opening bracket, after "and", or as the first words | "Beginning in fiscal year 1992, the Secretary may ..." |
+| D. A year and each later year | {for / in / during} fiscal year(s) `Y`[,] and [for / in / during] [each / every / all] {succeeding / subsequent / following} fiscal year(s); or ... and [each / every / all] fiscal year(s) thereafter | "for fiscal year 2027 and each fiscal year thereafter, 25 percent" |
+| E. A year and thereafter | {for / in / during} fiscal year(s) `Y`[,] and thereafter | "for fiscal year 1985 and thereafter" |
 
 What each form gives:
 
 - **A and B:** the start only of a rule version whose value is that amount. In B only the first year of the period is a start.
-- **C, D and E:** the start of the rule that the words stand with. The form shows that the text has this start; a reader checks that it belongs to this rule.
-- **The start only.** A period that ends ("through 2015", "ending with fiscal year 2013") also ends the rule. A version without that end is a fault of its own.
+- **C, D and E:** the start only of the rule that the words stand with, not of the other rules of the unit. The text that the rule quotes as its source must hold the words of the form.
+- **The start only, and the end is checked apart.** An amount for one fiscal year (A) ends with that year, on September 30 of year Y. An amount for a period (B) ends with the last year of the period, and an amount for each of several years with the last of them. "Ending with fiscal year 2013" ends the rule too. A version without that end, and without a later version that follows it, is a fault of its own.
 
 **A rate has no form of its own.** It counts through C, D or E ("for fiscal year 2027 and each fiscal year thereafter, 25 percent"). A rate for one named year or a closed period ("20 percent for fiscal year 1996") does not count.
 
@@ -92,6 +92,7 @@ Shapes that look like the list and are not in it (the years are only examples):
 - "fiscal year 1996 or a succeeding fiscal year", "and any fiscal year thereafter for which ...": a condition, not a start.
 - "fiscal year 2013 and each succeeding odd-numbered fiscal year": not every later year.
 - "for the period beginning with fiscal year 1997", "years beginning in fiscal year 2010": the words describe a period, not the start of the rule.
+- "for fiscal year 1994, $1.67" and "for fiscal year 2009, $144, $246": the amount stands after the year. Form A needs the amount in front of the year. Behind the year the amount can belong to the next item of a list, and one year can have several amounts. (With "for fiscal year 2003 and each succeeding fiscal year" it is form D.)
 - A fiscal year only in a title, a heading above the unit or an example.
 
 ### The answer
