@@ -26,7 +26,7 @@ import hashlib
 import os
 import re
 import shutil
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final
@@ -189,6 +189,17 @@ def check_composed_program(joined: JoinedCheckout, composed: Path) -> None:
         )
 
 
+def imported_files(imports: Iterable[object], root: Path) -> dict[str, Any]:
+    """Each file that ``imports`` load, also through another one, with what it says.
+
+    One that isn't there or can't be read is refused.
+    """
+    modules = _Modules((root,))
+    scope = dated_rule_join.import_closure(map(str, imports), _Imports(modules))
+    _require_every_module_is_read(scope, modules)
+    return {name: modules[name] for name in scope}
+
+
 def require_each_name_once(composed: Path, root: Path) -> None:
     """Refuse a program with a parameter or a derived rule whose name is there twice.
 
@@ -199,10 +210,8 @@ def require_each_name_once(composed: Path, root: Path) -> None:
     program = yaml.safe_load(composed.read_text())
     if not isinstance(program, Mapping):
         raise DatedRuleJoinError("the composed program is not a mapping")
-    modules, imports = _Modules((root,)), program.get("imports") or ()
-    scope = dated_rule_join.import_closure(map(str, imports), _Imports(modules))
-    _require_every_module_is_read(scope, modules)
-    for target in scope:
+    imported = imported_files(program.get("imports") or (), root)
+    for target in imported:
         # The engine looks here before it looks in the folder of the jurisdiction.
         prefix, _, path = target.partition(":")
         own, whole = f"rulespec-{prefix}", f"rulespec-{prefix.partition('-')[0]}"
@@ -215,7 +224,7 @@ def require_each_name_once(composed: Path, root: Path) -> None:
                     f"{first.relative_to(root)} stands before the file of {target}"
                 )
     stated: dict[str, tuple[str, bool]] = {}
-    files = {"the program file": program, **{name: modules[name] for name in scope}}
+    files = {"the program file": program, **imported}
     for file, payload in files.items():
         for rule in payload.get("rules") or ():
             relation = str(rule.get("kind")).endswith("_relation")

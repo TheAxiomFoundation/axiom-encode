@@ -159,7 +159,12 @@ class Program:
         return assemble_what_stays(self.root, slot_map, inputs, MEANS)
 
     def reasons(self) -> list[str]:
-        return [f"{r.op} {r.slot}: {r.reason}" for r in self.assemble().refusals]
+        """Each refusal. That it can't be built counts only if nothing else is refused:
+        what is refused may be the reason."""
+
+        refused = self.assemble().refusals
+        refused = [one for one in refused if one.op != pa.NOT_BUILT] or refused
+        return [f"{one.op} {one.slot}: {one.reason}" for one in refused]
 
     def slot(self, name: str) -> dict:
         [entry] = [
@@ -333,7 +338,7 @@ def test_a_name_that_the_engine_would_bind_by_itself_is_refused(
     assert program.check() == []
 
 
-def test_net_gains_never_get_the_gross_gains_of_another_page(program: Program) -> None:
+def test_net_gains_dont_get_the_gross_gains_by_the_name_alone(program: Program) -> None:
     # The first page means gains less losses, and the other one gains alone. They use
     # one name, as 26 USC 1(h) and 1222 do.
     program.file("net", _usd("out", "asked + long_term_gains"))

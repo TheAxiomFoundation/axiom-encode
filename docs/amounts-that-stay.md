@@ -86,9 +86,13 @@ again.
   number. The declared year has to cover it.
 
 It names each rule that an answer reads and that has no version on some day of the
-year, and returns 1 for that too. Only the numbers by which the assembler stops a
-program may have none. They're known by their name, their first day, their source and
-their formula together.
+year, and returns 1 for that too. Two kinds of the assembler's own rules may have none:
+
+- the numbers by which it stops a program. They're known by their name, their days, their
+  source and their formula together;
+- an answer after its last day. An answer ends with the last day on which its period can
+  begin: December 1 for a month and January 1 for a year, in a program of one calendar
+  year. It's known by its name and its source, and it has no address.
 
 ## What a reader does
 
@@ -159,9 +163,13 @@ because an entry is bound to the stored law.
 Two cases need no entry or can't have one:
 
 - A number that a declared year of `.axiom/dated-rule-series.json` states, for as long as
-  that year goes on, needs none.
+  that year goes on, needs none. The program has to load that year's own file, and the
+  file has to have the number since the same day.
 - A number that another rule `sets` can't have one. It stands under the address of the
-  rule that it replaces, and that address doesn't say which law states it.
+  rule that it replaces, and that address doesn't say which law states it. The assembler
+  looks for such rules in every file that the program loads.
+
+For how long a number is read is asked for each output by itself.
 
 The program's own outputs, `answer_...`, end with its last day. A rule of a page can
 still be asked by its full address, and then it gives the number of its page, also an

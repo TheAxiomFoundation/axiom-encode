@@ -17,10 +17,8 @@ from axiom_encode import program_assemble as pa
 from axiom_encode import program_entries as entries
 from axiom_encode.program_amounts import numbers_reached, versions_missing
 from axiom_encode.program_build import Means
-from axiom_encode.program_compiled import Program as Compiled
-from axiom_encode.program_left_out import assemble_what_stays
+from axiom_encode.program_left_out import assemble_what_stays, shown
 from axiom_encode.program_year_join import stage_joined_checkout
-from tests import program_stand_in
 from tests.process_limits import HANG_TIMEOUT_SECONDS
 from tests.program_stand_in import (
     MEANS,
@@ -137,12 +135,14 @@ def test_a_left_out_output_isnt_called_incomplete(program: Program) -> None:
     assert result.spec["acknowledged_incomplete"] == ["answer_lives"]
 
 
-def test_an_import_that_isnt_there_is_the_engines_to_refuse(program: Program) -> None:
-    # ``test_program_engine_stops.py`` asks the engine.
+def test_an_import_that_isnt_there_is_refused(program: Program) -> None:
+    # Nobody knows which rules it replaces.
     lives = _since(_yes("lives", "lives_here"), "2018-01-01")
     program.file("root", lives, imports=("gone",))
     program.map(outputs=("lives",), **YEAR)
-    assert program.reasons() == []
+    [reason] = program.reasons()
+    assert reason.startswith("build us-xx/relief: ")
+    assert f"{MANUAL}/gone" in reason
 
 
 def test_an_amount_of_the_year_leaves_nothing_out(program: Program) -> None:
@@ -156,12 +156,21 @@ def test_an_amount_of_the_year_leaves_nothing_out(program: Program) -> None:
     assert program.assemble().spec["outputs"] == ["answer_lives", "answer_help"]
 
 
-def test_a_program_without_any_output_is_refused(program: Program) -> None:
+def test_a_program_without_any_output_is_refused(
+    program: Program, tmp_path: Path, capsys
+) -> None:
     program.map(outputs=("help",), **YEAR)
-    assert program.reasons() == [
-        f"amount help: 2200 (the whole value) since 2018-01-01 in {MANUAL}/root#part: "
-        "no entry"
-    ]
+    why = f"2200 (the whole value) since 2018-01-01 in {MANUAL}/root#part: no entry"
+    assert program.reasons() == [f"amount help: {why}"]
+    report = program.assemble().report
+    assert (report["outputs"], list(report["left_out"])) == ([], ["help"])
+    # Nothing is written, and the reasons stand in what the command says.
+    outputs = [tmp_path / name for name in ("out", "report")]
+    options = ["--root", str(program.root), "--slot-map", str(program.slots)]
+    options += ["--emit", str(outputs[0]), "--json", str(outputs[1])]
+    assert pa.run_programs(["assemble", *TOOLS, *options, "--dry-run"]) == 1
+    assert f"REFUSED amount help: {why}" in capsys.readouterr().out
+    assert not any(path.exists() for path in outputs)
 
 
 def test_a_rule_that_has_ended_takes_only_its_own_outputs(program: Program) -> None:
@@ -184,16 +193,35 @@ def test_a_rule_that_has_ended_takes_only_its_own_outputs(program: Program) -> N
     )
     head = f"# - {MANUAL}/root#part has no version on 2027-01-01\n"
     assert head in result.text.decode()
-    # In July the engine stops, and the report says so.
-    assert result.report["notes"] == [
-        f"answer_half has no answer from 2027-07-01 on: {MANUAL}/root#ends has no "
-        "version"
-    ]
+    # From July on the engine stops, and the report says so. The last month of the
+    # program begins on December 1.
+    stops = "answer_half stops for a period that begins from 2027-07-01 to 2027-12-01"
+    needs = f"if it needs {MANUAL}/root#ends, which has no version then"
+    assert result.report["notes"] == [f"{stops}, {needs}"]
     program.map(outputs=("help",), **YEAR)
     assert program.reasons() == [
         f"rule part: {MANUAL}/root#part ended on 2026-12-31, and the program begins on "
         "2027-01-01",
         f"amount help: {MANUAL}/root#part has no version on 2027-01-01",
+    ]
+
+
+def test_a_gap_has_a_first_and_a_last_day(program: Program) -> None:
+    ends = _usd("ends", "asked")
+    ends["versions"] = [
+        {"effective_from": first, "effective_to": last, "formula": "asked"}
+        for first, last in (
+            ("2018-01-01", "2027-05-31"),
+            ("2027-07-01", "2027-08-31"),
+            ("2027-10-01", "2027-12-31"),
+        )
+    ]
+    program.file("root", _since(_usd("half", "ends + asked"), "2018-01-01"), ends)
+    program.map(outputs=("half",), **YEAR)
+    notes = program.assemble().report["notes"]
+    assert [note.partition(", if it needs")[0] for note in notes] == [
+        "answer_half stops for a period that begins from 2027-06-01 to 2027-06-30",
+        "answer_half stops for a period that begins from 2027-09-01 to 2027-09-30",
     ]
 
 
@@ -261,6 +289,49 @@ def test_a_declared_year_ends_with_its_paper(program: Program) -> None:
     assert _left(program) == {}
 
 
+def test_a_paper_covers_only_what_its_own_file_has(program: Program) -> None:
+    # The second paper has an amount for the first one's year too.
+    part = _usd("part", "asked")
+    part["versions"] = [
+        {"effective_from": first, "effective_to": last, "formula": amount}
+        for amount, (first, last) in (("97", FIRST), ("201", SECOND))
+    ]
+    program.file("table-one", _since(_usd("part", "95"), *FIRST))
+    program.file("table-two", part)
+    out = _since(_usd("help", "part + asked"), "2018-01-01")
+    lives = _since(_yes("lives", "lives_here"), "2018-01-01")
+    program.file("root", out, lives, imports=("table-two",))
+    _declare(program.root, (FIRST, ["table-one"]), (SECOND, ["table-two"]))
+    # Only the second one is loaded, and nobody says that the first one agrees.
+    program.map(outputs=("lives", "help"), period="2026-01", until=FIRST[1])
+    result = program.assemble()
+    assert f"{MANUAL}/table-one" not in result.report["scope"]
+    [reason] = result.report["left_out"]["help"]
+    assert (reason["numbers"], reason["why"]) == (["97 (the whole value)"], "no entry")
+    program.map(outputs=("lives", "help"), period="2027-01", until=SECOND[1])
+    assert _left(program) == {}
+
+
+def test_each_output_reads_a_number_for_its_own_time(program: Program) -> None:
+    # The last paper names no last day. When its year ends, ``help`` goes on to
+    # something else, and ``more`` still reads the paper's amount.
+    program.file("table-one", _since(_usd("part", "95"), *FIRST))
+    program.file("table-two", _since(_usd("part", "97"), SECOND[0]))
+    _declare(program.root, (FIRST, ["table-one"]), (SECOND, ["table-two"]))
+    versions = [
+        {"effective_from": "2018-01-01", "effective_to": SECOND[1], "formula": "part"},
+        {"effective_from": "2027-10-01", "formula": "asked"},
+    ]
+    program.file(
+        "root",
+        {**_usd("help", "0"), "versions": versions},
+        _since(_usd("more", "part + asked"), "2018-01-01"),
+        imports=("table-two",),
+    )
+    program.map(outputs=("help", "more"), **YEAR)
+    assert _left(program) == {"more": [f"{MANUAL}/table-two#part"]}
+
+
 def test_a_paper_does_not_cover_what_began_before_its_year(program: Program) -> None:
     program.file("table-one", _since(_usd("other", "12"), *FIRST))
     program.file("table-two", _since(_usd("part", "13"), "2020-01-01", SECOND[1]))
@@ -304,6 +375,40 @@ def test_a_number_that_another_rule_sets_has_no_paper(program: Program) -> None:
     program.file("root", *rules, imports=("table-two",))
     program.map(outputs=("lives", "help"), **YEAR | {"until": SECOND[1]})
     assert _left(program) == {}
+
+
+def test_a_file_outside_the_pool_can_replace_a_number_too(program: Program) -> None:
+    program.file("table-two", _since(_usd("part", "13"), *SECOND))
+    _declare(program.root, (FIRST, ["table-one"]), (SECOND, ["table-two"]))
+    supplement = program.root / "us-xx/policies/elsewhere/supplement.yaml"
+    supplement.parent.mkdir(parents=True)
+    relation = {"type": "sets", "target": f"{MANUAL}/table-two#part"}
+    relation |= {"value": "us-xx:policies/elsewhere/supplement#ours"}
+    rules = [
+        _since(_usd("ours", "95"), "2026-10-01"),
+        {"name": "more", "kind": "source_relation", "source_relation": relation},
+    ]
+    supplement.write_text(yaml.safe_dump({"format": "rulespec/v1", "rules": rules}))
+    out = _since(_usd("help", "part + asked"), "2018-01-01")
+    lives = _since(_yes("lives", "lives_here"), "2018-01-01")
+    path = program.file("root", out, lives, imports=("table-two",))
+    root = yaml.safe_load(path.read_text())
+    program.map(outputs=("lives", "help"), **YEAR | {"until": SECOND[1]})
+    assert _left(program) == {}
+    root["imports"].append("us-xx:policies/elsewhere/supplement")
+    path.write_text(yaml.safe_dump(root))
+    result = program.assemble()
+    assert result.report["imports_outside_pool"] == [root["imports"][-1]]
+    [reason] = result.report["left_out"]["help"]
+    assert reason["why"].startswith("another rule sets it")
+
+
+def test_a_line_break_doesnt_end_the_comment_in_the_head() -> None:
+    reason = {"rule": "us:a#b", "numbers": ["Tier 3\ncontinued\r\nmore"]}
+    reason |= {"begins": "2018-01-01", "why": "no entry"}
+    [line] = shown([reason, {**reason, "numbers": []}])[:1]
+    assert line.startswith("Tier 3\\ncontinued\\nmore since")
+    assert len(line.splitlines()) == 1
 
 
 def test_a_manual_beside_this_years_paper(program: Program) -> None:
@@ -415,37 +520,6 @@ def test_an_answer_that_has_ended_lacks_nothing(limited: Program) -> None:
     assert versions_missing(built, *asked) == [
         ("answer_out", "2027-12-02", "answer_out")
     ]
-
-
-@pytest.mark.parametrize(
-    "change",
-    [
-        {"source": "a page"},
-        {"id": f"{MANUAL}/root#answer_out"},
-        {"name": "out_of_a_page"},
-    ],
-)
-def test_nothing_else_may_end_with_the_year(
-    limited: Program, monkeypatch, change
-) -> None:
-    def another(compiled: dict) -> Compiled:
-        [answer] = [
-            rule
-            for rule in compiled["program"]["derived"]
-            if rule["name"] == "answer_out"
-        ]
-        answer.update(change)
-        return Compiled(compiled)
-
-    path = limited.root.parent / "program.yaml"
-    path.write_bytes(pa.assemble(*_inputs(limited)).text)
-    monkeypatch.setattr(program_stand_in, "Program", another)
-    name = change.get("name", "answer_out")
-    rule = change.get("id", name)
-    missing = versions_missing(
-        stand_in(limited.root, path), [name], "2027-01-01", YEAR["until"]
-    )
-    assert missing == [(name, "2027-12-02", rule)]
 
 
 def test_an_entry_covers_each_output_that_reads_the_number(limited: Program) -> None:

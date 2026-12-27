@@ -10,9 +10,10 @@ unless that list was stated.
 The entries below are the script's own. They connect no page with another and
 say nothing about the law. The engine has no message of its own for a stop. So a
 stop is a number that has no value before the year 9999, and its name is the
-sentence that the engine prints. Each entry has a first and a last day, because an
-engine may forget the days of a rule with one version that has no last day, and a
-stop without its day is 0 at any time. For a list ``people`` they are
+sentence that the engine prints. Each rule has a first and a last day, because an engine
+may forget the days of a rule with one version that has no last day, and a stop without
+its day is 0 at any time. A list has no days in the engine. It takes in whoever
+``person_is_stated`` holds for, and that rule has the days. For a list ``people`` they are
 
 * ``person_is_stated``: true for everybody;
 * ``stated_in_people``: the people that somebody stated in its relation;

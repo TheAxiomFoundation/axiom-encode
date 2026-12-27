@@ -137,25 +137,33 @@ def _is_an_answer(program: Program, item: Item) -> bool:
     return ours and source.startswith(AN_ANSWER)
 
 
+def lacking(program: Program, output: str, day: str, first: str) -> set[str]:
+    """The rules that an output reads on ``day`` and that have no version then.
+
+    Two kinds of the assembler's own rules are left out: the numbers without a value by
+    which it stops a program, and an answer that has ended. An answer ends with the last
+    day on which its period can begin, so it has one on the program's ``first`` day."""
+
+    return {
+        program.address(item) or item[1]
+        for item, place in program.reached(output, day).items()
+        if place is None
+        and item[0] != RELATION
+        and not _is_a_stop(program, item)
+        and not (day > first and _is_an_answer(program, item))
+    }
+
+
 def versions_missing(
     program: Program, outputs: Sequence[str], first: str, last: str
 ) -> list[tuple[str, str, str]]:
-    """(output, first day, rule) for each rule that an output lacks on some day.
-
-    Two kinds of the assembler's own rules are left out: the numbers without a value by
-    which it stops a program, and an answer that has ended."""
+    """(output, first day, rule) for each rule that an output lacks on some day."""
 
     found: dict[tuple[str, str], str] = {}
     for day in program.turns(first, last):
         for output in outputs:
-            for item, place in program.reached(output, day).items():
-                if place is not None or item[0] == RELATION:
-                    continue
-                # An answer ends with the last day on which its period can begin.
-                ended = day > first and _is_an_answer(program, item)
-                if not ended and not _is_a_stop(program, item):
-                    rule = program.address(item) or item[1]
-                    found.setdefault((output, rule), day)
+            for rule in lacking(program, output, day, first):
+                found.setdefault((output, rule), day)
     return sorted((output, day, rule) for (output, rule), day in found.items())
 
 
