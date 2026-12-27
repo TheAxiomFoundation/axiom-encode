@@ -203,7 +203,7 @@ def read_two_group_limits(
     }
     places = _places(source_text, printed)
     unread = any(_read_case(case) is None for case in cases)
-    shown, doubted, result.toggled = _shown_limits(rules, yes_no, printed, cases)
+    shown, loose, doubted, result.toggled = _shown_limits(rules, yes_no, printed, cases)
     # An age, a number of members: no word says which of its values is meant.
     moved = _limits_by_value(printed, cases) if places else {}
     for pair in sorted({*places, *(frozenset(key[1:]) for key in shown)}, key=sorted):
@@ -229,14 +229,20 @@ def read_two_group_limits(
         elif pair in moved:
             result.unclear.append(replace(moved[pair], places=spots))
         else:
-            for name in sorted(_deciding(rules, yes_no, pair)):
-                words = _limit_in_words(name, spots, yes_no)
-                if words is not None:
-                    (other,) = pair - {words}
-                    # Cases with tables aren't read here, so they may show it.
-                    told = result.unclear if unread else result.unshown
-                    told.append(Reading(name, words, other, spots))
-                    break
+            named = {
+                name: words
+                for name in sorted(_deciding(rules, yes_no, pair))
+                if (words := _limit_in_words(name, spots, yes_no)) is not None
+            }
+            # Cases that also differ in other facts prove nothing, but they may fit.
+            turns = {name: (loose[name, True], loose[name, False]) for name in named}
+            fits = [n for n in named if turns[n] == ({named[n]}, pair - {named[n]})]
+            open_names = [name for name in named if unread or all(turns[name])]
+            if named and not fits:
+                name = (open_names or list(named))[0]
+                told = result.unclear if open_names else result.unshown
+                (other,) = pair - {named[name]}
+                told.append(Reading(name, named[name], other, spots))
     return result
 
 
@@ -557,21 +563,30 @@ def _shown_limits(
     yes_no: set[str],
     printed: set[Decimal],
     cases: Sequence[Mapping[str, Any]],
-) -> tuple[dict[tuple[str, Decimal, Decimal], _Shown], set[str], set[str]]:
+) -> tuple[
+    dict[tuple[str, Decimal, Decimal], _Shown],
+    dict[tuple[str, bool], set[Decimal]],
+    set[str],
+    set[str],
+]:
     """Which limit a yes and a no have, in doubt or not, and which of them toggle.
 
-    The first result has the keys (name, limit with it, limit without it).
+    The first result has the keys (name, limit with it, limit without it). The second
+    has every limit where an answer turns with a yes or a no, whatever else differs.
     """
 
     read = [view for case in cases if (view := _read_case(case)) is not None]
-    selectors = {
-        key
-        for case in read
-        for key, value in (*case.facts.items(), *case.answers.items())
-        if isinstance(value, bool)
-    }
+    selectors = sorted(
+        {
+            key
+            for case in read
+            for key, value in (*case.facts.items(), *case.answers.items())
+            if isinstance(value, bool)
+        }
+    )
     reads = {key: _reads(_short(key), rules) for key in selectors}
     shown: dict[tuple[str, Decimal, Decimal], _Shown] = defaultdict(_Shown)
+    loose: dict[tuple[str, bool], set[Decimal]] = defaultdict(set)
     doubted: set[str] = set()
     toggles: set[tuple[str, tuple[str, ...]]] = set()
     turning: set[tuple[str, ...]] = set()
@@ -616,6 +631,7 @@ def _shown_limits(
                     groups[group][answer][truth][value == after].add(turn[0])
                     if value != after:
                         turning.add(answer)
+                        loose[_short(key), truth].add(turn[0])
                         seen[group].add((one.name, two.name), (turn,))
     for group, answers in groups.items():
         name = _short(group[0])
@@ -651,7 +667,7 @@ def _shown_limits(
         for name, answer in toggles
         if answer in turning or _short(answer) in picking
     }
-    return shown, doubted, toggled
+    return shown, loose, doubted, toggled
 
 
 def _limits_by_value(
@@ -660,12 +676,14 @@ def _limits_by_value(
     """Two limits that one fact, which is no yes/no, moves an answer between."""
 
     read = [view for case in cases if (view := _read_case(case)) is not None]
-    keys = {
-        key
-        for case in read
-        for key, value in case.facts.items()
-        if not isinstance(value, bool)
-    }
+    keys = sorted(
+        {
+            key
+            for case in read
+            for key, value in case.facts.items()
+            if not isinstance(value, bool)
+        }
+    )
     # {(fact, answer, all other facts): {value of the fact: ({turns at}, cases)}}
     groups: dict[Any, Any] = defaultdict(lambda: defaultdict(lambda: (set(), {})))
     for path, one, two in _one_fact_apart(read):
@@ -674,8 +692,8 @@ def _limits_by_value(
         for answer, value in one.answers.items():
             if not isinstance(value, bool) or two.answers.get(answer, value) == value:
                 continue
-            for key in keys - {path}:
-                if key in one.facts:
+            for key in keys:
+                if key != path and key in one.facts:
                     others = frozenset(
                         item for item in one.facts.items() if item[0] not in (path, key)
                     )
@@ -708,7 +726,7 @@ def _one_fact_apart(
 ) -> Iterable[tuple[tuple[str, ...], _Case, _Case]]:
     """Every two cases of one period that differ in exactly one fact."""
 
-    for path in {path for case in cases for path in case.facts}:
+    for path in sorted({path for case in cases for path in case.facts}):
         if len({case.facts.get(path) for case in cases}) < 2:
             continue
         alike = defaultdict(list)
@@ -773,7 +791,7 @@ def _picked_amounts(
             }
             if set(values) == {*facts, rule_name}:
                 rows.append((case, values))
-        for fact in facts:
+        for fact in sorted(facts):
             groups: dict[Any, Any] = defaultdict(lambda: {True: set(), False: set()})
             names: dict[Any, dict[str, None]] = defaultdict(dict)
             for case, values in rows:

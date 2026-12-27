@@ -582,6 +582,19 @@ def test_cases_with_tables_leave_a_question():
     assert two_group_limits.unclear_message(reading.unclear[0]).endswith("?")
 
 
+@pytest.mark.parametrize("own", [True, False])
+def test_cases_that_also_differ_elsewhere_are_not_refused(own):
+    source = PAGE_447
+    payload = module(source, "within", own, facts=[("household_size", "Integer")])
+    companion = cases("within", own)
+    for item in companion:
+        given = item["input"]
+        given[f"{PREFIX}#input.household_size"] = (
+            2 if given[f"{PREFIX}#input.has_older"] else 1
+        )
+    assert list(told(read(source, payload, companion))) == ([] if own else ["unclear"])
+
+
 def test_a_fact_that_no_rule_reads_asks_for_no_cases():
     source = PAGE_447
     payload = module(source, "within", True, group="group_b")
