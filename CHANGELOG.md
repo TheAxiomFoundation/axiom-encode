@@ -1,3 +1,12 @@
+## 0.2.2565
+
+- Add reviewed entries for 57 pages of South Carolina's SNAP manual (#3347)
+- Tell the encoder that a rule file's reasons rest on the law (#3299)
+- Let an entry for joined words cover New York's notice of its utility allowances (#3316)
+- Add three reviewed entries for 26 U.S.C. 24(b) and 151(d)(5) (#3345)
+- List every number that a program's answers read, and since when it holds (#3295)
+- Add three reviewed entries for 26 U.S.C. 32 (#3343)
+
 ## 0.2.2564
 
 - Take the two phaseout definitions as shown for 2026 too (#3310)
