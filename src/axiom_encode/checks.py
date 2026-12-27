@@ -837,9 +837,11 @@ def advisory_issue_records(
 
     Each record carries ``"enforcement": "advisory"`` and the whole message.
     An issue that is not advisory is left out: it belongs in the blocking
-    issue list, never here. The same message is recorded once, and there are at
-    most ``MAX_RECORDED_ISSUES`` records. Findings for people only get the places
-    that the others leave, so the other records are the same as without them.
+    issue list, never here. There are at most ``MAX_RECORDED_ISSUES`` records.
+    Findings for people only get the places that the others leave, so the other
+    records are the same as without them. The same message is recorded once in
+    each of the two groups. ``issues`` has to be finite: it is read to its end
+    unless the others fill the list.
     """
     records: list[dict[str, Any]] = []
     seen: dict[bool, set[str]] = {False: set(), True: set()}

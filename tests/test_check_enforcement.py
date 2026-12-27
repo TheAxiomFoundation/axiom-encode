@@ -1688,17 +1688,23 @@ def test_a_finding_that_blocked_stays_in_the_retry_feedback():
     # check is unknown and its finding blocks. What is declared later doesn't take
     # it out of the list that the CI step refused on.
     script = (
-        "from axiom_encode import checks\n"
+        "from axiom_encode import checks, cli\n"
         "from axiom_encode.harness import evals\n"
         "check, message = json.load(sys.stdin)\n"
         "issue = checks.ValidationIssue(message, check=check)\n"
         "assert checks.get_check(check) is None\n"
         "blocking, advisory = checks.partition_by_enforcement([issue])\n"
-        "render = evals._format_validation_retry_feedback\n"
-        "shown = [json.dumps(message) in render(blocking)]\n"
+        "failure = cli._FailedEncodeAttempt(\n"
+        "    result=None, error='', validation_issues=blocking,\n"
+        "    full_validation_issues=blocking)\n"
+        "def is_shown():\n"
+        "    feedback = cli._encode_validation_retry_feedback([failure])\n"
+        "    text = evals._format_validation_retry_feedback(feedback)\n"
+        "    return json.dumps(message) in text\n"
+        "shown = [is_shown()]\n"
         "checks.load_checks()\n"
         "later = checks.partition_by_enforcement([issue])\n"
-        "shown.append(json.dumps(message) in render(blocking))\n"
+        "shown.append(is_shown())\n"
         "print(json.dumps([shown, len(blocking), len(advisory), *map(len, later)]))\n"
     )
     assert _in_a_new_process(script, [LEFT_OUT, LEFT_OUT_MESSAGE]) == [

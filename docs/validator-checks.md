@@ -146,11 +146,12 @@ recorded, and the reviewer gets it as a warning to examine.
 
 The findings of the checks in `checks.PEOPLE_ONLY_CHECKS` are for a person. They stand
 in the log and in the records, but no model reviewer gets them: its prompt is the same as
-if such a finding weren't there. The retry feedback holds what the CI step refused on, so
-no advisory finding is in it. The CI step decides that once: a finding that blocked stays
-there, also if its check is declared advisory later in the same process.
-At most 200 advisory findings of a run are recorded. Those for people get the places that
-the others leave. With 200 others they are only in the log and in the CI step's result.
+if such a finding weren't there. The CI step's list of advisory findings stays out of the
+retry feedback. The CI step decides once what blocks: a finding that blocked stays in the
+feedback, also if its check is declared advisory later in the same process.
+At most 200 advisory findings of a run are recorded, the same message once among those for
+people and once among the others. Those for people get the places that the others leave.
+With 200 others they are only in the log and in the CI step's result.
 
 Rules (each has a test in `tests/test_check_enforcement.py`):
 
