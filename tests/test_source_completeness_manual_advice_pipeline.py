@@ -11,7 +11,6 @@ from axiom_encode.harness import evals, validator_pipeline
 from axiom_encode.harness.evals import EvalArtifactMetrics, EvalResult
 from axiom_encode.harness.source_completeness import manual_outcome_exception_advice
 from axiom_encode.harness.validator_pipeline import ValidationResult, ValidatorPipeline
-from tests.surrounding_context_fixtures import no_surrounding_context
 
 CITATION = "us-or/manual/odhs/open/page-644"
 SOURCE = "Households are eligible unless a member is disqualified."
@@ -205,17 +204,15 @@ def test_evaluation_carries_advice_to_result_json_and_round_trips(
             "ci", passed=True, details={"manual_outcome_exception_advice": advice}
         ),
     )
-    # The unit is a manual page, so the number check would read the release.
-    with no_surrounding_context():
-        metrics = evals._evaluate_artifact_in_scope(
-            rulespec_file=rules_file,
-            policy_repo_root=pipeline.policy_repo_path,
-            axiom_rules_path=tmp_path / "axiom-rules-engine",
-            source_text=SOURCE,
-            source_citation_path=CITATION,
-            local_corpus_release=None,
-            skip_reviewers=True,
-        )
+    metrics = evals._evaluate_artifact_in_scope(
+        rulespec_file=rules_file,
+        policy_repo_root=pipeline.policy_repo_path,
+        axiom_rules_path=tmp_path / "axiom-rules-engine",
+        source_text=SOURCE,
+        source_citation_path=CITATION,
+        local_corpus_release=None,
+        skip_reviewers=True,
+    )
     assert metrics.ci_pass
     assert metrics.ci_issues == []
     assert metrics.manual_outcome_exception_advice == advice

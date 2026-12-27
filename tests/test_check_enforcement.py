@@ -43,7 +43,6 @@ from axiom_encode.harness.source_completeness import (
 from axiom_encode.harness.validator_pipeline import ValidationResult, ValidatorPipeline
 from axiom_encode.run_log import Severity, StageStatus
 from scripts import replay_us_failure_bundles as replay
-from tests.surrounding_context_fixtures import no_surrounding_context
 
 GATES = "complete-source-unit:source-explicit-conditions/gates-collapsed"
 # Report-only program check (axiom-encode#2625): no validation path calls it.
@@ -1016,17 +1015,15 @@ def _evaluate(tmp_path, monkeypatch, ci_result, *, prompts=None, **kwargs):
 
     monkeypatch.setattr(validator_pipeline, "run_claude_code", fake_reviewer_cli)
     kwargs.setdefault("skip_reviewers", prompts is None)
-    # The unit is a manual page, so the reviewer's context would read the release.
-    with no_surrounding_context():
-        return evals._evaluate_artifact_in_scope(
-            rulespec_file=rules_file,
-            policy_repo_root=pipeline.policy_repo_path,
-            axiom_rules_path=tmp_path / "axiom-rules-engine",
-            source_text=SOURCE,
-            source_citation_path=CITATION,
-            local_corpus_release=None,
-            **kwargs,
-        )
+    return evals._evaluate_artifact_in_scope(
+        rulespec_file=rules_file,
+        policy_repo_root=pipeline.policy_repo_path,
+        axiom_rules_path=tmp_path / "axiom-rules-engine",
+        source_text=SOURCE,
+        source_citation_path=CITATION,
+        local_corpus_release=None,
+        **kwargs,
+    )
 
 
 def _advisory_ci_result(*extra_blocking):
@@ -1059,11 +1056,11 @@ def test_evaluation_keeps_a_neighbour_page_out_of_the_number_evidence(
 ):
     """The page beside a cut page is given to read it, and proves no number."""
 
-    given = frozenset({"us-or/manual/odhs/open/page-645"})
+    given = {"us-or/manual/odhs/open/page-645": "The limit is $875."}
     asked, seen = [], []
     monkeypatch.setattr(
         evals._surrounding_context,
-        "neighbour_page_paths",
+        "neighbour_page_texts",
         lambda path, _release: asked.append(path) or given,
     )
     for name in (
@@ -1073,7 +1070,7 @@ def test_evaluation_keeps_a_neighbour_page_out_of_the_number_evidence(
         monkeypatch.setattr(
             evals,
             name,
-            lambda *_args, **kwargs: seen.append(kwargs["neighbour_page_paths"]) or [],
+            lambda *_args, **kwargs: seen.append(kwargs["neighbour_pages"]) or [],
         )
     _evaluate(tmp_path, monkeypatch, _advisory_ci_result())
     assert asked == [CITATION]

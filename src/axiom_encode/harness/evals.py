@@ -1434,9 +1434,8 @@ class EvalWorkspace:
     # `excluded-import-modules.txt`: context modules left out as import
     # targets (`_context_import_exclusions`); None when none was left out.
     excluded_import_text: str | None = None
-    # `surrounding-context.txt`: the own text of the units above this unit, the
-    # other blocks of its manual page, or a neighbour page that its sentence or
-    # list runs on to (`surrounding_context.py`).
+    # `surrounding-context.txt`: the own text of the units above this unit or
+    # the other blocks of its manual page (`surrounding_context.py`).
     surrounding_context: _surrounding_context.SurroundingContext | None = None
 
 
@@ -11845,7 +11844,7 @@ def _evaluate_artifact_in_scope(
         else Counter()
     )
 
-    neighbour_page_paths = _surrounding_context.neighbour_page_paths(
+    neighbour_pages = _surrounding_context.neighbour_page_texts(
         source_citation_path, local_corpus_release
     )
     grounding_metrics: list[GroundingMetric] = []
@@ -11856,7 +11855,7 @@ def _evaluate_artifact_in_scope(
         proof_source_texts=numeric_proof_source_texts,
         authoritative_source_text=source_text,
         require_body_bound_proof_evidence=False,
-        neighbour_page_paths=neighbour_page_paths,
+        neighbour_pages=neighbour_pages,
     ):
         grounding_metrics.append(
             GroundingMetric(
@@ -11904,7 +11903,7 @@ def _evaluate_artifact_in_scope(
         amendment_source_texts={
             document.citation_path: document.body for document in amendment_documents
         },
-        neighbour_page_paths=neighbour_page_paths,
+        neighbour_pages=neighbour_pages,
     )
     admin_agency_aggregate_issues = find_admin_agency_aggregate_entity_issues(
         content,
