@@ -142,6 +142,7 @@ def test_the_finding_names_the_title_and_the_section_that_replaces_it(series):
     ("page_date", "refused"),
     [
         ("2024-12-31", True),
+        ("2024-02-29", True),
         ("2025-01-01", False),
         ("2025-12-31", False),
         ("2026-01-01", True),
@@ -156,6 +157,67 @@ def test_a_start_lies_in_the_12_months_from_the_title_month(
 
 
 @pytest.mark.parametrize(
+    ("tail", "month"),
+    [
+        ("\u2014 January 1999 Payment Levels", date(1999, 1, 1)),
+        ("\u2014 1/00 Payment Levels", date(2000, 1, 1)),
+        ("- 1/03 Payment Levels", date(2003, 1, 1)),
+        ("for 01/09 Payment Levels", date(2009, 1, 1)),
+        ("for 01-11 Payment Levels", date(2011, 1, 1)),
+        ("for July 2015", date(2015, 7, 1)),
+    ],
+)
+def test_the_older_sections_of_the_series_are_in_the_form(tmp_path, tail, month):
+    words, read = title_month(f"{PROGRAMS} {tail}")
+    assert (words.strip(), read) == (PROGRAMS, month)
+    rows = _section("01415.047", f"{PROGRAMS} {tail}", "2024-08-08")
+    unit = rows[1]["citation_path"]
+    assert _issues(tmp_path, rows, unit, "2024-08-08") == [(WITHOUT, "2024-08-08")]
+
+
+def test_the_title_month_itself_is_a_start_also_with_a_later_section(tmp_path):
+    rows = _section("01415.057", SECTIONS["01415.057"][0], "2025-01-01")
+    rows += _section("01415.058", *SECTIONS["01415.058"])
+    assert _issues(tmp_path, rows, rows[1]["citation_path"], "2025-01-01") == []
+
+
+def test_the_refusal_names_no_effective_date_that_nothing_states(tmp_path):
+    title = SECTIONS["01415.050"][0]
+    rows = _section("01415.050", title, "2024-08-13")
+    for row in rows:
+        row["metadata"] = {"manual_revision_date": "2024-08-13"}
+    unit = rows[1]["citation_path"]
+    _release, _attestation, body, ev = _candidate(tmp_path, rows, unit)
+    assert ev.revision_dates == {date(2024, 8, 13)}
+    assert ev.refused_revision_dates == ()
+    note = sde.refused_dates_text(ev)
+    assert "an effective date is stated" not in note
+    assert f"`POMS SI 01415.050: {title}` names the month of the amounts" in note
+    assert note in sde.available_start_bases_text(ev, body)
+
+
+def test_the_note_names_the_refusal_when_the_capture_day_would_pass(tmp_path):
+    rows = _section("01415.058", SECTIONS["01415.058"][0], "2025-12-23")
+    ev = _candidate(tmp_path, rows, rows[1]["citation_path"])[3]
+    assert ev.title_refusal(ev.source_as_of) is None
+    assert "`2025-12-23` is not in the 12 months from it" in sde.refused_dates_text(ev)
+
+
+def test_the_calendar_floor_is_refused_like_the_capture_day(tmp_path):
+    path = f"{SERIES}/01415.058"
+    rows = [
+        _row(path, body="", heading=f"{PROGRAMS} for August 2025"),
+        _row(f"{path}/block-12", body=SILENT),
+    ]
+    unit = f"{path}/block-12"
+    ev = _candidate(tmp_path / "evidence", rows, unit)[3]
+    assert ev.title_refusal(date(2026, 7, 17)) is None
+    assert _issues(tmp_path / "floor", rows, unit, "2026-08-01") == [
+        (SNAPSHOT_CHECK, "2026-08-01")
+    ]
+
+
+@pytest.mark.parametrize(
     "title",
     [
         "Exceptions to Counting Trusts Established on or after January 1, 2000",
@@ -166,6 +228,8 @@ def test_a_start_lies_in_the_12_months_from_the_title_month(
         "Applying Specific October 1972 State Plan Rules",
         "Couple Has a Monthly Rate of $25 After September 1976",
         "Food Stamp Changes, December 2020",
+        "Processing Resource Transfers Occurring Before 12/14/99",
+        "Dependent's portion for 7/90",
     ],
 )
 def test_other_titles_with_a_month_take_nothing_away(tmp_path, title):

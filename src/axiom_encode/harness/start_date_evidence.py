@@ -542,6 +542,8 @@ class TitleMonth:
     def refusal(self, start: date) -> str | None:
         """Why ``start`` is no start of these amounts, or ``None``."""
 
+        if start == self.month:
+            return None
         named = f"the title `{self.title}` names the month of the amounts"
         if self.replaced_by is not None:
             return f"{named}, and `{self.replaced_by}` replaces them"
@@ -666,9 +668,30 @@ class StartDateEvidence:
 
     @property
     def refused_revision_dates(self) -> tuple[date, ...]:
-        """The revision dates that are no basis, also where the page prints them."""
+        """The revision dates that an effective date overrides.
 
-        return tuple(sorted(self.revision_dates - self.metadata_dates))
+        They are no basis, also where the page prints them. A date that only a
+        title above the unit refuses is not one of them.
+        """
+
+        return tuple(
+            sorted(
+                value
+                for value in self.revision_dates - self.metadata_dates
+                if self.title_refusal(value) is None
+            )
+        )
+
+    @property
+    def title_refusals(self) -> tuple[str, ...]:
+        """Why the title above the unit takes corpus metadata dates away."""
+
+        stated = (self.stated_metadata or MetadataStartDates()).dates
+        dates = {value for _name, value in stated} | {self.expression_date}
+        dates = {value for value in dates if value not in (None, self.source_as_of)}
+        return tuple(
+            dict.fromkeys(filter(None, map(self.title_refusal, sorted(dates))))
+        )
 
     @property
     def metadata_basis_fields(self) -> tuple[tuple[str, date], ...]:
@@ -802,10 +825,8 @@ class StartDateEvidence:
                 + ", ".join(f"`{phrase}`" for phrase in self.starts_above[:3])
                 + ")"
             )
-        if self.source_as_of is not None:
-            title = self.title_refusal(self.source_as_of)
-            if title is not None:
-                barriers.append(title)
+        titles = map(self.title_refusal, sorted(self.snapshot_dates))
+        barriers += dict.fromkeys(filter(None, titles))
         return tuple(barriers)
 
     def snapshot_permitted(self, source_text: str) -> bool:
@@ -835,6 +856,8 @@ class StartDateEvidence:
             unchanged_since=None,
         )
         if not replace(self, stated_metadata=without).snapshot_permitted(source_text):
+            return None
+        if self.title_refusal(stated.unchanged_since) is not None:
             return None
         return stated.unchanged_since
 
@@ -3406,12 +3429,14 @@ def _starts_above_after(
 
 
 # The end of a title that names the month of its amounts: "... for January 2018",
-# "... - January 2002 Payment Levels". A closed form: "effective January 2018",
-# "after January 2018" and "January 2018 edition: ..." are not in it.
+# "... - January 2002 Payment Levels", "... for 01/09 Payment Levels". A closed
+# form: "effective January 2018", "after January 2018" and "January 2018 edition:
+# ..." are not in it.
 _TITLE_MONTH = re.compile(
-    r"(?:\bfor|\s[\u2014\u2013-])\s+(?P<month>"
+    r"(?:\bfor|\s[\u2014\u2013-])\s+(?:(?P<month>"
     r"January|February|March|April|May|June|July|August|September|October"
-    r"|November|December)\s+(?P<year>(?:19|20)\d\d)(?:\s+Payment Levels)?\s*$",
+    r"|November|December)\s+(?P<year>(?:19|20)\d\d)(?:\s+Payment Levels)?"
+    r"|(?P<number>0?[1-9]|1[0-2])[/-](?P<short>\d\d)\s+Payment Levels)\s*$",
     re.ASCII,
 )
 _ENDS_IN_MONTH = re.compile(r"(?:19|20)\d\d\s*$", re.ASCII)
@@ -3424,8 +3449,13 @@ def title_month(title: str | None) -> tuple[str, date] | None:
     if match is None or _ENDS_IN_MONTH.search(title[: match.start()]):
         # "October 1981 - March 1982" names the end of a period, not its start.
         return None
-    month = _MONTH_NUMBERS[match["month"][:3].lower()]
-    return title[: match.start()], date(int(match["year"]), month, 1)
+    if match["month"]:
+        month = _MONTH_NUMBERS[match["month"][:3].lower()]
+        year = int(match["year"])
+    else:
+        month, year = int(match["number"]), int(match["short"])
+        year += 1900 if year >= 70 else 2000
+    return title[: match.start()], date(year, month, 1)
 
 
 def _title_without_number(words: str, path: str) -> str:
@@ -3815,6 +3845,20 @@ def _stated_metadata_values(evidence: StartDateEvidence) -> set[str]:
     return {value.isoformat() for value in values if value is not None}
 
 
+def refused_dates_text(evidence: StartDateEvidence) -> str | None:
+    """The corpus dates that are no basis, as the prompt and the issue say it."""
+
+    parts = []
+    if evidence.refused_revision_dates:
+        parts.append(refused_revision_dates_text(evidence.refused_revision_dates))
+    if evidence.title_refusals:
+        parts.append(
+            "a date of the corpus metadata is not a basis: "
+            + "; ".join(evidence.title_refusals)
+        )
+    return "; ".join(parts) or None
+
+
 def refused_revision_dates_text(dates: Sequence[date]) -> str:
     """The revision dates that are no basis, as the prompt and the issue say it."""
 
@@ -3849,8 +3893,9 @@ def available_start_bases_text(evidence: StartDateEvidence, source_text: str) ->
                 for value, names in sorted(metadata.items())
             )
         )
-    if evidence.refused_revision_dates:
-        parts.append(refused_revision_dates_text(evidence.refused_revision_dates))
+    refused = refused_dates_text(evidence)
+    if refused is not None:
+        parts.append(refused)
     unchanged_since = evidence.unchanged_since_start(source_text)
     if unchanged_since is not None:
         parts.append(

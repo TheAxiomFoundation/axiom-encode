@@ -306,7 +306,7 @@ from .start_date_evidence import (
     metadata_date_fields,
     metadata_start_dates,
     publisher_heading_in_records,
-    refused_revision_dates_text,
+    refused_dates_text,
     start_date_evidence_from_metadata,
     version_bound,
 )
@@ -16293,13 +16293,7 @@ Preferred principal output:
                     else None
                 ),
                 snapshot_barriers=snapshot_barriers,
-                refused_dates_note=(
-                    refused_revision_dates_text(
-                        start_date_evidence.refused_revision_dates
-                    )
-                    if start_date_evidence.refused_revision_dates
-                    else None
-                ),
+                refused_dates_note=refused_dates_text(start_date_evidence),
                 preferred_start=(
                     start_date_evidence.preferred_metadata_start
                     or (
