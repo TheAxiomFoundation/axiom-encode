@@ -61,11 +61,40 @@ never from unit text.
 
 A row without body text is a container (a section row that holds only a
 heading); it gets no record and is counted in the document record.
+
+Two forms are read with the complete-source analyzers (the same readers the
+complete-source gate runs), on a US path only. Neither excludes: each was
+tried as an exclusion class and refused, because neither can be proven
+strictly by structure.
+
+``notice_contents``
+    The whole text is a notice-contents list: a lead-in that says a notice
+    includes "the following", then lettered or numbered items in sequence,
+    each a statement or an explanation the notice gives. With no value
+    outside its section-sign citations (the wide guard plus month names)
+    and nothing that numeric recall demands, the analyzers find no number,
+    formula, computation or imperative operation, it is ``needs_decision``:
+    an eligibility condition (``households with an elderly member are
+    exempt``) or a time limit (``benefits end on the last day``) can be
+    stated without a condition word or a digit. Otherwise ``encode``. A
+    procedure paragraph without this form is never routed for printing no
+    value.
+``worked_example``
+    The release or the block itself marks it as an example, the block is
+    about persons (a personal pronoun), every sentence names one of the
+    example's persons or is arithmetic on the example's own figures (see
+    :func:`worked_example_sentences`), and the analyzers read no condition
+    and no imperative operation. Such a block is still ``encode`` when it
+    prints a value, with ``worked_example`` as its suspected class: a rule
+    value or a rule sentence can sit in a sentence that names a person
+    (``the gross limit for Ann's size is $2,152``). Without a value it is
+    ``needs_decision``.
 """
 
 from __future__ import annotations
 
 import argparse
+import functools
 import hashlib
 import json
 import re
@@ -82,6 +111,7 @@ from axiom_encode.harness.non_computational import (
     _MONTH,
     _REFERENCE_LEAD_IN,
     _TITLE,
+    NON_COMPUTATIONAL_KINDS,
     _is_us_citation_path,
     _lines,
     _ordered_title_words,
@@ -90,7 +120,7 @@ from axiom_encode.harness.non_computational import (
 
 SCHEMA = "axiom-encode/unit-classification/v1"
 #: Version of the rules in this file. A record made by other rules is void.
-RULES_VERSION = "3"
+RULES_VERSION = "4"
 
 ENCODE = "encode"
 EXCLUDED = "excluded"
@@ -106,6 +136,10 @@ STRUCTURAL_CLASSES: tuple[str, ...] = (
     "reserved_section",
 )
 
+#: The classes that :func:`prove_non_computational` proves. A proof of any
+#: other kind never excludes here.
+_PROOF_FORM_CLASSES = frozenset(NON_COMPUTATIONAL_KINDS)
+
 #: Classes that need a reviewed decision. A signal names one as a suspicion.
 JUDGMENT_CLASSES: tuple[str, ...] = (
     "page_frame",
@@ -118,6 +152,7 @@ JUDGMENT_CLASSES: tuple[str, ...] = (
     "glossary",
     "form_or_screen",
     "worked_example",
+    "notice_contents",
     "heading_only",
 )
 
@@ -661,6 +696,359 @@ def suspected_class(body: str, heading: str | None) -> str | None:
     return None
 
 
+# -- what the computation analyzers read ------------------------------------------
+
+
+@dataclass(frozen=True)
+class _ComputationEvidence:
+    """What the complete-source analyzers find in a unit text.
+
+    The same readers that the complete-source gate runs on an encode, with
+    every condition counted: ``conditions`` uses the control-branch reader
+    with its US-manual numeric-only filter off, so a nonnumeric ``if``,
+    ``when`` or ``unless`` sentence counts too.
+    """
+
+    formulas: int
+    conditions: int
+    explicit_computation: bool
+    imperative_operations: int
+    numbers: int
+
+
+def _computation_evidence(body: str, citation_path: str) -> _ComputationEvidence | None:
+    """The analyzers' reading of ``body``, or ``None`` when they cannot read it.
+
+    ``None`` never excludes: the caller treats an unreadable text as one that
+    may compute.
+    """
+
+    from axiom_encode.harness import source_completeness as completeness
+    from axiom_encode.harness.validator_pipeline import (
+        _numeric_profile_for_citation_path,
+        extract_typed_numeric_inventory_occurrences_from_text,
+    )
+
+    extract = functools.partial(
+        extract_typed_numeric_inventory_occurrences_from_text,
+        profile=_numeric_profile_for_citation_path(citation_path),
+    )
+    try:
+        branches = completeness.recognize_source_structure(
+            body, corpus_citation_path=citation_path
+        )
+        formulas = completeness._source_formula_branches(
+            body,
+            corpus_citation_path=citation_path,
+            branches=branches,
+            active_branches=branches,
+            deferred_paths=set(),
+        )
+        conditions = completeness._source_control_branches(
+            body,
+            branches=branches,
+            active_branches=branches,
+            deferred_paths=set(),
+            formula_branches=formulas,
+            extract_numeric_occurrences=extract,
+            numeric_exception_controls_only=False,
+            corpus_citation_path=citation_path,
+        )
+        explicit = completeness.source_states_explicit_computation(
+            body, corpus_citation_path=citation_path
+        )
+        imperative = completeness._source_imperative_arithmetic_operations(body)
+        numbers = completeness.complete_source_numeric_recall_occurrences(
+            body,
+            corpus_citation_path=citation_path,
+            extract_numeric_occurrences=extract,
+        )
+    except Exception:  # noqa: BLE001 - an unread text is never excluded
+        return None
+    return _ComputationEvidence(
+        len(formulas), len(conditions), bool(explicit), len(imperative), len(numbers)
+    )
+
+
+# -- notice_contents: the statements a notice must contain -----------------------
+#
+# One positive form: a lead-in sentence that names a notice and says that it
+# includes "the following", then two or more lettered or numbered items, in
+# sequence, each one a statement or an explanation that the notice gives.
+# It never excludes (see the module docstring): with no value it goes to a
+# decision, with a value it is ``encode``.
+
+_LEAD_WORD = r"[A-Za-z][A-Za-z'’-]*"
+_NOTICE_NAME = rf"(?:{_LEAD_WORD}[ ]){{0,4}}notices?(?:[ ]\([A-Z]{{1,6}}\))?"
+_CONTAINS_THE_FOLLOWING = (
+    r"(?:includes|contains|(?:must|shall)[ ](?:include|contain))"
+    r"[ ]the[ ]following(?:[ ]information)?:"
+)
+_NOTICE_CONTENTS_LEAD_IN = re.compile(
+    rf"(?:The|Each|An?)[ ](?:{_LEAD_WORD}[ ]){{0,5}}(?:must|shall|will)[ ]"
+    rf"(?:issue|send|provide|mail|give)[ ](?:an?|the)[ ]{_NOTICE_NAME}"
+    rf"(?:[ ]to[ ](?:the|each|an?)[ ](?:{_LEAD_WORD}[ ]){{0,2}}{_LEAD_WORD})?"
+    rf"[ ](?:that|which)[ ]{_CONTAINS_THE_FOLLOWING}"
+    rf"|(?:The|Each|An?)[ ]{_NOTICE_NAME}[ ]{_CONTAINS_THE_FOLLOWING}"
+)
+_NOTICE_ITEM = re.compile(
+    r"\((?P<marker>[a-z]|[1-9][0-9]?)\)[ ](?:A[ ]statement|An[ ]explanation)\b.*"
+)
+_SECTION_SIGN_CITATION = re.compile(r"§{1,2}[ ]?\d+(?:\.\d+)*(?:\([0-9A-Za-z]{1,4}\))*")
+_MONTH_NAME = re.compile(rf"\b{_MONTH}\b")
+
+
+def _items_in_sequence(markers: Sequence[str]) -> bool:
+    if all(marker.isdigit() for marker in markers):
+        return [int(marker) for marker in markers] == list(range(1, len(markers) + 1))
+    return list(markers) == [chr(ord("a") + index) for index in range(len(markers))]
+
+
+def notice_contents_items(body: str) -> int:
+    """The item count when the whole text is a notice-contents list, else 0.
+
+    The first line is the lead-in; every other non-empty line is one item.
+    Each item but the last ends with ``;`` (optionally ``and`` or ``or``),
+    the last with a period.
+    """
+
+    lines = [_normalized(line) for line in body.splitlines() if line.strip()]
+    if len(lines) < 3 or not _NOTICE_CONTENTS_LEAD_IN.fullmatch(lines[0]):
+        return 0
+    markers: list[str] = []
+    for index, line in enumerate(lines[1:], start=1):
+        match = _NOTICE_ITEM.fullmatch(line)
+        if match is None:
+            return 0
+        last = index == len(lines) - 1
+        if last != line.endswith(".") or (
+            not last and not re.search(r";(?:[ ](?:and|or))?$", line)
+        ):
+            return 0
+        markers.append(match.group("marker"))
+    return len(markers) if _items_in_sequence(markers) else 0
+
+
+def _prints_a_value_outside_citations(body: str) -> bool:
+    """Whether the text prints a value once its legal citations are removed.
+
+    The wide value guard, plus a month name, read on the text without its
+    section-sign citations and item markers. Only a section-sign citation
+    is removed, never a following comma and number (``§ 273.15(g), 90
+    days`` keeps the ``90``).
+    """
+
+    text = _SECTION_SIGN_CITATION.sub(" ", body)
+    text = re.sub(r"(?m)^[ \t]*\((?:[a-z]|[1-9][0-9]?)\)", " ", text)
+    return has_value_signal(text) or _MONTH_NAME.search(text) is not None
+
+
+# -- worked_example: a block that is wholly an example ---------------------------
+#
+# A worked example is marked as one by the release (an ``Examples`` or
+# ``Example 2: ...`` corpus heading) or by its own first word (``Example:``).
+# It is wholly an example when every sentence is anchored to the example
+# itself: it names one of the example's persons, or each figure it prints is
+# a figure the example already stated, a count no larger than the example's
+# cast, or the sum, difference, product or quotient of two figures the
+# sentence or the one before it states. A sentence with none of these is a
+# rule sentence (``The standard deduction is $198.``), and so is any
+# condition or imperative operation the analyzers find. The block must also
+# use a personal pronoun: a place or program word can pass the name test
+# (``Texas``, ``Medicaid``), a block about persons refers to them. Even then
+# the form only routes (see the module docstring). A person's name is a positive structure, not a vocabulary: a
+# capitalized word that stands alone (no capitalized neighbour, no
+# determiner before it, no number after it), at least twice, at least once
+# inside a sentence, never in lower case in the block, and not a word of the
+# heading or a month; or an honorific with a name or an initial (``Ms. T``),
+# at least twice.
+
+_EXAMPLE_HEADING = re.compile(
+    r"(?:[A-Z]\.[ ])?(?:Examples?|EXAMPLES?)(?:[ ][1-9][0-9]?)?(?:[ ]?[:–—-][ ]?.+)?"
+)
+_EXAMPLE_LEAD = re.compile(r"(?:Examples?|EXAMPLES?)(?:[ ][1-9][0-9]?)?:[ \t]+")
+_EXAMPLE_ITEM_LABEL = re.compile(
+    r"(?:[1-9][0-9]?\)|\([1-9][0-9]?\)|[1-9][0-9]?\.|Step[ ][1-9][0-9]?:)[ \t]+"
+)
+_HONORIFIC = re.compile(r"\b(?:Mr|Mrs|Ms|Miss|Dr)\.[ ](?P<name>[A-Z](?:[a-z]+)?)\b")
+_HONORIFIC_TITLE = re.compile(r"Mr|Mrs|Ms|Miss|Dr")
+_PERSONAL_PRONOUN = re.compile(
+    r"\b(?:he|she|him|her|his|hers|himself|herself)\b", re.IGNORECASE
+)
+_SENTENCE_BREAK = re.compile(r"(?<=[.!?])[ \t]+(?=[A-Z$(0-9])")
+_NAME_WORD = re.compile(r"[A-Za-z]+(?:['’][A-Za-z]+)?")
+_DETERMINERS = frozenset({"the", "a", "an", "this", "that", "each", "any", "every"})
+_CALENDAR_WORDS = frozenset(
+    {
+        *_MONTH_NUMBER,
+        "Monday",
+        "Tuesday",
+        "Wednesday",
+        "Thursday",
+        "Friday",
+        "Saturday",
+        "Sunday",
+    }
+)
+_SMALL_NUMBERS = {
+    word: value
+    for value, word in enumerate(
+        (
+            "zero one two three four five six seven eight nine ten eleven twelve "
+            "thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty"
+        ).split()
+    )
+}
+_FIGURE = re.compile(
+    r"\$?\d[\d,]*(?:\.\d+)?%?|\b(?:" + "|".join(_SMALL_NUMBERS) + r")\b",
+    re.IGNORECASE,
+)
+
+
+def _example_sentences(body: str) -> list[str]:
+    text = body.strip()
+    lead = _EXAMPLE_LEAD.match(text)
+    if lead:
+        text = text[lead.end() :]
+    sentences: list[str] = []
+    for line in text.splitlines():
+        line = _normalized(line)
+        label = _EXAMPLE_ITEM_LABEL.match(line)
+        if label:
+            line = line[label.end() :]
+        # An honorific's period does not end a sentence.
+        protected = re.sub(r"\b(Mr|Mrs|Ms|Miss|Dr)\.(?=[ ])", "\\1\x00", line)
+        for piece in _SENTENCE_BREAK.split(protected):
+            piece = piece.replace("\x00", ".").strip()
+            if piece:
+                sentences.append(piece)
+    return sentences
+
+
+def _example_names(sentences: Sequence[str], heading: str | None) -> set[str]:
+    """The names of the example's persons (see the section comment)."""
+
+    heading_words = {word.casefold() for word in _NAME_WORD.findall(heading or "")}
+    lower_words = {
+        word.casefold()
+        for sentence in sentences
+        for word in _NAME_WORD.findall(sentence)
+        if word[:1].islower()
+    }
+    seen: dict[str, list[bool]] = {}
+    for sentence in sentences:
+        words = list(_NAME_WORD.finditer(sentence))
+        for index, match in enumerate(words):
+            base = re.sub(r"['’]s$", "", match.group(0))
+            if not re.fullmatch(r"[A-Z][a-z]+", base):
+                continue
+            if base in _CALENDAR_WORDS or base.casefold() in heading_words:
+                continue
+            if base.casefold() in lower_words:
+                continue
+            if re.match(r"[ \t]*\d", sentence[match.end() :]):
+                continue
+            if index + 1 < len(words) and words[index + 1].group(0)[:1].isupper():
+                continue
+            if index > 0:
+                previous = words[index - 1].group(0)
+                if previous.casefold() in _DETERMINERS:
+                    continue
+                if previous[:1].isupper() and index - 1 != 0:
+                    continue
+            seen.setdefault(base, []).append(index > 0)
+    names = {
+        name
+        for name, inside in seen.items()
+        if len(inside) >= 2 and any(inside) and not _HONORIFIC_TITLE.fullmatch(name)
+    }
+    honorific: dict[str, int] = {}
+    for sentence in sentences:
+        for match in _HONORIFIC.finditer(sentence):
+            key = match.group(0)
+            honorific[key] = honorific.get(key, 0) + 1
+    names.update(key for key, count in honorific.items() if count >= 2)
+    return names
+
+
+def _names_a_person(sentence: str, names: set[str]) -> bool:
+    for name in names:
+        if " " in name:
+            if re.search(rf"\b{re.escape(name)}\b", sentence):
+                return True
+        elif re.search(rf"\b{re.escape(name)}(?:['’]s)?\b", sentence):
+            return True
+    return False
+
+
+def _figure_value(token: str) -> float | None:
+    word = token.casefold()
+    if word in _SMALL_NUMBERS:
+        return float(_SMALL_NUMBERS[word])
+    try:
+        return float(token.strip("$%").replace(",", ""))
+    except ValueError:
+        return None
+
+
+def _figures(sentence: str) -> list[float]:
+    values = [_figure_value(match.group(0)) for match in _FIGURE.finditer(sentence)]
+    return [value for value in values if value is not None]
+
+
+def _same(left: float, right: float) -> bool:
+    return abs(left - right) < 0.005
+
+
+def _derived(value: float, operands: Sequence[float]) -> bool:
+    for left in operands:
+        for right in operands:
+            results = [left + right, left - right, left * right]
+            if right:
+                results.append(left / right)
+            if any(_same(value, result) for result in results):
+                return True
+    return False
+
+
+def worked_example_sentences(body: str, heading: str | None) -> tuple[int, set[str]]:
+    """``(sentences, names)`` when the whole text is a worked example, else ``(0, ∅)``.
+
+    The structure alone: the caller also requires that the analyzers find no
+    condition and no imperative operation. The result never excludes.
+    """
+
+    head = _normalized(heading) if heading else ""
+    if not (_EXAMPLE_HEADING.fullmatch(head) or _EXAMPLE_LEAD.match(body.strip())):
+        return 0, set()
+    sentences = _example_sentences(body)
+    if not sentences or not _PERSONAL_PRONOUN.search(body):
+        return 0, set()
+    names = _example_names(sentences, heading)
+    stated: list[float] = []
+    previous: list[float] = []
+    for sentence in sentences:
+        figures = _figures(sentence)
+        if not _names_a_person(sentence, names):
+            # Example arithmetic: every figure accounted for by the example's
+            # own figures or cast, and at least one by its figures.
+            if not figures or has_value_signal(_FIGURE.sub(" ", sentence)):
+                return 0, set()
+            linked = False
+            for position, value in enumerate(figures):
+                if any(_same(value, known) for known in stated) or _derived(
+                    value, [*previous, *figures[:position]]
+                ):
+                    linked = True
+                elif not (names and value.is_integer() and 1 <= value <= len(names)):
+                    return 0, set()
+            if not linked:
+                return 0, set()
+        stated.extend(figures)
+        previous = figures
+    return len(sentences), names
+
+
 # -- classification -------------------------------------------------------------
 
 
@@ -672,6 +1060,131 @@ def _sha256_json(value: object) -> str:
 
 def _without_designators(body: str) -> str:
     return _ONE_DESIGNATOR.sub(" ", body)
+
+
+def _imperative_sentences(body: str) -> int:
+    """Imperative operations in the example's sentences, read one at a time.
+
+    The reader refuses a text with an unbalanced bracket or quote (an item
+    label ``1)`` is one); such a sentence counts as one, never as none.
+    """
+
+    from axiom_encode.harness import source_completeness as completeness
+
+    found = 0
+    for sentence in _example_sentences(body):
+        if completeness._annual_source_quoted_spans(sentence) is None:
+            found += 1
+        else:
+            found += len(
+                completeness._source_imperative_arithmetic_operations(sentence)
+            )
+    return found
+
+
+def _prescriptive_or_example(
+    body: str,
+    citation_path: str,
+    heading: str | None,
+    record: Callable[..., UnitClassification],
+) -> UnitClassification | None:
+    """The record of a notice-contents list or a worked example, or ``None``.
+
+    Neither form excludes: a condition or a time limit can be stated without
+    a condition word or a digit, and a rule value or a rule sentence can sit
+    in a sentence that names an example's person. ``None`` lets the caller go
+    on to the signals and the value guard.
+    """
+
+    items = notice_contents_items(body)
+    if items:
+        if _prints_a_value_outside_citations(body):
+            return record(
+                ENCODE,
+                None,
+                "The unit lists the contents of a notice and prints a value: encode.",
+                suspected="notice_contents",
+            )
+        evidence = _computation_evidence(body, citation_path)
+        if evidence is None:
+            return record(
+                ENCODE,
+                None,
+                "The unit lists the contents of a notice, but the analyzers "
+                "cannot read it: encode.",
+                suspected="notice_contents",
+            )
+        if (
+            evidence.numbers
+            or evidence.formulas
+            or evidence.explicit_computation
+            or evidence.imperative_operations
+        ):
+            return record(
+                ENCODE,
+                None,
+                "The unit lists the contents of a notice, but the analyzers read "
+                "a number or a computation in it: encode.",
+                suspected="notice_contents",
+            )
+        return record(
+            NEEDS_DECISION,
+            None,
+            "The unit lists the contents of a notice and prints no value. The "
+            f"analyzers read {evidence.conditions} condition sentence(s), but an "
+            "eligibility condition or a time limit can be stated without a "
+            "condition word or a digit, so structure cannot prove that the list "
+            "computes nothing; a reviewed decision is required.",
+            items=items,
+            suspected="notice_contents",
+            inputs={"heading": heading, "form": "notice_contents"},
+        )
+    sentences, names = worked_example_sentences(body, heading)
+    if not sentences:
+        return None
+    inputs = {"heading": heading, "names": sorted(names)}
+    evidence = _computation_evidence(body, citation_path)
+    if evidence is None:
+        reason = (
+            "The unit is marked as an example, but the analyzers cannot read "
+            "it: encode."
+        )
+    elif (
+        evidence.conditions
+        or evidence.imperative_operations
+        or _imperative_sentences(body)
+    ):
+        reason = (
+            "The unit is marked as an example, but the analyzers read a "
+            "condition or an imperative operation in it: encode."
+        )
+    elif not has_value_signal(body):
+        return record(
+            NEEDS_DECISION,
+            None,
+            "Every sentence names one of the example's persons; a reviewed "
+            "decision is required.",
+            items=sentences,
+            suspected="worked_example",
+            inputs=inputs,
+        )
+    else:
+        reason = (
+            "Every sentence names one of the example's persons or is arithmetic "
+            "on the example's own figures, but a rule value or a rule sentence "
+            "can sit in a sentence that names a person, and the unit prints "
+            "values: encode."
+        )
+    if not has_value_signal(body):
+        return None
+    return record(
+        ENCODE,
+        None,
+        reason,
+        items=sentences,
+        suspected="worked_example",
+        inputs=inputs,
+    )
 
 
 def classify_unit(
@@ -779,7 +1292,7 @@ def classify_unit(
             and not _authority_names_are_known(body)
         ):
             proof = None
-        if proof is not None and proof.kind in STRUCTURAL_CLASSES:
+        if proof is not None and proof.kind in _PROOF_FORM_CLASSES:
             inputs = {"heading": heading, "sibling_headings": siblings}
             if effective is not None:
                 inputs["effective_date"] = effective
@@ -799,6 +1312,10 @@ def classify_unit(
                 items=1,
                 inputs={"heading": heading},
             )
+        if _is_us_citation_path(citation_path):
+            decided = _prescriptive_or_example(body, citation_path, heading, record)
+            if decided is not None:
+                return decided
 
     suspicion = suspected_class(body, heading)
     if suspicion is not None and readable and not value:
