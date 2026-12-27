@@ -237,7 +237,6 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from axiom_encode.harness import excluded_income_addition
 from axiom_encode.harness.numeric_recall_closed_forms import (
     CLOSED_FORM_RULES,
     RULE_ENGLISH_ARTICLE,
@@ -1075,6 +1074,32 @@ def _us_section_lists(text: str) -> Iterable[StructuralLabelDischarge]:
                 )
 
 
+# Title 26 defines "modified adjusted gross income" in many sections with this one
+# sentence, whose last number _US_SECTION_LIST leaves: "section" stands alone, and
+# nothing says "of this title". The whole predicate is given, so another starting
+# amount or another change of the amount is no such sentence.
+_EXCLUDED_INCOME_SENTENCE = re.compile(
+    r"\bthe\s+term\s+“modified\s+adjusted\s+gross\s+income”\s+means"
+    r"(?:\s+the\s+adjusted\s+gross\s+income\s+of\s+the\s+taxpayer\s+for\s+the\s+taxable"
+    r"\s+year|\s+adjusted\s+gross\s+income)\s+increased\s+by\s+any\s+amount\s+excluded"
+    r"\s+from\s+gross\s+income\s+under\s+(section\s+(911),\s+(931),\s+or\s+(933))\.(?!\d)"
+)
+
+
+def excluded_income_sections(
+    text: str, *, corpus_citation_path: str
+) -> tuple[StructuralLabelDischarge, ...]:
+    """The section numbers in the sentence that adds excluded income back."""
+
+    if not corpus_citation_path.startswith("us/statute/26/"):
+        return ()
+    return tuple(
+        StructuralLabelDischarge(RULE_US_SECTION_LIST, found.span(n), found.span(1))
+        for found in _EXCLUDED_INCOME_SENTENCE.finditer(text)
+        for n in (2, 3, 4)
+    )
+
+
 def us_code_discharges(
     text: str, *, corpus_citation_path: str
 ) -> tuple[StructuralLabelDischarge, ...]:
@@ -1085,13 +1110,7 @@ def us_code_discharges(
     return (
         *_us_code_notes(text, corpus_citation_path=corpus_citation_path),
         *_us_section_lists(text),
-        *(
-            StructuralLabelDischarge(RULE_US_SECTION_LIST, number, phrase)
-            for phrase, numbers in excluded_income_addition.additions(
-                text, corpus_citation_path=corpus_citation_path
-            )
-            for number in numbers
-        ),
+        *excluded_income_sections(text, corpus_citation_path=corpus_citation_path),
     )
 
 

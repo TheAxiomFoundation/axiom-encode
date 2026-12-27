@@ -69,7 +69,7 @@ from axiom_encode.checks import (
 from axiom_encode.form_numeric_structure import form_numeric_locator_spans
 from axiom_encode.form_source_structure import mask_form_display
 from axiom_encode.harness import bracket_schedule_rows as brackets
-from axiom_encode.harness import excluded_income_addition, reviewed_readings
+from axiom_encode.harness import reviewed_readings
 from axiom_encode.harness.bound_form_operands import (
     OrderedFormBinding,
     bind_ordered_form,
@@ -124,6 +124,7 @@ from axiom_encode.harness.numeric_recall_structural_labels import (
     StructuralLabelDischarge,
     digit_joiner_records,
     discharge_covering,
+    excluded_income_sections,
     running_header_discharges,
     structural_label_discharges,
 )
@@ -34359,10 +34360,6 @@ def _companion_test_issues(
             )
         if _dated_poverty_share(branch) is not None:
             witness_requirement += DATED_POVERTY_SHARE_ADVICE
-        if excluded_income_addition.additions(
-            branch.text, corpus_citation_path=corpus_citation_path
-        ):
-            witness_requirement += excluded_income_addition.ADVICE
         observed_periods = sorted(
             {
                 period
@@ -36089,6 +36086,12 @@ def _source_formula_branches(
             {row.span("label") for row in _worksheet_arithmetic_rows(source_text)}
             | set(_corroborated_form_output_label_spans(source_text))
             | set(form_numeric_locator_spans(source_text))
+            | {
+                label.span
+                for label in excluded_income_sections(
+                    source_text, corpus_citation_path=corpus_citation_path
+                )
+            }
         )
     )
     heading_text = source_text
@@ -39287,32 +39290,6 @@ def _nz_mask_operands(
     return replace(branch, text=masked[offset:], computation_chapeaux=tuple(cues))
 
 
-def _excluded_income_reading(
-    branch: SourceStructureBranch, *, path: str
-) -> SourceStructureBranch | None:
-    """Read the sum of ``excluded_income_addition`` without its section numbers.
-
-    A clause that also has one of the words of ``_UNREAD_OPERATION`` has no such
-    reading, and is read as printed.
-    """
-
-    added = excluded_income_addition.additions(branch.text, corpus_citation_path=path)
-    if len(added) != 1:
-        return None
-    (((start, end), numbers),) = added
-    if _UNREAD_OPERATION.search(
-        "\n".join(
-            (
-                *(text for _start, _end, text in branch.computation_chapeaux),
-                branch.text[:start],
-                branch.text[end:],
-            )
-        )
-    ):
-        return None
-    return replace(branch, text=_placehold_numbers(branch.text, numbers))
-
-
 def _formula_clause_readings(
     branch: SourceStructureBranch,
     operation_kinds: frozenset[str] | None = None,
@@ -39343,17 +39320,8 @@ def _formula_clause_readings(
       unseen);
     - a rule gets no second reading when a stray number is used in it, before it
       or after it (``_rules_without_stray_numbers``).
-
-    One phrase of title 26 has a reading of its own instead of these two
-    (``_excluded_income_reading``).
     """
 
-    if excluded := _excluded_income_reading(branch, path=path):
-        if excluded_income_addition.is_the_sum(
-            _parse_formula_expression(formula), environment
-        ):
-            yield excluded, operation_kinds
-        return
     yield branch, operation_kinds
     marks = branch.publisher_spans
     if rule_name not in branch.rules_without_stray_numbers:
