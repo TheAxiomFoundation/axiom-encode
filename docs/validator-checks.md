@@ -888,8 +888,8 @@ hold:
   `printed` start: this check does not compare an own-path quote with the unit
   text, and proof validation refuses that quote.
 
-The line is also a barrier. While a page prints it, the snapshot, the
-`expression_date` (there the revision date) and a `manual_revision_date` of the row
+The line is also a barrier. While a page prints it, the snapshot, an
+`unchanged_since` date, the `expression_date` (there the revision date) and a `manual_revision_date` of the row
 are no basis, and a replacement carries no start. This is also so when the line gives no start: two lines, a
 second start date, another form, a line in another place, a future date, or a page
 that is not whole. Another form is any block that prints `revised`, `revision`,
@@ -903,7 +903,8 @@ Only the prompt of a unit on such a page changes: it names the date, the path of
 block N and the exact quote. A unit with amendment documents gets the same
 sentence, after the commencement date that those documents give; a start there
 passes with the line or with the documents. For a unit that the line does not date,
-the prompt and the issue say that the line is no basis, and why, without its date. `validate` of a landed module never reads the line. The shape
+the prompt and the issue say that the line is no basis, and why, without its date
+(the last block prints the line itself, so there they quote it). `validate` of a landed module never reads the line. The shape
 check of a promotion manifest reads no citation, so it admits `page_line` for any
 module; only the candidate check above ties it to an Arizona page. The kind of
 the date is always `unclear`: the line dates a version of the page and does not
@@ -1170,6 +1171,9 @@ Known limits of the rule:
   start: "Implementation date: 05/01/2026", "10/01/2025 - 09/30/2026", "This rule
   applies 05/01/2026", "Applications filed on or after 05/01/2026", "from 5/1",
   "until 9/30". In the unit's own text each full date refuses the line.
+- The month in a title above the unit ("... for October 2026") does not refuse the
+  date of an Arizona page line, as it refuses other corpus dates. No Arizona page of
+  the release of 2026-12-26 has such a title.
 - A revision date in one block and an effective date in another block are not seen
   as another form of the line, so they do not bar the snapshot.
 - `created_date` is a capture field only on US Code rows (an http(s) URL on

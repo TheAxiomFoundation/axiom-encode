@@ -532,17 +532,18 @@ def test_the_expression_date_is_no_basis_on_a_page_with_the_line(tmp_path, foote
 
 @pytest.mark.parametrize("footer", [LINE, "last revised 04/13/2026 eff. 03/01/2026"])
 def test_the_rows_revision_date_is_no_basis_on_a_page_with_the_line(tmp_path, footer):
-    dated = {"manual_revision_date": "2026-04-13"}
+    # The last block prints the day, so only the effective date takes it away.
+    dated = {
+        "manual_revision_date": "2026-04-13",
+        sde.SECTION_DATE_TEXT_FIELD: REVISED,
+        sde.SECTION_DATE_CITATION_FIELD: LAST,
+    }
     rows = page(footer, metadata=dated)
     assert checked(tmp_path / "a", rows, rules("2026-04-13", atom())) == NO_BASIS
     _release, _attestation, _body, evidence = _candidate(tmp_path / "b", rows, UNIT)
     assert evidence.preferred_metadata_start is None  # the prompt names no such date
-    # Without the effective date it stays a basis: the last block prints it.
-    printed = {
-        sde.SECTION_DATE_TEXT_FIELD: REVISED,
-        sde.SECTION_DATE_CITATION_FIELD: LAST,
-    }
-    rows = page(REVISED, metadata={**dated, **printed})
+    # Without the effective date it stays a basis.
+    rows = page(REVISED, metadata=dated)
     assert checked(tmp_path / "c", rows, rules("2026-04-13")) == ("revision", [])
 
 
@@ -874,6 +875,33 @@ def test_a_block_whose_text_prints_a_date_is_not_offered_the_line(tmp_path):
     assert "that line is no basis for this unit either (the unit's own text" in rule
     for words in (START, "03/01/2026", LINE, "states an effective date"):
         assert words not in rule
+
+
+def test_the_last_block_keeps_the_line_in_its_text(tmp_path):
+    # Its own line is a printed start there, so the text must not call it no basis.
+    _release, _attestation, body, evidence = _candidate(tmp_path, page(LINE), LAST)
+    assert evidence.page_line.barrier in evidence.snapshot_barriers(body)
+    assert not any("no basis" in item for item in evidence.snapshot_barriers(body))
+    assert outcome(evidence, rules(START), body, LAST) == ("printed", [])
+
+
+def test_a_default_date_is_not_repeated(tmp_path):
+    line = "last revised 04/13/2026 effective 01/01/2024"
+    _release, _attestation, body, evidence = _candidate(tmp_path, page(line), UNIT)
+    [barrier] = [item for item in evidence.snapshot_barriers(body) if "line" in item]
+    assert "by default" in barrier
+    assert "2024" not in barrier
+
+
+def test_the_line_bars_the_unchanged_since_date(tmp_path):
+    since = date(2026, 5, 2)
+    for footer, expected in ((REVISED, since), (LINE, None)):
+        _release, _attestation, body, evidence = _candidate(
+            tmp_path / footer[-4:], page(footer), UNIT
+        )
+        stated = dataclasses.replace(evidence.stated_metadata, unchanged_since=since)
+        proved = dataclasses.replace(evidence, stated_metadata=stated)
+        assert proved.unchanged_since_start(body) == expected
 
 
 def test_the_issue_does_not_repeat_the_date_of_a_line_that_gives_no_start(tmp_path):

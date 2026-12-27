@@ -855,7 +855,7 @@ class StartDateEvidence:
         if line.refusal is not None or line.start is None:
             return line.refusal or "the line has no readable date"
         if line.start in NEVER_CARRIED_STARTS:
-            return f"earlier encodes wrote `{line.start}` by default"
+            return "earlier encodes wrote its date by default"
         if len(self.unit_citation_paths) != 1:
             return "the unit is not one whole block of the page"
         # The wide reader: it holds every place of `text_prints_any_date`.
@@ -876,11 +876,13 @@ class StartDateEvidence:
         """What the page's line bars, without its date when it gives no start.
 
         The text goes into the prompt and into the messages of the checks. A
-        date in a sentence that offers no start is still read as an offer.
+        date in a sentence that offers no start is still read as an offer. The
+        page's last block prints the line itself: there the date is ``printed``.
         """
 
         refusal = self.page_line_refusal(source_text)
-        if self.page_line.refusal is not None or refusal is None:
+        prints_it = self.page_line.citation_path in self.unit_citation_paths
+        if self.page_line.refusal is not None or refusal is None or prints_it:
             return self.page_line.barrier
         return (
             "the unit's manual page has an effective-date line, and that line is no "
