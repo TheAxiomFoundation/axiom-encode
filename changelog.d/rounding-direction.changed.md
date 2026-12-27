@@ -1,0 +1,1 @@
+The rounding checks read the direction of a printed rounding rule in more forms ("round up to the next dollar", "to the next higher dollar", "increased to the next higher multiple of $1"), and a `floor` or `ceil` with a half in its argument counts as rounding to the nearest.

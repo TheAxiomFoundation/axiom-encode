@@ -1801,17 +1801,21 @@ _ROUNDING_OBJECT = (
     r"[a-z0-9$%'’-]+){1,6}?"
 )
 _ROUNDING_ADVERB_END = (
-    r"(?=\s+to\s+the\s+nearest\b|\s+(?:as|if|when)\b|\s*[.;,:)]|\s*$)"
+    r"(?=\s+to\s+the\s+(?:nearest|next)\b|\s+(?:as|if|when)\b|\s*[.;,:)]|\s*$)"
 )
+# "rounded to the next higher dollar": the word behind "next" is the direction.
+_ROUNDING_TO_NEXT = rf"round(?:ed|ing)?(?:{_ROUNDING_OBJECT})?\s+to\s+the\s+next\s+"
 _DOWN_ROUNDING_LANGUAGE = re.compile(
     r"\b(?:abgerundet(?:e|en|er|es)?|abzurunden|"
     r"round(?:ed|ing)?\s+(?:down(?:wards?)?|to\s+the\s+nearest\s+lower)|"
+    rf"{_ROUNDING_TO_NEXT}(?:lower|lowest)|"
     rf"round(?:ed|ing)?{_ROUNDING_OBJECT}\s+down(?:wards?)?{_ROUNDING_ADVERB_END})\b",
     flags=re.IGNORECASE,
 )
 _UP_ROUNDING_LANGUAGE = re.compile(
     r"\b(?:aufgerundet(?:e|en|er|es)?|aufzurunden|"
     r"round(?:ed|ing)?\s+up(?:wards?)?|"
+    rf"{_ROUNDING_TO_NEXT}(?:higher|highest)|"
     rf"round(?:ed|ing)?{_ROUNDING_OBJECT}\s+up(?:wards?)?{_ROUNDING_ADVERB_END})\b",
     flags=re.IGNORECASE,
 )
@@ -1819,6 +1823,33 @@ _NEAREST_ROUNDING_LANGUAGE = re.compile(
     r"\b(?:gerundet(?:e|en|er|es)?|zu\s+runden|"
     r"kaufmännisch(?:\s+zu)?\s+runden|"
     r"round(?:ed|ing)?\s+to\s+the\s+nearest)\b",
+    flags=re.IGNORECASE,
+)
+# "increased to the next higher multiple of $0.10" states a rounding without the
+# word. Other steps ("increased to the next higher grade") don't, nor do quoted words
+# (the words "increased to the next higher multiple of $5" no longer apply).
+_STEP_TO_MULTIPLE_LANGUAGE = re.compile(
+    r"(?<![\"'“‘])\b(?:increased|decreased|reduced)\s+to\s+the\s+next\s+"
+    r"(?:(?P<up>higher|highest)|lower|lowest)\s+multiple\s+of\b",
+    flags=re.IGNORECASE,
+)
+# A nearest rounding printed in halves ("down if less than 50 cents", "ends in 50
+# through 99 cents", "if the third decimal is 5 or more") or as its tie ("which is
+# a multiple of $0.50 but not of $1 shall be rounded to the next higher $1").
+_HALF_DOLLAR = r"(?:(?:50|fifty)(?:\s*\([^)]*\))?\s*(?:cents?\b|¢)|(?<!\d)0?\.50?\b)"
+_HALF_LIMIT_LANGUAGE = re.compile(
+    r"\b(?:49|forty-nine)(?:\s*\(49\))?\s*(?:cents?\b|¢)|(?<!\d)0?\.49\b|"
+    r"\b(?:0?1\s*(?:-|–|to|through)\s*49|50\s*(?:-|–|to|through)\s*99)\b|"
+    r"\bfifty(?:\s*\(50\))?\s+(?:to|through)\s+ninety-nine\b|"
+    r"\b(?:less\s+than|at\s+least|in\s+excess\s+of|under|below|over)\s+"
+    rf"\$?\s?{_HALF_DOLLAR}|"
+    rf"{_HALF_DOLLAR}(?:\s*\([^)]*\))?\s*(?:-|–|or|to|through)\s|"
+    r"\b(?:decimal|digit|place|position)\b[^.;]{0,40}\b(?:5|five)\b|"
+    r"\bone-half\s+\w+\s+or\s+more\b|"
+    r"\bmultiple\s+of\s+\$?\s?[\d.]+\s*\(?but\s+not\s+of\b|"
+    r"\b(?:is|are)\s+an?\s+multiple\s+of\s+\$?\s?(?P<tie>\d*\.?\d+)\b"
+    r"(?=[^;]{0,200}\bnext\s+high)"
+    r"(?![^;]{0,200}\b(?:of|higher|highest)\s+\$?\s?(?P=tie)(?![\d.]))",
     flags=re.IGNORECASE,
 )
 _EXCEPTION_LANGUAGE = re.compile(
@@ -13541,9 +13572,9 @@ def _principal_formula_clause_rules(
             for rule_name in candidate_rules
             if (
                 rounding_direction is not None
-                and _rule_implements_rounding(
-                    principal_rules[rule_name],
-                    rounding_direction,
+                and any(
+                    _rule_implements_rounding(principal_rules[rule_name], way)
+                    for way in _accepted_roundings(rounding_direction, clause.text)
                 )
             )
             or any(
@@ -13676,6 +13707,45 @@ def _rounding_direction_at(text: str, start: int, end: int) -> str | None:
         if pattern.match(text, start, end) is not None:
             return direction
     return None
+
+
+def _rounding_mentions(text: str) -> list[re.Match[str]]:
+    return sorted(
+        (
+            *_ROUNDING_LANGUAGE.finditer(text),
+            *_STEP_TO_MULTIPLE_LANGUAGE.finditer(text),
+        ),
+        key=lambda mention: mention.start(),
+    )
+
+
+def _printed_direction(text: str, mention: re.Match[str], end: int) -> str | None:
+    if mention.re is _STEP_TO_MULTIPLE_LANGUAGE:
+        return "upward" if mention["up"] else "downward"
+    return _rounding_direction_at(text, mention.start(), end)
+
+
+@functools.lru_cache(maxsize=1024)
+def _printed_directions(text: str) -> frozenset[str | None]:
+    return frozenset(
+        _printed_direction(text, mention, len(text))
+        for mention in _rounding_mentions(text)
+    ) - {None}
+
+
+@functools.lru_cache(maxsize=1024)
+def _accepted_roundings(direction: str, clause_text: str) -> tuple[str, ...]:
+    """The roundings that meet a clause. A nearest rounding meets a printed half too.
+
+    A clause that doesn't print "down" is read as downward for a mention without a
+    direction, such as the heading "Rounding". Any `floor` meets that ("floor").
+    """
+
+    if direction == "downward" and direction not in _printed_directions(clause_text):
+        return direction, "floor"
+    if direction != "nearest" and _HALF_LIMIT_LANGUAGE.search(clause_text):
+        return direction, f"{direction} half"
+    return (direction,)
 
 
 def _rounding_only_direction(text: str) -> str | None:
@@ -35497,6 +35567,7 @@ def _companion_test_issues(
     require_rounding_clause_binding = len(rounding_obligations) > 1
     for obligation in rounding_obligations:
         branch, direction = obligation
+        accepted = _accepted_roundings(direction, branch.text)
         source_formula_branches = _rounding_source_formula_branches(
             branch,
             formula_branches=formula_branches,
@@ -35504,17 +35575,22 @@ def _companion_test_issues(
         rule_names = {
             name
             for name in _rules_covering_branch(branch, principal_rule_paths)
-            if _rule_implements_rounding(principal_rules[name], direction)
-            or any(
+            if any(
                 _rule_implements_rounding(
-                    principal_rules[name],
-                    direction,
-                    environment=_closed_rounding_arithmetic_environment(
-                        parameter_rules, case
-                    ),
-                    case=case,
+                    principal_rules[name], way, environment=formula_environment
                 )
-                for case in asserted_by_rule.get(name, ())
+                or any(
+                    _rule_implements_rounding(
+                        principal_rules[name],
+                        way,
+                        environment=_closed_rounding_arithmetic_environment(
+                            parameter_rules, case
+                        ),
+                        case=case,
+                    )
+                    for case in asserted_by_rule.get(name, ())
+                )
+                for way in accepted
             )
         }
         if not rule_names:
@@ -35528,7 +35604,7 @@ def _companion_test_issues(
                     principal_rules=principal_rules,
                     parameter_rules=parameter_rules,
                     asserted_by_rule=asserted_by_rule,
-                    direction=direction,
+                    direction=way,
                     formula_environment=formula_environment,
                     imported_input_reads=imported_input_reads,
                     local_module=local_module,
@@ -35541,6 +35617,7 @@ def _companion_test_issues(
                     numeric_value_is_grounded=numeric_value_is_grounded,
                 )
                 for name in rule_names
+                for way in accepted
             )
         )
     for branch, direction in missing_rounding_formula:
@@ -51206,7 +51283,7 @@ def _source_rounding_obligations(
             source_text, branches=branches, corpus_citation_path=corpus_citation_path
         )
     )
-    for match in _ROUNDING_LANGUAGE.finditer(source_text):
+    for match in _rounding_mentions(source_text):
         if _span_is_deferred(
             match.start(),
             match.end(),
@@ -51243,7 +51320,8 @@ def _source_rounding_obligations(
         if nearest_lower_suffix is not None:
             matched_language += nearest_lower_suffix.group(0)
         direction = (
-            _rounding_direction_at(source_text, match.start(), clause_end)
+            _printed_direction(source_text, match, clause_end)
+            or ("upward" if _printed_directions(clause_text) == {"upward"} else None)
             or _rounding_direction(matched_language)
             or "downward"
         )
@@ -59902,8 +59980,75 @@ def _rule_implements_rounding(
             is not None
             for operand in _balanced_call_operands(formula_text, "floor")
         )
-    function_name = "ceil" if direction == "upward" else "floor"
-    return re.search(rf"\b{function_name}\s*\(", formula_text) is not None
+    return _text_rounds(formula_text, direction, environment)
+
+
+def _text_rounds(
+    formula_text: str, direction: str, environment: dict[str, Any] | None
+) -> bool:
+    return any(
+        _call_rounds(function_name, operand, direction, environment)
+        for function_name in ("floor", "ceil")
+        for operand in _balanced_call_operands(formula_text, function_name)
+    )
+
+
+def _call_rounds(
+    function_name: str,
+    operand: str,
+    direction: str,
+    environment: dict[str, Any] | None,
+) -> bool:
+    """Whether a call rounds down or up, or for `... half` to the nearest."""
+
+    if direction == "floor":
+        return function_name == "floor"
+    half = _half_in_rounding_operand(operand, environment or {})
+    if direction.endswith(" half"):
+        return half == (1 if function_name == "floor" else -1)
+    return not half and function_name == ("ceil" if direction == "upward" else "floor")
+
+
+def _half_in_rounding_operand(operand: str, environment: dict[str, Any]) -> int:
+    """1 for `x + 0.5` and `(x + 25) / 50`, -1 for `x - 0.5`, 0 without a half."""
+
+    def sign(expression: ast.expr, half: Decimal, term: bool = False) -> int:
+        if isinstance(expression, ast.BinOp) and isinstance(
+            expression.op, (ast.Add, ast.Sub)
+        ):
+            right = sign(expression.right, half, term=True)
+            return sign(expression.left, half, term=True) or (
+                right if isinstance(expression.op, ast.Add) else -right
+            )
+        if not term:
+            return 0
+        value = _known_numeric_formula_value(expression, environment)
+        if value is None or abs(Decimal(str(value))) != half:
+            return 0
+        return 1 if value > 0 else -1
+
+    try:
+        expression = ast.parse(f"({operand.strip()})", mode="eval").body
+    except SyntaxError:
+        return 0
+    if found := sign(expression, Decimal("0.5")):
+        return found
+    if not (isinstance(expression, ast.BinOp) and isinstance(expression.op, ast.Div)):
+        return 0
+    divisor = _known_numeric_formula_value(expression.right, environment)
+    return sign(expression.left, abs(Decimal(str(divisor))) / 2) if divisor else 0
+
+
+def _half_is_shown(function_name: str, operand_value: Any, direction: str) -> bool:
+    """Whether a case rounds a fraction to the side of the printed half."""
+
+    value = _rulespec_runtime_decimal(operand_value)
+    if value is None:
+        return False
+    down = function_name == "floor"
+    unrounded = value - Decimal("0.5") if down else value + Decimal("0.5")
+    rounded = math.floor(value) if down else math.ceil(value)
+    return unrounded % 1 != 0 and (rounded > unrounded) == direction.startswith("up")
 
 
 def _fractional_rounding_case_witnesses(
@@ -59929,6 +60074,9 @@ def _fractional_rounding_case_witnesses(
         if direction == "nearest"
         else ("ceil" if direction == "upward" else "floor")
     }
+    half = direction.endswith(" half")
+    if half:
+        functions = {"ceil", "floor"}
     # Distinct rounding clauses share an allocation. Keep its established
     # witness choices when adding an edge could displace another clause.
     allow_judgment_bridges = not require_clause_binding and _has_imported_judgment(
@@ -60022,6 +60170,14 @@ def _fractional_rounding_case_witnesses(
             )
         )
         for function_name, operand in rounding_operands:
+            if not (
+                metadata_rounding
+                or direction == "nearest"
+                or _call_rounds(
+                    function_name, operand, direction, parameter_environment
+                )
+            ):
+                continue
             effective_operand = (
                 operand
                 if metadata_rounding
@@ -60044,9 +60200,11 @@ def _fractional_rounding_case_witnesses(
                 effective_operand,
                 evaluation_environment,
             )
+            if half and not _half_is_shown(function_name, operand_value, direction):
+                continue
             if (
                 _rulespec_runtime_decimal(operand_value) is None
-                or float(operand_value).is_integer()
+                or (not half and float(operand_value).is_integer())
                 or not (
                     _closed_fractional_rounding_operand_witness(
                         effective_operand,
@@ -60099,7 +60257,8 @@ def _fractional_rounding_case_witnesses(
                 )
             ):
                 continue
-            call_key = f"{function_name}:" + _formula_leaf_semantic_key(
+            side = f"{direction}:" if half else ""
+            call_key = f"{side}{function_name}:" + _formula_leaf_semantic_key(
                 effective_operand,
                 formula_environment=execution.constant_environment,
             )
@@ -60129,14 +60288,7 @@ def _formula_execution_implements_rounding(
             is not None
             for operand in _balanced_call_operands(execution.leaf, "floor")
         )
-    function_name = "ceil" if direction == "upward" else "floor"
-    return (
-        re.search(
-            rf"\b{function_name}\s*\(",
-            execution.leaf,
-        )
-        is not None
-    )
+    return _text_rounds(execution.leaf, direction, environment)
 
 
 def _rounding_call_operands(

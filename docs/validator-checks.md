@@ -1845,6 +1845,40 @@ colon, semicolon or dash and no such word as "must", "is" or "applies". In a rep
 part that isn't asked for, only such a heading counts too. Any other sentence keeps its
 demand, such as "2Carry a receipt" in "1Pay.2Carry a receipt."
 
+## The direction of a rounding
+
+The rounding checks (`complete-source-unit:tests/rounding-formula-absent` and
+`complete-source-unit:tests/rounding-unwitnessed`) ask for a formula that rounds in the
+printed direction, and for cases that show it.
+
+| Printed | Asked for |
+|---|---|
+| "rounded up", "round the amount up to the next dollar", "rounded to the next higher dollar", "to the next highest multiple of $50" | up |
+| "rounded down", "round the amount down to the next dollar", "rounded to the next lower dollar", "to the next lowest multiple of $50" | down |
+| "increased", "decreased" or "reduced to the next higher multiple of $1" (or "highest", "lower", "lowest") | up or down |
+| "rounded to the nearest dollar" | nearest |
+
+A step to something other than a "multiple of" states no rounding, such as "increased to the
+next higher grade".
+
+`ceil(x)` rounds up and `floor(x)` rounds down. With a half in the argument, each rounds to the
+nearest, so it meets neither "up" nor "down": `floor(x + 0.5)`, `ceil(x - 0.5)`, or half of the
+step before the division, as in `floor((x + 25) / 50) * 50`. The half may be a constant with a
+name.
+
+A text can print a nearest rounding as its two halves: "down if it ends in less than 50 cents",
+"up if it ends in 50 cents or more". There a formula with the half in the argument meets both,
+and each half needs a case of its own: one amount below the half and one from the half up. A
+tie counts as a half too, such as "a multiple of $0.50 but not of $1 shall be rounded to the
+next higher $1".
+
+Limits:
+
+- "rounded to the nearest higher dollar" is read as nearest.
+- A mention without a direction, such as "rounded to whole dollars" or the heading "Rounding",
+  is met by any `floor`, with or without a half. In a sentence that prints only "up", it goes
+  up as well.
+
 ## Publisher marks in New Zealand formula and condition clauses
 
 A New Zealand corpus row can carry the publisher's marks for its labels and
