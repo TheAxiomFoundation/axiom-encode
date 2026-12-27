@@ -41,7 +41,7 @@ from axiom_encode.program_compiled import (
     Version,
     compile_program,
 )
-from axiom_encode.program_stops import _A_STOP, _NEVER
+from axiom_encode.program_stops import _A_STOP, _NEVER, AN_ANSWER, ANSWER
 
 AMOUNTS_SCHEMA = "axiom-encode/program-numbers/v1"
 _ZERO = {"kind": "literal", "value": {"kind": "integer", "value": 0}}
@@ -129,11 +129,21 @@ def _is_a_stop(program: Program, item: Item) -> bool:
     )
 
 
+def _is_an_answer(program: Program, item: Item) -> bool:
+    """Whether a rule is an answer of the assembler, by its name and source."""
+
+    source = str(program.rule(item).get("source"))
+    ours = program.address(item) is None and item[1].startswith(ANSWER)
+    return ours and source.startswith(AN_ANSWER)
+
+
 def versions_missing(
     program: Program, outputs: Sequence[str], first: str, last: str
 ) -> list[tuple[str, str, str]]:
-    """(output, first day, rule) for each rule that an output lacks on some day, but
-    for the numbers without a value by which the assembler stops a program."""
+    """(output, first day, rule) for each rule that an output lacks on some day.
+
+    Two kinds of the assembler's own rules are left out: the numbers without a value by
+    which it stops a program, and an answer that has ended."""
 
     found: dict[tuple[str, str], str] = {}
     for day in program.turns(first, last):
@@ -141,7 +151,9 @@ def versions_missing(
             for item, place in program.reached(output, day).items():
                 if place is not None or item[0] == RELATION:
                     continue
-                if not _is_a_stop(program, item):
+                # An answer ends with the last day on which its period can begin.
+                ended = day > first and _is_an_answer(program, item)
+                if not ended and not _is_a_stop(program, item):
                     rule = program.address(item) or item[1]
                     found.setdefault((output, rule), day)
     return sorted((output, day, rule) for (output, rule), day in found.items())

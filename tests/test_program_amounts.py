@@ -13,6 +13,7 @@ import pytest
 import yaml
 
 from axiom_encode import dated_rule_join, program_amounts, program_compiled
+from axiom_encode.program_amounts import versions_missing
 from axiom_encode.program_assemble import run_programs
 from axiom_encode.program_compiled import (
     CompileError,
@@ -21,6 +22,7 @@ from axiom_encode.program_compiled import (
     Tools,
     compile_program,
 )
+from axiom_encode.program_stops import AN_ANSWER
 from axiom_encode.program_year_join import (
     CHECKOUT_RULE_PATH,
     require_each_name_once,
@@ -640,6 +642,28 @@ def test_days_that_do_not_exist_are_refused(folder: Path) -> None:
             run_programs(_argv(folder, days=days))
         assert stopped.value.code == 2
     assert run_programs(_argv(folder, days=YEAR[::-1])) == 2
+
+
+def test_an_answer_ends_before_the_program_does() -> None:
+    """Its last day is the last one on which its month can begin."""
+
+    page = _derived("out", (_asked("pay"), "2020-01-01", "2027-06-30"))
+    answer = _derived("answer_out", (_rule("out"), "2027-01-01", "2027-12-01"), id=None)
+    answer |= {"source": f"{AN_ANSWER}{PAGES}/page#out"}
+    asked = [["answer_out"], "2027-01-01", "2027-12-31"]
+    # Until then, what it reads has to be there.
+    gap = ("answer_out", "2027-07-01", f"{PAGES}/page#out")
+    assert versions_missing(_program(page, answer), *asked) == [gap]
+    page = _derived("out", (_asked("pay"), "2020-01-01"))
+    assert versions_missing(_program(page, answer), *asked) == []
+    # Nothing else may end with the program, and an answer has to be there at first.
+    for change in ({"source": "a page"}, {"id": f"{PAGES}/page#answer_out"}):
+        lacks = versions_missing(_program(page, answer | change), *asked)
+        assert [day for _, day, _ in lacks] == ["2027-12-02"]
+    late = [["answer_out"], "2027-12-02", "2027-12-31"]
+    assert [day for _, day, _ in versions_missing(_program(page, answer), *late)] == [
+        "2027-12-02"
+    ]
 
 
 # --- the build ---------------------------------------------------------------------

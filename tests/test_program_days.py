@@ -33,19 +33,37 @@ def test_the_last_day_needs_no_quotes(program: Program) -> None:
 
 
 @pytest.mark.parametrize(
-    ("until", "why"),
+    ("period", "until", "why"),
     [
-        (None, "until must be a non-empty string"),
-        ("2026-12-31", "is no day after 2027-01-01"),
-        ("2027-02-30", "is no day after"),
-        ("2027-12", "is no day after"),
-        ("9999-12-31", "is no day after"),
-        ("2028-01-01", "is more than a year after 2027-01-01"),
+        ("2027-01", None, "until must be a non-empty string"),
+        ("2027-01", "2026-12-31", "'2026-12-31' is not the last day of one of the"),
+        ("2027-01", "2027-02-29", "is not the last day of one of the twelve months"),
+        ("2027-01", "2027-12-30", "is not the last day of one of the twelve months"),
+        ("2027-01", "2027-12", "is not the last day of one of the twelve months"),
+        # The thirteenth month.
+        ("2027-01", "2028-01-31", "is not the last day of one of the twelve months"),
+        ("2027-01-15", "2027-12-31", "begins on the first of a month, not on 2027-01-"),
+        ("2027-02-29", "2027-12-31", "begins on the first of a month, not on 2027-02-"),
+        ("2027-13", "2027-12-31", "begins on the first of a month, not on 2027-13-01"),
+        ("9999-01", "9999-12-31", "begins on the first of a month, not on 9999-01-01"),
+        ("0000-01", "0000-12-31", "begins on the first of a month, not on 0000-01-01"),
     ],
 )
-def test_a_request_names_its_last_day(program: Program, until, why) -> None:
-    program.map(period="2027-01", until=until)
+def test_a_program_covers_twelve_whole_months_at_most(
+    program: Program, period, until, why
+) -> None:
+    program.map(period=period, until=until)
     with pytest.raises(pa.AssembleError, match=why):
+        pa.load_slot_map(program.slots)
+
+
+def test_a_day_that_doesnt_exist_is_refused_without_quotes_too(
+    program: Program,
+) -> None:
+    text = program.slots.read_text().replace("'2027-12-31'", "2027-02-30")
+    assert "until: 2027-02-30" in text
+    program.slots.write_text(text)
+    with pytest.raises(pa.AssembleError, match="the slot map cannot be read"):
         pa.load_slot_map(program.slots)
 
 
@@ -58,41 +76,71 @@ def test_a_request_without_a_last_day_is_refused(program: Program) -> None:
 
 
 @pytest.mark.parametrize(
-    ("period", "until", "last"),
+    ("first", "until", "month", "year"),
     [
-        ("Month", "2027-09-30", "2027-09-01"),
-        ("Month", "2027-09-15", "2027-08-16"),
-        ("Month", "2027-03-30", "2027-02-28"),
-        ("Year", "2027-12-31", "2027-01-01"),
-        ("Year", "2027-09-30", "2026-10-01"),
-        ("Year", "2028-02-28", "2027-02-28"),
-        ("Day", "2027-09-30", "2027-09-30"),
-        (None, "2027-09-30", "2027-09-30"),
+        ("2027-01-01", "2027-12-31", "2027-12-01", "2027-01-01"),
+        ("2027-10-01", "2028-09-30", "2028-09-01", "2027-10-01"),
+        ("2027-03-01", "2028-02-29", "2028-02-01", "2027-03-01"),
+        ("2027-01-01", "2027-11-30", "2027-11-01", None),
+        ("2027-02-01", "2027-02-28", "2027-02-01", None),
     ],
 )
-def test_the_last_day_on_which_a_period_can_begin(period, until, last) -> None:
-    assert pa._last_start(period, until) == last
+def test_the_last_day_on_which_a_period_can_begin(first, until, month, year) -> None:
+    days = first, until
+    assert pa._last_day(until, first) == until
+    assert (pa._last_start("Month", days), pa._last_start("Year", days)) == (
+        month,
+        year,
+    )
+    # A day, a week and a tax year of its own have no last start that anybody knows.
+    for period in ("Day", "Week", "Quarter", "TaxYear", "CalendarYear", "year", None):
+        assert pa._last_start(period, days) is None
 
 
 def test_answers_have_the_programs_days(program: Program) -> None:
     yearly = {**_since(_usd("tax", "asked"), "2018-01-01"), "period": "Year"}
-    program.file("root", _since(_yes("lives", "lives_here"), "2018-01-01"))
     program.file("tax", yearly)
-    write = {"roots": ("root", "tax"), "outputs": ("lives",)}
-    program.map(**write, **YEAR)
+    program.map(roots=("root", "tax"), outputs=("lives", "tax"), **YEAR)
     result = program.assemble()
-    entry = _entries(result)["answer_lives"]
-    days = entry["effective_from"], entry["effective_to"]
-    assert days == ("2027-01-01", "2027-12-01")
-    assert (result.report["from"], result.report["until"]) == (
-        YEAR["period"] + "-01",
-    ) + (YEAR["until"],)
-    program.map(roots=("tax",), outputs=("tax",), **YEAR)
-    entry = _entries(program.assemble())["answer_tax"]
-    assert (entry["effective_from"], entry["effective_to"]) == ("2027-01-01",) * 2
-    # A year doesn't fit into nine months.
+    assert result.refusals == []
+    days = {
+        name: (entry["effective_from"], entry["effective_to"])
+        for name, entry in _entries(result).items()
+    }
+    assert days == {
+        "answer_lives": ("2027-01-01", "2027-12-01"),
+        "answer_tax": ("2027-01-01", "2027-01-01"),
+    }
+    said = result.report["from"], result.report["until"]
+    assert said == ("2027-01-01", "2027-12-31")
+    # Twelve months don't fit into nine.
     program.map(roots=("tax",), outputs=("tax",), period="2027-01", until="2027-09-30")
     assert program.reasons() == [
-        "output tax: is for a whole year, and there is none from 2027-01-01 to "
-        "2027-09-30"
+        "output tax: is for a Year, and this program answers only for a Month"
     ]
+
+
+@pytest.mark.parametrize("period", ["Day", "Week", "TaxYear", "month"])
+def test_an_answer_is_for_a_month_or_for_twelve(program: Program, period: str) -> None:
+    program.file("root", {**_usd("out", "asked"), "period": period})
+    program.map(**YEAR)
+    assert (
+        f"output out: is for a {period}, and this program answers only for a Month and "
+        "for its twelve months as one Year"
+    ) in program.reasons()
+
+
+def test_only_a_version_that_the_program_can_ask_counts(program: Program) -> None:
+    # From October on, the formula reads an amount that begins a year later.
+    versions = [
+        {"effective_from": "2026-01-01", "effective_to": "2026-09-30", "formula": "7"},
+        {"effective_from": "2026-10-01", "formula": "high"},
+    ]
+    high = _since(_usd("high", "9", kind="parameter"), "2027-10-01")
+    program.file("root", {**_usd("out", "0"), "versions": versions}, high)
+    program.map(period="2026-01", until="2026-09-30")
+    assert program.reasons() == []
+    program.map(period="2026-01", until="2026-10-31")
+    [reason] = program.reasons()
+    assert "high begins on 2027-10-01, and " in reason
+    assert reason.endswith("needs it on 2026-10-01")
