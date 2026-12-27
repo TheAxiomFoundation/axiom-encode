@@ -1,10 +1,9 @@
-"""A checkout's identity is kept only if every Git input can be watched.
+"""Which look-ups of a checkout's identity may be kept.
 
 Two memories keep a passed look-up while its fingerprint stays the same: the
-routing cache of one operation and the identity memo of one scan. The
-fingerprint stamps a link by itself, not by the file behind it, and not what
-``core.worktree`` or a variable such as ``GIT_DIR`` names. Such a checkout is
-asked for each time. So is one whose configuration listing can't be decoded.
+routing cache of one operation and the identity memo of one scan. Both keep it
+only if the Git files that the fingerprint holds are ordinary ones and no
+setting or variable points Git elsewhere. Otherwise Git is asked each time.
 """
 
 from __future__ import annotations
@@ -80,7 +79,7 @@ def _add_to_config(checkout: Path, text: str | bytes) -> None:
 
 def test_an_ordinary_checkout_is_kept(checkout, home, memory):
     (home / ".gitconfig").write_text("[user]\n\tname = Somebody\n")
-    # The word alone doubts nothing.
+    # The word alone is no worktree setting.
     _add_to_config(
         checkout,
         '[extensions]\n\tworktreeConfig = true\n[branch "worktree"]\n'
@@ -94,7 +93,6 @@ def test_an_ordinary_checkout_is_kept(checkout, home, memory):
 def test_a_linked_user_configuration_is_not_kept(
     checkout, home, memory, tmp_path, location
 ):
-    # Git lists no file without a setting, so nothing else names this one.
     target = tmp_path / "shared-settings"
     target.write_text("# nothing yet\n")
     (home / location).parent.mkdir(parents=True, exist_ok=True)
@@ -136,30 +134,95 @@ def test_a_checkout_with_core_worktree_is_not_kept(checkout, memory, tmp_path, s
     assert _name(checkout) is None
 
 
+def _supervisor_environment(monkeypatch) -> None:
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", "/dev/null")
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+
+
+@pytest.mark.parametrize("supervisor", [False, True])
 @pytest.mark.parametrize(
-    ("name", "folder"),
-    [("GIT_DIR", ".git"), ("GIT_COMMON_DIR", ".git"), ("GIT_WORK_TREE", ".")],
+    "variables",
+    [
+        {"GIT_DIR": "{0}/.git"},
+        {"GIT_COMMON_DIR": "{0}/.git"},
+        {"GIT_WORK_TREE": "{0}"},
+        {"GIT_CONFIG": "{0}/.git/config"},
+        {"GIT_CONFIG_PARAMETERS": "'include.path=/nowhere'"},
+        {
+            "GIT_CONFIG_COUNT": "2",
+            "GIT_CONFIG_KEY_0": "safe.directory",
+            "GIT_CONFIG_VALUE_0": "{0}",
+            "GIT_CONFIG_KEY_1": "Include.Path",
+            "GIT_CONFIG_VALUE_1": "/nowhere",
+        },
+    ],
+    ids=lambda variables: list(variables)[0],
 )
 def test_a_place_from_the_environment_is_not_kept(
-    checkout, memory, monkeypatch, name, folder
+    checkout, memory, monkeypatch, variables, supervisor
 ):
-    monkeypatch.setenv(name, str(checkout / folder))
+    if supervisor:
+        _supervisor_environment(monkeypatch)
+    for name, value in variables.items():
+        monkeypatch.setenv(name, value.format(checkout))
     assert _name(checkout) == "rulespec-us"
     assert memory() == 0
+
+
+def test_a_setting_from_the_environment_is_kept(checkout, monkeypatch):
+    _supervisor_environment(monkeypatch)
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+    monkeypatch.setenv("GIT_CONFIG_KEY_0", "safe.directory")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", str(checkout))
+    with repo_routing._checkout_identity_memo_scope():
+        assert _name(checkout) == "rulespec-us"
+        assert len(repo_routing._CHECKOUT_IDENTITY_MEMO.get()) == 1
 
 
 def test_a_change_in_the_repository_that_git_dir_names_is_seen(
     checkout, memory, monkeypatch, tmp_path
 ):
     other = _repository(tmp_path / "other")
-    # With these two settings the scan's memo reads only the checkout's own
-    # configuration files.
-    monkeypatch.setenv("GIT_CONFIG_GLOBAL", "/dev/null")
-    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    _supervisor_environment(monkeypatch)
     monkeypatch.setenv("GIT_DIR", str(other / ".git"))
     assert _name(checkout) == "rulespec-us"
     _add_to_config(other, REWRITE)
     assert _name(checkout) is None
+
+
+def test_an_empty_xdg_config_home_means_the_usual_folder(
+    checkout, home, memory, monkeypatch
+):
+    monkeypatch.setenv("XDG_CONFIG_HOME", "")
+    assert _name(checkout) == "rulespec-us"
+    assert memory() == 1
+    (home / ".config" / "git").mkdir(parents=True)
+    (home / ".config" / "git" / "config").write_text(REWRITE)
+    assert _name(checkout) is None
+
+
+@pytest.mark.parametrize(
+    ("name", "text", "plain"),
+    [
+        ("config", "[core]\n\tbare = false\n", True),
+        ("config", "\n" * 9 + "[core]\n\n \t worktree \t= /x\n", False),
+        ("config", "[core]\n\tworktree\n", False),
+        ("config", "[core]\n\tworktree\r\n", False),
+        ("config", None, False),
+        ("HEAD", "ref: refs/heads/main\n", True),
+        ("HEAD", "ref: refs/heads/.invalid\n", False),
+    ],
+)
+def test_the_files_are_read_before_an_answer_is_kept(checkout, name, text, plain):
+    path = checkout / ".git" / name
+    fingerprint = repo_routing._checkout_mutation_fingerprint(
+        checkout, git_config_inputs=()
+    )
+    if text is None:
+        path.unlink()
+    else:
+        path.write_text(text, newline="")
+    assert repo_routing._has_only_plain_git_inputs(fingerprint) is plain
 
 
 def test_a_setting_that_cannot_be_decoded_is_no_error(checkout, memory):
@@ -181,3 +244,37 @@ def test_a_setting_that_becomes_undecodable_meanwhile_is_no_error(
     monkeypatch.setattr(repo_routing, "_git_origin_repo_name", then_change)
     assert inspect_canonical_rulespec_checkout(checkout).name == "rulespec-us"
     assert memory() == 0
+
+
+@pytest.mark.parametrize("setting", ["none", "link", "core.worktree", "variable"])
+def test_the_look_up_compares_its_inputs_before_and_after(
+    checkout, home, monkeypatch, tmp_path, setting
+):
+    if setting == "link":
+        (tmp_path / "shared-settings").write_text("# nothing yet\n")
+        (home / ".gitconfig").symlink_to(tmp_path / "shared-settings")
+    elif setting == "core.worktree":
+        _add_to_config(checkout, f"[core]\n\tworktree = {checkout}\n")
+    elif setting == "variable":
+        monkeypatch.setenv("GIT_WORK_TREE", str(checkout))
+    original = repo_routing._git_origin_repo_name
+    changes: list[Path] = []
+
+    def then_change(root: str) -> str | None:
+        name = original(root)
+        if not changes:
+            changes.append(
+                tmp_path / "shared-settings"
+                if setting == "link"
+                else checkout / ".git" / "config"
+            )
+            with changes[0].open("a") as handle:
+                handle.write(REWRITE)
+        return name
+
+    monkeypatch.setattr(repo_routing, "_git_origin_repo_name", then_change)
+    with repo_routing._rulespec_routing_cache_scope():
+        assert inspect_canonical_rulespec_checkout(checkout) == (
+            None,
+            "git-origin-name-mismatch",
+        )
