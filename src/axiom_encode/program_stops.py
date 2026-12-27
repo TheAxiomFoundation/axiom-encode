@@ -25,8 +25,8 @@ stop without its day is 0 at any time. For a list ``people`` they are
 * ``people_is_one_list``: only if the list fills several relations of the program:
   1, or a stop when they don't hold the same number of people;
 * ``answer_<output>``: the page's answer, once every list is stated. It has the
-  program's first and last day. Other months get no answer, because nobody has asked
-  whether the amounts behind it are those of that month's year.
+  program's first and last day. Other months get no answer: the amounts behind it
+  may be those of another year.
 """
 
 from __future__ import annotations

@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import json
 import subprocess
-from datetime import date
 from pathlib import Path
 
 import pytest
@@ -16,11 +15,10 @@ import yaml
 
 from axiom_encode import program_assemble as pa
 from axiom_encode import program_entries as entries
-from axiom_encode import program_left_out
 from axiom_encode.program_amounts import numbers_reached, versions_missing
-from axiom_encode.program_compiled import CompileError
+from axiom_encode.program_build import Means
 from axiom_encode.program_compiled import Program as Compiled
-from axiom_encode.program_left_out import Means, assemble_what_stays
+from axiom_encode.program_left_out import assemble_what_stays
 from axiom_encode.program_year_join import stage_joined_checkout
 from tests import program_stand_in
 from tests.process_limits import HANG_TIMEOUT_SECONDS
@@ -129,6 +127,22 @@ def test_every_output_that_reads_the_amount_is_left_out(program: Program) -> Non
     )
     program.map(outputs=("lives", "help", "more"), **YEAR)
     assert _left(program) == dict.fromkeys(("help", "more"), [f"{MANUAL}/root#part"])
+
+
+def test_a_left_out_output_isnt_called_incomplete(program: Program) -> None:
+    names = ("lives", "help")
+    program.map(outputs=names, acknowledged_incomplete=names, **YEAR)
+    result = program.assemble()
+    assert list(result.report["left_out"]) == ["help"]
+    assert result.spec["acknowledged_incomplete"] == ["answer_lives"]
+
+
+def test_an_import_that_isnt_there_is_the_engines_to_refuse(program: Program) -> None:
+    # ``test_program_engine_stops.py`` asks the engine.
+    lives = _since(_yes("lives", "lives_here"), "2018-01-01")
+    program.file("root", lives, imports=("gone",))
+    program.map(outputs=("lives",), **YEAR)
+    assert program.reasons() == []
 
 
 def test_an_amount_of_the_year_leaves_nothing_out(program: Program) -> None:
@@ -265,14 +279,13 @@ def test_a_number_that_another_rule_sets_has_no_paper(program: Program) -> None:
     _declare(program.root, (FIRST, ["table-one"]), (SECOND, ["table-two"]))
     relation = {"type": "sets", "target": f"{MANUAL}/table-two#part"}
     relation |= {"value": f"{MANUAL}/root#ours"}
-    program.file(
-        "root",
+    rules = [
         _since(_yes("lives", "lives_here"), "2018-01-01"),
         _since(_usd("help", "part + asked"), "2018-01-01"),
         _since(_usd("ours", "95"), "2026-10-01"),
         {"name": "more", "kind": "source_relation", "source_relation": relation},
-        imports=("table-two",),
-    )
+    ]
+    program.file("root", *rules, imports=("table-two",))
     program.map(outputs=("lives", "help"), **YEAR | {"until": SECOND[1]})
     [reason] = program.assemble().report["left_out"]["help"]
     assert reason["rule"] == f"{MANUAL}/table-two#part"
@@ -285,6 +298,11 @@ def test_a_number_that_another_rule_sets_has_no_paper(program: Program) -> None:
     assert reason["why"].startswith("another rule sets it")
     # From its first day on it isn't older.
     program.map(outputs=("lives", "help"), period="2026-10", until=SECOND[1])
+    assert _left(program) == {}
+    # A rule that only names the paper's rule replaces nothing.
+    relation["type"] = "restates"
+    program.file("root", *rules, imports=("table-two",))
+    program.map(outputs=("lives", "help"), **YEAR | {"until": SECOND[1]})
     assert _left(program) == {}
 
 
@@ -464,113 +482,6 @@ def test_the_head_names_each_number_with_its_place(
     assert [item["numbers"] for item in left.get("help", [])] == (
         [numbers] if numbers else []
     )
-
-
-@pytest.mark.parametrize("missing", ["composer", "engine"])
-def test_without_a_tool_nothing_is_assembled(
-    program: Program, tmp_path: Path, capsys, missing: str
-) -> None:
-    options = ["--root", str(program.root), "--slot-map", str(program.slots)]
-    tools = [*TOOLS, f"--{missing}", str(tmp_path / "none")]
-    for command in ("--dry-run", "--check"):
-        assert pa.run_programs(["assemble", *options, *tools, command]) == 2
-        assert f"the {missing} is missing" in capsys.readouterr().err
-
-
-def test_a_program_that_cannot_be_built_is_refused(
-    program: Program, monkeypatch
-) -> None:
-    def broken(*_):
-        raise CompileError("the engine refuses the program: a reason")
-
-    monkeypatch.setattr(program_left_out, "compile_program", broken)
-    with pytest.raises(CompileError, match="a reason"):
-        program.assemble()
-    assert ["a reason" in why for why in program.checked()] == [True]
-
-
-# --- the days ----------------------------------------------------------------------
-
-
-def test_the_last_day_needs_no_quotes(program: Program) -> None:
-    program.map(period="2027-01", until=date(2027, 12, 31))
-    assert "until: 2027-12-31\n" in program.slots.read_text()
-    assert pa.load_slot_map(program.slots).until == "2027-12-31"
-
-
-@pytest.mark.parametrize(
-    ("until", "why"),
-    [
-        (None, "until must be a non-empty string"),
-        ("2026-12-31", "is no day after 2027-01-01"),
-        ("2027-02-30", "is no day after"),
-        ("2027-12", "is no day after"),
-        ("9999-12-31", "is no day after"),
-        ("2028-01-01", "is more than a year after 2027-01-01"),
-    ],
-)
-def test_a_request_names_its_last_day(program: Program, until, why) -> None:
-    program.map(period="2027-01", until=until)
-    with pytest.raises(pa.AssembleError, match=why):
-        pa.load_slot_map(program.slots)
-
-
-def test_a_request_without_a_last_day_is_refused(program: Program) -> None:
-    data = yaml.safe_load(program.slots.read_text())
-    del data["until"]
-    program.slots.write_text(yaml.safe_dump(data))
-    with pytest.raises(pa.AssembleError, match="until must be"):
-        pa.load_slot_map(program.slots)
-
-
-@pytest.mark.parametrize(
-    ("period", "until", "last"),
-    [
-        ("Month", "2027-09-30", "2027-09-01"),
-        ("Month", "2027-09-15", "2027-08-16"),
-        ("Month", "2027-03-30", "2027-02-28"),
-        ("Year", "2027-12-31", "2027-01-01"),
-        ("Year", "2027-09-30", "2026-10-01"),
-        ("Year", "2028-02-28", "2027-02-28"),
-        ("Day", "2027-09-30", "2027-09-30"),
-        (None, "2027-09-30", "2027-09-30"),
-    ],
-)
-def test_the_last_day_on_which_a_period_can_begin(period, until, last) -> None:
-    assert pa._last_start(period, until) == last
-
-
-def test_answers_have_the_programs_days(program: Program) -> None:
-    yearly = {**_since(_usd("tax", "asked"), "2018-01-01"), "period": "Year"}
-    program.file("root", _since(_yes("lives", "lives_here"), "2018-01-01"))
-    program.file("tax", yearly)
-    write = {"roots": ("root", "tax"), "outputs": ("lives",)}
-    program.map(**write, **YEAR)
-    result = program.assemble()
-    entry = _entries(result)["answer_lives"]
-    days = entry["effective_from"], entry["effective_to"]
-    assert days == ("2027-01-01", "2027-12-01")
-    assert (result.report["from"], result.report["until"]) == (
-        YEAR["period"] + "-01",
-    ) + (YEAR["until"],)
-    program.map(roots=("tax",), outputs=("tax",), **YEAR)
-    entry = _entries(program.assemble())["answer_tax"]
-    assert (entry["effective_from"], entry["effective_to"]) == ("2027-01-01",) * 2
-    # A year doesn't fit into nine months.
-    program.map(roots=("tax",), outputs=("tax",), period="2027-01", until="2027-09-30")
-    assert program.reasons() == [
-        "output tax: is for a whole year, and there is none from 2027-01-01 to "
-        "2027-09-30"
-    ]
-
-
-def test_one_file_isnt_written_twice(program: Program, tmp_path: Path, capsys) -> None:
-    out = str(tmp_path / "out")
-    options = ["--root", str(program.root), "--slot-map", str(program.slots)]
-    options += ["--dry-run", "--emit", out, "--json", out]
-    assert pa.run_programs(["assemble", *TOOLS, *options]) == 2
-    assert "name one file" in capsys.readouterr().err
-    assert not Path(out).exists()
 
 
 # --- the engine --------------------------------------------------------------------

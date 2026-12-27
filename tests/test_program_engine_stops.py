@@ -16,8 +16,9 @@ from pathlib import Path
 import pytest
 
 from axiom_encode import program_assemble as pa
+from axiom_encode.program_build import Means
 from axiom_encode.program_compiled import CompileError, Tools
-from axiom_encode.program_left_out import Means, assemble_what_stays
+from axiom_encode.program_left_out import assemble_what_stays
 from tests.process_limits import HANG_TIMEOUT_SECONDS
 from tests.test_program_assemble import write_facts
 from tests.test_program_assemble_check import COMMIT
@@ -159,6 +160,17 @@ def test_a_composer_that_drops_last_days_writes_no_program(
     _seven_outputs(program)
     tools = real_program_tools.composer, real_program_tools.program_engine
     with pytest.raises(CompileError, match="is_stated, a rule that the assembler wri"):
+        _assemble(program, *tools)
+
+
+def test_an_import_that_isnt_there_gives_no_program(
+    program: Program, real_program_tools, real_assembled_composer
+) -> None:
+    out = _until_december(_yes("out", "lives_here"))
+    program.file("root", out, imports=("gone",))
+    program.map()
+    tools = real_assembled_composer, real_program_tools.program_engine
+    with pytest.raises(CompileError, match="gone"):
         _assemble(program, *tools)
 
 

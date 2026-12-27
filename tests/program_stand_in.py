@@ -14,12 +14,12 @@ from pathlib import Path
 import pytest
 import yaml
 
-from axiom_encode import program_left_out
+from axiom_encode import program_build
 from axiom_encode.harness import formula_nodes as fn
 from axiom_encode.program_assemble import program_scope_targets
+from axiom_encode.program_build import Means
 from axiom_encode.program_compiled import CompileError, Program, Tools
 from axiom_encode.program_formula_use import _tree
-from axiom_encode.program_left_out import Means
 from axiom_encode.program_slots import load_closure
 from axiom_encode.program_years import load_years
 
@@ -229,4 +229,4 @@ def stand_in(root: Path, program_file: Path, _tools: object = None) -> Program:
 def without_the_tools(monkeypatch) -> None:
     """A test file that imports this builds its programs with the stand-in."""
 
-    monkeypatch.setattr(program_left_out, "compile_program", stand_in)
+    monkeypatch.setattr(program_build, "compile_program", stand_in)

@@ -39,7 +39,8 @@ def _program(folder: Path) -> tuple[Path, Path]:
     _file(root, "table", rates | {"indexed_by": "size", "versions": [table]})
     people = {"name": "member_of_home", "kind": "data_relation"}
     people["data_relation"] = {"arity": 2, "arguments": ["Person", "Household"]}
-    filters = {"arity": 2, "source_relation": "member_of_home", "entity": "Household"}
+    filters = {"arity": 2, "entity": "Household"}
+    filters["source_relation"] = f"{PAGES}/root#relation.member_of_home"
     filters |= {"member_relation": "senior_of_home"}
     filters |= {"slot_entities": ["Person", "Household"]}
     seniors = {"name": "seniors", "kind": "derived_relation"}
