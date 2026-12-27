@@ -285,7 +285,14 @@ _ISSUED = "The agency pays the allowance. "
         ("62 Fed. Reg. 61344 (Nov. 17, 1997)", "1997-11-17"),
         ("76 Fed. Reg. 9,976-77 (February 23, 2011)", "2011-02-23"),
         ("51 Federal Register 98 (May 21, 1986)", "1986-05-21"),
+        ("67 Fed. Reg. 61956\u201361974 ( October 2, 2002 )", "2002-10-02"),
+        ("84 FR 48820 (September 17, 2019)", "2019-09-17"),
+        ("62 FR 61344, November 17, 1997", "1997-11-17"),
+        ("[Amdt. 132, 43 FR 47889 , Oct. 17, 1978]", "1978-10-17"),
         ("41 Pa.B. 6999 (January 1, 2012)", "2012-01-01"),
+        ("13 DE Reg. 1335, 1340 (04/01/10)", "2010-04-01"),
+        # A quote that lost the volume.
+        ("DE Reg. 1335 (04/01/10)", "2010-04-01"),
         # The rule has its own date beside the issue.
         (
             "Repealed, effective October 11, 2019 23 DE Reg. 308 (10/01/19)",
@@ -325,10 +332,24 @@ def test_the_date_of_a_cited_register_issue_is_no_printed_start(text, start):
         ("Form 23 Rev. 308 (10/01/19)", "2019-10-01"),
         ("The rate of DE Reg. (10/01/19)", "2019-10-01"),
         ("Section 308 (10/01/19)", "2019-10-01"),
+        ("The FR 308 form, October 1, 2019", "2019-10-01"),
+        ("23 DE Reg. 308, October 1, 2019", "2019-10-01"),
+        ("62 FR 61344, effective October 1, 2019", "2019-10-01"),
     ],
 )
 def test_another_print_of_the_date_is_still_a_start(text, start):
     assert _basis(date.fromisoformat(start), evidence(), _ISSUED + text) == "printed"
+
+
+def test_the_issue_names_the_citation_only_when_nothing_else_prints_the_date():
+    text = "Prior to 10/01/19, count the income. 23 DE Reg. 308 (10/01/19)"
+    (issue,) = sde.start_basis_issues(
+        module("2019-10-01"),
+        text,
+        corpus_citation_path=MANUAL,
+        evidence=evidence(unit_citation_paths=(MANUAL,)),
+    )
+    assert "register issue" not in str(issue)
 
 
 def test_heading_basis():

@@ -1787,20 +1787,21 @@ def text_prints_date(text: str, value: date) -> bool:
 # The date says when the issue appeared. The rule in it has its own date
 # ("effective October 11, 2019 23 DE Reg. 308 (10/01/19)").
 # The names are a closed list: the federal register and the state registers of
-# the numeric recall rule for history notes.
-_REGISTER_NAMES = "|".join(
-    (
-        r"Fed\.[ \t]*Reg\.",
-        r"Federal[ \t]+Register",
-        *(name for names in STATE_REGISTER_REPORTERS.values() for name in names),
-    )
+# the numeric recall rule for history notes. A federal citation also writes the
+# date behind a comma ("62 FR 61344, November 17, 1997"). The volume can be
+# missing, because a quote can lose it.
+_FEDERAL_REGISTER = r"(?:FR|Fed\.[ \t]*Reg\.|Federal[ \t]+Register)"
+_STATE_REGISTER = "|".join(
+    name for names in STATE_REGISTER_REPORTERS.values() for name in names
 )
-_REGISTER_PAGE = r"\d[\d,]*(?:\s?[-\u2013]\s?\d[\d,]*)?"
+_REGISTER_PAGE = r"\d[\d,]*(?:\s?[-\u2013]\s?\d[\d,]*)?(?:,\s\d+)?"
+_ISSUE_DAY = r"[A-Z][a-z]{2,8}\.?\s\d{1,2},\s\d{4}"
 _REGISTER_CITATION_DATE = re.compile(
-    rf"(?<![\w.,/-])\d{{1,3}}\s+(?:{_REGISTER_NAMES})\s+"
-    rf"{_REGISTER_PAGE}(?:\s\(Final\))?\s?"
-    r"\((?P<date>\d{1,2}/\d{1,2}/(?:\d{4}|\d{2})"
-    r"|[A-Z][a-z]{2,8}\.?\s\d{1,2},\s\d{4})\)"
+    rf"(?<![\w.,/-])(?:\d{{1,3}}\s+)?(?:{_FEDERAL_REGISTER}|{_STATE_REGISTER})\s+"
+    rf"{_REGISTER_PAGE}(?:\s\(Final\))?\s?\(\s?"
+    rf"(?P<date>\d{{1,2}}/\d{{1,2}}/(?:\d{{4}}|\d{{2}})|{_ISSUE_DAY})(?=\s?\))"
+    rf"|(?<![\w.,/-])(?:\d{{1,3}}\s+)?{_FEDERAL_REGISTER}\s+"
+    rf"{_REGISTER_PAGE}\s?,\s(?P<day>{_ISSUE_DAY})(?!\d)"
 )
 
 
@@ -1809,23 +1810,23 @@ def without_register_citation_dates(text: str) -> str:
 
     return _REGISTER_CITATION_DATE.sub(
         lambda found: (
-            found[0][: found.start("date") - found.start()]
-            + " " * len(found["date"])
-            + ")"
+            found[0][: -len(found[found.lastgroup])] + " " * len(found[found.lastgroup])
         ),
         text,
     )
 
 
 def _register_citation_of(text: str, start: str) -> str | None:
-    """The register citation whose issue date is ``start``, when one is printed."""
+    """The register citation that is the one print of ``start`` in the text."""
 
     day = _strict_iso_date(start)
+    if day is None or text_prints_date(without_register_citation_dates(text), day):
+        return None
     return next(
         (
             " ".join(found[0].split())
             for found in _REGISTER_CITATION_DATE.finditer(text)
-            if day is not None and text_prints_date(found["date"], day)
+            if text_prints_date(found[found.lastgroup], day)
         ),
         None,
     )
