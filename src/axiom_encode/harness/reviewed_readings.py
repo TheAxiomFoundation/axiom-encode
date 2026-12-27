@@ -12,7 +12,7 @@ from pathlib import Path
 import yaml
 
 from ..generalist_review_chunks import _marked_block
-from . import proven_readings
+from . import arithmetic_step, proven_readings
 from . import reviewed_alternative_lists as registry
 from .numeric_recall_structural_labels import RULE_NO_AMOUNT, StructuralLabelDischarge
 from .reviewed_alternative_lists import text_sha256
@@ -25,6 +25,7 @@ FIELDS = set(
 EXTRA = {
     "names_a_class": "",
     "hypothetical": "",
+    "arithmetic_step": "step",
     "joint_condition": "pair",
     "replaced_wording": "replaced_by",
     "fixed_by_law": "fixed_by",
@@ -321,6 +322,9 @@ def parse(raw):
                 validate_joined(row)
             else:
                 validate_numbers(row)
+        elif row["reading"] == "arithmetic_step":
+            require(set(row) == fields - {"operand_words"})
+            registry._literal(row["text"], "text")
         else:
             require(set(row) == fields)
             registry._literal(row["text"], "text")
@@ -347,6 +351,8 @@ def parse(raw):
             require(isinstance(row[field], list) and row[field])
             for item in row[field]:
                 registry._one_line(item, field)
+        if row["reading"] == "arithmetic_step":
+            require(arithmetic_step.is_valid(row))
         author, reviewer = (
             " ".join(row[field].split()).casefold() for field in ("author", "reviewer")
         )
@@ -535,7 +541,11 @@ def residual(branch, text, rows):
     for a, b in local(
         branch,
         text,
-        [span(r) for r in rows if r["reading"] in ("hypothetical", "joint_condition")],
+        [
+            span(r)
+            for r in rows
+            if r["reading"] in ("arithmetic_step", "hypothetical", "joint_condition")
+        ],
     ):
         value = value[:a] + " " * (b - a) + value[b:]
     return value
@@ -988,6 +998,12 @@ def evaluate(
                 require(settles(row, text, payload, covering, listed, extract))
                 accepted.append(row)
                 continue
+            if row["reading"] == "arithmetic_step":
+                # A rule that cites only a part of the clause belongs to it too.
+                clause = set(owners) | (here if containing else set())
+                require(arithmetic_step.is_carried(row, clause, rules))
+                accepted.append(row)
+                continue
             if groups and all(
                 witness(
                     row,
@@ -1033,6 +1049,9 @@ def explain(issues, failures):
     from . import source_completeness as sc
 
     for _cite, row in failures:
+        if row["reading"] == "arithmetic_step":
+            # The finding stays as it is without the entry.
+            continue
         words = " or ".join(" ".join(g) for g in row["operand_words"])
         if "fixed_by" in row:
             law = row["fixed_by"]

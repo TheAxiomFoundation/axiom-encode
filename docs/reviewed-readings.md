@@ -244,6 +244,48 @@ The parser reads no sentences, so each entry depends on an independent reader
 checking the whole clause and its neighbors for arithmetic in words, sharing,
 per-member amounts and continuations across punctuation.
 
+## Words that only describe a step
+
+An `arithmetic_step` entry says that the page's condition word asks no fact, because it
+belongs to an arithmetic step that answers it. It supplies `step` instead of
+`operand_words`. Its `text` is the whole of one of three printed forms:
+
+* `excess_if_any`: "excess (if any) of".
+* `greater_of`: "(or, if greater, the rent)". One to eight plain words name the amount.
+* `rounding_applies`: "If the amount in paragraph (1) is not a multiple of $50, such
+  amount shall be rounded to the next lowest multiple of $50." with its full stop. The
+  sentence can also say "any amount" or "the dollar amount", name no place, or add
+  ", after being increased under paragraph (2)," before "is not".
+
+The check then compares the words with the formulas. The pair of cases for these words
+falls away where all of this holds:
+
+* A rule of the clause quotes the words in a formula proof. A rule belongs to the clause
+  if it cites it or a part of it.
+* Each rule that quotes them has the step in the formula of every version:
+  `max(0, a - b)`, `max(a, b)` with the names of two amounts, or
+  `floor(a / unit) * unit` with the same unit twice.
+* Every other amount of the clause reads that rule or is read by it.
+
+Otherwise the finding is the one that the module gets without the entry. Every other
+condition of the clause still needs its pair of cases, and no other demand changes.
+
+`reviewer_must_verify` holds the two questions of the form, word for word. The first asks
+about the page and the second about the file under review: the module's reviewer reads
+both together with the module and its cases. Add more questions where the page needs
+them.
+
+* `excess_if_any`: "Which amount is taken from which, and is the whole difference meant,
+  before anything else is done with it?" and "Does the file put the floor at zero on
+  exactly this difference, on the whole of it and in every branch, and does it do
+  nothing to the result that the page doesn't say?"
+* `greater_of`: "Which two amounts does the page compare, and where does it use the
+  greater one?" and "Does the file compare exactly these two amounts, in every branch,
+  and does it use the greater one where the page says so, and nowhere else?"
+* `rounding_applies`: "Which amount is rounded, after which steps, and is anything done
+  to it afterwards?" and "Does the file round exactly this amount, down to this multiple
+  and in every branch, and does it do nothing to the result that the page doesn't say?"
+
 ## Readings that need no entry
 
 `src/axiom_encode/harness/proven_readings.py` holds the few words that have one
