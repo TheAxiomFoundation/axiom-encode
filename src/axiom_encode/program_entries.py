@@ -2,14 +2,15 @@
 
 ``axiom-encode programs amounts`` lists the numbers that a program's answers read, and
 says which of them began before the program's year. Nothing in the files says whether
-such a number still holds. An entry says it, for one version of one rule and one last
-day of a program, in ``.axiom/composer/amounts-that-stay.jsonl`` of the RuleSpec
-checkout. One line is one entry::
+such a number still holds. An entry says it, for one version of one rule and one
+program, in ``.axiom/composer/amounts-that-stay.jsonl`` of the RuleSpec checkout. One
+line is one entry::
 
-    {"rule": "us:statutes/26/9#age_limit",
-     "version_sha256": "...",
-     "text_sha256": "...",
+    {"program": "us/relief",
+     "period": "2027-01",
      "asked_until": "2027-12-31",
+     "rule": "us:statutes/26/9#age_limit",
+     "sha256": "...",
      "reading": "fixed",
      "last_day": "",
      "readers": [{"model": "...", "read_at": "2027-01-04",
@@ -18,12 +19,14 @@ checkout. One line is one entry::
                   "answers": {"Which words of the law ...?": "Subsection (a) ..."}},
                  {...}]}
 
-**Nothing here can be worked out.** An entry has what the readers said, and what it has
-to be compared with: the hash of the version as the compiled program has it, with its
-rule's unit and the unit's definition; the hash of the stored section that the file at
-the rule's address names; and the program's last day. The number, its unit, its first day
-and its section come from the program and the law each time. So an update of the engine
-that writes other formulas makes entries void, on purpose, and each year is read anew.
+**The hash binds whole things:** the four fields above it, the bytes of the rule's file,
+the path and the text of the stored section that the file's head names, and the rule and
+its version as they stand in the compiled program, with the definition of the unit. If
+any of them changes, the entry is void and the number is read again. So an update of the
+engine that writes other formulas makes entries void, on purpose.
+
+**Nothing in an entry can be worked out.** The number, its unit, its first day and its
+section come from the program and the law each time.
 
 **Three readings.** ``fixed``: the law states the number and nothing in the section
 changes it from year to year. ``until``: like ``fixed``, up to ``last_day``. ``code``:
@@ -36,7 +39,8 @@ table for that row.
 reading, the lines that state the number, the lines by which a section adjusts any amount
 from year to year (or ``none``), and an answer to each of ``QUESTIONS``. A quotation is
 one or more whole lines of the stored text, letter for letter. The two are models of two
-companies. ``join`` makes an entry only where they agree, and prints what both said.
+companies. ``join`` makes an entry only where they agree, and prints for the person the
+number and what both said.
 
 **What an entry can't say.** Whether the law was changed after its text was stored,
 whether the words fit the number, or whether the readers did what they say.
@@ -56,7 +60,7 @@ from datetime import date
 from decimal import Decimal, InvalidOperation
 from functools import cached_property
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import yaml
 
@@ -82,6 +86,7 @@ from axiom_encode.program_compiled import (
 )
 from axiom_encode.program_year_join import _is_module_target
 from axiom_encode.program_years import Years, load_years
+from axiom_encode.source_hash import RuleSpecScanError, _scan_rulespec_module_source
 
 ENTRIES_FILE = (".axiom", "composer", "amounts-that-stay.jsonl")
 CODE = "code"
@@ -97,9 +102,9 @@ QUESTIONS = (
     "program's year?",
     "Until when does the law's own text let it apply?",
 )
-#: What an entry is compared with, and what the readers say.
-_GIVEN = ("rule", "version_sha256", "text_sha256", "asked_until")
-_ENTRY = {*_GIVEN, "reading", "last_day", "readers"}
+#: What an entry is bound to, and what the readers say.
+_BOUND = ("program", "period", "asked_until", "rule", "sha256")
+_ENTRY = (*_BOUND, "reading", "last_day", "readers")
 _READER = ("model", "read_at", "words", "adjusts", "answers")
 #: What a reader fills in, beside what the script says.
 _BLANK = {
@@ -113,10 +118,6 @@ _SECTION = re.compile(r"us/(?:statute/\w+|regulation/\d+/\d+)/[^/.]+(?=/|$)")
 _CODE_PLACE = re.compile(r"\w+ [=!]= \?|\? [=!]= \w+|row of \w+|key|no_match \d+")
 #: The places where a 0 is a result or a factor. Elsewhere it needs no entry.
 _RESULT = re.compile(r"then|else|row -?\d+|default of \w+|(?:mul|div) (?:left|right)")
-#: What an entry's hash has of the rule, besides the version itself.
-_ABOUT = ("unit", "dtype", "entity", "period", "rounding", "indexed_by")
-_ADDRESS = re.compile(r"[^#]+#(?:relation\.)?\w+")
-_SHA256 = re.compile(r"[0-9a-f]{64}")
 _DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 #: The stored text of a citation path. It raises ``CorpusResolutionError``.
@@ -133,14 +134,19 @@ class NoEntryPossible(ValueError):
 
 @dataclass(frozen=True)
 class Entry:
-    rule: str
-    version_sha256: str
-    text_sha256: str
+    program: str
+    period: str
     asked_until: str
+    rule: str
+    sha256: str
     reading: str
     last_day: str
     readers: tuple[Mapping[str, Any], ...]
     line: int = 0
+
+    @property
+    def key(self) -> tuple[str, ...]:
+        return tuple(getattr(self, name) for name in _BOUND)
 
 
 # --- the form of the list ----------------------------------------------------------
@@ -169,6 +175,7 @@ def _company(reader: Any, reading: str) -> str:
     _require(all(isinstance(text, str) for text in texts), "a reader says texts only")
     model, read_at, *quotes = texts
     company = model_family(model)
+    _require(model.isprintable(), f"the model {model!r} has a sign that isn't printed")
     _require(company != "unknown", f"whose model is {model!r}?")
     _require(_is_day(read_at), f"{model}: read_at is no day like 2027-01-31")
     if reading == CODE:
@@ -179,10 +186,14 @@ def _company(reader: Any, reading: str) -> str:
         isinstance(answers, dict) and set(answers) == set(QUESTIONS),
         f"{model} has to answer each question, word for word: {' '.join(QUESTIONS)}",
     )
-    said = {tuple(text.split()) for text in answers.values() if isinstance(text, str)}
+    said = {
+        tuple(text.split())
+        for text in answers.values()
+        if isinstance(text, str) and text.isprintable()
+    }
     _require(
         len(said) == len(QUESTIONS) and all(len(words) > 2 for words in said),
-        f"{model} has to answer each question with a sentence of its own",
+        f"{model} has to answer each question with a sentence of its own, on one line",
     )
     return company
 
@@ -191,20 +202,12 @@ def parse_entry(value: Any, line: int = 0) -> Entry:
     """One entry, or an ``EntriesError`` that says what is wrong with its form."""
 
     _require(
-        isinstance(value, dict) and set(value) == _ENTRY,
-        f"an entry has exactly {', '.join(sorted(_ENTRY))}",
+        isinstance(value, dict) and set(value) == set(_ENTRY),
+        f"an entry has exactly {', '.join(_ENTRY)}",
     )
-    rule, reading, readers = value["rule"], value["reading"], value["readers"]
-    _require(
-        isinstance(rule, str)
-        and _ADDRESS.fullmatch(rule)
-        and _is_module_target(rule.partition("#")[0]),
-        f"{rule!r} is no rule's address",
-    )
-    for key in ("version_sha256", "text_sha256"):
-        ok = isinstance(value[key], str) and _SHA256.fullmatch(value[key])
-        _require(ok, f"{key} is no sha256")
-    _require(_is_day(value["asked_until"]), "asked_until is no day like 2027-01-31")
+    reading, readers = value["reading"], value["readers"]
+    bound = all(isinstance(value[key], str) for key in _BOUND)
+    _require(bound, f"{', '.join(_BOUND)} are texts")
     _require(reading in READINGS, f"the reading is none of {', '.join(READINGS)}")
     if reading == UNTIL:
         _require(_is_day(value["last_day"]), "last_day is no day like 2027-01-31")
@@ -237,22 +240,21 @@ def _lines(path: Path) -> Iterator[tuple[str, Any]]:
             raise EntriesError(f"{where}: {exc}") from exc
 
 
-def load_entries(root: Path) -> dict[tuple[str, str, str], Entry]:
-    """The entries of a checkout, by rule, version and the program's last day."""
+def load_entries(root: Path) -> dict[tuple[str, ...], Entry]:
+    """The entries of a checkout, by all that they are bound to."""
 
     path = root.joinpath(*ENTRIES_FILE)
-    entries: dict[tuple[str, str, str], Entry] = {}
+    entries: dict[tuple[str, ...], Entry] = {}
     if not path.exists() and not path.is_symlink():
         return entries
     _require(path.is_file() and not path.is_symlink(), f"{path.name} is no file")
     for number, (where, value) in enumerate(_lines(path), 1):
         try:
             entry = parse_entry(value, number)
-            key = entry.rule, entry.version_sha256, entry.asked_until
-            _require(key not in entries, f"{entry.rule} has an entry for this already")
+            _require(entry.key not in entries, f"{entry.rule} has this entry already")
         except EntriesError as exc:
             raise EntriesError(f"{where}: {exc}") from exc
-        entries[key] = entry
+        entries[entry.key] = entry
     return entries
 
 
@@ -261,6 +263,12 @@ def load_entries(root: Path) -> dict[tuple[str, str, str], Entry]:
 
 def _sha256(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
+
+
+def _canonical(value: Any) -> str:
+    """JSON of one form. Unlike ``==`` it tells ``1`` from ``true`` and ``1.0``."""
+
+    return json.dumps(value, sort_keys=True)
 
 
 def needs_an_entry(number: Number) -> bool:
@@ -313,32 +321,34 @@ def _written(program: Program, one: Reached) -> dict[str, Any]:
     return {key: dated[key] for key in ("values", "semantics", "expr") if key in dated}
 
 
-def version_sha256(program: Program, one: Reached) -> str:
-    """The version of a rule as it stands in the compiled program, without its last day.
+@dataclass(frozen=True)
+class Asked:
+    """A compiled program, its name and period in its file, and its last day."""
 
-    The join of two years sets a last day that no file states."""
-
-    rule = program.rule(one.item)
-    about = {key: rule.get(key) for key in _ABOUT}
-    parts = [one.version.begins, about, _units(program, one), _written(program, one)]
-    return _sha256(json.dumps(parts, sort_keys=True))
+    program: Program
+    name: str
+    period: str
+    until: str
 
 
-def to_cover(
-    program: Program, found: Iterable[Reached]
-) -> dict[tuple[str, str], Reached]:
-    """The older versions with a number that needs an entry, by rule and hash.
+class Stored(NamedTuple):
+    """The bytes of a rule's file, and the section of the law that its head names."""
 
-    The same version twice is one, which all of its outputs read up to the later day."""
+    file: bytes
+    section: str
+    text: str
 
-    needed: dict[tuple[str, str], Reached] = {}
-    for one in sorted(found, key=lambda one: one.until):
-        if one.older and any(map(needs_an_entry, one.version.numbers)):
-            key = one.rule or one.item[1], version_sha256(program, one)
-            before = needed[key].read_by if key in needed else ()
-            read_by = tuple(sorted({*one.read_by, *before}))
-            needed[key] = replace(one, read_by=read_by)
-    return needed
+
+def bound(asked: Asked, one: Reached, stored: Stored) -> dict[str, str]:
+    """What an entry for this version is bound to. The hash has whole things in it."""
+
+    program, item = asked.program, one.item
+    about = {"program": asked.name, "period": asked.period}
+    about |= {"asked_until": asked.until, "rule": str(one.rule)}
+    law = hashlib.sha256(stored.file).hexdigest(), stored.section, stored.text
+    version = one.version.begins, _written(program, one)
+    whole = [about, law, version, program.rule(item), _units(program, one)]
+    return about | {"sha256": _sha256(_canonical(whole))}
 
 
 @dataclass(frozen=True)
@@ -352,9 +362,7 @@ class Sources:
     def years(self) -> Years:
         return load_years(self.root)
 
-    def law_of(self, one: Reached) -> tuple[str, str]:
-        """The path and the text of the section that the head of the rule's file names."""
-
+    def stored(self, one: Reached) -> Stored:
         if one.rule is None:
             raise NoEntryPossible("it's a rule of the program file, without an address")
         target, begins = one.rule.partition("#")[0], one.version.begins or ""
@@ -368,20 +376,55 @@ class Sources:
                     )
         if not _is_module_target(target):
             raise NoEntryPossible("its address names no file")
-        file = self.root / f"{target.replace(':', '/', 1)}.yaml"
+        path = self.root / f"{target.replace(':', '/', 1)}.yaml"
         try:
-            head = yaml.safe_load(file.read_bytes())["module"]["source_verification"]
-            path = head["corpus_citation_path"]
-        except (LookupError, OSError, TypeError, ValueError, yaml.YAMLError) as exc:
-            raise NoEntryPossible(f"its file names no stored law: {exc!r}") from exc
-        if "corpus_citation_paths" in head:
-            raise NoEntryPossible("its file has the field corpus_citation_paths")
-        if not isinstance(path, str) or not (section := _SECTION.match(path)):
-            raise NoEntryPossible(f"nobody can tell the whole section of {path}")
+            # It refuses a key that stands there twice, a retired plural field and a
+            # citation that isn't in its one form.
+            file = path.read_bytes()
+            scanned = _scan_rulespec_module_source(
+                self.root, path, file.decode(), layout="country"
+            )
+        except RuleSpecScanError as exc:
+            raise NoEntryPossible(f"its file can't be used: {exc.reason}") from exc
+        except (OSError, ValueError) as exc:
+            raise NoEntryPossible(f"its file can't be read: {exc!r}") from exc
+        citation = scanned.pinned.citation_path if scanned else None
+        if citation is None:
+            raise NoEntryPossible("its file names no stored law")
+        if not (section := _SECTION.match(citation)):
+            raise NoEntryPossible(f"nobody can tell the whole section of {citation}")
         try:
-            return section[0], self.law(section[0])
+            return Stored(file, section[0], self.law(section[0]))
         except CorpusResolutionError as exc:
             raise NoEntryPossible(f"its text can't be read: {exc}") from exc
+
+
+#: Each older version with a number that needs an entry, by what an entry is bound to.
+Needed = dict[tuple[str, ...], tuple[Reached, Stored]]
+
+
+def to_cover(
+    asked: Asked, found: Iterable[Reached], sources: Sources
+) -> tuple[Needed, list[tuple[Reached, str]]]:
+    """What needs an entry, and what can't have one, with the reason.
+
+    The same version twice is one, which all of its outputs read up to the later day."""
+
+    needed: Needed = {}
+    impossible = []
+    for one in sorted(found, key=lambda one: one.until):
+        if not one.older or not any(map(needs_an_entry, one.version.numbers)):
+            continue
+        try:
+            stored = sources.stored(one)
+        except NoEntryPossible as exc:
+            impossible.append((one, str(exc)))
+            continue
+        key = tuple(bound(asked, one, stored).values())
+        before = needed[key][0].read_by if key in needed else ()
+        read_by = tuple(sorted({*one.read_by, *before}))
+        needed[key] = replace(one, read_by=read_by), stored
+    return needed, impossible
 
 
 # --- whether an entry holds --------------------------------------------------------
@@ -393,41 +436,38 @@ def _has(text: str, quote: str) -> bool:
     return f"\n{quote}\n" in f"\n{text}\n"
 
 
-def why_not(entry: Entry, one: Reached, sources: Sources) -> str | None:
+def why_not(entry: Entry | None, one: Reached, stored: Stored) -> str | None:
     """Why the entry doesn't cover its version for as long as the program reads it."""
 
-    try:
-        path, text = sources.law_of(one)
-    except NoEntryPossible as exc:
-        return str(exc)
-    if entry.text_sha256 != _sha256(text):
-        return f"the stored text of {path} is another one now"
+    if entry is None:
+        return "no entry"
     if entry.reading == CODE:
         others = no_codes(one.version)
         return f"{shown_number(others[0])} is no code" if others else None
     for reader in entry.readers:
         for key in ("words", "adjusts"):
-            if (key, reader[key]) != ("adjusts", NONE) and not _has(text, reader[key]):
-                return f"the {key} of {reader['model']} are no whole lines of {path}"
+            quote, nothing = reader[key], key == "adjusts" and reader[key] == NONE
+            if not nothing and not _has(stored.text, quote):
+                where = f"no whole lines of {stored.section}"
+                return f"the {key} of {reader['model']} are {where}"
     if entry.reading == UNTIL and entry.last_day < one.until:
         return f"its entry ends on {entry.last_day}, and it's read until {one.until}"
     return None
 
 
 def without_an_entry(
-    program: Program,
+    asked: Asked,
     found: Iterable[Reached],
-    entries: Mapping[tuple[str, str, str], Entry],
-    last: str,
+    entries: Mapping[tuple[str, ...], Entry],
     sources: Sources,
 ) -> list[tuple[Reached, str]]:
-    """The older numbers of a program up to ``last`` that no entry covers, and why."""
+    """The older numbers of a program that no entry covers, and why."""
 
-    missing = []
-    for key, one in to_cover(program, found).items():
-        entry = entries.get((*key, last))
-        why = "no entry" if entry is None else why_not(entry, one, sources)
-        if why:
+    needed, impossible = to_cover(asked, found, sources)
+    # The reason why one can't have an entry may name a file of this computer.
+    missing = [(one, "no entry") for one, _ in impossible]
+    for key, (one, stored) in needed.items():
+        if why := why_not(entries.get(key), one, stored):
             missing.append((one, why))
     return missing
 
@@ -475,9 +515,7 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def _dump(lines: Iterable[Mapping[str, Any]]) -> str:
-    return "".join(
-        json.dumps(line, ensure_ascii=False, default=str) + "\n" for line in lines
-    )
+    return "".join(json.dumps(line, ensure_ascii=False) + "\n" for line in lines)
 
 
 def stored_law(options: argparse.Namespace) -> Law:
@@ -506,77 +544,78 @@ def stored_law(options: argparse.Namespace) -> Law:
     return law
 
 
-class _Asked:
-    """A compiled program, from the first day of its period to its last day."""
+def _compiled(
+    options: argparse.Namespace, file: str, until: str
+) -> tuple[Asked, list[Reached], list[tuple[str, str, str]]]:
+    """A program from the first day of its period: its numbers, and what it lacks."""
 
-    def __init__(self, options: argparse.Namespace, file: str, last: str) -> None:
-        self.outputs = program_outputs(path := Path(file))
-        period = yaml.safe_load(path.read_bytes()).get("period")
-        self.first, self.last = _program_day(str(period)), last
-        after = f"{int(self.first[:4]) + 1:04}{self.first[4:]}"
-        _require(
-            _is_day(last) and self.first <= last < after,
-            f"{last} is no last day of a program that begins on {self.first} and "
-            "answers for one year at most",
-        )
-        tools = Tools(options.composer.absolute(), options.engine.absolute())
-        self.program = compile_program(options.root, path, tools)
-        days = self.first, last
-        self.found = numbers_reached(self.program, self.outputs, *days)
-        self.missing = versions_missing(self.program, self.outputs, *days)
-
-    def line(self, one: Reached, sources: Sources) -> dict[str, Any]:
-        """What the program and the law say about a version, for a reader."""
-
-        path, text = sources.law_of(one)
-        numbers = filter(needs_an_entry, one.version.numbers)
-        said = {
-            "rule": one.rule,
-            "version_sha256": version_sha256(self.program, one),
-            "text_sha256": _sha256(text),
-            "asked_until": self.last,
-            "about": {
-                "program": f"{self.first} to {self.last}",
-                "read_until": one.until,
-                "began_on": one.version.begins,
-                "citation_path": path,
-                "unit": shown_unit(self.program, one),
-                "numbers": list(map(shown_number, numbers)),
-                "code_is_possible": not no_codes(one.version),
-                "version": _written(self.program, one),
-            },
-        }
-        return json.loads(_dump([said]))
-
-    def proposed(
-        self, sources: Sources
-    ) -> tuple[list[tuple[Reached, dict[str, Any]]], list[str]]:
-        """Each version to read with its line, and why others can't have an entry."""
-
-        entries, lines, impossible = load_entries(sources.root), [], []
-        found = self.program, self.found
-        for one, _ in without_an_entry(*found, entries, self.last, sources):
-            try:
-                lines.append((one, self.line(one, sources)))
-            except NoEntryPossible as exc:
-                impossible.append(f"{one.rule or one.item[1]}: {exc}")
-        return lines, impossible
+    outputs = program_outputs(path := Path(file))
+    spec = yaml.safe_load(path.read_bytes())
+    name, period = spec.get("program"), str(spec.get("period"))
+    _require(isinstance(name, str) and name, f"{path} names no program")
+    first = _program_day(period)
+    _require(_is_day(first), f"the period of {path} begins on no day: {period}")
+    after = f"{int(first[:4]) + 1:04}{first[4:]}"
+    _require(
+        _is_day(until) and first <= until < after,
+        f"{until} is no last day of a program that begins on {first} and answers for "
+        "one year at most",
+    )
+    tools = Tools(options.composer.absolute(), options.engine.absolute())
+    program, days = compile_program(options.root, path, tools), (first, until)
+    return (
+        Asked(program, name, period, until),
+        numbers_reached(program, outputs, *days),
+        versions_missing(program, outputs, *days),
+    )
 
 
-def _propose(asked: _Asked, options: argparse.Namespace, sources: Sources) -> int:
-    lines, impossible = asked.proposed(sources)
-    texts = dict(sources.law_of(one) for one, _ in lines)
+def _line(asked: Asked, one: Reached, stored: Stored) -> dict[str, Any]:
+    """What the program and the law say about a version, for a reader."""
+
+    numbers = filter(needs_an_entry, one.version.numbers)
+    about = {
+        "text": f"{_sha256(stored.text)}.txt",
+        "citation_path": stored.section,
+        "read_until": one.until,
+        "began_on": one.version.begins,
+        "unit": shown_unit(asked.program, one),
+        "numbers": list(map(shown_number, numbers)),
+        "code_is_possible": not no_codes(one.version),
+        "version": _written(asked.program, one),
+    }
+    return bound(asked, one, stored) | {"about": about}
+
+
+def _still_open(
+    asked: Asked, needed: Needed, options: argparse.Namespace
+) -> list[tuple[dict[str, Any], Reached, Stored]]:
+    """Each version without an entry that holds, with its line for the readers."""
+
+    entries = load_entries(options.root)
+    return [
+        (_line(asked, one, stored), one, stored)
+        for key, (one, stored) in needed.items()
+        if why_not(entries.get(key), one, stored)
+    ]
+
+
+def _propose(options: argparse.Namespace, sources: Sources) -> int:
+    asked, found, lacks = _compiled(options, *options.program[0])
+    needed, impossible = to_cover(asked, found, sources)
+    to_read = _still_open(asked, needed, options)
+    texts = {line["about"]["text"]: stored.text for line, _, stored in to_read}
     options.out.mkdir(parents=True)
-    proposal = _dump(line | _BLANK for _, line in lines)
+    proposal = _dump(line | _BLANK for line, *_ in to_read)
     (options.out / "proposal.jsonl").write_text(proposal, encoding="utf-8")
-    for text in texts.values():
-        (options.out / f"{_sha256(text)}.txt").write_bytes(text.encode())
-    print(f"to read {len(lines)}, texts {len(texts)}")
-    for line in impossible:
-        print(f"no entry possible: {line}")
-    for output, day, rule in asked.missing:
+    for name, text in texts.items():
+        (options.out / name).write_bytes(text.encode())
+    print(f"to read {len(to_read)}, texts {len(texts)}")
+    for one, why in impossible:
+        print(f"no entry possible: {one.rule or one.item[1]}: {why}")
+    for output, day, rule in lacks:
         print(f"no version: {output} reads {rule}, which has none on {day}")
-    return 1 if impossible or asked.missing else 0
+    return 1 if impossible or lacks else 0
 
 
 def _readings(path: Path) -> dict[tuple[str, str], dict[str, Any]]:
@@ -585,56 +624,64 @@ def _readings(path: Path) -> dict[tuple[str, str], dict[str, Any]]:
     found = {}
     for where, copy in _lines(path):
         _require(isinstance(copy, dict), f"{where}: it is no JSON object")
-        key = str(copy.get("rule")), str(copy.get("version_sha256"))
+        key = str(copy.get("rule")), str(copy.get("sha256"))
         _require(key not in found, f"{where}: {key[0]} is there twice")
         found[key] = copy
     return found
 
 
 def _agreed(
-    line: Mapping[str, Any], both: list[Any], one: Reached, sources: Sources
-) -> dict[str, Any]:
+    line: Mapping[str, Any], both: list[Any], one: Reached, stored: Stored
+) -> Entry:
     """The entry that both filled copies of ``line`` make."""
 
     _require(all(both), "a reader has left it out")
     for copy in both:
+        given = {key: copy.get(key) for key in line}
         _require(
-            set(copy) == {*line, *_BLANK} and line.items() <= copy.items(),
+            set(copy) == {*line, *_BLANK} and _canonical(given) == _canonical(line),
             "a reader's copy isn't what the program and the law say now",
         )
     said = [(copy["reading"], copy["last_day"]) for copy in both]
     _require(said[0] == said[1], f"the readers differ: {said[0]} and {said[1]}")
-    entry = {key: line[key] for key in _GIVEN}
-    entry |= {"reading": said[0][0], "last_day": said[0][1]}
-    entry["readers"] = [copy["reader"] for copy in both]
-    why = why_not(parse_entry(entry), one, sources)
+    made = {key: line[key] for key in _BOUND}
+    made |= {"reading": said[0][0], "last_day": said[0][1]}
+    entry = parse_entry(made | {"readers": [copy["reader"] for copy in both]})
+    why = why_not(entry, one, stored)
     _require(why is None, str(why))
     return entry
 
 
-def _join(asked: _Asked, options: argparse.Namespace, sources: Sources) -> int:
+def _show(entry: Entry, about: Mapping[str, Any]) -> None:
+    """For the person who approves it. ``repr`` leaves no sign that isn't printed."""
+
+    print(f"{entry.rule!r}, since {about['began_on']}")
+    print(f"  for {entry.program!r}, {entry.period} until {entry.asked_until}")
+    print(f"  numbers: {about['numbers']!r}, unit: {about['unit']!r}")
+    print(f"  both say: {entry.reading} {entry.last_day}")
+    for reader in entry.readers:
+        for name in ("model", "read_at", "words", "adjusts"):
+            print(f"  {name}: {reader[name]!r}")
+        for question, answer in reader["answers"].items():
+            print(f"    {question} {answer!r}")
+
+
+def _join(options: argparse.Namespace, sources: Sources) -> int:
     """All but the readers' own words is worked out again."""
 
-    lines, _ = asked.proposed(sources)
+    asked, found, _ = _compiled(options, *options.program[0])
     read, entries, differ = [_readings(path) for path in options.readings], [], []
-    for one, line in lines:
-        key, about = (line["rule"], line["version_sha256"]), line["about"]
+    needed, _ = to_cover(asked, found, sources)
+    for line, one, stored in _still_open(asked, needed, options):
+        both = [part.pop((line["rule"], line["sha256"]), None) for part in read]
         try:
-            entry = _agreed(line, [part.pop(key, None) for part in read], one, sources)
+            entries.append(_agreed(line, both, one, stored))
+            _show(entries[-1], line["about"])
         except EntriesError as exc:
             differ.append(f"{one.rule}: {exc}")
-            continue
-        entries.append(entry)
-        print(f"{one.rule}, since {about['began_on']}, for {about['program']}")
-        print(f"  {'; '.join(about['numbers'])}, in {about['unit']}")
-        print(f"  both say: {entry['reading']} {entry['last_day']}")
-        for reader in entry["readers"]:
-            for name in ("model", "words", "adjusts"):
-                print(f"  {name}: {reader[name]}")
-            for question, answer in reader["answers"].items():
-                print(f"    {question} {answer}")
-    differ += [f"{rule}: nobody proposed it" for part in read for rule, _ in part]
-    options.out.write_text(_dump(entries), encoding="utf-8")
+    differ += [f"{rule!r}: nobody proposed it" for part in read for rule, _ in part]
+    lines = ({name: getattr(entry, name) for name in _ENTRY} for entry in entries)
+    options.out.write_text(_dump(lines), encoding="utf-8")
     print(f"entries {len(entries)}, none for {len(differ)}")
     for why in differ:
         print(f"no entry: {why}")
@@ -642,20 +689,22 @@ def _join(asked: _Asked, options: argparse.Namespace, sources: Sources) -> int:
 
 
 def _check(options: argparse.Namespace, sources: Sources) -> int:
-    entries, void = load_entries(options.root), 0
-    needed: dict[tuple[str, str, str], list[Reached]] = {}
-    for file, last in options.program if entries else ():
-        asked = _Asked(options, file, last)
-        for key, one in to_cover(asked.program, asked.found).items():
-            needed.setdefault((*key, last), []).append(one)
+    entries, void = load_entries(options.root), []
+    needed: dict[tuple[str, ...], list[tuple[Reached, Stored]]] = {}
+    for file, until in options.program if entries else ():
+        asked, found, _ = _compiled(options, file, until)
+        for key, needs in to_cover(asked, found, sources)[0].items():
+            needed.setdefault(key, []).append(needs)
     for key, entry in entries.items():
-        whys = [why_not(entry, one, sources) for one in needed.get(key, ())]
+        whys = [why_not(entry, *needs) for needs in needed.get(key, ())]
         if not whys:
-            whys = [f"no named program that ends on {entry.asked_until} needs it"]
-        for why in filter(None, whys):
-            void += 1
-            print(f"void, line {entry.line}: {entry.rule}: {why}", file=sys.stderr)
-    print(f"entries {len(entries)}, void {void}")
+            whys = ["no named program needs it, as program, file and law are now"]
+        if why := next(filter(None, whys), None):
+            what = f"{entry.rule!r} for {entry.program!r} until {entry.asked_until!r}"
+            void.append(f"void, line {entry.line}: {what}: {why}")
+    print(f"entries {len(entries)}")
+    for line in void:
+        print(line, file=sys.stderr)
     return 1 if void else 0
 
 
@@ -674,7 +723,7 @@ def run_entries(argv: Iterable[str], law: Law | None = None) -> int:
         _require(len(options.program) == 1, f"{options.command} takes one program")
         _require(not options.out.exists(), f"{options.out} is there already")
         run = _propose if options.command == "propose" else _join
-        return run(_Asked(options, *options.program[0]), options, sources)
+        return run(options, sources)
     except (OSError, RecursionError, ValueError, yaml.YAMLError) as exc:
         print(f"programs entries: {exc}", file=sys.stderr)
         return 2

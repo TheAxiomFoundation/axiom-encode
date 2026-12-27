@@ -6,8 +6,8 @@ still hold, like an age limit, or it may be last year's. Nothing in the rule fil
 says which.
 
 `.axiom/composer/amounts-that-stay.jsonl` of a RuleSpec checkout says it, one line
-for one version of one rule and one last day of a program. Two readers, models of two
-companies, have read the whole stored section and agree.
+for one version of one rule and one program. Two readers, models of two companies, have
+read the whole stored section and agree.
 
 ## How to make an entry
 
@@ -35,9 +35,10 @@ All three commands need the checkout and the tools:
    ```
 
    The command works out again what it gave to the readers. If a copy says something
-   else, there's no entry. It prints the number, its unit, and all that both readers
-   say. Whoever approves the entry reads that first: the script doesn't judge whether
-   the words fit the number. Then add the lines to the list.
+   else, there's no entry. For each entry it prints the number and its unit, and from
+   both readers the model, the day, the quotations and the answers. Whoever approves the
+   entry reads that first: the script doesn't judge whether the words fit the number.
+   Then add the lines to the list.
 
 4. Check the list. Name every program that needs one of its entries:
 
@@ -46,18 +47,24 @@ All three commands need the checkout and the tools:
      --program OTHER 2027-09-30
    ```
 
-## What an entry is compared with
+## What an entry is bound to
 
-- **The version in the compiled program:** the address of its rule, its first day, its
-  formula or table, and the rule's type and unit with the unit's definition. The last day
-  isn't part of it, because joining two years of a document sets one that no file states.
-- **The stored law:** the whole section that the head of the file at that address names.
-- **The program's last day** (`asked_until`). The readers say whether there's a newer
-  amount for that year, so an entry is for that day alone. The next year gets a line of
-  its own.
+An entry names five things: the program and its period as the program file has them, the
+last day (`asked_until`), the address of the rule, and one hash. The hash has whole things
+in it:
 
-An entry has only the hashes and that day. The number, its unit and its section aren't
-in it, because the commands take them from the program and the law each time.
+- the first four,
+- the bytes of the rule's file,
+- the path and the text of the whole stored section that the file's head names,
+- the rule and its version as they stand in the compiled program, with every field, and
+  the definition of its unit.
+
+If one of them changes, the entry is void and the number is read again. That's also so
+for a change that has nothing to do with the number, like another word in the file. The
+next year, another period and another program each get lines of their own.
+
+The number, its unit and its section aren't in the entry, because the commands take them
+from the program and the law each time.
 
 **An update of the engine can make entries void, and that's on purpose.** If it writes a
 formula in another way, a number may stand somewhere else in it. Then two readers look
@@ -68,8 +75,9 @@ again.
 `propose` names these, writes the rest, and returns 1:
 
 - a rule of the program file itself, because it has no address;
-- a rule at whose address there's no file, or a file whose head names no stored law, or
-  has the old field `corpus_citation_paths`;
+- a rule at whose address there's no file, or a file that names no stored law. A file
+  that has a key twice, the old field `corpus_citation_paths` anywhere, or a citation in
+  another form than the canonical one can't be used either;
 - a law of which nobody can tell the whole section from its path. Only two forms can:
   `us/statute/26/32` and `us/regulation/7/273/2`, with or without a part of the section
   behind them;
@@ -79,7 +87,8 @@ again.
 
 It names each rule that an answer reads and that has no version on some day of the
 year, and returns 1 for that too. Only the numbers by which the assembler stops a
-program may have none.
+program may have none. They're known by their name, their first day, their source and
+their formula together.
 
 ## What a reader does
 
@@ -103,8 +112,8 @@ no others:
 - `adjusts`: the lines by which the section raises or lowers any amount from year to
   year, in the same form, also if they don't touch this amount. Write `none` if there
   are none.
-- `answers`: an answer to each of the four questions, in a sentence of its own. If one
-  doesn't apply, say why. The program's year and the unit are under `about`.
+- `answers`: an answer to each of the four questions, in a sentence of its own and on one
+  line. If one doesn't apply, say why. The program's year and the unit are under `about`.
   1. Which words of the law print this amount, and in which unit?
   2. If the law prints it in another form (percent, words, a sum), how does it become
      this number?
@@ -122,10 +131,10 @@ amount from this one. Then there's no entry, and the answers that read the amoun
 
 ## What makes an entry void
 
-An entry covers nothing any more, and `check` fails and says why, if
+An entry covers nothing any more, and `check` fails and names it, if
 
-- no program that you name, with that last day, needs this version any more,
-- the stored law changed, or the head of the file names another one,
+- no program that you name needs it any more, because one of the things that it's bound to
+  has changed,
 - a quotation isn't made of whole lines of the law, or a `code` stands where none can,
 - the program reads the number after `last_day`.
 

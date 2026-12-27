@@ -41,8 +41,10 @@ from axiom_encode.program_compiled import (
     Version,
     compile_program,
 )
+from axiom_encode.program_stops import _A_STOP, _NEVER
 
 AMOUNTS_SCHEMA = "axiom-encode/program-numbers/v1"
+_ZERO = {"kind": "literal", "value": {"kind": "integer", "value": 0}}
 #: The names of the stops that ``program_stops`` writes.
 _STOPS = re.compile(
     r"state_the_people_of_this_\w+_also_if_there_are_no_children"
@@ -115,11 +117,16 @@ def numbers_reached(
 
 
 def _is_a_stop(program: Program, item: Item) -> bool:
-    """Whether a rule of the program file has the name and the day of a stop."""
+    """Whether a rule is a stop of the assembler, by its name, day, source and formula."""
 
-    begins = [version.begins for version in program.versions(item)]
-    ours = program.address(item) is None and begins == ["9999-12-31"]
-    return ours and _STOPS.fullmatch(item[1]) is not None
+    rule = program.rule(item)
+    return (
+        program.address(item) is None
+        and _STOPS.fullmatch(item[1]) is not None
+        and [version.begins for version in program.versions(item)] == [_NEVER]
+        and rule.get("source") == _A_STOP
+        and rule.get("expr") == _ZERO
+    )
 
 
 def versions_missing(
