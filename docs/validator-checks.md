@@ -2174,10 +2174,11 @@ that the words state instead:
 - the excluded income is one amount, or one for each of the three sections. If a name holds
   the number of one section, all three have to be there.
 
-So a minus sign, the income alone, two of the three amounts and `+ 933` don't show the clause.
-If the clause states another operation as well, in words that the check doesn't read, it's
-read as before. The same goes for the list in other words, and the same number elsewhere in
-the unit is still asked for.
+So these don't show the clause: a minus sign, the income alone, only the excluded income, the
+excluded income twice, two of the three amounts, and `+ 933`. If the same clause also reduces
+the amount or changes it in another way (`_UNREAD_OPERATION`), it's read as before. The same
+goes for the list in other words, and the same number elsewhere in the unit is still asked
+for.
 
 **A date that decides.** The year before an amount stays when
 

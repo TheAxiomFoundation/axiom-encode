@@ -142,11 +142,20 @@ def test_the_sum_shows_the_sentence(citation, formula):
 @pytest.mark.parametrize(
     "formula",
     [
-        f"{INCOME} - {ONE}",
-        f"{INCOME} * 1",
-        " + ".join([INCOME, *THREE[:2]]),
-        f"{INCOME} + 933",
-        f"{INCOME} + tips",
+        pytest.param(f"{INCOME} - {ONE}", id="minus"),
+        pytest.param(" - ".join([INCOME, *THREE]), id="minus each of the three"),
+        pytest.param(INCOME, id="the excluded income left out"),
+        pytest.param(f"{INCOME} * 1", id="left out, times one"),
+        pytest.param(" + ".join([INCOME, *THREE[:2]]), id="one of the three left out"),
+        pytest.param(f"{INCOME} + {ONE} + {ONE}", id="excluded income twice"),
+        pytest.param(f"{INCOME} + {ONE} * 2", id="excluded income times two"),
+        pytest.param(
+            " + ".join([INCOME, *THREE, THREE[2]]), id="one of the three twice"
+        ),
+        pytest.param(ONE, id="only the excluded income"),
+        pytest.param(" + ".join(THREE), id="only the three excluded amounts"),
+        pytest.param(f"{INCOME} + 933", id="plus 933"),
+        pytest.param(f"{INCOME} + tips", id="another income"),
     ],
 )
 def test_other_formulas_stay_refused(citation, formula):
@@ -155,11 +164,6 @@ def test_other_formulas_stay_refused(citation, formula):
     assert "Write it as one plain sum of names" in finding
     # 933 is no value, so the finding doesn't ask for one.
     assert "No matching formula value" not in finding
-
-
-@pytest.mark.parametrize("citation", UNITS)
-def test_the_income_alone_stays_refused(citation):
-    assert len(findings(citation, INCOME)[1]) == 1
 
 
 def numbers_asked(text, citation=CREDIT):

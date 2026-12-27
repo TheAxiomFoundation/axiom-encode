@@ -39292,7 +39292,7 @@ def _excluded_income_reading(
 ) -> SourceStructureBranch | None:
     """Read the sum of ``excluded_income_addition`` without its section numbers.
 
-    A clause that also states an operation in words that aren't read has no such
+    A clause that also has one of the words of ``_UNREAD_OPERATION`` has no such
     reading, and is read as printed.
     """
 
