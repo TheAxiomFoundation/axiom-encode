@@ -386,6 +386,74 @@ def test_the_condition_of_a_count_may_be_a_rule_of_the_person():
     assert findings(*with_a_person_rule((source, payload, cases))) == []
 
 
+CONDITION = f"{PREFIX}#person_is_elderly"
+
+
+def test_one_case_may_show_the_condition_for_two_persons():
+    source, payload, cases = with_a_person_rule(allotment(SUM), asserted=())
+    both = copy.deepcopy(cases[1])
+    both |= {"name": "both persons", "output": {CONDITION: ["holds", "not_holds"]}}
+    assert findings(source, payload, [*cases, both]) == []
+
+
+@pytest.mark.parametrize("asserted", [(True, False), (True,)])
+def test_an_undetermined_answer_shows_neither(asserted):
+    source, payload, cases = with_a_person_rule(allotment(SUM), asserted=asserted)
+    unknown = copy.deepcopy(cases[-1])
+    unknown |= {"name": "nobody knows", "output": {CONDITION: "undetermined"}}
+    expected = [] if len(asserted) == 2 else [FORMULA]
+    assert findings(source, payload, [*cases, unknown]) == expected
+
+
+def test_a_malformed_answer_spoils_the_evidence():
+    source, payload, cases = with_a_person_rule(allotment(SUM))
+    odd = copy.deepcopy(cases[-1])
+    odd |= {"name": "an odd answer", "output": {CONDITION: "maybe"}}
+    assert findings(source, payload, [*cases, odd]) == [FORMULA]
+
+
+OTHER = "us:policies/fns/synthetic-handbook/page-8"
+
+
+def test_the_answer_of_another_module_shows_nothing():
+    source, payload, cases = with_a_person_rule(allotment(SUM))
+    answer = cases[-1]["output"].pop(CONDITION)
+    cases[-1]["output"][f"{OTHER}#person_is_elderly"] = answer
+    assert findings(source, payload, cases) == [FORMULA]
+
+
+def test_the_sum_of_another_module_is_no_value_of_this_one():
+    source, payload, cases = with_a_person_rule(allotment(SUM))
+    for item in cases[:-2]:
+        item["output"][f"{OTHER}#{AMOUNT}"] = item["output"].pop(f"{PREFIX}#{AMOUNT}")
+    assert findings(source, payload, cases) == [FORMULA]
+
+
+@pytest.mark.parametrize("years", [(2026, 2026), (2026, 2025), (2025, 2025)])
+def test_both_answers_must_come_from_the_version_in_use(years):
+    """The households are of 2026."""
+    versions = [
+        {"effective_from": "2025-01-01", "formula": "person_is_young"},
+        {"effective_from": "2026-01-01", "formula": "not person_is_young"},
+    ]
+    versions[0]["effective_to"] = "2025-12-31"
+    source, payload, cases = with_a_person_rule(allotment(SUM), versions=versions)
+    for year, holds, item in zip(years, (True, False), cases[-2:], strict=True):
+        item["period"] = f"{year}-05"
+        item["input"][f"{PREFIX}#input.person_is_young"] = holds == (year == 2025)
+    expected = [] if years == (2026, 2026) else [FORMULA]
+    assert findings(source, payload, cases) == expected
+
+
+def test_a_condition_that_is_also_added_up_stays_refused():
+    source, payload, cases = with_a_person_rule(allotment(SUM))
+    amount = next(item for item in payload["rules"] if item["name"] == AMOUNT)
+    amount["versions"][0]["formula"] = (
+        "sum_where(member_of_household, person_is_elderly, person_is_elderly)"
+    )
+    assert findings(source, payload, cases) == [FORMULA]
+
+
 @pytest.mark.parametrize("asserted", [(True,), (False,), (True, True)])
 def test_a_condition_shown_one_way_stays_refused(asserted):
     built = with_a_person_rule(allotment(SUM), asserted=asserted)
@@ -396,8 +464,9 @@ def test_a_condition_that_no_case_asserts_stays_refused():
     assert FORMULA in findings(*with_a_person_rule(allotment(SUM), asserted=()))
 
 
-def test_a_condition_that_is_no_rule_of_a_person_stays_refused():
-    built = with_a_person_rule(allotment(SUM), entity="Household")
+@pytest.mark.parametrize("changed", [{"entity": "Household"}, {"dtype": "Boolean"}])
+def test_a_condition_that_is_no_judgment_of_a_person_stays_refused(changed):
+    built = with_a_person_rule(allotment(SUM), **changed)
     assert FORMULA in findings(*built)
 
 
@@ -477,16 +546,8 @@ def test_the_key_of_a_cell_needs_a_value_of_its_own(known):
     assert findings(source, payload, [*cases, sized]) == ([] if known else [FORMULA])
 
 
-@pytest.mark.parametrize("amount", [SUM, CELL])
-def test_the_engine_refuses_a_wrong_asserted_amount(tmp_path, real_engine, amount):
-    """The one thing that the asserted value rests on: the engine works it out."""
-    source, payload, cases = allotment(amount)
-    wrong = copy.deepcopy(cases)
-    for item in wrong:
-        item["output"][f"{PREFIX}#{AMOUNT}"] += 10
-    # The source check alone can't tell.
-    assert findings(source, payload, wrong) == []
-
+def engine_run(tmp_path, real_engine, payload):
+    """Compile the file and return what the engine says of a list of cases."""
     root = tmp_path / "rulespec-us"
     path = root / "us" / f"{MODULE}.yaml"
     path.parent.mkdir(parents=True)
@@ -517,7 +578,34 @@ def test_the_engine_refuses_a_wrong_asserted_amount(tmp_path, real_engine, amoun
             cases=yaml.safe_load(yaml.safe_dump(tests)),
         )
 
+    return run
+
+
+@pytest.mark.parametrize("amount", [SUM, CELL])
+def test_the_engine_refuses_a_wrong_asserted_amount(tmp_path, real_engine, amount):
+    """The one thing that the asserted value rests on: the engine works it out."""
+    source, payload, cases = allotment(amount)
+    wrong = copy.deepcopy(cases)
+    for item in wrong:
+        item["output"][f"{PREFIX}#{AMOUNT}"] += 10
+    # The source check alone can't tell.
+    assert findings(source, payload, wrong) == []
+
+    run = engine_run(tmp_path, real_engine, payload)
     assert run(cases) == []
     failures = run(wrong)
     assert len(failures) == len(wrong)
     assert all(f"#{AMOUNT}`" in str(failure) for failure in failures)
+
+
+def test_the_engine_refuses_a_wrong_answer_about_a_person(tmp_path, real_engine):
+    source, payload, cases = with_a_person_rule(allotment(SUM), asserted=(True, True))
+    wrong = copy.deepcopy(cases)
+    wrong[-1]["output"][CONDITION] = "not_holds"
+    # The source check alone can't tell.
+    assert findings(source, payload, wrong) == []
+
+    run = engine_run(tmp_path, real_engine, payload)
+    assert run(cases) == []
+    (failure,) = run(wrong)
+    assert f"{CONDITION}`" in str(failure)

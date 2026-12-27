@@ -2017,13 +2017,16 @@ reads neither the rows of a case nor a table, so such an amount has no value the
 a case asserts it, the check takes the asserted value, as for an imported amount. This
 holds only for an amount whose whole formula is one `sum_where(rows, amount, condition)`,
 one `count_where(rows, condition)` or one `table[key]`, with a name for each argument and a
-key that has a value of its own. The condition may be a rule on the person in the same file
-if the cases assert that rule with a yes for one person and a no for another. With a branch, a second term, a number or a `rounding`
-field beside it, the amount has no value, as before. So give the sum or the cell a rule of
-its own and assert that rule in each case. The engine works out the amount of every case,
-so a wrong asserted amount fails there. What a reader loses: the check doesn't see which
-rows a sum adds up, so a sum over the wrong persons gets no finding. A printed limit on
-such an amount ("more than $35") is refused as before, and so is a rounding on a sum.
+key that has a value of its own. The condition may be a `Judgment` on the person in the
+same file if this file's cases assert it with a yes and with a no, both for the version of
+its formula that the household's case uses. The two answers may come from different cases,
+so they don't prove that one household has both. An undetermined answer shows neither.
+With a branch, a second term, a number or a `rounding` field beside it, the amount has no
+value, as before. So give the sum or the cell a rule of its own and assert that rule in
+each case. The engine works out the amount of every case, so a wrong asserted amount fails
+there. What a reader loses: the check doesn't see which rows a sum adds up, so a sum over
+the wrong persons gets no finding. A printed limit on such an amount ("more than $35") is
+refused as before, and so is a rounding on a sum.
 
 **The phaseout definitions of Rev. Proc. 2026-35, section 3.06.** The section says twice
 that an amount is met by "adjusted gross income (or, if greater, earned income)". For

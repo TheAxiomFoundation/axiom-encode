@@ -37943,7 +37943,9 @@ def _formula_branch_test_witnesses(
         extract_numeric_occurrences=extract_numeric_occurrences,
     )
     witnesses: set[tuple[str, str]] = set()
-    row_conditions = _row_conditions_shown_both_ways(principal_rules, asserted_by_rule)
+    row_conditions = _row_conditions_shown_both_ways(
+        principal_rules, asserted_by_rule, local_module
+    )
     for rule_name in sorted(rule_names):
         rule = principal_rules[rule_name]
         has_branching_formula = _rule_has_branching_formula(rule)
@@ -38033,7 +38035,9 @@ def _formula_branch_test_witnesses(
                 require_corroborated_dependencies=True,
                 local_corroboration=local_corroboration,
                 recorded_counts=recorded_counts,
-                row_conditions=row_conditions,
+                row_conditions=_row_conditions_of_case(
+                    row_conditions, case, principal_rules, local_module
+                ),
                 annual_evidence=annual_evidence,
                 measurement_evidence=measurement_evidence,
                 formula_environment=formula_environment,
@@ -43045,33 +43049,72 @@ def _one_row_sum_or_table_cell_names(
 def _row_condition(
     rule: dict[str, Any], execution: _FormulaExecution, conditions: frozenset[str]
 ) -> set[str]:
-    """The condition of an amount that is one sum or count over rows, if listed."""
+    """The condition of an amount that is one sum or count over rows, if listed.
+
+    A name that also stands as what is added up is more than the condition.
+    """
 
     if not conditions or not _one_row_sum_or_table_cell_names(rule, execution):
         return set()
     match = _ONE_ROW_SUM_OR_TABLE_CELL.fullmatch(execution.leaf)
     names = _FORMULA_IDENTIFIER.findall(match["rows"] or "") if match else []
-    return set(names[-1:]) & conditions
+    return set(names[-1:]).difference(names[:-1]) & conditions
 
 
 def _row_conditions_shown_both_ways(
     principal_rules: Mapping[str, dict[str, Any]],
     asserted_by_rule: Mapping[str, Sequence[dict[str, Any]]],
-) -> frozenset[str]:
-    """Judgments of a person that the cases assert as a yes and as a no."""
+    local_module: str | None,
+) -> frozenset[tuple[str, int]]:
+    """Judgments of a person that this module's cases assert as a yes and as a no.
+
+    Each stands with the version of its formula: both answers must come from it. An
+    answer that is undetermined shows neither; any other value spoils the evidence.
+    """
 
     shown = set()
     for name, rule in principal_rules.items():
         if rule.get("dtype") != "Judgment" or rule.get("entity") != "Person":
             continue
-        values = set()
+        answers: dict[int | None, set[bool | None]] = {}
         for case in asserted_by_rule.get(name, ()):
+            if not _case_outputs_belong_to_local_module(
+                case, principal_rules, local_module
+            ):
+                continue
             asserted = _test_case_asserted_output_value(case, name)
             rows = asserted if isinstance(asserted, list) else [asserted]
-            values.update(_boolean_value(value) for value in rows)
-        if values == {True, False}:
-            shown.add(name)
+            version = _selected_rule_formula_version_index(rule, case)
+            answers.setdefault(version, set()).update(
+                _boolean_value(value)
+                for value in rows
+                if str(value).strip().lower() != "undetermined"
+            )
+        shown.update(
+            (name, version)
+            for version, values in answers.items()
+            if version is not None and values == {True, False}
+        )
     return frozenset(shown)
+
+
+def _row_conditions_of_case(
+    shown: frozenset[tuple[str, int]],
+    case: dict[str, Any],
+    principal_rules: Mapping[str, dict[str, Any]],
+    local_module: str | None,
+) -> frozenset[str]:
+    """The conditions that are shown both ways in the version this case uses."""
+
+    if not shown or not _case_outputs_belong_to_local_module(
+        case, principal_rules, local_module
+    ):
+        return frozenset()
+    return frozenset(
+        name
+        for name, version in shown
+        if version == _selected_rule_formula_version_index(principal_rules[name], case)
+    )
 
 
 def _formula_execution_reached_names(
