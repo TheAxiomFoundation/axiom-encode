@@ -126,6 +126,9 @@ from axiom_encode.harness.amendment_start_evidence import (
     AmendmentStarts,
     amendment_start_supported,
 )
+from axiom_encode.harness.numeric_recall_structural_labels import (
+    STATE_REGISTER_REPORTERS,
+)
 from axiom_encode.harness.proof_validator import (
     proof_source_evidence_texts,
     rule_proof_atoms,
@@ -1780,6 +1783,61 @@ def text_prints_date(text: str, value: date) -> bool:
     """
 
     return next(_printed_date_starts(text, value), None) is not None
+
+
+# The citation of an issue of a register, with the issue's date alone in the
+# brackets: "13 DE Reg. 1335 (04/01/10)", "62 Fed. Reg. 61344 (Nov. 17, 1997)".
+# The date says when the issue appeared. The rule in it has its own date
+# ("effective October 11, 2019 23 DE Reg. 308 (10/01/19)").
+# The names are a closed list: the federal register and the state registers of
+# the numeric recall rule for history notes. A federal citation also writes the
+# date behind a comma ("62 FR 61344, November 17, 1997"). The volume can be
+# missing, because a quote can lose it, but not before "FR", which can also name
+# a form.
+_FEDERAL_REGISTER = (
+    r"(?:\d{1,3}\s+FR|(?:\d{1,3}\s+)?(?:Fed\.[ \t]*Reg\.|Federal[ \t]+Register))"
+)
+_STATE_REGISTER = (
+    r"(?:\d{1,3}\s+)?(?:"
+    + "|".join(name for names in STATE_REGISTER_REPORTERS.values() for name in names)
+    + ")"
+)
+_REGISTER_PAGE = r"\d[\d,]*(?:\s?[-\u2013]\s?\d[\d,]*)?(?:,\s\d+)?"
+_ISSUE_DAY = r"[A-Z][a-z]{2,8}\.?\s+\d{1,2},\s+\d{4}"
+_REGISTER_CITATION_DATE = re.compile(
+    rf"(?<![\w.,/-])(?:{_FEDERAL_REGISTER}|{_STATE_REGISTER})\s+"
+    rf"{_REGISTER_PAGE}(?:\s\(Final\))?\s?\(\s?"
+    rf"(?P<date>\d{{1,2}}/\d{{1,2}}/(?:\d{{4}}|\d{{2}})|{_ISSUE_DAY})(?=\s?\))"
+    rf"|(?<![\w.,/-]){_FEDERAL_REGISTER}\s+"
+    rf"{_REGISTER_PAGE}\s?,\s(?P<day>{_ISSUE_DAY})(?!\d)"
+)
+
+
+def without_register_citation_dates(text: str) -> str:
+    """``text`` with each date of a register citation blanked, at equal length."""
+
+    return _REGISTER_CITATION_DATE.sub(
+        lambda found: (
+            found[0][: -len(found[found.lastgroup])] + " " * len(found[found.lastgroup])
+        ),
+        text,
+    )
+
+
+def _register_citation_of(text: str, start: str) -> str | None:
+    """The register citation that is the one print of ``start`` in the text."""
+
+    day = _strict_iso_date(start)
+    if day is None or text_prints_date(without_register_citation_dates(text), day):
+        return None
+    return next(
+        (
+            " ".join(found[0].split())
+            for found in _REGISTER_CITATION_DATE.finditer(text)
+            if text_prints_date(found[found.lastgroup], day)
+        ),
+        None,
+    )
 
 
 def _printed_date_starts(text: str, value: date) -> Iterator[int]:
@@ -4302,7 +4360,8 @@ def start_basis(
     First, a revision date of the row metadata is ``revision``, also when the
     page prints it, and has no basis when an effective date overrides it: the
     record then tells a revision date from an effective date. After that, in
-    order: ``printed`` (the unit text prints the date, and in a manual its words
+    order: ``printed`` (the unit text prints the date, not only as the date of
+    a register issue that it cites, and in a manual its words
     do not deny a start there, :func:`_words_deny_start`, or a start-date
     proof text of the same rule from outside the unit body, whose atom cites
     this unit's requested path, prints it: :func:`start_date_proof_texts`,
@@ -4323,12 +4382,17 @@ def start_basis(
         # Also when the page prints it: that is the page's revision label.
         return START_BASIS_REVISION if start in evidence.metadata_dates else None
     prefixes = evidence.manual_prefixes
-    unit_text = without_manual_numbers(source_text, prefixes)
+    unit_text = without_register_citation_dates(
+        without_manual_numbers(source_text, prefixes)
+    )
     places = list(_printed_date_starts(unit_text, start))
     manual = any(map(is_manual_citation, evidence.unit_citation_paths))
     printed = places and not (manual and _words_deny_start(unit_text, places))
     if printed or any(
-        excerpt_prints_date(without_manual_numbers(text, prefixes), start)
+        excerpt_prints_date(
+            without_register_citation_dates(without_manual_numbers(text, prefixes)),
+            start,
+        )
         for text in proof_texts
     ):
         return START_BASIS_PRINTED
@@ -4685,6 +4749,12 @@ def start_basis_issues(
                 "state it, and it is not a permitted snapshot date. A date "
                 "copied or imported from another module gets no support from "
                 "that match"
+            )
+        citation = _register_citation_of(source_text, start)
+        if citation is not None:
+            reason += (
+                f". The unit text prints it only in `{citation}`: that is the date "
+                "of the register issue, not a start of the rule"
             )
         not_carried = sorted(
             {site.carry_refusal for site in sites if site.carry_refusal is not None}
