@@ -31,7 +31,7 @@ from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import Any
 
-from axiom_encode.encode_queue import model
+from axiom_encode.encode_queue import model, shards
 from axiom_encode.encode_queue.model import QueueError
 from axiom_encode.encode_queue.store import (
     Document,
@@ -50,6 +50,8 @@ _LIST_VALIDATORS: dict[str, Callable[[Any], dict[str, Any]]] = {
     model.ATTEMPTS_LIST: model.validate_attempts,
     model.CLAIMS_LIST: model.validate_claims,
 }
+# The document of each published list: an index of shards (``shards.py``).
+_SHARDED = {model.list_doc(name): name for name in _LIST_VALIDATORS}
 # How a list is named in a refusal, and its publish command.
 _LIST_NAMES = {
     model.HOLDS_LIST: ("hold list", "queue holds publish"),
@@ -154,6 +156,12 @@ class _Work:
         if path not in self.docs:
             document = self.snapshot.read(path)
             if document is not None:
+                shards.check_file(_text(self.snapshot, path), path)
+                if shards.is_index(document):
+                    document = shards.join(
+                        name, document, name, lambda p: _text(self.snapshot, p)
+                    )
+                # Else one file, as written before shards: read as it is.
                 _LIST_VALIDATORS[name](document)
             self.docs[path] = document
         return self.docs[path]
@@ -254,6 +262,69 @@ class _Work:
 
     def changes(self) -> dict[str, Document | None]:
         return {path: self.docs[path] for path in sorted(self.dirty)}
+
+
+def _text(snapshot: Snapshot, path: str) -> str | None:
+    """The stored text of ``path`` (a snapshot without ``text`` gives the
+    document as the stores write it)."""
+
+    reader = getattr(snapshot, "text", None)
+    if reader is not None:
+        return reader(path)
+    document = snapshot.read(path)
+    return None if document is None else model.document_text(document)
+
+
+def _stored(snapshot: Snapshot, path: str, document: Document) -> bool:
+    """``path`` holds exactly ``document`` in ``snapshot``."""
+
+    try:
+        text = _text(snapshot, path)
+    except QueueError:
+        return False
+    return text is not None and shards.digest(text) == shards.digest(
+        model.document_text(document)
+    )
+
+
+def _lay_out(
+    snapshot: Snapshot, changes: dict[str, Document | None]
+) -> tuple[dict[str, Document | None], dict[str, Document]]:
+    """The files of ``changes``: each list becomes its index, and the
+    shards of the old index that the new one does not name are deleted.
+    Also returns the shards that the store does not hold yet."""
+
+    files: dict[str, Document | None] = {}
+    missing: dict[str, Document] = {}
+    present = set(snapshot.paths())
+    for path, document in changes.items():
+        name = _SHARDED.get(path)
+        if name is None:
+            files[path] = document
+            continue
+        try:
+            old = shards.referenced(name, snapshot.read(path))
+        except QueueError:
+            old = set()
+        if document is None:
+            files[path] = None
+            files.update(dict.fromkeys(sorted(old)))
+            continue
+        index, written = shards.split(name, document, name)
+        files[path] = index
+        for shard_path, shard in written.items():
+            if shard_path not in present or not _stored(snapshot, shard_path, shard):
+                missing[shard_path] = shard
+        files.update(dict.fromkeys(sorted(old - set(written))))
+    return files, missing
+
+
+def _additions(changes: dict[str, Document | None]) -> int:
+    return sum(
+        shards.text_bytes(model.document_text(d))
+        for d in changes.values()
+        if d is not None
+    )
 
 
 def _field(op: dict[str, Any], key: str, kind: type, default: Any = None) -> Any:
@@ -553,8 +624,18 @@ class EncodeQueue:
             changes = work.changes()
             if not changes:
                 return result
+            files, missing = _lay_out(work.snapshot, changes)
+            if missing and _additions({**files, **missing}) > shards.MAX_COMMIT_BYTES:
+                # The new shards do not fit in the commit of the index: write
+                # them first, in their own commits (they change nothing that
+                # a reader sees), then decide again on the new head and
+                # write the index last.
+                self._write_shards(missing, message)
+                continue
             try:
-                self._store.commit(work.snapshot.revision, changes, message)
+                self._store.commit(
+                    work.snapshot.revision, {**missing, **files}, message
+                )
             except RevisionConflict:
                 self._sleep(random.uniform(0.1, 1.0) * min(attempt + 1, 8))  # noqa: S311
                 continue
@@ -562,6 +643,43 @@ class EncodeQueue:
         raise QueueError(
             f"the queue store stayed busy for {MAX_COMMIT_ATTEMPTS} attempts; try again"
         )
+
+    def _write_shards(self, missing: dict[str, Document], message: str) -> None:
+        """Commit shards that no index names yet, at most
+        :data:`shards.MAX_COMMIT_BYTES` of them per commit."""
+
+        batches: list[dict[str, Document]] = [{}]
+        size = 0
+        for path in sorted(missing):
+            shard_size = shards.text_bytes(model.document_text(missing[path]))
+            if batches[-1] and size + shard_size > shards.MAX_COMMIT_BYTES:
+                batches.append({})
+                size = 0
+            batches[-1][path] = missing[path]
+            size += shard_size
+        for batch in batches:
+            for attempt in range(MAX_COMMIT_ATTEMPTS):
+                snapshot = self._store.snapshot()
+                present = set(snapshot.paths())
+                todo = {
+                    p: d
+                    for p, d in batch.items()
+                    if p not in present or not _stored(snapshot, p, d)
+                }
+                if not todo:
+                    break
+                try:
+                    self._store.commit(
+                        snapshot.revision, todo, f"{message[:150]} (list shards)"
+                    )
+                    break
+                except RevisionConflict:
+                    self._sleep(random.uniform(0.1, 1.0) * min(attempt + 1, 8))  # noqa: S311
+            else:
+                raise QueueError(
+                    f"the queue store stayed busy for {MAX_COMMIT_ATTEMPTS} "
+                    "attempts; try again"
+                )
 
     def _find_unit(self, work: _Work, citation: str) -> tuple[str, dict[str, Any]]:
         model.check_citation(citation)
