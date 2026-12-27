@@ -2144,6 +2144,8 @@ printed forms
 |---|---|---|
 | `OMB Control Number: 0938-1148` | both halves | the label, and four digits on each side; without a word for "number" one half needs a leading zero |
 | `Public Act 24-81`, `P.A. 24-81` in a Connecticut or Illinois unit | both halves | the label |
+| `rule 5101:4-3-11.1 of the Administrative Code`, a chapter or a division so too, in an Ohio unit | the whole number, and each number of a list | the word before the list, and `of the Administrative Code` behind it, as the State's own pages print it |
+| `Title 7 of the Code of Federal Regulations (7 § C.F.R. 273.4)` in an Oklahoma unit | the second 7 | the same title, named in these words before the bracket |
 | `Effective October 1, 2026 $616` | the 2026 | the word `Effective`, then month, day, comma and year directly before the dollar sign, and none of the three signs below that the date decides who gets the amount |
 | `CHANGE #04-2026 OCTOBER 01, 2026 360.01 DEDUCTIONS AND MAXIMUM ...` in a manual | the 360.01 | the citation path names section 360, the page's change notice stands directly before, a title follows that names no rate, factor or size and opens with no amount, and no other section's number stands before a title |
 | `referenced in 220.04 Loss of ...` in a manual or regulation of section 220 | the 220.04 | the citation path names section 220, the words before the number point to a section, and a word with a capital, a subdivision or the end of the sentence follows |
@@ -2194,6 +2196,33 @@ meaning, so a module isn't asked for the value in made-up texts like these:
 - a value before a citation in a column of another name: `Term in months Authority`, then
   `Under 18 U.S.C. Sec. 921`;
 - two rates in force inside the amended provision itself, one of them in brackets.
+
+## Numbers on a heading line
+
+A line that begins with "Part", "Chapter", "Schedule" or "Regulation" is a heading only as
+far as it has one of these printed forms. The number readers leave out what the second
+column names. Every other number on the line counts, also in a title: numeric recall asks
+for it, and a rule may use it.
+
+| Text | Left out | What has to be there |
+|---|---|---|
+| `PART 273`, `Chapter 182-513 Institutional care`, `Schedule 5 or 5A`, `PART He-W 702`, `Schedule K-1`, `Regulation .07N`, `CHAPTER SEVEN: INCOME` | the word and its label | a number, a list of numbers, a letter, a Roman numeral or a rule code. A number before a unit or an age word is no label: `Part 6 hours`, `Part 2, 18 and over` |
+| `Chapter: 3300 Sample Groups Program: QX 6` | everything up to the page number, and section numbers such as `3310.0105` on the same line | the chapter's four digits, a title, `Program:` or `Definitions:`, and codes in capitals |
+| `Chapter: 3600 Samples`, `Chapter \| 704` | the word and its number | four digits and a title, or three digits alone in the next cell |
+| `Chapter 660-2-4 Human Resources Supp. 3/31/95 4-56` | the line | the date of the supplement, and the page at the end |
+| `Part 1 (Chapters 100 through 900)`, `(CATEGORIES 006, 017)` | the numbers in the brackets | nothing else in the brackets |
+| `Part IV Special rules for 2027`, `Schedule 3 Scheme 2026/27` | the year | a title without a sentence end and without another number; "for", "in" or "your" before one year, or two years in a row |
+| `SCHEDULE C (Form 1040) 2025 ...` | the year, and a page number behind it | the form's name in brackets |
+| `Chapter 7 Eligibility Factors 7 . 1 RESIDENCY` | the 7 and the 1 | the section number starts with the chapter's own number and stands right behind the title, whose last word has a capital |
+| `CHAPTER 7 Capital 63.— Calculation of capital` | the 63 | the full stop and the dash, right behind the title |
+
+On such a line, also behind a heading, a number that only names something stays out: grouped
+digits behind `Form`, `Schedule`, `No.`, `Stat.` or `page` (`Part B pays the fee in Form
+1,040`), and a code such as `abcUSD 45`. A number with a unit counts, and so does an amount
+that goes on a page or a form ("enter on this page 3,500").
+
+A page number at the end of a contents line (`Chapter 5. Overpayments 18`) counts, since
+nothing on the line tells it from an amount.
 
 ## Numbers that a formula clause asks for
 
