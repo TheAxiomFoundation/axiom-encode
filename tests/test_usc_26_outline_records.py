@@ -182,8 +182,8 @@ def test_a_label_ends_where_the_closing_passage_starts(monkeypatch, citation):
     for path, branch in branches.items():
         if branch.start < start < branch.end:
             assert path == _path(owner)
-    # A label that holds the passage without its entry ends where the passage starts, and
-    # every other label ends where it did.
+    # Without its entry the passage stands in labels below its provision. They end where
+    # it starts, and every other label, the provision too, ends where it did.
     _list(monkeypatch, (*_row(citation)[:3], None))
     for branch in _branches(text, citation):
         end = branches[branch.path].end
@@ -446,7 +446,7 @@ def _missed(*args) -> list[str]:
     return [x for x in _findings(*args) if ":structure]" in x]
 
 
-def test_a_file_that_cites_the_printed_places_misses_nothing(monkeypatch):
+def test_a_file_that_cites_the_printed_places_misses_no_provision(monkeypatch):
     _list(monkeypatch, _record(RULE, UNIT))
     assert _missed(RULE, UNIT, PLACES) == []
 
