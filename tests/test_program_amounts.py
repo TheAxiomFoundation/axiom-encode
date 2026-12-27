@@ -14,7 +14,13 @@ import yaml
 
 from axiom_encode import dated_rule_join, program_amounts, program_compiled
 from axiom_encode.program_assemble import run_programs
-from axiom_encode.program_compiled import CompileError, Number, Program
+from axiom_encode.program_compiled import (
+    CompileError,
+    Number,
+    Program,
+    Tools,
+    compile_program,
+)
 from axiom_encode.program_year_join import CHECKOUT_RULE_PATH
 
 YEAR = ("2027-01-01", "2027-12-31")
@@ -116,6 +122,10 @@ def _numbers(tree: dict) -> list[tuple[str, ...]]:
         (
             NONE_FITS | {"patterns": [_is(1), _is(404)]},
             [("1", "no_match 1"), ("404", "no_match 2")],
+        ),
+        (
+            NONE_FITS | {"subject": _two("sub", _asked("size"), _is(14))},
+            [("14", "no_match subject", "sub right"), ("2", "no_match 1")],
         ),
         (_all("max", _is(0), _asked("pay")), [("0", "max 1")]),
         (_two("mul", _is(0.05), _asked("pay")), [("0.05", "mul left")]),
@@ -229,6 +239,7 @@ def _derived(name: str, *versions: tuple, **fields) -> dict:
         days = {"effective_from": begins, "effective_to": ends[0] if ends else None}
         made.append({**days, "semantics": "scalar", "expr": tree})
     rule = {"id": f"{PAGES}/page#{name}", "name": name, "versions": made}
+    rule |= {"entity": "Household", "dtype": "decimal"}
     return rule | {key: made[-1][key] for key in ("semantics", "expr")} | fields
 
 
@@ -327,8 +338,10 @@ def test_each_output_is_named_and_nothing_that_no_output_reads() -> None:
     ],
 )
 def test_the_versions_that_hold_in_the_year_are_listed(versions, listed) -> None:
-    found = _listed(_program(_parameter("part", *versions)), outputs=["part"])
-    assert [(begins, older) for _, begins, older, _ in found] == listed
+    formulas = [(_is(number), *days) for number, *days in versions]
+    for part in (_parameter("part", *versions), _derived("part", *formulas)):
+        found = _listed(_program(part), outputs=["part"])
+        assert [(begins, older) for _, begins, older, _ in found] == listed
 
 
 def test_of_two_versions_with_one_first_day_the_later_one_counts() -> None:
@@ -443,6 +456,11 @@ def test_every_key_and_cell_of_a_table_is_listed(cells: dict, numbers: list) -> 
         ([_derived("out", id=5)], "an entry of derived has as its id: 5"),
         ([_derived("out") | {"name": 5}], "an entry of derived has as its name: 5"),
         ([_derived("out", new=5)], "an entry of derived has the unknown field 'new'"),
+        ([_derived("out") | {"versions": None}], "has as its versions: None"),
+        ([_derived("out", semantics="per_capita")], "its semantics: 'per_capita'"),
+        ([_derived("out", dtype="money")], "has as its dtype: 'money'"),
+        ([_derived("out", rounding="up")], "has as its rounding: 'up'"),
+        ([_derived("out", entity=None)], "has as its entity: None"),
         (
             [_derived("out") | {"versions": {}}],
             "an entry of derived has as its versions: {}",
@@ -451,7 +469,29 @@ def test_every_key_and_cell_of_a_table_is_listed(cells: dict, numbers: list) -> 
         ([_derived("out", (_is(5), None))], "a version has as its effective_from"),
         ([_derived("out", (_is(5), "2027-02-30"))], "out: not the form that the"),
         ([_derived("out", (_is(5), "20270101"))], "'20270101' is no day"),
-        ([_derived("out", (_all("max", {"kind": "x"}), "2027-01-01"))], "out: a form"),
+        ([_derived("out", (_is(79), ""))], "out: not the form that the"),
+        ([_derived("out", (_kind("decimal", "5%"), OLD))], "out: not the form that"),
+        (
+            [_derived("out", (_is(79), "2027-02-01", "2027-01-31"))],
+            "begins on 2027-02-01 and ends on 2027-01-31",
+        ),
+        # The formula beside the versions is read by itself. A yes isn't a 1.
+        (
+            [_derived("out", (_is(True), OLD), expr=_kind("bool", 1))],
+            "out: a value of the unknown kind 'bool': 1",
+        ),
+        # The place of the 23 needs the name on the other side.
+        (
+            [_derived("out", (_is_it(_is(23), "gt", _asked(_is(4))), OLD))],
+            "out: not the form that the",
+        ),
+        # What no answer reads has to be there too.
+        ([_derived("out"), _derived("other", (_rule("orphan"), OLD))], "reads orphan"),
+        (
+            [_derived("out", (_row("orphan"), OLD, "2018-12-31"), (_is(44), YEAR[0]))],
+            "reads orphan, which no parameters",
+        ),
+        ([_derived("out", (_all("max", {"kind": "x"}), "2027-01-01"))], "out: a node"),
         ([_parameter("out")], "out: it has no version"),
         ([_parameter("out", ({0: 5, 7: 6}, "2018-01-01"))], "other rows than row 0"),
         ([_parameter("out", ({7: 6}, "2018-01-01"))], "other rows than row 0"),
@@ -473,6 +513,15 @@ def test_a_program_of_another_form_is_refused(rules: list, why: str) -> None:
         (_compiled(formulas=[]), "the program has the unknown field 'formulas'"),
         (_compiled(extends="us:other"), "the program has as its extends: 'us:other'"),
         (_compiled(parameters={}), "the program has as its parameters: {}"),
+        (
+            _compiled(units=[{"name": "USD", "kind": "weighted", "factor": _is(71)}]),
+            "a unit of the unknown kind 'weighted'",
+        ),
+        (
+            _compiled(units=[{"name": "USD", "kind": "count", "minor_units": 2}]),
+            "a unit 'count' has the unknown field 'minor_units'",
+        ),
+        (_compiled(units=[{"name": "USD", "kind": "currency"}]), "minor_units: None"),
         (_compiled(relations=[{"name": "a", "arity": 2}] * 2), "has a twice"),
     ],
 )
@@ -483,8 +532,15 @@ def test_what_is_no_program_is_refused(compiled, why: str) -> None:
 
 def test_what_no_answer_reads_has_to_be_known_too() -> None:
     other = _derived("other", (_all("max", {"kind": "new"}), "2027-01-01"))
-    with pytest.raises(CompileError, match="other: a formula has a node of the unkn"):
+    with pytest.raises(CompileError, match="other: a node of the unknown kind 'new'"):
         _program(_derived("out"), other)
+
+
+def test_the_units_of_the_engine_are_known() -> None:
+    units = [{"name": "USD", "kind": "currency", "minor_units": 2}]
+    units += [{"name": kind, "kind": kind} for kind in ("count", "ratio", "duration")]
+    units += [{"name": "kWh", "kind": "custom", "label": "kilowatt hours"}]
+    _program(_derived("out", unit="USD", rounding="half_up"), units=units)
 
 
 # --- the command -------------------------------------------------------------------
@@ -530,6 +586,18 @@ def test_no_file_is_overwritten(folder: Path, capsys) -> None:
     assert not (folder / "nothing").exists()
 
 
+def test_a_file_that_comes_up_meanwhile_is_not_overwritten(folder, monkeypatch) -> None:
+    out, program = folder / "list.json", program_amounts.compile_program()
+
+    def compiled(*_) -> Program:
+        out.write_text("of somebody else")
+        return program
+
+    monkeypatch.setattr(program_amounts, "compile_program", compiled)
+    assert run_programs([*_argv(folder), "--json", str(out)]) == 2
+    assert out.read_text() == "of somebody else"
+
+
 @pytest.mark.parametrize("tool", ["composer", "engine"])
 def test_without_one_of_the_two_tools_there_is_no_list(folder, capsys, tool) -> None:
     assert run_programs(_argv(folder, **{tool: folder / "gone"})) == 2
@@ -571,7 +639,7 @@ def test_days_that_do_not_exist_are_refused(folder: Path) -> None:
     assert run_programs(_argv(folder, days=YEAR[::-1])) == 2
 
 
-# --- with the composer and the engine ----------------------------------------------
+# --- the build ---------------------------------------------------------------------
 
 
 def _file(root: Path, page: str, *rules: dict, imports=()) -> None:
@@ -598,6 +666,83 @@ def _made(name: str, formula, begins="2018-01-01", ends=None, **fields) -> dict:
     version |= {"effective_to": ends} if ends else {}
     about = {"name": name, **kind, "dtype": "Money", "unit": "USD"}
     return about | fields | {"versions": [version]}
+
+
+def _build(folder: Path, place: str, says: str | None = None, **program) -> Program:
+    """Build with a composer that copies the program file and an engine that says this."""
+
+    tools = []
+    says = json.dumps(_compiled(_derived("out"))) if says is None else says
+    for name, script in (
+        ("composer", 'cp "$1" "$3"'),
+        ("engine", f"cat > \"$5\" <<'END'\n{says}\nEND"),
+    ):
+        tools.append(folder / name)
+        tools[-1].write_text(f"#!/bin/sh\n{script}\n")
+        tools[-1].chmod(0o755)
+    file = folder / place
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_text(yaml.safe_dump({"outputs": ["out"]} | program))
+    return compile_program(folder / "rulespec-us", file, Tools(*tools))
+
+
+def _relation(name: str, kind="data_relation") -> dict:
+    return {"name": name, "kind": kind}
+
+
+BY_SIZE = _made("cap", 0) | {"indexed_by": "size"}
+BY_SIZE["versions"] = [{"effective_from": OLD, "values": {2: 698, 3: 887}}]
+
+
+@pytest.mark.parametrize(
+    ("one", "two", "own"),
+    [
+        (BY_SIZE, _made("cap", 572), []),
+        (BY_SIZE, _made("cap", "pay + 1"), []),
+        (_relation("cap"), _made("cap", 572), []),
+        (_relation("cap", "source_relation"), _made("cap", 572), []),
+        (_relation("cap"), _made("other", 1), [_made("cap", "pay + 1")]),
+    ],
+)
+def test_a_name_that_two_files_state_is_refused(tmp_path, one, two, own) -> None:
+    root, pages = tmp_path / "rulespec-us", ["one", "two"]
+    for rules in ((one, two), (two, one)):
+        for page, rule in zip(pages, rules, strict=True):
+            _file(root, page, rule)
+        _file(root, "root", imports=pages)
+        with pytest.raises(ValueError, match="both state cap") as refused:
+            _build(tmp_path, "p.yaml", imports=[f"{PAGES}/root"], rules=own)
+        places = ["the program file"] if own else [f"{PAGES}/one", f"{PAGES}/two"]
+        assert all(place in str(refused.value) for place in places)
+
+
+def test_two_relations_may_have_one_name(tmp_path) -> None:
+    root, imports = tmp_path / "rulespec-us", [f"{PAGES}/one", f"{PAGES}/two"]
+    _file(root, "one", _relation("cap"), _relation("sets", "source_relation"))
+    _file(root, "two", _relation("cap", "derived_relation"))
+    _build(tmp_path, "p.yaml", imports=imports)
+    with pytest.raises(ValueError, match="manual/gone has no readable module"):
+        _build(tmp_path, "p.yaml", imports=[*imports, f"{PAGES}/gone"])
+
+
+def test_a_field_that_is_there_twice_is_refused(tmp_path) -> None:
+    (tmp_path / "rulespec-us").mkdir()
+    says = json.dumps(_compiled(_derived("out", (_is(114), OLD))))
+    _build(tmp_path, "p.yaml", says)
+    twice = says.replace('"value": 114', '"value": 713, "value": 114')
+    with pytest.raises(CompileError, match="has the field 'value' twice"):
+        _build(tmp_path, "p.yaml", twice)
+
+
+def test_a_program_file_of_the_checkout_stands_below_programs(tmp_path) -> None:
+    for place in ("programs/us-xx/relief.yaml", "us-xx/programs/relief.yaml"):
+        _build(tmp_path, f"rulespec-us/{place}")
+    for place in ("relief.yaml", "docs/a.yaml", "programs/_old/a.yaml", "programs/a"):
+        with pytest.raises(CompileError, match=f"{place}: a program file of a check"):
+            _build(tmp_path, f"rulespec-us/{place}")
+
+
+# --- with the composer and the engine ----------------------------------------------
 
 
 @pytest.fixture
@@ -715,12 +860,15 @@ def test_the_engine_a_filter_and_a_rule_of_the_program_itself(real) -> None:
     seniors = {key: seniors[key] for key in ("name", "versions")}
     seniors |= {"kind": "derived_relation", "derived_relation": {"arity": 2}}
     seniors["derived_relation"] |= {
-        "source_relation": "member_of_home",
+        "source_relation": f"{PAGES}/root#relation.member_of_home",
         "entity": "Household",
         "member_relation": "senior_of_home",
         "slot_entities": slots,
     }
-    _file(real.root, "root", _made("count", "len(seniors)"), people, seniors)
+    rules = (_made("count", "len(seniors)"), people, seniors)
+    _file(real.root, "root", *rules, imports=["other"])
+    # A relation of the same name in another file is another one.
+    _file(real.root, "other", people)
     entry = {"name": "out", "pattern": "derived_formula", "formula": "count + 221"}
     entry |= {"entity": "Household", "dtype": "Money", "period": "Month"}
     entry |= {"unit": "USD", "effective_from": "2018-01-01"}
@@ -728,14 +876,6 @@ def test_the_engine_a_filter_and_a_rule_of_the_program_itself(real) -> None:
     # Not every engine version writes the first day of a rule without a last one.
     assert own in [("out", day, ["221 / add 2"]) for day in (None, OLD)]
     assert seniors == ("/root#relation.seniors", None, ["62 / filter / age >= ?"])
-
-
-def test_the_engine_a_parameter_and_a_rule_of_one_name(real) -> None:
-    _file(real.root, "one", _made("limit", 231))
-    _file(real.root, "two", _made("limit", "931 + pay"))
-    for order in (["one", "two"], ["two", "one"]):
-        _file(real.root, "root", _made("out", "limit"), imports=order)
-        assert "limit" in real()
 
 
 def test_the_engine_ages_as_keys_and_a_sign_in_a_sign(real) -> None:

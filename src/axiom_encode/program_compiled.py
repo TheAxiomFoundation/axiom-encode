@@ -4,16 +4,17 @@ The tools of the program build decide what an answer reads, and nothing here dec
 again. The years of one document are joined as the build joins them, the composer writes
 the program, and the engine compiles it. Then imports are followed, a doubled name is
 refused, a rule that ``sets`` another one has replaced it, and each formula is a tree.
-The join reads rule files. The rest looks at the compiled program alone.
+The join reads rule files, and so does the check that each name is there once. The rest
+looks at the compiled program alone.
 
 It leaves nothing out and changes nothing. A number is any integer, decimal or day in a
 formula, a table or the key of a table's row, and any text with a digit. Each one counts
-where it stands, as the engine writes it: -49 is ``0 - 49`` there, so a 0 and a 49. A
-parameter that is no table is read at row 0, so a 0 again.
+where it stands, as the engine writes it. For a minus in a formula it writes ``0 - 49``,
+so a 0 and a 49. A parameter that is no table is read at row 0, so a 0 again.
 
 It refuses what it doesn't know. Every part of the program has a known form, and the
-whole program is checked before anything is read. ``over_periods`` isn't known, because
-it reads other days too.
+whole program is checked before anything is read, also what no output reaches.
+``over_periods`` isn't known, because it reads other days too.
 
 Some digits in the program are no numbers of a rule: those in a name, how many a currency
 has after its point, the places in a relation, and the notes that the engine never reads.
@@ -34,7 +35,12 @@ from typing import Any
 
 import yaml
 
-from axiom_encode.program_year_join import check_composed_program, stage_joined_checkout
+from axiom_encode.program_year_join import (
+    check_composed_program,
+    is_copied,
+    require_each_name_once,
+    stage_joined_checkout,
+)
 
 _SECONDS = 900
 _ROOTS = "AXIOM_RULESPEC_REPO_ROOTS"
@@ -44,11 +50,16 @@ PARAMETER, DERIVED, RELATION = "parameters", "derived", "relations"
 #: What a field may hold. One that may be ``None`` may also be missing.
 _HOLDS: dict[str, Any] = {
     **{"word": str, "text": str | None, "count": int, "any": object, "no": type(None)},
-    **{"object": dict, "list": list, "versions": list | None, "words": list | None},
+    **{"object": dict, "list": list, "versions": list, "words": list | None},
     # What the reader follows: a value, a node of a formula, one that may be missing,
     # a list of them, and a name in the table that it's called after.
     **{"value": dict, "node": dict, "maybe": dict | None, "nodes": list},
     **{PARAMETER: str, DERIVED: str, RELATION: str},
+}
+_ONE_OF: dict[str, tuple[str | None, ...]] = {
+    "semantics": ("scalar", "judgment"),
+    "dtype": ("judgment", "bool", "integer", "decimal", "text", "date"),
+    "rounding": (None, "half_up", "half_even", "floor", "ceil"),
 }
 
 
@@ -62,14 +73,14 @@ _ARTIFACT = _form(any="metadata", text="engine_version", object="program")
 _ARTIFACT |= _form(count="artifact_format_version")
 _PROGRAM = _form(list="units relations parameters derived", any="module", no="extends")
 _ABOUT = _form(word="name", text="id unit source source_url corpus_citation_path")
-_ABOUT |= _form(versions="versions")
-_FORMULA = _form(word="semantics", node="expr")
+_FORMULA = _form(semantics="semantics", node="expr")
 _SLOTS = _form(count="current_slot related_slot")
 _RULES = {
-    PARAMETER: _ABOUT | _form(text="indexed_by"),
-    DERIVED: _ABOUT | _FORMULA | _form(text="entity dtype period rounding"),
+    PARAMETER: _ABOUT | _form(text="indexed_by", list="versions"),
+    DERIVED: _ABOUT | _FORMULA | _form(versions="versions", text="period"),
     RELATION: _form(word="name", count="arity", words="slot_entities"),
 }
+_RULES[DERIVED] |= _form(word="entity", dtype="dtype", rounding="rounding")
 _RULES[RELATION] |= _form(maybe="derivation")
 _DAYS = _form(word="effective_from", text="effective_to")
 _VERSION = {PARAMETER: _DAYS | _form(object="values"), DERIVED: _DAYS | _FORMULA}
@@ -97,6 +108,11 @@ _NODES = {
     "relation_member": _RELATED,
     "count_related": _RELATED | _form(maybe="where"),
     "sum_related": _RELATED | _form(node="value", maybe="where"),
+}
+_UNITS = {
+    "currency": _form(word="name", count="minor_units"),
+    **dict.fromkeys(("count", "ratio", "duration"), _form(word="name")),
+    "custom": _form(word="name label"),
 }
 _VALUES = {"bool": bool, "integer": int, "decimal": str, "text": str, "date": str}
 _SIGNS = {"eq": "==", "ne": "!=", "lt": "<", "lte": "<=", "gt": ">", "gte": ">="}
@@ -155,13 +171,27 @@ def _check(value: Any, fields: Mapping[str, str], what: str) -> None:
     if other := sorted(set(value) - set(fields)):
         raise CompileError(f"{what} has the unknown field {other[0]!r}")
     for field, holds in fields.items():
-        one = value.get(field)
-        fits = isinstance(one, _HOLDS[holds])
+        # The engine leaves out ``versions`` if there are none.
+        one = value.get(field, [] if holds == "versions" else None)
+        if holds in _ONE_OF:
+            fits = one in _ONE_OF[holds]
+        else:
+            fits = isinstance(one, _HOLDS[holds])
         if holds == "words":
             fits = fits and all(isinstance(word, str) for word in one or ())
         # Python takes a yes for a number.
         if not fits or (holds == "count" and isinstance(one, bool)):
             raise CompileError(f"{what} has as its {field}: {one!r}"[:200])
+
+
+def _check_kind(value: Any, known: Mapping[str, Mapping[str, str]], what: str) -> str:
+    """The kind of an object, if it's a known one with its own fields."""
+
+    kind = value.get("kind") if isinstance(value, dict) else None
+    if not isinstance(kind, str) or kind not in known:
+        raise CompileError(f"{what} of the unknown kind {kind!r}")
+    _check(value, {"kind": "word", **known[kind]}, f"{what} {kind!r}")
+    return kind
 
 
 def _day(day: str) -> str:
@@ -204,12 +234,8 @@ def _step(node: Mapping[str, Any], field: str, place: int | None) -> str:
 def _parts(node: Any, way: tuple[str, ...] = ()) -> Iterator[Number | Item]:
     """Every number of a formula, and every rule that it reads, in its order."""
 
-    kind = node.get("kind") if isinstance(node, dict) else None
-    if not isinstance(kind, str) or kind not in _NODES:
-        raise CompileError(f"a formula has a node of the unknown kind {kind!r}")
-    fields = _NODES[kind]
-    _check(node, {"kind": "word", **fields}, f"a node {kind!r}")
-    for field, holds in fields.items():
+    kind = _check_kind(node, _NODES, "a node")
+    for field, holds in _NODES[kind].items():
         value = node.get(field)
         if holds == "value":
             more = (f"default of {node['name']}",) if field == "default" else ()
@@ -235,7 +261,9 @@ def _cells(values: Mapping[str, Any], table: bool) -> Iterator[Number]:
 
 
 def _version(dated: Mapping[str, Any], parts: Iterable[Number | Item]) -> Version:
-    begins, ends = (day and _day(day) for day in map(dated.get, _DAYS))
+    begins, ends = (None if day is None else _day(day) for day in map(dated.get, _DAYS))
+    if ends is not None and ends < begins:
+        raise CompileError(f"a version begins on {begins} and ends on {ends}")
     parts = list(parts)
     numbers = tuple(part for part in parts if isinstance(part, Number))
     reads = tuple(dict.fromkeys(p for p in parts if not isinstance(p, Number)))
@@ -252,7 +280,7 @@ def _versions(table: str, rule: Mapping[str, Any]) -> Iterator[Version]:
             # The engine drops the days of a filter.
             yield _version({}, [source, *_parts(filters["predicate"], ("filter",))])
         return
-    versions = rule.get("versions") or []
+    versions = rule.get("versions", [])
     for version in versions:
         _check(version, _VERSION[table], "a version")
         if table == PARAMETER:
@@ -262,10 +290,12 @@ def _versions(table: str, rule: Mapping[str, Any]) -> Iterator[Version]:
         yield _version(version, parts)
     if table == PARAMETER and not versions:
         raise CompileError("it has no version")
-    if table == DERIVED and not versions:
-        yield _version({}, _parts(rule["expr"]))
-    elif table == DERIVED and any(rule[key] != versions[-1][key] for key in _FORMULA):
-        raise CompileError("its formula isn't the one of its last version")
+    if table == DERIVED:
+        undated = _version({}, _parts(rule["expr"]))
+        if not versions:
+            yield undated
+        elif any(rule[key] != versions[-1][key] for key in _FORMULA):
+            raise CompileError("its formula isn't the one of its last version")
 
 
 # --- the program -------------------------------------------------------------------
@@ -279,6 +309,8 @@ class Program:
         if (says := compiled["artifact_format_version"]) != _FORMAT:
             raise CompileError(f"the compiled program has format {says}, not {_FORMAT}")
         _check(compiled["program"], _PROGRAM, "the program")
+        for unit in compiled["program"]["units"]:
+            _check_kind(unit, _UNITS, "a unit")
         self._rules: dict[Item, Mapping[str, Any]] = {}
         self._versions: dict[Item, tuple[Version, ...]] = {}
         self._named: dict[str, Item] = {}
@@ -286,6 +318,9 @@ class Program:
             for rule in compiled["program"][table]:
                 _check(rule, fields, f"an entry of {table}")
                 self._add((table, rule["name"]), rule)
+        for versions in self._versions.values():
+            for item in (item for version in versions for item in version.reads):
+                self.rule(item)
 
     def _add(self, item: Item, rule: Mapping[str, Any]) -> None:
         table, name = item
@@ -304,7 +339,10 @@ class Program:
             self._versions[item] = tuple(_versions(table, rule))
         except CompileError as error:
             raise CompileError(f"{name}: {error}") from error
-        except (ArithmeticError, LookupError, RecursionError, ValueError) as error:
+        except (
+            *(ArithmeticError, AttributeError, LookupError, RecursionError),
+            *(TypeError, ValueError),
+        ) as error:
             raise CompileError(
                 f"{name}: not the form that the engine writes: {error!r}"
             ) from error
@@ -389,10 +427,27 @@ def _run(what: str, command: Sequence[object], tree: Path, work: Path) -> None:
         raise CompileError(f"the {what} refuses the program: {' '.join(said)[:1000]}")
 
 
+def _object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """An object of the compiled program, if it has no field twice."""
+
+    found: dict[str, Any] = {}
+    for field, value in pairs:
+        if field in found:
+            raise CompileError(f"the compiled program has the field {field!r} twice")
+        found[field] = value
+    return found
+
+
 def compile_program(root: Path, program_file: Path, tools: Tools) -> Program:
     """Build ``program_file`` from the checkout ``root`` as the program build does."""
 
     root, program_file = root.resolve(), program_file.resolve()
+    if root in program_file.parents:
+        place = program_file.relative_to(root)
+        if not is_copied(place):
+            raise CompileError(
+                f"{place}: a program file of a checkout is a .yaml file below programs/"
+            )
     with tempfile.TemporaryDirectory() as folder:
         work = Path(folder).resolve()
         composed, compiled = work / "composed.yaml", work / "compiled.json"
@@ -404,8 +459,9 @@ def compile_program(root: Path, program_file: Path, tools: Tools) -> Program:
         try:
             if joined is not None:
                 check_composed_program(joined, composed)
+            require_each_name_once(composed, tree)
             command = ["compile", "--program", composed, "--output", compiled]
             _run("engine", [tools.engine, *command], tree, work)
-            return Program(json.loads(compiled.read_bytes()))
+            return Program(json.loads(compiled.read_bytes(), object_pairs_hook=_object))
         except (OSError, RecursionError, UnicodeError, yaml.YAMLError) as error:
             raise CompileError(f"no program came out: {error!r}") from error

@@ -189,6 +189,30 @@ def check_composed_program(joined: JoinedCheckout, composed: Path) -> None:
         )
 
 
+def require_each_name_once(composed: Path, root: Path) -> None:
+    """Refuse a program with a parameter or a derived rule whose name is there twice.
+
+    The engine finds the two kinds by the name alone. Of a table and an amount with one
+    name it keeps the table, and gives it the address of the file that it reads last.
+    Relations may share a name, because the engine names each one with its file.
+    """
+    program = yaml.safe_load(composed.read_text())
+    if not isinstance(program, Mapping):
+        raise DatedRuleJoinError("the composed program is not a mapping")
+    modules, imports = _Modules((root,)), program.get("imports") or ()
+    scope = dated_rule_join.import_closure(map(str, imports), _Imports(modules))
+    _require_every_module_is_read(scope, modules)
+    stated: dict[str, tuple[str, bool]] = {}
+    files = {"the program file": program, **{name: modules[name] for name in scope}}
+    for file, payload in files.items():
+        for rule in payload.get("rules") or ():
+            relation = str(rule.get("kind")).endswith("_relation")
+            other, too = stated.get(name := str(rule.get("name")), (None, True))
+            if other and not (relation and too):
+                raise DatedRuleJoinError(f"{other} and {file} both state {name}")
+            stated[name] = (file, relation)
+
+
 def composed_program_roots(
     composed: Path, checkout: Path, roots: Sequence[Path]
 ) -> tuple[Path, ...]:
@@ -374,6 +398,19 @@ def _require_same_rule_as_the_build(checkout: Path) -> None:
         )
 
 
+def is_copied(file: Path) -> bool:
+    """True if the staged copy has this file, given by its place in the checkout."""
+    top, *folders = file.parts[:-1] or ("",)
+    kept = _is_top_directory(top) and _is_copied_name(file.name)
+    return kept and not any(folder.startswith((".", "_")) for folder in folders)
+
+
+def _is_copied_name(name: str) -> bool:
+    return name.endswith((".yaml", ".yml")) and not name.endswith(
+        (".test.yaml", ".test.yml")
+    )
+
+
 def _copy_yaml_tree(checkout: Path, root: Path) -> None:
     """Copy the program specs and the modules of each jurisdiction, byte for byte.
 
@@ -396,12 +433,7 @@ def _copy_yaml_tree(checkout: Path, root: Path) -> None:
                     raise DatedRuleJoinError(
                         f"{(source / name).relative_to(checkout)} is a symbolic link"
                     )
-        kept = [
-            name
-            for name in file_names
-            if name.endswith((".yaml", ".yml"))
-            and not name.endswith((".test.yaml", ".test.yml"))
-        ]
+        kept = [name for name in file_names if _is_copied_name(name)]
         if kept:
             destination = root / source.relative_to(checkout)
             destination.mkdir(parents=True, exist_ok=True)
