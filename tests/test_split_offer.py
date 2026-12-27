@@ -155,6 +155,8 @@ def test_only_the_rules_of_the_paragraph_are_offered(tmp_path):
         ("7 CFR 273.5(b)(1) as amended by Pub. L. 119-21", "in-unit"),
         ("7 CFR 273.5(b)(1)(xxxviii)(A)", "in-unit"),
         ("45 CFR part 273.5(b)(1)", "unclear"),
+        ("45 CFR Parts 273.5(b)(1)", "unclear"),
+        ("7 CFR 273.5(a) to 273.5(c)", "unclear"),
         ("Act section 5(b)(1)", "unclear"),
         ("45 CFR 273.5(b)(1)", "unclear"),
         ("7 CFR 271.5(b)(1)", "unclear"),

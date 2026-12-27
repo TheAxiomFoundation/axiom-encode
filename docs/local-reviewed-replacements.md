@@ -494,7 +494,9 @@ A listed rule can read a rule of another paragraph. The encode imports that rule
 when the module of that paragraph is in the context, and reads the name as an
 input when it is not. The split content check refuses a name that one new module
 states and another one declares as an input, so encode the paragraph that is read
-first, and keep its module in the checkout for the next one.
+first, keep its module in the checkout, and name that module with
+`--required-import-rulespec-path` in the next encode. Without the option an
+encode copies only the first modules of its own directory into the context.
 
 The prompt says that the source text decides: a listed name is used only where
 the text of the unit states the rule.

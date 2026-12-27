@@ -68,7 +68,7 @@ UNCLEAR: Final = "unclear"
 # A section number with the labels that directly follow it, or labels alone.
 _PLACE = re.compile(
     r"(?:(?P<title>[0-9]+)\s*(?:C\.?F\.?R\.?|U\.?S\.?C\.?)\s*"
-    r"(?:(?:part|section|sec\.|§+)\s*)*)?"
+    r"(?:(?i:parts?|sections?|sec\.|§+)\s*)*)?"
     r"(?P<number>(?<![0-9A-Za-z.])[0-9][0-9A-Za-z.\-]*[0-9A-Za-z])?"
     r"(?P<labels>(?:\([0-9A-Za-z]{1,10}\))*)"
 )
@@ -394,8 +394,8 @@ def load_split_section(
     if any(path.startswith(listed) for path in doubtful_start_modules()):
         raise ValueError(
             "encode --split-section-path: a module below "
-            f"{landed} is on the list of doubtful starts; give the path that the "
-            "section file has on the base branch"
+            f"{landed} is on the list of doubtful starts; when the section file has "
+            "another path on the base branch, give that path"
         )
     held = _held_modules(policy_repo_path, section, unit)
     if held:
