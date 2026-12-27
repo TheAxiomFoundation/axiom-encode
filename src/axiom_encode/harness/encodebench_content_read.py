@@ -47,6 +47,7 @@ from axiom_encode.harness.encodebench_content_packets import (
     NOT_COUNTED,
     NUMBER_GROUPS,
     PACKET_CASES,
+    PACKET_FORM,
     PRODUCTION,
     QUEUE_RESULTS,
     READER_PROGRAMS,
@@ -148,10 +149,12 @@ RIGHT, FAULT, UNSETTLED, OPEN = "right", "fault", "unsettled", "open"
 
 
 def protocol_sha256() -> str:
-    """The brief and the launch of a reader. Another one is another protocol."""
+    """The brief, the form of a packet and the launch of a reader. Another one is
+    another protocol."""
     launch = {
         "version": PROTOCOL_VERSION,
         "brief_sha256": sha256(brief()),
+        "packet_form": PACKET_FORM,
         "command": list(READER_COMMAND),
         "settings": READER_SETTINGS,
     }
@@ -211,9 +214,9 @@ def load_key(folder: Path) -> dict[str, Any]:
     key = json.loads((Path(folder) / "key.json").read_text(encoding="utf-8"))
     if key.get("schema") != KEY_SCHEMA:
         raise ContentReadError(f"{folder}: not a content read")
-    if key["brief_sha256"] != sha256(brief()):
+    if (key["brief_sha256"], key.get("packet_form")) != (sha256(brief()), PACKET_FORM):
         raise ContentReadError(
-            "the brief changed since the packets were built; finish this read with "
+            "the brief or the form of a packet changed since the packets were built; finish this read with "
             "the code that built it"
         )
     return key

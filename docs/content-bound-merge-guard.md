@@ -181,11 +181,9 @@ reason code and evidence.
      and `M` is at the path `_applied_encoding_manifest_path(P)` gives.
    - `Δ(H)` is exactly `{P, T, M}`, all added. Any other path gives `fail`,
      including `.github/**`, CODEOWNERS, a second module and the derived index
-     `.axiom/index/provisions_to_rules.json`. The live lane still permits the
-     index (`reviewed_pr_admission.INDEX_PATH`), because RuleSpec repositories
-     tracked it when that lane was built. `rulespec-us` stopped tracking it
-     (rulespec-us#2152), and an index outside the approved set could change
-     after the approval, so the guard is stricter.
+     `.axiom/index/provisions_to_rules.json`. The live lane refuses the index
+     too: `rulespec-us` stopped tracking it (rulespec-us#2152), and an index
+     outside the approved set could change after the approval.
    - `sha256(P)` and `sha256(T)` equal `manifest.applied_files`. Each blob read
      is checked against its Git object id.
    - `candidate.head_sha` is a commit of this PR, and `P` and `T` at that commit

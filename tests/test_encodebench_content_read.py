@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 from collections import Counter
@@ -390,7 +391,7 @@ def test_a_case_shows_its_text_dates_and_the_units_near_it(build):
 
 def test_a_long_case_is_cut_and_says_so(build, monkeypatch):
     monkeypatch.setattr(packets, "CASE_CHARACTERS", 10)
-    monkeypatch.setattr(packets, "CASE_LIMITS", ((1, 9, 1, 9, 9, 9),))
+    monkeypatch.setattr(packets, "CASE_LIMITS", ((1, 9, 1, 9, 9, 9, 0),))
     folder, _ = build(1)
     text = (folder / "cases" / "c001.txt").read_text()
     assert "Rule 1: a\n[cut here: 25 more characters]" in text
@@ -417,29 +418,232 @@ def test_the_units_that_the_module_names_come_before_its_neighbours(tmp_path, re
     assert "[us-xx/statute/1-6]" not in near and "[cut here: 8 more units]" in near
 
 
-def test_the_next_block_of_the_same_page_is_near(tmp_path):
+BLOCKS = "--- THE OTHER BLOCKS OF ITS PAGE"
+BESIDE = "--- THE UNITS BEFORE AND AFTER IT"
+SECTION = "--- THE SECTION IT STANDS IN"
+DAY = {"source_as_of": "2026-07-17", "expression_date": "2026-07-17"}
+
+
+def _view(tmp_path, bodies):
     from tests.test_evals import _write_test_corpus_release
 
-    # The file holds block 1 of every page, then block 2 of every page.
     rows = [
-        {
-            "citation_path": f"us-xx/manual/m/{page}/block-{block}",
-            "body": f"Page {page}, block {block}.",
-            "source_as_of": "2026-07-17",
-            "expression_date": "2026-07-17",
-        }
-        for block in range(1, 6)
-        for page in range(1, 10)
+        {"citation_path": c, "body": body, "heading": f"Head of {c[-9:]}", **DAY}
+        for c, body in bodies
     ]
-    release = _write_test_corpus_release(tmp_path / "blocks", rows)
-    case = _case(tmp_path, "us-xx/manual/m/5/block-3")
-    text, _ = packets.render_case(case, packets.CorpusView(release))
-    near = text.split("--- UNITS NEAR IT")[1]
-    assert all(f"[us-xx/manual/m/5/block-{n}]" in near for n in (1, 2, 4, 5))
+    return packets.CorpusView(_write_test_corpus_release(tmp_path / "view", rows))
+
+
+def _long(citations, size=3_000):
+    """Units whose last words are their name."""
+    return [(c, f"{'x' * size} end of {c.rpartition('/m/')[2]}.") for c in citations]
+
+
+def _shown(tmp_path, view, citation, title):
+    text, why = packets.render_case(_case(tmp_path, citation), view)
+    assert why is None
+    assert sum(t in text for t in (BLOCKS, BESIDE, SECTION)) == 1
+    own, rest = text.split(title)
+    return own, *rest.split("--- UNITS NEAR IT")
+
+
+def _room(monkeypatch, room):
+    limits = (None, None, 12, 2_500, 5_000, None, room)
+    monkeypatch.setattr(packets, "CASE_LIMITS", (limits,))
+
+
+def test_a_block_is_read_with_its_whole_page(tmp_path):
+    # The file holds block 1 of every page, then block 2 of every page.
+    view = _view(
+        tmp_path,
+        _long(
+            f"us-xx/manual/m/{p}/block-{b}" for b in range(1, 12) for p in range(1, 4)
+        ),
+    )
+    _, page, near = _shown(tmp_path, view, "us-xx/manual/m/2/block-3", BLOCKS)
+    ends = re.findall(r"end of 2/block-(\d+)\.", page)
+    assert ends == ["1", "2", *map(str, range(4, 12))]
+    assert "[us-xx/manual/m/2/block-4] Head of 2/block-4\n" in page
+    assert "m/1/" not in page and "cut here" not in page
+    assert "[us-xx/manual/m/2/block-" not in near
+
+
+def test_a_page_over_the_limit_shows_the_nearest_blocks_and_names_the_rest(
+    tmp_path, monkeypatch
+):
+    bodies = _long(f"us-xx/manual/m/1/block-{b}" for b in range(1, 9))
+    # A short block behind the limit is not shown out of its place.
+    bodies[7] = (bodies[7][0], "Short.")
+    view = _view(tmp_path, bodies)
+    _room(monkeypatch, 10_000)
+    _, page, _ = _shown(tmp_path, view, "us-xx/manual/m/1/block-4", BLOCKS)
+    assert re.findall(r"end of 1/block-(\d+)\.", page) == ["2", "3", "5"]
+    missing = page.split("[not shown, too long: ")[1].split("]")[0]
+    assert re.findall(r"block-(\d) \((\d+) char", missing) == [
+        ("1", "3018"),
+        ("6", "3018"),
+        ("7", "3018"),
+        ("8", "6"),
+    ]
+
+
+@pytest.mark.parametrize(
+    "kind", ["manual/m/page-", "guidance/m/", "regulation/m/page-"]
+)
+def test_a_page_shows_the_units_beside_it_whole(tmp_path, kind):
+    view = _view(tmp_path, _long(f"us-xx/{kind}{n}" for n in range(1, 8)))
+    _, page, near = _shown(tmp_path, view, f"us-xx/{kind}4", BESIDE)
+    assert re.findall(r"end of (?:page-)?(\d+)\.", page) == ["3", "5"]
+    assert f"[us-xx/{kind}2]" in near and "end of" not in near
+    _, page, _ = _shown(tmp_path, view, f"us-xx/{kind}1", BESIDE)
+    assert re.findall(r"end of (?:page-)?(\d+)\.", page) == ["2"]
+
+
+def test_a_long_unit_beside_a_page_shows_its_near_end(tmp_path, monkeypatch):
+    names = [f"us-xx/manual/m/page-{n}" for n in (1, 2, 3)]
+    view = _view(
+        tmp_path,
+        [
+            (names[0], "FAR " + "x" * 9_000 + " NEAR"),
+            (names[1], "A page."),
+            (names[2], "The next page."),
+        ],
+    )
+    _room(monkeypatch, 5_000)
+    _, page, _ = _shown(tmp_path, view, names[1], BESIDE)
+    assert "The next page." in page
+    assert "NEAR" in page and "FAR" not in page
+    assert f"[cut here: {9_009 - (5_000 - 14)} more characters]\nxxx" in page
+    # The long unit after a page: its beginning.
+    monkeypatch.undo()
+    view = _view(
+        tmp_path / "after",
+        [(names[0], "A."), (names[1], "NEAR " + "x" * 9_000 + " FAR")],
+    )
+    _room(monkeypatch, 5_000)
+    _, page, _ = _shown(tmp_path, view, names[0], BESIDE)
+    assert "NEAR" in page and "FAR" not in page
+
+
+def test_a_unit_beside_it_without_a_text_shows_the_rows_below_it(tmp_path):
+    view = _view(
+        tmp_path,
+        [
+            ("us-xx/manual/m/1", "One."),
+            ("us-xx/manual/m/2", ""),
+            ("us-xx/manual/m/2/a", "The rule of two."),
+            ("us-xx/manual/m/3", ""),
+        ],
+    )
+    _, page, _ = _shown(tmp_path, view, "us-xx/manual/m/1", BESIDE)
+    assert "rows below it)\n[us-xx/manual/m/2/a]" in page and "rule of two" in page
+
+
+PART = "(c)(1) A household with an elderly member has no limit."
+SECTION_TEXT = f"{'a' * 6_000} {PART} {'b' * 6_000} (z) This section ends."
+
+
+def _law(tmp_path):
+    return _view(
+        tmp_path,
+        [
+            ("us-xx/regulation/7/273/9", SECTION_TEXT),
+            ("us-xx/regulation/7/273/9/c", f"(c) Limits. {PART}"),
+            ("us-xx/regulation/7/273/9/c/1", PART.replace(" elderly", "\nelderly")),
+        ],
+    )
+
+
+def test_a_part_of_a_section_shows_the_widest_text_that_fits(tmp_path, monkeypatch):
+    unit = "us-xx/regulation/7/273/9/c/1"
+    view = _law(tmp_path)
+    _, page, near = _shown(tmp_path, view, unit, SECTION)
+    assert SECTION_TEXT in page and "cut here" not in page
+    assert "[us-xx/regulation/7/273/9]" not in near
+    assert "[us-xx/regulation/7/273/9/c]" in near
+    _room(monkeypatch, 4_000)
+    _, page, _ = _shown(tmp_path, view, unit, SECTION)
+    assert "[us-xx/regulation/7/273/9/c]" in page and "cut here" not in page
+
+
+@pytest.mark.parametrize("found", [True, False])
+def test_a_section_over_the_limit_shows_the_stretch_around_the_unit(
+    tmp_path, monkeypatch, found
+):
+    unit = "us-xx/regulation/7/273/9/c"
+    own = PART.replace(" elderly", "\nelderly") if found else "Other words."
+    view = _view(tmp_path, [(unit[:-2], SECTION_TEXT), (unit, own)])
+    _room(monkeypatch, 4_000)
+    _, page, _ = _shown(tmp_path, view, unit, SECTION)
+    assert (PART in page) is found
+    assert ("was not found" in page) is not found
+    cut = sum(int(n) for n in re.findall(r"\[cut here: (\d+) ", page))
+    assert cut + 4_000 == len(SECTION_TEXT)
+
+
+def test_a_long_section_is_cut_from_its_nearest_text(tmp_path, monkeypatch):
+    unit = "us-xx/regulation/7/273/9/c/1"
+    near = f"NEAREST {'n' * 6_000}"
+    view = _view(
+        tmp_path,
+        # The unit has no text: the first row below it gives its place.
+        [
+            (unit[:-4], SECTION_TEXT),
+            (unit[:-2], f"{near} {PART}"),
+            (unit, ""),
+            (f"{unit}/i", PART),
+        ],
+    )
+    _room(monkeypatch, 4_000)
+    _, page, _ = _shown(tmp_path, view, unit, SECTION)
+    assert "[us-xx/regulation/7/273/9/c]" in page and PART in page
+    _room(monkeypatch, 0)
+    _, page, _ = _shown(tmp_path, view, unit, SECTION)
+    size = len(f"{near} {PART}")
+    assert f"[not shown, too long: {unit[:-2]} ({size} characters)]" in page
+
+
+def test_a_section_of_a_statute_has_nothing_beside_it(tmp_path, release):
+    text, _ = packets.render_case(
+        _case(tmp_path, "us-xx/statute/1-5"), packets.CorpusView(release)
+    )
+    assert not any(title in text for title in (BLOCKS, BESIDE, SECTION))
+
+
+def test_the_page_goes_before_the_unit_is_cut(tmp_path):
+    names = [f"us-xx/manual/m/page-{n}" for n in (1, 2, 3)]
+    view = _view(tmp_path, _long(names[:1], 30_000) + _long(names[1:2], 80_000))
+    own, page, _ = _shown(tmp_path, view, names[1], BESIDE)
+    assert "end of page-2." in own and "cut here" not in own
+    assert "[not shown, too long: us-xx/manual/m/page-1 (30015 characters)]" in page
+
+
+def test_the_page_goes_before_the_rows_below_the_unit_are_cut(tmp_path):
+    names = [f"us-xx/manual/m/page-{n}" for n in (1, 2)]
+    rows = [(f"{names[1]}/{n}", f"{'y' * 1_600} row {n}.") for n in range(50)]
+    view = _view(tmp_path, [*_long(names[:1], 30_000), (names[1], "Head."), *rows])
+    own, page, _ = _shown(tmp_path, view, names[1], BESIDE)
+    assert "more rows]" not in own and all(f"row {n}." in own for n in range(50))
+    assert "not shown, too long" in page
+
+
+def test_packets_of_another_form_are_not_read(build, monkeypatch):
+    folder, key = build(4)
+    assert key["packet_form"] == packets.PACKET_FORM
+    reads.load_key(folder)
+    monkeypatch.setattr(reads, "PACKET_FORM", "three neighbours")
+    with pytest.raises(ContentReadError, match="form of a packet changed"):
+        reads.load_key(folder)
+
+
+def test_another_form_of_a_packet_is_another_protocol(monkeypatch):
+    before = reads.protocol_sha256()
+    monkeypatch.setattr(reads, "PACKET_FORM", "three neighbours")
+    assert reads.protocol_sha256() != before
 
 
 def test_named_units_stay_when_only_a_few_fit(tmp_path, release, monkeypatch):
-    monkeypatch.setattr(packets, "CASE_LIMITS", ((None, None, 1, 900, 900, None),))
+    monkeypatch.setattr(packets, "CASE_LIMITS", ((None, None, 1, 900, 900, None, 0),))
     case = _case(tmp_path, "us-xx/statute/1-5", "# us-xx/statute/1-44\n")
     text, _ = packets.render_case(case, packets.CorpusView(release))
     assert "[us-xx/statute/1-44]" in text.split("--- UNITS NEAR IT")[1]
