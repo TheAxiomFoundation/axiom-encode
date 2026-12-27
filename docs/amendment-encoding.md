@@ -66,13 +66,16 @@ because an act can renumber or move a paragraph that it does not declare. The ro
 keeps the document match when it declares no `amendment_target`, when it has no text
 of its own, when a declared target is in words, above a section or in a section that
 the release does not have, and when its text, heading or title can speak about the
-unit's section: it prints the number of the section (not in a date), a range around
-it, or a part of the Code or a whole act without a section number ("7 U.S.C. 2011 et
-seq.") (`harness/us_code_sections.py`).
+unit's section: it prints the number of the section (not in a date, a law number or as
+a paragraph), a range around it, or a part of the Code or a whole act without a section
+number ("7 U.S.C. 2011 et seq.", "Chapter 51 is amended", "The Act of 2008 (7 U.S.C.
+2011 note) is amended") (`harness/us_code_sections.py`).
 
 So ingest must declare each amended provision of the Code. Limits: a provision that the
-act names only by a section of the amended act ("section 8 of such Act"), or that it
-renumbers or moves without its number in the Code, is not seen. A module that cites
+act names only by a section of the amended act ("section 8 of such Act"), that it
+renumbers or moves without its number in the Code, or that it changes through words for
+the whole act without "is amended" ("In the Food and Nutrition Act of 2008, strike
+...") is not seen. A module that cites
 an act row as proof without that row among its documents gets no check of the start
 against the commencement date of the act.
 

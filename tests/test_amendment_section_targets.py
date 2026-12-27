@@ -9,6 +9,7 @@ import pytest
 
 from axiom_encode.corpus_attestation_carry import unit_object_digest
 from axiom_encode.harness import evals
+from axiom_encode.harness.us_code_sections import text_names_section
 from tests.test_evals import _write_test_corpus_release
 
 TITLE = "us/statute/7"
@@ -31,6 +32,7 @@ UNITS = {
     f"{TITLE}/2015/o/8": "Other program rules.",
     f"{TITLE}/2017/a": "The value of the allotment is reduced by 30 percent.",
     f"{TITLE}/2036a/c/5": "The allocation is fixed.",
+    f"{TITLE}/chapter-51": "Supplemental nutrition assistance program.",
     "us/statute/20/1087e/q": "A repayment plan.",
 }
 
@@ -227,3 +229,64 @@ def test_a_title_of_the_code_and_another_country_keep_the_document_match(tmp_pat
     assert _documents(danish, "dk/statute/benefit/section-2") == {
         "dk/statute/amendment-2027": False
     }
+
+
+NAMED = [
+    ("Section 661\u2014Deductions for trusts", "661"),
+    ("SEC. 661\u2014DEDUCTIONS", "661"),
+    ("in section 661\u2014by striking 'x'", "661"),
+    ("42 U.S.C. 1396\u20131396w\u20135", "1396a"),
+    ("42 U.S.C. 1396a-1396w-5", "1396p"),
+    ("42 U.S.C. 1396 through 1396w-5", "1396p"),
+    ("42 U.S.C. 1395c-1396w-5", "1395w-4"),
+    ("7 U.S.C. 2011-2036d-1", "2017"),
+    ("7 U.S.C. 2011 to 2036, inclusive", "2017"),
+    ("sections 2011(a)(1) through 2036", "2017"),
+    ("section 2011 of title 7 through section 2036 of such title", "2017"),
+    ("between sections 2011 and 2036", "2017"),
+    ("sections 2017-18", "2018"),
+    ("7 U.S.C. 2011 ff.", "2017"),
+    ("The Act of 2008, as amended by section 4001, is amended by striking x", "2017"),
+    ("The Act of 2008 (as amended by section 4001) is amended", "2017"),
+    ("The Act of 2008 (7 U.S.C. 2011 note) is amended", "2017"),
+    ("The Act, as in effect before this Act, is amended", "2017"),
+    ("The Internal Revenue Code of 1986 shall be amended", "661"),
+    ("Title XIX of the Social Security Act is repealed", "1396a"),
+    ("Chapter 51 is amended", "2017"),
+    ("Subchapter A of chapter 1 is amended", "661"),
+    ("The table of sections for part I of subchapter J", "661"),
+    ("Section 643(a) is amended. The Act of 2008 is amended", "2017"),
+    ("Section 643(a) is amended, and the Act of 2008 is amended", "2017"),
+    ("7USC2017", "2017"),
+    ("sections2017 and 2018", "2017"),
+    ("section 2017\u00b9", "2017"),
+    ("section 2017\u200b(a)", "2017"),
+    ("/us/usc/t7/s2017/a", "2017"),
+    ("section 1396r\u20138(k)", "1396r-8"),
+    ("in 2017(a), on January 1, 2017(b)", "2017"),
+]
+OTHERS = [
+    ("section 1396r\u20138(k)", "1396r"),
+    ("section 1396r-8(k)", "1396a"),
+    ("section 1396r-8(k)", "1397aa"),
+    ("7 U.S.C. 2036a(c)", "2036"),
+    ("sections 2011 to 2016", "2017"),
+    ("between sections 2011 and 2016", "2017"),
+    ("December 31, 2028", "2028"),
+    ("in fiscal year 2028", "2028"),
+    ("on 2028-12-31", "2028"),
+    ("Public Law 96-422", "422"),
+    ("Pub. L. No. 119-21", "21"),
+    ("paragraph (1) of section 643(a)", "1"),
+    ("Section 643(a) of the Internal Revenue Code of 1986 is amended", "661"),
+    ("Section 6(f) of the Act of 2008 (as amended by section 4) is amended", "2017"),
+    ("Section 1902 of title XIX of the Social Security Act is amended", "1397aa"),
+]
+
+
+@pytest.mark.parametrize(
+    ("text", "section", "named"),
+    [(*case, True) for case in NAMED] + [(*case, False) for case in OTHERS],
+)
+def test_the_sections_that_a_text_names(text, section, named):
+    assert text_names_section(text, section) is named
