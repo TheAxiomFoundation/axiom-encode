@@ -118,6 +118,17 @@ def _content(root: Path) -> Mapping[str, Any]:
     return content
 
 
+def _need_files(root: Path, what: str, fills: tuple[str, ...]) -> None:
+    """A ``FactsError`` if ``fills`` names a rule file that the checkout doesn't have."""
+
+    for ref in fills:
+        folder, _, rest = ref.partition("#")[0].partition(":")
+        if not rest or not (root / folder / f"{rest}.yaml").is_file():
+            raise FactsError(
+                f"{'/'.join(FACTS_FILE)}: {what} fills {ref}, and there is no such file"
+            )
+
+
 def load_facts(root: Path) -> dict[str, Fact]:
     """The listed facts of the checkout ``root`` by name."""
 
@@ -160,6 +171,8 @@ def load_facts(root: Path) -> dict[str, Fact]:
         if fact.name in facts:
             raise FactsError(f"{label}: fact {fact.name} is listed twice")
         facts[fact.name] = fact
+    for fact in facts.values():
+        _need_files(root, f"fact {fact.name}", fact.fills or ())
     return facts
 
 
@@ -222,4 +235,6 @@ def load_lists(root: Path) -> dict[str, StatedList]:
                     f"{stated.name}"
                 )
             filled[ref] = stated
+    for ref, stated in filled.items():
+        _need_files(root, f"list {stated.name}", (ref,))
     return filled

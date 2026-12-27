@@ -73,11 +73,11 @@ def _run(
     return ran.stdout
 
 
-def years_check(change: Change, before: str) -> list[str]:
-    """What main's script for later years has against the step from ``before``."""
+def years_check(change: Change, before: str, after: str) -> list[str]:
+    """What main's script for later years has against the step between two commits."""
     with tempfile.TemporaryDirectory() as name:
         root = str(change.root.resolve())
-        args = ["{script}", "--root", root, "--check", before, change.after.name]
+        args = ["{script}", "--root", root, "--check", before, after]
         said = _run(change, YEARS_SCRIPT, Path(name).resolve(), args)
     try:
         found = json.loads(said)

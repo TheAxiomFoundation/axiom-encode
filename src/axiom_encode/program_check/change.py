@@ -109,11 +109,15 @@ class Commit:
 
 
 class Change:
-    """One step from ``before`` to ``after``. ``main`` is where scripts come from."""
+    """One step from ``before`` to ``after``. ``main`` is where scripts come from.
+
+    ``notes`` is what the check has to say without refusing the change.
+    """
 
     def __init__(self, before: Commit, after: Commit, main: Commit) -> None:
         self.before, self.after, self.main = before, after, main
         self.root = main.root
+        self.notes: list[str] = []
 
     @cached_property
     def changed(self) -> list[str]:

@@ -160,9 +160,10 @@ Rules (each has a test in `tests/test_check_enforcement.py`):
   blocks.
 - `declare_check` refuses a second declaration of a check id with another
   `enforcement`.
-- Three checks are advisory:
+- Four checks are advisory:
   `complete-source-unit:source-explicit-conditions/gates-collapsed` (issue
-  #2300), `complete-source-unit:structure/marked-labels-unread` (issue #2904)
+  #2300), `complete-source-unit:structure/marked-labels-unread` (issue #2904),
+  `complete-source-unit:structure/paragraph-after-reference` (issue #3216)
   and `program:entity/cross-entity-read` (a report-only check of a compiled
   program, `axiom-encode program-entity-reads`; no validation path calls it).
   A test pins that list.
@@ -1700,6 +1701,56 @@ For `complete-source-unit:structure/branch-unencoded`, a clause ending in
 It still treats “clause (i), (ii), or” at the end of (ii) as a possible list
 of references split across lines.
 
+## Paragraphs after a finished sentence on the same line
+
+In U.S. units the outline can leave out a paragraph that begins inside a line, when
+words of a reference stand shortly before it: in `(a) Rent under this section. (b) Fees.`
+it has (a) alone. `complete-source-unit:structure/paragraph-after-reference` lists such
+places if it can't tell whether a rule covers them. It is advisory: a reviewer sees the
+list and looks, and nothing is refused. It is a step of its own beside the outline. The
+outline and every other finding stay as they are, also if the step fails.
+
+The list proves nothing. A rule can cover a place by a citation that this step doesn't
+read, such as `7 CFR § 273.4(b)`, or by an excerpt that is longer than the paragraph. A
+quoted sample can have the form of a paragraph.
+
+**What is listed.** Only this form: a full stop that ends a sentence, one space, a
+label in brackets, one space and a capital letter. The label is the next one after
+exactly one open paragraph, which the outline or this list has. The outline has no
+paragraph there and none with the same address. A listed paragraph goes from its
+label to the next paragraph of the outline or of the list.
+
+**What takes a place off the list.** One of these is enough:
+
+- a rule's `source:` that names this address in this unit. The part around it or a part
+  below it doesn't count;
+- a proof excerpt of a rule that the unit prints once, inside the paragraph, with a
+  word beside the label;
+- an entry of `module.deferred_outputs` for a part that holds the paragraph, with a
+  `reason` that cites this address in the form that the deferral check reads;
+- the paragraph says only "Omitted" or "Reserved". A repealed one is listed.
+
+For every other place the finding names the nearest citation: a `source:` that prints
+the label, or else the deferral around the place. There is one finding for the unit. It
+prints at most 20 places and counts the rest.
+
+Above its last label an address can differ from the law's, since the outline can have
+a level too many or too few there: 42 U.S.C. 1437f(o)(15) stands as (o)(O)(15). A rule
+that cites the law's own address leaves such a place on the list.
+
+**Not listed**, since it isn't clear:
+
+- a paragraph after a shortened word: `col. (2)`, `Pt. (b)`, `5 p.m. (c)`. A word in
+  capitals counts as shortened too, except for a short list of agencies and programs;
+- a paragraph after a semicolon, a colon, a page header such as "(Cont.)", or a
+  sentence with a closing quotation mark;
+- a paragraph that begins with a small letter, a quotation mark or two labels, as in
+  `(b)(1)`;
+- a paragraph inside double quotation marks, and every paragraph of a unit in which a
+  quotation never ends;
+- a first label, such as (1) or (i), and everything after a gap in its series;
+- (i) after (h) if (ii) comes before (j), and a label that fits two open series.
+
 ## Numbered subsections from the publisher's marks in New Zealand
 
 New Zealand rows print a subsection's number alone on its line. The text alone
@@ -2172,6 +2223,25 @@ words around it. It names no number if
 - a formula or a table of values anywhere in the module prints the number, or
 - a formula fits, but the evidence is assigned to other clauses
   ("Evidence that another clause needs").
+
+## Printed last days in poverty tables
+
+`complete-source-unit:tests/formula-branch-unwitnessed` takes a rate in a
+caption, such as "130% of the Federal Poverty Level", as a label if the rules
+hold exactly the rows of the table under it. The rules may state the last day
+that a row prints. For a row marked `1/1/25 - 12/31/25`:
+
+- the size table and the additional amount both state
+  `effective_to: 2025-12-31`, or neither does;
+- the lookup rule and its aliases may run over rows that follow each other
+  without a gap, and then end with the last of them;
+- a test case on the last day counts. A case after it doesn't, if the rules
+  state an end.
+
+Refused: any other end, an end on the largest size or the rate, and an end for a
+row that prints none. If the rules state an end, the check also refuses a table
+with overlapping or repeated rows, or with a printed end that isn't one
+readable date, such as `12/31/26*` or `9/31/26`.
 
 ## A dated share of the poverty level
 
