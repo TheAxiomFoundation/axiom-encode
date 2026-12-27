@@ -680,6 +680,42 @@ versions), in this order (`start_basis`):
   and is refused beside an "effective" date; an end ("no longer effective June
   30, 2024") and a date in an example count as an effective date. A slice is
   read alone: an "effective" date in the parent's lead-in is not seen.
+- `unchanged_since`: it is exactly the date since which the corpus proves the
+  row's text unchanged
+  ([`harness/text_unchanged_since.py`](../src/axiom_encode/harness/text_unchanged_since.py)).
+  The corpus compared the publisher's version of the section on every date of
+  eCFR's change list and wrote the first day of the unbroken period, with its
+  evidence, as `text_unchanged_since` on the row. The proved date takes the
+  place of the snapshot: it is a basis only when nothing else states a date
+  (the conditions of `snapshot` below), and then the snapshot is barred. A
+  proof that gives a unit no date, because of the text above it or because the
+  unit is a slice or composed, changes nothing: the snapshot stands or falls
+  as it does without the field. A field of any other form is no proof and bars
+  the snapshot. No earlier and no later day has
+  this basis. The value must be one object with exactly the known keys, a
+  known comparison method and the exact eCFR addresses of the row's own
+  section on that day, and its period must end on the row's `source_as_of`.
+  Every row from the section down to the unit must be stored with its text, and
+  the text above the unit must be proven and must print no date (a bare year
+  counts, as it does in the unit text), because a
+  dated lead-in ("Beginning October 1, 2026, the following apply:") dates the
+  paragraphs under it. eCFR prints a section's footnotes behind its last
+  paragraph. In one exact form ("[n] For guidance, see ... the DOJ Interim
+  Guidance published", with the publication day and the `FR` citation) they
+  bar only a unit that can cite one of them: when it, its heading or the text
+  above it prints a number of a footnote anywhere but in a paragraph marker
+  or inside a longer number, or prints the word "footnote" (eCFR prints the
+  same reference as `[1]` and as a bare `1`). A bare number that is glued to
+  another digit (`in 19961`) is not seen; no 273.4 paragraph has one. They must be the last text of
+  the section, one per block, numbered from `[1]` without a gap, each number
+  printed in the section. In any other form they count for every unit of the
+  section. A slice of a stored row and a unit composed of several
+  rows have no such date: the text above a slice is not separated from it, and
+  a row that was removed shows in none of the others. The date is a fact about
+  text ("in force at least since"), not an effective date, and it does not say
+  that no statute overrides the text. The encoder prompt and the text of the
+  two checks do not name this basis yet, because the model reads both; the
+  issue of a unit that has such a date names it.
 - `snapshot`: it is `source_as_of` or the evidence floor, and nothing states
   a date: the unit text prints none (`text_prints_any_date`: every form that
   a metadata string can print, from one shared pattern set, and also a bare
@@ -710,7 +746,8 @@ versions), in this order (`start_basis`):
   paragraphs under it too. Text that cannot be separated from its paragraphs, as
   for a slice, is read whole, and rows that cannot be read bar the snapshot; a
   parent that has no stored row says nothing. An end reads as a start here ("does
-  not apply after September 30, 2027"), which only takes the capture day away. An earlier or a
+  not apply after September 30, 2027"): it takes the capture day away, and it bars
+  a carried start before it. An earlier or a
   yearly date above takes nothing away. A manual block has no stored row above
   it, so the opening text of its page is not seen (#3015).
 
@@ -805,7 +842,8 @@ The basis says where the date stands. The `kind` says what the date is
 - `version`: the date of this version of the text, which does not show when the
   rule began. `Issue Date`, `Revision Date`, `Last revised` or `Last updated`
   stands directly in front of it, a field in `CURRENCY_DATE_FIELDS` states it
-  (also a current-through date), or the basis is `revision`.
+  (also a current-through date), or the basis is `revision` or
+  `unchanged_since`.
 - `snapshot`: the basis is `snapshot`.
 - `unclear`: nothing above shows the kind. This is the kind of an
   `expression_date` alone, because the corpus writes printed effective dates,
@@ -955,6 +993,16 @@ no start (`replacement_carry_refusal`). All of these hold:
   the rule prints a date, in the new or in the replaced module, whatever unit
   the text cites. The day on which the publisher last saved the page
   (`sitemap_lastmod`) bars the carry only where it bars the snapshot.
+- The text above the unit was read, and it prints no start word with a date after
+  the carried start, also when the unit itself prints a date. The reader is the
+  one of the `snapshot` basis: headings and own texts of the stored rows above. A
+  month with its year counts from its first day here. No record lifts this.
+  Limits: a parent that has no stored row says nothing; a year without a month
+  ("fiscal year 2021") and a date more than 30 characters after the start word
+  are not seen; "after October 2020" counts as a start in October, and "after
+  September 30, 2020" as one on that day; an end ("does not apply after September 30, 2027", "begin on or
+  before December 31, 2020") reads as a start and refuses the carry; so does a
+  dated sibling paragraph where the text above cannot be separated from it.
 
 For the unit text and the proof texts, a wider reader decides here
 (`carry_date_spans`). It also sees year ranges (`1994-95`, `2008/2009`), dates
@@ -992,7 +1040,8 @@ it. So the kind of a carried start is always `unclear`.
 Known limits of the rule:
 
 - A date in the surrounding text (`surrounding-context.txt`: the parent's own
-  text or the other blocks of a manual page) is neither a basis nor a barrier. A
+  text or the other blocks of a manual page) is no basis. It is a barrier only as
+  a later start above the unit, for the snapshot and for a carried start. A
   page that states "effective 09/02/2025" in another block gives its date-silent
   blocks no start from that date: they start at the snapshot or at a metadata
   date, which can be later than the true start. The prompt says the same.
