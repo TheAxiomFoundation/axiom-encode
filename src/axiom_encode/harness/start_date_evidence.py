@@ -1789,18 +1789,23 @@ def text_prints_date(text: str, value: date) -> bool:
 # The names are a closed list: the federal register and the state registers of
 # the numeric recall rule for history notes. A federal citation also writes the
 # date behind a comma ("62 FR 61344, November 17, 1997"). The volume can be
-# missing, because a quote can lose it.
-_FEDERAL_REGISTER = r"(?:FR|Fed\.[ \t]*Reg\.|Federal[ \t]+Register)"
-_STATE_REGISTER = "|".join(
-    name for names in STATE_REGISTER_REPORTERS.values() for name in names
+# missing, because a quote can lose it, but not before "FR", which can also name
+# a form.
+_FEDERAL_REGISTER = (
+    r"(?:\d{1,3}\s+FR|(?:\d{1,3}\s+)?(?:Fed\.[ \t]*Reg\.|Federal[ \t]+Register))"
+)
+_STATE_REGISTER = (
+    r"(?:\d{1,3}\s+)?(?:"
+    + "|".join(name for names in STATE_REGISTER_REPORTERS.values() for name in names)
+    + ")"
 )
 _REGISTER_PAGE = r"\d[\d,]*(?:\s?[-\u2013]\s?\d[\d,]*)?(?:,\s\d+)?"
-_ISSUE_DAY = r"[A-Z][a-z]{2,8}\.?\s\d{1,2},\s\d{4}"
+_ISSUE_DAY = r"[A-Z][a-z]{2,8}\.?\s+\d{1,2},\s+\d{4}"
 _REGISTER_CITATION_DATE = re.compile(
-    rf"(?<![\w.,/-])(?:\d{{1,3}}\s+)?(?:{_FEDERAL_REGISTER}|{_STATE_REGISTER})\s+"
+    rf"(?<![\w.,/-])(?:{_FEDERAL_REGISTER}|{_STATE_REGISTER})\s+"
     rf"{_REGISTER_PAGE}(?:\s\(Final\))?\s?\(\s?"
     rf"(?P<date>\d{{1,2}}/\d{{1,2}}/(?:\d{{4}}|\d{{2}})|{_ISSUE_DAY})(?=\s?\))"
-    rf"|(?<![\w.,/-])(?:\d{{1,3}}\s+)?{_FEDERAL_REGISTER}\s+"
+    rf"|(?<![\w.,/-]){_FEDERAL_REGISTER}\s+"
     rf"{_REGISTER_PAGE}\s?,\s(?P<day>{_ISSUE_DAY})(?!\d)"
 )
 

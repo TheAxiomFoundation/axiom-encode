@@ -291,6 +291,7 @@ _ISSUED = "The agency pays the allowance. "
         ("[Amdt. 132, 43 FR 47889 , Oct. 17, 1978]", "1978-10-17"),
         ("41 Pa.B. 6999 (January 1, 2012)", "2012-01-01"),
         ("13 DE Reg. 1335, 1340 (04/01/10)", "2010-04-01"),
+        ("90 FR 15041 (Apr. 7, \n2025)", "2025-04-07"),
         # A quote that lost the volume.
         ("DE Reg. 1335 (04/01/10)", "2010-04-01"),
         # The rule has its own date beside the issue.
@@ -333,6 +334,7 @@ def test_the_date_of_a_cited_register_issue_is_no_printed_start(text, start):
         ("The rate of DE Reg. (10/01/19)", "2019-10-01"),
         ("Section 308 (10/01/19)", "2019-10-01"),
         ("The FR 308 form, October 1, 2019", "2019-10-01"),
+        ("Use form FR 308, October 1, 2019, for claims", "2019-10-01"),
         ("23 DE Reg. 308, October 1, 2019", "2019-10-01"),
         ("62 FR 61344, effective October 1, 2019", "2019-10-01"),
     ],
