@@ -202,6 +202,18 @@ def require_each_name_once(composed: Path, root: Path) -> None:
     modules, imports = _Modules((root,)), program.get("imports") or ()
     scope = dated_rule_join.import_closure(map(str, imports), _Imports(modules))
     _require_every_module_is_read(scope, modules)
+    for target in scope:
+        # The engine looks here before it looks in the folder of the jurisdiction.
+        prefix, _, path = target.partition(":")
+        own, whole = f"rulespec-{prefix}", f"rulespec-{prefix.partition('-')[0]}"
+        before = [root if root.name == own else root / own]
+        if root.name != whole:
+            before.append(root / whole / prefix)
+        for folder in before:
+            if (first := folder / f"{path}{_MODULE_SUFFIX}").exists():
+                raise DatedRuleJoinError(
+                    f"{first.relative_to(root)} stands before the file of {target}"
+                )
     stated: dict[str, tuple[str, bool]] = {}
     files = {"the program file": program, **{name: modules[name] for name in scope}}
     for file, payload in files.items():

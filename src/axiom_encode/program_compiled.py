@@ -452,16 +452,19 @@ def compile_program(root: Path, program_file: Path, tools: Tools) -> Program:
         work = Path(folder).resolve()
         composed, compiled = work / "composed.yaml", work / "compiled.json"
         tree, spec = root, program_file
-        if (joined := stage_joined_checkout(root, program_file, work)) is not None:
-            tree, spec = joined.root, joined.spec
-        command = [tools.composer, spec, "-o", composed, "--rulespec-root", tree]
-        _run("composer", command, tree, work)
         try:
+            if (joined := stage_joined_checkout(root, program_file, work)) is not None:
+                tree, spec = joined.root, joined.spec
+            command = [tools.composer, spec, "-o", composed, "--rulespec-root", tree]
+            _run("composer", command, tree, work)
             if joined is not None:
                 check_composed_program(joined, composed)
             require_each_name_once(composed, tree)
             command = ["compile", "--program", composed, "--output", compiled]
             _run("engine", [tools.engine, *command], tree, work)
             return Program(json.loads(compiled.read_bytes(), object_pairs_hook=_object))
-        except (OSError, RecursionError, UnicodeError, yaml.YAMLError) as error:
+        except (
+            *(AttributeError, OSError, RecursionError, TypeError),
+            *(UnicodeError, yaml.YAMLError),
+        ) as error:
             raise CompileError(f"no program came out: {error!r}") from error

@@ -21,7 +21,10 @@ from axiom_encode.program_compiled import (
     Tools,
     compile_program,
 )
-from axiom_encode.program_year_join import CHECKOUT_RULE_PATH
+from axiom_encode.program_year_join import (
+    CHECKOUT_RULE_PATH,
+    require_each_name_once,
+)
 
 YEAR = ("2027-01-01", "2027-12-31")
 OLD = "2018-01-01"
@@ -723,6 +726,39 @@ def test_two_relations_may_have_one_name(tmp_path) -> None:
     _build(tmp_path, "p.yaml", imports=imports)
     with pytest.raises(ValueError, match="manual/gone has no readable module"):
         _build(tmp_path, "p.yaml", imports=[*imports, f"{PAGES}/gone"])
+
+
+@pytest.mark.parametrize(
+    ("checkout", "target", "first"),
+    [
+        ("rulespec-us", "us-xx:cap", "rulespec-us-xx/cap.yaml"),
+        ("rulespec-us", "us:cap", "cap.yaml"),
+        ("other", "us:cap", "rulespec-us/cap.yaml"),
+        ("other", "us-xx:cap", "rulespec-us/us-xx/cap.yaml"),
+    ],
+)
+def test_a_file_in_front_of_an_imported_one_is_refused(
+    tmp_path, checkout, target, first
+) -> None:
+    root, program = tmp_path / checkout, tmp_path / "composed.yaml"
+    program.write_text(yaml.safe_dump({"imports": [target]}))
+    text = yaml.safe_dump({"format": "rulespec/v1", "rules": [_made("cap", 572)]})
+    for place in (target.replace(":", "/") + ".yaml", first):
+        (root / place).parent.mkdir(parents=True, exist_ok=True)
+        (root / place).write_text(text)
+    with pytest.raises(ValueError, match=f"^{first} stands before the file of "):
+        require_each_name_once(program, root)
+    (root / first).unlink()
+    require_each_name_once(program, root)
+
+
+@pytest.mark.parametrize("rules", [["cap"], {"cap": 5}, 5, [5]])
+def test_a_file_with_rules_of_another_form_is_refused(tmp_path, rules) -> None:
+    page = tmp_path / "rulespec-us/us-xx/policies/manual/page.yaml"
+    page.parent.mkdir(parents=True)
+    page.write_text(yaml.safe_dump({"format": "rulespec/v1", "rules": rules}))
+    with pytest.raises(CompileError, match="no program came out"):
+        _build(tmp_path, "p.yaml", imports=[f"{PAGES}/page"])
 
 
 def test_a_field_that_is_there_twice_is_refused(tmp_path) -> None:
