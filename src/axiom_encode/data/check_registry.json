@@ -498,6 +498,19 @@
     {
       "category": "complete-source-unit:tests",
       "cause": "encoder_output",
+      "enforcement": "advisory",
+      "fix": "Read the sentences that print the amounts, and check for each group that the rule gives it the limit of its own sentence.",
+      "gate": "ci",
+      "id": "complete-source-unit:tests/limit-for-each-group",
+      "requires": "A reviewer compares the limit that a rule gives to each group with the sentences that print the limits.",
+      "severity": "important",
+      "site": "axiom_encode/harness/source_completeness.py:_companion_test_issues",
+      "title": "A yes/no decides between two printed limits",
+      "why": "Companion tests are the executed evidence that the encoding behaves as the source says. A source-stated output, branch, boundary, exception or rounding rule without a test can be wrong without any gate noticing."
+    },
+    {
+      "category": "complete-source-unit:tests",
+      "cause": "encoder_output",
       "fix": "Add a case with the clamped input below zero that asserts the clamped rule (and the downstream principal output when one exists), with a selected formula path that reaches the clamp. A zero input does not exercise the clamp. If guards prevent every below-zero input from reaching it, restate the formula or remove the redundant clamp rather than adding an impossible witness. For an entity output tested through `tables:`, write a separate case with exactly one row, an empty `input:`, and a one-item list assertion of the clamped rule.",
       "gate": "ci",
       "id": "complete-source-unit:tests/negative-clamp-unwitnessed",

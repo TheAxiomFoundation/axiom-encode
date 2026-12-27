@@ -51,7 +51,8 @@ PROGRAM_READS = "program:entity/cross-entity-read"
 MARKED_LABELS = "complete-source-unit:structure/marked-labels-unread"
 # Places in U.S. units that the outline leaves out (axiom-encode#3216).
 LEFT_OUT = "complete-source-unit:structure/paragraph-after-reference"
-ADVISORY_IDS = (GATES, MARKED_LABELS, LEFT_OUT, PROGRAM_READS)
+LIMIT_FOR_EACH_GROUP = "complete-source-unit:tests/limit-for-each-group"
+ADVISORY_IDS = (GATES, MARKED_LABELS, LEFT_OUT, LIMIT_FOR_EACH_GROUP, PROGRAM_READS)
 OTHER = "complete-source-unit:tests/output-unasserted"
 CITATION = "us-or/manual/odhs/open/page-644"
 SOURCE = "Households are eligible unless a member is disqualified."
@@ -1408,6 +1409,7 @@ ONLY_GATES_FIXTURE = "36596173514"
 GATES_AND_MORE_FIXTURE = "local-t2036-country-case-selection-20261113"
 GATES_CATEGORY = "[complete-source-unit:source-explicit-conditions]"
 LEFT_OUT_WORDS = "couldn't tell whether a rule covers these places"
+QUESTION_WORDS = "[complete-source-unit:tests] A question for the reviewer: "
 TESTS_FINDING = "[complete-source-unit:tests] missing paired case"
 
 
@@ -1446,8 +1448,9 @@ def test_the_committed_snapshot_pins_advisory_findings_apart():
         for finding in row["findings"]:
             assert not finding.startswith(GATES_CATEGORY), case_id
             assert LEFT_OUT_WORDS not in finding, case_id
+            assert not finding.startswith(QUESTION_WORDS), case_id
         for finding in row.get("advisory_findings", []):
-            assert finding.startswith(GATES_CATEGORY) or (
+            assert finding.startswith((GATES_CATEGORY, QUESTION_WORDS)) or (
                 finding.startswith("[complete-source-unit:structure]")
                 and LEFT_OUT_WORDS in finding
             ), case_id

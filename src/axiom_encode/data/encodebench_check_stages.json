@@ -68,6 +68,7 @@
     "complete-source-unit:tests/exception-pair-missing": "tests",
     "complete-source-unit:tests/formula-branch-unwitnessed": "tests",
     "complete-source-unit:tests/input-shadows-output": "tests",
+    "complete-source-unit:tests/limit-for-each-group": "tests",
     "complete-source-unit:tests/negative-clamp-unwitnessed": "tests",
     "complete-source-unit:tests/no-suite": "tests",
     "complete-source-unit:tests/nonapplicability-unwitnessed": "tests",
