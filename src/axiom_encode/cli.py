@@ -294,6 +294,7 @@ from .harness.evals import (
     REPAIR_ANSWER_REFUSED,
     VALIDATION_RETRY_CANDIDATE_MAX_FILE_BYTES,
     CodexLoginLinkError,
+    CorpusSourceUnit,
     ValidationRetryCandidate,
     _amendment_documents_visible_in_context_manifest,
     _bind_eval_result_payload,
@@ -324,6 +325,7 @@ from .harness.evals import (
     _validate_eval_result_artifacts,
     _validate_eval_suite_run_identity,
     _validate_signed_eval_result_verdict_evidence,
+    encoder_shown_heading,
     evaluate_artifact,
     is_rulemaking_source_identifier,
     load_eval_suite_manifest,
@@ -12044,16 +12046,19 @@ def _promotion_batch_review_cwd(
 
 
 def _review_surrounding_context(
-    source_attestation: Mapping[str, object], release: LocalCorpusRelease
+    source_attestation: Mapping[str, object],
+    release: LocalCorpusRelease,
+    source_unit: CorpusSourceUnit | None = None,
 ) -> _surrounding_context.SurroundingContext:
     """The text around the attested unit, as the encoder input holds it."""
 
-    from .harness.evals import review_surrounding_context
+    from .harness import evals
 
     requested = source_attestation.get("requested_corpus_citation_path")
-    return review_surrounding_context(
-        requested if isinstance(requested, str) else None, release
-    )
+    if not isinstance(requested, str):
+        return evals.review_surrounding_context(None, release, None)
+    shown_heading = evals.encoder_shown_heading(requested, release, source_unit)
+    return evals.review_surrounding_context(requested, release, shown_heading)
 
 
 def _promotion_generalist_review_record(
@@ -16885,7 +16890,7 @@ def _create_review_record(args) -> int:
             rulespec_relative=relative,
             advisory_context="" if replacement is None else replacement["context"],
             surrounding_context=_review_surrounding_context(
-                source_unit.source_attestation, corpus_release
+                source_unit.source_attestation, corpus_release, source_unit
             ),
         )
         issues = review.issues if isinstance(review.issues, list) else []
@@ -52624,7 +52629,9 @@ def _run_encode_attempt(
                             source_text=source_unit.body,
                             cwd=policy_repo_path,
                             surrounding_context=_review_surrounding_context(
-                                source_unit.source_attestation, corpus_release
+                                source_unit.source_attestation,
+                                corpus_release,
+                                source_unit,
                             ),
                         )
                     (
@@ -82890,6 +82897,9 @@ def _cmd_eval_suite_revalidate_with_signer(args, evidence_signing_key):
                 source_unit.amendment_documents,
                 Path(result.context_manifest_file),
                 expected_manifest_sha256=result.context_manifest_sha256 or "",
+            ),
+            shown_heading=encoder_shown_heading(
+                source_unit.requested, corpus_release, source_unit
             ),
         )
         validation_error = _eval_artifact_validation_error(

@@ -336,7 +336,8 @@ def test_revalidation_preserves_verified_reviewer_setting_in_signed_evidence(
         )
         effective_settings = []
 
-        def evaluate(*, skip_reviewers=False, **_kwargs):
+        def evaluate(*, shown_heading, skip_reviewers=False, **_kwargs):
+            assert shown_heading is None  # the unit has none; the reviewer is told
             effective_settings.append(skip_reviewers)
             return result.metrics
 

@@ -839,7 +839,7 @@ def review_coverage_evidence(
     }
 
 
-def _marked_block(marker: str, detail: str, text: str) -> str:
+def marked_block(marker: str, detail: str, text: str) -> str:
     """``text`` between two marker lines that carry its SHA-256.
 
     The text is candidate or source text. It cannot hold the closing line,
@@ -857,7 +857,7 @@ def _marked_block(marker: str, detail: str, text: str) -> str:
 def _data_block(label: str, chunk: TextChunk, index: int, count: int) -> str:
     """One chunk of a text as a marked block that names its byte range."""
 
-    return _marked_block(
+    return marked_block(
         f"{label} PART {index + 1} OF {count}",
         f" bytes {chunk.start}-{chunk.end}",
         chunk.text,
@@ -1024,7 +1024,7 @@ def chunked_review_prompts(
         if plan.outline is not None:
             sections += (
                 "\n## Module Outline (made from the candidate; data)\n"
-                + _marked_block("MODULE OUTLINE", "", plan.outline)
+                + marked_block("MODULE OUTLINE", "", plan.outline)
             )
         if call.rulespec is not None:
             sections += "\n## Module Content\n" + _data_block(
