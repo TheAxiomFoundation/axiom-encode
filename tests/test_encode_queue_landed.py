@@ -287,6 +287,34 @@ def test_a_quoted_format_is_a_module(tmp_path, capsys):
     ]
 
 
+def _dated(repo: Path, seconds: int, *argv: str) -> None:
+    """Run git in ``repo`` with both commit times set to ``seconds``.
+
+    The launch gets only the variables it needs, read by name, and a HOME of
+    its own, so neither the user's git config nor the rest of the
+    environment reaches it.
+    """
+
+    import os
+    import subprocess
+
+    home = repo.parent / "git-home"
+    home.mkdir(exist_ok=True)
+    stamp = f"{seconds} +0000"
+    launch = {
+        "PATH": os.environ.get("PATH", ""),
+        "HOME": str(home),
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_COMMITTER_DATE": stamp,
+        "GIT_AUTHOR_DATE": stamp,
+    }
+    subprocess.run(  # noqa: S603 - fixed argv in a test
+        ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com",
+         "-c", "commit.gpgsign=false", *argv],  # noqa: S607
+        check=True, capture_output=True, env=launch,
+    )  # fmt: skip
+
+
 def test_each_line_has_the_time_its_module_last_landed(tmp_path, capsys, clock):
     """Known-bad: the first head gave every line the time of the ref, so
     every landing rewrote every line of the published list."""
@@ -296,15 +324,7 @@ def test_each_line_has_the_time_its_module_last_landed(tmp_path, capsys, clock):
     new = repo / "us/regulation/7/273/13.yaml"
     new.write_text(module("us/regulation/7/273/13"))
     git(repo, "add", "-A")
-    environment = {"GIT_COMMITTER_DATE": f"{first + 86400} +0000"}
-    import os
-    import subprocess
-
-    subprocess.run(
-        ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com",
-         "commit", "--quiet", "-m", "land 13"],
-        check=True, env={**os.environ, **environment},
-    )  # fmt: skip
+    _dated(repo, first + 86400, "commit", "--quiet", "-m", "land 13")
     output = tmp_path / "landed.jsonl"
     argv = ["--rulespec", str(repo), "--ref", "main", "--output", str(output)]
     assert landed.main(argv) == 0
@@ -320,19 +340,6 @@ def test_each_line_has_the_time_its_module_last_landed(tmp_path, capsys, clock):
 
 
 # -------------------------------------------------------- third review
-
-
-def _dated(repo: Path, seconds: int, *argv: str) -> None:
-    import os
-    import subprocess
-
-    stamp = f"{seconds} +0000"
-    subprocess.run(  # noqa: S603 - fixed argv in a test
-        ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com",
-         "-c", "commit.gpgsign=false", *argv],  # noqa: S607
-        check=True, capture_output=True,
-        env={**os.environ, "GIT_COMMITTER_DATE": stamp, "GIT_AUTHOR_DATE": stamp},
-    )  # fmt: skip
 
 
 def test_landing_times_follow_merges_and_renames(tmp_path, capsys, monkeypatch):
