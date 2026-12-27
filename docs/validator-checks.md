@@ -2018,12 +2018,14 @@ a case asserts it, the check takes the asserted value, as for an imported amount
 holds only for an amount whose whole formula is one `sum_where(rows, amount, condition)`,
 one `count_where(rows, condition)` or one `table[key]`, with a name for each argument and a
 key that has a value of its own. The condition may be a `Judgment` on the person in the
-same file if this file's cases assert it with a yes and with a no, both for the version of
-its formula that the household's case uses. The two answers may come from different cases,
-so they don't prove that one household has both. An undetermined answer shows neither.
-With a branch, a second term, a number or a `rounding` field beside it, the amount has no
-value, as before. So give the sum or the cell a rule of its own and assert that rule in
-each case. The engine works out the amount of every case, so a wrong asserted amount fails
+same file. This file's cases must then assert it with `holds` and with `not_holds`, and
+neither it nor anything of the file that it reads may have a second version. The two
+answers may come from different cases, so they don't prove that one household has both. An
+undetermined answer shows neither. In the formula that uses such an amount, each name may
+stand only once; a rule that the formula reads isn't searched for the same name. With a
+branch, a second term, a number or a `rounding` field beside it, the amount has no value,
+as before. So give the sum or the cell a rule of its own and assert that rule in each
+case. The engine works out the amount of every case, so a wrong asserted amount fails
 there. What a reader loses: the check doesn't see which rows a sum adds up, so a sum over
 the wrong persons gets no finding. A printed limit on such an amount ("more than $35") is
 refused as before, and so is a rounding on a sum.

@@ -37944,7 +37944,10 @@ def _formula_branch_test_witnesses(
     )
     witnesses: set[tuple[str, str]] = set()
     row_conditions = _row_conditions_shown_both_ways(
-        principal_rules, asserted_by_rule, local_module
+        principal_rules,
+        operand_declarations or principal_rules,
+        asserted_by_rule,
+        local_module,
     )
     for rule_name in sorted(rule_names):
         rule = principal_rules[rule_name]
@@ -38035,9 +38038,11 @@ def _formula_branch_test_witnesses(
                 require_corroborated_dependencies=True,
                 local_corroboration=local_corroboration,
                 recorded_counts=recorded_counts,
-                row_conditions=_row_conditions_of_case(
-                    row_conditions, case, principal_rules, local_module
-                ),
+                row_conditions=row_conditions
+                if _case_outputs_belong_to_local_module(
+                    case, principal_rules, local_module
+                )
+                else frozenset(),
                 annual_evidence=annual_evidence,
                 measurement_evidence=measurement_evidence,
                 formula_environment=formula_environment,
@@ -40088,9 +40093,13 @@ def _reached_local_formula_dependency_names(
     """Return every local derived rule reached by one formula execution.
 
     An amount that is one sum or count over rows ends there with its condition, if
-    that is one of ``row_conditions``: a rule of each row has no one value here.
+    that is one of ``row_conditions``: a rule of each row has no one value here. This
+    holds only if each name stands once in the formula.
     """
 
+    names = _FORMULA_IDENTIFIER.findall(execution.leaf)
+    if len(names) != len(set(names)):
+        row_conditions = frozenset()
     selector_environment = _case_formula_identifier_environment(
         case,
         formula_environment=formula_environment,
@@ -43063,58 +43072,41 @@ def _row_condition(
 
 def _row_conditions_shown_both_ways(
     principal_rules: Mapping[str, dict[str, Any]],
+    declarations: Mapping[str, dict[str, Any]],
     asserted_by_rule: Mapping[str, Sequence[dict[str, Any]]],
     local_module: str | None,
-) -> frozenset[tuple[str, int]]:
+) -> frozenset[str]:
     """Judgments of a person that this module's cases assert as a yes and as a no.
 
-    Each stands with the version of its formula: both answers must come from it. An
-    answer that is undetermined shows neither; any other value spoils the evidence.
+    Both answers must come from one formula, so neither the rule nor anything of this
+    file that it reads may have a second version. An undetermined answer shows
+    neither; an answer that the runner doesn't take spoils the evidence.
     """
 
     shown = set()
     for name, rule in principal_rules.items():
         if rule.get("dtype") != "Judgment" or rule.get("entity") != "Person":
             continue
-        answers: dict[int | None, set[bool | None]] = {}
+        answers: set[str] = set()
         for case in asserted_by_rule.get(name, ()):
-            if not _case_outputs_belong_to_local_module(
+            if _case_outputs_belong_to_local_module(
                 case, principal_rules, local_module
             ):
-                continue
-            asserted = _test_case_asserted_output_value(case, name)
-            rows = asserted if isinstance(asserted, list) else [asserted]
-            version = _selected_rule_formula_version_index(rule, case)
-            answers.setdefault(version, set()).update(
-                _boolean_value(value)
-                for value in rows
-                if str(value).strip().lower() != "undetermined"
-            )
-        shown.update(
-            (name, version)
-            for version, values in answers.items()
-            if version is not None and values == {True, False}
-        )
+                asserted = _test_case_asserted_output_value(case, name)
+                rows = asserted if isinstance(asserted, list) else [asserted]
+                # As the runner reads the expected value of a judgment.
+                answers |= {
+                    str(value).strip().lower().replace("-", "_") for value in rows
+                }
+        if answers - {"undetermined"} != {"holds", "not_holds"}:
+            continue
+        reads = {name, *_rule_transitive_read_names(name, principal_rules)}
+        if all(
+            len(declarations[item].get("versions") or ()) < 2
+            for item in reads & declarations.keys()
+        ):
+            shown.add(name)
     return frozenset(shown)
-
-
-def _row_conditions_of_case(
-    shown: frozenset[tuple[str, int]],
-    case: dict[str, Any],
-    principal_rules: Mapping[str, dict[str, Any]],
-    local_module: str | None,
-) -> frozenset[str]:
-    """The conditions that are shown both ways in the version this case uses."""
-
-    if not shown or not _case_outputs_belong_to_local_module(
-        case, principal_rules, local_module
-    ):
-        return frozenset()
-    return frozenset(
-        name
-        for name, version in shown
-        if version == _selected_rule_formula_version_index(principal_rules[name], case)
-    )
 
 
 def _formula_execution_reached_names(
