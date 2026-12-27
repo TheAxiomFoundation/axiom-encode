@@ -35,6 +35,8 @@ The second lock takes the signature check from `program_assemble` and asks the g
 - a pin refresh of any other file, under the conditions below,
 - a migration that corrects the metadata of an older file or gives its rules an end date, in the change that brings the migration's receipt.
 
+Below a program, `programs assemble --check` requires a signed record of the page that states a time and names an encoder run. The page's newest signed record has to list the page as it is now.
+
 A record with `manual_exception` doesn't count. The guard also replays a migration and compares the corpus release, the waivers and the encoder's version. This check doesn't.
 
 **New pins in a file that the encoder didn't make.** A signed replacement changes a file, and other files pin that file by its sha256. Those pins have to change with it. A file without a record of the encoder may take them if all of this holds:
