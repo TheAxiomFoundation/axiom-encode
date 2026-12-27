@@ -395,7 +395,7 @@ def parse(raw):
         else:
             require(
                 registry._review_date(registry._one_line(row["reviewed_at"], "date"))
-                <= date.today()
+                <= registry.utc_today()
             )
         if extra == "pair":
             pair = row[extra]
