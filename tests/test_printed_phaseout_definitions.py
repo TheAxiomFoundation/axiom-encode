@@ -279,6 +279,29 @@ def test_an_import_stays_open_when_only_an_input_of_this_module_changes(values):
     assert _open(_imported(_module()), cases) == {"threshold"}
 
 
+@pytest.mark.parametrize("module", [HERE, "us:statutes/26/32/c/2#"])
+@pytest.mark.parametrize("imported", [True, False])
+@pytest.mark.parametrize(
+    ("values", "shown"),
+    [
+        (("holds", "holds"), set()),
+        ((False, False), set()),
+        (("holds", "true"), {"threshold"}),
+        ((True, "true"), {"threshold"}),
+        ((False, 0), {"threshold"}),
+        ((1, 1.0), {"threshold"}),
+        (([{"counts": True}], [{"counts": 1}]), {"threshold"}),
+    ],
+)
+def test_every_other_input_is_written_alike(values, shown, imported, module):
+    # The engine takes each of these pairs for equal, so only the earned income differs.
+    cases = _imported_cases() if imported else _cases()
+    payload = _imported(_module()) if imported else _module()
+    for case, value in zip(cases[:2], values):
+        case["input"][module + "input.classification"] = value
+    assert _open(payload, cases) == shown
+
+
 @pytest.mark.parametrize("name", ["TY2027", 2027, None])
 def test_the_period_of_a_pair_may_have_a_name(name):
     pair = _changed_pair(
@@ -516,6 +539,19 @@ def _changed_pair(change):
         lambda pair: [
             case["period"].update(name=name) for case, name in zip(pair, "AB")
         ],
+        lambda pair: [
+            case["period"].update(name=name)
+            for case, name in zip(pair, ("holds", "true"))
+        ],
+        lambda pair: [
+            case["period"].update(name=name) for case, name in zip(pair, (1, True))
+        ],
+        # Another kind of period, a field that the form doesn't have, another spelling.
+        lambda pair: [
+            case["period"].update(period_kind="custom", name="annual") for case in pair
+        ],
+        lambda pair: [case["period"].update(annotation="ordinary") for case in pair],
+        lambda pair: [case["period"].update(end="20271231") for case in pair],
         # A year alone, for one case or for both.
         lambda pair: pair[0].update(period=2027),
         lambda pair: pair[1].update(period="2027"),

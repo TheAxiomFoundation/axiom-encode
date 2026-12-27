@@ -243,7 +243,8 @@ def _printed_cells(text: str, word: str, column: str) -> dict[int, Any] | None:
 def _is_the_year(period: Any, year: str) -> bool:
     """Whether a case's period is the whole tax year of the section.
 
-    The period may have a name. A year alone is none: the validator refuses it.
+    It has these three fields, the dates written as YYYY-MM-DD, and may have a name.
+    A year alone is none: the validator refuses it.
     """
 
     return isinstance(period, dict) and {
@@ -253,6 +254,15 @@ def _is_the_year(period: Any, year: str) -> bool:
         "start": f"{year}-01-01",
         "end": f"{year}-12-31",
     }
+
+
+def _same(left: Any, right: Any) -> bool:
+    """Whether two values are written alike.
+
+    The engine takes "holds" and "true" for equal, and Python takes false and 0.
+    """
+
+    return repr(left) == repr(right)
 
 
 def _shows_earned_income(
@@ -272,9 +282,7 @@ def _shows_earned_income(
             or not _is_the_year(case.get("period"), section.year)
             for case in pair
         )
-        or not sc._formula_runtime_values_equal(
-            *(case["period"].get("name") for case in pair)
-        )
+        or not _same(*(case["period"].get("name") for case in pair))
         or not sc._cases_differ_by_one_input(*pair)
         or not sc._cases_have_same_output_keys(*pair)
     ):
@@ -285,6 +293,13 @@ def _shows_earned_income(
     if set(results) != {True, False}:
         return False
     met, unmet = pair[results.index(True)], pair[results.index(False)]
+    changed = [
+        key
+        for key, value in met["input"].items()
+        if not _same(value, unmet["input"][key])
+    ]
+    if len(changed) != 1:
+        return False
     adjusted, earned, children = (
         [
             sc._rulespec_runtime_decimal(
@@ -313,9 +328,5 @@ def _shows_earned_income(
         # It has no value here. The adjusted gross income doesn't meet the amount, so
         # the true result says that the earned income does, and is the greater one;
         # the false result says that it doesn't.
-        return earned == [None, None] and not any(
-            key.startswith(section.module)
-            and not sc._formula_runtime_values_equal(value, unmet["input"][key])
-            for key, value in met["input"].items()
-        )
+        return earned == [None, None] and not changed[0].startswith(section.module)
     return None not in earned and meets(earned[0]) and earned[1] < adjusted[1]
