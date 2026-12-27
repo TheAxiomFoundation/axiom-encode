@@ -43,8 +43,10 @@ the inputs that it ``fills``. If one of them means something else, its page need
 another name.
 
 A ``choice`` is one entry of a fixed list, which the rules know by its number. The
-fact names every number that stands for an entry (``codes``). An age or a number of
-months is no choice: write it as a number.
+fact names every number that stands for an entry (``codes``), for whoever asks the
+question. That's all the codes are for. They excuse no number in a rule: the list of
+older amounts (``program_amounts``) names a code like any other number. An age or a
+number of months is no choice: write it as a number.
 
 A list is what somebody states once, such as the people of a household, with every
 relation that it fills. It ``holds`` everybody or only some of the people. That is

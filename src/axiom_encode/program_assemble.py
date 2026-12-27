@@ -3235,7 +3235,7 @@ def run_programs(argv: Iterable[str]) -> int:
             "(--dry-run | --check)\n"
             "       axiom-encode programs slots --root R --program P\n"
             "       axiom-encode programs amounts --root R "
-            "(--slot-map S | --program-file P) --from DAY --to DAY",
+            "--program-file P --composer C --engine E --from DAY --to DAY",
             file=sys.stderr,
         )
         return 2

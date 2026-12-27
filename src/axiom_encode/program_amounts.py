@@ -5,29 +5,31 @@ like an age limit, or it may be last year's, like an amount that is printed anew
 every year. The files don't say which. This names every such amount, so that
 somebody can look at each one.
 
-**What counts.** Every version of a rule or parameter that an output rests on, on any
-day of the year, if it states a number and began before the year. A longer time is
-asked about year by year from its first day. A number is what
-``program_formula_use.formula_numbers`` says: every number and quoted day of the
-formula or of a table's cells, whatever it means and however it is written. A rate, an
-age, 12 months and 100 percent count too. A text that can't be read counts, and so do
-a rule without versions and a version without a first day.
+It reads the compiled program (``program_compiled``), so it sees what the engine sees.
+The files give only what the compiled program doesn't know: the place where a version
+is written. It's found by the rule's address and the version's first day. If that isn't
+exactly one place, the report stops and names the rule.
+
+**What counts.** Every version that an output rests on, on any day of the year, if it
+states a number and began before the year. A longer time is asked about year by year
+from its first day. ``program_compiled`` says what a number is. A version whose only
+numbers are zeros inside a larger formula is listed too, but not as an amount.
 
 **What doesn't count,** because the files show that the amount is this year's:
 
 * its file stands in a year that ``.axiom/dated-rule-series.json`` declares, and the day
   is one of that year;
-* the version lasts one year at most, by its own last day or because a later version of
-  the rule begins. A last day further away says when a law expires, and not that the
-  amount stays the same until then.
+* the engine never takes the version again once a year has passed since its first day,
+  because of its last day or of a later version. A last day further away says when a law
+  expires, and not that the amount stays the same until then. The days of a filter
+  (``derived_relation``) don't matter, because the engine drops them.
 
-Each amount has the address of its rule and a hash of what the rule says there. The hash
-changes with the version, its proof, the rule's type or unit. It stays when only the
-pins of imported files change, or another version of the rule.
+Each amount has the address of its rule and a hash of the version: its numbers or
+formula, its days, and the rule's kind, type and unit. The quotation that proves it isn't
+part of the hash.
 
 If a rule behind an output has no version on some day, the list says so. What only that
-rule reads isn't counted from then on. A name that two loaded files define is unclear,
-and nothing behind it is counted.
+rule reads isn't counted from then on.
 """
 
 from __future__ import annotations
@@ -37,58 +39,71 @@ import hashlib
 import json
 import re
 import sys
-from collections.abc import Collection, Iterable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from collections.abc import Iterable, Iterator, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
 import yaml
 
-from axiom_encode.dated_rule_join import DESCRIPTIVE_RULE_FIELDS, DatedRuleJoinError
+from axiom_encode.dated_rule_join import (
+    DESCRIPTIVE_RULE_FIELDS,
+    DatedRuleJoinError,
+    Series,
+)
 from axiom_encode.program_assemble import (
     AssembleError,
+    Module,
     Rule,
-    Walk,
-    Way,
     _day_after,
-    _load_inputs,
-    _not_in_force,
-    load_slot_map,
-    program_scope_targets,
-    program_transformations,
-    walk,
+    _module_rules,
+    _rule_lines,
 )
-from axiom_encode.program_facts import Fact, FactsError, load_facts
-from axiom_encode.program_formula_use import formula_numbers
+from axiom_encode.program_compiled import (
+    RELATION,
+    CompileError,
+    Item,
+    Number,
+    Program,
+    Tools,
+    compile_program,
+)
 from axiom_encode.program_slots import load_closure
-from axiom_encode.program_years import Years, load_years
+from axiom_encode.program_years import load_years
 
 AMOUNTS_SCHEMA = "axiom-encode/program-older-amounts/v1"
 _DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
-_DAYS = frozenset({"effective_from", "effective_to", "from", "to"})
-_VERSION_OF_ATOM = re.compile(r"versions\[(\d+)\]\.?")
-#: The engine drops the days of a filter, so each of its versions holds always.
-_FILTER = "derived_relation"
-#: Fields of a hand-written program's entry that say nothing about its value.
-_ENTRY_FIELDS = frozenset(
-    {"name", "pattern", "entity", "dtype", "period", "unit", "effective_from", "source"}
-)
+_SHOWN = 6
 
 
 @dataclass(frozen=True)
 class OlderAmount:
     """One version of a rule that states a number and began before the year."""
 
+    #: The rule where the version is written.
     rule: Rule
-    #: Its place among the rule's versions; ``None`` for a rule without versions.
-    version: int | None
-    begins: str
-    ends: str | None
-    numbers: tuple[str, ...]
-    sha256: str
+    #: Its place among the rule's versions.
+    version: int
+    numbers: tuple[Number, ...]
+    #: The addresses under which the program holds it.
+    rules_in_program: tuple[str, ...]
     #: The outputs that rest on it.
     read_by: tuple[str, ...]
+
+    @property
+    def begins(self) -> str:
+        return self.rule.days[self.version][0]
+
+    @property
+    def counts(self) -> bool:
+        """False if it holds only zeros inside a larger formula."""
+
+        return any(number.counts for number in self.numbers)
+
+    @property
+    def sha256(self) -> str:
+        return version_sha256(self.rule, self.version)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -96,90 +111,145 @@ class OlderAmount:
             "line": self.rule.line,
             "version_sha256": self.sha256,
             "begins": self.begins,
-            "ends": self.ends,
+            "ends": self.rule.days[self.version][1],
             "dtype": self.rule.dtype,
             "unit": self.rule.unit,
-            "numbers": list(self.numbers),
+            "counts": self.counts,
+            "numbers": [vars(number) for number in self.numbers],
+            "rules_in_program": list(self.rules_in_program),
             "read_by": list(self.read_by),
         }
 
 
-# --- one version -------------------------------------------------------------------
+# --- the place of a version --------------------------------------------------------
 
 
-def _cells(value: Any) -> Iterable[str]:
-    """Every text and number of a value, without the keys of its rows."""
+def _plain(value: Any) -> Any:
+    """``value`` in one form that JSON writes the same way each time."""
 
     if isinstance(value, Mapping):
-        value = list(value.values())
+        pairs = [[type(key).__name__, str(key), _plain(value[key])] for key in value]
+        return {"rows": sorted(pairs, key=lambda pair: pair[:2])}
     if isinstance(value, (list, tuple)):
-        for item in value:
-            yield from _cells(item)
-    elif value is not None:
-        yield str(value)
+        return [_plain(item) for item in value]
+    return str(value) if isinstance(value, date) else value
 
 
-def _said(rule: Rule, version: int | None) -> Mapping[str, Any]:
-    """What the version says, or the whole rule if it has no versions."""
+def version_sha256(rule: Rule, version: int) -> str:
+    """A hash of what the engine computes with in one version of the rule."""
 
-    if version is None:
-        skip = {*DESCRIPTIVE_RULE_FIELDS, "kind", "entity", "dtype", "period", "unit"}
-        return {key: value for key, value in rule.raw.items() if key not in skip}
-    says = rule.raw["versions"][version]
-    return {key: value for key, value in says.items() if key not in _DAYS}
-
-
-def _numbers(
-    rule: Rule, version: int | None, codes: Mapping[str, Collection[int]]
-) -> tuple[str, ...]:
-    found: list[str] = []
-    for cell in _cells(_said(rule, version)):
-        numbers = formula_numbers(cell, codes)
-        if numbers is None:
-            text = " ".join(cell.split())
-            numbers = (f"{text[:57]}... (not read)" if len(text) > 60 else text,)
-        found += numbers
-    if version is None and not found:
-        found.append("no version, so no first day")
-    return tuple(found)
-
-
-def _proof(rule: Rule, version: int) -> list[Any]:
-    """The version's proof, without the pins of imported files."""
-
-    metadata = rule.raw.get("metadata")
-    proof = metadata.get("proof") if isinstance(metadata, Mapping) else None
-    atoms = proof.get("atoms") if isinstance(proof, Mapping) else None
-    found = []
-    for atom in atoms if isinstance(atoms, list) else ():
-        if not isinstance(atom, Mapping):
-            continue
-        place = _VERSION_OF_ATOM.match(str(atom.get("path")))
-        if place is None or int(place[1]) != version:
-            continue
-        kept = dict(atom, path=str(atom["path"])[place.end() :])
-        if isinstance(atom.get("import"), Mapping):
-            kept["import"] = {k: v for k, v in atom["import"].items() if k != "hash"}
-        found.append(kept)
-    return found
-
-
-def version_sha256(rule: Rule, version: int | None) -> str:
-    """A hash of what the rule says in one version, or in all without versions."""
-
-    content: dict[str, Any] = {"rule": dict(rule.raw)}
-    if version is not None:
-        content = {
-            "rule": {
-                key: value
-                for key, value in rule.raw.items()
-                if key == "name" or key not in DESCRIPTIVE_RULE_FIELDS
-            },
-            "version": rule.raw["versions"][version],
-            "proof": _proof(rule, version),
-        }
-    text = json.dumps(content, sort_keys=True, separators=(",", ":"), default=str)
+    content = {
+        "rule": {
+            key: value
+            for key, value in rule.raw.items()
+            if key not in DESCRIPTIVE_RULE_FIELDS
+        },
+        "version": {
+            key: value
+            for key, value in rule.raw["versions"][version].items()
+            if key not in DESCRIPTIVE_RULE_FIELDS
+        },
+    }
+    text = json.dumps(_plain(content), sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(text.encode()).hexdigest()
+
+
+class Places:
+    """Where the versions of the compiled program are written."""
+
+    def __init__(
+        self,
+        program: Program,
+        modules: Mapping[str, Module],
+        series: Sequence[Series],
+        own: Iterable[Rule],
+    ) -> None:
+        self._program = program
+        self._modules = modules
+        self._series = series
+        self._own = tuple(own)
+
+    def _homes(self, module: str, begins: str) -> list[str]:
+        """The loaded files of the declared year in which the version begins, if
+        ``module`` is one of that document's. The join puts all years into the first."""
+
+        return [
+            home
+            for item in self._series
+            if any(module in period.modules for period in item.periods)
+            for period in item.periods
+            if str(period.start) <= begins <= str(period.end)
+            for home in sorted(period.modules)
+            if home in self._modules
+        ]
+
+    def find(self, item: Item, version: int) -> tuple[Rule, int]:
+        """The rule that states the version, and its number there."""
+
+        address, begins = self._program.address(item), self._program.days(item)[version]
+        by = self._program.sets.get(address, frozenset())
+        if len(by) > 1 or any(rule in self._program.sets for rule in by):
+            raise CompileError(
+                f"{address}: more than one rule sets it, so its amounts have no one "
+                f"place: {', '.join(sorted(by))}"
+            )
+        [address] = by or [address]
+        module, _, name = address.rpartition("#")
+
+        def stated(rules: Iterable[Rule]) -> list[tuple[Rule, int]]:
+            return [
+                (rule, index)
+                for rule in rules
+                for index, (start, _) in enumerate(rule.days)
+                if rule.name == name and (item[0] == RELATION or start == begins[0])
+            ]
+
+        if module in self._modules:
+            homes = self._homes(module, begins[0])
+            found = stated(rule for home in homes for rule in self._modules[home].rules)
+            found = found or stated(self._modules[module].rules)
+        else:
+            found = stated(self._own)
+        if len(found) != 1:
+            raise CompileError(
+                f"{address}: the files state its version from {begins[0] or 'always'} "
+                f"{len(found)} times, and not once"
+            )
+        return found[0]
+
+
+@dataclass(frozen=True)
+class Built:
+    """A program as the engine runs it, and the files that state its rules."""
+
+    name: str
+    outputs: tuple[str, ...]
+    program: Program
+    places: Places
+    #: The documents with declared years.
+    series: tuple[Series, ...]
+
+
+def build(root: Path, program_file: Path, tools: Tools) -> Built:
+    """Build a program file. The program's own rules are as the composer wrote them.
+
+    Such a rule's line is the one of its entry in the program file, and 0 if the
+    composer added it."""
+
+    data = program_file.read_bytes()
+    spec = yaml.safe_load(data)
+    if not isinstance(spec, Mapping) or not isinstance(spec.get("program"), str):
+        raise AssembleError(f"{program_file} is no program file")
+    name, outputs = spec["program"], spec.get("outputs")
+    if not isinstance(outputs, list) or not outputs:
+        raise AssembleError(f"{program_file} names no outputs")
+    series = load_years(root).series
+    program = compile_program(root, program_file, tools)
+    lines, where = _rule_lines(data), f"program:{name}"
+    own = _module_rules(program.written, where, str(program_file), lines)
+    modules = load_closure(root, program.written.get("imports") or [])
+    places = Places(program, modules, series, own)
+    return Built(name, tuple(map(str, outputs)), program, places, series)
 
 
 # --- the year ----------------------------------------------------------------------
@@ -209,144 +279,109 @@ def _years(first: str, last: str) -> list[tuple[str, str]]:
     return [*found, (first, last)]
 
 
-def _within_a_year(begins: str, ends: str | None, later: Iterable[str]) -> bool:
-    """Whether a version that begins on ``begins`` is over after one year at most.
+def _turns(days: Iterable[tuple[str, str | None]]) -> set[str]:
+    """Every day on which one of the versions begins or is over."""
 
-    ``later`` are the days on which other versions of the rule begin.
-    """
-
-    if not _DAY.fullmatch(begins):
-        return False
-    over = _a_year_after(begins)
-    return (ends is not None and ends < over) or any(day <= over for day in later)
+    found = {turn for start, end in days for turn in (start, _day_after(end))}
+    return {turn for turn in found if turn}
 
 
-def _this_years_paper(
-    rule: Rule, begins: str, day: str, result: Walk, years: Years
-) -> bool:
-    """Whether the rule stands in a declared year that ``day`` is one of."""
+def _over(program: Program, item: Item, version: int) -> bool:
+    """Whether the engine never takes the version again after a year."""
 
-    homes = result.loaded.homes.get(rule.name, ())
-    for series in years.series:
-        for period in series.periods:
-            if not str(period.start) <= day <= str(period.end):
-                continue
-            if rule.module in period.modules and rule.module not in homes:
-                return True
-            # A joined rule has a version for each year.
-            if set(homes) & set(period.modules) and begins >= str(period.start):
-                return True
-    return False
+    days = program.days(item)
+    over = _a_year_after(days[version][0])
+    later = [over, *(turn for turn in _turns(days) if turn > over)]
+    return all(program.on(item, day) != [version] for day in later)
 
 
-def _turns(way: Way, output: Rule, years: Years, first: str, last: str) -> list[str]:
+def _this_years(series: Iterable[Series], module: str, day: str) -> bool:
+    """Whether the file stands in a declared year that ``day`` is one of."""
+
+    return any(
+        module in period.modules and str(period.start) <= day <= str(period.end)
+        for item in series
+        for period in item.periods
+    )
+
+
+def _days_to_ask(built: Built, output: str, first: str, last: str) -> list[str]:
     """The days of the year on which something behind ``output`` may change."""
 
-    days = {
-        turn
-        for rule in way.on([output], None)
-        for start, end in rule.days
-        for turn in (start, _day_after(end))
-    } | {
-        turn
-        for series in years.series
-        for period in series.periods
-        for turn in (str(period.start), _day_after(str(period.end)))
-    }
-    return [first, *sorted(day for day in days if day and first < day <= last)]
+    turns = _turns(
+        [
+            *(
+                day
+                for item in built.program.reached(output, None)
+                for day in built.program.days(item)
+            ),
+            *(
+                (str(period.start), str(period.end))
+                for item in built.series
+                for period in item.periods
+            ),
+        ]
+    )
+    return [first, *sorted(day for day in turns if first < day <= last)]
 
 
-def _versions_on(rule: Rule, day: str) -> list[int | None]:
-    listed = rule.raw.get("versions")
-    if not rule.days or not isinstance(listed, list) or len(listed) != len(rule.days):
-        return [None] if rule.kind != "data_relation" else []
-    if rule.kind == _FILTER:
-        return list(range(len(rule.days)))
-    version = rule.version_on(day)
-    return [] if version is None else [version]
+def _visits(
+    built: Built, outputs: Iterable[str], first: str, last: str
+) -> Iterator[tuple[str, str, str, dict[Item, list[int]]]]:
+    """Each output, the first day of a year, a day of that year, and what the output
+    rests on that day."""
 
-
-def _is_older(
-    rule: Rule,
-    version: int | None,
-    first: str,
-    day: str,
-    result: Walk,
-    years: Years,
-) -> bool:
-    """Whether the version, which holds on ``day``, is from before the year that
-    begins on ``first``, and nothing shows that it is this year's."""
-
-    if version is None:
-        return True
-    begins, ends = rule.days[version]
-    if _DAY.fullmatch(begins) and begins >= first:
-        return False
-    if _this_years_paper(rule, begins, day, result, years):
-        return False
-    later = [start for start, _ in rule.days if start > day]
-    return rule.kind == _FILTER or not _within_a_year(begins, ends, later)
+    for output in outputs:
+        for start, end in _years(first, last):
+            for day in _days_to_ask(built, output, start, end):
+                yield output, start, day, built.program.reached(output, day)
 
 
 def older_amounts(
-    outputs: Sequence[str],
-    result: Walk,
-    years: Years,
-    facts: Mapping[str, Fact],
-    first: str,
-    last: str,
+    built: Built, outputs: Iterable[str], first: str, last: str
 ) -> list[OlderAmount]:
     """Each version with a number that ``outputs`` read from ``first`` to ``last``
     and that began before the year, unless the files show that it is this year's."""
 
-    way = Way(result.known(), result.relations)
-    # A name that a rule works out is no fact, whatever the list says.
-    codes = {
-        name: facts[name].codes
-        for name in result.slots
-        if name in facts and facts[name].codes
-    }
-    read: dict[tuple[Rule, int | None], set[str]] = {}
-    for name in outputs:
-        output = result.reached.get(name)
-        for start, end in _years(first, last) if output else ():
-            for day in _turns(way, output, years, start, end):
-                for rule in way.on([output], day):
-                    for version in _versions_on(rule, day):
-                        if _is_older(rule, version, start, day, result, years):
-                            read.setdefault((rule, version), set()).add(name)
-    found = []
-    for (rule, version), names in read.items():
-        if numbers := _numbers(rule, version, codes):
-            begins, ends = ("", None) if version is None else rule.days[version]
-            sha256 = version_sha256(rule, version)
-            found.append(
-                OlderAmount(
-                    rule, version, begins, ends, numbers, sha256, tuple(sorted(names))
-                )
-            )
-    return sorted(found, key=lambda item: (item.rule.ref, item.begins))
+    found: dict[tuple[Rule, int], tuple[tuple[Number, ...], set[str], set[str]]] = {}
+    program, places = built.program, built.places
+    for output, start, day, reached in _visits(built, outputs, first, last):
+        for item, version in ((item, v) for item in reached for v in reached[item]):
+            numbers = program.reading(item, version).numbers
+            if not numbers or program.days(item)[version][0] >= start:
+                continue
+            if item[0] != RELATION and _over(program, item, version):
+                continue
+            rule, index = place = places.find(item, version)
+            if rule.days[index][0] >= start or _this_years(
+                built.series, rule.module, day
+            ):
+                continue
+            _, addresses, names = found.setdefault(place, (numbers, set(), set()))
+            addresses.add(program.address(item))
+            names.add(output)
+    amounts = [
+        OlderAmount(*place, numbers, tuple(sorted(addresses)), tuple(sorted(names)))
+        for place, (numbers, addresses, names) in found.items()
+    ]
+    return sorted(amounts, key=lambda item: (item.rule.ref, item.begins))
 
 
 def without_a_version(
-    outputs: Sequence[str], result: Walk, years: Years, first: str, last: str
+    built: Built, outputs: Iterable[str], first: str, last: str
 ) -> list[dict[str, str]]:
-    """The first day on which each output rests on rules without a version, and why."""
+    """The first day on which each output rests on rules without a version."""
 
-    way = Way(result.known(), result.relations)
     found = []
-    for name in outputs:
-        output = result.reached.get(name)
-        for day in _turns(way, output, years, first, last) if output else ():
-            gone = {
-                rule.ref: why
-                for rule in way.on([output], day)
-                if (why := _not_in_force(rule, day)) is not None
-            }
-            found += [
-                {"output": name, "from": day, "rule": ref, "why": why}
-                for ref, why in sorted(gone.items())
-            ]
+    program = built.program
+    for output in outputs:
+        for day in _days_to_ask(built, output, first, last):
+            gone = sorted(
+                program.address(item)
+                for item, versions in program.reached(output, day).items()
+                if not versions and program.days(item)
+            )
+            found += [{"output": output, "from": day, "rule": rule} for rule in gone]
             if gone:
                 break
     return found
@@ -355,81 +390,13 @@ def without_a_version(
 # --- the command -------------------------------------------------------------------
 
 
-def _entries(program: str, spec: Mapping[str, Any]) -> list[Rule]:
-    """The entries of a hand-written program as rules with one version."""
-
-    entries = {
-        item["name"]: item
-        for item in spec.get("transformations") or []
-        if isinstance(item, Mapping) and isinstance(item.get("name"), str)
-    }
-    rules = []
-    for rule in program_transformations(program, spec):
-        item = entries[rule.name]
-        says = {key: item[key] for key in item if key not in _ENTRY_FIELDS}
-        rules.append(
-            replace(
-                rule,
-                days=((str(item.get("effective_from") or ""), None),),
-                version_reads=(rule.reads,),
-                raw={"name": rule.name, "versions": [says]},
-            )
-        )
-    return rules
-
-
-def _read_program_file(root: Path, path: Path) -> tuple[str, list[str], Walk, Years]:
-    """What a hand-written program file loads and connects, as the engine reads it."""
-
-    spec = yaml.safe_load(path.read_bytes())
-    if not isinstance(spec, Mapping) or not isinstance(spec.get("program"), str):
-        raise AssembleError(f"{path} is no program file")
-    program, outputs = spec["program"], spec.get("outputs")
-    if not isinstance(outputs, list) or not outputs:
-        raise AssembleError(f"{path} names no outputs")
-    years = load_years(root)
-    targets = program_scope_targets(program, spec)
-    modules = load_closure(root, [*targets, *years.modules()])
-    if missing := sorted(set(targets) - set(modules)):
-        raise AssembleError(f"{path} names files that aren't there: {missing}")
-    result = walk(
-        outputs,
-        targets,
-        modules,
-        _entries(program, spec),
-        discover=True,
-        years=years,
-    )
-    return program, [str(name) for name in outputs], result, years
-
-
-def _read_slot_map(root: Path, path: Path) -> tuple[str, list[str], Walk, Years]:
-    slot_map = load_slot_map(path)
-    modules, *_, years = _load_inputs(root, slot_map)
-    result = walk(
-        slot_map.outputs,
-        slot_map.roots,
-        modules,
-        discover=True,
-        pool=slot_map.pool,
-        years=years,
-    )
-    return slot_map.program, list(slot_map.outputs), result, years
-
-
-def _unclear(outputs: Sequence[str], result: Walk) -> list[str]:
-    found = [
-        f"{name}: {' and '.join(files)} both define it"
-        for name, files in sorted({**result.conflicts, **result.ambiguous}.items())
-    ]
-    if result.loaded.trouble is not None:
-        found.append(f"the declared years are not one rule: {result.loaded.trouble}")
-    found += [
-        f"{name}: no loaded file works out this output"
-        for name in outputs
-        if name not in result.reached and name not in result.conflicts
-    ]
-    return found
+def _real_day(value: str) -> str:
+    if not _DAY.fullmatch(value):
+        raise argparse.ArgumentTypeError(f"{value!r} is no day like 2027-01-31")
+    try:
+        return date.fromisoformat(value).isoformat()
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(f"{value}: {error}") from error
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -441,13 +408,35 @@ def _parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument("--root", type=Path, required=True, help="RuleSpec checkout")
-    which = parser.add_mutually_exclusive_group(required=True)
-    which.add_argument("--slot-map", type=Path, help="the request of the composer")
-    which.add_argument("--program-file", type=Path, help="a program written by hand")
-    parser.add_argument("--from", dest="first", required=True, help="YYYY-MM-DD")
-    parser.add_argument("--to", dest="last", required=True, help="YYYY-MM-DD")
-    parser.add_argument("--json", type=Path, help="write the list as JSON")
+    parser.add_argument(
+        "--program-file",
+        type=Path,
+        required=True,
+        help="a program, written by hand or by programs assemble --emit",
+    )
+    parser.add_argument(
+        "--composer", type=Path, required=True, help="the axiom-compose program"
+    )
+    parser.add_argument(
+        "--engine", type=Path, required=True, help="the axiom-rules-engine program"
+    )
+    for name, dest in (("--from", "first"), ("--to", "last")):
+        parser.add_argument(
+            name, dest=dest, type=_real_day, required=True, help="YYYY-MM-DD"
+        )
+    parser.add_argument("--json", type=Path, help="write the whole list as JSON")
     return parser
+
+
+def _shown(item: OlderAmount) -> str:
+    numbers = [f"{number.says} ({number.place})" for number in item.numbers]
+    more = len(numbers) - _SHOWN
+    shown = "; ".join(numbers[:_SHOWN]) + (f"; and {more} more" if more > 0 else "")
+    line = f"line {item.rule.line}" if item.rule.line else "added by the composer"
+    return (
+        f"  {item.rule.ref} ({line}) since {item.begins}: {shown} "
+        f"<- {', '.join(item.read_by)}"
+    )
 
 
 def run_amounts(argv: Iterable[str]) -> int:
@@ -461,46 +450,40 @@ def run_amounts(argv: Iterable[str]) -> int:
             print("programs amounts: --json must be outside --root", file=sys.stderr)
             return 2
     try:
-        if not all(map(_DAY.fullmatch, (first, last))) or last < first:
+        if last < first:
             raise AssembleError(f"{first} to {last} is no time from one day to a later")
-        if options.slot_map is not None:
-            read = _read_slot_map(root, options.slot_map)
-        else:
-            read = _read_program_file(root, options.program_file)
-        program, outputs, result, years = read
-        found = older_amounts(outputs, result, years, load_facts(root), first, last)
-        gone = without_a_version(outputs, result, years, first, last)
-    except (OSError, AssembleError, FactsError, DatedRuleJoinError) as exc:
+        tools = Tools(options.composer.absolute(), options.engine.absolute())
+        built = build(root, options.program_file, tools)
+        found = older_amounts(built, built.outputs, first, last)
+        gone = without_a_version(built, built.outputs, first, last)
+    except (OSError, AssembleError, CompileError, DatedRuleJoinError) as exc:
         print(f"programs amounts: {exc}", file=sys.stderr)
         return 2
     except yaml.YAMLError as exc:
         print(f"programs amounts: not YAML: {exc}", file=sys.stderr)
         return 2
-    unclear = _unclear(outputs, result)
     if options.json is not None:
         payload = {
             "schema": AMOUNTS_SCHEMA,
-            "program": program,
+            "program": built.name,
             "from": first,
             "to": last,
-            "outputs": outputs,
+            "outputs": list(built.outputs),
             "amounts": [item.to_dict() for item in found],
             "without_a_version": gone,
-            "unclear": unclear,
         }
         options.json.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n")
-    files = {item.rule.module for item in found}
+    amounts = [item for item in found if item.counts]
+    files = {item.rule.module for item in amounts}
     print(
-        f"{program}, {first} to {last}: older amounts {len(found)}, files {len(files)}"
+        f"{built.name}, {first} to {last}: older amounts {len(amounts)}, files {len(files)}"
     )
-    for item in found:
-        shown = ", ".join(item.numbers[:6]) + (" ..." if len(item.numbers) > 6 else "")
-        print(
-            f"  {item.rule.ref} (line {item.rule.line}) since "
-            f"{item.begins or 'always'}: {shown} <- {', '.join(item.read_by)}"
-        )
+    for item in amounts:
+        print(_shown(item))
+    if zeros := [item for item in found if not item.counts]:
+        print(f"only a 0 inside a formula, which is no amount: {len(zeros)}")
+        for item in zeros:
+            print(_shown(item))
     for item in gone:
-        print("no answer: {output} from {from}: {rule} {why}".format_map(item))
-    for line in unclear:
-        print(f"unclear: {line}")
+        print("no answer: {output} from {from}: {rule} has no version".format_map(item))
     return 0

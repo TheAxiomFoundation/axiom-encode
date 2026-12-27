@@ -72,7 +72,8 @@ def stage_joined_checkout(
 
     Raises ``DatedRuleJoinError`` when the program reaches two years and the
     rule does not allow the join. ``work`` holds at most one staged checkout;
-    one of an earlier program is removed first.
+    one of an earlier program is removed first. A ``spec`` outside the checkout
+    stays where it is.
     """
     checkout, spec = Path(checkout).resolve(), Path(spec).resolve()
     # The engine refuses a root that is an alias of its own path.
@@ -117,7 +118,7 @@ def stage_joined_checkout(
         )
     return JoinedCheckout(
         root=root,
-        spec=root / spec.relative_to(checkout),
+        spec=root / spec.relative_to(checkout) if checkout in spec.parents else spec,
         scope=frozenset(scope),
         year_names=frozenset(
             str(rule["name"])
