@@ -39,6 +39,8 @@ from axiom_oracles.bridges.registry import load_policyengine_registry
 from axiom_encode import __version__
 from axiom_encode import corpus_resolver as _corpus_resolver
 from axiom_encode.checks import (
+    REVIEW_MESSAGE_BEGIN,
+    REVIEW_MESSAGE_END,
     ValidationIssue,
     advisory_issue_records,
     advisory_review_context,
@@ -82,7 +84,7 @@ from axiom_encode.encode_timing import (
     mark_encode_phase,
     timed_phase,
 )
-from axiom_encode.generalist_review_chunks import ReviewSource
+from axiom_encode.generalist_review_chunks import ReviewSource, quoted_block
 from axiom_encode.generalist_review_record import review_content_issues
 from axiom_encode.harness.running_header_witness import (
     corpus_document_pages,
@@ -132,6 +134,8 @@ from axiom_encode.retry_feedback import (
     VALIDATION_RETRY_FEEDBACK_MAX_TOTAL_CHARS,
     bounded_validation_retry_feedback_item,
 )
+from axiom_encode.reviewed_replacement_review import CONTEXT_SCHEMA, with_marked_quotes
+
 
 # Re-exports. These path helpers lived in this module until
 # ``rulespec_citation_paths`` took them, so that the content-bound merge guard
@@ -12041,7 +12045,16 @@ def generalist_review_source(
     review shows both, and none is made when ``source_text`` is another text.
     """
 
-    context_after = _surrounding_context.reviewer_guidance(surrounding_context)
+    reviewed_entries, shown = "", source_text
+    if reviewed_unit is not None:
+        reviewed_entries = reviewed_readings.for_the_reviewer(*reviewed_unit)
+    if reviewed_entries:
+        # The places count the characters of the stored text, line endings included.
+        shown = reviewed_unit[1]
+        advisory_context = _with_marked_quotes(advisory_context)
+    context_after = _surrounding_context.reviewer_guidance(
+        surrounding_context, marked=bool(reviewed_entries)
+    )
     if re.search(
         r"\bon the first day\b|\bnext benefit week\b|\bon or after the day\b",
         source_text,
@@ -12054,12 +12067,6 @@ def generalist_review_source(
         )
     if advisory_context:
         context_after += "\n\n" + advisory_context
-    reviewed_entries, shown = "", source_text
-    if reviewed_unit is not None:
-        reviewed_entries = reviewed_readings.for_the_reviewer(*reviewed_unit)
-    if reviewed_entries:
-        # The places count the characters of the stored text, line endings included.
-        shown = reviewed_unit[1]
     other_text = _one_line_ending(shown) != _one_line_ending(source_text)
     return ReviewSource(
         text=shown.strip(),
@@ -12078,6 +12085,26 @@ def generalist_review_source(
             if other_text
             else ""
         ),
+    )
+
+
+_VALIDATOR_MESSAGE = re.compile(
+    rf"(?<={re.escape(REVIEW_MESSAGE_BEGIN)}\n).*(?=\n{re.escape(REVIEW_MESSAGE_END)})"
+)
+
+
+def _with_marked_quotes(advisory_context: str) -> str:
+    """What a caller's context quotes, in blocks that carry a digest.
+
+    That is a validator's message, or the module that the candidate replaces and
+    the report on both.
+    """
+
+    if advisory_context.startswith(f"REPLACEMENT REVIEW ({CONTEXT_SCHEMA})"):
+        return with_marked_quotes(advisory_context)
+    return _VALIDATOR_MESSAGE.sub(
+        lambda message: quoted_block("QUOTED MESSAGE", message[0]).rstrip("\n"),
+        advisory_context,
     )
 
 

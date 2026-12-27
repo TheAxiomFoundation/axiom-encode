@@ -52,7 +52,7 @@ A JSON object with exactly these fields:
 | `behavior_change_record_sha256` | SHA-256 of the canonical JSON of the behaviour-change record, or `null` when there is none |
 | `generator_sha256` | SHA-256 of the canonical JSON of the `generator` member of the trusted runtime attestation key `reviewed_replacement_admission` (generator identity and evidence digest); a missing or empty generator refuses |
 | `context_schema` | `axiom-encode/replacement-review-context/v1` |
-| `context_sha256` | SHA-256 of the UTF-8 context text the reviewer received |
+| `context_sha256` | SHA-256 of the UTF-8 context text the reviewer received. Beside reviewed entries, the text after "Rule-level difference (replacement_check):" stands in a marked block, whose two marker lines are not in this digest |
 | `generalist_review_sha256` | SHA-256 of the canonical JSON of the embedded `axiom-encode/generalist-review/v2` record |
 
 Canonical JSON: `json.dumps(value, sort_keys=True, ensure_ascii=True,

@@ -156,7 +156,9 @@ from axiom_encode.generalist_review_chunks import (
     fits_single_call,
     plan_chunked_review,
     prefix_chunks,
+    quoted_block,
     review_coverage_evidence,
+    whole_block,
 )
 from axiom_encode.generalist_review_record import (
     EVIDENCE_EXPLICIT_PASSED,
@@ -46264,16 +46266,24 @@ class ValidatorPipeline:
             "generalist-reviewer": GENERALIST_REVIEWER_PROMPT,
         }.get(reviewer_type)
 
+        # With reviewed entries, each text that is no instruction of ours stands
+        # in a block that carries its digest, so none can look like the entries.
+        marked = review_source is not None and bool(review_source.reviewed_entries)
         # Build oracle context section if available
         oracle_section = ""
         if oracle_context:
-            oracle_section = "\n## Oracle Validation Results (use to diagnose issues)\n"
+            results = ""
             for oracle_name, ctx in oracle_context.items():
-                oracle_section += f"\n### {oracle_name.upper()}\n"
-                oracle_section += f"- Score: {ctx.get('score', 'N/A')}\n"
-                oracle_section += f"- Passed: {ctx.get('passed', 'N/A')}\n"
+                results += f"\n### {oracle_name.upper()}\n"
+                results += f"- Score: {ctx.get('score', 'N/A')}\n"
+                results += f"- Passed: {ctx.get('passed', 'N/A')}\n"
                 if ctx.get("issues"):
-                    oracle_section += f"- Issues: {', '.join(ctx['issues'][:3])}\n"
+                    results += f"- Issues: {', '.join(ctx['issues'][:3])}\n"
+            if marked:
+                results = quoted_block("ORACLE RESULTS", results.strip("\n"))
+            oracle_section = (
+                f"\n## Oracle Validation Results (use to diagnose issues)\n{results}"
+            )
         review_context_section = ""
         if review_context:
             review_context_section = f"\n## Review Context\n{review_context}\n"
@@ -46281,9 +46291,11 @@ class ValidatorPipeline:
         # Presence decides, not truthiness: an empty companion file is shown
         # as an empty section, because the evidence names it as reviewed.
         if test_content is not None:
-            test_section = (
-                "\n## Companion Test File\n"
-                f"{test_content[:3000]}{'...' if len(test_content) > 3000 else ''}\n"
+            test_section = "\n## Companion Test File\n" + (
+                whole_block("COMPANION TEST", test_content)
+                if marked
+                else f"{test_content[:3000]}"
+                f"{'...' if len(test_content) > 3000 else ''}\n"
             )
 
         source_text = None if review_source is None else review_source.text
@@ -46307,6 +46319,12 @@ class ValidatorPipeline:
             )
 
         if prompt_template is not None:
+            shown_module = (
+                whole_block("MODULE", rulespec_content)
+                if marked
+                else rulespec_content[:6000]
+                + ("..." if len(rulespec_content) > 6000 else "")
+            )
             prompt = f"""{prompt_template}
 
 ---
@@ -46318,7 +46336,7 @@ Review this encoding holistically.
 File: benchmark artifact (RuleSpec YAML)
 
 Content:
-{rulespec_content[:6000]}{"..." if len(rulespec_content) > 6000 else ""}
+{shown_module}
 {test_section}{review_context_section}{oracle_section}
 If oracle validators show discrepancies, investigate WHY the encoding differs from consensus.
 
@@ -46567,6 +46585,8 @@ Output ONLY valid JSON:
             rulespec_content,
             test_content,
             None if review_source is None else review_source.text,
+            any_line_end=review_source is not None
+            and bool(review_source.reviewed_entries),
         )
         if plan is None:
             return self._incomplete_review_result(

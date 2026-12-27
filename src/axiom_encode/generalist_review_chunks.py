@@ -110,6 +110,7 @@ _POSITION_DEPTH = 6
 _ITEM_PREFIX = re.compile(r" *- +")
 _MERGE_TAG = "tag:yaml.org,2002:merge"
 _STR_TAG = "tag:yaml.org,2002:str"
+_ANY_LINE_END = re.compile(r"\r\n?|\n")
 _PARAGRAPH_BREAK = re.compile(r"\n(?:[ \t]*\n)+")
 
 
@@ -527,10 +528,33 @@ def source_cuts(text: str, budget: int) -> list[int]:
 
 
 def chunk_source(
-    text: str, budget: int, max_chunks: int = MAX_CHUNKS_PER_FILE
+    text: str,
+    budget: int,
+    max_chunks: int = MAX_CHUNKS_PER_FILE,
+    *,
+    any_line_end: bool = False,
 ) -> ChunkedText | None:
-    """Split a source excerpt at paragraph boundaries, never inside a line."""
+    """Split a source excerpt at paragraph boundaries, never inside a line.
 
+    With ``any_line_end``, a carriage return ends a line too, alone or before a
+    line feed, and each line end counts as one character. The chunks hold the
+    text as it is.
+    """
+
+    if any_line_end:
+        plain = chunk_source(_ANY_LINE_END.sub("\n", text), budget, max_chunks)
+        if plain is None:
+            return None
+        # A chunk stops after a line end or with the text.
+        ends = [0, *(end.end() for end in _ANY_LINE_END.finditer(text))]
+        lines = 0
+        cuts = [0]
+        for chunk in plain.chunks[:-1]:
+            lines += chunk.text.count("\n")
+            cuts.append(ends[lines])
+        return _chunked_text(
+            text, tuple(text[a:b] for a, b in zip(cuts, [*cuts[1:], len(text)]))
+        )
     if len(text) > budget * max_chunks:
         return None
     if len(text) <= budget:
@@ -617,7 +641,9 @@ class ReviewSource:
     the start of the excerpt; a chunked call puts one chunk of ``text``
     between the same two context strings. Every call ends its context with
     ``reviewed_entries``, whole: with it, a prompt above the byte cap is
-    never sent. No call is made either when ``incomplete`` gives a reason.
+    never sent, and each text of the prompt that is no instruction of ours
+    stands in a marked block, so that none can look like the entries. No call
+    is made either when ``incomplete`` gives a reason.
     """
 
     text: str
@@ -629,9 +655,7 @@ class ReviewSource:
     def single_call_context(self) -> str:
         shown = self.text[:SINGLE_CALL_SOURCE_CHARS]
         if self.reviewed_entries:
-            # A block of entries in the source text must not look like the real one.
-            [chunk] = prefix_chunks(self.text, SINGLE_CALL_SOURCE_CHARS).chunks
-            shown = _data_block("SOURCE EXCERPT", chunk, 0, 1)
+            shown = whole_block("SOURCE EXCERPT", shown)
         return (
             f"{self.context_before}{shown}{self.context_after}{self.reviewed_entries}"
         )
@@ -774,6 +798,7 @@ def plan_chunked_review(
     *,
     max_calls: int = MAX_REVIEW_CALLS,
     max_chunks: int = MAX_CHUNKS_PER_FILE,
+    any_line_end: bool = False,
 ) -> ChunkedReviewPlan | None:
     """Plan the calls that show every byte of every text, or None.
 
@@ -782,6 +807,8 @@ def plan_chunked_review(
     gives no plan either, the module is one chunk if it has at most
     :data:`WHOLE_RULESPEC_CHARS` characters. The companion test is cut between
     test cases, and inside a case only when the case is larger than one chunk.
+
+    ``any_line_end`` is for the source text (:func:`chunk_source`).
 
     None when a text cannot be split within its chunk size and the chunk
     cap, when a text is not valid UTF-8 text, or when the calls exceed
@@ -797,7 +824,9 @@ def plan_chunked_review(
         source = (
             None
             if source_text is None
-            else chunk_source(source_text, CHUNK_SOURCE_CHARS, max_chunks)
+            else chunk_source(
+                source_text, CHUNK_SOURCE_CHARS, max_chunks, any_line_end=any_line_end
+            )
         )
     except UnicodeError:
         return None
@@ -869,6 +898,24 @@ def _data_block(label: str, chunk: TextChunk, index: int, count: int) -> str:
         f"{label} PART {index + 1} OF {count}",
         f" bytes {chunk.start}-{chunk.end}",
         chunk.text,
+    )
+
+
+def whole_block(label: str, text: str) -> str:
+    """The one part of a text that a single call shows, as a marked block."""
+
+    [chunk] = prefix_chunks(text, len(text)).chunks
+    return _data_block(label, chunk, 0, 1)
+
+
+def quoted_block(marker: str, text: str) -> str:
+    """A text around the candidate as a marked block.
+
+    What UTF-8 can't hold is escaped, so that the block can be sent.
+    """
+
+    return _marked_block(
+        marker, "", text.encode("utf-8", "backslashreplace").decode("utf-8")
     )
 
 
