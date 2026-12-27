@@ -476,8 +476,11 @@ def test_a_manual_section_is_read_with_the_sections_above_it(tmp_path):
     assert limit in long.split("--- MODULE")[0]
     printed = text_of("printed", f"{limit} Count it.")
     assert f"[not shown: {unit[:-4]}, text-of-a-lower-row" in printed
-    over = text_of("over", f"{'x' * 10_000} {limit}")
-    assert head in over and "[not shown: the sections above this unit have" in over
+    over = text_of("over", f"{'x' * 12_000} {limit}")
+    assert (
+        head in over
+        and f"[not shown: {unit[:-4]}; the sections above this unit" in over
+    )
 
 
 def test_a_block_is_read_with_its_whole_page(tmp_path):

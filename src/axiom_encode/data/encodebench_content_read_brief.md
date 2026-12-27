@@ -4,7 +4,7 @@ You get a packet with several cases. Each case has the text of one unit of a law
 
 A packet can hold control cases, whose answer is known. The packet does not say if there are any.
 
-Read each case alone. Read the unit text word by word against the module, then the page, the section or the sections above it that it belongs to, then the text near it. A page break can cut a sentence, a list or a section in two, and a heading or a sentence elsewhere on the page can say whom the unit covers. Decide from the packet only. When a rule can depend on a text that the packet cuts or does not show, the verdict is `UNSURE`. Do not use your memory of the law.
+Read each case alone. Read the unit text word by word against the module, then the page or section that it belongs to and the sections above it, then the text near it. A page break can cut a sentence, a list or a section in two, and a heading or a sentence elsewhere on the page can say whom the unit covers. Decide from the packet only. When a rule can depend on a text that the packet cuts or does not show, the verdict is `UNSURE`. Do not use your memory of the law.
 
 ## Verdict: does the module compute what the text says?
 

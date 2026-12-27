@@ -484,7 +484,8 @@ class CorpusView:
         rows = {r.row.citation_path: r for r in self._bucket(citation)}
         context = parent_sections(citation, rows)
         if context.incomplete:
-            lines = [f"[not shown: {context.incomplete.message}]"]
+            stop = context.incomplete
+            lines = [f"[not shown: {stop.page}; {stop.message}]"]
             return Beside(ABOVE_TITLE, lines, set())
         paths = [a.citation_path for a in context.ancestors]
         lines = [_row_text(rows[p], None) for p in paths]

@@ -69,7 +69,9 @@ file and source URL) and the path says so: by a path segment
 ``4.4.2.B``). A table of contents limits nothing, so it is no parent: neither a
 contents page that is a document of its own nor a row that the corpus marks as
 contents (``unit_kind``). A parent whose row also prints the text of a row
-below it is reported and not given. When all parents together are longer than
+below it is reported and not given. A parent without text gives its heading, and
+only a heading that opens with the section's printed number: a title that the
+corpus gave to a document or a chapter is not in the source. When all parents together are longer than
 ``PARENT_SECTION_TEXT_LIMIT`` none is given, nothing is cut, and the context is
 *incomplete*, as for a page that is too long. A unit that is a PDF page or a
 block of a page has no parent section.
@@ -140,8 +142,9 @@ CHILD_TEXT_PRINTED = "text-of-a-lower-row-inside-this-row"
 PAGE_BLOCK_TEXT_LIMIT = 40_000
 _PAGE_BLOCK_PATH = re.compile(r"(?P<page>[^/]+/manual/.+)/block-(?P<number>[0-9]+)")
 #: The most text of parent sections that a manual section gets, in characters.
-#: It counts the stored bodies; headings and labels come on top.
-PARENT_SECTION_TEXT_LIMIT = 10_000
+#: It counts the stored bodies; headings and labels come on top. The longest that
+#: a manual has today is 11,688 (Arkansas SNAP 1621.3.1).
+PARENT_SECTION_TEXT_LIMIT = 12_000
 _MANUAL_PATH = re.compile(r"[^/]+/manual/[^/]+/.+")
 _PAGE_OR_BLOCK = re.compile(r"(?:page|block)-[0-9]+")
 # A printed section number as a path segment: "4.4.2.B.4", or "C.4.1" in an
@@ -908,6 +911,33 @@ def _has_no_parent_section(citation_path: str) -> bool:
     )
 
 
+def _printed_heading(row: ActiveCorpusBodyRow) -> str:
+    """The heading of a manual section when its printed number opens it.
+
+    "4.4 SUPPLEMENTAL NUTRITION ASSISTANCE PROGRAM (SNAP)" at ``4.4``. Every
+    other heading can be a name that the corpus gave to the row: the title of
+    the document or the chapter, "Page 4", "Section 12".
+    """
+
+    heading = _one_line(row.heading)
+    label = row.row.citation_path.rpartition("/")[2]
+    match = re.match(
+        rf"{re.escape(label)}(?![0-9A-Za-z])[\s.:)\-\u2013\u2014]*(?P<words>.*)",
+        heading,
+        re.IGNORECASE,
+    )
+    if (
+        match is None
+        or re.search(r"[^\W\d_]{2}", match["words"]) is None
+        or re.match(r"\(?reserved\b", match["words"], re.IGNORECASE)
+        or re.fullmatch(
+            r"(?:page|section|chapter|part|block)\s+\S+", match["words"], re.IGNORECASE
+        )
+    ):
+        return ""
+    return heading
+
+
 def _same_document(upper: ActiveCorpusBodyRow, lower: ActiveCorpusBodyRow) -> bool:
     """Both rows state the same source file and the same source URL."""
 
@@ -931,10 +961,14 @@ def parent_sections(
         above = rows.get(path)
         if (
             above is None
-            or re.search(r"\w", above.body) is None
             or above.metadata.get("unit_kind") == "contents"
             or not _same_document(above, rows[citation_path])
         ):
+            continue
+        heading = _printed_heading(above)
+        if re.search(r"\w", above.body) is None:
+            if heading:
+                given.append(AncestorText(path, (), heading=heading))
             continue
         printed = _squash(above.body)
         if any(
@@ -944,20 +978,14 @@ def parent_sections(
         ):
             unproven.append(UnprovenText(path, CHILD_TEXT_PRINTED))
             continue
-        heading = _one_line(above.heading)
-        given.append(
-            AncestorText(
-                path,
-                (above.body.strip(),),
-                heading="" if _squash(heading) in printed else heading,
-            )
-        )
-    characters = sum(len(item.pieces[0]) for item in given)
+        if _squash(heading) in printed:
+            heading = ""
+        given.append(AncestorText(path, (above.body.strip(),), heading=heading))
+    characters = sum(len(piece) for item in given for piece in item.pieces)
     incomplete = None
     if characters > PARENT_SECTION_TEXT_LIMIT:
-        incomplete = IncompleteContext(
-            given[0].citation_path, characters, parent_sections=True
-        )
+        nearest = next(item.citation_path for item in given if item.pieces)
+        incomplete = IncompleteContext(nearest, characters, parent_sections=True)
         given = []
     return SurroundingContext(
         ancestors=tuple(reversed(given)),
@@ -1024,7 +1052,10 @@ _PARENT_SECTION_USE = """\
   decides it when the workspace has it, or else use an input that names the real
   fact, never the section that states it. A number of the parent section comes
   in the same way. An introduction, or a rule of the parent section about
-  another question, does not limit this unit."""
+  another question, does not limit this unit.
+- The heading of a parent section can state such a limit too, for example the
+  program or the group that all sections below it are for. It is a label here and
+  cannot be quoted: carry it in the same way and name it in `module.summary`."""
 
 
 def encoder_guidance(context: SurroundingContext | None) -> str:
@@ -1154,8 +1185,9 @@ Surrounding context: NOT SHOWN. The source slice is {slice_is}, and {context.inc
             "or gives the slice's effect to a person, case or cost outside it, and "
             "no condition, import or input carries it. Example: the parent section "
             "covers migrant farm workers only and the RuleSpec covers every "
-            "applicant. A limit that the RuleSpec takes from a parent section is in "
-            "the source, not invented."
+            "applicant. The heading of a parent section can state the limit too, "
+            "without a quote in the RuleSpec. A limit that the RuleSpec takes from a "
+            "parent section or its heading is in the source, not invented."
         )
         whole = (
             "a parent section, or omits its introduction or its rules about another "

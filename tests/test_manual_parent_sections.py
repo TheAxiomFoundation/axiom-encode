@@ -43,9 +43,12 @@ def _row(path: str, body: str, heading: str = "", **fields) -> dict:
 def _rows(*extra: dict, limit: str = LIMIT, **parent) -> list[dict]:
     return [
         _row(DOCUMENT, ""),
-        _row(f"{CHAPTER}/4.4", "Income rules for SNAP.", "SNAP income"),
-        _row(f"{CHAPTER}/4.4.4", "", "Special cases"),
-        _row(f"{CHAPTER}/4.4.4.C", limit, "Destitute AGs", **parent),
+        _row(f"{CHAPTER}/4.4", "Income rules for SNAP.", "4.4 SNAP INCOME"),
+        _row(
+            f"{CHAPTER}/4.4.4.C",
+            limit,
+            **{"heading": "4.4.4.C Destitute AGs", **parent},
+        ),
         _row(UNIT, UNIT_TEXT, "Income before application"),
         *extra,
     ]
@@ -65,7 +68,7 @@ def test_the_sections_above_by_printed_number_are_given_outermost_first(tmp_path
         (f"{CHAPTER}/4.4.4.C", (LIMIT,)),
     ]
     assert context.parent_sections
-    assert f"--- {CHAPTER}/4.4.4.C ---\n[heading: Destitute AGs]\n{LIMIT}" in (
+    assert f"--- {CHAPTER}/4.4.4.C ---\n[heading: 4.4.4.C Destitute AGs]\n{LIMIT}" in (
         context.text
     )
 
@@ -89,13 +92,59 @@ def test_a_number_can_start_with_one_letter(tmp_path):
 
 
 def test_a_heading_that_the_parent_text_prints_is_not_given_twice(tmp_path):
-    context = _context(tmp_path, _rows(limit=f"Destitute AGs\n{LIMIT}"))
+    context = _context(tmp_path, _rows(limit=f"4.4.4.C Destitute AGs\n{LIMIT}"))
     assert context.text.count("Destitute AGs") == 1
 
 
 def test_a_parent_without_a_word_is_not_given(tmp_path):
-    context = _context(tmp_path, _rows(limit="* * *"))
+    context = _context(tmp_path, _rows(limit="* * *", heading="Destitute AGs"))
     assert list(_given(context)) == [f"{CHAPTER}/4.4"]
+
+
+def test_a_section_that_has_only_a_heading_gives_its_heading(tmp_path):
+    heading = "4.4 SUPPLEMENTAL NUTRITION ASSISTANCE PROGRAM (SNAP)"
+    unit = f"{CHAPTER}/4.4.1.B"
+    rows = [
+        _row(DOCUMENT, "", "Income Maintenance Manual"),
+        _row(CHAPTER, "", "Income Maintenance Manual, Chapter 4: Income"),
+        _row(f"{CHAPTER}/4.4", "", heading),
+        _row(unit, UNIT_TEXT, "4.4.1.B Exclusions"),
+    ]
+    context = _context(tmp_path, rows, unit)
+    # Not the titles of the manual and the chapter, and not the unit's own
+    # heading, which has its place in the metadata file.
+    assert context.text == f"--- {CHAPTER}/4.4 ---\n[heading: {heading}]\n\n"
+    assert "cannot be quoted" in sc.encoder_guidance(context)
+    review = evals.generalist_review_source(UNIT_TEXT, surrounding_context=context)
+    assert heading in review.context_after
+    # The heading is no text of the row, so it is not recorded as one.
+    assert context.manifest_payload()["ancestors"] == [
+        {"corpus_citation_path": f"{CHAPTER}/4.4", "own_text": []}
+    ]
+
+
+@pytest.mark.parametrize(
+    ("segment", "heading"),
+    [
+        ("4.4", "SNAP INCOME"),
+        ("4.4", "4.4"),
+        ("4.4", "4.40 SNAP INCOME"),
+        ("4.4", "4.4 (RESERVED)"),
+        ("4", "Section 4"),
+        ("4", "4 Page 4"),
+        ("part-x", "Part X of the manual"),
+    ],
+)
+def test_a_heading_that_is_not_shown_to_be_printed_is_not_given(
+    tmp_path, segment, heading
+):
+    above = f"{DOCUMENT}/{segment}"
+    rows = [_row(above, "", heading), _row(f"{above}/b", UNIT_TEXT)]
+    assert not _context(tmp_path / "only", rows, f"{above}/b")
+    rows[0] = _row(above, LIMIT, heading)
+    context = _context(tmp_path / "text", rows, f"{above}/b")
+    assert _given(context) == {above: (LIMIT,)}
+    assert "[heading:" not in context.text
 
 
 @pytest.mark.parametrize(
@@ -106,10 +155,12 @@ def test_a_parent_without_a_word_is_not_given(tmp_path):
         f"{CHAPTER}/4.40.1",
         f"{DOCUMENT}/chapter-5/4.4.1",
         f"{CHAPTER}/form-4.4.a",
+        f"{CHAPTER}/Form.a",
     ],
 )
 def test_a_section_below_no_section_with_text_gets_nothing(tmp_path, path):
-    rows = _rows(_row(f"{CHAPTER}/form-4.4", LIMIT), _row(path, "Another rule."))
+    named = (_row(f"{CHAPTER}/{name}", LIMIT) for name in ("form-4.4", "Form"))
+    rows = _rows(*named, _row(path, "Another rule."))
     assert not _context(tmp_path, rows, path)
 
 
@@ -210,7 +261,7 @@ def test_parents_that_are_too_long_stop_the_encode_and_are_named(tmp_path):
     assert gate.blocked
     [finding] = gate.findings
     assert finding.check == "context_incomplete"
-    assert "the sections above this unit have 10022 characters" in finding.reason
+    assert "the sections above this unit have 12022 characters" in finding.reason
     review = evals.generalist_review_source(UNIT_TEXT, surrounding_context=context)
     for text in (sc.encoder_guidance(context), review.context_after):
         assert "Surrounding context: NOT SHOWN" in text
