@@ -100,6 +100,11 @@ def test_a_paragraph_gets_its_siblings_and_the_paragraph_that_names_it(tmp_path)
         ("as defined in paragraph (c) of 7 CFR 271.2", False),
         ("as defined in paragraph (c) of the Food and Nutrition Act", False),
         ("as defined in paragraph (c) of that section", False),
+        ("as defined in paragraph (c) of such section", False),
+        # Known bad: "under subsection (a) to such individual" was no reference.
+        ("as paragraph (c) gives to such individual", True),
+        ("as allowed under paragraph (c) to such individual", True),
+        ("as shown under paragraph (c) in that month", True),
         ("as defined in paragraph (c), § 271.2", False),
         ("as defined in paragraph (c) of § 900.9", True),
     ],
@@ -186,6 +191,18 @@ def test_a_section_without_subsections_counts_from_paragraph(tmp_path):
     given = _given(_context(tmp_path, rows, f"{section}/1", STATUTE))
     # The sibling (2) is given whole, so the row (2)(A) inside it is given once.
     assert given == [f"{section}/2"]
+    # "Paragraph (1)" is the first level here, so it names what holds (1)(A).
+    rows = _section(
+        section,
+        {
+            "1": "(1) The rate is paid.",
+            "1/A": "(A) It is paid each month.",
+            "2": "(2) Notice.",
+            "2/A": "(A) Paragraph (1) does not apply in May.",
+        },
+    )
+    context = _context(tmp_path / "below", rows, f"{section}/1/A", STATUTE)
+    assert _given(context) == [f"{section}/2/A"]
 
 
 @pytest.mark.parametrize(
@@ -287,6 +304,48 @@ def test_a_paragraph_whose_own_text_is_not_proven_is_named(tmp_path):
     assert "limit" not in context.manifest_payload()["left_out"][0]
 
 
+def test_the_proven_part_of_a_paragraph_is_given_and_marked(tmp_path):
+    """The words that name the unit stand in the part that is not proven."""
+
+    rows = _section(
+        SECTION,
+        PARAGRAPHS
+        | {
+            "c": "(c) A report is due.",
+            "c/1": "(1) The report is short.",
+        },
+    )
+    for row in rows:
+        if row["citation_path"] == f"{SECTION}/c":
+            # No row holds this (2), so its text is not proven to be (c)'s own.
+            row["body"] += "\n\n(2) Paragraph (a)(1) of this section ends in May."
+    context = _context(tmp_path, rows, UNIT_PATH)
+    [item] = [i for i in context.limiting if i.citation_path == f"{SECTION}/c"]
+    assert item.partial
+    assert item.pieces == ("A report is due.",)
+    assert "ends in May" not in context.text
+
+
+def test_text_that_another_group_gives_whole_is_not_named_as_left_out(tmp_path):
+    """Known bad: 273.2(i)(3) stood in the NOT SHOWN list and in the text."""
+
+    long = "a" * sc.CONTEXT_TEXT_LIMIT
+    rows = _section(
+        SECTION,
+        PARAGRAPHS
+        | {
+            "a/1": "(1) A household in paragraph (a)(3) or (d) of this section pays.",
+            "d": f"(d) {long}",
+            "a/2": "(2) Short.",
+        },
+    )
+    # The unit names (a)(3) and (d): too long. The siblings, with (a)(3), fit.
+    context = _context(tmp_path, rows, UNIT_PATH)
+    assert f"{SECTION}/a/3" in _given(context)
+    assert f"{SECTION}/d" not in _given(context)
+    assert [item.citation_paths for item in context.left_out] == [(f"{SECTION}/d",)]
+
+
 def test_a_left_out_group_is_named_when_there_is_no_other_text(tmp_path):
     rows = _section(SECTION, {"a": "(a) Unit.", "b": "(b) " + "a" * 50_000})
     context = _context(tmp_path, rows, f"{SECTION}/a")
@@ -374,7 +433,10 @@ def test_the_newest_edition_of_a_page_is_given(tmp_path):
     assert _given(context) == [f"{MANUAL}/11/block-1", f"{MANUAL}/10/block-1"]
 
 
-@pytest.mark.parametrize("heading", ["PM 03-16-00: Work", "PM-03-16-00: Work"])
+@pytest.mark.parametrize(
+    "heading",
+    ["PM 03-16-00: Work", "PM-03-16-00: Work", "PM: 03-16-00", "IDHS: PM 03-16-00"],
+)
 def test_the_page_that_opens_a_chapter_part_stands_above(tmp_path, heading):
     rows = [*_page("20", heading, "Ages 16 to 59."), *_page("21", "PM 03-16-04", "X.")]
     context = _context(tmp_path, rows, f"{MANUAL}/21/block-1", IL)
@@ -442,6 +504,38 @@ def test_sections_without_numbers_stand_in_the_order_of_the_file(tmp_path):
     # Without a row for the document, the release states no order.
     context = _context(tmp_path / "none", rows[1:], f"{PDF}/income", AR)
     assert context.limiting == ()
+
+
+def test_web_pages_that_were_stored_one_by_one_have_no_order(tmp_path):
+    """Known bad: a jobs page got the medical expense page of another file."""
+
+    def rows(*names):
+        return [
+            {"citation_path": PDF, "heading": "Manual", "body": ""},
+            *(row for name in names for row in _pdf(name, source=f"{name}.html")),
+        ]
+
+    pages = rows("expenses", "jobs", "wages")
+    assert _context(tmp_path, pages, f"{PDF}/jobs", AR).limiting == ()
+    # A number in each name states the order, also with one source for each page.
+    pages = rows("1802-005-00", "1802-010-00-a", "1802-020-00")
+    context = _context(tmp_path / "n", pages, f"{PDF}/1802-010-00-a", AR)
+    assert _given(context) == [f"{PDF}/1802-005-00", f"{PDF}/1802-020-00"]
+
+
+def test_a_page_of_a_regulation_document_gets_its_neighbours(tmp_path):
+    document = "us-xx/regulation/snap-rules"
+    rows = [
+        {
+            "citation_path": f"{document}/page-{at}",
+            "body": f"Page {at}.",
+            "source_path": "rules.pdf",
+        }
+        for at in (1, 2, 3, 4)
+    ]
+    scope = ("us-xx", "regulation", "2026-01-01-rules")
+    context = _context(tmp_path, rows, f"{document}/page-2", scope)
+    assert _given(context) == [f"{document}/page-1", f"{document}/page-3"]
 
 
 def test_a_block_gets_its_page_first_and_then_the_neighbour_pages(tmp_path):
@@ -523,6 +617,16 @@ def test_a_missed_limit_blocks_only_with_a_quote_and_a_case(tmp_path):
     assert "contradicts the ancestor text" in blocking
     assert "Also blocking: a part under that label excepts" in blocking
     assert "must quote the words of the limit and give one concrete case" in blocking
+    assert "a duty of staff (what to ask for, record or send)" in blocking
+
+
+def test_the_encoder_does_not_copy_an_amount_or_a_staff_duty(tmp_path):
+    context = _context(tmp_path, _section(SECTION, PARAGRAPHS), UNIT_PATH)
+    guidance = " ".join(sc.encoder_guidance(context).split())
+    assert "do not write the amount: import that part's rule, or use an input" in (
+        guidance
+    )
+    assert "A duty of staff, and a later calculation" in guidance
 
 
 @pytest.mark.parametrize(

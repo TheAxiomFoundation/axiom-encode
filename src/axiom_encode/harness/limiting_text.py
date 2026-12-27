@@ -27,8 +27,8 @@ they get none of these groups.
 
 **A manual unit** has two groups.
 
-1. *Pages above and the other part*: for a block, the nearest page above its page
-   by path that has text. The Illinois manual states the order by a printed number
+1. *Pages above and the other part*: for a block, the page directly above its
+   page by path. The Illinois manual states the order by a printed number
    instead: a policy page ("PM 07-02-18-a") and a worker page ("WAG 07-02-18-a")
    have one number, and "07-02-18" or "07-02-00" stands above it. The group holds
    the page with the unit's number in the other part, and the nearest page above
@@ -36,7 +36,8 @@ they get none of these groups.
 2. *Neighbours*: the PDF page, or the section, directly before and after the
    unit's page in one document. Sections of a document have a row above them; by
    their numbers when all have one, else in the order of the stored file. Pages
-   that no row holds together have no order in the release, so no neighbour.
+   have no order in the release, so no neighbour, when no row holds them together,
+   or when they come from more than one source and not each has a number.
 
 A PDF page of a statute or regulation document gets its two neighbours too.
 """
@@ -97,8 +98,11 @@ _NEXT = re.compile(
 )
 # What follows the markers when they stand in another section, part or act.
 _ELSEWHERE = re.compile(
-    r"\s*,?\s*(?:§|(?:of|in|under|to|from)\s+(?:"
-    r"§|[0-9]+\s+(?:C\.?\s?F\.?\s?R|U\.?\s?S)|(?:such|that|said|the\s+same)\s"
+    # "of such section", but not "under subsection (a) to such individual".
+    r"\s*,?\s*(?:§|of\s+(?:such|that|said|the\s+same)\s+"
+    r"(?:section|act|title|part|subpart|chapter|subchapter|law)\b"
+    r"|(?:of|in|under|to|from)\s+(?:"
+    r"§|[0-9]+\s+(?:C\.?\s?F\.?\s?R|U\.?\s?S)"
     r"|sections?\b|parts?\b|subparts?\b|titles?\b|chapters?\b|subchapters?\b"
     r"|appendix\b|article\b|public\s+law\b|pub\.|the\s+(?:[\w-]+\s+){0,8}Act\b))",
     re.IGNORECASE,
@@ -388,6 +392,13 @@ def _neighbours(page: str, pages: _Pages) -> list[str]:
     def name(path: str) -> str:
         return path.rpartition("/")[2]
 
+    # One row can hold web pages that were stored one by one: a list, no order.
+    stored = [rows[path].row for path in beside]
+    if len({row.provision_file for row in stored}) > 1 or (
+        len({row.source_path for row in stored}) > 1
+        and not all(name(path)[0].isdigit() for path in beside)
+    ):
+        return []
     if all(_NUMBERED.fullmatch(name(path)) for path in beside):
         beside.sort(key=lambda path: [int(x) for x in re.findall(r"\d+", name(path))])
     else:
@@ -410,10 +421,7 @@ def _pages_above_and_other_part(citation_path: str, pages: _Pages) -> list[str]:
     if number is None:
         if page == citation_path:
             return []
-        above = _parent(page)
-        while above.count("/") > 2 and not pages.text_rows(above):
-            above = _parent(above)
-        return [above] if pages.text_rows(above) else []
+        return [_parent(page)]
     unit_page, _ = _without_edition(page)
     newest: dict[str, tuple[str, str]] = {}
     for path in rows:
