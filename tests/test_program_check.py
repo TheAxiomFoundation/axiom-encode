@@ -250,6 +250,7 @@ REQUEST = {
     "schema": program_assemble.SLOT_MAP_SCHEMA,
     "program": "us-zz/snap",
     "period": "2026-01",
+    "until": "2026-12-31",
     "program_file": SNAP,
     "outputs": ["snap_benefit"],
     "roots": ["us-zz:policies/manual/page-1"],

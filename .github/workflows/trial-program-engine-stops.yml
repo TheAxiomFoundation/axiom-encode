@@ -2,7 +2,8 @@ name: Trial, stops on the program engine
 
 # A trial on a branch of its own, never merged. It builds the engine and the composer
 # that rulespec-us pins for its program files, and asks one assembled example about a
-# household of which nobody is stated. It reads public repositories only.
+# household of which nobody is stated, and about one with a person. It reads public
+# repositories only.
 
 on:
   push:
@@ -15,10 +16,17 @@ jobs:
   stops:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        composer:
+          # The pin of rulespec-us, and axiom-compose's main.
+          - fabe0b3b3fd6e90d3e8f075516f9b668f524f711
+          - 7700375eeddcc90797f5863686657cebc2372a50
     env:
-      # The pins of rulespec-us, as in the real-engine job of ci.yml.
+      # The pin of rulespec-us, as in the real-engine job of ci.yml.
       PROGRAM_ENGINE: 98af0dcec5a09e1dca12d1458e08ccb02516c1ef
-      COMPOSER: fabe0b3b3fd6e90d3e8f075516f9b668f524f711
+      COMPOSER: ${{ matrix.composer }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:

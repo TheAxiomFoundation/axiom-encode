@@ -7,6 +7,7 @@ the program answers through a stop of the script's own.
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 from pathlib import Path
 
@@ -14,8 +15,18 @@ import pytest
 import yaml
 
 from axiom_encode import program_assemble as pa
+from axiom_encode import program_entries as entries
+from axiom_encode.program_amounts import numbers_reached, versions_missing
+from axiom_encode.program_compiled import CompileError
+from axiom_encode.program_compiled import Program as Compiled
 from axiom_encode.program_stops import Answer, People, program_entries
+from tests import program_stand_in
 from tests.process_limits import HANG_TIMEOUT_SECONDS
+from tests.program_stand_in import (
+    _is,
+    stand_in,
+    without_the_tools,  # noqa: F401
+)
 from tests.test_program_assemble import _rule, write_facts
 from tests.test_program_assemble_check import COMMIT
 from tests.test_program_assemble_joins import (
@@ -110,7 +121,8 @@ def test_an_entry_that_is_no_stop_is_refused(program: Program) -> None:
     assert program.check() == []
     path = program.root / PROGRAM_FILE
     text = path.read_text()
-    path.write_text(text.replace("1900-01-01", "1901-01-01", 1))
+    changed = re.sub("(effective_from: .?)2026", r"\g<1>2025", text, count=1)
+    path.write_text(changed)
     failures = program.checked()
     assert any("a rule of its own, 'person_is_stated'" in f for f in failures)
 
@@ -365,11 +377,85 @@ def test_the_scripts_own_names_are_kept_for_it(program: Program) -> None:
     ]
 
 
+def _everyones_lists(program: Program) -> None:
+    """An output behind a list of everybody in two relations, and one of some people."""
+
+    strikers = _of("striker_of_home", "Person", "Household")
+    pay = (
+        "sum(striker_of_home.counted_pay) if kin and len(member_of_home) > 1 else asked"
+    )
+    out = _usd("out", pay)
+    program.file("kin", RELATION, _yes("kin", "len(member_of_home) > 1"))
+    program.file("root", RELATION, strikers, out, imports=("kin",))
+    program.map()
+
+
+def test_the_scripts_own_rules_need_no_entry(program: Program) -> None:
+    _everyones_lists(program)
+    assert program.check() == []
+    file = program.root / PROGRAM_FILE
+    spec, built = yaml.safe_load(file.read_bytes()), stand_in(program.root, file)
+    names = {entry["name"] for entry in spec["transformations"]}
+    assert len([name for name in names if name.endswith("_is_stated")]) == 3
+    assert any(name.endswith("_is_one_list") for name in names)
+    days = "2026-01-01", "2026-12-31"
+    found = numbers_reached(built, spec["outputs"], *days)
+    assert names & {one.item[1] for one in found if one.version.numbers}
+    asked = entries.Asked(built, spec["program"], str(spec["period"]), days[1])
+    sources = entries.Sources(program.root, {}.__getitem__)
+    assert entries.to_cover(asked, found, sources) == ({}, [])
+    assert versions_missing(built, spec["outputs"], *days) == []
+
+
+def _anywhere(rule: dict, **change) -> None:
+    rule.update(change)
+    for version in rule["versions"]:
+        version.update(change)
+
+
+@pytest.mark.parametrize(
+    ("name", "change"),
+    [
+        # A stop that lost its days is a number at any time.
+        (STOP, lambda rule: rule.update(versions=[])),
+        (STOP, lambda rule: rule["versions"][0].pop("effective_to")),
+        (STOP, lambda rule: rule["versions"][0].update(effective_from="2026-01-01")),
+        (STOP, lambda rule: _anywhere(rule, expr=_is(41))),
+        (STOP, lambda rule: rule.update(source="a page")),
+        ("member_of_home_is_stated", lambda rule: rule.update(versions=[])),
+        (
+            "member_of_home_is_stated",
+            lambda rule: rule["versions"][0].update(effective_from="2025-01-01"),
+        ),
+        # A number stands where the stop was, or nothing asks the check.
+        ("member_of_home_is_stated", lambda rule: _anywhere(rule, expr=_is(1))),
+        ("answer_help", lambda rule: _anywhere(rule, expr=_is(1000))),
+        ("answer_help", lambda rule: rule["versions"][0].pop("effective_to")),
+    ],
+)
+def test_no_tool_may_change_the_scripts_own_rules(
+    program: Program, monkeypatch, capsys, name: str, change
+) -> None:
+    program.file("root", *HELPERS, FORMS["help"])
+    program.map(outputs=("help",))
+    assert program.check() == []
+
+    def another(compiled: dict) -> Compiled:
+        [rule] = [
+            one for one in compiled["program"]["derived"] if one["name"].endswith(name)
+        ]
+        change(rule)
+        return Compiled(compiled)
+
+    monkeypatch.setattr(program_stand_in, "Program", another)
+    with pytest.raises(CompileError, match=f"{name}, a rule that the assembler writes"):
+        program.assemble()
+
+
 def test_a_list_of_two_relations_has_one_stop_more() -> None:
     people = People("people", "TaxUnit", ("x:one#relation.a", "x:two#relation.b"))
-    answer = Answer(
-        "out", "x:one#out", "TaxUnit", "Judgment", "Year", None, "yes", (people,)
-    )
+    about = ("out", "x:one#out", "TaxUnit", "Judgment", "Year", None, "yes")
+    answer = Answer(*about, (people,), "2026-01-01", "2026-01-01", "2026-12-31")
     entries = {entry["name"]: entry for entry in program_entries([answer])}
     assert entries["stated_in_people_1"]["source_relation"] == "x:one#relation.a"
     assert entries["stated_in_people_2"]["source_relation"] == "x:two#relation.b"
@@ -380,4 +466,19 @@ def test_a_list_of_two_relations_has_one_stop_more() -> None:
     assert entries["answer_out"]["formula"] == (
         "people_is_stated == 1 and people_is_one_list == 1 and out"
     )
-    assert "state_the_people_of_this_tax_unit_also_if_there_are_no_children" in entries
+    stop = "state_the_people_of_this_tax_unit_also_if_there_are_no_children"
+    days = {
+        name: (entry["effective_from"], entry["effective_to"])
+        for name, entry in entries.items()
+        if entry["pattern"] == "derived_formula"
+    }
+    # Each has two days, so that no engine reads it at any time.
+    year, never = ("2026-01-01", "2026-12-31"), ("9999-12-31", "9999-12-31")
+    assert days == {
+        "person_is_stated": year,
+        "people_is_stated": year,
+        "people_is_one_list": year,
+        "answer_out": ("2026-01-01", "2026-01-01"),
+        stop: never,
+        "state_the_same_people_in_every_relation_of_people": never,
+    }

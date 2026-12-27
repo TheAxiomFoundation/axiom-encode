@@ -21,8 +21,13 @@ from axiom_encode.program_facts import (
     FactsError,
     load_facts,
 )
+from axiom_encode.program_left_out import assemble_what_stays
 from tests.eval_evidence_fixtures import TEST_APPLY_PUBLIC_KEY_B64
-from tests.test_program_assemble import STATE, _assemble, _module, _rule, write_facts
+from tests.program_stand_in import (
+    MEANS,
+    without_the_tools,  # noqa: F401
+)
+from tests.test_program_assemble import STATE, _module, _rule, write_facts
 from tests.test_program_assemble_check import COMMIT, _pin, _sign
 
 PROGRAM_FILE = "programs/us-xx/relief/fy-2026.yaml"
@@ -137,6 +142,7 @@ class Program:
                     "schema": pa.SLOT_MAP_SCHEMA,
                     "program": "us-xx/relief",
                     "period": "2026-01",
+                    "until": "2026-12-31",
                     "program_file": PROGRAM_FILE,
                     "outputs": list(outputs),
                     "roots": [f"{MANUAL}/{root}" for root in roots],
@@ -148,7 +154,9 @@ class Program:
         )
 
     def assemble(self) -> pa.Assembly:
-        return _assemble(self.root, self.slots)
+        slot_map = pa.load_slot_map(self.slots)
+        inputs = pa._load_inputs(self.root, slot_map)
+        return assemble_what_stays(self.root, slot_map, inputs, MEANS)
 
     def reasons(self) -> list[str]:
         return [f"{r.op} {r.slot}: {r.reason}" for r in self.assemble().refusals]
@@ -172,7 +180,7 @@ class Program:
 
     def checked(self) -> list[str]:
         verifier = pa._apply_verifier(TEST_APPLY_PUBLIC_KEY_B64)
-        return pa.check_one(self.root, self.slots, verifier)[0]
+        return pa.check_one(self.root, self.slots, verifier, MEANS)[0]
 
 
 @pytest.fixture
@@ -323,6 +331,48 @@ def test_a_name_that_the_engine_would_bind_by_itself_is_refused(
 
     program.file("root", _reader(), imports=("part",))
     assert program.check() == []
+
+
+def test_net_gains_never_get_the_gross_gains_of_another_page(program: Program) -> None:
+    # The first page means gains less losses, and the other one gains alone. They use
+    # one name, as 26 USC 1(h) and 1222 do.
+    program.file("net", _usd("out", "asked + long_term_gains"))
+    gross = _usd("long_term_gains", "asked")
+    program.file("gross", gross, _usd("other", "asked"))
+    program.map(roots=("net",))
+    # Without the other page, it's a question to the household.
+    assert [r.slot for r in program.assemble().refusals] == ["long_term_gains"]
+    assert program.slot("long_term_gains")["read_by"] == ["out"]
+    program.map(roots=("net", "gross"), outputs=("out", "other"))
+    [reason] = program.reasons()
+    assert reason.startswith(
+        f"name long_term_gains: {MANUAL}/net#out would get {MANUAL}/gross"
+    )
+
+
+def test_a_person_never_gets_the_status_of_the_return(program: Program) -> None:
+    def reasons(own: str) -> list[str]:
+        child = _yes("child_files_alone", f"{own} != 1", entity="Person")
+        program.file("child", child)
+        program.file("rate", _yes("joint", "filing_status == 1", entity="TaxUnit"))
+        program.map(roots=("child", "rate"), outputs=("child_files_alone", "joint"))
+        whose = {"filing_status": "TaxUnit", "individual_filing_status": "Person"}
+        facts = [
+            {"name": name, "about": about, "kind": "number"}
+            for name, about in whose.items()
+        ]
+        facts[0]["fills"] = [
+            f"{MANUAL}/{file}#input.filing_status" for file in ("child", "rate")
+        ]
+        path = program.root.joinpath(*FACTS_FILE)
+        path.write_text(json.dumps({"schema": FACTS_SCHEMA, "facts": facts}))
+        return program.reasons()
+
+    [reason] = reasons("filing_status")
+    assert reason.startswith("open filing_status: ")
+    assert "Person" in reason and "TaxUnit" in reason
+    facts = reasons("individual_filing_status")
+    assert [why for why in facts if "individual" in why] == []
 
 
 def test_names_are_checked_in_rules_that_no_output_reads_too(
@@ -825,10 +875,12 @@ def test_a_rule_on_the_way_is_in_force_when_the_program_begins(
     ]
     program.file("root", _reader(), part)
     program.map()
+    # Whether an older amount may go on is another question.
+    reasons = [why for why in program.reasons() if not why.startswith("amount ")]
     if why is None:
-        assert program.reasons() == []
+        assert reasons == []
         return
-    [reason] = program.reasons()
+    [reason] = reasons
     assert reason == (
         f"rule part: {MANUAL}/root#part {why}, and the program begins on 2026-01-01"
     )

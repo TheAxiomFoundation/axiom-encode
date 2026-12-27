@@ -1,8 +1,8 @@
-"""A trial that is never merged: a stop on the engine that compiles the programs.
+"""A trial that is never merged: stops on the engine that compiles the programs.
 
-``tests/test_program_stops.py`` asks the engine of the checks. This asks the engine
-that rulespec-us pins for its program files (``axiom_artifact_rules_engine_ref``),
-about a household of which nobody is stated and no fact is given.
+One assembled example goes through the assembler with the real composer and the engine
+that rulespec-us pins for its program files. Then it is asked about a household of which
+nobody is stated, where it has to stop, and about one with a person, where it answers.
 """
 
 from __future__ import annotations
@@ -12,27 +12,57 @@ import os
 import subprocess
 from pathlib import Path
 
+import pytest
+
+from axiom_encode import program_assemble as pa
+from axiom_encode.program_compiled import CompileError, Tools
+from axiom_encode.program_left_out import Means, assemble_what_stays
 from tests.process_limits import HANG_TIMEOUT_SECONDS
 from tests.real_engine import require_program_tools
+from tests.test_program_assemble_check import COMMIT
 from tests.test_program_stops import (
     FORMS,
+    MANUAL,
     MONTH,
     PROGRAM_FILE,
     STOP,
     Program,
     _forms,
-    _running,  # noqa: F401
-    program,  # noqa: F401
 )
 
+#: The composer that rulespec-us pins loses the last day of a rule.
+PINNED = "fabe0b3b3fd6e90d3e8f075516f9b668f524f711"
+#: What the pages say about one adult with a pay of 300.
+ANN = {
+    "none_barred": "not_holds",
+    "all_adult": "holds",
+    "poor": "holds",
+    "help": "700",
+    "nobody_grown": "not_holds",
+    "not_one": "not_holds",
+    "size": "1",
+}
 
-def test_the_program_engine_stops(
-    program: Program,  # noqa: F811
-    tmp_path: Path,
-) -> None:
-    root, tools = program.root, require_program_tools()
+
+def test_the_program_engine_stops_and_answers(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(pa, "running_commit", lambda: COMMIT)
+    program, tools = Program(tmp_path), require_program_tools()
     _forms(program)
-    assert program.check() == []
+    root, slot_map = program.root, pa.load_slot_map(program.slots)
+    means = Means(Tools(tools.composer, tools.program_engine))
+    asked = root, slot_map, pa._load_inputs(root, slot_map), means
+    if os.environ.get("AXIOM_COMPOSE_REF", PINNED) == PINNED:
+        with pytest.raises(
+            CompileError, match="a rule that the assembler writes"
+        ) as no:
+            assemble_what_stays(*asked)
+        print("refused:", no.value)
+        return
+    assembly = assemble_what_stays(*asked)
+    assert assembly.refusals == []
+    file = root / PROGRAM_FILE
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_bytes(assembly.text)
     composed, artifact = tmp_path / "composed.yaml", tmp_path / "program.json"
 
     def run(*command, text: str | None = None) -> subprocess.CompletedProcess:
@@ -47,37 +77,52 @@ def test_the_program_engine_stops(
             timeout=HANG_TIMEOUT_SECONDS,
         )
 
-    file = root / PROGRAM_FILE
     made = run(tools.composer, file, "-o", composed, "--rulespec-root", root)
     assert made.returncode == 0, made.stderr
     options = ("--program", composed, "--output", artifact)
     made = run(tools.program_engine, "compile", *options)
     assert made.returncode == 0, made.stderr
-    compiled = json.loads(artifact.read_text())
     print("engine", tools.program_engine_commit)
-    for rule in compiled["program"]["derived"]:
-        if rule["name"] in (STOP, "member_of_home_is_stated", "answer_help"):
-            print(json.dumps(rule))
-    said = {}
-    for name in FORMS:
+    for rule in json.loads(artifact.read_text())["program"]["derived"]:
+        if rule["name"] in (STOP, "member_of_home_is_stated"):
+            print(rule["name"], json.dumps(rule.get("versions"))[:300])
+
+    def answer(name: str, inputs: list, relations: list) -> str:
         query = {
             "entity_id": "home",
             "period": {"period_kind": "month", **MONTH},
             "outputs": [f"answer_{name}"],
         }
-        dataset = {"inputs": [], "relations": []}
-        asked = {"mode": "explain", "dataset": dataset, "queries": [query]}
-        options = ("run-compiled", "--artifact", artifact)
-        ran = run(tools.program_engine, *options, text=json.dumps(asked))
+        dataset = {"inputs": inputs, "relations": relations}
+        text = json.dumps({"mode": "explain", "dataset": dataset, "queries": [query]})
+        ran = run(
+            *(tools.program_engine, "run-compiled", "--artifact", artifact), text=text
+        )
         if ran.returncode:
-            said[name] = f"stopped: {ran.stderr.strip()[-400:]}"
-        else:
-            [result] = json.loads(ran.stdout)["results"]
-            said[name] = f"answered: {json.dumps(result['outputs'])[:400]}"
-        print(name, said[name])
-    wrong = {
-        name: answer
-        for name, answer in said.items()
-        if not (answer.startswith("stopped") and STOP in answer)
-    }
-    assert wrong == {}
+            return f"stopped: {ran.stderr.strip()[-400:]}"
+        [result] = json.loads(ran.stdout)["results"]
+        [value] = result["outputs"].values()
+        return str(value.get("outcome") or value["value"]["value"])
+
+    facts = {"adult": ("bool", True), "counted_pay": ("decimal", "300")}
+    inputs = [
+        {
+            "name": f"{MANUAL}/root#input.{name}",
+            "entity": "Person",
+            "entity_id": "ann",
+            "interval": MONTH,
+            "value": {"kind": kind, "value": value},
+        }
+        for name, (kind, value) in facts.items()
+    ]
+    relation = f"{MANUAL}/root#relation.member_of_home"
+    people = [{"name": relation, "tuple": ["ann", "home"], "interval": MONTH}]
+    nobody = {name: answer(name, [], []) for name in FORMS}
+    ann = {name: answer(name, inputs, people) for name in FORMS}
+    print("nobody:", json.dumps(nobody, indent=1))
+    print("ann:", json.dumps(ann, indent=1))
+    assert [
+        name for name, said in nobody.items() if not said.startswith("stopped")
+    ] == []
+    assert [name for name, said in nobody.items() if STOP not in said] == []
+    assert ann == ANN
