@@ -18573,9 +18573,10 @@ paragraph replaces it, and this encode writes the module of this unit. Other
 modules and programs read the names below.
 - When the text of this unit states the rule that a listed name describes, use
   that exact name once, with the listed kind, entity, dtype, period and unit.
-- Use the listed names after `reads` for the same facts, and the listed names
-  of rules of other paragraphs for the outcomes of those paragraphs. Do not
-  encode those other rules here.
+- Use the listed names after `reads` for the same facts.
+- A listed rule of another paragraph is not encoded here. When this unit needs
+  its outcome and a copied context file defines a rule of that exact name, import
+  that rule. When no copied file defines it, read that exact name as an input.
 - When the text of this unit does not state a listed rule, leave the name out.
 - The source text decides. Never add, widen or join a rule to keep a name, and
   where the text gives the rule to another entity or reads another fact, follow

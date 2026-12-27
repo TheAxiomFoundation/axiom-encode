@@ -461,8 +461,9 @@ trees), or write a receipt. Those slices come after it.
 ## Encoding a paragraph of a split
 
 Each landed rule of the section needs a successor with the same name and
-interface below it. A plain encode of a paragraph does not know the section and
-chooses its own names. To give it the names:
+interface below it; the split content check refuses a lost rule. A plain encode
+of a paragraph does not know the section and chooses its own names. To give it
+the names:
 
 1. Prepare a RuleSpec checkout without the section module and its companion.
 2. Keep the landed module in a file outside that checkout.
@@ -482,10 +483,19 @@ interface and the names that its formulas read. It has no formula and no value.
 The `source` of a landed rule gives its place. A rule is offered when every
 place that its source names in the section is the unit or lies below it. A rule
 that joins several paragraphs, and a rule of a paragraph above the unit, are not
-offered: they belong to the program that uses the section. A rule whose place is
-not clear (no labels, a range, labels without a section number) is not offered
-either. The outcome of the run names the offered rules and both other groups
+offered: they belong to the program that uses the section. No paragraph module
+states such a rule, so a section that has one cannot pass the split content
+check today. A rule whose
+place is not clear (no labels, a range, labels without a section number) is not
+offered either. The outcome of the run names the offered rules and both other groups
 under `split_offer`; read the group `unclear` before the encode counts.
+
+A listed rule can read a rule of another paragraph. The encode imports that rule
+when the module of that paragraph is in the context, and reads the name as an
+input when it is not. The split content check refuses a name that one new module
+states and another one declares as an input, so encode the paragraph that is read
+first, and keep its module in the checkout for the next one.
+
 The prompt says that the source text decides: a listed name is used only where
 the text of the unit states the rule.
 

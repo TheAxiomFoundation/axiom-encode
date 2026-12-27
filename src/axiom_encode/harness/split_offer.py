@@ -45,7 +45,7 @@ from ..replacement_check import (
     _module_inputs,
     _module_rules,
 )
-from .start_date_evidence import ReplacedModule
+from .start_date_evidence import ReplacedModule, doubtful_start_modules
 
 __all__ = [
     "CONTEXT_FILE_NAME",
@@ -67,12 +67,18 @@ UNCLEAR: Final = "unclear"
 
 # A section number with the labels that directly follow it, or labels alone.
 _PLACE = re.compile(
-    r"(?:(?P<title>[0-9]+)\s*(?:C\.?F\.?R\.?|U\.?S\.?C\.?)\s*(?:§+\s*)?)?"
+    r"(?:(?P<title>[0-9]+)\s*(?:C\.?F\.?R\.?|U\.?S\.?C\.?)\s*"
+    r"(?:(?:part|section|sec\.|§+)\s*)*)?"
     r"(?P<number>(?<![0-9A-Za-z.])[0-9][0-9A-Za-z.\-]*[0-9A-Za-z])?"
     r"(?P<labels>(?:\([0-9A-Za-z]{1,10}\))*)"
 )
 _LABEL = re.compile(r"\(([0-9A-Za-z]{1,10})\)")
-_RANGE = re.compile(r"\b(?:through|thru|to)\b|[-\u2010-\u2015]\s*(?=[0-9(]|$)", re.I)
+# A range between two places. A hyphen inside a name ("119-21") is taken out first.
+_RANGE = re.compile(
+    r"(?<=[)0-9])\s*(?:(?:through|thru|to)\b|[-\u2010-\u2015])\s*(?=[^0-9A-Za-z]*\S)",
+    re.I,
+)
+_INNER_HYPHEN = re.compile(r"(?<=[0-9A-Za-z])-(?=[0-9A-Za-z])")
 # Words of the formula language, not names of facts.
 _FORMULA_WORDS: Final = frozenset(
     "abs all and any case ceil count count_where elif else false floor if in is "
@@ -139,9 +145,8 @@ def _unit_labels(unit: str, title: str | None, number: str) -> tuple[str, ...] |
     parts = unit.lower().split("/")
     if title is not None and (len(parts) < 3 or parts[2] != title):
         return None
-    wanted = number.lower().split(".")
-    for end in range(3 + len(wanted), len(parts) + 1):
-        if parts[end - len(wanted) : end] == wanted:
+    for end in range(4, len(parts) + 1):
+        if ".".join(parts[3:end]) == number.lower():
             return tuple(parts[end:])
     return None
 
@@ -156,7 +161,7 @@ def _place(source: str, unit: str) -> str:
     """
 
     inside: list[bool] = []
-    if _RANGE.search(re.sub(r"(?<=[0-9A-Za-z])-(?=[0-9A-Za-z])", "", source)):
+    if _RANGE.search(_INNER_HYPHEN.sub("", source)):
         return UNCLEAR
     for match in _PLACE.finditer(source):
         number = match["number"]
@@ -373,6 +378,24 @@ def load_split_section(
         raise ValueError(
             f"encode --split-section-path: the module of {unit_citation} is not "
             f"below {landed}"
+        )
+    # A path above the module would hide what is known of the module: the
+    # checkout check and the list of doubtful starts read the path.
+    top = module_path(citation)
+    stem = section.with_suffix("")
+    if top is None or PurePosixPath(top.as_posix()).with_suffix("") not in (
+        stem,
+        *stem.parents,
+    ):
+        raise ValueError(
+            f"encode --split-section-path: {landed} is above the module of {citation}"
+        )
+    listed = f"{landed.with_suffix('')}/"
+    if any(path.startswith(listed) for path in doubtful_start_modules()):
+        raise ValueError(
+            "encode --split-section-path: a module below "
+            f"{landed} is on the list of doubtful starts; give the path that the "
+            "section file has on the base branch"
         )
     held = _held_modules(policy_repo_path, section, unit)
     if held:

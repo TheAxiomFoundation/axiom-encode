@@ -10,7 +10,7 @@ from unittest.mock import Mock, patch
 
 import pytest
 
-from axiom_encode.harness import evals
+from axiom_encode.harness import evals, split_offer
 from axiom_encode.harness import start_date_evidence as sde
 from axiom_encode.harness.split_offer import (
     CONTEXT_FILE_NAME,
@@ -150,6 +150,12 @@ def test_only_the_rules_of_the_paragraph_are_offered(tmp_path):
         ("7 CFR 273.5(b)(2) and (1)", "unclear"),
         ("7 CFR 273.5(a)-(c)", "unclear"),
         ("7 CFR 273.5(a) through 273.5(c)", "unclear"),
+        ("7 CFR 273.5(b)(1) to (3)", "unclear"),
+        ("7 CFR 273.5(b)(1), an amount equal to the total", "in-unit"),
+        ("7 CFR 273.5(b)(1) as amended by Pub. L. 119-21", "in-unit"),
+        ("7 CFR 273.5(b)(1)(xxxviii)(A)", "in-unit"),
+        ("45 CFR part 273.5(b)(1)", "unclear"),
+        ("Act section 5(b)(1)", "unclear"),
         ("45 CFR 273.5(b)(1)", "unclear"),
         ("7 CFR 271.5(b)(1)", "unclear"),
         ("7 CFR 273.15(b)(1)", "unclear"),
@@ -171,6 +177,17 @@ def test_the_place_of_a_rule(source, place):
 )
 def test_the_place_below_a_section_with_labels_of_its_own(source, place):
     assert _place(source, "us/statute/7/2015/f/2") == place
+
+
+def test_labels_are_compared_without_case():
+    source = "7 CFR 273.9(d)(6)(iii)(A)"
+
+    assert _place(source, "us/regulation/7/273/9/d/6/iii/A") == "in-unit"
+    assert _place(source, "us/regulation/7/273/9/d/6/iii/B") == "elsewhere"
+
+
+def test_a_section_is_not_in_itself():
+    assert _place("7 CFR 273.5(b)(1)", "us/regulation/7/273/5") == "elsewhere"
 
 
 def test_the_file_gives_interface_and_reads_and_no_old_text(tmp_path):
@@ -203,6 +220,7 @@ def test_no_offered_name_gives_no_file(tmp_path):
         # The citation is above the unit, the module is not.
         (UNIT, SECTION, "us/regulations/7-cfr/273/5/c.yaml", "is not below"),
         (UNIT, SECTION, "us/regulations/7-cfr/273/50.yaml", "is not below"),
+        (UNIT, SECTION, "us/regulations/7-cfr/273.yaml", "is above"),
         (UNIT, SECTION, "us-zz/regulations/7-cfr/273/5.yaml", "under us/"),
         (UNIT, SECTION, "/us/regulations/7-cfr/273/5.yaml", "under us/"),
         (UNIT, SECTION, "us/../us/regulations/7-cfr/273/5.yaml", "under us/"),
@@ -226,6 +244,16 @@ def test_no_offered_name_gives_no_file(tmp_path):
 def test_a_wrong_section_is_refused(tmp_path, unit, text, path, message):
     with pytest.raises(ValueError, match=message):
         _load(tmp_path, unit, text, path)
+
+
+def test_a_path_above_a_listed_doubtful_module_is_refused(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        split_offer,
+        "doubtful_start_modules",
+        lambda: frozenset({"us/regulations/7-cfr/273/5/b.yaml"}),
+    )
+    with pytest.raises(ValueError, match="list of doubtful starts"):
+        _load(tmp_path)
 
 
 def test_a_linked_or_missing_section_file_is_refused(tmp_path):
@@ -367,6 +395,13 @@ def test_the_workspace_and_the_prompt_show_the_names(tmp_path):
     section = _load(tmp_path)
     workspace, prompt = _workspace_and_prompt(tmp_path, section)
 
+    for rule in (
+        "The source text decides.",
+        "leave the name out",
+        "read that exact name as an input",
+        "stays forbidden",
+    ):
+        assert rule in prompt
     text = render_split_offer(section)
     assert (workspace.root / CONTEXT_FILE_NAME).read_text() == text
     manifest = json.loads(workspace.manifest_file.read_text())
