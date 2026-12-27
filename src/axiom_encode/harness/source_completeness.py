@@ -36237,7 +36237,7 @@ def _source_formula_branches(
             classification_clause, start, end, printed_rows, authenticated_bare_chapeau
         )
         if explicit_computation and (row := joined.get((start, end))):
-            local = {i for i, _ in reviewed_readings.joined_slashes(row["text"])}
+            local = reviewed_readings.signs(row)
             candidate = _mask_joined(classification_clause, local)
             if not _clause_computes(
                 candidate, start, end, printed_rows, authenticated_bare_chapeau
