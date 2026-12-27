@@ -25,17 +25,22 @@ of a program that uses it, whichever of these ways the change takes (``lost_test
 from __future__ import annotations
 
 import re
+import tempfile
 from collections.abc import Iterator, Mapping
 from functools import lru_cache
+from pathlib import Path
 from typing import Any, NamedTuple
 
 import yaml
 
+from axiom_encode import program_assemble
 from axiom_encode.program_check import scripts
 from axiom_encode.program_check.change import REGULAR, Change, CheckError, Commit
 
 RECORDS = ".axiom/program-years/"
 SERIES = ".axiom/dated-rule-series.json"
+#: What the YAML loader raises for a text that isn't readable, besides its own error.
+UNREADABLE = (ValueError, RecursionError, LookupError, AttributeError, TypeError)
 CHAPTERS = "programs/us/us-tariff-schedule/"
 CHAPTER_RULES = "us/policies/cbp/us-tariff-schedule/generated"
 
@@ -50,7 +55,7 @@ def load_yaml(content: bytes) -> Any:
     """The document, or a ``yaml.YAMLError``. Nobody may change what it returns."""
     try:
         return yaml.load(content, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
-    except (ValueError, RecursionError) as error:
+    except UNREADABLE as error:
         raise yaml.YAMLError(str(error)) from error
 
 
@@ -198,6 +203,24 @@ def _links(change: Change) -> Iterator[str]:
             yield f"{path}: {kind}; this repository holds ordinary files only"
 
 
+def _place_of_request(content: bytes) -> str:
+    """Where a request of the composer with this content stands.
+
+    A request (slot map) names the program and its outputs too. The composer's own
+    reader decides, and it takes no key that it doesn't know, so no program passes
+    as one. The place is the one where ``programs assemble --check-all`` looks.
+    ``CheckError`` has the reader's reason if it is no request.
+    """
+    with tempfile.TemporaryDirectory() as folder:
+        file = Path(folder, "request.yaml")
+        file.write_bytes(content)
+        try:
+            named = program_assemble.load_slot_map(file).program_file
+            return program_assemble.slot_map_of(named)
+        except (yaml.YAMLError, *UNREADABLE) as error:
+            raise CheckError(str(error)) from error
+
+
 def _programs_elsewhere(change: Change) -> Iterator[str]:
     """The content says what a program is, not the name of the file."""
     new = change.after.entries
@@ -205,8 +228,21 @@ def _programs_elsewhere(change: Change) -> Iterator[str]:
     change.after.fetch(paths)
     for path in paths:
         document = _document(change.after, path)
-        if isinstance(document, dict) and {"program", "outputs"} <= document.keys():
-            yield f"{path}: a program file; they stand under programs/ only"
+        if not isinstance(document, dict) or not {"program", "outputs"} <= set(
+            document
+        ):
+            continue
+        only = "they stand under programs/ only"
+        try:
+            place = _place_of_request(change.after.read(path) or b"")
+        except CheckError as error:
+            if path.startswith(f"{program_assemble.SLOT_MAPS_ROOT}/"):
+                yield f"{path}: no request of the composer: {error}. Program files: {only}"
+            else:
+                yield f"{path}: a program file; {only}"
+            continue
+        if place != path:
+            yield f"{path}: a request of the composer; this one stands at {place}"
 
 
 # --- marked tests -----------------------------------------------------------
