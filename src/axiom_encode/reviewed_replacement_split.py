@@ -218,7 +218,7 @@ def split_scope(
       that are regular 100644 blobs on ``main``; a companion's module is on
       ``main`` too. This function only names them;
     - at most the derived index ``INDEX_PATH`` (``added`` or ``modified``), as
-      the new-module lane permits it.
+      the new-module lane did until #3050.
 
     Nothing else is removed, nothing is renamed, and no other ``.axiom`` path
     and no top-level file changes: the signing run writes manifests, receipts
