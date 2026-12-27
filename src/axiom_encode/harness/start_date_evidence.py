@@ -4615,7 +4615,7 @@ def _stated_metadata_values(evidence: StartDateEvidence) -> set[str]:
 
 
 def refused_dates_text(evidence: StartDateEvidence) -> str | None:
-    """The corpus dates that are no basis, as the issue says it."""
+    """The corpus dates that are no basis, as the prompt and the issue say it."""
 
     parts = []
     if evidence.refused_revision_dates:
