@@ -2185,7 +2185,8 @@ join sections across at most one line break.
 
 The whole list must end at a sentence stop, a semicolon or the end of the text,
 optionally after a closing parenthesis. If another quantity follows the
-semicolon, all numbers stay asked for. A parenthetical such as
+semicolon directly or after “and”, “or” or “plus”, all numbers stay asked for.
+A parenthetical such as
 `(TAFDC, EAEDC and SSI only)` may stand between the last section and that end
 when it contains at least two uppercase names of two to six letters, including
 one of at least four. Any other words behind it keep the numbers asked for.
