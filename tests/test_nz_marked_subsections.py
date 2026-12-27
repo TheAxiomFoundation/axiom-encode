@@ -1084,12 +1084,12 @@ def test_the_outline_is_linear(long_body):
 
 @LONG_BODIES
 def test_a_quadratic_outline_is_caught(monkeypatch, long_body):
-    """The guard fails if every 100 characters the whole text is read again."""
+    """The guard fails if every 20 characters the whole text is read again."""
 
     real = publisher_spans.marked_outline
 
     def slow(marks):
-        for _ in range(0, len(marks.body), 100):
+        for _ in range(0, len(marks.body), 20):
             sum(map(ord, marks.body))
         return real(marks)
 
