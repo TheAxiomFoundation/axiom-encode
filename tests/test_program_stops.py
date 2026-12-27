@@ -73,9 +73,8 @@ def test_every_answer_that_counts_people_has_a_stop(program: Program) -> None:
     _forms(program)
     assert program.check() == []
     text = (program.root / PROGRAM_FILE).read_text()
-    assert (
-        "nothing stops an answer about a household\n# of which nobody is stated" in text
-    )
+    assert "stops\n# an answer about a household of which nobody is stated" in text
+    assert "Leave the program's own\n# lists, stated_in_..., alone" in text
     spec = yaml.safe_load(text)
     assert spec["outputs"] == [f"answer_{name}" for name in FORMS]
     entries = {entry["name"]: entry for entry in spec["transformations"]}
@@ -365,6 +364,25 @@ def test_the_scripts_own_names_are_kept_for_it(program: Program) -> None:
     assert program.reasons() == [
         "scope answer_out: is a name that the script keeps for its own stops"
     ]
+
+
+def test_the_checks_of_a_list_that_may_be_empty_have_the_programs_days() -> None:
+    strikers = People("strikers", "Household", ("x:one#relation.a",), "nobody_strikes")
+    about = ("out", "x:one#out", "Household", "Judgment", "Month", None, "yes")
+    answer = Answer(*about, (strikers,), "2026-01-01", "2026-09-01", "2026-09-30")
+    days = {
+        entry["name"]: (entry["effective_from"], entry["effective_to"])
+        for entry in program_entries([answer])
+        if entry["pattern"] == "derived_formula" and entry["formula"] != "0"
+    }
+    program = "2026-01-01", "2026-09-30"
+    assert days == {
+        "person_is_stated": program,
+        "strikers_has_somebody": program,
+        "strikers_has_nobody": program,
+        "strikers_is_stated": program,
+        "answer_out": ("2026-01-01", "2026-09-01"),
+    }
 
 
 def test_a_list_of_two_relations_has_one_stop_more() -> None:

@@ -35,10 +35,11 @@ What the command derives:
   one page;
 * the **days** of each answer: a program covers whole months, from the first day of its
   ``period`` to ``until``, and twelve at most, because an amount of its first year may
-  be too old for the next one. An answer is for a month or for these twelve months. It
-  begins on the first day and ends with the last one on which its period can begin. On
-  the first day, every rule that it rests on has a version. What it rests on is asked
-  anew for each later day up to that one, because a later version can read what is new;
+  be too old for the next one. It begins in one of the years 1 to 9998. An answer is for
+  a month or for these twelve months. It begins on the first day and ends with the last
+  one on which its period can begin. On the first day, every rule that it rests on has a
+  version. What it rests on is asked anew for each later day of the program, because a
+  later version can read what is new;
 * the **years**: a program that loads one year of a declared series loads every
   later declared year, and the rules of one name are one rule with dated
   versions, joined as the build joins them. Two homes of one name that no series
@@ -1502,9 +1503,9 @@ def _dated_refusals(
     """What isn't in force although the outputs rest on it, each with why.
 
     On the program's first day every rule on the way needs a version. On the first
-    day of a later version, what that one reads must have begun, unless the output's last
-    period begins earlier. What has ended by then needs its next edition, and the engine
-    stops for whoever needs it.
+    day of a version that begins later in the program, what that one reads must have
+    begun. What has ended by then needs its next edition, and the engine stops for
+    whoever needs it.
     """
 
     way, day = _way(result), days[0]
@@ -1512,7 +1513,8 @@ def _dated_refusals(
     for rule in way.on(outputs, day):
         if gone := _not_in_force(rule, day):
             found[rule] = [f"{gone}, and the program begins on {day}"]
-    for rule in way.on(outputs, None):
+    everything = way.on(outputs, None)
+    for rule in everything:
         ends = [end for _, end in rule.days if end is not None]
         if rule.kind == "derived_relation" and ends:
             found.setdefault(rule, []).append(
@@ -1520,15 +1522,14 @@ def _dated_refusals(
                 "counting after it: the rule that counts has to name the last day"
             )
     later = {
-        (turn, output)
-        for output in outputs
-        for rule in way.on([output], None)
+        turn
+        for rule in everything
         for start, end in rule.days
         for turn in (start, _day_after(end))
-        if turn is not None and day < turn <= (_last_start(output.period, days) or day)
+        if turn is not None and day < turn <= days[1]
     }
-    for start, output in sorted(later, key=lambda one: (one[0], one[1].ref)):
-        for rule, reader in way.on([output], start).items():
+    for start in sorted(later):
+        for rule, reader in way.on(outputs, start).items():
             if rule in found or not rule.days or reader is None:
                 continue
             first = min(first for first, _ in rule.days)
