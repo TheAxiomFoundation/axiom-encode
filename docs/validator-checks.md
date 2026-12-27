@@ -2064,18 +2064,6 @@ one yes or no for the import gives both asserted results. This covers formulas o
 `and`, `or` and `not` with a `Judgment` result. An import that may differ, or that
 either value would fit, stays refused.
 
-**A yes/no between two printed limits.** Some sources print one limit for each of two
-groups, such as households with and without a disabled member. When a yes/no decides
-which of two printed amounts a rule reads, the reviewer gets a question
-(`complete-source-unit:tests/limit-for-each-group`, `harness/two_group_limits.py`). It
-shows both amounts, every sentence that prints one of them, and the cases with a yes and
-with a no. A yes/no rule that holds a sum against a printed limit for one of the two
-answers only gets the question too. The yes/no is a named fact, rule or import, or several
-of them joined by `and` or `or`; a comparison inside the rule, such as `age >= 60`, is
-none. Amounts are sums of money and percentages. A module with more than five such places
-gets one question that lists them. The question gives no answer and changes no other
-finding.
-
 **The phaseout definitions of Rev. Proc. 2026-35, section 3.06.** The section says twice
 that an amount is met by "adjusted gross income (or, if greater, earned income)". For
 `complete-source-unit:tests/exception-pair-missing` such a definition counts as shown
@@ -2099,6 +2087,18 @@ the other. In the other case it may tie with the adjusted gross income or be gre
 the check doesn't know whether the changed input belongs to the earned income. So such a
 pair shows less than one with a local input; the form of the formula is as strict as there.
 No other section can use this route: page 14 of Rev. Proc. 2025-32 keeps its own.
+
+**A yes/no between two printed limits.** Some sources print one limit for each of two
+groups, such as households with and without a disabled member. When a yes/no decides
+which of two printed amounts a rule reads, the reviewer gets a question
+(`complete-source-unit:tests/limit-for-each-group`, `harness/two_group_limits.py`). It
+shows both amounts, every sentence that prints one of them, and the cases with a yes and
+with a no. A yes/no rule that holds a sum against a printed limit for one of the two
+answers only gets the question too. The yes/no is a named fact, rule or import, or several
+of them joined by `and` or `or`; a comparison inside the rule, such as `age >= 60`, is
+none. Amounts are sums of money and percentages. A module with more than five such places
+gets one question that lists them. The question gives no answer and changes no other
+finding.
 
 **A derived relation that a rule counts.** No companion test can assert a
 `derived_relation`. It needs no assertion of its own when a case asserts a rule that
