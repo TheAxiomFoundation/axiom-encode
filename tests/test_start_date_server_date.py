@@ -77,7 +77,6 @@ def test_each_server_date_field_takes_the_day_away(tmp_path, field, value):
         # A named field states the same day.
         {FIELD: SERVER, "effective_start": SERVER},
         {FIELD: SERVER, "manual_effective_date": SERVER},
-        {FIELD: SERVER, "manual_revision_date": SERVER},
     ],
 )
 def test_another_date_and_a_named_date_stay_a_basis(tmp_path, metadata):

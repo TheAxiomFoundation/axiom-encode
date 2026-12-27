@@ -682,11 +682,21 @@ versions), in this order (`start_basis`):
   while an `EFFECTIVE_DATE_FIELDS` field states a date, readable or not, or
   a note in `EFFECTIVE_DATE_NOTE_FIELDS` prints one: the effective date
   dates the text (`start-without-basis` names this case).
-- `revision`: it is the row's `manual_revision_date`, and no other field
+- `revision`: it is the row's `manual_revision_date`, a printed line proves that
+  day, and no other field
   of the lists above, heading label or "effective" text states the same date. This is read
   first, also when the page prints the date, so the record tells a revision
   date from an effective date. The date can belong to a whole chapter or volume
-  and be years later than the page's own label. It is no basis, also not
+  and be years later than the page's own label: the Kentucky SNAP manual has
+  2026-07-01 on a page that prints "R. 6/15/26". So it counts only when the unit's
+  own text prints the day, or when the row records the printed line of its section
+  (`section_date_text`, with that day) and the row that prints it
+  (`section_date_citation_path`; that row of the release must hold the line). The
+  corpus says that the line belongs to the section; the check does not. Without
+  this proof the day is no basis, also not through an equal `expression_date`; a
+  start-date proof atom that prints it still counts. A field that holds another
+  day than its line (a line that prints only a month) is refused until the check
+  reads the kind of the date. It is also no basis, not
   through an equal `expression_date`, while the unit text prints "effective"
   directly before a full date (`effective_date_phrases`): that date dates the
   rule that it stands with, and a rule outside that part then has no start. The
