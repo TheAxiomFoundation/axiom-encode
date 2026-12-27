@@ -575,7 +575,7 @@ def test_a_sliced_unit_reports_the_row_it_is_cut_from(tmp_path):
     "path",
     [
         "us-xx/manual/agency/snap/chapter-1/page-2",
-        "us-xx/manual/agency/snap/chapter-1",
+        "us-xx/manual/agency",
         "us-xx/policy/agency/snap/block-2",
         "us-xx/guidance/agency/snap/block-2",
         "us/form/irs/1040/block-2",

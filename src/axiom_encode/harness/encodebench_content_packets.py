@@ -42,6 +42,7 @@ from axiom_encode.corpus_resolver import (
     resolve_local_corpus_source,
 )
 from axiom_encode.harness.encodebench_facts import queue_outcome_class
+from axiom_encode.harness.surrounding_context import parent_sections
 
 STREAM_SCHEMA = "axiom-encode/encodebench-content-stream/v1"
 KEY_SCHEMA = "axiom-encode/encodebench-content-key/v1"
@@ -62,6 +63,11 @@ CONTROL_CHARACTERS = 25_000
 PAGE_CHARACTERS = 40_000
 #: Names the form of a packet; a read under another form is another protocol.
 PACKET_FORM = "whole-page/2"
+#: Only a manual section below another section has this part.
+ABOVE_TITLE = (
+    "THE SECTIONS ABOVE IT (not part of the unit; their text can limit whom and "
+    "what the unit covers)"
+)
 _BLOCK = re.compile(r"block-\d+")
 _PAGE = re.compile(r"page-\d+")
 #: Documents that are cut into pages, so that a rule can run over two units.
@@ -471,6 +477,19 @@ class CorpusView:
         rows = "\n".join(_row_text(r, None) for r in below)
         return f"(its text stands in the rows below it)\n{rows}"
 
+    def above(self, citation: str) -> Beside | None:
+        """The manual sections above a unit, as the encoder and the reviewer get
+        them (``surrounding_context.parent_sections``), whole or named."""
+        rows = {r.row.citation_path: r for r in self._bucket(citation)}
+        context = parent_sections(citation, rows)
+        if context.incomplete:
+            lines = [f"[not shown: {context.incomplete.message}]"]
+            return Beside(ABOVE_TITLE, lines, set())
+        if not context.ancestors:
+            return None
+        paths = [a.citation_path for a in context.ancestors]
+        return Beside(ABOVE_TITLE, [_row_text(rows[p], None) for p in paths], {*paths})
+
     def beside(self, citation: str, room: int) -> Beside | None:
         """The text that a unit belongs to, whole, in at most ``room`` characters.
 
@@ -660,6 +679,9 @@ def render_case(
         f"expression_date={row.row.expression_date}",
         *_date_fields(row.metadata),
     ]
+    above = corpus.above(citation)
+    if above:
+        own |= above.shown
     for limits in CASE_LIMITS:
         rows, row_limit, units, unit_limit, import_limit, text_limit, room = limits
         beside = corpus.beside(citation, room)
@@ -683,6 +705,8 @@ def render_case(
             text += [_row_text(r, row_limit) for r in below[:rows]]
             if rows is not None and len(below) > rows:
                 text.append(f"[cut here: {len(below) - rows} more rows]")
+        if above:
+            text += [f"--- {above.title}", *above.lines]
         text += ["--- MODULE", module.rstrip()]
         for name, body in imports.items():
             text.append(f"--- IMPORTED MODULE {name}")
