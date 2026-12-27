@@ -758,8 +758,8 @@ def test_the_check_texts_that_reach_the_model_do_not_name_the_new_basis():
 LATER = "2019-06-14"  # eCFR compared an earlier version, and it differs.
 
 
-def _carried(ev, start, text=SILENT):
-    payload = module(start, cite=UNIT)
+def _carried(ev, start, text=SILENT, cite=UNIT):
+    payload = module(start, cite=cite)
     raw = yaml.safe_dump(payload, sort_keys=False)
     ev = replace(
         ev, replaced_module=sde.ReplacedModule("us/regulation/7/273/9/d.yaml", raw)
@@ -841,3 +841,61 @@ def test_a_printed_date_needs_its_reviewed_reading_beside_the_proof(
     monkeypatch.setattr(sde, "_has_reviewed_reading", lambda *_args: True)
     assert _carried(ev, "2010-04-06", text)[0] == "carried"
     assert _carried(ev, "2025-07-04", text)[0] is None
+
+
+DATED_ABOVE = "Beginning October 1, 2025, these apply:"
+
+
+@pytest.mark.parametrize(
+    ("since", "start", "basis"),
+    [
+        # Known bad: the text changed after this start.
+        (LATER, "2010-04-06", None),
+        (LATER, "2019-06-13", None),
+        (LATER, LATER, "carried"),
+        # A rule under a dated text can start later than its text.
+        (LATER, "2019-06-15", "carried"),
+        # Nothing earlier can be compared.
+        (SINCE, "2010-04-06", "carried"),
+        (SINCE, "2025-07-04", "carried"),
+    ],
+)
+def test_a_dated_text_above_does_not_hide_a_change_of_the_text(
+    tmp_path, since, start, basis
+):
+    rows = [
+        _row(SECTION, body=f"{DATED_ABOVE}\n{SILENT}"),
+        _row(UNIT, body=SILENT, metadata={FIELD: proof(since)}),
+    ]
+    ev = _candidate(tmp_path, rows, UNIT)[3]
+    assert ev.unchanged_since_start(SILENT) is None
+    found_basis, refusal = _carried(ev, start)
+    assert found_basis == basis
+    assert ("its place was different" in refusal) == (basis is None)
+    # The capture day stays a start of a new module.
+    assert found(module("2026-08-01"), ev, citation=UNIT) == []
+
+
+@pytest.mark.parametrize("changed", [1, 2, 3])
+def test_the_latest_change_of_a_composed_unit_decides(tmp_path, changed):
+    rows = [
+        above(f"(1) {SILENT}", f"(2) {OTHER}"),
+        {**_row(UNIT, body=None, metadata={FIELD: proof()}), "body": None},
+        _row(UNIT + "/1", body=f"(1) {SILENT}", metadata={FIELD: proof()}),
+        _row(UNIT + "/2", body=f"(2) {OTHER}", metadata={FIELD: proof()}),
+    ]
+    _release, _attestation, body, ev = _candidate(tmp_path / "a", rows, UNIT)
+    assert _carried(ev, "2010-04-06", body)[0] == "carried"
+    rows[changed]["metadata"][FIELD] = proof(LATER)
+    ev = _candidate(tmp_path / "b", rows, UNIT)[3]
+    assert _carried(ev, "2019-06-13", body)[0] is None
+    assert _carried(ev, LATER, body)[0] == "carried"
+
+
+def test_a_slice_takes_the_change_of_its_stored_row(tmp_path):
+    value = proof(LATER, compared="section_without_its_notes")
+    rows = [_row(SECTION, body=PARENT_BODY, metadata={FIELD: value})]
+    path = SECTION + "/a"
+    _release, _attestation, body, ev = _candidate(tmp_path, rows, path)
+    assert _carried(ev, "2019-06-13", body, path)[0] is None
+    assert _carried(ev, LATER, body, path)[0] == "carried"

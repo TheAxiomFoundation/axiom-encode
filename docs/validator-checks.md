@@ -997,9 +997,11 @@ no start (`replacement_carry_refusal`). All of these hold:
   earlier start, but only when the date is 2017-01-01, the first day that eCFR
   serves. When the date is later, eCFR showed another text, or no such paragraph,
   before it, and an earlier start is refused. A start after the date is refused,
-  because the text was already in force. The check sees the date in neither case
-  when the text above the unit prints one or when the unit is composed of more
-  rows; such a unit is judged as a row without the field. A field that
+  because the text was already in force. When the text above the unit prints a
+  date, or when the unit is composed of more rows, only the refusal of an earlier
+  start holds, for the latest date of the rows: a rule under a dated text can
+  start later than its text. A unit that is a slice of a stored row takes the
+  date of that row. A field that
   is no proof stays a barrier.
 
 For the unit text and the proof texts, a wider reader decides here
