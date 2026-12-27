@@ -2504,12 +2504,13 @@ def _slice_parent_body(text: str, *, requested_path: str, resolved_path: str) ->
             ancestor_fragments,
         )
         successful_slice: str | None = None
+        successful_span = (0, 0)
         retained_interpretation_without_target = False
         errors: list[CorpusSourceSliceError] = []
         for parser_ancestors in parser_ancestor_options:
             retained_interpretation = parser_ancestors != ancestor_fragments
             try:
-                hierarchical = _slice_us_legal_hierarchy(
+                span = _us_legal_hierarchy_span(
                     text,
                     hierarchical_fragments,
                     document_class=resolved_parts[1],
@@ -2520,13 +2521,14 @@ def _slice_parent_body(text: str, *, requested_path: str, resolved_path: str) ->
                 if retained_interpretation:
                     retained_interpretation_without_target = True
                 continue
-            if hierarchical is None:
+            if span is None:
                 if retained_interpretation:
                     retained_interpretation_without_target = True
                 continue
-            candidate_slice = hierarchical.strip()
+            candidate_slice = text[slice(*span)].strip()
             if successful_slice is None:
                 successful_slice = candidate_slice
+                successful_span = span
             elif candidate_slice != successful_slice:
                 raise CorpusSourceSliceError(
                     f"Ambiguous retained parent-marker representation for "
@@ -2546,6 +2548,12 @@ def _slice_parent_body(text: str, *, requested_path: str, resolved_path: str) ->
                         f"Could not isolate {requested_path!r} from active "
                         f"parent {resolved_path!r}; {exc}"
                     ) from exc
+            if resolved_parts[1] == "statute":
+                # Runs on the one agreed slice, so it can shorten or refuse
+                # it but never settle a disagreement refused above.
+                return _end_statute_slice_at_sibling(
+                    text, successful_span, hierarchical_fragments
+                ).strip()
             return successful_slice
         if errors:
             raise errors[0]
@@ -2787,14 +2795,14 @@ def _body_starts_with_legal_marker_after_preamble(text: str, token: str) -> bool
     return False
 
 
-def _slice_us_legal_hierarchy(
+def _us_legal_hierarchy_span(
     text: str,
     fragments: tuple[str, ...],
     *,
     document_class: str,
     ancestor_fragments: tuple[str, ...] = (),
-) -> str | None:
-    """Slice a US Code/CFR parenthetical path while tracking marker depth."""
+) -> tuple[int, int] | None:
+    """Locate a US Code/CFR parenthetical path while tracking marker depth."""
 
     if len(ancestor_fragments) >= len(fragments):
         return None
@@ -2912,7 +2920,7 @@ def _slice_us_legal_hierarchy(
                             first_scope,
                             match.start("marker"),
                         )
-                        return first_scope[target_start:sibling_start]
+                        return target_start, sibling_start
                     raise CorpusSourceSliceError(
                         "Malformed duplicate or backward legal marker sequence"
                     )
@@ -3084,7 +3092,7 @@ def _slice_us_legal_hierarchy(
             sibling_start = _bracket_aware_marker_start(
                 first_scope, match.start("marker")
             )
-            return first_scope[target_start:sibling_start]
+            return target_start, sibling_start
 
     if target_start is not None:
         if ambiguous_deep_advancing_level is not None:
@@ -3095,8 +3103,262 @@ def _slice_us_legal_hierarchy(
             # Only an unbounded slice needs proof that open prose did not
             # hide its ending. A later malformed paragraph is irrelevant.
             _delimiter_enclosed_marker_starts(first_scope, (), check_end=True)
-        return first_scope[target_start:]
+        return target_start, len(first_scope)
     return None
+
+
+_SLICE_BLANK_LINE = re.compile(r"\n[ \t]*\n\s*")
+_SLICE_LEADING_MARKER = re.compile(r"\s*[\[“\"]*\((?P<token>[A-Za-z0-9]+)\)")
+_REFERENCE_LABEL = re.compile(
+    r"\b(?:sub)?(?:(?:section|paragraph|clause|item|division|title|chapter|part)"
+    r"(?P<plural>s)?|(?:sec|par|cl)(?P<short_plural>s)?\.)$",
+    re.IGNORECASE,
+)
+_REFERENCE_GROUP = re.compile(r"(?:\(\s*(?P<token>\w{1,8})\s*\)|\b\d[\w–-]*)$")
+_SPACED_SECTION_NUMBER = re.compile(r"\b\d+[a-z]?\s+(?:l{1,2}|o)\s+$")
+_SLICE_EDITORIAL_NOTE = re.compile(
+    r"\b(?:So in original|See References in Text note below)\b[^\n]*$"
+)
+_REFERENCE_SEPARATOR = re.compile(r"(?:,|\b(?:and|or|through|to))$", re.IGNORECASE)
+_MAX_REFERENCE_LIST_CHARS = 300
+
+
+def _end_statute_slice_at_sibling(
+    text: str,
+    span: tuple[int, int],
+    fragments: tuple[str, ...],
+) -> str:
+    """End a US Code slice at a sibling the hierarchy walk passed over.
+
+    The walk ends a unit only at a marker whose place it can prove. A sibling
+    in running text (``... variations. (ii) Restrictions ...``), a sibling
+    after an unclosed parenthesis and the closing words of the parent have no
+    such proof, so the walk kept them as text of the unit. This check reads
+    the finished slice again. It ends the slice at the next sibling where the
+    text settles that, refuses where it does not, and never adds text.
+    """
+
+    start, end = span
+    body = text[start:end]
+    level = len(fragments) - 1
+    level_kinds = [
+        _legal_marker_kind_for_level(item, document_class="statute")
+        for item in range(level + 1)
+    ]
+    own_ordinals = [
+        dict(_legal_marker_kind_ordinals(token)).get(kind)
+        for token, kind in zip(fragments, level_kinds, strict=True)
+    ]
+    matches = tuple(
+        re.finditer(
+            r"(?P<marker>\((?P<token>[A-Za-z0-9]+)\))(?=\s+|\([A-Za-z0-9]+\))",
+            body,
+        )
+    )[1:]
+    enclosed = _delimiter_enclosed_marker_starts(
+        text, (start + match.start("marker") for match in matches)
+    )
+    listed: set[str] = set()
+    unit_text_start = 0
+    for index, match in enumerate(matches):
+        token = match.group("token")
+        marker_start = match.start("marker")
+        ordinals = dict(_legal_marker_kind_ordinals(token))
+        sibling_levels = [
+            item
+            for item, (kind, own) in enumerate(
+                zip(level_kinds, own_ordinals, strict=True)
+            )
+            if own is not None and ordinals.get(kind) == own + 1
+        ]
+        near = body[max(0, marker_start - 64) : marker_start]
+        opens_paragraph = re.search(r"\n[ \t]*\n\s*\[?$", near) is not None
+        if not opens_paragraph and _statute_marker_is_reference(
+            body,
+            marker_start,
+            {level_kinds[item] for item in sibling_levels} or ordinals.keys(),
+        ):
+            continue
+        if (
+            not listed
+            and level_kinds[-1] in {"lower_alpha", "upper_alpha"}
+            and (fragments[-1], token) in {("i", "ii"), ("I", "II")}
+        ):
+            # The unit was asked for as a letter but opens a Roman list.
+            raise CorpusSourceSliceError(
+                f"Statute paragraph {'/'.join(fragments)!r} is the first item "
+                "of a Roman list, not a letter"
+            )
+        if not sibling_levels or _statute_marker_is_nested_roman(
+            body, matches, index, ordinals, listed, level_kinds, sibling_levels
+        ):
+            listed.add(token)
+            unit_text_start = match.end("marker")
+            continue
+        if sibling_levels == [0] and level > 0 and not opens_paragraph:
+            # Subsections open a paragraph; an inline (b) deep in (a) is text.
+            continue
+        before = body[:marker_start]
+        settled = (
+            # A token that is also a Roman one may open a list of its own.
+            token not in {"i", "I"}
+            # ``(hh); (ii)`` continues a list of items, and a second marker of
+            # the unit's own kind and number opens another list.
+            and "hh" not in listed
+            and fragments[-1] not in listed
+            and before.count("“") == before.count("”")
+            and before.count('"') % 2 == 0
+            and (
+                opens_paragraph
+                or (
+                    start + marker_start not in enclosed
+                    # A footnote can stand between a citation and its marker.
+                    and _SLICE_EDITORIAL_NOTE.search(before[-160:]) is None
+                    # ``Compare the prior provision. (2) ...`` may cite (2).
+                    and not _marker_follows_explicit_reference_cue(
+                        body, marker_start, context_start=unit_text_start
+                    )
+                    and re.search(r"[.;](?:\s+(?:and|or))?\s*\[?$", near) is not None
+                )
+            )
+        )
+        if not settled:
+            raise CorpusSourceSliceError(
+                f"Statute paragraph {'/'.join(fragments)!r} may end at "
+                f"({token}), whose level the text does not settle"
+            )
+        end = start + _bracket_aware_marker_start(body, marker_start)
+        body = text[start:end]
+        break
+    _refuse_unplaced_statute_paragraph(text, body, end, fragments, level_kinds[-1])
+    return body
+
+
+def _statute_marker_is_reference(
+    body: str, marker_start: int, kinds: AbstractSet[str]
+) -> bool:
+    """Return whether the words before an inline marker make it a citation."""
+
+    if marker_start and not re.match(r"[\s\[“—–-]", body[marker_start - 1]):
+        return True  # ``(2)(G)`` and ``1382b(e)``
+    if _SPACED_SECTION_NUMBER.search(body[max(0, marker_start - 24) : marker_start]):
+        return True  # ``section 1715 l (d)(3)`` as the corpus prints 1715l(d)(3)
+    window = body[max(0, marker_start - _MAX_REFERENCE_LIST_CHARS) : marker_start]
+    same_kind = 0
+    has_separator = has_comma = False
+    while True:
+        window = window.rstrip()
+        tail = window[-24:]
+        group = _REFERENCE_GROUP.search(tail)
+        if group is not None:
+            token = group.group("token")
+            if token and kinds & dict(_legal_marker_kind_ordinals(token)).keys():
+                same_kind += 1
+            window = window[: len(window) - len(group.group())]
+            continue
+        label = _REFERENCE_LABEL.search(tail)
+        if label is not None:
+            if not has_separator:
+                return True
+            # ``under paragraph (1), and (ii) files`` leaves the citation.
+            plural = label.group("plural") or label.group("short_plural")
+            return bool(same_kind and (plural or not has_comma or same_kind > 1))
+        separator = _REFERENCE_SEPARATOR.search(tail)
+        if separator is None:
+            return False
+        has_separator = True
+        has_comma = has_comma or separator.group() == ","
+        window = window[: len(window) - len(separator.group())]
+
+
+def _statute_marker_is_nested_roman(
+    body: str,
+    matches: tuple[re.Match[str], ...],
+    index: int,
+    ordinals: dict[str, int],
+    listed: AbstractSet[str],
+    level_kinds: list[str],
+    sibling_levels: list[int],
+) -> bool:
+    """Return whether a next letter such as ``(i)`` belongs to a Roman list."""
+
+    sibling_kinds = {level_kinds[item] for item in sibling_levels}
+    roman_kind = next(
+        (
+            kind
+            for kind in ("lower_roman", "upper_roman")
+            if kind in ordinals and kind not in sibling_kinds
+        ),
+        None,
+    )
+    if roman_kind is None:
+        return False
+    own = ordinals[roman_kind]
+    marker_start = matches[index].start("marker")
+    if own == 1:
+        if (roman_kind == "upper_roman" and "i" in listed) or re.search(
+            r"[—:-]\s*$", body[max(0, marker_start - 8) : marker_start]
+        ):
+            return True
+    elif any(
+        dict(_legal_marker_kind_ordinals(token)).get(roman_kind) == own - 1
+        for token in listed
+    ):
+        return True
+    for later in matches[index + 1 :]:
+        found = dict(_legal_marker_kind_ordinals(later.group("token"))).get(roman_kind)
+        if found not in {1, own + 1} or _statute_marker_is_reference(
+            body, later.start("marker"), {roman_kind}
+        ):
+            continue
+        # The list goes on, unless a new one starts first.
+        return found == own + 1
+    return False
+
+
+def _refuse_unplaced_statute_paragraph(
+    text: str,
+    body: str,
+    end: int,
+    fragments: tuple[str, ...],
+    own_kind: str,
+) -> None:
+    """Refuse closing words that may belong to the parent of the unit.
+
+    ``(B) ...,\\n\\nas determined by ...`` can close paragraph (1) as well as
+    subparagraph (B). An unlabelled paragraph is text of the unit only where
+    the unit's own list stands on both sides of it, or on one side with the
+    unit's next sibling on the other.
+    """
+
+    child_kind = _legal_marker_kind_for_level(len(fragments), document_class="statute")
+
+    def ordinal(paragraph: str, kind: str) -> int:
+        marker = _SLICE_LEADING_MARKER.match(paragraph)
+        if marker is None:
+            return 0
+        return dict(_legal_marker_kind_ordinals(marker.group("token"))).get(kind, 0)
+
+    paragraphs = _SLICE_BLANK_LINE.split(body.strip())
+    sibling_follows = ordinal(text[end:], own_kind) > ordinal(body, own_kind)
+    last_child = 0
+    for index, paragraph in enumerate(paragraphs[1:], start=1):
+        if _SLICE_LEADING_MARKER.match(paragraph) is not None:
+            last_child = ordinal(paragraph, child_kind) or last_child
+            continue
+        next_child = next(
+            (
+                found
+                for later in paragraphs[index + 1 :]
+                if (found := ordinal(later, child_kind))
+            ),
+            0,
+        )
+        if not last_child or not (sibling_follows or next_child == last_child + 1):
+            raise CorpusSourceSliceError(
+                f"Statute paragraph {'/'.join(fragments)!r} is followed by "
+                "unlabelled text that may belong to its parent"
+            )
 
 
 def _bracket_aware_marker_start(text: str, marker_start: int) -> int:
