@@ -43,6 +43,7 @@ from axiom_encode.checks import (
     advisory_issue_records,
     advisory_review_context,
     issue_fix_feedback,
+    reviewer_advisory_records,
     typed_issue_document,
 )
 from axiom_encode.codex_cli import (
@@ -113,12 +114,14 @@ from axiom_encode.producer_review_guidance import (
 from axiom_encode.prompts.encoder import (
     INTERPRETATIONS_PROTOCOL,
     SOURCE_SCOPE_PROTOCOL,
+    requirement_mark_guidance,
 )
 from axiom_encode.repair_candidate_contract import (
     VALIDATION_RETRY_CANDIDATE_MAX_FILE_BYTES,
     VALIDATION_RETRY_CANDIDATE_MAX_TOTAL_BYTES,
 )
 from axiom_encode.repo_routing import (
+    _one_git_answer_per_checkout,
     canonical_rulespec_repo_name,
     canonical_rulespec_root_identity,
     find_policy_repo_root,
@@ -8979,28 +8982,31 @@ def _same_directory_sibling_rule_names(
     )
 
     inventory: list[SiblingModuleRuleNames] = []
-    for _position, sibling in by_distance:
-        if sibling.is_symlink() or not sibling.is_file():
-            continue
-        names = tuple(
-            sorted(
-                name
-                for name in _rulespec_rule_names_from_file(sibling)
-                if _SIBLING_RULE_NAME_PATTERN.fullmatch(name)
+    with _one_git_answer_per_checkout():
+        for _position, sibling in by_distance:
+            if sibling.is_symlink() or not sibling.is_file():
+                continue
+            names = tuple(
+                sorted(
+                    name
+                    for name in _rulespec_rule_names_from_file(sibling)
+                    if _SIBLING_RULE_NAME_PATTERN.fullmatch(name)
+                )
             )
-        )
-        if not names:
-            continue
-        try:
-            import_path = _context_import_target(
-                sibling,
-                _context_import_relative_target(sibling, policy_root),
+            if not names:
+                continue
+            try:
+                import_path = _context_import_target(
+                    sibling,
+                    _context_import_relative_target(sibling, policy_root),
+                )
+            except UnsafeRulespecContextPath:
+                continue
+            if not _SIBLING_IMPORT_PATH_PATTERN.fullmatch(import_path):
+                continue
+            inventory.append(
+                SiblingModuleRuleNames(import_path=import_path, names=names)
             )
-        except UnsafeRulespecContextPath:
-            continue
-        if not _SIBLING_IMPORT_PATH_PATTERN.fullmatch(import_path):
-            continue
-        inventory.append(SiblingModuleRuleNames(import_path=import_path, names=names))
     return tuple(inventory)
 
 
@@ -11995,7 +12001,11 @@ def _evaluate_artifact_in_scope(
         setattr(metrics, GENERALIST_REVIEW_EVIDENCE_ATTR, dict(review_evidence))
     if reviewer_runs:
         setattr(metrics, GENERALIST_REVIEW_RESULT_ATTR, generalist_review_result)
-        setattr(metrics, GENERALIST_REVIEW_ADVISORY_ATTR, len(ci_advisory_records))
+        setattr(
+            metrics,
+            GENERALIST_REVIEW_ADVISORY_ATTR,
+            len(reviewer_advisory_records(ci_advisory_records)),
+        )
     return metrics
 
 
@@ -16480,7 +16490,7 @@ Primary legal authority:
 {backend_section}
 {canonical_concept_section}{complete_source_unit_section}
 {INTERPRETATIONS_PROTOCOL}
-RuleSpec requirements:
+{requirement_mark_guidance(corpus_citation_path or citation)}RuleSpec requirements:
 - The RuleSpec file must begin with `format: rulespec/v1`.
 - Include `module.summary: |-` with a concise exact audit excerpt, not the full source text when the source is more than a short paragraph. Corpus-backed validation reads the authoritative source from `corpus.provisions`; use the summary only to orient reviewers to the encoded provisions.
 - Do not emit `source_url`; RuleSpec source verification reads `corpus.provisions`, not raw PDFs or web pages.

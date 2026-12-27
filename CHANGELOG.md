@@ -1,3 +1,37 @@
+## 0.2.2563
+
+- Compare the day of a review with the UTC day (#3322)
+- Let a reviewed entry say that a printed number is no amount (#3315)
+- Remember a checkout's identity only when every Git input can be watched (#3313)
+- Mark the rules that nobody gets SNAP without passing (#3236)
+
+## 0.2.2562
+
+- Count the numbers on lines that begin with a heading word (#3289)
+
+## 0.2.2561
+
+- Program check: give each composer request one place (#3286)
+- Leave Ohio's rule numbers, a repeated federal title and Michigan's bulletin numbers out of numeric recall (#3242)
+- List places where the U.S. outline may leave out a paragraph (#3221)
+
+## 0.2.2560
+
+- Program check: pins of a signed replacement, programs by content (#3262)
+- Accept the printed last day in poverty tables (#3271)
+- Join declared years in an assembled program (#3244)
+
+## 0.2.2559
+
+- Check program files and changed rule files in rulespec-us (#3240)
+- Let a reviewed entry say that a slash joins two words (#3276)
+- Read the later section numbers of one CMR citation as references (#3274)
+
+## 0.2.2558
+
+- Compare a State's own amount with the federal rule that it repeats (#3270)
+- Don't read "third party" as the number 3 (#3224)
+
 ## 0.2.2557
 
 - Connect the rules of a program file only through what the files say (#3238)
