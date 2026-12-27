@@ -1,0 +1,49 @@
+# Made up for a test, with a made-up law. No encoder wrote it, and it states no real law.
+format: rulespec/v1
+module:
+  summary: The size of a club is the number of its active members (made up).
+  source_verification:
+    corpus_citation_path: us/statute/7/9999
+inputs:
+- name: is_active
+  entity: Person
+  dtype: Boolean
+  period: Year
+rules:
+- name: club_members
+  kind: derived_relation
+  source: 7 U.S.C. 9999(a)
+  derived_relation:
+    arity: 2
+    source_relation: people
+    entity: ClubMembers
+    member_relation: members
+    slot_entities: [Person, Club]
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].formula
+        kind: formula
+        source:
+          corpus_citation_path: us/statute/7/9999
+          excerpt: A club member is a person who is active.
+  versions:
+  - effective_from: '0001-01-01'
+    formula: is_active
+- name: club_size
+  kind: derived
+  entity: Club
+  dtype: Integer
+  period: Year
+  source: 7 U.S.C. 9999(b)
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].formula
+        kind: formula
+        source:
+          corpus_citation_path: us/statute/7/9999
+          excerpt: The size of a club is the number of its club members.
+  versions:
+  - effective_from: '0001-01-01'
+    formula: len(club_members)

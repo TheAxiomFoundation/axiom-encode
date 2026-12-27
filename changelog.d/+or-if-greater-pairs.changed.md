@@ -1,0 +1,1 @@
+The exception-pair check can now take the two "(or, if greater, earned income)" definitions of Rev. Proc. 2026-35, section 3.06, as shown. It asks for one exact form: a rule for each printed column that compares the greater income with the printed amount, and a pair of cases in which the earned income decides. Any other form, and every other section, is treated as before.

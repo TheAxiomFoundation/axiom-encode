@@ -597,6 +597,7 @@ def test_a_list_that_is_not_exactly_the_level_keeps_the_flat_reading(text, unit)
         "described in paragraph (3)(A)(i) or (ii), or",
         "described in subsection (b)(1)(A)(ii), or",
         "described in this clause (ii); or",
+        "not described in clause (i) or this clause (ii), or",
         "as set by",
     ],
 )
