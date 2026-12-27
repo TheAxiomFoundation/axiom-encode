@@ -8,11 +8,12 @@ its items disappeared into the subclause text.
 
 ``recognize_source_structure`` opens the three U.S. Code levels only for a
 record listed in ``_US_CODE_OUTLINE_RECORDS``: the signed 1396a(xx) body that
-TheAxiomFoundation/axiom-corpus#1017 locked, under its own citation path. These
-tests pin that body's reading to the identifiers of the Office of the Law
-Revision Counsel (OLRC), and check that every other recognizer call,
-including one with one character changed or another citation, reads as it
-does with no record listed. With the list empty, the gate falls through to
+TheAxiomFoundation/axiom-corpus#1017 locked, under its own citation path, and
+the rows of 26 U.S.C. 24 and 32 that tests/test_usc_26_outline_records.py
+holds. These tests pin the signed body's reading to the identifiers of the
+Office of the Law Revision Counsel (OLRC), and check that every recognizer
+call for an unlisted text, including one with one character changed or another
+citation, reads as it does with no record listed. With the list empty, the gate falls through to
 the line main runs, so that is main's reading. The tests compare against this
 module with the list emptied, not against an older commit, so they need no
 repository history.
@@ -163,7 +164,7 @@ def _assert_unlisted_reading(text: str, citation: str) -> None:
 # --- the listed record ------------------------------------------------------
 
 
-def test_the_list_holds_the_signed_1396a_xx_body_and_nothing_else():
+def test_the_list_holds_the_signed_1396a_xx_body():
     raw = (_FIXTURES / "usc_42_1396a_xx_body.txt").read_bytes()
     assert hashlib.sha256(raw).hexdigest() == _XX_SHA256
     body = raw.decode("utf-8")
@@ -173,8 +174,10 @@ def test_the_list_holds_the_signed_1396a_xx_body_and_nothing_else():
     assert len(body) == _XX_LENGTH
     assert body.count("\n") == 110
     assert "\r" not in body
-    assert completeness_module._US_CODE_OUTLINE_RECORDS == (
-        (_XX_CITATION, _XX_SHA256, _XX_LENGTH),
+    assert completeness_module._US_CODE_OUTLINE_RECORDS[0] == (
+        _XX_CITATION,
+        _XX_SHA256,
+        _XX_LENGTH,
     )
     assert _record(body, _XX_CITATION) == (_XX_CITATION, _XX_SHA256, _XX_LENGTH)
     assert _is_listed(body, _XX_CITATION)

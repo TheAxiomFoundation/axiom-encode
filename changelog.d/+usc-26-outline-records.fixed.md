@@ -1,0 +1,1 @@
+The complete-source check reads twelve stored texts of 26 U.S.C. 24 and 32 with the U.S. Code's own levels, so that the subclauses of 26 U.S.C. 24(d)(1)(B)(ii) stand at (B)(ii)(I) and (II). A record names each text by its citation path, digest and length, and every other text is read as before.

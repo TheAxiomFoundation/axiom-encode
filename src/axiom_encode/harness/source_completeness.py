@@ -6022,7 +6022,9 @@ _NUMERIC_ROOT_PARENTHESIZED_LEGAL_OUTLINE_LEVELS = (
 # tuple of strings and integers has no mutable part to reach.
 # tests/test_parenthesized_outline_us_code_levels.py pins each listed record's
 # paths to the identifiers of the Office of the Law Revision Counsel. A further
-# record joins as one more entry with its own pinned test (axiom-encode#2366).
+# record joins as one more entry with its own pinned test (axiom-encode#2366), and
+# only when somebody other than its author has compared every label's place with the
+# printed Code.
 _US_CODE_OUTLINE_RECORDS: tuple[tuple[str, str, int], ...] = (
     # 42 U.S.C. 1396a(xx) in axiom-corpus version
     # 2026-06-29-pl-119-21-medicaid-community-engagement-r2026-07-15-
@@ -6032,6 +6034,69 @@ _US_CODE_OUTLINE_RECORDS: tuple[tuple[str, str, int], ...] = (
         "us/statute/42/1396a/xx",
         "960a127405906a059cc725ff853780b2a13c385d8c4bc7f0279f2a70afd17dae",
         18643,
+    ),
+    # Subsections and paragraphs of 26 U.S.C. 24 and 32 in axiom-corpus version
+    # 2026-12-26-usc-119-162-sections-24-32-152-title-26.
+    # tests/test_usc_26_outline_records.py holds the place of each of their labels.
+    (
+        "us/statute/26/24/d",
+        "c54fb9972017129b144f483372b309efd17fa1bc6afa937175705b4d482c9698",
+        2673,
+    ),
+    (
+        "us/statute/26/24/d/1",
+        "9615aad1413bd212e35da1a5152ae4d3fafcdef0e099d13044cb2606cc781613",
+        1301,
+    ),
+    (
+        "us/statute/26/24/j",
+        "16f215b27fcf73f9bd31a586bf8fedc0cc6991ca08976dfa6474a2770f018674",
+        2566,
+    ),
+    (
+        "us/statute/26/24/j/2",
+        "fc6533e06682c9367466a37cd2b85a10445f0ec34dd2bb42c3ed5b9ee2cd59e3",
+        2142,
+    ),
+    (
+        "us/statute/26/24/k",
+        "4d6324b82a995216449a4116d2bbff169745439fb2dd9c3d4b4cf5e85e7197d5",
+        3771,
+    ),
+    (
+        "us/statute/26/24/k/3",
+        "9dc877784101c0b40b2a0133ba6f0c515789ab0e5e42cb45f9df13b0dd14db00",
+        1613,
+    ),
+    (
+        "us/statute/26/32/c",
+        "8953b8b4a7566173ad52d8e01d2dfed16be8ac1e5ec999a6dbaf65256133af56",
+        5151,
+    ),
+    (
+        "us/statute/26/32/c/1",
+        "46ba9c669dc3047cfd66ed199541b5ee5637b940162262e9f8b0a41cff519105",
+        1957,
+    ),
+    (
+        "us/statute/26/32/d",
+        "ebcbb2ee5636949762b2f1b6b6b11cc37362b0c9cd68a5511c21b7d70d764c1f",
+        1043,
+    ),
+    (
+        "us/statute/26/32/d/2",
+        "1395be83d7ee183b9ecf4d83ca4b68f39ee83567859bd3e3a375ed33b3919bb4",
+        850,
+    ),
+    (
+        "us/statute/26/32/i",
+        "5f4ef63652c1f8d38587f07a13a22159cfae502f5186226b057021eb9f4fb1a4",
+        1349,
+    ),
+    (
+        "us/statute/26/32/i/2",
+        "30635df9af7719339acc31e1f65d3b6b43747eaddd072dee099ac426b07c099b",
+        1145,
     ),
 )
 
@@ -6305,7 +6370,8 @@ def _us_code_outline_readings(
     U.S. Code level; otherwise it stays running text. Inline markers never get
     these levels. The earlier reading uses the same candidate markers without
     the U.S. Code levels, and the U.S. Code reading falls back to it when a
-    check below fails.
+    check below fails. The earlier reading can be empty, because subclauses that
+    stand between (A) and (B) hide that (B) follows (A).
     """
 
     line_matches = tuple(_PARENTHESIZED_OUTLINE_MARKER.finditer(source_text))
@@ -6363,8 +6429,6 @@ def _us_code_outline_readings(
     legacy, legacy_offsets = _parse_us_code_outline_markers(
         *parse_args, **parse_context
     )
-    if not legacy:
-        return legacy, legacy
     wider_matches = _us_code_double_letter_line_matches(source_text, line_matches)
     if not wider_matches and not any(
         "(I)" in match.group("marker") for match in line_matches
@@ -6417,7 +6481,7 @@ def _us_code_outline_readings(
     ) != tuple(marker for marker in legacy if marker.start in quoted_starts):
         return legacy, legacy
 
-    if not _us_code_outline_preserves_markers(
+    if legacy and not _us_code_outline_preserves_markers(
         legacy,
         legacy_offsets,
         enhanced,
