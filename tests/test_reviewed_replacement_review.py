@@ -279,17 +279,19 @@ def test_a_missing_or_swapped_generator_refuses(case, generator):
 
 # --- No live prompt changes (F6 measured at activation) ---------------------
 #
-# The reviewer prompt of every existing mode is byte-identical to main at the
-# merge base of slice 4 (ec99a2a6b): the new-module promotion review
+# Slice 4 left the reviewer prompt of every existing mode byte-identical to main
+# at its merge base (ec99a2a6b): the new-module promotion review
 # (``promote-reviewed-candidate --require-review``) and ``review-record
-# create`` without ``--replacement-base``. The replacement-mode prompt is
-# measured on EncodeBench at activation (decision F6).
+# create`` without ``--replacement-base``. Question 13 of the generalist
+# reviewer (axiom-encode#3203) is the one change since, and both digests are of
+# the prompts with it. The replacement-mode prompt is measured on EncodeBench at
+# activation (decision F6).
 
 PROMOTION_PROMPT_SHA256 = (
-    "c08321c657a38a697fcbae9b79eec3de07d611af82ca1b8d125cb33152d32e94"
+    "f4afe9de60adfbd30bd09d10c006e3bbbd1362ab27efefa9b0f3416c107afe93"
 )
 CREATE_PROMPT_SHA256 = (
-    "2f1061fb9f77767f8ae16ea1e98a39796a7d348efa8323d1139aca7579a420eb"
+    "2cfbb3bf7cbc289fa71a00e3e603cbc032a4b076e861892232f337e5c90ba36b"
 )
 
 

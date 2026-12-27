@@ -162,10 +162,36 @@ _LABEL_OR_DATE = re.compile(
     r"\([0-9]+\)|§ 387\.12\b|\bTitle 18\b|\bFFY 2026\b|"
     r"\bOctober 1, (?:2025|\[2025\] 2026)\b"
 )
+# New York's notice of its SNAP utility allowances, whole. From one year to the next
+# only its date and its amounts can differ.
+_MONTHS = (
+    "January February March April May June July August September October November "
+    "December"
+).split()
+_WHOLE_DOLLARS = r"\$[1-9](?:[0-9]{0,2}(?:,[0-9]{3})+|[0-9]*)"
+_SIX_AMOUNTS = rf"(?: {_WHOLE_DOLLARS}){{6}}\n"
+_ALLOWANCE_NOTICE = re.compile(
+    rf"Standard Utility Allowance ({'|'.join(_MONTHS)}) ([0-9]{{1,2}}), ([0-9]{{4}})\n\n"
+    r"Type of SUA NYC Old SUA NYC New SUA Nassau/ Suffolk Old SUA Nassau/Suffolk New SUA "
+    r"Rest of State Old SUA Rest of State New SUA\n"
+    rf"Heat & Air Conditioning{_SIX_AMOUNTS}"
+    rf"Basic Utility{_SIX_AMOUNTS}"
+    rf"Phone{_SIX_AMOUNTS}\n"
+    r"\(Note: SUA values other than the Phone SUA include amounts for water, sewage and "
+    r"trash collection\.\)\n\n"
+    r"These changes may affect the amount of SNAP benefits you get\."
+)
 
 
 def joined_slashes(text):
     """Read both sides of every slash, including overlapping pairs in a chain."""
+    if notice := _ALLOWANCE_NOTICE.fullmatch(text):
+        month, day, year = notice.groups()
+        date(int(year), _MONTHS.index(month) + 1, int(day))  # it has to exist
+        # Two column headings name the same two counties, once with a blank.
+        for match in re.finditer("/", text):
+            yield match.start(), "Nassau/Suffolk"
+        return
     for match in re.finditer(r"(?<=[^\W\d_])/(?:\r?\n)?(?=[^\W\d_])", text):
         a, b = match.span()
         left, right = a, b
@@ -185,6 +211,8 @@ def validate_joined(row):
     require(isinstance(text, str) and text.strip())
     printed = [pair for _, pair in joined_slashes(text)]
     require(printed and printed == row["pairs"])
+    if _ALLOWANCE_NOTICE.fullmatch(text):
+        return
     require(not re.search(r"%|per\s*cent", text, re.I))
     rest, count = _STATED.subn(" ", text)
     require(count <= 1 and "$" not in rest)
