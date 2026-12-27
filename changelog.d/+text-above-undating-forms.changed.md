@@ -1,0 +1,1 @@
+The year in an Act's name (before 2017), a section number before "of" and a yearly day ("each October 1") in the text above a unit no longer take away the start on the date since which the corpus proves the unit's text unchanged. Any other date or year in the same text still does.
