@@ -1,0 +1,1 @@
+A reviewed entry of the kind `names_a_class` or `replaced_wording` now also settles the years in its phrase that the clause check asks for, such as the one in "calendar year 2016". Numbers outside the phrase stay asked, and the entry still needs its pair of cases.

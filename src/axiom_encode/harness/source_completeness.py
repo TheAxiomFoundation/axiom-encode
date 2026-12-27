@@ -11773,6 +11773,7 @@ def _analyze_rulespec_payload(
         reading_failures,
         imported_export_bindings,
         extract_numeric_occurrences,
+        extract_numeric_grounding_occurrences,
     )
     if readings:
         formula_branches = tuple(principal_formula_clause_rules)

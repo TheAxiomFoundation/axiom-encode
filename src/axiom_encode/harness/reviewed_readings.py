@@ -498,9 +498,11 @@ def annotate(branch, text, rows, extract):
     if not spans:
         return branch
     numbers = tuple(
-        (n.start, n.end)
-        for n in extract(branch.text)
-        if any(a <= n.start < n.end <= b for a, b in spans)
+        dict.fromkeys(
+            (n.start, n.end)
+            for n in extract(branch.text)
+            if any(a <= n.start < n.end <= b for a, b in spans)
+        )
     )
     return replace(
         branch, structural_numeric_spans=branch.structural_numeric_spans + numbers
@@ -899,6 +901,7 @@ def evaluate(
     failures,
     bindings,
     extract,
+    extract_grounding,
 ):
     from . import source_completeness as sc
 
@@ -995,8 +998,15 @@ def evaluate(
             pass
         failures.append((cite, row))
     if accepted:
+
+        def read(clause):
+            # The clause check reads a clause with the second reader, which also finds
+            # the year in "calendar year 2016". Both count, so a number that either of
+            # them finds in the phrase is no operand.
+            return *extract(clause), *extract_grounding(clause)
+
         clauses = {
-            annotate(b, text, accepted, extract): names for b, names in clauses.items()
+            annotate(b, text, accepted, read): names for b, names in clauses.items()
         }
     return tuple(accepted), clauses
 
