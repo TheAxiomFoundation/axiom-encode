@@ -73,8 +73,6 @@ jobs:
       - name: Ask about a household without stated people
         env:
           AXIOM_REQUIRE_REAL_ENGINE: "1"
-          AXIOM_RULES_ENGINE_ROOT: ${{ runner.temp }}/program-engine
-          AXIOM_RULES_ENGINE_REF: ${{ env.PROGRAM_ENGINE }}
           AXIOM_PROGRAM_RULES_ENGINE_ROOT: ${{ runner.temp }}/program-engine
           AXIOM_PROGRAM_RULES_ENGINE_REF: ${{ env.PROGRAM_ENGINE }}
           AXIOM_COMPOSE_EXECUTABLE: ${{ runner.temp }}/axiom-compose-launcher

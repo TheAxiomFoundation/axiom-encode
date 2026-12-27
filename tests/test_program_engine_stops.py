@@ -13,6 +13,7 @@ import subprocess
 from pathlib import Path
 
 from tests.process_limits import HANG_TIMEOUT_SECONDS
+from tests.real_engine import require_program_tools
 from tests.test_program_stops import (
     FORMS,
     MONTH,
@@ -28,9 +29,8 @@ from tests.test_program_stops import (
 def test_the_program_engine_stops(
     program: Program,  # noqa: F811
     tmp_path: Path,
-    real_program_tools,
 ) -> None:
-    root, tools = program.root, real_program_tools
+    root, tools = program.root, require_program_tools()
     _forms(program)
     assert program.check() == []
     composed, artifact = tmp_path / "composed.yaml", tmp_path / "program.json"
