@@ -465,9 +465,9 @@ def _program_engine() -> tuple[Path | None, str, str]:
     return binary.resolve(), commit, ""
 
 
-def _composer(env: str = COMPOSE_ENV) -> tuple[Path | None, str]:
+def _composer(prefix: str = COMPOSE_ENV) -> tuple[Path | None, str]:
     executable_env, checkout_env, ref_env = (
-        f"{env}_{part}" for part in ("EXECUTABLE", "CHECKOUT", "REF")
+        f"{prefix}_{part}" for part in ("EXECUTABLE", "CHECKOUT", "REF")
     )
     raw = os.environ.get(executable_env)
     if not raw:
@@ -485,8 +485,8 @@ def _composer(env: str = COMPOSE_ENV) -> tuple[Path | None, str]:
     return executable, ""
 
 
-def _require_composer(env: str) -> Path:
-    composer, why = _composer(env)
+def _require_composer(prefix: str) -> Path:
+    composer, why = _composer(prefix)
     if composer is not None:
         return composer
     reason = f"{UNAVAILABLE}: composer: {why}"
