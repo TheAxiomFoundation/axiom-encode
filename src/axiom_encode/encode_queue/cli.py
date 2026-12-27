@@ -422,9 +422,11 @@ def _parser() -> argparse.ArgumentParser:
         help="Print what keeps one citation from an encode: the holds, the "
         "attempts and the units of the queue on it, above it and below it. "
         "Read only: with --git-remote it reads the state branch with git fetch. "
+        "It is a point-in-time read, not a reservation: a party that will "
+        "encode makes a direct claim, and exit 0 alone never reserves the unit. "
         f"Exit 0 only when free and complete are both true; exit {CHECK_NOT_FREE} "
         "when either is false (the JSON is printed in both cases); exit 1 when "
-        "the check cannot run.",
+        "the check cannot run; exit 2 on a usage error.",
     )
     check.add_argument("--citation", required=True)
     check.add_argument(

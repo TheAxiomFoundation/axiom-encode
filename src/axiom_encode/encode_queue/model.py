@@ -971,12 +971,22 @@ def hold_summary(holds: list[dict[str, Any]]) -> list[dict[str, str]]:
     ]
 
 
-def hold_unblock(holds: list[dict[str, Any]]) -> str:
-    """What unblocks a unit that a hold blocked: it names the holds."""
+def hold_unblock(holds: list[dict[str, Any]], citation: str | None = None) -> str:
+    """What unblocks a unit that a hold blocked: it names the holds.
+
+    A hold on another citation than ``citation`` (a ``tree`` row, or a
+    ``unit`` row on a unit above it) is named with the row it is on, so the
+    owner sees which row to remove.
+    """
 
     named = "; ".join(
         f"{h['kind']} hold {h['class']} from {h['source']}"
-        + ("" if h["match"] == HOLD_MATCH_UNIT else f" on {h['citation']}")
+        + (
+            ""
+            if h["match"] == HOLD_MATCH_UNIT
+            and (citation is None or h["citation"] == citation)
+            else f" on {h['citation']}"
+        )
         for h in holds[:3]
     )
     if len(holds) > 3:

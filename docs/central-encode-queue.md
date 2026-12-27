@@ -772,7 +772,12 @@ axiom-encode queue --repo OWNER/NAME --branch central-queue-state attempts publi
 ## Check one citation
 
 `queue check --citation C` prints what keeps `C` from an encode, for `C`,
-every unit above it and every unit below it:
+every unit above it and every unit below it.
+
+**`check` is a point-in-time read, not a reservation.** A party that will
+encode makes a direct claim (`queue claim --citation`); exit 0 from `check`
+alone never reserves the unit, and another party can claim it a second
+later.
 
 ```text
 axiom-encode queue --branch central-queue-state check --citation <citation> \
@@ -782,7 +787,7 @@ axiom-encode queue --branch central-queue-state check --citation <citation> \
 
 **Exit code:** 0 only when `free` and `complete` are both true; 3 when
 either is false (the JSON is printed in both cases); 1 when the check cannot
-run. A script that reads the JSON on any answer writes
+run; 2 on a usage error (a missing or bad argument). A script that reads the JSON on any answer writes
 `... check ... || [ $? -eq 3 ]`.
 
 | Field | Content |

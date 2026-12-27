@@ -307,7 +307,10 @@ def _hold_block_only(entry: dict[str, Any]) -> bool:
 
 
 def _hold_blocked(
-    entry: dict[str, Any], holds: list[dict[str, Any]], now: datetime
+    entry: dict[str, Any],
+    holds: list[dict[str, Any]],
+    now: datetime,
+    citation: str | None = None,
 ) -> dict[str, Any]:
     """The ledger entry of a unit that a hold blocked after its claim.
 
@@ -320,7 +323,7 @@ def _hold_blocked(
         "state": model.BLOCKED,
         "attempts": entry["attempts"],
         "category": model.HOLD_CATEGORY,
-        "unblock": model.hold_unblock(holds),
+        "unblock": model.hold_unblock(holds, citation),
         "updated_at": model.format_time(now),
     }
     if entry.get("lease_id"):
@@ -1148,7 +1151,9 @@ class EncodeQueue:
                         and entry.get("category") == model.HOLD_CATEGORY
                     )
                     if entry["state"] == model.RESERVED and on:
-                        ledger["units"][citation] = _hold_blocked(entry, on, now)
+                        ledger["units"][citation] = _hold_blocked(
+                            entry, on, now, citation
+                        )
                         blocked.append(citation)
                     elif hold_block and not on:
                         freed_entry = _hold_freed(entry, now)
@@ -1157,8 +1162,10 @@ class EncodeQueue:
                         else:
                             ledger["units"][citation] = freed_entry
                         freed.append(citation)
-                    elif hold_block and entry["unblock"] != model.hold_unblock(on):
-                        entry["unblock"] = model.hold_unblock(on)
+                    elif hold_block and entry["unblock"] != model.hold_unblock(
+                        on, citation
+                    ):
+                        entry["unblock"] = model.hold_unblock(on, citation)
                         entry["updated_at"] = model.format_time(now)
                         refreshed.append(citation)
                     elif (
@@ -2615,13 +2622,13 @@ class EncodeQueue:
                 # ``encoding`` unit already started; its result is reported.
                 on = work.hold_index().holds_for(citation)
                 if on:
-                    ledger["units"][citation] = _hold_blocked(entry, on, now)
+                    ledger["units"][citation] = _hold_blocked(entry, on, now, citation)
                     work.touch(model.ledger_doc(ledger["package"]))
                     results[citation] = {
                         "ok": False,
                         "held": True,
                         "error": f"{citation} is on the hold list: "
-                        f"{model.hold_unblock(on)}. Stop this unit.",
+                        f"{model.hold_unblock(on, citation)}. Stop this unit.",
                     }
                     continue
                 # A unit that machine 1 attempted since its claim never
@@ -2948,7 +2955,7 @@ class EncodeQueue:
                 )
             model.check_transition(current, state)
             work.touch(model.ledger_doc(package))
-            ledger["units"][citation] = _hold_blocked(entry, holds, now)
+            ledger["units"][citation] = _hold_blocked(entry, holds, now, citation)
             return {"citation": citation, **ledger["units"][citation]}
         model.check_transition(current, state)
         work.touch(model.ledger_doc(package))
@@ -3099,7 +3106,7 @@ class EncodeQueue:
                     # Never claimed while held: shown as blocked by the hold.
                     state = model.BLOCKED
                     entry = None
-                    held_text = model.hold_unblock(on)
+                    held_text = model.hold_unblock(on, unit["citation"])
                 tried = attempts.blocking(
                     unit["citation"], encoder_version, one_attempt=one_attempt
                 )

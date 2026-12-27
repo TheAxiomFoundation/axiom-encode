@@ -1564,7 +1564,7 @@ class Kit:
                     "op": "report",
                     "state": model.BLOCKED,
                     "category": model.HOLD_CATEGORY,
-                    "unblock": model.hold_unblock(on),
+                    "unblock": model.hold_unblock(on, x["citation"]),
                     "citation": x["citation"],
                     "lease_id": x["lease_id"],
                     **self.owner,
