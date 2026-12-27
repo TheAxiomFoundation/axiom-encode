@@ -1,7 +1,9 @@
 """Exact source readings and their replacement case obligations."""
 
 import json
+import logging
 import re
+import threading
 import unicodedata
 from datetime import date
 from decimal import Decimal
@@ -16,6 +18,10 @@ from . import decided_elsewhere, proven_readings
 from . import reviewed_alternative_lists as registry
 from .numeric_recall_structural_labels import RULE_NO_AMOUNT, StructuralLabelDischarge
 from .reviewed_alternative_lists import text_sha256
+
+logger = logging.getLogger(__name__)
+_warning_lock = threading.Lock()
+_warned = False
 
 ROOT = Path(__file__).resolve().parents[3]
 EFFECTS = ("raises", "lowers")
@@ -432,15 +438,13 @@ def parse(raw):
         )
         require(author != reviewer)
         path = Path(row["review_evidence"])
-        require(
-            not path.is_absolute()
-            and ".." not in path.parts
-            and (
-                not in_checkout()
-                or (ROOT / path).resolve().is_relative_to(ROOT)
-                and (ROOT / path).is_file()
-            )
-        )
+        require(not path.is_absolute() and ".." not in path.parts)
+        if in_checkout():
+            require((ROOT / path).resolve().is_relative_to(ROOT))
+            if not (ROOT / path).is_file():
+                raise ValueError(
+                    f"invalid reviewed reading: no evidence file at {row['review_evidence']}"
+                )
         if reviewer == registry.PENDING_REVIEWER:
             require(
                 row["reviewed_at"] is None and not registry.owner_review_is_required()
@@ -494,7 +498,12 @@ def on_path(cite):
     """The entries for a path, whatever its text; none when the list isn't valid."""
     try:
         return tuple(r for r in load() if cite and cite == r["citation_path"])
-    except (OSError, ValueError, TypeError, RecursionError, RuntimeError):
+    except (OSError, ValueError, TypeError, RecursionError, RuntimeError) as exc:
+        global _warned
+        with _warning_lock:
+            if not _warned:
+                _warned = True
+                logger.warning("Refused reviewed readings: %s", exc)
         return ()
 
 
