@@ -11652,6 +11652,24 @@ def _contains_a_unit(citation_path: str, unit_paths: Iterable[str]) -> bool:
     return any(path.startswith(above) for path in unit_paths)
 
 
+def _from_neighbour_page(
+    citation_path: str, words: str, neighbour_pages: Mapping[str, str] | None
+) -> bool:
+    """Whether an atom rests on a page that the encoder got only to read a cut
+    sentence or list (#2813): it names that page, or it names a text that holds the
+    page and quotes words that the page prints. Such words ground no number."""
+
+    cited = citation_path.strip("/")
+    return any(
+        cited == path
+        or (
+            path.startswith(cited + "/")
+            and _source_evidence_fragment_is_body_bound(words, text)
+        )
+        for path, text in (neighbour_pages or {}).items()
+    )
+
+
 def _rule_atom_numeric_evidence_items_by_path(
     rule: Any,
     proof_source_texts: Mapping[str, str | None] | None = None,
@@ -11659,6 +11677,7 @@ def _rule_atom_numeric_evidence_items_by_path(
     require_body_bound_evidence: bool = True,
     listed_unit_paths: frozenset[str] = frozenset(),
     module_unit_paths: frozenset[str] = frozenset(),
+    neighbour_pages: Mapping[str, str] | None = None,
 ) -> dict[str, tuple[_NumericEvidenceItem, ...]]:
     """Map each proof anchor to separately profileable numeric evidence items.
 
@@ -11674,6 +11693,8 @@ def _rule_atom_numeric_evidence_items_by_path(
     that text holds every sibling paragraph too, so the atom must quote the
     words that state its number (#2812).
     (Follow-up ratchet: require excerpts on numeric-bearing atoms.)
+    An atom that rests on one of ``neighbour_pages`` gives nothing. What it quotes
+    is still the evidence that its path chose, so no other text stands in for it.
 
     ``listed_unit_paths`` (see ``plural_history_unit_paths``) names the units
     that a migrated plural module lists beside its primary. An atom that cites
@@ -11732,7 +11753,9 @@ def _rule_atom_numeric_evidence_items_by_path(
                     and _source_evidence_fragment_is_body_bound(text, resolved_text)
                 )
             )
-            if excerpt_is_body_bound:
+            if excerpt_is_body_bound and not _from_neighbour_page(
+                citation_path, text, neighbour_pages
+            ):
                 fragments.append(_NumericEvidenceItem(citation_identity, text.strip()))
         table = source.get("table")
         if isinstance(table, dict):
@@ -11751,8 +11774,12 @@ def _rule_atom_numeric_evidence_items_by_path(
                             )
                         )
                     )
-                    if cell_is_body_bound:
+                    if cell_is_body_bound and not _from_neighbour_page(
+                        citation_path, text, neighbour_pages
+                    ):
                         fragments.append(_NumericEvidenceItem(citation_identity, text))
+        if _from_neighbour_page(citation_path, "", neighbour_pages):
+            continue
         if citation_path:
             cited_by_path.setdefault(path, []).append(
                 (citation_path, citation_identity or citation_path)
@@ -11816,11 +11843,12 @@ def _rule_verified_source_excerpt_pairs_by_path(
     proof_source_texts: Mapping[str, str | None] | None,
     *,
     module_unit_paths: frozenset[str] = frozenset(),
+    neighbour_pages: Mapping[str, str] | None = None,
 ) -> dict[str, tuple[tuple[str | None, str], ...]]:
     """Map proof anchors to citation-only or verified excerpt/source evidence.
 
     As for numbers, a citation-only atom on an ancestor of the module's unit
-    gives nothing.
+    gives nothing, and neither does an atom on one of ``neighbour_pages``.
     """
     if not isinstance(rule, dict) or proof_source_texts is None:
         return {}
@@ -11859,10 +11887,14 @@ def _rule_verified_source_excerpt_pairs_by_path(
                 # Do not widen them to the entire cited provision for semantic
                 # exemptions such as source-described rounding operations.
                 continue
-            if not _contains_a_unit(citation_path, module_unit_paths):
+            if not _contains_a_unit(
+                citation_path, module_unit_paths
+            ) and not _from_neighbour_page(citation_path, "", neighbour_pages):
                 by_path.setdefault(path, []).append((None, resolved_text))
             continue
         for excerpt in selected_excerpts:
+            if _from_neighbour_page(citation_path, excerpt, neighbour_pages):
+                continue
             normalized_excerpt = collapse_evidence_whitespace(excerpt).lower()
             if normalized_excerpt and (
                 normalized_excerpt in normalized_source
@@ -20150,6 +20182,37 @@ def _unquoted_ancestor_literal_hint(
     return ""
 
 
+def _neighbour_page_literal_hint(
+    owner: tuple[Any, str] | None, neighbour_pages: Mapping[str, str] | None
+) -> str:
+    """Say so when an atom at this literal's own path rests on a neighbour page."""
+
+    if owner is None or not neighbour_pages:
+        return ""
+    rule, literal_path = owner
+    for atom in rule_proof_atoms(rule):
+        source = atom.get("source")
+        if str(atom.get("path") or "").strip() != literal_path or not isinstance(
+            source, dict
+        ):
+            continue
+        cited = str(source.get("corpus_citation_path") or "").strip()
+        if any(
+            _from_neighbour_page(cited, words, neighbour_pages)
+            for words in (
+                "",
+                *(text for _, text in proof_source_evidence_texts(source)),
+            )
+        ):
+            return (
+                " A proof atom rests on the page beside this unit. That page is shown "
+                "to read the sentence or list that the page break cuts, and grounds "
+                "no number: import that page's rule, or use an input that names the "
+                "amount."
+            )
+    return ""
+
+
 def _ungrounded_from_values(
     grounding_values: Sequence[tuple[int, str, float]],
     source: str,
@@ -20395,6 +20458,7 @@ def evaluate_numeric_grounding_values_scoped(
     authoritative_source_text: str | None = None,
     require_body_bound_proof_evidence: bool = True,
     owners: list[tuple[Any, str]] | None = None,
+    neighbour_pages: Mapping[str, str] | None = None,
 ) -> list[tuple[int, str, float, bool]]:
     """Evaluate anchored literals against separately profiled evidence items.
 
@@ -20437,6 +20501,7 @@ def evaluate_numeric_grounding_values_scoped(
             require_body_bound_evidence=require_body_bound_proof_evidence,
             listed_unit_paths=listed_unit_paths,
             module_unit_paths=module_unit_paths,
+            neighbour_pages=neighbour_pages,
         )
         for rule in payload["rules"]
     ]
@@ -20464,6 +20529,7 @@ def evaluate_numeric_grounding_values_scoped(
             rule,
             proof_source_texts,
             module_unit_paths=module_unit_paths,
+            neighbour_pages=neighbour_pages,
         )
         rule_name = (
             str(rule.get("name") or "").strip() if isinstance(rule, dict) else ""
@@ -20550,6 +20616,7 @@ def find_ungrounded_numeric_issues_scoped(
     require_body_bound_proof_evidence: bool = True,
     require_complete_source_unit: bool = False,
     amendment_source_texts: Mapping[str, str] | None = None,
+    neighbour_pages: Mapping[str, str] | None = None,
 ) -> list[str]:
     """Ground each rule's literals against the provisions that rule actually cites.
 
@@ -20561,6 +20628,10 @@ def find_ungrounded_numeric_issues_scoped(
     single-source grounding: a fabricated number still fails unless it appears in a
     provision that rule genuinely cites. Falls back to whole-module single-source
     grounding when the content cannot be parsed per rule.
+
+    ``neighbour_pages`` are the pages, by path, that the encoder got only to read a
+    cut sentence or list; no number rests on them. Only the encode's own gate knows
+    them. A check of a stored module doesn't, and stays as it was.
     """
     module_source = (module_source_text or "").strip()
     try:
@@ -20596,6 +20667,7 @@ def find_ungrounded_numeric_issues_scoped(
             require_body_bound_evidence=require_body_bound_proof_evidence,
             listed_unit_paths=listed_unit_paths,
             module_unit_paths=module_unit_paths,
+            neighbour_pages=neighbour_pages,
         )
         for rule in payload["rules"]
     ]
@@ -20623,6 +20695,7 @@ def find_ungrounded_numeric_issues_scoped(
         proof_source_texts=proof_source_texts,
         require_body_bound_proof_evidence=require_body_bound_proof_evidence,
         owners=owners,
+        neighbour_pages=neighbour_pages,
     )
     for (_line, raw, value, grounded), owner in itertools.zip_longest(
         decisions, owners
@@ -20647,10 +20720,12 @@ def find_ungrounded_numeric_issues_scoped(
         ancestor_hint = _unquoted_ancestor_literal_hint(
             value, owner, proof_source_texts, module_unit_paths
         )
+        page_hint = _neighbour_page_literal_hint(owner, neighbour_pages)
         issue = (
             "Ungrounded generated numeric literal: "
             f"{display} does not appear as a substantive numeric value in the source text."
             f"{stated_conversion_hint}{amendment_hint}{ambiguous_hint}{ancestor_hint}"
+            f"{page_hint}"
         )
         if issue not in seen:
             seen.add(issue)

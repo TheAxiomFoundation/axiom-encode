@@ -11867,6 +11867,9 @@ def _evaluate_artifact_in_scope(
         else Counter()
     )
 
+    neighbour_pages = _surrounding_context.neighbour_page_texts(
+        source_citation_path, local_corpus_release
+    )
     grounding_metrics: list[GroundingMetric] = []
     for line, raw, value, grounded in evaluate_numeric_grounding_values_scoped(
         content,
@@ -11875,6 +11878,7 @@ def _evaluate_artifact_in_scope(
         proof_source_texts=numeric_proof_source_texts,
         authoritative_source_text=source_text,
         require_body_bound_proof_evidence=False,
+        neighbour_pages=neighbour_pages,
     ):
         grounding_metrics.append(
             GroundingMetric(
@@ -11922,6 +11926,7 @@ def _evaluate_artifact_in_scope(
         amendment_source_texts={
             document.citation_path: document.body for document in amendment_documents
         },
+        neighbour_pages=neighbour_pages,
     )
     admin_agency_aggregate_issues = find_admin_agency_aggregate_entity_issues(
         content,

@@ -7,6 +7,7 @@ reported. Bodies are invented; their forms are those of stored manuals.
 """
 
 import json
+from types import SimpleNamespace
 
 import pytest
 
@@ -288,6 +289,53 @@ def test_only_the_page_that_follows_counts(tmp_path):
     ]
     path = f"{DOCUMENT}/page-3"
     assert not _context(tmp_path, rows, path=path, scope=MANUAL)
+
+
+def _numbered(numbers, versions=("v1",) * 5):
+    """The pages of a manual with the number that each one prints, by path."""
+
+    bodies = (*CLOSED_PAGES, CUT, REST, "Fuel is one.")
+    papers = zip(_paper(*bodies).items(), numbers, versions, strict=True)
+    return {
+        f"{DOCUMENT}/page-{at}": SimpleNamespace(
+            row=SimpleNamespace(
+                citation_path=f"{DOCUMENT}/page-{at}",
+                source_path="manual.pdf",
+                version=version,
+                body_sha256="",
+            ),
+            body=body,
+            heading=None,
+            metadata={} if number is None else {"page_number": number},
+        )
+        for (at, body), number, version in papers
+    }
+
+
+@pytest.mark.parametrize(
+    ("numbers", "versions", "given"),
+    [
+        ((1, 2, 3, 4, 5), ("v1",) * 5, True),
+        ((None,) * 5, ("v1",) * 5, True),
+        (("41", "42", "43", "44", "45"), ("v1",) * 5, True),
+        # Known bad: a paper page is missing between two stored pages.
+        ((1, 2, 3, 5, 6), ("v1",) * 5, False),
+        ((1, 2, 3, 3, 4), ("v1",) * 5, False),
+        # Only one of the two pages records its number.
+        ((1, 2, 3, None, 5), ("v1",) * 5, False),
+        ((1, 2, None, 4, 5), ("v1",) * 5, False),
+        # The next page comes from another version of the corpus.
+        ((1, 2, 3, 4, 5), ("v1", "v1", "v1", "v2", "v2"), False),
+    ],
+)
+def test_a_page_must_be_the_next_one_in_print(numbers, versions, given):
+    rows = _numbered(numbers, versions)
+    for unit, other in ((3, 4), (4, 3)):
+        context = sc.neighbour_pages(f"{DOCUMENT}/page-{unit}", rows)
+        assert _sides(context) == ([(f"page-{other}", other > unit)] if given else [])
+        refused = [(text.citation_path, text.reason) for text in context.unproven]
+        path = f"{DOCUMENT}/page-{other}"
+        assert ((path, sc.PAGE_NOT_NEXT_IN_PRINT) in refused) is not given
 
 
 def test_a_page_of_another_document_is_never_given(tmp_path):

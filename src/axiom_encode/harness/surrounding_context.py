@@ -61,10 +61,13 @@ the pre-encode gate then stops the encode before any model call.
 **The next or the previous PDF page of a manual.** A unit that is one page
 (``<document>/page-<n>``) can start or end in the middle of a sentence or a
 list. It gets the neighbour page, whole and as stored, on a side whose break is
-proven open (``page_breaks.py``), and nothing on the other side. A side where
-that is not proven is reported with a reason. A closed break gives nothing and
+proven open (``page_breaks.py``), and nothing on the other side. The two pages
+must follow each other in print: the same document, source file and version, and
+page numbers without a gap where the rows record them. A side where this or the
+break is not proven is reported with a reason. A closed break gives nothing and
 reports nothing: an exception that the next page states in a new sentence is
-not shown.
+not shown. The neighbour helps to read the unit: a number that only the
+neighbour states is not proven by it (:func:`neighbour_page_texts`).
 
 The result is context. It is not part of the unit: it never enters
 ``source.txt``, the unit body, the source attestation or the reviewed source
@@ -112,6 +115,7 @@ SECTION_NOT_READ = "section-layout-not-read"
 UNIT_HAS_NO_ROW = "unit-is-a-slice-of-this-row"
 PAGE_BREAK_NOT_PROVEN = "page-break-not-proven-open"
 PAGES_TOO_LONG = "neighbour-pages-too-long"
+PAGE_NOT_NEXT_IN_PRINT = "page-not-next-in-print"
 CHILD_TEXT_PRINTED = "text-of-a-lower-row-inside-this-row"
 
 #: The most text of other page blocks that a unit gets, in characters. It
@@ -818,6 +822,17 @@ def page_blocks(
     )
 
 
+def _next_in_print(before: ActiveCorpusBodyRow, after: ActiveCorpusBodyRow) -> bool:
+    """Whether two pages that follow each other by path also do so in print: one
+    version, and no page number between the two that their rows record."""
+
+    numbers = [row.metadata.get("page_number") for row in (before, after)]
+    recorded = [int(str(at)) for at in numbers if str(at).strip().isdecimal()]
+    return before.row.version == after.row.version and (
+        not recorded or recorded[-1] - recorded[0] == 1
+    )
+
+
 def neighbour_pages(
     citation_path: str, rows: Mapping[str, ActiveCorpusBodyRow]
 ) -> SurroundingContext:
@@ -828,6 +843,7 @@ def neighbour_pages(
     if unit is None or citation_path not in rows:
         return SurroundingContext()
     number, source = int(unit["number"]), rows[citation_path].row.source_path
+    version = rows[citation_path].row.version
     stored = {
         int(page["number"]): row
         for path, row in rows.items()
@@ -835,14 +851,18 @@ def neighbour_pages(
         and page["document"] == unit["document"]
         and row.row.source_path == source
     }
-    texts = {at: row.body for at, row in stored.items()}
+    texts = {at: row.body for at, row in stored.items() if row.row.version == version}
     own = page_body(texts, number)
     given: list[PageBlock] = []
     unproven: list[UnprovenText] = []
     for at in (number - 1, number + 1):
-        if not texts.get(at, "").strip():
+        if at not in stored or not stored[at].body.strip():
             continue
-        other, row = page_body(texts, at), stored[at]
+        row = stored[at]
+        if not _next_in_print(*(stored[page] for page in sorted((at, number)))):
+            unproven.append(UnprovenText(row.row.citation_path, PAGE_NOT_NEXT_IN_PRINT))
+            continue
+        other = page_body(texts, at)
         state = break_state(other, own) if at < number else break_state(own, other)
         if state == OPEN:
             given.append(
@@ -896,6 +916,18 @@ def surrounding_context(
         if (row.row.citation_path + "/").startswith(top + "/")
     }
     return build(citation_path, rows)
+
+
+def neighbour_page_texts(
+    citation_path: str | None, release: LocalCorpusRelease
+) -> dict[str, str]:
+    """The pages beside a page that its encoder gets, by path. An amount that only
+    one of them states belongs to that page and proves no number of this one."""
+
+    if citation_path is None or _PAGE_PATH.fullmatch(citation_path) is None:
+        return {}
+    context = surrounding_context(citation_path, release)
+    return {page.citation_path: page.body for page in context.neighbour_pages}
 
 
 _SCOPE = """\
