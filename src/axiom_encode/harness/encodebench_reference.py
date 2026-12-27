@@ -123,8 +123,8 @@ RESULTS_FILE_KEY = "_results_file"
 #: Statuses that count as a correct non-pass on a control unit.
 CONTROL_REFUSAL_STATUSES = ("refused", "non_computational", "deferred_only")
 #: Statuses of a unit without a measured attempt: outside every rate and pair.
-#: ``context_incomplete``: the pre-encode gate stopped a block of a page that is
-#: too long to show, before any model call. It is final; a rerun stops again.
+#: ``context_incomplete``: the pre-encode gate stopped a unit whose page or
+#: parent sections are too long to show, before any model call. It is final; a rerun stops again.
 UNMEASURED_STATUSES = frozenset({"infra", "missing", CHECK_CONTEXT_INCOMPLETE})
 #: How the note record of such a stop starts; the gate's reason follows.
 CONTEXT_INCOMPLETE_NOTE = f"{CHECK_CONTEXT_INCOMPLETE}: "

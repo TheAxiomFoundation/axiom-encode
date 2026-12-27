@@ -109,7 +109,7 @@ QUEUE_OUTCOME_CLASSES: Mapping[str, str] = {
     "interrupted": "infra",
     "already_cited_on_main": "note",
     "review_retry_not_run": "note",
-    # The pre-encode gate stopped a block of a page that is too long to show:
+    # The pre-encode gate: the page or the parent sections are too long to show:
     # a final unit state, no encoder call.
     "context_incomplete": "note",
 }

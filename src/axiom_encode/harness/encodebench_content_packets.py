@@ -62,7 +62,7 @@ CONTROL_CHARACTERS = 25_000
 #: clipped neighbours missed faults that the page proves.
 PAGE_CHARACTERS = 40_000
 #: Names the form of a packet; a read under another form is another protocol.
-PACKET_FORM = "whole-page/2"
+PACKET_FORM = "whole-page/3"
 #: Only a manual section below another section has this part.
 ABOVE_TITLE = (
     "THE SECTIONS ABOVE IT (not part of the unit; their text can limit whom and "
@@ -479,24 +479,30 @@ class CorpusView:
 
     def above(self, citation: str) -> Beside | None:
         """The manual sections above a unit, as the encoder and the reviewer get
-        them (``surrounding_context.parent_sections``), whole or named."""
+        them (``surrounding_context.parent_sections``): whole, and one that they
+        do not get is named."""
         rows = {r.row.citation_path: r for r in self._bucket(citation)}
         context = parent_sections(citation, rows)
         if context.incomplete:
             lines = [f"[not shown: {context.incomplete.message}]"]
             return Beside(ABOVE_TITLE, lines, set())
-        if not context.ancestors:
-            return None
         paths = [a.citation_path for a in context.ancestors]
-        return Beside(ABOVE_TITLE, [_row_text(rows[p], None) for p in paths], {*paths})
+        lines = [_row_text(rows[p], None) for p in paths]
+        lines += [
+            f"[not shown: {u.citation_path}, {u.reason}]" for u in context.unproven
+        ]
+        return Beside(ABOVE_TITLE, lines, {*paths}) if lines else None
 
-    def beside(self, citation: str, room: int) -> Beside | None:
+    def beside(
+        self, citation: str, room: int, shown_above: frozenset[str] = frozenset()
+    ) -> Beside | None:
         """The text that a unit belongs to, whole, in at most ``room`` characters.
 
         For a block these are the other blocks of its page. For another page of a
         document, and for each unit of a manual, a policy or a guidance, they are the
         unit before it and the one after it, because a page break cuts sentences and
-        lists. For a part of a section of law it is the text of its section.
+        lists. For a part of a section of law it is the text of its section. A
+        unit in ``shown_above`` is in the packet already.
         """
         parent, _, name = citation.rpartition("/")
         is_block = _BLOCK.fullmatch(name)
@@ -517,7 +523,11 @@ class CorpusView:
             others = [i for i in range(len(units)) if i != at]
         else:
             title = "THE UNITS BEFORE AND AFTER IT (not part of the unit)"
-            others = [i for i in (at - 1, at + 1) if 0 <= i < len(units)]
+            others = [
+                i
+                for i in (at - 1, at + 1)
+                if 0 <= i < len(units) and units[i].row.citation_path not in shown_above
+            ]
         if not others:
             return None
         texts = {i: self.text_of(units[i]) for i in others}
@@ -684,7 +694,7 @@ def render_case(
         own |= above.shown
     for limits in CASE_LIMITS:
         rows, row_limit, units, unit_limit, import_limit, text_limit, room = limits
-        beside = corpus.beside(citation, room)
+        beside = corpus.beside(citation, room, frozenset(above.shown if above else ()))
         whole = own | (beside.shown if beside else set())
         near = {
             r.row.citation_path: r

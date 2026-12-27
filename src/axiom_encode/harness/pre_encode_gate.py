@@ -45,8 +45,8 @@ PRE_ENCODE_CHECKS: Mapping[str, tuple[str, bool]] = {
     CHECK_TOC_PAGE: (SELECTION, False),
     CHECK_NO_OPERATIVE_TEXT: (SELECTION, True),
     CHECK_REPEALED_TARGET: (SELECTION, True),
-    # The unit's page has more text than the encoder input may hold, so a limit
-    # that another block states would stay unseen (`surrounding_context.py`).
+    # The unit's page, or the sections above it, have more text than the encoder
+    # input may hold, so a limit there would stay unseen (`surrounding_context.py`).
     CHECK_CONTEXT_INCOMPLETE: (CORPUS, True),
     CHECK_EXISTING_MODULE: (SELECTION, False),
     CHECK_UNENCODED_REFERENCE: (DEPENDENCY, False),

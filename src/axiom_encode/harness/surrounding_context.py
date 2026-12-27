@@ -144,9 +144,10 @@ _PAGE_BLOCK_PATH = re.compile(r"(?P<page>[^/]+/manual/.+)/block-(?P<number>[0-9]
 PARENT_SECTION_TEXT_LIMIT = 10_000
 _MANUAL_PATH = re.compile(r"[^/]+/manual/[^/]+/.+")
 _PAGE_OR_BLOCK = re.compile(r"(?:page|block)-[0-9]+")
-# A printed section number as a path segment: "4.4.2.B.4". Its first step is a
-# number, so "form-1.a" and a file name with a dot are none.
-_SECTION_NUMBER = re.compile(r"[0-9]+(?:\.[0-9A-Za-z]+)+")
+# A printed section number as a path segment: "4.4.2.B.4", or "C.4.1" in an
+# appendix. Its first step is a number or one capital letter, so "form-1.a" and
+# a file name with a dot are none.
+_SECTION_NUMBER = re.compile(r"(?:[0-9]+|[A-Z])(?:\.[0-9A-Za-z]+)+")
 
 # A printed paragraph marker: digits, one or two letters, or a roman numeral,
 # in parentheses or before a full stop or a closing parenthesis. An inserted
@@ -882,8 +883,11 @@ def page_blocks(
     )
 
 
-def _paths_above_section(citation_path: str) -> list[str]:
-    """The paths above a manual section below its manual's root, nearest first."""
+def paths_above_section(citation_path: str) -> list[str]:
+    """The paths above a manual section below its manual's root, nearest first.
+
+    Empty for every other path.
+    """
 
     found: list[str] = []
     path = citation_path
@@ -923,7 +927,7 @@ def parent_sections(
         return SurroundingContext()
     given: list[AncestorText] = []
     unproven: list[UnprovenText] = []
-    for path in _paths_above_section(citation_path):
+    for path in paths_above_section(citation_path):
         above = rows.get(path)
         if (
             above is None
@@ -934,7 +938,7 @@ def parent_sections(
             continue
         printed = _squash(above.body)
         if any(
-            path in _paths_above_section(below) and _squash(row.body) in printed
+            path in paths_above_section(below) and _squash(row.body) in printed
             for below, row in rows.items()
             if row.body.strip()
         ):

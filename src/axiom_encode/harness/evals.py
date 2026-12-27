@@ -1444,8 +1444,8 @@ class EvalWorkspace:
     # `excluded-import-modules.txt`: context modules left out as import
     # targets (`_context_import_exclusions`); None when none was left out.
     excluded_import_text: str | None = None
-    # `surrounding-context.txt`: the own text of the units above this unit or
-    # the other blocks of its manual page (`surrounding_context.py`).
+    # `surrounding-context.txt`: the own text of the units or manual sections
+    # above this unit, or the other blocks of its page (`surrounding_context.py`).
     surrounding_context: _surrounding_context.SurroundingContext | None = None
 
 

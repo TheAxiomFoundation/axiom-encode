@@ -469,9 +469,13 @@ def test_a_manual_section_is_read_with_the_sections_above_it(tmp_path):
 
     text = text_of("short", limit)
     assert text.index(head) < text.index(limit) < text.index("--- MODULE")
+    # The parent is also the unit before it: its text stands there once.
+    assert text.count(limit) == 1
     # Never cut to the size of a unit near it.
     long = text_of("long", f"{'x' * 9_000} {limit}")
     assert limit in long.split("--- MODULE")[0]
+    printed = text_of("printed", f"{limit} Count it.")
+    assert f"[not shown: {unit[:-4]}, text-of-a-lower-row" in printed
     over = text_of("over", f"{'x' * 10_000} {limit}")
     assert head in over and "[not shown: the sections above this unit have" in over
 

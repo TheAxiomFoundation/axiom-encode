@@ -130,7 +130,7 @@ One row per run of one encoder commit. The origin is `run`, `stored` or `kit`:
 |---|---|
 | `attempts`, `infra_attempts` | measured encoder invocations; rate or auth failures, and stops because the Codex login could not be used (not measurements) |
 | `units_measured` | units with a measured attempt; the counts below read only these |
-| `context_incomplete` | units that the pre-encode gate stopped before any model call, because the rest of the manual page is too long to show |
+| `context_incomplete` | units that the pre-encode gate stopped before any model call, because the rest of the manual page, or the sections above the unit, are too long to show |
 | `gate_passes` | validator accepted the module |
 | `substantive_passes` | gate passes whose module has a substantive rule |
 | `reviewer_yes` | gate passes with reviewer yes |

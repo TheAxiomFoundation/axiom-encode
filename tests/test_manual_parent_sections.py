@@ -12,6 +12,7 @@ import json
 import pytest
 
 from axiom_encode import cli
+from axiom_encode.corpus_resolver import iter_active_local_corpus_rows
 from axiom_encode.harness import evals
 from axiom_encode.harness import surrounding_context as sc
 from axiom_encode.harness.pre_encode_gate import GateSource, evaluate_pre_encode_gate
@@ -80,6 +81,23 @@ def test_a_lettered_item_gets_the_words_before_its_list(tmp_path):
     assert _given(_context(tmp_path, rows, f"{section}/b")) == {section: (lead,)}
 
 
+def test_a_number_can_start_with_one_letter(tmp_path):
+    folder = f"{DOCUMENT}/chapter-5"
+    rows = [_row(f"{folder}/C.4", LIMIT), _row(f"{folder}/C.4.1", UNIT_TEXT)]
+    context = _context(tmp_path, rows, f"{folder}/C.4.1")
+    assert _given(context) == {f"{folder}/C.4": (LIMIT,)}
+
+
+def test_a_heading_that_the_parent_text_prints_is_not_given_twice(tmp_path):
+    context = _context(tmp_path, _rows(limit=f"Destitute AGs\n{LIMIT}"))
+    assert context.text.count("Destitute AGs") == 1
+
+
+def test_a_parent_without_a_word_is_not_given(tmp_path):
+    context = _context(tmp_path, _rows(limit="* * *"))
+    assert list(_given(context)) == [f"{CHAPTER}/4.4"]
+
+
 @pytest.mark.parametrize(
     "path",
     [
@@ -124,11 +142,26 @@ def test_a_parent_that_prints_a_section_below_it_is_reported(tmp_path):
     assert _reasons(context) == {f"{CHAPTER}/4.4.4.C": sc.CHILD_TEXT_PRINTED}
 
 
+def test_a_parent_that_prints_a_section_beside_the_unit_is_reported_too(tmp_path):
+    beside = "Count the income of the month after the application in full."
+    rows = _rows(_row(f"{CHAPTER}/4.4.4.C.4", beside), limit=f"{LIMIT}\n\n{beside}")
+    context = _context(tmp_path, rows)
+    assert _reasons(context) == {f"{CHAPTER}/4.4.4.C": sc.CHILD_TEXT_PRINTED}
+
+
 @pytest.mark.parametrize("name", ["page-7", "block-2"])
 def test_a_page_and_a_block_have_no_parent_section(tmp_path, name):
     path = f"{DOCUMENT}/{name}"
     rows = [_row(DOCUMENT, LIMIT), _row(path, UNIT_TEXT)]
-    assert not _context(tmp_path, rows, path)
+    release = _release(tmp_path, rows, MANUAL)
+    assert not sc.surrounding_context(path, release)
+    # The readers' packets ask this function without the choice before it.
+    stored = {
+        row.row.citation_path: row
+        for row in iter_active_local_corpus_rows(release, include_bodyless=True)
+    }
+    assert set(stored) == {DOCUMENT, path}
+    assert not sc.parent_sections(path, stored)
 
 
 @pytest.mark.parametrize("document_class", ["policy", "guidance"])
@@ -226,10 +259,17 @@ LEAD_INS = [
 ]
 
 
+@pytest.mark.parametrize(
+    ("section", "unit"),
+    [
+        (f"{DOCUMENT}/part-x/a/5", f"{DOCUMENT}/part-x/a/5/b"),
+        (f"{CHAPTER}/4.4.4.C", UNIT),
+    ],
+)
 @pytest.mark.parametrize(("lead", "number"), LEAD_INS)
-def test_a_parent_number_stands_only_on_a_quote_of_the_parent(lead, number):
-    section = f"{DOCUMENT}/part-x/a/5"
-    unit = f"{section}/b"
+def test_a_parent_number_stands_only_on_a_quote_of_the_parent(
+    lead, number, section, unit
+):
 
     def issues(*atoms):
         module = _module(*atoms).replace(
@@ -246,6 +286,8 @@ def test_a_parent_number_stands_only_on_a_quote_of_the_parent(lead, number):
 
     own = (unit, UNIT_TEXT)
     assert issues(own, (section, lead)) == []
-    for atoms in ((own,), (own, (unit, lead))):
+    # Without a quote: no atom, the parent's words under the unit's path, or an
+    # atom that names the parent only.
+    for atoms in ((own,), (own, (unit, lead)), ((section, None),)):
         [issue] = issues(*atoms)
         assert issue.startswith("Ungrounded generated numeric literal")

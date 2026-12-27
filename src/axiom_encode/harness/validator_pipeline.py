@@ -185,6 +185,7 @@ from axiom_encode.harness.running_header_witness import (
 from axiom_encode.harness.strict_compiled_inputs import (
     compiled_program_has_strict_input_reads,
 )
+from axiom_encode.harness.surrounding_context import paths_above_section
 from axiom_encode.numeric_equality import (
     proper_fraction_value,
     rulespec_numeric_values_equal,
@@ -11647,10 +11648,15 @@ def _module_unit_paths(
 
 def _contains_a_unit(citation_path: str, unit_paths: Iterable[str]) -> bool:
     """Whether the path is an ancestor of one of the units. The text of an
-    ancestor also holds the paragraphs beside the unit."""
+    ancestor also holds the paragraphs beside the unit. In a manual a printed
+    number says it too: ``4.4`` stands above ``4.4.2.B``."""
 
-    above = citation_path.strip("/") + "/"
-    return any(path.startswith(above) for path in unit_paths)
+    citation_path = citation_path.strip("/")
+    return any(
+        path.startswith(citation_path + "/")
+        or citation_path in paths_above_section(path)
+        for path in unit_paths
+    )
 
 
 def _rule_atom_numeric_evidence_items_by_path(

@@ -365,13 +365,14 @@ one folder outside Git, because it holds modules and texts.
 - A case whose module is gone or changed, or whose own text changed after the
   encode, is not read. (The module names no digest of the rows below a unit that
   has its own text, so a change there is not seen.) It counts as unsettled, with its reason.
-- **A packet shows the text that a unit belongs to** (form `whole-page/2`, since the evening
-  of 2026-12-24):
+- **A packet shows the text that a unit belongs to** (form `whole-page/3`; form
+  `whole-page/2`, from the evening of 2026-12-24, had no part for the sections above):
 
   | Unit | Shown beside it, up to 40,000 characters |
   |---|---|
   | A block of a page | all other blocks of the page |
   | Another page of a document, or another unit of a manual, a policy or a guidance | the unit before it and the unit after it, because a page break cuts sentences and lists; of a long one its near end |
+  | A section of a manual that stands below other sections with text | also the text of those sections, whole, in a part of its own before the module |
   | A part of a section of law | the widest text above it that fits (its section, or else its paragraph); of a longer one the stretch around the unit |
   | A whole section of law | nothing more: the units beside it are other sections |
 
