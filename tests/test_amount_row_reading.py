@@ -14,6 +14,10 @@ ROW = (
     "6+ AG = $308\n\nHCS = $536\n\nNHCS = $342\n\nOUS = $91\n\n$769\n\n$205.66"
 )
 SIGNS = ["10/26", "6+ AG"]
+WEST_VIRGINIA = (
+    "us-wv/manual/bfa/income-maintenance-manual-chapter-4-appendix-b--edition-2026-10/"
+    "amounts-2026-10"
+)
 PLACES = {ROW.index("/"), ROW.index("+")}
 
 
@@ -23,16 +27,41 @@ def row_entry(text=ROW, signs=SIGNS):
     return made
 
 
-def test_the_listed_row_is_west_virginia_s():
-    [row] = [r for r in rr.load() if r["reading"] == "amount_row"]
+def test_the_listed_row_is_west_virginia_s_and_no_other_page_s(monkeypatch):
+    everything = rr.load()
+    [row] = [r for r in everything if r["reading"] == "amount_row"]
     assert (row["text"], row["physical_start"], row["signs"]) == (ROW, 0, SIGNS)
     assert row["source_text_sha256"] == (
         "bb4e34ee5d8e8f04c732b57e52238966d0523f981527123fc137ee5c7c6ef46b"
     )
-    cite = row["citation_path"]
-    assert cite.startswith("us-wv/manual/") and cite.endswith("/amounts-2026-10")
-    assert formulas(ROW, cite) == ()
-    assert formulas(ROW, cite + "-b") != ()
+    assert row["citation_path"] == WEST_VIRGINIA
+    pages = (
+        WEST_VIRGINIA,
+        WEST_VIRGINIA.replace("appendix-b", "appendix-a"),
+        WEST_VIRGINIA.replace("us-wv", "us-va"),
+        WEST_VIRGINIA + "-b",
+    )
+    assert len(set(pages)) == 4
+
+    def asked():
+        return {page: (formulas(ROW, page), *demands(ROW, page)) for page in pages}
+
+    with_entry = asked()
+    others = tuple(r for r in everything if r is not row)
+    monkeypatch.setattr(rr, "load", lambda: others)
+    without = asked()
+
+    for page in pages[1:]:
+        assert with_entry[page] == without[page]
+    for page in pages:
+        assert [(f.start, f.end) for f in without[page][0]] == [(0, len(ROW))]
+    clauses, counted, names = without[WEST_VIRGINIA]
+    assert with_entry[WEST_VIRGINIA] == (
+        (),
+        [value for value in counted if value not in (10, 26, 10 / 26)],
+        [value for value in names if value not in (10, 26, 0.384615)],
+    )
+    assert {10, 26, 10 / 26} <= set(counted) and {10, 26, 0.384615} <= set(names)
 
 
 def test_the_row_loses_its_two_signs_and_the_month(monkeypatch):
@@ -116,9 +145,7 @@ def test_every_other_number_stays_asked_for(monkeypatch, value):
         ("\n\nHCS", "\n\nADD"),
         ("NHCS", "ADD"),
         ("OUS = $91", "OUS = $91\n\nADD = $225"),
-        ("HCS = $536\n\n", ""),
         # Every size from 1 up, once, and "or more" behind the last.
-        ("4 AG = $229\n\n", ""),
         ("1-3 AG", "2-3 AG"),
         ("1-3 AG", "3-1 AG"),
         ("4 AG", "4-4 AG"),
@@ -152,6 +179,7 @@ def test_every_other_number_stays_asked_for(monkeypatch, value):
         ("$205.66", "$0.00"),
         ("$205.66", "$205.6"),
         ("$205.66", "$205.666"),
+        ("$205.66", "$205.\uff166"),
         ("$769", "$769.00"),
         ("$536", "$1,06"),
         ("$536", "$1,0622"),
@@ -169,16 +197,18 @@ def test_every_other_number_stays_asked_for(monkeypatch, value):
         ("10/26", "From 10/26 on"),
         ("10/26", "10/26\n\n11/26"),
         ("10/26", "10/25 - 10/26"),
-        ("10/26\n\n", ""),
         # The numbers of the seven columns and nothing else around the row.
         ("5 6 7", "5 6 8"),
         ("5 6 7", "5 6 7 8"),
-        ("1 2 3 4 5 6 7\n\n", ""),
         ("1 2 3", "Add these: 1 2 3"),
         ("$205.66", "$205.66\n\nThe amounts are shared by all members."),
         ("$205.66", "$205.66\n"),
         ("\n\n4 AG", "\n4 AG"),
         ("\n\n4 AG", " 4 AG"),
+        # No line can be missing.
+        *((f"{line}\n\n", "") for line in ROW.split("\n\n")[:-1]),
+        ("\n\n$205.66", ""),
+        (ROW[ROW.index("1-3 AG") : ROW.index("6+ AG")] + "6+ AG", "1+ AG"),
     ],
 )
 def test_a_row_of_another_form_is_refused(old, new):
@@ -225,6 +255,7 @@ def test_a_date_outside_such_a_row_keeps_its_demand(monkeypatch, text):
         dict(signs=["10/26", "6+ AG", "1-3 AG"]),
         dict(signs="10/26"),
         dict(text=None),
+        dict(physical_start=1),
         dict(source_text_sha256=rr.text_sha256(ROW + ".")),
         dict(operand_words=[["six", "more"]]),
         dict(pairs=["heating/cooling"]),

@@ -232,7 +232,8 @@ def validate_amount_row(row):
     """The sizes start at 1 and leave none out, and "or more" goes on from them."""
     text = row["text"]
     form = _AMOUNT_ROW.fullmatch(text) if isinstance(text, str) else None
-    require(form and text_sha256(text) == row["source_text_sha256"])
+    require(form and row["physical_start"] == 0)
+    require(text_sha256(text) == row["source_text_sha256"])
     require(row["signs"] == [form["month"], form["last"]])
     size = 1
     for low, high in re.findall(r"([1-9])(?:-([1-9]))? AG", form["sizes"]):
