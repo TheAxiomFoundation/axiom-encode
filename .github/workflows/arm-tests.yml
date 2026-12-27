@@ -1,5 +1,5 @@
-# PROPOSAL, not pushed anywhere: the 670 tests that need the real rules engine; the first two ARM runs left them out.
-# Would replace .github/workflows/arm-tests.yml on hub/arm-tests-1226, which is never merged. The steps are those of the job "real-engine" in ci.yml, without its cache.
+# PROPOSAL, not pushed anywhere: the one signing test that the third ARM run skipped, because GitHub's Mac has no Go.
+# Would replace .github/workflows/arm-tests.yml on hub/arm-tests-1226, which is never merged. New against the third run: Go from go.mod, only this test file, and a skipped test fails the run.
 name: ARM tests
 on:
   push:
@@ -9,7 +9,7 @@ permissions:
 jobs:
   test:
     runs-on: macos-15
-    timeout-minutes: 150
+    timeout-minutes: 60
     env:
       AXIOM_RULES_ENGINE_REF: 363c6a6c56f7ad130996b63f7a09cfd4c3d9b021
       AXIOM_PROGRAM_RULES_ENGINE_REF: 98af0dcec5a09e1dca12d1458e08ccb02516c1ef
@@ -24,8 +24,12 @@ jobs:
       - run: uv python install cpython-3.13.9-macos-aarch64-none
       - run: uv sync --locked --python 3.13.9 --extra dev
       - run: .venv/bin/python -c "import platform; assert (platform.machine(), platform.python_version()) == ('arm64', '3.13.9')"
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
+          cache: false
       - run: echo /usr/bin >> "$GITHUB_PATH"
-      - run: command -v git && git --version
+      - run: command -v git && git --version && go version
 
       # Outside the workspace, so the encoder checkout stays clean.
       - name: Check out the pinned axiom-rules-engine
@@ -98,4 +102,7 @@ jobs:
           AXIOM_PROGRAM_RULES_ENGINE_ROOT: ${{ runner.temp }}/axiom-program-rules-engine
           AXIOM_COMPOSE_EXECUTABLE: ${{ runner.temp }}/axiom-compose-launcher
           AXIOM_COMPOSE_CHECKOUT: ${{ runner.temp }}/axiom-compose
-        run: .venv/bin/pytest tests/ -m real_engine -rs
+        run: |
+          set -euo pipefail
+          .venv/bin/pytest tests/test_signing_supervisor.py -m real_engine -rs | tee "$RUNNER_TEMP/result.txt"
+          grep -qE "= 1 passed, [0-9]+ deselected" "$RUNNER_TEMP/result.txt"
