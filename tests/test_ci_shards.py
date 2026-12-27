@@ -1538,21 +1538,31 @@ def _outputs(reports):
 
 def _gate_tests(group):
     # Leave enough work for every shard even if a whole file goes missing.
+    # Real files, because the gate looks for every test file in the checkout.
     count = len(CI["jobs"][ci_shards.JOBS[group]]["strategy"]["matrix"]["shard"])
+    first, second, third, *rest = _gate_files(group)
     return _tests(
         {
-            f"tests/test_{group}_a.py::test_x": (3, ""),
-            f"tests/test_{group}_b.py::test_y": (9, ""),
-            **{f"tests/test_{group}_c.py::test_{i}": (1, "") for i in range(count)},
+            f"{first}::test_x": (3, ""),
+            f"{second}::test_y": (9, ""),
+            **{f"{third}::test_{i}": (1, "") for i in range(count)},
+            **{f"{file}::test_z": (1, "") for file in rest},
         }
     )
 
 
+def _gate_files(group):
+    files = ci_shards.suite_files()
+    return files[:3] if group == "real_engine" else files[3:]
+
+
 @cache
-def _gate_plan():
+def _gate_plan(without=None):
     items = []
     for group in ("ordinary", "real_engine"):
         for test in _gate_tests(group):
+            if without is not None and test.nodeid.startswith(f"{without}::"):
+                continue
             item = _Item(
                 test.nodeid,
                 test.nodeid.split("::")[1],
@@ -1576,11 +1586,13 @@ def _agreeing_reports(group="ordinary", tests=None):
     shards = CI["jobs"][ci_shards.JOBS[group]]["strategy"]["matrix"]["shard"]
     reports = []
     for shard in shards:
-        keep, summary = ci_shards.select(tests, shard, len(shards), {})
-        ran = ci_shards.node_digest(
-            test.nodeid for test, kept in zip(tests, keep, strict=True) if kept
+        keep, summary = ci_shards.select(
+            tests, shard, len(shards), ci_shards.load_seconds(group=group)
         )
-        reports.append(f"{summary}:{ran}")
+        ran = [test.nodeid for test, kept in zip(tests, keep, strict=True) if kept]
+        reports.append(
+            f"{summary}:{ci_shards.node_digest(ran)}:{ci_shards.files_mask(ran)}"
+        )
     return reports
 
 
@@ -1702,9 +1714,9 @@ def _check_incomplete_reports(group):
 
 
 def _check_file_missing_from_every_shard(group):
-    missing = f"tests/test_{group}_b.py::"
+    missing = _gate_files(group)[1]
     tests = _gate_tests(group)
-    reduced = [test for test in tests if not test.nodeid.startswith(missing)]
+    reduced = [test for test in tests if not test.nodeid.startswith(f"{missing}::")]
     assert len(tests) - len(reduced) == 9
     reports = _agreeing_reports(group, reduced)
     # All reports agree with each other. Only the separate collection sees the gap.
@@ -1718,6 +1730,49 @@ def _check_file_missing_from_every_shard(group):
         )
     assert result.returncode == 1, result
     assert group in result.stderr and "unfiltered collection" in result.stderr
+    assert f"{group} shards ran no test from {missing}\n" in result.stderr
+    assert result.stderr.count("ran no test from") == 1
+
+
+@pytest.mark.parametrize("table", ["current", "old", "missing"])
+@pytest.mark.parametrize("group", ["ordinary", "real_engine"])
+def test_gate_names_a_test_file_that_no_group_has(group, table, monkeypatch, tmp_path):
+    # pytest never collected the file, so the plan and every report agree.
+    lost = _gate_files(group)[1]
+    if table != "current":
+        path = tmp_path / "ci_shard_seconds.json"
+        if table == "old":
+            old = {"tests/test_since_deleted.py": 900, _gate_files(group)[0]: 1}
+            path.write_text(json.dumps({"ordinary": old, "real_engine": old}))
+        load = ci_shards.load_seconds
+        monkeypatch.setattr(
+            ci_shards, "load_seconds", lambda *, group: load(path, group=group)
+        )
+    whole = _gate_plan.__wrapped__()
+    assert (
+        ci_shards.check_gate(
+            group, json.dumps(whole), _outputs(_agreeing_reports(group))
+        )
+        == []
+    )
+    plan = _gate_plan.__wrapped__(without=lost)
+    kept = [
+        test for test in _gate_tests(group) if not test.nodeid.startswith(f"{lost}::")
+    ]
+    problems = ci_shards.check_gate(
+        group, json.dumps(plan), _outputs(_agreeing_reports(group, kept))
+    )
+    assert problems == [f"{group} has no test in any group from {lost}"]
+
+
+def test_every_test_file_is_named_in_the_gates_list():
+    files = ci_shards.suite_files()
+    assert "tests/test_ci_shards.py" in files and files == tuple(sorted(set(files)))
+    # A bit for each file, and none for a name the checkout doesn't have.
+    assert int(ci_shards.files_mask(f"{file}::test_x" for file in files), 16) == (
+        (1 << len(files)) - 1
+    )
+    assert ci_shards.files_mask(["tests/test_not_there.py::test_x"]) == "0"
 
 
 # --- a proven version bump pull request skips the suite until the merge queue ------

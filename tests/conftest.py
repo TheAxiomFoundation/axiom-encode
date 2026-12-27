@@ -136,7 +136,8 @@ def pytest_sessionfinish(session, exitstatus):
     if run["report_path"]:
         with open(run["report_path"], "a", encoding="utf-8") as handle:
             ran = ci_shards.node_digest(run["ran"].elements())
-            handle.write(f"shard_{run['shard']}={run['report']}:{ran}\n")
+            files = ci_shards.files_mask(run["ran"])
+            handle.write(f"shard_{run['shard']}={run['report']}:{ran}:{files}\n")
 
 
 @pytest.fixture(autouse=True)

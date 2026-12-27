@@ -53,6 +53,7 @@ import sys
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime
+from functools import cache
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -72,7 +73,7 @@ SPLIT_FUNCTION_SECONDS = 180
 _SHARD = re.compile(r"([1-9][0-9]{0,2})/([1-9][0-9]{0,2})")
 _REPORT = re.compile(
     r"([0-9]+)/([0-9]+):([0-9]+):([0-9]+):([0-9]+):([0-9]+):([0-9a-f]{64})"
-    r"(?::([0-9a-f]{64}))?"
+    r"(?::([0-9a-f]{64}):([0-9a-f]+))?"
 )
 _LOG_FILE_LINE = re.compile(r"(tests/\S+\.py) ([.sxXFE]+)\s*(?:\[\s*\d+%\])?")
 _LOG_MORE_LINE = re.compile(r"([.sxXFE]+)\s*(?:\[\s*\d+%\])?")
@@ -284,7 +285,10 @@ def digest(
 def load_seconds(
     path: Path = SECONDS_PATH, *, group: str = "ordinary"
 ) -> dict[str, float]:
-    table = json.loads(path.read_text(encoding="utf-8"))[group]
+    try:
+        table = json.loads(path.read_text(encoding="utf-8"))[group]
+    except FileNotFoundError:
+        return {}  # The table only balances the shards; every test still has one.
     if not isinstance(table, dict) or not all(
         isinstance(key, str)
         and isinstance(value, int | float)
@@ -354,6 +358,42 @@ def node_digest(nodeids: Iterable[str]) -> str:
     return result.hexdigest()
 
 
+@cache
+def suite_files() -> tuple[str, ...]:
+    """Every test file in the checkout, by the names pytest collects."""
+    tests = Path(__file__).resolve().parent
+    found = {*tests.rglob("test_*.py"), *tests.rglob("*_test.py")}
+    return tuple(sorted(path.relative_to(tests.parent).as_posix() for path in found))
+
+
+def files_mask(nodeids: Iterable[str]) -> str:
+    """The suite files these tests are in, as one hex number: bit i is file i.
+
+    A job output has little room, and the gate has the same checkout, so it can
+    turn the bits back into names.
+    """
+    held = {_file_of(nodeid) for nodeid in nodeids}
+    return f"{sum(1 << i for i, file in enumerate(suite_files()) if file in held):x}"
+
+
+def lost_files(
+    group: str, files: Mapping[str, str], reports: Iterable[str]
+) -> list[str]:
+    """Name each test file that no group has, and each one of this group's that never ran."""
+    held = {job: int(files[job], 16) for job in JOBS}
+    ran = 0
+    for mask in reports:
+        ran |= int(mask, 16)
+    problems = []
+    for index, file in enumerate(suite_files()):
+        bit = 1 << index
+        if not any(mask & bit for mask in held.values()):
+            problems.append(f"has no test in any group from {file}")
+        elif held[group] & bit and not ran & bit:
+            problems.append(f"shards ran no test from {file}")
+    return problems
+
+
 def plan_for(
     tests: Sequence[Collected], shards: int, seconds: Mapping[str, float]
 ) -> list[str]:
@@ -365,9 +405,7 @@ def plan_for(
     return [node_digest(nodes) for nodes in by_shard]
 
 
-def collection_plan(
-    items: Sequence[Any], jobs: Mapping[str, Any]
-) -> dict[str, list[str]]:
+def collection_plan(items: Sequence[Any], jobs: Mapping[str, Any]) -> dict[str, Any]:
     """The workflow matrices determine the number of reports each gate needs."""
     groups: dict[str, list[Collected]] = {group: [] for group in JOBS}
     seen = set()
@@ -379,7 +417,12 @@ def collection_plan(
         marked = item.get_closest_marker("real_engine") is not None
         groups["real_engine" if marked else "ordinary"].append(collected(item))
 
-    plan = {}
+    plan: dict[str, Any] = {
+        "files": {
+            group: files_mask(test.nodeid for test in tests)
+            for group, tests in groups.items()
+        }
+    }
     for group, job_id in JOBS.items():
         job = jobs[job_id]
         shards = job["strategy"]["matrix"]["shard"]
@@ -397,7 +440,10 @@ def check_gate(group: str, plan: str, outputs: str) -> list[str]:
     """Match each completed shard to the independent collection, including its marker."""
     try:
         expected = json.loads(plan)[group]
+        files = {job: json.loads(plan)["files"][job] for job in JOBS}
         reports = json.loads(outputs)
+        for mask in files.values():
+            int(mask, 16)
     except (ValueError, KeyError, TypeError):
         return [f"{group} has no valid collection plan or reports"]
     if not isinstance(expected, list) or not expected or not isinstance(reports, dict):
@@ -408,6 +454,10 @@ def check_gate(group: str, plan: str, outputs: str) -> list[str]:
     if not all(isinstance(value, str) for value in reports.values()):
         return [f"{group} published an invalid report"]
     problems = check_reports([reports[key] for key in keys])
+    matches = [_REPORT.fullmatch(reports[key]) for key in keys]
+    # A shard without a report is named above; its files would only bury that.
+    if all(match and match[9] for match in matches):
+        problems += lost_files(group, files, [match[9] for match in matches if match])
     for key, wanted in zip(keys, expected, strict=True):
         match = _REPORT.fullmatch(reports[key])
         if match and (not match[8] or match[8] != wanted):
