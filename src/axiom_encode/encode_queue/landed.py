@@ -179,8 +179,8 @@ def landed(
     it and the time the newest of them last changed on the first-parent
     line, and counts. Raises :class:`QueueError` on a bad file or citation,
     a module (by its format line) that is not a regular file (mode 100644),
-    and a module
-    with no module-level citation unless ``allow_uncited`` names its path.
+    and a module with no module-level citation unless ``allow_uncited``
+    names its path.
     """
 
     if not ref or ref.startswith("-"):
