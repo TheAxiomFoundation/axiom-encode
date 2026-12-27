@@ -270,7 +270,7 @@ def test_a_bad_declaration_stops_the_check(program: Program) -> None:
 
 @pytest.mark.parametrize("later", ["13", "min(cap, 20)"])
 def test_the_engine_answers_for_both_years(
-    program: Program, tmp_path: Path, real_engine, real_composer, later: str
+    program: Program, tmp_path: Path, real_engine, real_assembled_composer, later: str
 ) -> None:
     """The program that names both years, built as the program build does it."""
 
@@ -283,7 +283,7 @@ def test_the_engine_answers_for_both_years(
     composed, artifact = tmp_path / "composed.yaml", tmp_path / "program.json"
     for command in (
         [
-            *(real_composer, staged.spec, "-o", composed),
+            *(real_assembled_composer, staged.spec, "-o", composed),
             *("--rulespec-root", staged.root),
         ],
         [
