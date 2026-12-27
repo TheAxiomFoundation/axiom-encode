@@ -45149,7 +45149,8 @@ class ValidatorPipeline:
     def _normalized_import_parts(self, import_item: str) -> tuple[str, ...]:
         normalized = self._normalize_rulespec_import_path(import_item)
         parts = tuple(Path(normalized).with_suffix("").parts)
-        if parts and parts[0] == "statutes":
+        # A path under policies/ keeps its root: it names no title of a statute.
+        if parts and parts[0] in ("statutes", "policies"):
             return parts
         if len(parts) >= 2 and re.fullmatch(r"[0-9A-Za-z.-]+", parts[0]):
             return ("statutes", *parts)
