@@ -220,10 +220,12 @@ def test_a_filter_that_asks_another_relation_is_refused(program: Program) -> Non
     program.file("root", RELATION, guest, grown, _yes("out", "len(grown_people) > 0"))
     program.map()
     write_facts(program.root, {"barred": ("Household", "yes or no")})
-    [reason] = program.reasons()
-    assert reason.startswith(
-        f"people guest_of_home: {MANUAL}/root#grown_people asks for the Household"
-    )
+    grown_people = f"{MANUAL}/root#grown_people"
+    for why in (
+        f"rule grown_people: {grown_people} has count_where in a filter",
+        f"people guest_of_home: {grown_people} asks for the Household",
+    ):
+        assert any(reason.startswith(why) for reason in program.reasons()), why
 
 
 def test_people_under_another_word_have_no_stop(program: Program) -> None:
