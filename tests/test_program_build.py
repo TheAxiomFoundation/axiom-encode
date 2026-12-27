@@ -227,7 +227,6 @@ def test_the_composed_file_loads_what_the_assembler_has_read(
         "rules: 5",
         "[",
         "",
-        "rules: []\nrules: []",
     ],
 )
 def test_a_composed_file_that_isnt_whole_hides_no_other_refusal(
@@ -237,7 +236,7 @@ def test_a_composed_file_that_isnt_whole_hides_no_other_refusal(
     assert why.startswith("no program came out: ")
 
 
-@pytest.mark.parametrize("key", ["extends", "imports", "another"])
+@pytest.mark.parametrize("key", ["extends", "imports", "rules", "another"])
 def test_nothing_else_stands_at_the_top_of_a_composed_file(
     program: Program, monkeypatch, tmp_path: Path, key: str
 ) -> None:
