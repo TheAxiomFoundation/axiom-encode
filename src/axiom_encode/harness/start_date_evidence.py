@@ -3204,7 +3204,10 @@ def _text_above_is_dateless(corpus_citation_path: str, release: object) -> bool:
         iter_active_local_corpus_rows,
         parent_citation_paths,
     )
-    from axiom_encode.harness.surrounding_context import ancestor_texts
+    from axiom_encode.harness.surrounding_context import (
+        _ancestor_paths,
+        ancestor_texts,
+    )
 
     parents = parent_citation_paths(corpus_citation_path)
     if not parents:
@@ -3232,7 +3235,12 @@ def _text_above_is_dateless(corpus_citation_path: str, release: object) -> bool:
             return False
     except Exception:  # noqa: BLE001 - an unread row is never a pass
         return False
-    texts = [rows[path].heading or "" for path in parents if path in rows]
+    # Also the heading of an ancestor that only its printed number states.
+    texts = [
+        rows[path].heading or ""
+        for path in _ancestor_paths(corpus_citation_path, rows)
+        if path in rows
+    ]
     notes, count = "", 0
     for item in above.ancestors:
         pieces = list(item.pieces)
