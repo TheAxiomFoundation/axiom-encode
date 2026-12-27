@@ -278,6 +278,7 @@ from .source_completeness import (
     CompleteSourceUnitAnalysis,
     _case_runtime_period_start,
     _is_us_manual_citation_path,
+    _names_grouped_number,
     _nested_outline_marker_spans,
     _qualified_parenthesized_legal_outline_markers,
     _us_manual_prose_scope,
@@ -2781,6 +2782,20 @@ _STRUCTURAL_HEADING_SECTION_PATTERN = re.compile(
 _STRUCTURAL_HEADING_PARAGRAPH_PATTERN = re.compile(
     r"[^\d.;!?$£€%]{0,160}(?<!\S)(?P<number>\d{1,3}[A-Z]{0,2})"
     r"(?=\.\s?[–—]\s?(?:\(\d|[A-Z]))"
+)
+# On such a line a number that only names something stays out: grouped digits
+# behind `Form`, `No.` or `page` (`_names_grouped_number` has the rule), with the
+# volume in `100 Stat. 2,085`; a code such as `abcUSD 45`; and what a mask leaves
+# of a page number, `,234` of `page 1,234`.
+_HEADING_LINE_PATTERN = re.compile(rf"{_HEADING_WORD}\b")
+_HEADING_LINE_GROUPED_NUMBER_PATTERN = re.compile(
+    r"(?<![\w.,])(?:\d{1,4}\s{1,3}(?i:stat)\.\s{0,3})?(?P<number>\d{1,3}(?:,\d{3})+)"
+    r"(?![\w%]|[.,]\d)" + _HEADING_NO_UNIT_AFTER
+)
+_HEADING_LINE_NAME_PATTERN = re.compile(
+    r"(?<=[a-z][A-Z]{3})\s{1,3}\d{1,6}(?![\w%]|[.,]\d)"
+    + _HEADING_NO_UNIT_AFTER
+    + r"|(?<=\s),\d{3}(?:,\d{3})*(?![\w%]|[.,]\d)"
 )
 _STRUCTURAL_SOURCE_FORM_NUMBER_PATTERN = re.compile(
     r"\b(?:Form\s+(?:[A-Z]{1,8}-?\d+[A-Za-z0-9]*(?:\.\d+)*(?:-[A-Za-z0-9]+)*|"
@@ -14614,7 +14629,10 @@ def _danish_equal_length_numeric_mask(text: str) -> _EqualLengthNumericMask:
 
         mask_spans.extend(
             (line_offset + start, line_offset + end)
-            for start, end in _structural_heading_spans(line)
+            for start, end in (
+                *_structural_heading_spans(line),
+                *_heading_line_name_spans(line),
+            )
         )
         quote_prefix_length = len(line) - len(
             line.lstrip(_STRUCTURAL_SOURCE_QUOTE_CHARS)
@@ -15090,6 +15108,23 @@ def _structural_heading_spans(line: str) -> list[tuple[int, int]]:
     return [(start + low, start + high) for low, high in found]
 
 
+def _heading_line_name_spans(line: str) -> list[tuple[int, int]]:
+    """The numbers that only name something on a line that begins with "Part",
+    "Chapter", "Schedule" or "Regulation": `Part B pays the fee in Form 1,040`."""
+
+    text = line.lstrip().lstrip(_STRUCTURAL_SOURCE_QUOTE_CHARS)
+    if _HEADING_LINE_PATTERN.match(text) is None:
+        return []
+    start = len(line) - len(text)
+    found = [
+        match.span()
+        for match in _HEADING_LINE_GROUPED_NUMBER_PATTERN.finditer(text)
+        if _names_grouped_number(text, match.start("number"))
+    ]
+    found.extend(match.span() for match in _HEADING_LINE_NAME_PATTERN.finditer(text))
+    return [(start + low, start + high) for low, high in found]
+
+
 def _clean_source_text_for_numeric_extraction(
     text: str,
     *,
@@ -15339,7 +15374,10 @@ def _clean_source_text_for_numeric_extraction_tracked(
         normalized = content.blank(
             0, len(line) - len(line.lstrip(_STRUCTURAL_SOURCE_QUOTE_CHARS))
         )
-        for start, end in _structural_heading_spans(line):
+        for start, end in (
+            *_structural_heading_spans(line),
+            *_heading_line_name_spans(line),
+        ):
             normalized = normalized.blank(start, end)
         # PDF extraction may flatten a table title with currency cells or
         # explicit "size N V" rows. In those recognized cases only the table

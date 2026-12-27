@@ -200,6 +200,30 @@ def test_text_behind_a_heading_keeps_its_numbers(
     assert _demanded(line) == numbers
 
 
+NAMES = [
+    ("pays the fee in Form 1,040.", []),
+    ("applies under Ordinance Nos. 12,345.", []),
+    ("follows 100 Stat. 2,085.", []),
+    ("is on page 1,234 of the book.", []),
+    ("has the code abcUSD 45.", []),
+    # What goes on a page or a form is an amount, and so is a number with a unit.
+    ("asks you to enter on this page 3,500 if you are blind.", [3_500]),
+    ("asks you to enter on this Form 2,000 if single.", [2_000]),
+    ("in ordinance no. 1,200 persons are named.", [1_200]),
+    ("costs CHF 45 for a page.", [45]),
+    ("exempts income over 50,000.", [50_000]),
+]
+
+
+@pytest.mark.parametrize("start", ["Part B", "Chapter 7", "Part-time work"])
+@pytest.mark.parametrize(("words", "numbers"), NAMES)
+def test_a_number_that_only_names_something_stays_out(
+    start: str, words: str, numbers: list[float]
+) -> None:
+    assert _demanded(f"{start} {words}") == numbers
+    assert _inventory(f"{start} {words}") == numbers
+
+
 _MODULE = """format: rulespec/v1
 module:
   source_verification:
@@ -264,6 +288,7 @@ def test_the_danish_reading_does_the_same() -> None:
     assert _inventory("PART 3", "da-DK") == []
     assert _inventory("Part 3 og 42 kr.", "da-DK") == [42]
     assert _inventory("Part of 42 kr.", "da-DK") == [42]
+    assert _inventory("Part B: Form 1,040", "da-DK") == []
 
 
 def test_the_numbers_keep_their_places() -> None:

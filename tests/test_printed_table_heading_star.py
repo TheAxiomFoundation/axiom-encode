@@ -441,16 +441,15 @@ def test_a_page_with_more_than_400_amounts_keeps_its_reading(page, amounts, stat
 
 
 @pytest.mark.parametrize("title", ["Chapter 8", "Chapter 10", "Chapter A"])
-def test_a_chapter_title_before_the_table_keeps_the_old_reading(title):
-    # The number reader takes the first row for a part of the title, so the
-    # amounts of that row are not asked for, with or without a star. A page is
-    # proven only where they are.
+def test_a_chapter_title_before_the_table_reads_like_the_table(title):
+    # The title gives up its own number only. The amounts of the first row are
+    # asked for, so the page is proven, with or without a star.
     page = f"{title} {TABLE}"
-    assert _issues(_module(), _cases(), page) != []
+    assert _issues(_module(), _cases(), page) == []
     assert _issues(_module(), _cases(), page.replace("*", "")) == []
     module = _module(skip=("net_income_limit", 1))
     cases = [case for case in _cases() if case["name"] != "size_1"]
-    assert _issues(module, cases, page.replace("*", "")) == []
+    assert _issues(module, cases, page.replace("*", "")) != []
     assert _issues(module, cases, page) != []
 
 
