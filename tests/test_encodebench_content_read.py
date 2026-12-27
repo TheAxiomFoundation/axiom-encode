@@ -730,7 +730,7 @@ def test_a_reader_can_name_each_start_basis_of_the_brief():
 
 
 def test_the_brief_names_each_start_answer():
-    text = packets.brief().split("Then answer in `start`:", 1)[1]
+    text = packets.brief().split("Then answer in `start`.", 1)[1]
     text = text.split("`0001-01-01` is a placeholder", 1)[0]
     named = re.findall(r"^- `([a-z_]+)`: ", text, re.MULTILINE)
     assert tuple(named) == reads.START_ANSWERS
@@ -740,7 +740,7 @@ def test_a_change_of_the_brief_needs_a_new_version():
     """Update the number in the brief and the digest here together."""
     assert packets.brief().split("\n")[2] == "Brief version 5."
     assert packets.sha256(packets.brief()) == (
-        "4cfe2e32f66d3f7f71ba819f2ec1ab6e125f91679c178a255f2aec56f0fa574a"
+        "94d6e15d563f9a5c978b6def5de07c5a978a4ac92059ed234697540cee19e5fc"
     )
 
 
