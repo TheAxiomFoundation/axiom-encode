@@ -40,6 +40,14 @@ def test_a_quote_covers_a_span_at_one_place_or_at_any():
     assert not evidence.covers(text, "he works.", *second)
 
 
+def test_a_quote_holds_all_words_or_only_a_part():
+    words = "if he\nworks "
+    for quote in ("if he works", "(a) Aid. (1) if he\n works. (2)", words):
+        assert evidence.holds(quote, words)
+    for quote in ("if he", "he works", "if he  is there. She works", ""):
+        assert not evidence.holds(quote, words)
+
+
 @pytest.mark.parametrize("formula", ["a", "not (a_1 or b) and c", "floor(a) 50"])
 def test_a_plain_formula(formula):
     assert evidence.is_plain(formula)

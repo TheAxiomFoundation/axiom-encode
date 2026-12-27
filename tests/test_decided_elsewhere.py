@@ -384,6 +384,10 @@ def test_the_condition_may_be_written_in_other_ways(text):
         f"holds({NO_OWN}) or ({WED} and {NO_SPOUSE})",
         f'"""x""" {FORMULA}',
         f"{NO_OWN} or ({WED} and",
+        # Plain words that join these rules in another way.
+        f"{NO_OWN} if {WED} else {NO_SPOUSE}",
+        f"{NO_OWN} or {WED} is {NO_SPOUSE}",
+        f"{FORMULA} or 1",
         # RuleSpec could read each of these otherwise than Python does.
         f"{FORMULA}  # in both",
         f"{NO_OWN} # one\r or ({WED} and {NO_SPOUSE})",
@@ -529,6 +533,18 @@ def test_exactly_one_rule_quotes_the_whole_condition():
         assert not shown(rules=[other])
         del source["corpus_citation_path"]
         assert not shown(rules=[other])
+    # A quote of the text above the unit can begin before the unit's own words.
+    above = made("other", f"not {BARRED}", f"(a) Credit. {LAW}")
+    source = above["metadata"]["proof"]["atoms"][0]["source"]
+    for path in ("us/statute/7/9999", "us/statute/7/9999/a"):
+        source["corpus_citation_path"] = path
+        assert not shown(rules=[above])
+    source["corpus_citation_path"] = "us/statute/9/1"
+    assert shown(rules=[above])
+    source |= {"corpus_citation_path": "us/statute/7/9999", "excerpt": f"(a) {part}"}
+    assert shown(rules=[above])
+    # The rule for the condition quotes the unit itself.
+    assert not shown({BARRED: {"metadata": made(BARRED, "", f"(a) {LAW}")["metadata"]}})
     # A rule that hands on what the entry doesn't list is one of the others.
     late = made("late_there", "late", BAR)
     assert not shown(rules=[late], imports=[*ADDRESSES, f"{OTHER}#late"])
@@ -694,9 +710,15 @@ insurance."""
 
 
 def test_a_text_of_definitions_keeps_every_demand():
-    first = DEFINED.split("\n")[0]
-    held = {BARRED: {"metadata": made(BARRED, "", first)["metadata"]}}
-    assert not shown(held, law=DEFINED, row=entry(first, law=DEFINED))
+    # The second one stands in an item of its own, without the word "means".
+    last = "The sponsor counts unless the insurance has lapsed."
+    law = f"{DEFINED} {last}"
+    for words in (DEFINED.split("\n")[0], last):
+        held = {BARRED: {"metadata": made(BARRED, "", words)["metadata"]}}
+        assert not shown(held, law=law, row=entry(words, law=law))
+    # The same item in a text that defines nothing.
+    law = f"a\nA permit is needed.\nb\nInsurance is needed. {last}"
+    assert shown(held, law=law, row=entry(last, law=law))
 
 
 @pytest.mark.parametrize(
@@ -708,6 +730,7 @@ def test_a_text_of_definitions_keeps_every_demand():
         ("Eligible worker\nmeans a person,", "", True),
         ("The terms here mean this:", "", True),
         ("(a) Eligible worker MEANS a person with a permit.", "", True),
+        ("(a) Eligible worker means a person. A permit is needed", "", True),
         ("Eligible worker means a member of a U.S. Force", "", True),
         ("(1) Worker means a person\n(A) who works, or\n(B) who is paid,", "", True),
         (
@@ -812,6 +835,15 @@ def test_the_reviewer_of_a_module_reads_the_addresses_and_the_questions(monkeypa
     shown_to_the_reviewer = rr.for_the_reviewer(CITATION, LAW)
     for words in (*ADDRESSES, *asked(ADDRESSES)):
         assert json.dumps(words) in shown_to_the_reviewer
+
+
+def test_the_entry_is_none_of_the_kinds_for_signs_and_numbers(monkeypatch):
+    monkeypatch.setattr(rr, "load", lambda: rr.parse(json.dumps(entry())))
+    readings = [row["reading"] for row in rr.matching(CITATION, LAW)]
+    assert readings == ["decided_elsewhere"]
+    assert rr.matching(CITATION, LAW, joined=True) == ()
+    assert rr.matching(CITATION, LAW, numbers=True) == ()
+    assert rr.number_discharges(CITATION, LAW) == ()
 
 
 def test_the_numbers_of_the_text_are_read_as_without_the_entry(monkeypatch):

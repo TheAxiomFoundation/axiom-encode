@@ -47,6 +47,11 @@ def covers(text, quote, start, end, *, once=False):
     )
 
 
+def holds(quote, words):
+    """Whether all these words stand in a quote, also in one of a longer text above."""
+    return " ".join(words.split()) in " ".join(quote.split())
+
+
 def is_plain(formula, more=""):
     """Whether a formula is one line of plain words, brackets and single blanks.
 

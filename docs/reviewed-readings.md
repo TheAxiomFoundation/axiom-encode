@@ -262,7 +262,8 @@ The pair of cases that the check asks for at this place then comes from these ru
 * **One rule holds the condition.** Its formula has only the names of those rules, `and`,
   `or`, `not` and brackets, and each of them can turn its answer. It quotes the whole
   condition, in a passage that stands only once in the text. No other rule quotes it, in
-  `excerpt` or in `quote`; the rules of the first kind and parameters don't count.
+  `excerpt` or in `quote`, also not inside a longer quote of the text above the unit. The
+  rules of the first kind and parameters don't count.
 * **What else the page asks** stands in another rule. It reads this one and quotes other
   words, or only a part of these.
 

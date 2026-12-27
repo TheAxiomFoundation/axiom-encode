@@ -192,7 +192,7 @@ def shown(row, text, payload, cases):
             quote
             for _path, source, quote in evidence.quotes(rule)
             if readings.related(source or cite, cite)
-            and evidence.covers(text, quote, start, end)
+            and evidence.holds(quote, row["text"])
         ]
         for name, rule in rules.items()
         if name not in listed and rule.get("kind") != "parameter"
