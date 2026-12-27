@@ -3875,10 +3875,10 @@ def _quantities_that_the_recall_text_hides(
 ) -> tuple[NumericOccurrenceLike, ...]:
     """Quantities of the source that a reading of the recall text misses (#2338).
 
-    A mask changes how the rest of a line reads. Without its `(b)`, `Part B
-    income is taxed at the rate of 5.3 per cent` opens its line, so the
-    tokenizer drops the line as a heading. The number itself is still there:
-    it is judged by its own characters, as the occurrence count judges it.
+    A mask changes how the rest of a line reads. What stands behind a masked
+    marker opens the line, and the tokenizer reads some numbers there as
+    labels (`5. `). The number itself is still there: it is judged by its own
+    characters, as the occurrence count judges it.
 
     Only a number that its own words call a quantity comes back. Other
     numbers keep the reading of the recall text, which rightly knows some of
@@ -4878,8 +4878,8 @@ def _us_street_address_or_amount(match: re.Match[str]) -> str:
 # shapes are only locator candidates: the complete context must establish
 # that neither the leading number nor the stamp is operative. A verified page
 # number is replaced with a neutral mark, not removed: most pages are one
-# line, and a line that then began with `Chapter N:` would be dropped whole
-# as a structural heading, taking the page's real values with it.
+# line, and a line that then began with `Chapter N:` would be read as a
+# heading line, so the rest of the page would read differently.
 _US_MANUAL_PAGE_NUMBER = re.compile(
     r"\A\s*\d{1,4}(?=\s+(?:\((?:0?[1-9]|1[0-2])/(?:19|20)\d{2}\)|Chapter\b))"
 )
