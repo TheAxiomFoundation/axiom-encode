@@ -1016,6 +1016,13 @@ def _evaluate(tmp_path, monkeypatch, ci_result, *, prompts=None, **kwargs):
         return json.dumps({"score": 9, "passed": True}), 0
 
     monkeypatch.setattr(validator_pipeline, "run_claude_code", fake_reviewer_cli)
+    # The unit is a manual page, whose neighbour pages come from the release.
+    # There is no release here, so the page gets no text around it.
+    monkeypatch.setattr(
+        evals._surrounding_context,
+        "surrounding_context",
+        lambda _path, _release: evals._surrounding_context.SurroundingContext(),
+    )
     kwargs.setdefault("skip_reviewers", prompts is None)
     return evals._evaluate_artifact_in_scope(
         rulespec_file=rules_file,
