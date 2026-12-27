@@ -19,7 +19,7 @@ Finding: YES. 113 heads the page and 1 introduces the work requirement route to 
 
 | Number | Place | Kind | What it names |
 |---|---|---|---|
-| 2 | 823–824 | label | item 2 of the same ways, meeting an exception |
+| 2 | 823–824 | label | item 2 of the same ways, meeting an exception or otherwise being exempt |
 
 Finding: YES. 2 introduces the route of meeting an exception or otherwise being exempt.
 
