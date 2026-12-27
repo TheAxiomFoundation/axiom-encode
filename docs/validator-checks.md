@@ -2124,6 +2124,10 @@ precedence. Other explanations in prose can still escape these checks.
 
 ## Numbers that only name something
 
+An exact [reviewed reading](reviewed-readings.md#numbers-that-only-name-something)
+can exempt a printed number from the two counts of numbers. Formula and threshold
+checks and every other occurrence stay as they are.
+
 On US paths, both numeric recall checks ignore the later references in
 `106 CMR 364.950 and 364.970;` by position. The recall text stays intact.
 A three-digit title and CMR must precede a three-digit section with three
@@ -2205,6 +2209,33 @@ meaning, so a module isn't asked for the value in made-up texts like these:
 - a value before a citation in a column of another name: `Term in months Authority`, then
   `Under 18 U.S.C. Sec. 921`;
 - two rates in force inside the amended provision itself, one of them in brackets.
+
+## Numbers on a heading line
+
+A line that begins with "Part", "Chapter", "Schedule" or "Regulation" is a heading only as
+far as it has one of these printed forms. The number readers leave out what the second
+column names. Every other number on the line counts, also in a title: numeric recall asks
+for it, and a rule may use it.
+
+| Text | Left out | What has to be there |
+|---|---|---|
+| `PART 273`, `Chapter 182-513 Institutional care`, `Schedule 5 or 5A`, `PART He-W 702`, `Schedule K-1`, `Regulation .07N`, `CHAPTER SEVEN: INCOME` | the word and its label | a number, a list of numbers, a letter, a Roman numeral or a rule code. A number before a unit or an age word is no label: `Part 6 hours`, `Part 2, 18 and over` |
+| `Chapter: 3300 Sample Groups Program: QX 6` | everything up to the page number, and section numbers such as `3310.0105` on the same line | the chapter's four digits, a title, `Program:` or `Definitions:`, and codes in capitals |
+| `Chapter: 3600 Samples`, `Chapter \| 704` | the word and its number | four digits and a title, or three digits alone in the next cell |
+| `Chapter 660-2-4 Human Resources Supp. 3/31/95 4-56` | the line | the date of the supplement, and the page at the end |
+| `Part 1 (Chapters 100 through 900)`, `(CATEGORIES 006, 017)` | the numbers in the brackets | nothing else in the brackets |
+| `Part IV Special rules for 2027`, `Schedule 3 Scheme 2026/27` | the year | a title without a sentence end and without another number; "for", "in" or "your" before one year, or two years in a row |
+| `SCHEDULE C (Form 1040) 2025 ...` | the year, and a page number behind it | the form's name in brackets |
+| `Chapter 7 Eligibility Factors 7 . 1 RESIDENCY` | the 7 and the 1 | the section number starts with the chapter's own number and stands right behind the title, whose last word has a capital |
+| `CHAPTER 7 Capital 63.— Calculation of capital` | the 63 | the full stop and the dash, right behind the title |
+
+On such a line, also behind a heading, a number that only names something stays out: grouped
+digits behind `Form`, `Schedule`, `No.`, `Stat.` or `page` (`Part B pays the fee in Form
+1,040`), and a code such as `abcUSD 45`. A number with a unit counts, and so does an amount
+that goes on a page or a form ("enter on this page 3,500").
+
+A page number at the end of a contents line (`Chapter 5. Overpayments 18`) counts, since
+nothing on the line tells it from an amount.
 
 ## Numbers that a formula clause asks for
 
@@ -2584,6 +2615,81 @@ record nor the field is required. Values on `sets`, `cites`, `defines` and
 rule belongs to each amount. A computation can read another local parameter
 while the record names a correct copy. Swapped limits can pass if their
 records also swap targets. A later upstream change triggers no recheck.
+
+## Requirement marks
+
+A page can state a requirement: "A household must live in the State in which it
+files an application." The rule says who passes. The mark says that nobody gets
+the benefit without passing, so that a tool that joins rules into a program can
+tell a requirement from a definition:
+
+```yaml
+rules:
+  - name: household_lives_in_state
+    kind: derived
+    entity: Household
+    dtype: Judgment
+    metadata:
+      requirement:
+        benefit: snap
+        puts_out: household
+        quote: "A household must live in the State in which it files an application."
+```
+
+- `benefit` is one of a closed list, today only `snap`.
+- `puts_out` is `household` or `person`: whom a failed test puts out.
+- `quote` is the page's sentence.
+
+The encoder's prompt asks for the mark if the page's corpus path is one of these
+or lies below it (`_SNAP_PAGE` in
+[`encoder.py`](../src/axiom_encode/prompts/encoder.py)):
+
+- `us/statute/7/` with a section from `2011` to `2036`; `2016a` counts, `2036a` doesn't;
+- `us/regulation/7/273`;
+- `us-<state>/manual/<agency>/<manual>`, if the manual's name there is `snap` or
+  begins with `snap-`;
+- `us-nc/manual/dhhs/fns`, `us-vt/manual/dcf/3squaresvt` and
+  `us-wi/manual/dhs/foodshare`.
+
+Only the path decides, not the program that the corpus names for the page. So the
+list is not the same as the pages on SNAP:
+
+- **Missing:** New Hampshire's Food Stamp Manual (`us-nh/manual/dhhs/fsm`), manuals on
+  several programs with another name, such as Texas's and Michigan's, and every State
+  regulation. The prompt for such a page has no instruction, and nothing says so.
+- **On it without being on SNAP:** 7 U.S.C. 2028 and 2034, and what Indiana's and
+  Wyoming's manuals say about their other program. The instruction itself says that a
+  page on anything else gets no mark.
+
+`rulespec:requirement-mark/invalid`
+([`requirement_marks.py`](../src/axiom_encode/harness/requirement_marks.py)) refuses a
+finished file in the CI step if a mark
+
+- isn't one mapping with exactly the three keys, each a text, or has a `puts_out`
+  other than the two;
+- names a benefit that isn't on the list;
+- stands on anything but a `derived` rule of dtype `Judgment` about the entity that it
+  puts out (`Household` or `Person`);
+- quotes words that don't stand word for word on the page that
+  `corpus_citation_path` names in the bound law release, white space aside. A text
+  that a caller hands in doesn't count.
+
+What the check can't tell, and a reader has to look at on the page:
+
+- Does the quoted sentence state a requirement for SNAP, or only a definition or an
+  option of the State?
+- Is it the whole sentence that this rule encodes? Any words of the page pass, even
+  one.
+- Does the quote leave out a "No", an "Only" or an exception beside it on the page?
+- Does the rule hold for whoever passes, and not for whoever is barred?
+- Does the sentence put out the one that the mark names, and does no other mark say
+  the opposite?
+- Does the page state a requirement that has no mark? No check asks for one.
+
+`requirement: null` is no mark. A repair that sends a rule again without its mark
+loses the mark, as it loses anything else that it leaves out of a rule. The rules
+engine reads over a rule's `metadata`. The review digest and `replacement-check` see a
+mark as they see other `metadata` of a rule.
 
 ## Publish the registry
 

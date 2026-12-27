@@ -3875,10 +3875,10 @@ def _quantities_that_the_recall_text_hides(
 ) -> tuple[NumericOccurrenceLike, ...]:
     """Quantities of the source that a reading of the recall text misses (#2338).
 
-    A mask changes how the rest of a line reads. Without its `(b)`, `Part B
-    income is taxed at the rate of 5.3 per cent` opens its line, so the
-    tokenizer drops the line as a heading. The number itself is still there:
-    it is judged by its own characters, as the occurrence count judges it.
+    A mask changes how the rest of a line reads. What stands behind a masked
+    marker opens the line, and the tokenizer reads some numbers there as
+    labels (`5. `). The number itself is still there: it is judged by its own
+    characters, as the occurrence count judges it.
 
     Only a number that its own words call a quantity comes back. Other
     numbers keep the reading of the recall text, which rightly knows some of
@@ -3997,7 +3997,7 @@ def complete_source_numeric_recall_occurrences(
     )
     label_discharges = structural_label_discharges(
         source_text, corpus_citation_path=corpus_citation_path
-    )
+    ) + reviewed_readings.number_discharges(corpus_citation_path, source_text)
     if rulespec_content is not None:
         label_discharges = label_discharges + requirement_reference_discharges(
             source_text,
@@ -4878,8 +4878,8 @@ def _us_street_address_or_amount(match: re.Match[str]) -> str:
 # shapes are only locator candidates: the complete context must establish
 # that neither the leading number nor the stamp is operative. A verified page
 # number is replaced with a neutral mark, not removed: most pages are one
-# line, and a line that then began with `Chapter N:` would be dropped whole
-# as a structural heading, taking the page's real values with it.
+# line, and a line that then began with `Chapter N:` would be read as a
+# heading line, so the rest of the page would read differently.
 _US_MANUAL_PAGE_NUMBER = re.compile(
     r"\A\s*\d{1,4}(?=\s+(?:\((?:0?[1-9]|1[0-2])/(?:19|20)\d{2}\)|Chapter\b))"
 )
@@ -12114,11 +12114,14 @@ def _analyze_rulespec_payload(
     )
     # A proven structural label (`numeric_recall_structural_labels`) leaves
     # the source view in both readings; each discharge is recorded.
-    label_discharges = structural_label_discharges(
-        source_text,
-        corpus_citation_path=corpus_citation_path,
-    ) + requirement_reference_discharges(
-        source_text, content, corpus_citation_path=corpus_citation_path
+    label_discharges = (
+        structural_label_discharges(
+            source_text, corpus_citation_path=corpus_citation_path
+        )
+        + reviewed_readings.number_discharges(corpus_citation_path, source_text)
+        + requirement_reference_discharges(
+            source_text, content, corpus_citation_path=corpus_citation_path
+        )
     )
     applied_discharges: list[StructuralLabelDischarge] = []
     if label_discharges:
