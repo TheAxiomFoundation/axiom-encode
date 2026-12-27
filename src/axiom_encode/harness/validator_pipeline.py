@@ -1350,26 +1350,32 @@ def _unreadable_codex_stream(reason: str, output: str) -> str:
     return f"Codex reviewer stream is unreadable ({reason}):\n{output}"
 
 
-#: One sentence that says what the reviewer is about to look at. It is the shape
-#: of every first message of the stored Codex reviews with two messages. No
-#: colon, semicolon, dash, brace, quote mark or line break: nothing that could
-#: start a second statement or hold a field of a verdict.
+#: One sentence that says what the reviewer is about to look at: the shape of
+#: the first message in the stored Codex reviews with two messages. The
+#: characters are a fixed list, so nothing can start a second statement or hold
+#: a field of a verdict: no full stop inside, colon, dash between words, line
+#: break or letter that only looks like a Latin one. A comma stands only before
+#: the listed words, and a parenthesis only around a marker such as "(1)".
 _REVIEWER_PROGRESS_NOTE = re.compile(
     r"I(?:'ll| will) (?:assess|check|compare|evaluate|inspect|review) "
-    r"(?=[^.]*\b(?:against|whether|with|to)\b)"
-    r"[^.:;!?\u2013\u2014{}\[\]<>=`\"\\\r\n\u0085\u2028\u2029]{1,400}\."
+    r"(?=[^.]*\b(?:against|whether)\b)"
+    r"(?:[A-Za-z0-9'/\u201c\u201d]|(?<=\w)-(?=\w)| (?! )"
+    r"|, (?=(?:focusing|including|then|treating|with) )|\([0-9A-Za-z]{1,4}\)){1,400}\."
 )
 
-#: Words that can carry a judgment. A note with one of them is not read as a
-#: plan, also when it only asks "whether ... omits ...": the review is then
-#: unreadable, as before.
+#: Words that can carry a judgment. The list cannot be complete: it makes a
+#: note with a judgment rare, and the reply after it is still the reviewer's
+#: own explicit verdict. A note with a listed word leaves the review unreadable,
+#: also when the word stands in a question ("whether it omits ...").
 _REVIEWER_JUDGMENT_WORD = re.compile(
-    r"\b(?:accept|approv|bad\b|because|block(?:ed|er|ing)|broke|cannot|contradict|"
-    r"correct|defect|den(?:y|ie)|disagree|disqualif|error|fail|false|fix|flaw|"
-    r"improper|inaccura|incomplet|inconsisten|incorrect|insufficien|invalid|issue|"
-    r"lack|lost|mis(?:s|t|r|l)|must|never|no\b|nor\b|not\b|omi[ts]|pass|problem|"
-    r"promot|reject|refus|scor|should|since|true|un(?:accept|faithful|reliab|safe|"
-    r"sound|support|true)|verdict|violat|wrong)|n't\b",
+    r"\b(?:absent|accept|although|approv|bad\b|because|below|block(?:\b|ed|er|ing)|"
+    r"broke|but\b|cannot|conflict|contradict|contrar|correct|declin|defect|"
+    r"den(?:y|ie)|differ|disagree|disqualif|drop|error|exceed|fail|false|fix|flag|"
+    r"flaw|grade|however|ignor|improper|inaccura|incomplet|inconsisten|incorrect|"
+    r"instead|insufficien|invalid|issue|lack|lost|mis|must|negative|never|no\b|"
+    r"nor\b|not\b|omi[ts]|out\b|outdated|overstat|pass|problem|promot|rather|reject|"
+    r"refus|scor|should|since|though|too\b|true|un(?:accept|clear|derstat|faithful|"
+    r"fit|reliab|safe|sound|support|true)|verdict|violat|which|withh|wrong)|n't\b",
     re.IGNORECASE,
 )
 
@@ -1386,24 +1392,26 @@ def _is_reviewer_progress_note(text: str) -> bool:
 def _codex_reply_after_progress_note(items: list[tuple[str, str]]) -> str | None:
     """Return the last message when only a progress note came before it.
 
-    ``items`` are the completed items of the run as (type, text), in order,
-    without empty agent messages. All must hold: exactly two agent messages;
-    the first is a progress note (:func:`_is_reviewer_progress_note`); the
-    reviewer ran a command between them, so the note was not its answer; and
-    nothing follows the second.
+    ``items`` are the completed items and the turn starts of the run as (type,
+    text), in order, without empty agent messages. All must hold: exactly two
+    agent messages; the first is a progress note
+    (:func:`_is_reviewer_progress_note`); a command finished between them, so
+    the note was not the answer; no turn starts after the note; and nothing
+    follows the second message.
     """
     places = [n for n, (kind, _text) in enumerate(items) if kind == "agent_message"]
     if len(places) != 2 or places[1] != len(items) - 1:
         return None
     note, between = items[places[0]][1], items[places[0] + 1 : places[1]]
-    if not any(kind == "command_execution" for kind, _text in between):
+    kinds = {kind for kind, _text in between}
+    if "command_execution" not in kinds or "turn.started" in kinds:
         return None
     if not _is_reviewer_progress_note(note):
         return None
     logger.warning(
-        "Codex reviewer wrote a progress note before its reply; "
-        "the reply is the last message alone. Note: %s",
-        note.strip(),
+        "Codex reviewer wrote a progress note of %d characters before its "
+        "reply; the reply is the last message alone",
+        len(note.strip()),
     )
     return items[places[1]][1]
 
@@ -1451,6 +1459,8 @@ def _extract_codex_text_output(output: str) -> str:
                     items.append(("agent_message", text))
             elif isinstance(item, dict):
                 items.append((str(item.get("type")), ""))
+        elif payload_type == "turn.started":
+            items.append(("turn.started", ""))
         elif payload_type in ("error", "turn.failed"):
             detail = payload.get("message") or payload.get("error")
             errors.append(str(detail or "codex exec error"))

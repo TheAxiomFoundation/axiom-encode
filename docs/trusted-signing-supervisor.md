@@ -422,15 +422,22 @@ return, or a line that holds or is padded with another whitespace character
 `type`, and an `item.completed` whose `item` is not an object, are ignored:
 the CLI writes these lines, not the reviewer. One stream with
 two agent messages is read, and its reply is the last message: the first is a
-progress note, a completed command follows it, and nothing follows the last
-message. A progress note is one sentence that starts with "I'll" or "I will"
-and check, compare, assess, evaluate, inspect or review, says against what or
-whether, and holds no word that can carry a judgment (for example fail, pass,
-wrong, omits, not). The note is logged. All 49 stored reviews that were lost
-to a second message have this shape of stream or are cut before the command;
-the word list refuses seven of the 49 notes, and they stay unreadable. Any
-other earlier message could be a verdict in other words, so there is also no
-second call of the reviewer: a new call would give a refusal another chance.
+progress note, a finished command (whatever its result) follows it in the same
+turn, and nothing follows the last message. A progress note is one sentence
+that starts with "I'll" or "I will" and assess, check, compare, evaluate,
+inspect or review, says "against" or "whether", uses only a fixed set of
+characters, and holds none of a fixed list of judgment words (for example fail,
+pass, wrong, omits, not). The list cannot be complete. The remaining case is a
+note with a judgment in other words before a passing verdict; the reply is then
+still the explicit verdict that the same reviewer gave last, after its command.
+The log says that a note came first, and its length.
+Data: 49 stored reviews were lost to a second message, and all 49 first
+messages are one sentence about the plan. The rule reads 41 of these notes; six
+hold a listed word, one uses another verb and one says neither "against" nor
+"whether". In 17 of the 49 the stored text is cut before a command. Any other
+earlier message could be a verdict in other words and makes the stream
+unreadable. No second reviewer call is made then: a new call would give a
+refusal another chance to pass.
 A
 run that exits non-zero has no reply for either backend, whatever it printed:
 the record says `unavailable`.

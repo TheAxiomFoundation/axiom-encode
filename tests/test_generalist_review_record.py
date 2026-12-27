@@ -6215,7 +6215,7 @@ _CODEX_COMMAND = _codex_item(
     "command_execution", command="pwd", aggregated_output=_GENERALIST_FAIL, exit_code=0
 )
 
-# The shape of the first message in every stored Codex review with two messages.
+# The shape of the first message in the stored Codex reviews with two messages.
 _CODEX_PROGRESS_NOTES = [
     "I\u2019ll check the slice against its exact excerpt and use the surrounding "
     "blocks only to assess any scope the encoding claims.",
@@ -6223,6 +6223,8 @@ _CODEX_PROGRESS_NOTES = [
     "whether the tests exercise the material branches.",
     "I'll assess the formulas against the supplied excerpt.",
     "I will check whether the artifact claims only the atomic 10-day deadline.",
+    "I'll assess the branches against the embedded subsection (1) text, including "
+    "whether the \u201cwhile acting as A-Rep\u201d condition is represented.",
 ]
 
 
@@ -6245,7 +6247,7 @@ def test_codex_reply_after_a_progress_note_and_a_command_is_the_last_message(
     ]
 
     assert validator_pipeline._extract_codex_text_output("\n".join(lines)) == verdict
-    assert note in caplog.text
+    assert f"a progress note of {len(note)} characters" in caplog.text
     result, record = _codex_record(tmp_path, monkeypatch, lines)
     assert result.passed is passed
     assert record["status"] == status
@@ -6269,6 +6271,48 @@ _CODEX_NOT_A_PROGRESS_NOTE = [
     "I'll check the rule against the text.\nThe rate is too high.",
     "I'll check the rule against the text.\n" + _GENERALIST_FAIL,
     "The rate is too high. I'll check the rule against the text.",
+    "I'll check the rule against the text, the rate is high.",
+    "I'll check the rule against the text, as the formula leaves one out.",
+    *(
+        f"I'll check the rule against the text{mark}the rate is high."
+        for mark in [
+            "\n",
+            "\r",
+            "\x0b",
+            "\x0c",
+            "\x1e",
+            "\u0085",
+            "\u2028",
+            "\u2029",
+            "!",
+            "?",
+            "|",
+            " - ",
+            "- ",
+            "  ",
+            "\u2013",
+            "\u2015",
+            "\u2212",
+            "\u2026",
+            "\u3002",
+            " {",
+            " [",
+            " <",
+            " = ",
+            ' "',
+            " `",
+            "\\",
+        ]
+    ),
+    "I'll check the rule against the text (the rate is high).",
+    # A listed word, in any case, and a letter that only looks like one.
+    "I'll check the mismatch in the threshold against the text.",
+    "I'll check the rule against the text which the formula ignores.",
+    "I'll review the module to Decline it against the text.",
+    "I'll check the rule against the text and FAIL it.",
+    "I'll check the rule against the text and f\u0430il it.",
+    "I'll check the rule against the text and fa\u200bil it.",
+    "I'll review the module to land it.",
     # Another opening, no sentence end, no object of the check.
     "I'll fail this against the source.",
     "I'd refuse this, but I'll check it against the text.",
@@ -6316,6 +6360,20 @@ _CODEX_NOTE_EVENT = _codex_stream(_CODEX_PROGRESS_NOTES[0])
             _CODEX_COMMAND,
             _codex_stream(_GENERALIST_PASS),
             _CODEX_COMMAND,
+        ],
+        [
+            _CODEX_NOTE_EVENT,
+            _CODEX_COMMAND,
+            _codex_stream(_GENERALIST_PASS),
+            _codex_item("reasoning", text="x"),
+        ],
+        # A second turn.
+        [
+            json.dumps({"type": "turn.started"}),
+            _CODEX_NOTE_EVENT,
+            _CODEX_COMMAND,
+            json.dumps({"type": "turn.started"}),
+            _codex_stream(_GENERALIST_PASS),
         ],
         # The note after the verdict.
         [_codex_stream(_GENERALIST_PASS), _CODEX_COMMAND, _CODEX_NOTE_EVENT],
