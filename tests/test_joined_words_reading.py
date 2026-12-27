@@ -73,7 +73,7 @@ def test_exact_registry():
                 (source["citation_path"], source["sha256"], a, text[a:b], pairs)
             )
     rows = [r for r in rr.load() if r["reading"] == "joined_words"]
-    assert len(rows) == len(expected) == 15
+    assert len(rows) == len(expected) == 16
     assert sorted(
         (
             r["citation_path"],
@@ -86,7 +86,7 @@ def test_exact_registry():
     ) == sorted(expected)
 
 
-@pytest.mark.parametrize("source,count", zip(SOURCES, [7, 5, 1, 1, 1], strict=True))
+@pytest.mark.parametrize("source,count", zip(SOURCES, [7, 5, 1, 1, 1, 1], strict=True))
 def test_real_places(monkeypatch, source, count):
     text, cite = source["text"], source["citation_path"]
     assert formulas(text, cite) == ()
