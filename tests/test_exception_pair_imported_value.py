@@ -121,7 +121,7 @@ def test_the_finding_names_the_import_as_a_possible_reason():
     finding = str(_finding([_rule()], _pair()))
     assert finding.count(NOTE) == 1
     assert f"{NOTE}`{GATE}`. A test case can't set such a value directly" in finding
-    assert finding.endswith("which may be the reason here.")
+    assert finding.endswith("too, under `output` by its full address.")
 
 
 def test_every_imported_value_of_a_condition_is_named_in_order():

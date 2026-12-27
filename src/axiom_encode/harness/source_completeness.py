@@ -199,9 +199,15 @@ from .physical_allowance_conditions import read_physical_allowance_condition
 from .printed_product import row_count_advice
 from .same_case_execution import SameCaseEvidence, formula_witnesses
 from .signed_condition_paths import signed_granting_paths
+from .stated_results import (
+    StatedResults,
+    known_facts,
+    states_a_result,
+)
 from .week_counts import missing_week_count_note, read_week_counts_as_printed
 
 if TYPE_CHECKING:
+    from .import_reads import ImportedProgram
     from axiom_encode.harness.worksheet_composition_evidence import (
         BoundWorksheetComposition,
     )
@@ -10761,6 +10767,7 @@ def analyze_complete_source_unit(
     unit_heading: str | None = None,
     sibling_headings: SiblingHeadings = None,
     reviewed_duty_rows: UnitDutyRows | None = None,
+    imported_program: Callable[[], ImportedProgram | None] | None = None,
 ) -> CompleteSourceUnitAnalysis:
     """Analyze one artifact against its authoritative, resolver-owned body.
 
@@ -10787,6 +10794,8 @@ def analyze_complete_source_unit(
     ``reviewed_duty_rows`` are the reviewed duty rows of this unit text
     (`reviewed_unit_rows.load_unit_duty_rows`). Without them no deferral is
     accepted as an agency or staff duty.
+    ``imported_program`` gives the rules of the module and of its imports. With it, an
+    imported result that a case states counts as known (`stated_results`).
     """
 
     with _unit_reading_scopes(corpus_citation_path, authoritative_source_text):
@@ -10871,6 +10880,10 @@ def analyze_complete_source_unit(
                         analysis = read()
                 if analysis is None or partition_by_enforcement(analysis.issues)[0]:
                     analysis = read()
+                if imported_program is not None:
+                    analysis = _knowing_stated_results(
+                        analysis, read, payload, test_cases, imported_program
+                    )
             if (
                 _PROVEN_PRINTED_SIZE_TABLES.get()
                 and not partition_by_enforcement(analysis.issues)[0]
@@ -10961,6 +10974,41 @@ def analyze_complete_source_unit(
         except (yaml.YAMLError, TypeError, ValueError) as exc:
             # A gate that cannot read its input must report it, never pass it.
             return _unanalyzable_complete_source_unit(exc)
+
+
+def _knowing_stated_results(
+    analysis: CompleteSourceUnitAnalysis,
+    read: Callable[..., CompleteSourceUnitAnalysis],
+    payload: dict[str, Any],
+    test_cases: Sequence[object] | None,
+    imported_program: Callable[[], ImportedProgram | None],
+) -> CompleteSourceUnitAnalysis:
+    """The analysis that knows the imported results that the cases state.
+
+    It takes the place of ``analysis`` only where less is missing with them, and then
+    it names them for the reviewer. What needs none of them stays as it is.
+    """
+
+    def missing(of: CompleteSourceUnitAnalysis) -> tuple[int, int]:
+        blocking = partition_by_enforcement(of.issues)[0]
+        return len(blocking), len(of.companion_test_obligations)
+
+    if not missing(analysis)[0] or not states_a_result(payload, test_cases):
+        return analysis
+    program = imported_program()
+    if program is None:
+        return analysis
+    # A date is typed as in the analysis, or it would look changed there.
+    results = StatedResults(
+        payload, program, _typed_date_cases(test_cases, payload) or ()
+    )
+    named = results.for_the_reviewer()
+    if not named:
+        return analysis
+    fuller = read(test_cases=results.cases)
+    if missing(fuller) >= missing(analysis):
+        return analysis
+    return replace(fuller, issues=(*fuller.issues, *named))
 
 
 def _rulespec_payload_shape_problem(payload: Mapping[str, Any]) -> str | None:
@@ -42943,7 +42991,7 @@ def _case_formula_execution(
 def _case_input_formula_environment(
     case: dict[str, Any],
 ) -> dict[str, Any] | None:
-    inputs = case.get("input")
+    inputs = known_facts(case)
     if not isinstance(inputs, dict):
         return None
     input_environment: dict[str, Any] = {}
@@ -57911,7 +57959,9 @@ def _imported_condition_note(
         " Rules here read values imported from another module: "
         + ", ".join(f"`{name}`" for name in names)
         + ". A test case can't set such a value directly, so a pair of cases that "
-        "depends on one may not be counted, which may be the reason here."
+        "depends on one may not be counted, which may be the reason here. If it is a "
+        "result for the same person or household as the rule, let both cases assert it "
+        "too, under `output` by its full address."
     )
 
 

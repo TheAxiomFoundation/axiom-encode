@@ -74,6 +74,7 @@
     "complete-source-unit:tests/output-unasserted": "tests",
     "complete-source-unit:tests/rounding-formula-absent": "tests",
     "complete-source-unit:tests/rounding-unwitnessed": "tests",
+    "complete-source-unit:tests/stated-imported-result": "tests",
     "convention:nonnegative-floor/amount-reduction-demanded": "structure",
     "convention:nonnegative-floor/income-base-demanded": "structure",
     "convention:nonnegative-floor/taxable-income-demanded": "structure",

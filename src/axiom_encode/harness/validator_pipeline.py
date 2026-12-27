@@ -40781,8 +40781,21 @@ class ValidatorPipeline:
                 corpus_citation_path,
                 self.local_corpus_release,
             ),
+            imported_program=functools.partial(self._imported_program, rules_file),
         )
         return completeness
+
+    def _imported_program(self, rules_file: Path | None) -> Any:
+        """The rules of a file and of its imports, or None if one can't be followed."""
+
+        from .import_reads import ImportedProgram
+
+        if rules_file is None:
+            return None
+        try:
+            return ImportedProgram(self, rules_file)
+        except (OSError, ValueError, yaml.YAMLError, RecursionError):
+            return None
 
     def _complete_source_reviewed_duty_rows(
         self, corpus_citation_path: str

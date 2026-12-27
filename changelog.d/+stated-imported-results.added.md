@@ -1,0 +1,1 @@
+A test case can state a result of an imported file under `output`, by its full address. The complete-source check then takes it as a known value of that case, as long as the facts behind it stay the same. The advisory check `complete-source-unit:tests/stated-imported-result` lists the rules, the results and the cases for the reviewer. See `docs/validator-checks.md`.

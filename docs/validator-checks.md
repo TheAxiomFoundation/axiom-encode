@@ -173,11 +173,12 @@ Rules (each has a test in `tests/test_check_enforcement.py`):
   `"people_only": true` for each of them. There is one:
   `complete-source-unit:structure/paragraph-after-reference`. Its list proves nothing, and
   a reviewer that takes a wrong place for a defect fails the review.
-- Four checks are advisory:
+- Five checks are advisory:
   `complete-source-unit:source-explicit-conditions/gates-collapsed` (issue
   #2300), `complete-source-unit:structure/marked-labels-unread` (issue #2904),
-  `complete-source-unit:structure/paragraph-after-reference` (issue #3216)
-  and `program:entity/cross-entity-read` (a report-only check of a compiled
+  `complete-source-unit:structure/paragraph-after-reference` (issue #3216),
+  `complete-source-unit:tests/stated-imported-result` (the cases rest on a result of an
+  imported file, below) and `program:entity/cross-entity-read` (a report-only check of a compiled
   program, `axiom-encode program-entity-reads`; no validation path calls it).
   A test pins that list.
 
@@ -1491,7 +1492,8 @@ yet.
 
 When a rule reads imported values in a condition or as a plain result, the finding also
 names them as a possible reason, since a test case can't set such a value directly. It doesn't work out
-whether an import is the reason.
+whether an import is the reason. It says how a case states such a value ("An imported result
+that a case states" below).
 
 ## Printed columns by household size
 
@@ -2075,7 +2077,34 @@ its pair counts (`harness/pair_imported_value.py`) when the other module provabl
 doesn't read the input that differs, so the import is the same in both cases, and only
 one yes or no for the import gives both asserted results. This covers formulas of
 `and`, `or` and `not` with a `Judgment` result. An import that may differ, or that
-either value would fit, stays refused.
+either value would fit, stays refused, unless the cases state it:
+
+**An imported result that a case states.** Beside its own results, a case may assert a
+result of an imported file under `output`, by its full address. The engine works it out
+from the facts of the case, so a wrong one fails there. Where a finding would refuse the
+file, the check reads the cases once more and takes such a result as a known value
+(`harness/stated_results.py`), in every demand on the cases. All of this has to hold:
+
+- The import is a `derived` rule, named by its address in `imports`, and the value is one
+  yes, no or number. An amount that the other file prints (`parameter`) doesn't count.
+- The result is about the same entity as the file's own results in the case.
+- No rule, input or fact of the case has the same name.
+- The file and all its imports can be read (`harness/import_reads.py`): no composition, no
+  missing import, no import of a whole file. In each formula behind an import, every word
+  is a rule, a declared input, a fact of a case or a word of the formula language. A word
+  without a place may stand for a fact, so then no stated result counts.
+
+A result isn't free of the facts behind it, nor of a second result that reads one of these
+facts. When the check changes one of them in a trial, the others have no value there. A fact
+that the file reads only through stated results is left out of the case that is read.
+
+If less is missing this way, the file is judged by it, and the advisory check
+`complete-source-unit:tests/stated-imported-result` lists each rule that reads a stated
+result, the address of the result and the names of the cases. If not, every finding stays as
+it was. The generalist reviewer reads that list in `encode`. For
+each line, look up both pages: is it the result that the page means, does the rule read it
+the right way round, and is no other result missing that the page takes from elsewhere? Then
+work out a household for each of these three questions that the file's own cases don't answer.
 
 **An amount that is one sum over rows or one table cell.** The check on test cases
 reads neither the rows of a case nor a table, so such an amount has no value there. Where

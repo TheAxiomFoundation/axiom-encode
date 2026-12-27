@@ -569,6 +569,19 @@
       "why": "Companion tests are the executed evidence that the encoding behaves as the source says. A source-stated output, branch, boundary, exception or rounding rule without a test can be wrong without any gate noticing."
     },
     {
+      "category": "complete-source-unit:tests",
+      "cause": "encoder_output",
+      "enforcement": "advisory",
+      "fix": "Import the result that the page names, and correct the formula and the cases. Change nothing if the rule reads the result as the page says.",
+      "gate": "ci",
+      "id": "complete-source-unit:tests/stated-imported-result",
+      "requires": "The named rule reads the named imported result as the page says: it is the result that the page means, for the same person or household and the same time, and the rule reads it the right way round. No other result that the page takes from elsewhere is missing in the rule.",
+      "severity": "info",
+      "site": "axiom_encode/harness/stated_results.py:StatedResults.for_the_reviewer",
+      "title": "Test cases rest on a stated imported result",
+      "why": "The named cases show a condition of the rule by a result of another file. Only a reader of both pages can tell whether it is the right one."
+    },
+    {
       "category": "convention:nonnegative-floor",
       "cause": "encoder_output",
       "fix": "If a sentence of the text states the floor ('but not below zero', 'if any', 'if the result is negative, enter 0'), write `max(0, ...)` and quote that sentence in a `source` atom of the rule. If no sentence states it, leave the amount as the text computes it, negative included.",
