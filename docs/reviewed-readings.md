@@ -308,6 +308,7 @@ case pair. Copy the entire formula clause, including punctuation and literal
 square brackets. List each occurrence in order and in its printed case, omitting
 a line break after the slash. Only `heating/cooling`, `elderly/disabled` and
 `emergency/proposed` qualify. Leave out `and/or`.
+An item below a heading that ends in “computed as follows:” gets no entry.
 
 The parser rejects percentages and digits except for parenthesized labels,
 § 387.12, Title 18, the listed October dates, FFY 2026 and one stated amount
