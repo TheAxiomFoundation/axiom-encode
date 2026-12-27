@@ -904,30 +904,30 @@ has no read reason, the rate of right reasons stays empty. With two arms it also
 the cases that only one arm refuses. The verdicts on units that are no case are shown,
 so nothing drops out unseen.
 
-**Cases: 222 modules, 97 known-bad and 125 known-good.**
+**Cases: 220 modules, 95 known-bad and 125 known-good.**
 
 | Source | Known-bad | Known-good |
 |---|---:|---:|
 | Random sample of stored manual modules: the newest reviewer-yes pass of each unit | 33 | 66 |
 | First weekly read: a random draw of reviewer-yes passes, and the core | 26 | 44 |
-| Stored faults behind a reviewer yes | 38 | 0 |
+| Stored faults behind a reviewer yes | 36 | 0 |
 | First heading kit | 0 (its one case is among the stored faults) | 15 |
 
 Every label comes from two or three readers, and two of them agree. For a fault they
 name the same error; whether two errors are the same was decided by the intake owner,
 not by a reader. The readers saw the whole page or section, with one exception: for the
 13 Nebraska regulation cases (8 known-good, 5 known-bad) the packet does not show the
-whole section, only the paragraph and the units near it. 27 of the stored faults
+whole section, only the paragraph and the units near it. 25 of the stored faults
 were read under the brief of the encoding queue, the others under the brief of the
 content read.
 
 - **Most faults are close readings.** In 57 of the 70 known-bad cases from the content
   read, both readers who name the fault call the case close. A reviewer that passes
   them is not careless.
-- **The newest 19 come from five rounds of the queue's own content read**: SNAP and
-  Medicaid manuals of Illinois, Washington, Missouri, Florida and Virginia. In 17 of the 19 both readers who name the fault call the case close.
-  The frequent errors are a condition of the text that the module leaves out, and an
-  amount without a floor at zero.
+- **The newest 17 come from five rounds of the queue's own content read**: SNAP and
+  Medicaid manuals of Illinois, Washington, Missouri, Florida and Virginia. In 15 of
+  the 17 both readers who name the fault call the case close. Most of them leave out a
+  condition of the text, or make a condition or its scope too narrow.
 - **Six known-good cases have no rule at all.** They are right without any computation.
 - **The index does not say which fault is the known one.** The readers' words stay in
   the local archive, and the reader of the reasons needs them.
@@ -946,8 +946,10 @@ Left out:
   one on which the readers disagree;
 - 12 stored faults without two votes in the form of these reads: 7 faults of content and
   5 of the start alone;
-- 2 candidates of the queue rounds: on one the two readers name different errors, on the
-  other only one reader names a fault;
+- 4 candidates of the queue rounds: on one the two readers name different errors, on one
+  only one reader names a fault, and on two the readers miss a floor at zero that no
+  sentence of the text states. The encoder must not write such a floor, so a reviewer
+  that passes the module is right;
 - 4 units of a kit without a posted result.
 
 Two units of the first heading kit have a disputed label in that kit: on one of them two
@@ -1019,7 +1021,7 @@ for reviewer yes**, is noise.
    the new panels are frozen. **Built**, without control cases.
 4. Check cases: index, bundle command and the first cases. **Built**, with the start
    cases first.
-5. Reviewer replay record and its reader in `kit-records`. **Built**, with 222 cases.
+5. Reviewer replay record and its reader in `kit-records`. **Built**, with 220 cases.
 6. Input mapping and the engine scorer for stored test cases. The engine check of the
    faults of a content read is **built**; the scorer for the check cases of step 4 is not.
 7. The program table, the exclusion lists, the draw with its tests and its

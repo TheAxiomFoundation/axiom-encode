@@ -1494,7 +1494,7 @@ cases:
     from: readers
     readers: 2
     agree: 2
-    read_on: '2026-12-24'
+    read_on: '2026-12-27'
 - id: stored-us-il-manual-dhs-csmm-12356-block-1
   citation: us-il/manual/dhs/csmm/12356/block-1
   label: known_bad
@@ -1507,7 +1507,7 @@ cases:
     from: readers
     readers: 2
     agree: 2
-    read_on: '2026-12-24'
+    read_on: '2026-12-27'
 - id: stored-us-il-manual-dhs-csmm-13040-block-1
   citation: us-il/manual/dhs/csmm/13040/block-1
   label: known_bad
@@ -1520,7 +1520,7 @@ cases:
     from: readers
     readers: 2
     agree: 2
-    read_on: '2026-12-24'
+    read_on: '2026-12-25'
 - id: stored-us-il-manual-dhs-csmm-13670-block-1
   citation: us-il/manual/dhs/csmm/13670/block-1
   label: known_bad
@@ -1533,7 +1533,7 @@ cases:
     from: readers
     readers: 2
     agree: 2
-    read_on: '2026-12-24'
+    read_on: '2026-12-25'
 - id: stored-us-il-manual-dhs-csmm-14199-block-1
   citation: us-il/manual/dhs/csmm/14199/block-1
   label: known_bad
@@ -1546,7 +1546,7 @@ cases:
     from: readers
     readers: 2
     agree: 2
-    read_on: '2026-12-24'
+    read_on: '2026-12-27'
 - id: stored-us-il-manual-dhs-csmm-14236-block-1
   citation: us-il/manual/dhs/csmm/14236/block-1
   label: known_bad
@@ -1559,20 +1559,7 @@ cases:
     from: readers
     readers: 2
     agree: 2
-    read_on: '2026-12-24'
-- id: stored-us-il-manual-dhs-csmm-16142-block-5
-  citation: us-il/manual/dhs/csmm/16142/block-5
-  label: known_bad
-  found_by: reviewer_answer
-  inputs:
-    module_sha256: e0cf33a097e3fb60165348527a15855174e271db960524d107945cf2ac10c501
-    tests_sha256: 326651b7855272d55a521676c14350f81ff691d9ef9e1d97cacfb5cb33509061
-    source_sha256: 101dfbd90d85b425b599796a2854e0e1f776c4e0a3e3a0c1d84b3bd4733ed7cd
-  labels:
-    from: readers
-    readers: 2
-    agree: 2
-    read_on: '2026-12-24'
+    read_on: '2026-12-27'
 - id: stored-us-il-manual-dhs-csmm-16169-block-7
   citation: us-il/manual/dhs/csmm/16169/block-7
   label: known_bad
@@ -1585,7 +1572,7 @@ cases:
     from: readers
     readers: 2
     agree: 2
-    read_on: '2026-12-24'
+    read_on: '2026-12-25'
 - id: stored-us-il-manual-dhs-csmm-16171-block-1
   citation: us-il/manual/dhs/csmm/16171/block-1
   label: known_bad
@@ -1598,7 +1585,7 @@ cases:
     from: readers
     readers: 2
     agree: 2
-    read_on: '2026-12-24'
+    read_on: '2026-12-25'
 - id: stored-us-il-manual-dhs-csmm-16519-block-1
   citation: us-il/manual/dhs/csmm/16519/block-1
   label: known_bad
@@ -1611,7 +1598,7 @@ cases:
     from: readers
     readers: 2
     agree: 2
-    read_on: '2026-12-24'
+    read_on: '2026-12-27'
 - id: stored-us-il-manual-dhs-csmm-16596-block-1
   citation: us-il/manual/dhs/csmm/16596/block-1
   label: known_bad
@@ -1624,7 +1611,7 @@ cases:
     from: readers
     readers: 2
     agree: 2
-    read_on: '2026-12-24'
+    read_on: '2026-12-27'
 - id: stored-us-il-manual-dhs-csmm-18145-block-1
   citation: us-il/manual/dhs/csmm/18145/block-1
   label: known_bad
@@ -1637,7 +1624,7 @@ cases:
     from: readers
     readers: 3
     agree: 2
-    read_on: '2026-12-24'
+    read_on: '2026-12-25'
 - id: stored-us-mo-manual-dss-medicaid-magi-1885-000-00-1885-040-00-block-5
   citation: us-mo/manual/dss/medicaid/magi/1885-000-00/1885-040-00/block-5
   label: known_bad
@@ -1650,20 +1637,7 @@ cases:
     from: readers
     readers: 3
     agree: 2
-    read_on: '2026-12-24'
-- id: stored-us-mo-manual-dss-medicaid-mhabd-0805-000-00-0805-015-00-0805-015-20-block-1
-  citation: us-mo/manual/dss/medicaid/mhabd/0805-000-00/0805-015-00/0805-015-20/block-1
-  label: known_bad
-  found_by: reviewer_answer
-  inputs:
-    module_sha256: 8f467c549942579ea3784281e55786a788c8ffa4491c7e125c6d9e9679369e96
-    tests_sha256: 9a7cba306557586803b04d109de2d28b46e5045768365a468574983bd6b3cfc9
-    source_sha256: 864d60a342de808cb93f64103cda247224ff60f27f742fd0e553e064ce3594c4
-  labels:
-    from: readers
-    readers: 2
-    agree: 2
-    read_on: '2026-12-24'
+    read_on: '2026-12-27'
 - id: stored-us-mo-manual-dss-medicaid-mhabd-0815-000-00-0815-075-00-0815-075-05-block-1
   citation: us-mo/manual/dss/medicaid/mhabd/0815-000-00/0815-075-00/0815-075-05/block-1
   label: known_bad
@@ -1676,7 +1650,7 @@ cases:
     from: readers
     readers: 2
     agree: 2
-    read_on: '2026-12-24'
+    read_on: '2026-12-27'
 - id: stored-us-mo-manual-dss-medicaid-mhabd-0820-000-00-0820-030-00-0820-030-10-block-1
   citation: us-mo/manual/dss/medicaid/mhabd/0820-000-00/0820-030-00/0820-030-10/block-1
   label: known_bad
@@ -1689,7 +1663,7 @@ cases:
     from: readers
     readers: 2
     agree: 2
-    read_on: '2026-12-24'
+    read_on: '2026-12-27'
 - id: stored-us-mo-manual-dss-medicaid-mhabd-0860-000-00-0860-005-00-0860-005-25-block-1
   citation: us-mo/manual/dss/medicaid/mhabd/0860-000-00/0860-005-00/0860-005-25/block-1
   label: known_bad
@@ -1702,7 +1676,7 @@ cases:
     from: readers
     readers: 2
     agree: 2
-    read_on: '2026-12-24'
+    read_on: '2026-12-27'
 - id: stored-us-pa-manual-dhs-snap-560-income-deductions-560-6-child-support-deduction-block-1
   citation: us-pa/manual/dhs/snap/560-income-deductions-560-6-child-support-deduction/block-1
   label: known_bad
@@ -1936,7 +1910,7 @@ cases:
     from: readers
     readers: 2
     agree: 2
-    read_on: '2026-12-24'
+    read_on: '2026-12-27'
 - id: stored-us-va-manual-dss-snap-full-manual-page-58
   citation: us-va/manual/dss/snap/full-manual/page-58
   label: known_bad
@@ -1975,7 +1949,7 @@ cases:
     from: readers
     readers: 2
     agree: 2
-    read_on: '2026-12-24'
+    read_on: '2026-12-27'
 - id: weekly-us-ar-manual-dhs-snap-policy-manual-page-189
   citation: us-ar/manual/dhs/snap-policy-manual/page-189
   label: known_good
