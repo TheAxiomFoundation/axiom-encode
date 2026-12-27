@@ -59,7 +59,34 @@ PERIOD = (
     ],
 )
 def test_an_amount_dates_the_version_with_that_amount(text, start, formula):
-    assert named(text, start, formula=formula, quotes=[])
+    assert named(text, start, formula=formula)
+    # The rule must quote the amount at that place; the year may stand behind the quote.
+    amount = text[text.index("$") :].split(" for ")[0]
+    if text is not PERIOD:
+        assert named(text, start, formula=formula, quotes=[amount])
+    assert named(text, start, formula=formula, quotes=[]) is None
+
+
+def test_the_same_amount_elsewhere_dates_nothing():
+    text = (
+        "(1) $5,000,000 for fiscal year 1993 for grants. (2) The reserve is $5,000,000."
+    )
+    reserve = ["(2) The reserve is $5,000,000."]
+    assert named(text, "1992-10-01", formula="5000000", quotes=["(1) $5,000,000 for"])
+    assert named(text, "1992-10-01", formula="5000000", quotes=reserve) is None
+
+
+# 42 USC 1396u(j): each amount stands behind its year.
+BEHIND = (
+    "shall be for fiscal year 1991, $5,000,000, for fiscal year 1992, $10,000,000, for "
+    "fiscal year 1993, $20,000,000, and for fiscal year 1994, $30,000,000."
+)
+
+
+@pytest.mark.parametrize("amount", ["5000000", "10000000", "20000000", "30000000"])
+def test_an_amount_behind_its_year_is_not_the_amount_of_the_next_year(amount):
+    for year in range(1989, 1996):
+        assert named(BEHIND, f"{year}-10-01", formula=amount) is None
 
 
 @pytest.mark.parametrize(
@@ -84,6 +111,7 @@ def test_an_amount_dates_the_version_with_that_amount(text, start, formula):
         ("$5,000 for State fiscal year 2006", "2005-10-01", "5000"),
         ("$5,000 for fiscal year 1976", "1975-10-01", "5000"),
         ("$5,000 for fiscal year 20061", "2005-10-01", "5000"),
+        ("striking “$5,000 for fiscal year 2006” and inserting", "2005-10-01", "5000"),
     ],
 )
 def test_another_amount_or_wording_dates_nothing(text, start, formula):
@@ -105,10 +133,6 @@ def test_another_amount_or_wording_dates_nothing(text, start, formula):
             "Subject to appropriation Acts, starting in fiscal year 1999, a renewal",
             "1998-10-01",
         ),
-        (
-            "and for fiscal year 2027 and each fiscal year thereafter, 25 percent",
-            "2026-10-01",
-        ),
         ("(x) For fiscal year 2003 and each succeeding fiscal year—", "2002-10-01"),
         (
             "During fiscal year 2024 and each subsequent fiscal year, nothing",
@@ -119,6 +143,24 @@ def test_another_amount_or_wording_dates_nothing(text, start, formula):
             "2002-10-01",
         ),
         ("for fiscal year 1985 and thereafter, a State’s allotment", "1984-10-01"),
+        (
+            "(1) In general For fiscal year 2000 and each fiscal year thereafter, the",
+            "1999-10-01",
+        ),
+        (
+            "(D) $5,000,000 for fiscal year 2019 and each fiscal year thereafter.",
+            "2018-10-01",
+        ),
+        (
+            "$8.50; and (x) for fiscal year 2003 and each succeeding fiscal year—",
+            "2002-10-01",
+        ),
+        (
+            "50 percent, and for fiscal year 2027 and each fiscal year thereafter, 25",
+            "2026-10-01",
+        ),
+        ("in 1998, and beginning in fiscal year 1999, the rate", "1998-10-01"),
+        ("in 1998 and beginning in fiscal year 1999, the rate", "1998-10-01"),
     ],
 )
 def test_the_open_forms_date_the_rule_that_quotes_them(text, start):
@@ -137,6 +179,43 @@ def test_the_open_forms_date_the_rule_that_quotes_them(text, start):
         ("Starting in FY 2026, FNS will increase the estimated number", "2025-10-01"),
         ("under paragraph (1) to fiscal year 2009 shortfall States", "2008-10-01"),
         ("amounts redistributed for fiscal year 2009 shall only remain", "2008-10-01"),
+        # A heading: the text of 7 USC 2025(c)(1)(C) names another year.
+        (
+            "(C) Establishment of liability amount for fiscal year 2003 and thereafter "
+            "With respect to fiscal year 2004 and any fiscal year thereafter for which",
+            "2002-10-01",
+        ),
+        ("(m) Allotments for fiscal years 2009 and thereafter (1) For", "2008-10-01"),
+        (
+            "Payments; for fiscal year 1996 and each succeeding fiscal year For",
+            "1995-10-01",
+        ),
+        # The words do not open a clause.
+        ("except for fiscal year 2003 and each succeeding fiscal year", "2002-10-01"),
+        (
+            "; other than for fiscal year 2003 and each fiscal year thereafter",
+            "2002-10-01",
+        ),
+        (
+            "This shall not apply for fiscal year 2003 and each fiscal year thereafter",
+            "2002-10-01",
+        ),
+        (
+            "under paragraphs (1), (2) for fiscal year 2003 and thereafter, the",
+            "2002-10-01",
+        ),
+        (
+            "paragraphs (1) and (2) for fiscal year 2003 and thereafter, the",
+            "2002-10-01",
+        ),
+        (
+            "as in effect for fiscal year 2003 and each succeeding fiscal year",
+            "2002-10-01",
+        ),
+        (
+            "striking “for fiscal year 2016 and each subsequent fiscal year” and",
+            "2015-10-01",
+        ),
         # The year is a reference, an end, a condition or a period.
         ("the program in effect during fiscal year 1994", "1993-10-01"),
         ("for each fiscal year through fiscal year 2034, the Secretary", "2033-10-01"),
@@ -211,6 +290,8 @@ def test_an_income_tax_year_starts_on_the_first_of_january(text):
         # One closed year, an example and a fiscal year of the State.
         "actual household income for the 2023 taxable year is $20,000",
         "for the 2023 income tax year, a credit of $50",
+        "except for the 2023 income tax year and each income tax year thereafter",
+        "Credits for the 2023 income tax year and each income tax year thereafter The",
         "For the 2023 fiscal year and each fiscal year thereafter",
         "For the 2023 income tax year and each quarter thereafter",
         "For the 2023 taxable year and each subsequent taxable year, the amount",
@@ -219,6 +300,7 @@ def test_an_income_tax_year_starts_on_the_first_of_january(text):
 )
 def test_other_years_do_not_start_in_january(text):
     assert named(text, "2023-01-01", path=COLORADO) is None
+    assert named(INCOME, "2023-01-01", path="us-co/manual/39/39-36-106") is None
 
 
 def unit(tmp_path, path, text):
@@ -296,6 +378,14 @@ def test_the_finding_offers_the_named_years(tmp_path):
     assert "`2005-10-01` (`$283,000,000 for fiscal year 2006`)" in offered
     assert "`2015-10-01`" in offered and "`2009-10-01`" not in offered
     assert "named_year" not in sde.available_start_bases_text(ev, "for FY 2009")
+
+
+def test_a_printed_day_keeps_its_basis(tmp_path):
+    text = "Effective October 1, 2005, there is appropriated $283,000,000 for fiscal year 2006."
+    _release, _attestation, body, ev = unit(tmp_path, CODE, text)
+    good = payload(CODE, "2005-10-01", "283000000", text)
+    [record] = sde.module_start_bases(good, body, evidence=ev)
+    assert record.basis == "printed"
 
 
 def test_a_quote_of_another_unit_dates_nothing(tmp_path):

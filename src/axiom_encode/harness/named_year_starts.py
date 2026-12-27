@@ -12,7 +12,8 @@ not here is no basis. Form names are those of the reader standard.
 
 A form dates one thing, not the whole unit:
 
-* an amount (A, B) dates only a version whose formula is that amount;
+* an amount (A, B) dates only a version whose formula is that amount, in a rule whose
+  own proof quotes the amount at that place;
 * the other forms date only a rule whose own proof quotes the words of the form.
 """
 
@@ -31,9 +32,25 @@ _STATE_CODE = re.compile(r"us-[a-z]{2}/(?:statute|regulation)/[0-9][^/]*(?:/.+)?
 # The federal fiscal year began on July 1 up to fiscal year 1976.
 _YEAR = r"(?P<year>19(?:7[7-9]|[89]\d)|20\d\d)(?!\d)"
 _FISCAL = r"(?:Federal )?fiscal years? "
-_AMOUNT = r"\$ ?(?P<amount>\d[\d,]*(?:\.\d+)?)(?: (?P<scale>million|billion))?"
-_APPROPRIATED = r",? (?:is |are )?(?:appropriated )?for "
+# The comma of a list is not part of the amount: "for fiscal year 1991, $5,000,000, for
+# fiscal year 1992, $10,000,000" puts each amount behind its year.
+_AMOUNT = (
+    r"(?:^|(?<=[\s(\u2014\u2013]))\$ ?(?P<amount>(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)"
+    r"(?![\d,.])(?: (?P<scale>million|billion))?"
+)
+_APPROPRIATED = r" (?:is |are )?(?:appropriated )?for "
 _LATER = r"(?:succeeding|subsequent|following)"
+# The words open a clause: a capital letter, or a small one at the start of the text,
+# behind a punctuation mark (also with "and"), a list mark of a clause or an amount. So "except for fiscal year
+# 2003 and each ..." and "shall not apply for ..." are no form.
+_LIST_MARK = r"(?:^|[.;:] (?:(?:and|or) )?|\u2014 ?)(?:\([0-9A-Za-z]{1,6}\) ?)+"
+_OPENS = (
+    rf"(?:(?:^|\s)(?-i:(?=[FDI]))|(?:^|{_LIST_MARK}|[.;:,(\u2014\u2013] ?|[,;] and "
+    r"|\$ ?[\d,.]*\d(?: (?:million|billion))? )(?-i:(?=[fdi])))"
+)
+# Behind the words the clause goes on. A capital letter or a bracket there shows that
+# they stand in a heading, and the text below it can name another year.
+_GOES_ON = r"(?-i:(?! ?[A-Z(]))"
 
 
 def _open_ended(unit: str) -> str:
@@ -41,7 +58,7 @@ def _open_ended(unit: str) -> str:
 
     return (
         r",? and,? (?:(?:for|in|during) )?(?:(?:each|every|all) )?"
-        rf"(?:{_LATER} {unit}|{unit} thereafter)\b"
+        rf"(?:{_LATER} {unit}|{unit} thereafter)\b{_GOES_ON}"
     )
 
 
@@ -64,12 +81,15 @@ _FISCAL_FORMS = (
     ),
     # D: "for fiscal year 2027 and each fiscal year thereafter".
     re.compile(
-        rf"\b(?:for|in|during) {_FISCAL}{_YEAR}{_open_ended('fiscal years?')}",
+        rf"{_OPENS}(?P<words>(?:for|in|during) {_FISCAL}{_YEAR}"
+        rf"{_open_ended('fiscal years?')})",
         re.IGNORECASE,
     ),
     # E: "for fiscal year 1985 and thereafter".
     re.compile(
-        rf"\b(?:for|in|during) {_FISCAL}{_YEAR},? and thereafter\b", re.IGNORECASE
+        rf"{_OPENS}(?P<words>(?:for|in|during) {_FISCAL}{_YEAR},? and thereafter\b"
+        rf"{_GOES_ON})",
+        re.IGNORECASE,
     ),
 )
 # "For the 2023 income tax year and each income tax year thereafter". The year is that
@@ -78,7 +98,10 @@ _FISCAL_FORMS = (
 # District of Columbia.
 _INCOME = r"income tax years?"
 _INCOME_TAX_FORMS = (
-    re.compile(rf"\bfor the {_YEAR} {_INCOME}{_open_ended(_INCOME)}", re.IGNORECASE),
+    re.compile(
+        rf"{_OPENS}(?P<words>for the {_YEAR} {_INCOME}{_open_ended(_INCOME)})",
+        re.IGNORECASE,
+    ),
 )
 
 
@@ -128,7 +151,11 @@ def _named_years(citation_path: str, text: str) -> Iterator[_NamedYear]:
         return
     for form in forms:
         for match in form.finditer(text):
-            words = match[0].lstrip(" .;:,(\u2014\u2013")
+            words = (
+                match["words"]
+                if "words" in form.groupindex
+                else match[0].lstrip(" .;:,(\u2014\u2013").removeprefix("and ")
+            )
             yield _NamedYear(
                 date(int(match["year"]) - before, month, 1),
                 words,
@@ -149,17 +176,23 @@ def named_year_start(
     """The words of the unit that name the year which begins on ``start``.
 
     ``quotes`` are the proof texts of the rule. The words are read in the unit
-    text, so a quote that is cut in the middle of a phrase makes no form.
+    text, so a quote that is cut in the middle of a phrase makes no form. For an
+    amount the quote need hold only the amount, not the year behind it.
     """
 
     text = _folded(unit_text)
     amount = _formula_amount(formula)
     spans = list(_quoted_spans(text, quotes))
     for named in _named_years(citation_path, text):
-        if named.start == start and (
-            named.amount == amount
-            if named.amount is not None
-            else any(a <= named.begin and named.end <= b for a, b in spans)
+        quoted_to = (
+            named.end
+            if named.amount is None
+            else named.begin + re.match(r"\$ ?[\d,.]*\d", named.words).end()
+        )
+        if (
+            named.start == start
+            and (named.amount is None or named.amount == amount)
+            and any(a <= named.begin and quoted_to <= b for a, b in spans)
         ):
             return named.words
     return None
