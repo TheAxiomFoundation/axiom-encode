@@ -283,6 +283,14 @@ def _parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Publish even when the holds of a source shrink by more than 20 percent.",
     )
+    publish.add_argument(
+        "--scope",
+        choices=list(model.LIST_SCOPES),
+        help="all: keep every row of the files, also the rows outside the "
+        "queue, so any party can check any citation (queue check). Such a "
+        "list is never stale after a seed or build. Default: only the rows "
+        "that apply to units of the queue.",
+    )
     person(publish)
     show = hold_commands.add_parser("show", help="Show the published hold list.")
     show.add_argument("--json", action="store_true")
@@ -338,6 +346,12 @@ def _parser() -> argparse.ArgumentParser:
         help="Publish even when the list loses a published attempt of a unit "
         "that is still in the queue, or a source shrinks by more than 20 percent.",
     )
+    publish.add_argument(
+        "--scope",
+        choices=list(model.LIST_SCOPES),
+        help="all: keep every attempt of the files, also those outside the "
+        "queue (see holds publish --scope).",
+    )
     person(publish)
     show = attempt_commands.add_parser("show", help="Show the published attempt list.")
     show.add_argument("--json", action="store_true")
@@ -361,6 +375,38 @@ def _parser() -> argparse.ArgumentParser:
         "command made. Default: a temporary folder, removed at the end.",
     )
     export.add_argument("--output", type=Path, help="Write the TSV here, not stdout.")
+    check = commands.add_parser(
+        "check",
+        help="Print what keeps one citation from an encode: the holds, the "
+        "attempts and the units of the queue on it, above it and below it. "
+        "Read only: with --git-remote it reads the state branch with git fetch. "
+        "It is a point-in-time read, not a reservation: a party that will "
+        "encode makes a direct claim, and exit 0 alone never reserves the unit. "
+        f"Exit 0 only when free and complete are both true; exit {CHECK_NOT_FREE} "
+        "when either is false (the JSON is printed in both cases); exit 1 when "
+        "the check cannot run; exit 2 on a usage error.",
+    )
+    check.add_argument("--citation", required=True)
+    check.add_argument(
+        "--person",
+        help="Who would encode: a member of a package assigned to another "
+        "person is not free (default: every assigned package blocks).",
+    )
+    check.add_argument(
+        "--encoder-version",
+        help="Count only the attempts that block this version (default: every "
+        "attempt blocks).",
+    )
+    check.add_argument(
+        "--git-remote",
+        help="The git remote of the queue repository (a URL); no GitHub API call.",
+    )
+    check.add_argument(
+        "--git-cache",
+        type=Path,
+        help="A folder for the bare repository that the fetch updates (see "
+        "attempts export). Default: a temporary folder, removed at the end.",
+    )
     return parser
 
 
@@ -488,6 +534,7 @@ def _publish_holds(queue: EncodeQueue, args: argparse.Namespace) -> dict[str, An
         clear=args.clear,
         allow_shrink=args.allow_shrink,
         repair=args.repair,
+        scope=args.scope,
     )
     read = {label: 0 for label in sources}
     for row in rows:
@@ -506,8 +553,12 @@ def _holds_text(document: dict[str, Any] | None) -> str:
         return "No hold list is published."
     lines = [
         f"Hold list published at {document['published_at']} by "
-        f"{document['published_by']}: {len(document['holds'])} holds on units "
-        "of the queue"
+        f"{document['published_by']}: {len(document['holds'])} holds "
+        + (
+            "of every row (scope all)"
+            if document.get("scope") == model.LIST_SCOPE_ALL
+            else "on units of the queue"
+        )
     ]
     for label, source in sorted(document["sources"].items()):
         count = sum(1 for h in document["holds"] if h["source"] == label)
@@ -726,6 +777,7 @@ def _publish_attempts(queue: EncodeQueue, args: argparse.Namespace) -> dict[str,
         clear=args.clear,
         allow_shrink=args.allow_shrink,
         repair=args.repair,
+        scope=args.scope,
     )
     changed = {
         label: count
@@ -738,9 +790,9 @@ def _publish_attempts(queue: EncodeQueue, args: argparse.Namespace) -> dict[str,
             f"{count['after']} after",
             file=sys.stderr,
         )
+    where = "in all (scope all)" if args.scope else "on units of the queue"
     print(
-        f"queue: {result['attempts']} attempts on units of the queue from "
-        f"{len(sources)} sources",
+        f"queue: {result['attempts']} attempts {where} from {len(sources)} sources",
         file=sys.stderr,
     )
     return {**result, "read": read}
@@ -751,8 +803,13 @@ def _attempts_text(document: dict[str, Any] | None) -> str:
         return "No attempt list of machine 1 is published."
     lines = [
         f"Attempt list of machine 1 published at {document['published_at']} by "
-        f"{document['published_by']}: {len(document['attempts'])} attempts on "
-        f"units of the queue, {len(document['sources'])} sources"
+        f"{document['published_by']}: {len(document['attempts'])} attempts "
+        + (
+            "of every row (scope all)"
+            if document.get("scope") == model.LIST_SCOPE_ALL
+            else "on units of the queue"
+        )
+        + f", {len(document['sources'])} sources"
     ]
     for entry in document["attempts"]:
         lines.append(
@@ -812,7 +869,9 @@ def export_tsv(export: dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _export_store(args: argparse.Namespace, temporary: Path | None) -> QueueStore:
+def _export_store(
+    args: argparse.Namespace, temporary: Path | None, command: str = "attempts export"
+) -> QueueStore:
     """The read-only store of the export: only what its command line names.
 
     ``$AXIOM_ENCODE_QUEUE_DIR`` and ``$AXIOM_ENCODE_QUEUE_REPO`` are never
@@ -821,7 +880,7 @@ def _export_store(args: argparse.Namespace, temporary: Path | None) -> QueueStor
 
     if args.repo:
         raise QueueError(
-            "attempts export reads with git fetch, never the GitHub API: give "
+            f"{command} reads with git fetch, never the GitHub API: give "
             "--git-remote (or --store-dir), not --repo"
         )
     if args.git_remote:
@@ -837,7 +896,7 @@ def _export_store(args: argparse.Namespace, temporary: Path | None) -> QueueStor
         )
     if not args.store_dir:
         raise QueueError(
-            "attempts export reads only the backend on its command line: give "
+            f"{command} reads only the backend on its command line: give "
             f"--git-remote or --store-dir (${ENV_DIR} and ${ENV_REPO} are not read)"
         )
     if args.git_cache is not None:
@@ -872,6 +931,20 @@ def _export(args: argparse.Namespace) -> str | dict[str, Any]:
         "rows": len(export["units"]),
         "revision": export["revision"],
     }
+
+
+def _check(args: argparse.Namespace) -> dict[str, Any]:
+    temporary = None
+    if args.git_remote and args.git_cache is None:
+        temporary = Path(tempfile.mkdtemp(prefix="axiom-queue-check-"))
+    try:
+        queue = EncodeQueue(_export_store(args, temporary, "queue check"))
+        return queue.check(
+            args.citation, encoder_version=args.encoder_version, person=args.person
+        )
+    finally:
+        if temporary is not None:
+            shutil.rmtree(temporary, ignore_errors=True)
 
 
 def _gh_login() -> str | None:
@@ -1287,6 +1360,8 @@ def _parse_leases(values: list[str]) -> dict[str, str]:
 def _run(args: argparse.Namespace) -> Any:
     if args.queue_command == "attempts" and args.attempts_command == "export":
         return _export(args)
+    if args.queue_command == "check":
+        return _check(args)
     queue = EncodeQueue(_store(args))
     command = args.queue_command
     if command == "add":
@@ -1413,7 +1488,9 @@ def _run(args: argparse.Namespace) -> Any:
 
 
 def _is_export(args: argparse.Namespace) -> bool:
-    return (
+    """The read-only commands that read only the backend on their command line."""
+
+    return args.queue_command == "check" or (
         args.queue_command == "attempts"
         and getattr(args, "attempts_command", None) == "export"
     )
@@ -1435,6 +1512,11 @@ def _backend_defaults(args: argparse.Namespace) -> None:
         args.repo = os.environ.get(ENV_REPO) or None
 
 
+# ``queue check`` printed its answer, and the citation is not free or the
+# lists do not cover it (``complete`` false). Not 1: the check did run.
+CHECK_NOT_FREE = 3
+
+
 def run_queue(argv: list[str]) -> int:
     args = _parser().parse_args(argv)
     _backend_defaults(args)
@@ -1453,4 +1535,6 @@ def run_queue(argv: list[str]) -> int:
         print(result)
     else:
         print(json.dumps(result, indent=1, sort_keys=True))
+    if args.queue_command == "check" and not (result["free"] and result["complete"]):
+        return CHECK_NOT_FREE
     return 0
