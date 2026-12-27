@@ -8,7 +8,7 @@ content that no encoder unit states (eligibility joins, sums, arithmetic).
 
 This module computes the program file from two inputs:
 
-* the **slot map** (``axiom-encode/program-slot-map/v2``), a small reviewed
+* the **slot map** (``axiom-encode/program-slot-map/v3``), a small reviewed
   file that names the outputs, the root modules that define them and the module
   pool to search. It connects nothing: a link kept by hand is refused;
 * the **landed modules** of a RuleSpec checkout (their rules, entities,
@@ -33,10 +33,13 @@ What the command derives:
   same holds for names that the engine would bind by itself between two loaded
   files: the reader's imports have to bring the rule's file, or both rest on
   one page;
-* the **first day** of each answer: from then until the program begins, every rule
-  that it rests on has a version. For an earlier month the engine stops, for
-  everybody. What an answer rests on is asked for each day anew, because a later
-  version can read what is new with it;
+* the **days** of each answer: a program covers whole months, from the first day of its
+  ``period`` to ``until``, and twelve at most, because an amount of its first year may
+  be too old for the next one. It begins in one of the years 1 to 9998. An answer is for
+  a month or for these twelve months. It begins on the first day and ends with the last
+  one on which its period can begin. On the first day, every rule that it rests on has a
+  version. What it rests on is asked anew for each later day of the program, because a
+  later version can read what is new;
 * the **years**: a program that loads one year of a declared series loads every
   later declared year, and the rules of one name are one rule with dated
   versions, joined as the build joins them. Two homes of one name that no series
@@ -56,6 +59,10 @@ So whatever a formula does with such a count, the program stops first
 under names of its own, ``answer_<output>``. These are the only outputs that it
 lists. A page's rule can still be asked by its full address, without the stop.
 
+A program has lists of its own for these stops, ``stated_in_...``. The engine takes people
+for them too, and then asks nobody whether they are stated. So a request may fill only the
+lists that the program asks for.
+
 The stops need to know who is meant. Each relation of people that an answer
 counts has to stand in one list of ``.axiom/composer/facts.yaml``, which says
 whether it holds everybody or only some of the people, and which other relations
@@ -64,9 +71,9 @@ relation that the reader's own file doesn't declare, where the engine may find
 nobody; of a person's household, unless that person was counted in it; of the
 people of somebody else than the answer is about.
 
-The command never writes into the checkout. ``--dry-run`` or ``--check`` is
-required. ``--dry-run`` prints the report (slots, fills, unfilled slots, landed modules that no
-output reads, refusals) and the difference against the hand-written program
+The command writes no program and no report into the checkout. ``--dry-run`` or
+``--check`` is required. ``--dry-run`` prints the report (slots, fills, unfilled slots,
+landed modules that no output reads, refusals) and the difference against the hand-written program
 file, with each removed hand-written transformation mapped to the unit the
 slot map names for it or to "unfilled". ``--emit PATH`` writes the generated
 program file outside the checkout, for a compile check. The output is the
@@ -96,6 +103,14 @@ passes only when all of these hold, and lists every reason otherwise:
 * every name that nothing answers is a listed fact, about the entity and of the
   kind that its readers need, for one period and in one unit.
 
+Each program is built once with the composer and the engine, so the command needs both
+(``program_build``). The composed file has to have each rule and each list that the
+assembler wrote as it wrote them. In the compiled program only the days of these rules
+are compared, that a stop is still the stop, and that the formula of an answer still
+names its checks and that of a check its stops. The rest of a compiled formula rests on
+the engine's commit, which rulespec-us pins and this command doesn't check. If a program
+can't be built, nothing is written.
+
 ``--check-all`` runs ``--check`` for every slot map under ``.axiom/composer/``.
 ``programs/<program>/<period>.yaml`` has its slot map at
 ``.axiom/composer/<program>/<period>.slot-map.yaml``, because ``programs/`` holds
@@ -123,12 +138,14 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import tomllib
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
+from itertools import chain
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import yaml
 
@@ -143,7 +160,6 @@ from axiom_encode.program_facts import (
     EVERYBODY,
     FACTS_FILE,
     Fact,
-    FactsError,
     StatedList,
     load_facts,
     load_lists,
@@ -162,7 +178,6 @@ from axiom_encode.program_formula_use import (
     misfit,
 )
 from axiom_encode.program_stops import (
-    ALWAYS,
     ANSWER,
     HEADER,
     PERSON,
@@ -178,14 +193,17 @@ from axiom_encode.program_years import (
 )
 from axiom_encode.yaml_serialization import safe_dump_yaml
 
-SLOT_MAP_SCHEMA = "axiom-encode/program-slot-map/v2"
-REPORT_SCHEMA = "axiom-encode/program-assemble-report/v1"
+if TYPE_CHECKING:
+    from axiom_encode.program_build import Means
+
+SLOT_MAP_SCHEMA = "axiom-encode/program-slot-map/v3"
+REPORT_SCHEMA = "axiom-encode/program-assemble-report/v2"
 GENERATOR_MARK = "axiom-encode programs assemble"
 FEDERAL_JURISDICTION = "us"
 #: Version of the generation algorithm and output format. Bump it with any
 #: change that can change the generated bytes; ``--check`` refuses a file
 #: generated by another version.
-GENERATOR_VERSION = 3
+GENERATOR_VERSION = 4
 GENERATOR_LINE = f"# Generator: programs-assemble/v{GENERATOR_VERSION}"
 
 #: Why two homes of one name are refused, and what to do about two years.
@@ -196,7 +214,7 @@ _RELATION_KINDS = frozenset({"data_relation", "derived_relation"})
 _PARAMETER_KIND = "parameter"
 #: What every rule on the way to an output has to state.
 _DECLARED = ("entity", "dtype", "period")
-_DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
+_DAY = re.compile(r"\d{4}-\d{2}-\d{2}", re.ASCII)
 _SCALAR_ENTITIES = frozenset({None, "", "Scalar"})
 
 #: Words of the formula language that are not rule names.
@@ -233,6 +251,7 @@ _SLOT_MAP_KEYS = frozenset(
         "schema",
         "program",
         "period",
+        "until",
         "program_file",
         "outputs",
         "roots",
@@ -338,6 +357,8 @@ class SlotMap:
     sha256: str
     program: str
     period: str
+    #: The last day that the program answers for.
+    until: str
     program_file: str
     outputs: tuple[str, ...]
     roots: tuple[str, ...]
@@ -367,7 +388,10 @@ def _string(value: Any, where: str) -> str:
 
 def load_slot_map(path: Path) -> SlotMap:
     raw_bytes = path.read_bytes()
-    raw = yaml.safe_load(raw_bytes) or {}
+    try:
+        raw = yaml.safe_load(raw_bytes) or {}
+    except (yaml.YAMLError, ValueError) as exc:  # ValueError: a day like 2027-02-30
+        raise AssembleError(f"the slot map cannot be read: {exc}") from exc
     if not isinstance(raw, Mapping):
         raise AssembleError("slot map root must be a mapping")
     if "fills" in raw:
@@ -392,11 +416,12 @@ def load_slot_map(path: Path) -> SlotMap:
                 slot=_string(item.get("slot"), f"{where}.slot"),
                 unit=_string(item.get("unit"), f"{where}.unit"),
                 replaces=_strings(item.get("replaces"), f"{where}.replaces"),
-                note=str(item.get("note") or ""),
+                note=_string(item["note"], f"{where}.note") if "note" in item else "",
             )
         )
     program = _string(raw.get("program"), "program")
     period = _string(raw.get("period"), "period")
+    until = _last_day(raw.get("until"), _program_day(period))
     outputs = _strings(raw.get("outputs"), "outputs")
     roots = _strings(raw.get("roots"), "roots")
     if not outputs or not roots:
@@ -406,6 +431,7 @@ def load_slot_map(path: Path) -> SlotMap:
         sha256=hashlib.sha256(raw_bytes).hexdigest(),
         program=program,
         period=period,
+        until=until,
         program_file=_string(raw.get("program_file"), "program_file"),
         outputs=outputs,
         roots=tuple(_normalize_target(item) for item in roots),
@@ -1241,6 +1267,10 @@ class Refusal:
         return {"slot": self.slot, "op": self.op, "reason": self.reason}
 
 
+#: The refusal of a program that couldn't be built. Nothing is written then.
+NOT_BUILT = "build"
+
+
 @dataclass
 class Assembly:
     spec: dict[str, Any]
@@ -1280,14 +1310,20 @@ def reach_summary(result: Walk, modules: Mapping[str, Module]) -> dict[str, Any]
     }
 
 
-def _render(slot_map: SlotMap, spec: Mapping[str, Any]) -> bytes:
+def _render(
+    slot_map: SlotMap, spec: Mapping[str, Any], answers: Sequence[Answer]
+) -> bytes:
+    days = f"from {_program_day(slot_map.period)} to {slot_map.until}"
+    what = {"Month": "a whole month", "Year": "the year"}
+    asks = [f"#   {ANSWER}{one.name}: {what[one.period]} {days}\n" for one in answers]
     header = (
-        f"# GENERATED by `{GENERATOR_MARK}` from slot map schema v2.\n"
+        f"# GENERATED by `{GENERATOR_MARK}` from slot map schema v3.\n"
         f"{GENERATOR_LINE}\n"
         f"# Slot map sha256: {slot_map.sha256}\n"
         "# Do not edit by hand: change the slot map or the landed modules and\n"
         "# generate again. Legal content is refused here; it comes from encoded units.\n"
-        + HEADER
+        + (HEADER if asks else "# REFUSED: only a preview. The command says why.\n")
+        + "".join(asks)
     )
     body = safe_dump_yaml(
         dict(spec),
@@ -1363,6 +1399,43 @@ def _program_day(period: str) -> str:
     return day
 
 
+def _month_ends(first: str) -> list[str]:
+    """The last day of each of the twelve months that begin with ``first``."""
+
+    year, month, day = map(int, first.split("-"))
+    if not 1 <= year < 9999:
+        raise AssembleError(f"a program is for a year from 1 to 9998, not for {year}")
+    if day != 1 or not 1 <= month <= 12:
+        raise AssembleError(f"a program begins on the first of a month, not on {first}")
+    after = (date(year + n // 12, n % 12 + 1, 1) for n in range(month, month + 12))
+    return [(day - timedelta(days=1)).isoformat() for day in after]
+
+
+def _last_day(value: Any, first: str) -> str:
+    """The last day of a program that begins on ``first``: twelve whole months at most."""
+
+    # YAML reads a day without quotes as a date.
+    until = str(value) if type(value) is date else _string(value, "until")
+    if until not in _month_ends(first):
+        raise AssembleError(
+            f"until {until!r} is not the last day of one of the twelve months from "
+            f"{first} on"
+        )
+    return until
+
+
+def _last_start(period: str | None, days: tuple[str, str]) -> str | None:
+    """The last day on which an answer's period can begin; ``None``: it has no answer.
+
+    The engine looks at the first day of a period only. An answer that stays in force
+    until the program's last day would also be given for a year that goes on after it.
+    """
+
+    if period == "Month":
+        return f"{days[1][:7]}-01"
+    return days[0] if period == "Year" and _month_ends(days[0])[-1] == days[1] else None
+
+
 def _not_in_force(rule: Rule, day: str) -> str | None:
     """Why a rule has no version on ``day``; ``None`` when it has one."""
 
@@ -1412,23 +1485,6 @@ class Way:
                     queue.append(rule)
         return found
 
-    def begins(self, output: Rule, day: str) -> str:
-        """Since when, without a break until ``day``, the whole way is in force."""
-
-        turns = {
-            turn
-            for rule in self.on([output], None)
-            for start, end in rule.days
-            for turn in (start, _day_after(end))
-            if turn is not None and turn <= day
-        }
-        begins = day
-        for turn in sorted(turns, reverse=True):
-            if any(_not_in_force(rule, turn) for rule in self.on([output], turn)):
-                break
-            begins = turn
-        return max(ALWAYS, begins)
-
 
 def _day_after(day: str | None) -> str | None:
     if day is None:
@@ -1444,16 +1500,17 @@ def _way(result: Walk) -> Way:
 
 
 def _dated_refusals(
-    outputs: Sequence[Rule], result: Walk, day: str
+    outputs: Sequence[Rule], result: Walk, days: tuple[str, str]
 ) -> dict[Rule, list[str]]:
     """What isn't in force although the outputs rest on it, each with why.
 
     On the program's first day every rule on the way needs a version. On the first
-    day of a later version, what that one reads must have begun. What has ended by
-    then needs its next edition, and the engine stops for whoever needs it.
+    day of a version that begins later in the program, what that one reads must have
+    begun. What has ended by then needs its next edition, and the engine stops for
+    whoever needs it.
     """
 
-    way = _way(result)
+    way, day = _way(result), days[0]
     found: dict[Rule, list[str]] = {}
     for rule in way.on(outputs, day):
         if gone := _not_in_force(rule, day):
@@ -1471,7 +1528,7 @@ def _dated_refusals(
         for rule in everything
         for start, end in rule.days
         for turn in (start, _day_after(end))
-        if turn is not None and turn > day
+        if turn is not None and day < turn <= days[1]
     }
     for start in sorted(later):
         for rule, reader in way.on(outputs, start).items():
@@ -1518,9 +1575,19 @@ def _output_refusals(slot_map: SlotMap, result: Walk) -> list[Refusal]:
     """An output is a rule of a page. The engine answers nothing else."""
 
     refusals = []
+    days = _program_day(slot_map.period), slot_map.until
     for name in slot_map.outputs:
         rule = result.reached.get(name)
-        if name in result.conflicts or (rule is not None and rule.kind == "derived"):
+        if name in result.conflicts:
+            continue
+        if rule is not None and rule.kind == "derived":
+            if rule.period and _last_start(rule.period, days) is None:
+                why = (
+                    "an answer is for a Month, or for a Year if the program has twelve"
+                )
+                refusals.append(
+                    Refusal(name, "output", f"is for a {rule.period}: {why}")
+                )
             continue
         what = "a relation" if rule is not None else "a parameter"
         if name in result.slots:
@@ -1703,7 +1770,10 @@ def _filled(
 
 
 def _answers(
-    outputs: Iterable[Rule], result: Walk, lists: Mapping[str, StatedList], day: str
+    outputs: Iterable[Rule],
+    result: Walk,
+    lists: Mapping[str, StatedList],
+    days: tuple[str, str],
 ) -> tuple[list[Answer], list[Refusal]]:
     """The program's answers with their stops, and each one that has none."""
 
@@ -1716,7 +1786,6 @@ def _answers(
     # relations stops also when another one holds other people.
     filled, without = _filled({item for way in counted.values() for item in way}, lists)
     refusals += without
-    way = _way(result)
     answers = []
     for rule, relations in counted.items():
         people = {filled[relation] for relation in relations if relation in filled}
@@ -1739,7 +1808,9 @@ def _answers(
                 unit=rule.unit,
                 kind=kind,
                 people=tuple(sorted(people, key=lambda item: item.name)),
-                start=way.begins(rule, day),
+                start=days[0],
+                end=_last_start(rule.period, days) or days[0],
+                until=days[1],
             )
         )
     return answers, list(dict.fromkeys(refusals))
@@ -2000,7 +2071,7 @@ def assemble(
     scope_targets = sorted(
         set(read_modules) | set(slot_map.roots) | set(final.loaded.members)
     )
-    day = _program_day(slot_map.period)
+    days = _program_day(slot_map.period), slot_map.until
     refusals.extend(_output_refusals(slot_map, final))
     # An output that is no rule of a page is refused above.
     asked = [
@@ -2008,8 +2079,8 @@ def assemble(
         for name in slot_map.outputs
         if (rule := final.reached.get(name)) is not None and rule.kind == "derived"
     ]
-    refusals.extend(_rule_refusals(final, _dated_refusals(asked, final, day)))
-    answers, without = _answers(asked, final, lists or {}, day)
+    refusals.extend(_rule_refusals(final, _dated_refusals(asked, final, days)))
+    answers, without = _answers(asked, final, lists or {}, days)
     refusals.extend(without)
     entries = program_entries(answers)
     stated = sorted(
@@ -2056,7 +2127,8 @@ def assemble(
         ]
     spec["scope"] = _scope_mapping(slot_map.program, scope_targets)
     spec["transformations"] = entries
-    text = _render(slot_map, spec)
+    # Without answers, the file says that it's only a preview.
+    text = _render(slot_map, spec, [] if refusals else answers)
 
     declared_unfilled = {item.slot: item for item in slot_map.unfilled}
     refused = {item.slot: item.reason for item in refusals if item.op == "open"}
@@ -2141,7 +2213,9 @@ def assemble(
             "next year"
             for series, last in (years or Years()).declared_until(final.loaded.scoped)
         ],
-        "begins": {f"{ANSWER}{item.name}": item.start for item in answers},
+        # It answers from the first to the last of these days.
+        "from": days[0],
+        "until": days[1],
         "unfilled_slots": unfilled,
         "unread_landed_modules": unread,
         "reach": reach_summary(final, modules),
@@ -2396,7 +2470,7 @@ def tool_pin_issue(root: Path) -> str | None:
     path = root.joinpath(*WORKFLOW_TOOLCHAIN)
     try:
         table = tomllib.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
+    except (OSError, RecursionError, ValueError) as exc:
         return f"tool pin cannot be read from {label}: {exc}"
     section = table.get("workflow_toolchain")
     pinned = section.get(COMPOSER_PIN) if isinstance(section, dict) else None
@@ -2434,6 +2508,14 @@ def _committed_header(text: str) -> list[str]:
     return header
 
 
+def _not_built(assembly: Assembly) -> bool:
+    return any(item.op == NOT_BUILT for item in assembly.refusals)
+
+
+def _refused(assembly: Assembly) -> list[str]:
+    return [f"refused {one.op} {one.slot}: {one.reason}" for one in assembly.refusals]
+
+
 def check_generated(
     slot_map: SlotMap,
     modules: Mapping[str, Module],
@@ -2455,10 +2537,7 @@ def check_generated(
     if location is not None:
         return [location]
     committed_path = root / slot_map.program_file
-    failures: list[str] = list(evidence.failures)
-    pin = tool_pin_issue(root)
-    if pin is not None:
-        failures.append(pin)
+    failures = input_failures(modules, assembly, root, evidence)
     try:
         committed = committed_path.read_bytes()
     except OSError as exc:
@@ -2496,10 +2575,24 @@ def check_generated(
             + (", ".join(slot_lines) or "no slot map line")
             + f"; the slot map is {slot_map.sha256}"
         )
+    return [
+        *failures,
+        *_content_failures(slot_map, assembly, committed, committed_text),
+    ]
 
-    for item in assembly.refusals:
-        failures.append(f"refused {item.op} {item.slot}: {item.reason}")
 
+def input_failures(
+    modules: Mapping[str, Module],
+    assembly: Assembly,
+    root: Path,
+    evidence: SigningEvidence,
+) -> list[str]:
+    """What is wrong whatever the committed file says: refusals, pins, signatures."""
+
+    failures = [*_refused(assembly), *evidence.failures]
+    pin = tool_pin_issue(root)
+    if pin is not None:
+        failures.append(pin)
     for target in input_modules(assembly, modules):
         module = modules.get(target)
         if module is None:
@@ -2534,7 +2627,15 @@ def check_generated(
                     else "no root encoding manifest lists its current sha256"
                 )
             )
+    return failures
 
+
+def _content_failures(
+    slot_map: SlotMap, assembly: Assembly, committed: bytes, committed_text: str
+) -> list[str]:
+    """How the committed file differs from what the script writes."""
+
+    failures = []
     try:
         spec = yaml.load(committed_text, Loader=_NoAliasLoader) or {}  # noqa: S506
     except yaml.YAMLError as exc:
@@ -2700,7 +2801,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--dry-run",
         action="store_true",
-        help="required: the command never writes into the checkout",
+        help="required: the command writes no program into the checkout",
     )
     parser.add_argument("--json", type=Path, help="write the report as JSON")
     parser.add_argument(
@@ -2744,6 +2845,16 @@ def _parser() -> argparse.ArgumentParser:
             "base64, 32 bytes); default: the signing broker's"
         ),
     )
+    for tool in ("composer", "engine"):
+        parser.add_argument(
+            f"--{tool}",
+            type=Path,
+            required=True,
+            help=(
+                f"the {tool} that builds the program, at the commit that rulespec-us "
+                "pins; the command doesn't check the commit"
+            ),
+        )
     return parser
 
 
@@ -2785,8 +2896,8 @@ def _print_report(
         print(f"REFUSED {item['op']} {item['slot']}: {item['reason']}")
     for line in _said(report):
         print(line)
-    for name, day in report["begins"].items():
-        print(f"{name} begins on {day}")
+    if not report["refusals"]:
+        print(f"it answers from {report['from']} to {report['until']}")
     declared = [item for item in report["unfilled_slots"] if "unit" in item]
     print(
         f"unfilled slots: {len(report['unfilled_slots'])} ({len(declared)} with a named unit)"
@@ -2908,6 +3019,7 @@ def check_one(
     root: Path,
     slot_map_path: Path,
     verifier: Any,
+    means: Means,
     base: Sequence[tuple[str, Any]] = (),
 ) -> tuple[list[str], dict[str, Any]]:
     """``--check`` for one slot map: (failures, report). Never raises.
@@ -2915,24 +3027,35 @@ def check_one(
     When the inputs do not load, that is the report's one refusal.
     """
 
+    from axiom_encode.program_build import assemble_and_build
+
     try:
         slot_map = load_slot_map(slot_map_path)
-        modules, *listed, years = _load_inputs(root, slot_map)
-        assembly = assemble(slot_map, modules, *listed, years)
+        inputs = _load_inputs(root, slot_map)
+        modules = inputs[0]
+        assembly = assemble_and_build(root, slot_map, inputs, means)
+    except Exception as exc:  # fail closed: any error is a failure
+        why = f"inputs do not load: {type(exc).__name__}: {exc}"
+        refusal = Refusal(slot_map_path.name, "inputs", why)
+        report = {"lists": [], "facts": {}, "notes": []}
+        return [why], {"refusals": [refusal.to_dict()], **report}
+    report = dict(assembly.report)
+    try:
         wanted = {
             modules[target].path: modules[target].sha256
             for target in input_modules(assembly, modules)
             if target in modules
         }
         evidence = signing_evidence(root, wanted, verifier, base)
-        return check_generated(slot_map, modules, assembly, root, evidence), dict(
-            assembly.report
-        )
-    except Exception as exc:  # fail closed: any error is a failure
-        why = f"inputs do not load: {type(exc).__name__}: {exc}"
-        refusal = Refusal(slot_map_path.name, "inputs", why)
-        report = {"lists": [], "facts": {}, "notes": []}
-        return [why], {"refusals": [refusal.to_dict()], **report}
+        if not _not_built(assembly):
+            return check_generated(slot_map, modules, assembly, root, evidence), report
+        failures = input_failures(modules, assembly, root, evidence)
+        if (location := _program_file_issue(root, slot_map)) is not None:
+            failures.append(location)
+        return failures, report
+    except Exception as exc:  # What the assembler has refused is said all the same.
+        why = f"the check stopped: {type(exc).__name__}: {exc}"
+        return [*_refused(assembly), why], report
 
 
 def _git(root: Path, *args: str, text: bytes | None = None) -> bytes | None:
@@ -3035,6 +3158,7 @@ def not_checked(root: Path) -> list[str]:
 def check_all(
     root: Path,
     verifier: Any,
+    means: Means,
     base_ref: str | None = None,
     said: dict[str, list[str]] | None = None,
 ) -> dict[str, list[str]]:
@@ -3125,7 +3249,7 @@ def check_all(
                 f"slot map names program_file {named!r}; it must be {sibling!r}"
             )
         if not failures and not results.get(label):
-            failures, report = check_one(root, path, verifier, records)
+            failures, report = check_one(root, path, verifier, means, records)
             if said is not None:
                 said[label] = _said(report)
         # Merge: a symlink failure recorded above must never be overwritten.
@@ -3155,6 +3279,8 @@ def check_all(
 def _run_check(options: argparse.Namespace) -> int:
     """``--check`` / ``--check-all``: 0 pass, 1 any failure, 2 bad command line."""
 
+    from axiom_encode.program_build import load_means
+
     root = options.root.resolve()
     if options.emit is not None:
         print("programs assemble: --check takes no --emit", file=sys.stderr)
@@ -3171,11 +3297,9 @@ def _run_check(options: argparse.Namespace) -> int:
     if options.check_all and options.slot_map is not None:
         print("programs assemble: --check-all takes no --slot-map", file=sys.stderr)
         return 2
-    if options.json is not None:
-        target = options.json.resolve()
-        if target == root or root in target.parents:
-            print("programs assemble: --json must be outside --root", file=sys.stderr)
-            return 2
+    if options.json is not None and is_inside(options.json, root):
+        print("programs assemble: --json must be outside --root", file=sys.stderr)
+        return 2
     try:
         verifier = _apply_verifier(options.apply_public_key)
     except AssembleError as exc:
@@ -3186,13 +3310,18 @@ def _run_check(options: argparse.Namespace) -> int:
             f"programs assemble: no apply-manifest trust root: {exc}", file=sys.stderr
         )
         verifier = None
+    try:
+        means = load_means(options)
+    except (OSError, ValueError) as exc:
+        print(f"programs assemble: {exc}", file=sys.stderr)
+        return 2
     if options.check:
         try:
             records = _base_records(root, options.base_ref)
         except (AssembleError, OSError, ValueError) as exc:
             print(f"programs assemble: {exc}", file=sys.stderr)
             return 2
-        failures, report = check_one(root, options.slot_map, verifier, records)
+        failures, report = check_one(root, options.slot_map, verifier, means, records)
         said = {"": _said(report)}
         results = {str(options.slot_map): failures}
         payload: dict[str, Any] = {
@@ -3202,7 +3331,7 @@ def _run_check(options: argparse.Namespace) -> int:
         }
     else:
         said = {}
-        results = check_all(root, verifier, options.base_ref, said)
+        results = check_all(root, verifier, means, options.base_ref, said)
         payload = {
             "check": "fail" if any(results.values()) else "pass",
             "results": results,
@@ -3216,7 +3345,9 @@ def _run_check(options: argparse.Namespace) -> int:
             print(f"{label}: {line}" if label else line)
     payload["generator"] = GENERATOR_LINE.removeprefix("# Generator: ")
     payload["axiom_encode_version"] = _encoder_version()
-    if options.json is not None:
+    no_program = f"refused {NOT_BUILT} "
+    built = not any(why.startswith(no_program) for why in chain(*results.values()))
+    if options.json is not None and built:
         options.json.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n")
     failed = {label: items for label, items in results.items() if items}
     if failed:
@@ -3242,6 +3373,29 @@ def _encoder_version() -> str:
     return str(__version__)
 
 
+def is_inside(path: Path, folder: Path) -> bool:
+    """Whether a path is a folder or below it. The disk may know the folder by other
+    spellings too, so the files are compared and not the names."""
+
+    path = path.resolve()
+    there = (one for one in (path, *path.parents) if one.exists())
+    return folder.exists() and any(one.samefile(folder) for one in there)
+
+
+def _are_one_file(one: Path, other: Path) -> bool:
+    """Whether both names are one file. Only the disk knows which names it takes for one,
+    so it's asked in a new folder beside them. The named files aren't touched."""
+
+    one, other = one.resolve(), other.resolve()
+    if one.exists() or other.exists():
+        return one.exists() and other.exists() and one.samefile(other)
+    if not one.parent.samefile(other.parent):
+        return False
+    with tempfile.TemporaryDirectory(dir=one.parent) as folder:
+        (Path(folder) / one.name).touch()
+        return (Path(folder) / other.name).exists()
+
+
 def run_programs(argv: Iterable[str]) -> int:
     """Entry point of ``axiom-encode programs``."""
 
@@ -3261,7 +3415,7 @@ def run_programs(argv: Iterable[str]) -> int:
     if not args or args[0] != "assemble":
         print(
             "usage: axiom-encode programs assemble --root R --slot-map S "
-            "(--dry-run | --check)\n"
+            "--composer C --engine E (--dry-run | --check)\n"
             "       axiom-encode programs slots --root R --program P\n"
             "       axiom-encode programs amounts --root R --program-file P "
             "--composer C --engine E --from DAY --to DAY\n"
@@ -3278,28 +3432,34 @@ def run_programs(argv: Iterable[str]) -> int:
     if not options.dry_run:
         print(
             "programs assemble: only --dry-run or --check is available; the command "
-            "never writes into the checkout",
+            "writes no program into the checkout",
             file=sys.stderr,
         )
         return 2
+    from axiom_encode.program_build import assemble_and_build, load_means
+
     root = options.root.resolve()
     for flag, path in (("--emit", options.emit), ("--json", options.json)):
-        if path is None:
-            continue
-        target = path.resolve()
-        if target == root or root in target.parents:
+        if path is not None and is_inside(path, root):
             print(f"programs assemble: {flag} must be outside --root", file=sys.stderr)
             return 2
     try:
+        if options.emit and options.json and _are_one_file(options.emit, options.json):
+            raise AssembleError("--emit and --json name one file")
         slot_map = load_slot_map(options.slot_map)
-        modules, *listed, years = _load_inputs(root, slot_map)
-        assembly = assemble(slot_map, modules, *listed, years)
+        inputs = _load_inputs(root, slot_map)
+        modules, *_, years = inputs
+        means = load_means(options)
+        assembly = assemble_and_build(root, slot_map, inputs, means)
+        if _not_built(assembly):
+            _print_report(assembly.report, None)
+            return 1
         comparison = None
         if not options.no_compare:
             current = root / slot_map.program_file
             if current.is_file():
                 comparison = compare(slot_map, modules, assembly, current, years)
-    except (OSError, AssembleError, FactsError, DatedRuleJoinError) as exc:
+    except (OSError, ValueError) as exc:
         print(f"programs assemble: {exc}", file=sys.stderr)
         return 2
     if options.emit is not None:
