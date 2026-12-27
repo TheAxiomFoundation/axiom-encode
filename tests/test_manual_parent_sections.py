@@ -126,7 +126,7 @@ def test_a_section_that_has_only_a_heading_gives_its_heading(tmp_path):
     # Not the titles of the manual and the chapter, and not the unit's own
     # heading, which has its place in the metadata file.
     assert context.text == f"--- {CHAPTER}/4.4 ---\n[heading: {heading}]\n\n"
-    assert "cannot be quoted" in sc.encoder_guidance(context)
+    assert "cannot be quoted" in " ".join(sc.encoder_guidance(context).split())
     review = evals.generalist_review_source(UNIT_TEXT, surrounding_context=context)
     assert heading in review.context_after
     # The heading is no text of the row, so it is not recorded as one.
@@ -282,6 +282,18 @@ def test_parents_that_are_too_long_stop_the_encode_and_are_named(tmp_path):
         assert long[:50] not in text
 
 
+def test_the_stop_names_a_parent_with_text(tmp_path):
+    long = "a" * (sc.PARENT_SECTION_TEXT_LIMIT + 1)
+    unit = f"{UNIT}.a"
+    rows = [
+        _row(f"{CHAPTER}/4.4.4.C", long, "4.4.4.C Destitute AGs"),
+        _row(UNIT, "", "4.4.4.C.3 Income before application"),
+        _row(unit, UNIT_TEXT, "Exclusions"),
+    ]
+    context = _context(tmp_path, rows, unit)
+    assert context.incomplete.page == f"{CHAPTER}/4.4.4.C"
+
+
 # -- the encoder and the reviewer ---------------------------------------------
 
 
@@ -312,6 +324,19 @@ def test_the_reviewer_reads_the_same_text_and_does_not_call_it_invented(tmp_path
     assert "contradicts the ancestor text" not in review.context_after
 
 
+def test_a_parent_heading_blocks_only_when_it_states_a_scope(tmp_path):
+    context = _context(tmp_path, _rows())
+    encoder = " ".join(sc.encoder_guidance(context).split())
+    assert "Most headings name only a subject" in encoder
+    assert "make no input that says which program a case is in" in encoder
+    review = sc.reviewer_guidance(context)
+    [rule] = [x for x in review.splitlines() if x.startswith("- The heading of a pa")]
+    # The rule for the unit's own heading, word for word, and one concrete case.
+    assert sc._SCOPE_OR_SUBJECT in rule
+    assert "one concrete case outside it" in rule
+    assert "Do not ask for an input that says which program a case is in" in rule
+
+
 # -- numbers that only the parent states --------------------------------------
 
 LEAD_INS = [
@@ -327,6 +352,7 @@ LEAD_INS = [
     [
         (f"{DOCUMENT}/part-x/a/5", f"{DOCUMENT}/part-x/a/5/b"),
         (f"{CHAPTER}/4.4.4.C", UNIT),
+        ("us-ms/manual/dom/400.12.04", "us-ms/manual/dom/400.12.04A"),
     ],
 )
 @pytest.mark.parametrize(("lead", "number"), LEAD_INS)

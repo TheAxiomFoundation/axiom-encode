@@ -458,10 +458,11 @@ def test_a_manual_section_is_read_with_the_sections_above_it(tmp_path):
     unit, limit = "us-xx/manual/m/chapter-4/4.4.2.B", "Only for farm workers."
     head = "--- THE SECTIONS ABOVE IT (not part of the unit; their text can limit"
 
-    def text_of(name, body):
+    def text_of(name, body, **parent):
         rows = [
             {"citation_path": c, "body": b, "source_url": "https://e.org/m.pdf", **DAY}
-            for c, b in ((f"{unit[:-4]}", body), (unit, "Count it."))
+            | extra
+            for c, b, extra in ((unit[:-4], body, parent), (unit, "Count it.", {}))
         ]
         release = _write_test_corpus_release(tmp_path / name, rows)
         case = _case(tmp_path, unit)
@@ -474,6 +475,8 @@ def test_a_manual_section_is_read_with_the_sections_above_it(tmp_path):
     # Never cut to the size of a unit near it.
     long = text_of("long", f"{'x' * 9_000} {limit}")
     assert limit in long.split("--- MODULE")[0]
+    bare = text_of("bare", "", heading="4.4 SNAP INCOME").split("--- MODULE")[0]
+    assert f"[{unit[:-4]}] 4.4 SNAP INCOME" in bare.split(head)[1]
     printed = text_of("printed", f"{limit} Count it.")
     assert f"[not shown: {unit[:-4]}, text-of-a-lower-row" in printed
     over = text_of("over", f"{'x' * 12_000} {limit}")

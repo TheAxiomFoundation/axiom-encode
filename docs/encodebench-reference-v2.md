@@ -372,7 +372,7 @@ one folder outside Git, because it holds modules and texts.
   |---|---|
   | A block of a page | all other blocks of the page |
   | Another page of a document, or another unit of a manual, a policy or a guidance | the unit before it and the unit after it, because a page break cuts sentences and lists; of a long one its near end |
-  | A section of a manual that stands below other sections with text | also the text of those sections, whole, in a part of its own before the module |
+  | A section of a manual that stands below other sections | also the text of those sections, whole, or the printed heading of one that has no text, in a part of its own before the module |
   | A part of a section of law | the widest text above it that fits (its section, or else its paragraph); of a longer one the stretch around the unit |
   | A whole section of law | nothing more: the units beside it are other sections |
 
