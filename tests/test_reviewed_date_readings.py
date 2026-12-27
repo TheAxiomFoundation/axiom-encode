@@ -886,7 +886,9 @@ def test_the_day_a_page_was_saved_bars_the_carry_as_it_bars_the_snapshot(
     saved, carried
 ):
     row = sde.metadata_start_dates(
-        {"sitemap_lastmod": saved}, date(2026, 7, 17), citation_path=CITE
+        {"sitemap_lastmod": saved},
+        source_as_of=date(2026, 7, 17),
+        citation_path=CITE,
     )
     found = refused(text=SILENT, start="2009-10-01", stated_metadata=row)
     assert (found == []) is carried
