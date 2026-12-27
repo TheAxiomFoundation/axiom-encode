@@ -1,4 +1,4 @@
-"""Check cases: the index, the bundle and the two families of runners.
+"""Check cases: the index, the bundle and the three families of runners.
 
 Sources, modules and cases are invented.
 """
@@ -315,7 +315,7 @@ def test_the_two_start_checks_answer_for_themselves(tmp_path, start):
 
 def test_a_start_case_needs_the_release_its_text_and_its_start(tmp_path, start):
     entry, release = start("2024-07-01")
-    with pytest.raises(cc.CheckCaseError, match="a start check"):
+    with pytest.raises(cc.CheckCaseError, match="needs the corpus: "):
         _run(tmp_path, entry)
     entry["start"] = "2020-01-01"
     with pytest.raises(cc.CheckCaseError, match="no start 2020-01-01"):
@@ -337,6 +337,87 @@ def test_publisher_notes_are_exempt_as_in_the_validator(tmp_path, start, monkeyp
     assert _run(tmp_path, entry, release)["answer"] == "refuse"
     monkeypatch.setattr(cc, "corpus_publisher_history_notes", lambda *a: object())
     assert _run(tmp_path, entry, release)["answer"] == "accept"
+
+
+# --- The empty-module check ------------------------------------------------
+
+MANUAL = "us-xx/manual/agency/chapter/block-1"
+RULE_TEXT = "A household must apply in the county where it lives."
+
+
+@pytest.fixture
+def empty(tmp_path):
+    """One empty module on a unit of an invented release; (entry, release)."""
+    from tests.test_evals import _write_test_corpus_release
+
+    def write(body=RULE_TEXT, heading=None, siblings=(), **module):
+        row = {
+            "citation_path": MANUAL,
+            "body": body,
+            "source_as_of": "2026-07-17",
+            "expression_date": "2026-07-17",
+            "heading": heading,
+        }
+        rows = [row]
+        for number, title in enumerate(siblings):
+            path = f"{MANUAL.rpartition('/')[0]}/sibling-{number}"
+            rows.append({**row, "citation_path": path, "heading": title})
+        release = _write_test_corpus_release(tmp_path / "corpus", rows)
+        module = {"format": "rulespec/v1", "rules": [], **module}
+        texts = {"module": safe_dump_yaml(module), "source": body}
+        return (
+            _add(tmp_path, "empty-one", cc.EMPTY_MODULE, MANUAL, texts),
+            release,
+        )
+
+    return write
+
+
+def test_an_empty_module_for_a_rule_is_refused(tmp_path, empty):
+    entry, release = empty()
+    assert _run(tmp_path, entry, release)["answer"] == "refuse"
+
+
+@pytest.mark.parametrize(
+    ("heading", "answer"), [("D. References", "accept"), (None, "refuse")]
+)
+def test_the_check_reads_the_heading_of_the_row(tmp_path, empty, heading, answer):
+    entry, release = empty("SI 00810.410 Infrequent Income", heading=heading)
+    assert _run(tmp_path, entry, release)["answer"] == answer
+
+
+@pytest.mark.parametrize(
+    ("siblings", "answer"), [(("Rent", "Repairs"), "accept"), (("Rent",), "refuse")]
+)
+def test_the_check_reads_the_siblings_of_the_row(tmp_path, empty, siblings, answer):
+    entry, release = empty(
+        "See the following for more information:\n\u2022 Rent\n\u2022 Repairs",
+        siblings=siblings,
+    )
+    assert _run(tmp_path, entry, release)["answer"] == answer
+
+
+@pytest.mark.parametrize(
+    "module",
+    [
+        {"rules": [{"name": "limit", "kind": "parameter"}]},
+        {"module": {"deferred_outputs": [{"output": "limit"}]}},
+    ],
+)
+def test_a_module_that_makes_no_such_claim_is_no_accept(tmp_path, empty, module):
+    entry, release = empty(**module)
+    with pytest.raises(cc.CheckCaseError, match="no such claim"):
+        _run(tmp_path, entry, release)
+
+
+def test_an_empty_module_case_needs_the_release_and_no_start(tmp_path, empty):
+    entry, _release = empty()
+    with pytest.raises(cc.CheckCaseError, match="needs the corpus: "):
+        _run(tmp_path, entry)
+    with pytest.raises(cc.CheckCaseError, match="needs the corpus release"):
+        cc.load_index(_index(tmp_path, entry, corpus=None))
+    with pytest.raises(cc.CheckCaseError, match="only for a start check"):
+        cc.load_index(_index(tmp_path, {**entry, "start": "2024-07-01"}))
 
 
 # --- The command -----------------------------------------------------------
@@ -406,4 +487,4 @@ def test_the_command_needs_a_case_and_the_release_of_a_start_case(
     assert _command(index, tmp_path, "--only", "nothing") == 2
     assert "no case has that text" in capsys.readouterr().err
     assert _command(index, tmp_path) == 2
-    assert "a start check" in capsys.readouterr().err
+    assert "needs the corpus: " in capsys.readouterr().err

@@ -1,0 +1,1 @@
+EncodeBench check cases can now hold an empty module: the encoder claimed that a unit states nothing to compute, and readers found a rule. The first 8 cases fail when `complete-source-unit:non-computational/unproven` lets such a claim pass.

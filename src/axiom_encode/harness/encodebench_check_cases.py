@@ -7,9 +7,11 @@ modules, tests and source texts stay in a local bundle, one folder per case::
     <bundle>/<case id>/tests.yaml     only for a check that reads the tests
     <bundle>/<case id>/source.txt
 
-Two families of checks can run. The paired-case check reads module, tests and
-source. The start-basis checks also need the corpus release: they read the row of
-the unit as the encoder does, and a case names the one start that it is about.
+Three families of checks can run. The paired-case check reads module, tests and
+source. The other two also need the corpus release, because they read the row of
+the unit as the encoder does. A start-basis case names the one start that it is
+about. An empty-module case has a module without rules: it asks if the check
+believes the claim that the unit states nothing to compute.
 
 A case is ``active`` or ``known_open``. An active case fails when the check gives
 the other answer. A known open case shows a defect that is not fixed: the wrong
@@ -31,7 +33,11 @@ import yaml
 
 from axiom_encode import __version__
 from axiom_encode.corpus_resolver import resolve_local_corpus_source
-from axiom_encode.harness import source_completeness, start_date_evidence
+from axiom_encode.harness import (
+    non_computational,
+    source_completeness,
+    start_date_evidence,
+)
 from axiom_encode.harness import validator_pipeline as pipeline
 from axiom_encode.harness.encodebench_starts import BoundRelease, is_calendar_date
 from axiom_encode.harness.publisher_history_notes import corpus_publisher_history_notes
@@ -43,7 +49,10 @@ START_CHECKS = (
     start_date_evidence.CHECK_START_WITHOUT_BASIS.id,
     start_date_evidence.CHECK_SNAPSHOT_START_WITH_STATED_DATE.id,
 )
-CHECKS = (PAIRED_CASES, *START_CHECKS)
+EMPTY_MODULE = non_computational.CHECK_NON_COMPUTATIONAL_UNPROVEN.id
+#: These read the row of the unit in the corpus release.
+RELEASE_CHECKS = (*START_CHECKS, EMPTY_MODULE)
+CHECKS = (PAIRED_CASES, *RELEASE_CHECKS)
 
 ACCEPT, REFUSE = "accept", "refuse"
 ACTIVE, KNOWN_OPEN = "active", "known_open"
@@ -82,7 +91,7 @@ class CheckCase:
 @dataclass(frozen=True)
 class CheckIndex:
     cases: tuple[CheckCase, ...]
-    #: ``release`` and ``release_content_sha256``, needed by a start check.
+    #: ``release`` and ``release_content_sha256``, for ``RELEASE_CHECKS``.
     corpus: Mapping[str, str] | None
     sha256: str
 
@@ -225,9 +234,9 @@ def load_index(path: Path) -> CheckIndex:
             "expected texts",
         )
     _need(
-        corpus is not None or all(c.check not in START_CHECKS for c in cases),
+        corpus is not None or all(c.check not in RELEASE_CHECKS for c in cases),
         str(path),
-        "a start check needs the corpus release",
+        "a start or empty-module check needs the corpus release",
     )
     return CheckIndex(cases, corpus, hashlib.sha256(raw).hexdigest())
 
@@ -292,20 +301,52 @@ def _paired_case_findings(case: CheckCase, texts: Mapping[str, str]) -> int:
     return sum(str(getattr(i, "check", "")) == case.check for i in analysis.issues)
 
 
-def _start_findings(
+def _row_and_payload(
     case: CheckCase, texts: Mapping[str, str], release: BoundRelease
-) -> int:
+) -> tuple[Any, dict[str, Any]]:
+    """The unit's row in the release, with the case's text, and the module."""
     where = f"case {case.case_id}"
-    _need(not isinstance(release, str), where, f"a start check: {release}")
+    _need(not isinstance(release, str), where, f"needs the corpus: {release}")
     resolved = resolve_local_corpus_source(case.citation, release)
-    source = texts["source"]
-    _need(resolved.body == source, where, "the release has another source text")
+    _need(
+        resolved.body == texts["source"], where, "the release has another source text"
+    )
     payload = _yaml(texts["module"], f"{where}: module")
     _need(
         isinstance(payload, dict) and payload.get("format") == "rulespec/v1",
         where,
         "the module is no rulespec/v1, so the validator does not run this check",
     )
+    return resolved, payload
+
+
+def _empty_module_findings(
+    case: CheckCase, texts: Mapping[str, str], release: BoundRelease
+) -> int:
+    resolved, payload = _row_and_payload(case, texts, release)
+    _need(
+        non_computational.is_empty_module_claim(payload),
+        f"case {case.case_id}",
+        "the module has a rule or a deferral, so it makes no such claim",
+    )
+    issues, _proof = non_computational.non_computational_unit_issues(
+        payload,
+        resolved.body,
+        corpus_citation_path=case.citation,
+        unit_heading=non_computational.corpus_unit_heading(case.citation, release),
+        sibling_headings=non_computational.corpus_sibling_headings(
+            case.citation, release
+        ),
+    )
+    return len(issues)
+
+
+def _start_findings(
+    case: CheckCase, texts: Mapping[str, str], release: BoundRelease
+) -> int:
+    where = f"case {case.case_id}"
+    resolved, payload = _row_and_payload(case, texts, release)
+    source = texts["source"]
     evidence = start_date_evidence.candidate_start_date_evidence(
         case.citation, {"source_attestation": resolved.to_attestation()}, release
     )
@@ -344,6 +385,8 @@ def run_case(case: CheckCase, bundle: Path, release: BoundRelease) -> dict[str, 
     texts = _files_of(case, bundle)
     if case.check == PAIRED_CASES:
         findings = _paired_case_findings(case, texts)
+    elif case.check == EMPTY_MODULE:
+        findings = _empty_module_findings(case, texts, release)
     else:
         findings = _start_findings(case, texts, release)
     answer = REFUSE if findings else ACCEPT

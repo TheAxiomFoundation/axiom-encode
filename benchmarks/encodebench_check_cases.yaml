@@ -3,6 +3,102 @@ corpus:
   release: us-rulespec-2026-12-15-ecfr-273-4-stored-text
   release_content_sha256: 5f87cbf00e36278f9ab0977700bd945403196bf687b4831e68087d0a0cb75cfd
 cases:
+- id: empty-us-il-manual-dhs-csmm-17455-block-3
+  citation: us-il/manual/dhs/csmm/17455/block-3
+  check: complete-source-unit:non-computational/unproven
+  expect: refuse
+  status: active
+  inputs:
+    module_sha256: 536a3f461f17892f9b8d380e528cf88b2d2214a9340bd92cf4c75d693f10c171
+    source_sha256: 8de4606bd6bd3bc4adf9a4c1bd91a89a6e614c52f8f1ec91ceec49805980614c
+  labels:
+    from: readers
+    readers: 2
+    read_on: '2026-12-25'
+- id: empty-us-pa-manual-dhs-snap-504-application-504-2-place-of-application-block-1
+  citation: us-pa/manual/dhs/snap/504-application-504-2-place-of-application/block-1
+  check: complete-source-unit:non-computational/unproven
+  expect: refuse
+  status: active
+  inputs:
+    module_sha256: 02b4b98a31447fc59b8462b25a1d8b38db3607d2b1b20fea5a9e889b7b654625
+    source_sha256: ea7cc1adfc2fa1c7f5ff8760e37a7c665f41a8ccc574a0ef71eb89518ecabf8f
+  labels:
+    from: readers
+    readers: 2
+    read_on: '2026-12-25'
+- id: empty-us-pa-manual-dhs-snap-511-living-arrangements-511-2-homeless-persons-block-4
+  citation: us-pa/manual/dhs/snap/511-living-arrangements-511-2-homeless-persons/block-4
+  check: complete-source-unit:non-computational/unproven
+  expect: refuse
+  status: active
+  inputs:
+    module_sha256: 037825a7557ac850cb5b7d466a64e100ee5746776b6987ba27b99025682be082
+    source_sha256: 4da006fc6ee876a25b39402edcb1296523c2b6957a9fd07197b66f34d4f96ed5
+  labels:
+    from: readers
+    readers: 2
+    read_on: '2026-12-25'
+- id: empty-us-regulation-7-273-5-b-11-iii
+  citation: us/regulation/7/273/5/b/11/iii
+  check: complete-source-unit:non-computational/unproven
+  expect: refuse
+  status: active
+  inputs:
+    module_sha256: c0281739516d4f647c09af3dfc98ea27afaf27682fea337a74cf300ffd79b0f3
+    source_sha256: 841efd7958e662b2b27b39d2be4b190e8ec83d59f33a921a817885db2dda1d49
+  labels:
+    from: readers
+    readers: 2
+    read_on: '2026-12-25'
+- id: empty-us-statute-26-1-f-5
+  citation: us/statute/26/1/f/5
+  check: complete-source-unit:non-computational/unproven
+  expect: refuse
+  status: active
+  inputs:
+    module_sha256: 76dbeefd7ee502102b87992845eaaf80b004ef1c33ccc1a66001d615971562bd
+    source_sha256: d14634175e7351ee6d837194350a5b6dfdbca3e341024b8c181f620277782c9b
+  labels:
+    from: readers
+    readers: 2
+    read_on: '2026-12-25'
+- id: empty-us-statute-42-1397jj-a-12
+  citation: us/statute/42/1397jj/a/12
+  check: complete-source-unit:non-computational/unproven
+  expect: refuse
+  status: active
+  inputs:
+    module_sha256: 2defb2e01afdcdb8158581890a9af30cc398c7ac9ba31c15a83b6cfa6d2b6d45
+    source_sha256: 3ccf89ac5ad6a751db7cc4bf0b767744acb8d2b42589df78a0efe698abf3209d
+  labels:
+    from: readers
+    readers: 2
+    read_on: '2026-12-25'
+- id: empty-us-ut-manual-dws-eligibility-manual-100-general-information-and-provisions-106-customer-responsibilities-htm-block-4
+  citation: us-ut/manual/dws/eligibility-manual/100-general-information-and-provisions-106-customer-responsibilities-htm/block-4
+  check: complete-source-unit:non-computational/unproven
+  expect: refuse
+  status: active
+  inputs:
+    module_sha256: b0fd792d178f19d4b09c519659aaa40646ee6e9a0d05748c98551789f8aec4e3
+    source_sha256: 6566c89ce7f64d853400be10a6b54f98a29e946fd599fe380942fa61cd38d591
+  labels:
+    from: readers
+    readers: 2
+    read_on: '2026-12-25'
+- id: empty-us-vt-manual-dcf-3squaresvt-1700-deductions-block-47
+  citation: us-vt/manual/dcf/3squaresvt/1700-deductions/block-47
+  check: complete-source-unit:non-computational/unproven
+  expect: refuse
+  status: active
+  inputs:
+    module_sha256: 347574b8082e1666bb36ebae5b611238828de7161408b8c9c255e99a4c96f09a
+    source_sha256: 470ac3670f490772cd4f98115d5c84e8b93040b48ea111ca07f8bba695e254a5
+  labels:
+    from: readers
+    readers: 2
+    read_on: '2026-12-25'
 - id: start-us-al-regulation-660-4-2-12-block-1-1993-08-10
   citation: us-al/regulation/660-4/2/12/block-1
   check: complete-source-unit:effective-date/start-without-basis
@@ -379,22 +475,6 @@ cases:
     read_on: '2026-12-24'
   tracking:
     issue: 2941
-- id: start-us-ut-regulation-admin-rules-r986-200-block-1-2022-10-24
-  citation: us-ut/regulation/admin-rules/r986/200/block-1
-  check: complete-source-unit:effective-date/start-without-basis
-  expect: refuse
-  status: known_open
-  start: '2022-10-24'
-  inputs:
-    module_sha256: 1290997aa575221ef9b6b28ee8b68f78b9c94eb9839ca37d2f818702610fed90
-    source_sha256: 6e0d60bf87c312e9dba3f9a8507f003d43219f28852e0d8701b2c9791dff1653
-    policy_commit: b5411cb43f5c28dd7893f935733d9a041b638200
-  labels:
-    from: readers
-    readers: 2
-    read_on: '2026-12-24'
-  tracking:
-    issue: 2941
 - id: start-us-regulation-47-54-403-2021-12-01
   citation: us/regulation/47/54/403
   check: complete-source-unit:effective-date/start-without-basis
@@ -582,6 +662,22 @@ cases:
   inputs:
     module_sha256: af583d53925c94a4e1140537193fc4451c2607cada2fcd8eed2004e563e716a0
     source_sha256: f628c0c01a1f61b94c95d7b3afae532ba6d1fc0b02520556b4873cc241c9c6b6
+    policy_commit: b5411cb43f5c28dd7893f935733d9a041b638200
+  labels:
+    from: readers
+    readers: 2
+    read_on: '2026-12-24'
+  tracking:
+    issue: 2941
+- id: start-us-ut-regulation-admin-rules-r986-200-block-1-2022-10-24
+  citation: us-ut/regulation/admin-rules/r986/200/block-1
+  check: complete-source-unit:effective-date/start-without-basis
+  expect: refuse
+  status: known_open
+  start: '2022-10-24'
+  inputs:
+    module_sha256: 1290997aa575221ef9b6b28ee8b68f78b9c94eb9839ca37d2f818702610fed90
+    source_sha256: 6e0d60bf87c312e9dba3f9a8507f003d43219f28852e0d8701b2c9791dff1653
     policy_commit: b5411cb43f5c28dd7893f935733d9a041b638200
   labels:
     from: readers
