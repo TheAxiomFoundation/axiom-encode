@@ -1,3 +1,7 @@
+## 0.2.2569
+
+- Read twelve texts of 26 U.S.C. 24 and 32 with the Code's own levels (#3359)
+
 ## 0.2.2568
 
 - Refuse the capture day under a text that starts the unit later (#3092)
