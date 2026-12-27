@@ -33,12 +33,12 @@ digest of the collection and of the assignment computed from it. The
 shard published a report, the digests and totals agree, and the kept counts add
 up to the collected ones.
 
-``ci_shard_seconds.json`` holds seconds per test file, and per test function
-for the slow ones. It only balances the shards; a stale or missing entry never
-drops a test. To refresh it, save the "Run tests" logs of a green run's shards
-and run::
+``ci_shard_seconds.json`` holds separate timings for ordinary and real_engine
+tests, which can share a file. A stale or missing entry never drops a test.
+To refresh each section, save that matrix's pytest step logs from a green
+run and replace the section with the output of::
 
-    python -m tests.ci_shards seconds shard-1.log shard-2.log ... > tests/ci_shard_seconds.json
+    python -m tests.ci_shards seconds shard-1.log shard-2.log ...
 
 No shard can be shorter than the slowest unit.
 """
@@ -277,8 +277,10 @@ def digest(
     return hashlib.sha256(lines.encode("utf-8")).hexdigest()
 
 
-def load_seconds(path: Path = SECONDS_PATH) -> dict[str, float]:
-    table = json.loads(path.read_text(encoding="utf-8"))
+def load_seconds(
+    path: Path = SECONDS_PATH, *, group: str = "ordinary"
+) -> dict[str, float]:
+    table = json.loads(path.read_text(encoding="utf-8"))[group]
     if not isinstance(table, dict) or not all(
         isinstance(key, str)
         and isinstance(value, int | float)

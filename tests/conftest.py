@@ -63,7 +63,9 @@ def pytest_collection_modifyitems(config, items):
         shard, shards = ci_shards.parse_shard(spec)
     except ValueError as error:
         raise pytest.UsageError(str(error)) from error
-    keep, report = ci_shards.select(tests, shard, shards, ci_shards.load_seconds())
+    group = "real_engine" if config.option.markexpr == "real_engine" else "ordinary"
+    seconds = ci_shards.load_seconds(group=group)
+    keep, report = ci_shards.select(tests, shard, shards, seconds)
     deselected = [item for item, kept in zip(items, keep, strict=True) if not kept]
     items[:] = [item for item, kept in zip(items, keep, strict=True) if kept]
     if deselected:

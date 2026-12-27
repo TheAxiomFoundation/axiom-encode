@@ -889,12 +889,12 @@ def test_conftest_refuses_a_malformed_shard(tmp_path):
 
 
 def test_seconds_table_names_test_files_and_functions():
-    table = ci_shards.load_seconds()
-
-    assert table
-    assert all(re.fullmatch(r"tests/[\w/]+\.py(::\S+)?", entry) for entry in table)
-    # Every function entry sits beside its file's entry, which bounds it.
-    assert all(entry.split("::", 1)[0] in table for entry in table)
+    for group in ("ordinary", "real_engine"):
+        table = ci_shards.load_seconds(group=group)
+        assert table
+        assert all(re.fullmatch(r"tests/[\w/]+\.py(::\S+)?", entry) for entry in table)
+        # Every function entry sits beside its file's entry, which bounds it.
+        assert all(entry.split("::", 1)[0] in table for entry in table)
 
 
 def test_seconds_come_from_a_run_tests_log():
