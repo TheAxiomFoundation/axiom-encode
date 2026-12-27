@@ -140,6 +140,9 @@ from axiom_encode.harness.text_number_forms import (
 from axiom_encode.harness.text_unchanged_since import (
     FIELD as UNCHANGED_SINCE_FIELD,
 )
+from axiom_encode.harness.text_unchanged_since import (
+    FIRST_SERVED as UNCHANGED_SINCE_FIRST_SERVED,
+)
 from axiom_encode.harness.text_unchanged_since import read_text_unchanged_since
 
 SCAFFOLD_START = date(1, 1, 1)
@@ -811,6 +814,23 @@ class StartDateEvidence:
     def snapshot_permitted(self, source_text: str) -> bool:
         return not self.snapshot_barriers(source_text)
 
+    def without_unchanged_since(self) -> StartDateEvidence:
+        """This evidence as if the row had no proved date; a bad field stays."""
+
+        stated = self.stated_metadata
+        if stated is None or stated.unchanged_since is None:
+            return self
+        without = replace(
+            stated,
+            unreadable_fields=tuple(
+                name
+                for name in stated.unreadable_fields
+                if name != UNCHANGED_SINCE_FIELD
+            ),
+            unchanged_since=None,
+        )
+        return replace(self, stated_metadata=without)
+
     def unchanged_since_start(self, source_text: str) -> date | None:
         """The date since which the corpus proves the text, when it is a basis.
 
@@ -825,16 +845,7 @@ class StartDateEvidence:
         stated = self.stated_metadata
         if stated is None or stated.unchanged_since is None:
             return None
-        without = replace(
-            stated,
-            unreadable_fields=tuple(
-                name
-                for name in stated.unreadable_fields
-                if name != UNCHANGED_SINCE_FIELD
-            ),
-            unchanged_since=None,
-        )
-        if not replace(self, stated_metadata=without).snapshot_permitted(source_text):
+        if not self.without_unchanged_since().snapshot_permitted(source_text):
             return None
         return stated.unchanged_since
 
@@ -3321,6 +3332,13 @@ def replacement_carry_refusal(
     states that the rule was in force on it, except in the modules of
     :data:`IN_FORCE_DECIDED_MODULES`.
 
+    The date since which the corpus proves the text unchanged
+    (``unchanged_since``) is not a date that the source states. A start on it is
+    judged as on a row without the field. So is an earlier start, but only when
+    the date is the publisher's first day, before which nothing can be compared;
+    else the publisher showed another text, or none, before it. A later start is
+    refused, because the text was already in force.
+
     One barrier of (2) can be lifted, by a second decision of the same day:
     a date that the unit text prints, when a reviewed record says of every
     printed date that it is no start of this rule
@@ -3363,6 +3381,20 @@ def replacement_carry_refusal(
         )
     if replaced.path in doubtful_start_modules():
         return "the replaced module is on the list of doubtful starts"
+    proved = (evidence.stated_metadata or MetadataStartDates()).unchanged_since
+    if proved is not None and start > proved:
+        return (
+            f"the corpus proves this text unchanged since `{proved}`, which is "
+            "before this start"
+        )
+    if proved not in (None, start, UNCHANGED_SINCE_FIRST_SERVED):
+        return (
+            f"before `{proved}` the publisher's text, the text above it or its "
+            "place was different, or the unit was not there"
+        )
+    # On the publisher's first day no earlier text can be compared, so the proof
+    # says nothing against an earlier start.
+    evidence = evidence.without_unchanged_since()
     if evidence.texts_above is None:
         return "the text above the unit was not read"
     later = _start_phrases_after_in(evidence.texts_above, start, month_as_day=1)
