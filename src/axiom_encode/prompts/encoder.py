@@ -24,16 +24,16 @@ SOURCE_SCOPE_PROTOCOL = """Source-scope protocol:
   source-stated unit-level output.
 - Put each yes/no or category fact on the thing that the source says it of.
   When the source decides about something that one person or household can have
-  more than once in the period (a payment, an expense, an asset, a policy, a
-  visit, a request), declare the facts about that thing, and the output that
-  decides about it, on an entity for that thing: a standard entity, or the
-  source's own noun in singular PascalCase.
+  more than once in the period (a payment, an expense, an asset, or any other
+  such thing), declare the facts about that thing, and the output that decides
+  about it, on an entity for that thing: a standard entity, or the source's own
+  noun in singular PascalCase.
 - Two-item test: take one person or household with two such things in the same
   period, one that meets the condition and one that does not. If no single
   input value gives the right answer for both, the input is on the wrong
   entity.
 - When the source states a result for the person or household from these things
-  ("when a payment is made for a child, the child is ..."), keep the result on
+  ("a household that has such an asset is not eligible"), keep the result on
   the person or household and read the things through a `data_relation` with
   `count_where` or `sum_where`.
 - Keep a fact on the person or household when the source states it of them, or
