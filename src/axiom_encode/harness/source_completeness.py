@@ -5436,26 +5436,69 @@ def recognize_source_structure(
                 ),
             )
         )
+    # So does a text of _US_CODE_EXACT_RECORDS, in exactly its stored characters.
+    exact = _us_code_exact_branches(
+        source_text, corpus_citation_path, sentence_markers=sentence_markers
+    )
+    if exact is not None:
+        return _with_display_paths(exact)
+    if view is None:
+        return _with_display_paths(
+            _recognize_source_structure(
+                source_text,
+                sentence_markers=sentence_markers,
+                leaf_roman_items=leaf_paragraph_roman_items(
+                    source_text, corpus_citation_path
+                ),
+            )
+        )
+    # The view has the offsets of `source_text`, so each excerpt is taken from
+    # the caller's text.
+    return _with_display_paths(
+        replace(branch, text=source_text[branch.start : branch.end].strip())
+        for branch in _us_code_outline_source_structure(
+            view, sentence_markers=sentence_markers
+        )
+    )
+
+
+def _us_code_exact_branches(
+    source_text: str, corpus_citation_path: str, *, sentence_markers: bool
+) -> tuple[SourceStructureBranch, ...] | None:
+    """Read a text of ``_US_CODE_EXACT_RECORDS``, or None for every other call.
+
+    None also where the record would lose a label that the text's reading without this
+    list has at that place, or where its closing sentence is refused.
+    """
+
+    if type(source_text) is not str or type(corpus_citation_path) is not str:
+        return None
+    records = [r for r in _US_CODE_EXACT_RECORDS if r[0] == corpus_citation_path]
+    if not records:
+        return None
+    digest = hashlib.sha256(source_text.encode("utf-8", "surrogatepass")).hexdigest()
+    for _path, sha256, length, closing in records:
+        if (sha256, length) == (digest, len(source_text)):
+            break
+    else:
+        return None
+    branches = _us_code_outline_source_structure(
+        source_text,
+        sentence_markers=sentence_markers,
+        readings=_us_code_outline_readings(source_text, without_earlier=True),
+    )
+    if closing is not None:
+        branches = _with_closing_sentence(branches, source_text, *closing)
     unlisted = _recognize_source_structure(
         source_text,
         sentence_markers=sentence_markers,
         leaf_roman_items=leaf_paragraph_roman_items(source_text, corpus_citation_path),
     )
-    listed = None
-    if view is not None:
-        listed = _with_closing_sentences(
-            _us_code_outline_source_structure(view, sentence_markers=sentence_markers),
-            view,
-            corpus_citation_path,
-        )
-    # A record has to keep every label that is read without it, at its place.
-    if listed is None or not _labels_at(unlisted) <= _labels_at(listed):
-        return _with_display_paths(unlisted)
-    # The view has the offsets of `source_text`, so each excerpt is taken from
-    # the caller's text.
-    return _with_display_paths(
+    if not branches or not _labels_at(unlisted) <= _labels_at(branches):
+        return None
+    return tuple(
         replace(branch, text=source_text[branch.start : branch.end].strip())
-        for branch in listed
+        for branch in branches
     )
 
 
@@ -5465,40 +5508,67 @@ def _labels_at(branches: Iterable[SourceStructureBranch]) -> set[tuple[int, str]
     return {(branch.start, branch.path[-1]) for branch in branches if branch.path}
 
 
-def _with_closing_sentences(
-    branches: tuple[SourceStructureBranch, ...], view: str, corpus_citation_path: str
-) -> tuple[SourceStructureBranch, ...] | None:
-    """End a list's labels before the sentences that close it (listed texts only).
+def _has_a_number(sentence: str) -> bool:
+    """Whether a sentence holds a number, in figures or words, but a section's."""
 
-    The sentences then belong to the provision above the list, which already owns the
-    text that no label below it takes. None if an entry names a label or a provision that
-    this text doesn't have, or no sentence follows the label's line.
+    rest = re.sub(r"\bsection \d+", " ", sentence, flags=re.IGNORECASE)
+    return any(map(str.isnumeric, rest)) or bool(
+        re.search(rf"\b{_ENGLISH_NUMBER_WORD}\b", rest, flags=re.IGNORECASE)
+    )
+
+
+def _with_closing_sentence(
+    branches: tuple[SourceStructureBranch, ...],
+    source_text: str,
+    label: tuple[str, ...],
+    owner: tuple[str, ...],
+) -> tuple[SourceStructureBranch, ...]:
+    """End a list before the sentence that closes it, or give no branches at all.
+
+    ``label`` is the last label of the list, and ``owner`` the provision above the list
+    that the Code prints the sentence at; ``()`` is the text itself. The sentence is one
+    line and all that stands between the label's own line and the owner's end. It holds
+    no number, because a limit is asked for only in the words before a list. The owner
+    has words of its own before the list, so that it is asked for at all.
     """
 
-    for citation, label, owner in _US_CODE_CLOSING_SENTENCES:
-        if citation != corpus_citation_path:
-            continue
-        paths = {branch.path: branch for branch in branches}
-        above = label[: len(owner)] == owner and (not owner or owner in paths)
-        if label not in paths or label == owner or not above:
-            return None
-        end = paths[label].end
-        line, _, sentences = view[paths[label].start : end].partition("\n")
-        if not sentences.strip() or sentences.lstrip().startswith("("):
-            return None
-        start = paths[label].start + len(line) + 1
-        branches = tuple(
-            replace(branch, end=start)
-            if branch.end == end and len(branch.path) > len(owner)
-            else branch
-            for branch in branches
-        )
-        if not owner:
-            whole = SourceStructureBranch(
-                (), "source-unit", "source unit", sentences, start, end
-            )
-            branches = (*branches, whole)
-    return branches
+    paths = {branch.path: branch for branch in branches}
+    if label[: len(owner)] != owner or label == owner:
+        return ()
+    if label not in paths or (owner and owner not in paths):
+        return ()
+    begin = paths[owner].start if owner else 0
+    end = paths[owner].end if owner else len(source_text)
+    line_end = source_text.find("\n", paths[label].start, end)
+    start, sentence = line_end + 1, source_text[line_end + 1 : end].strip()
+    first = min(
+        branch.start
+        for branch in branches
+        if len(branch.path) > len(owner) and branch.path[: len(owner)] == owner
+    )
+    own_words = _strip_source_clause_marker(source_text[begin:first])
+    if (
+        not sentence
+        or "\n" in sentence
+        or sentence.startswith("(")
+        or any(start <= branch.start < end for branch in branches)
+        or _has_a_number(sentence)
+        or not re.search(r"\w", own_words)
+    ):
+        return ()
+    branches = tuple(
+        replace(branch, end=start)
+        if branch.end == end and len(branch.path) > len(owner)
+        else branch
+        for branch in branches
+    )
+    if owner:
+        # The owner's text already runs to its end.
+        return branches
+    whole = SourceStructureBranch(
+        (), "source-unit", "source unit", sentence, start, end
+    )
+    return (*branches, whole)
 
 
 def _recognize_source_structure(
@@ -5811,7 +5881,11 @@ def _recognize_source_structure(
 
 
 def _us_code_outline_source_structure(
-    source_text: str, *, sentence_markers: bool
+    source_text: str,
+    *,
+    sentence_markers: bool,
+    readings: tuple[tuple[_OutlineMarker, ...], tuple[_OutlineMarker, ...]]
+    | None = None,
 ) -> tuple[SourceStructureBranch, ...]:
     """Recognize a listed record with the U.S. Code levels below a clause.
 
@@ -5825,7 +5899,7 @@ def _us_code_outline_source_structure(
     whether each of its paths is right.
     """
 
-    legacy, enhanced = _us_code_outline_readings(source_text)
+    legacy, enhanced = readings or _us_code_outline_readings(source_text)
     branches = _recognize_source_structure(
         source_text, sentence_markers=sentence_markers, qualified_markers=enhanced
     )
@@ -6067,9 +6141,7 @@ _NUMERIC_ROOT_PARENTHESIZED_LEGAL_OUTLINE_LEVELS = (
 # tuple of strings and integers has no mutable part to reach.
 # tests/test_parenthesized_outline_us_code_levels.py pins each listed record's
 # paths to the identifiers of the Office of the Law Revision Counsel. A further
-# record joins as one more entry with its own pinned test (axiom-encode#2366), and
-# only when somebody other than its author has compared every label's place with the
-# printed Code.
+# record joins as one more entry with its own pinned test (axiom-encode#2366).
 _US_CODE_OUTLINE_RECORDS: tuple[tuple[str, str, int], ...] = (
     # 42 U.S.C. 1396a(xx) in axiom-corpus version
     # 2026-06-29-pl-119-21-medicaid-community-engagement-r2026-07-15-
@@ -6080,81 +6152,94 @@ _US_CODE_OUTLINE_RECORDS: tuple[tuple[str, str, int], ...] = (
         "960a127405906a059cc725ff853780b2a13c385d8c4bc7f0279f2a70afd17dae",
         18643,
     ),
-    # Subsections and paragraphs of 26 U.S.C. 24 and 32 in axiom-corpus version
-    # 2026-12-26-usc-119-162-sections-24-32-152-title-26.
-    # tests/test_usc_26_outline_records.py holds the place of each of their labels.
+)
+
+
+# Subsections and paragraphs of 26 U.S.C. 24 and 32 in axiom-corpus version
+# 2026-12-26-usc-119-162-sections-24-32-152-title-26. Each reads its outline with the
+# U.S. Code levels below a clause, and only in exactly these characters: another
+# spelling of its line ends or a blank at its edge is another text. Each entry holds the
+# citation path, the SHA-256 and the length of the text. The fourth field names a
+# sentence without a label that closes a list: the last label of the list, and the
+# provision that the Code prints the sentence at, or ``()`` for the text itself.
+# tests/test_usc_26_outline_records.py holds the place of every label and sentence. A
+# further text joins only when somebody other than its author has compared them with the
+# printed Code.
+_US_CODE_EXACT_RECORDS: tuple[
+    tuple[str, str, int, tuple[tuple[str, ...], tuple[str, ...]] | None], ...
+] = (
     (
         "us/statute/26/24/d",
         "c54fb9972017129b144f483372b309efd17fa1bc6afa937175705b4d482c9698",
         2673,
+        (("1", "b", "ii", "ii"), ("1",)),
     ),
     (
         "us/statute/26/24/d/1",
         "9615aad1413bd212e35da1a5152ae4d3fafcdef0e099d13044cb2606cc781613",
         1301,
+        (("b", "ii", "ii"), ()),
     ),
     (
         "us/statute/26/24/j",
         "16f215b27fcf73f9bd31a586bf8fedc0cc6991ca08976dfa6474a2770f018674",
         2566,
+        None,
     ),
     (
         "us/statute/26/24/j/2",
         "fc6533e06682c9367466a37cd2b85a10445f0ec34dd2bb42c3ed5b9ee2cd59e3",
         2142,
+        None,
     ),
     (
         "us/statute/26/24/k",
         "4d6324b82a995216449a4116d2bbff169745439fb2dd9c3d4b4cf5e85e7197d5",
         3771,
+        None,
     ),
     (
         "us/statute/26/24/k/3",
         "9dc877784101c0b40b2a0133ba6f0c515789ab0e5e42cb45f9df13b0dd14db00",
         1613,
+        None,
     ),
     (
         "us/statute/26/32/c",
         "8953b8b4a7566173ad52d8e01d2dfed16be8ac1e5ec999a6dbaf65256133af56",
         5151,
+        None,
     ),
     (
         "us/statute/26/32/c/1",
         "46ba9c669dc3047cfd66ed199541b5ee5637b940162262e9f8b0a41cff519105",
         1957,
+        None,
     ),
     (
         "us/statute/26/32/d",
         "ebcbb2ee5636949762b2f1b6b6b11cc37362b0c9cd68a5511c21b7d70d764c1f",
         1043,
+        None,
     ),
     (
         "us/statute/26/32/d/2",
         "1395be83d7ee183b9ecf4d83ca4b68f39ee83567859bd3e3a375ed33b3919bb4",
         850,
+        None,
     ),
     (
         "us/statute/26/32/i",
         "5f4ef63652c1f8d38587f07a13a22159cfae502f5186226b057021eb9f4fb1a4",
         1349,
+        (("2", "e", "ii"), ("2",)),
     ),
     (
         "us/statute/26/32/i/2",
         "30635df9af7719339acc31e1f65d3b6b43747eaddd072dee099ac426b07c099b",
         1145,
+        (("e", "ii"), ()),
     ),
-)
-
-
-# Sentences without a label that close a list in a text of _US_CODE_OUTLINE_RECORDS.
-# Each entry holds the text's citation path, the label whose line they follow and the
-# provision that the Code prints them at; ``()`` is the text itself. The tests hold the
-# place where they start.
-_US_CODE_CLOSING_SENTENCES: tuple[tuple[str, tuple[str, ...], tuple[str, ...]], ...] = (
-    ("us/statute/26/24/d", ("1", "b", "ii", "ii"), ("1",)),
-    ("us/statute/26/24/d/1", ("b", "ii", "ii"), ()),
-    ("us/statute/26/32/i", ("2", "e", "ii"), ("2",)),
-    ("us/statute/26/32/i/2", ("e", "ii"), ()),
 )
 
 
@@ -6415,7 +6500,7 @@ def _qualified_parenthesized_legal_outline_markers(
 
 
 def _us_code_outline_readings(
-    source_text: str,
+    source_text: str, *, without_earlier: bool = False
 ) -> tuple[tuple[_OutlineMarker, ...], tuple[_OutlineMarker, ...]]:
     """Return the earlier and the U.S. Code readings of a listed record's outline.
 
@@ -6427,8 +6512,11 @@ def _us_code_outline_readings(
     U.S. Code level; otherwise it stays running text. Inline markers never get
     these levels. The earlier reading uses the same candidate markers without
     the U.S. Code levels, and the U.S. Code reading falls back to it when a
-    check below fails. The earlier reading can be empty, because subclauses that
-    stand between (A) and (B) hide that (B) follows (A).
+    check below fails.
+
+    The earlier reading is empty where subclauses stand between (A) and (B), because
+    they hide that (B) follows (A). With ``without_earlier`` the U.S. Code reading
+    counts there too.
     """
 
     line_matches = tuple(_PARENTHESIZED_OUTLINE_MARKER.finditer(source_text))
@@ -6486,6 +6574,8 @@ def _us_code_outline_readings(
     legacy, legacy_offsets = _parse_us_code_outline_markers(
         *parse_args, **parse_context
     )
+    if not legacy and not without_earlier:
+        return legacy, legacy
     wider_matches = _us_code_double_letter_line_matches(source_text, line_matches)
     if not wider_matches and not any(
         "(I)" in match.group("marker") for match in line_matches

@@ -241,8 +241,8 @@ def _whole_paragraph() -> str:
 def test_the_pair_of_the_ages_in_the_listed_paragraph(monkeypatch):
     """There the opening stands at (A)(ii). The ages at (II) keep their own demand."""
     cite, place, text = SECTION + "c/1", "no qualifying child", _whole_paragraph()
-    record = cite, hashlib.sha256(text.encode()).hexdigest(), len(text)
-    monkeypatch.setattr(sc, "_US_CODE_OUTLINE_RECORDS", (record,))
+    record = cite, hashlib.sha256(text.encode()).hexdigest(), len(text), None
+    monkeypatch.setattr(sc, "_US_CODE_EXACT_RECORDS", (record,))
     monkeypatch.setitem(TEXTS, cite, text)
     path, start, earlier, *rest = PLACES[place]
     opening, ages = "(ii) any other individual who ", "(II) such individual (or, if t"
