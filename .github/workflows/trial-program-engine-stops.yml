@@ -91,4 +91,4 @@ jobs:
           AXIOM_COMPOSE_REF: ${{ env.COMPOSER }}
         run: >-
           .venv/bin/pytest -s -o addopts='' --tb=short
-          tests/test_program_engine_stops.py tests/test_program_engine_persons.py
+          tests/test_program_engine_same_people.py
