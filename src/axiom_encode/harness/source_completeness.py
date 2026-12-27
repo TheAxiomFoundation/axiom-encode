@@ -13535,7 +13535,9 @@ def _principal_formula_clause_rules(
             )
         }
         uses_ancestor_binding = not path_rules
-        rounding_direction = _rounding_only_direction(clause.text)
+        rounding_direction = _rounding_only_direction(
+            reviewed_readings.as_rounding(clause, corpus_citation_path, source_text)
+        )
         clause_rules[clause] = {
             rule_name
             for rule_name in candidate_rules
@@ -35502,9 +35504,13 @@ def _companion_test_issues(
     require_rounding_clause_binding = len(rounding_obligations) > 1
     for obligation in rounding_obligations:
         branch, direction = obligation
-        source_formula_branches = _rounding_source_formula_branches(
-            branch,
-            formula_branches=formula_branches,
+        source_formula_branches = reviewed_readings.beside_roundings(
+            _rounding_source_formula_branches(
+                branch,
+                formula_branches=formula_branches,
+            ),
+            source_text,
+            readings,
         )
         rule_names = {
             name
@@ -51252,6 +51258,7 @@ def _source_rounding_obligations(
             source_text, branches=branches, corpus_citation_path=corpus_citation_path
         )
     )
+    reviewed = reviewed_readings.roundings(corpus_citation_path, source_text)
     for match in _ROUNDING_LANGUAGE.finditer(source_text):
         if _span_is_deferred(
             match.start(),
@@ -51289,7 +51296,11 @@ def _source_rounding_obligations(
         if nearest_lower_suffix is not None:
             matched_language += nearest_lower_suffix.group(0)
         direction = (
-            _rounding_direction_at(source_text, match.start(), clause_end)
+            next(
+                (f"{way}ward" for (a, b), way in reviewed if a <= match.start() < b),
+                None,
+            )
+            or _rounding_direction_at(source_text, match.start(), clause_end)
             or _rounding_direction(matched_language)
             or "downward"
         )

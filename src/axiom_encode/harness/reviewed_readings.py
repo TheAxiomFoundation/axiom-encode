@@ -19,6 +19,16 @@ from .reviewed_alternative_lists import text_sha256
 
 ROOT = Path(__file__).resolve().parents[3]
 EFFECTS = ("raises", "lowers")
+WAYS = ("up", "down")
+ROUNDING_QUESTIONS = (
+    "Does the passage ask for this direction for every amount, or does it depend on"
+    " the cents?",
+    "Is it an instruction for this program, or a remark on another one?",
+    "Does the same passage ask for another rounding?",
+    "Does the passage hold any other condition?",
+    "Is the unit a whole dollar, and is this the amount that the words name?",
+    "Does the formula round exactly this amount, to this unit and in this direction?",
+)
 FIELDS = set(
     "citation_path source_text_sha256 physical_start text reading operand_words reason not_examined reviewer_must_verify author reviewer reviewed_at review_evidence".split()
 )
@@ -31,6 +41,7 @@ EXTRA = {
     "joined_words": "pairs",
     "amount_row": "signs",
     "no_amount": "numbers",
+    "rounding": "rounding",
 }
 
 
@@ -368,6 +379,71 @@ def number_discharges(cite, text) -> tuple[StructuralLabelDischarge, ...]:
     return tuple(result)
 
 
+def validate_rounding(row):
+    """One instruction to round: its words, its direction, its unit and its amount."""
+    from . import source_completeness as sc
+    from . import validator_pipeline as vp
+
+    asked, text = row["rounding"], registry._literal(row["text"], "text")
+    require(isinstance(asked, dict))
+    require(set(asked) == {"words", "direction", "unit", "amount"})
+    require(asked["direction"] in WAYS and asked["unit"] == "whole dollar")
+    for field in ("words", "amount"):
+        registry._literal(asked[field], field)
+        require(asked[field].strip())
+    require(text.count(asked["words"]) == 1)
+    start = text.index(asked["words"])
+    verbs = [verb.start() for verb in sc._ROUNDING_LANGUAGE.finditer(text)]
+    require(len(verbs) == 1 and 0 <= verbs[0] - start < len(asked["words"]))
+    # "One cent through ninety-nine cents" is every amount with cents. Another number
+    # would be a limit or an amount of its own.
+    numbers = vp.extract_typed_numeric_inventory_occurrences_from_text(text)
+    require({abs(number.value) for number in numbers} <= {1, 99})
+    require(all(asks in row["reviewer_must_verify"] for asks in ROUNDING_QUESTIONS))
+
+
+def stands_apart(row, entries):
+    """Whether a passage shares no word with an entry of a kind other than no_amount."""
+    a, b = span(row)
+    return all(
+        other is row
+        or other["reading"] == "no_amount"
+        or other["citation_path"] != row["citation_path"]
+        or other["source_text_sha256"] != row["source_text_sha256"]
+        or span(other)[1] <= a
+        or b <= span(other)[0]
+        for other in entries
+    )
+
+
+def roundings(cite, text):
+    """The span and the direction of each passage with a reviewed rounding."""
+    return tuple(
+        (span(row), row["rounding"]["direction"])
+        for row in matching(cite, text)
+        if row["reading"] == "rounding"
+    )
+
+
+def as_rounding(branch, cite, text):
+    """The clause with a sentence that the check reads itself in place of each passage."""
+    value = branch.text
+    for passage, way in sorted(roundings(cite, text), reverse=True):
+        for a, b in local(branch, text, [passage]):
+            value = f"{value[:a]}rounded {way} to the nearest dollar{value[b:]}"
+    return value
+
+
+def beside_roundings(branches, text, rows):
+    """The clauses without the words of a passage: what a rounding call has to match."""
+    from dataclasses import replace
+
+    passages = [row for row in rows if "rounding" in row]
+    if not passages:
+        return branches
+    return tuple(replace(b, text=residual(b, text, passages)) for b in branches)
+
+
 def parse(raw):
     entries = {}
     number_ranges = {}
@@ -384,12 +460,14 @@ def parse(raw):
         )
         extra = EXTRA[row["reading"]]
         fields = FIELDS | ({extra} if extra else set())
-        if extra in ("pairs", "signs", "numbers"):
+        if extra in ("pairs", "signs", "numbers", "rounding"):
             require(set(row) == fields - {"operand_words"})
             if extra == "pairs":
                 validate_joined(row)
             elif extra == "signs":
                 validate_amount_row(row)
+            elif extra == "rounding":
+                validate_rounding(row)
             else:
                 validate_numbers(row)
         else:
@@ -468,6 +546,8 @@ def parse(raw):
                     and day >= law["from"]
                 )
             require(not result or names_the_fact_alone(row))
+    for row in entries.values():
+        require(row["reading"] != "rounding" or stands_apart(row, entries.values()))
     return tuple(entries.values())
 
 
@@ -570,7 +650,9 @@ def span(row):
 
 def numeric(rows):
     return tuple(
-        span(r) for r in rows if r["reading"] in ("names_a_class", "replaced_wording")
+        span(r)
+        for r in rows
+        if r["reading"] in ("names_a_class", "replaced_wording", "rounding")
     )
 
 
@@ -606,7 +688,11 @@ def residual(branch, text, rows):
     for a, b in local(
         branch,
         text,
-        [span(r) for r in rows if r["reading"] in ("hypothetical", "joint_condition")],
+        [
+            span(r)
+            for r in rows
+            if r["reading"] in ("hypothetical", "joint_condition", "rounding")
+        ],
     ):
         value = value[:a] + " " * (b - a) + value[b:]
     return value
@@ -998,6 +1084,10 @@ def evaluate(
 
     accepted = []
     for row in lookup(cite, text):
+        if "rounding" in row:
+            # The check asks for this rounding itself, so it needs no pair of cases here.
+            accepted.append(row)
+            continue
         if "fixed_by" in row and not stands_alone(row, text):
             # No evidence can meet such an entry, so it gives no steps either.
             continue

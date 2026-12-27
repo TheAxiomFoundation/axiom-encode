@@ -1,0 +1,1 @@
+A reviewed entry of the new kind `rounding` says which way the words of one passage round to a whole dollar. The complete-source check then asks for that rounding as it does for "rounded up to the nearest dollar" or "rounded down to the nearest dollar", and the reviewer of the entry answers six fixed questions. No entry is added.

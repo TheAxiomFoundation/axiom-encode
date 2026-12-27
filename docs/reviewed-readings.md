@@ -227,6 +227,44 @@ Record a listed place absent from both counts in `not_counted` only if it stands
 beside another listed number. Include the reason under its evidence table and
 replace each open finding during review.
 
+## Amounts that are rounded
+
+A `rounding` entry quotes one instruction to round, as short as its sentence allows:
+the instruction itself with the cents that it speaks of, and not the words beside it.
+In place of `operand_words`, `rounding` says what the passage asks for. The passage
+“Round the wage share up to the next full dollar if it has one cent through ninety-nine
+cents” has this entry.
+
+```json
+{"words": "Round the wage share up to the next full dollar", "direction": "up",
+ "unit": "whole dollar", "amount": "the wage share"}
+```
+
+`words` ask for the rounding. They stand once in the passage and hold its rounding verb,
+the only one there. `direction` is `up` or `down`, and `unit` is always `whole dollar`.
+`amount` names what is rounded, in the words of the page. The passage holds no number
+but 1 and 99, the ends of “one cent through ninety-nine cents”. Two roundings in one
+sentence are two entries. A passage shares no word with an entry of another kind than
+`no_amount`, or with another `rounding` entry.
+
+The check then reads the passage as it reads “rounded up to the nearest dollar” or
+“rounded down to the nearest dollar”, and compares the formula and the cases with that.
+The cents in the passage are part of the rounding, so they need no name and no pair of
+cases of their own. Everything outside the passage is asked for as before.
+
+`reviewer_must_verify` holds these questions word for word. The last one is about the
+formula under review, the others are about the page:
+
+* “Does the passage ask for this direction for every amount, or does it depend on the
+  cents?”
+* “Is it an instruction for this program, or a remark on another one?”
+* “Does the same passage ask for another rounding?”
+* “Does the passage hold any other condition?”
+* “Is the unit a whole dollar, and is this the amount that the words name?”
+* “Does the formula round exactly this amount, to this unit and in this direction?”
+
+The reviewer compares the unit with the formula.
+
 ## Slashes that join words
 
 A `joined_words` entry supplies `pairs` instead of `operand_words` and needs no
