@@ -16315,6 +16315,10 @@ Preferred principal output:
             basis_rule=True,
             stated_metadata=workspace.stated_metadata,
         )
+        # The title-month checks are not in this text, in the first prompt and in a
+        # retry: a change needs a measurement. The finding of a refused start in
+        # the retry feedback names them.
+        start_date_evidence = replace(start_date_evidence, title_months=())
         snapshot_barriers = start_date_evidence.snapshot_barriers(source_text)
         unchanged_since = start_date_evidence.unchanged_since_start(source_text)
         guidance_parts.append(
