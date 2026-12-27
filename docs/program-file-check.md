@@ -35,7 +35,7 @@ The second lock takes the signature check from `program_assemble` and asks the g
 - a pin refresh of any other file, under the conditions below,
 - a migration that corrects the metadata of an older file or gives its rules an end date, in the change that brings the migration's receipt.
 
-A page can pass here and still fail under a program because `programs assemble` requires a signed record with a time and an encoder run and checks that the newest signed record for the page lists that version.
+Below a program, `programs assemble --check` requires a signed record of the page that states a time and names an encoder run. The page's newest signed record has to list the page as it is now.
 
 A record with `manual_exception` doesn't count. The guard also replays a migration and compares the corpus release, the waivers and the encoder's version. This check doesn't.
 

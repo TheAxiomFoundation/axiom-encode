@@ -13,7 +13,7 @@ import re
 import subprocess
 import textwrap
 import typing
-from collections.abc import Mapping
+from collections.abc import Mapping, Set
 
 import pytest
 import yaml
@@ -1815,7 +1815,7 @@ def test_huge_literals_are_fast_and_not_recognized(literal, monkeypatch):
 
     monkeypatch.setattr(fn, "Fraction", CountingFraction)
     constructs = S.floor_constructs(S.formula_parts(f"min(x, {literal})"), {})
-    assert literal not in conversions
+    assert conversions == []
     assert [c.kind for c in constructs] == [_FNR]
 
 
@@ -2652,17 +2652,22 @@ def test_the_admissibility_lookup_equals_the_scan_over_units():
 
 
 def test_many_cited_units_do_not_slow_the_admissibility_check():
-    class Units(frozenset):
-        visits = 0
+    class Units(Set):
+        # Not a frozenset: a copy of one reads its units without __iter__.
+        def __init__(self, units):
+            self.units, self.visits = frozenset(units), 0
 
         def __iter__(self):
-            for unit in super().__iter__():
+            for unit in self.units:
                 self.visits += 1
                 yield unit
 
         def __contains__(self, unit):
             self.visits += 1
-            return super().__contains__(unit)
+            return unit in self.units
+
+        def __len__(self):
+            return len(self.units)
 
     path = "us/regulation/7/273/10/a"
     for size in (100, 400_000):
