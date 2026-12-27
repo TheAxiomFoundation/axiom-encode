@@ -8,6 +8,9 @@ name: Trial, stops on the program engine
 on:
   push:
     branches: [claude/trial-program-engine-stops]
+    paths:
+      - tests/test_program_engine_*.py
+      - src/axiom_encode/program_*.py
 
 permissions:
   contents: read
