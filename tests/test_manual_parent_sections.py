@@ -91,7 +91,7 @@ def test_a_lettered_item_gets_the_words_before_its_list(tmp_path):
     ],
 )
 def test_a_section_below_no_section_with_text_gets_nothing(tmp_path, path):
-    rows = _rows(_row(path, "Another rule."))
+    rows = _rows(_row(f"{CHAPTER}/form-4.4", LIMIT), _row(path, "Another rule."))
     assert not _context(tmp_path, rows, path)
 
 

@@ -64,12 +64,12 @@ or list item in the row of the section only. That text can limit what is below
 it ("This provision applies only to migrant or seasonal farm worker AGs."). A
 section gets the text of every section above it, outermost first. A row is a
 section above another when both come from the same document (the same source
-file, version and source URL) and the path says so: by a path segment
+file and source URL) and the path says so: by a path segment
 (``part-x/a/5`` above ``part-x/a/5/b``) or by a printed number (``4.4`` above
 ``4.4.2.B``). A table of contents limits nothing, so it is no parent: neither a
 contents page that is a document of its own nor a row that the corpus marks as
-contents (``unit_kind``). A parent whose row also prints the text of a row below it is
-reported and not given. When all parents together are longer than
+contents (``unit_kind``). A parent whose row also prints the text of a row
+below it is reported and not given. When all parents together are longer than
 ``PARENT_SECTION_TEXT_LIMIT`` none is given, nothing is cut, and the context is
 *incomplete*, as for a page that is too long. A unit that is a PDF page or a
 block of a page has no parent section.
@@ -895,14 +895,22 @@ def _paths_above_section(citation_path: str) -> list[str]:
     return found
 
 
+def _has_no_parent_section(citation_path: str) -> bool:
+    """Whether the unit is no manual section: another class, a page, a block."""
+
+    return (
+        _MANUAL_PATH.fullmatch(citation_path) is None
+        or _PAGE_OR_BLOCK.fullmatch(citation_path.rpartition("/")[2]) is not None
+    )
+
+
 def _same_document(upper: ActiveCorpusBodyRow, lower: ActiveCorpusBodyRow) -> bool:
-    """Both rows state the same source file, version and source URL."""
+    """Both rows state the same source file and the same source URL."""
 
     return (
         bool(upper.source_url and upper.row.source_path)
         and upper.source_url == lower.source_url
         and upper.row.source_path == lower.row.source_path
-        and upper.row.version == lower.row.version
     )
 
 
@@ -911,7 +919,7 @@ def parent_sections(
 ) -> SurroundingContext:
     """The text of the manual sections above ``citation_path``."""
 
-    if citation_path not in rows:
+    if citation_path not in rows or _has_no_parent_section(citation_path):
         return SurroundingContext()
     given: list[AncestorText] = []
     unproven: list[UnprovenText] = []
@@ -972,10 +980,7 @@ def surrounding_context(
         top, build = parents[-1], ancestor_texts
     elif block is not None:
         top, build = block.group("page"), page_blocks
-    elif (
-        _MANUAL_PATH.fullmatch(citation_path)
-        and _PAGE_OR_BLOCK.fullmatch(citation_path.rpartition("/")[2]) is None
-    ):
+    elif not _has_no_parent_section(citation_path):
         top, build = "/".join(citation_path.split("/")[:3]), parent_sections
     else:
         return SurroundingContext()
