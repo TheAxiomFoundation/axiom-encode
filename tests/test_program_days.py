@@ -9,6 +9,7 @@ import pytest
 import yaml
 
 from axiom_encode import program_assemble as pa
+from tests.program_stand_in import without_the_tools  # noqa: F401
 from tests.test_program_assemble_joins import Program, _since, _usd, _yes
 
 YEAR = {"period": "2027-01", "until": "2027-12-31"}
