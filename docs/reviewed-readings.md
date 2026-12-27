@@ -137,7 +137,7 @@ For a New Zealand row with publisher labels, that count doesn't read this list.
 
 Record a one-line `reason`, nonempty sentence lists `not_examined` and
 `reviewer_must_verify`, `author`, a different person or model as `reviewer`,
-ISO `reviewed_at` and an existing repository file as `review_evidence`. An
+ISO `reviewed_at` (the UTC day, not a later one) and an existing repository file as `review_evidence`. An
 installed package doesn't hold that file, so only a checkout looks for it.
 Use `pending-owner-review` with a null date only locally or in draft.
 Check the exact source and proof, add positive and negative tests and run
