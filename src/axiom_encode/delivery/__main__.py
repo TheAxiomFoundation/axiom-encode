@@ -1,4 +1,4 @@
-"""``python -m axiom_encode.delivery``: project, backtest, compare. Read-only."""
+"""``python -m axiom_encode.delivery``: project, backtest, compare, stages. Read-only."""
 
 from __future__ import annotations
 
@@ -18,6 +18,21 @@ from .config import load_config
 from .landings import REPLAY_VERSION, DoneEvent, replay_done_events
 from .projection import first_event_time, project_milestone, project_scope
 from .scope import apply_checklist, load_corpus_units, program_scopes
+from .stages import (
+    SCHEMA as STAGES_SCHEMA,
+)
+from .stages import (
+    attempts_from_rows,
+    build_timelines,
+    first_landed,
+    read_attempt_rows,
+    read_events,
+    read_review_records,
+    summarize,
+)
+from .stages import (
+    markdown as stages_markdown,
+)
 
 EVENTS_CACHE_SCHEMA = "axiom-encode/delivery-done-events/v1"
 
@@ -283,6 +298,108 @@ def cmd_compare(args: argparse.Namespace) -> int:
     return 0
 
 
+def _rule_kind_of(citation: str, attempts) -> str:
+    """Rule kind of the unit's latest readable candidate module (module only)."""
+    import yaml
+
+    from ..harness.encodebench_reference import classify_module
+
+    for attempt in reversed(list(attempts)):
+        if not attempt.clean or not attempt.candidate_path:
+            continue
+        path = Path(attempt.candidate_path)
+        try:
+            module = yaml.safe_load(path.read_text(encoding="utf-8"))
+        except (OSError, yaml.YAMLError, UnicodeDecodeError):
+            continue
+        if isinstance(module, dict):
+            return str(classify_module(module)["class"])
+    return "unknown"
+
+
+def _units_file(path: str) -> tuple[list[str], dict[str, str]]:
+    """Citations (first tab-separated field) and an optional program (second)."""
+    units: list[str] = []
+    programs: dict[str, str] = {}
+    try:
+        text = Path(path).read_text(encoding="utf-8")
+    except OSError as error:
+        raise SystemExit(f"--units: cannot read {path}: {error.strerror}") from None
+    for line in text.splitlines():
+        fields = [f.strip() for f in line.split("\t")]
+        citation = fields[0]
+        if not citation or citation.startswith("#") or citation in units:
+            continue
+        units.append(citation)
+        if len(fields) > 1 and fields[1]:
+            programs[citation] = fields[1]
+    return units, programs
+
+
+def cmd_stages(args: argparse.Namespace) -> int:
+    if args.no_open and args.at:
+        raise SystemExit("--no-open and --at exclude each other")
+    paths = sorted({p for pattern in args.results or [] for p in glob.glob(pattern)})
+    attempts = attempts_from_rows(read_attempt_rows(paths))
+    if not attempts:
+        print("warning: no attempt rows loaded from --results", file=sys.stderr)
+    missing = [p for p in args.review_records or [] if not Path(p).exists()]
+    if missing:
+        raise SystemExit(f"--review-records: no such path: {missing[0]}")
+    reviews = read_review_records(args.review_records or [])
+    try:
+        events, waits = read_events(args.events or [])
+    except (OSError, ValueError) as error:
+        raise SystemExit(f"--events: {error}") from None
+    # Stages with an input source; the open interval before any other stage
+    # is not attributed.
+    sources = {"first_attempt", "clean_candidate", "reviewer_verdict"}
+    if args.review_records:
+        sources.add("second_review")
+    if args.rulespec:
+        sources.add("landed")
+    sources |= {stage for unit in events.values() for stage in unit}
+    landed = {}
+    if args.rulespec:
+        done, _, _ = _events(args)
+        landed = first_landed(done)
+    try:
+        now = _when(args.at, datetime.now(tz=UTC)) if not args.no_open else None
+    except ValueError as error:
+        raise SystemExit(f"--at: {error}") from None
+    documents = []
+    texts = []
+    for spec in args.units:
+        label, sep, path = spec.partition("=")
+        if not sep:
+            raise SystemExit(f"--units: expected LABEL=FILE, got {spec!r}")
+        citations, programs = _units_file(path)
+        timelines = build_timelines(
+            citations,
+            programs=programs,
+            attempts=attempts,
+            review_times=reviews,
+            landed=landed,
+            events=events,
+            waits=waits,
+            now=now,
+            rule_kind_of=_rule_kind_of,
+            sources=sources,
+        )
+        summary = summarize(timelines, label=label, now=now)
+        if args.per_unit:
+            summary["timelines"] = [t.to_json() for t in timelines]
+        documents.append(summary)
+        texts.append(stages_markdown(summary))
+    _write(
+        {"schema": STAGES_SCHEMA, "sets": documents},
+        args.json_out,
+        "\n".join(texts),
+        args.markdown_out,
+    )
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m axiom_encode.delivery", description=__doc__
@@ -348,6 +465,45 @@ def build_parser() -> argparse.ArgumentParser:
     compare.add_argument("--reference-mix", required=True)
     compare.add_argument("--json-out")
     compare.set_defaults(func=cmd_compare)
+
+    stages = sub.add_parser(
+        "stages",
+        help="per-unit stage timeline: median/p90 per stage and the share of time per wait reason",
+    )
+    stages.add_argument(
+        "--units",
+        action="append",
+        required=True,
+        help="LABEL=FILE: one citation per line, optional tab and program; repeatable",
+    )
+    stages.add_argument(
+        "--results", action="append", help="attempt record files (glob)"
+    )
+    stages.add_argument(
+        "--review-records",
+        action="append",
+        help="folder or file of candidate review records (second review)",
+    )
+    stages.add_argument(
+        "--events",
+        action="append",
+        help="JSONL of stage events and wait windows (signing, trains, audits, served reads)",
+    )
+    stages.add_argument(
+        "--rulespec", help="policy repo clone (landed = first done on --rulespec-ref)"
+    )
+    stages.add_argument("--rulespec-ref", default="origin/main")
+    stages.add_argument("--events-cache", help="file to keep replayed done events")
+    stages.add_argument("--at", help="as-of time for open intervals (default: now)")
+    stages.add_argument(
+        "--no-open", action="store_true", help="count closed intervals only"
+    )
+    stages.add_argument(
+        "--per-unit", action="store_true", help="add each unit's timeline"
+    )
+    stages.add_argument("--json-out")
+    stages.add_argument("--markdown-out")
+    stages.set_defaults(func=cmd_stages)
     return parser
 
 
