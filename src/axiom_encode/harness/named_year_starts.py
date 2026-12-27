@@ -41,16 +41,17 @@ _AMOUNT = (
 _APPROPRIATED = r" (?:is |are )?(?:appropriated )?for "
 _LATER = r"(?:succeeding|subsequent|following)"
 # The words open a clause: a capital letter, or a small one at the start of the text,
-# behind a punctuation mark (also with "and"), a list mark of a clause or an amount. So "except for fiscal year
-# 2003 and each ..." and "shall not apply for ..." are no form.
+# behind a punctuation mark (also with "and") or a list mark of a clause. So "except for
+# fiscal year 2003 and each ..." and "shall not apply for ..." are no form. An amount in
+# front makes it form A, which ties the year to the version with that amount.
 _LIST_MARK = r"(?:^|[.;:] (?:(?:and|or) )?|\u2014 ?)(?:\([0-9A-Za-z]{1,6}\) ?)+"
 _OPENS = (
-    rf"(?:(?:^|\s)(?-i:(?=[FDI]))|(?:^|{_LIST_MARK}|[.;:,(\u2014\u2013] ?|[,;] and "
-    r"|\$ ?[\d,.]*\d(?: (?:million|billion))? )(?-i:(?=[fdi])))"
+    rf"(?:(?:^|\s)(?-i:(?=[FDI]))|(?:^|{_LIST_MARK}|[.;:,(\u2014\u2013] ?|[,;] and )"
+    r"(?-i:(?=[fdi])))"
 )
 # Behind the words the clause goes on. A capital letter or a bracket there shows that
 # they stand in a heading, and the text below it can name another year.
-_GOES_ON = r"(?-i:(?! ?[A-Z(]))"
+_GOES_ON = r"(?-i:(?! ?[A-Z(]|\. ?[\u2014\u2013]))"
 
 
 def _open_ended(unit: str) -> str:

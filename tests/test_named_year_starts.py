@@ -5,6 +5,7 @@ The real sentences are from the corpus release of 26 December 2026.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date
 
 import pytest
@@ -76,6 +77,20 @@ def test_the_same_amount_elsewhere_dates_nothing():
     assert named(text, "1992-10-01", formula="5000000", quotes=reserve) is None
 
 
+def test_an_amount_for_each_later_year_dates_only_its_own_version():
+    # 7 USC 2034(b)(2).
+    text = (
+        "(A) $1,000,000 for fiscal year 1996; (B) $5,000,000 for each of fiscal years "
+        "2008 through 2014; (C) $9,000,000 for each of fiscal years 2015 through 2018; "
+        "and (D) $5,000,000 for fiscal year 2019 and each fiscal year thereafter."
+    )
+    assert named(text, "2018-10-01", formula="5000000")
+    for other in ("9000000", "1000000", "x > 0"):
+        assert named(text, "2018-10-01", formula=other) is None
+    assert named(text, "2007-10-01", formula="5000000")
+    assert named(text, "2014-10-01", formula="9000000")
+
+
 # 42 USC 1396u(j): each amount stands behind its year.
 BEHIND = (
     "shall be for fiscal year 1991, $5,000,000, for fiscal year 1992, $10,000,000, for "
@@ -108,6 +123,7 @@ def test_an_amount_behind_its_year_is_not_the_amount_of_the_next_year(amount):
         ),
         # A rate, a fiscal year of a State, a year before the change of the calendar.
         ("20 percent for fiscal year 1996", "1995-10-01", "20"),
+        ("$5,000 for each of fiscal years 2006 or later", "2005-10-01", "5000"),
         ("$5,000 for State fiscal year 2006", "2005-10-01", "5000"),
         ("$5,000 for fiscal year 1976", "1975-10-01", "5000"),
         ("$5,000 for fiscal year 20061", "2005-10-01", "5000"),
@@ -148,10 +164,6 @@ def test_another_amount_or_wording_dates_nothing(text, start, formula):
             "1999-10-01",
         ),
         (
-            "(D) $5,000,000 for fiscal year 2019 and each fiscal year thereafter.",
-            "2018-10-01",
-        ),
-        (
             "$8.50; and (x) for fiscal year 2003 and each succeeding fiscal year—",
             "2002-10-01",
         ),
@@ -190,6 +202,7 @@ def test_the_open_forms_date_the_rule_that_quotes_them(text, start):
             "Payments; for fiscal year 1996 and each succeeding fiscal year For",
             "1995-10-01",
         ),
+        ("(C) For fiscal year 2003 and thereafter.— With respect to", "2002-10-01"),
         # The words do not open a clause.
         ("except for fiscal year 2003 and each succeeding fiscal year", "2002-10-01"),
         (
@@ -386,6 +399,17 @@ def test_a_printed_day_keeps_its_basis(tmp_path):
     good = payload(CODE, "2005-10-01", "283000000", text)
     [record] = sde.module_start_bases(good, body, evidence=ev)
     assert record.basis == "printed"
+
+
+def test_a_proof_of_the_stored_parent_does_not_date_a_slice(tmp_path):
+    text = "For fiscal year 2003 and each succeeding fiscal year, the rate rises."
+    _release, _attestation, body, ev = unit(tmp_path, CFR, text)
+    ev = replace(ev, unit_citation_paths=(f"{CFR}/a", CFR))
+    of_slice = payload(f"{CFR}/a", "2002-10-01", "x + 1", text)
+    of_parent = payload(CFR, "2002-10-01", "x + 1", text)
+    [good] = sde.module_start_bases(of_slice, body, evidence=ev)
+    [bad] = sde.module_start_bases(of_parent, body, evidence=ev)
+    assert (good.basis, bad.basis) == ("named_year", None)
 
 
 def test_a_quote_of_another_unit_dates_nothing(tmp_path):

@@ -790,12 +790,13 @@ versions), in this order (`start_basis`):
   - an amount for a period of fiscal years, only its first year;
   - "Beginning with fiscal year 2021" at the start of a clause;
   - "for fiscal year 2027 and each fiscal year thereafter" and "for fiscal year 1985 and
-    thereafter", at the start of a clause or behind an amount, and not in a heading.
+    thereafter", at the start of a clause and not in a heading.
 
   In a codified State title it is January 1 of the income tax year in "For the 2023
   income tax year and each income tax year thereafter", with the same two limits. An
   amount dates only a version whose formula is that amount, in a rule whose own proof
-  quotes the amount at that place. Every other form dates only a rule whose own proof
+  quotes the amount at that place (a quote of the bare amount holds for each place
+  where it stands). Every other form dates only a rule whose own proof
   quotes the words. The proof must cite the requested unit; one that cites the stored
   parent of a slice does not count. Not in the list: a rate for one fiscal year, an amount
   behind the year ("for fiscal year 1994, $1.67"), a fiscal year before 1977 (it began on
