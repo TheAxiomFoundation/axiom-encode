@@ -78,7 +78,7 @@ jobs:
           chmod 0755 "$launcher"
           "$launcher" --help > /dev/null
 
-      - name: Ask about a household without stated people
+      - name: Ask the program engine
         env:
           AXIOM_REQUIRE_REAL_ENGINE: "1"
           AXIOM_PROGRAM_RULES_ENGINE_ROOT: ${{ runner.temp }}/program-engine
@@ -88,4 +88,4 @@ jobs:
           AXIOM_COMPOSE_REF: ${{ env.COMPOSER }}
         run: >-
           .venv/bin/pytest -s -o addopts='' --tb=short
-          tests/test_program_engine_stops.py
+          tests/test_program_engine_stops.py tests/test_program_engine_lists.py

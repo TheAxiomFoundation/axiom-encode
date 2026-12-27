@@ -22,12 +22,12 @@ from tests.real_engine import require_program_tools
 from tests.test_program_assemble_check import COMMIT
 from tests.test_program_stops import (
     FORMS,
+    HELPERS,
     MANUAL,
     MONTH,
     PROGRAM_FILE,
     STOP,
     Program,
-    _forms,
 )
 
 #: The composer that rulespec-us pins loses the last day of a rule.
@@ -44,10 +44,21 @@ ANN = {
 }
 
 
+def _until_december(rule: dict) -> dict:
+    dated = [
+        {"effective_from": "2026-01-01", "effective_to": "2026-12-31", **version}
+        for version in rule.get("versions", ())
+    ]
+    return rule | {"versions": dated} if dated else rule
+
+
 def test_the_program_engine_stops_and_answers(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setattr(pa, "running_commit", lambda: COMMIT)
     program, tools = Program(tmp_path), require_program_tools()
-    _forms(program)
+    # This engine forgets the day of a page's rule too, if the rule has no last day.
+    # Then its numbers count as older, and the output is left out.
+    program.file("root", *map(_until_december, [*HELPERS, *FORMS.values()]))
+    program.map(outputs=tuple(FORMS))
     root, slot_map = program.root, pa.load_slot_map(program.slots)
     means = Means(Tools(tools.composer, tools.program_engine))
     asked = root, slot_map, pa._load_inputs(root, slot_map), means
