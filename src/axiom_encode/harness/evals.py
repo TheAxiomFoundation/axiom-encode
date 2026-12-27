@@ -14535,7 +14535,9 @@ def _write_eval_trace(
     _ensure_secure_eval_root(root)
     with _open_secure_eval_parent(root, relative, create=True) as (parent_fd, _):
         # Serialize name selection and publication. Closing the fd releases the lock.
-        fcntl.flock(parent_fd, fcntl.LOCK_EX)
+        # A file system without locks must not cost the run its trace.
+        with contextlib.suppress(OSError):
+            fcntl.flock(parent_fd, fcntl.LOCK_EX)
         attempt = 1
         while True:
             try:

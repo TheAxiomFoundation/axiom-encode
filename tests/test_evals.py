@@ -3835,6 +3835,16 @@ def test_retry_trace_for_long_legacy_slug(tmp_path):
     assert json.loads(second.read_text()) == {"try": 2}
 
 
+def test_retry_trace_on_a_file_system_without_locks(tmp_path, monkeypatch):
+    def refuse(*_args):
+        raise OSError("no locks here")
+
+    monkeypatch.setattr(evals_module.fcntl, "flock", refuse)
+    for name in ("case.json", "case~2.json"):
+        trace = evals_module._write_eval_trace(tmp_path, "runner", "case", {})
+        assert trace.name == name
+
+
 def test_model_eval_marks_each_encode_try_phase_in_order(tmp_path):
     """Inside an encode try, one generation walks prepare -> model call ->
     staging -> validation -> result recording, each a timeline phase."""
