@@ -767,9 +767,7 @@ class StartDateEvidence:
         return tuple(
             sorted(
                 value
-                for value in self.revision_dates
-                - self.metadata_dates
-                - self.unproved_revision_dates
+                for value in self.revision_dates - self.metadata_dates_as_recorded
                 if self.title_refusal(value) is None
             )
         )

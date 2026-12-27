@@ -118,8 +118,10 @@ def test_a_printed_day_counts_when_only_the_server_check_takes_the_field(
     """An effective field, and one day as revision, expression and server date."""
     body = f"Revised July 1, 2026\n{SILENT}" if printed else SILENT
     fields = {"manual_effective_date": "2025-10-01", "source_last_modified": VOLUME}
-    _ev, refused = starts(tmp_path, row(body=body, **fields))
+    ev, refused = starts(tmp_path, row(body=body, **fields))
     assert refused[VOLUME] == (None if printed else WITHOUT)
+    offered = sde.available_start_bases_text(ev, body)
+    assert "also where the unit text prints it" not in offered
 
 
 def test_an_unread_release_proves_no_line(monkeypatch):
