@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 from datetime import date
+from pathlib import Path
 
 import pytest
 
@@ -561,6 +562,49 @@ def test_every_row_above_the_unit_must_be_stored_with_its_text(tmp_path):
     assert _deep(tmp_path / "dated-section", dated, paragraph) is None
     part = _row("us/regulation/7/273", body=None, heading="Households in 2026")
     assert _deep(tmp_path / "dated-part", part, section, paragraph) is None
+
+
+def test_the_heading_of_an_ancestor_by_its_printed_number_decides(tmp_path):
+    path = "us/regulation/7/273/9.5"
+    url = proof()["compared_version"]["renderer_url"] + ".5"
+    version = {**proof()["compared_version"], "renderer_url": url}
+    field = proof(compared_version=version, compared="section_without_its_notes")
+
+    def start(name, label, heading):
+        rows = [
+            _row(SECTION, body="The following rules apply:", heading=heading),
+            _row(path, metadata={FIELD: field}),
+        ]
+        rows[0]["metadata"] = {
+            **(rows[0].get("metadata") or {}),
+            "section_label": label,
+        }
+        rows[1]["metadata"]["section_label"] = "273.9.5"
+        _release, _attestation, body, ev = _candidate(tmp_path / name, rows, path)
+        return ev.unchanged_since_start(body)
+
+    dated = "Effective October 1, 2026"
+    assert start("silent", "273.9", "Deductions") == date(2017, 1, 1)
+    assert start("dated", "273.9", dated) is None
+    assert start("another", "273.8", dated) == date(2017, 1, 1)
+
+
+def test_the_reader_is_part_of_the_code_that_decides_a_start():
+    from axiom_encode.harness import encodebench_starts, surrounding_context
+    from axiom_encode.harness import text_unchanged_since as reader
+
+    with_all = encodebench_starts.basis_code()["rule_sha256"]
+    for module_ in (reader, surrounding_context):
+        read = Path(module_.__file__).read_bytes()
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(
+                Path,
+                "read_bytes",
+                lambda path, file=module_.__file__, data=read, real=Path.read_bytes: (
+                    data + b"#" if str(path) == file else real(path)
+                ),
+            )
+            assert encodebench_starts.basis_code()["rule_sha256"] != with_all
 
 
 def test_rows_that_cannot_be_read_prove_nothing(tmp_path, monkeypatch):
