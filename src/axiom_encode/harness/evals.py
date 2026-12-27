@@ -14929,7 +14929,8 @@ _NAMED_PROVISION_INPUT_RULE = """\
   name. That another provision is not encoded yet is not a reason to defer.
   This replaces every rule elsewhere in this prompt that, because a cited
   provision is absent, deferred, empty or lacks the export, says to defer, to
-  stop, or not to create a local input, fact or Boolean for it. The
+  stop, not to create a local input, fact or Boolean for it, or not to emit a
+  formula or amount that leaves out a carve-out. The
   filing-status rules and the naming rule for completed federal-return amounts
   stay in force. So do the rule for the unit's own section, the missing-export
   clause for a Louisiana rate, and a required deferred-output contract, where
@@ -14945,9 +14946,12 @@ _NAMED_PROVISION_INPUT_RULE = """\
     never a local input;
   - an exception to a yes/no result (`except`, `unless`): the general rule
     `and not` one local Boolean for each cited provision, true when that
-    provision takes the case out (`disqualified_under_section_<section>`);
+    provision takes the case out (`excepted_under_section_<section>`);
   - an exception to an amount: the amount before the exception, as an output
-    whose name says so. Write no `else: 0` for the excepted case;
+    whose name says so, and a second output with `dtype: Judgment` and the
+    formula `not excepted_under_section_<section>`. Write no `else: 0` for the
+    excepted case. The tests need a pair of cases that differ only in the
+    Boolean of the exception;
   - `subject to` a cited limit: name the input for the limit being met or
     exceeded, never `subject_to_...`. `Notwithstanding section X` needs no
     input;
@@ -14955,8 +14959,11 @@ _NAMED_PROVISION_INPUT_RULE = """\
     other rules: no rule, no input, and no deferral. When it has a printed
     marker, cite that branch in the `source:` of the rule it relates to.
   Only when the whole unit says nothing but that another provision applies or
-  decides, write one deferred output for the unit, with the `reason` `Cannot be
-  computed until <provision> is encoded.` and no rules.
+  decides, write `module.status: deferred`, `rules: []`, and one deferred output
+  for the unit, with the `reason` `Cannot be computed until <provision, as the
+  text cites it> is encoded.`
+  When a filing-status rule forbids the input and no export exists, defer only
+  that output, with the same `reason`.
   Never set a value, rate, date, or condition for the cited provision: write
   only what this text prints, and leave the rest to the input.
 """
@@ -14972,12 +14979,21 @@ orders. Keep a deferral only on a ground that the branch coverage plan lists, or
 for a unit that says nothing but that another provision applies."""
 
 
+# From the text of `deferral/branch-dropped-from-output`; feedback can be a
+# plain string without its check id.
+_DEFERRAL_PATH_ONLY_TEXT = "but its otherwise precise reason cites exact source branch"
+
+
 def _named_provision_retry_item(item: str) -> str:
     """Replace the cross-reference deferral shape in one feedback item."""
 
     return retype(
         item,
-        item.replace(US_IMPRECISE_DEFERRAL_RETRY_SHAPE, _NAMED_PROVISION_RETRY_SHAPE),
+        item.replace(
+            US_IMPRECISE_DEFERRAL_RETRY_SHAPE,
+            # A deferral with a wrong path only needs the path that the item gives.
+            "" if _DEFERRAL_PATH_ONLY_TEXT in item else _NAMED_PROVISION_RETRY_SHAPE,
+        ).rstrip(),
     )
 
 
@@ -15121,7 +15137,8 @@ _DEFERRAL_GROUNDS = f"{_CROSS_REFERENCE_DEFERRAL_GROUND} {_BRANCH_DEFERRAL_GROUN
 # The two grounds keep their numbers without ground (1): other lines name
 # "ground (3)".
 _NAMED_PROVISION_DEFERRAL_GROUNDS = (
-    f"ground (2) or (3) holds: {_BRANCH_DEFERRAL_GROUNDS}"
+    "the named-provision rule asks for it, or ground (2) or (3) holds: "
+    f"{_BRANCH_DEFERRAL_GROUNDS}"
 )
 
 

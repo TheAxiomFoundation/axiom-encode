@@ -79,25 +79,32 @@ def test_a_us_statute_or_regulation_prompt_offers_an_input(tmp_path, citation):
     assert CROSS_REFERENCE_GROUND not in prompt
     # The repeal and the duty ground keep their numbers and their text.
     assert (
-        "DEFER a branch only when ground (2) or (3) holds: (2) the branch is a bare"
-        in prompt
+        "DEFER a branch only when the named-provision rule asks for it, or "
+        "ground (2) or (3) holds: (2) the branch is a bare" in prompt
     )
     assert "(3) the source is a statute or a U.S. federal regulation" in prompt
     for text in (
         "That another provision is not encoded yet is not a reason to defer. This "
         "replaces every rule elsewhere in this prompt that, because a cited "
         "provision is absent, deferred, empty or lacks the export, says to defer, "
-        "to stop, or not to create a local input, fact or Boolean for it.",
+        "to stop, not to create a local input, fact or Boolean for it, or not to emit a "
+        "formula or amount that leaves out a carve-out.",
         "The filing-status rules and the naming rule for completed federal-return "
         "amounts stay in force.",
         "the general rule `and not` one local Boolean for each cited provision, "
-        "true when that provision takes the case out",
-        "the amount before the exception, as an output whose name says so. Write "
-        "no `else: 0` for the excepted case",
+        "true when that provision takes the case out "
+        "(`excepted_under_section_<section>`)",
+        "the amount before the exception, as an output whose name says so, and a "
+        "second output with `dtype: Judgment` and the formula `not "
+        "excepted_under_section_<section>`. Write no `else: 0` for the excepted case.",
+        "`Notwithstanding section X` needs no input",
+        "When a filing-status rule forbids the input and no export exists, defer only "
+        "that output",
         "name the input for the limit being met or exceeded, never `subject_to_...`",
         "A number, rate, or date that this unit prints is a `kind: parameter` rule",
         "Only when the whole unit says nothing but that another provision applies "
-        "or decides, write one deferred output for the unit",
+        "or decides, write `module.status: deferred`, `rules: []`, and one deferred "
+        "output for the unit",
         "import its exact copied export when the context has one. Otherwise "
         "declare it as a local input of the rule that uses it",
         "Never let one input stand for the whole rule of this text",
@@ -182,7 +189,10 @@ def test_the_retry_guidance_follows_the_rule():
             named_provision_inputs=True,
         )
     )
-    assert "Keep or add a deferral only when: ground (2) or (3) holds: (2) the" in retry
+    assert (
+        "Keep or add a deferral only when: the named-provision rule asks for it, or ground (2) or (3) holds: (2) the"
+        in retry
+    )
     assert "follow the named-provision rule in the complete-source rules" in retry
     assert CROSS_REFERENCE_GROUND not in retry
     assert CROSS_REFERENCE_REASON not in retry
@@ -282,8 +292,12 @@ def test_a_unit_that_is_only_a_reference_needs_the_deferral(deferred, expected):
         },
         "rules": [],
     }
-    if not deferred:
+    if deferred:
+        module["module"]["status"] = "deferred"
+        assert vp.find_empty_rules_module_issues(yaml.safe_dump(module)) == []
+    else:
         del module["module"]["deferred_outputs"]
+        assert vp.find_empty_rules_module_issues(yaml.safe_dump(module))
     assert _completeness_checks(REFERENCE_UNIT, REFERENCE_TEXT, module) == expected
 
 
@@ -441,3 +455,93 @@ def test_the_forms_that_a_check_still_refuses(
     )
     module = _module(citation, source, formula, [], dtype=dtype)
     assert _placeholder_checks(monkeypatch, tmp_path, relative, module) == refused
+
+
+CREDIT = "credit_before_section_88888_c_exception"
+EXCEPTION = "excepted_under_section_88888_c"
+AMOUNT_EXCEPTION_TEXT = (
+    "Except as provided in section 88888(c), the credit is the countable expenses "
+    "less the support that the sponsor pays."
+)
+
+
+@pytest.mark.parametrize(
+    ("citation", "relative", "refused"),
+    [
+        ("us/regulation/7/999/4/c", "regulations/7-cfr/999/4/c.yaml", []),
+        ("us/statute/42/99999/a", "statutes/42/99999/a.yaml", ["exception"]),
+    ],
+)
+def test_the_amount_exception_form(monkeypatch, tmp_path, citation, relative, refused):
+    """The second output gives the exception its test pair."""
+
+    formula = "max(0, countable_expenses - support_paid)"
+    inputs = [("countable_expenses", "Money"), ("support_paid", "Money")]
+    module = _module(citation, AMOUNT_EXCEPTION_TEXT, formula, inputs, name=CREDIT)
+    prefix = f"us:{relative.removesuffix('.yaml')}"
+
+    def cases(with_exception):
+        built = []
+        for index, (expenses, support, excepted) in enumerate(
+            ((9, 2, False), (9, 2, True), (2, 9, False), (9, 0, False))
+        ):
+            case = {
+                "name": f"case_{index}",
+                "period": "2026",
+                "input": {
+                    f"{prefix}#input.countable_expenses": expenses,
+                    f"{prefix}#input.support_paid": support,
+                },
+                "output": {f"{prefix}#{CREDIT}": max(0, expenses - support)},
+            }
+            if with_exception:
+                case["input"][f"{prefix}#input.{EXCEPTION}"] = excepted
+                case["output"][f"{prefix}#no_section_88888_c_exception"] = (
+                    "not_holds" if excepted else "holds"
+                )
+            built.append(case)
+        return built
+
+    assert _completeness_checks(
+        citation, AMOUNT_EXCEPTION_TEXT, module, cases(False)
+    ) == ["complete-source-unit:tests/exception-pair-missing"]
+
+    second = _module(
+        citation,
+        AMOUNT_EXCEPTION_TEXT,
+        f"not {EXCEPTION}",
+        [(EXCEPTION, "Boolean")],
+        name="no_section_88888_c_exception",
+        dtype="Judgment",
+    )
+    module["rules"] += second["rules"]
+    module["inputs"] += second["inputs"]
+    assert (
+        _completeness_checks(citation, AMOUNT_EXCEPTION_TEXT, module, cases(True)) == []
+    )
+    assert _placeholder_checks(monkeypatch, tmp_path, relative, module) == refused
+
+
+@pytest.mark.parametrize("plain", [False, True])
+def test_a_retry_that_only_corrects_a_path_does_not_remove_the_deferral(plain):
+    item = (
+        "[complete-source-unit:deferral] `module.deferred_outputs[0].output` is "
+        "rooted at the source unit (`us:statutes/26/24/c#x`), but its otherwise "
+        "precise reason cites exact source branch (`a`). Preserve that branch in "
+        "the output path, for example `us:statutes/26/24/c/a#x`.\n"
+        + sc.US_IMPRECISE_DEFERRAL_RETRY_SHAPE
+    )
+    if not plain:
+        item = vp.ValidationIssue(
+            item, check=sc.CHECK_DEFERRAL_BRANCH_DROPPED_FROM_OUTPUT
+        )
+    retry = _flat(
+        evals._format_validation_retry_feedback(
+            [item],
+            deferral_anchor="us:statutes/26/24/c",
+            named_provision_inputs=True,
+        )
+    )
+    assert "for example `us:statutes/26/24/c/a#x`" in retry
+    assert "Required shape" not in retry
+    assert "Remove this deferral" not in retry

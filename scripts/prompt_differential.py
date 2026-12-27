@@ -188,7 +188,16 @@ TARGETS: tuple[Target, ...] = (
         "statutes/26/9999.yaml",
         "(a) Except as provided in section 9998, the example credit is $500.\n"
         "(b) The credit shall not apply to a taxpayer described in section 9997.\n",
+        expects=("Named-provision rule for this unit",),
+    ),
+    Target(
+        "us-statute-missing-dependency-not-complete",
+        "us/statute/26/9999",
+        "statutes/26/9999.yaml",
+        "(a) Except as provided in section 9998, the example credit is $500.\n"
+        "(b) The credit shall not apply to a taxpayer described in section 9997.\n",
         expects=("no copied context provides",),
+        complete_source_unit=False,
     ),
     Target(
         "us-statute-proration",
