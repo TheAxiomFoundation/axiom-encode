@@ -18495,7 +18495,9 @@ compatibility contracts does not apply to it. Keep each listed name with its
 listed interface when the source text states it. The entity is the exception: it
 follows the source text. When the source states the rule for a household or a unit
 and the list says `entity=Person`, or the other way round, keep the name and write
-the entity of the source. Never write a rule that the source text does not state
+the entity of the source. Keep the listed entity when the source only names the
+same group in other words, and for a name of the `Exact-oracle replacement
+contract`. Never write a rule that the source text does not state
 to keep a name: leave the name out. In both cases the harness reports the readers
 to fix.
 === BEGIN {IMPORTER_INTERFACE_FILE_NAME} ===
