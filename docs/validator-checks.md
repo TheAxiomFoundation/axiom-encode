@@ -2020,9 +2020,10 @@ one `count_where(rows, condition)` or one `table[key]`, with a name for each arg
 key that has a value of its own. With a branch, a second term, a number or a `rounding`
 field beside it, the amount has no value, as before. So give the sum or the cell a rule of
 its own and assert that rule in each case. The engine works out the amount of every case,
-so a wrong asserted amount fails there. What a reader loses: the check doesn't see which
-rows a sum adds up, so a sum over the wrong persons gets no finding. A printed limit on
-such an amount ("more than $35") is refused as before, and so is a rounding on a sum.
+so a wrong asserted amount fails there. A reviewer looks at which rows a sum adds up,
+which amount a share is taken of, whether each sum counts each person once, and what
+decides which branch applies. A printed limit on such an amount ("more than $35") is
+refused as before, and so is a rounding on a sum.
 
 **The phaseout definitions of Rev. Proc. 2026-35, section 3.06.** The section says twice
 that an amount is met by "adjusted gross income (or, if greater, earned income)". For
@@ -2275,12 +2276,10 @@ Limits:
 - No check asks how a module uses the year or "the province or territory you resided
   in at the end of the tax year" in this clause. The year only needs a named value, as
   any number does.
-- For pairs, such a form is now checked as if it had no marking. The false demand had
-  refused right and wrong modules alike, unless one of their pairs happened to fit the
-  heading's words. So a wrong module that no other check refuses passes now. Examples
-  are a module that leaves out "Only residents of Ontario can claim it." or "whichever
-  amount is less" in a sentence below the clause, and one that applies a condition to
-  only one of two outputs.
+- For pairs, such a form is checked as if it had no marking. A reviewer looks at the
+  sentences below the clause, such as "Only residents of Ontario can claim it." or
+  "whichever amount is less": is each one in the module, and does it apply to every
+  output that it belongs to?
 - A pair that was counted for the heading is now free for another condition, even for
   one with which it only shares a word. On form T2036, a pair about minimum tax counts
   for "If you must pay minimum tax and you were a resident of Manitoba" though nobody
