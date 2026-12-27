@@ -848,10 +848,10 @@ Three families of checks have a runner:
   release. Such a case names one start, and only a finding on that start counts.
   The case is judged as a new candidate without amendment context.
 - **The empty-module check** (`complete-source-unit:non-computational/unproven`)
-  judges a module without rules and deferrals. A `delegates` record is no rule. Such
-  a module claims that the unit states nothing to compute. The check believes it only for a proven form (a blank
-  page, a reference list and three more) and reads the heading of the row and of its
-  siblings for that proof.
+  judges a module without rules and deferrals; a `delegates` record is no rule.
+  Such a module claims that the unit states nothing to compute. The check believes
+  it only for a proven form (a blank page, a reference list and three more) and
+  reads the heading of the row and of its siblings for that proof.
 
 **First cases: 39 starts of landed statute and regulation modules**, each read by
 two blind readers who agree. Of the 19 right starts, main accepts 18 and refuses 1,
