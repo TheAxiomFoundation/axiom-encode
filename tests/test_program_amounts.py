@@ -656,7 +656,7 @@ def test_an_answer_ends_before_the_program_does() -> None:
     page = _derived("out", (_asked("pay"), "2020-01-01"))
     assert versions_missing(_program(page, answer), *asked) == []
     undated = _program(page, answer | {"versions": []})
-    with pytest.raises(CompileError, match="that begins from None to None, not for"):
+    with pytest.raises(CompileError, match="no assembled program has answers for"):
         versions_missing(undated, *asked)
     # Nothing else may end before the program does.
     for change in (
@@ -696,7 +696,9 @@ def test_an_answer_with_other_days_is_refused(period, days) -> None:
     page = _derived("out", (_asked("pay"), "2020-01-01"))
     program = _program(page, _an_answer(period, *days))
     for ask in (versions_missing, program_amounts.numbers_reached):
-        with pytest.raises(CompileError, match=f"answer_out is for a {period} that"):
+        with pytest.raises(
+            CompileError, match=f"has answers for these days: .*{period}"
+        ):
             ask(program, ["answer_out"], *YEAR)
 
 
@@ -723,8 +725,29 @@ def test_an_answer_is_asked_for_its_own_time_only(period, ends, asked, listed) -
         assert versions_missing(program, ["answer_out"], *asked) == []
         return
     for ask in (versions_missing, program_amounts.numbers_reached):
-        with pytest.raises(CompileError, match=f"a {period} that begins from 2027-01"):
+        with pytest.raises(
+            CompileError, match="no answer from .*, only from 2027-01-01 to"
+        ):
             ask(program, ["answer_out"], *asked)
+
+
+def test_all_answers_are_of_one_program() -> None:
+    page = _derived("out", (_asked("pay"), "2020-01-01"))
+
+    def ask(*answers: tuple[str, str], last=YEAR[1]) -> list:
+        made = [
+            _an_answer(period, (YEAR[0], ends)) | {"name": f"answer_{place}"}
+            for place, (period, ends) in enumerate(answers)
+        ]
+        names = [answer["name"] for answer in made]
+        return versions_missing(_program(page, *made), names, YEAR[0], last)
+
+    months, year = ("Month", "2027-12-01"), ("Year", YEAR[0])
+    assert ask(months, year) == ask(months, months) == []
+    # The answer of a shorter program, also if only its own days are asked.
+    for other in (months, year):
+        with pytest.raises(CompileError, match="no assembled program has answers for"):
+            ask(("Month", "2027-11-01"), other, last="2027-11-30")
 
 
 def test_an_answer_that_another_output_reads_has_to_be_there() -> None:

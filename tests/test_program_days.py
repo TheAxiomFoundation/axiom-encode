@@ -139,24 +139,29 @@ def test_an_answer_is_for_a_month_or_for_twelve(program: Program, period: str) -
 @pytest.mark.parametrize(
     ("period", "changes", "until", "refused"),
     [
-        # No month of the program begins on September 2, and no year in October.
-        ("Month", "2026-09-02", "2026-09-30", False),
-        ("Month", "2026-09-01", "2026-09-30", True),
-        ("Year", "2026-10-01", "2026-12-31", False),
-        ("Month", "2026-10-01", "2026-12-31", True),
+        # Each day of the program counts, also if no month or year begins on it.
+        ("Month", "2026-10-01", "2026-09-30", False),
+        ("Month", "2026-09-30", "2026-09-30", True),
+        ("Month", "2026-12-02", "2026-12-31", True),
+        ("Year", "2026-07-01", "2026-12-31", True),
+        ("Year", "2027-01-01", "2026-12-31", False),
     ],
 )
-def test_a_change_counts_only_where_a_period_can_begin(
-    program: Program, period, changes, until, refused
+@pytest.mark.parametrize("kind", ["parameter", "derived"])
+def test_a_change_counts_on_each_day_of_the_program(
+    program: Program, period, changes, until, refused, kind
 ) -> None:
     before = (date.fromisoformat(changes) - timedelta(days=1)).isoformat()
     versions = [
         {"effective_from": "2026-01-01", "effective_to": before, "formula": "7"},
         {"effective_from": changes, "formula": "high"},
     ]
-    high = _since(_usd("high", "9", kind="parameter"), "2027-10-01")
+    # An amount that is worked out keeps its first day here. An engine may forget it.
+    high = _usd("high", "9", kind=kind)
+    if kind == "derived":
+        high["period"] = period
     out = {**_usd("out", "0"), "period": period, "versions": versions}
-    program.file("root", out, high)
+    program.file("root", out, _since(high, "2027-10-01"))
     program.map(period="2026-01", until=until)
     assert any("high begins on" in why for why in program.reasons()) is refused
 
