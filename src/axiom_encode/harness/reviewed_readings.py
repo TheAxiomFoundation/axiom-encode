@@ -11,7 +11,7 @@ from pathlib import Path
 
 import yaml
 
-from . import proven_readings
+from . import amount_decides, proven_readings
 from . import reviewed_alternative_lists as registry
 from .numeric_recall_structural_labels import RULE_NO_AMOUNT, StructuralLabelDischarge
 from .reviewed_alternative_lists import text_sha256
@@ -29,6 +29,7 @@ EXTRA = {
     "fixed_by_law": "fixed_by",
     "joined_words": "pairs",
     "no_amount": "numbers",
+    "amount_decides": "",
 }
 
 
@@ -320,6 +321,9 @@ def parse(raw):
                 validate_joined(row)
             else:
                 validate_numbers(row)
+        elif row["reading"] == "amount_decides":
+            require(set(row) == fields - {"operand_words"})
+            require(amount_decides.is_form(registry._literal(row["text"], "text")))
         else:
             require(set(row) == fields)
             registry._literal(row["text"], "text")
@@ -532,7 +536,11 @@ def residual(branch, text, rows):
     for a, b in local(
         branch,
         text,
-        [span(r) for r in rows if r["reading"] in ("hypothetical", "joint_condition")],
+        [
+            span(r)
+            for r in rows
+            if r["reading"] in ("hypothetical", "joint_condition", "amount_decides")
+        ],
     ):
         value = value[:a] + " " * (b - a) + value[b:]
     return value
@@ -985,6 +993,11 @@ def evaluate(
                 require(settles(row, text, payload, covering, listed, extract))
                 accepted.append(row)
                 continue
+            if row["reading"] == "amount_decides":
+                listed = [c for c in cases or [] if isinstance(c, dict)]
+                require(amount_decides.has_sign(row["text"], covering, listed))
+                accepted.append(row)
+                continue
             if groups and all(
                 witness(
                     row,
@@ -1030,8 +1043,10 @@ def explain(issues, failures):
     from . import source_completeness as sc
 
     for _cite, row in failures:
-        words = " or ".join(" ".join(g) for g in row["operand_words"])
-        if "fixed_by" in row:
+        words = " or ".join(" ".join(g) for g in row.get("operand_words", ()))
+        if row["reading"] == "amount_decides":
+            hint = amount_decides.hint(row["text"])
+        elif "fixed_by" in row:
             law = row["fixed_by"]
             hint = (
                 f" For `{row['text']}`, a law fixes the fact, so no pair inside its"
@@ -1120,5 +1135,8 @@ def needs_pair(branch, text, rows):
         return False
     remaining = residual(branch, text, rows)
     return remaining == branch.text or bool(
-        sc._source_exception_or_applicability_matches(remaining)
+        sc._source_exception_or_applicability_matches(
+            remaining,
+            branch_openers=any(r["reading"] == "amount_decides" for r in rows),
+        )
     )

@@ -35385,6 +35385,14 @@ def _companion_test_issues(
                     "and distinct-condition witness allocation before adding cases. "
                     "Recognized test pairs alone do not establish source coverage."
                 )
+            from . import amount_decides
+
+            by_amount = {
+                branch
+                for branch in missing_exception_branches
+                if amount_decides.decides_alone(branch.text)
+            }
+            unpaired = [b for b in missing_exception_branches if b not in by_amount]
             missing_conditions = "; ".join(
                 f"{_branch_citation(corpus_citation_path, branch)} "
                 + (
@@ -35392,35 +35400,49 @@ def _companion_test_issues(
                     if branch.required_principal_output
                     else ""
                 )
-                + f"[{_source_exception_effect_requirement(branch.text)}]: `"
-                f"{_bounded_source_feedback_excerpt(branch.text, limit=220)}`"
+                + "["
+                + (
+                    amount_decides.MARK
+                    if branch in by_amount
+                    else _source_exception_effect_requirement(branch.text)
+                )
+                + f"]: `{_bounded_source_feedback_excerpt(branch.text, limit=220)}`"
                 for branch in missing_exception_branches
             )
             issues.append(
                 ValidationIssue(
                     "[complete-source-unit:tests] Source-stated exceptions or "
-                    "applicability conditions require paired positive/blocking cases "
-                    "that assert the affected principal output and toggle its "
-                    "controlling formula selector. Each listed condition needs its "
-                    "own same-period case pair differing in exactly that one input; "
-                    f"missing: {missing_conditions}.{recognized_pair_feedback}"
-                    f"{row_output_feedback}"
-                    + "".join(
-                        list_feedback.get(b, "") for b in missing_exception_branches
+                    "applicability conditions require paired positive/blocking cases"
+                    + (
+                        " that assert the affected principal output and toggle its "
+                        "controlling formula selector. Each listed condition needs its "
+                        "own same-period case pair differing in exactly that one input"
+                        if unpaired
+                        else ""
                     )
-                    + _imported_condition_note(
-                        principal_rules,
-                        (module_payload or {}).get("imports"),
-                        # The module's own names, and constants with a known value.
-                        {
-                            *(local_rules or {}),
-                            *declared_input_names,
-                            *formula_environment,
-                        },
+                    + (amount_decides.ADVICE if by_amount else "")
+                    + f"; missing: {missing_conditions}."
+                    + (
+                        f"{recognized_pair_feedback}{row_output_feedback}"
+                        + "".join(list_feedback.get(b, "") for b in unpaired)
+                        + _imported_condition_note(
+                            principal_rules,
+                            (module_payload or {}).get("imports"),
+                            # The module's own names, and constants with a known value.
+                            {
+                                *(local_rules or {}),
+                                *declared_input_names,
+                                *formula_environment,
+                            },
+                        )
+                        if unpaired
+                        else ""
                     ),
                     check=CHECK_TESTS_EXCEPTION_PAIR_MISSING,
                     subject=exception_subject,
-                    expected="same-period positive/blocking case pair",
+                    expected="same-period positive/blocking case pair"
+                    if unpaired
+                    else "a reviewed entry, and no yes/no input",
                     found=f"{len(missing_exception_branches)} condition(s) unpaired",
                     evidence=missing_exception_branches[0].text,
                 )

@@ -164,6 +164,32 @@ prompt. The answers come back as issues of the review; no code reads them for a 
 The four reviewers of `validate` don't get the lines, since their prompts hold no
 source text.
 
+## Conditions that an amount decides
+
+“The excess (if any) of $500 over the wages” is zero when the wages are the larger
+amount. “If the amount is not a multiple of $50, such amount shall be rounded to the
+nearest multiple of $50” asks the amount itself. No fact of its own switches such words,
+so no pair of cases can. An `amount_decides` entry settles one such place. It has no
+`operand_words`. Its `text` is `excess (if any) of` or `excess, if any, of`, or a whole
+sentence like the one on the rounding, without its full stop, and nothing more.
+
+The pair is dropped only where no other condition word remains: in “the excess (if any)
+of $500 over the wages (or, if greater, the income)”, the second “if” keeps its pair.
+For “(if any)”, one rule that covers the clause must hold a floor at zero, `max(0, ...)`
+or `max(..., 0)`, and cases must assert that rule once at 0 and once above 0. A rounding
+needs a rule that covers the clause. These are necessary signs and no proof: a module
+that exchanges the two amounts passes, and so does one that rounds the wrong way. So
+`reviewer_must_verify` asks these three questions, with the amounts of the place named:
+
+* For an excess: “Which case has the second amount larger, and is the result zero
+  there?” For a rounding: “Does an amount that is a multiple already stay, and where
+  does an amount just above a multiple go?”
+* “Are these the amounts that the text names, in its order?”
+* “Does a yes/no fact decide it?” None should.
+
+Without an entry the finding on pairs marks such a place `the amount decides`. It asks
+for the entry there, and for no yes/no input.
+
 ## Numbers that only name something
 
 A `no_amount` entry quotes the exact clause, including any square brackets.
