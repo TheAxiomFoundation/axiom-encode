@@ -16359,7 +16359,7 @@ Preferred principal output:
                         else None
                     )
                 ),
-                carried_starts=_offered_starts(start_date_evidence, source_text),
+                carried_starts=offered_carried_starts(start_date_evidence, source_text),
             )
         )
     elif (
@@ -17571,23 +17571,6 @@ def _split_section_scope(section: SplitSection | None) -> Iterator[None]:
         _SPLIT_SECTION.reset(token)
 
 
-def _offered_starts(
-    evidence: StartDateEvidence, source_text: str
-) -> tuple[tuple[str, str, date, date | None], ...]:
-    """The carried starts that the prompt offers.
-
-    In a split only the names that the offer lists: the section also holds the
-    rules of every other paragraph.
-    """
-
-    offered = offered_carried_starts(evidence, source_text)
-    section = _SPLIT_SECTION.get()
-    if section is None:
-        return offered
-    listed = section.listed_names()
-    return tuple(item for item in offered if item[0] in listed)
-
-
 def _workspace_start_date_evidence(
     source_metadata: Mapping[str, object] | None,
     local_corpus_release: object | None,
@@ -18585,15 +18568,21 @@ def _format_split_section_guidance(text: str | None) -> str:
         return ""
     return f"""
 Names of the landed section (`./{SPLIT_SECTION_FILE_NAME}`):
-One module of this section is on the base branch today. One module per
+One module of the whole section is on the base branch today. One module for each
 paragraph replaces it, and this encode writes the module of this unit. Other
-modules and programs read the names below. When the text of this unit states
-the rule that a listed name describes, use that exact name once, with the listed
-kind, entity, dtype, period and unit, and keep the listed names of the facts
-that the rule reads. When the text of this unit does not state it, leave the
-name out. The source text decides: never add, widen or join a rule to keep a
-name, and where the text gives the rule to another entity or another fact, follow
-the text. A rule of this unit that no listed name describes gets its own name.
+modules and programs read the names below.
+- When the text of this unit states the rule that a listed name describes, use
+  that exact name once, with the listed kind, entity, dtype, period and unit.
+- Use the listed names after `reads` for the same facts, and the listed names
+  of rules of other paragraphs for the outcomes of those paragraphs. Do not
+  encode those other rules here.
+- When the text of this unit does not state a listed rule, leave the name out.
+- The source text decides. Never add, widen or join a rule to keep a name, and
+  where the text gives the rule to another entity or reads another fact, follow
+  the text.
+- A rule of this unit that no listed name describes gets its own name.
+- A name that another instruction of this prompt forbids (for example a name
+  that a module of this directory already defines) stays forbidden.
 === BEGIN {SPLIT_SECTION_FILE_NAME} ===
 {text.rstrip()}
 === END {SPLIT_SECTION_FILE_NAME} ===

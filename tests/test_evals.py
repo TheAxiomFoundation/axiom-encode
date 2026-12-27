@@ -1557,7 +1557,10 @@ def test_repair_candidate_overlay_normalizes_destination_root_deferrals(tmp_path
 def test_run_model_eval_appends_repair_parameters_after_existing_public_parameters():
     signature = inspect.signature(run_model_eval)
     parameters = list(signature.parameters)
-    # Appended last: the module that a replacement replaces, none otherwise.
+    # Appended last: the section that a split replaces, none otherwise.
+    assert parameters.pop() == "split_section"
+    assert signature.parameters["split_section"].default is None
+    # Appended before it: the module that a replacement replaces.
     assert parameters.pop() == "replaced_module"
     assert signature.parameters["replaced_module"].default is None
     # Appended before it, and off without --generate-from-repair-candidate.

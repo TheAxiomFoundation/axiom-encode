@@ -4611,7 +4611,16 @@ def main():
             "landed module of the whole section, which is no longer in the "
             "RuleSpec checkout. The prompt gets the rule names of the section that "
             "can belong to the paragraph, and a rule that keeps its name may keep "
-            "its start. See axiom_encode.harness.split_offer."
+            "its start. Requires --split-section-path. See "
+            "axiom_encode.harness.split_offer."
+        ),
+    )
+    encode_parser.add_argument(
+        "--split-section-path",
+        type=Path,
+        help=(
+            "The checkout-relative path that the module of --split-section-file "
+            "has on the base branch, such as us/regulations/7-cfr/273/5.yaml."
         ),
     )
     encode_parser.add_argument(
@@ -45500,6 +45509,8 @@ _REVIEWED_REPLACEMENT_BASELINE_ATTR = "_axiom_reviewed_replacement_baseline_root
 # The module that a reviewed replacement replaces (`ReplacedModule`): the start
 # check may carry its start when the source states no date.
 _REPLACED_MODULE_ATTR = "_axiom_replaced_module"
+# On the encode arguments: the section of a split, loaded by the first try.
+_SPLIT_SECTION_ATTR = "_axiom_split_section"
 
 
 def _reviewed_replacement_baseline_root(
@@ -49736,16 +49747,19 @@ def _run_encode_attempt(
         validation_retry_candidate = getattr(replacement_target, "baseline", None)
     write_replacement_trial_marker(args)
     replaced_module = _trial_replaced_module(args, replacement_target)
-    split_section = (
-        load_split_section(
+    # Read once: every try of this encode gets the same section.
+    split_section = vars(args).get(_SPLIT_SECTION_ATTR)
+    if split_section is None and isinstance(
+        getattr(args, "split_section_file", None), (str, Path)
+    ):
+        split_section = load_split_section(
             args.split_section_file,
+            args.split_section_path,
             unit_citation=source_unit.requested,
             policy_repo_path=policy_repo_path,
             module_path=_resolve_eval_output_path,
         )
-        if getattr(args, "split_section_file", None) is not None
-        else None
-    )
+        setattr(args, _SPLIT_SECTION_ATTR, split_section)
     generate_from_repair_candidate = (
         getattr(args, "generate_from_repair_candidate", False) is True
     )

@@ -466,24 +466,34 @@ chooses its own names. To give it the names:
 
 1. Prepare a RuleSpec checkout without the section module and its companion.
 2. Keep the landed module in a file outside that checkout.
-3. Run `encode <paragraph citation> --split-section-file <file> --no-sync`.
+3. Run `encode <paragraph citation> --split-section-file <file>
+   --split-section-path <its path on the base branch> --no-sync`.
 
-The encode is refused with `--apply` and with a replacement path, when the
-paragraph is not below the section, and when the checkout still holds the
-section. The workspace then has `split-section.txt`: the names of the rules
-that can belong to the paragraph, each with its interface and the free names
-that its formulas read. It has no formula and no value. The `source` of a landed
-rule gives its place: a rule that names only other paragraphs, or a paragraph
-above the unit, is left out, and a rule whose place is not clear is listed
-apart. The prompt says that the source text decides: a listed name is used only
-where the text of the unit states the rule.
+The path is an argument because the citation of a module does not give it:
+`us/regulations/7-cfr/273/2/j.yaml` cites `us/regulation/7/273/2`.
+
+The encode is refused with `--apply`, with a replacement path and with a repair
+candidate; when the paragraph is not below the section; and when the checkout
+holds the section, the module of the paragraph, a module between them, a module
+below the paragraph, or a companion of one of them. The workspace then has
+`split-section.txt`: the names of the rules of the paragraph, each with its
+interface and the names that its formulas read. It has no formula and no value.
+
+The `source` of a landed rule gives its place. A rule is offered when every
+place that its source names in the section is the unit or lies below it. A rule
+that joins several paragraphs, and a rule of a paragraph above the unit, are not
+offered: they belong to the program that uses the section. A rule whose place is
+not clear (no labels, a range, labels without a section number) is not offered
+either. The outcome of the run names the offered rules and both other groups
+under `split_offer`; read the group `unclear` before the encode counts.
+The prompt says that the source text decides: a listed name is used only where
+the text of the unit states the rule.
 
 A rule that keeps its name may also keep its start (basis `carried`,
-`docs/validator-checks.md`); the prompt offers the starts of the listed names
-only. The offer decides nothing: a carried start needs the section as the
-replaced module at signing too, and split signing is switched off.
-Rules that join several paragraphs are not offered. They belong to the program
-that uses the section.
+`docs/validator-checks.md`). Only the offered names can, in the prompt and in
+the validation of the same encode. The offer decides nothing: a carried start
+needs the section as the replaced module at signing too, and split signing is
+switched off.
 
 ## Split content (inactive)
 
