@@ -22,6 +22,11 @@ from tests.eval_evidence_fixtures import (
     TEST_APPLY_PRIVATE_KEY_B64,
     TEST_APPLY_PUBLIC_KEY_B64,
 )
+from tests.program_stand_in import (
+    MEANS,
+    TOOLS,
+    without_the_tools,  # noqa: F401
+)
 from tests.signing_broker_fixtures import SigningBrokerFixture
 from tests.test_program_assemble import (
     FACTS,
@@ -41,8 +46,8 @@ PROGRAM_FILE = "programs/us-xx/snap/fy-2026.yaml"
 KEY = ("--apply-public-key", TEST_APPLY_PUBLIC_KEY_B64)
 SLOT_MAP_FILE = ".axiom/composer/us-xx/snap/fy-2026.slot-map.yaml"
 #: sha256 of the fixture's generated file (slot map digest masked) under
-#: GENERATOR_VERSION 3.
-GOLDEN_V3 = "9d7f8510907b4b44cea43ecb81da9af42c8d3c7f78469e2f11d5522f3264c83f"
+#: GENERATOR_VERSION 4.
+GOLDEN_V4 = "21dfbf1c5524e8e43a36389106cb3acc0f5a05678fb062c7a38043f2fc14e4b4"
 #: The commit that the tests run as, and that the checkouts pin.
 COMMIT = "c" * 40
 BROKER = SigningBrokerFixture(
@@ -138,7 +143,7 @@ def _commit_generated(root: Path, slots: Path) -> bytes:
 
 def _check(root: Path, slots: Path, key: str | None = TEST_APPLY_PUBLIC_KEY_B64):
     verifier = pa._apply_verifier(key) if key is not None else None
-    failures, _ = pa.check_one(root, slots, verifier)
+    failures, _ = pa.check_one(root, slots, verifier, MEANS)
     return failures
 
 
@@ -237,7 +242,16 @@ def test_an_input_module_that_is_not_rulespec_fails(passing) -> None:
 def test_an_input_module_that_is_not_yaml_fails_the_cli(passing, tmp_path) -> None:
     root, slots = passing
     (root / "us-xx/policies/agency/manual/eligibility.yaml").write_text("rules: [\n")
-    argv = ["assemble", "--root", str(root), "--slot-map", str(slots), "--check", *KEY]
+    argv = [
+        "assemble",
+        *TOOLS,
+        "--root",
+        str(root),
+        "--slot-map",
+        str(slots),
+        "--check",
+        *KEY,
+    ]
     out = tmp_path / "check.json"
     assert pa.run_programs([*argv, "--json", str(out)]) == 1
     payload = json.loads(out.read_text())
@@ -251,13 +265,13 @@ def test_inputs_that_do_not_load_are_a_refusal_in_the_report(
 ) -> None:
     root = _check_all_tree(tmp_path)
     (root / STATE / "eligibility.yaml").write_text("rules: [\n")
-    argv = ["assemble", "--root", str(root), command, *KEY]
+    argv = ["assemble", *TOOLS, "--root", str(root), command, *KEY]
     if command == "--check":
         argv += ["--slot-map", str(root / SLOT_MAP_FILE)]
     assert pa.run_programs(argv) == 1
     assert "manual/eligibility.yaml: not YAML" in capsys.readouterr().err
 
-    [failure], report = pa.check_one(root, root / SLOT_MAP_FILE, None)
+    [failure], report = pa.check_one(root, root / SLOT_MAP_FILE, None, MEANS)
     [refusal] = report["refusals"]
     assert refusal == {
         "slot": "fy-2026.slot-map.yaml",
@@ -313,7 +327,16 @@ def test_a_missing_committed_file_fails(passing) -> None:
 def test_cli_check_passes_and_never_writes(passing, tmp_path: Path, capsys) -> None:
     root, slots = passing
     before = {p: p.read_bytes() for p in root.rglob("*") if p.is_file()}
-    argv = ["assemble", "--root", str(root), "--slot-map", str(slots), "--check", *KEY]
+    argv = [
+        "assemble",
+        *TOOLS,
+        "--root",
+        str(root),
+        "--slot-map",
+        str(slots),
+        "--check",
+        *KEY,
+    ]
     assert pa.run_programs(argv) == 0
     assert "--check: pass" in capsys.readouterr().out
     assert {p: p.read_bytes() for p in root.rglob("*") if p.is_file()} == before
@@ -325,7 +348,16 @@ def test_cli_check_fails_closed_on_a_difference(passing, capsys) -> None:
     root, slots = passing
     path = root / PROGRAM_FILE
     path.write_bytes(path.read_bytes().replace(b"program_benefit", b"other", 1))
-    argv = ["assemble", "--root", str(root), "--slot-map", str(slots), "--check", *KEY]
+    argv = [
+        "assemble",
+        *TOOLS,
+        "--root",
+        str(root),
+        "--slot-map",
+        str(slots),
+        "--check",
+        *KEY,
+    ]
     assert pa.run_programs(argv) == 1
     assert "FAIL" in capsys.readouterr().err
 
@@ -466,7 +498,7 @@ def test_the_base_may_hold_a_newer_record(tmp_path: Path, capsys) -> None:
     path.write_bytes(before)
     manifest.write_bytes(record)
 
-    argv = ["assemble", "--root", str(root), *KEY]
+    argv = ["assemble", *TOOLS, "--root", str(root), *KEY]
     one = ["--check", "--slot-map", str(root / SLOT_MAP_FILE)]
     assert pa.run_programs([*argv, "--check-all"]) == 0
     assert pa.run_programs([*argv, *one]) == 0
@@ -484,7 +516,7 @@ def test_check_all_names_every_file_that_it_does_not_check(
     folder = root / "programs/us-xx/snap"
     (folder / "by-hand.yaml").write_text("program: us-xx/snap\n")
     (folder / "fy-2026.yml").write_bytes((root / PROGRAM_FILE).read_bytes())
-    argv = ["assemble", "--root", str(root), "--check-all", *KEY]
+    argv = ["assemble", *TOOLS, "--root", str(root), "--check-all", *KEY]
     assert pa.run_programs(argv) == 0
     said = capsys.readouterr().out.splitlines()
     assert [line for line in said if line.startswith("not checked: ")] == [
@@ -498,7 +530,7 @@ def test_check_all_prints_the_notes_of_each_program(tmp_path: Path, capsys) -> N
     away = root / "us-xx/regulations/part.yaml"
     away.parent.mkdir(parents=True)
     away.write_text("rules:\n  - name: rent_paid\n")
-    argv = ["assemble", "--root", str(root), "--check-all", *KEY]
+    argv = ["assemble", *TOOLS, "--root", str(root), "--check-all", *KEY]
     assert pa.run_programs(argv) == 0
     assert (
         f"{SLOT_MAP_FILE}: note: rent_paid is asked as a fact, and outside the slot "
@@ -563,12 +595,12 @@ def test_the_generated_bytes_are_pinned_to_the_generator_version(passing) -> Non
     text = (root / PROGRAM_FILE).read_bytes()
     # Changing the generated bytes for the same inputs needs a new
     # GENERATOR_VERSION; update both together.
-    assert pa.GENERATOR_VERSION == 3
+    assert pa.GENERATOR_VERSION == 4
     assert (
         hashlib.sha256(
             text.replace(pa.load_slot_map(slots).sha256.encode(), b"<slot-map>")
         ).hexdigest()
-        == GOLDEN_V3
+        == GOLDEN_V4
     )
 
 
@@ -584,7 +616,7 @@ def _check_all_tree(tmp_path: Path) -> Path:
 
 def test_check_all_passes_and_checks_each_slot_map(tmp_path: Path, capsys) -> None:
     root = _check_all_tree(tmp_path)
-    argv = ["assemble", "--root", str(root), "--check-all", *KEY]
+    argv = ["assemble", *TOOLS, "--root", str(root), "--check-all", *KEY]
     assert pa.run_programs(argv) == 0
     assert "1 checked" in capsys.readouterr().out
 
@@ -592,7 +624,7 @@ def test_check_all_passes_and_checks_each_slot_map(tmp_path: Path, capsys) -> No
 def test_check_all_fails_on_a_generated_file_without_a_slot_map(tmp_path) -> None:
     root = _check_all_tree(tmp_path)
     (root / SLOT_MAP_FILE).unlink()
-    results = pa.check_all(root, pa._apply_verifier(TEST_APPLY_PUBLIC_KEY_B64))
+    results = pa.check_all(root, pa._apply_verifier(TEST_APPLY_PUBLIC_KEY_B64), MEANS)
     assert "without its slot map" in results[PROGRAM_FILE][0]
 
 
@@ -600,7 +632,7 @@ def test_check_all_fails_when_a_slot_map_names_another_file(tmp_path) -> None:
     root = _check_all_tree(tmp_path)
     name = SLOT_MAP_FILE.replace("2026", "2027")
     (root / name).write_bytes((root / SLOT_MAP_FILE).read_bytes())
-    results = pa.check_all(root, pa._apply_verifier(TEST_APPLY_PUBLIC_KEY_B64))
+    results = pa.check_all(root, pa._apply_verifier(TEST_APPLY_PUBLIC_KEY_B64), MEANS)
     assert "it must be 'programs/us-xx/snap/fy-2027.yaml'" in results[name][0]
 
 
@@ -616,12 +648,12 @@ def test_check_all_refuses_a_slot_map_beside_its_program(tmp_path, capsys) -> No
     beside = PROGRAM_FILE.replace(".yaml", ".slot-map.yaml")
     (root / beside).write_bytes((root / SLOT_MAP_FILE).read_bytes())
     verifier = pa._apply_verifier(TEST_APPLY_PUBLIC_KEY_B64)
-    results = pa.check_all(root, verifier)
+    results = pa.check_all(root, verifier, MEANS)
     assert results[SLOT_MAP_FILE] == []
     assert "a slot map stands under .axiom/composer/" in results[beside][0]
     assert pa.not_checked(root) == []
     (root / SLOT_MAP_FILE).unlink()
-    results = pa.check_all(root, verifier)
+    results = pa.check_all(root, verifier, MEANS)
     assert "without its slot map .axiom/composer/" in results[PROGRAM_FILE][0]
 
 
@@ -632,7 +664,7 @@ def test_check_all_refuses_a_symlinked_folder_of_slot_maps(tmp_path, folder) -> 
     root = _check_all_tree(tmp_path)
     (root / folder).rename(tmp_path / "elsewhere")
     (root / folder).symlink_to(tmp_path / "elsewhere", target_is_directory=True)
-    results = pa.check_all(root, pa._apply_verifier(TEST_APPLY_PUBLIC_KEY_B64))
+    results = pa.check_all(root, pa._apply_verifier(TEST_APPLY_PUBLIC_KEY_B64), MEANS)
     _only(results[folder], "is a symlink")
 
 
@@ -640,13 +672,13 @@ def test_check_all_fails_on_a_hand_edit(tmp_path) -> None:
     root = _check_all_tree(tmp_path)
     path = root / PROGRAM_FILE
     path.write_text(path.read_text() + "# reviewed\n")
-    results = pa.check_all(root, pa._apply_verifier(TEST_APPLY_PUBLIC_KEY_B64))
+    results = pa.check_all(root, pa._apply_verifier(TEST_APPLY_PUBLIC_KEY_B64), MEANS)
     _only(results[SLOT_MAP_FILE], "committed bytes differ")
 
 
 def test_check_command_line_is_strict(passing, tmp_path: Path) -> None:
     root, slots = passing
-    base = ["assemble", "--root", str(root)]
+    base = ["assemble", *TOOLS, "--root", str(root)]
     assert pa.run_programs([*base, "--check", *KEY]) == 2
     assert pa.run_programs([*base, "--check-all", "--slot-map", str(slots)]) == 2
     assert pa.run_programs([*base, "--check", "--check-all", *KEY]) == 2
@@ -703,16 +735,16 @@ def test_a_symlinked_input_module_fails(passing, tmp_path: Path) -> None:
 
 
 def test_check_all_refuses_a_root_that_is_not_a_checkout(tmp_path: Path) -> None:
-    results = pa.check_all(tmp_path / "missing", None)
+    results = pa.check_all(tmp_path / "missing", None, MEANS)
     assert "not a RuleSpec checkout" in next(iter(results.values()))[0]
-    argv = ["assemble", "--root", str(tmp_path), "--check-all", *KEY]
+    argv = ["assemble", *TOOLS, "--root", str(tmp_path), "--check-all", *KEY]
     assert pa.run_programs(argv) == 1
 
 
 def test_check_all_fails_on_a_slot_map_that_does_not_load(tmp_path: Path) -> None:
     root = _check_all_tree(tmp_path)
     (root / SLOT_MAP_FILE).write_text("schema: other\n")
-    results = pa.check_all(root, pa._apply_verifier(TEST_APPLY_PUBLIC_KEY_B64))
+    results = pa.check_all(root, pa._apply_verifier(TEST_APPLY_PUBLIC_KEY_B64), MEANS)
     _only(results[SLOT_MAP_FILE], "slot map does not load")
 
 
@@ -756,23 +788,23 @@ def test_check_all_keeps_a_slot_map_of_the_base(tmp_path: Path) -> None:
     _git(root, "commit", "-q", "--no-verify", "-m", "base")
     base = _git(root, "rev-parse", "HEAD")
     verifier = pa._apply_verifier(TEST_APPLY_PUBLIC_KEY_B64)
-    assert not any(pa.check_all(root, verifier, base).values())
+    assert not any(pa.check_all(root, verifier, MEANS, base).values())
     # Hand-edit, drop the header and the slot map in one change.
     path = root / PROGRAM_FILE
     body = [line for line in path.read_text().splitlines() if not line.startswith("#")]
     path.write_text("\n".join(body) + "\nextra: 1\n")
     (root / SLOT_MAP_FILE).unlink()
-    assert not any(pa.check_all(root, verifier).values())  # no base: unseen
-    results = pa.check_all(root, verifier, base)
+    assert not any(pa.check_all(root, verifier, MEANS).values())  # no base: unseen
+    results = pa.check_all(root, verifier, MEANS, base)
     assert "slot map removed" in results[SLOT_MAP_FILE][0]
     # A rename of the program file in the same change is refused too.
     path.rename(root / "programs/us-xx/snap/fy-2026b.yaml")
-    results = pa.check_all(root, verifier, base)
+    results = pa.check_all(root, verifier, MEANS, base)
     assert "fy-2026b.yaml stay" in results[SLOT_MAP_FILE][0]
     path.write_bytes((root / "programs/us-xx/snap/fy-2026b.yaml").read_bytes())
     (root / "programs/us-xx/snap/fy-2026b.yaml").unlink()
     for ref in ("no-such-ref", "--output=x", f"{base}:programs"):
-        bad = pa.check_all(root, verifier, ref)
+        bad = pa.check_all(root, verifier, MEANS, ref)
         assert any("is not a commit" in items[0] for items in bad.values()), ref
 
 
@@ -781,7 +813,7 @@ def test_check_all_refuses_a_tool_pin_mismatch_without_slot_maps(tmp_path) -> No
     (root / SLOT_MAP_FILE).unlink()
     (root / PROGRAM_FILE).unlink()
     _pin(root, "d" * 40)
-    results = pa.check_all(root, None)
+    results = pa.check_all(root, None, MEANS)
     assert "tool pin mismatch" in results[str(root)][0]
 
 
@@ -799,9 +831,9 @@ def test_check_all_refuses_a_symlinked_directory_under_programs(tmp_path) -> Non
     path.write_text(path.read_text() + "# hand edit\n")
     verifier = pa._apply_verifier(TEST_APPLY_PUBLIC_KEY_B64)
     for ref in (None, base):
-        results = pa.check_all(root, verifier, ref)
+        results = pa.check_all(root, verifier, MEANS, ref)
         assert "is a symlink" in results["programs/us-xx/snap"][0]
-    argv = ["assemble", "--root", str(root), "--check-all", *KEY]
+    argv = ["assemble", *TOOLS, "--root", str(root), "--check-all", *KEY]
     assert pa.run_programs(argv) == 1
 
 
@@ -810,9 +842,9 @@ def test_check_all_refuses_a_symlinked_slot_map(tmp_path: Path) -> None:
     outside = tmp_path / "outside.slot-map.yaml"
     (root / SLOT_MAP_FILE).rename(outside)
     (root / SLOT_MAP_FILE).symlink_to(outside)
-    results = pa.check_all(root, pa._apply_verifier(TEST_APPLY_PUBLIC_KEY_B64))
+    results = pa.check_all(root, pa._apply_verifier(TEST_APPLY_PUBLIC_KEY_B64), MEANS)
     _only(results[SLOT_MAP_FILE], "is a symlink")
-    argv = ["assemble", "--root", str(root), "--check-all", *KEY]
+    argv = ["assemble", *TOOLS, "--root", str(root), "--check-all", *KEY]
     assert pa.run_programs(argv) == 1
 
 
@@ -830,7 +862,7 @@ def test_check_all_allows_a_period_rename_of_both_files(tmp_path: Path) -> None:
     slots.write_text(yaml.safe_dump(data, sort_keys=False))
     (root / data["program_file"]).write_bytes(_assemble(root, slots).text)
     verifier = pa._apply_verifier(TEST_APPLY_PUBLIC_KEY_B64)
-    assert not any(pa.check_all(root, verifier, base).values())
+    assert not any(pa.check_all(root, verifier, MEANS, base).values())
 
 
 def test_an_input_module_under_a_symlinked_directory_fails(
