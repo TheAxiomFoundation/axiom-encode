@@ -263,10 +263,10 @@ def test_third_party_in_the_opening_words_of_a_list():
     opening = "After third party verification the amount is multiplied by 2:"
     fields = {"computation_chapeaux": ((0, len(opening), opening),)}
     assert numbers("add $50", unit=opening, **fields) == [2, 50]
-    counted = opening + " the first party pays."
-    assert numbers("add $50", unit=counted, **fields) == [2, 3, 50]
     # A clause whose unit nobody looked at asks for the 3. So does one after a unit.
     assert numbers("add $50", **fields) == [2, 3, 50]
+    counted = opening + " the first party pays."
+    assert numbers("add $50", unit=counted, **fields) == [2, 3, 50]
 
 
 @pytest.mark.parametrize(
