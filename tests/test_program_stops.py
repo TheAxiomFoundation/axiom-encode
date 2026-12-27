@@ -327,6 +327,16 @@ def test_the_stop_stands_on_the_relation_that_somebody_states(program: Program) 
     [stated] = result.report["lists"]
     assert stated["fills"] == [f"{MANUAL}/home#relation.member_of_home"]
 
+    # The engine keeps the filter's formula and drops its days.
+    adults["versions"][0]["effective_to"] = "2026-06-30"
+    program.file("root", adults, count, imports=("home",))
+    assert program.reasons() == [
+        f"rule grown_people: {MANUAL}/root#grown_people is a filter with a last day, "
+        "2026-06-30, and the engine goes on counting after it: the rule that counts "
+        "has to name the last day"
+    ]
+    del adults["versions"][0]["effective_to"]
+
     adults["derived_relation"]["source_relation"] = f"{MANUAL}/gone#relation.other"
     program.file("root", adults, count, imports=("home",))
     assert any("filters a relation that no loaded" in r for r in program.reasons())

@@ -154,7 +154,8 @@ def test_a_signed_file_passes(repo, path) -> None:
 @pytest.mark.parametrize("path", [PAGE, NEW, NEW.replace(".yaml", ".test.yaml")])
 def test_a_file_without_a_record_is_refused(repo, path) -> None:
     assert one(repo.refused({path: TEXT})) == (
-        f"{path}: no signed record names it with this content"
+        f"{path}: no signed record names it with this content. The encoder writes this "
+        "file and signs its record: axiom-encode encode CITATION --apply"
     )
 
 
@@ -190,8 +191,8 @@ SAYS = {
     "another_content": "no signed record names it",
     "another_path": "no signed record names it",
     "no_run_named": "names nothing that the encoder made",
-    "a_pin_of_a_handmade_file": "not in a file that the encoder made",
-    "a_pin_of_nobody_knows_what": "not in a file that the encoder made",
+    "a_pin_of_a_handmade_file": "does not have the exact fields",
+    "a_pin_of_nobody_knows_what": "doesn't say who made the file",
     "a_migration_without_a_receipt": "migrates metadata of a file",
 }
 
