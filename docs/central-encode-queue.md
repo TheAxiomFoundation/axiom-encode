@@ -628,22 +628,28 @@ axiom-encode queue ... attempts publish --scope all --results run-r1=... ... \
   `module.source_verification.corpus_citation_paths`. A
   `corpus_citation_path` inside a rule (the source of one formula) names
   text that the module uses, not its unit, and is not read. A quoted
-  `format:` value (`"rulespec/v1"`) counts too.
-- **Fail closed.** A module file that is not valid YAML, a module file that
-  is not a regular file (mode 100644; an executable or a link), a
+  `format:` value (`"rulespec/v1"`) counts too, and so does a block-style
+  value on the next line (`format:` or `format: >-`, then an indented
+  `rulespec/v1`).
+- **Fail closed.** A module file that is not valid YAML, a module (by its
+  `format:` line) that is not a regular file (mode 100644; an executable),
+  a
   `corpus_citation_paths` that is not a list, or a citation that is not a
   valid queue citation refuses the whole run. So does a module with no
   module-level citation (none, or only `corpus_citation_paths: []`): its
   path is printed, and `--allow-uncited PATH` (repeatable) accepts it by
   name; the summary lists each accepted module (`accepted_uncited`), and a
   name that is not an uncited module is refused. On `rulespec-us` main of
-  2026-12-27 one such module exists: `us/statutes/42/1437l.yaml`. No file
-  is written.
+  2026-12-27 one such module exists: `us/statutes/42/1437l.yaml`. **An
+  accepted module blocks nothing:** its unit stays unblocked until its
+  citation is fixed in `rulespec-us`. No file is written.
 - **The output** is a runner `results.jsonl`: one line per citation, sorted,
   with `outcome` `already_cited_on_main`, `ended_utc` = the time of the
   newest commit on the first-parent line of the ref that changed one of the
-  citation's modules (its landing; one `git log` pass, a fraction of a
-  second), and no `encoder_version`. The publish maps it to `blocked` with no version,
+  citation's modules (its landing: a merge gives the merge time, a rename
+  the rename time; one `git log` pass, a fraction of a second, with the
+  signature check of the user's git config switched off), and no
+  `encoder_version`. The publish maps it to `blocked` with no version,
   which blocks **every** encoder version; the tree rule blocks the units
   above and below the citation too. Extra fields (`rulespec_commit`,
   `modules`) stay on the machine: the publish reads only the four fields.

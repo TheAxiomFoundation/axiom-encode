@@ -253,11 +253,18 @@ def test_a_module_file_that_is_not_a_regular_file_refuses_the_run(tmp_path, caps
     assert landed.main(argv) == 1
     assert "has mode 100755, not a regular file" in capsys.readouterr().err
     (repo / "us/regulation/7/273/9/d.yaml").chmod(0o644)
+    # Only modules by their format line are checked: a link (its blob is
+    # the target path) and an executable that is not a module are skipped.
     os.symlink("d.yaml", repo / "us/regulation/7/273/9/e.yaml")
+    tool = repo / "us/notes/run.yaml"
+    tool.write_text("steps: []\n")
+    tool.chmod(0o755)
     git(repo, "add", "-A")
     git(repo, "commit", "--quiet", "-m", "link")
-    assert landed.main(argv) == 1
-    assert "e.yaml has mode 120000" in capsys.readouterr().err
+    assert landed.main(argv) == 0
+    counts = json.loads(capsys.readouterr().out)["counts"]
+    # d, pipeline and a are modules; e (a link) and run (no format) are not.
+    assert (counts["modules"], counts["yaml_files"]) == (3, 6)
 
 
 def test_a_quoted_format_is_a_module(tmp_path, capsys):
@@ -310,3 +317,86 @@ def test_each_line_has_the_time_its_module_last_landed(tmp_path, capsys, clock):
     later = model.format_time(datetime.fromtimestamp(first + 86400, UTC))
     assert times.pop("us/regulation/7/273/13") == later
     assert set(times.values()) == {old}
+
+
+# -------------------------------------------------------- third review
+
+
+def _dated(repo: Path, seconds: int, *argv: str) -> None:
+    import os
+    import subprocess
+
+    stamp = f"{seconds} +0000"
+    subprocess.run(  # noqa: S603 - fixed argv in a test
+        ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com",
+         "-c", "commit.gpgsign=false", *argv],  # noqa: S607
+        check=True, capture_output=True,
+        env={**os.environ, "GIT_COMMITTER_DATE": stamp, "GIT_AUTHOR_DATE": stamp},
+    )  # fmt: skip
+
+
+def test_landing_times_follow_merges_and_renames(tmp_path, capsys, monkeypatch):
+    """A module that came in with a merge has the merge time (its landing on
+    the first-parent line), not the time of the feature commit; a renamed
+    module has the time of the rename. A ``log.showSignature`` in the
+    repository's config changes nothing."""
+
+    t0 = 1_780_000_000
+    repo = tmp_path / "rulespec-us"
+    repo.mkdir()
+    git(repo, "init", "--quiet", "-b", "main")
+    git(repo, "config", "log.showSignature", "true")
+    (repo / "us").mkdir()
+    (repo / "us/a.yaml").write_text(module("us/regulation/7/273/20"))
+    git(repo, "add", "-A")
+    _dated(repo, t0, "commit", "--quiet", "-m", "a")
+    git(repo, "switch", "--quiet", "-c", "feature")
+    (repo / "us/b.yaml").write_text(module("us/regulation/7/273/21"))
+    git(repo, "add", "-A")
+    _dated(repo, t0 + 100, "commit", "--quiet", "-m", "b on a branch")
+    git(repo, "switch", "--quiet", "main")
+    _dated(repo, t0 + 200, "merge", "--quiet", "--no-ff", "-m", "land b", "feature")
+    _dated(repo, t0 + 300, "mv", "us/a.yaml", "us/c.yaml")
+    _dated(repo, t0 + 300, "commit", "--quiet", "-m", "rename a to c")
+    calls = []
+    real = landed._git
+
+    def spy(repo_path, *argv, **kwargs):
+        calls.append((argv, kwargs.get("config", ())))
+        return real(repo_path, *argv, **kwargs)
+
+    monkeypatch.setattr(landed, "_git", spy)
+    result = landed.landed(repo, "main")
+    at = {n: model.format_time(datetime.fromtimestamp(t0 + n, UTC)) for n in (200, 300)}
+    assert result["times"] == {
+        "us/regulation/7/273/20": at[300],
+        "us/regulation/7/273/21": at[200],
+    }
+    assert result["citations"]["us/regulation/7/273/20"] == ["us/c.yaml"]
+    log = next((a, c) for a, c in calls if a[0] == "log")
+    assert "--no-show-signature" in log[0] and "log.showSignature=false" in log[1]
+    capsys.readouterr()
+
+
+def test_a_block_style_format_is_a_module(tmp_path, capsys):
+    """Known-bad: ``format:`` with its value on the next line was not read."""
+
+    body = module("us/regulation/7/273/30")
+    files = {
+        "us/a.yaml": body.replace("format: rulespec/v1", "format:\n  rulespec/v1"),
+        "us/b.yaml": module("us/regulation/7/273/31").replace(
+            "format: rulespec/v1", "format: >-\n  rulespec/v1"
+        ),
+        "us/c.yaml": module("us/regulation/7/273/32").replace(
+            "format: rulespec/v1", 'format:\n  "rulespec/v1"'
+        ),
+        "us/d.yaml": "format:\n  other/v1\nmodule: {}\n",
+    }
+    repo = rulespec_repo(tmp_path, files)
+    result = landed.landed(repo, "main")
+    assert sorted(result["citations"]) == [
+        "us/regulation/7/273/30",
+        "us/regulation/7/273/31",
+        "us/regulation/7/273/32",
+    ]
+    assert result["counts"]["modules"] == 3

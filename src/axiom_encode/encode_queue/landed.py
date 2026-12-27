@@ -24,8 +24,8 @@ and every entry of ``module.source_verification.corpus_citation_paths``. A
 ``corpus_citation_path`` inside a rule (``source:`` of one formula) names text
 that the module uses, not the unit it encodes, and is not read.
 
-Fail closed: a module file that is not valid YAML, a module file that is not
-a regular file (mode 100644), a citation that is not a valid queue citation,
+Fail closed: a module file that is not valid YAML, a module (by its format
+line) that is not a regular file (mode 100644), a citation that is not a valid queue citation,
 and a module with no module-level citation (unless ``--allow-uncited`` names
 it) refuse the whole run, so a publish never loses the landed units of one
 bad file without notice.
@@ -52,13 +52,20 @@ from axiom_encode.encode_queue.model import QueueError
 LANDED_OUTCOME = "already_cited_on_main"
 # The label to publish the file with (``--results rulespec-main=FILE``).
 DEFAULT_LABEL = "rulespec-main"
-_RULESPEC_FORMAT = re.compile(rb"^format:[ \t]*[\"']?rulespec/", re.M)
+# ``format: rulespec/v1``, quoted (``"rulespec/v1"``, ``'rulespec/v1'``), or
+# block style with the value on the next line (``format:`` or ``format: >-``,
+# then an indented ``rulespec/v1``).
+_RULESPEC_FORMAT = re.compile(
+    rb"^format:[ \t]*(?:[|>][-+]?[ \t]*)?(?:\r?\n[ \t]+)?[\"']?rulespec/", re.M
+)
 _COMMIT_RE = re.compile(r"[0-9a-f]{40}")
 _KEEP_GIT_ENV = ("GIT_SSH", "GIT_SSH_COMMAND", "GIT_SSL_CAINFO", "GIT_SSL_CAPATH")
 _LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 
 
-def _git(repo: Path, *argv: str, data: bytes | None = None) -> bytes:
+def _git(
+    repo: Path, *argv: str, data: bytes | None = None, config: tuple[str, ...] = ()
+) -> bytes:
     """Run one read-only git command in ``repo``.
 
     No ``GIT_*`` variable of the caller reaches git (``GIT_DIR`` could point
@@ -71,7 +78,8 @@ def _git(repo: Path, *argv: str, data: bytes | None = None) -> bytes:
         if not k.startswith("GIT_") or k in _KEEP_GIT_ENV
     }
     environment["GIT_TERMINAL_PROMPT"] = "0"
-    command = ["git", "-c", "protocol.allow=never", "-C", str(repo), *argv]
+    settings = [x for c in ("protocol.allow=never", *config) for x in ("-c", c)]
+    command = ["git", *settings, "-C", str(repo), *argv]
     try:
         result = subprocess.run(  # noqa: S603 - fixed argv, no shell
             command, input=data, capture_output=True, check=False, env=environment
@@ -142,9 +150,12 @@ def _last_changes(repo: Path, commit: str) -> dict[str, str]:
     in one ``git log`` pass. A path that the log does not reach (a shallow
     clone) is left out; the caller uses the commit time for it."""
 
+    # A signature check (log.showSignature in the user's config) would print
+    # its lines into the output: switched off both ways.
     raw = _git(
-        repo, "log", "--first-parent", "-m", "--no-renames", "--name-only", "-z",
-        "--format=%x01%ct", commit,
+        repo, "log", "--no-show-signature", "--first-parent", "-m",
+        "--no-renames", "--name-only", "-z", "--format=%x01%ct", commit,
+        config=("log.showSignature=false",),
     )  # fmt: skip
     times: dict[str, str] = {}
     current = None
@@ -167,7 +178,8 @@ def landed(
     Returns the commit, its time, per citation the module paths that name
     it and the time the newest of them last changed on the first-parent
     line, and counts. Raises :class:`QueueError` on a bad file or citation,
-    a module file that is not a regular file (mode 100644), and a module
+    a module (by its format line) that is not a regular file (mode 100644),
+    and a module
     with no module-level citation unless ``allow_uncited`` names its path.
     """
 
@@ -193,19 +205,18 @@ def landed(
         mode, kind, sha = meta.decode().split()
         path = raw_path.decode("utf-8", "replace")
         if kind == "blob" and _is_module_path(path):
-            if mode != "100644":
-                # An executable or a link under a module name: never read
-                # around it (fail closed).
-                raise QueueError(f"{path} has mode {mode}, not a regular file")
-            blobs.append((path, sha))
+            blobs.append((path, sha, mode))
     contents = _git(
-        repo, "cat-file", "--batch", data="".join(f"{s}\n" for _, s in blobs).encode()
+        repo,
+        "cat-file",
+        "--batch",
+        data="".join(f"{s}\n" for _, s, _ in blobs).encode(),
     )
     counts: Counter[str] = Counter(yaml_files=len(blobs))
     by_citation: dict[str, list[str]] = {}
     uncited: list[str] = []
     position = 0
-    for path, sha in blobs:
+    for path, sha, mode in blobs:
         end = contents.index(b"\n", position)
         header = contents[position:end].decode().split()
         if len(header) != 3 or header[0] != sha:
@@ -215,6 +226,10 @@ def landed(
         position = end + 1 + size + 1
         if not _RULESPEC_FORMAT.search(body):
             continue
+        if mode != "100644":
+            # A module by its format line, but an executable (or a link whose
+            # target text reads as one): never read around it (fail closed).
+            raise QueueError(f"{path} has mode {mode}, not a regular file")
         counts["modules"] += 1
         try:
             document = yaml.load(body, Loader=_LOADER)  # noqa: S506 - safe loader
