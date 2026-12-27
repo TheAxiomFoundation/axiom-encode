@@ -621,7 +621,9 @@ def rulemaking_explicit_output_required_message(
         f"subject they amend in {jurisdiction}/policies/. Pass that module's "
         "path with --replace-rulespec-path "
         f"(for example {jurisdiction}/policies/<agency>/<subject>.yaml, with "
-        "--apply and --mode repo-augmented)."
+        "--apply and --mode repo-augmented). For a document in force that no "
+        "module cites, encode --new-rulemaking-module writes a new module in "
+        f"{jurisdiction}/policies/rulemaking/, at the path that the citation gives."
     )
     if existing_modules:
         message += (

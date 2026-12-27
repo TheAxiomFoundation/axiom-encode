@@ -15695,6 +15695,7 @@ rules:
         assert "has no default RuleSpec path" in message
         assert "--replace-rulespec-path" in message
         assert "us/policies/<agency>/<subject>.yaml" in message
+        assert "encode --new-rulemaking-module writes a new module" in message
         # Only the module whose own source is this document is listed.
         assert (
             "Modules whose source_verification corpus_citation_path is this "
@@ -15819,6 +15820,181 @@ rules:
             ):
                 cmd_encode(args)
         generate.assert_not_called()
+
+    _NEW_MODULE = "us/policies/rulemaking/federal-register/2026-02-25/2026-03829"
+
+    def _new_rulemaking_module_attempt(self, args):
+        """Run one attempt up to the model call; return that call's arguments."""
+        from axiom_encode import cli as cli_module
+
+        class _Stop(Exception):
+            pass
+
+        with (
+            patch("axiom_encode.cli.run_model_eval", side_effect=_Stop) as generate,
+            patch.dict(
+                os.environ,
+                {"AXIOM_CORPUS_RELEASE_PUBLIC_KEY": TEST_RELEASE_PUBLIC_KEY},
+                clear=True,
+            ),
+        ):
+            try:
+                cli_module._run_encode_attempt(
+                    args,
+                    model="test-model",
+                    apply_signing_broker=MagicMock(spec=cli_module.SigningBroker),
+                )
+            except _Stop:
+                pass
+        generate.assert_called_once()
+        return generate.call_args.kwargs
+
+    def _new_rulemaking_module_args(self, tmp_path, **overrides):
+        overrides.setdefault("citation", self._FR_CITATION)
+        overrides.setdefault("corpus_metadata", {"effective_date": "2026-02-24"})
+        args = self._make_args(tmp_path, **overrides)
+        args.new_rulemaking_module = True
+        return args
+
+    @pytest.mark.parametrize("apply", (False, True))
+    def test_encode_new_rulemaking_module_runs_as_any_other_new_file(
+        self, tmp_path, apply
+    ):
+        args = self._new_rulemaking_module_args(tmp_path, apply=apply)
+        # A module on another document does not count.
+        self._write_policy_module(
+            args,
+            "policies/usitc/overlays/termination.yaml",
+            "us/rulemaking/federal-register/2026-02-25/2026-03832",
+        )
+        call = self._new_rulemaking_module_attempt(args)
+        assert call["target_relative_output"] == Path(
+            f"{self._NEW_MODULE}.yaml"
+        ).relative_to("us")
+        # Nothing that only a replacement gets.
+        assert call["replacement_overlay_scope"] is False
+        assert call["legacy_replacement"] is None
+        assert call["validation_retry_candidate"] is None
+        assert call["extra_context_paths"] == []
+
+    def test_encode_new_rulemaking_module_leaves_the_replacement_as_it_was(
+        self, tmp_path
+    ):
+        relative = "policies/cbp/de-minimis/postal-flat-rate.yaml"
+        args = self._make_args(
+            tmp_path,
+            citation=self._FR_CITATION,
+            apply=True,
+            replace_rulespec_path=Path("us") / relative,
+        )
+        args.new_rulemaking_module = False
+        self._write_policy_module(args, relative, self._FR_CITATION)
+        call = self._new_rulemaking_module_attempt(args)
+        assert call["target_relative_output"] == Path(relative)
+        assert call["replacement_overlay_scope"] is True
+
+    @pytest.mark.parametrize(
+        ("overrides", "present", "message"),
+        (
+            (
+                {"replace_rulespec_path": Path("us/policies/a/b.yaml"), "apply": True},
+                None,
+                "cannot be used with --replace-rulespec-path",
+            ),
+            (
+                {"replace_legacy_rulespec_path": Path("us/policies/a/b.yaml")},
+                None,
+                "cannot be used with --replace-legacy-rulespec-path",
+            ),
+            ({"citation": "26 USC 1(j)(2)"}, None, "has a default RuleSpec path"),
+            ({"citation": "us/policy/cms/levels"}, None, "has a default RuleSpec path"),
+            ({"corpus_metadata": None}, None, "exactly one first day in force"),
+            (
+                {
+                    "corpus_metadata": {
+                        "effective_date": "2026-02-24",
+                        "type": "Proposed Rule",
+                    }
+                },
+                None,
+                "only proposed",
+            ),
+            ({}, f"{_NEW_MODULE}.yaml", "exists already"),
+            ({}, f"{_NEW_MODULE}.test.yaml", "exists already"),
+            ({}, f".axiom/encoding-manifests/{_NEW_MODULE}.json", "exists already"),
+        ),
+    )
+    def test_encode_new_rulemaking_module_refusals(
+        self, tmp_path, overrides, present, message
+    ):
+        args = self._new_rulemaking_module_args(tmp_path, **overrides)
+        if present is not None:
+            path = args.policy_repo_path / present
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("{}\n")
+        with (
+            patch("axiom_encode.cli.run_model_eval") as generate,
+            patch.dict(
+                os.environ,
+                {"AXIOM_CORPUS_RELEASE_PUBLIC_KEY": TEST_RELEASE_PUBLIC_KEY},
+                clear=True,
+            ),
+        ):
+            with pytest.raises(ValueError, match=re.escape(message)) as refused:
+                cmd_encode(args)
+        assert "--new-rulemaking-module" in str(refused.value)
+        assert present is None or present in str(refused.value)
+        generate.assert_not_called()
+
+    @pytest.mark.parametrize("form", ("page", "part", "notice", "list"))
+    def test_encode_new_rulemaking_module_names_the_module_that_cites_it(
+        self, tmp_path, form
+    ):
+        page = f"{self._FR_CITATION}/page-1"
+        args = self._new_rulemaking_module_args(tmp_path, citation=page)
+        # The document's own row stands above the page.
+        release = _write_active_corpus_row(args.corpus_path, self._FR_CITATION, "Text")
+        _write_test_rulespec_toolchain(
+            args.policy_repo_path, release_content_sha256=release.content_sha256
+        )
+        cited = {
+            "page": (page, ()),
+            "part": (f"{page}/part-a", ()),
+            "notice": (self._FR_CITATION, ()),
+            "list": (None, (self._FR_CITATION,)),
+        }[form]
+        self._write_policy_module(
+            args, "policies/cbp/amounts.yaml", cited[0], plural=cited[1]
+        )
+        # A sibling page is another page.
+        self._write_policy_module(args, "policies/cbp/page-10.yaml", f"{page}0")
+        with (
+            patch("axiom_encode.cli.run_model_eval") as generate,
+            patch.dict(
+                os.environ,
+                {"AXIOM_CORPUS_RELEASE_PUBLIC_KEY": TEST_RELEASE_PUBLIC_KEY},
+                clear=True,
+            ),
+        ):
+            with pytest.raises(ValueError, match="is cited already by") as refused:
+                cmd_encode(args)
+        message = str(refused.value)
+        assert "us/policies/cbp/amounts.yaml" in message
+        assert "page-10.yaml" not in message
+        assert "--replace-rulespec-path" in message
+        generate.assert_not_called()
+
+    def test_encode_help_names_the_new_rulemaking_module_switch(self, capsys):
+        with (
+            patch("sys.argv", ["axiom_encode", "encode", "--help"]),
+            pytest.raises(SystemExit),
+        ):
+            main()
+        help_text = " ".join(capsys.readouterr().out.split())
+        assert "--new-rulemaking-module" in help_text
+        assert (
+            "Whether the document is in force remains a question for the judge"
+        ) in help_text
 
     def test_encode_federal_register_target_through_real_replace_flag(self, tmp_path):
         # The real --replace-rulespec-path check, against an existing Federal

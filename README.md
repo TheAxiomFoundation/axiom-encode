@@ -377,6 +377,27 @@ try removes loses its entry. A new short answer for the same rule removes the pr
 entry of the earlier one only if nobody changed it. No check proves that the quote
 dates the rule's own paragraph: read that for each moved rule.
 
+### Encode a register page in a new module
+
+A `<jurisdiction>/rulemaking/...` page (a Federal Register document, a state
+register notice) has no default module path, so `encode` stops at it. To
+re-encode a module that is built on such a page, name it with
+`--replace-rulespec-path`. For a page that no module cites, add
+`--new-rulemaking-module`:
+
+```bash
+axiom-encode encode <jurisdiction>/rulemaking/... <usual runtime options> \
+  --new-rulemaking-module
+```
+
+The module goes to the path that the citation gives,
+`<jurisdiction>/policies/rulemaking/...`. Everything after that is as for any
+other new file. The switch reads corpus metadata only: the page's own row must
+state one first day in force, in `effective_date` or `effective_start`, and no row
+of the document may say in `document_subtype`, `rule_status`, `type` or `action`
+that it is only proposed. Whether the document is in force remains a question for
+the judge who reads the encoding.
+
 ## Run telemetry and repair manifests
 
 `axiom-encode encode` records each completed eval-backed run in the local

@@ -576,6 +576,7 @@ from .live_run_telemetry import (
     report_phase,
     telemetry_blocked_for_tests,
 )
+from .new_rulemaking_module import new_rulemaking_module_path
 from .numeric_equality import rulespec_numeric_values_equal
 from .oracles.policyengine.pending import (
     PendingDeclarationError,
@@ -4579,6 +4580,20 @@ def main():
             "checkout-relative primary RuleSpec path. The path must already exist "
             "unless --replace-legacy-rulespec-path names its unique noncanonical "
             "legacy predecessor."
+        ),
+    )
+    encode_parser.add_argument(
+        "--new-rulemaking-module",
+        action="store_true",
+        help=(
+            "Write a new module for a <jurisdiction>/rulemaking/... page (Federal "
+            "Register, state register) at the path that the citation gives, "
+            "<jurisdiction>/policies/rulemaking/.... The page's corpus row must "
+            "state a first day in force, and no row of the document may call it "
+            "only proposed. Refused when a module, companion test or manifest is "
+            "there already, when a module cites the document, and with "
+            "--replace-rulespec-path. Whether the document is in force remains a "
+            "question for the judge who reads the encoding."
         ),
     )
     encode_parser.add_argument(
@@ -49436,6 +49451,59 @@ def _restore_module_summary_whitespace(
     return apply_stamp_dump(payload)
 
 
+def _resolve_new_rulemaking_module_output(
+    args,
+    *,
+    policy_checkout_path: Path,
+    policy_repo_path: Path,
+    source_unit,
+    corpus_release: LocalCorpusRelease,
+) -> Path | None:
+    """The new module's path for ``--new-rulemaking-module``, else ``None``."""
+
+    if getattr(args, "new_rulemaking_module", False) is not True:
+        return None
+    for option in ("replace_rulespec_path", "replace_legacy_rulespec_path"):
+        if getattr(args, option, None) is not None:
+            raise ValueError(
+                "encode --new-rulemaking-module cannot be used with "
+                f"--{option.replace('_', '-')}"
+            )
+    page = source_unit.requested
+    if not is_rulemaking_source_identifier(page):
+        raise ValueError(
+            "encode --new-rulemaking-module is for <jurisdiction>/rulemaking/... "
+            f"pages only; {page} has a default RuleSpec path"
+        )
+    from .prepare_signed_backfill import _checkout_path_exists_without_indirection
+
+    jurisdiction, document_class = page.split("/")[:2]
+    return new_rulemaking_module_path(
+        source_unit,
+        rows=iter_active_local_corpus_rows(
+            corpus_release,
+            jurisdiction=jurisdiction,
+            document_class=document_class,
+            include_bodyless=True,
+        ),
+        policy_repo_name=policy_repo_path.name,
+        path_exists=lambda path: _checkout_path_exists_without_indirection(
+            policy_checkout_path, path, label="new rulemaking module"
+        ),
+        citing_modules=lambda above: sum(
+            _rulespec_modules_citing_source(
+                policy_repo_path,
+                page,
+                checkout_path=policy_checkout_path,
+                pages_above=above,
+            ),
+            (),
+        ),
+        companion_path=_rulespec_test_path,
+        manifest_path=_applied_encoding_manifest_path,
+    )
+
+
 def _run_encode_attempt(
     args,
     *,
@@ -49512,6 +49580,13 @@ def _run_encode_attempt(
         source_unit.citation_path,
         policy_checkout_path,
     )
+    new_module_output = _resolve_new_rulemaking_module_output(
+        args,
+        policy_checkout_path=policy_checkout_path,
+        policy_repo_path=policy_repo_path,
+        source_unit=source_unit,
+        corpus_release=corpus_release,
+    )
     replacement_target = _resolve_encode_replacement_target(
         args,
         policy_checkout_path=policy_checkout_path,
@@ -49519,8 +49594,10 @@ def _run_encode_attempt(
         source_unit=source_unit,
         corpus_release=corpus_release,
     )
-    if replacement_target is None and is_rulemaking_source_identifier(
-        source_unit.requested
+    if (
+        replacement_target is None
+        and new_module_output is None
+        and is_rulemaking_source_identifier(source_unit.requested)
     ):
         singular_modules, other_citing_modules = _rulespec_modules_citing_source(
             policy_repo_path,
@@ -49732,7 +49809,7 @@ def _run_encode_attempt(
         target_relative_output=(
             replacement_target.relative_output
             if replacement_target is not None
-            else None
+            else new_module_output
         ),
         validation_retry_feedback=validation_retry_feedback,
         validation_retry_candidate=validation_retry_candidate,
@@ -70229,13 +70306,15 @@ def _rulespec_modules_citing_source(
     citation: str,
     *,
     checkout_path: Path,
+    pages_above: Sequence[str] = (),
 ) -> tuple[tuple[str, ...], tuple[str, ...]]:
     """Checkout-relative primary modules under ``policies/`` that cite ``citation``.
 
     Returns ``(singular, other)``. ``singular`` modules have this document as
     their ``source_verification.corpus_citation_path``. ``other`` modules cite
     the document in ``corpus_citation_paths``, or cite one of its pages (a
-    citation path under ``<document>/``), in either field. The lists make no
+    citation path under ``<document>/``), in either field, or cite one of
+    ``pages_above`` (exact citation paths that contain it). The lists make no
     claim about which modules ``--replace-rulespec-path`` accepts; that flag
     decides. Read-only and best effort: companions, unreadable and malformed
     files are skipped, so the lists only help the operator pick the module to
@@ -70258,7 +70337,9 @@ def _rulespec_modules_citing_source(
             return None
 
     def names_document(cited: str | None) -> bool:
-        return cited is not None and (cited == wanted or cited.startswith(f"{wanted}/"))
+        return cited is not None and (
+            cited == wanted or cited.startswith(f"{wanted}/") or cited in pages_above
+        )
 
     singular_modules: list[str] = []
     other: list[str] = []
