@@ -78,7 +78,8 @@ only when one of six bases holds, computed by code from
 
 * ``printed``: the unit text, or the start-date proof evidence of the same
   rule, prints the date; not in a manual whose words around the date speak
-  against a start on it (:func:`_words_deny_start`);
+  against a start on it (:func:`_words_deny_start`), and not only as the last day
+  of something (:func:`_prints_last_days_only`);
 * ``heading``: the unit's witnessed publisher heading states it in the
   effective-label shape;
 * ``metadata``: the corpus row metadata states it (:data:`STATED_DATE_FIELDS`),
@@ -2074,6 +2075,44 @@ def _words_deny_start(text: str, places: Iterable[int]) -> bool:
         found = _FRONT_OF_DAY.search(before)
         kinds.add(found and found.lastgroup)
     return None not in kinds and ("end" in kinds or kinds == {"since", "event"})
+
+
+# The last day of something, in the words directly in front of its date, in every
+# document class: "through September 30, 2009", and an end verb with the last day of
+# a month: "shall expire not later than December 31, 2028" (7 U.S.C. 2015(o)(7)(D)).
+# What follows starts on the next day. Another end can be the first day of the rule
+# behind it, so it is not read here: "before January 1, 2026", "expires July 1,
+# 2025". Nor is a deadline ("shall, not later than ..., establish").
+_THROUGH_DAY = re.compile(
+    r"\b(?:through|thru)(?: and including)? (?:the )?\Z", re.IGNORECASE
+)
+_ENDS_ON_DAY = re.compile(
+    r"(?<!\bnot )(?<!\bnever )\b(?:expires?|terminates?|ceases?|ends?)"
+    r"(?: to (?:be effective|have effect|apply))?"
+    r"(?: on(?: or before)?| by| (?:no|not) later than)? (?:the )?\Z",
+    re.IGNORECASE,
+)
+# "Tax years that end December 31, 1995 and thereafter" begins a rule.
+_GOES_ON_BEHIND_DAY = re.compile(
+    r"[^.;:\n]{4,24}?\d{2}\s*,?\s*(?:and|or)\s+"
+    r"(?:(?:thereafter|later|after|afterwards?|subsequently)\b"
+    r"|(?:for\s+)?(?:each|every|any|all)\s+(?:\w+\s+){0,2}(?:years?|months?|periods?)\b)",
+    re.IGNORECASE,
+)
+
+
+def _prints_last_days_only(text: str, value: date) -> bool:
+    """Whether each place in ``text`` that prints ``value`` makes it a last day."""
+
+    month_ends = (value + timedelta(days=1)).day == 1
+    places = list(_printed_date_starts(text, value))
+    for place in places:
+        before = re.sub(r"\s+", " ", text[max(0, place - _LABEL_WINDOW) : place])
+        if not (
+            _THROUGH_DAY.search(before) or (month_ends and _ENDS_ON_DAY.search(before))
+        ) or _GOES_ON_BEHIND_DAY.match(text, place):
+            return False
+    return bool(places)
 
 
 # The label directly in front of a printed date that says what kind of date it
@@ -4111,12 +4150,17 @@ def _prints_start(
     """Whether a unit text prints ``value`` as a day that can be a start.
 
     Not as the number of a manual section or the date of a register issue, and in
-    a manual not only with words that deny a start (:func:`_words_deny_start`).
+    a manual not only with words that deny a start (:func:`_words_deny_start`). In no
+    text only as the last day of something (:func:`_prints_last_days_only`).
     """
 
     text = without_register_citation_dates(without_manual_numbers(text, prefixes))
     places = list(_printed_date_starts(text, value))
-    return bool(places) and not (manual and _words_deny_start(text, places))
+    return (
+        bool(places)
+        and not (manual and _words_deny_start(text, places))
+        and not _prints_last_days_only(text, value)
+    )
 
 
 def _unprinted_revision_dates(
@@ -4717,7 +4761,8 @@ def start_basis(
     page prints it, and has no basis when an effective date overrides it: the
     record then tells a revision date from an effective date. After that, in
     order: ``printed`` (the unit text prints the date, not only as the date of
-    a register issue that it cites, and in a manual its words
+    a register issue that it cites or as the last day of something,
+    :func:`_prints_last_days_only`, and in a manual its words
     do not deny a start there, :func:`_words_deny_start`, or a start-date
     proof text of the same rule from outside the unit body, whose atom cites
     this unit's requested path, prints it: :func:`start_date_proof_texts`,
@@ -4742,12 +4787,13 @@ def start_basis(
             return None
     prefixes = evidence.manual_prefixes
     manual = any(map(is_manual_citation, evidence.unit_citation_paths))
-    if _prints_start(source_text, start, prefixes=prefixes, manual=manual) or any(
-        excerpt_prints_date(
-            without_register_citation_dates(without_manual_numbers(text, prefixes)),
-            start,
-        )
+    quotes = (
+        without_register_citation_dates(without_manual_numbers(text, prefixes))
         for text in proof_texts
+    )
+    if _prints_start(source_text, start, prefixes=prefixes, manual=manual) or any(
+        excerpt_prints_date(text, start) and not _prints_last_days_only(text, start)
+        for text in quotes
     ):
         return START_BASIS_PRINTED
     if (

@@ -1147,6 +1147,13 @@ Known limits of the rule:
   right start is refused where the page prints it only as the border between two
   rules, or only as the end of the old one. It then needs another basis. Every other
   document class is read without this rule.
+- In every document class a date is no printed start when each place that prints it
+  makes it the last day of something (`_prints_last_days_only`): "through September
+  30, 2009", or an end verb with the last day of a month ("shall expire not later than
+  December 31, 2028"). The rule behind it starts on the next day. Not read, because
+  the day can be the first day of the next rule: "before January 1, 2026" and "expires
+  July 1, 2025". Limits: a deadline ("shall, not later than September 30, 2006,
+  establish"), and words between the verb and the date ("expires at midnight on").
 - A manual number has the shape of a date (`WAG 06-20-00`, `PM 03-02-00`). It
   is read as a number, so it bars no snapshot and supports no start, only where
   the unit's row names the prefix (`text_number_forms.py`, #2781): a metadata key
