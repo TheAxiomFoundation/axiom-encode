@@ -1576,20 +1576,94 @@ def test_the_review_before_an_apply_leaves_findings_for_people_out(
     assert seen == ["", _context([_gates_issue()], source_in_prompt=True)]
 
 
-def test_the_mark_is_found_before_the_declaring_module_is_imported():
-    # The analyzer imports the module only when it runs. Records from a stored
-    # result can be reviewed in a process that has not run it.
-    record = json.dumps(advisory_issue_records([_left_out_issue()]))
+@pytest.mark.parametrize("order", [(LEFT_OUT, GATES), (GATES, LEFT_OUT)])
+def test_the_same_words_of_two_checks_are_two_findings(order):
+    issues = [_left_out_issue("same", check=check) for check in order]
+    records = advisory_issue_records([*issues, *issues])
+    assert [record["check"] for record in records] == list(order)
+    text = advisory_review_context(records)
+    assert text == _context([_left_out_issue("same", check=GATES)])
+    assert text.count(BEGIN + "\nsame\n" + END) == 1
+
+
+def _in_a_new_process(records):
+    """The reviewer text of stored records before any check is declared.
+
+    The analyzer imports the declaring module only when it runs. A stored result can
+    be reviewed in a process that has not run it.
+    """
+
     script = (
         "import json, sys\n"
         "from axiom_encode import checks\n"
-        f"assert checks.get_check({LEFT_OUT!r}) is None\n"
-        "print(repr(checks.advisory_review_context(json.load(sys.stdin))))\n"
+        f"for check in {(LEFT_OUT, PROGRAM_READS)!r}:\n"
+        "    assert checks.get_check(check) is None\n"
+        "declared = dict(checks._REGISTRY)\n"
+        "text = checks.advisory_review_context(json.load(sys.stdin))\n"
+        f"finding = checks.ValidationIssue('m', check={LEFT_OUT!r})\n"
+        "assert checks.issue_is_for_people_only(finding)\n"
+        "assert checks._REGISTRY == declared\n"
+        "print(json.dumps(text))\n"
     )
     done = subprocess.run(
-        [sys.executable, "-c", script], input=record, capture_output=True, text=True
+        [sys.executable, "-c", script],
+        input=json.dumps(records),
+        capture_output=True,
+        text=True,
     )
-    assert (done.returncode, done.stdout.strip()) == (0, "''"), done.stderr
+    assert done.returncode == 0, done.stderr
+    return json.loads(done.stdout)
+
+
+def test_the_mark_is_found_before_the_declaring_module_is_imported():
+    left_out = _left_out_issue()
+    other = _left_out_issue("A program reads a rule.", check=PROGRAM_READS)
+    assert _in_a_new_process(advisory_issue_records([left_out])) == ""
+    # The other finding is printed as before: by its id, since its declaration isn't
+    # there. Looking for the mark declares no check.
+    assert _in_a_new_process(advisory_issue_records([left_out, other])).split("\n") == [
+        HEADER,
+        COMMON,
+        WITHOUT_SOURCE,
+        f"- [{PROGRAM_READS}]",
+        BEGIN,
+        "A program reads a rule.",
+        END,
+    ]
+
+
+def test_a_finding_for_people_is_not_in_the_retry_feedback():
+    """`run_model_eval` takes the feedback from its caller, typed issues included."""
+
+    render = evals._format_validation_retry_feedback
+    people, untyped = _left_out_issue(), f"{LEFT_OUT_MESSAGE} Untyped."
+    rest = [_other_issue(), untyped, _gates_issue()]
+    text = render([rest[0], people, *rest[1:]])
+    assert text == render(rest)
+    # Neither its message nor its check and fix; everything else is there.
+    assert json.dumps(LEFT_OUT_MESSAGE) not in text and f"[{LEFT_OUT}]" not in text
+    for item in rest:
+        assert f"- {json.dumps(item)}\n" in text
+    for check in (OTHER, GATES):
+        assert f"- [{check}] {checks.get_check(check).title}." in text
+    # The same words without a type stay, and only they.
+    plain = str.__str__(people)
+    assert render([people, plain]) == render([plain]) != ""
+    assert render([people]) == render([]) == ""
+
+
+def test_findings_for_people_take_no_place_in_the_retry_feedback():
+    people = [
+        _left_out_issue(f"{LEFT_OUT_MESSAGE} {n}")
+        for n in range(evals.VALIDATION_RETRY_FEEDBACK_MAX_ITEMS)
+    ]
+    render = evals._format_validation_retry_feedback
+    assert render([*people, _other_issue()]) == render([_other_issue()]) != ""
+
+
+def test_only_the_mark_keeps_a_finding_out_of_the_retry_feedback(without_the_mark):
+    text = evals._format_validation_retry_feedback([_left_out_issue()])
+    assert json.dumps(LEFT_OUT_MESSAGE) in text and f"- [{LEFT_OUT}]" in text
 
 
 # --------------------------------------------------------------------------

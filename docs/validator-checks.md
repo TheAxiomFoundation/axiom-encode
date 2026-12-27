@@ -147,7 +147,8 @@ recorded, and the reviewer gets it as a warning to examine.
 A declaration can also say `people_only=True`. Then the finding is for a person. It
 stands in the log and in every record as before, but no model reviewer gets it. The
 prompt neither shows nor counts it: with no other advisory finding it is the same text
-as without one.
+as without one. If a caller passes such a typed finding as retry feedback, the encoder
+doesn't get it either. A plain string with the same message stays in the feedback.
 
 Rules (each has a test in `tests/test_check_enforcement.py`):
 

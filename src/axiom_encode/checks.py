@@ -65,12 +65,14 @@ code.
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import importlib
 import json
 import re
 import unicodedata
 from dataclasses import asdict, dataclass, field
+from importlib import resources
 from typing import Any, Iterable, Literal, Mapping, Sequence
 
 ISSUE_SCHEMA_VERSION = "axiom-encode/validation-issue/v2"
@@ -832,11 +834,12 @@ def advisory_issue_records(
     issue list, never here.
     """
     records: list[dict[str, Any]] = []
-    seen: set[str] = set()
+    # Two checks can say the same words; only the same check repeats a finding.
+    seen: set[tuple[str, str]] = set()
     for issue in issues:
-        if not issue_is_advisory(issue) or str(issue) in seen:
+        if not issue_is_advisory(issue) or (issue.check, str(issue)) in seen:
             continue
-        seen.add(str(issue))
+        seen.add((issue.check, str(issue)))
         if len(records) >= MAX_RECORDED_ISSUES:
             break
         records.append(
@@ -926,6 +929,40 @@ REVIEW_ADVISORY_INSTRUCTION_WITHOUT_SOURCE = (
 )
 
 
+@functools.lru_cache(maxsize=1)
+def _committed_people_only_ids() -> frozenset[str]:
+    """Ids of the checks that the committed registry file names as ``people_only``."""
+    registry = json.loads(
+        resources.files("axiom_encode")
+        .joinpath(COMMITTED_REGISTRY_PATH)
+        .read_text(encoding="utf-8")
+    )
+    return frozenset(
+        entry["id"] for entry in registry["checks"] if entry.get("people_only") is True
+    )
+
+
+def _check_is_for_people_only(check_id: str) -> bool:
+    """Whether the check is ``people_only``, by its declaration.
+
+    The module that declares it may not be imported yet. Then the committed
+    registry file says so. Importing the module here instead would add checks to
+    the registry, and other stored records would be printed with other text.
+    """
+    check = get_check(check_id)
+    if check is None:
+        return check_id in _committed_people_only_ids()
+    return check.people_only is True
+
+
+def issue_is_for_people_only(issue: Any) -> bool:
+    """True only for a typed issue of a check that is declared ``people_only``.
+
+    An untyped message is never one, whatever it says.
+    """
+    return isinstance(issue, ValidationIssue) and _check_is_for_people_only(issue.check)
+
+
 def reviewer_advisory_records(
     records: Iterable[Any],
 ) -> list[Mapping[str, Any]]:
@@ -933,20 +970,13 @@ def reviewer_advisory_records(
 
     A finding of a check that is declared ``people_only`` is left out.
     """
-
-    def for_people_only(record: Mapping[str, Any]) -> bool:
-        check_id = str(record.get("check") or "")
-        # The module that declares the check may not be imported yet.
-        check = get_check(check_id) or load_checks().get(check_id)
-        return check is not None and check.people_only is True
-
     return [
         record
         for record in records
         if isinstance(record, Mapping)
         and record.get("enforcement") == ADVISORY
         and isinstance(record.get("message"), str)
-        and not for_people_only(record)
+        and not _check_is_for_people_only(str(record.get("check") or ""))
     ]
 
 

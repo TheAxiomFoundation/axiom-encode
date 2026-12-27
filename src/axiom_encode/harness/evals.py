@@ -43,6 +43,7 @@ from axiom_encode.checks import (
     advisory_issue_records,
     advisory_review_context,
     issue_fix_feedback,
+    issue_is_for_people_only,
     reviewer_advisory_records,
     typed_issue_document,
 )
@@ -15029,8 +15030,12 @@ def _format_validation_retry_feedback(
     its CHECK FIXES lines without a deferral alternative, as no deferral is
     credited in a manual or form unit. ``refused_answer`` says that the items
     are about the previous answer, not about the candidate in the prompt.
+
+    A finding of a ``people_only`` check goes to no model. It is left out before
+    the bounds, so it takes no place from another item.
     """
 
+    feedback = [item for item in feedback if not issue_is_for_people_only(item)]
     rendered_items: list[str] = []
     optional_items: list[str] = []
     rendered_chars = 0
