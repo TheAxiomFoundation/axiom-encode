@@ -8,11 +8,16 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import date
+from pathlib import Path
 
 import pytest
+import yaml
 
+from axiom_encode import start_basis_manifest as sbm
 from axiom_encode.harness import start_date_evidence as sde
+from axiom_encode.harness import validator_pipeline as vp
 from axiom_encode.harness.start_date_evidence import start_phrases_after
+from tests import test_reviewed_date_readings as readings
 from tests.test_start_date_basis import (
     PARENT_BODY,
     SILENT,
@@ -20,6 +25,7 @@ from tests.test_start_date_basis import (
     SNAPSHOT_CHECK,
     _candidate,
     _row,
+    _write,
     found,
     module,
 )
@@ -164,3 +170,113 @@ def test_only_the_clause_of_the_start_word_counts():
     assert start_phrases_after("Beginning October 1. In October 2027", day) == ()
     assert start_phrases_after("beginning July 2026", day) == ("beginning July 2026",)
     assert start_phrases_after("beginning June 2026", day) == ()
+
+
+# --------------------------------------------------------------------------
+# A start that a replacement carries
+# --------------------------------------------------------------------------
+
+
+# The unit prints a date, and a reviewed reading says that it is no start.
+DATED = {
+    "body": f"(d) Under the order of July 5, 1994, {SILENT}",
+    "read": ("July 5, 1994",),
+}
+
+
+def carried(tmp_path, monkeypatch, lead_in, start, *, body=f"(d) {SILENT}", read=()):
+    """Whether the writer signs ``start`` as carried for the unit under ``lead_in``."""
+
+    rows = [_row(SECTION, body=lead_in), _row(UNIT, body=body)]
+    release, attestation, text, _ev = _candidate(tmp_path, rows, UNIT)
+    rules = module(start, cite=UNIT)
+    path = "us/regulations/7-cfr/273/9/d.yaml"
+    replaced = sde.ReplacedModule(path, yaml.safe_dump(rules, sort_keys=False))
+    [rule] = [item["name"] for item in rules["rules"]]
+    records = [
+        readings.record(
+            text=text,
+            printed=[(text.index(words), words) for words in read],
+            citation_path=UNIT,
+            rule=rule,
+        )
+    ]
+    readings.use(monkeypatch, *(records if read else ()))
+    try:
+        payload = _write(monkeypatch, release, attestation, UNIT, rules, text, replaced)
+    except ValueError as error:
+        assert "has no start basis" in str(error)
+        return False
+    [entry] = payload[sbm.FIELD]
+    return (entry["effective_from"], entry["basis"]) == (start, "carried")
+
+
+def test_a_date_in_the_unit_does_not_hide_the_later_start_above(tmp_path, monkeypatch):
+    """Known bad: a reviewed reading lifted the unit's own date, and the later
+    start above it was never read."""
+
+    silent = "The following apply:"
+    later = "Beginning October 1, 2026, the following apply:"
+    assert carried(tmp_path / "a", monkeypatch, silent, "2009-10-01", **DATED)
+    assert not carried(tmp_path / "b", monkeypatch, later, "2009-10-01", **DATED)
+
+
+@pytest.mark.parametrize(
+    ("lead_in", "start", "expected"),
+    [
+        ("The following apply:", "2009-10-01", True),
+        # Before the capture day, but after the carried start.
+        ("Beginning October 1, 2020, the following apply:", "2009-10-01", False),
+        ("Beginning October 1, 2020, the following apply:", "2020-10-01", True),
+        ("Beginning October 1, 2020, the following apply:", "2021-10-01", True),
+        # A month counts from its first day here, and not from its last.
+        ("Beginning October 2020, the following apply:", "2020-10-01", True),
+        ("Effective 10/2020, the following apply:", "2020-10-01", True),
+        ("Beginning October 2020, the following apply:", "2020-09-01", False),
+        ("The agency reports by October 1, 2020. As follows:", "2009-10-01", True),
+    ],
+)
+def test_a_start_above_after_the_carried_one_bars_it(
+    tmp_path, monkeypatch, lead_in, start, expected
+):
+    assert carried(tmp_path, monkeypatch, lead_in, start) is expected
+
+
+@pytest.mark.parametrize("fields", [{}, DATED], ids=["silent", "dated"])
+def test_a_text_above_that_was_not_read_carries_nothing(tmp_path, monkeypatch, fields):
+    given = (monkeypatch, "As follows:", "2009-10-01")
+    assert carried(tmp_path / "read", *given, **fields)
+    monkeypatch.setattr(sde, "_texts_above", lambda *_args: None)
+    assert not carried(tmp_path / "unread", *given, **fields)
+
+
+def test_a_new_module_does_not_read_the_text_above_for_a_carry(tmp_path):
+    rows = [_row(SECTION, body="As follows:"), _row(UNIT)]
+    _release, _attestation, _body, ev = _candidate(tmp_path, rows, UNIT)
+    assert ev.texts_above is None and ev.starts_above == ()
+    # Not read is the default: a new caller that forgets the text carries nothing.
+    assert sde.StartDateEvidence.__dataclass_fields__["texts_above"].default is None
+
+
+def test_the_validation_reads_the_text_above_a_replacement(tmp_path):
+    lead_in = "Beginning October 1, 2020, the following apply:"
+    rows = [_row(SECTION, body=lead_in), _row(UNIT)]
+    release, attestation, _body, _ev = _candidate(tmp_path, rows, UNIT)
+
+    def texts(**fields):
+        return (
+            vp.ValidatorPipeline(
+                Path("rulespec-us/us"),
+                Path("unused"),
+                enable_oracles=False,
+                local_corpus_release=release,
+                source_metadata={"source_attestation": attestation},
+                **fields,
+            )
+            ._complete_source_start_date_evidence(UNIT)
+            .texts_above
+        )
+
+    replaced = sde.ReplacedModule("us/regulations/7-cfr/273/9/d.yaml", "rules: []")
+    assert lead_in in " ".join(texts(replaced_module=replaced))
+    assert texts() is None

@@ -243,8 +243,8 @@ def promotion_start_basis(
             {"source_attestation": dict(source_attestation)},
             local_corpus_release,
             amendment_context=amendment_context,
+            replaced_module=replaced_module,
         ),
-        replaced_module=replaced_module,
         amendments_elsewhere=amendments_elsewhere,
     )
     payload = yaml.safe_load(rulespec_content)
