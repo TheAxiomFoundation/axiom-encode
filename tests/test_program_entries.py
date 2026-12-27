@@ -86,6 +86,7 @@ class Case:
         self.options: list = ["--root", self.root, "--corpus", folder]
         self.options += ["--composer", "/bin/sh", "--engine", "/bin/sh"]
         self.file, self.name = folder / "program.yaml", "us-xx/relief"
+        self.outputs = ["out"]
         self.limit = _parameter("limit", (19, "1990-01-01"))
         self.out = _derived("out", (_all("max", _row("limit"), _asked("a")), YEAR[0]))
         self.more: list[dict] = []
@@ -114,7 +115,7 @@ class Case:
     def run(self, command: str, days=YEAR, *options) -> int:
         """One of the commands, for a program from ``days[0]`` to ``days[1]``."""
 
-        spec = {"program": self.name, "period": days[0], "outputs": ["out"]}
+        spec = {"program": self.name, "period": days[0], "outputs": self.outputs}
         if self.laws is not None:
             self.file.write_text(yaml.safe_dump(spec))
         options = [*self.options, "--program", self.file, days[1], *options]
@@ -494,7 +495,7 @@ def test_any_change_ends_the_entry(case: Case, capsys, change) -> None:
     said = capsys.readouterr()
     assert said.out.endswith("entries 1\n") and said.err.count("void") == 1
     assert (
-        f"void, line 1: '{PAGES}/page#limit' for 'us-xx/relief' until '2027-12-31': "
+        f"void, line 1: '{PAGES}/page#limit' from 2027-01-01 to 2027-12-31: "
         "no named program needs it, as program, file and law are now"
     ) in said.err
     case.list.unlink()
@@ -637,6 +638,17 @@ def test_an_entry_has_to_hold_until_the_answered_year_ends(case: Case) -> None:
     case.more = [answer | {"source": source, "period": "Year"}]
     why = f"its entry ends on 2027-06-30, and it's read until {YEAR[1]}"
     assert case.open(output="answer_out") == {"limit": why}
+
+
+def test_an_assembled_program_is_named_with_its_own_days(case: Case, capsys) -> None:
+    answer = _derived("answer_out", (_rule("out"), YEAR[0], "2027-12-01"), id=None)
+    case.more = [answer | {"source": f"{AN_ANSWER}{PAGES}/page#out", "period": "Month"}]
+    case.outputs = ["answer_out"]
+    assert len(case.propose()) == 1
+    for days in ((YEAR[0], "2027-11-30"), ("2027-02-01", YEAR[1])):
+        assert case.run("propose", days, "--out", case.folder / "none") == 2
+        said = f"has answers for other days than {days[0]} to {days[1]}"
+        assert said in capsys.readouterr().err
 
 
 def test_an_entry_has_to_hold_for_each_named_program(
