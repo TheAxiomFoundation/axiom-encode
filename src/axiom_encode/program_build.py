@@ -8,8 +8,8 @@ then the program would answer 0 for people whom nobody stated.
 So each program that the assembler writes is built once. The composed file has to have
 the assembler's own rules and lists as a whole, as it wrote them, and no other ones. In
 the compiled program, only the days of these rules are compared, that a stop is still the
-stop, and that a check still reads its stops. For the rest of a compiled formula, the
-engine's pinned commit has to be right.
+stop, and that an answer still reads its checks and a check its stops. For the rest of a
+compiled formula, the engine's pinned commit has to be right.
 """
 
 from __future__ import annotations
@@ -17,11 +17,11 @@ from __future__ import annotations
 import argparse
 import functools
 import json
+import re
 import tempfile
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
-from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -45,6 +45,7 @@ from axiom_encode.program_compiled import (
 from axiom_encode.program_formula_use import formula_names
 from axiom_encode.program_stops import _NEVER
 from axiom_encode.source_hash import _UniqueKeySafeLoader
+from axiom_encode.yaml_serialization import _YAML12_NON_STRING, safe_dump_yaml
 
 
 @dataclass(frozen=True)
@@ -80,9 +81,12 @@ def need_as_written(program: Program, assembly: Assembly) -> None:
             as_written = _is_a_stop(program, item)
         elif as_written:
             # An answer reads its checks, and each check its stops.
-            own = {(DERIVED, read) for read in formula_names(entry["formula"]) or ()}
+            reads = formula_names(entry["formula"])
+            own = {(DERIVED, read) for read in reads or ()}
             own &= {(DERIVED, other) for other in entries}
-            as_written = own <= set(program.versions(item)[0].reads)
+            as_written = reads is not None and own <= set(
+                program.versions(item)[0].reads
+            )
         if not as_written:
             raise CompileError(
                 f"{name}, a rule that the assembler writes, is another one in the "
@@ -92,39 +96,40 @@ def need_as_written(program: Program, assembly: Assembly) -> None:
             )
 
 
+class _AsTheEngine(_UniqueKeySafeLoader):
+    """YAML 1.2, as the engine reads it. PyYAML follows 1.1, where a day or ``on`` is no
+    text. A number stays as it is written, and isn't the same number in quotes."""
+
+    yaml_implicit_resolvers: dict = {}
+
+
+_NO_TEXT = "!no-text"
+_AsTheEngine.add_implicit_resolver(
+    _NO_TEXT, re.compile(rf"(?:{_YAML12_NON_STRING.pattern})?\Z"), None
+)
+_AsTheEngine.add_constructor(_NO_TEXT, lambda _, node: ["no text", node.value])
+
+
+def _by_text(document: bytes | str) -> list[tuple[str, str]]:
+    """Each rule of a composed file as one text, with its name."""
+
+    rules = yaml.load(document, Loader=_AsTheEngine)["rules"]
+    return [(json.dumps(rule, sort_keys=True), str(rule.get("name"))) for rule in rules]
+
+
 def composed_as_written(assembly: Assembly, composed: Path) -> None:
     """A ``CompileError`` unless the composed file has the rules and the lists that the
     assembler wrote: each as a whole, once, and no other one."""
 
-    found = yaml.load(composed.read_bytes(), Loader=_UniqueKeySafeLoader)["rules"]
-    wanted = [_as_composed(entry) for entry in assembly.spec["transformations"]]
-    came, written = (Counter(map(_as_text, rules)) for rules in (found, wanted))
+    entries = [_as_composed(entry) for entry in assembly.spec["transformations"]]
+    came = Counter(_by_text(composed.read_bytes()))
+    written = Counter(_by_text(safe_dump_yaml({"rules": entries})))
     if came != written:
         odd = (came - written) + (written - came)
-        names = sorted({str(json.loads(text).get("name")) for text in odd})
         raise CompileError(
-            f"the composed program hasn't {', '.join(names)} as the assembler wrote it, "
-            "or has it twice"
+            f"the composed program hasn't {', '.join(sorted({name for _, name in odd}))} "
+            "as the assembler wrote it, or has it twice"
         )
-
-
-def _as_text(rule: Mapping[str, Any]) -> str:
-    """A composed rule as text to compare it by.
-
-    A day is the same with and without quotes. Without them YAML makes a date of it, and
-    a day with a time is something else.
-    """
-
-    versions = [
-        version
-        | {
-            key: str(version[key])
-            for key in ("effective_from", "effective_to")
-            if type(version.get(key)) is date
-        }
-        for version in rule["versions"]
-    ]
-    return json.dumps({**rule, "versions": versions}, sort_keys=True, default=repr)
 
 
 def _as_composed(entry: Mapping[str, Any]) -> dict[str, Any]:
@@ -151,6 +156,11 @@ def build(root: Path, assembly: Assembly, means: Means) -> Program:
 
     try:
         with tempfile.TemporaryDirectory() as folder:
+            if root.resolve() in Path(folder).resolve().parents:
+                raise CompileError(
+                    f"the folder for temporary files, {tempfile.gettempdir()}, is in the "
+                    "checkout: set TMPDIR to one outside it"
+                )
             file = Path(folder) / "program.yaml"
             file.write_bytes(assembly.text)
             check = functools.partial(composed_as_written, assembly)
@@ -166,7 +176,12 @@ def build(root: Path, assembly: Assembly, means: Means) -> Program:
 def unbuilt(assembly: Assembly, error: CompileError) -> Assembly:
     """The assembly with one refusal more: it can't be built, after what may be why."""
 
-    failed = Refusal(str(assembly.report["program"]), NOT_BUILT, str(error))
+    # A tool may say something that no terminal can print.
+    why = "".join(
+        sign if sign.isprintable() else sign.encode("unicode_escape").decode()
+        for sign in str(error)
+    )
+    failed = Refusal(str(assembly.report["program"]), NOT_BUILT, why)
     refusals = [*assembly.refusals, failed]
     report = {**assembly.report, "refusals": [item.to_dict() for item in refusals]}
     return replace(assembly, refusals=refusals, report=report)

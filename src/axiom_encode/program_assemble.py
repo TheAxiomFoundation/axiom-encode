@@ -105,8 +105,8 @@ passes only when all of these hold, and lists every reason otherwise:
 Each program is built once with the composer and the engine, so the command needs both
 (``program_build``). The composed file has to have each rule and each list that the
 assembler wrote as it wrote them. In the compiled program only the days of these rules
-are compared, that a stop is still the stop, and that a check still reads its stops. The
-rest of a compiled formula rests on the engine's commit, which rulespec-us pins and this
+are compared, that a stop is still the stop, and that an answer still reads its checks and
+a check its stops. The rest of a compiled formula rests on the engine's commit, which rulespec-us pins and this
 command doesn't check. If a program can't be built, nothing is written.
 
 ``--check-all`` runs ``--check`` for every slot map under ``.axiom/composer/``.
@@ -2534,10 +2534,7 @@ def check_generated(
     if location is not None:
         return [location]
     committed_path = root / slot_map.program_file
-    failures: list[str] = list(evidence.failures)
-    pin = tool_pin_issue(root)
-    if pin is not None:
-        failures.append(pin)
+    failures = input_failures(modules, assembly, root, evidence)
     try:
         committed = committed_path.read_bytes()
     except OSError as exc:
@@ -2575,9 +2572,24 @@ def check_generated(
             + (", ".join(slot_lines) or "no slot map line")
             + f"; the slot map is {slot_map.sha256}"
         )
+    return [
+        *failures,
+        *_content_failures(slot_map, assembly, committed, committed_text),
+    ]
 
-    failures.extend(_refused(assembly))
 
+def input_failures(
+    modules: Mapping[str, Module],
+    assembly: Assembly,
+    root: Path,
+    evidence: SigningEvidence,
+) -> list[str]:
+    """What is wrong whatever the committed file says: refusals, pins, signatures."""
+
+    failures = [*_refused(assembly), *evidence.failures]
+    pin = tool_pin_issue(root)
+    if pin is not None:
+        failures.append(pin)
     for target in input_modules(assembly, modules):
         module = modules.get(target)
         if module is None:
@@ -2612,7 +2624,15 @@ def check_generated(
                     else "no root encoding manifest lists its current sha256"
                 )
             )
+    return failures
 
+
+def _content_failures(
+    slot_map: SlotMap, assembly: Assembly, committed: bytes, committed_text: str
+) -> list[str]:
+    """How the committed file differs from what the script writes."""
+
+    failures = []
     try:
         spec = yaml.load(committed_text, Loader=_NoAliasLoader) or {}  # noqa: S506
     except yaml.YAMLError as exc:
@@ -3011,14 +3031,15 @@ def check_one(
         inputs = _load_inputs(root, slot_map)
         modules = inputs[0]
         assembly = assemble_and_build(root, slot_map, inputs, means)
-        if _not_built(assembly):
-            return _refused(assembly), dict(assembly.report)
         wanted = {
             modules[target].path: modules[target].sha256
             for target in input_modules(assembly, modules)
             if target in modules
         }
         evidence = signing_evidence(root, wanted, verifier, base)
+        if _not_built(assembly):
+            failures = input_failures(modules, assembly, root, evidence)
+            return failures, dict(assembly.report)
         return check_generated(slot_map, modules, assembly, root, evidence), dict(
             assembly.report
         )
@@ -3347,11 +3368,18 @@ def _encoder_version() -> str:
 
 
 def _are_one_file(one: Path, other: Path) -> bool:
-    """Two names in other letter case count as one: on some computers they are."""
+    """Whether both names are one file. Only the disk knows which names it takes for one,
+    so a file that isn't there yet is made for the question, and removed again."""
 
-    if one.exists() and other.exists() and one.samefile(other):
-        return True
-    return str(one.resolve()).casefold() == str(other.resolve()).casefold()
+    one, other = one.resolve(), other.resolve()
+    made = [path for path in (one, other) if not path.exists()]
+    try:
+        for path in made:
+            path.touch()
+        return one.samefile(other)
+    finally:
+        for path in made:
+            path.unlink(missing_ok=True)
 
 
 def run_programs(argv: Iterable[str]) -> int:
@@ -3397,9 +3425,6 @@ def run_programs(argv: Iterable[str]) -> int:
     from axiom_encode.program_build import assemble_and_build, load_means
 
     root = options.root.resolve()
-    if options.emit and options.json and _are_one_file(options.emit, options.json):
-        print("programs assemble: --emit and --json name one file", file=sys.stderr)
-        return 2
     for flag, path in (("--emit", options.emit), ("--json", options.json)):
         if path is None:
             continue
@@ -3408,6 +3433,8 @@ def run_programs(argv: Iterable[str]) -> int:
             print(f"programs assemble: {flag} must be outside --root", file=sys.stderr)
             return 2
     try:
+        if options.emit and options.json and _are_one_file(options.emit, options.json):
+            raise AssembleError("--emit and --json name one file")
         slot_map = load_slot_map(options.slot_map)
         inputs = _load_inputs(root, slot_map)
         modules, *_, years = inputs
