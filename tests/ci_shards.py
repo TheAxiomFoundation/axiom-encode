@@ -118,11 +118,18 @@ class Collected(NamedTuple):
     if it uses a module-scoped fixture, else ``"class"`` if it is a method that
     uses a class-scoped fixture, else ``None``. pytest builds one fixture
     closure per function, so all of a function's cases have the same scope.
+
+    ``whole`` keeps a function's cases together however slow it is. Every
+    real-engine function has it: two runners that list its values in another
+    order could otherwise give one case id to different values, run the same
+    value twice and never run the other, with equal digests. Ordinary functions
+    split only after a review (``REVIEWED_SPLITS`` in ``test_ci_shards.py``).
     """
 
     nodeid: str
     function: str
     scope: str | None = None
+    whole: bool = False
 
 
 def collected(item: Any) -> Collected:
@@ -144,12 +151,13 @@ def collected(item: Any) -> Collected:
         for name in getattr(callspec, "params", {})
         if name in arg_scopes
     }
+    whole = item.get_closest_marker("real_engine") is not None
     if "module" in scopes:
-        return Collected(item.nodeid, function, "module")
+        return Collected(item.nodeid, function, "module", whole)
     # A class-scoped fixture serves a function outside a class once per test.
     if "class" in scopes and getattr(item, "cls", None) is not None:
-        return Collected(item.nodeid, function, "class")
-    return Collected(item.nodeid, function)
+        return Collected(item.nodeid, function, "class", whole)
+    return Collected(item.nodeid, function, None, whole)
 
 
 def _file_of(unit: str) -> str:
@@ -180,8 +188,8 @@ def unit_for(
     is in the module's unit, since one of its class's tests may also use the
     module's fixture. One that uses a class-scoped fixture elsewhere is in its
     class's unit (``tests/x.py::TestK``). Otherwise the test is its own unit if
-    its function is parametrized and its entry reaches
-    ``SPLIT_FUNCTION_SECONDS``, and else its function is.
+    its function is parametrized, its entry reaches ``SPLIT_FUNCTION_SECONDS``
+    and it isn't kept ``whole``, and else its function is.
     """
     module = _file_of(test.nodeid)
     if test.scope == "module" or (test.scope == "class" and module in fixture_modules):
@@ -190,6 +198,7 @@ def unit_for(
         return test.function.rsplit("::", 1)[0]
     if (
         cases > 1
+        and not test.whole
         and _has_entry(test.function, seconds)
         and seconds[test.function] >= SPLIT_FUNCTION_SECONDS
     ):
@@ -361,7 +370,10 @@ def node_digest(nodeids: Iterable[str]) -> str:
 @cache
 def suite_files() -> tuple[str, ...]:
     """Every test file in the checkout, by the names pytest collects."""
-    tests = Path(__file__).resolve().parent
+    return files_under(Path(__file__).resolve().parent)
+
+
+def files_under(tests: Path) -> tuple[str, ...]:
     found = {*tests.rglob("test_*.py"), *tests.rglob("*_test.py")}
     return tuple(sorted(path.relative_to(tests.parent).as_posix() for path in found))
 
@@ -376,22 +388,9 @@ def files_mask(nodeids: Iterable[str]) -> str:
     return f"{sum(1 << i for i, file in enumerate(suite_files()) if file in held):x}"
 
 
-def lost_files(
-    group: str, files: Mapping[str, str], reports: Iterable[str]
-) -> list[str]:
-    """Name each test file that no group has, and each one of this group's that never ran."""
-    held = {job: int(files[job], 16) for job in JOBS}
-    ran = 0
-    for mask in reports:
-        ran |= int(mask, 16)
-    problems = []
-    for index, file in enumerate(suite_files()):
-        bit = 1 << index
-        if not any(mask & bit for mask in held.values()):
-            problems.append(f"has no test in any group from {file}")
-        elif held[group] & bit and not ran & bit:
-            problems.append(f"shards ran no test from {file}")
-    return problems
+def _held(files: Mapping[str, str], group: str) -> set[str]:
+    mask = int(files[group], 16)
+    return {file for i, file in enumerate(suite_files()) if mask >> i & 1}
 
 
 def plan_for(
@@ -441,30 +440,47 @@ def check_gate(group: str, plan: str, outputs: str) -> list[str]:
     try:
         expected = json.loads(plan)[group]
         files = {job: json.loads(plan)["files"][job] for job in JOBS}
-        reports = json.loads(outputs)
-        for mask in files.values():
-            int(mask, 16)
+        held = {job: _held(files, job) for job in JOBS}
     except (ValueError, KeyError, TypeError):
-        return [f"{group} has no valid collection plan or reports"]
-    if not isinstance(expected, list) or not expected or not isinstance(reports, dict):
-        return [f"{group} has no valid collection plan or reports"]
+        return [f"{group} has no valid collection plan"]
+    if not isinstance(expected, list) or not expected:
+        return [f"{group} has no valid collection plan"]
+    # The plan alone shows these, so a missing report can't hide them.
+    problems = [
+        f"has no test in any group from {file}"
+        for file in suite_files()
+        if not any(file in names for names in held.values())
+    ]
+    problems += _report_problems(expected, held[group], outputs)
+    return [f"{group} {problem}" for problem in problems]
+
+
+def _report_problems(expected: list[str], held: set[str], outputs: str) -> list[str]:
+    try:
+        reports = json.loads(outputs)
+    except (ValueError, TypeError):
+        return ["has no valid reports"]
+    if not isinstance(reports, dict):
+        return ["has no valid reports"]
     keys = [f"shard_{i}" for i in range(1, len(expected) + 1)]
     if reports.keys() != set(keys):
-        return [f"{group} expected {keys}, got {sorted(reports)}"]
+        return [f"expected {keys}, got {sorted(reports)}"]
     if not all(isinstance(value, str) for value in reports.values()):
-        return [f"{group} published an invalid report"]
+        return ["published an invalid report"]
     problems = check_reports([reports[key] for key in keys])
     matches = [_REPORT.fullmatch(reports[key]) for key in keys]
-    # A shard without a report is named above; its files would only bury that.
+    # A shard without a report is named above, and its files can't be told apart.
     if all(match and match[9] for match in matches):
-        problems += lost_files(group, files, [match[9] for match in matches if match])
-    for key, wanted in zip(keys, expected, strict=True):
-        match = _REPORT.fullmatch(reports[key])
+        ran = set().union(
+            *(_held({"ran": match[9]}, "ran") for match in matches if match)
+        )
+        problems += [f"shards ran no test from {file}" for file in sorted(held - ran)]
+    for key, match, wanted in zip(keys, matches, expected, strict=True):
         if match and (not match[8] or match[8] != wanted):
             problems.append(
                 f"{key} ran different tests than the unfiltered collection assigned"
             )
-    return [f"{group} {problem}" for problem in problems]
+    return problems
 
 
 def check_reports(reports: Sequence[str]) -> list[str]:

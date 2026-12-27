@@ -597,6 +597,30 @@ class _Item:
         self._fixtureinfo = _Info()
 
 
+@pytest.mark.parametrize("engine", [True, False])
+def test_an_engine_function_is_never_split_across_groups(engine):
+    # Two runners list the same two values in opposite order, so the case ids
+    # by position swap. Split, each runner could run value A, and none value B.
+    function = "tests/test_engine.py::test_slow"
+    seconds = {"tests/test_engine.py": 400, function: 400}
+
+    def values_run(shard, order):
+        items = []
+        for case_id, value in zip(("first", "second"), order, strict=True):
+            item = _Item(
+                f"{function}[{case_id}]", f"test_slow[{case_id}]", "test_slow", []
+            )
+            item.marked = engine
+            items.append((item, value))
+        tests = [ci_shards.collected(item) for item, _ in items]
+        keep, _ = ci_shards.select(tests, shard, 2, seconds)
+        return [value for (_, value), kept in zip(items, keep, strict=True) if kept]
+
+    ran = values_run(1, "AB") + values_run(2, "BA")
+    # An ordinary function shows the danger, so only reviewed ones may split.
+    assert sorted(ran) == (["A", "B"] if engine else ["A", "A"])
+
+
 @pytest.mark.parametrize(
     "scopes,cls,scope",
     [
@@ -1223,8 +1247,13 @@ def test_required_check_is_the_gate_over_all_shards():
             "REPORTS": "${{ toJSON(needs.real-engine.outputs) }}",
         },
         "run": (
-            'test "$REAL_ENGINE_RESULT" = "success"\n'
-            'python3 -I tests/ci_shards.py gate real_engine "$PLAN" "$REPORTS"\n'
+            "failed=0\n"
+            'if [ "$REAL_ENGINE_RESULT" != "success" ]; then\n'
+            "  echo \"error: the real-engine groups finished as '$REAL_ENGINE_RESULT'\" >&2\n"
+            "  failed=1\n"
+            "fi\n"
+            'python3 -I tests/ci_shards.py gate real_engine "$PLAN" "$REPORTS" || failed=1\n'
+            'exit "$failed"\n'
         ),
     }
     assert check.keys() == {"name", "env", "run"}
@@ -1255,6 +1284,7 @@ def test_required_check_is_the_gate_over_all_shards():
         "('$SHARDS_RESULT', '$REAL_ENGINE_RESULT', '$ENGINE_GATE_RESULT', "
         "'$LOCKED_BUILDS_RESULT')\" >&2 "
         "exit 1 fi "
+        "failed=0 "
         'if [ "$SHARDS_RESULT" != "success" ] || '
         '[ "$REAL_ENGINE_RESULT" != "success" ] || '
         '[ "$ENGINE_GATE_RESULT" != "success" ] || '
@@ -1266,9 +1296,14 @@ def test_required_check_is_the_gate_over_all_shards():
         "real-engine as '$REAL_ENGINE_RESULT', its gate as '$ENGINE_GATE_RESULT' "
         "and the locked builds as "
         "'$LOCKED_BUILDS_RESULT'\" >&2 "
-        "exit 1 fi "
-        'python3 -I tests/ci_shards.py gate ordinary "$PLAN" "$REPORTS" '
-        'python3 -I tests/ci_shards.py gate real_engine "$PLAN" "$ENGINE_REPORTS"'
+        "failed=1 fi "
+        "# Compare even after a failed job, so that one failure can't hide "
+        "# another. Only locked-builds makes the plan. "
+        'if [ "$LOCKED_BUILDS_RESULT" = "success" ]; then '
+        'python3 -I tests/ci_shards.py gate ordinary "$PLAN" "$REPORTS" || failed=1 '
+        'python3 -I tests/ci_shards.py gate real_engine "$PLAN" "$ENGINE_REPORTS" || failed=1 '
+        "fi "
+        'exit "$failed"'
     )
 
 
@@ -1684,7 +1719,7 @@ def test_gate_passes_when_every_job_passed_and_the_reports_agree():
         )
 
 
-def _run_engine_gate(status, reports):
+def _run_engine_gate(status, reports, plan=None):
     return subprocess.run(
         ["bash", "-e", "-c", CI["jobs"]["real-engine-gate"]["steps"][-1]["run"]],
         cwd=ROOT,
@@ -1692,7 +1727,7 @@ def _run_engine_gate(status, reports):
             {
                 "PATH": environment_variable("PATH"),
                 "REAL_ENGINE_RESULT": status,
-                "PLAN": json.dumps(_gate_plan()),
+                "PLAN": json.dumps(_gate_plan() if plan is None else plan),
                 "REPORTS": _outputs(reports),
             }
         ),
@@ -1774,6 +1809,58 @@ def test_gate_names_a_test_file_that_no_group_has(group, table, monkeypatch, tmp
         group, json.dumps(plan), _outputs(_agreeing_reports(group, kept))
     )
     assert problems == [f"{group} has no test in any group from {lost}"]
+
+
+def test_the_gates_name_a_lost_file_even_when_a_group_failed():
+    lost = [_gate_files(group)[1] for group in ("ordinary", "real_engine")]
+    plan = _gate_plan.__wrapped__()
+    for group, file in zip(("ordinary", "real_engine"), lost, strict=True):
+        reduced = _gate_plan.__wrapped__(without=file)
+        plan[group] = reduced[group]
+        plan["files"][group] = reduced["files"][group]
+    named = [f"has no test in any group from {file}\n" for file in lost]
+    # One ordinary group and one engine group sent no report.
+    result = _run_gate(
+        "failure",
+        "failure",
+        "false",
+        ["", *_agreeing_reports()[1:]],
+        engine_reports=["", *_agreeing_reports("real_engine")[1:]],
+        plan=plan,
+    )
+
+    assert result.returncode == 1
+    assert "error: the test shards finished as 'failure'" in result.stderr
+    for group in ("ordinary", "real_engine"):
+        assert all(f"{group} {line}" in result.stderr for line in named)
+        assert f"{group} shard 1 published no valid report" in result.stderr
+    engine = _run_engine_gate(
+        "failure", ["", *_agreeing_reports("real_engine")[1:]], plan
+    )
+    assert engine.returncode == 1
+    assert "error: the real-engine groups finished as 'failure'" in engine.stderr
+    assert all(line in engine.stderr for line in named)
+
+
+def test_the_file_list_has_nested_files_and_both_name_patterns(tmp_path):
+    tests = tmp_path / "tests"
+    for name in (
+        "test_a.py",
+        "deep/er/test_b.py",
+        "deep/c_test.py",
+        "conftest.py",
+        "helper.py",
+        "test_data.json",
+    ):
+        path = tests / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
+
+    assert ci_shards.files_under(tests) == (
+        "tests/deep/c_test.py",
+        "tests/deep/er/test_b.py",
+        "tests/test_a.py",
+    )
 
 
 def test_every_test_file_is_named_in_the_gates_list():
