@@ -122,6 +122,35 @@ def test_closed_original_declarations_refuse_mutations(mutation):
 
 
 @pytest.mark.parametrize(
+    ("value", "binds"),
+    [
+        ("true", True),
+        ("yes", True),
+        ("1", False),
+        ("1.0", False),
+        ("0", False),
+        ("'true'", False),
+        ("null", False),
+        ("false", False),
+    ],
+)
+def test_only_a_real_true_proof_requirement_binds(value, binds):
+    written = "proof_validation:\n    required: true\n"
+    assert CONTENT.count(written) == 1
+    payload = yaml.safe_load(CONTENT.replace(written, written.replace("true", value)))
+    assert (bind(payload) is not None) is binds
+
+
+@pytest.mark.parametrize("block", [None, True, {}, {"required": True, "note": 1}])
+def test_a_proof_requirement_block_of_another_shape_refuses(block):
+    payload = deepcopy(PAYLOAD)
+    payload["module"]["proof_validation"] = block
+    assert bind(payload) is None
+    del payload["module"]["proof_validation"]
+    assert bind(payload) is None
+
+
+@pytest.mark.parametrize(
     "tail",
     ["if income is low", "do not claim", "less assistance", "plus a recovery amount"],
 )

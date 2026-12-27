@@ -54,6 +54,7 @@ from axiom_encode.harness.non_computational import (
     NON_COMPUTATIONAL,
     NON_COMPUTATIONAL_STATUS,
 )
+from axiom_encode.harness.repair_answer import RULES_SHARED_TEXT
 
 FACT_SCHEMA = "axiom-encode/encodebench-fact/v1"
 QUEUE_ATTEMPT_SCHEMA = "axiom-encode-bulk/attempt/v1"
@@ -247,6 +248,7 @@ def pipeline_repair_columns(record: Mapping[str, Any]) -> dict[str, Any]:
     in the attempt, and ``pipeline_repairs`` their sorted distinct names. A
     gate pass with a count above 0 needed a pipeline repair. An input that
     did not record repairs gives ``None`` and ``[]``: not measured, not zero.
+    The entry ``rules_shared_text`` is a note that changed no byte: it is in neither.
     An eval result carries the list (``pipeline_repairs``); a queue record may
     carry the list or only ``pipeline_repair_count``.
     """
@@ -260,6 +262,7 @@ def pipeline_repair_columns(record: Mapping[str, Any]) -> dict[str, Any]:
             raise ValueError(
                 f"Attempt {record.get('citation')!r} has malformed pipeline_repairs"
             )
+        repairs = [item for item in repairs if item["repair"] != RULES_SHARED_TEXT]
         if (
             count is not None
             and count != len(repairs)

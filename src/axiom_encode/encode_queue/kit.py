@@ -19,9 +19,11 @@ Per batch it
    and the battery is not low;
 2. claims units from the packages assigned to the person (a lease, an atomic
    claim; another machine never gets the same unit; a unit on the queue's
-   hold list is never claimed), screens them, and reads the hold list again
-   right before the encode: a unit held since its claim is reported
-   ``blocked`` (category ``queue-hold``, not an attempt) and never starts;
+   hold list or attempted on machine 1 is never claimed), screens them, and
+   reads the hold list and the attempt list of machine 1 again right before
+   the encode: a unit held since its claim is reported ``blocked`` (category
+   ``queue-hold``, not an attempt) and never starts; a unit that machine 1
+   attempted since its claim is released (not an attempt) and never starts;
 3. runs them with the local parallel runner
    (``scripts/local_encode_runner/runner_parallel.py``, the runner of the
    live queue, unchanged): one attempt per unit, no feedback, review or
@@ -1225,6 +1227,9 @@ class BatchResult:
     held: list[dict[str, Any]] = field(default_factory=list)
     # Units whose hold report the queue refused: released, never encoded.
     released: list[str] = field(default_factory=list)
+    # Units that machine 1 attempted: passed over by a dry-run preview, or
+    # released by the check right before the encode (no attempt here).
+    attempted: list[dict[str, Any]] = field(default_factory=list)
 
 
 class Kit:
@@ -1251,6 +1256,7 @@ class Kit:
         self.owner = {"machine": cfg.machine, "person": cfg.person}
         self.run_root = cfg.results_root / f"run-{self.stamp}"
         self.previewed_held: list[dict[str, Any]] = []
+        self.previewed_attempted: list[dict[str, Any]] = []
 
     # -- queue
     def journal(self, name: str, leases: list[dict[str, Any]]) -> None:
@@ -1355,6 +1361,23 @@ class Kit:
                 f"the hold list was not published for the current units of "
                 f"{stale}; ask the queue owner to publish it (queue holds publish)"
             )
+        damaged = (status.get("attempts") or {}).get("damaged")
+        if damaged:
+            raise KitError(
+                f"the attempt list of machine 1 is damaged ({damaged}); ask the "
+                "queue owner to publish it again (queue attempts publish)"
+            )
+        stale = [
+            p["id"]
+            for p in status["packages"]
+            if p["id"] in chosen and p.get("attempts_stale")
+        ]
+        if stale:
+            raise KitError(
+                f"the attempt list of machine 1 was not published for the "
+                f"current units of {stale}; ask the queue owner to publish it "
+                "(queue attempts publish)"
+            )
         loose = [
             p["id"]
             for p in status["packages"]
@@ -1377,6 +1400,7 @@ class Kit:
             # Read only: the units a claim would give, with no claim commit.
             # The held units it passes over are shown, not previewed.
             self.previewed_held = []
+            self.previewed_attempted = []
             return self.queue.preview_claim(
                 **self.owner,
                 encoder_version=encoder_version,
@@ -1384,6 +1408,7 @@ class Kit:
                 packages=packages,
                 lease_seconds=self.cfg.lease_seconds,
                 held=self.previewed_held,
+                attempted=self.previewed_attempted,
             )
         claimed: list[dict[str, Any]] = []
         for index, package in enumerate(packages):
@@ -1405,14 +1430,16 @@ class Kit:
                 # list was damaged: the claims wait for the owner's next
                 # publish. Give back what this batch already claimed and stop.
                 self._release(claimed)
+                attempts = getattr(error, "list_name", None) == model.ATTEMPTS_LIST
+                listed = "attempt list of machine 1" if attempts else "hold list"
                 what = (
-                    "the hold list is damaged"
+                    f"the {listed} is damaged"
                     if isinstance(error, model.DamagedHoldsError)
-                    else f"package {package} changed after the hold list was published"
+                    else f"package {package} changed after the {listed} was published"
                 )
                 raise KitError(
                     f"{what}; run the kit again after the queue owner's next "
-                    "hold publish"
+                    + ("attempts publish" if attempts else "hold publish")
                 ) from None
         return claimed
 
@@ -1454,12 +1481,14 @@ class Kit:
         flipped: set[str],
         *,
         held: set[str] | None = None,
+        attempted: set[str] | None = None,
         before_start: bool = False,
     ) -> set[str]:
         """Extend the leases; mark started units ``encoding``. Lost leases.
 
         A lease that the queue ended because its unit is on the hold list
-        is lost and added to ``held``. ``before_start``: the call that marks
+        is lost and added to ``held``; one that it ended because machine 1
+        attempted the unit is lost and added to ``attempted``. ``before_start``: the call that marks
         the units ``encoding`` before the runner starts; a refusal of that
         whole operation (for example a damaged queue document) loses every
         unit in it, so none starts without being ``encoding``.
@@ -1496,6 +1525,8 @@ class Kit:
                     lost.add(citation)
                 if item.get("held") and held is not None:
                     held.add(citation)
+                if item.get("attempted") and attempted is not None:
+                    attempted.add(citation)
         flipped.update(new)
         return lost
 
@@ -1558,6 +1589,41 @@ class Kit:
         held = [x for x in held if x["citation"] not in refused]
         return keep, held, refused
 
+    def recheck_attempts(
+        self, leases: list[dict[str, Any]]
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        """Right before the encode: read machine 1's attempt list again.
+
+        A unit that machine 1 attempted since its claim is released (the
+        encode never started here, so it is not an attempt; the attempt list
+        keeps it from every later claim) and is not given to the runner. The
+        kit claims only one-attempt packages, so every attempt counts.
+        Returns (units to run, attempted units). A list that cannot be read
+        refuses the batch (fail closed).
+        """
+
+        try:
+            attempts = self.queue.attempt_index()
+        except (QueueError, GitHubApiError, GitHubUnknownResult) as error:
+            raise KitError(
+                f"the attempt list of machine 1 cannot be read: {error}"
+            ) from None
+        keep, attempted = [], []
+        for x in leases:
+            tried = attempts.blocking(x["citation"], None, one_attempt=True)
+            if not tried:
+                keep.append(x)
+                continue
+            attempted.append(
+                {
+                    "citation": x["citation"],
+                    "package": x["package"],
+                    "attempts": model.attempt_summary(tried),
+                }
+            )
+        self._release([x for x in leases if x not in keep])
+        return keep, attempted
+
     # -- one batch
     def batch(self, number: int, packages: list[str], dry_run: bool) -> BatchResult:
         name = f"b{number:03d}"
@@ -1567,10 +1633,17 @@ class Kit:
             return BatchResult(name, [], [], [], Counter(), [str(error)], True, None)
         held: list[dict[str, Any]] = []
         released: list[str] = []
+        attempted: list[dict[str, Any]] = []
         if dry_run:
             held = list(self.previewed_held)
             for x in held:
                 self.out(f"kit: {name}: held, not previewed: {_held_line(x)}")
+            attempted = list(self.previewed_attempted)
+            for x in attempted:
+                self.out(
+                    f"kit: {name}: attempted on machine 1, not previewed: "
+                    f"{_attempted_line(x)}"
+                )
         if not leases:
             return BatchResult(name, [], [], [], Counter(), [], False, None)
         if not dry_run:
@@ -1584,6 +1657,12 @@ class Kit:
                 leases, held, released = self.recheck_holds(leases)
                 for x in held:
                     self.out(f"kit: {name}: held, not encoded: {_held_line(x)}")
+                leases, attempted = self.recheck_attempts(leases)
+                for x in attempted:
+                    self.out(
+                        f"kit: {name}: attempted on machine 1, not encoded: "
+                        f"{_attempted_line(x)}"
+                    )
         except KitError as error:
             if dry_run:
                 return BatchResult(
@@ -1609,6 +1688,7 @@ class Kit:
                     True,
                     None,
                     held,
+                    attempted=attempted,
                 )
             later = self.batch(number, packages, dry_run)
             if held:
@@ -1617,6 +1697,9 @@ class Kit:
             if released:
                 later.released = released + later.released
                 later.outcomes["released"] += len(released)
+            if attempted:
+                later.attempted = attempted + later.attempted
+                later.outcomes["attempted"] += len(attempted)
             return later
         root = self.run_root / name
         root.parent.mkdir(parents=True, exist_ok=True)
@@ -1652,13 +1735,23 @@ class Kit:
         flipped: set[str] = set()
         lost: set[str] = set()
         held_now: set[str] = set()
+        attempted_now: set[str] = set()
+
+        def lost_as(citation: str) -> str:
+            if citation in held_now:
+                return "held"
+            return "attempted" if citation in attempted_now else "lease_lost"
 
         def on_wait() -> None:
             if dry_run:
                 return
             started = started_units(root, citations)
             try:
-                lost.update(self.heartbeat(leases, started, flipped, held=held_now))
+                lost.update(
+                    self.heartbeat(
+                        leases, started, flipped, held=held_now, attempted=attempted_now
+                    )
+                )
             except (QueueError, GitHubApiError, GitHubUnknownResult) as error:
                 self.out(f"kit: heartbeat not sent ({error}); the next one retries")
 
@@ -1673,6 +1766,7 @@ class Kit:
                     set(citations),
                     flipped,
                     held=held_now,
+                    attempted=attempted_now,
                     before_start=True,
                 )
             )
@@ -1682,11 +1776,10 @@ class Kit:
                 at = argv.index("--only") + 1
                 argv[at] = ",".join(x["citation"] for x in keep)
                 if not keep:
-                    outcomes = Counter(
-                        "held" if c in held_now else "lease_lost" for c in lost
-                    )
+                    outcomes = Counter(lost_as(c) for c in lost)
                     outcomes["held"] += len(held)
                     outcomes["released"] += len(released)
+                    outcomes["attempted"] += len(attempted)
                     return BatchResult(
                         name,
                         leases,
@@ -1698,6 +1791,7 @@ class Kit:
                         None,
                         held,
                         released,
+                        attempted,
                     )
         self.out(
             f"kit: {name}: {len(leases)} units "
@@ -1734,7 +1828,7 @@ class Kit:
                 continue  # nothing was claimed, so nothing is reported
             if lease["citation"] in lost:
                 # "Stop this unit": the result is not reported.
-                outcomes["held" if lease["citation"] in held_now else "lease_lost"] += 1
+                outcomes[lost_as(lease["citation"])] += 1
                 continue
             op = queue_operation(unit, lease, self.owner)
             outcomes[(unit or {}).get("result") or "not_started"] += 1
@@ -1763,8 +1857,20 @@ class Kit:
             outcomes["held"] += len(held)
         if released:
             outcomes["released"] += len(released)
+        if attempted:
+            outcomes["attempted"] += len(attempted)
         return BatchResult(
-            name, leases, ops, answers, outcomes, stop, hard, code, held, released
+            name,
+            leases,
+            ops,
+            answers,
+            outcomes,
+            stop,
+            hard,
+            code,
+            held,
+            released,
+            attempted,
         )
 
     def run(self, *, dry_run: bool = False, max_batches: int | None = None) -> dict:
@@ -1820,6 +1926,7 @@ class Kit:
                     "runner_exit": b.runner_exit,
                     "held": b.held,
                     "released": b.released,
+                    "attempted": b.attempted,
                 }
                 for b in batches
             ],
@@ -1847,6 +1954,16 @@ def _held_line(held: dict[str, Any]) -> str:
         f"{h['kind']} hold {h['class']} from {h['source']}" for h in held["holds"]
     )
     return f"{held['citation']} ({named})"
+
+
+def _attempted_line(attempted: dict[str, Any]) -> str:
+    named = "; ".join(
+        f"{a['outcome']} at {a['encoder_version'] or 'an unknown version'} "
+        f"from {model.attempt_sources_text(a)}"
+        + (f" on {a['citation']}" if a.get("match") == model.ATTEMPT_MATCH_TREE else "")
+        for a in attempted["attempts"]
+    )
+    return f"{attempted['citation']} ({named})"
 
 
 def _read_jsonl(path: Path) -> list[dict[str, Any]]:
@@ -2258,16 +2375,34 @@ def _publish(cfg: KitConfig, args: argparse.Namespace) -> int:
         print("kit: no clean candidate with a passed generalist review in this run")
         return 0
     # A candidate on the hold list is not published: the promotion lane
-    # would sign it. The list is read now, not at the time of the run.
-    holds = EncodeQueue(open_store(cfg)).hold_index()
+    # would sign it. Nor is one whose unit (or a unit above or below it)
+    # machine 1 has as a candidate: that would be a second candidate pull
+    # request for the same text. The lists are read now, not at the time of
+    # the run.
+    queue = EncodeQueue(open_store(cfg))
+    holds = queue.hold_index()
+    attempts = queue.attempt_index()
     free = []
     for candidate in candidates:
         on = holds.holds_for(candidate.citation)
+        theirs = [
+            a
+            for a in attempts.attempts_for(candidate.citation)
+            if a["outcome"] == model.ATTEMPT_CANDIDATE
+        ]
         if on:
             line = _held_line(
                 {"citation": candidate.citation, "holds": model.hold_summary(on)}
             )
             print(f"kit: not published, on the hold list: {line}")
+        elif theirs:
+            line = _attempted_line(
+                {
+                    "citation": candidate.citation,
+                    "attempts": model.attempt_summary(theirs),
+                }
+            )
+            print(f"kit: not published, a candidate on machine 1: {line}")
         else:
             free.append(candidate)
     candidates = free

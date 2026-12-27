@@ -44,10 +44,15 @@ MAX_COMMIT_ATTEMPTS = 20
 MAX_BATCH_OPERATIONS = 200
 
 _Decision = tuple[str, Any]
-# Published lists and their validators. A second list (for example the
-# one-attempt exchange with the owner's runner) adds a line here.
+# Published lists and their validators.
 _LIST_VALIDATORS: dict[str, Callable[[Any], dict[str, Any]]] = {
     model.HOLDS_LIST: model.validate_holds,
+    model.ATTEMPTS_LIST: model.validate_attempts,
+}
+# How a list is named in a refusal, and its publish command.
+_LIST_NAMES = {
+    model.HOLDS_LIST: ("hold list", "queue holds publish"),
+    model.ATTEMPTS_LIST: ("attempt list of machine 1", "queue attempts publish"),
 }
 # Held units listed in one claim answer, at most.
 MAX_HELD_LISTED = 40
@@ -60,6 +65,16 @@ _STALE_HOLDS = (
 _DAMAGED_HOLDS = (
     "the hold list fails its check; no unit is claimed until the queue owner "
     "publishes the hold list again (queue holds publish)"
+)
+_STALE_ATTEMPTS = (
+    "the attempt list of machine 1 was published before the last seed or build "
+    "of package {package}, so a new unit may have an attempt that is not "
+    "listed; its units are not claimed until the queue owner publishes the "
+    "attempt list again (queue attempts publish)"
+)
+_DAMAGED_ATTEMPTS = (
+    "the attempt list of machine 1 fails its check; no unit is claimed until "
+    "the queue owner publishes it again (queue attempts publish)"
 )
 
 
@@ -160,24 +175,42 @@ class _Work:
         self.touch(model.list_doc(name))
         return True
 
+    def list_required(self, name: str) -> bool:
+        """The queue has had the list ``name``: one must exist from now on."""
+
+        marker = model.LIST_MARKERS[name]
+        return self.packages().get(marker) == model.LIST_REQUIRED
+
     def holds_required(self) -> bool:
-        """The queue has had a hold list: one must exist from now on."""
+        return self.list_required(model.HOLDS_LIST)
 
-        return self.packages().get(model.PACKAGES_HOLDS_FIELD) == model.HOLDS_REQUIRED
+    def list_lost(self, name: str) -> str | None:
+        """Why the stored list ``name`` cannot be trusted, or ``None``."""
 
-    def hold_list_lost(self) -> str | None:
-        """Why the stored hold list cannot be trusted, or ``None``."""
-
+        label = _LIST_NAMES[name][0]
         try:
-            document = self.published_list(model.HOLDS_LIST)
+            document = self.published_list(name)
         except QueueError as error:
-            return f"the hold list is damaged: {error}"
-        if document is None and self.holds_required():
+            return f"the {label} is damaged: {error}"
+        if document is None and self.list_required(name):
             return (
-                "the hold list is missing, but packages.json says the queue "
-                "has one (holds: required)"
+                f"the {label} is missing, but packages.json says the queue "
+                f"has one ({model.LIST_MARKERS[name]}: required)"
             )
         return None
+
+    def hold_list_lost(self) -> str | None:
+        return self.list_lost(model.HOLDS_LIST)
+
+    def attempt_index(self) -> model.AttemptIndex:
+        lost = self.list_lost(model.ATTEMPTS_LIST)
+        if lost:
+            raise model.DamagedAttemptsError(lost)
+        document = self.published_list(model.ATTEMPTS_LIST)
+        cached = getattr(self, "_attempt_index", None)
+        if cached is None or cached[0] is not document:
+            self._attempt_index = (document, model.AttemptIndex(document))
+        return self._attempt_index[1]
 
     def hold_index(self) -> model.HoldIndex:
         lost = self.hold_list_lost()
@@ -277,6 +310,66 @@ def _hold_freed(entry: dict[str, Any], now: datetime) -> dict[str, Any] | None:
         if entry.get(key):
             freed[key] = entry[key]
     return freed
+
+
+def _queue_members(work: _Work) -> tuple[list[str], set[str], dict[str, str]]:
+    """The packages, the units of the queue (members and ledger units), and
+    the digest of the members per package, for the filter of a published list."""
+
+    packages = [p["id"] for p in work.ranked()]
+    members: set[str] = set()
+    checked: dict[str, str] = {}
+    for package in packages:
+        units = work.units(package)
+        if units is not None:
+            checked[package] = model.units_digest(units)
+            members.update(u["citation"] for u in units["units"])
+        members.update(work.ledger(package)["units"])
+    return packages, members, checked
+
+
+def _merge_attempts(
+    rows: list[dict[str, str]],
+) -> tuple[dict[tuple[str, str], dict], dict[str, set[tuple[str, str]]]]:
+    """One attempt per (citation, encoder version), over every source.
+
+    The outcome is the most blocking of all rows
+    (:data:`model.ATTEMPT_BLOCKING_ORDER`: candidate, unknown, refused,
+    blocked), ``at`` is the latest time of all rows, and ``sources`` lists
+    every source with a row of the pair (sorted), so a guard judges the
+    entry by all of them. So the list never grows with repeated runs of one
+    unit, and a repeat never makes a unit less blocked (fail closed).
+
+    Also returns, per source, the (citation, version) pairs that it named:
+    the guards compare these, because one source's row may win the entry
+    of another's.
+    """
+
+    rank = _ATTEMPT_RANK
+    merged: dict[tuple[str, str], dict] = {}
+    by: dict[tuple[str, str], set[str]] = {}
+    named: dict[str, set[tuple[str, str]]] = {}
+    for row in rows:
+        key = (row["citation"], row["encoder_version"])
+        named.setdefault(row["source"], set()).add(key)
+        by.setdefault(key, set()).add(row["source"])
+        old = merged.get(key)
+        if old is None or rank[row["outcome"]] < rank[old["outcome"]]:
+            outcome = row["outcome"]
+        else:
+            outcome = old["outcome"]
+        merged[key] = {
+            "citation": row["citation"],
+            "encoder_version": row["encoder_version"],
+            "outcome": outcome,
+            "at": row["at"] if old is None else max(old["at"], row["at"]),
+        }
+    for key, entry in merged.items():
+        entry["sources"] = sorted(by[key])
+    return merged, named
+
+
+_ATTEMPT_RANK = {o: i for i, o in enumerate(model.ATTEMPT_BLOCKING_ORDER)}
 
 
 def _remembers(entry: dict[str, Any] | None, now: Any) -> bool:
@@ -789,15 +882,7 @@ class EncodeQueue:
 
         def decide(work: _Work) -> _Decision:
             now = work.now
-            packages = [p["id"] for p in work.ranked()]
-            members: set[str] = set()
-            checked: dict[str, str] = {}
-            for package in packages:
-                units = work.units(package)
-                if units is not None:
-                    checked[package] = model.units_digest(units)
-                    members.update(u["citation"] for u in units["units"])
-                members.update(work.ledger(package)["units"])
+            packages, members, checked = _queue_members(work)
             below: dict[str, list[str]] = {}  # ancestor -> members below it
             for citation in sorted(members):
                 for ancestor in model.citation_ancestors(citation):
@@ -986,6 +1071,375 @@ class EncodeQueue:
 
         return _Work(self._store.snapshot()).hold_index()
 
+    # -------------------------------------------------------------- attempts
+
+    def publish_attempts(
+        self,
+        sources: dict[str, dict[str, str]],
+        rows: list[dict[str, str]],
+        *,
+        person: str,
+        drop_sources: tuple[str, ...] | list[str] = (),
+        clear: bool = False,
+        allow_shrink: bool = False,
+        repair: bool = False,
+    ) -> dict[str, Any]:
+        """Replace the attempt list of machine 1 with ``rows``, in one commit.
+
+        ``sources`` maps a source label to its ``kind``; ``rows`` are
+        ``{"citation", "encoder_version", "outcome", "at", "source"}``, one
+        per attempt that machine 1 recorded. All rows of one citation and
+        version are one entry, with the most blocking outcome
+        (:func:`_merge_attempts`); each source records how many it named. As
+        with the hold list, the list keeps only the attempts that apply to
+        units of the queue (a member of a package, or a unit with a ledger
+        entry) and records the digest of the members per package
+        (``checked``): a later seed or build stops the claims of the changed
+        package until the next publish.
+
+        The guards of :meth:`publish_holds`, with one stronger shrink guard,
+        because an attempt is history and never goes away by itself:
+
+        - a source of the published list that is not in ``sources`` is
+          refused unless ``drop_sources`` names it;
+        - a publish that would lose a published attempt of a unit that is
+          still in the queue is refused unless ``allow_shrink``; a source that
+          shrinks by more than 20 percent is refused the same way;
+        - only ``clear`` (with no source) publishes an empty list;
+        - over a stored list that fails its check, or is missing although
+          ``packages.json`` says ``attempts: required``, every publish needs
+          ``repair``.
+
+        An attempt applies to its unit and to every unit above or below the
+        attempted citation (the tree rule of the corpus hold format), for
+        every outcome; the list keeps an attempt when any of those is a unit
+        of the queue. ``held_by_tree`` counts the units of the queue that only
+        the tree rule blocks.
+
+        The first publish sets ``attempts: required`` in ``packages.json``;
+        only ``clear`` with ``repair`` removes it. The publish changes no
+        lease: a ``reserved`` unit attempted on machine 1 is stopped by the
+        kit's check before the encode and by the heartbeat that starts the
+        encode (``reserved_attempted`` lists them), and an ``encoding`` one
+        is left alone (``encoding_attempted``).
+        """
+
+        model.check_person(person)
+        if clear and (sources or rows):
+            raise QueueError("clear publishes an empty list; give no source with it")
+        if not clear and not sources:
+            raise QueueError(
+                "a publish with no source would empty the attempt list; use clear"
+            )
+        drops = set(drop_sources)
+        for label in drops:
+            model.check_hold_source(label)
+            if label in sources:
+                raise QueueError(f"source {label} is both published and dropped")
+        for label, source in sources.items():
+            model.check_hold_source(label)
+            if source.get("kind") not in model.ATTEMPT_KINDS:
+                raise QueueError(
+                    f"source {label}: kind must be one of {model.ATTEMPT_KINDS}"
+                )
+        checked_rows = []
+        for row in rows:
+            if row.get("source") not in sources:
+                raise QueueError(
+                    f"attempt row of an unknown source: {row.get('source')!r}"
+                )
+            if row.get("outcome") not in model.ATTEMPT_OUTCOMES:
+                raise QueueError(f"attempt row with outcome {row.get('outcome')!r}")
+            checked_rows.append(
+                {
+                    "citation": model.check_citation(row.get("citation")),
+                    "encoder_version": model.check_attempt_version(
+                        row.get("encoder_version"), "attempt encoder version"
+                    ),
+                    "outcome": row["outcome"],
+                    "at": model.format_time(model.parse_time(row.get("at"))),
+                    "source": row["source"],
+                }
+            )
+        merged, named = _merge_attempts(checked_rows)
+
+        def decide(work: _Work) -> _Decision:
+            now = work.now
+            packages, members, checked = _queue_members(work)
+            lost = work.list_lost(model.ATTEMPTS_LIST)
+            if lost and not repair:
+                raise QueueError(
+                    f"{lost}; no guard can compare this publish with the "
+                    "list it replaces. Check the result files, then publish "
+                    "with repair"
+                )
+            previous = None if lost else work.readable_list(model.ATTEMPTS_LIST)
+            # Per source: the (citation, version) pairs of queue units it
+            # named at its last publish (``named``; an entry count for a list
+            # written without it).
+            before: dict[str, int] = {}
+            for entry in (previous or {}).get("attempts", []):
+                for label in entry["sources"]:
+                    before[label] = before.get(label, 0) + 1
+            for label, source in ((previous or {}).get("sources") or {}).items():
+                if "named" in source:
+                    before[label] = source["named"]
+            if previous is not None and not clear:
+                missing = sorted(set(previous["sources"]) - set(sources) - drops)
+                if missing:
+                    raise QueueError(
+                        f"the published list has sources {missing} that this "
+                        "publish leaves out; give their files, or drop them "
+                        "by name (drop source)"
+                    )
+                unknown = sorted(drops - set(previous["sources"]))
+                if unknown:
+                    raise QueueError(
+                        f"dropped sources {unknown} are not in the published list"
+                    )
+            # An attempt applies to its unit and to every unit above or
+            # below it (the tree rule), so it is kept when any of them is a
+            # unit of the queue.
+            above_members = {
+                ancestor for c in members for ancestor in model.citation_ancestors(c)
+            }
+
+            def applies(citation: str) -> bool:
+                return (
+                    citation in members
+                    or citation in above_members
+                    or any(a in members for a in model.citation_ancestors(citation))
+                )
+
+            kept = [dict(merged[k]) for k in sorted(merged) if applies(k[0])]
+            outside: dict[str, int] = dict.fromkeys(sources, 0)
+            after: dict[str, int] = dict.fromkeys(sources, 0)
+            for label, keys in named.items():
+                for citation, _version in keys:
+                    if applies(citation):
+                        after[label] += 1
+                    else:
+                        outside[label] += 1
+            if len(kept) > model.MAX_ATTEMPT_ENTRIES:
+                raise QueueError(
+                    f"{len(kept)} attempts are of units of the queue; at most "
+                    f"{model.MAX_ATTEMPT_ENTRIES}"
+                )
+            per_source = {
+                label: {"before": before.get(label, 0), "after": after.get(label, 0)}
+                for label in sorted(set(before) | set(after))
+            }
+            # An entry is judged by all of its sources: dropping one of them
+            # excuses a loss or a downgrade only when every source of the
+            # entry is dropped.
+            new = {(e["citation"], e["encoder_version"]): e for e in kept}
+            lost_set, downgraded_set = set(), set()
+            for entry in (previous or {}).get("attempts", []):
+                key = (entry["citation"], entry["encoder_version"])
+                if set(entry["sources"]) <= drops or not applies(entry["citation"]):
+                    continue
+                if key not in new:
+                    lost_set.add(entry["citation"])
+                elif (
+                    _ATTEMPT_RANK[new[key]["outcome"]] > _ATTEMPT_RANK[entry["outcome"]]
+                ):
+                    downgraded_set.add(entry["citation"])
+            lost_attempts = sorted(lost_set)
+            downgraded = sorted(downgraded_set)
+            shrunk = sorted(
+                label
+                for label in sources
+                if before.get(label, 0) and after[label] < 0.8 * before[label]
+            )
+            if (
+                (lost_attempts or downgraded or shrunk)
+                and not allow_shrink
+                and not clear
+            ):
+                what = []
+                if lost_attempts:
+                    shown = ", ".join(lost_attempts[:5])
+                    more = len(lost_attempts) - 5
+                    what.append(
+                        f"it loses the published attempts of {len(lost_attempts)} "
+                        f"units still in the queue ({shown}"
+                        + (f", and {more} more" if more > 0 else "")
+                        + ")"
+                    )
+                if downgraded:
+                    shown = ", ".join(downgraded[:5])
+                    more = len(downgraded) - 5
+                    what.append(
+                        f"it makes the attempts of {len(downgraded)} units less "
+                        f"blocking ({shown}"
+                        + (f", and {more} more" if more > 0 else "")
+                        + ")"
+                    )
+                if shrunk:
+                    what.append(
+                        "the attempts of "
+                        + ", ".join(
+                            f"{label} {per_source[label]['before']} -> "
+                            f"{per_source[label]['after']}"
+                            for label in shrunk
+                        )
+                        + " shrink by more than 20 percent"
+                    )
+                raise QueueError(
+                    "; ".join(what) + "; check the result files, or allow the shrink"
+                )
+            document = {
+                "schema": model.ATTEMPTS_SCHEMA,
+                "published_at": model.format_time(now),
+                "published_by": person,
+                "sources": {
+                    k: {**v, "named": after[k]} for k, v in sorted(sources.items())
+                },
+                "checked": checked,
+                "attempts": kept,
+            }
+            changed = work.replace_list(
+                model.ATTEMPTS_LIST, document, volatile=("published_at", "published_by")
+            )
+            index = work.attempt_index()
+            # Units of the queue that only the tree rule blocks: an attempt
+            # on a unit above or below them, none on the unit itself.
+            held_by_tree = sorted(
+                c for c in members if model.attempt_by_tree(index.attempts_for(c))
+            )
+            policy = {p["id"]: bool(p.get("one_attempt")) for p in work.ranked()}
+            reserved, encoding = [], []
+            for package in packages:
+                for citation, entry in sorted(work.ledger(package)["units"].items()):
+                    live = entry["state"] in model.ACTIVE_LEASE_STATES and (
+                        model.lease_is_live(entry, now)
+                    )
+                    if not live or not index.blocking(
+                        citation,
+                        entry.get("encoder_version"),
+                        one_attempt=policy[package],
+                    ):
+                        continue
+                    if entry["state"] == model.RESERVED:
+                        reserved.append(citation)
+                    else:
+                        encoding.append(citation)
+            packages_doc = work.packages()
+            field_name = model.PACKAGES_ATTEMPTS_FIELD
+            marker = packages_doc.get(field_name)
+            if clear and repair:
+                if marker is not None:
+                    del packages_doc[field_name]
+                    work.touch(model.PACKAGES_DOC)
+            elif marker is None:
+                packages_doc[field_name] = model.LIST_REQUIRED
+                work.touch(model.PACKAGES_DOC)
+            marker_changed = marker != packages_doc.get(field_name)
+            result = {
+                "changed": changed or marker_changed,
+                "attempts_required": field_name in packages_doc,
+                "attempts": len(kept),
+                "per_source": per_source,
+                "outside_queue": outside,
+                "held_by_tree": len(held_by_tree),
+                "held_by_tree_units": held_by_tree[:MAX_HELD_LISTED],
+                "reserved_attempted": reserved,
+                "encoding_attempted": encoding,
+            }
+            return (
+                f"queue: publish attempts of machine 1, {len(kept)} on units of "
+                f"the queue ({person})",
+                result,
+            )
+
+        return self._transact(decide)
+
+    def attempt_list(self) -> dict[str, Any] | None:
+        """The published attempt list (validated), or ``None`` when the queue
+        never had one. A damaged list, or a missing one that the queue
+        requires, raises :class:`model.DamagedAttemptsError`."""
+
+        work = _Work(self._store.snapshot())
+        lost = work.list_lost(model.ATTEMPTS_LIST)
+        if lost:
+            raise model.DamagedAttemptsError(lost)
+        return work.published_list(model.ATTEMPTS_LIST)
+
+    def attempt_index(self) -> model.AttemptIndex:
+        """Machine 1's attempts now, for a check right before an encode starts."""
+
+        return _Work(self._store.snapshot()).attempt_index()
+
+    def central_attempts(self) -> dict[str, Any]:
+        """Every unit that the queue claimed, attempted or decided, for machine 1.
+
+        One row per unit whose state is not plain ``ready``: claimed
+        (``reserved``), ``encoding``, a candidate (also from an open pull
+        request) or a later landing step, ``refused``, ``blocked``, or
+        ``ready`` with an earlier attempt, a refused version or an expired
+        ``encoding`` lease (``attempted``). With the encoder versions that
+        the ledger names. Read only.
+        """
+
+        work = _Work(self._store.snapshot())
+        now = work.now
+        rows: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for package in work.ranked():
+            units = work.units(package["id"])
+            ledger = work.ledger(package["id"])["units"]
+            open_prs = {
+                u["citation"]: u.get("open_pr") for u in (units or {}).get("units", [])
+            }
+            one_attempt = bool(package.get("one_attempt"))
+            for citation in sorted(set(open_prs) | set(ledger)):
+                entry = ledger.get(citation)
+                if citation in seen:
+                    continue
+                state = model.effective_state(
+                    entry,
+                    now,
+                    open_pr=open_prs.get(citation),
+                    one_attempt=one_attempt,
+                )
+                # A lease that expired after its encode started may have
+                # reached the model: an attempt, also with no report.
+                attempted = bool(
+                    entry
+                    and (
+                        entry["attempts"]
+                        or entry.get("refused_versions")
+                        or entry["state"] == model.ENCODING
+                    )
+                )
+                if state == model.READY and not attempted:
+                    continue
+                seen.add(citation)
+                versions = list((entry or {}).get("refused_versions", []))
+                version = (entry or {}).get("encoder_version")
+                if version and version not in versions:
+                    versions.append(version)
+                rows.append(
+                    {
+                        "citation": citation,
+                        "package": package["id"],
+                        "state": "attempted" if state == model.READY else state,
+                        "attempts": (entry or {}).get("attempts", 0),
+                        "versions": versions,
+                        "category": (entry or {}).get("category") or "",
+                        "candidate_pr": (entry or {}).get("candidate_pr")
+                        or open_prs.get(citation),
+                        "updated_at": (entry or {}).get("updated_at")
+                        or (units or {}).get("built_at")
+                        or model.format_time(now),
+                    }
+                )
+        return {
+            "revision": work.snapshot.revision,
+            "at": model.format_time(now),
+            "units": sorted(rows, key=lambda r: r["citation"]),
+        }
+
     # ------------------------------------------------------ worker operations
 
     def apply(self, operations: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -1042,6 +1496,8 @@ class EncodeQueue:
                         refusal["hold_list"] = "stale"
                     elif isinstance(error, model.DamagedHoldsError):
                         refusal["hold_list"] = "damaged"
+                    if getattr(error, "list_name", None) == model.ATTEMPTS_LIST:
+                        refusal["list"] = model.ATTEMPTS_LIST
                     results.append(refusal)
             summary = ", ".join(f"{n} {name}" for name, n in sorted(counts.items()))
             owner = next(
@@ -1059,10 +1515,15 @@ class EncodeQueue:
     def _one(self, op: dict[str, Any]) -> dict[str, Any]:
         result = self.apply([{k: v for k, v in op.items() if v is not None}])[0]
         if not result["ok"]:
+            attempts = result.get("list") == model.ATTEMPTS_LIST
             if result.get("hold_list") == "stale":
-                raise model.StaleHoldsError(result["error"])
+                raise (model.StaleAttemptsError if attempts else model.StaleHoldsError)(
+                    result["error"]
+                )
             if result.get("hold_list") == "damaged":
-                raise model.DamagedHoldsError(result["error"])
+                raise (
+                    model.DamagedAttemptsError if attempts else model.DamagedHoldsError
+                )(result["error"])
             raise QueueError(result["error"])
         return result
 
@@ -1084,9 +1545,10 @@ class EncodeQueue:
         Order: package rank, then unit rank. Skipped: packages that are not
         active, units with a live lease, a candidate, an outcome, or a block.
         Also skipped: a unit with a live lease in the ledger of another
-        package, a unit on the hold list, and every unit of a package whose
-        members changed since the hold list was published (refused when
-        ``package`` names it). The result can be shorter than ``count``, or
+        package, a unit on the hold list, a unit that machine 1 attempted
+        (the attempt list), and every unit of a package whose members
+        changed since the hold list or the attempt list was published
+        (refused when ``package`` names it). The result can be shorter than ``count``, or
         empty. The same ``request_id`` returns the same units while their
         leases are held. A caller that can send the claim again passes its
         own id.
@@ -1115,6 +1577,7 @@ class EncodeQueue:
         packages: list[str],
         lease_seconds: int = model.DEFAULT_LEASE_SECONDS,
         held: list[dict[str, Any]] | None = None,
+        attempted: list[dict[str, Any]] | None = None,
     ) -> list[dict[str, Any]]:
         """The units that ``claim`` would give now, package by package. No write.
 
@@ -1123,7 +1586,8 @@ class EncodeQueue:
         queue is not committed, no lease exists, and the ``lease_id`` of each
         answer is a placeholder that no other operation accepts. A dry run
         uses it, so that it never claims on the live queue. The held units
-        that the claim passes over are added to ``held``, when given.
+        that the claim passes over are added to ``held``, and the units that
+        machine 1 attempted to ``attempted``, when given.
         """
 
         work = _Work(self._store.snapshot())
@@ -1149,6 +1613,8 @@ class EncodeQueue:
             claimed += [{**x, "preview": True} for x in answer["claimed"]]
             if held is not None:
                 held += answer["held"]
+            if attempted is not None:
+                attempted += answer["attempted"]
         return claimed
 
     def _claim(self, work: _Work, op: dict[str, Any]) -> dict[str, Any]:
@@ -1206,7 +1672,9 @@ class EncodeQueue:
         if held:
             return {"claimed": held, "request_id": request_id, "repeated": True}
         holds = work.hold_index()
+        attempts = work.attempt_index()
         on_hold: list[dict[str, Any]] = []
+        elsewhere: list[dict[str, Any]] = []
         claimed: list[dict[str, Any]] = []
         for package in packages:
             if len(claimed) == count:
@@ -1217,6 +1685,12 @@ class EncodeQueue:
             if holds.stale(package, units):
                 if only is not None:
                     raise model.StaleHoldsError(_STALE_HOLDS.format(package=package))
+                continue
+            if attempts.stale(package, units):
+                if only is not None:
+                    raise model.StaleAttemptsError(
+                        _STALE_ATTEMPTS.format(package=package)
+                    )
                 continue
             ledger = work.ledger(package)
             for unit in sorted(units["units"], key=lambda u: u["rank"]):
@@ -1246,6 +1720,19 @@ class EncodeQueue:
                             }
                         )
                     continue  # never hand out a held unit
+                tried = attempts.blocking(
+                    citation, version, one_attempt=policy[package]
+                )
+                if tried:
+                    if len(elsewhere) < MAX_HELD_LISTED:
+                        elsewhere.append(
+                            {
+                                "citation": citation,
+                                "package": package,
+                                "attempts": model.attempt_summary(tried),
+                            }
+                        )
+                    continue  # attempted on machine 1: one attempt in all
                 try:
                     model.target_path(citation)
                 except QueueError:
@@ -1278,6 +1765,7 @@ class EncodeQueue:
             "request_id": request_id,
             "repeated": False,
             "held": on_hold,
+            "attempted": elsewhere,
         }
 
     # ---------------------------------------------------------------- leases
@@ -1343,7 +1831,9 @@ class EncodeQueue:
         With ``encoding`` the units move from reserved to encoding.
         A ``reserved`` unit that is on the hold list is blocked instead
         (:data:`model.HOLD_CATEGORY`, no attempt) and its lease ends:
-        ``{"ok": false, "held": true, ...}``.
+        ``{"ok": false, "held": true, ...}``. A ``reserved`` unit that
+        machine 1 attempted (the attempt list) is not started either: its
+        lease ends with no attempt, ``{"ok": false, "attempted": true, ...}``.
         """
 
         return self._one(
@@ -1383,6 +1873,25 @@ class EncodeQueue:
                         "held": True,
                         "error": f"{citation} is on the hold list: "
                         f"{model.hold_unblock(on)}. Stop this unit.",
+                    }
+                    continue
+                # A unit that machine 1 attempted since its claim never
+                # starts here either: the lease ends with no attempt, and
+                # the attempt list keeps the unit from every later claim.
+                package = work.package(ledger["package"])
+                tried = work.attempt_index().blocking(
+                    citation,
+                    entry.get("encoder_version"),
+                    one_attempt=bool(package.get("one_attempt")),
+                )
+                if tried:
+                    ledger["units"][citation] = self._closed(entry, lease_id, now)
+                    work.touch(model.ledger_doc(ledger["package"]))
+                    results[citation] = {
+                        "ok": False,
+                        "attempted": True,
+                        "error": f"{citation}: {model.attempt_unblock(tried)}. "
+                        "Stop this unit.",
                     }
                     continue
             seconds = entry["lease_seconds"]
@@ -1743,17 +2252,30 @@ class EncodeQueue:
             # A damaged list stops every claim; status still answers.
             damaged = str(error)
             holds = model.HoldIndex(None)
+        attempts_damaged = None
+        try:
+            attempts = work.attempt_index()
+        except QueueError as error:
+            attempts_damaged = str(error)
+            attempts = model.AttemptIndex(None)
         for package in work.ranked():
             units = work.units(package["id"])
             ledger = work.ledger(package["id"])["units"]
             counts = dict.fromkeys(model.STATES, 0)
             unit_rows = []
-            stale = damaged is not None or holds.stale(package["id"], units)
-            stale_text = (
-                _DAMAGED_HOLDS
-                if damaged is not None
-                else _STALE_HOLDS.format(package=package["id"])
+            holds_stale = damaged is not None or holds.stale(package["id"], units)
+            attempts_stale = attempts_damaged is not None or attempts.stale(
+                package["id"], units
             )
+            stale = holds_stale or attempts_stale
+            if damaged is not None:
+                stale_text = _DAMAGED_HOLDS
+            elif holds_stale:
+                stale_text = _STALE_HOLDS.format(package=package["id"])
+            elif attempts_damaged is not None:
+                stale_text = _DAMAGED_ATTEMPTS
+            else:
+                stale_text = _STALE_ATTEMPTS.format(package=package["id"])
             package_open = (
                 package["status"] == model.PACKAGE_ACTIVE
                 and not (units or {}).get("blocked")
@@ -1761,6 +2283,7 @@ class EncodeQueue:
             )
             members = set()
             one_attempt = bool(package.get("one_attempt"))
+            by_tree = 0
             for unit in sorted((units or {}).get("units", []), key=lambda u: u["rank"]):
                 members.add(unit["citation"])
                 entry = ledger.get(unit["citation"])
@@ -1802,6 +2325,15 @@ class EncodeQueue:
                     state = model.BLOCKED
                     entry = None
                     held_text = model.hold_unblock(on)
+                tried = attempts.blocking(
+                    unit["citation"], encoder_version, one_attempt=one_attempt
+                )
+                if state == model.READY and tried:
+                    # Attempted on machine 1: never claimed here.
+                    state = model.BLOCKED
+                    entry = None
+                    held_text = model.attempt_unblock(tried)
+                    by_tree += model.attempt_by_tree(tried)
                 if state == model.READY and not package_open:
                     state = model.BLOCKED
                     entry = None
@@ -1809,6 +2341,8 @@ class EncodeQueue:
                 row = {"citation": unit["citation"], "state": state}
                 if on:
                     row["holds"] = model.hold_summary(on)
+                if tried:
+                    row["machine_attempts"] = model.attempt_summary(tried)
                 if state in model.ACTIVE_LEASE_STATES and entry:
                     row.update(
                         owner=entry["owner"],
@@ -1869,7 +2403,9 @@ class EncodeQueue:
                     "unblock": package.get("unblock")
                     or (units or {}).get("blocked")
                     or (stale_text if stale else ""),
-                    "holds_stale": stale,
+                    "holds_stale": holds_stale,
+                    "attempts_stale": attempts_stale,
+                    "held_by_tree": by_tree,
                     "built": units is not None,
                     "built_at": (units or {}).get("built_at"),
                     "inputs": (units or {}).get("inputs"),
@@ -1894,6 +2430,19 @@ class EncodeQueue:
                     "sources": holds.document["sources"],
                 }
                 if holds.published
+                else None
+            ),
+            "attempts": (
+                {"damaged": attempts_damaged}
+                if attempts_damaged is not None
+                else {
+                    "published_at": attempts.document["published_at"],
+                    "published_by": attempts.document["published_by"],
+                    "count": len(attempts.document["attempts"]),
+                    "sources": len(attempts.document["sources"]),
+                    "held_by_tree": sum(r["held_by_tree"] for r in rows),
+                }
+                if attempts.published
                 else None
             ),
         }

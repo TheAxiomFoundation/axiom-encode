@@ -85,7 +85,8 @@ The scope names their classes in `validation_waiver_scope.py`:
 
 - the root files `LICENSE`, `oracle-coverage-pending.yaml`,
   `known-source-conflicts.yaml` and `known-missing-money-atoms.yaml`;
-- every path under the top-level trees `tests/` and `bulk/`.
+- every path under the top-level trees `tests/`, `bulk/` and
+  `unit-classification/` (the reviewed unit rows).
 
 A changed path of such a class does not force the full audit when the audit
 is given the base revision (`--protected-base-tree`) and the path existed

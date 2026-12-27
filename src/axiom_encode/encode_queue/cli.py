@@ -11,8 +11,10 @@ import csv
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 import uuid
 from datetime import datetime
 from pathlib import Path
@@ -23,11 +25,13 @@ from axiom_encode.encode_queue import model
 from axiom_encode.encode_queue.model import QueueError
 from axiom_encode.encode_queue.service import EncodeQueue
 from axiom_encode.encode_queue.store import (
+    GitFetchStore,
     GitHubApiError,
     GitHubBranchStore,
     GitHubUnknownResult,
     LocalFileStore,
     QueueStore,
+    ReadOnlyStore,
 )
 
 ENV_DIR = "AXIOM_ENCODE_QUEUE_DIR"
@@ -44,12 +48,12 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--store-dir",
-        default=os.environ.get(ENV_DIR),
+        default=None,
         help=f"Local directory backend (or ${ENV_DIR}).",
     )
     parser.add_argument(
         "--repo",
-        default=os.environ.get(ENV_REPO),
+        default=None,
         help=f"GitHub backend: OWNER/NAME of the repository (or ${ENV_REPO}).",
     )
     parser.add_argument("--branch", default="encoding-queue-state")
@@ -282,6 +286,81 @@ def _parser() -> argparse.ArgumentParser:
     person(publish)
     show = hold_commands.add_parser("show", help="Show the published hold list.")
     show.add_argument("--json", action="store_true")
+
+    attempts = commands.add_parser(
+        "attempts",
+        help="The attempt list: what machine 1 (the owner's local chain) "
+        "attempted, and the export of the queue's attempts for machine 1.",
+    )
+    attempt_commands = attempts.add_subparsers(dest="attempts_command", required=True)
+    publish = attempt_commands.add_parser(
+        "publish",
+        help="Replace the attempt list with the attempts in local runner result "
+        "files (results.jsonl); one commit, no commit when nothing changed.",
+    )
+    publish.add_argument(
+        "--results",
+        action="extend",
+        nargs="+",
+        default=[],
+        metavar="[LABEL=]FILE",
+        help="A results.jsonl of a local runner run. LABEL defaults to the name "
+        "of the run folder (the folder of results.jsonl); a default label that "
+        "comes from two folders is refused. Files given the same LABEL= are "
+        "one source.",
+    )
+    publish.add_argument(
+        "--clear",
+        action="store_true",
+        help="Publish an empty list (with no file). The only way to empty it.",
+    )
+    publish.add_argument(
+        "--drop-source",
+        action="append",
+        default=[],
+        metavar="LABEL",
+        help="Remove a source of the published list that this publish has no "
+        "file for. Without it, a publish that leaves out a source is refused. "
+        "A drop excuses a lost or less blocking entry only when every source "
+        "of the entry is dropped: a drop that loses or lowers an entry that "
+        "another source still names also needs --allow-shrink.",
+    )
+    publish.add_argument(
+        "--repair",
+        action="store_true",
+        help="Publish over a stored list that fails its check, or is missing "
+        "although packages.json says the queue has one (attempts: required). "
+        "With --clear it also removes the packages.json marker.",
+    )
+    publish.add_argument(
+        "--allow-shrink",
+        action="store_true",
+        help="Publish even when the list loses a published attempt of a unit "
+        "that is still in the queue, or a source shrinks by more than 20 percent.",
+    )
+    person(publish)
+    show = attempt_commands.add_parser("show", help="Show the published attempt list.")
+    show.add_argument("--json", action="store_true")
+    export = attempt_commands.add_parser(
+        "export",
+        help="Print every unit the queue claimed, attempted or decided, as a "
+        "TSV that machine 1's filter reads like a signing hold file. Read only: "
+        "with --git-remote it reads the state branch with git fetch.",
+    )
+    export.add_argument("--format", choices=["tsv"], default="tsv")
+    export.add_argument(
+        "--git-remote",
+        help="The git remote of the queue repository (a URL). The state branch "
+        "is fetched with git into --git-cache; no GitHub API call.",
+    )
+    export.add_argument(
+        "--git-cache",
+        type=Path,
+        help="A folder for the bare repository that the fetch updates. A new "
+        "folder is made and marked; an existing folder must be one that this "
+        "command made. Default: a temporary folder, removed at the end.",
+    )
+    export.add_argument("--output", type=Path, help="Write the TSV here, not stdout.")
     return parser
 
 
@@ -464,13 +543,335 @@ def _holds_warning(queue: EncodeQueue) -> list[str]:
             f"the hold list fails its check ({damaged}); no unit is claimed "
             "until you publish it again (queue holds publish)"
         ]
+    warnings = []
     stale = [p["id"] for p in status["packages"] if p.get("holds_stale")]
-    if not stale:
-        return []
-    return [
-        f"the hold list was published for other members of {stale}; their "
-        "units are not claimed until you publish it again (queue holds publish)"
+    if stale:
+        warnings.append(
+            f"the hold list was published for other members of {stale}; their "
+            "units are not claimed until you publish it again (queue holds publish)"
+        )
+    damaged = (status.get("attempts") or {}).get("damaged")
+    if damaged:
+        return [
+            *warnings,
+            f"the attempt list of machine 1 fails its check ({damaged}); no unit "
+            "is claimed until you publish it again (queue attempts publish)",
+        ]
+    stale = [p["id"] for p in status["packages"] if p.get("attempts_stale")]
+    if stale:
+        warnings.append(
+            f"the attempt list of machine 1 was published for other members of "
+            f"{stale}; their units are not claimed until you publish it again "
+            "(queue attempts publish)"
+        )
+    return warnings
+
+
+# ---------------------------------------------------------------- attempts
+
+# The outcome of a local runner attempt (``results.jsonl``, schema
+# ``axiom-encode-bulk/attempt/v1``) -> the outcome the attempt list publishes.
+# An outcome that is not here is published as ``unknown`` (fail closed).
+RUNNER_OUTCOMES = {
+    "clean_candidate": model.ATTEMPT_CANDIDATE,
+    "refused": model.ATTEMPT_REFUSED,
+    "deferred_module": model.ATTEMPT_REFUSED,
+    "non_computational": model.ATTEMPT_REFUSED,
+    "incomplete_output": model.ATTEMPT_REFUSED,
+    "already_cited_on_main": model.ATTEMPT_BLOCKED,
+    "context_incomplete": model.ATTEMPT_BLOCKED,
+    "unknown": model.ATTEMPT_UNKNOWN,
+    "timeout": model.ATTEMPT_UNKNOWN,
+    "interrupted": model.ATTEMPT_UNKNOWN,
+    "infra_error": model.ATTEMPT_UNKNOWN,
+    "rate_limited": model.ATTEMPT_UNKNOWN,
+}
+# Records of results.jsonl that are not attempts: not published.
+RUNNER_NOTES = ("review_retry_not_run",)
+
+
+def _runner_time(row: dict[str, Any]) -> str | None:
+    for key in ("ended_utc", "started_utc"):
+        value = row.get(key)
+        if not isinstance(value, str) or not value:
+            continue
+        try:
+            moment = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError:
+            continue
+        if moment.tzinfo is None:
+            continue
+        return model.format_time(moment)
+    return None
+
+
+def read_results_file(path: Path, label: str) -> tuple[list[dict[str, str]], dict]:
+    """The attempts of one local runner ``results.jsonl``. A bad line refuses it.
+
+    Each line is one record of the runner: ``citation``, ``outcome``,
+    ``encoder_version`` (missing on a record with no encoder call) and
+    ``ended_utc`` / ``started_utc``. Only these are read; paths, findings
+    and every other field stay on the owner's machine. Returns the rows and
+    counts (``rows``, ``notes`` left out, ``unmapped`` outcomes published as
+    ``unknown``).
+    """
+
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeDecodeError) as error:
+        raise QueueError(f"results file {label} cannot be read: {error}") from None
+    rows: list[dict[str, str]] = []
+    counts = {"rows": 0, "notes": 0, "unmapped": 0}
+    for number, line in enumerate(lines, start=1):
+        if not line.strip():
+            continue
+        try:
+            record = json.loads(line)
+        except ValueError:
+            raise QueueError(
+                f"results file {label}: line {number} is not JSON (a run that is "
+                "still writing? publish again when it ends)"
+            ) from None
+        if not isinstance(record, dict):
+            raise QueueError(f"results file {label}: line {number} is not a record")
+        citation, outcome = record.get("citation"), record.get("outcome")
+        if not isinstance(citation, str) or not isinstance(outcome, str):
+            raise QueueError(
+                f"results file {label}: line {number} has no citation or outcome"
+            )
+        if outcome in RUNNER_NOTES:
+            counts["notes"] += 1
+            continue
+        version = record.get("encoder_version") or ""
+        at = _runner_time(record)
+        try:
+            model.check_citation(citation)
+            model.check_attempt_version(version, "encoder_version")
+        except QueueError as error:
+            raise QueueError(f"results file {label}: line {number}: {error}") from None
+        if at is None:
+            raise QueueError(
+                f"results file {label}: line {number} has no ended_utc or "
+                "started_utc time"
+            )
+        mapped = RUNNER_OUTCOMES.get(outcome)
+        if mapped is None:
+            counts["unmapped"] += 1
+            mapped = model.ATTEMPT_UNKNOWN
+        counts["rows"] += 1
+        rows.append(
+            {
+                "citation": citation,
+                "encoder_version": version,
+                "outcome": mapped,
+                "at": at,
+                "source": label,
+            }
+        )
+    return rows, counts
+
+
+def _result_files(args: argparse.Namespace) -> tuple[dict, list[dict[str, str]], dict]:
+    if not args.results and not args.clear:
+        raise QueueError(
+            "give a results file (--results), or --clear to remove every attempt"
+        )
+    if args.results and args.clear:
+        raise QueueError("--clear publishes an empty list; give no file with it")
+    sources: dict[str, dict[str, str]] = {}
+    rows: list[dict[str, str]] = []
+    read: dict[str, dict[str, int]] = {}
+    # Where each label came from: the folder (or file) of a default label,
+    # or None for a label given with LABEL=. Two folders with one default
+    # label (run-r1 of two trials) are two runs, never one source.
+    origins: dict[str, Path | None] = {}
+    for value in args.results:
+        label, separator, name = value.partition("=")
+        origin: Path | None = None
+        if not separator:
+            name = value
+            file = Path(value)
+            if file.name == "results.jsonl":
+                label, origin = file.parent.name, file.parent.resolve()
+            else:
+                label, origin = file.stem, file.resolve()
+        label = model.check_hold_source(label)
+        if label in origins and (origin is not None or origins[label] is not None):
+            if origin is None or origins[label] is None or origin != origins[label]:
+                raise QueueError(
+                    f"the label {label} comes from more than one folder; give "
+                    "each file its own label (LABEL=FILE), or the same label "
+                    "on purpose to merge them"
+                )
+        origins[label] = origin
+        file_rows, counts = read_results_file(Path(name), label)
+        sources[label] = {"kind": model.ATTEMPT_KIND_LOCAL}
+        rows += file_rows
+        total = read.setdefault(
+            label, {"files": 0, "rows": 0, "notes": 0, "unmapped": 0}
+        )
+        total["files"] += 1
+        for key, count in counts.items():
+            total[key] += count
+    return sources, rows, read
+
+
+def _publish_attempts(queue: EncodeQueue, args: argparse.Namespace) -> dict[str, Any]:
+    sources, rows, read = _result_files(args)
+    result = queue.publish_attempts(
+        sources,
+        rows,
+        person=args.person,
+        drop_sources=args.drop_source,
+        clear=args.clear,
+        allow_shrink=args.allow_shrink,
+        repair=args.repair,
+    )
+    changed = {
+        label: count
+        for label, count in result["per_source"].items()
+        if count["before"] != count["after"]
+    }
+    for label, count in changed.items():
+        print(
+            f"queue: attempts of {label}: {count['before']} before, "
+            f"{count['after']} after",
+            file=sys.stderr,
+        )
+    print(
+        f"queue: {result['attempts']} attempts on units of the queue from "
+        f"{len(sources)} sources",
+        file=sys.stderr,
+    )
+    return {**result, "read": read}
+
+
+def _attempts_text(document: dict[str, Any] | None) -> str:
+    if document is None:
+        return "No attempt list of machine 1 is published."
+    lines = [
+        f"Attempt list of machine 1 published at {document['published_at']} by "
+        f"{document['published_by']}: {len(document['attempts'])} attempts on "
+        f"units of the queue, {len(document['sources'])} sources"
     ]
+    for entry in document["attempts"]:
+        lines.append(
+            f"  {entry['outcome']:<9} {entry['citation']}  "
+            f"{entry['encoder_version'] or '-'}  {entry['at']}  "
+            f"({', '.join(entry['sources'])})"
+        )
+    return "\n".join(lines)
+
+
+EXPORT_SCHEMA = "axiom-encode/central-queue/attempts-export/v1"
+# The export is a signing hold file: a tab-separated header with a `unit`
+# column, `#` comment lines first. Machine 1's filter reads it by column name,
+# one unit per row, like its other hold files. `read_hold_file` checks
+# `# rows: N` only for the corpus format, not for this one, so machine 1's
+# filter must check `# rows: N` itself to refuse a cut file.
+EXPORT_HEADER = ("unit", "class", "reason", "date")
+
+
+def _tsv_field(value: str) -> str:
+    return " ".join(str(value).replace("\t", " ").split())
+
+
+def export_tsv(export: dict[str, Any]) -> str:
+    """The central queue's attempted units as a signing-format hold file."""
+
+    lines = [
+        "# The units of the central encode queue that machine 1 must not encode:",
+        "# claimed, encoding, candidate, refused, blocked or attempted there.",
+        f"# schema: {EXPORT_SCHEMA}",
+        f"# revision: {export['revision']}",
+        f"# at: {export['at']}",
+        f"# rows: {len(export['units'])}",
+        "\t".join(EXPORT_HEADER),
+    ]
+    for row in export["units"]:
+        state = row["state"].replace("_", "-")
+        reason = f"{row['state']} in the central queue, package {row['package']}"
+        reason += f"; attempts {row['attempts']}"
+        if row["versions"]:
+            reason += "; versions " + ",".join(row["versions"])
+        if row["category"]:
+            reason += f"; category {row['category']}"
+        if row["candidate_pr"]:
+            reason += f"; candidate pull request {row['candidate_pr']}"
+        lines.append(
+            "\t".join(
+                _tsv_field(x)
+                for x in (
+                    row["citation"],
+                    f"central-{state}",
+                    reason,
+                    row["updated_at"],
+                )
+            )
+        )
+    return "\n".join(lines) + "\n"
+
+
+def _export_store(args: argparse.Namespace, temporary: Path | None) -> QueueStore:
+    """The read-only store of the export: only what its command line names.
+
+    ``$AXIOM_ENCODE_QUEUE_DIR`` and ``$AXIOM_ENCODE_QUEUE_REPO`` are never
+    read here (:func:`_backend_defaults`).
+    """
+
+    if args.repo:
+        raise QueueError(
+            "attempts export reads with git fetch, never the GitHub API: give "
+            "--git-remote (or --store-dir), not --repo"
+        )
+    if args.git_remote:
+        if args.store_dir:
+            raise QueueError("give --git-remote or --store-dir, not both")
+        cache = args.git_cache
+        if cache is None:
+            # A new folder inside the temporary one: the reader makes and
+            # marks it, and refuses a folder that it did not make.
+            cache = temporary / "git"
+        return GitFetchStore(
+            args.git_remote, branch=args.branch, prefix=args.prefix, cache_dir=cache
+        )
+    if not args.store_dir:
+        raise QueueError(
+            "attempts export reads only the backend on its command line: give "
+            f"--git-remote or --store-dir (${ENV_DIR} and ${ENV_REPO} are not read)"
+        )
+    if args.git_cache is not None:
+        raise QueueError("--git-cache needs --git-remote")
+    # A mistyped folder is refused before the store opens it: the local
+    # store makes its folder and lock file on the first read.
+    root = Path(args.store_dir)
+    if not (root / model.PACKAGES_DOC).is_file():
+        raise QueueError(
+            f"--store-dir {root} is not a queue store (no {model.PACKAGES_DOC})"
+        )
+    return ReadOnlyStore(LocalFileStore(root))
+
+
+def _export(args: argparse.Namespace) -> str | dict[str, Any]:
+    temporary = None
+    if args.git_remote and args.git_cache is None:
+        temporary = Path(tempfile.mkdtemp(prefix="axiom-queue-export-"))
+    try:
+        queue = EncodeQueue(_export_store(args, temporary))
+        export = queue.central_attempts()
+    finally:
+        if temporary is not None:
+            shutil.rmtree(temporary, ignore_errors=True)
+    text = export_tsv(export)
+    if args.output is None:
+        return text.rstrip("\n")
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    LocalFileStore._write_atomic(args.output, text)
+    return {
+        "written": str(args.output),
+        "rows": len(export["units"]),
+        "revision": export["revision"],
+    }
 
 
 def _gh_login() -> str | None:
@@ -817,6 +1218,18 @@ def _status_text(status: dict[str, Any]) -> str:
             f"Hold list: {holds['count']} holds, published {holds['published_at']} "
             f"by {holds['published_by']} (queue holds show)"
         )
+    attempts = status.get("attempts")
+    if attempts and attempts.get("damaged"):
+        lines.append(
+            "Attempt list of machine 1: DAMAGED, no unit is claimed "
+            f"({attempts['damaged']})"
+        )
+    elif attempts:
+        lines.append(
+            f"Attempt list of machine 1: {attempts['count']} attempts, published "
+            f"{attempts['published_at']} by {attempts['published_by']} "
+            "(queue attempts show)"
+        )
     lines.append("")
     lines.append("Encoding now:")
     if not status["active"]:
@@ -872,6 +1285,8 @@ def _parse_leases(values: list[str]) -> dict[str, str]:
 
 
 def _run(args: argparse.Namespace) -> Any:
+    if args.queue_command == "attempts" and args.attempts_command == "export":
+        return _export(args)
     queue = EncodeQueue(_store(args))
     command = args.queue_command
     if command == "add":
@@ -911,6 +1326,13 @@ def _run(args: argparse.Namespace) -> Any:
         if args.json:
             return {"holds": document}
         return _holds_text(document)
+    if command == "attempts":
+        if args.attempts_command == "publish":
+            return _publish_attempts(queue, args)
+        document = queue.attempt_list()
+        if args.json:
+            return {"attempts": document}
+        return _attempts_text(document)
     if command == "assigned-citations":
         citations = sorted(
             {
@@ -990,8 +1412,32 @@ def _run(args: argparse.Namespace) -> Any:
     raise QueueError(f"unknown queue command {command!r}")
 
 
+def _is_export(args: argparse.Namespace) -> bool:
+    return (
+        args.queue_command == "attempts"
+        and getattr(args, "attempts_command", None) == "export"
+    )
+
+
+def _backend_defaults(args: argparse.Namespace) -> None:
+    """Fill --store-dir and --repo from the environment, except for the export.
+
+    The export reads only the backend named on its command line: a default
+    from the environment could point it at the GitHub API (``--repo``) or at
+    another store than the one the owner meant.
+    """
+
+    if _is_export(args):
+        return
+    if args.store_dir is None:
+        args.store_dir = os.environ.get(ENV_DIR) or None
+    if args.repo is None:
+        args.repo = os.environ.get(ENV_REPO) or None
+
+
 def run_queue(argv: list[str]) -> int:
     args = _parser().parse_args(argv)
+    _backend_defaults(args)
     try:
         result = _run(args)
     except (QueueError, GitHubApiError, GitHubUnknownResult) as error:

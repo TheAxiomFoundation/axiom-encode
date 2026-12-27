@@ -38,6 +38,14 @@ exist in an unchanged folder. Damage inside such a folder goes unseen
 because the candidate left it unchanged. As before, the new-module lane
 does not detect the addition or removal of an empty folder.
 
+Admission then reads each candidate module and test once. GitHub's contents
+API returns no text for a file over 1 MB, so a file whose tree entry states
+more than 1,000,000 bytes is read as `git/blobs/<id>`, with the ID of that
+entry. A test file of 1.2 MB is read this way, for example. The answer must
+name that ID, be base64, have the size that the tree states, and hash to the
+ID. Files over 10 MiB are refused. The number of reads is the same either
+way.
+
 ## Candidate requirements: the source pin
 
 A promotion signs the candidate bytes as they are; it does not stamp them. So
@@ -83,10 +91,13 @@ document marker (also a leading `---`), a comment on the `module:` or
 for a number. They cannot admit anything: a candidate that passes them still
 has to pass check 3.
 
-The binder and the command use the same reader as their last step. A module
-that carries the right values for a YAML parser but is not in the plain block
-form is refused as `not_plain_form`; it is never reported as bound. So "the
-command says bound" implies "admission reads the same pin".
+The binder and the command use the same reader as their last step. When
+only the form of a right value on one line keeps this reader from taking it (a
+hash without quotes that starts with `0b` or has digits only, a path with a
+colon, a string tag), the value is written again in the plain form. Any other
+module that carries the right values for a YAML parser but is not in the plain
+block form is refused as `not_plain_form`; it is never reported as bound. So
+"the command says bound" implies "admission reads the same pin".
 
 ### Where the pin comes from
 
@@ -483,7 +494,7 @@ feature does not automatically merge it.
 
 ## Several units in one candidate
 
-**Switched on for the hosted canary.** `MULTI_UNIT_PROMOTION_ENABLED` in
+**Switched on.** `MULTI_UNIT_PROMOTION_ENABLED` in
 `src/axiom_encode/reviewed_pr_admission.py` is `True`. While it is not exactly
 `True`, everything in this section is refused and every single-unit read,
 record and error is the same as before the switch existed. The switch is a
@@ -491,12 +502,12 @@ constant on encoder main, read at call time. There is no environment variable,
 CLI flag, dispatch input or repository setting, and a change to it needs a
 code-owner review while `main` requires one (off since December 2026).
 
-The switch is on before the canary has run, because the canary cannot run in
-any other way (see "The hosted canary"). Until the canary has passed, the
-batch form is for the canary batches only. Nothing dispatches a batch by
-itself: a run is a batch only when an enrolled owner's dispatch names `units`.
-A dispatch without `units` is a single-unit promotion and reads, records and
-refuses exactly as before.
+The hosted canary ran on 2026-12-16 and passed, with the limits stated there
+(see "The hosted canary"), so the batch form is open for every candidate that
+meets the rules below. Nothing dispatches a batch by itself: a run is a batch
+only when an enrolled owner's dispatch names `units`. A dispatch without
+`units` is a single-unit promotion and reads, records and refuses exactly as
+before.
 
 Why: per-unit owner approval is gone (#2301). The limit that remains is
 RuleSpec CI: one head takes 3 to 4 hours, and each landing needs the newest
@@ -577,6 +588,9 @@ admission, not from its arguments, and processes them in path order:
    validation must run. It is not required. With the same engine binary it
    changes no verdict on the module
    ([validator checks](validator-checks.md#the-engines-record-of-a-test-case)).
+   It must be the engine that the checkout pins for its workflows, if it pins
+   one: naming a commit does not approve it
+   ([validator checks](validator-checks.md#the-commit-that-the-law-checkout-pins)).
 4. The admission is read live again, once.
 5. Every unit: the signature.
 6. One transaction installs every manifest, then verifies every installed
@@ -716,11 +730,15 @@ an import that the resolver refuses as unsafe each stop the batch.
   additional changed top-level folder present on both sides costs two more
   if its listings fit. Further cuts can exhaust the allowance and stop
   admission.
-- The budget is per address and per hour. A second dispatch from the same
-  address in the same hour can exhaust it; each process of the run then waits
-  once for the stated reset (at most 65 minutes) and reads its decision again,
-  and fails closed when it is refused again (see "The hourly anonymous limit"
-  above).
+- The budget is per address and per hour. Hosted runners mostly have different
+  addresses, so runs that start together mostly need no gap for it: three
+  batches of four that started within four minutes on 2026-12-19 (UTC) were all
+  signed, before the preflight read with the job's token. It is not a promise:
+  a batch of four on the same day (run 50417523111) failed in the root
+  provisioner because the budget of its address was used up. One job can also
+  leave from more than one address, so the preflight's wait for the reset
+  cannot rule that out. A process after the preflight fails closed (see "The
+  hourly anonymous limit" above); dispatch such a run again.
 - The selector file is at most 4096 bytes (the root provisioner's bound). A
   batch whose selector is larger is refused.
 - Other bounds are far away: 100 changed files in one page of the pull request
@@ -738,10 +756,43 @@ an import that the resolver refuses as unsafe each stop the batch.
 
 ### The hosted canary
 
-The switch went on with items 3 to 5 below open. This section is the state of
-this document's commit; the canary's result is added here when it has run.
+The switch went on for these batches, with items 3 to 5 of the list below open.
 
-**Why the switch is on first.** A signing run can only be a run of `main`:
+**Result (evening of 2026-12-16, New York time).** The batches are described
+below.
+
+| Batch | Units | Signing run | Outcome |
+|---|---|---|---|
+| 1 | 2 | 49918224615 | Signed: one manifest per unit (rulespec-us#3811, lane pull request #3822). |
+| 1 | 4 | 49929387875 | Signed: one manifest per unit (rulespec-us#3823, lane pull request #3824). |
+| 2 | 2 | 49955254584 | Refused by the early import message, which names both files. No signature, no lane pull request. |
+| 3 | 2 | 49963792077 | Refused in pass 2 (`with the other units of the batch present`). No signature, no lane pull request. |
+
+A single-unit promotion with the same encoder commit (run 49906569934, about
+one hour earlier) was signed as before. Where the result differs from the plan:
+
+- **RuleSpec CI.** A lane pull request gets no RuleSpec CI, because its base is
+  the candidate's branch and not `main`. The green CI on the signed units of
+  both batches is that of the merge train that landed them (rulespec-us#3836).
+  The plan asked for a green lane pull request, which cannot exist; the
+  criterion under "Pass" is corrected.
+- **Batch 1 ran twice,** with 2 and with 4 units.
+- **Batch 3 stopped at its first unit.** So the hosted run shows only that
+  unit alone in pass 1. The other unit was validated alone only locally, on
+  2026-12-24, with the `validate` command of a later encoder.
+- **Batch 3 was refused with another message than planned.** The two units
+  define the same three rules, and the planned refusal was the upstream
+  placement violation. Pass 2 found it, then an automatic repair replaced the
+  duplicates with imports, and the run reported only the numeric-recall
+  findings of the changed module (#2656). A second hosted refusal test, run
+  50346702747 on 2026-12-18, was refused the same way. Since #2916 a promotion
+  stops at its first findings and reports them. No hosted run has shown that
+  message yet; a repeat is planned, and the batch form does not wait for it.
+
+By 2026-12-24, 28 batch runs of 2 to 5 units had signed 111 units, and 103 of
+them were on RuleSpec `main`. No batch of 6 has been signed.
+
+**Why the switch went on first.** A signing run can only be a run of `main`:
 
 - both jobs of `targeted-signed-reencode.yml` run only when `github.ref` is
   `refs/heads/main`;
@@ -752,8 +803,8 @@ this document's commit; the canary's result is added here when it has run.
   allowed workflow ref.
 
 So a batch cannot be tried from another branch, and the switch has no other
-form than the constant on `main`. The canary is therefore run on `main` with
-the switch on. What limits the exposure in that window: a batch needs a
+form than the constant on `main`. The canary was therefore run on `main` with
+the switch on. What limits the exposure of a batch, then and now: it needs a
 dispatch by an enrolled owner that names `units`, the `production-signing`
 approval, and every check of this section; a signed batch is still only a
 pull request in the RuleSpec repository, which needs green CI on the signed
@@ -773,29 +824,30 @@ head and a merge.
    child exception). The error says `with the other units of the batch
    present`. Nothing is signed.
 
-**Pass.** Batch 1 is signed and its lane pull request is green; batches 2 and
-3 fail in the promotion step with the stated error, request no signature and
-open no pull request; and a single-unit promotion dispatched in the same
-window behaves as before.
+**Pass.** Batch 1 is signed and RuleSpec CI is green on its signed units;
+batches 2 and 3 fail in the promotion step with the stated error, request no
+signature and open no pull request; and a single-unit promotion dispatched in
+the same window behaves as before.
 
-**Stop rule and rollback.** If a batch that must be refused is signed, or
-batch 1 is refused for a reason that is not in the candidate, or a manifest
-of a batch does not verify in RuleSpec CI: dispatch no further batch, close
-the lane pull request of that run without merging, and set
+**Stop rule and rollback.** If a batch that must be refused is signed, or batch
+1 is refused for a reason that is not in the candidate, or a manifest of a
+batch does not verify in RuleSpec CI: dispatch no further batch, close the lane
+pull request of that run without merging, and set
 `MULTI_UNIT_PROMOTION_ENABLED` back to `False` in a reviewed change (the
-constant, the first paragraph of this section, the one test that pins the
-shipped value). A run started while the switch was on can be re-run by the
-owner who dispatched it after the switch is off again (see "Known limit" under
-"Admission basis"); look at the recent runs of the workflow after a rollback.
+constant and its comment, the first two paragraphs of "Several units in one
+candidate", the one test that pins the shipped value). A run started while the
+switch was on can be re-run by the owner who dispatched it after the switch is
+off again (see "Known limit" under "Admission basis"); look at the recent runs
+of the workflow after a rollback.
 
 **State of the review's items.** Each item was named as necessary before the
-switch goes on; items 3 to 5 are open while the canary runs.
+switch goes on; items 3 to 5 were open when it did, and item 5 still is.
 
 1. **No unit passes because of another unit, and no unit is refused beside
    another.** Done: each unit is validated twice ("Each unit is validated
    twice"). The import refusal through the real resolver is the early
    message. Proven on the staging code with the real overlay and a probe
-   validator; the engine itself was not run (items 3 and 4).
+   validator, and with the engine by items 3 and 4.
 2. **Workflow packaging.** Done in `targeted-signed-reencode.yml`. For a run
    that names its units, the packaging step expects one changed manifest per
    unit at the unit's canonical position and nothing else: a manifest of an
@@ -808,17 +860,22 @@ switch goes on; items 3 to 5 are open while the canary runs.
    and body of the lane pull request and `metadata.json` (`promotion_units`)
    name every unit. A run without a unit list packages as before; it still
    ignores a manifest of another citation. Tested by running the workflow's
-   embedded code; not yet run on a hosted runner (item 3).
+   embedded code, and by the hosted runs of item 3.
 3. **A hosted canary** on real candidates: the first run with the real
-   engine. **Open.** No hosted run of a batch has been made.
-4. **The engine reads only the overlay.** **Open.** Confirm with the real
-   engine that it reads no path outside the validation overlay and the
-   closure snapshot. The two passes control the tree that the engine is
-   given, not what the engine opens. Batch 2 shows this only if its unit
-   reaches the other unit by a route the early import refusal does not read
-   (a companion key, a proof import target, a formula reference, a relation
-   target); a batch refused by the early import message does not reach the
-   engine.
+   engine. Done on 2026-12-16 (the result above).
+4. **The engine reads only the overlay.** Done by a test, not by a hosted
+   batch: batch 2 used an import, so it was refused before the engine ran.
+   `tests/test_overlay_isolation_real_engine.py` removes an imported module
+   from the overlay as the lane does. The validator's own compile step then
+   refuses the importer, with a complete checkout above, beside or inside the
+   overlay; and so does the engine by itself, with a complete checkout named
+   in the environment or as its working directory. The test covers an import.
+   For the engine, the other routes ("Each unit is validated twice") rest on
+   the same fact: it has no source of modules but its `--rulespec-root`
+   arguments. `tests/test_multi_unit_promotion_isolation.py` tests those
+   routes on the overlay with a probe validator.
+   CI runs the test on the engine commit of `ci.yml`; on 2026-12-24 it was
+   also run on the commit that the signing runs use, `89571cc2a938`.
 5. **The derived index.** **Open.** Decide whether its content must reflect
    exactly the `k` units. Today nothing in this lane checks the content of
    the index, for a batch as for a single unit.
@@ -882,6 +939,15 @@ The four named reviewers (RuleSpec, formula, parameter, integration) belong to
 `axiom-encode validate`, not to an encode, so a record lists one reviewer. The
 `reviewers` field is a list, so a record with more reviewers is a later schema
 version, not a different shape.
+
+The encode run and `review-record create` choose the model of this reviewer in
+the same way, but each from its own environment, so the two can differ. The
+default is the Claude CLI; the Codex CLI is used when Claude is not installed or
+when `AXIOM_ENCODE_REVIEWER_CLI=codex` is set. With the Codex CLI,
+`AXIOM_ENCODE_REVIEWER_CODEX_MODEL` names the model. The local encode runner
+sets both variables for the encode only. So read `reviewers[].backend` and
+`reviewers[].model` in the record, and do not take the encode's verdict as the
+record's.
 
 ### The record
 
@@ -1036,8 +1102,8 @@ Limits and conditions:
   two file digests bind the review. `encoder.commit` is the commit at the
   start of the run.
 - The reviewer inside `encode` also reads the advisory validator findings of
-  the run; `create` has none to show. `advisory_findings` in the output line
-  counts all of them; the prompt shows at most 10 and gives the number of the
+  the run, except those for people only; `create` has none to show.
+  `advisory_findings` in the output line counts all that it may read; the prompt shows at most 10 and gives the number of the
   others. The v1 record has no field for them, only the digest of the prompt
   really sent; a v2 schema should add one. The signing run compares neither.
   It takes the record in the pull request body, and refuses the unit when the
@@ -1234,6 +1300,14 @@ review binding. Before the dispatch, the local step
 (F holds exactly `generator` and `behavior_change_record`) runs the review in
 replacement mode on the subscription. It writes the pull request body record
 and `<record>.replacement-binding.json`, whose content is `review_binding`.
+The whole-tree validation of the writer takes hours, so try the candidate first:
+the workflow `whole-tree-validation-timing.yml` runs it on the same runner class
+without a signature, a secret or an approval (inputs `rulespec_ref`,
+`candidate_ref`, `module_path`, `citation`). Its report lists what the
+behaviour-change record must declare (`record_must_declare`) and, apart from it,
+the rules that the candidate adds (`added_rules`). Read both. A pass there is no
+admission: the signing run validates again
+(`docs/reviewed-replacement-cross-jurisdiction.md`, "Validation time").
 
 ```json
 {
@@ -1403,13 +1477,14 @@ record and its binding stand in its place (see "Trusted review status"
 above). An oracle comparison of old, new and reference values is not part of
 this lane.
 
-**Pin cascade publication (inactive).** A receipt with `pin_cascade` is
-published by one check, `reviewed_replacement_pin_cascade.verify_publication`,
-which reads the checkout through
-`prepare_signed_backfill.verify_cascade_publication`. The checkpoint calls it
-before it stages the signed changes, and the packaging step calls it again on
-the committed result. It refuses unless all four switches of the cascade are
-on, also for a signed receipt. The receipt alone says what may change:
+**Pin cascade publication (inactive).** A receipt, with `pin_cascade` or
+without, is published by one check,
+`reviewed_replacement_pin_cascade.verify_publication`, which reads the checkout
+through `prepare_signed_backfill.verify_cascade_publication`. The checkpoint
+calls it before it stages the signed changes, and the packaging step calls it
+again on the committed result of a cascade. It refuses unless all four switches
+of the cascade are on, also for a signed receipt. The receipt alone says what
+may change:
 
 | Side | Path | Change |
 | --- | --- | --- |
@@ -1433,9 +1508,16 @@ check verifies no signature; the guard does, before staging and again before pac
 lists each pin refresh and each deleted owner, and the manifest inventory has
 one item per pin refresh, without the citation of the unit.
 
-A replacement without a cascade does not take this path. The checkpoint still
-refuses such a replacement when it deletes an owner in an older layout
-("deleted manifests require exactly one receipt-linked legacy replacement").
+A replacement without a cascade takes the same check at the checkpoint, with no
+pinner: the run writes the canonical owner and deletes exactly the other owners
+that the receipt supersedes, also those in an older layout
+(`<jurisdiction>/.axiom/encoding-manifests/` or the historical root). Its
+candidate may also add or modify the derived index, as its admission permits;
+the receipt binds the bytes of the index in the read set of the candidate. The
+packaging step compares the receipt with the written and deleted owners itself.
+Two receipts, a deleted owner that the receipt does not name, a named owner
+that is still there, and a receipt next to an ordinary promotion refuse. An
+ordinary promotion still deletes no owner.
 
 **Installer.** The provisioner takes the new flag
 `--reviewed-replacement-selector` and can write the two new attestation keys.

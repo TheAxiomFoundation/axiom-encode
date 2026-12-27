@@ -16,6 +16,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from axiom_encode import yaml_anchor_expansion as expansion
+from axiom_encode import yaml_anchor_limit
 from axiom_encode.generalist_review_record import review_content_sha256
 from axiom_encode.harness import evals
 from axiom_encode.harness.evals import ValidationRetryCandidate
@@ -225,7 +226,9 @@ def test_a_model_file_in_the_workspace_is_written_out(tmp_path):
     assert "&" not in out.with_name("example.test.yaml").read_text()
 
 
-def test_a_tests_only_repair_is_written_out(tmp_path):
+@pytest.mark.parametrize("module_limit", [expansion.MAX_EXPANDED_BYTES, 50])
+def test_a_tests_only_repair_is_written_out(tmp_path, monkeypatch, module_limit):
+    monkeypatch.setattr(expansion, "MAX_EXPANDED_BYTES", module_limit)
     out = tmp_path / "example.yaml"
     first = "".join(_TESTS.partition("- name: second")[:1])
     candidate = ValidationRetryCandidate("format: rulespec/v1\nrules: []\n", first)
@@ -250,6 +253,83 @@ def test_a_tests_only_repair_is_written_out(tmp_path):
     assert "&" not in written and "*" not in written
     assert yaml.safe_load(written) == yaml.safe_load(_TESTS)
     assert "yaml_anchor_expansion" in [r["repair"] for r in records]
+
+
+# --- a companion test larger than a module may be ----------------------------
+
+
+_MONTH = "size: 1, disabled: false"
+_CASE = "- name: {}\n  period: {}\n  input: {{{}}}\n  output: {{standard_1: 901}}\n"
+#: What two rows or cases share, and what a loader makes one object of.
+_LONG_TESTS = {
+    "a date in each row": _CASE.format(
+        "a", "2026-10", f"months: [&m {{{_MONTH}, start: 2026-10-01}}, *m, *m]"
+    ),
+    "a date in two cases": _CASE.format("a", "2026-10", "hired: &d 2007-10-01")
+    + _CASE.format("b", "2026-10", "hired: *d"),
+    "a table": _CASE.format("a", "2026-10", _MONTH)
+    + f"  tables:\n    Month: [&m {{{_MONTH}}}, *m, *m]\n",
+    "a period": _CASE.format(
+        "a",
+        "&p {period_kind: month, start: 2026-10-01, end: 2026-10-31}",
+        _MONTH,
+    )
+    + _CASE.format("b", "*p", _MONTH),
+}
+
+
+@pytest.mark.parametrize("tests", _LONG_TESTS.values(), ids=_LONG_TESTS)
+def test_a_companion_over_the_limit_of_a_module_is_written_out(
+    tmp_path, monkeypatch, tests
+):
+    monkeypatch.setattr(expansion, "MAX_EXPANDED_BYTES", 100)
+    module = _table_draft(2)
+
+    main, written, records = _stage(tmp_path, module, tests)
+
+    assert _typed(yaml.safe_load(written)) == _typed(yaml.safe_load(tests))
+    assert "&" not in written and "*" not in written
+    assert review_content_sha256(written.encode(), rulespec=False)
+    assert [r["file"] for r in records] == ["example.test.yaml"]
+    # A module keeps its limit.
+    assert main == module
+
+
+def test_a_history_of_360_rows_with_a_date_is_written_out(tmp_path):
+    inputs = ", ".join(f"us-xx:manual/example#input.fact_{n}: true" for n in range(9))
+    row = f"{{{inputs}, us-xx:manual/example#input.start: 2026-10-01}}"
+    tests = "".join(
+        _CASE.format(name, "2026-10", f"months: {months}")
+        for name, months in (
+            ("a", f"&h [&m {row}{', *m' * 359}]"),
+            ("b", "*h"),
+            ("c", "*h"),
+            ("d", "*h"),
+        )
+    )
+
+    _main, written, _records = _stage(tmp_path, _table_draft(1), tests)
+
+    assert len(written) > expansion.MAX_EXPANDED_BYTES > 50 * len(tests)
+    assert written.count("fact_0: true") == 4 * 360
+    assert "&" not in written and "*" not in written
+    assert yaml.safe_load(written) == yaml.safe_load(tests)
+    assert review_content_sha256(written.encode(), rulespec=False)
+
+
+def test_a_long_companion_needs_the_same_proof(monkeypatch):
+    monkeypatch.setattr(expansion, "MAX_EXPANDED_BYTES", 10)
+    text = "a: &q 1\nb: *q\nc: &m {x: 1}\nd:\n  <<: *m\n"
+    assert expand_yaml_anchors(text, max_bytes=10_000) == text
+    text = "a: &q 1\nb: *q\nc: 2\n"
+    assert expand_yaml_anchors(text) == text
+    assert expand_yaml_anchors(text, max_bytes=10_000) == "a: 1\nb: 1\nc: 2\n"
+
+
+def test_a_draft_that_stands_for_too_much_is_still_refused(tmp_path, monkeypatch):
+    monkeypatch.setattr(yaml_anchor_limit, "MAX_WRITTEN_OUT_BYTES", 200)
+    with pytest.raises(yaml_anchor_limit.OversizedDraftError):
+        _stage(tmp_path, _table_draft(1), _LONG_TESTS["a date in each row"])
 
 
 # --- what the written-out text looks like -----------------------------------
@@ -491,12 +571,11 @@ def test_anchors_that_multiply_stop_at_the_limit():
     assert expand_yaml_anchors(text) == text
 
 
-def test_the_limit_stops_the_writing_itself(monkeypatch):
+def test_the_limit_stops_the_writing_itself():
     text = "a: &q " + "x" * 100 + "\nb: [*q, *q]\n"
-    monkeypatch.setattr(expansion, "MAX_EXPANDED_BYTES", 150)
     _root, aliased = expansion._compose(text)
     with pytest.raises(expansion._NotExpandable, match="too large"):
-        expansion._edits(text, aliased)
+        expansion._edits(text, aliased, 150)
 
 
 def test_deep_nesting_stays_as_it_is():
@@ -776,9 +855,9 @@ def test_one_value_stays_one_value_in_a_test_file(
 def test_a_test_file_is_written_out_once(tmp_path, monkeypatch):
     calls = []
 
-    def counted(text):
+    def counted(text, **options):
         calls.append(text)
-        return expand_yaml_anchors(text)
+        return expand_yaml_anchors(text, **options)
 
     monkeypatch.setattr(evals, "expand_yaml_anchors", counted)
     _stage(tmp_path, _table_draft(2))
