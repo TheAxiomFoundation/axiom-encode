@@ -12,11 +12,11 @@ from typing import Any
 
 import pytest
 import yaml
+from axiom_encode.rules_engine_compat import run_rulespec_compile
 
 from axiom_encode import borrowed_facts, cli, yaml_anchor_limit
 from axiom_encode.harness import evals
 from axiom_encode.harness import validator_pipeline as vp
-from axiom_encode.rules_engine_compat import run_rulespec_compile
 from tests.release_object_fixtures import bind_test_corpus_release
 from tests.test_claude_api_context import _prompt_workspace
 from tests.test_long_companion_retry import encode  # noqa: F401
@@ -342,6 +342,12 @@ def test_another_shape_is_left_to_the_checks(files, changes):
 def test_the_runner_refuses_an_output_that_is_no_mapping(checkout):
     message = "Test case `may` output must be a mapping."
     assert message in checkout.run({**MAY, "output": [{TAKES_PART: NO}]})
+
+
+def test_an_assertion_of_the_draft_stays_as_it_was_written(files):
+    output = {f"{WHO}#income": 80, PAID: "80"}
+    [case] = files.written(_case("pay", {}, output, {PAID: 80}))
+    assert case["output"] == output and case["input"] == {WAGES: 100}
 
 
 def test_a_row_of_a_list_can_not_name_a_result(files):

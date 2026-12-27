@@ -311,10 +311,10 @@ from .start_date_evidence import (
     version_bound,
 )
 from .validator_pipeline import (
+    CHECK_GIVEN_KEY,
     ExistingTargetOracleContract,
     NumericOccurrence,
     ValidationResult,
-    CHECK_GIVEN_KEY,
     ValidatorPipeline,
     _authoritative_corpus_scope,
     _authoritative_rulespec_dependency_scope,

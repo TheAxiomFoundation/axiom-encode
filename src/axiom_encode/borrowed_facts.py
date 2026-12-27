@@ -171,7 +171,8 @@ class _Draft:
             except Refused as refusal:
                 why = why or refusal
             else:
-                output = {**case["output"], **case["given"]}
+                own = case["output"]
+                output = {**own, **case["given"], **own}
                 plain = {key: value for key, value in case.items() if key != "given"}
                 return {**plain, "input": facts, "output": output}
         raise Refused(f"{why}. {OWN_CASE}")
