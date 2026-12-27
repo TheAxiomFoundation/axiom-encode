@@ -87,7 +87,7 @@ ENFORCEMENTS: tuple[str, ...] = (BLOCKING, ADVISORY)
 #: cannot be declared advisory, because that gate would still refuse on it.
 ADVISORY_GATE = "ci"
 #: Advisory checks whose findings are for a person to look at. The log and the
-#: records hold them; no model gets them.
+#: records hold them; no model reviewer gets them.
 PEOPLE_ONLY_CHECKS: frozenset[str] = frozenset(
     {"complete-source-unit:structure/paragraph-after-reference"}
 )
@@ -783,6 +783,8 @@ def referenced_checks(records: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
         check = get_check(str(check_id))
         if check is not None:
             checks[check.id] = check.to_dict()
+            # Said in the registry; here it could push a record out of the bound.
+            checks[check.id].pop("people_only", None)
     return checks
 
 
@@ -834,22 +836,27 @@ def advisory_issue_records(
 
     Each record carries ``"enforcement": "advisory"`` and the whole message.
     An issue that is not advisory is left out: it belongs in the blocking
-    issue list, never here. The same message is recorded once, up to
-    ``MAX_RECORDED_ISSUES``. Findings for people only are counted by themselves,
-    so the other records are the same as without them.
+    issue list, never here. The same message is recorded once, and there are at
+    most ``MAX_RECORDED_ISSUES`` records. Findings for people only get the places
+    that the others leave, so the other records are the same as without them.
     """
     records: list[dict[str, Any]] = []
-    recorded: dict[bool, set[str]] = {False: set(), True: set()}
+    seen: dict[bool, set[str]] = {False: set(), True: set()}
     for issue in issues:
         if not issue_is_advisory(issue):
             continue
-        seen = recorded[issue_is_for_people_only(issue)]
-        if str(issue) in seen or len(seen) >= MAX_RECORDED_ISSUES:
+        group = seen[issue_is_for_people_only(issue)]
+        if str(issue) in group or len(group) >= MAX_RECORDED_ISSUES:
             continue
-        seen.add(str(issue))
+        group.add(str(issue))
         records.append(
             issue_record(issue, gate=gate, message_limit=MAX_ADVISORY_MESSAGE_CHARS)
         )
+        if len(seen[False]) >= MAX_RECORDED_ISSUES:
+            break
+    people = [r for r in records if r["check"] in PEOPLE_ONLY_CHECKS]
+    for record in people[MAX_RECORDED_ISSUES - len(seen[False]) :]:
+        records.remove(record)
     return records
 
 

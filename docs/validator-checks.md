@@ -145,10 +145,12 @@ candidate by itself, and it does not start a feedback retry by itself. It is
 recorded, and the reviewer gets it as a warning to examine.
 
 The findings of the checks in `checks.PEOPLE_ONLY_CHECKS` are for a person. They stand
-in the log and in every record as before, but no model gets them: a reviewer's prompt and
-the retry feedback are the same as if such a finding weren't there. Only a finding that
-the CI step counts as advisory is held back. One that blocks, and a plain string with the
-same message, stay in the retry feedback.
+in the log and in the records, but no model reviewer gets them: its prompt is the same as
+if such a finding weren't there. The retry feedback holds what the CI step refused on, so
+no advisory finding is in it. The CI step decides that once: a finding that blocked stays
+there, also if its check is declared advisory later in the same process.
+At most 200 advisory findings of a run are recorded. Those for people get the places that
+the others leave. With 200 others they are only in the log and in the CI step's result.
 
 Rules (each has a test in `tests/test_check_enforcement.py`):
 
@@ -1718,7 +1720,7 @@ words of a reference stand shortly before it: in `(a) Rent under this section. (
 it has (a) alone. `complete-source-unit:structure/paragraph-after-reference` lists such
 places if it can't tell whether a rule covers them. It is advisory and for people only:
 the log and the records hold the list, a person looks, and nothing is refused. No model
-gets it. It is a step of its own beside the outline. The
+reviewer gets it. It is a step of its own beside the outline. The
 outline and every other finding stay as they are, also if the step fails.
 
 The list proves nothing. A rule can cover a place by a citation that this step doesn't

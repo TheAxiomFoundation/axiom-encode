@@ -15,7 +15,6 @@ import random
 import subprocess
 import sys
 import unicodedata
-from collections.abc import Sequence
 from dataclasses import asdict, replace
 from pathlib import Path
 
@@ -1549,70 +1548,116 @@ def _marked_issue(message: str) -> ValidationIssue:
     return _left_out_issue(message, check=MARKED_LABELS)
 
 
-@pytest.mark.parametrize("place", [0, 1, 200, 201])
-def test_the_records_of_other_findings_are_the_same_as_without_one(place):
-    # A message is recorded once, also from two checks, and 200 of them at most.
-    others = [_gates_issue("same"), _marked_issue("same")]
-    others += [_gates_issue(f"g{n}") for n in range(1, 201)]
-    records = advisory_issue_records(others)
-    assert len(records) == checks.MAX_RECORDED_ISSUES == 200
-    for people in (_left_out_issue(), _left_out_issue("same")):
-        found = advisory_issue_records([*others[:place], people, *others[place:]])
-        assert [r["message"] for r in found if r["check"] == LEFT_OUT] == [people]
-        assert [r for r in found if r["check"] != LEFT_OUT] == records
-        assert advisory_review_context(found) == advisory_review_context(records)
+def _ids(records) -> list[tuple[str, str]]:
+    return [(record["check"], record["message"]) for record in records]
 
 
-def test_a_finding_for_people_is_not_in_the_retry_feedback():
-    """`run_model_eval` takes the feedback from its caller, typed issues included."""
-
-    render = evals._format_validation_retry_feedback
-    people, untyped = _left_out_issue(), f"{LEFT_OUT_MESSAGE} Untyped."
-    rest = [_other_issue(), untyped, _gates_issue()]
-    text = render([rest[0], people, *rest[1:]])
-    assert text == render(rest)
-    # Neither its message nor its check and fix; everything else is there.
-    assert json.dumps(LEFT_OUT_MESSAGE) not in text and f"[{LEFT_OUT}]" not in text
-    for item in rest:
-        assert f"- {json.dumps(item)}\n" in text
-    for check in (OTHER, GATES):
-        assert f"- [{check}] {checks.get_check(check).title}." in text
-    # The same words without a type stay, and only they.
-    plain = str.__str__(people)
-    assert render([people, plain]) == render([plain]) != ""
-    assert render([people]) == render([]) == ""
-
-
-class _OneByOne(Sequence):
-    """Feedback whose items after the last given one can't be read."""
-
-    def __init__(self, *items):
-        self.items = items
-
-    def __len__(self):
-        return 1000
-
-    def __getitem__(self, index):
-        assert index < len(self.items), "read past the limit"
-        return self.items[index]
+def test_a_message_is_recorded_once_and_beside_it_one_for_people():
+    records = advisory_issue_records(
+        [
+            _gates_issue("same"),
+            _left_out_issue("same"),
+            _marked_issue("same"),
+            _marked_issue("b"),
+            _left_out_issue("c"),
+            _gates_issue("b"),
+            _left_out_issue("c"),
+            _gates_issue("d"),
+        ]
+    )
+    assert _ids(records) == [
+        (GATES, "same"),
+        (LEFT_OUT, "same"),
+        (MARKED_LABELS, "b"),
+        (LEFT_OUT, "c"),
+        (GATES, "d"),
+    ]
 
 
-def test_the_limits_of_the_retry_feedback_are_those_without_the_finding():
-    render = evals._format_validation_retry_feedback
-    people = [_left_out_issue(f"{LEFT_OUT_MESSAGE} {n}") for n in range(12)]
-    short = [_other_issue(f"[complete-source-unit:tests] {n}") for n in range(12)]
-    assert len(short) == evals.VALIDATION_RETRY_FEEDBACK_MAX_ITEMS
-    # Twelve items, and nothing after the twelfth is read.
-    text = render(_OneByOne(*people, *short))
-    assert text == render(short) and json.dumps(short[-1]) in text
-    # 64,000 characters.
+@pytest.mark.parametrize(
+    ("people", "others", "people_recorded"),
+    [(3, 199, 1), (3, 200, 0), (300, 5, 195), (300, 0, 200), (0, 201, 0)],
+)
+def test_findings_for_people_get_the_places_that_the_others_leave(
+    people, others, people_recorded
+):
+    issues = [
+        *(_left_out_issue(f"p{n}") for n in range(people)),
+        *(_gates_issue(f"g{n}") for n in range(others)),
+    ]
+    assert checks.MAX_RECORDED_ISSUES == 200
+    records = advisory_issue_records(issues)
+    assert _ids(records) == [
+        *((LEFT_OUT, f"p{n}") for n in range(people_recorded)),
+        *((GATES, f"g{n}") for n in range(min(others, 200))),
+    ]
+    alone = advisory_issue_records(issues[people:])
+    assert [r for r in records if r["check"] == GATES] == alone
+    assert advisory_review_context(records) == advisory_review_context(alone)
+
+
+def test_nothing_is_read_once_the_records_are_full():
+    def issues():
+        yield _left_out_issue()
+        for n in range(200):
+            yield _gates_issue(f"g{n}")
+        raise AssertionError("read past the last record")
+
+    records = advisory_issue_records(issues())
+    assert _ids(records) == [(GATES, f"g{n}") for n in range(200)]
+
+
+def test_no_more_than_200_records_for_people_are_made(monkeypatch):
+    made = []
+    record = checks.issue_record
+    monkeypatch.setattr(
+        checks, "issue_record", lambda *a, **k: made.append(a) or record(*a, **k)
+    )
+    issues = [_left_out_issue(f"p{n}") for n in range(300)]
+    assert len(advisory_issue_records([*issues, _gates_issue()])) == 200
+    assert len(made) == 201
+
+
+def test_an_issue_document_is_no_longer_than_without_the_mark():
+    path = Path(checks.__file__).parent / checks.COMMITTED_REGISTRY_PATH
+    entries = json.loads(path.read_text(encoding="utf-8"))["checks"]
+    (entry,) = [entry for entry in entries if entry["id"] == LEFT_OUT]
+    assert entry.pop("people_only") is True
+    issues = [_left_out_issue(), _left_out_issue("y" * 900)]
+    whole = checks.typed_issue_document([("ci", issues)])
+    assert whole["checks"] == {LEFT_OUT: entry}
+    size = len(json.dumps({**whole, "checks": {LEFT_OUT: entry}}, ensure_ascii=False))
+    assert checks.typed_issue_document([("ci", issues)], max_bytes=size) == whole
+    shorter = checks.typed_issue_document([("ci", issues)], max_bytes=size - 1)
+    assert shorter["truncated"] == 1 and len(shorter["issues"]) == 1
+
+
+def test_the_retry_feedback_gets_only_what_the_ci_step_refused_on():
+    people, other = _left_out_issue(), _other_issue()
+    refused, advisory = partition_by_enforcement([people, other])
+    failure = cli._FailedEncodeAttempt(
+        result=_result(
+            _metrics(advisory=advisory_issue_records(advisory), issues=refused)
+        ),
+        error="ci refused",
+        validation_issues=refused,
+        full_validation_issues=refused,
+    )
+    assert cli._encode_validation_retry_feedback([failure]) == ("ci refused", other)
+
+
+def test_the_retry_text_keeps_the_order_of_its_list_up_to_64000_characters():
     long = [_other_issue(f"{n}" * 16_000) for n in range(4)]
-    assert render([people[0], *long, short[0]]) == render([*long, short[0]])
-
-
-def test_only_the_list_keeps_a_finding_out_of_the_retry_feedback(without_the_list):
-    text = evals._format_validation_retry_feedback([_left_out_issue()])
-    assert json.dumps(LEFT_OUT_MESSAGE) in text and f"- [{LEFT_OUT}]" in text
+    items = [_left_out_issue(), long[0], long[0], *long[1:], _gates_issue()]
+    text = evals._format_validation_retry_feedback(items)
+    listed = [line for line in text.splitlines() if line.startswith('- "')]
+    # The list decides: nothing is left out here for its check id.
+    assert listed == [
+        f"- {json.dumps(item)}" for item in (LEFT_OUT_MESSAGE, *long[:3], GATES_MESSAGE)
+    ]
+    full = evals._format_validation_retry_feedback([*long, _gates_issue()])
+    listed = [line for line in full.splitlines() if line.startswith('- "')]
+    assert listed == [f"- {json.dumps(item)}" for item in long]
 
 
 def test_a_finding_that_blocks_is_in_the_retry_feedback(monkeypatch):
@@ -1638,26 +1683,28 @@ def _in_a_new_process(script: str, given: object, first: Path | None = None):
     return json.loads(done.stdout)
 
 
-def test_partition_and_retry_agree_before_and_after_the_declaration():
+def test_a_finding_that_blocked_stays_in_the_retry_feedback():
     # The analyzer imports the declaring module only when it runs. Until then the
-    # check is unknown: its finding blocks, so the encoder gets it.
+    # check is unknown and its finding blocks. What is declared later doesn't take
+    # it out of the list that the CI step refused on.
     script = (
         "from axiom_encode import checks\n"
         "from axiom_encode.harness import evals\n"
         "check, message = json.load(sys.stdin)\n"
         "issue = checks.ValidationIssue(message, check=check)\n"
-        "def look():\n"
-        "    blocking, advisory = checks.partition_by_enforcement([issue])\n"
-        "    text = evals._format_validation_retry_feedback([issue])\n"
-        "    return len(blocking), len(advisory), json.dumps(message) in text, text\n"
         "assert checks.get_check(check) is None\n"
-        "cold = look()\n"
+        "blocking, advisory = checks.partition_by_enforcement([issue])\n"
+        "render = evals._format_validation_retry_feedback\n"
+        "shown = [json.dumps(message) in render(blocking)]\n"
         "checks.load_checks()\n"
-        "print(json.dumps([cold[:3], look()]))\n"
+        "later = checks.partition_by_enforcement([issue])\n"
+        "shown.append(json.dumps(message) in render(blocking))\n"
+        "print(json.dumps([shown, len(blocking), len(advisory), *map(len, later)]))\n"
     )
     assert _in_a_new_process(script, [LEFT_OUT, LEFT_OUT_MESSAGE]) == [
-        [1, 0, True],
-        [0, 1, False, ""],
+        [True, True],
+        *(1, 0),
+        *(0, 1),
     ]
 
 
@@ -1743,6 +1790,19 @@ def test_the_run_log_keeps_blocking_findings_critical_beside_the_advisory_one():
     assert [(f.code, f.severity) for f in event["findings"]] == [
         (OTHER, Severity.critical),
         (GATES, Severity.info),
+    ]
+
+
+def test_the_run_log_shows_a_finding_for_people_beside_a_blocking_one():
+    advisory = advisory_issue_records([_left_out_issue()])
+    event = _ci_event(_metrics(advisory=advisory, issues=[_other_issue()]))
+    assert event["attrs"] == {
+        "advisory_finding_count": 1,
+        "advisory_checks": [LEFT_OUT],
+    }
+    assert [(f.code, f.severity, f.message) for f in event["findings"]] == [
+        (OTHER, Severity.critical, str(_other_issue())),
+        (LEFT_OUT, Severity.info, f"[advisory] {LEFT_OUT_MESSAGE}"),
     ]
 
 

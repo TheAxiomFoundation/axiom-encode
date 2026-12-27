@@ -28,7 +28,6 @@ from collections import Counter, defaultdict
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass, field, replace
 from datetime import date, datetime, timezone
-from itertools import islice
 from pathlib import Path, PurePosixPath
 from statistics import mean
 from typing import Any, Callable, Iterable, Iterator, Literal, Mapping, Sequence
@@ -44,7 +43,6 @@ from axiom_encode.checks import (
     advisory_issue_records,
     advisory_review_context,
     issue_fix_feedback,
-    issue_is_for_people_only,
     reviewer_advisory_records,
     typed_issue_document,
 )
@@ -15031,7 +15029,6 @@ def _format_validation_retry_feedback(
     its CHECK FIXES lines without a deferral alternative, as no deferral is
     credited in a manual or form unit. ``refused_answer`` says that the items
     are about the previous answer, not about the candidate in the prompt.
-    An advisory finding for people only is left out as if it weren't there.
     """
 
     rendered_items: list[str] = []
@@ -15039,8 +15036,7 @@ def _format_validation_retry_feedback(
     rendered_chars = 0
     seen: set[str] = set()
     typed_items: list[str] = []
-    for_the_model = (item for item in feedback if not issue_is_for_people_only(item))
-    for raw_item in islice(for_the_model, VALIDATION_RETRY_FEEDBACK_MAX_ITEMS):
+    for raw_item in feedback[:VALIDATION_RETRY_FEEDBACK_MAX_ITEMS]:
         item = bounded_validation_retry_feedback_item(
             raw_item if isinstance(raw_item, str) else str(raw_item)
         )
