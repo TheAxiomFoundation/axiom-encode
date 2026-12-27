@@ -43316,7 +43316,9 @@ def _names_that_can_hide_a_version(
         rows = str(source).rsplit("#", 1)[-1]
         if spec.get("source_path") or rows.removeprefix("relation.") in known:
             unclear.add(name)
-    return unclear
+    # The engine reads a name such as ``limits/older_age`` whole, the walk its parts.
+    unclear |= {name for name in names if not _FORMULA_IDENTIFIER.fullmatch(name)}
+    return set(_FORMULA_IDENTIFIER.findall(" ".join(unclear)))
 
 
 def _formula_execution_reached_names(

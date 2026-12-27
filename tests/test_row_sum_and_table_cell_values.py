@@ -520,6 +520,14 @@ def test_a_limit_declared_twice_stays_refused():
     assert findings(*with_an_age_limit(limits)) == [FORMULA]
 
 
+def test_a_limit_with_a_slash_in_its_name_stays_refused():
+    """The engine reads the name whole, so its second version decides here."""
+    source, payload, cases = with_an_age_limit([("limits/older_age", ages(2))])
+    condition = next(r for r in payload["rules"] if r["name"] == "person_is_elderly")
+    condition["versions"][0]["formula"] = "person_age >= limits/older_age"
+    assert findings(source, payload, cases) == [FORMULA]
+
+
 def test_a_limit_that_another_limit_sets_stays_refused():
     """The engine gives the limit both versions of the other one."""
     record = {
@@ -632,6 +640,13 @@ def test_a_relation_through_the_short_field_name_stays_refused(count):
     fields["source"] = fields.pop("source_relation")
     longer = relation("long_visits", LONG, "visit_of_person")
     built = with_a_rule_over_visits("len(late_visits) > 0", longer, late, count=count)
+    assert FORMULA in findings(*built)
+
+
+def test_a_member_with_a_slash_in_its_name_stays_refused():
+    member = MEMBER | {"member_relation": "visits/long"}
+    visits = relation("long_visits", LONG, "visit_of_person", **member)
+    built = with_a_rule_over_visits("len(visits/long) > 0", visits, count=2)
     assert FORMULA in findings(*built)
 
 

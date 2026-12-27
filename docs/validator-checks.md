@@ -2097,8 +2097,8 @@ doesn't ask for its value in the household's own case if all of this holds:
 - This file's cases assert the rule with `holds` and with `not_holds`. An undetermined
   answer shows neither.
 - Neither the rule nor anything of the file that it reads, however far down, has a
-  second version. The file declares each of them once, and no `sets` record gives one its
-  versions. The rule reads a relation by the relation's own name, not under its member's
+  second version. The file declares each of them once, by a name of letters, digits and
+  underscores, and no `sets` record of the file gives one its versions. The rule reads a relation by the relation's own name, not under its member's
   name, through another relation of the file or along a path, and each rule holds its
   formula in its versions.
 - In the branch that the case takes, of the formula that uses the amount, each name
@@ -2106,8 +2106,9 @@ doesn't ask for its value in the household's own case if all of this holds:
 
 Otherwise the case has to give the condition's value, as before. An added-up amount that
 is a rule of its own needs its asserted value in the same case either way. A reviewer
-also looks at whether one household in the cases has both kinds of person, and how often
-a share is applied, also in a rule that the formula reads.
+also looks at whether one household in the cases has both kinds of person, how often a
+share is applied, also in a rule that the formula reads, and whether an imported rule
+that the condition reads changes between the dates of the cases.
 
 **The phaseout definitions of Rev. Proc. 2025-32, section 4.06, and Rev. Proc. 2026-35,
 section 3.06.** Both sections, for 2026 and for 2027, say twice that an amount is met by
