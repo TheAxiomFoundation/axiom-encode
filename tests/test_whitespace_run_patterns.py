@@ -318,8 +318,8 @@ CASES = (
     Case(
         "structural source heading",
         pipeline._STRUCTURAL_SOURCE_HEADING_PATTERN,
-        r"^(?:(?:PART|CHAPTER|SCHEDULE|REGULATION)\b|"
-        r"ARTICLE\b\s*(?:\d+[A-Za-z]?)?\s*$)",
+        r"^(?:PART|CHAPTER|SCHEDULE|REGULATION|ARTICLE)\b"
+        r"\s*(?:\d+[A-Za-z]?)?\s*$",
         "match",
         _text(
             ["ARTICLE", "Article", "PART", "chapter", "ARTICLES", "x"],

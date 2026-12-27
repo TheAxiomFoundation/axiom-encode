@@ -9,6 +9,7 @@ import subprocess
 import pytest
 import yaml
 
+from axiom_encode import program_assemble
 from axiom_encode.program_check import __main__ as command
 from axiom_encode.program_check import change, scripts
 from axiom_encode.program_check.change import CheckError, changes
@@ -243,6 +244,74 @@ def test_a_program_moved_out_of_its_folder_is_refused(repo, place) -> None:
 def test_the_content_says_what_a_program_is(repo, path, written) -> None:
     refused = one(repo.refused({path: written(BY_HAND)}))
     assert refused == f"{path}: a program file; they stand under programs/ only"
+
+
+REQUEST = {
+    "schema": program_assemble.SLOT_MAP_SCHEMA,
+    "program": "us-zz/snap",
+    "period": "2026-01",
+    "program_file": SNAP,
+    "outputs": ["snap_benefit"],
+    "roots": ["us-zz:policies/manual/page-1"],
+}
+ITS_PLACE = ".axiom/composer/us-zz/snap/fy-2026.slot-map.yaml"
+
+
+def test_a_request_of_the_composer_has_one_place(repo) -> None:
+    text = yaml.safe_dump(REQUEST)
+    assert repo.refused({ITS_PLACE: text}) == []
+    other = ("snap.yaml", ".axiom/composer/fy-2026.yaml", ITS_PLACE.replace("6", "7"))
+    for path in other:
+        repo.again()
+        said = one(repo.refused({path: text}))
+        assert (
+            said == f"{path}: a request of the composer; this one stands at {ITS_PLACE}"
+        )
+    repo.again()
+    beside = SNAP.replace(".yaml", ".slot-map.yaml")
+    assert beside in one(repo.refused({beside: text}))
+
+
+@pytest.mark.parametrize(
+    ("document", "why"),
+    [
+        (yaml.safe_load(BY_HAND), "slot map has unknown keys: "),
+        (
+            {**yaml.safe_load(BY_HAND), "schema": program_assemble.SLOT_MAP_SCHEMA},
+            "slot map has unknown keys: ",
+        ),
+        ({**REQUEST, "scope": {"federal": []}}, "slot map has unknown keys: scope"),
+        (
+            {**REQUEST, "transformations": []},
+            "slot map has unknown keys: transformations",
+        ),
+        (
+            {**REQUEST, "schema": "x"},
+            f"slot map schema must be {program_assemble.SLOT_MAP_SCHEMA!r}",
+        ),
+        (
+            {key: value for key, value in REQUEST.items() if key != "roots"},
+            "slot map needs outputs and roots",
+        ),
+        (
+            {**REQUEST, "program_file": "us-zz/snap.yaml"},
+            "us-zz/snap.yaml is no .yaml file under programs/",
+        ),
+    ],
+)
+def test_nothing_else_with_outputs_stands_there(repo, document, why) -> None:
+    refused = one(repo.refused({ITS_PLACE: yaml.safe_dump(document)}))
+    assert refused.startswith(f"{ITS_PLACE}: no request of the composer: {why}")
+    assert refused.endswith(". Program files: they stand under programs/ only")
+    repo.again()
+    refused = one(repo.refused({"snap.yaml": yaml.safe_dump(document)}))
+    assert refused == "snap.yaml: a program file; they stand under programs/ only"
+
+
+@pytest.mark.parametrize("text", ["!!bool x", "!!int x", "? [a]\n: 1", "!!timestamp x"])
+def test_a_text_that_yaml_cant_read_stops_nothing_else(repo, text) -> None:
+    assert repo.refused({"notes.txt": text}) == []
+    assert "not readable as YAML" in one(repo.refused({"notes.yaml": text}))
 
 
 def test_other_files_are_no_programs(repo) -> None:
