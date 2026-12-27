@@ -85,6 +85,12 @@ from axiom_encode.harness.imported_judgment_resolution import (
     resolve_imported_judgment,
     scoped_imported_judgment_providers,
 )
+from axiom_encode.harness.joining_hyphens import (
+    is_one_product,
+    joined,
+    prints_one_product,
+    symbol_scope,
+)
 from axiom_encode.harness.leaf_paragraph_roman import (
     LeafRomanItem,
     leaf_paragraph_roman_items,
@@ -10730,6 +10736,7 @@ def _unit_reading_scopes(
         _proven_printed_size_table_scope(corpus_citation_path, unit_source_text),
         _condition_cue_scope(corpus_citation_path),
         _counted_party_scope(unit_source_text),
+        symbol_scope(unit_source_text),
     ):
         yield
 
@@ -22789,6 +22796,7 @@ def manual_outcome_exception_advice(
         _us_manual_prose_scope(corpus_citation_path),
         _proven_running_header_scope(corpus_citation_path, body),
         _proven_household_size_row_scope(body),
+        symbol_scope(body),
     ):
         branches = recognize_source_structure(
             body, corpus_citation_path=corpus_citation_path
@@ -41511,6 +41519,7 @@ def _temporal_occurrence_is_recall_exempt_preface(
 def _formula_operation_kinds(text: str) -> set[str]:
     """Recognize operations in source prose or an explicit expression."""
 
+    text = joined(text)
     text = _without_digit_mixed_percentage_slashes(
         _without_slash_conjunction_operators(text)
     )
@@ -41581,23 +41590,12 @@ def _explicit_source_arithmetic_topology(text: str) -> Any | None:
     return _formula_arithmetic_topology(largest[3], environment={})
 
 
-# Three printed words whose hyphens join their parts and subtract nothing. The list is
-# closed: every other hyphen is read as before.
-_WORD_WITH_JOINING_HYPHENS = re.compile(
-    r"\b(?:cost-of-living|out-of-pocket|C-CPI-U)\b", flags=re.IGNORECASE
-)
-
-
 @functools.lru_cache(maxsize=4096)
 def _largest_source_arithmetic_expression(
     text: str,
 ) -> tuple[int, int, int, str] | None:
     """The operation count, start, end and normalized text of that expression."""
 
-    # Blanking the hyphens keeps every offset.
-    text = _WORD_WITH_JOINING_HYPHENS.sub(
-        lambda word: word[0].replace("-", _TYPOGRAPHY_MASK), text
-    )
     tokens = tuple(_SYMBOLIC_ARITHMETIC_TOKEN.finditer(text))
     candidates: list[tuple[int, int, int, str]] = []
     for start_index, start_token in enumerate(tokens):
@@ -42064,8 +42062,16 @@ def _formula_has_printed_arithmetic_shape(
     refused. Where it demanded nothing, a name that states no
     printed name may stand for any that is left, as before, and a table lookup
     counts as its operand.
+
+    A clause whose only computation is one product with "cost-of-living" or another
+    word of ``joining_hyphens`` needs that product.
     """
 
+    printed_text, raw_text, source_text = map(
+        joined, (printed_text, raw_text, source_text)
+    )
+    if prints_one_product(printed_text):
+        return is_one_product(formula)
     printed = _whole_printed_formula(printed_text)
     topology = _explicit_source_arithmetic_topology(printed_text)
     # A reference that the cleaning took out of the formula may be part of a name.
