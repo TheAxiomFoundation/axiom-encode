@@ -1,0 +1,1 @@
+A new candidate no longer starts past-year amounts on the date of their web page. When the title of the section ends in the month of the amounts ("... for January 2018"), a start that the unit does not print must lie in the 12 months from that month, and a section with the same title and a later month replaces the older one.

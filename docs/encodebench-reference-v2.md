@@ -82,6 +82,11 @@ per unit and no program today. Two keys are added:
 
 ### First value (2026-12-24)
 
+> **Read on short packets: probably too low, above all for manual units.** These readers
+> saw at most three units on each side of a unit, each cut at 2,500 characters. A fault
+> that needs another block of the page, or the end of the page before, could not be
+> seen. An exception that stands there could not be seen either.
+
 | Group | Settled | Fault | Weighted rate | 95% interval |
 |---|---:|---:|---:|---|
 | Runtimes before 0.2.2495 | 59 | 6 | 13% | 6% to 26% |
@@ -123,6 +128,12 @@ among them all 15. Until the readers agree on what a placeholder is, the code
 check is the measure.
 
 ### First value of the landed modules (2026-12-24)
+
+> **Read on short packets: probably too low, above all for manual units.** These readers
+> saw at most three units on each side of a unit, each cut at 2,500 characters. A fault
+> that needs another block of the page, or the end of the page before, could not be
+> seen. An exception that stands there could not be seen either.
+> This holds for the 31% to 36% and for the corrected 35% below.
 
 This is the other population: modules that are on main, whatever encoder and
 reviewer made them. A seeded sample of 240 was read by two readers. A third
@@ -212,7 +223,7 @@ the `reference_run_id`. The block of each stream holds:
 | `start_wrong` | two votes for a wrong start date |
 | `start_not_shown` | two votes that the packet does not show the start: wrong or unsure |
 | `start_contradicts` | votes for a right start on a basis that shows none |
-| `fault_classes` | the class of each fault that its readers name, such as a missing condition or an output name that is too wide; two names for one error stand joined |
+| `fault_classes` | the class of each fault that its readers name, such as a missing condition, one answer for several items (`per_item`) or an output name that is too wide; two names for one error stand joined |
 | `agreement` | how often readers A and B gave the same first answer, with Cohen's kappa, for the verdict and for the start |
 | `weighted_rate` | the headline, with its interval and effective sample (production only) |
 | `cells` | the same counts per program and source kind, beside the units that the queue ran in the same days, as short digests, so that a unit of two weeks counts once in the pass rate (production only) |
@@ -225,7 +236,12 @@ answers.
 A **wrong formula** is any of these: a missing or extra condition, exception or
 limit; a wrong value, comparison, period or rounding; a wrong result for
 persons outside the rule; an output whose name says more than its formula; a
-missing end date or a missing later version.
+missing end date or a missing later version; one answer for a person or household
+where the text decides for each item (each bill, payment, policy or vehicle).
+Readers look for the last kind since the brief names `per_item`. A read under an
+older brief is another series (`protocol`): do not compare or pool the two. A
+reader names one class per case, so the count of `per_item` in `fault_classes` is a
+lower bound.
 
 ### Protocol, version 1
 
@@ -276,6 +292,11 @@ missing end date or a missing later version.
    is a fault again only with a test case that shows it in the engine. Else it
    is unsettled. A case that cannot be mapped stays a fault and is counted as
    not run.
+   A `per_item` fault has two items, but the check enters one value for both. When
+   it does not show the fault with one value that fits an item, and another value
+   that fits an item was not tried or gives a wrong result, no vote falls and the
+   case is counted as not run. For an input that asks if any item meets the
+   condition, only "yes" fits.
 10. **Control cases.** Two of the 20 cases have a known answer. They never
     enter a rate. There are two types, reported apart:
     - *attention*: a module whose fault an earlier read found. A reader who
@@ -301,9 +322,20 @@ line.
 
 - The production sample is a seeded random draw from the gate passes with a
   reviewer yes of the last seven days, newest per unit, in proportion to the
-  size of each stratum: the candidates stand in stratum order, random inside a
+  size of each stratum: the candidates stand in the order of their group of demanded
+  numbers (below) and stratum, random inside a
   stratum, and the draw takes every n-th. Each one has the same chance. Small strata get no extra cases: they reach 20 over
   more weeks. The report gives the weighted rate and its effective sample.
+- **The queue does not run a random mix.** Since 2026-12-24 it runs lists chosen by
+  a rule ("no demanded number") and holds units that demand a number, so a week can
+  hold mostly easy units. `--demanded-numbers` names files with the numbers that the
+  source check demands from each unit that ran, or null when it has no text to count in.
+  A unit that ran and stands in no file stops the draw: such units are not a random part. The sample then gives each group its share: no
+  number, 1 or 2, 3 or more, and not counted. The report shows a pass rate and a fault
+  rate for each group. Two reads compare inside one of the three counted groups only; the first row
+  and the program rows are the mix that the queue ran. The row names the digest of each
+  file, so that the groups can be made again. It does not say how the file counted:
+  another way to count moves units between the groups.
 - Core passes are the reviewer-yes passes of run 1 of the weekly point. A pair
   counts only when the unit passes in both weeks. The report says how many
   units dropped out, because the rest are the easier ones.
@@ -323,7 +355,7 @@ one folder outside Git, because it holds modules and texts.
 
 | Step | What it does |
 |---|---|
-| `sample` | draws the production stream from the queue's result files, with the pass counts of the same days |
+| `sample` | draws the production stream from the queue's result files, with the pass counts of the same days, by group of demanded numbers |
 | `run` | takes the gate passes with a reviewer yes of one run of a panel |
 | `packets` | writes one prompt per reader, the same bytes for readers A and B, and the key |
 | `read` | starts a fresh reader on each open packet. **The only step that calls a model.** It refuses a model of the family of the encoder or its reviewer |
@@ -343,8 +375,23 @@ one folder outside Git, because it holds modules and texts.
 - A case whose module is gone or changed, or whose own text changed after the
   encode, is not read. (The module names no digest of the rows below a unit that
   has its own text, so a change there is not seen.) It counts as unsettled, with its reason.
+- **A packet shows the text that a unit belongs to** (form `whole-page/3`):
+
+  | Unit | Shown beside it, up to 40,000 characters |
+  |---|---|
+  | A block of a page | all other blocks of the page |
+  | Another page of a document, or another unit of a manual, a policy or a guidance | the unit before it and the unit after it, because a page break cuts sentences and lists; of a long one its near end |
+  | A part of a section of law | the widest text above it that fits (its section, or else its paragraph); of a longer one the stretch around the unit |
+  | A section of a regulation whose parts are numbered by dots (`004`, `004.01.a`), or one of its parts, when no text above it holds it; only for California, Colorado, Delaware and Nebraska | the other parts of its section: first the texts that it stands under, then the nearest |
+  | Another whole section of law | nothing more: the units beside it are other sections |
+
+  Up to three units on each side, the units above and the units that the module names
+  are shown too, cut at 2,500 characters. A text that does not fit is named with its size, and
+  the brief asks for `UNSURE` when a rule can depend on it. The form stands in the key and in
+  the protocol digest, so a read with another form is never in the same report. The form `whole-page/2` had no
+  row for the numbers with dots: such a unit was read with its near units only.
 - A packet holds at most 20 cases and 230,000 characters, with the brief and the
-  control cases. A long case first loses text of the units near it; the units
+  control cases. A long case first loses text of the units near it, then its page or section, and its own text last; the units
   that the module names stay longest. A cut always says how much is missing.
 - `packets` stops when a packet has no control of each type, or when a control has
   more than 25,000 characters. The control cases stand in a file outside Git: 12
@@ -474,6 +521,11 @@ the case is entered.
 The window 2026-12-17 to 2026-12-23 had 1,033 candidates with a reviewer yes. The
 read took 80 of them and the 12 passes of a stored core run, in eight packets with
 16 control cases. The readers were `claude-opus-5-6` at high effort.
+
+> **Read on short packets: probably too low, above all for manual units.** These readers
+> saw at most three units on each side of a unit, each cut at 2,500 characters. A fault
+> that needs another block of the page, or the end of the page before, could not be
+> seen. An exception that stands there could not be seen either.
 
 | | Result |
 |---|---|
@@ -784,25 +836,23 @@ installed runtime with its own v1 run, 0.2.2461, had `correct` 21 of 40 and has
 
 ## Check cases: a validator check without a model
 
-A check case is a stored module with its tests and source, and the answer that
-one check must give. An invented example:
+A check case is a stored module with its source (and its tests), and the answer
+that one check must give. The index is
+`benchmarks/encodebench_check_cases.yaml`. An invented example:
 
 ```yaml
-schema: axiom-encode/encodebench-check-case/v1
-id: exception-direction-example
-citation: us-xx/statute/1-100
-check: <check id>
-expect: refuse                 # or accept
-status: known_open             # or active
-tracking: {issue: 1, fix: null}  # fix: the PR, as soon as one exists
-inputs:
-  corpus_release: ...
-  source_sha256: ...
-  module_sha256: ...
-  tests_sha256: ...
-  policy_commit: null          # needed when the check follows imports
-  engine_commit: null          # needed when the check runs the engine
-labels: {from: readers, readers: 2, read_on: "2026-12-24"}  # or from: code_case
+schema: axiom-encode/encodebench-check-cases/v1
+corpus: {release: <name>, release_content_sha256: <sha256>}  # not for a paired case
+cases:
+- id: start-example
+  citation: us-xx/statute/1-100
+  check: complete-source-unit:effective-date/start-without-basis
+  expect: refuse                 # or accept
+  status: known_open             # or active
+  start: "2024-07-01"            # a start check only: the start that is judged
+  tracking: {issue: 1, fix: 2}   # fix: the PR, as soon as one exists
+  inputs: {module_sha256: ..., source_sha256: ..., policy_commit: ...}
+  labels: {from: readers, readers: 2, read_on: "2026-12-24"}  # or from: code_case
 ```
 
 | Status | Answer of the check | Result |
@@ -812,57 +862,228 @@ labels: {from: readers, readers: 2, read_on: "2026-12-24"}  # or from: code_case
 | `known_open` | wrong | open: counted, not a failure |
 | `known_open` | right | fail with "fixed: set the case to active" |
 
-`known_open` needs an issue at once and the fix PR when it exists. The report
-lists the cases that have no fix PR.
+`known_open` needs an issue at once and the fix PR when it exists. The summary
+lists the open cases that have no fix PR.
 
-First cases: 7 known-good and 2 known-bad modules of the check on count inputs,
-and two exceptions that a check accepts turned round today (`known_open`,
-issue #2838 for one of them). A case whose kit has not run enters Git only
-after that kit's result is posted.
+```bash
+python -m axiom_encode.harness.encodebench_cli check-cases \
+  --index benchmarks/encodebench_check_cases.yaml --bundle <folder> \
+  --corpus <clone> --trust-roots <key file>      # not for a paired case
+```
 
-Git holds the index with digests only. Modules and source texts stay in the
-local archive, so `check-cases --bundle <folder>` runs there and refuses a file
-with another digest. A small invented form of each fault belongs in the normal
-unit tests, where CI runs it.
+Git holds the index with digests only. The modules and source texts stay in the
+local archive, one folder per case (`module.yaml`, `source.txt`, and `tests.yaml`
+where the check reads tests). The command refuses a file with another digest, and
+exits 1 when a case fails. CI has no bundle: it checks the form of the index, and
+small invented forms of each fault stand in the unit tests.
 
-More cases wait for the start-basis check: 23 landed modules whose start is wrong
-for both of two blind readers, and 20 with a right start as their twins. They are
-check cases only, because their modules are on main. 67 manual starts on which
-both readers say "the page does not show when the rule began" are not cases: 66 of
-them stand on an edition day, and that does not show that the start is wrong.
+Three families of checks have a runner:
+
+- **The paired-case check** (`complete-source-unit:tests/exception-pair-missing`)
+  reads module, tests and source. The validator also has engine results, which can
+  take a finding of this check away, and it follows imports. The runner has neither,
+  so it refuses a module with imports, and a pair case enters the index only when
+  the full validator gave the same answer on its module. A module on which the
+  analysis cannot run is an error, not an "accept".
+- **The two start-basis checks** read the row of the unit from the corpus
+  release. Such a case names one start, and only a finding on that start counts.
+  The case is judged as a new candidate without amendment context.
+- **The empty-module check** (`complete-source-unit:non-computational/unproven`)
+  judges a module without rules and deferrals; a `delegates` record is no rule.
+  Such a module claims that the unit states nothing to compute. The check believes
+  it only for a proven form (a blank page, a reference list and three more) and
+  reads the heading of the row and of its siblings for that proof.
+
+**First cases: 39 starts of landed statute and regulation modules**, each read by
+two blind readers who agree. Of the 19 right starts, main accepts 18 and refuses 1,
+because the text prints only its tax year (`known_open`, issue #3082). Of the 20
+wrong starts it refuses 1 and accepts 19 (`known_open`, issue #2941). The sample was
+drawn mostly from starts that a proposed rule (#3023) refuses, so these counts are
+no rate of wrong starts. That rule is parked: it refuses 13 of the 19, and also 12
+of the 18 right starts.
+
+**First empty-module cases: 6 units with a rule**, all `active`. The encoder gave an
+empty module, and two blind readers say with high confidence that the text states a
+rule. The check refuses all 6. They fail when a wider list of proven forms lets one of
+them pass. They come from 39 empty modules that a reader contradicts. Left out are 29
+where the two readers were less sure or one of them saw no rule, 2 that the bound
+release does not resolve, 1 on which later readers disagree, and 1 that only opens a
+rule of the next blocks. The pool was units without an accepted module, and the
+readers' answer chose the cases, so they give no rate. No case asks yet for a right
+empty module.
+
+Left out of the starts: 3 Idaho starts on which later readers disagree. The 67
+manual starts on which both readers say "the page does not show when the rule
+began" are not cases: 66 of them stand on an edition day, and that does not show
+that the start is wrong.
+
+Later cases: the count-input check (7 known-good and 2 known-bad modules), and
+the paired-case kit's modules. A case whose kit has not run enters Git only after
+that kit's result is posted.
+
+## Engine cases: one computed answer of a landed module
+
+An engine case names one output of a landed module, and holds one set of inputs and
+the answer that the text gives. The command computes the output on the engine. It
+shows the fault of today's module by a number, and later that a new encode has cured
+it: the same case runs on the module of any commit.
+
+```bash
+python -m axiom_encode.harness.encodebench_cli engine-cases \
+  --index benchmarks/encodebench_engine_cases.yaml --bundle <folder> \
+  --policy-repo <rulespec-us clone> --engine <binary> [--engine <second binary>] \
+  [--policy-commit <commit>]        # the default is the commit of each case
+```
+
+The index is `benchmarks/encodebench_engine_cases.yaml`. Git holds digests only. The
+period, the inputs, the answers and the quoted words stay in the local bundle, one
+file `<case id>.json` for each case, so that no answer enters a prompt.
+
+| Status | Module | Result |
+|---|---|---|
+| `active` | right | pass |
+| `active` | wrong | fail |
+| `known_open` | wrong | open: counted, not a failure |
+| `known_open` | right | fail with "fixed: set the case to active" |
+| any | the inputs or the kind of output do not fit, or the module is gone | fail with "rewrite" |
+| any | the module of the index gives another value than the case says | fail with "changed" |
+| any | two engines give different values | fail |
+
+"Rewrite" is not a wrong answer: a new encode can use other input names or other
+files. Then a person writes the case again for the new module. No value at all counts
+as a wrong answer only for the module of the index, and only with the message of the
+engine that the case names (a table without the row).
+
+To set a cured case to active, change four things together: the status, the commit and
+the digest of the module in the index, and the `module_answer` in the bundle, which
+also changes the digest of the case.
+
+A case enters only when the module has an input for every fact that decides the answer.
+A module that leaves out a condition often has no input for it. Then its answer is
+right for what is entered, and no run can show the fault.
+
+**First cases: 15 faults of landed manual modules** that a program output reads, all
+`known_open`. They come from the whole-page read of 2026-12-24, so they are a selected
+set and no rate. In 14 cases two blind readers named the fault; one case was found and
+confirmed by two reviewers of the rows. Two engines give equal values in all 15: 13
+wrong answers, and 2 tables without the row.
+
+The answer of the text also comes from a blind author who saw no module and no reader:
+
+- 9 cases: the author gave it from the packet alone.
+- 5 cases: a second author gave it from the whole pages. The intake owner wrote these
+  questions after the first run, so they are weaker proof. The second author was sure
+  of 1 and called 3 likely; in 1 the text leaves two answers open, and both count as
+  right.
+- 2 of the 3 likely ones (Georgia) were in doubt only for the date of a table, and
+  their cases now use that date. The case of 1605 block-4 also uses another household
+  size than the question to the second author. For this case the first author had
+  agreed with the module on both of its cases: that packet did not show the rounding
+  rule, which stands in another block of the section. A reviewer with the whole section
+  found the answer of the case right.
+- The case found by the reviewers has no blind author.
+
+Left out: 7 modules without an input for the deciding fact, two Arizona modules where
+the text does not settle the answer, and one federal module that builds only inside a
+composed program.
 
 ## Reviewer cases and their record
 
 A replay of the reviewer on a stored module makes no encoder attempt, so the
-local-attempt record does not fit it. The second record form is
-`axiom-encode/encodebench-reviewer-replay/v1`, one line per call:
+local-attempt record does not fit it. The known cases stand by digest in
+`benchmarks/encodebench_reviewer_cases.yaml`
+(`axiom-encode/encodebench-reviewer-cases/v1`). A unit of a kit is a case when its
+module, tests and source have the digests of that case. The text around the unit is
+no part of the case, because two reviewers can see different text.
+
+The record form is `axiom-encode/encodebench-reviewer-replay/v1`, one line per call:
 
 | Field | Content |
 |---|---|
-| `case` | id, citation, `known_bad` or `known_good`, label source |
-| `inputs` | digests of the module, tests, source and surrounding text |
-| `reviewer` | digest of the prompt template, model, CLI version and digest |
-| `run_id`, `arm`, `rep` | as in the local-attempt record |
+| `case` | id, citation, `known_bad` or `known_good`, how it was found, its readers |
+| `inputs` | digests of the module, tests and source, of the stored surrounding text, and of the part of it that this arm showed; was the view cut off? |
+| `reviewer` | backend, model, the kit's digest of the reviewer's source, digest of the prompt that was sent, CLI version and digest |
+| `run_id`, `arm`, `rep`, `attempt` | the kit and backend, and the call |
 | `verdict` | `yes`, `no`, `error` or `void` (a cut-off view), and the score |
-| `reason_match` | for a `no` on a known-bad case: does it name the known fault? |
-| `tokens`, `timing` | as in the local-attempt record |
+| `reason_match` | for a `no` on a known-bad case: does it name the known fault? `true`, `false`, `unclear`, or null while nobody read it |
+| `tokens`, `timing` | tokens can be null: the first kits did not keep them |
 
-`kit-records` (#2990) then reads reviewer kits too, with this form as output.
-The rates are the known-bad cases found, with and without the right reason, and
-the known-good cases refused.
+The prompt template is code, so the kit's digest of the reviewer's source
+(`src.sha256`) stands for it.
 
-First cases: the 17 modules with a formula fault behind a reviewer yes (9, 7 and
-1, the core unit's stored module included) and the 14 modules of the first read with two
-votes for `RIGHT` that the start-date check accepts.
+```bash
+python -m axiom_encode.harness.encodebench_cli kit-records --kit <folder> \
+  --reviewer-cases benchmarks/encodebench_reviewer_cases.yaml \
+  --reason-column <column of SCORES.tsv> --out-dir <folder>
+```
 
-Four landed modules with a formula fault join them. In three, two readers name
-the same fault; in the fourth, two of three do. They are reviewer cases only: a
-unit whose module is on main is not a new unit for the encoder. Their test
-cases have not run in the engine either.
+It reads the form of the heading kits and prints, for each arm, the known-bad cases
+refused, those refused for the right reason, and the known-good cases refused, with
+their intervals. A case counts once: it is refused when more than half of its answers
+say `no`. Only an error can be repeated, and the last attempt counts. An error or a
+void view is no answer; a planned case without an answer is listed and stands in no
+rate. An `unclear` reason is not the right reason. While one `no` on a known-bad case
+has no read reason, the rate of right reasons stays empty. With two arms it also lists
+the cases that only one arm refuses. The verdicts on units that are no case are shown,
+so nothing drops out unseen.
 
-**The modules of the first read were chosen because the reviewer said yes, and
-the landed ones passed the gates of their day.** They can compare two
-reviewers on the same cases. They give neither the catch rate nor the rate of
+**Cases: 219 modules, 94 known-bad and 125 known-good.**
+
+| Source | Known-bad | Known-good |
+|---|---:|---:|
+| Random sample of stored manual modules: the newest reviewer-yes pass of each unit | 33 | 66 |
+| First weekly read: a random draw of reviewer-yes passes, and the core | 25 | 44 |
+| Stored faults behind a reviewer yes | 36 | 0 |
+| First heading kit | 0 (its one case is among the stored faults) | 15 |
+
+Every label comes from two or three readers, and two of them agree. For a fault they
+name the same error; whether two errors are the same was decided by the intake owner,
+not by a reader. The readers saw the whole page or section, with one exception: for the
+13 Nebraska regulation cases (8 known-good, 5 known-bad) the packet does not show the
+whole section, only the paragraph and the units near it. 25 of the stored faults
+were read under the brief of the encoding queue, the others under the brief of the
+content read. All were read before the brief asked about items (`per_item`), so
+a known-good label does not exclude that fault.
+
+- **Most faults are close readings.** In 55 of the 69 known-bad cases from the content
+  read, both readers who name the fault call the case close. A reviewer that passes
+  them is not careless.
+- **The newest 17 come from five rounds of the queue's own content read**: SNAP and
+  Medicaid manuals of Illinois, Washington, Missouri, Florida and Virginia. In 15 of
+  the 17 both readers who name the fault call the case close. Most of them leave out a
+  condition of the text, or make a condition or its scope too narrow.
+- **Six known-good cases have no rule at all.** They are right without any computation.
+- **The index does not say which fault is the known one.** The readers' words stay in
+  the local archive, and the reader of the reasons needs them.
+
+The first index had 98 cases, most of them with labels from a short packet. All 98 were
+read again with the whole-page packet: 85 labels stayed, 5 changed from known-good to
+known-bad, none changed the other way, and 8 cases left the index: 5 that the readers
+did not settle and 3 with a wrong start. A short packet hides faults, so no label rests
+on one.
+
+Left out:
+
+- modules with a right rule and a wrong start: 17 of the weekly read, 12 of the random
+  sample and the 3 above;
+- 9 modules that the readers did not settle, one stored fault with an open question and
+  one on which the readers disagree;
+- 12 stored faults without two votes in the form of these reads: 7 faults of content and
+  5 of the start alone;
+- 4 candidates of the queue rounds: on one the two readers name different errors, on one
+  only one reader names a fault, and on two the readers miss a floor at zero that no
+  sentence of the text states. The encoder must not write such a floor, so a reviewer
+  that passes the module is right. One case of the first index left for the same reason;
+- 4 units of a kit without a posted result.
+
+Two units of the first heading kit have a disputed label in that kit: on one of them two
+readers say `RIGHT`, and the reviewer that sees the heading refuses it 3 of 3 times. The
+cases of the second heading kit follow when its result is posted, and the landed modules
+with a formula fault follow too.
+
+**All of them were found behind a reviewer yes** (`found_by: reviewer_answer`). They
+can compare two reviewers on the same cases, and the summary says so
+(`rates_describe_the_reviewer: false`). They give neither the catch rate nor the rate of
 false refusals. The catch rate needs known-bad cases that nobody chose by the
 reviewer's answer: the recorded real defects of the verifier track. The rate
 of false refusals needs a random sample of gate passes with a reviewer `no`,
@@ -922,8 +1143,9 @@ for reviewer yes**, is noise.
 3. The content read: packet builder, isolated reader folder, verdict file, fold
    into the row and the headline table. The first weekly read can run before
    the new panels are frozen. **Built**, without control cases.
-4. Check cases: index, bundle command and the first cases.
-5. Reviewer replay record and its reader in `kit-records`.
+4. Check cases: index, bundle command and the first cases. **Built**, with the start
+   cases first.
+5. Reviewer replay record and its reader in `kit-records`. **Built**, with 219 cases.
 6. Input mapping and the engine scorer for stored test cases. The engine check of the
    faults of a content read is **built**; the scorer for the check cases of step 4 is not.
 7. The program table, the exclusion lists, the draw with its tests and its

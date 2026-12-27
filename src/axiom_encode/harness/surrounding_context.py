@@ -66,11 +66,28 @@ it; under the unit's path the excerpt check refuses it.
 A unit whose ancestors have no own text, and a unit with no other block on its
 page, get nothing at all. A heading is a label of text that is given; a heading
 alone is not given.
+
+**The unit's own heading, for the reviewer.** The encoder reads the unit's
+publisher heading in ``provision-metadata.txt`` when the corpus record shows
+that the heading is the unit's own (``start_date_evidence``). It can limit the
+unit ("... Simplified SNAP work requirements") although no block states the
+limit. ``evals.review_surrounding_context`` gives the reviewer the same heading
+in ``unit_heading``. It is no part of ``text``, so the encoder input and its
+record do not change.
+
+The reviewer gets the heading only together with all other text of the page.
+Another part can say that the rule covers more than the heading suggests
+("follow the verification requirements in application"). Without that part, a
+reviewer could refuse a right module. So the heading stays out for a page that
+is too long to show, for a page of one block (its manual can be stored in
+sections), for a page with text outside its blocks, and for a unit outside a
+manual.
 """
 
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -85,6 +102,7 @@ from axiom_encode.corpus_resolver import (
     iter_active_local_corpus_rows,
     parent_citation_paths,
 )
+from axiom_encode.generalist_review_chunks import quoted_block
 
 SURROUNDING_CONTEXT_FILE_NAME = "surrounding-context.txt"
 
@@ -196,9 +214,21 @@ class SurroundingContext:
     unproven: tuple[UnprovenText, ...] = ()
     page_blocks: tuple[PageBlock, ...] = ()
     incomplete: IncompleteContext | None = None
+    #: The unit's own publisher heading as the encoder input shows it. Only a
+    #: review has it; empty otherwise.
+    unit_heading: str = ""
+    #: The page has text outside its blocks (a section below it, for example),
+    #: which ``page_blocks`` does not give. Never set without ``page_blocks``.
+    text_outside_blocks: bool = False
 
     def __bool__(self) -> bool:
         return self != SurroundingContext()
+
+    @property
+    def shows_whole_page(self) -> bool:
+        """Whether all other text of the unit's manual page is given."""
+
+        return bool(self.page_blocks) and not self.text_outside_blocks
 
     @property
     def text(self) -> str:
@@ -776,9 +806,14 @@ def page_blocks(
         return SurroundingContext()
     page, number = unit.group("page"), int(unit.group("number"))
     others: list[tuple[int, ActiveCorpusBodyRow]] = []
+    outside = False
     for path, row in rows.items():
+        if path == citation_path:
+            continue
         other = _PAGE_BLOCK_PATH.fullmatch(path)
-        if other is None or other.group("page") != page or path == citation_path:
+        if other is None or other.group("page") != page:
+            on_page = path == page or path.startswith(f"{page}/")
+            outside = outside or (on_page and bool(row.body.strip()))
             continue
         if row.body.strip():
             others.append((int(other.group("number")), row))
@@ -796,7 +831,8 @@ def page_blocks(
                 body_sha256=row.row.body_sha256,
             )
             for other_number, row in others
-        )
+        ),
+        text_outside_blocks=outside and bool(others),
     )
 
 
@@ -896,15 +932,47 @@ unit applies.
 """
 
 
-def reviewer_guidance(context: SurroundingContext | None) -> str:
-    """The reviewer's context section; empty when there is no text to give."""
+def reviewer_guidance(
+    context: SurroundingContext | None, *, marked: bool = False
+) -> str:
+    """The reviewer's context section; empty when there is nothing to give.
 
-    text = context.text if context is not None else ""
-    if context is not None and context.incomplete:
+    ``marked`` puts the text and the heading each into a block that carries its
+    digest. Without it, the heading is one quoted line.
+    """
+
+    if context is None:
+        return ""
+    return _reviewer_text_guidance(context, marked=marked) + _reviewer_heading_guidance(
+        context, marked=marked
+    )
+
+
+def _reviewer_heading_guidance(context: SurroundingContext, *, marked: bool) -> str:
+    if not context.unit_heading:
+        return ""
+    heading = json.dumps(context.unit_heading, ensure_ascii=False)
+    block = ""
+    if marked:
+        heading = "the text of the PUBLISHER HEADING block below"
+        block = "\n" + quoted_block(
+            "PUBLISHER HEADING", context.unit_heading.rstrip()
+        ).rstrip("\n")
+    return f"""
+
+Publisher heading of the source slice: {heading}. It stands over the slice, or over the section that holds it, in the source document. It is not part of the slice text. Use it for one question only: does the heading state a condition or a scope that the RuleSpec lacks? For this question the rules that ask you to judge the slice text alone do not apply. Where the slice text or the surrounding context states its own coverage, that text decides.
+- A scope says for whom, where, when or under which program the slice applies: a program, a group of people, a State or an area, a kind of case, a stage of a case, an old or a new process. A subject says what the slice is about: a fact, an item, a document, an action, or a term that the slice defines. When you can read the heading both ways, treat it as a subject and give at most a non-blocking note. A word such as "Application" is a stage only when the page has a heading for another stage.
+- BLOCKING only when your issue gives all three: (1) a quote of the words of the heading that state the condition or the scope; (2) one concrete case outside it to which the RuleSpec gives the slice's effect and no other shown text gives the same effect; (3) that nothing in the RuleSpec carries the condition or the scope: no condition, import or input, and no name, label or entity. Example: the heading "Self-employed applicants" over a deduction that the RuleSpec gives to an employee.
+- NOT blocking: the heading names the subject of the slice ("Vehicles", "Proof of age"), its position in the document or its type of text ("Exceptions", "Procedures", "Part 3"). A case about another fact, item or document is no concrete case for (2). What the citation of the source already says (its State, a manual for one program) needs no other carrier. Do not ask that a name, a label or the summary repeats a word of the heading. An effective date, a revision date or a section number in the heading is by itself no condition (other checks decide the start date); judge the rest of the heading. Do not ask for a proof excerpt of the heading.{block}"""
+
+
+def _reviewer_text_guidance(context: SurroundingContext, *, marked: bool) -> str:
+    text = context.text
+    if context.incomplete:
         return f"""
 
 Surrounding context: NOT SHOWN. The source slice is one block of a manual page, and {context.incomplete.message}. Do not state that the RuleSpec carries every limit of the page. Name this gap as a non-blocking note."""
-    if context is None or not text:
+    if not text:
         return ""
     if context.page_blocks:
         what = "the other blocks of the manual page of this source slice, in page order"
@@ -930,6 +998,11 @@ Surrounding context: NOT SHOWN. The source slice is one block of a manual page, 
             "the whole parent rule, omits the parent's other items, conditions or "
             "amounts, or states the slice's condition without its effect"
         )
+    given = f"""=== BEGIN SURROUNDING CONTEXT ===
+{text.rstrip()}
+=== END SURROUNDING CONTEXT ==="""
+    if marked:
+        given = quoted_block("SURROUNDING CONTEXT", text.rstrip()).rstrip("\n")
     return f"""
 
 Surrounding context: {what}, each part under its corpus citation path. It is authoritative for how the slice applies, and it is NOT part of the slice.
@@ -937,6 +1010,4 @@ Surrounding context: {what}, each part under its corpus citation path. It is aut
 - NOT blocking: the RuleSpec does not restate {whole}.
 - For the blocking point above, this section decides over a general rule on omitted siblings or parent consequences.
 - A proof atom may quote this text under the citation path that prints it, in addition to an excerpt from the slice.
-=== BEGIN SURROUNDING CONTEXT ===
-{text.rstrip()}
-=== END SURROUNDING CONTEXT ==="""
+{given}"""

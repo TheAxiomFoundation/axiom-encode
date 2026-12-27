@@ -11,9 +11,10 @@ approval.
 
 The central `targeted-signed-reencode.yml` workflow, dispatched on encoder main,
 can promote one new primary and companion from a same-repository RuleSpec PR
-based on current RuleSpec main. The optional derived reverse index is the only
-other permitted changed file. Existing-module replacements, stacked PR bases,
-forks, workflow changes, manifests, imports, queues and repair inputs are refused.
+based on current RuleSpec main. No other file may change; the derived reverse
+index (`.axiom/index/provisions_to_rules.json`) is refused too. Existing-module
+replacements, stacked PR bases, forks, workflow changes, manifests, imports,
+queues and repair inputs are refused.
 Admission compares every changed leaf by path, type, mode and object ID.
 Both the PR file list and the immutable comparison file list must agree
 exactly with that difference. Later live revalidation checks mutable
@@ -37,6 +38,14 @@ The walk proves the difference only. A path absent from its output can
 exist in an unchanged folder. Damage inside such a folder goes unseen
 because the candidate left it unchanged. As before, the new-module lane
 does not detect the addition or removal of an empty folder.
+
+Admission then reads each candidate module and test once. GitHub's contents
+API returns no text for a file over 1 MB, so a file whose tree entry states
+more than 1,000,000 bytes is read as `git/blobs/<id>`, with the ID of that
+entry. A test file of 1.2 MB is read this way, for example. The answer must
+name that ID, be base64, have the size that the tree states, and hash to the
+ID. Files over 10 MiB are refused. The number of reads is the same either
+way.
 
 ## Candidate requirements: the source pin
 
@@ -83,10 +92,13 @@ document marker (also a leading `---`), a comment on the `module:` or
 for a number. They cannot admit anything: a candidate that passes them still
 has to pass check 3.
 
-The binder and the command use the same reader as their last step. A module
-that carries the right values for a YAML parser but is not in the plain block
-form is refused as `not_plain_form`; it is never reported as bound. So "the
-command says bound" implies "admission reads the same pin".
+The binder and the command use the same reader as their last step. When
+only the form of a right value on one line keeps this reader from taking it (a
+hash without quotes that starts with `0b` or has digits only, a path with a
+colon, a string tag), the value is written again in the plain form. Any other
+module that carries the right values for a YAML parser but is not in the plain
+block form is refused as `not_plain_form`; it is never reported as bound. So
+"the command says bound" implies "admission reads the same pin".
 
 ### Where the pin comes from
 
@@ -512,10 +524,8 @@ whose change set is exactly `k` units, `1 <= k <= MAX_PROMOTION_UNITS`:
 - Each unit is a complete pair: its new primary and its new companion. A unit
   without its companion, or a companion without its primary, is refused.
 - Every path is new on `main` and has status `added`.
-- No other file is changed, added, deleted or renamed. The one exception is the
-  derived reverse index (`.axiom/index/provisions_to_rules.json`), which is
-  permitted as for a single unit. It is one file for the repository, not one
-  per unit.
+- No other file is changed, added, deleted or renamed. This includes the
+  derived reverse index (`.axiom/index/provisions_to_rules.json`).
 - No primary and no citation is named twice, so no path belongs to two units.
 - Every unit is checked as the selector of a single-unit promotion is
   (country, canonical path, primary YAML).
@@ -577,6 +587,9 @@ admission, not from its arguments, and processes them in path order:
    validation must run. It is not required. With the same engine binary it
    changes no verdict on the module
    ([validator checks](validator-checks.md#the-engines-record-of-a-test-case)).
+   It must be the engine that the checkout pins for its workflows, if it pins
+   one: naming a commit does not approve it
+   ([validator checks](validator-checks.md#the-commit-that-the-law-checkout-pins)).
 4. The admission is read live again, once.
 5. Every unit: the signature.
 6. One transaction installs every manifest, then verifies every installed
@@ -827,7 +840,7 @@ off again (see "Known limit" under "Admission basis"); look at the recent runs
 of the workflow after a rollback.
 
 **State of the review's items.** Each item was named as necessary before the
-switch goes on; items 3 to 5 were open when it did, and item 5 still is.
+switch goes on; items 3 to 5 were open when it did.
 
 1. **No unit passes because of another unit, and no unit is refused beside
    another.** Done: each unit is validated twice ("Each unit is validated
@@ -862,9 +875,10 @@ switch goes on; items 3 to 5 were open when it did, and item 5 still is.
    routes on the overlay with a probe validator.
    CI runs the test on the engine commit of `ci.yml`; on 2026-12-24 it was
    also run on the commit that the signing runs use, `89571cc2a938`.
-5. **The derived index.** **Open.** Decide whether its content must reflect
-   exactly the `k` units. Today nothing in this lane checks the content of
-   the index, for a batch as for a single unit.
+5. **The derived index.** Done: the lane refuses it, for a batch and for a
+   single unit. `rulespec-us` builds the index from the modules, does not track
+   it, and has a test that fails when anything under `.axiom/index/` is
+   tracked, so a candidate that carried it could not land.
 
 ### What is not built
 
@@ -1088,8 +1102,8 @@ Limits and conditions:
   two file digests bind the review. `encoder.commit` is the commit at the
   start of the run.
 - The reviewer inside `encode` also reads the advisory validator findings of
-  the run; `create` has none to show. `advisory_findings` in the output line
-  counts all of them; the prompt shows at most 10 and gives the number of the
+  the run, except those for people only; `create` has none to show.
+  `advisory_findings` in the output line counts all that it may read; the prompt shows at most 10 and gives the number of the
   others. The v1 record has no field for them, only the digest of the prompt
   really sent; a v2 schema should add one. The signing run compares neither.
   It takes the record in the pull request body, and refuses the unit when the
@@ -1286,6 +1300,14 @@ review binding. Before the dispatch, the local step
 (F holds exactly `generator` and `behavior_change_record`) runs the review in
 replacement mode on the subscription. It writes the pull request body record
 and `<record>.replacement-binding.json`, whose content is `review_binding`.
+The whole-tree validation of the writer takes hours, so try the candidate first:
+the workflow `whole-tree-validation-timing.yml` runs it on the same runner class
+without a signature, a secret or an approval (inputs `rulespec_ref`,
+`candidate_ref`, `module_path`, `citation`). Its report lists what the
+behaviour-change record must declare (`record_must_declare`) and, apart from it,
+the rules that the candidate adds (`added_rules`). Read both. A pass there is no
+admission: the signing run validates again
+(`docs/reviewed-replacement-cross-jurisdiction.md`, "Validation time").
 
 ```json
 {
@@ -1455,13 +1477,14 @@ record and its binding stand in its place (see "Trusted review status"
 above). An oracle comparison of old, new and reference values is not part of
 this lane.
 
-**Pin cascade publication (inactive).** A receipt with `pin_cascade` is
-published by one check, `reviewed_replacement_pin_cascade.verify_publication`,
-which reads the checkout through
-`prepare_signed_backfill.verify_cascade_publication`. The checkpoint calls it
-before it stages the signed changes, and the packaging step calls it again on
-the committed result. It refuses unless all four switches of the cascade are
-on, also for a signed receipt. The receipt alone says what may change:
+**Pin cascade publication (inactive).** A receipt, with `pin_cascade` or
+without, is published by one check,
+`reviewed_replacement_pin_cascade.verify_publication`, which reads the checkout
+through `prepare_signed_backfill.verify_cascade_publication`. The checkpoint
+calls it before it stages the signed changes, and the packaging step calls it
+again on the committed result of a cascade. It refuses unless all four switches
+of the cascade are on, also for a signed receipt. The receipt alone says what
+may change:
 
 | Side | Path | Change |
 | --- | --- | --- |
@@ -1485,9 +1508,16 @@ check verifies no signature; the guard does, before staging and again before pac
 lists each pin refresh and each deleted owner, and the manifest inventory has
 one item per pin refresh, without the citation of the unit.
 
-A replacement without a cascade does not take this path. The checkpoint still
-refuses such a replacement when it deletes an owner in an older layout
-("deleted manifests require exactly one receipt-linked legacy replacement").
+A replacement without a cascade takes the same check at the checkpoint, with no
+pinner: the run writes the canonical owner and deletes exactly the other owners
+that the receipt supersedes, also those in an older layout
+(`<jurisdiction>/.axiom/encoding-manifests/` or the historical root). Its
+candidate may also add or modify the derived index, as its admission permits;
+the receipt binds the bytes of the index in the read set of the candidate. The
+packaging step compares the receipt with the written and deleted owners itself.
+Two receipts, a deleted owner that the receipt does not name, a named owner
+that is still there, and a receipt next to an ordinary promotion refuse. An
+ordinary promotion still deletes no owner.
 
 **Installer.** The provisioner takes the new flag
 `--reviewed-replacement-selector` and can write the two new attestation keys.

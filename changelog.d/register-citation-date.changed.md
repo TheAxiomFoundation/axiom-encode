@@ -1,0 +1,1 @@
+The date of a register issue in a citation, such as `13 DE Reg. 1335 (04/01/10)` or `62 Fed. Reg. 61344 (Nov. 17, 1997)`, is no printed start of a new module. The same date in any other place of the text still is.

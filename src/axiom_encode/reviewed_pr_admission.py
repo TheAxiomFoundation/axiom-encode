@@ -76,6 +76,11 @@ _BASIS_EVIDENCE_FIELD: Final = {
 # v2 added ``admission_basis`` and the per-basis evidence field.
 SCHEMA = "axiom-encode/live-reviewed-pr-admission/v2"
 MAX_RESPONSE_BYTES = 16 * 1024 * 1024
+MAX_CANDIDATE_FILE_BYTES: Final = 10 * 1024 * 1024
+# GitHub's contents API returns no content for a file over 1 MB (``encoding``
+# is ``none``). A candidate file whose tree entry states more bytes than this
+# is read by its Git blob id instead: one read, as for every other file.
+CONTENTS_API_MAX_BYTES: Final = 1_000_000
 MAX_PAGES = 10
 INDEX_PATH = ".axiom/index/provisions_to_rules.json"
 
@@ -984,6 +989,10 @@ def _leaf_entries(tree: dict) -> dict[str, dict]:
     return leaves
 
 
+def _git_blob_id(raw: bytes) -> str:
+    return hashlib.sha1(b"blob %d\0" % len(raw) + raw).hexdigest()
+
+
 _EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 _MAX_TREE_READS = 26
 
@@ -1188,7 +1197,7 @@ def _require_immutable_delta(
             if new is not None and (new["type"] != "blob" or new["mode"] != "100644"):
                 raise AdmissionError("changed candidate file is not a regular blob")
     # PR files can race or contradict an immutable comparison. Neither can
-    # substitute a permitted index for a workflow changed at the approved SHA.
+    # hide a workflow changed at the approved SHA.
     for evidence in (files, comparison.get("files")):
         if not isinstance(evidence, list):
             raise AdmissionError("immutable comparison lacks its file delta")
@@ -1888,9 +1897,9 @@ def _batch_scope_issue(
     """Name the unit or the file that makes a batch's change set wrong.
 
     The change set of the candidate must be exactly the named units: each
-    unit's primary and companion, both added, and at most the derived index
-    besides. A unit the operator did not name shows as a file of no named
-    unit; a named unit the candidate lacks shows as a missing file.
+    unit's primary and companion, both added, and nothing else. A unit the
+    operator did not name shows as a file of no named unit; a named unit the
+    candidate lacks shows as a missing file.
     """
     status = {}
     for item in files:
@@ -1908,7 +1917,7 @@ def _batch_scope_issue(
             if status[path] != "added":
                 return f"candidate PR does not add {path} of {label}"
     for path in sorted(status):
-        if path not in owned and path != INDEX_PATH:
+        if path not in owned:
             return (
                 f"candidate PR changes {path}, which belongs to no unit named "
                 "in the dispatch"
@@ -2035,9 +2044,10 @@ def verify_reviewed_pr(
     of the run (``False``) or an independent enrolled owner's approval of the
     exact head (``True``). The admission names its basis.
 
-    New modules only. The exact primary/companion and optional derived index
-    are the only allowed changes. No fork, stacked base, deleted/renamed file,
-    signed-manifest change, workflow change or unrelated candidate is admitted.
+    New modules only. The exact primary and companion are the only allowed
+    changes; the derived index (``INDEX_PATH``) is refused like any other file.
+    No fork, stacked base, deleted/renamed file, signed-manifest change,
+    workflow change or unrelated candidate is admitted.
 
     A ``BatchPromotionSelector`` (``MULTI_UNIT_PROMOTION_ENABLED``) names every
     unit of the candidate. The same reads and rules apply; the change set must
@@ -2311,15 +2321,9 @@ def _verify_reviewed_pr_once(
             raise AdmissionError(issue)
     if (
         len(set(paths)) != len(paths)
-        or not expected.issubset(paths)
-        or not set(paths).issubset(expected | {INDEX_PATH})
+        or set(paths) != expected
         or before.get("changed_files") != len(files)
-        or any(
-            item.get("status") != "added"
-            for item in files
-            if item.get("filename") in expected
-        )
-        or any(item.get("status") not in {"added", "modified"} for item in files)
+        or any(item.get("status") != "added" for item in files)
     ):
         raise AdmissionError("candidate PR changes files outside its new module scope")
 
@@ -2350,15 +2354,24 @@ def _verify_reviewed_pr_once(
         entry = entries.get(path, {})
         if entry.get("type") != "blob" or entry.get("mode") != "100644":
             raise AdmissionError("candidate file is not a non-executable regular blob")
+        listed = entry.get("size")
+        by_blob_id = type(listed) is int and listed > CONTENTS_API_MAX_BYTES
+        if by_blob_id and listed > MAX_CANDIDATE_FILE_BYTES:
+            raise AdmissionError("candidate file exceeds its size bound")
         blob = _object(
             fetch(
-                f"{root}/contents/{urllib.parse.quote(path, safe='/')}?ref={selector.head}"
+                f"{root}/git/blobs/{entry['sha']}"
+                if by_blob_id
+                else f"{root}/contents/{urllib.parse.quote(path, safe='/')}?ref={selector.head}"
             ),
             "candidate file",
         )
         if (
-            blob.get("type") != "file"
-            or blob.get("path") != path
+            # A blob answer names no path and no type: both come from the tree.
+            (
+                not by_blob_id
+                and (blob.get("type") != "file" or blob.get("path") != path)
+            )
             or blob.get("encoding") != "base64"
             or blob.get("sha") != entry.get("sha")
         ):
@@ -2367,8 +2380,14 @@ def _verify_reviewed_pr_once(
             raw = base64.b64decode("".join(blob["content"].splitlines()), validate=True)
         except (KeyError, TypeError, ValueError) as exc:
             raise AdmissionError("candidate content encoding is invalid") from exc
-        if len(raw) != blob.get("size") or len(raw) > 10 * 1024 * 1024:
+        if (
+            len(raw) != blob.get("size")
+            or len(raw) > MAX_CANDIDATE_FILE_BYTES
+            or (by_blob_id and len(raw) != listed)
+        ):
             raise AdmissionError("candidate content size differs")
+        if by_blob_id and _git_blob_id(raw) != entry["sha"]:
+            raise AdmissionError("candidate content does not hash to its Git blob id")
         digests[path] = hashlib.sha256(raw).hexdigest()
         contents[path] = raw
     # Under both admission bases: a candidate without the source pin fails the

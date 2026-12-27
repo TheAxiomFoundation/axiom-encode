@@ -44,7 +44,10 @@ from axiom_encode import __version__
 from axiom_encode.harness.encodebench_content_packets import (
     CONTROL_TYPES,
     KEY_SCHEMA,
+    NOT_COUNTED,
+    NUMBER_GROUPS,
     PACKET_CASES,
+    PACKET_FORM,
     PRODUCTION,
     QUEUE_RESULTS,
     READER_PROGRAMS,
@@ -108,14 +111,17 @@ MAX_PARALLEL = 4
 _CLAUDE_NAME = re.compile(r"claude|anthropic|opus|sonnet|haiku|fable", re.IGNORECASE)
 VERDICTS = ("RIGHT", "FAULT", "UNSURE")
 START_ANSWERS = ("right", "wrong", "unsure")
+#: The first four can show a start, the others can't.
 START_BASES = (
     "quoted",
     "row-field",
+    "unchanged-since",
     "snapshot",
     "edition-line",
     "person-or-deadline-date",
     "none",
 )
+_SHOWS_NO_START = START_BASES[4:]
 FAULT_CLASSES = (
     "missing_condition",
     "extra_condition",
@@ -124,6 +130,7 @@ FAULT_CLASSES = (
     "wrong_comparison",
     "wrong_period",
     "missing_version",
+    "per_item",
     "outside_rule",
     "name_too_wide",
     "other",
@@ -139,15 +146,19 @@ _TOKENS = {
 }
 ENGINE_RESULTS = ("shown", "not_shown", "not_mapped")
 MIN_CELL = 20
+#: A row that was drawn without the counts of demanded numbers.
+WITHOUT_GROUPS = "read without groups"
 
 RIGHT, FAULT, UNSETTLED, OPEN = "right", "fault", "unsettled", "open"
 
 
 def protocol_sha256() -> str:
-    """The brief and the launch of a reader. Another one is another protocol."""
+    """The brief, the form of a packet and the launch of a reader. Another one is
+    another protocol."""
     launch = {
         "version": PROTOCOL_VERSION,
         "brief_sha256": sha256(brief()),
+        "packet_form": PACKET_FORM,
         "command": list(READER_COMMAND),
         "settings": READER_SETTINGS,
     }
@@ -207,9 +218,9 @@ def load_key(folder: Path) -> dict[str, Any]:
     key = json.loads((Path(folder) / "key.json").read_text(encoding="utf-8"))
     if key.get("schema") != KEY_SCHEMA:
         raise ContentReadError(f"{folder}: not a content read")
-    if key["brief_sha256"] != sha256(brief()):
+    if (key["brief_sha256"], key.get("packet_form")) != (sha256(brief()), PACKET_FORM):
         raise ContentReadError(
-            "the brief changed since the packets were built; finish this read with "
+            "the brief or the form of a packet changed since the packets were built; finish this read with "
             "the code that built it"
         )
     return key
@@ -642,7 +653,7 @@ def _count(cases: Sequence[CaseState]) -> dict[str, Any]:
         "start_not_shown": sum(c.start_not_shown for c in cases),
         # Votes for a right start on a basis that shows no start.
         "start_contradicts": sum(
-            v["start"] == "right" and v["start_basis"] in START_BASES[3:]
+            v["start"] == "right" and v["start_basis"] in _SHOWS_NO_START
             for c in cases
             for v in c.votes.values()
         ),
@@ -736,6 +747,14 @@ def fold_read(folder: Path, *, read_on: date) -> dict[str, Any]:
                         **_count(cells.get(name, [])),
                     }
                     for name in sorted(about["queue"])
+                },
+                "number_files": about.get("number_files", []),
+                "number_groups": {
+                    name: {
+                        **about_group,
+                        **_count([c for c in cases if c.entry["number_group"] == name]),
+                    }
+                    for name, about_group in about.get("number_groups", {}).items()
                 },
             }
         else:
@@ -871,10 +890,18 @@ def report(rows: Sequence[Mapping[str, Any]], reads: int = 4) -> str:
     out = [f"# Content read, {len(used)} reads up to {last['read_on']}", ""]
     if used:
         cells: dict[str, list[tuple[float, Mapping[str, int]]]] = defaultdict(list)
+        groups: dict[str, list[tuple[float, Mapping[str, int]]]] = defaultdict(list)
         for row in used:
             block = row["streams"][PRODUCTION]
+            weight = block["case_weight"]
             for name, cell in block["cells"].items():
-                cells[name].append((block["case_weight"], cell))
+                cells[name].append((weight, cell))
+                if not block.get("number_groups"):
+                    groups[WITHOUT_GROUPS].append((weight, cell))
+            for name, cell in block.get("number_groups", {}).items():
+                groups[name].append((weight, cell))
+        # With groups, the first row is the mix that the queue happened to run.
+        mixed = set(groups) != {WITHOUT_GROUPS}
         everything = [item for items in cells.values() for item in items]
 
         def table_row(name: str, items: Sequence[tuple[float, Mapping[str, int]]]):
@@ -897,7 +924,12 @@ def report(rows: Sequence[Mapping[str, Any]], reads: int = 4) -> str:
             "| Program and source | Pass rate of the queue | Fault rate behind a yes "
             "| Faults of cases read | Shown in the engine | Close | Unsettled | Start wrong | Start not shown |",
             "|---|---|---|---:|---:|---:|---:|---:|---:|",
-            table_row("**All**", everything),
+            table_row("**All, as run**" if mixed else "**All**", everything),
+            *(
+                table_row(f"Demanded numbers: {name}", groups[name])
+                for name in (*NUMBER_GROUPS, NOT_COUNTED, WITHOUT_GROUPS)
+                if mixed and name in groups
+            ),
             *(
                 table_row(name.replace("|", ", "), items)
                 for name, items in sorted(cells.items())
@@ -905,10 +937,17 @@ def report(rows: Sequence[Mapping[str, Any]], reads: int = 4) -> str:
             "",
             "Pass rate: units with a gate pass and a reviewer yes, of the units that "
             "the queue ran in the same days, without the units that have no rule. A "
-            "unit counts once. "
+            "unit counts once in each row. "
             "Fault rate: weighted, 95% interval, a lower bound.",
             "",
         ]
+        if mixed:
+            out += [
+                "The queue selects units by their count of demanded numbers. Compare "
+                "two reads only inside one of the three counted groups, not by the "
+                "first row or by a program row.",
+                "",
+            ]
         blocks = [row["streams"][PRODUCTION] for row in used]
         classes: Counter[str] = Counter()
         for block in blocks:

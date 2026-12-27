@@ -1,0 +1,1 @@
+The slot map of a program file stands under `.axiom/composer/`, at the path that the program file has under `programs/`. `axiom-encode programs assemble --check-all` looks for it there, and the check of program files (`python -m axiom_encode.program_check`) takes it at that place only.

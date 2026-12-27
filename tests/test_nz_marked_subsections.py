@@ -6,16 +6,17 @@ the Income Tax Act 2007 that issue #2879 quotes.
 
 import random
 import re
-import time
 from collections import Counter
 
 import pytest
 import yaml
 
 from axiom_encode import checks
+from axiom_encode.harness import publisher_spans
 from axiom_encode.harness import source_completeness as sc
 from axiom_encode.harness import validator_pipeline as vp
 from axiom_encode.harness.publisher_spans import marked_outline, parse_publisher_spans
+from tests.scaling import assert_linear_growth, lowest_work
 
 NZ = "nz/statute/kites/section/8"
 TARGET = "nz:statutes/kites/section/8"
@@ -370,6 +371,96 @@ def test_a_quote_without_the_label_between_its_words_is_not_verbatim():
     body = "1\nPay if—\na\nit flies; or\nb\nit falls.\n2\nStop.\n"
     quotes = rule("it flies; or it falls.")
     assert asked(analyze(body, [quotes], marks_of(body))) == ["1", "1/a", "1/b", "2"]
+
+
+DEPENDENT = FILING.replace("The pilot", "Subject to section 9 of this Act, the pilot")
+DEPENDENCY = f"{NZ}(2) cannot be encoded until section 9 of this Act is encoded."
+
+
+def test_marked_deferral_uses_its_own_reason_and_keeps_condition_checks():
+    marks = marks_of(DEPENDENT)
+    entry = deferral(DEPENDENCY)
+    result = analyze(DEPENDENT, [rule(FIRST)], marks, [entry])
+    assert not found(result, IMPRECISE)
+    assert not asked(result)
+    assert found(result, "complete-source-unit:tests/exception-pair-missing")
+    mixed = analyze(DEPENDENT, [rule(FIRST)], marks, [entry, deferral("Later.")])
+    (issue,) = found(mixed, IMPRECISE)
+    assert issue.subject.field == "module.deferred_outputs[1].reason"
+    for unread in (None, marks_of(DEPENDENT, skip=(0,))):
+        assert found(analyze(DEPENDENT, [rule(FIRST)], unread, [entry]), IMPRECISE)
+    absent = deferral(DEPENDENCY.replace("(2)", "(3)"), "3")
+    assert found(analyze(DEPENDENT, [rule(FIRST)], marks, [absent]), IMPRECISE)
+    bracketed = DEPENDENT.replace("1\n", "(1) ").replace("2\n", "(2) ")
+    assert not analyze(bracketed, [rule(FIRST)], None, [entry]).issues
+
+
+@pytest.mark.parametrize("citation", [f"{NZ}(2)/a", f"{NZ}(2)–(3)", f"other/{NZ}(2)"])
+def test_marked_deferral_needs_the_whole_designation(citation):
+    entry = deferral(DEPENDENCY.replace(f"{NZ}(2)", citation))
+    result = analyze(DEPENDENT, [rule(FIRST)], marks_of(DEPENDENT), [entry])
+    (issue,) = found(result, IMPRECISE)
+    # The reader of the text holds no such branch, so it gives no list of its own.
+    assert f"as `{NZ}(2)`, and name a missing provision" in issue
+    assert "a new wording of `reason` alone" not in issue
+
+
+def test_marked_precision_gives_no_text_coverage():
+    paths, issues = sc._deferred_coverage(
+        {"module": {"deferred_outputs": [deferral(DEPENDENCY)]}},
+        corpus_citation_path=NZ,
+        source_text=DEPENDENT,
+        branches=(),
+        marked_words={("2",): "(2) Subject to section 9 of this Act, file."},
+    )
+    assert not issues
+    assert not paths
+
+
+def test_next_heading_cannot_supply_a_deferred_dependency():
+    heading = "Subject to section 9 of this Act"
+    body = f"{FILING}{heading}\n3\nStop.\n"
+    at = body.index(heading)
+    marks = marks_of(body, extra=[[at, at + len(heading), "heading"]])
+    result = analyze(body, [rule(FIRST)], marks, [deferral(DEPENDENCY)])
+    assert "neither encoded" in found(result, IMPRECISE)[0]
+    # Nor can a marked one below the label of the part itself.
+    inner = FILING.replace("2\n", f"2\n{heading}\n")
+    at = inner.index(heading)
+    marks = marks_of(inner, extra=[[at, at + len(heading), "heading"]])
+    result = analyze(inner, [rule(FIRST)], marks, [deferral(DEPENDENCY)])
+    assert found(result, IMPRECISE)
+    # Nor can a heading of the next subsection without a mark.
+    assert found(
+        analyze(body, [rule(FIRST)], marks_of(body), [deferral(DEPENDENCY)]), IMPRECISE
+    )
+    own = body.replace(FILING, DEPENDENT)
+    result = analyze(own, [rule(FIRST)], marks_of(own), [deferral(DEPENDENCY)])
+    assert not found(result, IMPRECISE)
+
+
+KNOWN = """1
+A pilot must—
+a
+pay the fee under section 9; and
+b
+land by noon.
+2
+The owner must pay the fee under section 19.
+"""
+
+
+@pytest.mark.parametrize("own", ["", "Section 8(2) ", f"{NZ}(2) "])
+def test_a_deferral_that_the_text_alone_proves_stays_accepted(own):
+    # The reader of the text knows this outline, so the marks add no demand.
+    branches = sc.recognize_source_structure(KNOWN.strip(), corpus_citation_path=NZ)
+    assert ["/".join(branch.path) for branch in branches] == ["1", "1/a", "1/b", "2"]
+    waits = [
+        deferral("Cannot be encoded until section 9 is encoded.", "1"),
+        deferral(f"{own}cannot be encoded until section 19 is encoded."),
+    ]
+    for analysis in _before_and_after(KNOWN, [], marks_of(KNOWN), waits):
+        assert not analysis.issues
 
 
 def test_deferrals():
@@ -960,17 +1051,48 @@ def test_only_false_sentences_go():
 # --- time --------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    "body",
+LONG_BODIES = pytest.mark.parametrize(
+    "long_body",
     [
-        "1\n" + "The kite flies high. " * 5000 + "\n2\nStop.\n",
-        "".join(f"{n}\nFly.\n" for n in range(1, 5001)),
-        "1\n" + " " * 100_000 + "\n2\nStop.\n",
+        lambda size: "1\n" + "The kite flies high. " * size + "\n2\nStop.\n",
+        lambda size: "".join(f"{n}\nFly.\n" for n in range(1, size + 1)),
+        lambda size: "1\n" + " " * 20 * size + "\n2\nStop.\n",
     ],
+    ids=["long text", "many labels", "long blank"],
 )
-def test_the_outline_is_fast(body):
-    marks = marks_of(body)
-    start = time.perf_counter()
-    outline = marked_outline(marks)
-    assert time.perf_counter() - start < 1
-    assert outline.parts
+
+
+def assert_outline_is_linear(long_body):
+    """Ten times the text may take ten times the work, not a hundred times."""
+
+    def work(size):
+        marks = marks_of(long_body(size))
+
+        def check(outline):
+            assert outline.parts
+
+        return lowest_work(lambda: publisher_spans.marked_outline(marks), check)
+
+    assert_linear_growth(work(200), work(2000), input_ratio=10)
+
+
+@LONG_BODIES
+def test_the_outline_is_linear(long_body):
+    # Not a limit in seconds: this took 0.01 s alone and 1.2 s on a busy runner.
+    assert_outline_is_linear(long_body)
+
+
+@LONG_BODIES
+def test_a_quadratic_outline_is_caught(monkeypatch, long_body):
+    """The guard fails if every 20 characters the whole text is read again."""
+
+    real = publisher_spans.marked_outline
+
+    def slow(marks):
+        for _ in range(0, len(marks.body), 20):
+            sum(map(ord, marks.body))
+        return real(marks)
+
+    monkeypatch.setattr(publisher_spans, "marked_outline", slow)
+    with pytest.raises(AssertionError):
+        assert_outline_is_linear(long_body)

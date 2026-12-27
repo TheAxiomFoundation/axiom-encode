@@ -50,6 +50,11 @@
 /tests/test_reviewed_replacement_pin_cascade.py @PavelMakarchuk @MaxGhenis
 /tests/test_reviewed_replacement_pin_cascade_promotion.py @PavelMakarchuk @MaxGhenis
 /tests/test_reviewed_replacement_pin_cascade_publication.py @PavelMakarchuk @MaxGhenis
+# The rest of the reviewed replacement lane that decides what is signed: the
+# receipt readers, the admission and the run binding.
+/src/axiom_encode/reviewed_replacement_receipt.py @PavelMakarchuk @MaxGhenis
+/src/axiom_encode/reviewed_replacement_admission.py @PavelMakarchuk @MaxGhenis
+/src/axiom_encode/reviewed_replacement_run.py @PavelMakarchuk @MaxGhenis
 /scripts/prepare_reviewed_pr_promotion.py @PavelMakarchuk @MaxGhenis
 /scripts/check_candidate_source_pin.py @PavelMakarchuk @MaxGhenis
 /tests/test_reviewed_pr_admission.py @PavelMakarchuk @MaxGhenis
@@ -139,3 +144,10 @@
 /src/axiom_encode/harness/data/reviewed_alternative_lists.jsonl @PavelMakarchuk @MaxGhenis
 /src/axiom_encode/harness/reviewed_alternative_lists.py @PavelMakarchuk @MaxGhenis
 /tests/test_reviewed_alternative_lists.py @PavelMakarchuk @MaxGhenis
+# The start that a reviewed replacement carries: the list of doubtful starts,
+# and the reviewed readings of printed dates, each of which lifts one barrier
+# for one rule and one exact text (docs/reviewed-readings.md).
+/src/axiom_encode/data/doubtful_starts.json @PavelMakarchuk @MaxGhenis
+/src/axiom_encode/harness/data/reviewed_date_readings.jsonl @PavelMakarchuk @MaxGhenis
+/src/axiom_encode/harness/reviewed_date_readings.py @PavelMakarchuk @MaxGhenis
+/tests/test_reviewed_date_readings.py @PavelMakarchuk @MaxGhenis
