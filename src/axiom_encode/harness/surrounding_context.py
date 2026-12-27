@@ -1,8 +1,8 @@
 """Text around a source unit that decides how the unit applies.
 
-A unit's row holds its own text only. Two kinds of text outside it can decide
-what the unit does, and to whom. This module finds both for the encoder and
-the reviewer.
+A unit's row holds its own text only. Text outside it can decide
+what the unit does, and to whom, and a page break can cut a sentence in two.
+This module finds such text for the encoder and the reviewer.
 
 **Ancestors of a statute or regulation unit.** The words that say what a child
 paragraph does ("The following are excluded:") often stand in the row above
@@ -58,13 +58,24 @@ gets every other block of its page in page order. When their text is longer
 than ``PAGE_BLOCK_TEXT_LIMIT`` it gets none, and the context is *incomplete*:
 the pre-encode gate then stops the encode before any model call.
 
+**The next or the previous PDF page of a manual.** A unit that is one page
+(``<document>/page-<n>``) can start or end in the middle of a sentence or a
+list. It gets the neighbour page, whole and as stored, on a side whose break is
+proven open (``page_breaks.py``), and nothing on the other side. The two pages
+must follow each other in print: the same document, source file and version, and
+page numbers without a gap where the rows record them. A side where this or the
+break is not proven is reported with a reason. A closed break gives nothing and
+reports nothing: an exception that the next page states in a new sentence is
+not shown. The neighbour helps to read the unit: a number that only the
+neighbour states is not proven by it (:func:`neighbour_page_texts`).
+
 The result is context. It is not part of the unit: it never enters
 ``source.txt``, the unit body, the source attestation or the reviewed source
 excerpt. A proof atom may quote it only under the citation path that prints
 it; under the unit's path the excerpt check refuses it.
 
 A unit whose ancestors have no own text, and a unit with no other block on its
-page, get nothing at all. A heading is a label of text that is given; a heading
+page, get nothing at all; so does a page whose breaks are both closed. A heading is a label of text that is given; a heading
 alone is not given.
 """
 
@@ -87,6 +98,8 @@ from axiom_encode.corpus_resolver import (
 )
 from axiom_encode.generalist_review_chunks import quoted_block
 
+from .page_breaks import CLOSED, OPEN, break_state, page_body
+
 SURROUNDING_CONTEXT_FILE_NAME = "surrounding-context.txt"
 
 #: Reasons for text that is not given (``UnprovenText.reason``).
@@ -100,11 +113,15 @@ MARKER_WITHOUT_ROW = "paragraph-marker-without-row"
 SPANS_DO_NOT_FIT = "publisher-spans-do-not-fit"
 SECTION_NOT_READ = "section-layout-not-read"
 UNIT_HAS_NO_ROW = "unit-is-a-slice-of-this-row"
+PAGE_BREAK_NOT_PROVEN = "page-break-not-proven-open"
+PAGES_TOO_LONG = "neighbour-pages-too-long"
+PAGE_NOT_NEXT_IN_PRINT = "page-not-next-in-print"
 CHILD_TEXT_PRINTED = "text-of-a-lower-row-inside-this-row"
 
 #: The most text of other page blocks that a unit gets, in characters. It
 #: counts the stored bodies; headings and labels come on top.
 PAGE_BLOCK_TEXT_LIMIT = 40_000
+_PAGE_PATH = re.compile(r"(?P<document>.+)/page-(?P<number>[1-9][0-9]*)")
 _PAGE_BLOCK_PATH = re.compile(r"(?P<page>[^/]+/manual/.+)/block-(?P<number>[0-9]+)")
 
 # A printed paragraph marker: digits, one or two letters, or a roman numeral,
@@ -163,7 +180,7 @@ class UnprovenText:
 
 @dataclass(frozen=True)
 class PageBlock:
-    """Another block of the unit's manual page, whole and as stored."""
+    """Another block of the unit's page, or a neighbour page; whole, as stored."""
 
     citation_path: str
     heading: str
@@ -191,12 +208,14 @@ class IncompleteContext:
 
 @dataclass(frozen=True)
 class SurroundingContext:
-    """The text around one unit: ancestors outermost first, or page blocks."""
+    """The text around one unit: ancestors outermost first, or page blocks, or
+    the neighbour pages that the unit's sentence or list runs on to."""
 
     ancestors: tuple[AncestorText, ...] = ()
     unproven: tuple[UnprovenText, ...] = ()
     page_blocks: tuple[PageBlock, ...] = ()
     incomplete: IncompleteContext | None = None
+    neighbour_pages: tuple[PageBlock, ...] = ()
 
     def __bool__(self) -> bool:
         return self != SurroundingContext()
@@ -216,9 +235,10 @@ class SurroundingContext:
             parts.append(
                 _labelled(ancestor.citation_path, ancestor.heading, body + note)
             )
-        before = [block for block in self.page_blocks if not block.after_unit]
-        after = [block for block in self.page_blocks if block.after_unit]
-        if self.page_blocks:
+        around = self.page_blocks + self.neighbour_pages
+        before = [block for block in around if not block.after_unit]
+        after = [block for block in around if block.after_unit]
+        if around:
             parts += [
                 *(_labelled(b.citation_path, b.heading, b.body) for b in before),
                 "[the unit to encode stands here]",
@@ -229,8 +249,8 @@ class SurroundingContext:
     def manifest_payload(self) -> dict[str, object]:
         """The record for ``context-manifest.json``.
 
-        It repeats the ancestor text, which no row holds on its own. A page
-        block is a row of the pinned release, so its digest identifies it.
+        It repeats the ancestor text, which no row holds on its own. A page or
+        a block is a row of the pinned release, so its digest identifies it.
         """
 
         payload: dict[str, object] = {}
@@ -251,14 +271,15 @@ class SurroundingContext:
                 {"corpus_citation_path": item.citation_path, "reason": item.reason}
                 for item in self.unproven
             ]
-        if self.page_blocks:
-            payload["page_blocks"] = [
-                {
-                    "corpus_citation_path": item.citation_path,
-                    "body_sha256": item.body_sha256,
-                }
-                for item in self.page_blocks
-            ]
+        for key in ("page_blocks", "neighbour_pages"):
+            if items := getattr(self, key):
+                payload[key] = [
+                    {
+                        "corpus_citation_path": item.citation_path,
+                        "body_sha256": item.body_sha256,
+                    }
+                    for item in items
+                ]
         if self.incomplete:
             payload["context_incomplete"] = {
                 "page": self.incomplete.page,
@@ -801,6 +822,66 @@ def page_blocks(
     )
 
 
+def _next_in_print(before: ActiveCorpusBodyRow, after: ActiveCorpusBodyRow) -> bool:
+    """Whether two pages that follow each other by path also do so in print: one
+    version, and no page number between the two that their rows record."""
+
+    numbers = [row.metadata.get("page_number") for row in (before, after)]
+    recorded = [int(str(at)) for at in numbers if str(at).strip().isdecimal()]
+    return before.row.version == after.row.version and (
+        not recorded or recorded[-1] - recorded[0] == 1
+    )
+
+
+def neighbour_pages(
+    citation_path: str, rows: Mapping[str, ActiveCorpusBodyRow]
+) -> SurroundingContext:
+    """The page before and the page after a page unit, each only when the
+    sentence or list at that break is proven to run on."""
+
+    unit = _PAGE_PATH.fullmatch(citation_path)
+    if unit is None or citation_path not in rows:
+        return SurroundingContext()
+    number, source = int(unit["number"]), rows[citation_path].row.source_path
+    version = rows[citation_path].row.version
+    stored = {
+        int(page["number"]): row
+        for path, row in rows.items()
+        if (page := _PAGE_PATH.fullmatch(path))
+        and page["document"] == unit["document"]
+        and row.row.source_path == source
+    }
+    texts = {at: row.body for at, row in stored.items() if row.row.version == version}
+    own = page_body(texts, number)
+    given: list[PageBlock] = []
+    unproven: list[UnprovenText] = []
+    for at in (number - 1, number + 1):
+        if at not in stored or not stored[at].body.strip():
+            continue
+        row = stored[at]
+        if not _next_in_print(*(stored[page] for page in sorted((at, number)))):
+            unproven.append(UnprovenText(row.row.citation_path, PAGE_NOT_NEXT_IN_PRINT))
+            continue
+        other = page_body(texts, at)
+        state = break_state(other, own) if at < number else break_state(own, other)
+        if state == OPEN:
+            given.append(
+                PageBlock(
+                    citation_path=row.row.citation_path,
+                    heading=_one_line(row.heading),
+                    body=row.body.strip(),
+                    after_unit=at > number,
+                    body_sha256=row.row.body_sha256,
+                )
+            )
+        elif state != CLOSED:
+            unproven.append(UnprovenText(row.row.citation_path, PAGE_BREAK_NOT_PROVEN))
+    if sum(len(page.body) for page in given) > PAGE_BLOCK_TEXT_LIMIT:
+        unproven += [UnprovenText(page.citation_path, PAGES_TOO_LONG) for page in given]
+        given = []
+    return SurroundingContext(unproven=tuple(unproven), neighbour_pages=tuple(given))
+
+
 def surrounding_context(
     citation_path: str | None, release: LocalCorpusRelease
 ) -> SurroundingContext:
@@ -819,6 +900,8 @@ def surrounding_context(
         top, build = parents[-1], ancestor_texts
     elif block is not None:
         top, build = block.group("page"), page_blocks
+    elif page := _PAGE_PATH.fullmatch(citation_path):
+        top, build = page["document"], neighbour_pages
     else:
         return SurroundingContext()
     jurisdiction, document_class = citation_path.split("/")[:2]
@@ -835,6 +918,21 @@ def surrounding_context(
     return build(citation_path, rows)
 
 
+def neighbour_page_texts(
+    citation_path: str | None, release: LocalCorpusRelease
+) -> dict[str, str]:
+    """The pages beside a page that its encoder gets, by path. An amount that only
+    one of them states belongs to that page and proves no number of this one."""
+
+    if citation_path is None or _PAGE_PATH.fullmatch(citation_path) is None:
+        return {}
+    context = surrounding_context(citation_path, release)
+    return {page.citation_path: page.body for page in context.neighbour_pages}
+
+
+_SCOPE = """\
+- The unit to encode is still `./source.txt` alone. Do not encode the other
+  items, amounts or results that the surrounding context states."""
 _ANCESTOR_USE = """\
 - Give this unit's rule the effect and direction that the ancestor text states:
   whether it includes or excludes, requires or exempts, to whom, when, and
@@ -848,6 +946,23 @@ _PAGE_BLOCK_USE = """\
   names the real fact (the participant is elderly or disabled), never the block
   that states it. A limit that a block states for its own item only does not
   apply to this unit."""
+_NEIGHBOUR_PAGE_USE = """\
+- On the neighbour page, read only the sentence or list that the page break cuts.
+  When its other part limits a rule of this unit, that rule must carry the limit: a
+  condition, an exception, a direction, or an item of the cut list that the rule
+  needs ("all of the following", "any of", "unless"). Import the rule that decides
+  this limit when the workspace has it, or else use an input that names the real
+  fact.
+- All else on the neighbour page belongs to that page: an item of the cut list
+  that is a rule of its own, every other sentence, and every number that this unit
+  does not itself print in full: an amount, a percent, an age, a number of days.
+  Never state such a number in this unit's module, also when the cut sentence
+  leads to it: import that page's rule when the workspace has it, or else use an
+  input that names the fact or the amount."""
+_NEIGHBOUR_PAGE_SCOPE = """\
+- The unit to encode is still `./source.txt` alone. Encode no rule, amount or
+  result that only the neighbour page states; the next two points say which limits
+  and which numbers count."""
 
 
 def encoder_guidance(context: SurroundingContext | None) -> str:
@@ -863,9 +978,15 @@ that the page was not shown, and do not state that no such limit exists.
 """
     if context is None or not text:
         return ""
+    scope = _SCOPE
     if context.page_blocks:
         what = "the other blocks of this unit's manual page, in page order"
         use, owner = _PAGE_BLOCK_USE, "block"
+    elif context.neighbour_pages:
+        what = (
+            "the PDF page before or after this page, where a sentence or list runs on"
+        )
+        scope, use, owner = _NEIGHBOUR_PAGE_SCOPE, _NEIGHBOUR_PAGE_USE, "page"
     else:
         what = "the own text of the units that contain this unit, outermost first"
         use, owner = _ANCESTOR_USE, "ancestor"
@@ -873,8 +994,7 @@ that the page was not shown, and do not state that no such limit exists.
 Surrounding context (`./{SURROUNDING_CONTEXT_FILE_NAME}`): {what}.
 Each part stands under its corpus citation path. It is authoritative for how this
 unit applies.
-- The unit to encode is still `./source.txt` alone. Do not encode the other
-  items, amounts or results that the surrounding context states.
+{scope}
 {use}
 - Each rule still needs its proof excerpt from this unit. When the surrounding
   context decides the effect of a rule, add one more source proof atom that
@@ -922,6 +1042,24 @@ Surrounding context: NOT SHOWN. The source slice is one block of a manual page, 
             "A limit that a block states for its own item only does not count."
         )
         whole = "the other blocks, or omits their items, conditions or amounts"
+    elif context.neighbour_pages:
+        what = (
+            "the PDF page before or after this source slice, where the page break "
+            "cuts a sentence or a list"
+        )
+        blocking = (
+            "the RuleSpec contradicts or drops a condition, exception or direction "
+            "that the other part of the cut sentence or list states for a rule of "
+            "this slice, also when it is an item of the cut list that this rule needs "
+            '("all of the following", "any of", "unless"); or it states, as a value '
+            "or in a condition, a number that only the neighbour page prints. An "
+            "import, or an input that names the fact or the amount, carries such a "
+            "limit or number and is not a fault."
+        )
+        whole = (
+            "the neighbour page, or omits its amounts, its other sentences or an "
+            "item of the cut list that is a rule of its own"
+        )
     else:
         what = (
             "the own text of the units that contain this source slice, outermost first"

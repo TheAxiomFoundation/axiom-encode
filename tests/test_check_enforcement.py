@@ -1016,6 +1016,13 @@ def _evaluate(tmp_path, monkeypatch, ci_result, *, prompts=None, **kwargs):
         return json.dumps({"score": 9, "passed": True}), 0
 
     monkeypatch.setattr(validator_pipeline, "run_claude_code", fake_reviewer_cli)
+    # The unit is a manual page, whose neighbour pages come from the release.
+    # There is no release here, so the page gets no text around it.
+    monkeypatch.setattr(
+        evals._surrounding_context,
+        "surrounding_context",
+        lambda _path, _release: evals._surrounding_context.SurroundingContext(),
+    )
     kwargs.setdefault("skip_reviewers", prompts is None)
     return evals._evaluate_artifact_in_scope(
         rulespec_file=rules_file,
@@ -1051,6 +1058,33 @@ def test_evaluation_passes_and_records_the_advisory_finding(tmp_path, monkeypatc
     assert record["expected"] == "2 distinct gate inputs"
     assert record["found"] == "0 of 2 source gates"
     assert record["fingerprint"] == _gates_issue().fingerprint
+
+
+def test_evaluation_keeps_a_neighbour_page_out_of_the_number_evidence(
+    tmp_path, monkeypatch
+):
+    """The page beside a cut page is given to read it, and proves no number."""
+
+    given = {"us-or/manual/odhs/open/page-645": "The limit is $875."}
+    asked, seen = [], []
+    monkeypatch.setattr(
+        evals._surrounding_context,
+        "neighbour_page_texts",
+        lambda path, _release: asked.append(path) or given,
+    )
+    monkeypatch.setattr(
+        evals,
+        "evaluate_numeric_grounding_values_scoped",
+        lambda *_args, neighbour_pages, **_kwargs: seen.append(neighbour_pages) or [],
+    )
+    monkeypatch.setattr(
+        evals,
+        "find_ungrounded_numeric_issues_scoped",
+        lambda *_args, neighbour_pages, **_kwargs: seen.append(neighbour_pages) or [],
+    )
+    _evaluate(tmp_path, monkeypatch, _advisory_ci_result())
+    assert asked == [CITATION]
+    assert seen == [given, given]
 
 
 def test_evaluation_stays_refused_by_another_finding(tmp_path, monkeypatch):

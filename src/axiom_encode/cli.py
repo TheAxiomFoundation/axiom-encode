@@ -12054,6 +12054,25 @@ def _review_surrounding_context(
     )
 
 
+def _given_neighbour_pages(
+    result: object, release: LocalCorpusRelease | None
+) -> dict[str, str]:
+    """The pages that the encoder of this new module got beside its unit. A
+    refresh of a manifest keeps the module, so it is checked as a stored one."""
+
+    attestation = getattr(result, "source_attestation", None)
+    if (
+        release is None
+        or not isinstance(attestation, Mapping)
+        or vars(result).get(_MANIFEST_ONLY_REFRESH_ATTR) is True
+    ):
+        return {}
+    requested = attestation.get("requested_corpus_citation_path")
+    return _surrounding_context.neighbour_page_texts(
+        requested if isinstance(requested, str) else None, release
+    )
+
+
 def _reviewed_unit(
     source_attestation: Mapping[str, object], release: LocalCorpusRelease
 ) -> tuple[str, str] | None:
@@ -75868,6 +75887,7 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
             source_metadata=source_metadata,
             amendment_source_texts=amendment_source_texts,
             amendment_documents=amendment_documents,
+            neighbour_pages=_given_neighbour_pages(result, local_corpus_release),
             require_complete_source_unit=require_complete_source_unit,
             # A refresh keeps the module and its cases byte for byte.
             require_version_coverage=(
