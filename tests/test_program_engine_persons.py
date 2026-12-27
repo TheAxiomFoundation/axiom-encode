@@ -12,6 +12,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+import yaml
 
 from axiom_encode import program_assemble as pa
 from axiom_encode import program_left_out
@@ -19,7 +20,7 @@ from axiom_encode.program_compiled import Tools
 from axiom_encode.program_left_out import Means, assemble_what_stays
 from tests.process_limits import HANG_TIMEOUT_SECONDS
 from tests.real_engine import require_program_tools
-from tests.test_program_assemble import write_facts
+from tests.test_program_assemble import STATE, write_facts
 from tests.test_program_assemble_check import COMMIT
 from tests.test_program_stops import (
     MANUAL,
@@ -55,6 +56,14 @@ def ask(tmp_path: Path, monkeypatch, request):
     counted = _usd("counted", "if takes_part: pay else: 0", entity="Person")
     out = _usd("out", "sum(member_of_home.counted)")
     program.file("root", RELATION, counted, out, imports=("part#takes_part",))
+    for file in ("part", "root"):
+        # This engine forgets the first day of a rule that has no last day.
+        path = root / STATE / f"{file}.yaml"
+        page = yaml.safe_load(path.read_text())
+        for rule in page["rules"]:
+            for version in rule.get("versions", ()):
+                version["effective_to"] = "2026-12-31"
+        path.write_text(yaml.safe_dump(page, sort_keys=False))
     program.map(outputs=("out", "size"))
     facts = {"barred": ("Person", "yes or no"), "pay": ("Person", "amount")}
     write_facts(root, facts, program.lists())
