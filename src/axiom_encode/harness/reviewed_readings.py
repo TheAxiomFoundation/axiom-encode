@@ -943,7 +943,8 @@ def evaluate(
         try:
             if "decided_by" in row:
                 listed = [c for c in cases or [] if isinstance(c, dict)]
-                require(decided_elsewhere.shown(row, owners, payload, listed))
+                able = decided_elsewhere.results(row, owners, text, rules, paths)
+                require(decided_elsewhere.shown(row, able, payload, listed))
                 accepted.append(row)
                 continue
             covering = {n: rules[n] for n in owners}

@@ -7,19 +7,28 @@ output on, and the cases show that one result of the condition turns on each of 
 
 Everything that this result reads from another module comes through rules of this kind,
 and both cases of a pair assert them. So with the module's own facts alike and one of
-these rules different, nothing else can have changed the result. No name is compared
-with the law's words: a reviewer answers for each address whether it's the right output.
+these rules different, nothing else can have changed the result. Values are compared as
+the file writes them, and in doubt there is no pair. No name is compared with the law's
+words: a reviewer answers for each address whether it's the right output.
 """
 
 import ast
+import json
+import math
 import re
 from decimal import Decimal
 from itertools import combinations
+from types import SimpleNamespace
 
 from ..rulespec_citation_paths import citation_rulespec_path
 
-_ADDRESS = re.compile(r"[a-z]{2}(?:-[a-z]{2,3})?:[\w./-]+#[A-Za-z_]\w*")
-_AMOUNT = re.compile(r"\$?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?")
+# The one spelling of an address: no file ending, no empty or dotted part.
+_ADDRESS = re.compile(
+    r"us(?:-[a-z]{2})?:(?:statutes|regulations|policies)"
+    r"(?:/(?!\.{1,2}[/#])[\w.-]+)+(?<!\.yaml)(?<!\.yml)#[A-Za-z_]\w*",
+    re.ASCII,
+)
+_AMOUNT = re.compile(r"\$?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?", re.ASCII)
 
 
 def _module(citation_path):
@@ -48,10 +57,12 @@ def valid(row):
     """An object from each address to the list of its borders, as the text prints them."""
     decided, text = row["decided_by"], row["text"]
     return (
-        isinstance(decided, dict)
+        isinstance(row["citation_path"], str)
+        and isinstance(decided, dict)
         and decided
         and all(map(_ADDRESS.fullmatch, decided))
-        and _module(row["citation_path"]) not in {a.split("#")[0] for a in decided}
+        and _module(row["citation_path"]).casefold()
+        not in {address.split("#")[0].casefold() for address in decided}
         and all(isinstance(borders, list) for borders in decided.values())
         and all(
             isinstance(border, list)
@@ -63,6 +74,45 @@ def valid(row):
             for border in borders
         )
     )
+
+
+def _written(value):
+    return json.dumps(value, sort_keys=True, default=repr)
+
+
+def _plain(value, judged):
+    """Whether an asserted value has the one form that the test runner compares."""
+    if judged:
+        return value in ("holds", "not_holds")
+    return type(value) in (int, float) and math.isfinite(value)
+
+
+def _belongs_elsewhere(key, module):
+    """Whether a fact's own spelling names another module. In doubt it's one of ours."""
+    other = str(key).rpartition("#")[0]
+    return bool(_ADDRESS.fullmatch(f"{other}#fact")) and (
+        other.casefold() != module.casefold()
+    )
+
+
+def results(row, owners, text, rules, paths):
+    """The rules that can show the pairs, or none if the condition has several outputs."""
+    from . import source_completeness as sc
+
+    cite, start = row["citation_path"], row["physical_start"]
+    condition = SimpleNamespace(
+        start=start, end=start + len(row["text"]), text=row["text"]
+    )
+    affected = sc._bare_definition_condition_outputs(
+        condition,
+        branches=sc.recognize_source_structure(text, corpus_citation_path=cite)
+        if sc.bare_outline(text, corpus_citation_path=cite)
+        else (),
+        principal_rules=rules,
+        principal_rule_paths=paths,
+        corpus_citation_path=cite,
+    )
+    return () if len(affected) > 1 else affected or owners
 
 
 def shown(row, owners, payload, cases):
@@ -80,12 +130,14 @@ def shown(row, owners, payload, cases):
     if count != len({*rules, *facts, *imports}) or not all("#" in a for a in addresses):
         return False
     judged = {name for name, rule in rules.items() if rule.get("dtype") == "Judgment"}
-    names, only, reads = {}, {}, {}
+    names, only, reads, single = {}, {}, {}, set()
     for name, rule in rules.items():
-        formula = sc._mask_formula_comments(sc._rule_formula_text(rule))
+        formula = sc._rule_formula_text(rule)
         read = sc._formula_read_names(formula)
         names[name] = {part for path in read for part in path.split("/")}
-        # The one name that the rule repeats, itself or its opposite.
+        if len(read) < 2:
+            single.add(name)
+        # The one name that the rule hands on, itself or its opposite.
         node = sc._parse_formula_expression(formula)
         while isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
             node = node.operand if name in judged else None
@@ -108,33 +160,34 @@ def shown(row, owners, payload, cases):
     }
     seen = []
     for case in cases:
+        apart = ("name", "input", "output")
         try:
-            period = ValidatorPipeline._coerce_rulespec_period(None, case["period"])
-            given = case["input"].items()
+            # The runner has to take the period, which then counts as it's written.
+            ValidatorPipeline._coerce_rulespec_period(None, case["period"])
+            # A list of rows can hold facts of both modules.
+            own = {
+                key: value
+                for key, value in case["input"].items()
+                if isinstance(value, (dict, list))
+                or not _belongs_elsewhere(key, module)
+            }
+            same = _written([own, {k: v for k, v in case.items() if k not in apart}])
         except (AttributeError, KeyError, TypeError, ValueError):
             continue
         if not sc._case_outputs_belong_to_local_module(case, rules, module):
             continue
-        apart = ("name", "period", "input", "output")
-        # A list of rows can hold facts of both modules.
-        own = {
-            key: value
-            for key, value in given
-            if str(key).rpartition("#")[0] in ("", module)
-            or isinstance(value, (dict, list))
-        }
-        same = (period, own, {k: v for k, v in case.items() if k not in apart})
-        stated = {
-            name: sc._test_case_asserted_output_value(case, name, principal_rules=rules)
-            for name in rules
-        }
-        unknown = sc._UNRESOLVED_CONDITION_VALUE
-        seen.append((same, {n: v for n, v in stated.items() if v is not unknown}))
+        stated = {}
+        for name in rules:
+            value = sc._test_case_asserted_output_value(case, name)
+            bound = sc._test_case_asserted_output_value(
+                case, name, principal_rules=rules
+            )
+            if value is bound and _plain(value, name in judged):
+                stated[name] = value
+        seen.append((same, stated))
     bearers, wanted = set(), set()
     for address, borders in row["decided_by"].items():
         (bearer,) = (name for name, given in handed_on.items() if given == address)
-        if not borders and bearer not in judged:
-            return False
         bearers.add(bearer)
         amounts = {(Decimal(re.sub("[$,]", "", p)), side) for p, side in borders}
         wanted |= {(bearer, *amount) for amount in amounts or {()}}
@@ -146,8 +199,8 @@ def shown(row, owners, payload, cases):
             not given <= handed_on.keys()
             or any(len(rules[name]["versions"]) != 1 for name in between)
             or within & other_form
-            # A rule that only repeats another, or its opposite, shows no effect.
-            or only[result]
+            # A rule that reads one name can only repeat it, or its opposite.
+            or result in single
         ):
             continue
         open_ = set(wanted)
@@ -157,15 +210,26 @@ def shown(row, owners, payload, cases):
             changed = {
                 name
                 for name in {result, *given}
-                if not sc._formula_runtime_values_equal(one[name], other[name])
+                if _written(one[name]) != _written(other[name])
             }
-            if len(changed) != 2 or result not in changed:
+            if (
+                len(changed) != 2
+                or result not in changed
+                # The same amount in two spellings is no change.
+                or any(one[name] == other[name] for name in changed)
+            ):
                 continue
             (bearer,) = changed - {result}
-            open_.discard((bearer,))
-            pair = [sc._rulespec_runtime_decimal(case[bearer]) for case in (one, other)]
-            if None not in pair and max(pair) - min(pair) <= 1:
-                open_ -= {(bearer, min(pair), "lower"), (bearer, max(pair), "higher")}
+            if bearer in judged:
+                open_.discard((bearer,))
+                continue
+            low, high = sorted(Decimal(str(case[bearer])) for case in (one, other))
+            # With at most two decimals the difference is exact.
+            if (
+                min(low.as_tuple().exponent, high.as_tuple().exponent) >= -2
+                and high - low <= 1
+            ):
+                open_ -= {(bearer, low, "lower"), (bearer, high, "higher")}
         if not open_:
             return True
     return False
@@ -186,7 +250,10 @@ def steps(row):
         f" For `{row['text']}`, one rule each hands on {outputs}: its whole formula is the"
         " import, or for a yes or no its opposite. One result that cites these words reads"
         " all of these rules, and other modules only through such rules. For each of them,"
-        " two same-period cases with the same facts of this module assert the result and"
-        " every such rule that it reads; only this rule and the result change. These rules,"
-        " the result and every rule between them have one version, and no relation or index."
+        " two cases assert the result and every such rule that it reads, as holds, not_holds"
+        " or a plain number, an amount with at most two decimals. Only this rule and the"
+        " result change; the period and the facts of this module are written alike in both."
+        " These rules, the result and every rule between them have one version and no index,"
+        " and no relation of this module names them. If these words govern several defined"
+        " outputs, this entry doesn't apply."
     )

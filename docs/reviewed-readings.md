@@ -193,16 +193,18 @@ A case can't set another module's output, so the check can't see that a pair of 
 switches one. A `decided_elsewhere` entry names the outputs that decide a condition. Its
 `text` is the whole condition, as the check cuts it, with its label and its full stop. In
 place of `operand_words`, `decided_by` maps the exact address of each output to the list of
-its borders. An address of the entry's own module is refused.
+its borders. An address has one spelling, `us:statutes/…#name` or
+`us-ne:regulations/…#name`, without a file ending and without an empty or dotted part, and
+names another module.
 
 ```json
 {"us:statutes/7/9998#alien_status": [], "us:statutes/7/9998#income": [["$30,000", "lower"]]}
 ```
 
-A yes or no has no border. An amount has at least one, as the text prints it, with the
-side to which the printed amount itself belongs: `lower` for "not over $30,000", `higher`
-for "at least $30,000". `reviewer_must_verify` holds these questions word for word, the
-first for each address and the second for each border:
+A yes or no has no border. An amount has at least one, as the text prints it and with at
+most two decimals, with the side to which the printed amount itself belongs: `lower` for
+"not over $30,000", `higher` for "at least $30,000". `reviewer_must_verify` holds these
+questions word for word, the first for each address and the second for each border:
 
 * "Is us:statutes/7/9998#income the right output for this condition?"
 * "Is $30,000 the right amount for us:statutes/7/9998#income, and does it go with the
@@ -214,25 +216,30 @@ first for each address and the second for each border:
 The pair of cases that the check asks for at this place then comes from the listed outputs.
 For each address, one rule of the module hands the output on: its whole formula is this
 import, or for a yes or no the import after `not`. One result of the condition shows a pair
-for each address and for each border. It's a rule that covers the condition and does more
-than repeat another rule or its opposite. In each pair:
+for each address and for each border. It's a rule that covers the condition and reads more
+than one name. In each pair:
 
-* Both cases are in the same period, with the same facts of this module.
+* Both cases write the period, the facts of this module and the lists of rows alike. `11`
+  and `11.0` are two spellings, and so are `2024-03` and the same month with its two days.
 * The rule for this address changes, and with it the asserted value of the result.
 * The result reads other modules only through such rules. Both cases assert every one of
-  them that it reads, and no other one changes.
+  them that it reads, and all others are written alike.
+* A judgment is asserted as `holds` or `not_holds`, every other value as a plain number.
 * For a border, one case has exactly the printed amount, and the other one at most 1 more
-  (`lower`) or less (`higher`).
+  (`lower`) or less (`higher`), both with at most two decimals.
 
 The rules for the addresses, the result and every rule between them have one version. The
-result reaches no rule with a `source_relation`, `derived_relation` or `indexed_by`. Cases
-that the test runner can't read, and cases without `input`, count for no pair.
+result reaches no rule with a `source_relation`, `derived_relation` or `indexed_by`, and no
+rule that a relation of this module names. Cases that the test runner can't read, and cases
+without `input`, count for no pair. If the words govern the outputs of several definitions,
+the entry changes nothing.
 
-Everything else is asked as before, the readings of numbers too, and an entry for a part of
-a condition changes nothing. No name counts for anything. A reviewer looks at how the
-addresses are joined, with one case for each address alone. The check doesn't examine
-whether an address is the right one, or whether an asserted value is what the other module
-gives. Nor does it work out the result; a reviewer does. State both under `not_examined`.
+Everything else is asked as before, the readings of numbers and the formula clauses too,
+and an entry for a part of a condition changes nothing. No name counts for anything. A
+reviewer looks at how the addresses are joined, with one case for each address alone. The
+check doesn't examine whether an address is the right one, or whether an asserted value is
+what the other module gives. Nor does it work out the result; a reviewer does. State both
+under `not_examined`.
 
 ## Slashes that join words
 

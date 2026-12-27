@@ -10,8 +10,9 @@ import json
 
 import pytest
 
-from axiom_encode.harness import decided_elsewhere
+from axiom_encode.harness import capital_gift_evidence, decided_elsewhere
 from axiom_encode.harness import reviewed_readings as rr
+from axiom_encode.harness import source_completeness as sc
 from tests.pair_cases import CITATION, MODULE, pair_finding
 
 ALIEN_WORDS = "(1) A credit is allowed unless the taxpayer is a nonresident alien."
@@ -265,22 +266,66 @@ def test_one_result_shows_a_pair_for_each_address(finding):
 MONTH = {"period_kind": "month", "start": "2024-03-01", "end": "2024-03-31"}
 
 
-def test_periods_are_read_as_the_runner_reads_them(finding):
-    assert (
-        finding(RIGHT, [(*NEITHER, "2024-03"), (*AN_ALIEN, MONTH), (*A_CLAIM, MONTH)])
-        is None
-    )
+def test_the_runner_takes_the_period_and_both_cases_write_it_alike(finding):
+    for period in ("2024-03", MONTH):
+        assert finding(RIGHT, [(*c, period) for c in CASES]) is None
+    mixed = [(*NEITHER, "2024-03"), (*AN_ALIEN, MONTH), (*A_CLAIM, MONTH)]
     # The runner takes no bare year.
-    assert ALIEN_WORDS in finding(RIGHT, [(*c, "2021") for c in CASES])
+    for cases in (mixed, [(*c, "2021") for c in CASES]):
+        assert ALIEN_WORDS in finding(RIGHT, cases)
 
 
-def test_a_fact_of_this_file_may_not_change_too(finding):
-    cases = [
-        case(False, False, {FACT: True}),
-        case(True, False, {FACT: False}),
-        case(False, True, {FACT: True}),
-    ]
-    assert ALIEN_WORDS in finding(RIGHT, cases)
+@pytest.mark.parametrize(
+    ("value", "other"),
+    [(True, False), (True, "true"), ("true", "TRUE"), (11, 11.0), (11, "11.00")],
+)
+def test_a_fact_of_this_file_is_written_alike(finding, value, other):
+    def cases(second):
+        facts = zip((False, True, False), (False, False, True), (value, second, value))
+        return [case(alien, claimed, {FACT: fact}) for alien, claimed, fact in facts]
+
+    assert finding(RIGHT, cases(value)) is None
+    assert ALIEN_WORDS in finding(RIGHT, cases(other))
+
+
+DEFINED = """qualifying applicant means a resident sponsor unless the applicant is suspended.
+sponsor means a person who has—
+a
+a permit; and
+b
+insurance."""
+FIRST, SECOND = DEFINED.split("\n")[:2]
+
+
+def test_the_one_output_of_the_definition_shows_the_pairs(finding):
+    def quoting(words, formula):
+        return [("2020-01-01", formula, words)]
+
+    rules = {
+        ALIEN: quoting(SECOND, "alien_status"),
+        "sponsor": quoting(SECOND, f"not {ALIEN} and {FACT}"),
+        "qualifying": quoting(FIRST, "sponsor and is_resident"),
+    }
+    entries = [reviewed(FIRST, {STATUS: []}, DEFINED)]
+
+    def asked_for(rules, *names, once=()):
+        cases = [
+            (
+                {"is_alien": alien},
+                {FACT: True, "is_resident": True},
+                {ALIEN: alien}
+                | dict.fromkeys(names if alien else (*names, *once), not alien),
+            )
+            for alien in (False, True)
+        ]
+        issue = finding(rules, cases, entries, DEFINED, where="7 USC 9999(a)")
+        return FIRST in (issue or "")
+
+    assert not asked_for(rules, "sponsor", "qualifying")
+    assert asked_for(rules, "sponsor", once=["qualifying"])
+    second = {"also_qualifying": quoting(FIRST, "sponsor and is_resident")}
+    names = ("sponsor", "qualifying", "also_qualifying")
+    assert asked_for(rules | second, *names)
 
 
 def test_the_address_is_exact(finding):
@@ -364,6 +409,7 @@ STEP_CASES = [(30_000, 50), (30_001, 20), (32_499, 20), (32_500, 0)]
         ([STEP_CASES[0], (31_000, 20), *STEP_CASES[2:]], (LOW,)),
         ([(29_999, 50), (30_000, 20), *STEP_CASES[1:]], (LOW,)),
         ([*STEP_CASES[:3], (32_500, 20), (32_501, 0)], (HIGH,)),
+        ([*STEP_CASES[:2], (32_496, 20), STEP_CASES[3]], (HIGH,)),
     ],
 )
 def test_an_amount_has_one_case_at_its_border(finding, cases, missing):
@@ -381,6 +427,8 @@ def border_law(amount, side):
     [
         ("$1.20", "1.20", 1.2, 2.2, True),
         ("$1.20", "1.20", 1.2, 2.21, False),
+        # At most two decimals.
+        ("$1.20", "1.20", 1.2, 1.201, False),
         (
             "$9007199254740993",
             "9007199254740993",
@@ -407,6 +455,22 @@ def test_the_border_is_exact(finding, printed, cutoff, at, beyond, met):
     entries = [reviewed(words, {INCOME: [[printed, "lower"]]}, law)]
     issue = finding(rules, steps((at, 50), (beyond, 0)), entries, law) or ""
     assert (words not in issue) == met
+
+
+def test_each_border_of_one_address_needs_its_pair(finding):
+    words = "(1) If the income is over $30,000 but not over $32,500, the credit is $20."
+    law = f"{words}\n(2) The credit is allowed unless the return is late."
+    rules = {
+        "income_here": "income",
+        "step": "20",
+        "credit": "if income_here > 30000 and income_here <= 32500: step else: 0",
+    }
+    borders = [["$30,000", "lower"], ["$32,500", "lower"]]
+    entries = [reviewed(words, {INCOME: borders}, law)]
+    cases = steps((30_000, 0), (30_001, 20), (32_500, 20), (32_501, 0))
+    assert words not in (finding(rules, cases, entries, law) or "")
+    assert words in finding(rules, cases[:3], entries, law)
+    assert words in finding(rules, cases[1:], entries, law)
 
 
 def test_the_finding_names_the_side_of_each_border(finding):
@@ -446,6 +510,18 @@ GOOD = reviewed(LOW, {INCOME: [["$30,000", "lower"]]}, STEPS)
         {INCOME: {}},
         {INCOME: ""},
         {INCOME: [], f"{MODULE}#credit": []},
+        *(
+            {address: []}
+            for address in (
+                f"{MODULE}.yaml#credit",
+                f"{MODULE.replace('/9999', '/./9999')}#credit",
+                f"{MODULE.replace('/9999', '//9999')}#credit",
+                f"{MODULE.replace('/a', '/A')}#credit",
+                "us:/#income",
+                "us:income#income",
+                "uk:statutes/7/9998#income",
+            )
+        ),
     ],
 )
 def test_a_broken_list_of_addresses_is_refused(decided_by):
@@ -459,6 +535,8 @@ def test_a_broken_list_of_addresses_is_refused(decided_by):
     "change",
     [
         {"decided_by": [INCOME]},
+        {"citation_path": None},
+        {"citation_path": "us"},
         *(
             {
                 "reviewer_must_verify": [
@@ -473,6 +551,26 @@ def test_a_broken_list_of_addresses_is_refused(decided_by):
 def test_a_broken_entry_is_refused(change):
     with pytest.raises(ValueError):
         rr.parse(json.dumps(GOOD | change))
+
+
+def test_a_printed_amount_has_at_most_two_decimals():
+    for amount, broken in (("$1.25", False), ("$1.255", True)):
+        law, words = border_law(amount, "not over")
+        line = json.dumps(reviewed(words, {INCOME: [[amount, "lower"]]}, law))
+        if broken:
+            with pytest.raises(ValueError):
+                rr.parse(line)
+        else:
+            rr.parse(line)
+
+
+def test_each_question_of_several_addresses_is_held():
+    good = reviewed(EITHER, {STATUS: [], CLAIM: []}, EITHER_LAW)
+    rr.parse(json.dumps(good))
+    for one in good["reviewer_must_verify"]:
+        kept = [q for q in good["reviewer_must_verify"] if q != one]
+        with pytest.raises(ValueError):
+            rr.parse(json.dumps(good | {"reviewer_must_verify": kept}))
 
 
 def test_an_amount_needs_a_border(finding):
@@ -493,6 +591,37 @@ def test_an_entry_for_a_part_of_the_condition_changes_nothing(finding):
         assert ALIEN_WORDS in asked and "hands on" not in asked
 
 
+def test_an_entry_leaves_the_formula_clauses_as_they_are(finding, monkeypatch):
+    words = "If the income is not over $30,000"
+    law = f"(1) {words}, the credit is 10 percent of the income.\n{HIGH}"
+    rules = {
+        "income_here": "income",
+        "share": "0.1",
+        "credit": "if income_here <= 30000: share * income_here else: 0",
+    }
+    seen, companion = [], sc._companion_test_issues
+
+    def record(*args, **options):
+        seen.append(options["formula_branches"])
+        return companion(*args, **options)
+
+    monkeypatch.setattr(sc, "_companion_test_issues", record)
+
+    def clauses(*entries):
+        finding(rules, steps((30_000, 3_000), (30_001, 0)), entries, law)
+        return seen.pop()
+
+    entry = reviewed(words, {INCOME: [["$30,000", "lower"]]}, law)
+    assert clauses() and clauses(entry) == clauses()
+    # Another check answers for the formula clauses.
+    monkeypatch.setattr(
+        capital_gift_evidence.CapitalGiftEvidence,
+        "partition",
+        lambda _self, branches, kind: (() if kind == "formula" else branches, ()),
+    )
+    assert clauses() == clauses(entry) == ()
+
+
 def test_a_case_that_states_less_spoils_nothing(finding):
     assert finding(RIGHT, [without(CLAIMED, AN_ALIEN), *CASES]) is None
 
@@ -506,6 +635,8 @@ def shown(
     owners=(CREDIT,),
     change=None,
     apart=dict,
+    facts=lambda _number: {},
+    state=lambda _number, _name, value: value,
     **payload,
 ):
     """The check itself, for files that the helper can't write."""
@@ -519,8 +650,11 @@ def shown(
         {
             "name": str(n),
             "period": year(2021),
-            "input": {"us:statutes/7/9998#input.given": (given or list)()},
-            "output": {f"{module}#{name}": value for name, value in results.items()},
+            "input": {"us:statutes/7/9998#input.given": (given or list)()} | facts(n),
+            "output": {
+                f"{module}#{name}": state(n, name, ("not_holds", "holds")[value])
+                for name, value in results.items()
+            },
         }
         | apart()
         for n, (_there, _here, results) in enumerate(CASES)
@@ -546,6 +680,8 @@ def test_a_name_that_could_come_from_elsewhere_counts_for_nothing():
         f"not (not ({ALIEN}))",
         f"({ALIEN})  # again",
         f'"""Again."""\nnot {ALIEN}',
+        f"{ALIEN} == false",
+        f"if {ALIEN}: false else: true",
     ],
 )
 def test_a_rule_that_only_repeats_another_is_no_result(formula):
@@ -554,8 +690,11 @@ def test_a_rule_that_only_repeats_another_is_no_result(formula):
 
 def test_only_a_yes_or_no_has_an_opposite():
     def handed_on(formula, dtype="Judgment"):
+        def state(_number, name, value):
+            return 0 if name == CLAIMED and dtype == "Money" else value
+
         rule = {"versions": [{"formula": formula}], "dtype": dtype}
-        return shown(change={CLAIMED: rule})
+        return shown(change={CLAIMED: rule}, state=state)
 
     assert handed_on("(claim_status)") and handed_on("not (claim_status)")
     assert handed_on("claim_status", "Money")
@@ -579,9 +718,74 @@ def test_the_cases_state_results_of_this_file():
     assert not shown(module="us:regulations/7/273/1/b", row=regulation)
 
 
+@pytest.mark.parametrize("other", [None, False, "HOLDS", "no", ["not_holds"], 0])
+@pytest.mark.parametrize("name", [ALIEN, CREDIT, CLAIMED])
+def test_only_the_two_words_state_a_yes_or_no(name, other):
+    # The case in which only the status differs.
+    assert not shown(
+        state=lambda n, rule, value: other if (n, rule) == (1, name) else value
+    )
+
+
+def with_amount(first, second):
+    """The check when the rule that the entry doesn't list hands on an amount."""
+
+    def state(n, rule, value):
+        return value if rule != CLAIMED else second if n == 1 else first
+
+    amount = {"dtype": "Money", "versions": [{"formula": "claim_status"}]}
+    return shown(change={CLAIMED: amount}, state=state)
+
+
+@pytest.mark.parametrize("other", [None, True, "50", 50.0, 51, float("nan"), [50]])
+def test_an_unlisted_amount_is_a_number_written_alike(other):
+    assert with_amount(50, 50) and with_amount(50.0, 50.0)
+    assert not with_amount(50, other)
+    if not isinstance(other, (int, float)) or other is True or other != other:
+        assert not with_amount(other, other)
+
+
+def test_a_list_of_one_is_no_plain_value(monkeypatch):
+    # For a row that is bound to its facts, main takes the value out of the list.
+    monkeypatch.setattr(
+        sc,
+        "_asserted_cases_with_bound_formula_inputs",
+        lambda _rules, asserted: asserted,
+    )
+    assert shown()
+    assert not shown(state=lambda _n, _rule, value: [value])
+
+
+def test_the_same_amount_in_two_spellings_is_no_change():
+    def with_result(second):
+        def state(n, rule, value):
+            return value if rule != CREDIT else second if n == 1 else 50
+
+        return shown(change={CREDIT: {"dtype": "Money"}}, state=state)
+
+    assert with_result(0) and not with_result(50.0)
+
+
 def test_a_case_without_facts_spoils_nothing():
     other = {"name": "other", "period": year(2021), "output": {}}
     assert shown(more=[other, other | {"input": None}, {"name": "empty"}])
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        f"{MODULE}.yaml#input.x",
+        f"{MODULE.replace('/a', '/A')}#input.x",
+        "x",
+        "#input.x",
+    ],
+)
+def test_a_fact_that_could_be_one_of_ours_may_not_change(key):
+    def numbered(position):
+        return lambda n: {position: n}
+
+    assert shown(facts=numbered("us:statutes/7/9998#input.x"))
+    assert not shown(facts=numbered(key))
 
 
 def test_a_list_of_rows_may_not_change():
