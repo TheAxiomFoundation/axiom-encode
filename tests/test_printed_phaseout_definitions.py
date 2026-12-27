@@ -88,11 +88,9 @@ OUTPUTS = {
     for column in ("joint", "other")
 }
 BOTH = {"threshold", "completed"}
+
+
 # One printed row of each kind, to stand in the table a second time.
-BOTH_ROWS = """Threshold Phaseout Amount (Married Filing Jointly) $1 $1 $1 $1
-Completed Phaseout Amount (Married Filing Jointly) $2 $2 $2 $2"""
-
-
 def _amount(word, column):
     return f"eitc_printed_{word}_phaseout_amount_{column}"
 
@@ -272,6 +270,23 @@ def test_an_imported_earned_income_is_known_from_the_two_results():
     assert _open(_imported(_module()), unclear) == BOTH
 
 
+@pytest.mark.parametrize("values", [(False, 0), (0, False), (True, 1), (0, 1)])
+def test_an_import_stays_open_when_only_an_input_of_this_module_changes(values):
+    cases = _imported_cases()
+    for case, value in zip(cases[:2], values):
+        case["input"][WAGES] = T
+        case["input"][HERE + "input.investment_income"] = value
+    assert _open(_imported(_module()), cases) == {"threshold"}
+
+
+@pytest.mark.parametrize("name", ["TY2027", 2027, None])
+def test_the_period_of_a_pair_may_have_a_name(name):
+    pair = _changed_pair(
+        lambda pair: [case["period"].update(name=name) for case in pair]
+    )
+    assert _open(_module(), _cases(threshold_joint=pair)) == set()
+
+
 # The rules that an outside review found, each as the output for joint returns or for
 # all other statuses. `{}` is that output's own amount.
 WRONG_FORMULAS = [
@@ -416,12 +431,17 @@ def test_the_amounts_come_from_the_printed_row(monkeypatch):
     section = definitions.SECTIONS[1]._replace(text_sha256=digest)
     monkeypatch.setattr(definitions, "SECTIONS", (section,))
     assert _open(_module(), _cases(), law=law) == {"completed"}
-    twice = law.replace(
-        "Earned Income Amount $", f"{BOTH_ROWS}\nEarned Income Amount $"
-    )
-    section = section._replace(text_sha256=definitions.text_sha256(twice))
+
+
+def test_a_row_that_the_section_prints_twice_gives_no_amounts(monkeypatch):
+    # The right row stands there twice, and the text has its own fingerprint.
+    start = "Completed Phaseout Amount (Married Filing Jointly) $"
+    (row,) = [line for line in LAW.splitlines() if line.startswith(start)]
+    law = LAW.replace(row, f"{row}\n{row}")
+    digest = definitions.text_sha256(law)
+    section = definitions.SECTIONS[1]._replace(text_sha256=digest)
     monkeypatch.setattr(definitions, "SECTIONS", (section,))
-    assert _open(_module(), _cases(), law=twice) == BOTH
+    assert _open(_module(), _cases(), law=law) == {"completed"}
 
 
 @pytest.mark.parametrize(
@@ -492,6 +512,15 @@ def _changed_pair(change):
         lambda pair: [case["period"].update(end="2027-06-30") for case in pair],
         lambda pair: [case["period"].update(start="2027-07-01") for case in pair],
         lambda pair: [case["period"].pop("end") for case in pair],
+        lambda pair: pair[0]["period"].update(name="TY2027"),
+        lambda pair: [
+            case["period"].update(name=name) for case, name in zip(pair, "AB")
+        ],
+        # A year alone, for one case or for both.
+        lambda pair: pair[0].update(period=2027),
+        lambda pair: pair[1].update(period="2027"),
+        lambda pair: [case.update(period=2027) for case in pair],
+        lambda pair: [case.update(period="2027") for case in pair],
         # Only the adjusted gross income moves, and one stated result is wrong.
         lambda pair: [
             case["input"].update(

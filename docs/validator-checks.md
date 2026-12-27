@@ -2081,7 +2081,8 @@ other filing statuses:
 - two cases for that whole tax year differ in one input, and the adjusted gross income
   never meets the amount. In one case the earned income is the greater one and meets the
   amount. In the other it doesn't, and a local input for it is below the adjusted gross
-  income.
+  income. The period of both is a mapping with the kind, the start and the end, and with
+  the same `name` if one of them has a name.
 
 Any other form is refused, also a right one. An imported earned income has no value in this
 check. There the two results prove only that it meets the amount in one case and not in

@@ -241,15 +241,18 @@ def _printed_cells(text: str, word: str, column: str) -> dict[int, Any] | None:
 
 
 def _is_the_year(period: Any, year: str) -> bool:
-    """Whether a case's period is the whole tax year of the section and nothing else."""
+    """Whether a case's period is the whole tax year of the section.
 
-    if isinstance(period, dict):
-        return {str(key): str(value) for key, value in period.items()} == {
-            "period_kind": "tax_year",
-            "start": f"{year}-01-01",
-            "end": f"{year}-12-31",
-        }
-    return str(period) == year
+    The period may have a name. A year alone is none: the validator refuses it.
+    """
+
+    return isinstance(period, dict) and {
+        str(key): str(value) for key, value in period.items() if key != "name"
+    } == {
+        "period_kind": "tax_year",
+        "start": f"{year}-01-01",
+        "end": f"{year}-12-31",
+    }
 
 
 def _shows_earned_income(
@@ -268,6 +271,9 @@ def _shows_earned_income(
             or not isinstance(case.get("output"), dict)
             or not _is_the_year(case.get("period"), section.year)
             for case in pair
+        )
+        or not sc._formula_runtime_values_equal(
+            *(case["period"].get("name") for case in pair)
         )
         or not sc._cases_differ_by_one_input(*pair)
         or not sc._cases_have_same_output_keys(*pair)
@@ -308,7 +314,8 @@ def _shows_earned_income(
         # the true result says that the earned income does, and is the greater one;
         # the false result says that it doesn't.
         return earned == [None, None] and not any(
-            key.startswith(section.module) and value != unmet["input"][key]
+            key.startswith(section.module)
+            and not sc._formula_runtime_values_equal(value, unmet["input"][key])
             for key, value in met["input"].items()
         )
     return None not in earned and meets(earned[0]) and earned[1] < adjusted[1]
