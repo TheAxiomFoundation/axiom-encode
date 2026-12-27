@@ -23,7 +23,8 @@ from axiom_encode import candidate_review_record as crr
 from axiom_encode import cli
 from axiom_encode.cli import main
 from axiom_encode.generalist_review_chunks import chunked_prompt_sha256
-from axiom_encode.harness import validator_pipeline
+from axiom_encode.harness import evals, validator_pipeline
+from tests.reviewed_entry_fixtures import entry, list_of, places
 from tests.surrounding_context_fixtures import (
     ancestor_text_of,
     stub_surrounding_context,
@@ -423,6 +424,30 @@ def run_create(tmp_path, repo, out, *, output, source_text, raise_in=None):
         for item in reversed(patches):
             item.stop()
     return exit_info.value.code
+
+
+def test_the_reviewer_of_a_record_reads_the_entries_of_the_unit(tmp_path, monkeypatch):
+    text = source_for(0)
+    list_of(monkeypatch, entry(CITATION, text.strip(), "source text"))
+    monkeypatch.setattr(
+        evals, "reviewed_unit_source", lambda _content, path, _release: (path, text)
+    )
+    prompts = []
+
+    def capturing(output):
+        def reviewer(prompt, **_kwargs):
+            prompts.append(prompt)
+            return output, 0
+
+        return reviewer
+
+    monkeypatch.setattr(sys.modules[__name__], "scripted", capturing)
+    repo = _Promotion(tmp_path / "p").repo
+    out = tmp_path / "record.json"
+    assert run_create(tmp_path, repo, out, output=reply(), source_text=text) == 0
+    [prompt] = prompts
+    [place] = places(prompt)
+    assert place["reviewer_must_verify"] == [f"Is it a class of {CITATION}?"]
 
 
 def test_the_live_case_now_writes_a_passed_record(tmp_path, capsys):

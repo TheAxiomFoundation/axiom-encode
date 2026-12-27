@@ -949,10 +949,11 @@ def score_admission(
 
     ``axiom_rules_engine_ref`` names the engine commit. The engine checkout must
     be at that commit and its binary must carry a receipt for it; the scorer
-    never builds one. Anything else is the ``unresolvable-ref`` prerequisite
-    failure. Unlike in ``encode``, no check accepts the engine's record of a
-    test case as evidence, so with the same binary the verdict is the one
-    without a named commit.
+    never builds one. Where the policy checkout pins an engine for its
+    workflows, the commit must be that one: naming a commit does not approve it.
+    Anything else is the ``unresolvable-ref`` prerequisite failure. Unlike in
+    ``encode``, no check accepts the engine's record of a test case as evidence,
+    so with the same binary the verdict is the one without a named commit.
     """
 
     if str(getattr(result, "backend", "") or "").strip().lower() == "claude-api":
@@ -965,6 +966,7 @@ def score_admission(
         engine_builds_refused,
         load_declared_engine_pin,
         require_engine_ref_sha,
+        require_pinned_engine_ref,
         resolve_pinned_engine_binary,
     )
     from .evals import (
@@ -1136,6 +1138,7 @@ def score_admission(
             # Runtime receipt verification reads binary bytes. A refused
             # artifact can occupy that path, so only enrich frozen metadata.
             return artifact_failure()
+        require_pinned_engine_ref(axiom_rules_engine_ref, policy_repo_path)
         engine_binding = cli._pinned_apply_engine_binding(
             axiom_rules_path, axiom_rules_engine_ref, allow_build=False
         )

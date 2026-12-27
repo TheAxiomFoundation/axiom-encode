@@ -1,0 +1,1 @@
+Let a reviewed entry for joined words cover New York's notice of its SNAP utility allowances, so that the slash of “Nassau/Suffolk” asks for no division. The notice has one fixed form, in which only the date and the amounts can differ. Each printed value is asked for as before.
