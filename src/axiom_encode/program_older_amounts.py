@@ -100,7 +100,7 @@ def older_amounts(
     spec, days = assembly.spec, (assembly.report["from"], assembly.report["until"])
     replaced = frozenset(_replaced(files))
     entries = {key: e for key, e in entries.items() if e.rule not in replaced}
-    asked = Asked(program, spec["program"], str(spec["period"]), days[1])
+    asked = Asked(program, *days)
     refusals = []
     for output in spec["outputs"]:
         found, papers = [], {}

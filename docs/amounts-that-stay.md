@@ -6,8 +6,9 @@ Such a number may still hold, like an age limit, or it may be last year's. Nothi
 rule files says which.
 
 `.axiom/composer/amounts-that-stay.jsonl` of a RuleSpec checkout says it, one line
-for one version of one rule and one program. Two readers, models of two companies, have
-read the whole stored section and agree.
+for one version of one rule from one day to another. It serves every program that answers
+for exactly these days. Two readers, models of two companies, have read the whole stored
+section and agree.
 
 ## How to make an entry
 
@@ -49,11 +50,11 @@ All three commands need the checkout and the tools:
 
 ## What an entry is bound to
 
-An entry names five things: the program and its period as the program file has them, the
-last day (`asked_until`), the address of the rule, and one hash. The hash has whole things
-in it:
+An entry names four things: the first and the last day that a program answers for
+(`asked_from` and `asked_until`), the address of the rule, and one hash. The hash has
+whole things in it:
 
-- the first four,
+- the first three,
 - the bytes of the rule's file,
 - the path and the text of the whole stored section that the file's head names,
 - the rule and its version as they stand in the compiled program, with every field, and
@@ -61,7 +62,10 @@ in it:
 
 If one of them changes, the entry is void and the number is read again. That's also so
 for a change that has nothing to do with the number, like another word in the file. The
-next year, another period and another program each get lines of their own.
+next year and any other days get lines of their own, also if they lie within these. Another
+program with the same days needs none, if the rule stands in it as it does here. It may
+stand there otherwise, for example if a name in its formula is a question in one program
+and another rule in the other.
 
 The number, its unit and its section aren't in the entry, because the commands take them
 from the program and the law each time.
@@ -102,7 +106,8 @@ no others:
     year to year.
   - `until`: like `fixed`, but only up to `last_day`. Both readers have to name the same
     day. If the law's text ends on a day, say `until` and name that day, also if it is
-    after `read_until`.
+    after `read_until`. That's how long this program reads the number, and another one
+    with the same days may read it for longer.
   - `code`: the number is no amount of the law. It stands for one case of a list, such
     as 1 for a joint return, or for a row of a table. This is possible only if
     `code_is_possible` under `about` says so. Leave `words` and `adjusts` empty, and
@@ -115,7 +120,7 @@ no others:
   year, in the same form, also if they don't touch this amount. Write `none` if there
   are none.
 - `answers`: an answer to each of the four questions, in a sentence of its own and on one
-  line. If one doesn't apply, say why. The program's year is `period` to `asked_until`,
+  line. If one doesn't apply, say why. The program's year is `asked_from` to `asked_until`,
   and the unit is under `about`.
   1. Which words of the law print this amount, and in which unit?
   2. If the law prints it in another form (percent, words, a sum), how does it become
@@ -179,6 +184,10 @@ answers until December 31, a monthly answer begins on December 1 at the latest a
 yearly one on January 1, and the number has to hold to the end of that month or year.
 
 ## What an entry doesn't say
+
+An entry says that a number of a law holds from one day to another. What a State does
+differently, through a waiver or a rate of its own, isn't its subject. That belongs in the
+program's request. Nor does it say:
 
 - Whether the law was changed after its text was stored.
 - Whether another law, outside the stored section, changes the amount.

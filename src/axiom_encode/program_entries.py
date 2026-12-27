@@ -2,12 +2,11 @@
 
 ``axiom-encode programs amounts`` lists the numbers that a program's answers read, and
 says which of them began before the program's year. Nothing in the files says whether
-such a number still holds. An entry says it, for one version of one rule and one
-program, in ``.axiom/composer/amounts-that-stay.jsonl`` of the RuleSpec checkout. One
-line is one entry::
+such a number still holds. An entry says it, for one version of one rule from one day to
+another, in ``.axiom/composer/amounts-that-stay.jsonl`` of the RuleSpec checkout. It
+serves every program that answers for exactly these days. One line is one entry::
 
-    {"program": "us/relief",
-     "period": "2027-01",
+    {"asked_from": "2027-01-01",
      "asked_until": "2027-12-31",
      "rule": "us:statutes/26/9#age_limit",
      "sha256": "...",
@@ -19,7 +18,7 @@ line is one entry::
                   "answers": {"Which words of the law ...?": "Subsection (a) ..."}},
                  {...}]}
 
-**The hash binds whole things:** the four fields above it, the bytes of the rule's file,
+**The hash binds whole things:** the three fields above it, the bytes of the rule's file,
 the path and the text of the stored section that the file's head names, and the rule and
 its version as they stand in the compiled program, with the definition of the unit. If
 any of them changes, the entry is void and the number is read again. So an update of the
@@ -43,7 +42,10 @@ companies. ``join`` makes an entry only where they agree, and prints for the per
 number and what both said.
 
 **What an entry can't say.** Whether the law was changed after its text was stored,
-whether the words fit the number, or whether the readers did what they say.
+whether the words fit the number, or whether the readers did what they say. An entry says
+that a number of a law holds from one day to another. What a State does differently,
+through a waiver or a rate of its own, isn't its subject. That belongs in the program's
+request.
 """
 
 from __future__ import annotations
@@ -103,7 +105,7 @@ QUESTIONS = (
     "Until when does the law's own text let it apply?",
 )
 #: What an entry is bound to, and what the readers say.
-_BOUND = ("program", "period", "asked_until", "rule", "sha256")
+_BOUND = ("asked_from", "asked_until", "rule", "sha256")
 _ENTRY = (*_BOUND, "reading", "last_day", "readers")
 _READER = ("model", "read_at", "words", "adjusts", "answers")
 #: What a reader fills in, beside what the script says.
@@ -134,8 +136,7 @@ class NoEntryPossible(ValueError):
 
 @dataclass(frozen=True)
 class Entry:
-    program: str
-    period: str
+    asked_from: str
     asked_until: str
     rule: str
     sha256: str
@@ -323,11 +324,10 @@ def _written(program: Program, one: Reached) -> dict[str, Any]:
 
 @dataclass(frozen=True)
 class Asked:
-    """A compiled program, its name and period in its file, and its last day."""
+    """A compiled program, and the first and the last day that it answers for."""
 
     program: Program
-    name: str
-    period: str
+    first: str
     until: str
 
 
@@ -343,8 +343,8 @@ def bound(asked: Asked, one: Reached, stored: Stored) -> dict[str, str]:
     """What an entry for this version is bound to. The hash has whole things in it."""
 
     program, item = asked.program, one.item
-    about = {"program": asked.name, "period": asked.period}
-    about |= {"asked_until": asked.until, "rule": str(one.rule)}
+    about = {"asked_from": asked.first, "asked_until": asked.until}
+    about |= {"rule": str(one.rule)}
     law = hashlib.sha256(stored.file).hexdigest(), stored.section, stored.text
     version = one.version.begins, _written(program, one)
     whole = [about, law, version, program.rule(item), _units(program, one)]
@@ -564,7 +564,7 @@ def _compiled(
     tools = Tools(options.composer.absolute(), options.engine.absolute())
     program, days = compile_program(options.root, path, tools), (first, until)
     return (
-        Asked(program, name, period, until),
+        Asked(program, *days),
         numbers_reached(program, outputs, *days),
         versions_missing(program, outputs, *days),
     )
@@ -656,7 +656,7 @@ def _show(entry: Entry, about: Mapping[str, Any]) -> None:
     """For the person who approves it. ``repr`` leaves no sign that isn't printed."""
 
     print(f"{entry.rule!r}, since {about['began_on']}")
-    print(f"  for {entry.program!r}, {entry.period} until {entry.asked_until}")
+    print(f"  for programs from {entry.asked_from} to {entry.asked_until}")
     print(f"  numbers: {about['numbers']!r}, unit: {about['unit']!r}")
     print(f"  both say: {entry.reading} {entry.last_day}")
     for reader in entry.readers:
@@ -700,7 +700,7 @@ def _check(options: argparse.Namespace, sources: Sources) -> int:
         if not whys:
             whys = ["no named program needs it, as program, file and law are now"]
         if why := next(filter(None, whys), None):
-            what = f"{entry.rule!r} for {entry.program!r} until {entry.asked_until!r}"
+            what = f"{entry.rule!r} from {entry.asked_from} to {entry.asked_until}"
             void.append(f"void, line {entry.line}: {what}: {why}")
     print(f"entries {len(entries)}")
     for line in void:

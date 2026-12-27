@@ -393,7 +393,7 @@ def test_the_scripts_own_rules_need_no_entry(program: Program) -> None:
     days = "2026-01-01", "2026-12-31"
     found = numbers_reached(built, spec["outputs"], *days)
     assert names & {one.item[1] for one in found if one.version.numbers}
-    asked = entries.Asked(built, spec["program"], str(spec["period"]), days[1])
+    asked = entries.Asked(built, *days)
     sources = entries.Sources(program.root, {}.__getitem__)
     assert entries.to_cover(asked, found, sources) == ({}, [])
     assert versions_missing(built, spec["outputs"], *days) == []

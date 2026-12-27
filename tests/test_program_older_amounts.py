@@ -365,9 +365,9 @@ def _enter(program: Program, laws: Laws, output: str = "answer_out") -> None:
 
     path = program.root.parent / "program.yaml"
     path.write_bytes(pa.assemble(*_inputs(program)).text)
-    built, spec = stand_in(program.root, path), yaml.safe_load(path.read_bytes())
+    built = stand_in(program.root, path)
     until = pa.load_slot_map(program.slots).until
-    asked = entries.Asked(built, spec["program"], str(spec["period"]), until)
+    asked = entries.Asked(built, YEAR["period"] + "-01", until)
     found = numbers_reached(built, [output], "2027-01-01", until)
     needed, _ = entries.to_cover(asked, found, entries.Sources(program.root, laws))
     reader = {"read_at": "2027-01-04", "words": LIMIT}
