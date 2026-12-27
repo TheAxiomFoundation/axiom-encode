@@ -256,10 +256,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3]
     outputs:
       shard_1: ${{ steps.tests.outputs.shard_1 }}
       shard_2: ${{ steps.tests.outputs.shard_2 }}
+      shard_3: ${{ steps.tests.outputs.shard_3 }}
     env:
       # Reviewed merged engine with required unique Boolean relation projection.
       # The tests require a clean checkout at this commit and a binding receipt
