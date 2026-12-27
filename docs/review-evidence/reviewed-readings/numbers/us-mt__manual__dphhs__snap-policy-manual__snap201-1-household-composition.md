@@ -106,29 +106,9 @@ Not asked for by the two number checks: 204 (978–981), stands beside another l
 
 Finding: YES. 204, 1: Printed boarder reference, apparent error for 201-4. The author looked through the stored sections: none is numbered 204-1; boarders stand in section 201-4.
 
-### Characters 1980–2030
-
-> **4**. To be considered a probation or parole violator
-
-| Number | Place | Kind | What it names |
-|---|---|---|---|
-| 4 | 1980–1981 | label | item 4 of the list of required members who are ineligible: probation or parole violators |
-
-Finding: YES. 4: Required ineligible members, probation or parole violators.
-
 # Numbers that are no amount: `us-mt/manual/dphhs/snap-policy-manual/snap201-1-household-composition/page-8`
 
 ## Text `43c203ff0b915dbb05aa130a95e8034a99364783119d0c5865fc8de0091dae05`
-
-### Characters 1492–1577
-
-> **5**. Individuals convicted for felony possession, use, or distribution of illegal drugs
-
-| Number | Place | Kind | What it names |
-|---|---|---|---|
-| 5 | 1492–1493 | label | item 5 of the list of required members who are ineligible, which starts two pages before: drug felons |
-
-Finding: YES. 5: Required ineligible members, drug felony convictions.
 
 ### Characters 1882–1948
 
@@ -152,16 +132,6 @@ Finding: YES. 6: Required ineligible members, intentional program violations.
 Not asked for by the two number checks: 1505 (2015–2019), stands beside another listed number.
 
 Finding: YES. 1505, 1: Intentional Program Violation. Compared by the author with the stored first page of section 1505-1.
-
-### Characters 2049–2175
-
-> **7**. Individuals found guilty in federal, state or local court of trading SNAP benefits for controlled substances or vice-versa.
-
-| Number | Place | Kind | What it names |
-|---|---|---|---|
-| 7 | 2049–2050 | label | item 7 of the same list: trading benefits for controlled substances |
-
-Finding: YES. 7: Required ineligible members, controlled-substance trading.
 
 # Numbers that are no amount: `us-mt/manual/dphhs/snap-policy-manual/snap201-1-household-composition/page-9`
 
