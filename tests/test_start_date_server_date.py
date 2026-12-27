@@ -102,6 +102,7 @@ def test_the_capture_day_stays_a_start_beside_a_later_server_day(tmp_path):
     assert refused[FLOOR] == SNAPSHOT_CHECK
     ev, refused = starts(tmp_path / "b", row(day=CAPTURE, **{FIELD: CAPTURE}))
     assert refused == {SERVER: WITHOUT, CAPTURE: None, FLOOR: None}
+    assert ev.server_dates == frozenset()
 
 
 def test_a_named_date_is_offered_beside_the_server_field(tmp_path):
@@ -109,7 +110,7 @@ def test_a_named_date_is_offered_beside_the_server_field(tmp_path):
     ev, _refused = starts(tmp_path, row(**fields))
     offered = sde.available_start_bases_text(ev, SILENT)
     assert f"`{SERVER}` (corpus `effective_start`" in offered
-    assert "not a basis" not in offered
+    assert "no basis by its corpus field" not in offered
 
 
 @pytest.mark.parametrize(
@@ -144,6 +145,8 @@ def test_the_date_of_the_section_in_another_row_is_not_seen(tmp_path):
             True
         ]
         said = str(issues[0])
+        reason = said.split("Bases this unit offers")[0]
+        assert ("the corpus `expression_date`" in reason) == (day == SERVER)
         assert "the publisher's server last changed the file" in said
         assert "in another corpus row, which this check does not read" in said
 

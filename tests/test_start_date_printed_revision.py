@@ -63,11 +63,14 @@ def test_a_page_without_a_line_has_no_start(tmp_path):
         evidence=ev,
         raw_content=str(module(VOLUME, cite=UNIT)),
     )
-    said = str(issues[0])
+    said = str(issues[0]).split("Bases this unit offers")[0]
     assert "the unit text does not print this day" in said
     assert "effective date is stated" not in said
     offered = sde.available_start_bases_text(ev, SILENT)
-    assert f"not a basis: `{VOLUME}` (corpus `manual_revision_date`)" in offered
+    assert (
+        f"no basis by its corpus field: `{VOLUME}` (corpus `manual_revision_date`)"
+        in offered
+    )
 
 
 def test_an_effective_date_in_the_text_stays_the_named_reason(tmp_path):
@@ -80,10 +83,51 @@ def test_an_effective_date_in_the_text_stays_the_named_reason(tmp_path):
     assert "newest revision of the whole volume" not in offered
 
 
+@pytest.mark.parametrize(
+    "words",
+    [
+        "Cases opened before July 1, 2026 keep it.",
+        "See 62 FR 61344, July 1, 2026.",
+        "See PM 07-01-26.",
+    ],
+)
+def test_another_print_of_the_day_does_not_prove_the_field(tmp_path, words):
+    body = f"MS 2700 - R. 6/15/26\n{SILENT}\n{words}"
+    manual = {"program_manual_toc_url": "https://example.org/pm"}
+    assert starts(tmp_path, row(body=body, **manual))[1][VOLUME] == WITHOUT
+
+
+@pytest.mark.parametrize("title", [False, True])
+def test_a_date_that_was_refused_before_gets_no_new_way(tmp_path, title):
+    """An effective date or a title above refuses it, also beside a proof atom."""
+    if title:
+        rows = [_row(SECTION, body="", heading="Allotments for January 2018"), row()]
+    else:
+        fields = {"manual_effective_date": "2025-10-01"}
+        rows = [row(expression="2025-10-01", **fields)]
+    _release, _attestation, body, ev = _candidate(tmp_path, rows, UNIT)
+    payload = module(VOLUME, excerpt="Revised July 1, 2026", cite=UNIT)
+    assert found(payload, ev, citation=UNIT, text=body)[0][0] == WITHOUT
+    assert ev.unprinted_revision_dates and not ev.unproved_revision_dates
+
+
+def test_an_unread_release_proves_no_line(monkeypatch):
+    from axiom_encode import corpus_resolver
+
+    def unread(*_args, **_kwargs):
+        raise OSError("not readable")
+
+    monkeypatch.setattr(corpus_resolver, "iter_active_local_corpus_rows", unread)
+    assert sde._held_lines({("us-ky", "manual", FIRST, LINE)}, object()) == set()
+
+
 def test_a_server_date_beside_the_field_needs_the_printed_line_too(tmp_path):
     """As on the pages of the Iowa manual: both fields have the same day."""
     server = {"source_last_modified": VOLUME}
-    assert starts(tmp_path / "a", row(**server))[1][VOLUME] == WITHOUT
+    ev, refused = starts(tmp_path / "a", row(**server))
+    assert refused[VOLUME] == WITHOUT
+    offered = sde.available_start_bases_text(ev, SILENT)
+    assert offered.count("no basis by its corpus field") == 1
     printed = row(body=f"{LINE}\n{SILENT}", **server)
     assert starts(tmp_path / "b", printed)[1][VOLUME] is None
 

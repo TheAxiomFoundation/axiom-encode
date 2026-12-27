@@ -671,12 +671,14 @@ versions), in this order (`start_basis`):
   date of the same row is no basis: `SERVER_DATE_FIELDS` (`source_last_modified`,
   `source_file_modified`, `original_last_modified`, `source_index_updated`) hold
   the day on which the publisher's server or index last changed the file. A named
-  date field with the same date still is one. The `expression_date` bars the
+  date field with the same date still is one (a `manual_revision_date` under its own
+  condition, below). An `expression_date` that differs from `source_as_of` bars the
   snapshot as before, so such a unit has no corpus start unless its text, its
   heading or a named field gives one. The check reads the unit's own row and does
   not say that the page states no date: a page can print the date of a section in
   another row ("Effective Date: 12/15/2025"). It also does not see a server or
-  edition date that no field of the row names. The start rule of the prompt does
+  edition date that no field of the row names, or that stands in a field outside this
+  closed list (`updated`, `source_updated_at`, `page_last_updated`). The start rule of the prompt does
   not know this refusal yet, so it can still offer such a date; the issue names it.
   A `CURRENCY_DATE_FIELDS` date is no basis
   while an `EFFECTIVE_DATE_FIELDS` field states a date, readable or not, or
@@ -696,7 +698,9 @@ versions), in this order (`start_basis`):
   this proof the day is no basis, also not through an equal `expression_date`; a
   start-date proof atom that prints it still counts. A field that holds another
   day than its line (a line that prints only a month) is refused until the check
-  reads the kind of the date. It is also no basis, not
+  reads the kind of the date. The day must stand as it must for `printed`: not
+  as a register issue or a manual number, and not only with words that deny a start.
+  The date is no basis either, also not
   through an equal `expression_date`, while the unit text prints "effective"
   directly before a full date (`effective_date_phrases`): that date dates the
   rule that it stands with, and a rule outside that part then has no start. The
