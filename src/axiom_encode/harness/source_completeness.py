@@ -77,6 +77,12 @@ from axiom_encode.harness.bound_form_operands import (
 )
 from axiom_encode.harness.bound_schedule_execution import observe_schedule
 from axiom_encode.harness.bound_schedule_operands import ScheduleBinding, bind_schedule
+from axiom_encode.harness.cents_condition import (
+    CentsRounding,
+    cents_rounding,
+    forbids_rounding_a_share,
+    share_use,
+)
 from axiom_encode.harness.dated_heading_sequence import dated_heading_sequence_spans
 from axiom_encode.harness.imported_export_evidence import ResolvedImportedExport
 from axiom_encode.harness.imported_judgment_resolution import (
@@ -34798,11 +34804,17 @@ def _companion_test_issues(
                 retirement_transfer is not None
                 and retirement_transfer.branch_role(branch) is not None
             )
-            or _source_exception_requires_paired_witness(
-                branch.text,
-                branch_path=branch.path,
-                independently_covered_paths=independently_covered_paths,
-                following=source_text[branch.end :],
+            or (
+                _source_exception_requires_paired_witness(
+                    branch.text,
+                    branch_path=branch.path,
+                    independently_covered_paths=independently_covered_paths,
+                    following=source_text[branch.end :],
+                )
+                # Whether a calculated amount ends in cents is no fact of a case.
+                # The rounding check below asks for two cases of the amount.
+                and cents_rounding(branch.text, _text_before(source_text, branch.start))
+                is None
             )
         )
         unconditional_nonapplicability_branches = tuple(
@@ -35494,6 +35506,11 @@ def _companion_test_issues(
     require_rounding_clause_binding = len(rounding_obligations) > 1
     for obligation in rounding_obligations:
         branch, direction = obligation
+        form = cents_rounding(branch.text, _text_before(source_text, branch.start))
+        if form is not None and form.target == "either":
+            # "round in one of the following ways" names no direction. Each way
+            # has its own clause; the two cases below show the choice.
+            continue
         source_formula_branches = _rounding_source_formula_branches(
             branch,
             formula_branches=formula_branches,
@@ -35554,7 +35571,29 @@ def _companion_test_issues(
                 evidence=branch.text,
             )
         )
-    missing_rounding_tests = _unmatched_evidence_obligations(rounding_witnesses)
+    cents_issues, settled_by_cents_cases = _cents_rounding_issues(
+        [
+            branch
+            for branch, direction in rounding_obligations
+            if (branch, direction) not in missing_rounding_formula
+        ],
+        source_text=source_text,
+        corpus_citation_path=corpus_citation_path,
+        principal_rules=principal_rules,
+        principal_rule_paths=principal_rule_paths,
+        parameter_rules=parameter_rules,
+        asserted_by_rule=asserted_by_rule,
+        formula_environment=formula_environment,
+        extract_numeric_occurrences=extract_numeric_occurrences,
+    )
+    issues.extend(cents_issues)
+    missing_rounding_tests = _unmatched_evidence_obligations(
+        {
+            obligation: witnesses
+            for obligation, witnesses in rounding_witnesses.items()
+            if obligation[0] not in settled_by_cents_cases
+        }
+    )
     if missing_rounding_tests:
         rendered = ", ".join(
             _branch_citation(corpus_citation_path, branch)
@@ -36262,6 +36301,11 @@ def _source_formula_branches(
             branches=branches,
             source_text=source_text,
         ):
+            continue
+        choice = cents_rounding(clause)
+        if choice is not None and choice.target == "either":
+            # "shall round in one of the following ways:" computes nothing itself.
+            # Each way has its own clause.
             continue
         if authenticated_bare_chapeau:
             if explicit_computation:
@@ -51239,7 +51283,14 @@ def _source_rounding_obligations(
         )
         if nearest_lower_suffix is not None:
             matched_language += nearest_lower_suffix.group(0)
+        if forbids_rounding_a_share(clause_text):
+            continue
+        form = cents_rounding(clause_text, _text_before(source_text, clause_start))
         direction = (
+            {"share up": "upward", "rest down": "downward"}.get(form.target)
+            if form is not None
+            else None
+        ) or (
             _rounding_direction_at(source_text, match.start(), clause_end)
             or _rounding_direction(matched_language)
             or "downward"
@@ -51304,6 +51355,427 @@ def _rounding_source_formula_branches(
         if interval_branches:
             return interval_branches
     return (max(preceding, key=lambda branch: branch.end),)
+
+
+def _cents_rounding_issues(
+    clauses: Sequence[SourceStructureBranch],
+    *,
+    source_text: str,
+    corpus_citation_path: str,
+    principal_rules: dict[str, dict[str, Any]],
+    principal_rule_paths: dict[str, set[tuple[str, ...]]],
+    parameter_rules: Mapping[str, dict[str, Any]],
+    asserted_by_rule: dict[str, list[dict[str, Any]]],
+    formula_environment: dict[str, Any],
+    extract_numeric_occurrences: NumericOccurrenceExtractor,
+) -> tuple[list[ValidationIssue], set[SourceStructureBranch]]:
+    """Ask for two cases where the source rounds an amount that ends in cents.
+
+    Returns the findings and the clauses that need no other rounding case: those
+    that two cases show, and those with a finding here. In a US agency manual,
+    where conditions need no paired cases either, only a rule that rounds another
+    amount, or lets an input decide, has a finding.
+    """
+
+    issues: list[ValidationIssue] = []
+    settled: set[SourceStructureBranch] = set()
+    for clause in dict.fromkeys(clauses):
+        form = cents_rounding(clause.text, _text_before(source_text, clause.start))
+        if form is None:
+            continue
+        shown, contradicted = _cents_rounding_evidence(
+            clause,
+            form,
+            principal_rules={
+                name: principal_rules[name]
+                for name in _rules_covering_branch(clause, principal_rule_paths)
+            },
+            all_rules=principal_rules,
+            parameter_rules=parameter_rules,
+            asserted_by_rule=asserted_by_rule,
+            formula_environment=formula_environment,
+            extract_numeric_occurrences=extract_numeric_occurrences,
+        )
+        if not contradicted and not shown:
+            if _is_us_manual_citation_path(corpus_citation_path):
+                continue
+        settled.add(clause)
+        if shown and not contradicted:
+            continue
+        amount = {
+            "share up": "that amount itself, up",
+            "rest down": "what is left after taking that amount off, down",
+            "either": "that amount itself, up, or what is left after taking it off, down",
+        }[form.target]
+        issues.append(
+            ValidationIssue(
+                "[complete-source-unit:tests] The source rounds an amount if it ends "
+                f"in cents: `{_bounded_source_feedback_excerpt(clause.text, limit=220)}` "
+                f"at {_branch_citation(corpus_citation_path, clause)}. Whether "
+                f"{form.percent} of the amount ends in cents follows from the "
+                "calculation, so it needs no input. Show it with two cases of one "
+                f"output: in one, {form.percent} of the amount has cents, in the other "
+                "it is a whole dollar, and both assert the result. The formula has to "
+                f"round {amount}, before anything else is rounded.",
+                check=CHECK_TESTS_ROUNDING_UNWITNESSED,
+                subject=_branch_subject(corpus_citation_path, clause),
+                expected="one case with cents and one in whole dollars",
+                found="another amount rounded" if contradicted else "no such two cases",
+                evidence=clause.text,
+            )
+        )
+    return issues, settled
+
+
+def _text_before(source_text: str, start: int) -> str:
+    """The words directly before a clause, enough for the multiplication in it."""
+
+    return source_text[max(0, start - 400) : start]
+
+
+def _cents_rounding_evidence(
+    clause: SourceStructureBranch,
+    form: CentsRounding,
+    *,
+    principal_rules: dict[str, dict[str, Any]],
+    all_rules: dict[str, dict[str, Any]],
+    parameter_rules: Mapping[str, dict[str, Any]],
+    asserted_by_rule: dict[str, list[dict[str, Any]]],
+    formula_environment: dict[str, Any],
+    extract_numeric_occurrences: NumericOccurrenceExtractor,
+) -> tuple[bool, bool]:
+    """Whether two cases of one rule show the rounding, and whether a rule breaks it."""
+
+    rates = {
+        Decimal(str(occurrence.value))
+        for occurrence in extract_numeric_occurrences(form.percent)
+    }
+    if len(rates) != 1:
+        return False, False
+    rate = next(iter(rates))
+    clause_text = _collapse_text(clause.text)
+
+    def states_own_rounding(node: ast.expr) -> bool:
+        rule = all_rules.get(getattr(node, "_cents_rule", ""))
+        return rule is not None and any(
+            _ROUNDING_LANGUAGE.search(text) and form.percent not in text
+            for _citation, excerpt in _rule_source_excerpts(rule)
+            for text in [_collapse_text(excerpt)]
+            if text not in clause_text and clause_text not in text
+        )
+
+    def replay(name: str, case: dict[str, Any], given: Mapping[str, Any] | None = None):
+        """One run; with `given`, of the same case after a change of an input."""
+
+        constants = {
+            **formula_environment,
+            **_closed_rounding_arithmetic_environment(parameter_rules, case),
+        }
+        dependencies = _case_dependency_environment(
+            all_rules,
+            case,
+            formula_environment=constants,
+            require_asserted_value=given is None,
+        )
+        # What an import blocks keeps the value that the case asserts.
+        dependencies = {**(given or {}), **dependencies}
+        dependencies.pop(name, None)
+        execution = _case_formula_execution(
+            all_rules[name],
+            case,
+            formula_environment=constants,
+            dependency_environment=dependencies,
+        )
+        if execution is None:
+            return None
+        leaf = _formula_with_rules_written_out(
+            name,
+            execution,
+            rules=all_rules,
+            case=case,
+            formula_environment=constants,
+            dependency_environment=dependencies,
+        )
+        if leaf is None:
+            return None
+        environment = {
+            **execution.constant_environment,
+            **dependencies,
+            **(_case_input_formula_environment(case) or {}),
+        }
+
+        def number_of(node: ast.expr) -> Decimal | None:
+            return _rulespec_runtime_decimal(
+                _known_numeric_formula_value(node, execution.constant_environment)
+            )
+
+        def value_of(node: ast.expr) -> Decimal | None:
+            text, values = _formula_with_asserted_values(node, environment)
+            return _rulespec_runtime_decimal(
+                _evaluate_formula_selector(text, {**environment, **values})
+            )
+
+        use = share_use(
+            leaf,
+            rate=rate,
+            target=form.target,
+            number_of=number_of,
+            states_own_rounding=states_own_rounding,
+        )
+        return execution, leaf, use, value_of, dependencies
+
+    def has_cents(value_of: Any, nodes: Sequence[ast.expr]) -> bool:
+        return any((value := value_of(node)) is None or value % 1 for node in nodes)
+
+    shown = contradicted = False
+    for name, rule in principal_rules.items():
+        if str(rule.get("dtype") or "").lower() in {"judgment", "boolean"}:
+            continue
+        with_cents = in_dollars = decided_by_input = keeps_cents = False
+        read_names = _names_read_by_rule(name, all_rules)
+        for case in asserted_by_rule.get(name, ()):
+            if not isinstance(case.get("input"), dict):
+                continue
+            result = replay(name, case)
+            if result is None:
+                continue
+            execution, leaf, use, value_of, dependencies = result
+            contradicted |= use.other_amount_rounded
+            nodes = (*use.rounded, *use.kept)
+            if not nodes:
+                continue
+            if has_cents(value_of, use.kept):
+                keeps_cents = True
+                contradicted |= use.kept != (leaf,)
+                continue
+            if not _asserted_formula_runtime_values_equal(
+                rule,
+                _formula_execution_runtime_value(execution),
+                _test_case_asserted_output_value(case, name),
+            ):
+                continue
+            value = value_of(leaf)
+            if value is None:
+                continue
+            if has_cents(value_of, use.rounded):
+                # The case has to depend on the rounding: not an amount of zero.
+                if (
+                    value_of(
+                        _formula_with_shares_changed(leaf, use.rounded, unrounded=True)
+                    )
+                    == value
+                ):
+                    continue
+                with_cents = True
+                share_names = {
+                    part.id
+                    for node in use.rounded
+                    for part in ast.walk(node)
+                    if isinstance(part, ast.Name)
+                }
+                for key, value_given in case["input"].items():
+                    names = _input_key_names(key)
+                    if names & share_names or not names & read_names:
+                        continue
+                    for value_tried in _other_input_values(
+                        key, value_given, asserted_by_rule[name]
+                    ):
+                        other = replay(
+                            name,
+                            {**case, "input": {**case["input"], key: value_tried}},
+                            dependencies,
+                        )
+                        if other is not None:
+                            decided_by_input |= has_cents(other[3], other[2].kept)
+            elif (
+                value_of(_formula_with_shares_changed(leaf, nodes, unrounded=False))
+                != value
+            ):
+                in_dollars = True
+        contradicted |= decided_by_input
+        shown |= with_cents and in_dollars and not decided_by_input and not keeps_cents
+    return shown, contradicted
+
+
+def _other_input_values(
+    key: object, given: Any, cases: Sequence[dict[str, Any]]
+) -> list[Any]:
+    """The opposite of a yes/no, or the other values that the cases give an input."""
+
+    boolean = _boolean_value(given)
+    if boolean is not None:
+        return [not boolean]
+    values: list[Any] = []
+    for case in cases:
+        inputs = case.get("input")
+        value = inputs.get(key) if isinstance(inputs, dict) else None
+        if value is not None and value != given and value not in values:
+            values.append(value)
+    return values[:8]
+
+
+def _names_read_by_rule(name: str, rules: Mapping[str, dict[str, Any]]) -> set[str]:
+    """Every name in the formulas of a rule and of the rules that it reads."""
+
+    names: set[str] = set()
+    pending, seen = [name], {name}
+    while pending:
+        versions = rules[pending.pop()].get("versions")
+        for version in versions if isinstance(versions, list) else ():
+            if isinstance(version, dict):
+                names.update(
+                    _FORMULA_IDENTIFIER.findall(str(version.get("formula") or ""))
+                )
+        for other in names & rules.keys() - seen:
+            seen.add(other)
+            pending.append(other)
+    return names
+
+
+def _formula_with_asserted_values(
+    node: ast.expr, environment: Mapping[str, Any]
+) -> tuple[str, dict[str, Any]]:
+    """The text of a written-out formula, and values for what it can't work out.
+
+    A rule that reads an import has no value of its own here. The innermost such
+    rule stands for its asserted value.
+    """
+
+    values: dict[str, Any] = {}
+
+    class Fill(ast.NodeTransformer):
+        def visit(self, part: ast.AST) -> ast.AST:
+            asserted = getattr(part, "_cents_value", None)
+            part = self.generic_visit(part)
+            if asserted is None or all(
+                inner.id in environment
+                or inner.id in values
+                or inner.id in {"min", "max", "abs", "sum", "floor", "ceil", "round"}
+                for inner in ast.walk(part)
+                if isinstance(inner, ast.Name)
+            ):
+                return part
+            name = f"cents_condition_value_{len(values)}"
+            values[name] = asserted
+            return ast.Name(name, ast.Load())
+
+    filled = Fill().visit(copy.deepcopy(node))
+    return ast.unparse(ast.fix_missing_locations(filled)), values
+
+
+def _formula_with_rules_written_out(
+    name: str,
+    execution: _FormulaExecution,
+    *,
+    rules: dict[str, dict[str, Any]],
+    case: dict[str, Any],
+    formula_environment: dict[str, Any],
+    dependency_environment: dict[str, Any],
+) -> ast.expr | None:
+    """The formula that a case reaches, with the rules it reads in their place.
+
+    Each node keeps the name of its rule, and the node of a whole rule its value.
+    None if the formula cannot be read or grows beyond what a rounding rule needs.
+    """
+
+    size = 0
+
+    def written(rule_name: str, run: _FormulaExecution, open_names: frozenset[str]):
+        nonlocal size
+        expression = _parse_formula_expression(run.leaf)
+        if expression is None:
+            return None
+        rounding = run.currency_rounding
+        if rounding is not None:
+            function = {"ceil": "ceil", "floor": "floor"}.get(rounding.mode, "round")
+            if rounding.minor_units != 0:
+                function = "round"
+            expression = ast.Call(ast.Name(function, ast.Load()), [expression], [])
+
+        class Writer(ast.NodeTransformer):
+            def generic_visit(self, node: ast.AST) -> ast.AST:
+                nonlocal size
+                size += 1
+                if size > 4_000:
+                    raise RecursionError
+                node._cents_rule = rule_name
+                return super().generic_visit(node)
+
+            def visit_Name(self, node: ast.Name) -> ast.AST:
+                node._cents_rule = rule_name
+                rule = rules.get(node.id)
+                if (
+                    rule is None
+                    or node.id not in dependency_environment
+                    or node.id in open_names
+                ):
+                    return node
+                inner = _case_formula_execution(
+                    rule,
+                    case,
+                    formula_environment=formula_environment,
+                    dependency_environment={
+                        key: value
+                        for key, value in dependency_environment.items()
+                        if key != node.id
+                    },
+                )
+                replacement = (
+                    None
+                    if inner is None
+                    else written(node.id, inner, open_names | {node.id})
+                )
+                if replacement is None:
+                    return node
+                replacement._cents_value = dependency_environment[node.id]
+                return replacement
+
+        return Writer().visit(expression)
+
+    try:
+        result = written(name, execution, frozenset({name}))
+    except RecursionError:
+        return None
+    return None if result is None else ast.fix_missing_locations(result)
+
+
+def _formula_with_shares_changed(
+    leaf: ast.expr, shares: Sequence[ast.expr], *, unrounded: bool
+) -> ast.expr:
+    """The same formula with each share not rounded, or a dollar higher."""
+
+    for share in shares:
+        share._cents_share = True
+
+    def calls(node: ast.AST, *names: str) -> bool:
+        return (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id in names
+            and bool(node.args)
+        )
+
+    class Change(ast.NodeTransformer):
+        def visit(self, node: ast.AST) -> ast.AST:
+            if not unrounded:
+                if getattr(node, "_cents_share", False):
+                    return ast.BinOp(node, ast.Add(), ast.Constant(1))
+            elif calls(node, "ceil", "floor"):
+                # The share itself, or `A - share`, also within `max(0, ...)`.
+                parts = [node.args[0]]
+                for part in parts:
+                    if getattr(part, "_cents_share", False):
+                        return node.args[0]
+                    if calls(part, "max", "min"):
+                        parts.extend(part.args)
+                    elif isinstance(part, ast.BinOp):
+                        parts.append(part.right)
+            return self.generic_visit(node)
+
+    changed = Change().visit(copy.deepcopy(leaf))
+    for share in shares:
+        del share._cents_share
+    return ast.fix_missing_locations(changed)
 
 
 @dataclass

@@ -1573,6 +1573,46 @@ Limits:
 - Months have no such check. The number reader takes "26 months" as 26 only, so a
   constant of 26 days meets it.
 
+## A rounding if an amount ends in cents
+
+"If 30% of the household's net income ends in cents, the value is rounded up to the nearest
+dollar" is no condition on a fact: whether the share has cents follows from net income. The
+check on conditions (`complete-source-unit:tests/exception-pair-missing`) asks for no pair
+there. The rounding check (`complete-source-unit:tests/rounding-unwitnessed`) asks for two
+cases of one output instead: in one the amount has cents, in the other it is a whole dollar,
+and both assert the result. The result has to depend on the rounding, so an allotment of
+zero shows nothing.
+
+The sentence has to have one of these forms, without a second condition:
+
+| Part | Forms |
+|---|---|
+| the amount | `30% of ...` (also `30 percent`, `thirty per cent`), or `the product` with `Multiply ... by 30 percent` directly before it or `After multiplying ... by thirty per cent` in the same sentence |
+| the cents | `ends in cents`, `ends in 1 through 99 cents`, `is not a whole (even, full) dollar (amount)` |
+| the rounding | that amount up to the next or nearest dollar; or the allotment or benefit down; or `shall round in one of the following ways` |
+
+The formula is accepted if it rounds that amount itself: `ceil(0.30 * net_income)`, also as a
+rule of its own or behind a comparison such as `if share > floor(share)`. Where the sentence
+rounds the allotment, or lets the agency choose, `floor(maximum - 0.30 * net_income)` counts
+too, inside or outside `max(0, ...)`. It is refused if
+
+- another amount is rounded, such as `ceil(maximum - 0.30 * net_income)` or
+  `ceil(0.30 * floor(net_income))`, unless the source rounds income in another sentence that
+  the rule for income quotes;
+- a rule keeps the cents of the share next to the rounded one;
+- an input decides whether the share is rounded.
+
+In a US agency manual, where conditions need no pair, these three are reported as well, but
+no missing case. The check follows the share through the module's own rules. If it reads an
+amount from another module, the module needs a rule for the share before it is rounded, and
+the cases have to assert it.
+
+Where the agency chooses, as in 7 CFR 273.10(e)(2)(ii)(A), each way needs a rule and cases of
+its own. The sentence that opens the list states no computation, and "shall not round the 30
+percent of net income at all" states no rounding.
+
+The numbers in `1 through 99 cents` are still asked for like any other number of the source.
+
 ## Evidence that another clause needs
 
 `complete-source-unit:tests/formula-branch-unwitnessed` wants evidence of its own for each
