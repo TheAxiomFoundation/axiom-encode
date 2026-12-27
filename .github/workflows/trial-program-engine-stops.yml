@@ -1,0 +1,85 @@
+name: Trial, stops on the program engine
+
+# A trial on a branch of its own, never merged. It builds the engine and the composer
+# that rulespec-us pins for its program files, and asks one assembled example about a
+# household of which nobody is stated. It reads public repositories only.
+
+on:
+  push:
+    branches: [claude/trial-program-engine-stops]
+
+permissions:
+  contents: read
+
+jobs:
+  stops:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      # The pins of rulespec-us, as in the real-engine job of ci.yml.
+      PROGRAM_ENGINE: 98af0dcec5a09e1dca12d1458e08ccb02516c1ef
+      COMPOSER: fabe0b3b3fd6e90d3e8f075516f9b668f524f711
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        with:
+          version: "0.11.7"
+
+      - name: Install the locked environment
+        run: |
+          uv python install 3.13
+          uv sync --locked --python 3.13 --extra dev
+
+      - name: Check out the program engine and the composer
+        run: |
+          set -euo pipefail
+          checkout() {
+            git init -q "$3"
+            git -C "$3" fetch -q --depth=1 \
+              "https://github.com/TheAxiomFoundation/$1.git" "$2"
+            git -C "$3" checkout -q --detach FETCH_HEAD
+            test "$(git -C "$3" rev-parse HEAD)" = "$2"
+          }
+          checkout axiom-rules-engine "$PROGRAM_ENGINE" "$RUNNER_TEMP/program-engine"
+          checkout axiom-compose "$COMPOSER" "$RUNNER_TEMP/axiom-compose"
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30 # stable
+
+      - name: Build and bind the program engine
+        run: >-
+          .venv/bin/axiom-encode engine-bind
+          --axiom-rules-engine-path "$RUNNER_TEMP/program-engine"
+          --pin "$PROGRAM_ENGINE"
+
+      - name: Create the composer launcher
+        run: |
+          set -euo pipefail
+          launcher="$RUNNER_TEMP/axiom-compose-launcher"
+          {
+            echo "#!$GITHUB_WORKSPACE/.venv/bin/python -I"
+            echo "import sys"
+            echo "sys.path.insert(0, '$RUNNER_TEMP/axiom-compose/src')"
+            echo "from axiom_compose.cli import main"
+            echo "raise SystemExit(main())"
+          } > "$launcher"
+          chmod 0755 "$launcher"
+          "$launcher" --help > /dev/null
+
+      - name: Ask about a household without stated people
+        env:
+          AXIOM_REQUIRE_REAL_ENGINE: "1"
+          AXIOM_RULES_ENGINE_ROOT: ${{ runner.temp }}/program-engine
+          AXIOM_RULES_ENGINE_REF: ${{ env.PROGRAM_ENGINE }}
+          AXIOM_PROGRAM_RULES_ENGINE_ROOT: ${{ runner.temp }}/program-engine
+          AXIOM_PROGRAM_RULES_ENGINE_REF: ${{ env.PROGRAM_ENGINE }}
+          AXIOM_COMPOSE_EXECUTABLE: ${{ runner.temp }}/axiom-compose-launcher
+          AXIOM_COMPOSE_CHECKOUT: ${{ runner.temp }}/axiom-compose
+          AXIOM_COMPOSE_REF: ${{ env.COMPOSER }}
+        run: >-
+          .venv/bin/pytest -s -o addopts='' --tb=short
+          tests/test_program_engine_stops.py
