@@ -203,6 +203,30 @@ def test_flat_relation_and_table_share_one_input(tmp_path, looked_up):
     ]
 
 
+def test_two_addresses_with_one_short_name_keep_their_own_answers(tmp_path, looked_up):
+    """Both addresses end in ``paid``; only the full address says which file is meant."""
+    other = f"{BORROWER}#input.paid"
+    with_paid = BORROWER_MODULE.replace(">= 30", ">= 30 and paid")
+    months = {MONTHS: [{PAID: True, other: False}, {other: True, PAID: False}]}
+
+    built = dataset(pipeline(tmp_path / "both", _2=with_paid), months)
+
+    assert looked_up == [MONTHS, PAID, other, PAID, other]
+    assert [(item["name"], item["value"]["value"]) for item in built["inputs"]] == [
+        (PAID, True),
+        (other, False),
+        (other, True),
+        (PAID, False),
+    ]
+    # Where the second file has no such input, the first file's answer doesn't help.
+    with pytest.raises(ValueError) as error:
+        dataset(pipeline(tmp_path / "one"), months)
+    assert str(error.value) == (
+        "input `us:statutes/1/2#input.paid` does not resolve to an input slot "
+        "in statutes/1/2.yaml."
+    )
+
+
 UNPAID = f"{LOAN}#input.unpaid"
 NO_SLOT = (
     "input `us:statutes/1/1#input.unpaid` does not resolve to an input slot "
