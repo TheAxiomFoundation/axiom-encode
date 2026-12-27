@@ -39,6 +39,8 @@ import json
 import math
 import os
 import re
+import sqlite3
+from contextlib import closing
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
@@ -46,6 +48,7 @@ from typing import Any, Callable, Iterable, Mapping, Sequence
 
 import yaml
 
+from axiom_encode.failure_classes import PRE_ENCODE_BLOCKED_STATUS
 from axiom_encode.harness.encodebench_encoder_track import LOCAL_UNSIGNED_EVIDENCE
 from axiom_encode.harness.encodebench_facts import (
     QUEUE_ATTEMPT_SCHEMA,
@@ -78,6 +81,7 @@ from axiom_encode.harness.encodebench_starts import (
 from axiom_encode.harness.encodebench_stats import mcnemar_exact_p
 from axiom_encode.harness.encodebench_tags import compute_tags
 from axiom_encode.harness.eval_board import result_gate_pass
+from axiom_encode.harness.pre_encode_gate import CHECK_CONTEXT_INCOMPLETE
 
 REFERENCE_SCHEMA = "axiom-encode/encodebench-reference/v1"
 #: The panels beside the core (docs/encodebench-reference-v2.md).
@@ -118,6 +122,12 @@ SUBSTANTIVE_CLASSES = frozenset({"substantive", "mixed"})
 RESULTS_FILE_KEY = "_results_file"
 #: Statuses that count as a correct non-pass on a control unit.
 CONTROL_REFUSAL_STATUSES = ("refused", "non_computational", "deferred_only")
+#: Statuses of a unit without a measured attempt: outside every rate and pair.
+#: ``context_incomplete``: the pre-encode gate stopped a block of a page that is
+#: too long to show, before any model call. It is final; a rerun stops again.
+UNMEASURED_STATUSES = frozenset({"infra", "missing", CHECK_CONTEXT_INCOMPLETE})
+#: How the note record of such a stop starts; the gate's reason follows.
+CONTEXT_INCOMPLETE_NOTE = f"{CHECK_CONTEXT_INCOMPLETE}: "
 
 #: Site stages a failing unit can be placed in (``encodebench.org`` run v1).
 SITE_PROFILE_STAGES = (
@@ -956,7 +966,9 @@ class UnitOutcome:
 
     citation: str
     kind: str
-    status: str  # ok, refused, error, timeout, non_computational, deferred_only, infra, missing
+    #: ok, refused, error, timeout, non_computational, deferred_only, or one of
+    #: ``UNMEASURED_STATUSES``
+    status: str
     gate_pass: bool = False
     reviewer_yes: bool = False
     module_class: str | None = None
@@ -976,7 +988,7 @@ class UnitOutcome:
 
     @property
     def measured(self) -> bool:
-        return self.status not in ("infra", "missing")
+        return self.status not in UNMEASURED_STATUSES
 
     @property
     def control(self) -> bool:
@@ -1114,6 +1126,14 @@ def outcome_from_local_records(
     outcome.infra_attempts = len(attempts) - len(measured)
     outcome.attempts = len(measured)
     outcome.wall_seconds = sum(float(r["timing"]["wall_seconds"]) for r in attempts)
+    if (
+        records
+        and not measured
+        and record_status(records[-1]) == CHECK_CONTEXT_INCOMPLETE
+    ):
+        outcome.status = CHECK_CONTEXT_INCOMPLETE
+        outcome.note = str(records[-1]["note"])
+        return outcome
     if not attempts:
         notes = [r for r in records if r["kind"] == "note"]
         outcome.note = str(notes[-1]["note"]) if notes else None
@@ -1226,6 +1246,61 @@ def _check_for(checks: Mapping[str, str | None], message: str) -> str | None:
     return checks.get(key, checks.get(message))
 
 
+def record_status(record: Mapping[str, Any]) -> str:
+    """Exit status of an attempt record; ``context_incomplete`` or ``note`` else."""
+    if record["kind"] == "attempt":
+        return str(record["exit"]["status"])
+    if str(record["note"]).startswith(CONTEXT_INCOMPLETE_NOTE):
+        return CHECK_CONTEXT_INCOMPLETE
+    return "note"
+
+
+def context_incomplete_reason(
+    attempt_dir: Path, citation: str, timing: Mapping[str, Any]
+) -> str | None:
+    """The gate's reason when the folder proves a stop without a model call.
+
+    The same proof as ``context_incomplete_reason`` and ``classify`` of
+    ``scripts/local_encode_runner/runner.py``: a non-zero exit, no timeout, the
+    status, the enforced finding and a recorded count of zero attempts. The row
+    is the only one of the attempt's own database and names the unit. Anything
+    less is no proof, and the attempt stays an error.
+    """
+    if (
+        not timing["exit_code"]
+        or timing.get("timed_out_outer")
+        or timing.get("model_calls")
+    ):
+        return None
+    database = (Path(attempt_dir) / "encodings.db").resolve()
+    try:
+        with closing(sqlite3.connect(f"{database.as_uri()}?mode=ro", uri=True)) as con:
+            rows = con.execute(
+                "select citation, generation_attempt_count, outcome_json "
+                "from encoding_runs limit 2"
+            ).fetchall()
+        if len(rows) != 1:
+            return None
+        row_citation, count, outcome = rows[0]
+        outcome = json.loads(outcome)
+    except (sqlite3.Error, TypeError, ValueError):
+        return None
+    if row_citation != citation or count != 0 or not isinstance(outcome, dict):
+        return None
+    if outcome.get("status") != PRE_ENCODE_BLOCKED_STATUS:
+        return None
+    gate = outcome.get("pre_encode_gate")
+    findings = gate.get("findings") if isinstance(gate, dict) else None
+    for finding in findings if isinstance(findings, list) else []:
+        if (
+            isinstance(finding, dict)
+            and finding.get("check") == CHECK_CONTEXT_INCOMPLETE
+            and finding.get("enforce") is True
+        ):
+            return " ".join(str(finding.get("reason") or "no reason given").split())
+    return None
+
+
 def attempt_record(
     attempt_dir: Path,
     *,
@@ -1238,7 +1313,9 @@ def attempt_record(
     Reads ``timing.json`` (written by the runner) and ``eval-results.json``
     (the in-process ``EvalResult`` list the wrapper dumps; the last one is the
     result). A rate or auth signal makes the attempt ``infra``, and so does an
-    encode that stopped because it could not use the Codex login.
+    encode that stopped because it could not use the Codex login. A proven stop
+    of the pre-encode gate before any model call (``context_incomplete_reason``)
+    is a note record: the unit has no attempt.
     """
     timing = json.loads((attempt_dir / "timing.json").read_text(encoding="utf-8"))
     results_file = attempt_dir / "eval-results.json"
@@ -1248,6 +1325,17 @@ def attempt_record(
         else []
     )
     result = results[-1] if results else None
+    if result is None and not timing.get("rate_auth_signals"):
+        stop = context_incomplete_reason(attempt_dir, unit_obj["citation"], timing)
+        if stop is not None:
+            note = {
+                **common,
+                "kind": "note",
+                "unit": dict(unit_obj),
+                "attempt": None,
+                "note": CONTEXT_INCOMPLETE_NOTE + stop,
+            }
+            return note, None
     code = timing["exit_code"]
     record: dict[str, Any] = {
         **common,
@@ -1469,7 +1557,8 @@ def build_run(
     texts: Mapping[str, str],
     release: BoundRelease = NO_RELEASE,
 ) -> ReferenceRun:
-    """Records (one per attempt, a note per unit not run) and outcomes of a run folder.
+    """Records (one per attempt, a note per unit not run or stopped before a model
+    call) and outcomes of a run folder.
 
     Folder layout (``run_reference.py``): ``freeze.json``;
     ``attempts/<unit-slug>/`` (the measured attempt); ``attempts-infra/
@@ -1553,7 +1642,7 @@ def build_run(
             record, _ = attempt_record(
                 directory, unit_obj=unit_obj, common=common, attempt=1
             )
-            if record["exit"]["status"] != "infra":
+            if record_status(record) != "infra":
                 raise ReferenceError(
                     f"{directory}: attempts-infra holds a measured attempt"
                 )
@@ -1802,6 +1891,9 @@ def fold_row(
         },
         "units": len(outcomes),
         "units_measured": len(measured),
+        "context_incomplete": sum(
+            o.status == CHECK_CONTEXT_INCOMPLETE for o in outcomes
+        ),
         "attempts": sum(o.attempts for o in outcomes),
         "infra_attempts": sum(o.infra_attempts for o in outcomes),
         "gate_passes": sum(o.gate_pass for o in measured),
@@ -1883,7 +1975,7 @@ def _paired(
         if key == "gate_pass":
             # The gate result counts for every measured unit, an
             # audit-unmeasured gate pass included.
-            if {old["status"], unit["status"]} & {"infra", "missing"}:
+            if {old["status"], unit["status"]} & UNMEASURED_STATUSES:
                 continue
         elif old[key] is None or unit[key] is None:
             continue

@@ -125,10 +125,36 @@ _MACHINE_PATH_RE = re.compile(
 )
 
 
-def sanitize_engine_detail(detail: str, *, limit: int = MAX_ENGINE_DETAIL_CHARS) -> str:
-    """One bounded line of engine output with machine paths replaced."""
+#: The words that a compile issue puts before the engine's output.
+_COMPILE_FAILED_PREFIX = "Axiom rules engine compile failed: "
+#: One warning of the engine: a line that starts with ``warning[``.
+_ENGINE_WARNING_LINE_RE = re.compile(
+    rf"^({_COMPILE_FAILED_PREFIX})?warning\[[^\n]*(?:\n|\Z)", re.MULTILINE
+)
 
-    text = " ".join(str(detail or "").split())
+
+def without_engine_warnings(output: str) -> str:
+    """Engine output, or a compile issue, without the engine's warning lines.
+
+    The engine prints its warnings before the error that refuses a module, so
+    the first line of what is left is the error. Output that has no warning, or
+    nothing but warnings, comes back unchanged.
+    """
+
+    text, warnings = _ENGINE_WARNING_LINE_RE.subn(r"\1", output)
+    text = text.strip()
+    if not warnings or text in ("", _COMPILE_FAILED_PREFIX.strip()):
+        return output
+    return text
+
+
+def sanitize_engine_detail(detail: str, *, limit: int = MAX_ENGINE_DETAIL_CHARS) -> str:
+    """One bounded line of engine output with machine paths replaced.
+
+    Warnings are left out when an error follows: they could fill the bound.
+    """
+
+    text = " ".join(without_engine_warnings(str(detail or "")).split())
     text = _MACHINE_PATH_RE.sub("<path>", text)
     if len(text) > limit:
         text = text[: limit - 3].rstrip() + "..."

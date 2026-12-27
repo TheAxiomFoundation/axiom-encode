@@ -23,6 +23,7 @@ from axiom_encode.harness.validator_pipeline import (
     extract_typed_numeric_occurrences_from_text,
     numeric_value_is_grounded,
 )
+from tests.reviewed_row_fixtures import duty_rows
 
 CFR = "us/regulation/7/273/4"
 SOURCE = """\
@@ -34,7 +35,9 @@ SOURCE = """\
 """
 
 
-def _analyze(content: str, source: str = SOURCE, citation: str = CFR):
+def _analyze(
+    content: str, source: str = SOURCE, citation: str = CFR, reviewed_duty_rows=None
+):
     return analyze_complete_source_unit(
         content,
         source,
@@ -47,6 +50,7 @@ def _analyze(content: str, source: str = SOURCE, citation: str = CFR):
             extract_typed_numeric_occurrences_from_text, profile="en-US"
         ),
         extract_named_scalars=extract_named_scalar_occurrences,
+        reviewed_duty_rows=reviewed_duty_rows,
         numeric_value_is_grounded=numeric_value_is_grounded,
     )
 
@@ -167,7 +171,12 @@ def test_a_precise_deferral_covers_the_branches_it_listed():
     )
 
     rejected = _analyze(imprecise, source, "us-la/statute/47:295")
-    accepted = _analyze(precise, source, "us-la/statute/47:295")
+    accepted = _analyze(
+        precise,
+        source,
+        "us-la/statute/47:295",
+        duty_rows("us-la/statute/47:295", source, ("c",)),
+    )
 
     _own, pending = completeness.split_imprecise_deferral_branches(
         _findings(rejected, "deferral")[0]
@@ -254,15 +263,15 @@ def test_us_deferral_retry_shape_uses_a_us_example():
     result = _analyze(_module(IMPRECISE_A))
     deferral = _findings(result, "deferral")[0]
 
-    assert "output: us:statutes/26/24/c/1#ctc_qualifying_child" in deferral
-    assert "26 U.S.C. 152(c)" in deferral
+    assert "output: us:statutes/26/63/g#marital_status" in deferral
+    assert "26 U.S.C. 7703" in deferral
     assert "de:statutes" not in deferral
     assert "EStG" not in deferral
 
     german = completeness._imprecise_deferral_retry_shape(
         corpus_citation_path="de/statute/estg/32a", path=("6",)
     )
-    assert "output: de:statutes/estg/32a/6#surviving_spouse_splitting_tax" in german
+    assert "output: de:statutes/estg/99/1#spousal_assessment" in german
     assert "us:statutes" not in german
 
 

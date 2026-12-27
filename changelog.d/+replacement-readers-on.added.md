@@ -1,0 +1,1 @@
+Turn on the readers of the reviewed replacement lane: the signed replacement receipt, the signed pin refresh (also over a manual owner) and whole-tree validation. The writer stays off, so no replacement can be signed.
