@@ -423,6 +423,19 @@
       "why": "Without such an outline the check can't ask for each subsection by its number, so a module can leave one out without a finding."
     },
     {
+      "category": "complete-source-unit:structure",
+      "cause": "encoder_output",
+      "enforcement": "advisory",
+      "fix": "Look at each place. If a paragraph begins there that states a rule, and the module doesn't have the rule, encode it.",
+      "gate": "ci",
+      "id": "complete-source-unit:structure/paragraph-after-reference",
+      "requires": "The module covers each place where a paragraph may begin inside a line after a finished sentence and that the unit's outline doesn't have.",
+      "severity": "important",
+      "site": "axiom_encode/harness/paragraph_after_reference.py:paragraph_after_reference_issues",
+      "title": "The check couldn't tell whether a rule covers a place in the source",
+      "why": "The outline leaves a paragraph out when a reference stands shortly before it, so no other finding asks for it. This check reads few forms of citation, and the place can be no paragraph at all."
+    },
+    {
       "category": "complete-source-unit:t1170-evidence",
       "cause": "encoder_output",
       "fix": "Correct the complete source-bound module and companion, then rerun ordinary validation with the authenticated release and pinned engine. Keep source roles, exact provider lineage, and failed evidence intact.",
