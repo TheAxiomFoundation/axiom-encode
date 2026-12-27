@@ -96,6 +96,13 @@ def test_an_amount_of_the_neighbour_page_proves_no_number(atoms):
     assert _numbers(875, *atoms) == []
 
 
+def test_a_number_that_the_unit_prints_too_stays_proven():
+    after = REST.replace("$875", "$20")
+    texts = {"proof_source_texts": TEXTS | {AFTER: after}}
+    atom = (AFTER, "the income is above $20 a month.")
+    assert _numbers(20, atom, **texts, neighbour_pages={AFTER: after}) == []
+
+
 def test_a_quote_over_the_break_before_the_unit_proves_no_number():
     before = "The worker adds $615"
     quote = [(DOCUMENT, "adds $615\n\nThe home is owned.")]

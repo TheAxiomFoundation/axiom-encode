@@ -11655,7 +11655,7 @@ def _contains_a_unit(citation_path: str, unit_paths: Iterable[str]) -> bool:
 def _quotes_text_of(words: str, page: str) -> bool:
     """Whether a quote holds text of ``page``: it stands on that page, it runs over
     a page break and starts or ends with the page's own end or start, or it holds
-    the whole page."""
+    the whole page. One word at the edge is enough: "... is" and then "$875"."""
 
     if _source_evidence_fragment_is_body_bound(words, page):
         return True

@@ -952,10 +952,11 @@ _NEIGHBOUR_PAGE_USE = """\
   exception, a direction, or an item of the cut list that the rule needs ("all of
   the following", "any of", "unless"). Use an input that names the real fact.
 - All else on the neighbour page belongs to that page: an item of the cut list
-  that is a rule of its own, every other sentence, and every number: an amount, a
-  percent, an age, a number of days. Never state such a number in this unit's
-  module, also when the cut sentence leads to it: import that page's rule when the
-  workspace has it, or else use an input that names the fact or the amount."""
+  that is a rule of its own, every other sentence, and every number that this unit
+  does not print too: an amount, a percent, an age, a number of days. Never state
+  such a number in this unit's module, also when the cut sentence leads to it:
+  import that page's rule when the workspace has it, or else use an input that
+  names the fact or the amount."""
 _NEIGHBOUR_PAGE_SCOPE = """\
 - The unit to encode is still `./source.txt` alone. Encode no rule, amount or
   result of the neighbour page; the next line says which limits count."""
@@ -1047,7 +1048,7 @@ Surrounding context: NOT SHOWN. The source slice is one block of a manual page, 
             "the RuleSpec contradicts or drops a condition, exception or direction "
             "that the other part of the cut sentence or list states for a rule of "
             "this slice, also when it is an item of the cut list that this rule needs "
-            '("all of the following", "any of", "unless"); or it states an amount '
+            '("all of the following", "any of", "unless"); or it states a number '
             "that only the neighbour page prints as a value of this slice."
         )
         whole = (
