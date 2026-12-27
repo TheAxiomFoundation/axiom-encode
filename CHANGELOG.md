@@ -1,3 +1,9 @@
+## 0.2.2566
+
+- Take a sum or count over rows whose condition is a rule of the person (#3341)
+- Take the asserted value of an amount that is one sum over rows or one table cell (#3288)
+- Let a reviewed entry cover a row of SNAP amounts with a month and "or more" (#3342)
+
 ## 0.2.2565
 
 - Add reviewed entries for 57 pages of South Carolina's SNAP manual (#3347)
