@@ -5,7 +5,11 @@ working tree, no network, no GitHub API) and writes one line per landed
 corpus citation in the format of a local runner ``results.jsonl``:
 
     {"citation": "...", "outcome": "already_cited_on_main",
-     "ended_utc": "<commit time>", "rulespec_commit": "<sha>", "modules": [...]}
+     "ended_utc": "<landing time>", "rulespec_commit": "<sha>", "modules": [...]}
+
+``ended_utc`` is the time of the newest commit on the first-parent line of
+the ref that changed one of the citation's modules (one ``git log`` pass),
+so a new landing changes only the lines of its own citations.
 
 ``queue attempts publish --results rulespec-main=landed.jsonl`` publishes the
 file. ``already_cited_on_main`` maps to the attempt outcome ``blocked``, and a
@@ -20,9 +24,11 @@ and every entry of ``module.source_verification.corpus_citation_paths``. A
 ``corpus_citation_path`` inside a rule (``source:`` of one formula) names text
 that the module uses, not the unit it encodes, and is not read.
 
-Fail closed: a module file that is not valid YAML, or a citation that is not
-a valid queue citation, refuses the whole run, so a publish never loses the
-landed units of one bad file without notice.
+Fail closed: a module file that is not valid YAML, a module file that is not
+a regular file (mode 100644), a citation that is not a valid queue citation,
+and a module with no module-level citation (unless ``--allow-uncited`` names
+it) refuse the whole run, so a publish never loses the landed units of one
+bad file without notice.
 """
 
 from __future__ import annotations
@@ -46,7 +52,7 @@ from axiom_encode.encode_queue.model import QueueError
 LANDED_OUTCOME = "already_cited_on_main"
 # The label to publish the file with (``--results rulespec-main=FILE``).
 DEFAULT_LABEL = "rulespec-main"
-_RULESPEC_FORMAT = re.compile(rb"^format:\s*rulespec/", re.M)
+_RULESPEC_FORMAT = re.compile(rb"^format:[ \t]*[\"']?rulespec/", re.M)
 _COMMIT_RE = re.compile(r"[0-9a-f]{40}")
 _KEEP_GIT_ENV = ("GIT_SSH", "GIT_SSH_COMMAND", "GIT_SSL_CAINFO", "GIT_SSL_CAPATH")
 _LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
@@ -130,11 +136,39 @@ def _citations(document: Any) -> tuple[list[str], str]:
     return found, kind
 
 
-def landed(repo: Path, ref: str) -> dict[str, Any]:
+def _last_changes(repo: Path, commit: str) -> dict[str, str]:
+    """Path -> the time of the newest commit on the first-parent line of
+    ``commit`` that changed it (the time it landed on main, for a merge),
+    in one ``git log`` pass. A path that the log does not reach (a shallow
+    clone) is left out; the caller uses the commit time for it."""
+
+    raw = _git(
+        repo, "log", "--first-parent", "-m", "--no-renames", "--name-only", "-z",
+        "--format=%x01%ct", commit,
+    )  # fmt: skip
+    times: dict[str, str] = {}
+    current = None
+    for token in raw.split(b"\0"):
+        if token.startswith(b"\x01"):
+            seconds = int(token[1:].decode())
+            current = model.format_time(datetime.fromtimestamp(seconds, UTC))
+            continue
+        path = token.lstrip(b"\n").decode("utf-8", "replace")
+        if path and current is not None:
+            times.setdefault(path, current)
+    return times
+
+
+def landed(
+    repo: Path, ref: str, *, allow_uncited: tuple[str, ...] = ()
+) -> dict[str, Any]:
     """The landed citations of ``ref`` in the git repository ``repo``.
 
     Returns the commit, its time, per citation the module paths that name
-    it, and counts. Raises :class:`QueueError` on a bad file or citation.
+    it and the time the newest of them last changed on the first-parent
+    line, and counts. Raises :class:`QueueError` on a bad file or citation,
+    a module file that is not a regular file (mode 100644), and a module
+    with no module-level citation unless ``allow_uncited`` names its path.
     """
 
     if not ref or ref.startswith("-"):
@@ -158,13 +192,18 @@ def landed(repo: Path, ref: str) -> dict[str, Any]:
         meta, _, raw_path = item.partition(b"\t")
         mode, kind, sha = meta.decode().split()
         path = raw_path.decode("utf-8", "replace")
-        if kind == "blob" and mode == "100644" and _is_module_path(path):
+        if kind == "blob" and _is_module_path(path):
+            if mode != "100644":
+                # An executable or a link under a module name: never read
+                # around it (fail closed).
+                raise QueueError(f"{path} has mode {mode}, not a regular file")
             blobs.append((path, sha))
     contents = _git(
         repo, "cat-file", "--batch", data="".join(f"{s}\n" for _, s in blobs).encode()
     )
     counts: Counter[str] = Counter(yaml_files=len(blobs))
     by_citation: dict[str, list[str]] = {}
+    uncited: list[str] = []
     position = 0
     for path, sha in blobs:
         end = contents.index(b"\n", position)
@@ -186,6 +225,8 @@ def landed(repo: Path, ref: str) -> dict[str, Any]:
         except QueueError as error:
             raise QueueError(f"{path}: {error}") from None
         counts[f"modules_{how}"] += 1
+        if not found:
+            uncited.append(path)
         for citation in found:
             try:
                 model.check_citation(citation)
@@ -194,10 +235,36 @@ def landed(repo: Path, ref: str) -> dict[str, Any]:
                     f"{path} names an invalid corpus citation {citation!r:.80}"
                 ) from None
             by_citation.setdefault(citation, []).append(path)
+    allowed = set(allow_uncited)
+    refused = sorted(set(uncited) - allowed)
+    if refused:
+        listed = ", ".join(refused[:20])
+        if len(refused) > 20:
+            listed += f", and {len(refused) - 20} more"
+        raise QueueError(
+            f"{len(refused)} module(s) name no module-level corpus citation, so "
+            f"their units would stay free: {listed}. Accept a module by name "
+            "with --allow-uncited PATH"
+        )
+    unused = sorted(allowed - set(uncited))
+    if unused:
+        raise QueueError(
+            f"--allow-uncited names no uncited module: {', '.join(unused)}"
+        )
+    changes = _last_changes(repo, commit)
+    times = {
+        c: max(changes.get(p, committed_at) for p in by_citation[c])
+        for c in by_citation
+    }
+    counts["modules_time_from_commit"] = sum(
+        1 for paths in by_citation.values() for p in paths if p not in changes
+    )
     per_jurisdiction = Counter(c.split("/", 1)[0] for c in by_citation)
     return {
         "rulespec_commit": commit,
         "committed_at": committed_at,
+        "accepted_uncited": sorted(uncited),
+        "times": {c: times[c] for c in sorted(times)},
         "citations": {c: sorted(by_citation[c]) for c in sorted(by_citation)},
         "counts": {
             **{key: counts[key] for key in sorted(counts)},
@@ -218,7 +285,7 @@ def results_lines(result: dict[str, Any]) -> list[str]:
             {
                 "citation": citation,
                 "outcome": LANDED_OUTCOME,
-                "ended_utc": result["committed_at"],
+                "ended_utc": result["times"][citation],
                 "rulespec_commit": result["rulespec_commit"],
                 "modules": paths,
             },
@@ -247,6 +314,15 @@ def _parser() -> argparse.ArgumentParser:
         default="origin/main",
         help="The commit to read (default origin/main). Fetch it first.",
     )
+    parser.add_argument(
+        "--allow-uncited",
+        action="append",
+        default=[],
+        metavar="PATH",
+        help="Accept this module (a path in the repository) although it names "
+        "no module-level corpus citation. Repeat for each. Without it such a "
+        "module refuses the run.",
+    )
     action = parser.add_mutually_exclusive_group(required=True)
     action.add_argument("--output", type=Path, help="Write the results file here.")
     action.add_argument(
@@ -258,7 +334,9 @@ def _parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     try:
-        result = landed(args.rulespec, args.ref)
+        result = landed(
+            args.rulespec, args.ref, allow_uncited=tuple(args.allow_uncited)
+        )
     except QueueError as error:
         print(f"landed: refused: {error}", file=sys.stderr)
         return 1
@@ -267,6 +345,7 @@ def main(argv: list[str] | None = None) -> int:
         "committed_at": result["committed_at"],
         "counts": result["counts"],
         "citations_per_jurisdiction": result["citations_per_jurisdiction"],
+        "accepted_uncited": result["accepted_uncited"],
     }
     if args.dry_run:
         print(json.dumps({**summary, "written": None}, indent=1, sort_keys=True))

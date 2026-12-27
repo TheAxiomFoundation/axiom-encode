@@ -602,14 +602,19 @@ What a published attempt does:
 
 A module on RuleSpec main must keep every party from encoding its unit
 again. Inside the queue, `build` and `seed` already drop such units. For a
-unit outside the queue, publish the landed modules as attempts:
+unit outside the queue, publish the landed modules as attempts, **with
+`--scope all`**: a list filtered to the queue keeps only the rows that touch
+a unit of the queue, so without it the landed rows of every other unit are
+dropped (the scope comes with #3379, which goes first):
 
 ```text
 uv run python scripts/landed_attempts.py --rulespec <rulespec-us git repository> \
-  --ref origin/main --dry-run                  # the counts only; writes nothing
+  --ref origin/main --allow-uncited us/statutes/42/1437l.yaml \
+  --dry-run                                    # the counts only; writes nothing
 uv run python scripts/landed_attempts.py --rulespec <rulespec-us git repository> \
-  --ref origin/main --output landed.jsonl
-axiom-encode queue ... attempts publish --results run-r1=... ... \
+  --ref origin/main --allow-uncited us/statutes/42/1437l.yaml \
+  --output landed.jsonl
+axiom-encode queue ... attempts publish --scope all --results run-r1=... ... \
   --results rulespec-main=landed.jsonl --person <login>
 ```
 
@@ -622,18 +627,29 @@ axiom-encode queue ... attempts publish --results run-r1=... ... \
   its `module.source_verification.corpus_citation_path` and every entry of
   `module.source_verification.corpus_citation_paths`. A
   `corpus_citation_path` inside a rule (the source of one formula) names
-  text that the module uses, not its unit, and is not read.
-- **Fail closed.** A module file that is not valid YAML, a
+  text that the module uses, not its unit, and is not read. A quoted
+  `format:` value (`"rulespec/v1"`) counts too.
+- **Fail closed.** A module file that is not valid YAML, a module file that
+  is not a regular file (mode 100644; an executable or a link), a
   `corpus_citation_paths` that is not a list, or a citation that is not a
-  valid queue citation refuses the whole run. No file is written.
+  valid queue citation refuses the whole run. So does a module with no
+  module-level citation (none, or only `corpus_citation_paths: []`): its
+  path is printed, and `--allow-uncited PATH` (repeatable) accepts it by
+  name; the summary lists each accepted module (`accepted_uncited`), and a
+  name that is not an uncited module is refused. On `rulespec-us` main of
+  2026-12-27 one such module exists: `us/statutes/42/1437l.yaml`. No file
+  is written.
 - **The output** is a runner `results.jsonl`: one line per citation, sorted,
-  with `outcome` `already_cited_on_main`, `ended_utc` = the commit time, and
-  no `encoder_version`. The publish maps it to `blocked` with no version,
+  with `outcome` `already_cited_on_main`, `ended_utc` = the time of the
+  newest commit on the first-parent line of the ref that changed one of the
+  citation's modules (its landing; one `git log` pass, a fraction of a
+  second), and no `encoder_version`. The publish maps it to `blocked` with no version,
   which blocks **every** encoder version; the tree rule blocks the units
   above and below the citation too. Extra fields (`rulespec_commit`,
   `modules`) stay on the machine: the publish reads only the four fields.
   The same commit gives the same file, so a publish with no new landing
-  writes nothing.
+  writes nothing, and a new landing changes only the lines of its own
+  citations.
 - **Size** on `rulespec-us` main of 2026-12-27: 5,584 modules, 18,885
   citations, about 5 seconds.
 - A module removed from main (for example by a replacement) drops its

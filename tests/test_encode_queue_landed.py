@@ -35,7 +35,9 @@ def module(citation: str | None = None, *, plural: list[str] | None = None) -> s
     verification = ""
     if citation is not None:
         verification += f"    corpus_citation_path: {citation}\n"
-    if plural is not None:
+    if plural == []:
+        verification += "    corpus_citation_paths: []\n"
+    elif plural is not None:
         verification += "    corpus_citation_paths:\n" + "".join(
             f"      - {c}\n" for c in plural
         )
@@ -141,9 +143,9 @@ def test_a_dry_run_prints_counts_and_writes_nothing(tmp_path, capsys):
     summary = json.loads(capsys.readouterr().out)
     assert summary["written"] is None
     counts = summary["counts"]
-    # An empty plural field is no field: us-nh/manual/a.yaml is singular.
-    assert (counts["modules_singular"], counts["modules_plural"]) == (2, 1)
-    assert "modules_both" not in counts
+    # us-nh/manual/a.yaml has both fields, the plural one empty.
+    assert (counts["modules_singular"], counts["modules_plural"]) == (1, 1)
+    assert counts["modules_both"] == 1
     assert summary["citations_per_jurisdiction"] == {"us": 3, "us-nh": 1}
     assert sorted(p.name for p in tmp_path.iterdir()) == before
     with pytest.raises(SystemExit):
@@ -199,3 +201,112 @@ def test_the_time_is_the_commit_time_so_a_rerun_is_the_same_file(tmp_path, capsy
     assert {json.loads(x)["ended_utc"] for x in one.read_text().splitlines()} == {
         expected
     }
+
+
+# ------------------------------------------------------- second review
+
+
+def test_an_uncited_module_refuses_the_run_unless_named(tmp_path, capsys):
+    """Known-bad: the first head counted a module with no module-level
+    citation and went on, so its unit stayed free for every party."""
+
+    files = {
+        **standard_files(),
+        "us/statutes/42/1437l.yaml": module(),
+        "us/statutes/42/empty.yaml": module(plural=[]),
+    }
+    repo = rulespec_repo(tmp_path, files)
+    base_argv = ["--rulespec", str(repo), "--ref", "main", "--dry-run"]
+    assert landed.main(base_argv) == 1
+    err = capsys.readouterr().err
+    assert "2 module(s) name no module-level corpus citation" in err
+    assert "us/statutes/42/1437l.yaml" in err and "us/statutes/42/empty.yaml" in err
+    one = ["--allow-uncited", "us/statutes/42/1437l.yaml"]
+    assert landed.main([*base_argv, *one]) == 1
+    assert "us/statutes/42/empty.yaml" in capsys.readouterr().err
+    both = [*one, "--allow-uncited", "us/statutes/42/empty.yaml"]
+    assert landed.main([*base_argv, *both]) == 0
+    summary = json.loads(capsys.readouterr().out)
+    assert summary["accepted_uncited"] == [
+        "us/statutes/42/1437l.yaml",
+        "us/statutes/42/empty.yaml",
+    ]
+    # 1437l has no field; empty.yaml has `corpus_citation_paths: []` only.
+    assert summary["counts"]["modules_none"] == 1
+    assert summary["counts"]["modules_plural"] == 2
+    # A name that is not an uncited module is refused, not ignored.
+    wrong = [*both, "--allow-uncited", "us/regulation/7/273/9/d.yaml"]
+    assert landed.main([*base_argv, *wrong]) == 1
+    assert "names no uncited module" in capsys.readouterr().err
+
+
+def test_a_module_file_that_is_not_a_regular_file_refuses_the_run(tmp_path, capsys):
+    """Known-bad: the first head skipped such a file without a word."""
+
+    import os
+
+    repo = rulespec_repo(tmp_path, standard_files())
+    (repo / "us/regulation/7/273/9/d.yaml").chmod(0o755)
+    git(repo, "add", "-A")
+    git(repo, "commit", "--quiet", "-m", "executable")
+    argv = ["--rulespec", str(repo), "--ref", "main", "--dry-run"]
+    assert landed.main(argv) == 1
+    assert "has mode 100755, not a regular file" in capsys.readouterr().err
+    (repo / "us/regulation/7/273/9/d.yaml").chmod(0o644)
+    os.symlink("d.yaml", repo / "us/regulation/7/273/9/e.yaml")
+    git(repo, "add", "-A")
+    git(repo, "commit", "--quiet", "-m", "link")
+    assert landed.main(argv) == 1
+    assert "e.yaml has mode 120000" in capsys.readouterr().err
+
+
+def test_a_quoted_format_is_a_module(tmp_path, capsys):
+    """Known-bad: ``format: "rulespec/v1"`` was not read as a module."""
+
+    quoted = module("us/regulation/7/273/11").replace(
+        "format: rulespec/v1", 'format: "rulespec/v1"'
+    )
+    single = module("us/regulation/7/273/12").replace(
+        "format: rulespec/v1", "format: 'rulespec/v1'"
+    )
+    repo = rulespec_repo(tmp_path, {"us/a.yaml": quoted, "us/b.yaml": single})
+    output = tmp_path / "landed.jsonl"
+    argv = ["--rulespec", str(repo), "--ref", "main", "--output", str(output)]
+    assert landed.main(argv) == 0
+    capsys.readouterr()
+    assert [json.loads(x)["citation"] for x in output.read_text().splitlines()] == [
+        "us/regulation/7/273/11",
+        "us/regulation/7/273/12",
+    ]
+
+
+def test_each_line_has_the_time_its_module_last_landed(tmp_path, capsys, clock):
+    """Known-bad: the first head gave every line the time of the ref, so
+    every landing rewrote every line of the published list."""
+
+    repo = rulespec_repo(tmp_path, standard_files())
+    first = int(git(repo, "log", "-1", "--format=%ct"))
+    new = repo / "us/regulation/7/273/13.yaml"
+    new.write_text(module("us/regulation/7/273/13"))
+    git(repo, "add", "-A")
+    environment = {"GIT_COMMITTER_DATE": f"{first + 86400} +0000"}
+    import os
+    import subprocess
+
+    subprocess.run(
+        ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com",
+         "commit", "--quiet", "-m", "land 13"],
+        check=True, env={**os.environ, **environment},
+    )  # fmt: skip
+    output = tmp_path / "landed.jsonl"
+    argv = ["--rulespec", str(repo), "--ref", "main", "--output", str(output)]
+    assert landed.main(argv) == 0
+    capsys.readouterr()
+    times = {
+        json.loads(x)["citation"]: json.loads(x)["ended_utc"]
+        for x in output.read_text().splitlines()
+    }
+    old = model.format_time(datetime.fromtimestamp(first, UTC))
+    later = model.format_time(datetime.fromtimestamp(first + 86400, UTC))
+    assert times.pop("us/regulation/7/273/13") == later
+    assert set(times.values()) == {old}
