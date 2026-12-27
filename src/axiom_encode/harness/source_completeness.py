@@ -11774,7 +11774,8 @@ def _analyze_rulespec_payload(
         imported_export_bindings,
         extract_numeric_occurrences,
     )
-    if readings:
+    # A condition that other modules decide says nothing about a formula.
+    if any(row["reading"] != "decided_elsewhere" for row in readings):
         formula_branches = tuple(principal_formula_clause_rules)
     if principal_rules:
         companion_issues.extend(

@@ -12,7 +12,7 @@ RULE = (
 QUESTION = (
     "\n13. **Reasons**: Non-blocking: a `reading` (alternatives too), `basis`, "
     "`reason`, summary or description resting on a drafting note, instruction or "
-    "review, not the law.\n\nScoring rubric:"
+    "review, not the law.\n"
 )
 
 

@@ -2303,6 +2303,7 @@ Review the file holistically for:
 11. **Editorial omission fallback**: If the embedded source text is only an editorial omission or dotted ellipsis with no operative rule content for the target slice, a top-level `status: deferred` fallback is acceptable and should not be failed merely for lacking a computable rule body.
 12. **Subject-to qualification placeholders**: When a slice says `Subject to paragraphs ...` and the cited provisions are not available in the workspace, paragraph-specific local inputs can be acceptable for an isolated slice artifact so long as they preserve the cited paragraph numbers and the branch-specific legal effect. Prefer imports when available, but do not fail solely because the file cannot import unavailable cited paragraphs.
 13. **Reasons**: Non-blocking: a `reading` (alternatives too), `basis`, `reason`, summary or description resting on a drafting note, instruction or review, not the law.
+14. **Amounts for each group**: Where a yes/no or a category chooses between printed amounts, look up in the source which amount belongs to which, and name each pair in `reasoning`.
 
 Scoring rubric:
 - 9-10: strong, promotion-ready
