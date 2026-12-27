@@ -362,47 +362,57 @@ def test_the_things_of_somebody_on_the_list_are_a_list_too(
     )
 
 
-def test_a_filter_may_count_what_it_filters(program: Program) -> None:
+@pytest.mark.parametrize(
+    ("formula", "odd"),
+    [
+        # Another function on a list, or one that the pinned engines read differently.
+        ("if asked: min_where(member_of_home, pay, adult) else: 0", "member_of_home"),
+        ("if asked: max_where(member_of_home, pay, adult) else: 0", "member_of_home"),
+        ("only_related(member_of_home, pay)", "member_of_home"),
+        ("len(member_of_home.pay)", "len"),
+        ("count_where(member_of_home, not adult)", "count_where"),
+        ("sum_where(member_of_home, pay)", "sum_where"),
+        ("sum(pay)", "sum"),
+        ("len(None)", "None"),
+        # One name has one meaning.
+        ("sum(member_of_home.paid)", "paid"),
+        ("count_where(member_of_home, paid)", "paid"),
+        ("if paid == true: 1 else: 0", "paid"),
+        # A word that the tree of the formula doesn't show, or shows as something else.
+        ("if case > 0: 1 else: 0", "case"),
+        ("match 0:\n    size => 1\n    _ => 0", "size"),
+        ("size/rooms + 1", "size/rooms"),
+        ("null + 1", "null"),
+    ],
+)
+def test_a_formula_has_only_what_the_program_knows(
+    program: Program, formula: str, odd: str
+) -> None:
+    paid = _of("paid", "Payment", "Person")
+    helpers = [
+        _rule(name, "Household", "Integer", "len(member_of_home)")
+        for name in ("case", "size", "rooms")
+    ]
+    out = _rule("out", "Household", "Integer", formula)
+    program.file("root", RELATION, paid, *helpers, out)
+    program.map()
+    refused = [why for why in program.reasons() if why.startswith("rule out: ")]
+    assert len(refused) == 1
+    assert f"has the word {odd}, " in refused[0] or f"has {odd} otherwise" in refused[0]
+
+
+@pytest.mark.parametrize(
+    "formula", ["len(payees) > 1", "payees", "count_where(payees, adult) > 1"]
+)
+def test_a_filter_asks_about_no_list(program: Program, formula: str) -> None:
     payees = _of("payees", "Person", "Payment")
-    multi = _filter("multi", "payees", "len(payees) > 1", "Person", "Payment")
-    out = _yes("out", "len(multi) > 0", entity="Payment")
-    program.file("root", payees, multi, out)
+    some = _filter("some", "payees", formula, "Person", "Payment")
+    program.file("root", payees, some, _yes("out", "len(some) > 0", entity="Payment"))
     program.map()
-    assert _reads_things(program) == (
-        f"people payees: {MANUAL}/root#multi reads a list of Payment of a Person"
+    assert any(
+        why.startswith(f"rule some: {MANUAL}/root#some has ") and " in a filter" in why
+        for why in program.reasons()
     )
-
-
-def test_a_filter_may_ask_for_a_member_of_another_list(program: Program) -> None:
-    # The engine takes the bare name for the list, and finds nobody on it.
-    seniors = _of("seniors", "Person", "Household")
-    old = _filter("old", "member_of_home", "seniors", "Person", "Household")
-    program.file("root", RELATION, seniors, old, _yes("out", "len(old) > 0"))
-    program.map()
-    [reason] = program.reasons()
-    assert reason.startswith(
-        f"people seniors: {MANUAL}/root#old asks for the Household of a Person"
-    )
-
-
-def test_a_list_may_have_the_name_of_a_word(program: Program) -> None:
-    out = _rule("out", "Household", "Integer", "len(case)")
-    program.file("root", _of("case", "Payment", "Household"), out)
-    program.map()
-    assert _reads_things(program) == (
-        f"people case: {MANUAL}/root#out reads a list of Payment of a Household"
-    )
-
-
-def test_a_value_with_the_name_of_a_list_is_no_list(program: Program) -> None:
-    unused = _of("payment", "Payment", "Household")
-    program.file("root", RELATION, unused, _usd("out", "sum(member_of_home.payment)"))
-    program.map()
-    write_facts(program.root, {"payment": ("Person", "amount")}, program.lists())
-    result = program.assemble()
-    assert result.refusals == []
-    [people] = result.report["lists"]
-    assert people["fills"] == [f"{MANUAL}/root#relation.member_of_home"]
 
 
 def test_an_answer_about_one_thing_reads_no_list(program: Program) -> None:

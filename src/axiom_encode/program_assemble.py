@@ -62,8 +62,7 @@ whether it holds everybody or only some of the people, and which other relations
 hold the same people. Some counts have no stop at all, and are refused: in a
 relation that the reader's own file doesn't declare, where the engine may find
 nobody; of a person's household, unless that person was counted in it; of the
-people of somebody else than the answer is about; and of things, such as payments,
-because a list that nobody gave looks like an empty one.
+people of somebody else than the answer is about.
 
 The command never writes into the checkout. ``--dry-run`` or ``--check`` is
 required. ``--dry-run`` prints the report (slots, fills, unfilled slots, landed modules that no
@@ -159,9 +158,9 @@ from axiom_encode.program_formula_use import (
     formula_names,
     formula_relations,
     formula_uses,
-    lists_read,
     measure_of,
     misfit,
+    not_understood,
 )
 from axiom_encode.program_stops import (
     ALWAYS,
@@ -443,8 +442,7 @@ def formula_reads(text: str) -> set[str]:
 
     parsed = formula_names(text or "")
     if parsed is not None:
-        lists = formula_relations(text or "")
-        return {name for name in parsed if name in lists or name not in _FORMULA_WORDS}
+        return {name for name in parsed if name not in _FORMULA_WORDS}
     names = formula_identifiers(text or "")
     called = set(_CALL.findall(text or ""))
     reads: set[str] = set()
@@ -1503,6 +1501,16 @@ def _rule_refusals(result: Walk, dated: Mapping[Rule, list[str]]) -> list[Refusa
                 why.append("states no unit")
         if any(formula_names(formula) is None for formula in rule.formulas):
             why.append("has a formula that cannot be read")
+        why += dict.fromkeys(
+            odd
+            for formula in rule.formulas
+            for odd in not_understood(
+                formula,
+                formula_reads(formula),
+                result.relations,
+                of_a_filter=rule.source is not None,
+            )
+        )
         why += dated.get(rule, ())
         if rule.kind == _PARAMETER_KIND:
             others = [read for read in rule.reads if read in result.reached]
@@ -1622,13 +1630,9 @@ def _people_counted(
             continue
         seen.add((reader, through))
         bases: set[Rule] = set()
-        source = _short(reader.source) if reader.source is not None else None
-        lists = {
-            name
-            for formula in reader.formulas
-            for name in lists_read(formula, homes, of_a_filter=source is not None)
-        }
-        for name in sorted(lists | ({source} & homes.keys())):
+        for name in reader.reads:
+            if name not in homes:
+                continue
             home = _relation_of(reader, name, homes)
             if home is None:
                 files = " and ".join(item.module for item in homes[name])
@@ -1646,7 +1650,7 @@ def _people_counted(
                 continue
             bases.add(base)
             queue.append((home, base))
-            if name not in lists:
+            if reader.source is not None and _short(reader.source) == name:
                 continue  # what a filter filters is counted by its reader
             if stopless := _count_misfit(reader, base, output, through):
                 against.append((name, stopless))
@@ -1654,8 +1658,8 @@ def _people_counted(
                 people.add(base)
         inside = next(iter(bases)) if len(bases) == 1 else None
         for name in reader.reads:
-            rule = known.get(name)
-            if rule is None or _is_relation(rule):
+            rule = known.get(name) if name not in homes else None
+            if rule is None:
                 continue
             same = _own_entity(rule) in (None, _own_entity(reader))
             queue.append((rule, through if same else inside))
