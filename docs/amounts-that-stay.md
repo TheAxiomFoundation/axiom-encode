@@ -142,12 +142,30 @@ An entry covers nothing any more, and `check` fails and names it, if
 
 Take the entry out, or have it read again.
 
-`check` looks at the list only. Which amounts still need an entry is asked by `propose`,
-and by no other command today: `programs assemble` doesn't read the list yet.
+`check` looks at the list only. Which amounts still need an entry is asked by `propose`
+and by `programs assemble`.
 
 The commands read the law from `--corpus` and fetch nothing. The release that the
 checkout pins has to be there with its signature. Outside the signing workflow, give
 its public key with `--corpus-release-public-key`.
+
+## What a program does with it
+
+`axiom-encode programs assemble` leaves out every output that reads an older number
+without an entry that holds, and names it in the program's head with the number, the
+rule and the reason. The other outputs stay. If there are entries, it needs `--corpus`,
+because an entry is bound to the stored law.
+
+Two cases need no entry or can't have one:
+
+- A number that a declared year of `.axiom/dated-rule-series.json` states, for as long as
+  that year goes on, needs none.
+- A number that another rule `sets` can't have one. It stands under the address of the
+  rule that it replaces, and that address doesn't say which law states it.
+
+The program's own outputs, `answer_...`, end with its last day. A rule of a page can
+still be asked by its full address, and then it gives the number of its page, also an
+older one.
 
 ## What an entry doesn't say
 

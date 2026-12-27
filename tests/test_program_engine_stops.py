@@ -1,0 +1,204 @@
+"""Assembled programs on the engine that compiles the published ones.
+
+The other tests ask the engine that checks law files. This one is older
+(``axiom_artifact_rules_engine_ref``), and it forgets the first day of a rule that
+has no last day. So the pages here have last days, and so has every rule that the
+assembler writes.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from axiom_encode import program_assemble as pa
+from axiom_encode.program_build import Means
+from axiom_encode.program_compiled import CompileError, Tools
+from axiom_encode.program_left_out import assemble_what_stays
+from tests.process_limits import HANG_TIMEOUT_SECONDS
+from tests.test_program_assemble import write_facts
+from tests.test_program_assemble_check import COMMIT
+from tests.test_program_stops import (
+    FORMS,
+    HELPERS,
+    MANUAL,
+    MONTH,
+    PROGRAM_FILE,
+    RELATION,
+    STOP,
+    Program,
+    _rule,
+    _usd,
+    _yes,
+)
+
+pytestmark = pytest.mark.usefixtures("real_engine")
+LIST = "relation.member_of_home"
+
+
+def _until_december(rule: dict) -> dict:
+    days = {"effective_from": "2026-01-01", "effective_to": "2026-12-31"}
+    versions = [days | version for version in rule.get("versions", ())]
+    return rule | {"versions": versions} if versions else rule
+
+
+@pytest.fixture
+def program(tmp_path: Path, monkeypatch) -> Program:
+    monkeypatch.setattr(pa, "running_commit", lambda: COMMIT)
+    return Program(tmp_path)
+
+
+def _assemble(program: Program, composer: Path, engine: Path):
+    slot_map = pa.load_slot_map(program.slots)
+    inputs = pa._load_inputs(program.root, slot_map)
+    means = Means(Tools(composer, engine))
+    return assemble_what_stays(program.root, slot_map, inputs, means)
+
+
+@pytest.fixture
+def ask(program, tmp_path: Path, real_program_tools, real_assembled_composer):
+    """Build the program, then ask it: (output, facts about people, lists of people)."""
+
+    engine, composer = real_program_tools.program_engine, real_assembled_composer
+    composed, artifact = tmp_path / "composed.yaml", tmp_path / "program.json"
+
+    def run(*command, text: str | None = None) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            [str(part) for part in command],
+            input=text,
+            capture_output=True,
+            text=True,
+            check=False,
+            cwd=tmp_path,
+            env={**os.environ, "AXIOM_RULESPEC_REPO_ROOTS": str(program.root)},
+            timeout=HANG_TIMEOUT_SECONDS,
+        )
+
+    def answer(output: str, facts: dict, lists: dict[str, tuple[str, ...]]) -> str:
+        if not artifact.exists():
+            assembly = _assemble(program, composer, engine)
+            assert assembly.refusals == []
+            file = program.root / PROGRAM_FILE
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_bytes(assembly.text)
+            root = ("--rulespec-root", program.root)
+            made = run(composer, file, "-o", composed, *root)
+            assert made.returncode == 0, made.stderr
+            options = ("--program", composed, "--output", artifact)
+            made = run(engine, "compile", *options)
+            assert made.returncode == 0, made.stderr
+        inputs = [
+            {
+                "name": f"{MANUAL}/{name}",
+                "entity": "Person",
+                "entity_id": who,
+                "interval": MONTH,
+                "value": {
+                    "kind": "bool" if isinstance(value, bool) else "decimal",
+                    "value": value,
+                },
+            }
+            for name, values in facts.items()
+            for who, value in values.items()
+        ]
+        relations = [
+            {
+                "name": f"{MANUAL}/{file}#{LIST}",
+                "tuple": [who, "home"],
+                "interval": MONTH,
+            }
+            for file, people in lists.items()
+            for who in people
+        ]
+        query = {
+            "entity_id": "home",
+            "period": {"period_kind": "month", **MONTH},
+            "outputs": [f"answer_{output}"],
+        }
+        dataset = {"inputs": inputs, "relations": relations}
+        text = json.dumps({"mode": "explain", "dataset": dataset, "queries": [query]})
+        ran = run(engine, "run-compiled", "--artifact", artifact, text=text)
+        if ran.returncode:
+            return f"stopped: {ran.stderr}"
+        [result] = json.loads(ran.stdout)["results"]
+        [value] = result["outputs"].values()
+        return str(value.get("outcome") or value["value"]["value"])
+
+    return answer
+
+
+def _seven_outputs(program: Program) -> None:
+    program.file("root", *map(_until_december, [*HELPERS, *FORMS.values()]))
+    program.map(outputs=tuple(FORMS))
+
+
+def test_each_output_stops_for_nobody_and_answers_for_somebody(program, ask) -> None:
+    _seven_outputs(program)
+    ann = {"root#input.adult": {"ann": True}, "root#input.counted_pay": {"ann": "300"}}
+    for name in FORMS:
+        assert STOP in ask(name, {}, {}), name
+    assert {name: ask(name, ann, {"root": ("ann",)}) for name in FORMS} == {
+        "none_barred": "not_holds",
+        "all_adult": "holds",
+        "poor": "holds",
+        "help": "700",
+        "nobody_grown": "not_holds",
+        "not_one": "not_holds",
+        "size": "1",
+    }
+
+
+def test_a_composer_that_drops_last_days_writes_no_program(
+    program: Program, real_program_tools
+) -> None:
+    # The pin ``axiom_compose_ref`` of rulespec-us, for programs that are not
+    # assembled. Once it keeps the last days too, this test has nothing to ask.
+    _seven_outputs(program)
+    tools = real_program_tools.composer, real_program_tools.program_engine
+    with pytest.raises(CompileError, match="is_stated, a rule that the assembler wri"):
+        _assemble(program, *tools)
+
+
+def test_an_import_that_isnt_there_gives_no_program(
+    program: Program, real_program_tools, real_assembled_composer
+) -> None:
+    out = _until_december(_yes("out", "lives_here"))
+    program.file("root", out, imports=("gone",))
+    program.map()
+    tools = real_assembled_composer, real_program_tools.program_engine
+    with pytest.raises(CompileError, match="gone"):
+        _assemble(program, *tools)
+
+
+def test_a_person_is_the_same_on_the_lists_of_two_files(program, ask) -> None:
+    """One file says who takes part; the other adds up the pay on a list of its own."""
+
+    part = _yes("takes_part", "not barred", entity="Person")
+    size = _rule(
+        "size", "Household", "Integer", "count_where(member_of_home, takes_part)"
+    )
+    counted = _usd("counted", "if takes_part: pay else: 0", entity="Person")
+    out = _usd("out", "sum(member_of_home.counted)")
+    program.file("part", RELATION, *map(_until_december, (part, size)))
+    own = map(_until_december, (counted, out))
+    program.file("root", RELATION, *own, imports=("part#takes_part",))
+    program.map(outputs=("out", "size"))
+    facts = {"barred": ("Person", "yes or no"), "pay": ("Person", "amount")}
+    write_facts(program.root, facts, program.lists())
+    given = {
+        "part#input.barred": {"ann": False, "bo": True, "cy": False},
+        "root#input.pay": {"ann": "100", "bo": "20", "cy": "3"},
+    }
+    everybody = ("ann", "bo", "cy")
+    for order in (everybody, ("cy", "bo", "ann"), ("bo", "cy", "ann")):
+        assert ask("out", given, {"part": everybody, "root": order}) == "103"
+    for part_of_them in (everybody[:2], ()):
+        for lists in (
+            {"part": everybody, "root": part_of_them},
+            {"part": part_of_them, "root": everybody},
+        ):
+            assert ask("out", given, lists).startswith("stopped: ")
