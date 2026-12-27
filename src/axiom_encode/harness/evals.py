@@ -14905,6 +14905,62 @@ def _manual_or_form_unit_deferral_note(corpus_citation_path: str | None) -> str:
 """
 
 
+def _is_us_statute_or_regulation_unit(corpus_citation_path: str | None) -> bool:
+    """Whether a corpus unit is a U.S. (federal or State) statute or regulation."""
+
+    parts = (corpus_citation_path or "").strip("/").split("/")
+    return (
+        len(parts) >= 3
+        and (parts[0] == "us" or parts[0].startswith("us-"))
+        and parts[1] in {"statute", "regulation"}
+    )
+
+
+# Rendered for a U.S. statute or regulation unit, after the branch coverage
+# plan. On the encoder versions of December 2026, most refused deferrals of
+# such units named another provision as not encoded yet, while the unit's own
+# text stated the rule. Those units now follow the same order as a manual unit:
+# import, else a named input, never a deferral.
+_NAMED_PROVISION_INPUT_RULE = """\
+- Named-provision rule for this unit: another provision that is not encoded
+  yet is never a reason to defer. This replaces every rule elsewhere in this
+  prompt that, for a cross-reference, says to defer the affected output or
+  the module, to emit a deferred status, to stop with a missing-upstream
+  request, not to model a cross-referenced value as a local input, or not to
+  keep a local cross-reference fact when the context file of the cited
+  provision is deferred, empty, or lacks the export. The rule for the unit's
+  own section, the missing-export clause for a Louisiana rate, and a required
+  deferred-output contract stay in force where this prompt has them. Encode
+  instead:
+  - a value or determination that the text takes from another provision:
+    import its exact copied export when the context has one. Otherwise
+    declare it as a local input of the rule that uses it, named with the
+    text's own words and then the cited provision (for a plan amount `under
+    section 1382a(b)(4)`: `support_plan_amount_under_section_1382a_b_4`);
+  - each condition, person, amount, or date that this text states itself: its
+    own input, or a `kind: parameter` rule for a printed value. Never let one
+    input stand for the whole rule of this text;
+  - an exception, `unless`, or `subject to` clause that cites another
+    provision: the general rule that this text states, guarded by one local
+    Boolean input for each cited provision, named with the clause's own words
+    and then that provision;
+  - text that only says that another provision applies, and states no
+    condition, person, amount, or result: no rule, no input, and no deferral;
+    when it has a printed marker, cite that branch in the `source:` of the
+    rule it relates to.
+  Never set a value, rate, date, or condition for the cited provision: write
+  only what this text prints, and leave the rest to the input.
+"""
+
+
+def _named_provision_input_rule(corpus_citation_path: str | None) -> str:
+    """Return the named-provision rule for a U.S. statute or regulation unit."""
+
+    if not _is_us_statute_or_regulation_unit(corpus_citation_path):
+        return ""
+    return _NAMED_PROVISION_INPUT_RULE
+
+
 # Typed completeness checks whose declared fix offers "encode or defer" (or
 # "reword the reason or encode"). When the completeness repair guidance renders,
 # their CHECK FIXES line keeps the declared non-deferral content but puts
@@ -15017,13 +15073,15 @@ _MANUAL_OR_FORM_UNIT_ENCODE_FIRST_FIXES = {
 }
 
 
-_DEFERRAL_GROUNDS = """(1) the branch depends on the determination of another provision that
+_CROSS_REFERENCE_DEFERRAL_GROUND = """(1) the branch depends on the determination of another provision that
   its own text cites, the cross-reference rules in this prompt call for a
   deferral rather than an import or a boundary input, and `reason` names that
   exact provision in the form `Cannot be computed until <provision> is
   encoded.`, with no added relative clause (for a Louisiana rate provided in
   another R.S. section, the missing-export clause in the complete-source rules
-  is also accepted); (2) the branch is a bare
+  is also accepted);"""
+# Grounds (2) and (3) keep their numbers where ground (1) is not offered.
+_BRANCH_DEFERRAL_GROUNDS = """(2) the branch is a bare
   repeal tombstone, in the repeal-tombstone form in the complete-source
   rules; or (3) the source is a statute or a U.S. federal regulation, the
   branch states only an administrative duty, such as a notice, filing,
@@ -15032,15 +15090,21 @@ _DEFERRAL_GROUNDS = """(1) the branch depends on the determination of another pr
   capability in the branch's own terms. In other source classes, cover such
   an administrative branch by citing it in the `source:` of the rule it
   governs"""
+_DEFERRAL_GROUNDS = f"{_CROSS_REFERENCE_DEFERRAL_GROUND} {_BRANCH_DEFERRAL_GROUNDS}"
 
 
 def _format_branch_coverage_plan(
-    deferral_anchor: str, *, manual_or_form_unit: bool = False
+    deferral_anchor: str,
+    *,
+    manual_or_form_unit: bool = False,
+    named_provision_inputs: bool = False,
 ) -> str:
     """Render the complete-source encode-or-defer plan for a first attempt.
 
     A manual or form unit has no deferral ground, so its plan is encode-only
     and the manual or form unit note that follows it names the forms.
+    ``named_provision_inputs`` leaves out the cross-reference ground: the
+    named-provision rule that follows the plan names the encoded form.
     """
 
     if manual_or_form_unit:
@@ -15056,6 +15120,15 @@ def _format_branch_coverage_plan(
   purpose, basis, or heading leaf is covered by citing it in the `source:` of
   the rule that consumes it. Return only when every listed branch is encoded.
 """
+    if named_provision_inputs:
+        cited_provision = """For a value or determination that the branch takes from another
+  provision, follow the named-provision rule below."""
+        grounds = _BRANCH_DEFERRAL_GROUNDS
+    else:
+        cited_provision = """For a determination made by a cited provision, follow the
+  cross-reference rules in this prompt (import an exact copied export, or use
+  their boundary-input or deferral form); do not invent a local fact for it."""
+        grounds = _DEFERRAL_GROUNDS
     return f"""- Branch coverage plan: before writing YAML, list every structural branch
   marker in `./source.txt` (for example `(1)`, `(A)`, `(i)`) and decide ENCODE
   or DEFER for each one. ENCODE is the default. A condition, exception,
@@ -15064,14 +15137,12 @@ def _format_branch_coverage_plan(
   are not yet modeled: declare each fact the branch states as a local
   `#input.*` (a Boolean for a status, date, or period test; a number for an
   amount), and bind a principal `derived` output to that branch through
-  `source:`. For a determination made by a cited provision, follow the
-  cross-reference rules in this prompt (import an exact copied export, or use
-  their boundary-input or deferral form); do not invent a local fact for it.
+  `source:`. {cited_provision}
   For a branch that states a condition, amount, or computation, a missing
   input, a missing date type, or a missing relation is not a deferral ground.
   Where the complete-source rules above ask a runtime-gap `reason` to name a
   missing input or runtime capability, that form serves only ground (3) below.
-- DEFER a branch only when {_DEFERRAL_GROUNDS}. A purpose, basis, or heading
+- DEFER a branch only when {grounds}. A purpose, basis, or heading
   leaf is covered by citing it in the `source:` of the rule that consumes it,
   not by a deferral. Write each deferred output as
   `{deferral_anchor}/<marker>/<marker>#<name>` with slash-separated markers;
@@ -15082,13 +15153,28 @@ def _format_branch_coverage_plan(
 
 
 def _format_completeness_repair_guidance(
-    deferral_anchor: str, *, manual_or_form_unit: bool = False
+    deferral_anchor: str,
+    *,
+    manual_or_form_unit: bool = False,
+    named_provision_inputs: bool = False,
 ) -> str:
     """Tell a repair to encode omitted branches instead of deferring them.
 
     A manual or form unit gets no deferral ground (see
     `_manual_or_form_unit_deferral_note`), so its guidance lists none.
+    ``named_provision_inputs`` leaves out the cross-reference ground.
     """
+
+    grounds = _BRANCH_DEFERRAL_GROUNDS if named_provision_inputs else _DEFERRAL_GROUNDS
+    cited_provision = (
+        """For a value or determination that the branch
+  takes from another provision, follow the named-provision rule in the
+  complete-source rules."""
+        if named_provision_inputs
+        else """For a determination made by a cited
+  provision, follow the cross-reference rules in this prompt instead of
+  inventing a local fact."""
+    )
 
     if manual_or_form_unit:
         repair_order = """
@@ -15121,7 +15207,7 @@ def _format_completeness_repair_guidance(
   grounds supports.
 """
         deferral_rules = f"""- Keep or add a deferral only when:
-  {_DEFERRAL_GROUNDS}.
+  {grounds}.
 - A deferred output path puts the branch after the module path as
   slash-separated markers: `{deferral_anchor}/<marker>/<marker>#<name>`.
   Never use parentheses such as `a(1)(A)`, another jurisdiction prefix, or the
@@ -15134,9 +15220,7 @@ def _format_completeness_repair_guidance(
   encodable even when its facts are not yet modeled. Declare each fact the
   branch states as a local `#input.*` (a Boolean for a status, date, or period
   test; a number for an amount), and add a principal `derived` output whose
-  `source:` cites that exact branch. For a determination made by a cited
-  provision, follow the cross-reference rules in this prompt instead of
-  inventing a local fact. For such a branch, "no input is supplied", "the
+  `source:` cites that exact branch. {cited_provision} For such a branch, "no input is supplied", "the
   schema has no date input", and "no executable relation is available" are
   not deferral grounds: they name inputs to declare.
 - A purpose, basis, or heading leaf is covered by citing it in the `source:` of
@@ -15153,6 +15237,7 @@ def _format_validation_retry_feedback(
     deferral_anchor: str = "<module path>",
     completeness_repair: bool = True,
     manual_or_form_unit: bool = False,
+    named_provision_inputs: bool = False,
     refused_answer: bool = False,
 ) -> str:
     """Render bounded prior-attempt validator output as non-authority guidance.
@@ -15162,7 +15247,8 @@ def _format_validation_retry_feedback(
     the RuleSpec, so other runs keep the plain feedback text.
     ``manual_or_form_unit`` renders that block without deferral grounds, and
     its CHECK FIXES lines without a deferral alternative, as no deferral is
-    credited in a manual or form unit. ``refused_answer`` says that the items
+    credited in a manual or form unit. ``named_provision_inputs`` renders it
+    without the cross-reference ground. ``refused_answer`` says that the items
     are about the previous answer, not about the candidate in the prompt.
     """
 
@@ -15243,7 +15329,9 @@ The previous answer was refused, and the repair candidate below is the original 
         for category in _COMPLETENESS_REPAIR_CATEGORIES
     ):
         completeness_repair_guidance = "\n" + _format_completeness_repair_guidance(
-            deferral_anchor, manual_or_form_unit=manual_or_form_unit
+            deferral_anchor,
+            manual_or_form_unit=manual_or_form_unit,
+            named_provision_inputs=named_provision_inputs,
         ).strip("\n")
     return (
         f"""
@@ -16451,6 +16539,7 @@ Preferred principal output:
             require_complete_source_unit and not repair_candidate_tests_only
         ),
         manual_or_form_unit=_is_manual_or_form_unit(corpus_citation_path),
+        named_provision_inputs=_is_us_statute_or_regulation_unit(corpus_citation_path),
         refused_answer=(
             validation_retry_candidate is not None
             and validation_retry_candidate.context_role == "passing"
@@ -16540,8 +16629,12 @@ Complete-source-unit mode is enabled for this request:
             + _format_branch_coverage_plan(
                 deferral_anchor,
                 manual_or_form_unit=_is_manual_or_form_unit(corpus_citation_path),
+                named_provision_inputs=_is_us_statute_or_regulation_unit(
+                    corpus_citation_path
+                ),
             )
             + _manual_or_form_unit_deferral_note(corpus_citation_path)
+            + _named_provision_input_rule(corpus_citation_path)
             + """- A child-branch `source:` citation does not cover a distinct parent chapeau.
   When a parent chapeau states applicability, temporal scope, or a shared
   computation, bind one consuming executable rule to that exact parent path

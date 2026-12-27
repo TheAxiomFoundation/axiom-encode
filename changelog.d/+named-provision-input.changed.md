@@ -1,0 +1,1 @@
+The complete-source prompt of a U.S. statute or regulation unit no longer offers "Cannot be computed until <provision> is encoded" as a deferral ground. A value or determination that the text takes from another provision is imported when the context has its export, else declared as a local input that names the provision.
