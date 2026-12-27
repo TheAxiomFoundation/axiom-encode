@@ -7,9 +7,11 @@ of the web page (August 2024). The 2018 amounts do not start in 2024.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date
 
 import pytest
+import yaml
 
 from axiom_encode import corpus_resolver
 from axiom_encode.harness import start_date_evidence as sde
@@ -154,6 +156,26 @@ def test_a_start_lies_in_the_12_months_from_the_title_month(
     rows = _section("01415.057", SECTIONS["01415.057"][0], page_date)
     issues = _issues(tmp_path, rows, rows[1]["citation_path"], page_date)
     assert issues == ([(WITHOUT, page_date)] if refused else [])
+
+
+@pytest.mark.parametrize(
+    ("start", "basis"), [("2023-05-01", None), ("2026-02-01", "carried")]
+)
+def test_a_carried_start_must_be_of_the_title_months(tmp_path, start, basis):
+    path = "us/guidance/agency/pay"
+    unit = f"{path}/block-1"
+    rows = [
+        _row(path, body="", heading="Pay for January 2026"),
+        _row(unit, body=SILENT),
+    ]
+    ev = _candidate(tmp_path, rows, unit)[3]
+    payload = module(start, cite=unit)
+    raw = yaml.safe_dump(payload, sort_keys=False)
+    ev = replace(ev, replaced_module=sde.ReplacedModule(f"{unit}.yaml", raw))
+    record = sde.module_start_bases(payload, SILENT, evidence=ev, raw_content=raw)[0]
+    assert record.basis == basis
+    if basis is None:
+        assert "`2023-05-01` is not in the 12 months from it" in record.carry_refusal
 
 
 @pytest.mark.parametrize(

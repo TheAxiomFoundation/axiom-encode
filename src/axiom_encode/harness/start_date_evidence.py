@@ -3430,6 +3430,9 @@ def replacement_carry_refusal(
         )
     if replaced.path in doubtful_start_modules():
         return "the replaced module is on the list of doubtful starts"
+    title = evidence.title_refusal(start)
+    if title is not None:
+        return title
     barriers = list(evidence.snapshot_barriers(source_text))
     text = scanned_source_text(source_text)
     places = carry_date_spans(text)

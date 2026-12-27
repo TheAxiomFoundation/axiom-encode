@@ -761,7 +761,10 @@ web page says nothing about the amounts. Such a date is refused:
 1. when it is not in the 12 months from the title month;
 2. when the release holds a section beside it with the same title without the
    section number and a later month that has begun on `source_as_of`. The first
-   day of the title month itself is never refused.
+   day of the title month itself is not refused.
+
+The snapshot needs both of its dates to pass: a page captured in July for a title
+month of August gets no snapshot start. A `carried` start must pass too.
 
 A start that the unit text or its heading states is not judged, except the row's
 revision date, which is `revision` also when the page prints it. "Effective on or
