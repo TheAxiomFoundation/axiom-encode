@@ -2063,6 +2063,28 @@ one yes or no for the import gives both asserted results. This covers formulas o
 `and`, `or` and `not` with a `Judgment` result. An import that may differ, or that
 either value would fit, stays refused.
 
+**A condition that only another module answers, beside other conditions.** A rule hands
+the import on, as `taxpayer_is_a_nonresident_alien := alien_status`, and the cases assert
+it. With one condition in the unit, a pair that switches the fact behind the import counts.
+With several, `harness/pair_handed_on_result.py` lets a pair count for
+`complete-source-unit:tests/exception-pair-missing` only in this form:
+
+- A handed-on result is a yes-or-no rule that reads imported outputs and nothing else. Both
+  cases assert every handed-on result of the module.
+- The pair switches a fact of the other module, and exactly one handed-on result differs.
+  Or it switches a fact of this module, and none of them differs. Between that fact and the
+  rule that shows the condition, no rule reads an import itself.
+- The rule that shows the condition does more than repeat the result or the fact, or its
+  opposite.
+- Each handed-on result and each fact shows one condition.
+
+These pairs come last and only for conditions that no other pair shows, so every match
+that counted before stays. An outline whose labels have no brackets gets none of them.
+
+The check doesn't see whether the import is the right one: a result can carry the
+condition's words and hand on something else. If a condition has several parts, the check
+doesn't ask for a pair for each part. The reviewer looks at both.
+
 **The phaseout definitions of Rev. Proc. 2026-35, section 3.06.** The section says twice
 that an amount is met by "adjusted gross income (or, if greater, earned income)". For
 `complete-source-unit:tests/exception-pair-missing` such a definition counts as shown

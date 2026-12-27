@@ -34827,6 +34827,22 @@ def _companion_test_issues(
                 )
             ),
         )
+        late_pairs = None
+        if (
+            len(paired_exception_branches) > 1
+            and _has_imported_judgment(principal_rules)
+            and not bare_outline(source_text, corpus_citation_path=corpus_citation_path)
+        ):
+            from .pair_handed_on_result import pairs_beside_imports
+
+            late_pairs = functools.partial(
+                pairs_beside_imports,
+                principal_rules,
+                asserted_by_rule,
+                formula_environment=formula_environment,
+                local_module=local_module,
+                imported_input_reads=imported_input_reads,
+            )
         (
             exception_row_asserted_by_rule,
             exception_row_originals,
@@ -34961,6 +34977,7 @@ def _companion_test_issues(
             toggled_exception_selectors=toggled_exception_selectors,
             extract_numeric_occurrences=extract_numeric_occurrences,
             row_allocation=row_allocation,
+            late_pairs=late_pairs,
         )
         from .printed_phaseout_definitions import definitions_left
 
@@ -51384,6 +51401,7 @@ def _unwitnessed_exception_branches(
     certified_paths: Any = None,
     certified_operations: Any = None,
     row_allocation: _RowExceptionAllocation | None = None,
+    late_pairs: Callable[[], dict[str, set[_ExceptionWitness]]] | None = None,
 ) -> tuple[SourceStructureBranch, ...]:
     bare_branches = (
         recognize_source_structure(
@@ -51598,6 +51616,31 @@ def _unwitnessed_exception_branches(
     )
     if list_feedback is not None:
         list_feedback.update(reversed_branches)
+    if late_pairs is not None and missing:
+        from .pair_handed_on_result import still_open
+
+        def late_witnesses(
+            branch: SourceStructureBranch, pairs: set[_ExceptionWitness]
+        ) -> set[_ExceptionWitness]:
+            witnesses = _exception_witnesses_for_branch(
+                branch,
+                source_text=source_text,
+                input_declarations=input_declarations,
+                formula_environment=formula_environment,
+                parameter_rules=parameter_rules,
+                corpus_citation_path=corpus_citation_path,
+                principal_rules=principal_rules,
+                principal_rule_paths=principal_rule_paths,
+                asserted_by_rule=asserted_by_rule,
+                toggled_exception_selectors=pairs,
+                extract_numeric_occurrences=extract_numeric_occurrences,
+            )
+            witnesses = well_named(witnesses, branch, asserted_by_rule, notes=None)
+            return still_shown(witnesses, branch, asserted_by_rule, notes=None)
+
+        missing = still_open(
+            missing, late_pairs(), late_witnesses, principal_rules=principal_rules
+        )
     return (*missing, *reversed_branches)
 
 
