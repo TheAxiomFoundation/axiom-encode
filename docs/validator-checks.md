@@ -2065,12 +2065,13 @@ one yes or no for the import gives both asserted results. This covers formulas o
 either value would fit, stays refused.
 
 **Two printed limits for two groups.** Where the source prints one limit for each of two
-groups, such as households with and without a disabled member, the check compares the limit
-that the companion cases show for each group with the words around each limit
-(`harness/two_group_limits.py`): it takes the condition as shown when they agree, and
-refuses the module (`complete-source-unit:tests/limit-group-mismatch`) when they contradict
-each other or when no cases show the limits. In any doubt the reviewer gets a question with
-both limits, their words and the cases (`complete-source-unit:tests/limit-group-unclear`).
+groups, such as households with and without a disabled member, the check compares the
+limit that the companion cases show for each group with the words around each limit
+(`harness/two_group_limits.py`): it takes the condition and both limits as shown when
+they agree, and refuses the module (`complete-source-unit:tests/limit-group-mismatch`)
+when they contradict each other or when no cases show the limits. In any doubt the
+reviewer gets a question with both limits, their words and the cases
+(`complete-source-unit:tests/limit-group-unclear`).
 
 **The phaseout definitions of Rev. Proc. 2026-35, section 3.06.** The section says twice
 that an amount is met by "adjusted gross income (or, if greater, earned income)". For

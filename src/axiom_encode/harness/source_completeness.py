@@ -34435,6 +34435,41 @@ def _companion_test_issues(
             source_text=source_text,
         )
     )
+    from . import two_group_limits
+
+    group_limits = two_group_limits.read_two_group_limits(
+        module_payload or {}, cases, source_text
+    )
+    issues.extend(
+        ValidationIssue(
+            message(reading),
+            check=check,
+            subject=IssueSubject(citation=corpus_citation_path, rule=reading.name),
+            expected="each printed limit for the group its words name",
+            found=found,
+        )
+        for readings, message, check, found in (
+            (
+                group_limits.against,
+                two_group_limits.against_message,
+                CHECK_TESTS_LIMIT_GROUP_MISMATCH,
+                "the cases show each limit for the other group",
+            ),
+            (
+                group_limits.unshown,
+                two_group_limits.unshown_message,
+                CHECK_TESTS_LIMIT_GROUP_MISMATCH,
+                "no cases show which limit each group has",
+            ),
+            (
+                group_limits.unclear,
+                two_group_limits.unclear_message,
+                CHECK_TESTS_LIMIT_GROUP_UNCLEAR,
+                "the words don't settle it",
+            ),
+        )
+        for reading in readings
+    )
     boundary_obligations = _source_boundary_obligations(
         boundary_branches,
         narrative_formula_branches=formula_branches,
@@ -34527,6 +34562,8 @@ def _companion_test_issues(
                 source_branches=branches,
             ):
                 continue
+        if group_limits.exercise(branch, boundary):
+            continue
         if not boundary.has_rate_context:
             from .count_where_witness import witnesses as count_where_witnesses
 
@@ -34787,41 +34824,6 @@ def _companion_test_issues(
                         end,
                     ),
                 )
-    from . import two_group_limits
-
-    group_limits = two_group_limits.read_two_group_limits(
-        module_payload or {}, cases, source_text
-    )
-    issues.extend(
-        ValidationIssue(
-            message(reading),
-            check=check,
-            subject=IssueSubject(citation=corpus_citation_path, rule=reading.name),
-            expected="each printed limit for the group its words name",
-            found=found,
-        )
-        for readings, message, check, found in (
-            (
-                group_limits.against,
-                two_group_limits.against_message,
-                CHECK_TESTS_LIMIT_GROUP_MISMATCH,
-                "the cases show each limit for the other group",
-            ),
-            (
-                group_limits.unshown,
-                two_group_limits.unshown_message,
-                CHECK_TESTS_LIMIT_GROUP_MISMATCH,
-                "no cases show which limit each group has",
-            ),
-            (
-                group_limits.unclear,
-                two_group_limits.unclear_message,
-                CHECK_TESTS_LIMIT_GROUP_UNCLEAR,
-                "the words don't settle it",
-            ),
-        )
-        for reading in readings
-    )
     if exception_branches:
         independently_covered_paths = {
             path

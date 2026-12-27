@@ -20,6 +20,8 @@ MODULE = "policies/fns/synthetic-handbook/page-9"
 PREFIX = f"us:{MODULE}"
 MISMATCH = "complete-source-unit:tests/limit-group-mismatch"
 UNCLEAR = "complete-source-unit:tests/limit-group-unclear"
+PAIR = "complete-source-unit:tests/exception-pair-missing"
+BOUNDARY = "complete-source-unit:tests/boundary-unexercised"
 MONTHLY = {"entity": "Household", "period": "Month"}
 AMOUNTS = (2999, 3000, 3001, 4749, 4750, 4751)
 OLDER = "a member age 60 or older"
@@ -104,7 +106,7 @@ def results(form, group, own):
     if form == "within":
         return [
             (
-                "resources_are_within_limit",
+                "meets_resource_test",
                 "Judgment",
                 f"if {group}: {amount} <= {with_it} else: {amount} <= {without}",
             )
@@ -120,7 +122,7 @@ def results(form, group, own):
     if form == "limit rule":
         return [
             ("resource_limit", "Money", f"if {group}: {with_it} else: {without}"),
-            ("resources_are_within_limit", "Judgment", f"{amount} <= resource_limit"),
+            ("meets_resource_test", "Judgment", f"{amount} <= resource_limit"),
         ]
     lower, higher = (f"not {group}", group) if own else (group, f"not {group}")
     return [
@@ -133,13 +135,13 @@ def answers(form, resources, in_group, own, low=3000, high=4750):
     limit = high if in_group is own else low
     holds = {True: "holds", False: "not_holds"}
     if form == "within":
-        return {"resources_are_within_limit": holds[resources <= limit]}
+        return {"meets_resource_test": holds[resources <= limit]}
     if form == "exceeds":
         return {"resources_exceed_limit": holds[resources > limit]}
     if form == "limit rule":
         return {
             "resource_limit": limit,
-            "resources_are_within_limit": holds[resources <= limit],
+            "meets_resource_test": holds[resources <= limit],
         }
     return {
         "exceeds_lower_limit": holds[limit == low and resources > low],
@@ -293,28 +295,44 @@ def own_or_other(own):
     )
 
 
+SHOWN = [
+    *(("limit before group", form, total) for form in FORMS for total in (True, False)),
+    *(("page 447", form, True) for form in FORMS if form != "limit rule"),
+    *(("eligible if", form, True) for form in FORMS if form != "limit rule"),
+    ("eligible if", "exceeds", False),
+]
+
+
+@pytest.mark.parametrize(("wording", "form", "total"), SHOWN)
+def test_each_group_has_its_own_limit(wording, form, total):
+    source = WORDINGS[wording]
+    payload = module(source, form, True, total=total)
+    assert findings(source, payload, cases(form, True, total=total)) == []
+
+
+@pytest.mark.parametrize("total", [True, False])
 @pytest.mark.parametrize("wording", ["will not exceed", "page 447", "two sentences"])
 @pytest.mark.parametrize("form", FORMS)
-def test_each_group_has_its_own_limit(wording, form):
+def test_a_limit_of_the_other_group_is_refused(wording, form, total):
     source = WORDINGS[wording]
-    assert findings(source, module(source, form, True), cases(form, True)) == []
+    payload = module(source, form, False, total=total)
+    assert MISMATCH in findings(source, payload, cases(form, False, total=total))
 
 
-@pytest.mark.parametrize("wording", ["will not exceed", "page 447", "two sentences"])
-@pytest.mark.parametrize("form", FORMS)
-def test_a_limit_of_the_other_group_is_refused(wording, form):
-    source = WORDINGS[wording]
-    assert MISMATCH in findings(source, module(source, form, False), cases(form, False))
-
-
-@pytest.mark.parametrize("own", [True, False])
-def test_the_amount_may_be_a_sum_over_the_members(own):
-    found = findings(
-        PAGE_447,
-        module(PAGE_447, "within", own, total=True),
-        cases("within", own, total=True),
-    )
-    assert found == [] if own else MISMATCH in found
+def test_the_answer_must_turn_on_the_printed_side_of_a_limit():
+    source = WORDINGS["limit before group"]
+    payload = module(source, "exceeds", True)
+    answer = payload["rules"][-1]["versions"][0]
+    answer["formula"] = answer["formula"].replace(" > ", " >= ")
+    companion = cases("exceeds", True)
+    for item in companion:
+        # At the limit itself this rule already says "exceeds".
+        if item["name"] in ("3000 without", "4750 with"):
+            item["output"][f"{PREFIX}#resources_exceed_limit"] = "holds"
+    assert {BOUNDARY, PAIR} & set(findings(source, payload, companion))
+    reading = read(source, payload, companion)
+    assert told(reading) == own_or_other(True)
+    assert not reading.agreed[0].is_exact()
 
 
 @pytest.mark.parametrize("own", [True, False])

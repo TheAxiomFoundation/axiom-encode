@@ -15,8 +15,9 @@ independent readings:
   one side of the only connector between the two amounts. Every meaningful word of H's
   name stands in one part, or in both with "without" in one of them.
 
-Where both agree, a condition of these sentences counts as shown, if two cases also
-differ in H alone. Where they plainly disagree, the module is refused, and also where
+Where both agree, and the answer turns on the printed side of both limits ("not exceed":
+between the limit and more), each limit counts as exercised, and a condition of these
+sentences counts as shown if two cases also differ in H alone. Where they plainly disagree, the module is refused, and also where
 the words are plain and no cases show the limits; the finding then names the cases.
 Where one of them leaves a doubt, nothing changes and the reviewer gets a question.
 """
@@ -114,7 +115,8 @@ class _Part:
 class Reading:
     """One fact with the limit of a yes and the limit of a no.
 
-    For a fact that is no yes/no, ``values`` holds the two values instead.
+    For a fact that is no yes/no, ``values`` holds the two values instead. ``turns``
+    holds the limits where an answer turns, and whether the limit is the lower case.
     """
 
     name: str
@@ -123,6 +125,15 @@ class Reading:
     places: tuple[tuple[_Part, _Part], ...]
     cases: tuple[str, ...] = ()
     values: tuple[Any, Any] = ("yes", "no")
+    turns: frozenset[tuple[Decimal, bool]] = frozenset()
+
+    def is_exact(self) -> bool:
+        """Whether an answer turns at both limits, and only on the printed side."""
+
+        return bool(self.places) and all(
+            self.turns == {(part.amount, part.side == "most") for part in place}
+            for place in self.places
+        )
 
 
 @dataclass
@@ -138,7 +149,11 @@ class TwoGroupLimits:
     def conditions_left(self, missing: Sequence[Any]) -> tuple[Any, ...]:
         """The conditions that the agreed limits don't show."""
 
-        shown = [reading for reading in self.agreed if reading.name in self.toggled]
+        shown = [
+            reading
+            for reading in self.agreed
+            if reading.name in self.toggled and reading.is_exact()
+        ]
         return tuple(
             branch
             for branch in missing
@@ -147,6 +162,18 @@ class TwoGroupLimits:
                 for reading in shown
                 for place in reading.places
             )
+        )
+
+    def exercise(self, branch: Any, boundary: Any) -> bool:
+        """Whether the cases lie on this printed limit and beyond it, as printed."""
+
+        at = branch.start + boundary.start
+        return any(
+            part.start <= at < part.end and float(part.amount) == float(boundary.value)
+            for reading in self.agreed
+            if reading.is_exact()
+            for place in reading.places
+            for part in place
         )
 
 
@@ -182,7 +209,7 @@ def read_two_group_limits(
     for pair in sorted({*places, *(frozenset(key[1:]) for key in shown)}, key=sorted):
         spots = tuple(places.get(pair, ()))
         readings = [
-            Reading(*key, spots, tuple(found))
+            Reading(*key, spots, tuple(found.cases), turns=frozenset(found.turns))
             for key, found in shown.items()
             if set(key[1:]) == pair
         ]
@@ -424,6 +451,18 @@ class _Case:
         return value if isinstance(value, bool) else None
 
 
+@dataclass
+class _Shown:
+    """The cases that show something, and the limits where an answer turns."""
+
+    cases: dict[str, None] = field(default_factory=dict)
+    turns: set[tuple[Decimal, bool]] = field(default_factory=set)
+
+    def add(self, cases: Iterable[str], turns: Iterable[tuple[Decimal, bool]]) -> None:
+        self.cases.update(dict.fromkeys(cases))
+        self.turns.update(turns)
+
+
 def _read_case(case: Mapping[str, Any]) -> _Case | None:
     inputs, outputs = case.get("input"), case.get("output")
     if (
@@ -518,10 +557,10 @@ def _shown_limits(
     yes_no: set[str],
     printed: set[Decimal],
     cases: Sequence[Mapping[str, Any]],
-) -> tuple[dict[tuple[str, Decimal, Decimal], dict[str, None]], set[str], set[str]]:
+) -> tuple[dict[tuple[str, Decimal, Decimal], _Shown], set[str], set[str]]:
     """Which limit a yes and a no have, in doubt or not, and which of them toggle.
 
-    The first result maps (name, limit with it, limit without it) to case names.
+    The first result has the keys (name, limit with it, limit without it).
     """
 
     read = [view for case in cases if (view := _read_case(case)) is not None]
@@ -532,7 +571,7 @@ def _shown_limits(
         if isinstance(value, bool)
     }
     reads = {key: _reads(_short(key), rules) for key in selectors}
-    shown: dict[tuple[str, Decimal, Decimal], dict[str, None]] = {}
+    shown: dict[tuple[str, Decimal, Decimal], _Shown] = defaultdict(_Shown)
     doubted: set[str] = set()
     toggles: set[tuple[str, tuple[str, ...]]] = set()
     turning: set[tuple[str, ...]] = set()
@@ -540,7 +579,7 @@ def _shown_limits(
     groups: dict[Any, Any] = defaultdict(
         lambda: defaultdict(lambda: {True: (set(), set()), False: (set(), set())})
     )
-    names: dict[Any, dict[str, None]] = defaultdict(dict)
+    seen: dict[Any, _Shown] = defaultdict(_Shown)
     for path, one, two in _one_fact_apart(read):
         for key in selectors:
             if {one.yes_or_no(key), two.yes_or_no(key)} == {True, False}:
@@ -549,8 +588,8 @@ def _shown_limits(
                     for answer, value in one.answers.items()
                     if answer != key and two.answers.get(answer, value) != value
                 }
-        limit = _crossed_limit(one, two, printed)
-        if limit is None:
+        turn = _crossed_limit(one, two, printed)
+        if turn is None:
             continue
         for key in selectors:
             truth = one.yes_or_no(key)
@@ -574,10 +613,10 @@ def _shown_limits(
                     and isinstance(value, bool)
                     and isinstance(after, bool)
                 ):
-                    groups[group][answer][truth][value == after].add(limit)
+                    groups[group][answer][truth][value == after].add(turn[0])
                     if value != after:
                         turning.add(answer)
-                        names[group] |= {one.name: None, two.name: None}
+                        seen[group].add((one.name, two.name), (turn,))
     for group, answers in groups.items():
         name = _short(group[0])
         found = set()
@@ -602,11 +641,11 @@ def _shown_limits(
             ):
                 found.add((*yes, *no))
         for limits in found:
-            shown.setdefault((name, *limits), {}).update(names[group])
+            shown[name, *limits].add(seen[group].cases, seen[group].turns)
     picking = set()
     for rule, name, limits, case_names in _picked_amounts(rules, yes_no, printed, read):
         picking.add(rule)
-        shown.setdefault((name, *limits), {}).update(case_names)
+        shown[name, *limits].add(case_names, ())
     toggled = {
         name
         for name, answer in toggles
@@ -630,7 +669,7 @@ def _limits_by_value(
     # {(fact, answer, all other facts): {value of the fact: ({turns at}, cases)}}
     groups: dict[Any, Any] = defaultdict(lambda: defaultdict(lambda: (set(), {})))
     for path, one, two in _one_fact_apart(read):
-        if (limit := _crossed_limit(one, two, printed)) is None:
+        if (turn := _crossed_limit(one, two, printed)) is None:
             continue
         for answer, value in one.answers.items():
             if not isinstance(value, bool) or two.answers.get(answer, value) == value:
@@ -642,7 +681,7 @@ def _limits_by_value(
                     )
                     group = groups[key, path, answer, one.period, others]
                     limits, names = group[one.facts[key]]
-                    limits.add(limit)
+                    limits.add(turn[0])
                     names.update({one.name: None, two.name: None})
     found = {}
     for (key, *_rest), sides in groups.items():
@@ -683,8 +722,13 @@ def _one_fact_apart(
                     yield path, one, two
 
 
-def _crossed_limit(one: _Case, two: _Case, printed: set[Decimal]) -> Decimal | None:
-    """The only printed amount between two cases, if one of them lies on it."""
+def _crossed_limit(
+    one: _Case, two: _Case, printed: set[Decimal]
+) -> tuple[Decimal, bool] | None:
+    """The only printed amount between two cases, if one of them lies on it.
+
+    The second result says whether that one is the lower of the two.
+    """
 
     crossed, exact = set(), set()
     for values, others in ((one.facts, two.facts), (one.answers, two.answers)):
@@ -694,8 +738,8 @@ def _crossed_limit(one: _Case, two: _Case, printed: set[Decimal]) -> Decimal | N
                 low, high = min(value, other), max(value, other)
                 between = {n for n in printed if low <= n <= high and low < high}
                 crossed |= between
-                exact |= between & {low, high}
-    return exact.pop() if len(crossed) == 1 and exact == crossed else None
+                exact |= {(n, n == low) for n in between & {low, high}}
+    return exact.pop() if len(crossed) == len(exact) == 1 else None
 
 
 def _picked_amounts(
